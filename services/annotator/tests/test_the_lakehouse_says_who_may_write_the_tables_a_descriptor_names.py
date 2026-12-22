@@ -1,14 +1,14 @@
 """Who may set a descriptor on a lakehouse read as the person is the lakehouse's to say, asked as that person.
 
-`annotator.api.v1.endpoints.descriptors.require_write` asks the catalog's own door for each table a descriptor names
-(``POST /management/v1/table/{id}/access/my-permissions``, `docs/rask/catalog-openapi.json`), on the person's own token,
-the id written with the catalog's delimiter, and lets a save through only when every table answers ``can_write_data``.
+`annotator.api.v1.endpoints.descriptors.require_write` asks the catalog's own door about every table a descriptor names in
+one question (``POST /management/v1/access/my-permissions``, `docs/rask/catalog-openapi.json`), on the person's own token,
+each id written with the catalog's delimiter, and lets a save through only when every table answers ``can_write_data``.
 The lakehouse is a third party, answered by a strict respx router: every call is routed and every route is asked.
 """
 
 from __future__ import annotations
 
-import threading
+import json
 from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -25,7 +25,7 @@ from pydantic import SecretStr
 from annotator.api import security
 from annotator.api.security import authenticate, current_subject, get_authorizer
 from annotator.api.v1.endpoints import descriptors
-from annotator.api.v1.endpoints.descriptors import require_write, writable
+from annotator.api.v1.endpoints.descriptors import require_write
 from annotator.core.config import AnnotatorSettings, get_annotator_settings
 from annotator.state.store import AnnotatorStore
 from tests.films import write_films
@@ -47,63 +47,54 @@ TABLES = {"chunks": ["acme", "films", "chunks"], "documents": ["acme", "films", 
 PERSON = LakehouseCaller(subject="dex~olga", token=lambda: "olgas-own-token", admitted=frozenset({"lake"}))
 
 
-def _door(table: str) -> str:
-    return f"{CATALOG}/management/v1/table/acme%24films%24{table}/access/my-permissions"
+#: The lakehouse's one door for what a caller may do on many objects.
+DOOR = f"{CATALOG}/management/v1/access/my-permissions"
 
 
-def _may(write: bool) -> httpx.Response:
-    return httpx.Response(200, json={"object": "table:x", "subject": "dex~olga", "permissions": {"can_get_metadata": True, "can_write_data": write}})
+def _lets_write(may: Callable[[httpx.Request, str], bool]) -> Callable[[httpx.Request], httpx.Response]:
+    """The lakehouse's answer: each table asked about, by its catalog id and in the order asked, writable as ``may`` says
+    of the request and the table's own name."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked = json.loads(request.content)["items"]
+        assert all((item["kind"], item["relations"]) == ("table", ["can_write_data"]) for item in asked)
+        verdicts = [
+            {"kind": "table", "id": item["id"], "permissions": {"can_write_data": may(request, item["id"].removeprefix("acme$films$"))}} for item in asked
+        ]
+        return httpx.Response(200, json={"results": verdicts})
+
+    return answer
 
 
-@pytest.mark.parametrize(
-    "answer",
-    [
-        pytest.param(httpx.Response(403), id="not-described-to-them"),
-    ],
-)
 @pytest.mark.asyncio
-async def test_a_table_the_person_may_not_write_refuses_the_save_naming_it(answer: httpx.Response) -> None:
+async def test_a_table_the_person_may_not_write_refuses_the_save_naming_it_and_every_table_is_one_question() -> None:
     with lakehouse_router(assert_all_called=True) as lakehouse:
-        lakehouse.post(_door("chunks"), params={"delimiter": "$"}).mock(return_value=_may(True))
-        lakehouse.post(_door("documents"), params={"delimiter": "$"}).mock(return_value=answer)
+        door = lakehouse.post(DOOR, params={"delimiter": "$"}).mock(side_effect=_lets_write(lambda _, table: table == "chunks"))
 
         with pytest.raises(ForbiddenError, match="^you may read documents but not write it"):
             await require_write(None, LAKEHOUSE, TABLES, PERSON, PERSON.subject)
 
+        assert door.call_count == 1
+
 
 @pytest.mark.parametrize(
     "failure",
-    [pytest.param(httpx.ReadTimeout("no answer in time"), id="timeout"), pytest.param(httpx.Response(500), id="500")],
+    [
+        pytest.param(httpx.ReadTimeout("no answer in time"), id="timeout"),
+        pytest.param(httpx.Response(500), id="500"),
+        pytest.param(
+            httpx.Response(200, json={"results": [{"kind": "table", "id": "acme$films$chunks", "permissions": {"can_write_data": True}}]}),
+            id="a-table-left-out",
+        ),
+    ],
 )
 @pytest.mark.asyncio
 async def test_a_lakehouse_that_does_not_answer_refuses_the_save_as_unavailable(failure: httpx.Response | Exception) -> None:
-    with lakehouse_router(assert_all_called=False) as lakehouse:
-        lakehouse.post(_door("chunks"), params={"delimiter": "$"}).mock(side_effect=[failure])
+    with lakehouse_router(assert_all_called=True) as lakehouse:
+        lakehouse.post(DOOR, params={"delimiter": "$"}).mock(side_effect=[failure])
 
         with pytest.raises(ServiceUnavailableError):
             await require_write(None, LAKEHOUSE, TABLES, PERSON, PERSON.subject)
-
-
-@pytest.mark.asyncio
-async def test_the_tables_are_asked_about_together_and_each_answer_stays_its_own() -> None:
-    # Each ask is answered only once every other has arrived, so asking one at a time breaks the barrier.
-    tables = {name: ["acme", "films", name] for name in ("chunks", "documents", "topics", "frames")}
-    arrived = threading.Barrier(len(tables), timeout=10)
-
-    def answered(write: bool) -> Callable[[httpx.Request], httpx.Response]:
-        def answer(request: httpx.Request) -> httpx.Response:
-            arrived.wait()
-            return _may(write)
-
-        return answer
-
-    with lakehouse_router(assert_all_called=True) as lakehouse:
-        for name in tables:
-            lakehouse.post(_door(name), params={"delimiter": "$"}).mock(side_effect=answered(name != "topics"))
-
-        may = await writable(None, LAKEHOUSE, tables, PERSON, PERSON.subject)
-
-    assert may.tables == {"chunks": True, "documents": True, "topics": False, "frames": True}
 
 
 class _Hiding(lance.namespace.DirectoryNamespace):
@@ -188,10 +179,7 @@ def test_a_writer_of_the_tables_a_descriptor_names_saves_it_and_is_refused_one_n
     answers = {"search": "chunks", "search.key_fields": ["doc_id", "chunk_id"], "search.title": ["namn"], "scores": None}
     dataset = "lake~acme$films"
     with lakehouse_router(assert_all_called=False) as lakehouse:
-        routes = [
-            lakehouse.post(_door(table), params={"delimiter": "$"}).mock(return_value=_may(write))
-            for table, write in (("documents", True), ("chunks", True), ("chunk_frames", False))
-        ]
+        door = lakehouse.post(DOOR, params={"delimiter": "$"}).mock(side_effect=_lets_write(lambda _, table: table != "chunk_frames"))
 
         olga = lakehouse_door.as_(PERSON.subject)
         standing = olga.get(f"/descriptors/{dataset}").json()
@@ -210,8 +198,8 @@ def test_a_writer_of_the_tables_a_descriptor_names_saves_it_and_is_refused_one_n
         "you may read chunk_frames but not write it, and only someone who may write every table a descriptor names may set it",
     )
     assert (kept.status_code, kept.json()["answers"]) == (200, {**answers, "frames": None})
-    # Each table is asked of the lakehouse on the person's own token.
-    assert {route.calls.last.request.headers["authorization"] for route in routes} == {"Bearer dex~olga-own-token"}
+    # The lakehouse is asked on the person's own token.
+    assert {call.request.headers["authorization"] for call in door.calls} == {"Bearer dex~olga-own-token"}
 
 
 def test_a_record_naming_a_table_hidden_from_a_caller_is_none_of_theirs_and_its_setter_clears_it(lakehouse_door: _Door) -> None:
@@ -222,8 +210,7 @@ def test_a_record_naming_a_table_hidden_from_a_caller_is_none_of_theirs_and_its_
     answers = {"search": "chunks", "search.key_fields": ["doc_id", "chunk_id"], "search.title": ["namn"], "scores": None}
     lakehouse_door.views["dex~rex"].hidden = {"chunk_frames"}
     with lakehouse_router(assert_all_called=False) as lakehouse:
-        for table in ("documents", "chunks", "chunk_frames"):
-            lakehouse.post(_door(table), params={"delimiter": "$"}).mock(return_value=_may(True))
+        lakehouse.post(DOOR, params={"delimiter": "$"}).mock(side_effect=_lets_write(lambda *_: True))
         rex_before = (lakehouse_door.as_("dex~rex").get(f"/descriptors/{dataset}"), lakehouse_door.as_("dex~rex").delete(f"/descriptors/{dataset}"))
         set_ = lakehouse_door.as_(PERSON.subject).put(f"/descriptors/{dataset}", json={"answers": answers})
         rex_after = (lakehouse_door.as_("dex~rex").get(f"/descriptors/{dataset}"), lakehouse_door.as_("dex~rex").delete(f"/descriptors/{dataset}"))
@@ -255,10 +242,9 @@ def test_a_reader_who_may_write_nothing_is_answered_alike_whether_or_not_a_recor
         return [(r.status_code, r.content) for r in tries]
 
     with lakehouse_router(assert_all_called=False) as lakehouse:
-        for table in ("documents", "chunks", "chunk_frames"):
-            lakehouse.post(_door(table), params={"delimiter": "$"}).mock(
-                side_effect=lambda request: _may(not request.headers["authorization"].startswith("Bearer dex~rex"))
-            )
+        lakehouse.post(DOOR, params={"delimiter": "$"}).mock(
+            side_effect=_lets_write(lambda request, _: not request.headers["authorization"].startswith("Bearer dex~rex"))
+        )
         before = rex()
         set_ = lakehouse_door.as_(PERSON.subject).put(f"/descriptors/{dataset}", json={"answers": answers})
         after = rex()

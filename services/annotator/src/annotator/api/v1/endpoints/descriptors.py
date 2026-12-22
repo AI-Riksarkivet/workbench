@@ -8,8 +8,8 @@ for every reader of the dataset, each through their own opens (`workbench.lancek
 
 Who may write:
 
-- a lakehouse read as the person: the lakehouse, asked as them at its own door for each table
-  (``POST /management/v1/table/{id}/access/my-permissions``, `docs/rask/catalog-openapi.json`), ``can_write_data``;
+- a lakehouse read as the person: the lakehouse, asked as them at its own door about every table at once
+  (``POST /management/v1/access/my-permissions``, `docs/rask/catalog-openapi.json`), ``can_write_data``;
 - any source the workbench decides for (a lance-namespace catalog, a bare table, a lakehouse read as the workbench),
   whose data the workbench only reads: an administrator of an organisation its declared readers name
   (:func:`workbench_lets_describe`); with authorization off, which the settings allow only with sign-in off, everyone;
@@ -23,18 +23,15 @@ would never be.
 
 from __future__ import annotations
 
-import contextvars
 import json
 from collections.abc import Set as AbstractSet
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Final
-from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, Path
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from annotator.api.dependencies import StoreDep
@@ -65,9 +62,9 @@ router = APIRouter(prefix="/descriptors", tags=["descriptors"], dependencies=REC
 MAX_ANSWERS_BYTES: Final = 64 * 1024
 #: What the lakehouse names the permission to write a table's data (`docs/rask/catalog-openapi.json`, MyPermissionsResponse).
 CAN_WRITE_DATA: Final = "can_write_data"
-#: How many tables one check asks the lakehouse about at once, as a check of their versions and an open of them do
-#: (`workbench.lancekit.registry.VERSIONS_FAN_OUT`): one at a time, a round trip to the catalog a table.
-PERMISSIONS_FAN_OUT: Final = 4
+#: How many tables one question asks about: each is two of the pairs the lakehouse takes at once (the action, and whether
+#: the caller sees the table), 1,000 items at most (`docs/rask/catalog-openapi.json`, MyPermissionsBatchRequest).
+MOST_ASKED: Final = 200
 
 DatasetPath = Annotated[str, Path(min_length=1, max_length=512)]
 
@@ -87,45 +84,55 @@ class DescriptorAnswers(BaseModel):
         return answers
 
 
+class _Verdict(BaseModel):
+    """What the lakehouse lets the caller do with one table it was asked about (ObjectPermissions)."""
+
+    id: str
+    permissions: dict[str, bool]
+
+
+class _Verdicts(BaseModel):
+    """The lakehouse's answer, one verdict per table asked about, in the order asked (MyPermissionsBatchResponse)."""
+
+    results: list[_Verdict]
+
+
 def _lakehouse_refuses(source: RaskSource, caller: LakehouseCaller, tables: dict[str, list[str]]) -> list[str]:
     """The tables of ``tables`` (each by its catalog id) the lakehouse does not let ``caller`` write, asked as them, on
-    their own token, at the lakehouse's own door: ``POST /management/v1/table/<warehouse>$<namespace>$<table>/access/
-    my-permissions`` (`docs/rask/catalog-openapi.json`; the id written with the catalog's delimiter, as rask's own suite
-    asks it, `services/catalog/tests/test_a_maintainer_is_vended_no_read.py` at `3d3792aad`). A table it will not even
-    describe to them (401, 403, 404) is one they may not write; any other answer, or none in time, says nothing, and the
-    save is refused 503 rather than decided on a check that did not run."""
+    their own token, in one question at the lakehouse's own door (``POST /management/v1/access/my-permissions``,
+    `docs/rask/catalog-openapi.json`), which answers for the caller alone, in the order asked, and ``false`` alike for a
+    table they may not see and a name that holds none. Any other answer, or none in time, says nothing, and the save is
+    refused 503 rather than decided on a check that did not run."""
     if source.uri is None or caller.token is None:
         raise ServiceUnavailableError("the lakehouse cannot be asked who may write its tables")
-    uri, headers = source.uri.rstrip("/"), {"Authorization": f"Bearer {caller.token()}"}
-
-    def refuses(http: httpx.Client, table: str, table_id: list[str]) -> bool:
-        identifier = quote(source.delimiter.join(table_id), safe="")
-        try:
-            answer = request_within(
-                http,
-                "POST",
-                f"{uri}/management/v1/table/{identifier}/access/my-permissions",
-                seconds=CALL_TIMEOUT_S,
-                params={"delimiter": source.delimiter},
-                headers=headers,
-            )
-        except httpx.HTTPError as exc:
-            raise ServiceUnavailableError("the lakehouse did not answer who may write its tables") from exc
-        if answer.status_code in (401, 403, 404):
-            return True
-        if answer.status_code != 200:
-            raise ServiceUnavailableError(f"the lakehouse answered {answer.status_code} when asked who may write {table!r}")
-        return answer.json().get("permissions", {}).get(CAN_WRITE_DATA) is not True
-
-    # Each ask keeps the request's own context (its trace). The first failure ends the check: an ask not started is
-    # cancelled, one under way is waited for, so nothing of the check outlives it.
-    with httpx.Client(follow_redirects=False) as http, ThreadPoolExecutor(max_workers=PERMISSIONS_FAN_OUT, thread_name_prefix="permissions-ask") as asks:
-        asked = {table: asks.submit(contextvars.copy_context().run, refuses, http, table, table_id) for table, table_id in tables.items()}
-        try:
-            return [table for table, answer in asked.items() if answer.result()]
-        except BaseException:
-            asks.shutdown(wait=False, cancel_futures=True)
-            raise
+    names = list(tables)
+    refused: list[str] = []
+    with httpx.Client(follow_redirects=False) as http:
+        for start in range(0, len(names), MOST_ASKED):
+            asked = names[start : start + MOST_ASKED]
+            items = [{"kind": "table", "id": source.delimiter.join(tables[name]), "relations": [CAN_WRITE_DATA]} for name in asked]
+            try:
+                answer = request_within(
+                    http,
+                    "POST",
+                    f"{source.uri.rstrip('/')}/management/v1/access/my-permissions",
+                    seconds=CALL_TIMEOUT_S,
+                    params={"delimiter": source.delimiter},
+                    json={"items": items},
+                    headers={"Authorization": f"Bearer {caller.token()}"},
+                )
+            except httpx.HTTPError as exc:
+                raise ServiceUnavailableError("the lakehouse did not answer who may write its tables") from exc
+            if answer.status_code != 200:
+                raise ServiceUnavailableError(f"the lakehouse answered {answer.status_code} when asked who may write its tables")
+            try:
+                verdicts = _Verdicts.model_validate_json(answer.content).results
+            except ValidationError as exc:
+                raise ServiceUnavailableError("the lakehouse's answer on who may write its tables is not one it documents") from exc
+            if [verdict.id for verdict in verdicts] != [item["id"] for item in items]:
+                raise ServiceUnavailableError("the lakehouse did not answer about every table it was asked about")
+            refused += [name for name, verdict in zip(asked, verdicts, strict=True) if verdict.permissions.get(CAN_WRITE_DATA) is not True]
+    return refused
 
 
 async def workbench_lets_describe(authz: Authorizer, source: RaskSource | NamespaceSource | TablesSource, subject: str) -> bool:
