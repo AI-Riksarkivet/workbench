@@ -77,6 +77,7 @@ import { lakehouseCallsOf, readAsPerson } from './mock-lakehouse';
 import { SHAPES, shapeOf } from './providers';
 import { annotationsDoor, assistDoor } from './mock-annotations';
 import { viewsDoor } from './mock-views';
+import { schemaAnswer, type SchemaOf } from './mock-schema';
 import { png } from './png';
 import {
 	FILMS_ID,
@@ -588,9 +589,25 @@ const PLAIN_FACTS = {
 				arrow_type: c.arrow_type,
 				nullable: true,
 			})),
+			// Written in three appends and one row deleted since, its note index built before the last append: what the
+			// schema says of a table that is fragmented and an index behind it.
+			fragments: 3,
+			deleted_rows: 1,
 			indexes: [
-				{ name: 'note_idx', index_type: 'Inverted', columns: ['note'] },
-				{ name: 'embedding_idx', index_type: 'Vector', columns: ['embedding'] },
+				{
+					name: 'note_idx',
+					index_type: 'Inverted',
+					columns: ['note'],
+					indexed_rows: PLAIN_ROWS.length - 1,
+					unindexed_rows: 1,
+				},
+				{
+					name: 'embedding_idx',
+					index_type: 'Vector',
+					columns: ['embedding'],
+					indexed_rows: PLAIN_ROWS.length,
+					unindexed_rows: 0,
+				},
 			],
 		},
 	},
@@ -1995,6 +2012,51 @@ Bun.serve({
 				? arrow(plainAnswer([row], { total: 1, offset: 0, limit: 1 }, { detail: true }))
 				: json({ detail: 'no such row' }, 404);
 		}
+		if (
+			plainRows &&
+			req.method === 'GET' &&
+			plainRows[3] === undefined &&
+			decodeURIComponent(plainRows[1] ?? '') === 'lake~acme$letters' &&
+			decodeURIComponent(plainRows[2] ?? '') === 'documents'
+		) {
+			// The letters' documents as plain rows, which the Schema panel opens: each column text, as their facts say.
+			ok(200);
+			const info = DATASETS['lake~acme$letters'].tables.documents;
+			const columns = info.columns.map((c) => column(c.name, c.arrow_type, 'text'));
+			return arrow(
+				answerBytes(
+					tableOf(
+						DOCS.map(({ doc_id, title, collection, mime }, at) => ({
+							_rowid: BigInt(at),
+							doc_id,
+							title,
+							collection,
+							mime,
+						})),
+						{
+							columns: ['_rowid', ...columns.map((c) => c.name)],
+							types: Object.fromEntries([
+								['_rowid', new Uint64()],
+								...columns.map((c) => [c.name, new Utf8()]),
+							]),
+							metadata: {
+								page: JSON.stringify({
+									table: info.name,
+									qualified: `lake~acme$letters$${info.name}`,
+									version: info.version,
+									committed_at: info.committed_at,
+									columns,
+									total: DOCS.length,
+									offset: 0,
+									limit: 50,
+									unread: [],
+								}),
+							},
+						},
+					),
+				),
+			);
+		}
 		if (plainRows && req.method === 'GET' && decodeURIComponent(plainRows[1] ?? '') === FILMS_ID) {
 			const name = decodeURIComponent(plainRows[2] ?? '');
 			const info = name in FILMS_TABLES ? FILMS_TABLES[name as keyof typeof FILMS_TABLES] : null;
@@ -2074,6 +2136,66 @@ Bun.serve({
 				return json(part === 'check' ? tree.diagnostics : tree);
 			}
 			return arrow(plainAtlas(params));
+		}
+		const schema = /^\/api\/datasets\/([^/]+)\/schema$/.exec(url.pathname);
+		if (schema && req.method === 'GET') {
+			const id = decodeURIComponent(schema[1] ?? '');
+			const named = versionsNamed(url);
+			/** `tables` at the versions the read names (its page's), else at those the reader's open holds. */
+			const at = <T extends TableAt>(tables: Record<string, T>): Record<string, T> =>
+				named.size > 0
+					? Object.fromEntries(
+							Object.entries(tables).map(([name, info]) => [name, { ...info, ...named.get(name) }]),
+						)
+					: heldTables(who.sub, id, tables, false);
+			if (id === PLAIN_ID) {
+				ok(200);
+				return json(
+					schemaAnswer({
+						...PLAIN_FACTS,
+						tables: at(PLAIN_FACTS.tables),
+						declared: null,
+						declaredBy: null,
+					}),
+				);
+			}
+			if (id === FILMS_ID) {
+				const described = viewerRecord(who.sub, url);
+				ok(200);
+				return json(
+					schemaAnswer({
+						id,
+						source: 'lake',
+						kind: 'rask',
+						tables: at(FILMS_TABLES),
+						declared: described ? (filmsDeclared(described) as SchemaOf['declared']) : null,
+						declaredBy: described ? 'person' : null,
+						setBy: described?.set_by,
+						setAt: described?.set_at,
+						suggestion: described ? null : suggestionOf(who.sub, id, url),
+					}),
+				);
+			}
+			if (!isDataset(id)) {
+				ok(404);
+				return json({ detail: `unknown dataset ${id}` }, 404);
+			}
+			const gone = goneOf(who.sub, id, url);
+			if (gone) {
+				ok(410);
+				return gone;
+			}
+			ok(200);
+			return json(
+				schemaAnswer({
+					id,
+					source: 'lake',
+					kind: 'rask',
+					tables: at(DATASETS[id].tables),
+					declared: DATASETS[id].declared,
+					declaredBy: 'stamp',
+				}),
+			);
 		}
 		const suggestion = /^\/api\/datasets\/([^/]+)\/descriptor\/suggestion$/.exec(url.pathname);
 		if (suggestion && req.method === 'GET') {

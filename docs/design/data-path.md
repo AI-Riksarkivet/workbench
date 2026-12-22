@@ -369,8 +369,8 @@ Common rules:
 | `POST /api/graph/cypher` | one stream, the engine's answer as it is; `built` and `error` in the metadata (an invalid query, a write, a query past its deadline: no columns) |
 | `GET /api/datasets/{id}/tables/{t}/graph` | two parts, `nodes` (`id`, `name`, `type`, `mentions`, `rows`, `first`, `labelled_by`) and `edges` (`source`, `target`, `description`); `diagnostics` (JSON) on `nodes` |
 
-Unchanged, because each is a control answer or already Arrow from its table: the atlas's points and status, a plain
-table's atlas, profile and checks, the derived tree and topics (a hierarchy, not rows), a chunk's alignments (one cell's
+Unchanged, because each is a control answer or already Arrow from its table: the atlas's points and status, a dataset's
+schema (`GET /api/datasets/{id}/schema`, §6), a plain table's atlas, profile and checks, the derived tree and topics (a hierarchy, not rows), a chunk's alignments (one cell's
 word timings), and a task's labels. Two answers are computed rather than read, and their columns are typed as the panel
 reads them: a plain table's graph (its nodes are keys the builder makes, `i:1` and `s:1`, with counts over a sample) and
 the waveform.
@@ -577,11 +577,42 @@ row open and the set-ups the reader had. That an open is a Refresh's is said by 
 from the versions: a dataset opened again from its link, at newer versions or not, opens as a dataset opens. A plain table's reads of its rows and views (rows, a row, a set-up and a
 node's rows) each name the version of the page's facts (`version=`), so they read it until Refresh.
 
+**A dataset's schema is the facts its open holds** (WB-220). `GET /api/datasets/{id}/schema` (`viewer.services.schema`)
+answers, per table, its version and commit time, its rows, fragments and deleted rows, its fields (Arrow type,
+nullability, a vector's dimension, a blob, text), its unenforced primary key, and each index with its kind, columns and
+the rows it covers and does not; then the roles and connections of the description that applies, who declared it (the
+deployment's file, the pipeline's stamp, or a person by their principal, and when), the tables with neither, and the
+tables the caller may not read or that cannot be opened, each with why. Every fact is the manifest's, read into the
+table's facts (`introspect.TableInfo`) when the dataset opens, or at a version a read names (`at=`, held per table
+version like every version's facts): a fragment's physical rows and its deletion file's count are the manifest's own
+(`lance_docs/lance/format/table/index.md` § Fragments, § Deletion Files), and an index's coverage is its segments'
+`fragment_bitmap` (`lance_docs/lance/format/index/index.md` § Loading an index) against them, which is Lance's
+`num_indexed_rows` and `num_unindexed_rows` (`lance_docs/lance/guide/indexing.md` § Inspect Indexes and Index Coverage).
+`stats.index_stats` is not called: it answers the same two numbers and reads every segment's index files for its other
+details (measured 2026-12-21 on pylance 15.0.0: 2 to 7 reads and up to 277 KB an index, 14 reads and 305 KB for a
+table's four) and fails where one cannot be read, while the count from the manifest matched it in every case measured
+(rows appended after the index, deletions inside and outside its fragments, a delta segment, a fragment wholly deleted,
+compaction). Walking the fragments reads nothing (`io_stats_incremental`): 3 ms for 1,000 fragments, 30 ms for 10,000,
+176 ms for 50,000 (55 ms the open of that table). So the read takes no row and no index file: a copy of a catalog with
+every data, deletion and index file removed answers it the same
+(`services/viewer/tests/test_a_datasets_schema_is_read_from_its_tables_metadata_alone.py`, which holds each fact here). On a lakehouse it asks the catalog nothing
+past the dataset's open, which every door makes (measured on the suite's stand-in: the first read opening a four-table
+dataset made the open's 9 calls, a ListTables and a DescribeTable and ListTableVersions a table; every read after it,
+at the versions held or at the page's, made none and answered in 1.5 ms, the median of 200). So it needs no deadline or
+fan-out of its own, unlike the versions check, which asks the catalog per table. A dataset with no description it can
+use answers the suggestion's roles and connections (`suggestion.suggest`, made with no sample: a sample only tells a
+blob's media kind and a column of word alignments, neither a table's role nor a connection), only where exactly one
+candidate fits, each marked suggested. Bounded: 64 tables in full (`TABLES`, what one read may name versions of), those
+with a role or a connection first, the rest named in `tables_cut`; 128 fields a table (`FIELDS`), its role, key and
+indexed columns kept first, the rest counted in `fields_cut`; as many indexes (`indexes_cut`); an Arrow type cut at 256
+characters. Not kept in the answer budget: it is built from facts the registry keeps per table version, in memory, so
+keeping it would spend the budget on an answer that costs nothing to make again.
+
 **A described dataset's reads name the versions its page opened at** (WB-234). Every door of the viewer and of search
 that reads a dataset takes the versions of its tables, one `at=<table>@<version>@<commit time>` each
 (`workbench.lancekit.read_at`):
 search, documents and a document, chunks, rows, diarization, the atlas's status, manifest, sample, chunks and rows, the
-graph and its console, topics, the description and its suggestion, signed media links, and a document's waveform and
+graph and its console, topics, the description and its suggestion, the schema, signed media links, and a document's waveform and
 spectrogram, whose cell `derive` reads back through a link signed at that version. The app names them on every read of
 the dataset its page shows (`#lib/api/reading.ts`, applied by `serviceUrl`; the descriptor read names its facts'
 versions), so each panel reads each table at the version the page opened at until the status bar's Refresh, and a

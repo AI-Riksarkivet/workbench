@@ -48,6 +48,7 @@
 	import ResultsPanel from './panels/ResultsPanel.svelte';
 	import RowPanel from './panels/RowPanel.svelte';
 	import RowsPanel from './panels/RowsPanel.svelte';
+	import SchemaPanel from './panels/SchemaPanel.svelte';
 	import TreePanel from './panels/TreePanel.svelte';
 	import UnavailablePanel from './panels/UnavailablePanel.svelte';
 	import {
@@ -70,7 +71,7 @@
 	import { keepPlaces } from './panel-place.ts';
 
 	/**
-	 * `kind`: what the dataset holds, which the inspector's tabs and width are fitted to. `plain`: it carries no workbench
+	 * `dataset`: its id, which its schema is read by. `kind`: what the dataset holds, which the inspector's tabs and width are fitted to. `plain`: it carries no workbench
 	 * descriptor, so its results are the plain table's rows (`#lib/plain/plain.svelte.ts`), and its Atlas, Graph and Tree are the
 	 * person's to set up from the table's columns: the menu offers one not yet set up as "Set up…".
 	 * `gates`: which panels the dataset can feed (`pane-capabilities`); one it cannot is listed in the menu
@@ -85,6 +86,7 @@
 		layout = $bindable(),
 		home = $bindable(null),
 		place = $bindable(null),
+		dataset,
 		kind,
 		gates,
 		describe = null,
@@ -93,6 +95,7 @@
 		layout: LayoutConfig;
 		home?: LayoutConfig | null;
 		place?: LayoutConfig | null;
+		dataset: string;
 		kind: DatasetKind;
 		gates: PanelGates;
 		describe?: { title: string; unavailable: string | null } | null;
@@ -198,6 +201,7 @@
 		['atlas', { title: titleOf('atlas'), snippet: atlas, tabControls: [closeTab] }],
 		['graph', { title: titleOf('graph'), snippet: graph, tabControls: [closeTab] }],
 		['tree', { title: titleOf('tree'), snippet: tree, tabControls: [closeTab] }],
+		['schema', { title: titleOf('schema'), snippet: schema, tabControls: [closeTab] }],
 	]);
 
 	function popOutPanel(id: Id): void {
@@ -264,6 +268,12 @@
 		{:else}
 			<TreePanel />
 		{/if}
+	</div>
+{/snippet}
+
+{#snippet schema()}
+	<div class="dock-panel" tabindex="-1" data-dock-panel="schema" {@attach hiddenUntilStyled}>
+		<SchemaPanel {dataset} {plain} />
 	</div>
 {/snippet}
 

@@ -58,6 +58,8 @@ test('the dock is the one way to every view: its menu opens a panel, and lists o
 	await expect(page.getByRole('menuitem').last()).toHaveAccessibleName('Description');
 	await expect(page.getByRole('menuitem', { name: /Send/ })).toHaveCount(0);
 	await page.keyboard.press('ArrowUp');
+	await expect(page.getByRole('menuitem', { name: 'Schema', exact: true })).toBeFocused();
+	await page.keyboard.press('ArrowUp');
 	const tree = page.getByRole('menuitem', { name: 'Tree', exact: true });
 	await expect(tree).toBeFocused();
 	await expect(tree).toHaveAttribute('aria-disabled', 'true');

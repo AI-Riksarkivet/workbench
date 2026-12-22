@@ -104,7 +104,7 @@
 			// Explore and Annotate are two halves of one app (ADR 0002), kept apart by this rule: each half imports the shared
 			// modules and never the other half, and a shared module imports neither. An override replaces this rule's options
 			// for the files it names rather than adding to them, so each one below repeats the Arrow and typegpu restrictions.
-			//   Explore:  #lib/explore, dock, atlas, graph, plain, topics, describe; routes/datasets.
+			//   Explore:  #lib/explore, dock, atlas, graph, plain, topics, describe, schema; routes/datasets.
 			//   Annotate: #lib/canvas, #lib/projects; routes/projects.
 			//   Shared:   the rest of app/: #lib/api, media, gpu, shell, identity and the modules at #lib's top (nav.ts among
 			//             them), the other route files (the landing, the error page, sign-in), the app's files outside src/lib
@@ -150,12 +150,12 @@
 								"message": "Code outside src/routes imports nothing from src/routes: a page imports the modules, never the reverse"
 							},
 							{
-								"regex": "^[#$]lib/(explore|dock|atlas|graph|plain|topics|describe)(/|$)",
-								"message": "A shared module imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe): Explore imports it, never the reverse"
+								"regex": "^[#$]lib/(explore|dock|atlas|graph|plain|topics|describe|schema)(/|$)",
+								"message": "A shared module imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe, schema): Explore imports it, never the reverse"
 							},
 							{
-								"regex": "^\\.{1,2}/(.*/)?(explore|dock|atlas|graph|plain|topics|describe|datasets)/",
-								"message": "A shared module imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe): Explore imports it, never the reverse"
+								"regex": "^\\.{1,2}/(.*/)?(explore|dock|atlas|graph|plain|topics|describe|schema|datasets)/",
+								"message": "A shared module imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe, schema): Explore imports it, never the reverse"
 							},
 							{
 								"regex": "^[#$]lib/(canvas|projects)(/|$)",
@@ -172,7 +172,7 @@
 		},
 		{
 			// Explore imports no Annotate code.
-			"files": ["app/src/lib/explore/**", "app/src/lib/dock/**", "app/src/lib/atlas/**", "app/src/lib/graph/**", "app/src/lib/plain/**", "app/src/lib/topics/**", "app/src/lib/describe/**", "app/src/routes/datasets/**"],
+			"files": ["app/src/lib/explore/**", "app/src/lib/dock/**", "app/src/lib/atlas/**", "app/src/lib/graph/**", "app/src/lib/plain/**", "app/src/lib/topics/**", "app/src/lib/describe/**", "app/src/lib/schema/**", "app/src/routes/datasets/**"],
 			"rules": {
 				"no-restricted-imports": [
 					"error",
@@ -258,12 +258,12 @@
 								"message": "Code outside src/routes imports nothing from src/routes: a page imports the modules, never the reverse"
 							},
 							{
-								"regex": "^[#$]lib/(explore|dock|atlas|graph|plain|topics|describe)(/|$)",
-								"message": "Annotate imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe, routes/datasets): what both halves use belongs in a shared module"
+								"regex": "^[#$]lib/(explore|dock|atlas|graph|plain|topics|describe|schema)(/|$)",
+								"message": "Annotate imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe, schema, routes/datasets): what both halves use belongs in a shared module"
 							},
 							{
-								"regex": "^\\.{1,2}/(.*/)?(explore|dock|atlas|graph|plain|topics|describe|datasets)/",
-								"message": "Annotate imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe, routes/datasets): what both halves use belongs in a shared module"
+								"regex": "^\\.{1,2}/(.*/)?(explore|dock|atlas|graph|plain|topics|describe|schema|datasets)/",
+								"message": "Annotate imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe, schema, routes/datasets): what both halves use belongs in a shared module"
 							}
 						]
 					}
@@ -355,12 +355,12 @@
 								"message": "Code outside src/routes imports nothing from src/routes: a page imports the modules, never the reverse"
 							},
 							{
-								"regex": "^[#$]lib/(explore|dock|atlas|graph|plain|topics|describe)(/|$)",
-								"message": "A shared module imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe): Explore imports it, never the reverse"
+								"regex": "^[#$]lib/(explore|dock|atlas|graph|plain|topics|describe|schema)(/|$)",
+								"message": "A shared module imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe, schema): Explore imports it, never the reverse"
 							},
 							{
-								"regex": "^\\.{1,2}/(.*/)?(explore|dock|atlas|graph|plain|topics|describe|datasets)/",
-								"message": "A shared module imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe): Explore imports it, never the reverse"
+								"regex": "^\\.{1,2}/(.*/)?(explore|dock|atlas|graph|plain|topics|describe|schema|datasets)/",
+								"message": "A shared module imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe, schema): Explore imports it, never the reverse"
 							},
 							{
 								"regex": "^[#$]lib/(canvas|projects)(/|$)",
@@ -417,12 +417,12 @@
 								"message": "Code outside src/routes imports nothing from src/routes: a page imports the modules, never the reverse"
 							},
 							{
-								"regex": "^[#$]lib/(explore|dock|atlas|graph|plain|topics|describe)(/|$)",
-								"message": "A shared module imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe): Explore imports it, never the reverse"
+								"regex": "^[#$]lib/(explore|dock|atlas|graph|plain|topics|describe|schema)(/|$)",
+								"message": "A shared module imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe, schema): Explore imports it, never the reverse"
 							},
 							{
-								"regex": "^\\.{1,2}/(.*/)?(explore|dock|atlas|graph|plain|topics|describe|datasets)/",
-								"message": "A shared module imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe): Explore imports it, never the reverse"
+								"regex": "^\\.{1,2}/(.*/)?(explore|dock|atlas|graph|plain|topics|describe|schema|datasets)/",
+								"message": "A shared module imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe, schema): Explore imports it, never the reverse"
 							},
 							{
 								"regex": "^[#$]lib/(canvas|projects)(/|$)",
@@ -485,6 +485,7 @@
 				"app/src/lib/atlas/**",
 				"app/src/lib/graph/**",
 				"app/src/lib/topics/**",
+				"app/src/lib/schema/**",
 				"app/src/lib/plain/**",
 				"app/src/lib/media/**",
 				"app/src/lib/gpu/**",

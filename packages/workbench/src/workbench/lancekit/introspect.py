@@ -6,6 +6,12 @@ from ``ds.describe_indices()``, with the language a full-text index tokenizes in
 by. A table's unenforced primary key is its fields' ``lance-schema:unenforced-primary-key`` metadata
 (`lance_docs/lance/format/table/index.md` § Unenforced Primary Key). Which tables a dataset has is the catalog's answer
 (ListTables), read by the registry. No corpus knowledge lives here.
+
+A table's fragments, its deleted rows and how many rows each index covers are the manifest's own facts too, read with no
+object fetched (:func:`_coverage`): each fragment records its physical rows and its deletion file's count
+(`lance_docs/lance/format/table/index.md` § Fragments, § Deletion Files), and each index segment the fragments it covers
+(``fragment_bitmap``, `lance_docs/lance/format/index/index.md` § Loading an index), which is how Lance itself tells
+indexed rows from unindexed ones (`lance_docs/lance/guide/indexing.md` § Inspect Indexes and Index Coverage).
 """
 
 from __future__ import annotations
@@ -105,6 +111,11 @@ class IndexInfo(BaseModel):
     language: str | None = None
     #: The distance a vector index ranks by (``cosine``, ``l2``, ``dot``), as the index states it.
     metric: str | None = None
+    #: The table's live rows in the fragments the index covers, and in those it does not: rows appended since the index
+    #: was built or last optimized, which a search reads unindexed (`lance_docs/lance/guide/indexing.md` § Maintain
+    #: Indexes after Appends). Lance's ``num_indexed_rows`` and ``num_unindexed_rows``, read from the manifest (:func:`_coverage`).
+    indexed_rows: int
+    unindexed_rows: int
 
 
 class TableInfo(BaseModel):
@@ -115,6 +126,9 @@ class TableInfo(BaseModel):
     committed_at: AwareDatetime
     columns: list[ColumnInfo]
     indexes: list[IndexInfo]
+    #: The fragments the version holds, and the rows its deletion files delete, which ``row_count`` does not count.
+    fragments: int
+    deleted_rows: int
     #: The columns of the table's unenforced primary key, in key order; empty for a table created with none.
     primary_key: list[str] = []
     #: A vector column's source column, as LanceDB's ``embedding_functions`` schema key names it: a hint a writer may
@@ -182,16 +196,45 @@ def _embedding_sources(schema: pa.Schema) -> dict[str, str]:
     return {e.vector_column: e.source_column for e in found if {e.vector_column, e.source_column} <= names}
 
 
-def _index_info(ix: IndexDescription) -> IndexInfo:
+def _index_info(ix: IndexDescription, live: dict[int, int]) -> IndexInfo:
     details = ix.details if isinstance(ix.details, dict) else {}
     language, metric = details.get("language"), details.get("metric_type")
+    indexed, unindexed = _coverage(ix, live)
     return IndexInfo(
         name=ix.name,
         index_type=_index_type(ix.type_url),
         columns=list(ix.field_names),
         language=language if isinstance(language, str) else None,
         metric=metric.lower() if isinstance(metric, str) else None,
+        indexed_rows=indexed,
+        unindexed_rows=unindexed,
     )
+
+
+def _fragments(ds: lance.LanceDataset) -> tuple[dict[int, int], int]:
+    """Each fragment's live rows, by its id, and the rows deleted in all: a fragment's physical rows less those its
+    deletion file deletes, both counts the manifest records (`lance_docs/lance/format/table/index.md` § Fragments: "the total row count including deleted rows
+    in its physical rows field"; § Deletion Files), so no data or deletion file is read. Measured 2026-12-21 on pylance
+    15.0.0 (``io_stats_incremental``): 0 reads at any size, 3.0 ms for 1,000 fragments, 30 ms for 10,000 and 176 ms for
+    50,000, beside 55 ms for the open of that last one."""
+    metadata = [f.metadata for f in ds.get_fragments()]
+    return {m.id: m.physical_rows - m.num_deletions for m in metadata}, sum(m.num_deletions for m in metadata)
+
+
+def _coverage(ix: IndexDescription, live: dict[int, int]) -> tuple[int, int]:
+    """The live rows of the fragments ``ix``'s segments cover (their ``fragment_bitmap``), and of those they do not.
+
+    Lance's ``stats.index_stats`` answers the same two numbers and also reads every segment's index files for the
+    details it adds (a B-tree's pages, a full-text index's token counts, a vector index's partitions): measured
+    2026-12-21 on pylance 15.0.0, 2 to 7 reads and up to 277 KB an index, 14 reads and 305 KB for a table's four; and it
+    fails where an index file cannot be read. Counted here from the manifest alone, it matched ``index_stats`` in every
+    case measured that day: rows appended after the index, rows deleted inside and outside the indexed fragments, a delta
+    segment ``optimize_indices`` added, a fragment wholly deleted, and a table compacted since."""
+    covered: set[int] = set()
+    for segment in ix.segments:
+        covered.update(segment.fragment_ids)
+    indexed = sum(rows for fragment, rows in live.items() if fragment in covered)
+    return indexed, sum(live.values()) - indexed
 
 
 def _index_type(type_url: str) -> str:
@@ -206,13 +249,16 @@ def _index_type(type_url: str) -> str:
 def dataset_info(ds: lance.LanceDataset, name: str) -> TableInfo:
     """Introspect one already-opened Lance table, however it was opened (a URI, or a namespace on a vended credential)."""
     schema = ds.schema
+    live, deleted = _fragments(ds)
     return TableInfo(
         name=name,
         row_count=ds.count_rows(),
         version=ds.version,
         committed_at=committed_at(ds),
+        fragments=len(live),
+        deleted_rows=deleted,
         columns=[_column_info(f) for f in schema],
-        indexes=[_index_info(ix) for ix in ds.describe_indices()],
+        indexes=[_index_info(ix, live) for ix in ds.describe_indices()],
         primary_key=_primary_key(schema),
         embedding_sources=_embedding_sources(schema),
     )

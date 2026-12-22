@@ -120,6 +120,7 @@ def record(root: Path, store: Mapping[str, str], cluster: ServiceAccountIssuer) 
             assert isinstance(tables, dict), f"{dataset}: no tables in its facts"
             version = f"{tables[table]['version']}@{tables[table]['committed_at']}"
             here = f"{base}/tables/{table}"
+            ask(f"{base}/schema", {})
             ask(f"{here}/rows", {"offset": "0", "limit": "50", "version": version})
             ask(f"{here}/profile", {"version": version})
             for read, setup in setups.items():

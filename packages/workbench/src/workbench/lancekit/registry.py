@@ -1332,6 +1332,7 @@ def load_dataset_descriptor(
     record_revision: int | None = None
     person_answers: dict[str, Any] | None = None
     person_tables: dict[str, str | None] = {}
+    person: PersonDescriptor | None = None
     if declared is None and not stamp_found and not override.exists() and not transient and records is not None:
         try:
             record = records.read(dataset_id)
@@ -1356,6 +1357,7 @@ def load_dataset_descriptor(
                 declared_by = DeclaredBy.PERSON if declared is not None else None
                 person_answers = record.answers if declared is not None else None
                 person_tables = record.tables if declared is not None else {}
+                person = record if declared is not None else None
     if declared is None:
         declared_by = None
     if callers_answer:
@@ -1377,6 +1379,8 @@ def load_dataset_descriptor(
         listing_truncated=listed.truncated,
         person_answers=person_answers,
         person_tables=person_tables,
+        person_set_by=person.set_by if person else None,
+        person_set_at=person.set_at if person else None,
     )
 
 

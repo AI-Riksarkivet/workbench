@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * One dataset: a dock of the workbench's panels over it (Results, Player, Row, Atlas, Graph, Tree), which the
+	 * One dataset: a dock of the workbench's panels over it (Results, Player, Row, Atlas, Graph, Tree, Schema), which the
 	 * sidebar lists (`dockRail`); its saved views are the picker the header shows beside its name (`ViewPicker`, through
 	 * `headerPart`), which says what an act on a view did; what kept one from happening, and what a view or a link
 	 * could not bring back, is said in the page's notice lines. The arrangement is the dataset's: restored once, autosaved after every change,
@@ -643,6 +643,7 @@
 				bind:layout
 				bind:home
 				bind:place
+				dataset={id}
 				{kind}
 				{gates}
 				describe={describeItem}

@@ -9,6 +9,7 @@ import {
 	MonitorPlay,
 	TableProperties,
 	Waypoints,
+	Workflow,
 } from '@lucide/svelte';
 import type { IconComponent } from '#lib/shell/nav-config.ts';
 import type { PanelId } from './layout.ts';
@@ -20,4 +21,5 @@ export const PANEL_ICONS: Readonly<Record<PanelId, IconComponent>> = {
 	atlas: MapIcon,
 	graph: Waypoints,
 	tree: ListTree,
+	schema: Workflow,
 };

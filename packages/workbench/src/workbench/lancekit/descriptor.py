@@ -16,6 +16,7 @@ FixedSizeList column with the declared dimension.
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 
@@ -307,6 +308,9 @@ class DatasetDescriptor(BaseModel):
     person_answers: dict[str, Any] | None = Field(default=None, exclude=True)
     #: The identity each table it names had when that person set it (`workbench.descriptors.PersonDescriptor.tables`).
     person_tables: dict[str, str | None] = Field(default_factory=dict, exclude=True)
+    #: Who set the record that declared the roles, as their principal, and when, when a person's did.
+    person_set_by: str | None = Field(default=None, exclude=True)
+    person_set_at: datetime | None = Field(default=None, exclude=True)
 
     def capability_available(self, name: str) -> bool:
         if self.declared is None:

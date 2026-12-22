@@ -19,7 +19,11 @@ def _dataset(fields: dict[str, str]) -> tuple[Declared, dict[str, TableInfo]]:
     """A dataset whose rows table carries `fields` (name -> arrow type), its identity in that order."""
     columns = [ColumnInfo(name=name, arrow_type=arrow_type, nullable=False) for name, arrow_type in fields.items()]
     declared = Declared.model_validate({"identity": {"key_fields": list(fields)}, "search": {"row_table": "rows"}})
-    return declared, {"rows": TableInfo(name="rows", row_count=1, version=1, committed_at=datetime(2026, 12, 21, tzinfo=UTC), columns=columns, indexes=[])}
+    return declared, {
+        "rows": TableInfo(
+            name="rows", row_count=1, version=1, committed_at=datetime(2026, 12, 21, tzinfo=UTC), fragments=1, deleted_rows=0, columns=columns, indexes=[]
+        )
+    }
 
 
 @pytest.mark.parametrize(

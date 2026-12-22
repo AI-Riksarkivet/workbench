@@ -143,7 +143,7 @@ export function itemsHaveMedia(view: MediaCapabilities): boolean {
  * the names the viewer itself reads: `graph` is the capability its graph door looks up, `topics` the one its
  * topics door looks up, and the atlas gates on the declared spaces its atlas door draws.
  */
-export type DockPanel = 'results' | 'player' | 'row' | 'atlas' | 'graph' | 'tree';
+export type DockPanel = 'results' | 'player' | 'row' | 'atlas' | 'graph' | 'tree' | 'schema';
 
 /** A panel's gate: null when the dataset can feed it, else why not. */
 export type PanelGates = Readonly<Record<DockPanel, string | null>>;
@@ -254,7 +254,7 @@ export function panelGates(
 	if (plain) {
 		const player =
 			'nothing describes this table’s media to a player, and Row shows a row’s own pictures and sound';
-		return { results: null, player, row: null, ...plainGates(columns, limits) };
+		return { results: null, player, row: null, schema: null, ...plainGates(columns, limits) };
 	}
 	if (view === null) {
 		const reading = 'the dataset is still being read';
@@ -265,6 +265,7 @@ export function panelGates(
 			atlas: reading,
 			graph: reading,
 			tree: reading,
+			schema: null,
 		};
 	}
 	const atlas =
@@ -284,6 +285,8 @@ export function panelGates(
 		// The schema, not whether the hierarchy has been computed: a declared tree that is not built yet
 		// opens, and its panel says none has been written.
 		tree: view.hasCapability('topics') ? null : 'this dataset declares no topic hierarchy',
+		// Read from the tables' own metadata, which every dataset has.
+		schema: null,
 	};
 }
 

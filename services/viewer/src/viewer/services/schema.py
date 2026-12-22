@@ -1,0 +1,408 @@
+"""A dataset's schema: each table's version, rows, fields, key and indexes, the roles its description gives each, and how
+the tables connect (`GET /api/datasets/{id}/schema`, the Schema panel's one read).
+
+Built from the facts the caller's open of the dataset already holds (`workbench.lancekit.introspect.TableInfo`, read
+from each table's manifest at its open, or at the versions a read names, `workbench.lancekit.registry.PinnedHandle`), so
+it reads no row, fetches nothing a table's open did not, and asks the catalog nothing beyond the dataset's open every door
+makes. Every fact is the manifest's: a field's Arrow type and nullability (the schema), the unenforced primary key (its
+fields' metadata), each index with its columns (the index section) and the rows it covers and does not (its segments'
+fragment bitmaps against the fragments' row and deletion counts), the fragments and the rows deleted.
+
+The roles and connections are those of the description that applies (the deployment's file, the pipeline's stamp, or a
+person's record, in the registry's order): which table holds the documents and which the items, which column of each
+plays what, and which columns of one table name rows of another (a row's document key, a role table's key of an item,
+a graph's entity and clip ids, as the capabilities' contracts name them, `workbench.lancekit.capability_tables`). A
+dataset with no description it can use answers the suggestion's (`workbench.lancekit.suggestion.suggest`), each marked
+suggested, and only where exactly one candidate fits: what a person is asked to pick is no claim. The suggestion is
+made here with no sample: its tables and connections follow from names, types and indexes alone (a sample only says
+which kind of media a blob holds, or whether a text column holds word alignments), so this read samples nothing.
+
+Not kept in the answer budget, unlike a data answer: it is built in memory from facts the registry already keeps per
+table version, so keeping it would spend the budget on an answer that costs nothing to make again.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from datetime import datetime
+from enum import StrEnum
+from typing import Final
+
+from pydantic import AwareDatetime, BaseModel, Field
+
+from workbench.lancekit import capability_tables as contract
+from workbench.lancekit.descriptor import DatasetDescriptor, Declared, DeclaredBy
+from workbench.lancekit.introspect import ColumnInfo, IndexInfo, TableInfo
+from workbench.lancekit.keys import FRAME_INDEX_COLUMN
+from workbench.lancekit.read_at import MOST_TABLES
+from workbench.lancekit.suggestion import ChoiceState, DescriptorSuggestion, suggest
+
+
+#: The most tables answered in full: as many as one read may name versions of (`read_at.MOST_TABLES`), so every table
+#: the panel draws can be read at its version; the rest are named in ``tables_cut``. A dataset's tables are a handful
+#: (the demo's page corpus has eight).
+TABLES: Final = MOST_TABLES
+#: The most fields answered of one table: the panel's card folds past 12, and a table of thousands of columns answers
+#: its role, key and indexed columns first, then the rest in schema order; ``fields_cut`` says how many were left out.
+FIELDS: Final = 128
+#: The most indexes answered of one table (Lance bounds none), as many as fields; ``indexes_cut`` counts the rest.
+INDEXES: Final = FIELDS
+#: An Arrow type longer than this (a deep struct's) is cut to it, ending in an ellipsis: a card shows a type, and a
+#: struct of a thousand children is no type a person reads.
+TYPE_CHARS: Final = 256
+
+
+class Role(StrEnum):
+    """What a table holds, as a description names it."""
+
+    DOCUMENTS = "documents"
+    #: The rows a search lists: the dataset's items.
+    ITEMS = "items"
+    #: A searchable vector column kept in a table of its own, beside the items.
+    VECTORS = "vectors"
+    ATLAS = "atlas"
+    FRAMES = "frames"
+    #: Speaker turns (the ``diarization`` capability).
+    TURNS = "turns"
+    TOPICS = "topics"
+    ENTITIES = "entities"
+    RELATIONSHIPS = "relationships"
+    MENTIONS = "mentions"
+    #: The knowledge graph's chunks, the clips an entity is mentioned in.
+    CLIPS = "clips"
+    SCORES = "scores"
+    EMBEDDINGS = "embeddings"
+
+
+class Played(BaseModel):
+    """One role a table plays, and what each of its columns named in it does there (``key``, ``media``, ``full_text``,
+    ...): each column named is one the table holds."""
+
+    role: Role
+    #: The search's or the atlas space's name, for a role a description may declare several of.
+    name: str | None = None
+    columns: dict[str, list[str]] = Field(default_factory=dict)
+    #: The suggestion's, not a description's.
+    suggested: bool = False
+
+
+class Link(StrEnum):
+    """Why one table's columns name rows of another."""
+
+    #: A row names its document by the document key.
+    DOCUMENT = "document"
+    #: A role table's row names an item by the items' key.
+    ITEM = "item"
+    #: A graph table names an entity or a clip by its id.
+    GRAPH = "graph"
+
+
+class Connection(BaseModel):
+    """``columns`` of ``table`` name a row of ``references`` by its ``referenced_columns``, in order."""
+
+    table: str
+    columns: list[str]
+    references: str
+    referenced_columns: list[str]
+    link: Link
+    suggested: bool = False
+
+
+class SchemaTable(BaseModel):
+    """One table at the version read."""
+
+    name: str
+    version: int
+    committed_at: AwareDatetime
+    row_count: int
+    fragments: int
+    deleted_rows: int
+    fields: list[ColumnInfo]
+    #: How many fields past :data:`FIELDS` were left out.
+    fields_cut: int = 0
+    primary_key: list[str]
+    indexes: list[IndexInfo]
+    #: How many indexes past :data:`INDEXES` were left out.
+    indexes_cut: int = 0
+    roles: list[Played] = Field(default_factory=list)
+
+
+class Description(BaseModel):
+    """Which description gave the roles and connections, and who set it."""
+
+    #: The deployment's file, the pipeline's stamp, or a person; ``None`` where none applies.
+    declared_by: DeclaredBy | None = None
+    #: The person who set it, as their principal (``<idp>~<subject>``), and when: a person's record alone names them.
+    set_by: str | None = None
+    set_at: datetime | None = None
+    #: Why a description the dataset carries could not be used.
+    problem: str | None = None
+    #: The roles and connections are the suggestion's: no description applies.
+    suggested: bool = False
+
+
+class DatasetSchema(BaseModel):
+    """A dataset's tables and how they connect, as the Schema panel reads them."""
+
+    id: str
+    source: str
+    kind: str
+    description: Description
+    tables: list[SchemaTable]
+    connections: list[Connection]
+    #: Tables with neither a role nor a connection, by name.
+    unrelated: list[str]
+    #: The tables the catalog lists that could not be read, each with why.
+    unreadable: dict[str, str]
+    #: Tables past :data:`TABLES`, by name, answered with nothing else.
+    tables_cut: list[str] = Field(default_factory=list)
+
+
+class _Layout:
+    """The roles and connections found, each kept only where its tables and columns are the dataset's."""
+
+    def __init__(self, tables: dict[str, TableInfo], *, suggested: bool) -> None:
+        self.tables = tables
+        self.suggested = suggested
+        self.roles: dict[str, list[Played]] = {}
+        self.connections: list[Connection] = []
+
+    def holds(self, table: str | None, columns: Iterable[str | None]) -> bool:
+        info = self.tables.get(table) if table else None
+        return info is not None and all(c is not None and info.column(c) is not None for c in columns)
+
+    def play(self, table: str | None, role: Role, columns: Mapping[str, Iterable[str | None]], name: str | None = None) -> None:
+        info = self.tables.get(table) if table else None
+        if table is None or info is None:
+            return
+        held = {what: [c for c in named if c is not None and info.column(c) is not None] for what, named in columns.items()}
+        played = Played(role=role, name=name, columns={what: named for what, named in held.items() if named}, suggested=self.suggested)
+        if played not in self.roles.setdefault(table, []):
+            self.roles[table].append(played)
+
+    def link(self, table: str | None, columns: list[str], references: str | None, referenced: list[str], link: Link) -> None:
+        if table is None or references is None or table == references or not columns:
+            return
+        if not (self.holds(table, columns) and self.holds(references, referenced)):
+            return
+        found = Connection(table=table, columns=columns, references=references, referenced_columns=referenced, link=link, suggested=self.suggested)
+        if found not in self.connections:
+            self.connections.append(found)
+
+    def keyed(
+        self, table: str | None, role: Role, columns: Mapping[str, Iterable[str | None]], key: list[str], items: str | None, name: str | None = None
+    ) -> None:
+        """A table whose rows each name one item by the items' key, which it holds."""
+        self.play(table, role, {**columns, "key": key}, name)
+        self.link(table, key, items, key, Link.ITEM)
+
+    def graph(self, entities: str, documents: str | None, doc_key: str | None) -> None:
+        """A knowledge graph's four tables, named by its entities table's prefix, and how they name each other."""
+        prefix = entities.removesuffix(contract.GRAPH_ENTITIES_SUFFIX)
+        clips = f"{prefix}{contract.GRAPH_CHUNKS_SUFFIX}"
+        mentions = f"{prefix}{contract.GRAPH_MENTIONS_SUFFIX}"
+        relationships = f"{prefix}{contract.GRAPH_RELATIONSHIPS_SUFFIX}"
+        self.play(entities, Role.ENTITIES, {"key": [contract.ENTITY_ID], "name": [contract.ENTITY_NAME], "type": [contract.ENTITY_TYPE]})
+        self.play(clips, Role.CLIPS, {"key": [contract.CHUNK_ID], "document_key": [contract.CHUNK_DOC], "text": [contract.CHUNK_TEXT]})
+        self.play(mentions, Role.MENTIONS, {"entity": [contract.MENTION_SOURCE], "clip": [contract.MENTION_TARGET]})
+        self.play(relationships, Role.RELATIONSHIPS, {"source": [contract.RELATIONSHIP_SOURCE], "target": [contract.RELATIONSHIP_TARGET]})
+        self.link(relationships, [contract.RELATIONSHIP_SOURCE], entities, [contract.ENTITY_ID], Link.GRAPH)
+        self.link(relationships, [contract.RELATIONSHIP_TARGET], entities, [contract.ENTITY_ID], Link.GRAPH)
+        self.link(mentions, [contract.MENTION_SOURCE], entities, [contract.ENTITY_ID], Link.GRAPH)
+        self.link(mentions, [contract.MENTION_TARGET], clips, [contract.CHUNK_ID], Link.GRAPH)
+        if doc_key is not None:
+            self.link(clips, [contract.CHUNK_DOC], documents, [doc_key], Link.DOCUMENT)
+
+    def turns(self, table: str, documents: str | None, doc_key: str | None) -> None:
+        self.play(
+            table,
+            Role.TURNS,
+            {"document_key": [contract.TURN_DOC], "speaker": [contract.TURN_SPEAKER], "start": [contract.TURN_START], "end": [contract.TURN_END]},
+        )
+        if doc_key is not None:
+            self.link(table, [contract.TURN_DOC], documents, [doc_key], Link.DOCUMENT)
+
+
+def _split(target: str) -> tuple[str, str | None]:
+    """A capability's ``<table>.<column>`` (or ``<table>``)."""
+    table, _, column = target.partition(".")
+    return table, column or None
+
+
+def _declared(declared: Declared, layout: _Layout) -> None:
+    """The roles and connections ``declared`` gives."""
+    identity, display, document = declared.identity, declared.display, declared.document
+    key, doc_key = identity.key_fields, identity.doc_key
+    documents = document.table if document is not None else None
+    titles, details = display.title, [m.field for m in display.metadata]
+    if document is not None:
+        time_base = document.time_base
+        layout.play(
+            documents,
+            Role.DOCUMENTS,
+            {
+                "key": [doc_key],
+                "media": [document.media_blob],
+                "mime": [document.mime],
+                "thumbnail": [document.thumbnail],
+                "thumbnail_mime": [document.thumbnail_mime],
+                "time_base": [time_base.num, time_base.den] if time_base else [],
+                "title": titles,
+                "detail": details,
+            },
+        )
+    capabilities = declared.capabilities
+    alignments = _split(capabilities["alignments"]) if "alignments" in capabilities else None
+    for search in declared.searches:
+        rows = search.row_table
+        layout.play(
+            rows,
+            Role.ITEMS,
+            {
+                "key": key,
+                "document_key": [doc_key] if document is not None else [],
+                "full_text": [search.fts.column] if search.fts and search.fts.table == rows else [],
+                "vector": [v.column for v in search.vectors.values() if v.table == rows],
+                "filter": search.filterable,
+                "title": titles,
+                "body": [display.body],
+                "caption": [display.caption],
+                "detail": details,
+                "time": [declared.time.start, declared.time.end] if declared.time else [],
+                "alignments": [alignments[1]] if alignments and alignments[0] == rows else [],
+            },
+            name=search.name,
+        )
+        layout.link(rows, [doc_key], documents, [doc_key], Link.DOCUMENT)
+        for vector in search.vectors.values():
+            if vector.table != rows:
+                layout.keyed(vector.table, Role.VECTORS, {"vector": [vector.column]}, key, rows, name=search.name)
+    items = declared.search.row_table if declared.search else None
+    for space in declared.atlas:
+        columns = {"x": [space.x], "y": [space.y], "cluster": [space.cluster], "channel": [c.column for c in space.channels]}
+        layout.keyed(space.table, Role.ATLAS, columns, key, items, name=space.name)
+    if "frames" in capabilities:
+        table, column = _split(capabilities["frames"])
+        layout.keyed(table, Role.FRAMES, {"frame": [column], "frame_index": [FRAME_INDEX_COLUMN]}, key, items)
+    if "diarization" in capabilities:
+        layout.turns(_split(capabilities["diarization"])[0], documents, doc_key if document is not None else None)
+    if "topics" in capabilities:
+        table, column = _split(capabilities["topics"])
+        layout.play(table, Role.TOPICS, {"hierarchy": [column], "layers": [contract.TOPIC_LAYERS], "count": [contract.TOPIC_CHUNKS]})
+    if "graph" in capabilities:
+        layout.graph(capabilities["graph"], documents, doc_key if document is not None else None)
+    sampling = declared.sampling
+    if sampling is not None and sampling.scores is not None:
+        layout.keyed(sampling.scores.table, Role.SCORES, {"score": [sampling.scores.column]}, key, items)
+    if sampling is not None and sampling.embeddings is not None:
+        layout.keyed(sampling.embeddings.table, Role.EMBEDDINGS, {"vector": [sampling.embeddings.column]}, key, items)
+
+
+def _one[T](state: ChoiceState, value: T | None) -> T | None:
+    """A choice's value where the suggestion fills it in (one candidate fits) or a table states it."""
+    return value if state in (ChoiceState.SUGGESTED, ChoiceState.STATED) else None
+
+
+def _suggested(suggestion: DescriptorSuggestion, layout: _Layout) -> None:
+    """The roles and connections the suggestion fills in: only where exactly one candidate fits, or Lance states it."""
+    document = _one(suggestion.document.state, suggestion.document.value)
+    search = _one(suggestion.search.state, suggestion.search.value)
+    doc_key = _one(search.doc_key.state, search.doc_key.value) if search else None
+    key = (_one(search.key_fields.state, search.key_fields.value) or []) if search else []
+    documents = document.table if document else None
+    if document is not None:
+        time_base = _one(document.time_base.state, document.time_base.value)
+        layout.play(
+            documents,
+            Role.DOCUMENTS,
+            {
+                "key": [doc_key],
+                "media": [document.media_blob],
+                "mime": [_one(document.mime.state, document.mime.value)],
+                "thumbnail": [_one(document.thumbnail.state, document.thumbnail.value)],
+                "thumbnail_mime": [_one(document.thumbnail_mime.state, document.thumbnail_mime.value)],
+                "time_base": [time_base.num, time_base.den] if time_base else [],
+            },
+        )
+    items = search.row_table if search else None
+    if search is not None:
+        fts = _one(search.fts.state, search.fts.value)
+        layout.play(items, Role.ITEMS, {"key": key, "document_key": [doc_key] if document else [], "full_text": [fts.column] if fts else []})
+        if doc_key is not None:
+            layout.link(items, [doc_key], documents, [doc_key], Link.DOCUMENT)
+    for space in suggestion.atlas:
+        layout.keyed(space.table, Role.ATLAS, {"x": [space.x], "y": [space.y], "cluster": [space.cluster]}, key, items, name=space.name)
+    if (frames := _one(suggestion.frames.state, suggestion.frames.value)) is not None:
+        table, column = _split(frames)
+        layout.keyed(table, Role.FRAMES, {"frame": [column], "frame_index": [FRAME_INDEX_COLUMN]}, key, items)
+    if (turns := _one(suggestion.diarization.state, suggestion.diarization.value)) is not None:
+        layout.turns(turns, documents, doc_key)
+    if (topics := _one(suggestion.topics.state, suggestion.topics.value)) is not None:
+        table, column = _split(topics)
+        layout.play(table, Role.TOPICS, {"hierarchy": [column], "layers": [contract.TOPIC_LAYERS], "count": [contract.TOPIC_CHUNKS]})
+    if (graph := _one(suggestion.graph.state, suggestion.graph.value)) is not None:
+        layout.graph(graph.entities, documents, doc_key)
+    if (embeddings := _one(suggestion.embeddings.state, suggestion.embeddings.value)) is not None:
+        table, column = _split(embeddings)
+        layout.keyed(table, Role.EMBEDDINGS, {"vector": [column]}, key, items)
+
+
+def _type(column: ColumnInfo) -> ColumnInfo:
+    if len(column.arrow_type) <= TYPE_CHARS:
+        return column
+    return column.model_copy(update={"arrow_type": column.arrow_type[: TYPE_CHARS - 1] + "…"})
+
+
+def _table(info: TableInfo, roles: list[Played]) -> SchemaTable:
+    """``info`` as answered: its fields within :data:`FIELDS`, those a role, the key or an index names kept first and
+    answered in schema order, and its indexes within :data:`INDEXES`."""
+    named = {c for played in roles for columns in played.columns.values() for c in columns}
+    named |= set(info.primary_key) | {c for ix in info.indexes for c in ix.columns}
+    first = [c.name for c in info.columns if c.name in named]
+    kept = set((first + [c.name for c in info.columns if c.name not in named])[:FIELDS])
+    return SchemaTable(
+        name=info.name,
+        version=info.version,
+        committed_at=info.committed_at,
+        row_count=info.row_count,
+        fragments=info.fragments,
+        deleted_rows=info.deleted_rows,
+        fields=[_type(c) for c in info.columns if c.name in kept],
+        fields_cut=len(info.columns) - len(kept),
+        primary_key=info.primary_key,
+        indexes=info.indexes[:INDEXES],
+        indexes_cut=max(0, len(info.indexes) - INDEXES),
+        roles=roles,
+    )
+
+
+def dataset_schema(descriptor: DatasetDescriptor) -> DatasetSchema:
+    """``descriptor``'s tables and how they connect: the roles and connections of its description, or of the suggestion
+    made from its tables where none applies; every table it holds, at most :data:`TABLES` in full, those with a role or a
+    connection first, the rest by name."""
+    tables = descriptor.tables
+    layout = _Layout(tables, suggested=descriptor.declared is None)
+    if descriptor.declared is not None:
+        _declared(descriptor.declared, layout)
+    else:
+        _suggested(suggest(descriptor.id, tables, {}), layout)
+    connected = {c.table for c in layout.connections} | {c.references for c in layout.connections}
+    related = connected | layout.roles.keys()
+    ordered = sorted(tables, key=lambda name: (name not in related, name))
+    return DatasetSchema(
+        id=descriptor.id,
+        source=descriptor.source,
+        kind=descriptor.kind,
+        description=Description(
+            declared_by=descriptor.declared_by,
+            set_by=descriptor.person_set_by,
+            set_at=descriptor.person_set_at,
+            problem=descriptor.problem,
+            suggested=descriptor.declared is None,
+        ),
+        tables=[_table(tables[name], layout.roles.get(name, [])) for name in ordered[:TABLES]],
+        connections=layout.connections,
+        unrelated=sorted(name for name in tables if name not in related),
+        unreadable=descriptor.unreadable,
+        tables_cut=ordered[TABLES:],
+    )

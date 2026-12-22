@@ -7,7 +7,8 @@
  * descriptor and whether it may be annotated; a 404 for one that cannot be opened), `GET /api/datasets/{id}/versions`
  * (each table's latest version, which the page's status bar compares the versions it reads at with), and the plain table's `GET /api/datasets/{id}/tables/{table}/rows` and `.../rows/{rowid}`,
  * read from the table's schema alone and answered as Arrow with the table's own column types; a described dataset's row is
- * read the same way by its key (`GET /api/row`). A lakehouse is read as the person, whose refusal is final; any
+ * read the same way by its key (`GET /api/row`); and `GET /api/datasets/{id}/schema` (its tables and how they connect,
+ * from their metadata alone). A lakehouse is read as the person, whose refusal is final; any
  * other source is read with no token. A dataset's descriptor is read through the explorer's client
  * (`explore.api.ts`'s `datasetView`).
  */
@@ -19,6 +20,7 @@ import type { Entry } from '@workbench/explorer-api/store';
 import { answerEntry, readBytes, readJSON, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';
 import { descriptorRevisionQuery } from './descriptor-revision.ts';
+import { forgetOtherVersions, reading, withVersions } from './reading.ts';
 
 const TableFacts = v.object({ row_count: v.number(), version: v.number(), n_columns: v.number() });
 
@@ -398,3 +400,126 @@ export const rowByKey = stored(
 		return rowOf(serviceUrl('viewer', `/api/row?${params}`));
 	},
 );
+
+const SchemaField = v.object({
+	name: v.string(),
+	/** Arrow's name of the type, cut to 256 characters (ending in an ellipsis) where a deep struct's is longer. */
+	arrow_type: v.string(),
+	nullable: v.boolean(),
+	vector_dim: v.nullable(v.number()),
+	is_blob: v.boolean(),
+	text: v.boolean(),
+});
+export type SchemaField = v.InferOutput<typeof SchemaField>;
+
+const SchemaIndex = v.object({
+	name: v.string(),
+	index_type: v.string(),
+	columns: v.array(v.string()),
+	language: v.nullable(v.string()),
+	metric: v.nullable(v.string()),
+	/** The table's live rows the index covers, and those appended since it was built or last optimized. */
+	indexed_rows: v.number(),
+	unindexed_rows: v.number(),
+});
+export type SchemaIndex = v.InferOutput<typeof SchemaIndex>;
+
+const SCHEMA_ROLES = [
+	'documents',
+	'items',
+	'vectors',
+	'atlas',
+	'frames',
+	'turns',
+	'topics',
+	'entities',
+	'relationships',
+	'mentions',
+	'clips',
+	'scores',
+	'embeddings',
+] as const;
+
+const Played = v.object({
+	role: v.picklist(SCHEMA_ROLES),
+	/** The search's or the atlas space's name, for a role a description may declare several of. */
+	name: v.nullable(v.string()),
+	/** What each column named does in the role (`key`, `document_key`, `media`, `full_text`, …). */
+	columns: v.record(v.string(), v.array(v.string())),
+	/** The suggestion's, where no description applies. */
+	suggested: v.boolean(),
+});
+
+const SchemaTable = v.object({
+	name: v.string(),
+	version: v.number(),
+	committed_at: v.string(),
+	row_count: v.number(),
+	fragments: v.number(),
+	deleted_rows: v.number(),
+	/** The role, key and indexed columns first, then the rest in schema order, within the viewer's bound. */
+	fields: v.array(SchemaField),
+	fields_cut: v.number(),
+	primary_key: v.array(v.string()),
+	indexes: v.array(SchemaIndex),
+	indexes_cut: v.number(),
+	roles: v.array(Played),
+});
+export type SchemaTable = v.InferOutput<typeof SchemaTable>;
+
+const Connection = v.object({
+	/** `columns` of `table` name a row of `references` by its `referenced_columns`, in order. */
+	table: v.string(),
+	columns: v.array(v.string()),
+	references: v.string(),
+	referenced_columns: v.array(v.string()),
+	link: v.picklist(['document', 'item', 'graph']),
+	suggested: v.boolean(),
+});
+export type SchemaConnection = v.InferOutput<typeof Connection>;
+
+const DatasetSchema = v.object({
+	id: v.string(),
+	source: v.string(),
+	kind: v.picklist(SOURCE_KINDS),
+	description: v.object({
+		declared_by: v.nullable(v.picklist(['file', 'stamp', 'person'])),
+		/** The principal of the person whose description applies, and when they set it. */
+		set_by: v.nullable(v.string()),
+		set_at: v.nullable(v.string()),
+		problem: v.nullable(v.string()),
+		/** No description applies: the roles and connections are the workbench's suggestion. */
+		suggested: v.boolean(),
+	}),
+	/** Those with a role or a connection first, the rest by name. */
+	tables: v.array(SchemaTable),
+	connections: v.array(Connection),
+	/** Tables with neither a role nor a connection. */
+	unrelated: v.array(v.string()),
+	unreadable: v.record(v.string(), v.string()),
+	/** Tables past the viewer's bound, named alone. */
+	tables_cut: v.array(v.string()),
+});
+export type DatasetSchema = v.InferOutput<typeof DatasetSchema>;
+
+const schemaAt = query(v.object({ id: v.string(), at: v.array(v.string()) }), async ({ id, at }) =>
+	orFail(
+		await readJSON(
+			serviceUrl(
+				'viewer',
+				withVersions(`${datasetPath(id)}/schema${descriptorRevisionQuery(id)}`, at),
+			),
+			DatasetSchema,
+			'the viewer',
+		),
+	),
+);
+forgetOtherVersions(schemaAt, ({ id, at }) => ({ dataset: id, at: at.join(',') }));
+
+/** A dataset's tables and how they connect, read from their metadata alone (`GET /api/datasets/{id}/schema`): each
+ *  table's version, rows, fragments and deleted rows, fields, key and indexes with the rows each covers, and the roles
+ *  and connections of the description that applies (or the suggestion's, marked so). Held per (dataset, versions): its
+ *  tables at `at`, the versions its page reads it at (`./reading.ts`), as the descriptor is (`./explore.api.ts`). */
+export function datasetSchema(id: string, at: readonly string[] = reading.versions(id)) {
+	return schemaAt({ id, at: [...at] });
+}

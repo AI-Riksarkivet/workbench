@@ -29,6 +29,7 @@ export const PANELS = [
 	{ id: 'atlas', title: 'Atlas', keywords: ['atlas', 'map', 'projection', 'embedding'] },
 	{ id: 'graph', title: 'Graph', keywords: ['graph', 'knowledge', 'entities', 'cypher'] },
 	{ id: 'tree', title: 'Tree', keywords: ['tree', 'topics', 'treemap', 'hierarchy'] },
+	{ id: 'schema', title: 'Schema', keywords: ['schema', 'tables', 'columns', 'indexes', 'keys'] },
 ] as const satisfies readonly { id: DockPanel; title: string; keywords: readonly string[] }[];
 
 export type PanelId = (typeof PANELS)[number]['id'];
@@ -49,7 +50,7 @@ export const INSPECTOR = ['player', 'row'] as const satisfies readonly PanelId[]
 const isInspector = (id: Id): boolean => INSPECTOR.some((panel) => panel === id);
 
 /** The views beside the results, in the order a default layout tabs them. */
-const VIEW_PANELS: readonly PanelId[] = ['atlas', 'graph', 'tree'];
+const VIEW_PANELS: readonly PanelId[] = ['atlas', 'graph', 'tree', 'schema'];
 
 /** What a dataset's items are, which its default layout and its inspector are fitted to: still pages (`image`), a
  *  recording or a film (`time`), described items with no media, a text each (`text`), or a table with no descriptor
@@ -69,7 +70,15 @@ export interface LayoutFit {
 /** Every panel's gate open: the fit a layout is checked against when no dataset is in view. */
 const EVERY_VIEW: LayoutFit = {
 	kind: 'image',
-	gates: { results: null, player: null, row: null, atlas: null, graph: null, tree: null },
+	gates: {
+		results: null,
+		player: null,
+		row: null,
+		atlas: null,
+		graph: null,
+		tree: null,
+		schema: null,
+	},
 };
 
 const tabGroup = (tabs: Id[]): TabGroupConfig => ({
@@ -81,7 +90,9 @@ const tabGroup = (tabs: Id[]): TabGroupConfig => ({
  * The arrangement a dataset opens with, before the person arranges it: the main panel (the results, or a plain table's
  * rows) on the left and the views the dataset declares tabbed together beside it (the atlas in front), so none hides
  * behind a menu. Nothing in it waits for a choice: the inspector opens when something is selected (`inspect`), and a
- * plain table's views, each a set-up form until the person has set it up, are opened from the dock's menu.
+ * plain table's views, each a set-up form until the person has set it up, are opened from the dock's menu. A dataset
+ * nothing describes opens on its schema beside its rows, since what it holds is the first thing its reader has to learn;
+ * a described one offers its schema in the menu and the sidebar.
  *
  * Still pages (`image`) and their map share the width about evenly; a recording's or a film's results (`time`), a line
  * of words each, leave the views more of it.
@@ -90,7 +101,10 @@ const tabGroup = (tabs: Id[]): TabGroupConfig => ({
  * renders no dock.
  */
 export function defaultLayout(fit: LayoutFit = EVERY_VIEW): LayoutConfig {
-	const views = fit.kind === 'plain' ? [] : VIEW_PANELS.filter((id) => fit.gates[id] === null);
+	const views: PanelId[] =
+		fit.kind === 'plain'
+			? ['schema']
+			: VIEW_PANELS.filter((id) => id !== 'schema' && fit.gates[id] === null);
 	if (views.length === 0) return { root: tabGroup(['results']) };
 	return {
 		root: {
@@ -106,7 +120,7 @@ const MAIN_SHARE: Readonly<Record<DatasetKind, number>> = {
 	image: 0.5161,
 	time: 0.4,
 	text: 0.5161,
-	plain: 0.5161,
+	plain: 0.5,
 };
 
 /**

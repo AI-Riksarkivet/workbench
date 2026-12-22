@@ -12,7 +12,8 @@ descriptor is shown from them, as a plain table; one with nothing to read is a 4
 every table of a 403; each table at the version the caller's open holds, or at its latest with ``?latest=true``),
 ``GET /api/datasets/{id}/versions`` each table's latest version alone, which a page compares the versions it reads at with, ``GET /api/datasets/{id}/descriptor`` the merged descriptor the
 stamped views render from, ``GET /api/datasets/{id}/descriptor/suggestion`` the descriptor its tables tell, role by role
-(`workbench.lancekit.suggestion`), and ``GET /api/datasets/{id}/tables/{table}/rows`` (and ``.../rows/{rowid}``) any table's
+(`workbench.lancekit.suggestion`), ``GET /api/datasets/{id}/schema`` its tables and how they connect, from their metadata
+alone (`viewer.services.schema`), and ``GET /api/datasets/{id}/tables/{table}/rows`` (and ``.../rows/{rowid}``) any table's
 rows from its schema alone (`viewer.services.plain_rows`).
 """
 
@@ -36,6 +37,8 @@ from viewer.services.plain_rows import (
     read_page,
     read_row,
 )
+from viewer.services.schema import DatasetSchema
+from viewer.services.schema import dataset_schema as schema_of
 from workbench.arrow_answers import arrow_body
 from workbench.build_slots import BuildSlots
 from workbench.exceptions import NotFoundError, ServiceUnavailableError
@@ -328,6 +331,17 @@ async def suggested_descriptor(
     dataset git's file or its writer's stamp declares is answered from that, every role stated by it; one a person
     described carries their answers."""
     return await run_in_threadpool(lambda: descriptor_suggestion(dataset_handle(state, dataset_id, caller, known_revision=descriptor_revision, at=at)))
+
+
+@router.get("/datasets/{dataset_id}/schema", dependencies=[READS_DATASET])
+async def dataset_schema(caller: CallerDep, dataset_id: str, state: StateDep, descriptor_revision: KnownRevision = None, at: AtParam = None) -> DatasetSchema:
+    """The dataset's tables and how they connect (`viewer.services.schema`), read as the caller from the metadata their
+    open of it holds, its tables at the versions ``at`` names (`workbench.lancekit.read_at`), else at the versions the
+    caller's open holds: each table's version, rows, fragments and deleted rows, fields, key and indexes with the rows
+    each covers, the roles and connections of the description that applies (or of the suggestion, marked so), and each
+    table the caller may not read or that cannot be opened, named with why. Reads no row, and asks the catalog nothing
+    the dataset's open does not."""
+    return await run_in_threadpool(lambda: schema_of(dataset_handle(state, dataset_id, caller, known_revision=descriptor_revision, at=at).descriptor))
 
 
 TableParam = Annotated[str, Path(min_length=1, max_length=256)]

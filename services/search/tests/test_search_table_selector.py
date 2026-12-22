@@ -45,6 +45,8 @@ def _descriptor(searches: list[dict[str, Any]]) -> DatasetDescriptor:
                     "row_count": 1,
                     "version": 1,
                     "committed_at": COMMITTED.isoformat(),
+                    "fragments": 1,
+                    "deleted_rows": 0,
                     "columns": [
                         {"name": "doc_id", "arrow_type": "string", "nullable": False},
                         {"name": "text", "arrow_type": "string", "nullable": True},

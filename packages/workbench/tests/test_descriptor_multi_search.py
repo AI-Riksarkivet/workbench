@@ -33,6 +33,8 @@ def table(name: str, *columns: str) -> TableInfo:
         row_count=1,
         version=1,
         committed_at=datetime(2026, 12, 21, tzinfo=UTC),
+        fragments=1,
+        deleted_rows=0,
         columns=[ColumnInfo(name=c, arrow_type="string", nullable=True) for c in columns],
         indexes=[],
     )

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -253,6 +254,10 @@ def test_an_administrator_describes_a_plain_dataset_and_every_reader_reads_it_as
         {"frames": "chunk_frames.frame_blob"},
     )
     assert (media["stamped"], media["declared_by"], media["problem"]) == (True, "person", None)
+    # The dataset's schema says whose description gives its roles, by their principal (the viewer reads no names).
+    described = people.viewer.get(f"/api/datasets/{FILMS}/schema").json()["description"]
+    assert (described["declared_by"], described["set_by"], described["suggested"]) == ("person", "keycloak~olga", False)
+    assert datetime.fromisoformat(described["set_at"]) == datetime.fromisoformat(set_.json()["set_at"])
     assert sent.status_code == 201, sent.text
     # The viewer's role reads the descriptors and nothing else the annotator keeps.
     reads = people.reads

@@ -65,7 +65,11 @@ links, an operator's requirement (`docs/DEPLOY.md`). A dataset's descriptor is, 
 built by `workbench.lancekit.declaring`), set only by someone who may write every table it names (`docs/DEPLOY.md`
 § Who may describe a dataset), and every service applies it after the caller's own opens of each table it names
 (`workbench.lancekit.registry`, a save seen at once by its saver through `?descriptor_revision=` and by everyone within
-30 s). A dataset with none (or an invalid one) is shown from its
+30 s). A dataset's schema (`GET /api/datasets/{id}/schema`, `viewer.services.schema`, the Schema panel's one read) is
+each table's version, rows, fragments and deleted rows, fields with their Arrow types, key and indexes with the rows each
+covers and does not, with the roles and connections of the descriptor that applies and who set it (else the
+suggestion's, marked suggested, made with no sample), from the metadata the caller's open holds: it reads no row and asks
+the catalog nothing past the dataset's open (`docs/design/data-path.md` §6). A dataset with none (or an invalid one) is shown from its
 schema as a plain table (`viewer.services.plain_rows`, the dock's Rows and Row panels, `#lib/plain`): paging, sorting where
 Lance orders a column, text search only where a full-text index is, similar rows only where a vector index is, a blob
 cell's image or audio previewed through a signed media URL, every read bounded (a page's depth; a sort's keys, judged
@@ -482,14 +486,14 @@ Two language-pure planes, as in rask; never blur them.
     Gateway, for the Playwright suite (its mock services) and the local stack (the real ones). It signs in with PKCE on the
     workbench's public client (oidc-client-ts), binds the tokens to the tab with DPoP (an in-memory, non-extractable
     P-256 key) where the provider's discovery offers it, renews a session with its refresh token, and calls each service same-origin at the public base `/config.json` names (`services`), which is also
-    what every proof's `htu` names. Explore (`#lib/explore`, `dock`, `atlas`, `graph`, `plain`, `topics`, `describe`, `/datasets`) and
+    what every proof's `htu` names. Explore (`#lib/explore`, `dock`, `atlas`, `graph`, `plain`, `topics`, `describe`, `schema`, `/datasets`) and
     Annotate (`#lib/canvas`, `#lib/projects`, `/projects`) import none of each other's code, and the shared modules (`#lib/api`,
     `media`, `gpu`, `shell`, `identity` and those at `#lib`'s top) import neither; only the root layout and the sign-in pages,
     which assemble the two, import both (oxlint's `no-restricted-imports`, `frontend/.oxlintrc.json`, in `make frontend-check`). Its data layer is `#lib/reads.svelte.ts`; its fetch seam is `#lib/api/client.ts`,
     which `@workbench/explorer-api` also calls through (`#lib/api/explorer.ts` installs it); every media element's
     link comes from one batched loader (`#lib/api/media-links.svelte.ts`); its explorer is `#lib/explore`; its viewers, shared by the explorer's player and the labeling canvas and importing neither, are `#lib/media` (the WebGPU image stage with fit, zoom and pan: its picture drawn by its own renderer, `#lib/media/image/picture.ts`, a surface on the app's one device, decoded in a worker and mipmapped, with the labels over it as layers of its one pass (`#lib/gpu/labels`, `#lib/gpu/draw`, the canvas's `AnnotationLayer`) under a plain element that takes the pointer; a recording's transport, whose scrubber takes an overlay on its time axis; the synced transcript); its dock is
     `#lib/dock` (horizon-layout 2.1.1, unpatched: its tabs carry the WAI-ARIA semantics and a popout window mirrors the page's stylesheets and `<html>` theme itself; a popped-out panel's sizes and animation frames come from its own window, `#lib/element-size.ts`, never `bind:client*` or the page's `ResizeObserver` or `requestAnimationFrame`, which oxlint refuses in the dock's panels; while any panel is out the dock keeps one home arrangement, every popped-out panel docked, and shows it with those panels closed, so a closed or blocked popout docks its panel again exactly where it stood, with the focus; a docked edit meanwhile is carried into home by one rule, and home is what is stored and saved as a view, since a popout window closes with its page: `popOut`, `dockBack`, `homeOf` in `#lib/dock/layout.ts`). A dataset is ONE dock (`/datasets/[id]`), whose
-    panels the sidebar lists too (`#lib/nav.ts`, below): Results (Rows on a plain table), Player, Row, Atlas (`#lib/atlas`), Graph (`#lib/graph`) and Tree (`#lib/topics`) are its
+    panels the sidebar lists too (`#lib/nav.ts`, below): Results (Rows on a plain table), Player, Row, Atlas (`#lib/atlas`), Graph (`#lib/graph`), Tree (`#lib/topics`) and Schema (`#lib/schema`) are its
     panels, each opened from the dock's "open a panel" menu, which lists a panel the dataset cannot feed disabled with its
     reason (`GatedAction`); the reasons are `panelGates` in `#lib/explore/pane-capabilities.ts`, and an open panel the
     dataset cannot feed shows the same reason. Every panel is one frame (`#lib/dock/PanelFrame.svelte`): one toolbar
@@ -526,8 +530,16 @@ Two language-pure planes, as in rask; never blur them.
     `#lib/plain/plain.svelte.ts`; a set-up naming a column the table no longer holds says so and offers to set up again. A
     dataset's layout is kept per dataset (`#lib/dock/store.ts`); one never arranged opens with the default that fits it
     (`defaultLayout`: its main panel, Results or Rows, on the left with the described views it can feed tabbed beside
-    it, or alone where it feeds none; a plain table's views, set-up forms until a person fills them, are not opened).
+    it, or alone where it feeds none; a plain table's views, set-up forms until a person fills them, are not opened, its
+    Schema is, beside its Rows).
     The first view opened from there takes a column beside the main panel rather than a tab over it (`bring`).
+    Schema draws the dataset's tables as DOM cards joined by SVG wires, or lists the same facts as one table for the
+    keyboard, from one read (`datasetSchema`). Where each card and wire stands is a pure function of the schema and the
+    width (`#lib/schema/diagram.ts`: documents, then what names them, then the rest, a knowledge graph's tables a group
+    under them; every height a constant the card draws to, so nothing is measured), and what each fact is called is
+    `#lib/schema/words.ts`, with the thresholds Lance's own compaction uses. A role or a wire of the suggestion's is
+    dashed and says so. A plain table's rows open in Rows, a described dataset's items in Results, and any other table of
+    it as plain rows in the panel itself; nothing is set there.
     What is selected is shown in the inspector: Player and Row as the two tabs of one group (a plain table's is Row
     alone, since nothing describes its media to a player and Row previews a cell's picture or sound). A panel that opens
     an item asks the dock for it at the selection itself (`dockControl.inspect`, `inspect` in `#lib/dock/layout.ts`):

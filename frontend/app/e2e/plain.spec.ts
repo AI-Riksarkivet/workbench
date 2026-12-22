@@ -104,7 +104,7 @@ test('a plain table pages, sorts, searches and ranks its rows, and opens one in 
 	);
 });
 
-test('a plain table opens on its rows alone; a row opened from the keyboard opens Row beside them, the reader left on the row where they were', async ({
+test('a plain table opens on its rows beside its schema; a row opened from the keyboard opens Row at the right, the reader left on the row where they were', async ({
 	page,
 	context,
 }) => {
@@ -114,14 +114,14 @@ test('a plain table opens on its rows alone; a row opened from the keyboard open
 	await page.goto('/datasets/archive~field%24survey');
 	const table = page.getByRole('region', { name: 'Rows' }).getByRole('table');
 	await expect(table.getByRole('row')).toHaveCount(5);
-	expect(await dockGroups(page)).toEqual([['Rows']]);
+	expect(await dockGroups(page)).toEqual([['Rows'], ['Schema']]);
 
 	const last = table.getByRole('row').last();
 	await last.focus();
 	const scrolled = () => table.evaluate((el) => el.parentElement!.scrollTop);
 	await expect.poll(scrolled).toBeGreaterThan(0);
 	await page.keyboard.press('Enter');
-	await expect.poll(() => dockGroups(page)).toEqual([['Rows'], ['Row']]);
+	await expect.poll(() => dockGroups(page)).toEqual([['Rows'], ['Schema'], ['Row']]);
 	const row = page.getByRole('region', { name: 'Row', exact: true });
 	await expect(row.getByRole('term').first()).toHaveText(/^\s*n\s*int64\s*$/);
 	await expect(row.getByRole('button', { name: 'Copy note', exact: true })).toBeAttached();
@@ -213,8 +213,8 @@ test('what a plain table cannot do is disabled with its reason', async ({ page, 
 	await signIn(context, person('Barbara'));
 	await page.goto('/datasets/archive~field%24survey');
 
-	// The dock opens the rows alone; every view its columns could feed is offered to set up.
-	await expect(page.getByRole('tab')).toHaveCount(1);
+	// The dock opens the rows and the schema; every view its columns could feed is offered to set up.
+	await expect(page.getByRole('tab')).toHaveCount(2);
 	await page.getByRole('button', { name: 'Open a panel' }).first().click();
 	for (const view of ['Atlas', 'Graph', 'Tree']) {
 		await expect(page.getByRole('menuitem', { name: new RegExp(`^${view}`) })).toHaveText(
@@ -565,6 +565,10 @@ test('a person’s description is edited from its answers, the page follows it a
 	await page.keyboard.press('Escape');
 
 	await expect(statusBar(page)).toContainText('Described by a person');
+	// The schema names them, and its roles are no longer a suggestion.
+	await (await datasetMenu(page)).getByRole('menuitem', { name: 'Schema' }).click();
+	await expect(page.getByTestId('schema-description')).toHaveText(/^\s*Described by Grace, \d/);
+	await expect(page.getByRole('article', { name: 'documents' })).not.toContainText('suggested');
 	await (await description(page)).getByRole('button', { name: 'Edit description' }).click();
 	const key = dialog.getByRole('group', { name: /A row’s key/ });
 	await expect(key.getByRole('checkbox', { name: 'chunk_id' })).toBeChecked();
