@@ -43,7 +43,7 @@
 	</Tooltip.Trigger>
 	<Tooltip.Content side="bottom">
 		<span
-			>{label}{#if hint}<span class="opacity-70"> · {hint}</span>{/if}</span
+			>{label}{#if hint}<span class="opacity-70">{` · ${hint}`}</span>{/if}</span
 		>
 		{#if key}<Kbd>{key}</Kbd>{/if}
 	</Tooltip.Content>

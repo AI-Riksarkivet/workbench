@@ -13,8 +13,9 @@ import {
 } from '@workbench/labeling/annotations-client';
 import type { GeometryUpdate } from './engine/index.ts';
 
-/** Fields the sidebar can edit inline. */
-export type EditableField = 'label' | 'status' | 'group' | 'text' | 'metadata';
+/** The fields of a row an edit sets: those the sidebar edits inline, and the kind of shape it is, which a box made a
+ *  polygon changes. */
+export type EditableField = 'label' | 'status' | 'group' | 'text' | 'metadata' | 'shape_type';
 
 /** One typed edge between two shapes, addressed by shape ID.
  *
@@ -29,7 +30,7 @@ export interface AnnoLink {
 
 export type SpanRange = { char_start: number; char_end: number };
 
-/** A field edit (relabel, status, text, group, attributes): the field's value on each side. */
+/** A field edit (relabel, status, text, group, attributes, kind of shape): the field's value on each side. */
 export interface FieldEdit {
 	kind: 'field';
 	id: string;
@@ -200,9 +201,9 @@ export function sameGeometry(a: GeometryUpdate, b: GeometryUpdate): boolean {
 	);
 }
 
-/** Whether two rows are one shape as a person sees and edits it: its class, text, group, status and attributes (in the
- *  annotator's spelling), where it is drawn, its time and its span. What only the annotator stamps (who saved it last,
- *  when) is not compared. */
+/** Whether two rows are one shape as a person sees and edits it: the kind of shape it is, its class, text, group, status
+ *  and attributes (in the annotator's spelling), where it is drawn, its time and its span. What only the annotator stamps
+ *  (who saved it last, when) is not compared. */
 export function sameRow(a: InsertRow, b: InsertRow): boolean {
 	const geometry = (r: InsertRow): GeometryUpdate => ({
 		x: r.x,
@@ -212,6 +213,7 @@ export function sameRow(a: InsertRow, b: InsertRow): boolean {
 		polygon: r.polygon,
 	});
 	return (
+		a.shape_type === b.shape_type &&
 		a.label === b.label &&
 		a.text === b.text &&
 		a.group === b.group &&

@@ -219,8 +219,8 @@ class Shape(BaseModel):
     #: holds while no person changes the row: any edit of it clears it, and a check that sends the item back returns the row
     #: to a proposal.
     auto_accepted: bool = False
-    #: Whether a person changed a model's row (its class, text, attributes, group, geometry, times or span) after the model
-    #: made it: what tells a proposal people changed from one they kept as it was. Set by the save
+    #: Whether a person changed a model's row (its class, text, attributes, group, kind of shape, geometry, times or span)
+    #: after the model made it: what tells a proposal people changed from one they kept as it was. Set by the save
     #: (`annotator.annotations.work.apply_save`), never by the caller; a person's own row never carries it.
     edited: bool = False
     #: Who last wrote the row and when it was made and last changed, stamped by the server on every save that touches

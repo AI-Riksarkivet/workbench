@@ -457,8 +457,9 @@ another base than its item's (a migrated one, in microseconds) is rebased once a
 Three batches, drawn in order base → delta → preview:
 
 - **Base**: built in bulk from a table version, immutable until the next version.
-- **Delta**: the rows whose geometry differs from the base (dragged, reshaped, newly drawn, newly proposed). Each
-  dirty row's base copy gets the `superseded` flag (8 B), and the delta's small buffers are rewritten whole.
+- **Delta**: the rows whose geometry differs from the base (dragged, reshaped, made another kind of shape, newly drawn,
+  newly proposed). Each dirty row's base copy gets the `superseded` flag (8 B), and the delta's small buffers are
+  rewritten whole.
 - **Preview**: the shape under the pointer during a drag or a draw, and its handles; rewritten each pointer move.
 
 | Action | Today | New |

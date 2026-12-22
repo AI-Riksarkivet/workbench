@@ -6,8 +6,8 @@
  *   (`fold`). It is ordered **largest area first**, so a small shape is drawn over a large one, the rule picking uses
  *   (smallest first). Its polygons' fills are cut apart from its packing (`cutFills`), so a table's first frame, its
  *   outlines, need not wait for them.
- * - **The delta** holds only the rows whose geometry differs from the base's copy of them: a row an edit moved since the
- *   base was packed, and a row appended after it (a shape drawn). Each such row's
+ * - **The delta** holds only the rows whose geometry differs from the base's copy of them: a row an edit moved, or made
+ *   another kind of shape, since the base was packed, and a row appended after it (a shape drawn). Each such row's
  *   base copy is superseded (8 bytes of its style, `style.ts`) and the delta is packed again whole, so an edit packs
  *   and uploads only its own rows. The delta is drawn after the base, so a row being edited is drawn above every base
  *   shape until the next fold puts it back in its place.

@@ -83,8 +83,9 @@ type RowStatus = Literal["accepted", "reviewed", "rejected", "prediction"]
 #: Only these are patched; geometry + provenance columns are carried forward from the
 #: current row, so a partial edit never wipes a shape. ``metadata`` is the per-row
 #: ATTRIBUTES carrier: a JSON object of ``{attribute name: value-as-string}``, the same
-#: flat map the ontology's typed attributes are validated from at submit.
-EDITABLE_FIELDS = ("label", "status", "text", "group", "reviewer", "metadata")
+#: flat map the ontology's typed attributes are validated from at submit. ``shape_type``
+#: makes a box a polygon or a polygon a box, and no other shape anything else.
+EDITABLE_FIELDS = ("label", "status", "text", "group", "reviewer", "metadata", "shape_type")
 
 
 class AnnotationEdit(BaseModel):
@@ -97,6 +98,9 @@ class AnnotationEdit(BaseModel):
     group: Group | None = None
     reviewer: Name | None = None
     metadata: Annotated[Text, Field(max_length=MAX_METADATA)] | None = None
+    #: A box made a polygon (the canvas's "Convert to polygon"), or a polygon made a box, which is how that is undone. A
+    #: polygon's points are the ones the same save's ``geometry`` gives it, else the ones the row holds.
+    shape_type: Literal["bbox", "polygon"] | None = None
 
 
 class NewAnnotation(BaseModel):

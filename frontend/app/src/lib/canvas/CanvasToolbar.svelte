@@ -65,10 +65,6 @@
 	/** The bar in BANDS: navigate · draw · assist, in reading order. Empty bands are dropped, so a separator never
 	 *  stands beside nothing. */
 	const bands = $derived(bandsOf(visible));
-	/** Why the canvas takes no edit now, or null when it does. */
-	const held = $derived(
-		controller.readOnly ?? (controller.canDraw ? null : 'the canvas is in view mode'),
-	);
 	// The command palette offers what the bar does: each tool the task permits, and the work's own acts.
 	$effect(() =>
 		pageActions.offer(() => [
@@ -77,7 +73,7 @@
 				title: `Tool: ${t.label}`,
 				icon: t.icon,
 				...(keyOf(t.key) === null ? {} : { shortcut: { press: [t.key], does: t.label } }),
-				unavailable: t.drawing && held !== null ? held : undefined,
+				unavailable: t.drawing ? (controller.held ?? undefined) : undefined,
 				run: () => controller.setTool(t.tool),
 			})),
 			{
@@ -228,11 +224,14 @@
 	<div class="ml-auto flex items-center gap-1 pl-2">
 		{#if editing}
 			{#if pictured}
+				<!-- Off by `aria-disabled` and not `disabled`, which would close the tooltip that says why; the press itself is
+				     refused by the controller. -->
 				<ToolButton
 					label="Convert to polygon"
+					hint={controller.unconvertible}
 					key={timed ? null : keyText(ANNOTATION_KEYS.polygon)}
 					aria-keyshortcuts={timed ? undefined : ariaKeys(ANNOTATION_KEYS.polygon)}
-					disabled={!controller.convertible}
+					aria-disabled={controller.unconvertible !== null}
 					onclick={() => controller.convertToPolygon()}
 				>
 					<Spline />

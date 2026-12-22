@@ -930,7 +930,7 @@ test('steps undone after their save are redone, the redo the next save’s, the 
 	await expect(detail).toContainText('caption');
 });
 
-test('a shape whose removal was saved is undone back under its own id, its attributes with it', async ({
+test('a shape whose removal was saved is undone back under its own id, its attributes with it and the polygon it had been made', async ({
 	page,
 	context,
 }) => {
@@ -940,6 +940,7 @@ test('a shape whose removal was saved is undone back under its own id, its attri
 	const saveState = page.getByTestId('canvas-save');
 	await clickImage(page, FIGURE);
 	await expect(page.getByTestId('annotation-detail')).toContainText('figure');
+	await page.keyboard.press('p');
 	await page.keyboard.press('Delete');
 	await expect(shapes).toHaveText('1 annotation');
 	const removed = saved(page);
@@ -952,8 +953,22 @@ test('a shape whose removal was saved is undone back under its own id, its attri
 	await expect(shapes).toContainText('2 annotations');
 	await autosave(page);
 	const body = (await back).postDataJSON() as SaveBody;
-	expect(body.inserts.map((row) => [row.id, row.label, row['metadata']])).toEqual([
-		['fig-1', 'figure', '{"damaged":"false","provenance":{"source":"ocr","page":3}}'],
+	expect(
+		body.inserts.map((row) => [
+			row.id,
+			row.label,
+			row['metadata'],
+			row['shape_type'],
+			row['polygon'],
+		]),
+	).toEqual([
+		[
+			'fig-1',
+			'figure',
+			'{"damaged":"false","provenance":{"source":"ocr","page":3}}',
+			'polygon',
+			[10, 10, 60, 10, 60, 50, 10, 50],
+		],
 	]);
 	await expect(saveState).toHaveText('Saved');
 	await page.reload();
@@ -7117,6 +7132,168 @@ test('a box is resized by its edges whatever outline its row carries', async ({
 	expect(geometry).toEqual([
 		{ id: 'a', x: 40, y: 40, width: 50, height: 30, polygon: [40, 40, 90, 40, 90, 70, 40, 70] },
 	]);
+});
+
+test('a box converted to a polygon is one: a turned box’s corners are where it was drawn and move one by one, the picture is filled to them, each step is undone on its own, and it is saved and drawn again as a polygon; where the task’s classes, or the box’s own, take no polygon the button is off and says why', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await servePicture(
+		page,
+		png(SIZE, SIZE, () => [255, 255, 255]),
+	);
+	// 40 by 20 about (80, 60), turned until its cosine is 0.8 and its sine 0.6: each corner is drawn at a whole place.
+	const box = shape({
+		id: 'b',
+		shape_type: 'bbox',
+		x: 60,
+		y: 50,
+		width: 40,
+		height: 20,
+		rotation: Math.atan2(3, 4),
+		label: 'figure',
+	});
+	let row = box;
+	await openHolding(page, () => [row]);
+	// The row reads as the last save of it left it, as the annotator keeps it.
+	await page.route(`**/api/annotator/api/annotations/${UNIT}?*`, (route) => {
+		if (route.request().method() === 'POST') {
+			const body = route.request().postDataJSON() as SaveBody;
+			row = { ...row, ...body.edits[0], ...body.geometry[0] };
+		}
+		return route.fallback();
+	});
+	const view = { zoom: 2, panX: 0.3, panY: 0.2 };
+	let at = { x: 0, y: 0 };
+	/** The picture still, at `view`, with nothing of the page drawn over it. */
+	const settle = async () => {
+		await fitted(page);
+		at = await stageView(page, view);
+		await stageAlone(page);
+		await page.addStyleTag({ content: '[data-testid="canvas-cursor"] { visibility: hidden; }' });
+	};
+	/** The page point an image point is drawn at. */
+	const point = (x: number, y: number) => ({
+		x: Math.round(at.x) + Math.floor(view.panX + x * view.zoom),
+		y: Math.round(at.y) + Math.floor(view.panY + y * view.zoom),
+	});
+	/** Whether the shape is filled about its middle, inside the corner that is dragged, and in two places that are in the
+	 *  box around the dragged outline and not in the outline. */
+	const filled = async () => {
+		await page.mouse.move(0, 0);
+		return Promise.all(
+			[
+				[75, 60],
+				[96, 64],
+				[86, 48],
+				[62, 74],
+			].map(async ([x, y]) => {
+				const p = point(x!, y!);
+				return tint(await pixelAt(page, p.x, p.y)) > 4;
+			}),
+		);
+	};
+	const AS_DRAWN = [true, true, false, false];
+	const CORNER_IN = [true, false, false, false];
+	const HOVER: Rgb = [0x25, 0x63, 0xeb];
+	const select = async () => {
+		const middle = point(80, 60);
+		await page.mouse.click(middle.x, middle.y);
+		await expect(page.getByTestId('annotation-detail')).toContainText('figure');
+	};
+	const convert = page.getByRole('button', { name: 'Convert to polygon' });
+	const unsaved = page.getByTestId('canvas-save').filter({ hasText: 'Unsaved' });
+	await settle();
+	await expect.poll(filled).toEqual(AS_DRAWN);
+
+	// By its key: the selection is a polygon at once, which nothing converts; one undo and it is the box the item holds.
+	await select();
+	await expect(convert).toBeEnabled();
+	await page.keyboard.press('p');
+	await expect(convert).toBeDisabled();
+	await expect(unsaved).toHaveCount(1);
+	await page.keyboard.press('Control+z');
+	await expect(convert).toBeEnabled();
+	await expect(unsaved).toHaveCount(0);
+
+	// By its button, then its right corner dragged inwards, from where the turned box has it.
+	await convert.click();
+	const corner = point(102, 64);
+	const inwards = point(84, 62);
+	await page.mouse.move(corner.x, corner.y);
+	await expect
+		.poll(async () => near(await pixelAt(page, corner.x, corner.y), HOVER, 12))
+		.toBe(true);
+	await page.mouse.down();
+	await page.mouse.move(inwards.x, inwards.y, { steps: 4 });
+	await page.mouse.up();
+	await expect.poll(filled).toEqual(CORNER_IN);
+	await page.keyboard.press('Control+z');
+	await expect.poll(filled).toEqual(AS_DRAWN);
+	await page.keyboard.press('Control+Shift+z');
+	await expect.poll(filled).toEqual(CORNER_IN);
+
+	const sent = saved(page);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	const body = (await sent).postDataJSON() as {
+		edits: SaveBody['edits'];
+		geometry: {
+			id: string;
+			x: number;
+			y: number;
+			width: number;
+			height: number;
+			polygon: number[];
+		}[];
+	};
+	expect(body.edits).toEqual([{ id: 'b', shape_type: 'polygon' }]);
+	expect(
+		body.geometry.map((g) => ({
+			id: g.id,
+			box: [g.x, g.y, g.width, g.height].map((v) => Number(v.toFixed(3))),
+			corners: g.polygon.map((v) => Number(v.toFixed(3))),
+		})),
+	).toEqual([{ id: 'b', box: [58, 40, 32, 40], corners: [70, 40, 84, 62, 90, 80, 58, 56] }]);
+	await expect(page.getByTestId('canvas-save')).toContainText('Saved');
+
+	// Read again, the row still carries the box's turn, and the polygon is drawn where its corners are.
+	await page.reload();
+	await settle();
+	await expect.poll(filled).toEqual(CORNER_IN);
+
+	// The same box where every class of the task is drawn as a box, then where its own is: the button is off, its tooltip
+	// says why, and the key leaves the box a box.
+	let caption = ['bbox'];
+	await page.route(/\/api\/annotator\/tasks\/pages-t1$/, async (route) => {
+		if (route.request().method() !== 'GET') return route.fallback();
+		const json = (await (await route.fetch()).json()) as { ontology: { classes: unknown[] } };
+		const classes = [
+			{ name: 'figure', tools: ['bbox'], required: false, transcribe: false, attributes: [] },
+			{ name: 'caption', tools: caption, required: false, transcribe: false, attributes: [] },
+		];
+		await route.fulfill({ json: { ...json, ontology: { ...json.ontology, classes } } });
+	});
+	row = box;
+	for (const [tools, why] of [
+		[['bbox'], 'no class of this task takes a polygon'],
+		[['polygon'], 'the class figure takes no polygon'],
+	] as const) {
+		caption = [...tools];
+		await page.reload();
+		await page
+			.getByTestId('annotation-list')
+			.getByRole('button', { name: /^figure/ })
+			.click();
+		await expect(convert).toBeDisabled();
+		await page.keyboard.press('p');
+		await expect(unsaved).toHaveCount(0);
+		// The pointer goes there whether or not the button takes it: one that takes none opens no tooltip.
+		await convert.hover({ force: true });
+		await expect(
+			page.locator('[data-slot="tooltip-content"]').filter({ visible: true }),
+		).toContainText(`Convert to polygon · ${why}`);
+	}
 });
 
 test('a relabelled shape’s name chip says its new class whatever the layers are grouped by', async ({

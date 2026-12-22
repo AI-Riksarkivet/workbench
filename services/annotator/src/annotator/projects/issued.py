@@ -7,10 +7,11 @@ version and score (`admit`). A row that claims a model the workbench never asked
 provenance a model's row carries reaches the published labels (`accepted_kind`, `model_id`) and can take an item past
 every person (automatic acceptance), so it is not the client's to assert.
 
-What the person may change before saving is the proposal's content (every field a save can set beyond its provenance): an
-admitted row whose content differs from what was issued, by any field, is a proposal a person changed (`Shape.edited`),
-which no automatic acceptance takes. Numbers are compared at the precision the canvas carries them in (float32, its Arrow wire), so a
-proposal that only travelled through the canvas is unchanged.
+What the person may change before saving is the proposal's content: every field a save can set beyond its provenance,
+and its shape in one way, a box made a polygon (the canvas's "Convert to polygon"). An admitted row whose content differs
+from what was issued, by any field, is a proposal a person changed (`Shape.edited`), which no automatic acceptance takes.
+Numbers are compared at the precision the canvas carries them in (float32, its Arrow wire), so a proposal that only
+travelled through the canvas is unchanged.
 """
 
 from __future__ import annotations
@@ -61,6 +62,7 @@ def _content(shape: Shape) -> tuple[object, ...]:
     field. An absent number is the 0 the canvas sends, an absent string the empty one, a span's absent offset -1."""
     numbers = (shape.x, shape.y, shape.width, shape.height, shape.rotation, *shape.polygon)
     return (
+        shape.shape_type,
         shape.label or "",
         shape.text or "",
         shape.mask or "",
@@ -94,8 +96,8 @@ def claims_a_model(shape: Shape) -> bool:
 
 def admit(shapes: Sequence[Shape], issued: Mapping[str, IssuedProposal], *, now: datetime) -> list[Shape]:
     """``shapes``, the rows a save brings that name a model, each checked against what was issued under its id: refused
-    (`ForgedProposal`) where nothing was, or another model, version, score or shape; marked a proposal a person changed
-    where its content is not what the model answered."""
+    (`ForgedProposal`) where nothing was, or another model, version, score or shape (a person's polygon made of the
+    model's box is no other shape); marked a proposal a person changed where its content is not what the model answered."""
     admitted: list[Shape] = []
     for shape in shapes:
         record = issued.get(shape.shape_id)
@@ -106,7 +108,7 @@ def admit(shapes: Sequence[Shape], issued: Mapping[str, IssuedProposal], *, now:
             or record.version != shape.model_version
             or shape.confidence is None
             or _f32(record.score) != _f32(shape.confidence)
-            or record.shape_type != shape.shape_type
+            or (record.shape_type != shape.shape_type and (record.shape_type, shape.shape_type) != ("bbox", "polygon"))
         ):
             raise ForgedProposal(
                 f"annotation {shape.shape_id} names the model {model or '(none)'}, which the workbench did not ask for it on this item: "

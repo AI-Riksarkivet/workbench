@@ -905,6 +905,8 @@ export class AnnotatorController implements Zoomable {
 	/** Why this reader may not edit this item now, or null when they may. While set the canvas shows the item and takes
 	 *  no edit: no drawing, no field, tag, link or delete, no save. */
 	readonly readOnly = $derived(this._heldReason ?? (this._unreadLater !== null ? UNREAD : null));
+	/** Why the canvas takes no edit now, in words, or null when it does: `readOnly`'s reason, or that it is in view mode. */
+	readonly held = $derived(this.readOnly ?? (this.canDraw ? null : 'the canvas is in view mode'));
 
 	readonly canUndo = $derived(this.readOnly === null && this._undo.length > 0);
 	readonly canRedo = $derived(this.readOnly === null && this._redo.length > 0);
@@ -1561,7 +1563,7 @@ export class AnnotatorController implements Zoomable {
 		const version = text('model_version');
 		return makeInsertRow({
 			id: id ?? undefined,
-			shape_type: text('shape_type') || 'bbox',
+			shape_type: own('shape_type') || 'bbox',
 			...placed,
 			rotation: count('rotation') ?? 0,
 			// A time only where the item's dataset declares its base: the annotator refuses one on any other item.
@@ -1676,14 +1678,32 @@ export class AnnotatorController implements Zoomable {
 			mask_width: shape.maskWidth ?? null,
 		});
 	}
-	/** Whether the selection is a box a polygon can be made of: a tag, a span, a stretch of time or a point has no
-	 *  outline to convert, and is offered none. */
-	get convertible(): boolean {
-		return this.readOnly === null && this.selected?.shape === 'bbox';
-	}
+	/** Why the selection cannot be made a polygon now, in words, or null when it can: only a box has corners to take one
+	 *  from, a film's track is a box at every keyframe, and the submit refuses a polygon of a class that takes none
+	 *  (`validate_against_ontology`). */
+	readonly unconvertible = $derived.by<string | null>(() => {
+		if (this.held !== null) return this.held;
+		const row = this.selected;
+		if (row?.shape !== 'bbox') return 'select a box first';
+		if (this.selectedTrack !== null) return 'a track is made of boxes';
+		const takers = classesFor(this.classDefs, 'polygon');
+		if (this.classDefs.length > 0 && takers.length === 0)
+			return 'no class of this task takes a polygon';
+		const its = (c: ClassDef) => c.name === row.label;
+		if (this.classDefs.some(its) && !takers.some(its))
+			return `the class ${row.label} takes no polygon`;
+		return null;
+	});
+
+	/** Make the selected box a polygon of its corners, as one action on the undo stack. Nothing while a shape is being
+	 *  drawn or dragged, or where it cannot be done (`unconvertible`). */
 	convertToPolygon(): void {
-		if (!this.convertible) return;
-		this.ctx?.interaction.convertToPolygon();
+		const index = this.selectedIndex;
+		if (index === null || this.unconvertible !== null || this.gesturing()) return;
+		this._group(() => {
+			if (this.updateField(index, 'shape_type', 'polygon'))
+				this.ctx?.interaction.convertToPolygon();
+		});
 	}
 
 	// ── inline field edits (canvas + overlay) + undo/redo ──

@@ -81,7 +81,8 @@ describe('one shape', () => {
 		expect(sameRow(row, read)).toBe(true);
 	});
 
-	it('is another once its class, place, time or attributes changed', () => {
+	it('is another once its kind, class, place, time or attributes changed', () => {
+		expect(sameRow(row, { ...row, shape_type: 'polygon' })).toBe(false);
 		expect(sameRow(row, { ...row, label: 'stamp' })).toBe(false);
 		expect(sameRow(row, { ...row, x: 11 })).toBe(false);
 		expect(sameRow(row, { ...row, time_start: 3, time_end: 4 })).toBe(false);

@@ -102,6 +102,7 @@ def _refuse_unheld(ids: set[str], held: dict[str, Shape]) -> None:
 #: What a person changes of a row beyond keeping or turning it down: a model's row whose any of these a person changed is
 #: a proposal they changed (`Shape.edited`).
 _CONTENT: Final = (
+    "shape_type",
     "label",
     "text",
     "attributes",
@@ -132,7 +133,8 @@ def apply_save(draft: Draft | None, body: SaveAnnotations, *, author: str, now: 
         ForeignTimeBase: The save states a time base other than the item's.
         NotFoundError: The save edits, moves or deletes an id the draft does not hold.
         ConflictError: A new shape names an id the draft holds.
-        ValidationError: A metadata edit is not a JSON object, or a link names a shape the draft will not hold.
+        ValidationError: A metadata edit is not a JSON object, a shape that is neither a box nor a polygon is made one of
+            them, a polygon is made on fewer than three points, or a link names a shape the draft will not hold.
     """
     held_before = {s.shape_id: s for s in (draft.shapes if draft else [])}
     shapes = {sid: s.model_copy() for sid, s in held_before.items()}
@@ -158,11 +160,19 @@ def apply_save(draft: Draft | None, body: SaveAnnotations, *, author: str, now: 
                 setattr(shape, field, value)
         if edit.metadata is not None:
             shape.attributes = attributes_of(edit.metadata)
+        if edit.shape_type is not None:
+            if shape.shape_type not in ("bbox", "polygon"):
+                raise ValidationError(f"annotation {edit.id} is a {shape.shape_type}: only a box can be made a polygon, and only a polygon a box")
+            shape.shape_type = edit.shape_type
         touched.add(edit.id)
     for move in body.geometry:
         shape = shapes[move.id]
         shape.x, shape.y, shape.width, shape.height, shape.polygon = move.x, move.y, move.width, move.height, list(move.polygon)
         touched.add(move.id)
+    # Judged on the outline the row is left with, whether this save sent it or the row held it.
+    for made in (edit.id for edit in body.edits if edit.shape_type == "polygon"):
+        if (points := len(shapes[made].polygon) // 2) < 3:
+            raise ValidationError(f"annotation {made} needs at least three points to be a polygon, and has {points}")
     for stretch in body.temporal:
         shape = shapes[stretch.id]
         base = held_to(stretch.time_base, time_base, what=f"annotation {stretch.id}'s new time")

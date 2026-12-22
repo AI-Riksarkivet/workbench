@@ -11,7 +11,7 @@ import { PencilTool } from '../tools/PencilTool.js';
 import { PointTool } from '../tools/PointTool.js';
 import { LineTool } from '../tools/LineTool.js';
 import { BrushTool } from '../tools/BrushTool.js';
-import type { Frame } from './geometry.js';
+import { boundsFromPolygon, type Frame } from './geometry.js';
 import {
 	type CommitShape,
 	CURSOR_DRAW,
@@ -346,22 +346,17 @@ export class InteractionManager {
 		this.activeEditor?.renderHandles();
 	}
 
-	/** Convert selected rect to polygon (enables vertex editing) */
-	convertToPolygon(): boolean {
-		if (this.selectedIndex === null) return false;
-		if (this.activeEditor !== this.rectEditor) return false;
-
-		const { x, y, w, h } = this.shapes.getGeometry(this.selectedIndex);
-		const polygon = [x, y, x + w, y, x + w, y + h, x, y + h];
-
-		// Switch to polygon editor
-		this.rectEditor.detach();
-		this.polygonEditor.attach(this.selectedIndex, x, y, w, h, polygon);
-		this.activeEditor = this.polygonEditor;
-
-		// Emit change so the store gets the polygon points
-		this.onChange?.(this.selectedIndex, { x, y, w, h, polygon });
-		return true;
+	/** Give the selected box, which the layer now holds as a polygon (`setFieldOverride`), its corners as its outline,
+	 *  where the box was drawn, and take its handles from them. */
+	convertToPolygon(): void {
+		const index = this.selectedIndex;
+		if (index === null) return;
+		const polygon = this.shapes.cornersOf(index);
+		const geo = { ...boundsFromPolygon(polygon), polygon };
+		this.shapes.setOverride(index, geo);
+		this.shapes.sync();
+		this.onChange?.(index, geo);
+		this.refreshEditor();
 	}
 
 	/** Forward key events from page component — tools handle Escape, Backspace */

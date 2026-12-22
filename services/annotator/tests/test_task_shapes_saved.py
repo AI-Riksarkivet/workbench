@@ -7,7 +7,8 @@ canvas's save door over HTTP (`work_client`) and read the rows back as the canva
 * a model PREDICTION (status/source/scores — the review queue's input),
 * the composite OCR/HTR item (region classes + per-region transcription + a span + a page tag in ONE save — the
   layout-plus-content task every template composes toward),
-* per-row attributes, through an insert and an edit.
+* per-row attributes, through an insert and an edit,
+* a box a person makes a polygon, its undo, and what is published of it.
 
 Every field the frontend's ``InsertRow`` sends must be DECLARED on ``NewAnnotation``: pydantic ignores unknown fields by
 default, so an undeclared field is not an error anywhere, it is a value that quietly never lands.
@@ -16,15 +17,21 @@ default, so an undeclared field is not an error anywhere, it is a value that qui
 from __future__ import annotations
 
 import json
-from typing import Any
+from datetime import UTC, datetime
+from typing import Any, cast
 
 import numpy as np
 import pyarrow as pa
 import pycocotools.mask as coco
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from annotator.api.security import current_subject
+from annotator.projects.publish import build_plan
+from annotator.state.store import AnnotatorStore
 from annotator.text import MAX_JSON_DEPTH, MAX_MASK
+from tests.annotator_state import stored_work
 from tests.model_item import issue
 
 
@@ -138,6 +145,71 @@ def test_per_row_attributes_ride_metadata_through_an_insert_and_an_edit_stamped_
     assert (after["label"], after["reviewer"]) == ("paragraph", "anon")
 
 
+#: The outline a person made of a box: its four corners, one of them pulled in, and the box around them.
+_OUTLINE = {"x": 8.0, "y": 16.0, "width": 36.0, "height": 28.0, "polygon": [12.0, 16.0, 40.0, 24.0, 44.0, 44.0, 8.0, 36.0]}
+
+
+def test_a_box_a_person_makes_a_polygon_is_saved_as_one_and_undone_after_the_save_is_the_box_it_was(work_client: TestClient) -> None:
+    """The canvas's "Convert to polygon" sends the row's new shape beside its outline, and its undo sends both as they were.
+    The box's turn stays on the row the whole time, so the box that comes back is turned as it was."""
+    box = _saved(
+        work_client, inserts=[{"id": "b", "shape_type": "bbox", "x": 10.0, "y": 20.0, "width": 40.0, "height": 20.0, "rotation": 0.5, "label": "seal"}]
+    )["b"]
+    stamped = {"updated_at"}
+
+    polygon = _saved(work_client, 1, edits=[{"id": "b", "shape_type": "polygon"}], geometry=[{"id": "b", **_OUTLINE}])["b"]
+    undone = _saved(work_client, 2, edits=[{"id": "b", "shape_type": "bbox"}], geometry=[{k: box[k] for k in ("id", *_OUTLINE)}])["b"]
+
+    assert {k: v for k, v in polygon.items() if k not in stamped} == {
+        k: v for k, v in (box | {"shape_type": "polygon", **_OUTLINE}).items() if k not in stamped
+    }
+    assert {k: v for k, v in undone.items() if k not in stamped} == {k: v for k, v in box.items() if k not in stamped}
+
+
+#: A model's box that came with an outline: made a polygon, its kind is all that a person changes of it.
+_MODELS_BOX = {**_PROPOSAL, **_OUTLINE}
+
+
+@pytest.mark.parametrize(
+    "saves",
+    [
+        pytest.param([{"inserts": [_MODELS_BOX]}, {"edits": [{"id": "p1", "shape_type": "polygon", "status": "accepted"}]}], id="after-it-was-saved"),
+        pytest.param([{"inserts": [{**_MODELS_BOX, "shape_type": "polygon", "status": "accepted"}]}], id="as-it-is-saved"),
+    ],
+)
+def test_a_models_box_a_person_makes_a_polygon_is_their_change_of_it_and_is_published_as_a_polygon(
+    work_client: TestClient, saves: list[dict[str, Any]]
+) -> None:
+    """The row still names the model that drew the box, at its version and score, and carries the mark of a proposal a
+    person changed, whichever save brings the polygon: one of the box saved before, or the first."""
+    app, portal = cast("FastAPI", work_client.app), work_client.portal
+    assert portal is not None, "the client is not running the app"
+    store: AnnotatorStore = app.state.store
+    issue(work_client, "t1", _MODELS_BOX)
+    for base, save in enumerate(saves):
+        _saved(work_client, base, **save)
+    for who, event in (("anon", "submit"), ("rita", "accept")):
+        app.dependency_overrides[current_subject] = lambda who=who: who
+        fired = work_client.post("/tasks/t1/events", params={"project": "p1"}, json={"event": event})
+        assert fired.status_code == 200, (event, fired.text)
+
+    project = portal.call(store.get_project, "p1")
+    assert project is not None
+    (row,) = build_plan(project, portal.call(store.publish_material, "p1"), publish_id="pub", published_at=datetime.now(UTC)).rows
+
+    (shape,) = stored_work(work_client, "t1")["shapes"]
+    assert (shape["shape_type"], shape["edited"]) == ("polygon", True)
+    assert {k: row[k] for k in ("shape_type", *_OUTLINE, "model_id", "model_version", "confidence", "accepted_by", "accepted_kind")} == {
+        "shape_type": "polygon",
+        **_OUTLINE,
+        "model_id": "detector",
+        "model_version": "v1",
+        "confidence": 0.7,
+        "accepted_by": "anon",
+        "accepted_kind": "person",
+    }
+
+
 def _page_mask() -> tuple[str, int, int]:
     """A 4096 x 4096 page brushed with one large region and 400 square blobs, added and erased, as run lengths: 78,877 bytes."""
     rows, cols = np.ogrid[0:4096, 0:4096]
@@ -179,6 +251,33 @@ def test_a_mask_is_kept_up_to_its_bound_and_one_the_label_format_does_not_hold_i
 
 
 _BOX = {"shape_type": "bbox", "x": 1.0, "y": 1.0, "width": 2.0, "height": 2.0}
+
+
+@pytest.mark.parametrize(
+    ("save", "status", "said"),
+    [
+        pytest.param({"edits": [{"id": "k", "shape_type": "polygon"}]}, 400, "annotation k is a keypoint", id="a-point-made-a-polygon"),
+        pytest.param(
+            {"edits": [{"id": "b", "shape_type": "polygon"}], "geometry": [{"id": "b", "x": 1, "y": 1, "width": 2, "height": 2, "polygon": [1, 1, 3, 3]}]},
+            400,
+            "annotation b needs at least three points to be a polygon, and has 2",
+            id="a-polygon-of-two-points",
+        ),
+        pytest.param({"edits": [{"id": "b", "shape_type": "mask"}]}, 422, "Input should be 'bbox' or 'polygon'", id="a-box-made-a-mask"),
+        pytest.param({"inserts": [_MODELS_BOX]}, 422, "which the workbench did not ask for it on this item", id="a-models-polygon-brought-as-a-box"),
+    ],
+)
+def test_a_save_that_makes_a_shape_what_it_cannot_be_is_refused_and_changes_nothing(
+    work_client: TestClient, save: dict[str, Any], status: int, said: str
+) -> None:
+    _saved(work_client, inserts=[{"id": "k", "shape_type": "keypoint", "polygon": [5, 5]}, {**_BOX, "id": "b"}])
+    issue(work_client, "t1", {**_MODELS_BOX, "shape_type": "polygon"})
+    before = stored_work(work_client, "t1")
+
+    refused = work_client.post(UNIT, params=QUERY, json={"base_version": 1, **save})
+
+    assert (refused.status_code, said in refused.text) == (status, True), refused.text
+    assert stored_work(work_client, "t1") == before
 
 
 UNSTORABLE = (422, "the task's work cannot be kept: ")

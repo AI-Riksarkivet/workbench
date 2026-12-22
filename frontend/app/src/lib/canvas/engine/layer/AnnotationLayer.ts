@@ -61,6 +61,7 @@ import {
 	type PickSource,
 } from '#lib/gpu/labels/shape-index.ts';
 import type { ViewportBounds } from '../types.js';
+import { boxCorners } from '../interaction/geometry.js';
 import { HIT_THRESHOLD_PX } from '../interaction/types.js';
 import { boxAt, keyframeShown, segmentsOf, type Box, type Track } from '../../temporal/tracks.ts';
 
@@ -577,7 +578,9 @@ export class AnnotationLayer {
 
 	/**
 	 * A field edit (label, status, group, source, or the column the layers are grouped by) written over the codes it is
-	 * drawn and chipped from, with no column read again: its colour, its layer and its chip follow it.
+	 * drawn and chipped from, with no column read again: its colour, its layer and its chip follow it. An edit of
+	 * `shape_type` is the kind the row is drawn and picked as with the geometry set beside it (`setOverride`), which is
+	 * what the scene packs a row again for (`Scene.settle`).
 	 */
 	setFieldOverride(index: number, field: string, value: string): void {
 		const columns = this.columns;
@@ -588,6 +591,7 @@ export class AnnotationLayer {
 			this.fieldEdits.set(field, edits);
 		}
 		edits.set(index, value);
+		if (field === 'shape_type') this.kinds[index] = kindOf(engineShape(value));
 		const coded = new Set<Codes>();
 		if (field === 'status') coded.add(this.statusCodes);
 		const read = READ_CODES[field];
@@ -1355,6 +1359,11 @@ export class AnnotationLayer {
 			h: this.hArr[index]!,
 			polygon: this.getPolygonSlice(index),
 		};
+	}
+
+	/** Row `index`'s box as its corners, where it is drawn: turned as the box is. */
+	cornersOf(index: number): number[] {
+		return boxCorners(this.getGeometry(index), this.columns?.rotation[index] ?? 0);
 	}
 
 	/** The row under the pointer, or none: its 8 bytes of style and those of the row hovered before. */

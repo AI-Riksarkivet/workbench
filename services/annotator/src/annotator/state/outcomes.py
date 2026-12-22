@@ -5,8 +5,8 @@ what became of it is read from the item's draft as it is now, so a count is neve
 
 - **waiting**: still a proposal nobody kept or removed;
 - **kept**: a label a person kept as the model made it;
-- **changed**: a label a person kept after changing it (its class, text, attributes, geometry, times or span:
-  `Shape.edited`, recorded from the save that changed it on);
+- **changed**: a label a person kept after changing it (its class, text, attributes, kind of shape, geometry, times or
+  span: `Shape.edited`, recorded from the save that changed it on);
 - **removed**: gone from the work, or turned down;
 - **accepted automatically**: a label the project's automatic acceptance took, which no person changed since.
 

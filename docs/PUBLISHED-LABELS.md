@@ -137,7 +137,9 @@ A model's proposal nobody kept, and a shape a person turned down, are not labels
 **Image shapes** (`shape_type` `bbox`, `polygon`, `mask`, `keypoint`, `polyline`). Coordinates are the item picture's
 pixels, the origin its top-left corner:
 
-- `bbox`: `x`, `y` (top-left), `width`, `height`, and `rotation`, the oriented box's angle in radians (as the canvas draws it; 0 for none);
+- `bbox`: `x`, `y` (top-left), `width`, `height`, and `rotation`, the oriented box's angle in radians (as the canvas draws it; 0 for none).
+  `rotation` is read for a `bbox` alone: a `polygon` a person made of a turned box keeps the box's angle there, and its
+  points are already where the box was drawn;
 - `polygon`, `polyline`, `keypoint`: `polygon` is the points flattened, `[x0, y0, x1, y1, ...]`, and `x`, `y`, `width`,
   `height` their bounding box. A `polygon` whose outline crosses itself is read by the even-odd rule, as pycocotools and
   Pillow fill one: a point is inside when a line from it to far away crosses the outline an odd number of times, so both

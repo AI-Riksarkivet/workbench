@@ -293,6 +293,11 @@ test('a video’s box becomes a track, listed once by its class and number with 
 	await expect(page.getByTestId('detail-track')).toHaveText('cart #1');
 	const keyframes = page.getByTestId('detail-keyframes').getByRole('button');
 	await expect(keyframes).toHaveCount(3);
+	// A track is a box at every keyframe, so none is made a polygon, and the button says so.
+	await page.getByRole('button', { name: 'Convert to polygon' }).hover();
+	await expect(
+		page.locator('[data-slot="tooltip-content"]').filter({ visible: true }),
+	).toContainText('a track is made of boxes');
 	await keyframes.first().click();
 	await expect(page.getByTestId('clock')).toContainText('0:00.00');
 	await page.getByRole('button', { name: 'Next keyframe', exact: true }).click();
