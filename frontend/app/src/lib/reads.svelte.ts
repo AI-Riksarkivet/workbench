@@ -13,6 +13,9 @@
  *  - A call deduplicates a burst (a read settled within {@link FRESH_MS} is reused) and otherwise
  *    re-reads, so opening a page shows the estate as it is now rather than a cached answer.
  *  - A failing read rejects (`error(403, …)` included) and leaves `.current` as it was.
+ *  - Reads that overlap answer once, as the one started last does: whoever awaits a read, or a refresh of it, that
+ *    another overtook (a live change, a write's own refresh) waits for the later one, and then finds in `.current` an
+ *    answer no older than the one they asked for.
  *  - A read the session was refused for (an `ApiResult` with `sessionRefused`) leaves a `.current` that held an answer
  *    as it was: the page behind the shell's one prompt to sign in again keeps what it showed, rather than turning into
  *    an error. A read that never had an answer takes the refusal, so the page can say why it has nothing.
@@ -175,7 +178,8 @@ class Query<T> implements Promise<T> {
 	#settledAt = 0;
 	/** Which start is the latest. Only the latest writes `current`, `error` and `loading`: a refresh
 	 *  started while an older read is in flight supersedes it, and the older answer, however late it
-	 *  lands, must not overwrite the newer one or clear `loading` while the newer is still out. */
+	 *  lands, must not overwrite the newer one or clear `loading` while the newer is still out. The older
+	 *  one's promise settles as the newer's does. */
 	#generation = 0;
 	/** The read a call (`read()`) started that has not been asked yet, while it has not: a `refresh` in the same turn is
 	 *  this read, never a second one beside it. Once asked it is a read of what stood then, and a refresh asks again. */
@@ -211,26 +215,24 @@ class Query<T> implements Promise<T> {
 		});
 		const promise = asked.then(
 			(value) => {
-				if (latest()) {
-					const kept = how.background && unreached(value) && answered(this.current);
-					this.behind = kept ? value.detail : null;
-					if (!kept && !(sessionRefused(value) && answered(this.current))) {
-						this.current = value;
-						this.ms = performance.now() - started;
-					}
-					this.error = undefined;
-					this.loading = false;
-					this.#settledAt = Date.now();
+				if (!latest()) return this.#promise;
+				const kept = how.background && unreached(value) && answered(this.current);
+				this.behind = kept ? value.detail : null;
+				if (!kept && !(sessionRefused(value) && answered(this.current))) {
+					this.current = value;
+					this.ms = performance.now() - started;
 				}
+				this.error = undefined;
+				this.loading = false;
+				this.#settledAt = Date.now();
 				return value;
 			},
 			(err: unknown) => {
-				if (latest()) {
-					this.error = err;
-					this.loading = false;
-					this.#settledAt = Date.now();
-					this.onFailed?.();
-				}
+				if (!latest()) return this.#promise;
+				this.error = err;
+				this.loading = false;
+				this.#settledAt = Date.now();
+				this.onFailed?.();
 				throw err;
 			},
 		);

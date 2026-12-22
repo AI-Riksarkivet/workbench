@@ -44,6 +44,26 @@ describe('query', () => {
 		expect(held.loading).toBe(true);
 		expect(held.current).toBeUndefined();
 	});
+
+	it('settles a refresh that another overtook once the later one has answered, and with its answer', async () => {
+		const { read, answer } = heldRead();
+		const held = read();
+		await settle();
+		answer[0]!('as it was');
+		await held;
+		const shown: (string | undefined)[] = [];
+		void held.refresh().then(() => shown.push(held.current));
+		await settle();
+		void held.refresh();
+		await settle();
+
+		answer[1]!('overtaken');
+		await settle();
+		expect(shown).toEqual([]);
+		answer[2]!('as it is');
+		await settle();
+		expect(shown).toEqual(['as it is']);
+	});
 });
 
 describe('a read as it is held', () => {
