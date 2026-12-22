@@ -104,7 +104,9 @@
 				<Skeleton class="h-36" />
 			{/if}
 			<span class="flex min-w-0 flex-col gap-0.5 px-3 pt-2.5 pb-3">
-				<span class="truncate text-base">{name}</span>
+				<!-- Room at the right for the mark of what is wrong, which stands beside the name: over the cover it hid what
+				     the cover says. -->
+				<span class={['truncate text-base', facts && wrong && 'pr-8']}>{name}</span>
 				<span class="text-muted-foreground truncate font-mono text-xs" title={dataset.id}
 					>{dataset.id}</span
 				>
@@ -122,7 +124,7 @@
 				{name}
 				{href}
 				{facts}
-				class="bg-card hover:bg-accent absolute top-2 right-2"
+				class="hover:bg-accent absolute top-[9.5rem] right-2"
 			/>
 		{/if}
 	{:else}

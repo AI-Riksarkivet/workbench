@@ -36,8 +36,8 @@
 			.sort((a, b) => b.rows - a.rows),
 	);
 	const most = $derived(Math.max(1, ...tables.map((t) => t.rows)));
-	/** A bar's length: the root of its share, so a table of hundreds shows beside one of millions. */
-	const length = (rows: number): number => (rows === 0 ? 0 : Math.sqrt(rows / most) * 100);
+	/** A bar's length: its rows' share of the largest table's, so twice the rows is twice the bar; any row shows. */
+	const length = (rows: number): number => (rows / most) * 100;
 </script>
 
 <div
@@ -73,10 +73,12 @@
 						<span class="truncate font-mono">{table.name}</span>
 						<span class="shrink-0 tabular-nums">{table.rows.toLocaleString()}</span>
 					</span>
-					<span
-						class={['bg-block-2 block h-1', table.rows > 0 && 'min-w-0.5']}
-						style:width="{length(table.rows)}%"
-					></span>
+					<span class="bg-accent block h-1">
+						<span
+							class={['bg-block-2 block h-full', table.rows > 0 && 'min-w-0.5']}
+							style:width="{length(table.rows)}%"
+						></span>
+					</span>
 				</li>
 			{/each}
 		</ul>
