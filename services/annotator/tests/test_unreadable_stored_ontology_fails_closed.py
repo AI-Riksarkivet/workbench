@@ -1,7 +1,7 @@
 """A stored ontology the current model cannot parse is refused BY NAME, not as an anonymous 500.
 
 The ontology is a CLOSED-SET contract: `send`, `import`, `assist` and `submit` all judge shapes
-against it, and the publish path stamps its class list into the run facet. So a stored ontology the
+against it, and the publish writes its class list on the table. So a stored ontology the
 running code cannot read cannot be treated as "constrains nothing" — that silently converts a
 project with rules into a project with none, on the exact paths (bulk send, import, publish) where
 one click is hundreds of rows. Fail closed.

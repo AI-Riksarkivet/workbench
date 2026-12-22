@@ -48,7 +48,6 @@ def _full_task() -> Task:
         review_action="accepted",
         replica_of="g1",
         skipped_reason="unreadable",
-        lead_time_seconds=12.5,
         prediction=[Shape(shape_id="s1", shape_type=cast(Any, "bbox"), label="letter", source="model")],
         transitions=[Transition(at=NOW, by="dana", event="claim", from_state=TaskState.UNASSIGNED, to_state=TaskState.CLAIMED)],
     )

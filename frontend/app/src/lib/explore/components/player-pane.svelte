@@ -240,6 +240,8 @@
 	let volume = $state(1);
 	let muted = $state(false);
 	let playbackRate = $state(1);
+	/** The bar of the recording's controls, whose sound button M presses. */
+	let bar = $state<ReturnType<typeof MediaTransport> | null>(null);
 
 	/** The document's timed parts, as the scrubber's segments, each with its index among the parts. */
 	const timed = $derived.by((): (Span & { part: number })[] => {
@@ -480,7 +482,7 @@
 				seek(Math.min(duration || 0, currentTime + 5));
 			else if (pressed(e, PLAY_KEYS.back) && control === null)
 				currentTime = Math.max(0, currentTime - 5);
-			else if (pressed(e, PLAY_KEYS.mute)) muted = !muted;
+			else if (pressed(e, PLAY_KEYS.mute)) bar?.toggleMute();
 			else return;
 		} else return;
 		e.preventDefault();
@@ -865,6 +867,7 @@
 				</div>
 				<div class="transport-row shrink-0">
 					<MediaTransport
+						bind:this={bar}
 						{currentTime}
 						bind:paused
 						bind:volume

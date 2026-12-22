@@ -82,21 +82,6 @@ export function canonicalShapeType(engineType: string | null | undefined): Shape
 	return (SHAPE_TYPES as readonly string[]).includes(engineType) ? (engineType as ShapeType) : null;
 }
 
-/** True when the engine can actually DRAW this canonical type today.
- *
- *  `text` has no tool (the text-span/NER editor is unbuilt) and `tag` is applied from the sidebar
- *  rather than drawn. A task template that demands them cannot be satisfied on the canvas, so the
- *  create dialog should not offer them as if it could.
- */
-export const DRAWABLE: readonly ShapeType[] = [
-	'bbox',
-	'polygon',
-	'mask',
-	'keypoint',
-	'polyline',
-	'segment',
-];
-
 /** Canonical shape type -> the ENGINE tool names that produce it.
  *
  *  The inverse of {@link canonicalShapeType}, and it is one-to-many: a polygon can come from the
@@ -113,8 +98,8 @@ const TOOLS_FOR: Record<ShapeType, readonly string[]> = {
 	mask: ['brush'],
 	keypoint: ['point'],
 	polyline: ['line', 'pencil'],
-	// Not drawn on the canvas: a segment is dragged on the waveform lane, a tag is applied from the
-	// sidebar, and no text-span editor exists yet.
+	// No tool draws these: a segment is dragged on the time strip, a tag is pressed in the bar over the
+	// item, and a text span is marked by selecting its words.
 	segment: [],
 	tag: [],
 	text: [],
@@ -128,6 +113,11 @@ const TOOLS_FOR: Record<ShapeType, readonly string[]> = {
  *  means "produces no shape", not "produces a forbidden shape". Those are opposite meanings and the
  *  registry's single `drawing` flag cannot tell them apart. */
 export const COMMITS_SHAPE: ReadonlySet<string> = new Set(Object.values(TOOLS_FOR).flat());
+
+/** Whether a class drawn with `tools` may be carried by `shape`: they name it, or name nothing, which is any shape (the
+ *  annotator's `LabelOntology.class_takes`, by which a send, an import and a submit are judged). */
+export const toolsTake = (tools: readonly string[], shape: string): boolean =>
+	tools.length === 0 || tools.includes(shape);
 
 /** The engine tools a task permitting `allowed` should offer.
  *

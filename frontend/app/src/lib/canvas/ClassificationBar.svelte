@@ -4,7 +4,6 @@
 	// active chip IS a `tag` row (same insert overlay, undo stack, Save delta and review queue as
 	// every other annotation). Multilabel by design; single-choice enforcement is the ontology
 	// validator's job at submit, not the bar's.
-	//
 	import { Check } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import type { AnnotatorController } from './controller.svelte.ts';
@@ -28,7 +27,7 @@
 				variant={active.has(c) ? 'secondary' : 'outline'}
 				size="sm"
 				aria-pressed={active.has(c)}
-				disabled={controller.readOnly !== null}
+				disabled={!controller.editing}
 				data-testid={`classify-${c}`}
 				onclick={() => controller.toggleTag(c)}
 			>

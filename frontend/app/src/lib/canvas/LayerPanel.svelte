@@ -6,14 +6,19 @@
 	import { Select } from '@ui-kit/core/select';
 	import { cn } from '@ui-kit/core/utils';
 	import SidebarSection from './SidebarSection.svelte';
+	import { statusWord } from './statusStyle.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
 
 	let { controller }: { controller: AnnotatorController } = $props();
 
 	let open = $state(true);
 
-	/** What the annotations with nothing in the column are called. */
-	const NONE = 'None';
+	/** A layer by the words the sidebar uses: a status as the list says it, and the annotations with nothing in the
+	 *  column as None. */
+	const layerName = (value: string): string => {
+		if (value === '') return 'None';
+		return controller.groupByColumn === 'status' ? statusWord(value) : value;
+	};
 
 	// The trigger shows the controller's column, which loading a unit re-seeds from the layer store; a pick is pushed
 	// to the controller in the pick's own handler.
@@ -26,7 +31,10 @@
 			<span class="text-muted-foreground shrink-0 text-xs">Group by</span>
 			<div class="min-w-0 flex-1">
 				<Select
-					options={controller.groupColumns.map((c) => ({ value: c, label: c }))}
+					options={controller.groupColumns.map((c) => ({
+						value: c,
+						label: c.charAt(0).toUpperCase() + c.slice(1),
+					}))}
 					bind:value={groupChoice}
 					onValueChange={(column) => controller.setGroupBy(column)}
 					ariaLabel="Group annotations by column"
@@ -42,7 +50,7 @@
 						variant="ghost"
 						size="icon-xs"
 						title={controller.isHidden(g.name) ? 'Show' : 'Hide'}
-						aria-label={`${controller.isHidden(g.name) ? 'Show' : 'Hide'} layer ${g.name || NONE}`}
+						aria-label={`${controller.isHidden(g.name) ? 'Show' : 'Hide'} layer ${layerName(g.name)}`}
 						onclick={() => controller.toggleGroupVisible(g.name)}
 					>
 						{#if controller.isHidden(g.name)}<EyeOff class="size-3.5" />{:else}<Eye
@@ -53,8 +61,8 @@
 						type="color"
 						class="size-4 shrink-0 cursor-pointer border-0 bg-transparent p-0"
 						value={controller.groupColorHex(g.name)}
-						title="Group color"
-						aria-label={`Colour of layer ${g.name || NONE}`}
+						title="Colour"
+						aria-label={`Colour of layer ${layerName(g.name)}`}
 						onchange={(e) => controller.setGroupColor(g.name, e.currentTarget.value)}
 					/>
 					<span
@@ -62,9 +70,9 @@
 							'flex-1 truncate text-xs',
 							controller.isHidden(g.name) && 'text-muted-foreground line-through',
 						)}
-						title={g.name}
+						title={layerName(g.name)}
 					>
-						{g.name || NONE}
+						{layerName(g.name)}
 					</span>
 					<span class="text-muted-foreground text-xs tabular-nums">{g.count}</span>
 				</li>

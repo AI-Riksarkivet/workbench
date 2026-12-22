@@ -287,6 +287,15 @@ for (const { kind, noun } of [
 		await transport.getByRole('button', { name: 'Mute' }).click();
 		expect(await element.evaluate((el: HTMLMediaElement) => el.muted)).toBe(true);
 		await expect(transport.getByRole('button', { name: 'Unmute' })).toBeVisible();
+
+		// M is the sound button's key and does what it does: silenced by its slider, the recording sounds again.
+		const volume = transport.getByRole('slider', { name: 'Volume' });
+		await volume.focus();
+		await page.keyboard.press('Home');
+		await expect(volume).toHaveAttribute('aria-valuetext', '0%');
+		await page.keyboard.press('m');
+		await expect(volume).toHaveAttribute('aria-valuetext', '100%');
+		await expect(transport.getByRole('button', { name: 'Mute', exact: true })).toBeVisible();
 	});
 }
 

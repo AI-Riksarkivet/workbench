@@ -7,7 +7,7 @@ The gates each exist for a different reason:
   is a `can_manage` act, not a labeling one — the same relation `open`/`freeze`/`publish` carry.
 * **State.** Past `labeling` the answer set is closed and a publish is being prepared against it, so
   an edit could only be ignored (every remaining item already captured its copy) or misleading —
-  the run facet would report a taxonomy no task was ever judged against.
+  the published table would name classes no task was ever judged against.
 * **Shape.** The document is validated as a UNIT, so a contradictory edit is refused rather than
   half-applied.
 

@@ -44,11 +44,13 @@
 	{/if}
 	<header class="flex shrink-0 items-center gap-2 px-3 pt-2.5">
 		<h2 class="text-base">Annotations</h2>
-		<span
-			class="text-muted-foreground text-sm tabular-nums"
-			title="Shapes on this item (a track counts once)"
-			data-testid="shape-count">{controller.shapes.length}</span
-		>
+		{#if controller.table !== null}
+			<span
+				class="text-muted-foreground text-sm tabular-nums"
+				title="Shapes on this item (a track counts once)"
+				data-testid="shape-count">{controller.shapes.length}</span
+			>
+		{/if}
 		<ToggleGroup.Root
 			label="Show as"
 			size="sm"
@@ -81,8 +83,15 @@
 	</div>
 
 	<div class="flex flex-[1_0_0] flex-col">
-		{#if controller.multiSelect}
-			{#if controller.selectedSet.size > 1 && controller.readOnly === null}
+		{#if controller.table === null}
+			<!-- Nobody knows what is on it: nothing is said of it while it is read, and why it is not once that failed. -->
+			{#if controller.opening === 'failed'}
+				<p class="text-muted-foreground px-3 py-2 text-sm" data-testid="annotations-unread">
+					The item could not be opened, so its annotations are not listed.
+				</p>
+			{/if}
+		{:else if controller.multiSelect}
+			{#if controller.selectedSet.size > 1 && controller.editing}
 				<BulkActions {controller} />
 			{/if}
 			<!-- The list scrolls itself: it draws only the entries in its own view. -->

@@ -18,6 +18,7 @@
 	import { Rocket, RotateCcw } from '@lucide/svelte';
 
 	import { fireProjectEvent } from '#lib/api/projects.api.ts';
+	import PersonName from './PersonName.svelte';
 	import { personName } from './people.ts';
 	import type { Contributor, People, Project, TaskListing } from '#lib/api/projects.types.ts';
 
@@ -32,8 +33,9 @@
 	}: {
 		project: Project;
 		listing: TaskListing | null;
-		/** Each person's part over every item, and their names: whose names travel with the published rows. */
+		/** Each person's part over every item: whose names travel with the published rows. */
 		contributors?: readonly Contributor[];
+		/** The contributors' names, and who published's. */
 		people?: People;
 		/** Whether `publish` is a legal event RIGHT NOW (from the backend's legal_events). */
 		canPublish: boolean;
@@ -92,7 +94,7 @@
 				</p>
 				<p class="text-muted-foreground text-xs">
 					{project.published.rows} rows · version {project.published.version} · by
-					{project.published.published_by}
+					<PersonName principal={project.published.published_by} {people} />
 				</p>
 				{#if project.published.lineage?.holds}
 					<p class="text-xs" data-testid="publish-lineage">

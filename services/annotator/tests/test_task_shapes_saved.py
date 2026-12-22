@@ -116,7 +116,7 @@ def test_the_composite_ocr_item_saves_as_one_coherent_revision(work_client: Test
             {"id": "hdr", "shape_type": "bbox", "x": 10, "y": 5, "width": 200, "height": 30, "label": "header"},
             paragraph,
             {"id": "ent", "shape_type": "text", "label": "person", "parent_id": "par", "char_start": 27, "char_end": 39},
-            {"id": "pg", "shape_type": "tag", "label": "damaged"},
+            {"id": "pg", "shape_type": "tag", "label": "damaged", "source": "bulk"},
         ],
     )
 
@@ -128,7 +128,8 @@ def test_the_composite_ocr_item_saves_as_one_coherent_revision(work_client: Test
     assert by_id["ent"]["parent_id"] == "par"
     assert by_id["par"]["text"][by_id["ent"]["char_start"] : by_id["ent"]["char_end"]] == "unionskungen"
     assert (by_id["hdr"]["char_start"], by_id["hdr"]["char_end"]) == (-1, -1)
-    assert by_id["pg"]["shape_type"] == "tag"
+    # A label suggested at send, which a person took: their own row, naming where it came from.
+    assert (by_id["pg"]["shape_type"], by_id["pg"]["source"], by_id["pg"]["reviewer"]) == ("tag", "bulk", "anon")
     # Every row carries the SAME unit identity — the item stays one queryable thing.
     assert {(r["doc_id"], r["speech_id"], r["chunk_id"]) for r in by_id.values()} == {("a" * 16, 0, 19)}
 

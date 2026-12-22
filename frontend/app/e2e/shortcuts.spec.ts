@@ -89,7 +89,7 @@ test('the palette does what the open page offers, one it cannot do now saying wh
 	expect((await downloaded).suggestedFilename()).toMatch(/\.csv$/);
 });
 
-test('the sheet lists the Label grid’s shortcuts, and the labeling canvas’s with the tools its item takes', async ({
+test('the sheet lists the Label grid’s shortcuts, and the labeling canvas’s with the tools its item takes, which the palette turns off in view mode, saying so', async ({
 	page,
 	context,
 }) => {
@@ -107,4 +107,16 @@ test('the sheet lists the Label grid’s shortcuts, and the labeling canvas’s 
 	await expect(keysOf(page, 'Tools', 'Rectangle')).toHaveText('B');
 	await expect(keysOf(page, 'The work', 'Save')).toHaveText(/^\s*Ctrl\+S\s*$/);
 	await expect(sheet(page).getByRole('region', { name: 'The Label grid' })).toHaveCount(0);
+
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'Edit mode' }).click();
+	await page.keyboard.press('Control+k');
+	const palette = page.getByRole('dialog', { name: 'Go to' });
+	const rectangle = palette.getByRole('option', { name: /^Tool: Rectangle/ });
+	await expect(rectangle).toHaveAttribute('aria-disabled', 'true');
+	await expect(rectangle).toContainText('the canvas is in view mode');
+	await expect(palette.getByRole('option', { name: /^Tool: Pan/ })).not.toHaveAttribute(
+		'aria-disabled',
+		'true',
+	);
 });

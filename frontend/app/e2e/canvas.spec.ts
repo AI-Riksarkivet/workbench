@@ -217,12 +217,11 @@ test('an item opens on the canvas from its queue, drawn by WebGPU under the CSP,
 	await expect(list).toContainText('figure');
 	await expect(list).toContainText('caption');
 	await expect(page.getByRole('application', { name: CANVAS })).toBeVisible();
-	// One line at the foot of the page: the canvas's outcomes first in the status bar, beside the project's state and
-	// its live updates.
+	// One line at the foot of the page: the project's state and its live updates, and no cell for the canvas's outcomes
+	// while there is none.
 	const bar = page.getByRole('region', { name: 'Status' });
 	await expect(bar).toContainText('Live updates connected');
-	await expect(bar.getByTestId('canvas-notice')).toBeAttached();
-	await expect(page.getByTestId('canvas-notice')).toHaveCount(1);
+	await expect(page.getByTestId('canvas-notice')).toHaveCount(0);
 	expect(calls.length).toBeGreaterThan(0);
 	for (const call of calls) {
 		const url = new URL(call.url());
@@ -752,8 +751,10 @@ test('a save that lands while the read of its rows after it is refused shows wha
 	const first = saved(page);
 	await save.click();
 	const drawn = ((await first).postDataJSON() as SaveBody).inserts[0]!.id;
-	// The caption still reads what was saved; the canvas says it takes no edits, and none is taken.
-	await expect(page.getByTestId('canvas-notice')).toHaveText(
+	// The caption still reads what was saved; the canvas says it takes no edits, in the status bar, and none is taken.
+	await expect(
+		page.getByRole('region', { name: 'Status' }).getByTestId('canvas-notice'),
+	).toHaveText(
 		'Saved, but the item could not be read again: it takes no edits until it is. Come back to this window to read it again.',
 	);
 	await expect(saveState).toHaveText(
@@ -1439,7 +1440,7 @@ test('attributes set with å, ä and ö beside another, and autosaved, are undon
 	await expect(detail.getByTestId('attr-place')).toHaveValue('');
 	await page.keyboard.press('Control+z');
 	await expect(detail.getByTestId('attr-damaged')).not.toBeChecked();
-	await expect(notice).not.toHaveText(UNDO_CHANGED);
+	await expect(notice.filter({ hasText: UNDO_CHANGED })).toHaveCount(0);
 	await autosave(page);
 	const body = (await undone).postDataJSON() as SaveBody;
 	expect(body.edits.map((e) => [e.id, JSON.parse(e['metadata'] ?? '{}')])).toEqual([
@@ -1451,7 +1452,7 @@ test('attributes set with å, ä and ö beside another, and autosaved, are undon
 	await page.keyboard.press('Control+y');
 	await expect(detail.getByTestId('attr-place')).toHaveValue('Västerås');
 	await expect(detail.getByTestId('attr-damaged')).toBeChecked();
-	await expect(notice).not.toHaveText(/changed elsewhere/);
+	await expect(notice.filter({ hasText: 'changed elsewhere' })).toHaveCount(0);
 });
 
 test('a saved shape with a relation, removed and saved, then undone and redone, leaves nothing to save, and undone again brings its relation back in a save that lands', async ({
@@ -1488,7 +1489,7 @@ test('a saved shape with a relation, removed and saved, then undone and redone, 
 	const body = (await back).postDataJSON() as SaveBody & { links?: unknown[] };
 	expect([body.inserts.map((r) => r.id), body.links]).toEqual([['fig-1'], [RELATION]]);
 	await expect(saveState).toHaveText('Saved');
-	await expect(notice).not.toHaveText(/failed/);
+	await expect(notice.filter({ hasText: 'failed' })).toHaveCount(0);
 	await page.reload();
 	await expect(await figureLinks(page)).toHaveCount(1);
 });
@@ -1596,7 +1597,7 @@ test('a relation drawn and not saved comes back after signing in again, and the 
 	await page.reload();
 	await ready(page);
 	await expect(await figureLinks(page)).toHaveCount(0);
-	await expect(notice).not.toHaveText(/are back/);
+	await expect(notice.filter({ hasText: 'are back' })).toHaveCount(0);
 });
 
 test('edits kept through signing in again on a shape another person removed meanwhile are said not to be kept', async ({
@@ -2562,7 +2563,7 @@ test('a save the person asked for that fails is said in the status bar, as an er
 	await expect(saveState).toHaveText('Not saved: the annotator could not read the task’s work');
 	await expect(saveState).toHaveAttribute('data-tone', 'error');
 	// Said once: the state holds the reason, and no notice repeats it.
-	await expect(notice).not.toContainText('the annotator could not read');
+	await expect(notice.filter({ hasText: 'the annotator could not read' })).toHaveCount(0);
 
 	// An edit and the notice it brings take nothing from it: nothing was saved yet, and no autosave is promised.
 	await page
@@ -2861,7 +2862,7 @@ test.describe('on a display of pixel ratio 2', () => {
 			}),
 		]);
 		await clickOff(page, await at({ x: 80, y: 80 }), 0, -4);
-		await expect(page.getByTestId('detail-name')).toContainText('polyline');
+		await expect(page.getByTestId('detail-name')).toContainText('Line');
 	});
 
 	test('a click 4 pixels off a keypoint selects it', async ({ page, context }) => {
@@ -2878,7 +2879,7 @@ test.describe('on a display of pixel ratio 2', () => {
 			}),
 		]);
 		await clickOff(page, await at({ x: 80, y: 80 }), 4, 0);
-		await expect(page.getByTestId('detail-name')).toContainText('keypoint');
+		await expect(page.getByTestId('detail-name')).toContainText('Point');
 	});
 
 	test('a click 4 pixels off a box 3 pixels wide selects it', async ({ page, context }) => {
@@ -2899,7 +2900,7 @@ test.describe('on a display of pixel ratio 2', () => {
 			];
 		});
 		await clickOff(page, await at({ x: 80, y: 80 + side / 2 }), -4, 0);
-		await expect(page.getByTestId('detail-name')).toContainText('bbox');
+		await expect(page.getByTestId('detail-name')).toContainText('Rectangle');
 	});
 
 	test('a shape that contains the click wins over a box 4 pixels away', async ({
@@ -2937,7 +2938,7 @@ test.describe('on a display of pixel ratio 2', () => {
 		});
 		// 2 pixels inside the region's edge, so 4 from the box.
 		await clickOff(page, await at({ x: 80 - gap, y: 50 }), 0, 0);
-		await expect(page.getByTestId('detail-name')).toContainText('polygon');
+		await expect(page.getByTestId('detail-name')).toContainText('Polygon');
 	});
 
 	test('a click on a baseline inside a region selects the baseline', async ({ page, context }) => {
@@ -3217,6 +3218,61 @@ test('the item’s choices toggle as tag rows, which ride the save', async ({ pa
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
 	const body = (await save).postDataJSON() as { inserts: { shape_type: string; label: string }[] };
 	expect(body.inserts.map((i) => [i.shape_type, i.label])).toEqual([['tag', 'letter']]);
+});
+
+test('with edit mode off no key, button or model’s answer changes the item, what was edited before can still be saved, and with it on again the same key labels', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await openItem(page);
+	const list = page.getByTestId('annotation-list');
+	const detail = page.getByTestId('annotation-detail');
+	const notice = page.getByTestId('canvas-notice');
+	const editMode = page.getByRole('button', { name: 'Edit mode' });
+	const letter = page.getByTestId('classify-letter');
+	const save = page.getByRole('button', { name: 'Save', exact: true });
+	const chosen = async (name: RegExp): Promise<void> => {
+		await list.getByRole('button', { name }).click();
+		await expect(detail).toBeVisible();
+	};
+	await letter.click();
+	await expect(list.getByRole('button')).toHaveCount(3);
+	const held = await list.getByRole('button').allInnerTexts();
+
+	// A model asked while the item takes edits, answering once it no longer does.
+	let answer = (): void => {};
+	const answered = new Promise<void>((resolve) => (answer = resolve));
+	await page.route('**/api/annotator/api/assist/**', async (route) => {
+		if (route.request().method() === 'POST') await answered;
+		await route.fallback();
+	});
+	const panel = await openAssist(page);
+	await panel.getByTestId('assist-prompt').fill('stamp');
+	await modelRow(panel, 'stand-in-detector').getByRole('button', { name: 'Find' }).click();
+	await expect(page.getByTestId('assist-asking')).toBeVisible();
+	await editMode.click();
+	answer();
+	await expect(notice).toHaveText('The answer was not added: the canvas is in view mode');
+
+	await expect(letter).toBeDisabled();
+	await expect(page.getByTestId('assist-open')).toBeDisabled();
+	await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
+	await expect(page.getByTestId('keep-all-proposals')).toHaveCount(0);
+	await expect(save).toBeEnabled();
+	await chosen(/^caption/);
+	await expect(page.getByRole('button', { name: 'Delete', exact: true })).toBeDisabled();
+	await expect(detail.getByTestId('class-chips').getByRole('button').first()).toBeDisabled();
+	await expect(detail.getByRole('button', { name: 'Keep' })).toHaveCount(0);
+	for (const key of ['1', 'a', 'Delete', 'p', 'Alt+a', 'Alt+r', 'Control+z'])
+		await page.keyboard.press(key);
+	await page.keyboard.press('Escape');
+	expect(await list.getByRole('button').allInnerTexts()).toEqual(held);
+
+	await editMode.click();
+	await chosen(/^caption/);
+	await page.keyboard.press('1');
+	await expect(notice).toHaveText('Labeled “figure”');
 });
 
 test('the inspector offers each class its own attributes and transcription, and an attribute edit keeps the rest of the metadata', async ({
@@ -3599,13 +3655,35 @@ test('annotations that cannot be read leave the canvas read-only, and say why', 
 		await held;
 		await route.continue();
 	});
+	/** Why the command palette says a rectangle cannot be drawn now. */
+	const rectangleIsOff = async (why: string): Promise<void> => {
+		await page.keyboard.press('Control+k');
+		const rectangle = page
+			.getByRole('dialog', { name: 'Go to' })
+			.getByRole('option', { name: /^Tool: Rectangle/ });
+		await expect(rectangle).toHaveAttribute('aria-disabled', 'true');
+		await expect(rectangle).toContainText(why);
+		await page.keyboard.press('Escape');
+		await expect(rectangle).toHaveCount(0);
+	};
 	await page.goto('/projects/pages/tasks/pages-t1?project=pages');
 	await expect(page.getByTestId('annotate-count')).toHaveText('Loading…');
 	await expect(page.getByTestId('canvas-readonly')).toHaveCount(0);
+	await rectangleIsOff('the item is still being opened');
 	release();
 	await expect(page.getByTestId('canvas-failure')).toContainText('Could not load');
-	await expect(page.getByTestId('canvas-readonly')).toBeVisible();
+	await expect(page.getByTestId('canvas-readonly')).toHaveText(
+		'Read only: this item could not be opened',
+	);
 	await expect(page.getByRole('button', { name: 'Rectangle', exact: true })).toHaveCount(0);
+	await rectangleIsOff('this item could not be opened');
+	// Neither edit mode nor a model is offered on it, and nothing is said of labels nobody read.
+	await expect(page.getByRole('button', { name: 'Edit mode' })).toHaveCount(0);
+	await expect(page.getByTestId('assist-open')).toHaveCount(0);
+	await expect(page.getByTestId('submit-check')).toHaveCount(0);
+	await expect(page.getByTestId('annotations-unread')).toHaveText(
+		'The item could not be opened, so its annotations are not listed.',
+	);
 });
 
 test('a task’s work in a label format this page does not read is refused on the canvas, naming both', async ({
@@ -3958,7 +4036,7 @@ test('a reviewer opens someone’s submission, reads it as theirs to review, and
 	page,
 	context,
 }) => {
-	await as(context, 'Reviewer');
+	const who = await as(context, 'Reviewer');
 	await page.goto('/projects/pages/tasks/pages-review?project=pages');
 	const panel = page.getByTestId('task-panel');
 	// The submitter by the name they last wrote under, their principal its tooltip nowhere lost.
@@ -3984,7 +4062,9 @@ test('a reviewer opens someone’s submission, reads it as theirs to review, and
 		message: 'Box the legend too.',
 	});
 	await expect(panel.getByTestId('task-panel-title')).toHaveText('Changes requested');
-	await expect(panel.getByTestId('review-note')).toContainText('Box the legend too.');
+	const note = panel.getByTestId('review-note');
+	await expect(note).toHaveText('Reviewer: Box the legend too.');
+	await expect(note.getByTitle(who.sub)).toHaveText('Reviewer');
 });
 
 test('a reviewer walks the judge’s order: reads what it flagged, finds the flagged label, and says whether the flag was right only by unticking it', async ({
@@ -4110,8 +4190,35 @@ test('a text item is labelled by selecting its words: the picker classes a span,
 		"Nothing is marked yet: mark the item's spans first.",
 	);
 
-	// A word double-clicked is a span with its picker open; Escape on a task whose classes are closed discards it.
+	// With edit mode off the words are only read: some selected stay selected, to copy, and mark nothing.
+	const editMode = page.getByRole('button', { name: 'Edit mode' });
+	const spanCount = page.getByTestId('text-span-count');
+	await expect(spanCount).toHaveText('0 spans · select text, then a digit or Enter');
+	await editMode.click();
+	await expect(spanCount).toHaveText('0 spans');
 	let at = await wordAt(line, 'harbour');
+	// The browser tells of a selection a moment after the press that made it.
+	const told = page.evaluate(
+		() =>
+			new Promise<string>((tell) =>
+				document.addEventListener('selectionchange', () => {
+					const words = String(window.getSelection()).trim();
+					if (words !== '') tell(words);
+				}),
+			),
+	);
+	await page.mouse.dblclick(at.x, at.y);
+	expect(await told).toBe('harbour');
+	await page.keyboard.press('1');
+	await expect(picker).toHaveCount(0);
+	await expect(page.getByTestId('span-tag')).toHaveCount(0);
+	await expect(notice).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Correct the text of line 1' })).toHaveCount(0);
+	await editMode.click();
+
+	// A word double-clicked, the one still selected included, is a span with its picker open; Escape on a task whose
+	// classes are closed discards it.
+	at = await wordAt(line, 'harbour');
 	await page.mouse.dblclick(at.x, at.y);
 	await expect(picker.getByRole('option')).toHaveText([/person\s+1/, /place\s+2/]);
 	await page.keyboard.press('Escape');
@@ -4136,6 +4243,14 @@ test('a text item is labelled by selecting its words: the picker classes a span,
 		line.getByTestId('span-stretch').filter({ hasText: new RegExp(`^${text}$`) });
 	await expect(line.getByTestId('span-stretch')).toHaveText(['ships', 'came']);
 	await expect(stretch('ships')).toHaveAttribute('title', 'person · place');
+
+	// With edit mode off the selected span has no handles, and its keys leave its edges where they are.
+	await expect(page.getByTestId('span-handle-start')).toHaveCount(1);
+	await editMode.click();
+	await expect(page.getByTestId('span-handle-start')).toHaveCount(0);
+	await page.keyboard.press('Alt+Shift+ArrowRight');
+	await expect(line.getByTestId('span-stretch')).toHaveText(['ships', 'came']);
+	await editMode.click();
 
 	// The selected span's start moves a character with Alt+Shift+→, and an undo puts it back.
 	await page.keyboard.press('Alt+Shift+ArrowRight');
@@ -4603,7 +4718,7 @@ test('an endpoint that does not answer in time, one that fails, and a deployment
 	await expect(error).toHaveText(
 		'Assist failed: the model endpoint failed (500): stand-in-failing fails every ask',
 	);
-	await expect(page.getByTestId('canvas-notice')).not.toContainText('proposal');
+	await expect(page.getByTestId('canvas-notice').filter({ hasText: 'proposal' })).toHaveCount(0);
 	await expect(list.getByRole('button')).toHaveCount(2);
 
 	// A deployment that names no model endpoint offers no model, and says why.
@@ -6689,8 +6804,8 @@ test('at 5,000 shapes the opening uploads the shapes in at most 6 writes and dra
 	// colour, then only for the rows appended.
 	await reset();
 	await page.getByLabel('Group annotations by column').click();
-	await page.getByRole('option', { name: 'status', exact: true }).click();
-	await expect(page.getByLabel('Group annotations by column')).toContainText('status');
+	await page.getByRole('option', { name: 'Status', exact: true }).click();
+	await expect(page.getByLabel('Group annotations by column')).toContainText('Status');
 	await expect
 		.poll(async () => (await seen()).storageBytes)
 		.toBeGreaterThanOrEqual(8 * rows.length);
@@ -7306,7 +7421,7 @@ test('a relabelled shape’s name chip says its new class whatever the layers ar
 	]);
 	await fitted(page);
 	await page.getByLabel('Group annotations by column').click();
-	await page.getByRole('option', { name: 'status', exact: true }).click();
+	await page.getByRole('option', { name: 'Status', exact: true }).click();
 	const chips = page.getByTestId('name-chip');
 	await expect(chips).toHaveText(['caption']);
 	await clickImage(page, { x: 70, y: 60 });

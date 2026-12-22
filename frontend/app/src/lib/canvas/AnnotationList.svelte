@@ -14,6 +14,7 @@
 	import { ClassMark } from '@ui-kit/core/class-mark';
 	import { ListRow } from '@ui-kit/core/list-row';
 	import { StatusMark } from '@ui-kit/core/status-mark';
+	import { shapeTypeLabel } from '@workbench/labeling/shape-types';
 	import { statusTone, statusWord } from './statusStyle.ts';
 	import { provenanceOf } from './annotation-rows.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
@@ -180,7 +181,8 @@
 		if (track) return controller.trackName(track.group);
 		if (r.label) return r.label;
 		if (r.shape === 'text' && r.parentId === '') return 'Text';
-		return controller.allowsUnlabelled ? r.shape || 'annotation' : 'No class yet';
+		if (!controller.allowsUnlabelled) return 'No class yet';
+		return r.shape ? shapeTypeLabel(r.shape) : 'Annotation';
 	}
 
 	/** A track's keyframes and the stretch they cover, as the list says it: `from` and `to` are units of the media's
@@ -341,7 +343,7 @@
 				<li class="text-muted-foreground px-1.5 py-2 text-sm">
 					{filter.trim() !== ''
 						? 'No annotation matches.'
-						: controller.readOnly === null
+						: controller.editing
 							? 'Nothing is marked yet. What you mark is listed here.'
 							: 'Nothing is marked on this item.'}
 				</li>

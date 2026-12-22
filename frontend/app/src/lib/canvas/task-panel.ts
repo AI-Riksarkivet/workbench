@@ -31,7 +31,7 @@ export interface PanelState {
 	detail: string;
 	/** The transitions offered, by event name. */
 	actions: string[];
-	/** The reviewer's note, when a review sent the item back. */
+	/** The reviewer's note, and the principal who wrote it, when a review sent the item back. */
 	note: { by: string; message: string } | null;
 }
 
@@ -53,7 +53,7 @@ export function panelState(
 	const last = notes.at(-1);
 	const sentBack =
 		last && (last.action === 'request_changes' || task.state === 'changes_requested')
-			? { by: personName(last.by), message: last.message }
+			? { by: last.by, message: last.message }
 			: null;
 	// The verdict as the data manager's table words it ("fixed & accepted by …").
 	const verdict = task.reviewed_by
@@ -67,7 +67,7 @@ export function panelState(
 					mode: 'annotating',
 					title: 'Labeling',
 					detail: sentBack
-						? `Sent back by ${sentBack.by}: fix and submit again.`
+						? `Sent back by ${personName(sentBack.by)}: fix and submit again.`
 						: 'Your claim: label the item, then submit it for review.',
 					actions: offered(task, ['submit', 'release']),
 					note: sentBack,
@@ -110,7 +110,7 @@ export function panelState(
 				mode: 'changes',
 				title: 'Changes requested',
 				detail: sentBack
-					? `${sentBack.by} sent it back. Claim it to make the changes.`
+					? `${personName(sentBack.by)} sent it back. Claim it to make the changes.`
 					: 'A reviewer sent it back. Claim it to make the changes.',
 				actions: offered(task, ['claim']),
 				note: sentBack,
@@ -154,7 +154,7 @@ function browsed(
 		unassigned: 'Not claimed yet',
 		claimed: `Being labeled by ${personName(task.assignee)}`,
 		in_review: `Submitted by ${personName(task.submitted_by)}, waiting for a reviewer`,
-		changes_requested: `Sent back${sentBack ? ` by ${sentBack.by}` : ''}, waiting for its annotator`,
+		changes_requested: `Sent back${sentBack ? ` by ${personName(sentBack.by)}` : ''}, waiting for its annotator`,
 		accepted: verdict ?? 'Accepted',
 		skipped: 'Skipped',
 	};

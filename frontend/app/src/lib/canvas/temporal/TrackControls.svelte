@@ -60,7 +60,7 @@
 		aria-label={locked ? `Unlock ${name}` : `Lock ${name}`}
 		aria-pressed={locked}
 		title={locked ? 'Locked against edits: unlock it' : 'Lock it against edits'}
-		disabled={controller.readOnly !== null}
+		disabled={!controller.editing}
 		onclick={() => controller.toggleTrackLocked(track.group)}
 		>{#if locked}<Lock class="size-3.5" />{:else}<LockOpen class="size-3.5" />{/if}</Button
 	>

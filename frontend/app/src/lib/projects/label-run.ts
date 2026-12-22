@@ -69,6 +69,7 @@ import {
 	type Intent,
 } from './label-grid.ts';
 import { textSave, type OwnText, type Transcription } from './grid-text.ts';
+import { suggestedTags } from './item-columns.ts';
 import type { TaskDetail } from '#lib/api/projects.types.ts';
 
 /** How many items are written at once: enough to hide a round trip, few enough to leave the annotator's pool to others. */
@@ -318,10 +319,16 @@ function savePayload(change: RowChange, revision: number): SavePayload {
 	};
 }
 
-/** The rows a grid label's ``change`` writes. */
-const labelRows = (change: Change): RowChange => ({
-	inserts: change.inserts.map((t) =>
-		makeInsertRow({ id: t.id, shape_type: 'tag', label: t.label }),
+/** The rows a grid label's ``change`` writes on ``task``: a label the item was sent with is that suggestion taken, and
+ *  names its source. */
+const labelRows = (task: TaskDetail, change: Change): RowChange => ({
+	inserts: change.inserts.map(({ id, label }) =>
+		makeInsertRow({
+			id,
+			shape_type: 'tag',
+			label,
+			source: suggestedTags(task).get(label) ?? 'human',
+		}),
 	),
 	keeps: change.accepts.map((t) => t.id),
 	deletes: change.deletes.map((t) => t.id),
@@ -383,7 +390,7 @@ export function applyIntent(
 			const took = await taken(task, may.kind, doors);
 			if (!took.ok) return took.outcome;
 			const item = took.value;
-			const saved = await doors.save(task, savePayload(labelRows(change), work.revision));
+			const saved = await doors.save(task, savePayload(labelRows(task, change), work.revision));
 			if (saved.ok) return doneBy(saved.data.version, item);
 			// Reported by what the item holds now: labelled as asked (this write landed, or another one did), or refused.
 			return refusedOr(item, saved, {

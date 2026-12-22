@@ -5,6 +5,7 @@
  * The classes come from the task's captured ontology, never from the labels already on the item: an item nobody has
  * labelled yet has no labels, and a picker built from them offers nothing.
  */
+import { toolsTake } from '@workbench/labeling/shape-types';
 
 /** One class of the task's ontology, as the canvas needs it. */
 export interface ClassDef {
@@ -45,7 +46,7 @@ const PALETTE = [
 /** The classes a region drawn with `shape` may take: those whose tools name it or name nothing, in the ontology's
  *  order, every tag-only and text-only class left out. */
 export function classesFor(classes: readonly ClassDef[], shape: string): ClassDef[] {
-	return classes.filter((c) => c.tools.length === 0 || c.tools.includes(shape));
+	return classes.filter((c) => toolsTake(c.tools, shape));
 }
 
 /** The classes any region may take: those that may be drawn with a region shape. */

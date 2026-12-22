@@ -3,9 +3,10 @@
 	// submission, waiting for a review, reading it), what still keeps it from being submitted, and the transitions they
 	// may make now. A submit saves first; a review that sends the item back carries a note, which its annotator reads
 	// here when they open it again. A model's proposals on the item are kept or removed here all at once (Alt+A, Alt+R),
-	// each one action on the canvas's undo stack; while one is left the item is not offered for submitting. An item in
-	// review that the project's judge has read shows what it flagged, each flagged label a button that selects it, and
-	// sending a flagged item back asks whether the flag was right (ADR 0026).
+	// each one action on the canvas's undo stack; while one is left the item is not offered for submitting. A label the
+	// item was sent with is offered here until the item has it, and holds nothing back. An item in review that the
+	// project's judge has read shows what it flagged, each flagged label a button that selects it, and sending a flagged
+	// item back asks whether the flag was right (ADR 0026).
 	import {
 		Check,
 		CheckCheck,
@@ -25,6 +26,7 @@
 	import type { Judgement, TaskDetail } from '#lib/api/projects.types.ts';
 	import JudgeQuestion from '#lib/projects/JudgeQuestion.svelte';
 	import JudgeVerdict from '#lib/projects/JudgeVerdict.svelte';
+	import PersonName from '#lib/projects/PersonName.svelte';
 	import SendBackDialog from '#lib/projects/SendBackDialog.svelte';
 	import { SETTLES_PROPOSALS, submittable, unsettledProposals } from './classes.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
@@ -66,6 +68,12 @@
 	/** Whether ``event`` is held back by a proposal nobody kept or removed: the annotator refuses it then (ADR 0019). */
 	const heldBack = (event: string): boolean =>
 		blockers.proposals > 0 && SETTLES_PROPOSALS.has(event) && event !== 'submit';
+	/** The labels the item was sent with that it does not have, offered to who labels it once its own labels are read. */
+	const suggested = $derived(
+		panel.mode === 'annotating' && controller.editing
+			? [...controller.suggested.keys()].filter((label) => !controller.activeTags.has(label))
+			: [],
+	);
 	const rowNumber = (index: number): string =>
 		`#${controller.reviewQueue.findIndex((r) => r.index === index) + 1}`;
 
@@ -212,7 +220,7 @@
 
 	{#if panel.note}
 		<blockquote class="bg-warning/10 rounded-md px-3 py-2 text-xs" data-testid="review-note">
-			{panel.note.by}:
+			<PersonName principal={panel.note.by} people={task.people} />:
 			{panel.note.message}
 		</blockquote>
 	{/if}
@@ -230,7 +238,7 @@
 		</div>
 	{/if}
 
-	{#if panel.mode === 'annotating' && (controller.classDefs.length > 0 || blockers.proposals > 0)}
+	{#if panel.mode === 'annotating' && controller.table !== null && (controller.classDefs.length > 0 || blockers.proposals > 0)}
 		<ul
 			class="flex flex-col gap-1.5 text-xs"
 			data-testid="submit-check"
@@ -294,7 +302,7 @@
 		</p>
 	{/if}
 
-	{#if blockers.proposals > 0 && controller.readOnly === null && !browsing}
+	{#if blockers.proposals > 0 && controller.editing && !browsing}
 		<div class="flex flex-wrap gap-1.5" role="group" aria-label="The item's proposals">
 			<Button
 				size="sm"
@@ -318,6 +326,25 @@
 			>
 				<Trash class="size-3.5" /> Remove all ({blockers.proposals})
 			</Button>
+		</div>
+	{/if}
+
+	{#if suggested.length > 0}
+		<div class="flex flex-wrap gap-1.5" role="group" aria-labelledby="sent-suggestion">
+			<p id="sent-suggestion" class="text-muted-foreground w-full text-xs">
+				Suggested when the item was sent
+			</p>
+			{#each suggested as label (label)}
+				<Button
+					size="sm"
+					variant="secondary"
+					class="flex-1"
+					title="Label the item {label}, as it was suggested when it was sent"
+					onclick={() => controller.toggleTag(label)}
+				>
+					<Check class="size-3.5" /> Take {label}
+				</Button>
+			{/each}
 		</div>
 	{/if}
 

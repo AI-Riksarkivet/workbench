@@ -178,6 +178,18 @@ test('a project is created from a template, its whole ontology in one document',
 	// The next project starts from a blank task: the YAML view's task is not carried into it.
 	await page.getByRole('button', { name: 'New project' }).click();
 	await page.getByRole('combobox', { name: 'Task template' }).click();
+	// Every task offered is one the labeling screens serve.
+	await expect(page.getByRole('option')).toHaveText([
+		'Custom (type your own classes)',
+		'Custom (define in YAML)',
+		'OCR / HTR layout + transcription',
+		'Object detection',
+		'Segmentation',
+		'Classification (whole item)',
+		'NER / token classification',
+		'DocQA / key information',
+		'Reading order',
+	]);
 	await page.getByRole('option', { name: 'Custom (define in YAML)' }).click();
 	await page.getByLabel('Slug').fill('scratch');
 	await page.getByRole('button', { name: 'Create project' }).click();
@@ -352,11 +364,20 @@ test('a manager freezes and publishes a project whose items are all finished', a
 	});
 });
 
-test('a manager edits the labels while labeling, and the edit is gone once the project is frozen', async ({
+test('a manager edits the labels while labeling, is told of labels the form cannot edit, and is offered no edit once the project is frozen', async ({
 	page,
 	context,
 }) => {
 	await as(context, 'Manager');
+	await page.goto('/projects/pages?tab=settings');
+	await page.getByTestId('edit-ontology-trigger').click();
+	const told = page.getByTestId('edit-ontology').getByTestId('ontology-too-rich');
+	await expect(told).toContainText(
+		'These labels have relations between labels, attributes, and shapes that differ from class to class.',
+	);
+	await told.getByRole('button', { name: 'Close' }).click();
+	await expect(page.getByTestId('edit-ontology')).toHaveCount(0);
+
 	await letters(page);
 	await openScreen(page, 'Settings');
 	await expect(page.getByTestId('label-taxonomy')).toContainText('letter');
@@ -524,16 +545,27 @@ test('a project the reader cannot see reads the same whether it exists or not', 
 	await expect(page.getByRole('region', { name: 'Status' })).toHaveCount(0);
 });
 
-test('the rows a search answered are sent to a project, labelled, and appear in its queue', async ({
+/** The next save of an item's work: the rows it adds. */
+const nextInserts = async (page: Page): Promise<Record<string, unknown>[]> => {
+	const save = await page.waitForRequest(
+		(req) =>
+			req.method() === 'POST' &&
+			new URL(req.url()).pathname.startsWith('/api/annotator/api/annotations/'),
+	);
+	return (save.postDataJSON() as { inserts: Record<string, unknown>[] }).inserts;
+};
+
+test('the rows a search answered are sent to a project, labelled, appear in its queue, and offer that label where they are labelled: by its key in the grid, and on the canvas’s side panel', async ({
 	page,
 	context,
 }) => {
 	const who = await as(context, 'Annotator');
-	await page.goto('/datasets/lake~acme%24letters?project=letters');
+	await page.goto('/datasets/lake~acme%24maps?project=letters');
 	await page.getByRole('searchbox').fill('harbour');
 	await page.keyboard.press('Enter');
 	// The Results panel's footer sends what the search listed, and counts it.
-	await footer(page, 'Results').getByRole('button', { name: 'Send 3 items to a project' }).click();
+	const send = footer(page, 'Results').getByRole('button', { name: 'Send 3 items to a project' });
+	await send.click();
 	const dialog = page.getByTestId('send-to-project');
 	await expect(dialog.getByTestId('send-project')).toHaveAccessibleName('Project Letters (acme)');
 	await choose(dialog.getByLabel('Label every item as'), 'letter');
@@ -550,15 +582,63 @@ test('the rows a search answered are sent to a project, labelled, and appear in 
 	).items;
 	expect(items).toHaveLength(3);
 	expect(items[0]).toMatchObject({
-		source: { where: 'lake~acme$letters', dataset_version: 3 },
+		source: { where: 'lake~acme$maps', dataset_version: 2 },
 		prediction: [{ shape_type: 'tag', label: 'letter' }],
 	});
-	// The project already holds every row the search answered: a row is one item of a project, so none is added again.
+	await expect(dialog.getByTestId('send-done')).toContainText('Sent 3 items.');
+	// A row is one item of a project: sent again, none is added.
+	await page.keyboard.press('Escape');
+	await send.click();
+	await dialog.getByRole('button', { name: 'Send 3 items', exact: true }).click();
 	await expect(dialog.getByTestId('send-done')).toContainText(
-		`Sent ${items.length} items: 0 new, ${items.length} already in the project.`,
+		'Sent 3 items: 0 new, 3 already in the project.',
 	);
 	await dialog.getByRole('link', { name: 'Open the project' }).click();
-	await expect(row(page, items[0]!.source.keys[0]!)).toHaveCount(1);
+	await expect(row(page, items[0]!.source.keys[0]!).filter({ hasText: 'maps' })).toHaveCount(1);
+
+	// In the grid each new item says the label it was sent with, which is no label of it yet; the label's key gives it.
+	await openScreen(page, 'Label');
+	const suggested = grid(page)
+		.getByRole('gridcell')
+		.filter({ has: page.getByTestId('grid-cell-suggested') });
+	await expect(suggested.getByTestId('grid-cell-labels')).toHaveText(
+		Array.from({ length: 3 }, () => /^\s*no label\s*letter\?\s*$/),
+	);
+	const [byKey = '', onCanvas = ''] = await suggested.evaluateAll((cells) =>
+		cells.map((cell) => cell.getAttribute('data-task') ?? ''),
+	);
+	await expect(cellOf(page, byKey)).toHaveAttribute('aria-label', /no label; suggested letter/);
+	await cellOf(page, byKey).focus();
+	const inGrid = nextInserts(page);
+	await page.keyboard.press('1');
+	// Taken by a person, it is a label like any other that says where it came from.
+	const taken = { shape_type: 'tag', label: 'letter', status: 'accepted', source: 'bulk' };
+	expect(await inGrid).toEqual([expect.objectContaining(taken)]);
+	await expect(labelsOf(page, byKey)).toHaveText('letter');
+
+	// On the canvas its side panel offers it to the person who labels the item, from when the item's own labels are read
+	// until it is one of them.
+	let release = (): void => {};
+	const held = new Promise<void>((done) => (release = done));
+	await page.route(/\/api\/annotator\/api\/annotations\//, async (route) => {
+		await held;
+		await route.continue();
+	});
+	await page.goto(`/projects/letters/tasks/${onCanvas}?project=letters`);
+	await page.getByTestId('task-claim').click();
+	await expect(page.getByTestId('task-panel-title')).toHaveText('Labeling');
+	const offer = page.getByRole('group', { name: 'Suggested when the item was sent' });
+	await expect(offer).toHaveCount(0);
+	// Nor is a class pressed before then: the item may have it already, and would hold it twice.
+	await expect(page.getByTestId('classify-letter')).toBeDisabled();
+	release();
+	await expect(offer.getByRole('button')).toHaveText(['Take letter']);
+	await offer.getByRole('button', { name: 'Take letter' }).click();
+	await expect(page.getByTestId('classify-letter')).toHaveAttribute('aria-pressed', 'true');
+	await expect(offer).toHaveCount(0);
+	const fromPanel = nextInserts(page);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	expect(await fromPanel).toEqual([expect.objectContaining(taken)]);
 	expect((await callsOf(page, who)).filter((call) => call.refused !== undefined)).toEqual([]);
 });
 
@@ -665,11 +745,21 @@ test('adjudication: a manager picks the canonical replica, the pick is PUT, and 
 	await panel(page);
 	await openScreen(page, 'Publish');
 	const adjudication = page.getByTestId('adjudication-panel');
+	// Whose work each replica is, by the name they wrote under.
+	await expect(adjudication.getByTestId('person')).toHaveText([
+		'Alma Alpha',
+		'Bert Beta',
+		'Alma Alpha',
+		'Manager',
+	]);
 
 	await adjudication.getByRole('button', { name: 'Pick' }).first().click();
 
 	// The chip, not the panel's instruction, which also says the word.
-	await expect(adjudication.getByText('Canonical', { exact: true })).toBeVisible();
+	await expect(adjudication.getByText('Canonical', { exact: true })).toHaveAttribute(
+		'title',
+		"the manager's canonical pick — picked by Manager",
+	);
 	await expect(adjudication.getByRole('button', { name: 'Pick', exact: true })).toHaveCount(0);
 	await expect(adjudication.getByRole('button', { name: 'Re-pick' })).toHaveCount(1);
 	await openScreen(page, 'Items');
@@ -792,7 +882,7 @@ test('a failed publish says what stands, and a retry publishes and reads its lin
 	page,
 	context,
 }) => {
-	await as(context, 'Manager');
+	const who = await as(context, 'Manager');
 	await page.goto('/projects/minutes');
 	await openScreen(page, 'Publish');
 	await expect(page.getByText(/^the catalog is unavailable/)).toBeVisible();
@@ -807,6 +897,9 @@ test('a failed publish says what stands, and a retry publishes and reads its lin
 	await expect(page.getByTestId('publish-lineage')).toContainText(
 		"The lakehouse records this publish's run on every version it wrote, read from lake~acme$letters$chunks.",
 	);
+	const published = page.getByText(/^40 rows · version 4 · by/);
+	await expect(published).toHaveText('40 rows · version 4 · by Manager');
+	await expect(published.getByTitle(who.sub)).toHaveText('Manager');
 });
 
 test('a publish that cannot be resumed is abandoned, its partial table named on the project', async ({
@@ -833,7 +926,7 @@ test('a manager picks a granted location for an export target, and an export say
 	page,
 	context,
 }) => {
-	await as(context, 'Manager');
+	const who = await as(context, 'Manager');
 	await page.goto('/projects/minutes');
 	await openScreen(page, 'Publish');
 	const exports = page.getByTestId('exports-panel');
@@ -855,6 +948,7 @@ test('a manager picks a granted location for an export target, and an export say
 	await expect(exports.getByTestId('export-result')).toHaveText(
 		'Exported 40 rows written to s3://workbench-exports/minutes/minutes_5e6f7a8b9c0d',
 	);
+	await expect(exports.getByTestId('export-record').getByTitle(who.sub)).toHaveText('Manager');
 
 	await page.route(/\/api\/annotator\/projects\/minutes\/tasks\?/, async (route) => {
 		const answer = await route.fetch();
@@ -946,6 +1040,12 @@ test('a new choice of project starts with no label: a label is never carried int
 	await as(context, 'Annotator');
 	const dialog = await sendDialog(page);
 	const label = dialog.getByLabel('Label every item as');
+	// A class that is only drawn on an item is no label of a whole one, and the annotator refuses a send under it.
+	await choose(dialog.getByTestId('send-project'), 'Sorting (acme)');
+	await label.click();
+	await expect(page.getByRole('option')).toHaveText(['No label: send them blank', 'letter', 'map']);
+	await page.keyboard.press('Escape');
+	await choose(dialog.getByTestId('send-project'), 'Letters (acme)');
 	await choose(label, 'letter');
 
 	await choose(dialog.getByTestId('send-project'), 'Panel (acme)');

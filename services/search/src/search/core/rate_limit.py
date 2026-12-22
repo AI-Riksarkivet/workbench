@@ -36,8 +36,10 @@ def _by_person(request: Request) -> str:
 
 limiter = Limiter(key_func=_by_person)
 
-#: More than a person refining a query sends, and far less than a script does.
-SEARCH_LIMIT = "30/minute"
+#: How many searches one person may send in a minute: more than somebody refining a query sends, and far less than a
+#: script does.
+SEARCHES_A_MINUTE: Final = 30
+SEARCH_LIMIT: Final = f"{SEARCHES_A_MINUTE}/minute"
 SEARCH_SCOPE = "search"
 
 #: The ``Retry-After`` of a refusal that names none: the length of `SEARCH_LIMIT`'s window.
@@ -59,10 +61,6 @@ def register_rate_limiting(app: FastAPI, limiter: Limiter) -> None:
 
 
 async def _rate_limited(_request: Request, exc: Exception) -> JSONResponse:
-    retry_after = DEFAULT_RETRY_AFTER_SECONDS
-    detail = "rate limit exceeded"
-    if isinstance(exc, RateLimitExceeded):
-        detail = f"rate limit exceeded: {exc.detail}"
-        headers = getattr(exc, "headers", None) or {}
-        retry_after = str(headers.get("Retry-After", retry_after))
-    return problem_response(RateLimited(detail, headers={"Retry-After": retry_after}))
+    headers = getattr(exc, "headers", None) or {}
+    detail = f"one person may send {SEARCHES_A_MINUTE} searches a minute: wait a moment, then search again"
+    return problem_response(RateLimited(detail, headers={"Retry-After": str(headers.get("Retry-After", DEFAULT_RETRY_AFTER_SECONDS))}))

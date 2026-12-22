@@ -14,6 +14,7 @@
  */
 
 import type { TaskDetail } from '#lib/api/projects.types.ts';
+import { itemTakes } from './label-grid.ts';
 
 /** The labels a task's pre-annotations carry, de-duplicated, in order of appearance.
  *
@@ -25,6 +26,17 @@ export function predictedLabels(task: TaskDetail): string[] {
 		.map((shape) => shape.label)
 		.filter((label): label is string => typeof label === 'string' && label.length > 0);
 	return [...new Set(labels)];
+}
+
+/** The labels of the whole item ``task`` was sent with as suggestions, each with the source the annotator stamped on it
+ *  (`bulk`), which the label keeps once a person takes it. Only tags: a suggested region is no label of the item. And
+ *  only those the item takes now (`itemTakes`): its classes may have changed since the send. */
+export function suggestedTags(task: TaskDetail): Map<string, string> {
+	return new Map(
+		task.prediction.flatMap(({ shape_type, label, source }): [string, string][] =>
+			shape_type === 'tag' && label && itemTakes(task, label) ? [[label, source ?? 'human']] : [],
+		),
+	);
 }
 
 /** The corpus an item came from — `source.where`, or the empty string for the default.

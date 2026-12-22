@@ -75,6 +75,7 @@
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import { bulkActions, targetsFor } from './bulk-events.ts';
 	import { indexRows, rowFor, rowKeysFor } from './corpus-rows.ts';
+	import { suggestedTags } from './item-columns.ts';
 	import { itemNameParts } from '#lib/item-name.ts';
 	import GridAskPanel from './GridAskPanel.svelte';
 	import ListSkeleton from './ListSkeleton.svelte';
@@ -122,6 +123,7 @@
 		tagProducers,
 		writeGridQuery,
 		GRID_SIZES,
+		type GridClass,
 		type GridQuery,
 		type Intent,
 	} from './label-grid.ts';
@@ -1139,15 +1141,34 @@
 		const asked = outcome?.status === 'done' ? outcome.proposed : undefined;
 		return [producedText(tagProducers(tagsOf(task))), asked].filter(Boolean).join('; ') || null;
 	}
+	/** The grid labels suggested for an item and not its own yet, each with what its chip says: a model's proposals, and,
+	 *  while the item holds no label, those it was sent with. */
+	function suggestionsFor(task: TaskDetail): { c: GridClass; why: string }[] {
+		const proposed = gridLabelsOf(tagsOf(task), labels, true);
+		const labelled = gridLabelsOf(tagsOf(task), labels).length > 0;
+		const sent = labels.filter(
+			(c) => !labelled && !proposed.includes(c) && suggestedTags(task).has(c.name),
+		);
+		return [
+			...proposed.map((c) => ({
+				c,
+				why: 'suggested by a model: kept by nobody yet; its label key keeps it',
+			})),
+			...sent.map((c) => ({
+				c,
+				why: 'suggested when the item was sent: not its label yet; its label key gives it',
+			})),
+		];
+	}
 	function cellName(task: TaskDetail): string {
 		const held = gridLabelsOf(tagsOf(task), labels).map((c) => c.name);
-		const proposed = gridLabelsOf(tagsOf(task), labels, true).map((c) => c.name);
+		const suggested = suggestionsFor(task).map(({ c }) => c.name);
 		const outcome = outcomeOf(task);
 		const note = sentBackNote(task);
 		return [
 			described(task).name,
 			held.length > 0 ? `labelled ${held.join(', ')}` : 'no label',
-			proposed.length > 0 ? `suggested ${proposed.join(', ')}` : null,
+			suggested.length > 0 ? `suggested ${suggested.join(', ')}` : null,
 			(task.work?.proposals ?? 0) > 0 ? proposalCount(task.work?.proposals ?? 0) : null,
 			detailedIn(tagsOf(task), gridNames) ? 'its label carries details' : null,
 			proposedOn(task),
@@ -1858,10 +1879,10 @@
 										{:else}
 											<span class="text-muted-foreground text-xs">no label</span>
 										{/each}
-										{#each gridLabelsOf(tagsOf(task), labels, true) as c (c.name)}
+										{#each suggestionsFor(task) as { c, why } (c.name)}
 											<span
 												class="text-muted-foreground inline-flex h-5 items-center gap-1 rounded-xs border border-dashed px-1.5 text-xs"
-												title="suggested by a model: kept by nobody yet; its label key keeps it"
+												title={why}
 												data-testid="grid-cell-suggested"
 											>
 												<span

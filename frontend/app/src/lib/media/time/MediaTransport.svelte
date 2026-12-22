@@ -76,6 +76,13 @@
 	const speedLabel = (rate: number): string => `${rate}×`;
 
 	const silent = $derived(muted || volume === 0);
+	/** What the sound button does, and its key, which the holder takes in its own table of keys: mutes, or lets it sound,
+	 *  turned all the way up where the volume was at 0. */
+	export function toggleMute(): void {
+		const mute = !silent;
+		if (volume === 0) volume = 1;
+		muted = mute;
+	}
 
 	function seek(t: number): void {
 		if (!known) return;
@@ -191,10 +198,7 @@
 			aria-label={silent ? 'Unmute' : 'Mute'}
 			aria-pressed={silent}
 			title={silent ? 'Unmute (M)' : 'Mute (M)'}
-			onclick={() => {
-				if (silent && volume === 0) volume = 1;
-				muted = !silent;
-			}}
+			onclick={toggleMute}
 		>
 			{#if silent}
 				<VolumeX class="size-4" />

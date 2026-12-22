@@ -8,17 +8,22 @@
 	import { Card } from '@ui-kit/core/card';
 
 	import { adjudicate, clearAdjudication, pageTasks } from '#lib/api/projects.api.ts';
+	import PersonName from './PersonName.svelte';
+	import { personName } from './people.ts';
 	import StateWord from './StateWord.svelte';
-	import type { Adjudication, TaskDetail } from '#lib/api/projects.types.ts';
+	import type { Adjudication, People, TaskDetail } from '#lib/api/projects.types.ts';
 
 	let {
 		projectId,
 		adjudications,
+		people = {},
 		mayManage = true,
 		onchanged,
 	}: {
 		projectId: string;
 		adjudications: Record<string, Adjudication>;
+		/** The names of who picked, as the project's read answers them; its replicas' own read names who submitted. */
+		people?: People;
 		/** Whether the READER holds `can_manage`: picking the canonical replica is a manager's. */
 		mayManage?: boolean;
 		/** Fired after a successful pick so the page refetches ONE snapshot. */
@@ -90,8 +95,9 @@
 		<div>
 			<h3 class="text-lg">Adjudication</h3>
 			<p class="text-muted-foreground text-xs">
-				Pick the canonical replica per group — every replica still publishes; the pick travels in
-				the run facet with your name on it. Only accepted work can be canonical.
+				Pick the canonical replica per group: the pick is kept on the project with your name. Every
+				replica still publishes, and the published table does not say which was picked. Only
+				accepted work can be canonical.
 			</p>
 		</div>
 		{#if notice}
@@ -114,11 +120,14 @@
 						<span class="font-mono">r{replicaK(member.task_id)}</span>
 						<StateWord state={member.state} />
 						{#if member.submitted_by}
-							<span class="text-muted-foreground">{member.submitted_by}</span>
+							<span class="text-muted-foreground"
+								><PersonName principal={member.submitted_by} people={listing?.people} /></span
+							>
 						{/if}
 						{#if isCanonical}
 							{#if member.state === 'accepted'}
-								<Badge title="the manager's canonical pick — picked by {current?.by}"
+								<Badge
+									title="the manager's canonical pick — picked by {personName(current?.by, people)}"
 									>Canonical</Badge
 								>
 							{:else}
@@ -127,7 +136,10 @@
 								     window honestly instead of rendering a confident chip. -->
 								<Badge
 									variant="destructive"
-									title="picked by {current?.by}, but this replica is no longer accepted — withdraw or re-pick"
+									title="picked by {personName(
+										current?.by,
+										people,
+									)}, but this replica is no longer accepted — withdraw or re-pick"
 								>
 									Stale pick
 								</Badge>

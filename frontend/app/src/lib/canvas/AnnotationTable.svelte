@@ -8,7 +8,9 @@
 	import { SortHeader } from '@ui-kit/core/sort-header';
 	import { cn } from '@ui-kit/core/utils';
 	import { StatusMark } from '@ui-kit/core/status-mark';
-	import { statusTone } from './statusStyle.ts';
+	import { shapeTypeLabel } from '@workbench/labeling/shape-types';
+	import { statusTone, statusWord } from './statusStyle.ts';
+	import type { AnnoRow } from './annotation-rows.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
 
 	let { controller }: { controller: AnnotatorController } = $props();
@@ -29,10 +31,17 @@
 		}
 	}
 
+	/** What a cell says, which is what its column is sorted by: a shape and a status in the words a person reads. */
+	function cell(row: AnnoRow, key: SortKey): string | number | null {
+		if (key === 'shape') return row.shape ? shapeTypeLabel(row.shape) : '—';
+		if (key === 'status') return statusWord(row.status);
+		return row[key];
+	}
+
 	const sorted = $derived(
 		controller.rows.toSorted((a, b) => {
-			const av = a[sortKey] ?? '';
-			const bv = b[sortKey] ?? '';
+			const av = cell(a, sortKey) ?? '';
+			const bv = cell(b, sortKey) ?? '';
 			if (typeof av === 'number' || typeof bv === 'number') {
 				return ((av as number) - (bv as number)) * sortDir;
 			}
@@ -44,8 +53,8 @@
 		{ key: 'label', label: 'Label' },
 		{ key: 'shape', label: 'Shape' },
 		{ key: 'status', label: 'Status' },
-		{ key: 'confidence', label: 'Conf', num: true },
-		{ key: 'uncertainty', label: 'Unc', num: true },
+		{ key: 'confidence', label: 'Score', num: true },
+		{ key: 'uncertainty', label: 'Uncertainty', num: true },
 	];
 	const fmt = (n: number | null): string => (n == null ? '—' : n.toFixed(2));
 </script>
@@ -75,12 +84,12 @@
 					<Table.Cell class="max-w-28 truncate px-2 py-1" title={r.label}>
 						{r.label || `#${r.index}`}
 					</Table.Cell>
-					<Table.Cell class="text-muted-foreground px-2 py-1">{r.shape || '—'}</Table.Cell>
+					<Table.Cell class="text-muted-foreground px-2 py-1">{cell(r, 'shape')}</Table.Cell>
 					<Table.Cell class="px-2 py-1">
 						<span class="inline-flex items-center gap-1.5">
 							<!-- The status is the word beside it: the mark is its colour alone. -->
 							<StatusMark tone={statusTone(r.status)} />
-							{r.status || '—'}
+							{cell(r, 'status')}
 						</span>
 					</Table.Cell>
 					<Table.Cell class="text-muted-foreground px-2 py-1 text-right tabular-nums">

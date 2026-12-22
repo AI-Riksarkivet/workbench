@@ -133,7 +133,7 @@ logger = logging.getLogger(__name__)
 type Connection = AsyncConnection[tuple[Any, ...]]
 
 #: The project states a task may still be dropped in. Past `frozen` the answer set is closed and a publish is being
-#: prepared against it, so removing an item would change what the run facet describes after the description was fixed.
+#: prepared against it, so removing an item would change what the publish holds after it was planned.
 DROPPABLE_STATES: Final = frozenset({ProjectState.DRAFT, ProjectState.LABELING})
 
 

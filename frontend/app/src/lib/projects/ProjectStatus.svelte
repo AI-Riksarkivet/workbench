@@ -84,9 +84,10 @@
 			>
 		</span>
 	{/if}
-	{#if said.canvas}
-		<!-- The canvas's outcomes (a save, a relabel, a refusal, why it is read-only), first in the line, which keeps its
-		     one height, so a notice coming or going never moves the canvas above it (the picture would be fitted again). -->
+	{#if said.canvas && (said.canvas.notice !== null || said.canvas.readOnly !== null)}
+		<!-- The canvas's outcomes (a save, a relabel, a refusal, why it is read-only), drawn only while there is one. The
+		     line keeps its one height, so a notice coming or going never moves the canvas above it (the picture would be
+		     fitted again). -->
 		<span
 			class={[
 				'flex h-full min-w-0 shrink items-center gap-2 overflow-hidden px-3 whitespace-nowrap',
@@ -94,15 +95,15 @@
 			]}
 			data-testid="canvas-notice"
 		>
-			{#if said.canvas.readOnly !== null && said.canvas.notice === null}
+			{#if said.canvas.notice === null}
 				<span data-testid="canvas-read-only">{said.canvas.readOnly}</span>
 			{:else}
-				{#if said.canvas.notice?.tone === 'error'}<CircleAlert
+				{#if said.canvas.notice.tone === 'error'}<CircleAlert
 						class="size-3.5 shrink-0"
 						aria-hidden="true"
 					/>{/if}
-				<span class="min-w-0 truncate" title={said.canvas.notice?.text}
-					>{said.canvas.notice?.text ?? ''}</span
+				<span class="min-w-0 truncate" title={said.canvas.notice.text}
+					>{said.canvas.notice.text}</span
 				>
 			{/if}
 		</span>

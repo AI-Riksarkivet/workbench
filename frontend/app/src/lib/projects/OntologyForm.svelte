@@ -67,10 +67,10 @@
 	 *  here would let a manager silently drop structure they never saw. */
 	const wouldLose = $derived.by(() => {
 		const lost: string[] = [];
-		if (ontology.relations.length > 0) lost.push(`${ontology.relations.length} relation(s)`);
-		if (ontology.classes.some((c) => c.attributes.length > 0)) lost.push('per-class attributes');
+		if (ontology.relations.length > 0) lost.push('relations between labels');
+		if (ontology.classes.some((c) => c.attributes.length > 0)) lost.push('attributes');
 		if (new Set(ontology.classes.map((c) => c.tools.join('/'))).size > 1) {
-			lost.push('per-class tools');
+			lost.push('shapes that differ from class to class');
 		}
 		return lost;
 	});
@@ -111,10 +111,15 @@
 </script>
 
 {#if wouldLose.length > 0}
-	<p class="text-destructive text-sm" data-testid="ontology-too-rich">
-		This task declares {wouldLose.join(' and ')}, which this form cannot edit. Editing here would
-		drop them, so it is disabled — change the ontology through the API until the full editor lands.
-	</p>
+	<div class="flex flex-col gap-3" data-testid="ontology-too-rich">
+		<p class="text-sm">
+			These labels have {new Intl.ListFormat('en').format(wouldLose)}. This form cannot edit those,
+			and saving from it would remove them, so the labels are changed through the annotator’s API.
+		</p>
+		<div class="flex justify-end">
+			<Button variant="secondary" onclick={oncancel}>Close</Button>
+		</div>
+	</div>
 {:else}
 	<div class="flex flex-col gap-3">
 		<label class="flex flex-col gap-1 text-sm">

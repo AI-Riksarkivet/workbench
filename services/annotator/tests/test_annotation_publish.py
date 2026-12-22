@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import itertools
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -23,7 +23,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from annotator.projects.label_format import LABEL_FORMAT_VERSION
-from annotator.projects.models import AnnotationProject, Draft, Link, Shape, Task, TaskState
+from annotator.projects.models import AnnotationProject, Draft, Link, Shape, Task, TaskState, Transition
 from annotator.projects.ontology import LabelClass, LabelOntology
 from annotator.projects.publish import (
     NO_SHAPE,
@@ -163,6 +163,51 @@ def test_row_provenance_comes_from_the_task_not_the_payload() -> None:
     assert row["reviewed_by"] == "carol"
     assert row["review_action"] == "accepted"
     assert json.loads(row["attributes"]) == {"annotated_by": "mallory"}, "the client's claim belongs in attributes, not in provenance"
+
+
+def _trail(*steps: tuple[int, str, TaskState]) -> list[Transition]:
+    """A task's trail: each step's seconds after `NOW`, its event and the state it led to, from the state before it."""
+    before = [TaskState.UNASSIGNED, *(to for _, _, to in steps)]
+    return [
+        Transition(at=NOW + timedelta(seconds=at), by="gina", event=event, from_state=was, to_state=to)
+        for was, (at, event, to) in zip(before, steps, strict=False)
+    ]
+
+
+def test_an_items_lead_time_is_how_long_it_was_held_to_be_labelled_added_over_its_claims() -> None:
+    """Neither the time nobody held it nor the time it was in review counts. A trail that shed its oldest steps no longer
+    holds every claim, so the item's time is not known, rather than less than it was."""
+    held, review, open_ = TaskState.CLAIMED, TaskState.IN_REVIEW, TaskState.UNASSIGNED
+    sent_back, accepted, skipped = TaskState.CHANGES_REQUESTED, TaskState.ACCEPTED, TaskState.SKIPPED
+    once = _trail((0, "claim", held), (40, "save_draft", held), (90, "submit", review), (500, "accept", accepted))
+    given_back = _trail((0, "claim", held), (30, "release", open_), (1000, "claim", held), (1060, "submit", accepted))
+    worked_again = _trail(
+        (0, "claim", held),
+        (60, "submit", review),
+        (600, "request_changes", sent_back),
+        (700, "claim", held),
+        (720, "submit", review),
+        (900, "accept", accepted),
+    )
+    lapsed = _trail((0, "claim", held), (1800, "lease_expired", open_), (5000, "assign", held), (5010, "skip", skipped))
+
+    plan = _plan(
+        [
+            (_task("once", accepted, transitions=once), _draft("once", 1)),
+            (_task("given-back", accepted, transitions=given_back), _draft("given-back", 1)),
+            (_task("worked-again", accepted, transitions=worked_again), _draft("worked-again", 1)),
+            (_task("lapsed", skipped, transitions=lapsed), None),
+            (_task("shed", accepted, transitions=once, transitions_dropped=1), _draft("shed", 1)),
+        ]
+    )
+
+    assert {row["task_id"]: row["lead_time_seconds"] for row in plan.rows} == {
+        "once": 90,
+        "given-back": 90,
+        "worked-again": 80,
+        "lapsed": 1810,
+        "shed": None,
+    }
 
 
 def test_the_drafter_is_carried_separately_from_the_submitter() -> None:
@@ -316,6 +361,8 @@ def test_the_plan_converts_to_arrow_under_the_declared_schema_with_what_a_pipeli
                 created_at=made,
                 updated_at=kept,
             ),
+            # Suggested when the item was sent, and taken by a person.
+            Shape(shape_id="taken", shape_type="tag", label="ship", source="bulk", reviewer="gina", created_at=made, updated_at=made),
         ],
     )
     source = {"kind": "chunks", "keys": ["doc-1", "page-3"], "where": "lake~acme$media", "table": "lake~acme$media$pages", "table_uuid": "u-pages"}
@@ -355,6 +402,7 @@ def test_the_plan_converts_to_arrow_under_the_declared_schema_with_what_a_pipeli
     assert [tuple(row[c] for c in columns) for row in table.select(list(columns)).to_pylist()] == [
         ("drawn", ["doc-1", "page-3"], "u-pages", "human", None, None, "gina", "person", None, None, made, made),
         ("kept", ["doc-1", "page-3"], "u-pages", "model", "detector", "v7", "carol", "person", None, None, made, kept),
+        ("taken", ["doc-1", "page-3"], "u-pages", "bulk", None, None, "gina", "person", None, None, made, made),
         ("", ["key/t1"], None, "", None, None, "", None, None, None, None, None),
         ("", ["key/t2"], None, "", None, None, "", None, None, None, None, None),
         ("auto", ["key/t3"], None, "model", "detector", "v7", "model:detector", "model-auto", pytest.approx(0.95), False, made, made),
@@ -362,7 +410,7 @@ def test_the_plan_converts_to_arrow_under_the_declared_schema_with_what_a_pipeli
     # t1 was SKIPPED from a claim and so has no submitter at all — '' rather than null, because "nobody submitted this"
     # is a fact, and a null would be readable as "unknown", which is a different and false claim. So was t3, which its
     # model accepted.
-    assert table.column("annotated_by").to_pylist() == ["gina", "gina", "", "gina", ""]
+    assert table.column("annotated_by").to_pylist() == ["gina", "gina", "gina", "", "gina", ""]
     assert table.column("reviewed_by").to_pylist()[-1] == "", "a waived review must be '' in Arrow too, not null"
 
 

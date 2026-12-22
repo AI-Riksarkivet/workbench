@@ -281,9 +281,9 @@ interface Project {
 	pending_target_namespace: string | null;
 	pending_writes?: Record<string, unknown> | null;
 	abandoned_publishes?: Record<string, unknown>[];
-	published?: Record<string, unknown> | null;
+	published?: (Record<string, unknown> & { published_by: string }) | null;
 	export_targets?: Record<string, unknown>[];
-	exports?: Record<string, unknown>[];
+	exports?: (Record<string, unknown> & { started_by: string })[];
 	judge_model: string;
 	sampling: Strategy;
 	sampling_model: string;
@@ -1758,6 +1758,9 @@ export async function projectsDoor(
 				permissions: READER.filter(may).sort(),
 				people: namesOf([
 					(p as unknown as { auto_accept?: { set_by?: string } }).auto_accept?.set_by,
+					p.published?.published_by,
+					...(p.exports ?? []).map((made) => made.started_by),
+					...Object.values(p.adjudications).map((pick) => pick.by),
 				]),
 				exports: EXPORT_REACH,
 			});
@@ -2362,7 +2365,7 @@ export async function projectsDoor(
 					version: 4,
 					publish_id: '0a1b2c3d4e5f60718293a4b5c6d7e8f9',
 					published_at: new Date().toISOString(),
-					published_by: 'user:manager',
+					published_by: sub,
 					rows: 40,
 					versions: [1, 2, 3, 4],
 					inputs: ['lake~acme$letters$chunks'],
@@ -2666,6 +2669,8 @@ export async function projectsDoor(
 						},
 						media: { kind: item.media.kind, image_url: null, media_url: null },
 						prediction: (item.prediction ?? []).map((s) => ({ ...s, source: 'bulk' })),
+						// The project's classes, captured onto the item as the store captures them (`store._captured`).
+						ontology: p.ontology,
 						chosen: (item.source.where === proposal?.dataset
 							? proposal?.chosen.get(item.source.keys[0] ?? '')
 							: undefined) ?? {

@@ -732,6 +732,10 @@ async def test_a_publish_of_several_batches_writes_each_once_and_the_lakehouse_h
     masks = table.to_table(columns=["annotation_id", "mask", "mask_height", "mask_width"], filter="annotation_id = 'ink'")
     [ink] = masks.to_pylist()
     assert (coco.decode({"size": [ink["mask_height"], ink["mask_width"]], "counts": ink["mask"]}) == PAINTED).all()
+    # Each row says how long its item was held to be labelled: here from its one claim to its submit.
+    trails = {task.task_id: {step.event: step.at for step in task.transitions} for task in await store.get_tasks(project_id, [i[0] for i in FOUR_ITEMS])}
+    lead_times = {row["task_id"]: row["lead_time_seconds"] for row in table.to_table(columns=["task_id", "lead_time_seconds"]).to_pylist()}
+    assert lead_times == pytest.approx({task_id: (at["submit"] - at["claim"]).total_seconds() for task_id, at in trails.items()})
     published = [w for w in lakehouse.applied() if w.object_id != "annotations"]
     assert [w.door for w in published] == ["namespace/create", "table/create", "table/insert", "table/insert", "table/insert", "table/insert"]
     assert len({w.key for w in published}) == 6, "two writes shared a key"

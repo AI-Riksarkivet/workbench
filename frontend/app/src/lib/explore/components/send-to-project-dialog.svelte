@@ -15,7 +15,7 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { Button } from '@ui-kit/core/button';
 	import { Checkbox } from '@ui-kit/core/checkbox';
-	import { shapeTypeLabel } from '@workbench/labeling/shape-types';
+	import { shapeTypeLabel, toolsTake } from '@workbench/labeling/shape-types';
 	import { Dialog } from '@ui-kit/core/dialog';
 	import { Input } from '@ui-kit/core/input';
 	import { Select } from '@ui-kit/core/select';
@@ -78,10 +78,13 @@
 	/** The page's project when the reader may send to it; otherwise the reader chooses. */
 	let chosen = $derived<string>(taking.some((p) => p.id === project) ? (project ?? '') : '');
 	const chosenRead = $derived(chosen ? fetchProject({ projectId: chosen }) : null);
-	/** The chosen project's labels, to send the selection as one of them. */
+	/** The chosen project's labels a whole item may carry, to send the selection as one of them: the door refuses a send
+	 *  under a class that is only drawn. */
 	const labels = $derived(
 		chosenRead?.current?.ok
-			? chosenRead.current.data.project.ontology.classes.map((c) => c.name)
+			? chosenRead.current.data.project.ontology.classes
+					.filter((c) => toolsTake(c.tools, 'tag'))
+					.map((c) => c.name)
 			: [],
 	);
 	/** The label to send as, one of the chosen project's: a new choice of project starts with none. */

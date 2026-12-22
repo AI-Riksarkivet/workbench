@@ -13,7 +13,7 @@ import type { AssistAnswer, AssistModel } from '#lib/api/assist.api.ts';
 import { ACCEPTED_BY_MODEL } from '#lib/canvas/annotation-rows.ts';
 import type { ClassDef } from '#lib/canvas/classes.ts';
 import { ontologyTools, type TaskDetail } from '#lib/api/projects.types.ts';
-import { shapeTypeLabel } from '@workbench/labeling/shape-types';
+import { shapeTypeLabel, toolsTake } from '@workbench/labeling/shape-types';
 
 /** One of the project's classes as the grid offers it: a grid label, or one to label on the canvas and why. */
 export interface GridClass extends ClassDef {
@@ -194,11 +194,11 @@ export function claimOrigin(answer: Pick<TaskDetail, 'transitions'>): 'open' | '
 	return null;
 }
 
-/** Whether ``label`` is one of the item's own classes: those it was sent with (its captured ontology), which its submit
- *  is judged by. An item sent with no classes takes any. */
+/** Whether ``label`` is one the whole item may take: a class of its own that takes a tag, its own being those it was
+ *  sent with (its captured ontology), which its submit is judged by. An item sent with no classes takes any. */
 export function itemTakes(task: TaskDetail, label: string): boolean {
 	const classes = task.ontology?.classes ?? [];
-	return classes.length === 0 || classes.some((c) => c.name === label && c.tools.includes('tag'));
+	return classes.length === 0 || classes.some((c) => c.name === label && toolsTake(c.tools, 'tag'));
 }
 
 /** The grid labels an item holds as a person's (``proposed`` false) or only as a model's proposal no person has kept

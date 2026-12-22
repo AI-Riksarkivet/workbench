@@ -94,7 +94,7 @@ describe('the canvas’s side panel', () => {
 		);
 		expect([sent.mode, sent.note, sent.actions]).toEqual([
 			'changes',
-			{ by: 'bo', message: 'Box the seal too.' },
+			{ by: 'dex~bo', message: 'Box the seal too.' },
 			['claim'],
 		]);
 		expect([again.mode, again.note?.message]).toEqual(['annotating', 'Box the seal too.']);

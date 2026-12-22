@@ -20,7 +20,7 @@
 	import { Slider } from '@ui-kit/core/slider';
 	import { cn } from '@ui-kit/core/utils';
 	import { COMMITS_SHAPE } from '@workbench/labeling/shape-types';
-	import { bandsOf, offeredTools } from './tool-defs.ts';
+	import { bandsOf, hasPicture, offeredTools } from './tool-defs.ts';
 	import ToolButton from './ToolButton.svelte';
 	import { pageActions } from '#lib/shell/page-actions.svelte.ts';
 	import { EVERYWHERE, ariaKeys, keyText } from '#lib/shell/shortcuts.svelte.ts';
@@ -32,22 +32,20 @@
 	let {
 		controller,
 		exitHref,
-		unreadable = false,
 		onhelp,
 		kind = null,
 	}: {
 		controller: AnnotatorController;
 		/** The way back: the project's queue. */
 		exitHref: string;
-		/** The item's annotations could not be read: until then a canvas with no table is still loading. */
-		unreadable?: boolean;
 		/** Opens the sheet of keyboard shortcuts. */
 		onhelp: () => void;
 		/** What the item is, for the assist panel; null where no unit is labelled (no assist). */
 		kind?: 'image' | 'audio' | 'video' | 'text' | null;
 	} = $props();
 
-	const editing = $derived(controller.readOnly === null);
+	/** Whether the item is open and the reader's to edit: what edit mode is offered on, and the models. */
+	const editable = $derived(controller.readOnly === null && controller.opening !== 'failed');
 
 	/** A tool's key, or null where the item has time and that letter is the time's (`time-keys.ts`). */
 	function keyOf(key: string): string | null {
@@ -93,7 +91,7 @@
 				shortcut: WORK_KEYS.undo,
 				unavailable: controller.canUndo
 					? undefined
-					: (controller.readOnly ?? 'there is nothing to undo'),
+					: (controller.held ?? 'there is nothing to undo'),
 				run: () => controller.undo(),
 			},
 			{
@@ -103,13 +101,12 @@
 				shortcut: WORK_KEYS.redo,
 				unavailable: controller.canRedo
 					? undefined
-					: (controller.readOnly ?? 'there is nothing to redo'),
+					: (controller.held ?? 'there is nothing to redo'),
 				run: () => controller.redo(),
 			},
 		]),
 	);
-	/** A text item has no picture: no drawing tool, adjustment or polygon applies to it. */
-	const pictured = $derived(kind !== 'text');
+	const pictured = $derived(hasPicture(kind));
 	/** An item with time, where P goes to the previous region (`temporal/time-keys.ts`): converting has no key there. */
 	const timed = $derived(kind === 'audio' || kind === 'video');
 </script>
@@ -124,8 +121,8 @@
 	data-testid="annotator-toolbar"
 >
 	<ToolButton label="Back to the project's queue" href={exitHref}><ArrowLeft /></ToolButton>
-	{@render line()}
-	{#if editing}
+	{#if editable}
+		{@render line()}
 		<ToolButton
 			label="Edit mode"
 			hint={controller.mode === 'edit' ? 'on: press to only look' : 'off: press to edit'}
@@ -134,11 +131,10 @@
 		>
 			{#if controller.mode === 'edit'}<Pencil />{:else}<Eye />{/if}
 		</ToolButton>
-		{@render line()}
 	{/if}
 
-	{#each pictured ? bands : [] as band, i (band.group)}
-		{#if i > 0}{@render line()}{/if}
+	{#each pictured ? bands : [] as band (band.group)}
+		{@render line()}
 		{#each band.tools as t (t.tool)}
 			{@const Icon = t.icon}
 			{@const cvLoading =
@@ -205,24 +201,24 @@
 		</Button>
 	{/if}
 
-	{#if unreadable}
-		<!-- Said where the tools are: the annotations could not be read, so nothing drawn here could be saved. -->
+	{#if controller.opening === 'failed'}
+		<!-- Said where the tools are; what failed, its picture or its labels, is the status bar's to say. -->
 		<span
 			class="text-destructive ml-2 shrink-0 text-xs"
 			data-testid="canvas-readonly"
-			title="The annotations for this item could not be read, so editing is disabled — saving would overwrite work that was never loaded."
+			title="Nothing can be marked on it: a save would write over labels that were never read. The bar at the foot of the page says what failed."
 		>
-			read-only — annotations unavailable
+			Read only: this item could not be opened
 		</span>
 	{/if}
 
-	{#if editing && kind !== null}
-		{#if pictured}{@render line()}{/if}
+	{#if editable && kind !== null}
+		{@render line()}
 		<AssistPanel {controller} {kind} />
 	{/if}
 
 	<div class="ml-auto flex items-center gap-1 pl-2">
-		{#if editing}
+		{#if controller.readOnly === null}
 			{#if pictured}
 				<!-- Off by `aria-disabled` and not `disabled`, which would close the tooltip that says why; the press itself is
 				     refused by the controller. -->
@@ -242,7 +238,7 @@
 				hint="the selected annotation"
 				key={keyText(ANNOTATION_KEYS.remove)}
 				aria-keyshortcuts={ariaKeys(ANNOTATION_KEYS.remove)}
-				disabled={controller.selectedIndex == null}
+				disabled={controller.selectedIndex == null || !controller.editing}
 				onclick={() => controller.deleteSelected()}
 			>
 				<Trash />

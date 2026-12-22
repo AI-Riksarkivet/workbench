@@ -157,6 +157,8 @@ PUBLISHED_LABELS_SCHEMA: Final[pa.Schema] = pa.schema(
         ("reviewed_by", pa.string()),  # '' when review_required = False
         ("reviewed_at", pa.timestamp("us", tz="UTC")),
         ("review_action", pa.string()),  # accepted | fix_and_accept | none
+        # How long the item was held to be labelled, its claims added up (`_lead_time`); null where its trail no longer
+        # holds them all.
         ("lead_time_seconds", pa.float32()),
         ("published_at", pa.timestamp("us", tz="UTC")),
     ]
@@ -187,6 +189,7 @@ class Attribution(BaseModel):
     #: which is exactly the case that makes collapsing these two fields a lie.
     drafted_by: str = ""
     shape_count: int = 0
+    lead_time_seconds: float | None = None
 
 
 class PublishPlan(BaseModel):
@@ -198,7 +201,7 @@ class PublishPlan(BaseModel):
     rows: list[dict[str, Any]] = Field(default_factory=list)
     attributions: list[Attribution] = Field(default_factory=list)
     #: Per source dataset, the DISTINCT captured versions (sorted, `None` = uncaptured). Collected
-    #: at plan time from the tasks' send captures, so the facet and the inputs read one truth.
+    #: at plan time from the tasks' send captures, as each published row names its item's.
     dataset_versions: dict[str, list[int | None]] = Field(default_factory=dict)
     #: Items whose send recorded NO dataset at all. They appear nowhere in `dataset_versions`, so
     #: without this count a plan mixing captured and uncaptured items would name inputs as though complete — stamping a
@@ -223,6 +226,22 @@ class PublishPlan(BaseModel):
         return sum(1 for r in self.rows if r["shape_type"] != NO_SHAPE)
 
 
+def _lead_time(task: Task) -> float | None:
+    """How long the item was held to be labelled, in seconds: its claims added up, each from the claim (or the assignment)
+    to whatever ended it. None where the trail has shed steps (`Task.trim_history`), so no longer holds every claim."""
+    if task.transitions_dropped:
+        return None
+    held = 0.0
+    taken: datetime | None = None
+    for step in task.transitions:
+        if step.to_state == TaskState.CLAIMED:
+            taken = taken or step.at
+        elif taken is not None:
+            held += (step.at - taken).total_seconds()
+            taken = None
+    return held
+
+
 def _attribution(task: Task, draft: Draft | None, outcome: str) -> Attribution:
     """Project one terminal task into an attribution row.
 
@@ -245,6 +264,7 @@ def _attribution(task: Task, draft: Draft | None, outcome: str) -> Attribution:
         review_action=task.review_action,
         drafted_by=draft.author if draft else "",
         shape_count=len(draft.shapes) if draft else 0,
+        lead_time_seconds=_lead_time(task),
     )
 
 
@@ -315,7 +335,7 @@ def _row(
         "reviewed_by": attribution.reviewed_by or "",
         "reviewed_at": attribution.reviewed_at,
         "review_action": attribution.review_action or NO_SHAPE,
-        "lead_time_seconds": task.lead_time_seconds,
+        "lead_time_seconds": attribution.lead_time_seconds,
         "published_at": published_at,
     }
 
@@ -393,7 +413,7 @@ def build_plan(
             if task.task_id not in group:
                 group.append(task.task_id)
                 group.sort()
-        # Version capture per source, from the SEND capture: one truth for the facet and the inputs. Only the table the
+        # Version capture per source, from the SEND capture, as each published row names its item's. Only the table the
         # server stamped at send is an input; a source with none (a dataset that declares no search, a send that named
         # no dataset) is uncaptured.
         if source := task.source.table:
@@ -405,8 +425,8 @@ def build_plan(
             plan.sources_uncaptured += 1
 
     # A pick that no longer names an ACCEPTED replica is refused, not silently dropped: the group
-    # was adjudicated, then someone reopened the winner — publishing would stamp a facet whose
-    # canonical pick points at work that is not in the accepted set, and provenance must not lie.
+    # was adjudicated, then someone reopened the winner, and a published project whose canonical
+    # pick points at work that is not in the accepted set would lie about what was published.
     states = {task.task_id: task.state for task, _ in pairs}
     for group, adjudication in sorted(project.adjudications.items()):
         if group not in plan.replica_groups:
@@ -414,7 +434,7 @@ def build_plan(
         if adjudication.task_id not in plan.replica_groups[group]:
             # Membership by `replica_of` — the authoritative grouping — not by id shape: a
             # client-chosen id like `g1-r1-r2` (a member of group `g1-r1`) passes any string check
-            # on `g1` (audit finding), and a facet naming another group's work as canonical lies.
+            # on `g1` (audit finding), and a pick naming another group's work as canonical lies.
             raise PublishRefusal(f"adjudication for group {group} names {adjudication.task_id}, which is not a member of that group — re-adjudicate")
         picked_state = states.get(adjudication.task_id)
         if picked_state is not TaskState.ACCEPTED:

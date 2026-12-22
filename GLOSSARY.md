@@ -305,8 +305,9 @@ _Avoid_: relation (the ontology's word for a kind of link), edge
 A shape a model made, in an item's work, that no person has kept yet. It is shown as proposed until someone keeps or
 removes it, names its model, the model's version and its score, and keeps naming them once kept. An item holding one
 cannot be submitted or accepted. Assist makes them. The shapes a sender attaches to an item at send (a task's
-`prediction` list, source `bulk`) are not proposals: they name no model, stay outside the item's work, and reach it
-only when a person takes one in from Compare.
+`prediction` list, source `bulk`) are not proposals: they name no model and stay outside the item's work. One that
+labels the whole item, a tag, reaches it only when a person takes it: on the canvas's side panel, or by its label's key
+in the Label grid.
 _Lives in_: a draft's shape with `status: "prediction"`, `source: "model:<name>"`, a `model_version` and a
 `confidence`.
 _Avoid_: prediction (the code's word), suggestion, pre-annotation

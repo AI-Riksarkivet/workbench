@@ -432,7 +432,7 @@
 							{project}
 							listing={contributors}
 							contributors={contributors?.contributors ?? []}
-							people={contributors?.people ?? {}}
+							people={{ ...detail.people, ...contributors?.people }}
 							{canPublish}
 							mayPublish={held.has('can_publish')}
 							onchanged={refresh}
@@ -440,6 +440,7 @@
 						<ExportsPanel
 							{project}
 							reach={detail.exports}
+							people={detail.people}
 							settled={!!contributors?.may_publish && (contributors?.total ?? 0) > 0}
 							mayManage={held.has('can_manage')}
 							mayPublish={held.has('can_publish')}
@@ -448,6 +449,7 @@
 						<AdjudicationPanel
 							{projectId}
 							adjudications={project.adjudications ?? {}}
+							people={detail.people}
 							mayManage={held.has('can_manage')}
 							onchanged={refresh}
 						/>

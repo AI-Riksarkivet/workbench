@@ -23,6 +23,7 @@
 	import { readItem } from '#lib/api/projects.api.ts';
 	import { beforeSigningInAgain } from '#lib/reauth.svelte.ts';
 	import type { Judgement, TaskDetail } from '#lib/api/projects.types.ts';
+	import { suggestedTags } from '#lib/projects/item-columns.ts';
 	import { viewTransitions } from '#lib/view-transition.svelte.ts';
 	import { AnnotatorController, UNSAVABLE, type CanvasSaid } from './controller.svelte.ts';
 	import AnnotationSidebar from './AnnotationSidebar.svelte';
@@ -133,6 +134,7 @@
 	// its relations, tag choices, attributes and transcription per class; the submit still enforces it. Read untracked,
 	// once: the page remounts this shell per task.
 	controller.configure(untrack(() => task.ontology));
+	controller.suggested = untrack(() => suggestedTags(task));
 	// Read once: the page remounts this shell per item, and the words belong to the arrival alone.
 	const arrived = untrack(() => arrival);
 	if (arrived) controller.notice = { tone: 'success', text: arrived };
@@ -326,11 +328,10 @@
 		})();
 	});
 
-	let status = $state<'loading' | 'loaded' | 'failed'>('loading');
 	// Ready for a person's input: the picture fitted, the annotations drawn and the controller attached (`loaded`), and
 	// no page transition covering the canvas, during which the browser sends every press to the document root
 	// (`#lib/view-transition.svelte.ts`). Until then the region says it is busy.
-	const ready = $derived(status === 'loaded' && !viewTransitions.running);
+	const ready = $derived(controller.opening === 'loaded' && !viewTransitions.running);
 	let failure = $state('');
 	let refusal = $state<string | null>(null);
 
@@ -344,10 +345,10 @@
 	/** The viewer's mount: a new one reads the item's media and annotations again. */
 	let reading = $state(0);
 	$effect(() => {
-		if (status !== 'failed' || standing === readUnder) return;
+		if (controller.opening !== 'failed' || standing === readUnder) return;
 		if (loaded || controller.dirty) return;
 		readUnder = standing;
-		status = 'loading';
+		controller.opening = 'loading';
 		failure = '';
 		refusal = null;
 		untrack(() => (reading += 1));
@@ -356,7 +357,7 @@
 	/** How many annotations the picture holds, over its corner: a plain count, never a sentence (the work's state and
 	 *  the canvas's outcomes are the status bar's). */
 	const countText = $derived(
-		status === 'loading' ? 'Loading…' : `${count} annotation${count === 1 ? '' : 's'}`,
+		controller.opening === 'loading' ? 'Loading…' : `${count} annotation${count === 1 ? '' : 's'}`,
 	);
 
 	$effect(() =>
@@ -365,7 +366,7 @@
 			readOnly: controller.readOnly,
 			save: controller.saveSaid,
 			announce: controller.announce,
-			failure: status === 'failed' ? failure : null,
+			failure: controller.opening === 'failed' ? failure : null,
 		}),
 	);
 
@@ -597,11 +598,7 @@
 			return;
 		}
 		// Text selected in a line: Enter makes a span of it and opens the class picker.
-		if (
-			isKey(e, TEXT_KEYS.mark) &&
-			controller.textSelection !== null &&
-			controller.readOnly === null
-		) {
+		if (isKey(e, TEXT_KEYS.mark) && controller.textSelection !== null && controller.editing) {
 			const chosen = controller.textSelection;
 			controller.textSelection = null;
 			window.getSelection()?.removeAllRanges();
@@ -684,11 +681,11 @@
 						documentText={media.text}
 						{itemName}
 						onload={() => {
-							status = 'loaded';
+							controller.opening = 'loaded';
 							onLoaded();
 						}}
 						onerror={(message, code) => {
-							status = 'failed';
+							controller.opening = 'failed';
 							failure = message;
 							if (code === 422) refusal = message;
 						}}
@@ -709,11 +706,11 @@
 						focus={media.focus}
 						{itemName}
 						onload={() => {
-							status = 'loaded';
+							controller.opening = 'loaded';
 							onLoaded();
 						}}
 						onerror={(message, code) => {
-							status = 'failed';
+							controller.opening = 'failed';
 							failure = message;
 							if (code === 422) refusal = message;
 						}}
@@ -747,11 +744,11 @@
 							{annotationsUrl}
 							{controller}
 							onload={() => {
-								status = 'loaded';
+								controller.opening = 'loaded';
 								onLoaded();
 							}}
 							onerror={(message, code) => {
-								status = 'failed';
+								controller.opening = 'failed';
 								failure = message;
 								if (code === 422) refusal = message;
 							}}
@@ -784,7 +781,7 @@
 				<ClassPicker {controller} anchor={pickerAnchor} onclose={refocus} />
 			{/if}
 			<span
-				hidden={media.kind !== 'image' || status === 'failed'}
+				hidden={media.kind !== 'image' || controller.opening === 'failed'}
 				class="bg-background/80 text-muted-foreground pointer-events-none absolute bottom-2 left-2 z-10 rounded-xs px-1.5 py-0.5 text-xs tabular-nums shadow-sm backdrop-blur"
 				data-testid="annotate-count">{countText}</span
 			>
@@ -817,13 +814,7 @@
 {/snippet}
 
 <div class="flex min-h-0 w-full min-w-0 flex-1 flex-col">
-	<CanvasToolbar
-		{controller}
-		{exitHref}
-		unreadable={status === 'failed'}
-		onhelp={() => (shortcuts.open = true)}
-		kind={media.kind}
-	/>
+	<CanvasToolbar {controller} {exitHref} onhelp={() => (shortcuts.open = true)} kind={media.kind} />
 
 	<div class="flex min-h-0 flex-1">
 		<Filmstrip

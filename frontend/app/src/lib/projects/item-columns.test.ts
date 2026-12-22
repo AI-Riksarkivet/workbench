@@ -14,7 +14,13 @@
 import { describe, expect, it } from 'vitest';
 import * as v from 'valibot';
 
-import { corpusText, datasetShortNames, mediaText, predictedLabels } from './item-columns.ts';
+import {
+	corpusText,
+	datasetShortNames,
+	mediaText,
+	predictedLabels,
+	suggestedTags,
+} from './item-columns.ts';
 import { TaskDetailSchema } from '#lib/api/projects.types.ts';
 import type { TaskDetail } from '#lib/api/projects.types.ts';
 
@@ -102,6 +108,38 @@ describe('the label column', () => {
 		});
 
 		expect(predictedLabels(t)).toEqual(['letter']);
+	});
+});
+
+describe('the labels of the whole item it was sent with', () => {
+	it('are its suggested tags with the source each was stamped with, of the classes it takes as a tag now', () => {
+		const prediction = [
+			{ shape_type: 'tag', label: 'letter', source: 'bulk' },
+			{ shape_type: 'tag', label: 'now a box', source: 'bulk' },
+			{ shape_type: 'tag', label: 'gone', source: 'bulk' },
+			{ shape_type: 'tag', label: 'any shape', source: 'bulk' },
+			{ shape_type: 'bbox', label: 'letter in a corner', source: 'bulk' },
+		] as TaskDetail['prediction'];
+		const ontology = {
+			classes: [
+				{ name: 'letter', tools: ['bbox', 'tag'] },
+				{ name: 'now a box', tools: ['bbox'] },
+				{ name: 'any shape', tools: [] },
+				{ name: 'letter in a corner', tools: ['bbox', 'tag'] },
+			],
+		} as unknown as TaskDetail['ontology'];
+
+		expect([...suggestedTags(task({ prediction, ontology }))]).toEqual([
+			['letter', 'bulk'],
+			['any shape', 'bulk'],
+		]);
+		// An item sent with no classes takes any label.
+		expect([...suggestedTags(task({ prediction })).keys()]).toEqual([
+			'letter',
+			'now a box',
+			'gone',
+			'any shape',
+		]);
 	});
 });
 

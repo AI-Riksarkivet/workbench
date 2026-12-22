@@ -125,7 +125,7 @@
 	class="focus-visible:ring-ring bg-background relative h-full w-full overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset"
 	role="region"
 	aria-label={`Labeling canvas: ${itemName}`}
-	aria-describedby="text-canvas-keys"
+	aria-describedby={controller.editing ? 'text-canvas-keys' : undefined}
 	tabindex="0"
 	data-testid="text-canvas"
 	data-ready={controller.table !== null && !viewTransitions.running ? 'true' : 'false'}
@@ -151,12 +151,14 @@
 							style:background-color={controller.classColour.get(c.name) ??
 								'var(--muted-foreground)'}
 						></span>
-						{#if i < 9}<Kbd class="h-4 min-w-4 px-1">{i + 1}</Kbd>{/if}
+						{#if i < 9 && controller.editing}<Kbd class="h-4 min-w-4 px-1">{i + 1}</Kbd>{/if}
 						{c.name}
 					</span>
 				{/each}
 				<span class="text-muted-foreground ml-auto text-xs" data-testid="text-span-count"
-					>{spanCount} span{spanCount === 1 ? '' : 's'} · select text, then a digit or Enter</span
+					>{spanCount} span{spanCount === 1 ? '' : 's'}{controller.editing
+						? ' · select text, then a digit or Enter'
+						: ''}</span
 				>
 			</div>
 		{/if}

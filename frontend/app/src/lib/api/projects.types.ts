@@ -325,7 +325,7 @@ export const ProjectDetailSchema = v.object({
 	/** The project permissions the READER holds (`can_manage`, `can_review`, …): an action is offered only to someone
 	 *  its door would let through, and the door still decides. */
 	permissions: v.array(v.string()),
-	/** The kept names of the principals the project names (who last set its automatic acceptance). */
+	/** The kept names of everyone the project names: who set its automatic acceptance, published it, picked a replica. */
 	people: PeopleSchema,
 	exports: ExportReachSchema,
 });

@@ -292,10 +292,9 @@ def labels_of(draft: Draft | None) -> tuple[list[Shape], list[Link]]:
 class Adjudication(BaseModel):
     """Consensus v1's manager merge — a PICK, never a blend.
 
-    The manager names ONE accepted replica of a group as canonical; every replica's rows still
-    publish, and the facet carries this pick with its attribution. Synthesizing a merged shape set
-    would put words in annotators' mouths — a downstream consumer that wants the canonical rows
-    filters by the picked `task_id`."""
+    The manager names ONE accepted replica of a group as canonical, with their name on it. The pick is kept on the
+    project: every replica's rows are published, and nothing in the published table says which was picked. Synthesizing a
+    merged shape set would put words in annotators' mouths."""
 
     task_id: str
     by: str
@@ -661,7 +660,6 @@ class Task(BaseModel):
     #: "this task moved 8000 times and you are looking at the last 200".
     transitions_dropped: int = 0
     review_notes_dropped: int = 0
-    lead_time_seconds: float = 0.0
     skipped_reason: str | None = None
     #: The automatic acceptance of the item's proposals (ADR 0031), or None for an item a person decided.
     auto_acceptance: AutoAcceptance | None = None
@@ -766,15 +764,13 @@ class AnnotationProject(BaseModel):
     lease_seconds: int = 1800
     #: Consensus v1: how many INDEPENDENT annotators label each sent item. N>1 makes `send` seed N
     #: replica items per source item (`Task.replica_of` groups them); one annotator may hold at
-    #: most one replica of a group. The publish emits every accepted replica's rows and reports
-    #: agreement COUNTS in the run facet — merging is a manager step, deliberately not built yet.
+    #: most one replica of a group. The publish emits every accepted replica's rows; which of them
+    #: is canonical is the manager's pick (`adjudications`).
     consensus_n: int = Field(default=1, ge=1, le=5)
     #: The whole labeling task definition — taxonomy, per-class tools, attributes and relations.
-    #: Replaces the `label_schema` + `template` PAIR, which nothing cross-checked: the published
-    #: facet stamped its class list from one and enforcement read the other, so a project could
-    #: declare polygon classes and refuse every polygon at submit. Captured onto every item at send,
-    #: and enforcement reads the ITEM's copy, so a mid-flight edit cannot retroactively invalidate
-    #: work already in review.
+    #: One document, so the class list a publish names and the rule a submit is judged by cannot
+    #: disagree. Captured onto every item at send, and enforcement reads the ITEM's copy, so a
+    #: mid-flight edit cannot retroactively invalidate work already in review.
     ontology: LabelOntology = Field(default_factory=LabelOntology)
     skip_policy: SkipPolicy = "requeue_for_others"
     #: The model that judges this project's submissions (ADR 0026), as the deployment's model endpoint names it; empty:
@@ -792,11 +788,10 @@ class AnnotationProject(BaseModel):
     #: accepted under (`Task.auto_acceptance`).
     auto_accept: AutoAccept = Field(default_factory=AutoAccept)
     #: Consensus v1's merge step: replica group id → the manager's canonical pick. Pre-publish
-    #: metadata (re-pickable while the project is adjudicable); the publish validates every pick
-    #: still names an ACCEPTED replica and stamps the map into the run facet.
+    #: metadata (re-pickable while the project is adjudicable); the publish refuses a pick that no
+    #: longer names an ACCEPTED replica, and writes none of the picks.
     adjudications: dict[str, Adjudication] = Field(default_factory=dict)
     counts: dict[TaskState, int] = Field(default_factory=dict)
-    lead_time_seconds_total: float = 0.0
     created_at: datetime | None = None
     created_by: str | None = None
     updated_at: datetime | None = None
@@ -846,6 +841,22 @@ class AnnotationProject(BaseModel):
     def authz_object(self) -> str:
         """The object this project's roles are checked on."""
         return f"project:{self.project_id}"
+
+    @property
+    def principals(self) -> set[str]:
+        """Everyone the project's own record names: who made it, set its automatic acceptance, picked a replica, published
+        it or gave a publish up, and named or exported to a target."""
+        named = [
+            self.created_by,
+            self.auto_accept.set_by,
+            self.pending_publish_by,
+            self.published.published_by if self.published else None,
+            *(pick.by for pick in self.adjudications.values()),
+            *(publish.abandoned_by for publish in self.abandoned_publishes),
+            *(target.added_by for target in self.export_targets),
+            *(export.started_by for export in self.exports),
+        ]
+        return {principal for principal in named if principal}
 
     @property
     def org_object(self) -> str:

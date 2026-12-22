@@ -133,7 +133,7 @@ def test_dropping_an_absent_task_is_a_no_op_not_a_404(state_app: Callable[..., F
 @pytest.mark.parametrize("state", [ProjectState.FROZEN, ProjectState.PUBLISHING])
 def test_refused_once_provenance_is_being_prepared(state_app: Callable[..., FastAPI], state: ProjectState) -> None:
     """Past `frozen` the answer set is closed and a publish is being prepared against it. Removing an
-    item then would change what the run facet describes after the description was fixed."""
+    item then would change what the publish holds after it was planned."""
     client, app = _client(state_app)
     with client:
         _seed(client, app, state)

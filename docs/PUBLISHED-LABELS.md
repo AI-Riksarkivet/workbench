@@ -107,7 +107,7 @@ A model's proposal nobody kept, and a shape a person turned down, are not labels
 | `item_table_uuid` | string | the lakehouse's identity of that table (`rask.uuid`), which a table made again under the same name does not share; null for another source |
 | `annotated_by`, `annotated_at` | string, timestamp | who submitted the item and when; `''` for an item skipped before anyone submitted it, and for one its project accepted automatically (`annotated_at` is then the acceptance's instant) |
 | `reviewed_by`, `reviewed_at`, `review_action` | string, timestamp, string | who reviewed it, when, and how (`accepted`, `fix_and_accept`); `''` and `none` where review was waived |
-| `lead_time_seconds` | float32 | how long the item took to label |
+| `lead_time_seconds` | float32 | how long the item was held to be labelled, in seconds: its claims added up, each from the claim (or the assignment) to what ended it: its submit, its skip, its release, its lease lapsing, or the project's automatic acceptance taking it (accepting it, or handing it to review). It is time held, not time worked: a pause counts, and so does an abandoned claim until its lease lapsed. The time nobody held the item and the time it was in review do not count. Null where the item's record no longer holds every claim (it keeps the last 200 steps). A table published before 23 December 2026 holds 0 here on every row: the time was not measured |
 | `published_at` | timestamp | the publish's instant, the same on every row |
 
 ### The label
@@ -123,7 +123,7 @@ A model's proposal nobody kept, and a shape a person turned down, are not labels
 | `time_start`, `time_end` | int64 | where the label is in its media's time, as whole units of its time base (§ Time); null on a row with no time |
 | `time_base_num`, `time_base_den` | int32 | the time base: one unit lasts `time_base_num`/`time_base_den` seconds, in lowest terms; null with the times |
 | `difficult` | bool | marked difficult |
-| `source` | string | where the shape came from: `human`, `model`, `bulk` (pre-labelled at send), `import`; `''` on a `none` row |
+| `source` | string | where the shape came from: `human`, `model`, `bulk` (suggested when the item was sent, and taken by a person), `import`; `''` on a `none` row |
 | `model_id` | string | for a `model` row, the model that proposed it, as the deployment's model endpoint names it |
 | `model_version`, `confidence` | string, float32 | that model's version and its score for the proposal |
 | `accepted_by` | string | who stands behind the label: the person who drew or last changed it, or who kept the model's proposal; for a `model-auto` label, the model, `model:<name>` |

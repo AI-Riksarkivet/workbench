@@ -161,5 +161,5 @@ def test_a_person_past_the_rate_limit_is_refused_and_nobody_else_is(tmp_path: Pa
 
     assert {answer.status_code for answer in within} == {200}
     assert (refused.status_code, refused.headers["content-type"], refused.headers["retry-after"]) == (429, "application/problem+json", "60")
-    assert refused.json()["detail"] == "rate limit exceeded: 30 per 1 minute"
+    assert refused.json()["detail"] == "one person may send 30 searches a minute: wait a moment, then search again"
     assert others.status_code == 200, others.text

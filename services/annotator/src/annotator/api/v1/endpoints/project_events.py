@@ -317,7 +317,7 @@ async def adjudicate_group(
     project_id: ProjectId, group_id: GroupId, payload: AdjudicationRequest, checker: CheckerDep, subject: CurrentSubject, store: StoreDep
 ) -> AnnotationProject:
     """Consensus v1's merge step: name ONE accepted replica of the group canonical (a pick, never a
-    blend — every replica's rows still publish; the facet carries the pick with attribution).
+    blend: every replica's rows still publish, and the pick is kept on the project with who made it).
 
     `can_manage`, not `can_review`: adjudication decides which OPINION wins, which is the manager's
     distribution authority, not a review of any single submission. PUT because re-picking while the

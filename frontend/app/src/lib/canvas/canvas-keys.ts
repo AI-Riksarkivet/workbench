@@ -4,7 +4,7 @@
  * own (`tool-defs.ts`), and those of an item with time `temporal/time-keys.ts`'s.
  */
 import type { Shortcut, ShortcutGroup } from '#lib/shell/shortcuts.svelte.ts';
-import { offeredTools } from './tool-defs.ts';
+import { hasPicture, offeredTools } from './tool-defs.ts';
 import { TIME_LETTERS, timeShortcuts } from './temporal/time-keys.ts';
 
 /** The picture under the cursor, while the canvas has the focus. */
@@ -87,12 +87,11 @@ export function canvasShortcuts(canvas: {
 }): ShortcutGroup[] {
 	const { kind } = canvas;
 	const timed = kind === 'audio' || kind === 'video';
-	const tools: Shortcut[] =
-		kind === 'text'
-			? []
-			: offeredTools(canvas.tools)
-					.filter((tool) => !(timed && TIME_LETTERS.has(tool.key.toLowerCase())))
-					.map((tool) => ({ press: [tool.key], does: tool.label }));
+	const tools: Shortcut[] = hasPicture(kind)
+		? offeredTools(canvas.tools)
+				.filter((tool) => !(timed && TIME_LETTERS.has(tool.key.toLowerCase())))
+				.map((tool) => ({ press: [tool.key], does: tool.label }))
+		: [];
 	const { polygon, ...annotation } = ANNOTATION_KEYS;
 	return [
 		...(timed ? [timeShortcuts(kind)] : []),
@@ -101,7 +100,7 @@ export function canvasShortcuts(canvas: {
 			heading: 'Drawing',
 			items: [
 				...(timed || kind === 'text' ? [] : Object.values(CURSOR_KEYS)),
-				...(kind === 'text' ? [] : Object.values(STROKE_KEYS)),
+				...(hasPicture(kind) ? Object.values(STROKE_KEYS) : []),
 			],
 		},
 		...(canvas.text ? [{ heading: 'Text', items: Object.values(TEXT_KEYS) }] : []),

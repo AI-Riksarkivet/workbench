@@ -77,7 +77,7 @@
 					variant="ghost"
 					size="sm"
 					class={armed ? 'bg-secondary text-secondary-foreground' : ''}
-					disabled={controller.readOnly !== null}
+					disabled={!controller.editing}
 					data-testid="assist-open"
 				>
 					<Sparkles class="size-4" /> Assist

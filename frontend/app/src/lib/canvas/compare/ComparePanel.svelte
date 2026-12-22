@@ -198,7 +198,7 @@
 							<span class="text-muted-foreground">{WORDS[e.kind]}:</span>
 							{describe(e)}
 						</button>
-						{#if e.theirs !== null && controller.readOnly === null}
+						{#if e.theirs !== null && controller.editing}
 							<Button
 								variant="secondary"
 								size="xs"

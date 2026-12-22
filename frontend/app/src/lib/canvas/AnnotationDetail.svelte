@@ -17,6 +17,7 @@
 	import { Input } from '@ui-kit/core/input';
 	import { Kbd } from '@ui-kit/core/kbd';
 	import { Select } from '@ui-kit/core/select';
+	import { shapeTypeLabel } from '@workbench/labeling/shape-types';
 	import { STATUS_MEANING, statusVariant, statusWord } from './statusStyle.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
 	import { provenanceOf } from './annotation-rows.ts';
@@ -40,8 +41,8 @@
 	// on the wire — the submit validator parses int/bool/enum — so every control writes a string and
 	// clearing writes '' (which drops the key). Rendered only when the row's CLASS declares any: an
 	// attribute form on a class with none is a control that can produce nothing.
-	/** A reader the canvas takes no edit from sees the annotation's fields and none of its edit controls. */
-	const readOnly = $derived(controller.readOnly !== null);
+	/** While the canvas takes no edit the annotation's fields are shown, and none of its edit controls. */
+	const readOnly = $derived(!controller.editing);
 	const attrSpecs = $derived(row ? controller.attributesFor(row.label) : []);
 	const attrValues = $derived(row ? controller.rowAttributes(row.index) : {});
 	/** A model's row, kept or still proposed: it names the model, its version and its score. */
@@ -53,11 +54,11 @@
 {#if row}
 	<div class="flex flex-col gap-3 p-3" data-testid="annotation-detail">
 		<div class="flex items-center gap-2">
-			<span class="min-w-0 truncate text-sm first-letter:uppercase" data-testid="detail-name"
+			<span class="min-w-0 truncate text-sm" data-testid="detail-name"
 				>{#if track}{controller.trackName(track.group)} · track · {track.keyframes.length} keyframe{track
 						.keyframes.length === 1
 						? ''
-						: 's'}{:else}{row.shape || 'Annotation'}
+						: 's'}{:else}{row.shape ? shapeTypeLabel(row.shape) : 'Annotation'}
 					{controller.queuePos.at > 0 ? `#${controller.queuePos.at}` : ''}{/if}</span
 			>
 			<Badge variant={statusVariant(row.status)} title={STATUS_MEANING}

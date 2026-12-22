@@ -46,6 +46,7 @@
 	// `#lib/media/media-source.ts`.
 	import { flushSync, onDestroy, onMount, untrack } from 'svelte';
 	import type { DiarTurns } from '@workbench/explorer-api';
+	import { toolsTake } from '@workbench/labeling/shape-types';
 	import {
 		CopyPlus,
 		Diamond,
@@ -320,6 +321,8 @@
 	const unitSeconds = $derived(controller.clockBase.num / controller.clockBase.den);
 	/** The strip, whose own zoom every zoom control here takes: it stops where the strip shows no closer. */
 	let strip = $state<ReturnType<typeof TimeStrip> | null>(null);
+	/** The bar of the recording's controls under the strip, whose sound button M presses. */
+	let bar = $state<ReturnType<typeof MediaTransport> | null>(null);
 	let snapping = $state(true);
 	let looping = $state(false);
 
@@ -713,7 +716,7 @@
 	/** Whether this task's regions of time can take a class: an ontology naming no class, or one a segment may take. */
 	const segmentsAllowed = $derived(
 		controller.classDefs.length === 0 ||
-			controller.classDefs.some((c) => c.tools.length === 0 || c.tools.includes('segment')),
+			controller.classDefs.some((c) => toolsTake(c.tools, 'segment')),
 	);
 
 	// ── pointer on the strip ──
@@ -964,6 +967,10 @@
 				handled();
 				snapping = !snapping;
 				return true;
+			case 'mute':
+				handled();
+				bar?.toggleMute();
+				return true;
 			case 'outside':
 				if (kind !== 'video') return false;
 				handled();
@@ -1155,7 +1162,7 @@
 	<p id="temporal-keys" class="sr-only">
 		Space plays, Shift+Space plays the selected region. Arrows move the playhead{kind === 'video' ? ' a frame' : ' 100 ms'}, Shift a second. {segmentsAllowed
 			? 'Drag on the waveform to make a region; [ and ] set its start and end at the playhead; '
-			: ''}N and P go to the next and previous region; L loops; S snaps.{kind === 'video'
+			: ''}N and P go to the next and previous region; L loops; S snaps; M mutes.{kind === 'video'
 			? ' T copies the selected track to the next frame; O marks it outside the picture.'
 			: ''}
 	</p>
@@ -1413,7 +1420,7 @@
 				<span class="text-muted-foreground shrink-0">Transcription</span>
 				<Input
 					size="sm"
-					disabled={controller.readOnly !== null}
+					disabled={!controller.editing}
 					value={selectedRow.text}
 					placeholder="What is said in this region"
 					oninput={(e) => controller.updateField(selectedRow.index, 'text', e.currentTarget.value)}
@@ -1429,6 +1436,7 @@
 			<p class="text-destructive px-3 text-xs" role="alert">{mediaError}</p>
 		{/if}
 		<MediaTransport
+			bind:this={bar}
 			{currentTime}
 			bind:paused
 			bind:volume

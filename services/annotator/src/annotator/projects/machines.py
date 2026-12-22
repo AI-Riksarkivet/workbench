@@ -55,8 +55,8 @@ class UnreadableOntology(ConflictError):
     """A PERSISTED annotation document whose ontology the running models cannot parse.
 
     **Why this is a refusal and not a shrug.** The ontology is a CLOSED-SET contract: `send`,
-    `import`, `assist` and `submit` judge every shape against it and the publish stamps its class
-    list into the run facet. Reading an unparseable ontology as `LabelOntology()` — "constrains
+    `import`, `assist` and `submit` judge every shape against it and the publish writes its class
+    list on the table. Reading an unparseable ontology as `LabelOntology()` — "constrains
     nothing" — does not degrade the contract, it DELETES it, silently, on exactly the paths where
     one click is hundreds of rows. So the request is refused instead, and the whole publish path
     keeps the closed-set property it is built on.

@@ -42,7 +42,7 @@
 	} = $props();
 
 	const LANE = 5;
-	const editing = $derived(controller.readOnly === null);
+	const editing = $derived(controller.editing);
 	const colour = (label: string): string =>
 		controller.classColour.get(label) ?? 'var(--muted-foreground)';
 
@@ -115,14 +115,18 @@
 			: null;
 	}
 
-	/** A press let go of on a line: over a selected stretch, a span there with its picker open; with nothing selected,
-	 *  the shortest span under the pointer is picked. */
+	/** Whether the press under way has selected text. One on words selected before it is a click, as in any text: it lets
+	 *  go of them and marks nothing, so of a double click on them the second press selects, and marks. */
+	let selecting = false;
+
+	/** A press let go of on a line: over the stretch it selected, a span there with its picker open; one that selected
+	 *  nothing picks the shortest span under the pointer. */
 	function onpointerup(e: PointerEvent, at: TextLine): void {
 		if (drag !== null) return;
-		const chosen = editing ? selected() : null;
+		const chosen = editing && selecting ? selected() : null;
 		if (!chosen) {
 			const stretch = (e.target as Element | null)?.closest<HTMLElement>('[data-offset]');
-			if (stretch && window.getSelection()?.isCollapsed !== false) {
+			if (stretch && (!selecting || window.getSelection()?.isCollapsed !== false)) {
 				const offset = Number(stretch.dataset.offset);
 				pick(marksOf(at).filter((m) => m.start <= offset && m.end > offset));
 			}
@@ -253,6 +257,7 @@
 		{@const depth =
 			laneCount + (ghostMarks.length > 0 ? Math.max(...[...ghostLanes.values()]) + 1 : 0)}
 		{@const ends = new Map(marks.map((m) => [m.end, marks.filter((x) => x.end === m.end)]))}
+		{@const handled = editing ? marks.filter((m) => m.index === controller.selectedIndex) : []}
 		<div
 			class={cn(
 				'group flex items-start gap-2 px-1',
@@ -310,6 +315,8 @@
 						style:line-height={`${(large ? 30 : 24) + depth * LANE}px`}
 						data-line={n}
 						data-testid={`${testid}-line-${n}`}
+						onpointerdown={() => (selecting = false)}
+						onselectstart={() => (selecting = true)}
 						onpointerup={(e) => onpointerup(e, line)}
 					>{#each segmentText(line.text, marks) as seg (seg.start)}{@const ghostCovering = ghostMarks.filter(
 								(g) => g.start <= seg.start && g.end >= seg.end,
@@ -319,7 +326,7 @@
 								lanes,
 								ghostLanes,
 								laneCount,
-							)}{#each marks.filter((m) => m.index === controller.selectedIndex && m.start === seg.start) as m (m.index)}{@render handle(
+							)}{#each handled.filter((m) => m.start === seg.start) as m (m.index)}{@render handle(
 									line,
 									m,
 									'start',
@@ -338,7 +345,7 @@
 									...ghostCovering.map((g) => `${g.label || 'no class'} (compared)`),
 								].join(' · ') || undefined}
 								data-testid={seg.covering.length > 0 ? 'span-stretch' : undefined}>{seg.text}</span
-							>{#each marks.filter((m) => m.index === controller.selectedIndex && m.end === seg.end) as m (m.index)}{@render handle(
+							>{#each handled.filter((m) => m.end === seg.end) as m (m.index)}{@render handle(
 									line,
 									m,
 									'end',

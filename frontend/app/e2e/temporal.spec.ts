@@ -41,7 +41,7 @@ const saved = (page: Page, unit: string): Promise<Request> =>
 		(req) => req.method() === 'POST' && req.url().includes(`/api/annotations/${unit}?`),
 	);
 
-test('a recording opens on its waveform, a dragged region takes a class from the keys and a transcription, and is saved and read back', async ({
+test('a recording opens on its waveform, offers no tool of a picture, a dragged region takes a class from the keys and a transcription, and is saved and read back', async ({
 	page,
 	context,
 }) => {
@@ -55,6 +55,18 @@ test('a recording opens on its waveform, a dragged region takes a class from the
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	expect(await rowSummary(page, 'parts')).toEqual({ spans: 3, markers: 0 });
 	expect((await rowSummary(page, 'speakers')).spans).toBeGreaterThanOrEqual(2);
+
+	// It has no picture to adjust or draw on, so neither the bar nor the palette offers to.
+	const bar = page.getByTestId('annotator-toolbar');
+	await expect(bar.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
+	for (const name of ['Image adjustments', 'Convert to polygon', 'Select', 'Pan'])
+		await expect(bar.getByRole('button', { name, exact: true })).toHaveCount(0);
+	await page.keyboard.press('Control+k');
+	const palette = page.getByRole('dialog', { name: 'Go to' });
+	await expect(palette.getByRole('option', { name: /^Save/ })).toBeVisible();
+	await expect(palette.getByRole('option', { name: /^Tool: / })).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await expect(palette).toHaveCount(0);
 
 	// The waveform lane is 144 px under an 18 px ruler, read once the view stands still on the item's own stretch: the
 	// six-second recording's buckets are a millisecond each, so three seconds are well above the closest it is shown.
@@ -143,7 +155,7 @@ test('the demo recording’s spectrogram is bright in each voice’s own band wh
 	expect((await at(4.25, a)) - (await at(3, a))).toBeGreaterThan(80);
 });
 
-test('a region is marked from the keys, its end nudged 10 ms and the nudge undone with Ctrl+Z, and saved as its times', async ({
+test('M mutes a recording and lets it sound, as its sound button says; a region is marked from the keys, its end nudged 10 ms and the nudge undone with Ctrl+Z, and saved as its times', async ({
 	page,
 	context,
 }) => {
@@ -152,6 +164,34 @@ test('a region is marked from the keys, its end nudged 10 ms and the nudge undon
 	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	const canvas = page.getByRole('application', { name: /^Labeling canvas:/ });
+	await canvas.focus();
+	const transport = page.getByTestId('media-transport');
+	await page.keyboard.press('m');
+	await expect(transport.getByRole('button', { name: 'Unmute' })).toHaveAttribute(
+		'title',
+		'Unmute (M)',
+	);
+	await page.keyboard.press('m');
+	await expect(transport.getByRole('button', { name: 'Mute', exact: true })).toBeVisible();
+	// Drawn down to nothing, the volume is whole again, as the button makes it.
+	const volume = transport.getByRole('slider', { name: 'Volume' });
+	await volume.focus();
+	await page.keyboard.press('Home');
+	await expect(transport.getByRole('button', { name: 'Unmute' })).toBeVisible();
+	await page.keyboard.press('m');
+	await expect(volume).toHaveAttribute('aria-valuetext', '100%');
+	await page.keyboard.press('?');
+	const keys = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+	await expect(
+		keys
+			.getByRole('region', { name: 'The recording' })
+			.getByRole('term')
+			.filter({ hasText: 'Mute' })
+			.locator('xpath=following-sibling::dd'),
+	).toHaveText('M');
+	await expect(keys.getByRole('region', { name: 'Tools' })).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await expect(keys).toHaveCount(0);
 	await canvas.focus();
 	// A region marked from the keys: [ at the playhead, the playhead moved a second on, ] at its end.
 	await page.keyboard.press('[');

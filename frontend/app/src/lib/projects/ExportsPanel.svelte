@@ -19,11 +19,19 @@
 		removeExportTarget,
 		resumeExport,
 	} from '#lib/api/projects.api.ts';
-	import type { ExportKind, ExportReach, Project, ProjectExport } from '#lib/api/projects.types.ts';
+	import PersonName from './PersonName.svelte';
+	import type {
+		ExportKind,
+		ExportReach,
+		People,
+		Project,
+		ProjectExport,
+	} from '#lib/api/projects.types.ts';
 
 	let {
 		project,
 		reach,
+		people = {},
 		settled = false,
 		mayManage = false,
 		mayPublish = false,
@@ -32,6 +40,8 @@
 		project: Project;
 		/** Whether this deployment can export, and the locations it was granted. */
 		reach: ExportReach;
+		/** The names of who exported. */
+		people?: People;
 		/** Whether every item is accepted or skipped: an export, like a publish, is taken only then. */
 		settled?: boolean;
 		/** Whether the reader holds `can_manage`: names and removes targets. */
@@ -239,7 +249,9 @@
 						<span class="font-mono">{made.uri}</span>
 						{#if made.rows != null}<span class="text-muted-foreground">{made.rows} rows</span>{/if}
 						<span class="text-muted-foreground">
-							by {made.started_by}, {formatDateTime(made.exported_at)}
+							by <PersonName principal={made.started_by} {people} />, {formatDateTime(
+								made.exported_at,
+							)}
 						</span>
 						{#if made.state === 'failed'}
 							<span class="text-destructive w-full">{made.error}</span>

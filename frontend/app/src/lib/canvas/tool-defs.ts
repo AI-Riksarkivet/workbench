@@ -143,6 +143,12 @@ export const TOOL_DEFS: ToolDef[] = [
 	},
 ];
 
+/** Whether an item of `kind` shows a picture, which is all a tool, an adjustment or a polygon acts on: a recording is
+ *  drawn as its sound and a text as its words. */
+export function hasPicture(kind: 'image' | 'audio' | 'video' | 'text' | null): boolean {
+	return kind === 'image' || kind === 'video';
+}
+
 /** What the rail offers now: a drawing tool only where the canvas may draw, the corner pipeline's only where the
  *  picture is a still image, and a tool that commits a shape only where the open task's ontology permits it
  *  (`allowedTools`, `engineToolsFor`'s answer: null when unconstrained), so an annotator never draws with a tool the

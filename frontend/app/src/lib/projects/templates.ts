@@ -158,20 +158,6 @@ export const PROJECT_TEMPLATES: readonly ProjectTemplate[] = [
 		},
 	},
 	{
-		id: 'comparison',
-		name: 'Comparison / preference',
-		description:
-			'Pick between candidates of a multi-key item in the side-by-side compare view — the pairwise question.',
-		ontology: {
-			kind: 'comparison',
-			classes: [
-				{ name: 'preferred', tools: ['tag'] },
-				{ name: 'unusable', tools: ['tag'] },
-			],
-			allow_empty: true,
-		},
-	},
-	{
 		id: 'reading-order',
 		name: 'Reading order',
 		description:

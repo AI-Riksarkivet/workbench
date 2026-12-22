@@ -637,7 +637,7 @@ export class AnnotatorController implements Zoomable {
 	/** Open the picker over a row: after it is drawn, or to change its class. It starts on the row's own class, else the
 	 *  one picked last. */
 	openPicker(index: number, reason: ClassPicker['reason'] = 'relabel'): void {
-		if (this.readOnly !== null) return;
+		if (!this.editing) return;
 		const offered = this.classesForRow(index);
 		if (offered.length === 0) return;
 		const own = this.rows.find((r) => r.index === index)?.label || this.lastClass;
@@ -746,10 +746,11 @@ export class AnnotatorController implements Zoomable {
 
 	/** Relabel the selection with the class a number key names; true when the key named one. */
 	classByKey(key: string): boolean {
+		if (!this.editing) return false;
 		// Text selected in a line, and no annotation selected: the key labels that stretch as a new span. A selected
 		// annotation takes the key first: selecting one drops a pending text selection (`_selectRow`).
 		const chosen = this.textSelection;
-		if (chosen !== null && this.selectedIndex === null && this.readOnly === null) {
+		if (chosen !== null && this.selectedIndex === null) {
 			const picked = classForKey(classesFor(this.classDefs, 'text'), key);
 			if (!picked) return false;
 			this.textSelection = null;
@@ -759,7 +760,7 @@ export class AnnotatorController implements Zoomable {
 		const index = this.selectedIndex;
 		const classes = index === null ? regionClasses(this.classDefs) : this.classesForRow(index);
 		const picked = classForKey(classes, key);
-		if (!picked || this.readOnly !== null) return false;
+		if (!picked) return false;
 		if (index === null) {
 			// Nothing selected: the key chooses the class the next region starts with.
 			this.lastClass = picked.name;
@@ -813,33 +814,6 @@ export class AnnotatorController implements Zoomable {
 		this.allowedShapeTypes.length === 0 || this.allowedShapeTypes.includes('text'),
 	);
 
-	/** Can this canvas actually accept a drawn shape?
-	 *
-	 *  Edit mode is NOT enough, and believing it was is the defect this replaces. `ImageViewer`
-	 *  loads the image, then the annotations, and only THEN calls `attach()` — so when the
-	 *  annotations read fails (a stale dataset #37, an FGA denial #44, a viewer that is down #64)
-	 *  the catch returns and `ctx` is never set. The controller is not bound to the engine and
-	 *  nothing you draw can be committed.
-	 *
-	 *  Refusing to edit there is CORRECT: saving over annotations you could not read would clobber
-	 *  them, and `attach` also carries the `version` that drives the OCC handshake. What was wrong
-	 *  is that the UI said nothing — every tool rendered enabled, the tool you clicked reported
-	 *  `aria-pressed=true`, the mode button read "Edit mode", the AI segment rendered (it gates on
-	 *  exactly this flag), and dragging silently did nothing. Verified in a browser: an annotator
-	 *  would draw a page of boxes before noticing.
-	 *
-	 *  `ctx` is the honest test because `attach()` is the only thing that sets it and `detach()` is
-	 *  the only thing that clears it — so this tracks the ACTUAL binding rather than a second flag
-	 *  that could drift from it. */
-	readonly canDraw = $derived(this.mode === 'edit' && this.ctx !== null);
-
-	/** Is this controller BOUND to an engine at all?
-	 *
-	 *  Distinct from `canDraw`, and the distinction is the point: `canDraw` is false in view mode
-	 *  too, and view mode is a deliberate choice rather than a failure. A surface warning about
-	 *  read-only-ness must fire only for the second case, or it cries wolf every time someone
-	 *  toggles to read. */
-	readonly attached = $derived(this.ctx !== null);
 	/** Rows carrying a pending geometry edit. */
 	readonly pendingGeometryEdits = $derived(this._geoEdits.size);
 
@@ -902,14 +876,28 @@ export class AnnotatorController implements Zoomable {
 	);
 	/** Why the page says this reader may not edit this item (their role, the task's state, another's claim). */
 	private _heldReason = $state<string | null>(null);
-	/** Why this reader may not edit this item now, or null when they may. While set the canvas shows the item and takes
-	 *  no edit: no drawing, no field, tag, link or delete, no save. */
+	/** Why this reader may not edit this item now, or null when they may. While set the canvas takes no edit and sends no
+	 *  save. */
 	readonly readOnly = $derived(this._heldReason ?? (this._unreadLater !== null ? UNREAD : null));
-	/** Why the canvas takes no edit now, in words, or null when it does: `readOnly`'s reason, or that it is in view mode. */
-	readonly held = $derived(this.readOnly ?? (this.canDraw ? null : 'the canvas is in view mode'));
+	/** How far the item's own reading has come, as its viewer says: its picture, recording or text, and its labels. */
+	opening = $state<'loading' | 'loaded' | 'failed'>('loading');
+	/** Why the canvas takes no edit now, in words, or null when it does: `readOnly`'s reason, that the item is not open,
+	 *  or that the reader only looks (view mode). Edits made before are still saved, unless `readOnly` says otherwise. */
+	readonly held = $derived.by<string | null>(() => {
+		if (this.readOnly !== null) return this.readOnly;
+		if (this.opening === 'failed') return 'this item could not be opened';
+		if (this.mode === 'view') return 'the canvas is in view mode';
+		return this.table === null ? 'the item is still being opened' : null;
+	});
+	/** Whether the canvas takes an edit now. Every act that changes the item asks it, whichever key, button or gesture it
+	 *  came from, and every control for one is offered by it. */
+	readonly editing = $derived(this.held === null);
+	/** Whether a shape can be drawn on a picture now: the canvas takes an edit, and the engine that draws it is attached,
+	 *  which a text or a recording has none of. */
+	readonly canDraw = $derived(this.editing && this.ctx !== null);
 
-	readonly canUndo = $derived(this.readOnly === null && this._undo.length > 0);
-	readonly canRedo = $derived(this.readOnly === null && this._redo.length > 0);
+	readonly canUndo = $derived(this.editing && this._undo.length > 0);
+	readonly canRedo = $derived(this.editing && this._redo.length > 0);
 
 	readonly canSave = $derived(
 		this.readOnly === null && this.dirty && !this.saving && this._saveUrl !== null,
@@ -931,18 +919,11 @@ export class AnnotatorController implements Zoomable {
 	private _editability(was: string | null): void {
 		if (this.readOnly === null) {
 			// The item became editable (claimed, taken up for review, read again): drawing comes back with it.
-			if (was !== null) {
-				this.mode = 'edit';
-				this.ctx?.interaction.setEditMode(true);
-			}
+			if (was !== null) this._setMode('edit');
 			return;
 		}
 		this.picker = null;
-		this.mode = 'view';
-		this.ctx?.interaction.setEditMode(false);
-		this.setTool('select');
-		// A relation armed before is no longer one this reader may draw.
-		this._disarmLink();
+		this._setMode('view');
 	}
 
 	// ── engine lifecycle ──
@@ -1075,9 +1056,19 @@ export class AnnotatorController implements Zoomable {
 	}
 	toggleMode(): void {
 		if (this.readOnly !== null) return;
-		this.mode = this.mode === 'edit' ? 'view' : 'edit';
-		this.ctx?.interaction.setEditMode(this.mode === 'edit');
-		if (this.mode === 'view') this.setTool('select');
+		// A region just drawn is not left without the class its task asks for.
+		if (this.mode === 'edit') this.dismissPicker();
+		this._setMode(this.mode === 'edit' ? 'view' : 'edit');
+	}
+	/** Put the canvas, and the engine that draws on it, in `mode`: leaving edit mode lets go of the tool, the model and
+	 *  the relation in hand, which only make edits. */
+	private _setMode(mode: Mode): void {
+		this.mode = mode;
+		this.ctx?.interaction.setEditMode(mode === 'edit');
+		if (mode === 'edit') return;
+		this.setTool('select');
+		this.setAssistModel(null);
+		this._disarmLink();
 	}
 	setBrushOptions(patch: Partial<BrushOptions>): void {
 		// An output the task's classes cannot take is not chosen; the rest of the change is.
@@ -1180,6 +1171,9 @@ export class AnnotatorController implements Zoomable {
 	/** Classes the TASK declares as `tag`-drawable — item-level choices, not shapes. Set from the
 	 *  ontology by the shell, exactly like `textSpanClasses`. Empty ⇒ no classification bar. */
 	tagClasses = $state<string[]>([]);
+	/** The whole-item labels the item was sent with as suggestions, each with its source (`suggestedTags` in
+	 *  `#lib/projects/item-columns.ts`): set by the shell, offered by the side panel until the item has them. */
+	suggested: ReadonlyMap<string, string> = $state.raw(new Map());
 	/** The item's current tags — one `tag` row per active choice, deletes respected. MULTILABEL by
 	 *  design (the safe superset — CVAT's image tags and LS's `choice="multiple"` behave so);
 	 *  single-choice enforcement belongs to the ontology's validators at submit, not to the bar. */
@@ -1237,7 +1231,7 @@ export class AnnotatorController implements Zoomable {
 	 *  is, nested ones included. A field edit like any other, so it rides the same overlay, undo stack and Save delta.
 	 *  Metadata that holds no object is refused in words rather than replaced, since writing over it would lose it. */
 	setAttribute(index: number, name: string, value: string): void {
-		if (this.readOnly !== null) return;
+		if (!this.editing) return;
 		const metadata = this._metadataOf(index);
 		if (metadata === null) {
 			this.notice = {
@@ -1253,9 +1247,10 @@ export class AnnotatorController implements Zoomable {
 	}
 
 	/** Toggle an item-level choice: on ⇒ append a `tag` row (rides the same insert overlay, undo
-	 *  stack and Save delta as a drawn shape); off ⇒ delete that row. The chip IS the row. */
+	 *  stack and Save delta as a drawn shape); off ⇒ delete that row. The chip IS the row. A label
+	 *  the item was sent with is that suggestion taken, and names its source. */
 	toggleTag(label: string): void {
-		if (this.readOnly !== null) return;
+		if (!this.editing) return;
 		const existing = this.rows.find((r) => r.shape === 'tag' && r.label === label);
 		if (existing) {
 			this.deleteRow(existing.index);
@@ -1266,7 +1261,7 @@ export class AnnotatorController implements Zoomable {
 				shape_type: 'tag',
 				label,
 				status: 'accepted',
-				source: 'human',
+				source: this.suggested.get(label) ?? 'human',
 			}),
 		);
 	}
@@ -1288,7 +1283,7 @@ export class AnnotatorController implements Zoomable {
 	 *
 	 *  A canvas armed with nothing selected still works: the first click becomes the source. */
 	toggleLinkMode(name: string): void {
-		if (this.readOnly !== null) return;
+		if (!this.editing) return;
 		const arming = this.linkMode !== name;
 		this.linkMode = arming ? name : null;
 		this.pendingLinkFrom = arming ? (this.selected?.id ?? null) : null;
@@ -1297,7 +1292,7 @@ export class AnnotatorController implements Zoomable {
 	/** Feed a picked row into the pending link. Returns true when the click was CONSUMED, so the
 	 *  caller does not also treat it as an ordinary selection. */
 	private _linkPick(index: number): boolean {
-		if (!this.linkMode || this.readOnly !== null) return false;
+		if (!this.linkMode || !this.editing) return false;
 		const id = this.rows.find((r) => r.index === index)?.id;
 		if (!id) return false;
 		if (this.pendingLinkFrom === null) {
@@ -1324,7 +1319,7 @@ export class AnnotatorController implements Zoomable {
 
 	/** Add a link, undoably. A duplicate is a no-op rather than a second identical edge. */
 	addLink(link: AnnoLink): void {
-		if (this.readOnly !== null) return;
+		if (!this.editing) return;
 		const exists = this.links.some(
 			(l) =>
 				l.name === link.name && l.from_shape === link.from_shape && l.to_shape === link.to_shape,
@@ -1338,7 +1333,7 @@ export class AnnotatorController implements Zoomable {
 
 	/** Remove a link, undoably. */
 	removeLink(link: AnnoLink): void {
-		if (this.readOnly !== null) return;
+		if (!this.editing) return;
 		const before = this.links.length;
 		this.links = this.links.filter(
 			(l) =>
@@ -1609,7 +1604,7 @@ export class AnnotatorController implements Zoomable {
 
 	/** Queue drawn rows for Save, each on the undo stack, appended to the table as one batch: their indices. */
 	private _appendInserts(rows: readonly InsertRow[]): number[] {
-		if (this.readOnly !== null) return rows.map(() => -1);
+		if (!this.editing) return rows.map(() => -1);
 		for (const row of rows)
 			this._pushUndo({ kind: 'presence', id: row.id, row, links: [], present: true });
 		return this._appendRows(rows);
@@ -1800,8 +1795,9 @@ export class AnnotatorController implements Zoomable {
 		start: number;
 		end: number;
 	} | null>(null);
-	/** Text the person has selected in a line, which a class key labels as a new span; null when none is. A line that is
-	 *  a row is held by its annotation id, since a save's reload renumbers the rows: the selection is gone with its row. */
+	/** Text the person has selected in a line, which a class key labels as a new span while the item is being edited; null
+	 *  when none is. A line that is a row is held by its annotation id, since a save's reload renumbers the rows: the
+	 *  selection is gone with its row. */
 	get textSelection(): { line: number | { text: string }; start: number; end: number } | null {
 		const chosen = this._textSelection;
 		if (chosen === null) return null;
@@ -1842,7 +1838,7 @@ export class AnnotatorController implements Zoomable {
 	 * are what count, since a word can repeat within a line.
 	 */
 	addTextSpan(line: number | { text: string }, start: number, end: number, label?: string): number {
-		if (this.readOnly !== null || this.table === null) return -1;
+		if (!this.editing) return -1;
 		const text =
 			typeof line === 'number' ? (this.rows.find((r) => r.index === line)?.text ?? '') : line.text;
 		if (start < 0 || end <= start || end > pointLength(text)) return -1;
@@ -1891,7 +1887,7 @@ export class AnnotatorController implements Zoomable {
 
 	/** Move a span's edges to `start`..`end` of its line, on the undo stack; refused outside the line. */
 	resizeSpan(index: number, start: number, end: number): void {
-		if (this.readOnly !== null) return;
+		if (!this.editing) return;
 		const row = this.rows.find((r) => r.index === index);
 		const parent = row ? this.rows.find((r) => r.id === row.parentId) : undefined;
 		if (!row || !parent || start < 0 || end <= start || end > pointLength(parent.text)) return;
@@ -2013,7 +2009,7 @@ export class AnnotatorController implements Zoomable {
 	 *  (the next prediction in queue order), else the next row — the review loop. */
 	acceptAndAdvance(status: string): void {
 		const i = this.selectedIndex;
-		if (i == null) return;
+		if (i == null || !this.editing) return;
 		const q = this.reviewQueue; // capture pre-change order (the row re-sorts after)
 		const pos = q.findIndex((r) => r.index === i);
 		const changed = this.setStatus(i, status);
@@ -2173,7 +2169,7 @@ export class AnnotatorController implements Zoomable {
 	 */
 	undo(): void {
 		const op = this._undo.at(-1);
-		if (!op || this.readOnly !== null) return;
+		if (!op || !this.editing) return;
 		this._undo = this._undo.slice(0, -1);
 		const refusal = this._refusal(op, 'undo');
 		if (refusal !== null) {
@@ -2200,7 +2196,7 @@ export class AnnotatorController implements Zoomable {
 	/** Re-apply the last undone action, refused as an undo is when the item changed under it since. */
 	redo(): void {
 		const op = this._redo.at(-1);
-		if (!op || this.readOnly !== null) return;
+		if (!op || !this.editing) return;
 		this._redo = this._redo.slice(0, -1);
 		const refusal = this._refusal(op, 'redo');
 		if (refusal !== null) {
@@ -3335,10 +3331,8 @@ export class AnnotatorController implements Zoomable {
 			: null,
 	);
 
-	/** Whether this canvas takes an edit of time now: an editable item, in edit mode, its rows read with its time base. */
-	readonly canEditTime = $derived(
-		this.readOnly === null && this.mode === 'edit' && this.table !== null && this.timeBase !== null,
-	);
+	/** Whether this canvas takes an edit of time now: it takes edits, of rows read with their time base. */
+	readonly canEditTime = $derived(this.editing && this.timeBase !== null);
 
 	/** A row's own time from the table, before any pending edit, in units of the playhead's base; null on a row with none. */
 	private _tableTime(index: number): TimeEdit | null {
@@ -3480,7 +3474,7 @@ export class AnnotatorController implements Zoomable {
 	 *  in a notice. The doors every edit of an existing row goes through (`deleteRow`, `updateField`, a retime) ask it, so
 	 *  a lock holds whichever control or key the edit came from. */
 	private _refusesEdit(index: number): boolean {
-		if (this.readOnly !== null) return true;
+		if (!this.editing) return true;
 		const group = this._lockedGroup(index);
 		if (group === null) return false;
 		this.notice = {
@@ -3507,7 +3501,7 @@ export class AnnotatorController implements Zoomable {
 	/** The track a keyframe action is for: the one named, else the selection's. Null, with the reason said, when there is
 	 *  none, the canvas takes no edit, or the track is locked. */
 	private _actionTrack(group: string | undefined): Track | null {
-		if (!this.trackMode || this.readOnly !== null) return null;
+		if (!this.trackMode || !this.editing) return null;
 		const track = group ? this.tracks.find((t) => t.group === group) : (this.selectedTrack ?? null);
 		if (!track) {
 			this.notice = {
@@ -3835,7 +3829,7 @@ export class AnnotatorController implements Zoomable {
 	): Promise<void> {
 		const model = opts.model ?? this.assistModel;
 		const unit = this.unit;
-		if (model === null || unit === null || this.readOnly !== null || this.assistBusy) return;
+		if (model === null || unit === null || !this.editing || this.assistBusy) return;
 		this.assistAsking = model.title || model.name;
 		this.assistError = null;
 		try {
@@ -3848,6 +3842,12 @@ export class AnnotatorController implements Zoomable {
 			if (!answer.ok) {
 				this.assistError = answer.detail;
 				this.notice = { tone: 'error', text: `Assist failed: ${answer.detail}` };
+				return;
+			}
+			if (this.held !== null) {
+				// Asked while the canvas took edits, answered when it no longer does: a proposal added now could be neither
+				// kept nor removed.
+				this.notice = { tone: 'error', text: `The answer was not added: ${this.held}` };
 				return;
 			}
 			const { proposals, dropped } = answer.data;
@@ -3893,7 +3893,7 @@ export class AnnotatorController implements Zoomable {
 	 *  undo. */
 	keepAllProposals(): void {
 		const rows = this.proposals;
-		if (this.readOnly !== null || rows.length === 0) return;
+		if (!this.editing || rows.length === 0) return;
 		const locked = this._lockedNames(rows.map((r) => r.index));
 		let untouched = 0;
 		this._group(() => {
@@ -3911,7 +3911,7 @@ export class AnnotatorController implements Zoomable {
 	/** Remove every proposal of the item: one action, one undo. */
 	removeAllProposals(): void {
 		const rows = this.proposals;
-		if (this.readOnly !== null || rows.length === 0) return;
+		if (!this.editing || rows.length === 0) return;
 		const locked = this._lockedNames(rows.map((r) => r.index));
 		let untouched = 0;
 		this._group(() => {
@@ -4055,8 +4055,7 @@ export class AnnotatorController implements Zoomable {
 		const version = this.compare;
 		const table = this.table;
 		const theirs = entry.theirs;
-		if (version === null || table === null || theirs === null || this.readOnly !== null)
-			return false;
+		if (version === null || table === null || theirs === null || !this.editing) return false;
 		return this._group(() => {
 			if (version.table === null) {
 				this.updateField(theirs.index, 'status', 'accepted');

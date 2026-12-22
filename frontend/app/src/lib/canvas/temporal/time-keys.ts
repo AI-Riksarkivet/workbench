@@ -41,6 +41,7 @@ export const TIME_KEYS = {
 	previous: { press: ['P'], does: 'Previous region' },
 	loop: { press: ['L'], does: 'Loop the selected region' },
 	snap: { press: ['S'], does: 'Snap edges to the playhead and to each other' },
+	mute: { press: ['M'], does: 'Mute, or let it sound' },
 	copy: {
 		press: ['T'],
 		does: 'Copy the selected track’s box to the next frame, as a keyframe',
