@@ -10,8 +10,8 @@ The workbench is a client of a rask lakehouse and reaches it only through what r
 
 Data goes through stock `lance_namespace` and pylance on credentials the catalog vends.
 
-These three files are copied unchanged from rask's repository at `08b2b0bfb` (`docs/`, 2026-12-22), the commit the
-development estate's lakehouse image (`lance-rest-catalog:08b2b0bfb`, helm revision 288) is built from, read back by
+These three files are copied unchanged from rask's repository at `982268b7e` (`docs/`, 2026-12-22), the commit the
+development estate's lakehouse image (`lance-rest-catalog:982268b7e`, helm revision 289) is built from, read back by
 `make dev-live-suite` (2 passed): rask on pylance 15.0.0, whose `version/create` takes a pylance-15 client's scalar index (manifest writer flag 2^18). There a request
 that fails validation is answered 400 code 13 at every door (rask's ADR 0232), and a query parameter a door does not
 declare is refused 400 code 13 by name; `table/describe` reads `version`, `tag`, `vend_credentials` and `branch` only

@@ -376,8 +376,9 @@ Context or the `rask.*` transaction properties of its commit is the announcement
   `announcement_intents.LEASE`, the catalog's request lease `request_lease.LEASE`), on the relay's next tick, as the events the door built:
   a marker's run id and a control event's `event_id` are the ones the door would have sent, so a copy that did go out
   lands one row; the namespace and warehouse cascades file theirs the same way. A filing whose change did not land is
-  deleted unsent. A filing whose table's location the store does not answer at (its bucket deleted, a scope revoked)
-  stands, judged again on each tick, and the relay judges the filings after it. A drop's or a deregister's announcement is sent once the table is registered under no name, and the store
+  deleted unsent. A filing whose table's location the store does not answer at (an outage, a scope revoked)
+  stands, judged again on each tick, and the relay judges the filings after it. In a bucket the store itself says does not
+  exist, a filed end is judged landed and a filed create or change is not. A drop's or a deregister's announcement is sent once the table's row is gone or kept only until its bytes are deleted, and the store
   cannot tell who retired it: when such a door died and another request then deregistered or destroyed the same table,
   both announcements go out, under different ids, and the dead door's names its own verb. A ref's delete is the same: a
   dead door's tag or branch delete is announced when another request deleted that ref since. A follower that must not miss
@@ -400,7 +401,8 @@ Context or the `rask.*` transaction properties of its commit is the announcement
   names: the catalog's own, or maintenance's for its purge and run reports), `identity` (it holds an event under another
   id than the row's), `oversize` (past the bus's size) or `duplicate` (the stream holds another event under its id). The
   estate admin lists it at `GET /management/v1/events-owed/refused`, asks for it again at
-  `POST /management/v1/events-owed/{event_id}/retry` or ends it at `DELETE /management/v1/events-owed/{event_id}`.
+  `POST /management/v1/events-owed/{event_id}/retry` or ends it at `DELETE /management/v1/events-owed/{event_id}`. The
+  console's Events page lists refused rows with a retry for each; ending one is the door's alone.
   The event's content and the targeting fields below are the same whichever sends it.
 - Maintenance publishes nothing itself. Each of its run reports (`expire_versions`, `COMPLETE` or `FAIL`) and each
   `table_purged` / `namespace_purged` control event, of its purge or of its sweep of a drop whose warehouse is deleted and
@@ -508,8 +510,8 @@ percent-encoded, which `fga_ids.subject_of` decodes, or a userset):
 An event's `actor` is who made the change, spelled as `extra.subject` is: the OpenFGA user of the caller the catalog
 authenticated, which every grant naming that caller holds, so an actor, a subject and a grant name one person by one
 string ([[LH-608]]). The doors answer who acted on a record the same way: a trash entry's `dropped_by`, a protection's
-`set_by` and `protected_by`, an erasure obligation's `requested_by`, a contract's `set_by` and a label definition's
-`defined_by`. A service acting for itself names itself (`system:declaration`, `service:maintenance`) or no actor, and a
+`set_by` and `protected_by`, an erasure obligation's `requested_by`, a contract's `set_by`, a label's
+`set_by` and a label definition's `defined_by`. A service acting for itself names itself (`system:declaration`, `service:maintenance`) or no actor, and a
 stack that authenticates nobody names no actor (a trash entry and a protection say `anonymous`). The actor is who
 acted, never whom to tell: a notifier targets `extra.subject`. A role's `created_by` and an offboarding record's
 `deleted_by` name the principal key itself, as the audit trail does, and so does a run's `rask_author.sub` (§ Whom a run names);
