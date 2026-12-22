@@ -32,9 +32,13 @@
 
 	function describe(): void {
 		open = false;
-		describing.open = id;
+		// The dataset's page opens on the Schema panel's editor, given the whole dock as the bar's Describe gives it.
+		describing.edit(id);
+		const to = new URL(href, location.href);
+		to.searchParams.set('panel', 'schema');
+		to.searchParams.set('max', 'schema');
 		// oxlint-disable-next-line svelte/no-navigation-without-resolve -- the page resolves it (`href`)
-		void goto(href);
+		void goto(to);
 	}
 </script>
 

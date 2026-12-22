@@ -178,17 +178,22 @@ function sized(
 	};
 }
 
-/** Lay `schema` out in `width` pixels, with the cards named in `unfolded` showing every field. */
+/** Lay `schema` out in `width` pixels, with the cards named in `unfolded` showing every field; `every` draws every
+ *  table, one with no role or connection too, so a role can be given to any of them. */
 export function planDiagram(
 	schema: Schema,
-	{ width, unfolded = new Set() }: { width: number; unfolded?: ReadonlySet<string> },
+	{
+		width,
+		unfolded = new Set(),
+		every = false,
+	}: { width: number; unfolded?: ReadonlySet<string>; every?: boolean },
 ): Diagram {
 	const joined = new Set(schema.connections.flatMap((c) => [c.table, c.references]));
 	const byName = [...schema.tables].sort((a, b) => a.name.localeCompare(b.name));
 	const related = byName.filter((table) => table.roles.length > 0 || joined.has(table.name));
 	const alone = related.length === 0 && byName.length <= ALONE;
-	const drawn = alone ? byName : related;
-	const listed = alone ? [] : byName.filter((table) => !related.includes(table));
+	const drawn = alone || every ? byName : related;
+	const listed = alone || every ? [] : byName.filter((table) => !related.includes(table));
 
 	const count = alone ? Math.min(drawn.length, 3) : 0;
 	const columns = alone

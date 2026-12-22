@@ -8,9 +8,10 @@ the items, read for word alignments. One rule holds for every role whose answer 
 exactly one candidate fits (:func:`pick`). Two candidates are a choice a person makes, never a guess applied. A role a
 person answers by picking several (a row's key, the details shown, the filter columns) is asked from its candidates,
 filled in only where Lance states it. What Lance itself states (a full-text index and its language, an unenforced primary
-key, a vector's dimension and metric) is ``stated`` and never asked. A dataset that carries a descriptor git or its writer
-gives (the deployment's file, the writer's stamp) is answered from it (:func:`from_declared`), every role stated by it;
-one a person described is suggested afresh, beside their answers.
+key, a vector's dimension and metric) is ``stated`` and never asked. A dataset the deployment's file describes is answered
+from it (:func:`from_declared`), every role stated by it. One its writer stamped is suggested with the stamp's roles
+filled in, each for a person to keep or change (:func:`from_stamp`, ADR 0048); any other is suggested from its tables
+alone. One a person described carries their answers beside it.
 
 Pure: no table is opened here, so each rule is testable on profiles alone. A person's answers and the values filled in
 build a `Declared` in `workbench.lancekit.declaring`, never in a browser.
@@ -20,7 +21,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from enum import StrEnum
 
 from pydantic import BaseModel, Field
@@ -68,7 +69,7 @@ _TIME_BASE_DEN = {"num": "den", "numerator": "denominator"}
 class Reason(StrEnum):
     """The rule that gave a role its candidates; the role's state says how many fit."""
 
-    #: The dataset's own descriptor states it.
+    #: The dataset's own descriptor (the deployment's file, the pipeline's stamp) names it.
     DESCRIPTOR = "descriptor"
     FULL_TEXT_INDEX = "full-text-index"
     FILTER_INDEX = "filter-index"
@@ -267,8 +268,8 @@ class DescriptorSuggestion(BaseModel):
     """A dataset's descriptor as far as its tables tell it, each role with where its answer comes from."""
 
     dataset: str
-    #: Who declared the dataset's descriptor, if anyone: git's file or the writer's stamp (every role stated by it), or a
-    #: person (their answers are `answers`, beside a suggestion made afresh).
+    #: Who declared the descriptor that applies, if anyone: git's file (every role stated by it), the writer's stamp (its
+    #: roles filled in), or a person (their answers are `answers`, over the stamp's roles where there is a stamp).
     declared_by: DeclaredBy | None = None
     document: Choice[DocumentOption]
     search: Choice[SearchOption]
@@ -829,4 +830,135 @@ def from_declared(dataset: str, declared: Declared, tables: Mapping[str, TableIn
         vectors=vectors,
         embeddings=_given(None if embeddings is None else f"{embeddings.table}.{embeddings.column}"),
         scores=_given(None if scores is None else ScoreOption(table=scores.table, column=scores.column, model=_given(scores.model))),
+    )
+
+
+def _filled[T](value: T | None, offered: Choice[T]) -> Choice[T]:
+    """``offered`` with what the stamp gives the role filled in, what the tables offer beside it; a role the stamp leaves
+    out is asked, never filled in from the tables: the stamp says it has none. What Lance states and the stamp repeats
+    stays stated."""
+    if value is not None and offered.state is ChoiceState.STATED and offered.value == value:
+        return offered
+    others = [c for c in (*offered.candidates, *([offered.value] if offered.value is not None else [])) if c != value]
+    if value is None:
+        return Choice(state=ChoiceState.ASKED, candidates=others, reason=offered.reason) if others else Choice(state=ChoiceState.ABSENT)
+    return Choice(state=ChoiceState.SUGGESTED, value=value, candidates=others, reason=Reason.DESCRIPTOR)
+
+
+def _filled_list[T](values: Sequence[T], names: Sequence[str], offered: ListChoice[T], offers: Sequence[str]) -> ListChoice[T]:
+    """:func:`_filled` for a list of columns: ``names`` are the columns ``values`` name, ``offers`` those ``offered`` holds."""
+    if values and offered.state is ChoiceState.STATED and list(offered.value or []) == list(values):
+        return offered
+    candidates = list(dict.fromkeys([*names, *offered.candidates, *offers]))
+    if not candidates:
+        return ListChoice(state=ChoiceState.ABSENT)
+    if not values:
+        return ListChoice(state=ChoiceState.ASKED, candidates=candidates, reason=offered.reason)
+    return ListChoice(state=ChoiceState.SUGGESTED, value=list(values), candidates=candidates, reason=Reason.DESCRIPTOR)
+
+
+def _filled_columns(values: Sequence[str], offered: ListChoice[str]) -> ListChoice[str]:
+    return _filled_list(values, values, offered, offered.value or [])
+
+
+def _filled_details(values: Sequence[MetadataField], offered: ListChoice[MetadataField]) -> ListChoice[MetadataField]:
+    return _filled_list(values, [m.field for m in values], offered, [m.field for m in offered.value or []])
+
+
+def _swapped[T](value: T | None, offered: Choice[T], same: Callable[[T, T], bool]) -> Choice[T]:
+    """:func:`_filled` for a candidate that brings roles of its own: the stamp's takes the place of the tables' own."""
+    rest = [c for c in (*offered.candidates, *([offered.value] if offered.value is not None else [])) if value is None or not same(c, value)]
+    return _filled(value, Choice(state=ChoiceState.ASKED, candidates=rest, reason=offered.reason))
+
+
+def from_stamp(dataset: str, stamp: Declared, tables: Mapping[str, TableInfo], samples: Mapping[tuple[str, str], Sequence[str]]) -> DescriptorSuggestion:
+    """The suggestion a person overrides a pipeline's ``stamp`` from (ADR 0048): each role the stamp gives filled in, with
+    what the tables offer beside it, so a person changes only what is wrong. Answered with nothing, and built over the
+    stamp (`workbench.lancekit.declaring.declare`'s ``base``), it is the stamp itself.
+
+    What the stamp declares and no choice covers (a semantic search, a further search, an atlas's name and colours) is
+    not here: an override keeps it. An atlas the stamp leaves out is not offered."""
+    offered = suggest(dataset, tables, samples)
+    display, capabilities = stamp.display, stamp.capabilities
+    documents = _documents(tables, samples)
+
+    def held(table: str) -> tuple[list[str], list[MetadataField]]:
+        info = tables[table]
+        return [f for f in display.title if info.column(f) is not None], [m for m in display.metadata if info.column(m.field) is not None]
+
+    document: DocumentOption | None = None
+    if (binding := stamp.document) is not None:
+        info = tables[binding.table]
+        nothing: Choice[str] = Choice(state=ChoiceState.ABSENT)
+        own = next((d for d in documents if (d.table, d.media_blob) == (binding.table, binding.media_blob)), None) or DocumentOption(
+            table=binding.table,
+            media_blob=binding.media_blob,
+            mime=nothing,
+            kind=_kind(None),
+            thumbnail=nothing,
+            thumbnail_mime=nothing,
+            time_base=_time_bases(info),
+            title=_asked_list(_labels(info, set()), Reason.TEXT_COLUMNS),
+            metadata=_asked_list(_details(info, set()), Reason.DETAIL_COLUMNS),
+        )
+        title, metadata = held(binding.table)
+        document = DocumentOption(
+            table=own.table,
+            media_blob=own.media_blob,
+            mime=_filled(binding.mime, own.mime),
+            kind=_filled(binding.kind, own.kind),
+            thumbnail=_filled(binding.thumbnail, own.thumbnail),
+            thumbnail_mime=_filled(binding.thumbnail_mime, own.thumbnail_mime),
+            time_base=_filled(binding.time_base, own.time_base),
+            title=_filled_columns(title, own.title),
+            metadata=_filled_details(metadata, own.metadata),
+        )
+    search: SearchOption | None = None
+    if stamp.search is not None:
+        row = stamp.search.row_table
+        own_search = _search(tables[row], tables, documents, samples)
+        title, metadata = held(row)
+        aligned = capabilities.get("alignments")
+        search = SearchOption(
+            row_table=row,
+            fts=_filled(stamp.search.fts, own_search.fts),
+            filterable=_filled_columns(stamp.search.filterable, own_search.filterable),
+            key_fields=_filled_columns(stamp.identity.key_fields, own_search.key_fields),
+            doc_key=_filled(stamp.identity.doc_key, own_search.doc_key),
+            time=_filled(stamp.time, own_search.time),
+            body=_filled(display.body, own_search.body),
+            title=_filled_columns(title, own_search.title),
+            caption=_filled(display.caption, own_search.caption),
+            metadata=_filled_details(metadata, own_search.metadata),
+            alignments=_filled(aligned.partition(".")[2] if aligned else None, own_search.alignments),
+        )
+    sampling = stamp.sampling
+    scores, embeddings = (sampling.scores, sampling.embeddings) if sampling else (None, None)
+    models = {(v.table, v.column): v.model for s in stamp.searches for v in s.vectors.values() if v.model}
+    if embeddings is not None and embeddings.model:
+        models[(embeddings.table, embeddings.column)] = embeddings.model
+    unnamed: Choice[str] = _asked([], Reason.ONLY_A_PERSON_KNOWS)
+    named = {key: _filled(model, unnamed) for key, model in models.items()}
+    entities = capabilities.get("graph")
+    graph: GraphOption | None = None
+    if entities is not None:
+        own_graph = next((g for g in (*offered.graph.candidates, offered.graph.value) if g is not None and g.entities == entities), None)
+        graph = GraphOption(entities=entities, clip_title=_filled(_clip_title(stamp), own_graph.clip_title if own_graph else Choice(state=ChoiceState.ABSENT)))
+    return DescriptorSuggestion(
+        dataset=dataset,
+        declared_by=DeclaredBy.STAMP,
+        document=_swapped(document, offered.document, lambda a, b: (a.table, a.media_blob) == (b.table, b.media_blob)),
+        search=_swapped(search, offered.search, lambda a, b: a.row_table == b.row_table),
+        atlas=[AtlasOption(name=a.name, table=a.table, x=a.x, y=a.y, cluster=a.cluster) for a in stamp.atlas],
+        frames=_filled(capabilities.get("frames"), offered.frames),
+        diarization=_filled(capabilities.get("diarization"), offered.diarization),
+        topics=_filled(capabilities.get("topics"), offered.topics),
+        graph=_swapped(graph, offered.graph, lambda a, b: a.entities == b.entities),
+        vectors=[v.model_copy(update={"model": named.get((v.table, v.column), v.model)}) for v in offered.vectors],
+        embeddings=_filled(None if embeddings is None else f"{embeddings.table}.{embeddings.column}", offered.embeddings),
+        scores=_swapped(
+            None if scores is None else ScoreOption(table=scores.table, column=scores.column, model=_filled(scores.model, unnamed)),
+            offered.scores,
+            lambda a, b: (a.table, a.column) == (b.table, b.column),
+        ),
     )

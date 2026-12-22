@@ -15,6 +15,8 @@ FixedSizeList column with the declared dimension.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from datetime import datetime
 from enum import StrEnum
@@ -35,10 +37,11 @@ class DeclaredBy(StrEnum):
 
     #: The deployment's descriptor file (`WORKBENCH_DESCRIPTOR_DIR`): git's word.
     FILE = "file"
+    #: A person who may write every table it names, kept by the workbench (`workbench.descriptors`); over a stamp, their
+    #: record overrides it and the stamp stays on its tables (ADR 0048).
+    PERSON = "person"
     #: The ``lance_media.descriptor`` stamp its writer left on a table.
     STAMP = "stamp"
-    #: A person who may write every table it names, kept by the workbench (`workbench.descriptors`).
-    PERSON = "person"
 
 
 #: Which element a player hands a document's media to.
@@ -311,6 +314,14 @@ class DatasetDescriptor(BaseModel):
     #: Who set the record that declared the roles, as their principal, and when, when a person's did.
     person_set_by: str | None = Field(default=None, exclude=True)
     person_set_at: datetime | None = Field(default=None, exclude=True)
+    #: The digest of the stamp their record overrode when it was set (:func:`stamp_digest`), or ``None`` where none stood.
+    person_stamp: str | None = Field(default=None, exclude=True)
+    #: Why the record a person set does not apply, where that tells the caller nothing they could not see.
+    person_problem: str | None = Field(default=None, exclude=True)
+    #: The descriptions people set could not be read: one that stands on this dataset may not be the one applied.
+    person_unchecked: bool = Field(default=False, exclude=True)
+    #: The stamp its writer left, where it is one the tables hold, whether it applies or a person's record overrides it.
+    stamp: Declared | None = Field(default=None, exclude=True)
 
     def capability_available(self, name: str) -> bool:
         if self.declared is None:
@@ -323,6 +334,11 @@ class DatasetDescriptor(BaseModel):
         if info is None:
             return False
         return column == "" or info.column(column) is not None
+
+
+def stamp_digest(stamp: Declared | None) -> str | None:
+    """What tells one stamp from another: a digest of what it declares, whatever else its table's versions wrote."""
+    return None if stamp is None else hashlib.sha256(json.dumps(stamp.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
 
 
 def validate_descriptor(declared: Declared, tables: dict[str, TableInfo]) -> list[str]:

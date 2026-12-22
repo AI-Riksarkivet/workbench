@@ -36,14 +36,15 @@ _Avoid_: corpus (the annotator's code name for it), collection, table
 
 **Descriptor**:
 The declaration that tells the workbench a dataset's roles: which fields are a row's identity, where its media bytes
-are, what to display, how search binds to its columns. It is read from the `lance_media.descriptor` stamp a pipeline
-writes on a table.
-_Lives in_: `workbench.lancekit.descriptor`; ADR 0014.
+are, what to display, how search binds to its columns. One applies, the first there is of: the deployment's file, the
+one a person set, the `lance_media.descriptor` stamp a pipeline wrote on a table. A person's over a stamp is an
+override: the workbench's own record, which leaves the stamp as it is and gives way to it when cleared.
+_Lives in_: `workbench.lancekit.descriptor`, `workbench.lancekit.registry.applying`; ADR 0014, ADR 0048.
 _Avoid_: schema, metadata, config
 
 **Stamped dataset**:
-A dataset whose descriptor is present and valid. Only a stamped dataset of an annotatable source can be sent to a
-project today.
+A dataset a pipeline stamped a descriptor on, whether or not it is the one that applies. (The facts' field `stamped`
+is older and says that some descriptor applies: a described dataset, which is what may be sent to a project.)
 _Avoid_: media dataset, rich dataset
 
 **Plain table**:
@@ -93,7 +94,7 @@ _Avoid_: similar items, recommendations
 The panel that shows what a dataset is made of: each table with its columns and their types, its row count and
 version, its indexes, the role the descriptor gives it and how the tables connect. It is also where a dataset's
 descriptor is set and corrected. It is not the descriptor: it shows the tables as they are, described or not.
-_Avoid_: description (the older dialog), mapping, metadata
+_Avoid_: description (what the panel reads and sets), mapping, metadata
 
 **Status bar**:
 The one line at the foot of a page that has something to say of where it stands: whether the dataset is described,

@@ -1,7 +1,7 @@
 # 0014. A table's descriptor comes from a pipeline stamp or from a person in the app (2026-11-18)
 
 **Status:** accepted. Source: the owner, 2026-11-18, through the question tool, "Both", after first answering the
-question with a question ("A person or the pipeline?"). Not built yet.
+question with a question ("A person or the pipeline?"). Built; ADR 0048 puts a person's description before the stamp.
 
 ## Context
 

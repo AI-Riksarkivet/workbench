@@ -4,8 +4,12 @@
 	 * another table's row to the field it names, dashed where it is only suggested. Pointing at a card or a wire, or
 	 * moving the focus into a card, lights its connections and dims the rest. The wires are decoration to a screen
 	 * reader: each field's mark says what it names, and so does the list.
+	 *
+	 * A role of the description pointed at beside it (`marked`) lights where it sits and where else it could, in place of
+	 * what the pointer is on; and with `picking`, a role is given to a column or a table on its card.
 	 */
 	import type { DatasetSchema, SchemaConnection } from '#lib/api/datasets.api.ts';
+	import type { Lit, Picking } from '#lib/describe/picking.ts';
 	import type { Diagram } from './diagram.ts';
 	import SchemaCard from './SchemaCard.svelte';
 	import { connectionText } from './words.ts';
@@ -18,6 +22,8 @@
 		onfold,
 		onopen,
 		opens,
+		marked = null,
+		picking = null,
 	}: {
 		schema: Pick<DatasetSchema, 'connections'>;
 		diagram: Diagram;
@@ -26,13 +32,15 @@
 		onfold: (table: string) => void;
 		onopen: (table: string) => void;
 		opens: (table: string) => string;
+		marked?: Lit | null;
+		picking?: Picking | null;
 	} = $props();
 
 	/** What the reader points at: a table, or one connection. */
 	let pointed = $state.raw<{ table: string } | { connection: SchemaConnection } | null>(null);
 
 	const connections = $derived.by((): readonly SchemaConnection[] => {
-		if (pointed === null) return [];
+		if (pointed === null || marked !== null) return [];
 		if ('connection' in pointed) return [pointed.connection];
 		const { table } = pointed;
 		return diagram.wires
@@ -51,6 +59,8 @@
 			add(c.table, c.columns);
 			add(c.references, c.referenced_columns);
 		}
+		for (const { table } of [...(marked?.on ?? []), ...(marked?.could ?? [])]) add(table, []);
+		for (const { table, column } of marked?.on ?? []) if (column !== null) add(table, [column]);
 		return out;
 	});
 	const none: ReadonlySet<string> = new Set();
@@ -147,6 +157,9 @@
 						{plan}
 						lit={lit.get(name) ?? none}
 						dimmed={lit.size > 0 && !lit.has(name)}
+						on={marked?.on.some((place) => place.table === name) ?? lit.has(name)}
+						could={marked?.could ?? []}
+						{picking}
 						unfolded={unfolded.has(name)}
 						onfold={() => onfold(name)}
 						onopen={() => onopen(name)}

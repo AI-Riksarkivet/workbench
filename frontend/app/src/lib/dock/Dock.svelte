@@ -8,9 +8,9 @@
 	 * stood. Opening or closing it leaves the reader where they were in every other panel (`panel-place.ts`).
 	 *
 	 * Every panel the workbench has is reached from the one "open a panel" menu on each group, and from
-	 * the sidebar's rows of the dataset, which bring it in front as that menu does (`dockControl.reveal`). The menu
-	 * also opens the dataset's description (`describe`), which no panel holds. Sending to a project is no menu item: it is
-	 * the footer's action of each panel that lists or selects items (`PanelFrame.svelte`).
+	 * the sidebar's rows of the dataset, which bring it in front as that menu does (`dockControl.reveal`). The
+	 * dataset's description is the Schema panel's. Sending to a project is no menu item: it is the footer's action of each
+	 * panel that lists or selects items (`PanelFrame.svelte`).
 	 *
 	 * The whole arrangement is the one bound `layout` value; every control here writes a new value
 	 * through `layout.ts`, and the library validates each against `views` before it draws it.
@@ -77,8 +77,6 @@
 	 * person's to set up from the table's columns: the menu offers one not yet set up as "Set up…".
 	 * `gates`: which panels the dataset can feed (`pane-capabilities`); one it cannot is listed in the menu
 	 * disabled with its reason, and shows that reason inside where a saved view or a link opened it.
-	 * `describe`: the menu's item for the dataset's description, titled for what it does, with why the reader may not
-	 * use it; null while the page has no facts. `ondescribe` opens it.
 	 * `home`: while any panel is popped out, the arrangement with every one of them docked (`layout.ts`), which their
 	 * return and what the page stores are made from; null while none is.
 	 * `place`: where the inspector stood when it was closed, which it opens at again; null while that is not known.
@@ -90,8 +88,6 @@
 		dataset,
 		kind,
 		gates,
-		describe = null,
-		ondescribe,
 	}: {
 		layout: LayoutConfig;
 		home?: LayoutConfig | null;
@@ -99,8 +95,6 @@
 		dataset: string;
 		kind: DatasetKind;
 		gates: PanelGates;
-		describe?: { title: string; unavailable: string | null } | null;
-		ondescribe?: () => void;
 	} = $props();
 
 	const plain = $derived(kind === 'plain');
@@ -183,6 +177,7 @@
 			reveal: (id) => reveal(id),
 			inspect: () => void inspectSelected(),
 			focus: (id) => void focusPanel(id),
+			maximize: (id) => (id === null ? restore() : maximize(id)),
 			maximized: () => layout.maximizedView,
 		}),
 	);
@@ -308,33 +303,6 @@
 	</button>
 {/snippet}
 
-{#snippet extra(id: string, title: string, unavailable: string | null, act: () => void)}
-	<!-- What the dataset offers beside its panels, in the menu that opens them until each has its own place: done once
-	     the menu has closed, or disabled with why, as a panel the dataset cannot feed is. -->
-	{#if unavailable === null}
-		<DropdownMenu.Item onSelect={() => (chosen = act)}>
-			<span class="flex-1">{title}</span>
-		</DropdownMenu.Item>
-	{:else}
-		<DropdownMenu.Item closeOnSelect={false} onSelect={(event) => event.preventDefault()}>
-			{#snippet child({ props })}
-				<div
-					{...props}
-					aria-label={title}
-					aria-disabled="true"
-					aria-describedby="why-{menuId}-{id}"
-					class="data-[highlighted]:bg-accent flex w-full cursor-not-allowed flex-col items-start rounded-sm px-2 py-1.5 text-sm outline-none select-none"
-				>
-					<span class="text-muted-foreground">{title}</span>
-					<span class="text-foreground text-xs leading-snug"
-						>Not available: <span id="why-{menuId}-{id}">{unavailable}</span></span
-					>
-				</div>
-			{/snippet}
-		</DropdownMenu.Item>
-	{/if}
-{/snippet}
-
 {#snippet panelPicker(beside?: Id)}
 	<!-- Every panel is listed: an open one is brought in front, a closed one opens beside the panel whose
 	     control was used, or in its own place (`bring`), and one the dataset cannot feed is listed disabled with its reason. -->
@@ -392,10 +360,6 @@
 					</DropdownMenu.Item>
 				{/if}
 			{/each}
-			{#if describe !== null}
-				<DropdownMenu.Separator />
-				{@render extra('describe', describe.title, describe.unavailable, () => ondescribe?.())}
-			{/if}
 		</DropdownMenu.Content>
 	</DropdownMenu.Root>
 {/snippet}

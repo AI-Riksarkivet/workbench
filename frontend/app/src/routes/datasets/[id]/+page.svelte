@@ -79,10 +79,7 @@
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 	import { thumbSource } from '#lib/atlas/atlas-thumbs.ts';
 	import { titleOf } from '#lib/nav.ts';
-	import DescribeDialog from '#lib/describe/DescribeDialog.svelte';
-	import { describing, personal } from '#lib/describe/describe.svelte.ts';
-	import { descriptorStanding } from '#lib/api/descriptors.api.ts';
-	import { failureText } from '#lib/failure.ts';
+	import LeaveDescribing from '#lib/describe/LeaveDescribing.svelte';
 	import { ORIGIN_PARAMS, taskHref, taskOrigin } from '#lib/item-link.ts';
 
 	let { data } = $props();
@@ -530,32 +527,6 @@
 		});
 	}
 
-	/** Whether the reader may set this dataset's description, as the annotator answers it; none for one its pipeline or
-	 *  the deployment describes, which is only read. */
-	const standing = $derived(
-		data.facts !== null && personal(data.facts.declared_by) ? descriptorStanding(id) : null,
-	);
-
-	/** The dock menu's item for the dataset's description: describe a plain table, edit a person's description, read one
-	 *  its pipeline or the deployment gives; one the reader may not set is disabled with the annotator's reason. */
-	function describeRow(): { title: string; unavailable: string | null } | null {
-		const facts = data.facts;
-		if (facts === null) return null;
-		if (standing === null) return { title: 'Description', unavailable: null };
-		const title = facts.stamped ? 'Edit description' : 'Describe this dataset';
-		const held = standing.current;
-		if (held === undefined)
-			return {
-				title,
-				unavailable: standing.error
-					? `whether you may describe it could not be read: ${failureText(standing.error)}`
-					: 'reading whether you may describe it',
-			};
-		return { title, unavailable: held.may_set ? null : held.refusal };
-	}
-
-	const describeItem = $derived(describeRow());
-
 	/** The person's explicit choice to replace a stored layout that could not be read. */
 	function resetLayout(): void {
 		const fresh = firstLayout();
@@ -612,9 +583,7 @@
 				<a class="text-primary hover:underline" href={taskHref(fromTask)}>Back to the task</a>
 			</p>
 		{/if}
-		{#if data.facts}
-			<DescribeDialog dataset={id} declaredBy={data.facts.declared_by} />
-		{/if}
+		<LeaveDescribing dataset={id} />
 		{#if views}
 			{@render viewNotices(views)}
 		{/if}
@@ -642,16 +611,7 @@
 			</p>
 		{/if}
 		{#if layout}
-			<Dock
-				bind:layout
-				bind:home
-				bind:place
-				dataset={id}
-				{kind}
-				{gates}
-				describe={describeItem}
-				ondescribe={() => (describing.open = id)}
-			/>
+			<Dock bind:layout bind:home bind:place dataset={id} {kind} {gates} />
 		{/if}
 	</div>
 </div>

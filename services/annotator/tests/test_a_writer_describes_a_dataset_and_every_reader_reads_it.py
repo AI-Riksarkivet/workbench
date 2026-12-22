@@ -11,12 +11,14 @@ belongs nowhere.
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import lance
 import psycopg
 import pyarrow as pa
 import pytest
@@ -41,6 +43,9 @@ from annotator.core.config import AnnotatorSettings
 from annotator.projects.models import AnnotationProject, ItemSource, MediaRef, ProjectState, Task, TaskState
 from annotator.state.migrate import MigrationRefused
 from annotator.state.store import AnnotatorStore
+from search.core.config import SearchSettings
+from search.main import create_search_app
+from tests.arrow_answer import read_table
 from tests.films import write_films, write_frames
 from tests.media_catalog import RefusingCatalog, namespace_client, write_table
 from tests.openfga import OpenFgaStore
@@ -53,15 +58,54 @@ from workbench.governed.identity import Caller
 from workbench.governed.oidc import IDToken
 from workbench.governed.principal import Principal
 from workbench.lancekit import registry
+from workbench.lancekit.introspect import TableAt
+from workbench.media.lifespan import make_media_state
 from workbench.media.state import AppState
 
 
 FILMS = "archive~acme$films"
 #: The films again, in a lakehouse stand-in whose catalog answers each table's uuid.
 LAKE_FILMS = "lake~acme$films"
-STAMPED = "archive~acme$stamped"
 #: A plain table of numbers alone: no column of it could be an item's title.
 COUNTS = "archive~acme$counts"
+#: The films once more, described by their pipeline's stamp, which takes the topic for an item's title.
+REELS = "archive~acme$reels"
+#: What the reels' pipeline stamped: beside the wrong title, roles no choice of the form offers (a semantic search, the
+#: search's and the atlas's own names, the columns an atlas is coloured by).
+REELS_STAMP: dict[str, Any] = {
+    "identity": {"key_fields": ["doc_id", "chunk_id"], "doc_key": "doc_id", "doc_key_pattern": "^d[0-9]+$"},
+    "document": {
+        "table": "documents",
+        "media_blob": "media_blob",
+        "kind": "video",
+        "mime": "media_mime",
+        "thumbnail": "thumbnail",
+        "thumbnail_mime": "thumbnail_mime",
+        "time_base": {"num": "frame_num", "den": "frame_den"},
+    },
+    "time": {"start": "start", "end": "end"},
+    "display": {"title": ["doc_topic"], "body": "text", "metadata": [{"field": "namn", "label": "Name"}]},
+    "searches": [
+        {
+            "name": "speech",
+            "row_table": "chunks",
+            "fts": {"table": "chunks", "column": "text"},
+            "vectors": {"semantic": {"table": "chunks", "column": "text_embedding", "dim": 2, "query_encoder": "text"}},
+            "filterable": ["doc_topic"],
+        }
+    ],
+    "atlas": [
+        {
+            "name": "talk",
+            "table": "chunks",
+            "x": "atlas_x",
+            "y": "atlas_y",
+            "cluster": "atlas_cluster",
+            "channels": [{"name": "topic", "column": "doc_topic"}],
+        }
+    ],
+    "capabilities": {"frames": "chunk_frames.frame_blob"},
+}
 #: olga's answers to what the films' suggestion asks: the chunks are the items, keyed by document and chunk.
 ANSWERS: dict[str, Any] = {
     "search": "chunks",
@@ -103,13 +147,22 @@ class _Uuids(RefusingCatalog):
 
 class _People:
     def __init__(
-        self, annotator: TestClient, viewer: TestClient, who: list[str], lake: _Uuids, reader_lake: _Uuids, archive: RefusingCatalog, reads: dict[str, Any]
+        self,
+        annotator: TestClient,
+        viewer: TestClient,
+        who: list[str],
+        lake: _Uuids,
+        reader_lake: _Uuids,
+        archive: RefusingCatalog,
+        reads: dict[str, Any],
+        sources: list[dict[str, object]],
     ) -> None:
         self.annotator, self.viewer, self._who, self.lake, self.reads = annotator, viewer, who, lake, reads
         #: The lake's catalog as the viewer's reader (signed out, `anon`) reaches it: a grant taken back is theirs alone.
         self.reader_lake = reader_lake
         #: The archive's catalog as everyone but rex reaches it.
         self.archive = archive
+        self.sources = sources
 
     def as_(self, person: str) -> TestClient:
         self._who[0] = f"keycloak~{person}"
@@ -118,6 +171,15 @@ class _People:
     def media(self, dataset: str) -> Any:
         """The dataset's facts as the viewer serves them to a reader."""
         return self.viewer.get(f"/api/datasets/{dataset}").json()
+
+
+def _reel(root: Path, table: str) -> lance.LanceDataset:
+    return lance.dataset(namespace_client=namespace_client(root / "archive"), table_id=["acme", "reels", table])
+
+
+def _stamp(root: Path, stamp: dict[str, Any]) -> None:
+    """Stamp the reels, as the pipeline that wrote them does."""
+    _reel(root, "chunks").update_schema_metadata({"lance_media.descriptor": json.dumps(stamp)})
 
 
 def _sources(root: Path) -> list[dict[str, object]]:
@@ -140,7 +202,8 @@ def people(
 ) -> Iterator[_People]:
     write_films(tmp_path / "archive", ["acme", "films"])
     write_films(tmp_path / "lake", ["acme", "films"])
-    write_table(tmp_path / "archive", ["acme", "stamped", "chunks"], pa.table({"doc_id": ["d1"]}), descriptor={"identity": {"key_fields": ["doc_id"]}})
+    write_films(tmp_path / "archive", ["acme", "reels"])
+    _stamp(tmp_path, REELS_STAMP)
     write_table(tmp_path / "archive", ["acme", "counts", "items"], pa.table({"item_id": [1, 2], "weight": [0.5, 1.5]}))
     openfga_store.write(
         ("user:keycloak~olga", "admin", "org:acme"),
@@ -152,7 +215,10 @@ def people(
     )
     reader = state_database.reader()
     state_database.migrate(reader=reader)
-    settings = AnnotatorSettings.model_validate({**state_database.env(), "WORKBENCH_SOURCES": _sources(tmp_path)})
+    # The deployment's own descriptors, which a test writes one into.
+    (tmp_path / "descriptors").mkdir()
+    given = {"WORKBENCH_SOURCES": _sources(tmp_path), "WORKBENCH_DESCRIPTOR_DIR": tmp_path / "descriptors"}
+    settings = AnnotatorSettings.model_validate({**state_database.env(), **given})
     # The archive's catalog lists rex every table and refuses him the frames' rows; the lake's answers each table's uuid.
     archive, refusing, lake = (
         RefusingCatalog(tmp_path / "archive"),
@@ -203,11 +269,11 @@ def people(
         "WORKBENCH_DESCRIPTORS_USER": reader,
         "WORKBENCH_DESCRIPTORS_SSLMODE": "disable",
     }
-    viewer_settings = ViewerSettings.model_validate({"WORKBENCH_SOURCES": _sources(tmp_path), **reads})
+    viewer_settings = ViewerSettings.model_validate({**given, **reads})
     viewer = create_viewer_app(viewer_settings)
     viewer.dependency_overrides[get_viewer_settings] = lambda: viewer_settings
     with TestClient(app) as annotator, TestClient(viewer) as viewer_client:
-        yield _People(annotator, viewer_client, who, lake, reader_lake, archive, reads)
+        yield _People(annotator, viewer_client, who, lake, reader_lake, archive, reads, _sources(tmp_path))
 
 
 def _authz_of(request: Request) -> fga.Authorizer:
@@ -289,7 +355,7 @@ def test_only_who_may_clear_a_record_replaces_it_and_each_is_told_beforehand_wha
     puts = {person: people.as_(person).put(f"/descriptors/{FILMS}", json={"answers": narrower}) for person in ("alice", "rex", "mallory")}
     clears = {person: people.as_(person).delete(f"/descriptors/{FILMS}") for person in ("alice", "rex")}
     standings = {person: _standing(people.as_(person), FILMS) for person in ("olga", "alice", "rex")}
-    stamped = _standing(people.as_("olga"), STAMPED)
+    stamped = {person: _standing(people.as_(person), REELS) for person in ("olga", "alice")}
     rex_send = _send(people.as_("rex"), FILMS)
 
     may_not = "only an administrator of an organisation that reads source 'archive' may describe its datasets"
@@ -310,16 +376,11 @@ def test_only_who_may_clear_a_record_replaces_it_and_each_is_told_beforehand_wha
         "rex": (200, {"record": None, "may_set": False, "refusal": may_not, "may_clear": False, "writable": {"chunks": False, "documents": False}}),
     }
     assert people.as_("olga").get(f"/descriptors/{FILMS}").json()["record"]["answers"] == ANSWERS
-    assert stamped == (
-        200,
-        {
-            "record": None,
-            "may_set": False,
-            "refusal": f"dataset {STAMPED!r} is described by the pipeline's stamp, which is used: a person's descriptor would never be",
-            "may_clear": False,
-            "writable": {},
-        },
-    )
+    # Who may describe a dataset may override its pipeline's stamp, and no one else.
+    assert stamped == {
+        "olga": (200, {"record": None, "may_set": True, "refusal": None, "may_clear": False, "writable": every}),
+        "alice": (200, {"record": None, "may_set": False, "refusal": may_not, "may_clear": False, "writable": dict.fromkeys(every, False)}),
+    }
     assert (rex_send.status_code, rex_send.json()["detail"]) == (
         409,
         f"nothing was sent: dataset {FILMS!r} has no descriptor it can use: it is shown as a plain table, and its items cannot be sent or labelled "
@@ -439,19 +500,132 @@ def test_an_answer_the_suggestion_does_not_take_is_refused_naming_its_choice(
     assert (response.status_code, body.get("detail"), body.get("choice")) == (status, detail, detail.partition(":")[0] if detail else None)
 
 
-def test_a_stamped_dataset_keeps_its_stamp_and_a_cleared_one_is_plain_again(people: _People, monkeypatch: pytest.MonkeyPatch) -> None:
-    # The viewer asks whether the record it holds is current on every read, not after its usual bound.
-    monkeypatch.setattr(registry, "RECORD_RECHECK_S", 0.0)
-    stamped = people.as_("olga").put(f"/descriptors/{STAMPED}", json={"answers": ANSWERS})
-    people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": ANSWERS})
-    described = people.media(FILMS)["stamped"]
-    cleared = people.as_("olga").delete(f"/descriptors/{FILMS}")
+def _described(people: _People, dataset: str = REELS) -> dict[str, Any]:
+    """What a reader's page is told of the description that applies (the Schema panel's read)."""
+    return people.viewer.get(f"/api/datasets/{dataset}/schema").json()["description"]
 
-    assert (stamped.status_code, stamped.json()["detail"]) == (
-        409,
-        f"dataset {STAMPED!r} is described by the pipeline's stamp, which is used: a person's descriptor would never be",
+
+def _declared(people: _People, dataset: str = REELS) -> dict[str, Any]:
+    return people.viewer.get(f"/api/datasets/{dataset}/descriptor").json()["declared"]
+
+
+def test_a_persons_description_overrides_a_stamp_for_every_reader_until_it_is_cleared_and_writes_nothing_to_the_source(
+    people: _People, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """olga corrects the one role the stamp has wrong: everything else stays the stamp's, what no choice offers with it.
+    alice, who may not describe, may not override either, and reads by olga's until it is cleared."""
+    monkeypatch.setattr(registry, "RECORD_RECHECK_S", 0.0)
+    versions = {table: TableAt.of(_reel(tmp_path, table)) for table in ("documents", "chunks", "chunk_frames")}
+    stamped, before = _declared(people), _described(people)
+    alice = people.as_("alice").put(f"/descriptors/{REELS}", json={"answers": {"search.title": ["namn"]}})
+
+    saved = people.as_("olga").put(f"/descriptors/{REELS}", json={"answers": {"search.title": ["namn"]}})
+    declared, described, facts = _declared(people), _described(people), people.media(REELS)
+    cleared = people.as_("olga").delete(f"/descriptors/{REELS}")
+
+    assert (before["declared_by"], before["overrides"], alice.status_code) == ("stamp", None, 403)
+    assert saved.status_code == 200, saved.text
+    assert declared == {**stamped, "display": {**stamped["display"], "title": ["namn"]}}
+    assert (facts["stamped"], facts["declared_by"], described["set_by"]) == (True, "person", "keycloak~olga")
+    assert described["overrides"] == {"differs": ["search.title"], "changed": False}
+    assert (cleared.status_code, _declared(people), _described(people)["declared_by"]) == (200, stamped, "stamp")
+    assert {table: TableAt.of(_reel(tmp_path, table)) for table in versions} == versions
+
+
+def test_search_and_a_send_read_by_the_override_as_the_viewer_does(people: _People) -> None:
+    """The items made another table: search answers from it, and a unit is read against the key it now has."""
+    settings = SearchSettings.model_validate(
+        # No model runs: a full-text search asks none.
+        {**people.reads, "WORKBENCH_SOURCES": people.sources, "WORKBENCH_EMBED_URL": "http://127.0.0.1:9", "WORKBENCH_RERANK_URL": "http://127.0.0.1:9"}
     )
-    assert (described, cleared.status_code, people.media(FILMS)["stamped"]) == (True, 200, False)
+    items = {"document.title": ["namn"], "search": "chunk_frames", "search.key_fields": ["doc_id", "chunk_id"], "search.filterable": ["doc_id"]}
+    item = {"source": {"kind": "chunks", "keys": ["d2/0"], "where": REELS}, "media": {"kind": "video"}}
+
+    with TestClient(create_search_app(make_media_state(settings), settings)) as search:
+
+        def rows(q: str) -> tuple[int, int]:
+            answer = search.get("/api/search", params={"dataset": REELS, "q": q, "mode": "fts"} | known)
+            return answer.status_code, read_table(answer).num_rows
+
+        known: dict[str, int] = {}
+        stamped = rows("kungen"), rows("karta")
+        saved = people.as_("olga").put(f"/descriptors/{REELS}", json={"answers": items})
+        assert saved.status_code == 200, saved.text
+        known = {"descriptor_revision": saved.json()["revision"]}
+        overridden = rows("kungen"), rows("karta")
+    olga = people.as_("olga")
+    sent = olga.post("/projects/p1/items", json={"items": [item]})
+    items_of = [task["source"]["table"] for task in olga.get("/projects/p1/tasks", params={"include": "details"}).json()["details"]]
+
+    assert (stamped, overridden) == (((200, 1), (200, 0)), ((200, 0), (200, 1)))
+    assert (sent.status_code, items_of) == (201, ["archive~acme$reels$chunk_frames"]), sent.text
+
+
+def test_a_stamp_written_anew_leaves_the_override_in_place_and_is_said_to_have_changed(people: _People, tmp_path: Path) -> None:
+    """The record keeps which stamp it overrode, so a new one is told from a table merely written since."""
+    people.as_("olga").put(f"/descriptors/{REELS}", json={"answers": {"search.title": ["namn"]}})
+    reopened = people.viewer.app.state.resources.registry.forget
+    lance.write_dataset(_reel(tmp_path, "chunks").to_table(limit=1), _reel(tmp_path, "chunks").uri, mode="append")
+    reopened(REELS)
+    appended = _described(people)["overrides"]
+    _stamp(tmp_path, {**REELS_STAMP, "display": {**REELS_STAMP["display"], "title": ["namn"], "body": None}})
+    reopened(REELS)
+
+    described = _described(people)
+
+    assert appended == {"differs": ["search.title"], "changed": False}
+    assert (described["declared_by"], described["overrides"]) == ("person", {"differs": ["search.body"], "changed": True})
+
+
+def test_the_deployments_file_comes_before_a_persons_description_and_refuses_one(people: _People, tmp_path: Path) -> None:
+    people.as_("olga").put(f"/descriptors/{REELS}", json={"answers": {"search.title": ["namn"]}})
+    given = {**REELS_STAMP, "display": {"title": ["text"]}}
+    (tmp_path / "descriptors" / f"{REELS}.json").write_text(json.dumps(given))
+    people.annotator.app.state.resources.registry.forget(REELS)
+
+    refused = people.as_("olga").put(f"/descriptors/{REELS}", json={"answers": {}})
+
+    assert (_described(people)["declared_by"], _declared(people)["display"]["title"]) == ("file", ["text"])
+    assert (refused.status_code, refused.json()["detail"]) == (
+        409,
+        f"dataset {REELS!r} is described by the deployment's descriptor file, which is used: a person's descriptor would never be",
+    )
+
+
+def test_while_the_descriptions_cannot_be_read_a_stamped_dataset_reads_by_its_stamp_and_says_it_could_not_check(
+    people: _People, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An override that can no longer be checked is not served past its bound: the reader gets the stamp, told so, and
+    the annotator, which would label by the wrong one, answers 503."""
+    people.as_("olga").put(f"/descriptors/{REELS}", json={"answers": {"search.title": ["namn"]}})
+    held = _described(people)
+
+    def away(*_: Any, **__: Any) -> Any:
+        raise PoolTimeout("couldn't get a connection after 2.00 sec")
+
+    monkeypatch.setattr(ConnectionPool, "connection", away)
+    monkeypatch.setattr(registry, "RECORD_RECHECK_S", 0.0)
+    unchecked = _described(people)
+    sent = _send(people.as_("olga"), REELS)
+
+    assert (held["declared_by"], held["unchecked"]) == ("person", False)
+    assert (unchecked["declared_by"], unchecked["unchecked"], unchecked["set_by"]) == ("stamp", True, None)
+    assert sent.status_code == 503, sent.text
+
+
+def test_an_override_naming_a_table_made_again_gives_way_to_the_stamp_and_says_why(people: _People, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(registry, "RECORD_RECHECK_S", 0.0)
+    lance.dataset(namespace_client=namespace_client(tmp_path / "lake"), table_id=["acme", "films", "chunks"]).update_schema_metadata(
+        {"lance_media.descriptor": json.dumps(REELS_STAMP)}
+    )
+    people.as_("olga").put(f"/descriptors/{LAKE_FILMS}", json={"answers": {"search.title": ["namn"]}})
+    before = _described(people, LAKE_FILMS)["declared_by"]
+    people.lake.uuids["chunk_frames"] = "chunk_frames-2"
+
+    after = _described(people, LAKE_FILMS)
+
+    assert (before, after["declared_by"], after["overrides"]) == ("person", "stamp", None)
+    assert after["problem"] == "the descriptor a person set names 'chunk_frames', which was made again since it was set, so it no longer applies"
 
 
 def test_a_named_table_made_again_under_its_name_no_longer_carries_the_record(people: _People, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

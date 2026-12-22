@@ -1,6 +1,6 @@
 # 0048. A person's description of a dataset comes before its pipeline's stamp (2026-12-20)
 
-**Status:** accepted, not yet built; amends 0014. Source: the owner, 2026-12-20, in the grilling of the workbench's
+**Status:** accepted, built (#143); amends 0014. Source: the owner, 2026-12-20, in the grilling of the workbench's
 shell after the DataProbe review ("Yes i think so", to overriding a pipeline's description in the Schema panel, and
 "okey" to the order below).
 
@@ -37,4 +37,8 @@ The Schema panel shows each role on its table and column, which is where a wrong
 - A stamped dataset may read by a person's description, so "stamped" no longer says which descriptor applies; the
   reads that name the descriptor's origin say which of the three it is.
 - A pipeline that corrects its stamp does not take effect on a dataset a person has overridden until the override is
-  cleared; the Schema panel says when the stamp and the override differ.
+  cleared; the Schema panel says when the stamp and the override differ, and in which roles, and when the pipeline has
+  stamped another description since: the record keeps a digest of the stamp it was set over, so a table merely written
+  since is not said to be a new stamp.
+- An override starts from the stamp's own answers, and what the form has no role for (a semantic search, an atlas's
+  colours, a second search) is carried over from the stamp, so correcting one role loses none of the rest.

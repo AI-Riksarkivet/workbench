@@ -12,8 +12,8 @@
 // A person's record is kept per person who signs in, so one spec's description is that spec's alone (the real door keeps
 // one per dataset, for every reader). The person who signs in as `Reader` may read the films and not write them, and is
 // refused as the door refuses (403); the one who signs in as `Partial` writes documents and chunks and only reads
-// chunk_frames, so a save naming chunk_frames is refused naming it alone; a dataset its writer stamped is a 409 whoever
-// asks.
+// chunk_frames, so a save naming chunk_frames is refused naming it alone. A stamped dataset is described over its stamp
+// (ADR 0048) by the one who signs in as `Curator`, and read by everyone else, who may not write its tables.
 
 import { tableAt } from './table-at';
 
@@ -102,11 +102,11 @@ export const FILMS_TABLES = {
 };
 
 type Json = Record<string, unknown>;
-const stated = (value: unknown, reason: string, by = 'lance'): Json => ({
+const stated = (value: unknown, reason: string): Json => ({
 	state: 'stated',
 	value,
 	candidates: [],
-	stated_by: by,
+	stated_by: 'lance',
 	reason,
 });
 const suggested = (value: unknown, reason: string): Json => ({
@@ -130,10 +130,9 @@ const ABSENT: Json = {
 	stated_by: null,
 	reason: null,
 };
+/** A role as a pipeline's stamp gives it, filled in. */
 const given = (value: unknown): Json =>
-	value === null || value === undefined ? ABSENT : stated(value, 'descriptor', 'descriptor');
-const givenList = (values: readonly unknown[] | undefined): Json =>
-	values && values.length > 0 ? stated(values, 'descriptor', 'descriptor') : ABSENT;
+	value === null || value === undefined ? ABSENT : suggested(value, 'descriptor');
 
 const MODEL = asked('only-a-person-knows');
 /** The films' atlas: the chunks' x, y and cluster, named alike. A descriptor takes every atlas its tables hold, whichever
@@ -233,7 +232,7 @@ function filmsSuggestion(record: PersonDescriptor | null): Json {
 }
 
 /** The declared roles a stamped dataset carries, as far as the suggestion reads them. */
-interface Declared {
+export interface Declared {
 	identity: { doc_key?: string; key_fields: readonly string[] };
 	document?: {
 		table: string;
@@ -245,6 +244,7 @@ interface Declared {
 	display?: {
 		title?: readonly string[];
 		body?: string;
+		caption?: string;
 		metadata?: readonly { field: string; label: string }[];
 	};
 	atlas: readonly { name: string; table: string; x: string; y: string; cluster: string }[];
@@ -252,12 +252,30 @@ interface Declared {
 	capabilities?: Record<string, string>;
 }
 
-/** A stamped dataset's suggestion: every role stated by its descriptor (`suggestion.from_declared`). */
-export function stampedSuggestion(dataset: string, declared: Declared): Json {
+/** A stamped dataset's tables, as far as the suggestion offers their columns. */
+type Tables = Record<string, { columns: readonly { name: string; arrow_type: string }[] }>;
+
+/** A stamped dataset's suggestion: its stamp's roles filled in, with what its tables offer beside them, and the answers
+ *  of the person who described it over the stamp when one did (`suggestion.from_stamp`). */
+export function stampedSuggestion(
+	dataset: string,
+	declared: Declared,
+	tables: Tables,
+	record: PersonDescriptor | null,
+): Json {
 	const { document, search, display } = declared;
+	/** The stamp's columns of `table`, filled in, beside every other text column it holds. */
+	const among = (table: string, values: readonly unknown[] | undefined): Json => {
+		const candidates = (tables[table]?.columns ?? [])
+			.filter((c) => c.arrow_type === 'string')
+			.map((c) => c.name);
+		return values && values.length > 0
+			? { ...suggested(values, 'descriptor'), candidates }
+			: asked('text-columns', ...candidates);
+	};
 	return {
 		dataset,
-		declared_by: 'stamp',
+		declared_by: record ? 'person' : 'stamp',
 		document: given(
 			document && {
 				table: document.table,
@@ -267,7 +285,7 @@ export function stampedSuggestion(dataset: string, declared: Declared): Json {
 				thumbnail: given(document.thumbnail),
 				thumbnail_mime: ABSENT,
 				time_base: given(document.time_base),
-				title: ABSENT,
+				title: among(document.table, display?.title),
 				metadata: ABSENT,
 			},
 		),
@@ -276,13 +294,13 @@ export function stampedSuggestion(dataset: string, declared: Declared): Json {
 				row_table: search.row_table,
 				fts: given(search.fts),
 				filterable: ABSENT,
-				key_fields: givenList(declared.identity.key_fields),
+				key_fields: among(search.row_table, declared.identity.key_fields),
 				doc_key: given(declared.identity.doc_key ?? 'doc_id'),
 				time: ABSENT,
 				body: given(display?.body),
-				title: givenList(display?.title),
+				title: among(search.row_table, display?.title),
 				caption: ABSENT,
-				metadata: givenList(display?.metadata),
+				metadata: ABSENT,
 				alignments: ABSENT,
 			},
 		),
@@ -294,7 +312,7 @@ export function stampedSuggestion(dataset: string, declared: Declared): Json {
 		vectors: [],
 		embeddings: ABSENT,
 		scores: ABSENT,
-		answers: null,
+		answers: record ? record.answers : null,
 	};
 }
 
@@ -325,8 +343,13 @@ const latest = new Map<string, number>();
  *  save or a clear); it never rereads on its own clock here, so an app that does not name the revision sees no change. */
 const served = new Map<string, { record: PersonDescriptor | null; revision: number }>();
 
-/** The films' record as the mock viewer serves it to `sub` on the read `url`. */
-export function viewerRecord(sub: string, url: URL): PersonDescriptor | null {
+/** A person's records, a dataset each: the films' by the person alone, a stamped dataset's by both. */
+const recordKey = (sub: string, dataset: string): string =>
+	dataset === FILMS_ID ? sub : `${sub} ${dataset}`;
+
+/** The record of `dataset`, the films' unless named, as the mock viewer serves it to `who` on the read `url`. */
+export function viewerRecord(who: string, url: URL, dataset = FILMS_ID): PersonDescriptor | null {
+	const sub = recordKey(who, dataset);
 	const named = Number(url.searchParams.get('descriptor_revision') ?? 0);
 	const held = served.get(sub);
 	if (held === undefined || named > held.revision) {
@@ -335,6 +358,42 @@ export function viewerRecord(sub: string, url: URL): PersonDescriptor | null {
 		return now.record;
 	}
 	return held.record;
+}
+
+/** What applies to a stamped dataset for `sub` (ADR 0048): the description they set over its stamp, and the roles the
+ *  two differ in, or the stamp. */
+export function applying<T extends Declared>(
+	sub: string,
+	url: URL,
+	dataset: string,
+	stamp: T,
+): { declared: T; by: 'person' | 'stamp'; record: PersonDescriptor | null; differs: string[] } {
+	const record = viewerRecord(sub, url, dataset);
+	if (record === null) return { declared: stamp, by: 'stamp', record, differs: [] };
+	const declared = record.declared as unknown as T;
+	const differs = [
+		['search.key_fields', declared.identity.key_fields, stamp.identity.key_fields],
+		['search.title', declared.display?.title, stamp.display?.title],
+		['search.body', declared.display?.body, stamp.display?.body],
+	].flatMap(([path, a, b]) => (JSON.stringify(a) === JSON.stringify(b) ? [] : [path as string]));
+	return { declared, by: 'person', record, differs };
+}
+
+/** `stamp` with the roles the specs answer of a stamped dataset answered (`declaring.declare` over a base). */
+function overriding(stamp: Declared, answers: Record<string, unknown>): Json {
+	const titles = [answers['document.title'], answers['search.title']];
+	const held = stamp.display?.title ?? [];
+	const title = titles.some((t) => t !== undefined)
+		? [...new Set(titles.flatMap((t) => (t ?? held) as string[]))]
+		: held;
+	return {
+		...stamp,
+		identity: {
+			...stamp.identity,
+			key_fields: answers['search.key_fields'] ?? stamp.identity.key_fields,
+		},
+		display: { ...stamp.display, title },
+	};
 }
 
 /** The descriptor the films' record declares, for the descriptor door the media view reads. */
@@ -483,7 +542,7 @@ export async function descriptorsDoor(
 	req: Request,
 	url: URL,
 	who: { sub: string; name: string | undefined },
-	stamped: (dataset: string) => boolean,
+	stampOf: (dataset: string) => Declared | null,
 	record: (status: number) => void,
 ): Promise<Response | null> {
 	const path = /^\/descriptors\/([^/]+)$/.exec(url.pathname);
@@ -493,7 +552,7 @@ export async function descriptorsDoor(
 		record(response.status);
 		return response;
 	};
-	const given = `dataset ${repr(dataset)} is described by the pipeline's stamp, which is used: a person's descriptor would never be`;
+	const stamp = stampOf(dataset);
 	const tables = ['chunk_frames', 'chunks', 'documents'];
 	const mayNot = `you may read ${tables.join(', ')} but not write it, and only someone who may write every table a descriptor names may set it`;
 	/** Which of the films' tables `who` may write, as the standing answers it. */
@@ -506,10 +565,28 @@ export async function descriptorsDoor(
 	const partial = (named: string[]): string =>
 		`you may read ${named.join(', ')} but not write it, and only someone who may write every table a descriptor names may set it`;
 	if (req.method === 'GET') {
-		if (stamped(dataset))
+		if (stamp !== null) {
+			const may = who.name === 'Curator';
+			const held = records.get(recordKey(who.sub, dataset));
+			const names = [stamp.document?.table, stamp.search?.row_table].filter((t) => t !== undefined);
 			return answer(
-				json({ record: null, may_set: false, refusal: given, may_clear: false, writable: {} }),
+				json({
+					record: held
+						? {
+								set_by: who.name ?? held.set_by,
+								set_at: held.set_at,
+								revision: held.revision,
+								answers: held.answers,
+								dead: false,
+							}
+						: null,
+					may_set: may,
+					refusal: may ? null : partial(names),
+					may_clear: may && held !== undefined,
+					writable: Object.fromEntries(names.map((t) => [t, may])),
+				}),
 			);
+		}
 		// Every other plain dataset is in a source the workbench decides for, read-only to everyone the specs sign in.
 		if (dataset !== FILMS_ID) {
 			const source = dataset.split('~')[0] ?? dataset;
@@ -555,7 +632,30 @@ export async function descriptorsDoor(
 			}),
 		);
 	}
-	if (stamped(dataset)) return answer(problem(409, 'Conflict', 'conflicterror', given));
+	if (stamp !== null) {
+		if (who.name !== 'Curator')
+			return answer(problem(403, 'Forbidden', 'forbiddenerror', partial(Object.keys(stamp))));
+		const key = recordKey(who.sub, dataset);
+		revisions += 1;
+		latest.set(key, revisions);
+		if (req.method === 'DELETE') {
+			records.delete(key);
+			return answer(json({ revision: revisions }));
+		}
+		const { answers = {} } = (await req.json()) as { answers?: Record<string, unknown> };
+		const set_at = new Date().toISOString();
+		records.set(key, {
+			dataset,
+			source: 'lake',
+			answers,
+			declared: overriding(stamp, answers),
+			tables: {},
+			set_by: who.sub,
+			set_at,
+			revision: revisions,
+		});
+		return answer(json({ set_by: who.name, set_at, revision: revisions, answers, dead: false }));
+	}
 	if (dataset !== FILMS_ID)
 		return answer(problem(404, 'Not Found', 'notfounderror', `unknown dataset ${repr(dataset)}`));
 	const writeRefused = (): Response => problem(403, 'Forbidden', 'forbiddenerror', mayNot);

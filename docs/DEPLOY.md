@@ -524,7 +524,9 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
   `auth.enabled`, and a service with sign-in on and no proofs' database named refuses to start. A proof whose first
   use the database cannot record is refused 503.
 - **Who may describe a dataset:** a person sets a dataset's descriptor at the annotator's `PUT /descriptors/<dataset>`
-  only where neither the deployment's descriptor file nor its writer's stamp describes it. On a lakehouse read as the
+  unless the deployment's descriptor file describes it (409). A person's description stands over the stamp its pipeline
+  left on the tables (ADR 0048), for every reader, until it is cleared, which brings the stamp back; the stamp itself is
+  never touched, and nothing is written to the source. Who may override a stamp is who may describe. On a lakehouse read as the
   person, they must hold `can_write_data` on every table the descriptor names (and every table the one it replaces
   names), as the lakehouse answers them at its `my-permissions` door. On any source the workbench decides for (a
   lance-namespace catalog, a bare table, a lakehouse read as the workbench), whose data it only reads, an administrator
@@ -549,7 +551,8 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
   described as a plain table. The viewer and search show
   a save or a clear to the person who made it at once (the app names its revision on its next reads) and to every
   other reader within 30 s; while the database cannot be reached they serve what they held, and a dataset whose
-  descriptor cannot be checked is shown as a plain table, never refused. The annotator answers 503 then instead, so
+  record cannot be checked reads by its pipeline's stamp, or as a plain table where it has none, and is never refused;
+  the Schema panel says that a person's description could not be checked. The annotator answers 503 then instead, so
   labelling never reads a described dataset as one with no descriptor.
 - **What the platform keeps for the annotator** (ADR 0036): its PostgreSQL holds people's unpublished work (every
   project's tasks, drafts, claims, verdicts and the last saves each item can be undone to) until a project is

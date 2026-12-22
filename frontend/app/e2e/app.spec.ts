@@ -246,7 +246,10 @@ test('a description that no longer applies is one mark on the card, whose words 
 	await page.getByRole('button', { name: 'Describe it again' }).click();
 
 	await expect(page).toHaveURL(/\/datasets\/lake~acme%24films/);
-	await expect(page.getByRole('dialog', { name: /Describe/ })).toBeVisible();
+	// The Schema panel's editor, over the whole dock.
+	const schema = page.getByRole('region', { name: 'Schema', exact: true });
+	await expect(schema.getByRole('button', { name: 'Save description' })).toBeVisible();
+	await expect(page.getByRole('region', { name: 'Rows', exact: true })).toHaveCount(0);
 });
 
 test('a source that did not answer in time says why on its own shelf, the others are listed, and the list is read again', async ({

@@ -12,7 +12,7 @@ from __future__ import annotations
 import shutil
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import lance
 import pyarrow as pa
@@ -26,6 +26,19 @@ from viewer.main import create_viewer_app
 from viewer.services import schema
 from workbench.lancekit import registry
 from workbench.lancekit.introspect import TableAt
+
+
+#: What is said of the description of a dataset nothing describes.
+UNDESCRIBED: Final = {
+    "declared_by": None,
+    "set_by": None,
+    "set_at": None,
+    "overrides": None,
+    "stamped": False,
+    "unchecked": False,
+    "problem": None,
+    "suggested": True,
+}
 
 
 LETTERS = f"{LAKE}~acme$letters"
@@ -188,7 +201,7 @@ def test_a_plain_table_answers_as_one_table_its_rows_suggested_as_the_items(view
     assert (schema["connections"], schema["unrelated"], schema["description"]) == (
         [],
         [],
-        {"declared_by": None, "set_by": None, "set_at": None, "problem": None, "suggested": True},
+        UNDESCRIBED,
     )
 
 
@@ -208,7 +221,7 @@ def test_a_table_that_cannot_be_read_is_named_with_why_and_fails_no_other_tables
 def test_a_described_dataset_answers_the_roles_and_connections_its_stamp_gives(viewer: TestClient) -> None:
     schema = _schema(viewer, LETTERS)
 
-    assert schema["description"] == {"declared_by": "stamp", "set_by": None, "set_at": None, "problem": None, "suggested": False}
+    assert schema["description"] == {**UNDESCRIBED, "declared_by": "stamp", "stamped": True, "suggested": False}
     assert {t["name"]: t["roles"] for t in schema["tables"]} == {
         "documents": [
             {"role": "documents", "name": None, "columns": {"key": ["doc_id"], "media": ["media"], "mime": ["mime"], "title": ["title"]}, "suggested": False}
@@ -233,7 +246,7 @@ def test_an_undescribed_dataset_answers_the_roles_and_connections_its_suggestion
     so no column is named as it."""
     schema = _schema(viewer, FIELD)
 
-    assert schema["description"] == {"declared_by": None, "set_by": None, "set_at": None, "problem": None, "suggested": True}
+    assert schema["description"] == UNDESCRIBED
     assert {t["name"]: t["roles"] for t in schema["tables"]} == {
         "documents": [{"role": "documents", "name": None, "columns": {"key": ["doc_id"], "media": ["media"]}, "suggested": True}],
         "pages": [{"role": "items", "name": None, "columns": {"document_key": ["doc_id"], "full_text": ["text"]}, "suggested": True}],

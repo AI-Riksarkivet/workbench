@@ -14,6 +14,7 @@ interface Attached {
 	reveal: (id: PanelId) => void;
 	inspect: () => void;
 	focus: (id: PanelId) => void;
+	maximize: (id: PanelId | null) => void;
 	maximized: () => Id | undefined;
 }
 
@@ -42,6 +43,11 @@ class DockControl {
 	/** Bring `id` in front and give it the focus. */
 	focus(id: PanelId): void {
 		this.#attached?.focus(id);
+	}
+
+	/** Give `id` the whole dock, or put the arrangement back (null): what an act that needs the room asks. */
+	maximize(id: PanelId | null): void {
+		this.#attached?.maximize(id);
 	}
 
 	/** The panel maximized now, read reactively; none while no dock is mounted. */

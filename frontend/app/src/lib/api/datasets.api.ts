@@ -536,6 +536,14 @@ const DatasetSchema = v.object({
 		/** The principal of the person whose description applies, and when they set it. */
 		set_by: v.nullable(v.string()),
 		set_at: v.nullable(v.string()),
+		/** How a person's description stands to the pipeline's stamp it overrides: the roles the two give differently, by
+		 *  the paths the description's form answers them by, and whether the pipeline has stamped another since. */
+		overrides: v.nullable(v.object({ differs: v.array(v.string()), changed: v.boolean() })),
+		/** The pipeline stamped a description on the tables, whichever applies. */
+		stamped: v.boolean(),
+		/** The descriptions people set could not be read just now, so one may stand that is not applied. */
+		unchecked: v.boolean(),
+		/** Why a description the dataset carries, or one a person set, could not be used. */
 		problem: v.nullable(v.string()),
 		/** No description applies: the roles and connections are the workbench's suggestion. */
 		suggested: v.boolean(),

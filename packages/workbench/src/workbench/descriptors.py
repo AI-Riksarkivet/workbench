@@ -35,6 +35,9 @@ class PersonDescriptor(BaseModel):
     #: Each table the descriptor names, with the identity its source gave it (a lakehouse's ``rask.uuid``), or ``None``
     #: for a source that gives none.
     tables: dict[str, str | None]
+    #: The digest of the pipeline's stamp it overrode when it was set (`workbench.lancekit.descriptor.stamp_digest`), or
+    #: ``None`` where none stood: what tells that the pipeline stamped the dataset anew since.
+    stamp: str | None = None
     set_by: str
     set_at: datetime
     #: Counts the saves of this dataset's record, so a reader tells a changed record from the one it holds.

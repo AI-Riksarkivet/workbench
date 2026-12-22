@@ -38,13 +38,14 @@ import time
 import weakref
 from collections import OrderedDict
 from collections.abc import Callable, Generator, Iterator, Mapping
+from collections.abc import Set as AbstractSet
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from contextlib import contextmanager
 from datetime import timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Final, Protocol
+from typing import Final, Protocol
 
 import lance
 import lance_namespace
@@ -1238,6 +1239,34 @@ def _records_unreachable(dataset_id: str) -> ServiceUnavailableError:
     )
 
 
+def applying(*, given: Declared | None, person: Declared | None, stamp: Declared | None) -> tuple[Declared | None, DeclaredBy | None]:
+    """Which description of a dataset applies, and whose it is: the deployment's file, then a person's, then the
+    pipeline's stamp (ADR 0048). The one place the order is decided; every service reads a dataset through it, each
+    description judged first against the tables its caller opened."""
+    for declared, by in ((given, DeclaredBy.FILE), (person, DeclaredBy.PERSON), (stamp, DeclaredBy.STAMP)):
+        if declared is not None:
+            return declared, by
+    return None, None
+
+
+def _judged(
+    declared: Declared | None, tables: dict[str, TableInfo], refused: AbstractSet[str], outside: dict[str, str], *, transient: bool
+) -> tuple[Declared | None, str | None, bool]:
+    """``declared`` (the file's or the stamp's) where the tables this caller opened hold what it names, else why it cannot
+    be used, and whether that is the caller's own answer (a table they are refused) rather than a fault in the data."""
+    if declared is None:
+        return None, None, False
+    if transient:
+        return None, "a table could not be read right now, so its descriptor is not used until it can be", False
+    if needed := sorted(declared.tables_named() & refused):
+        return None, f"its descriptor names {', '.join(needed)}, which {LISTED_NOT_YOURS}", True
+    if needed := sorted(declared.tables_named() & outside.keys()):
+        return None, "; ".join(outside[name] for name in needed), False
+    if problems := validate_descriptor(declared, tables):
+        return None, "its descriptor names what the dataset lacks: " + "; ".join(problems), False
+    return declared, None, False
+
+
 def load_dataset_descriptor(
     client: LanceNamespace,
     source: RaskSource | NamespaceSource | TablesSource,
@@ -1252,10 +1281,11 @@ def load_dataset_descriptor(
     """Discover a dataset's tables, read its declared roles, and check the one against the other.
 
     The declared roles come from ``<descriptor_dir>/<dataset_id>.json`` when that file exists (git's word), else from
-    the ``lance_media.descriptor`` schema-metadata stamp on the first table (by name) that carries one (its writer's),
-    else from the record a person set (``records``), which applies only once this caller opened every table it names and
-    each still has the identity it had when the record was set. A dataset with none, or whose roles name a table or column
-    it lacks, is served with no declared roles (a plain table, the reason kept in ``problem``): nothing is guessed. A
+    the record a person set (``records``), which applies only once this caller opened every table it names and each still
+    has the identity it had when the record was set, else from the ``lance_media.descriptor`` schema-metadata stamp on the
+    first table (by name) that carries one (its writer's), the order :func:`applying` decides. A dataset with none, or
+    whose roles name a table or column it lacks, is served with no declared roles (a plain table, the reason kept in
+    ``problem``): nothing is guessed. A
     table ListTables names that cannot be opened is kept out of ``tables`` and named in ``unreadable`` with why: absent,
     refused, or (any other failure) unreadable right now, which is not absence, so the dataset is then not cached
     (``transient``) and its declared roles are not judged against the tables it has.
@@ -1308,58 +1338,48 @@ def load_dataset_descriptor(
     override = descriptor_dir / f"{dataset_id}.json"
     if override.resolve().parent != descriptor_dir.resolve():
         raise UnknownDatasetError(f"dataset id {dataset_id!r} names no file of the descriptor directory")
-    declared = Declared.model_validate_json(override.read_text()) if override.exists() else stamped
-    declared_by = DeclaredBy.FILE if override.exists() else (DeclaredBy.STAMP if stamped is not None else None)
-    refused = sorted(name for name, reason in unreadable.items() if reason == LISTED_NOT_YOURS)
-    callers_answer = False
-    if transient and declared is not None:
-        problem = "a table could not be read right now, so its descriptor is not used until it can be"
-        declared = None
-    elif declared is not None and (needed := sorted(declared.tables_named().intersection(refused))):
-        # The caller's answer, not a fault in the data or its descriptor: said as such, and logged as information.
-        problem = f"its descriptor names {', '.join(needed)}, which {LISTED_NOT_YOURS}"
-        declared = None
-        callers_answer = True
-    elif declared is not None and (needed := sorted(declared.tables_named().intersection(outside))):
-        problem = "; ".join(outside[name] for name in needed)
-        declared = None
-    elif declared is None and problem is None and outside:
+    given = Declared.model_validate_json(override.read_text()) if override.exists() else None
+    refused = {name for name, reason in unreadable.items() if reason == LISTED_NOT_YOURS}
+    # The deployment's file is the last word where there is one; else the stamp is judged here and a person's record next.
+    written = given if given is not None else stamped
+    usable, why, callers_answer = _judged(written, tables, refused, outside, transient=transient)
+    problem = why if written is not None else problem
+    if written is None and problem is None and outside:
         # The descriptor may be stamped on a table its source refuses: why it was not read is the dataset's answer.
         problem = "; ".join(outside.values())
-    elif declared is not None and (problems := validate_descriptor(declared, tables)):
-        problem = "its descriptor names what the dataset lacks: " + "; ".join(problems)
-        declared = None
+    stamp = usable if given is None else None
+    record: PersonDescriptor | None = None
     record_revision: int | None = None
-    person_answers: dict[str, Any] | None = None
-    person_tables: dict[str, str | None] = {}
-    person: PersonDescriptor | None = None
-    if declared is None and not stamp_found and not override.exists() and not transient and records is not None:
+    person: Declared | None = None
+    person_problem: str | None = None
+    if given is None and not transient and records is not None:
         try:
             record = records.read(dataset_id)
         except psycopg.Error as exc:
             if not outage_reads_plain:
                 logger.warning("the descriptor a person may have set on %s could not be read", dataset_id, exc_info=True)
                 raise _records_unreachable(dataset_id) from exc
-            # Reading data never waits on the descriptors' database: the dataset is a plain table, cached as any other,
-            # and its record is asked again after `RECORD_RECHECK_S`.
-            logger.warning("the descriptor a person may have set on %s could not be read: it is shown as a plain table", dataset_id, exc_info=True)
+            # Reading data never waits on the descriptors' database: the dataset reads by its stamp, or as a plain table,
+            # cached as any other, and its record is asked again after `RECORD_RECHECK_S`.
+            logger.warning("the descriptor a person may have set on %s could not be read: it is shown without one", dataset_id, exc_info=True)
             record_revision = RECORD_UNREAD
-        else:
-            if record is not None:
-                record_revision = record.revision
-                try:
-                    declared, problem = _person_descriptor(record, client, source, namespace, tables)
-                except ServiceUnavailableError as exc:
-                    if not outage_reads_plain:
-                        raise
-                    logger.warning("whether the descriptor a person set on %s applies could not be checked: %s", dataset_id, exc)
-                    record_revision = RECORD_UNREAD
-                declared_by = DeclaredBy.PERSON if declared is not None else None
-                person_answers = record.answers if declared is not None else None
-                person_tables = record.tables if declared is not None else {}
-                person = record if declared is not None else None
-    if declared is None:
-        declared_by = None
+        if record is not None:
+            record_revision = record.revision
+            try:
+                person, person_problem = _person_descriptor(record, client, source, namespace, tables)
+            except ServiceUnavailableError as exc:
+                if not outage_reads_plain:
+                    raise
+                logger.warning("whether the descriptor a person set on %s applies could not be checked: %s", dataset_id, exc)
+                record_revision = RECORD_UNREAD
+    declared, declared_by = applying(given=given and usable, person=person, stamp=stamp)
+    if declared is not None:
+        problem = None
+        callers_answer = False
+    elif person_problem is not None:
+        problem = person_problem
+        callers_answer = False
+    applied = record if person is not None and declared_by is DeclaredBy.PERSON else None
     if callers_answer:
         logger.info("dataset %s is shown to the caller as a plain table: %s", dataset_id, problem)
     elif problem is not None:
@@ -1377,10 +1397,14 @@ def load_dataset_descriptor(
         transient=transient,
         record_revision=record_revision,
         listing_truncated=listed.truncated,
-        person_answers=person_answers,
-        person_tables=person_tables,
-        person_set_by=person.set_by if person else None,
-        person_set_at=person.set_at if person else None,
+        stamp=stamp,
+        person_answers=applied.answers if applied else None,
+        person_tables=applied.tables if applied else {},
+        person_set_by=applied.set_by if applied else None,
+        person_set_at=applied.set_at if applied else None,
+        person_stamp=applied.stamp if applied else None,
+        person_problem=person_problem,
+        person_unchecked=record_revision == RECORD_UNREAD,
     )
 
 
@@ -1753,11 +1777,11 @@ class DatasetRegistry:
 
     def _record_due(self, key: tuple[str, str], handle: DatasetHandle, now: float, known_revision: int | None) -> bool:
         """Whether the person-set descriptor ``handle`` was opened with is to be asked again before it is served, for a
-        dataset git's file or its writer's stamp does not declare: once every :data:`RECORD_RECHECK_S`, and at once when
+        dataset git's file does not declare (one its writer stamped may be overridden since): once every :data:`RECORD_RECHECK_S`, and at once when
         the caller states a revision newer than any they held or stated before (they saw a save or a clear land), at most
         :data:`FORCED_CHECKS` times in :data:`FORCED_WINDOW_S` for that caller and dataset. The caller reaches this only for a dataset they
         hold open, so a stated revision asks nothing of a dataset they may not read."""
-        if self._records is None or handle.descriptor.declared_by in (DeclaredBy.FILE, DeclaredBy.STAMP):
+        if self._records is None or handle.descriptor.declared_by is DeclaredBy.FILE:
             return False
         if now - self._record_checked.get(key, now) >= RECORD_RECHECK_S:
             return True
@@ -1797,7 +1821,7 @@ class DatasetRegistry:
             # The store is away and nothing of it is held: the dataset is served as it is until the next check.
             return handle
         if revision == RECORD_UNREAD:
-            # A person's descriptor that can no longer be checked is not served past its bound: read again, plain.
+            # A person's descriptor that can no longer be checked is not served past its bound: read again without it.
             pass
         elif tables is TablesCheck.UNKNOWN or (revision == held.record_revision and tables is TablesCheck.SAME):
             # A catalog that did not answer leaves what is held standing until the next check.

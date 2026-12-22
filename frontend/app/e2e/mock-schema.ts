@@ -104,6 +104,9 @@ export interface SchemaOf {
 	declaredBy: 'file' | 'stamp' | 'person' | null;
 	setBy?: string | null;
 	setAt?: string | null;
+	/** The pipeline stamped it, and how a person's description stands to that stamp (ADR 0048). */
+	stamped?: boolean;
+	overrides?: { differs: string[]; changed: boolean } | null;
 	/** The suggestion the mock answers where no description applies (`suggestionOf`); none suggests from the tables. */
 	suggestion?: Json | null;
 	unreadable?: Record<string, string>;
@@ -408,6 +411,9 @@ export function schemaAnswer(of: SchemaOf): Json {
 			declared_by: of.declaredBy,
 			set_by: of.setBy ?? null,
 			set_at: of.setAt ?? null,
+			overrides: of.overrides ?? null,
+			stamped: of.stamped ?? false,
+			unchecked: false,
 			problem: of.problem ?? null,
 			suggested: of.declared === null,
 		},

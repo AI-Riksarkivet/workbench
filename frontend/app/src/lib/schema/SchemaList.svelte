@@ -8,6 +8,8 @@
 	import { Button } from '@ui-kit/core/button';
 	import * as Table from '@ui-kit/core/table';
 	import type { DatasetSchema, SchemaTable } from '#lib/api/datasets.api.ts';
+	import UsePicker from '#lib/describe/UsePicker.svelte';
+	import { placed, type Lit, type Picking } from '#lib/describe/picking.ts';
 	import { counted } from '#lib/dock/panel-footer.ts';
 	import { tableIcon } from './role-icons.ts';
 	import { coverage, indexKind, isKey, referencesOf, rolesOf, storage, usesOf } from './words.ts';
@@ -18,16 +20,25 @@
 		onfold,
 		onopen,
 		opens,
+		marked = null,
+		picking = null,
 	}: {
 		schema: DatasetSchema;
 		folded: ReadonlySet<string>;
 		onfold: (table: string) => void;
 		onopen: (table: string) => void;
 		opens: (table: string) => string;
+		/** Where a role of the description pointed at beside the list sits, and where else it could. */
+		marked?: Lit | null;
+		/** Gives a role to a table or a field, while the description is being edited. */
+		picking?: Picking | null;
 	} = $props();
 
 	/** Whether any table references another: with none, no column says so. */
 	const joined = $derived(schema.connections.length > 0);
+	/** A use offered in the list: the words it is, and a mark that they open. */
+	const PICK =
+		'text-foreground hover:bg-accent focus-visible:ring-ring inline-flex items-center gap-1 border border-transparent px-1.5 py-0.5 text-left outline-none focus-visible:ring-2';
 	/** What a field is for, the key first. */
 	const usesText = (table: SchemaTable, field: string): string => {
 		const uses = usesOf(table, field).filter((use) => use !== 'Key');
@@ -67,13 +78,26 @@
 							<Icon class="text-primary size-3.5" aria-hidden="true" />
 							<span class="text-foreground">{table.name}</span>
 						</button>
-						<span class="text-muted-foreground"
-							>{roles.length === 0 ? 'No role' : roles.join(', ')}{table.roles.some(
-								(played) => played.suggested,
+						{#snippet role()}
+							{roles.length === 0 ? 'No role' : roles.join(', ')}{table.roles.some(
+								(played) =>
+									played.suggested,
 							)
 								? ', suggested'
-								: ''}</span
-						>
+								: ''}
+						{/snippet}
+						{#if picking && picking.offers(table.name, null).length > 0}
+							<UsePicker
+								{picking}
+								table={table.name}
+								class={[
+									PICK,
+									placed(marked?.could ?? [], table.name, null) && 'border-primary border-dashed',
+								]}>{@render role()}<ChevronDown class="size-3" aria-hidden="true" /></UsePicker
+							>
+						{:else}
+							<span class="text-muted-foreground">{@render role()}</span>
+						{/if}
 						<span class="text-muted-foreground tabular-nums"
 							>{counted(table.row_count, 'row')} · v{table.version} · {counted(
 								table.fields.length + table.fields_cut,
@@ -105,7 +129,10 @@
 				{#each table.fields as field (field.name)}
 					{@const names = referencesOf(schema, table.name, field.name)}
 					{@const indexes = table.indexes.filter((index) => index.columns.includes(field.name))}
-					<Table.Row>
+					<Table.Row
+						class={[placed(marked?.on ?? [], table.name, field.name) && 'bg-secondary']}
+						data-could={placed(marked?.could ?? [], table.name, field.name) || undefined}
+					>
 						<th scope="row" class="text-foreground px-2.5 py-1.5 pl-9 text-left font-normal"
 							>{field.name}</th
 						>
@@ -115,7 +142,23 @@
 								>{/if}</Table.Cell
 						>
 						<Table.Cell class="min-w-24 py-1.5 whitespace-normal"
-							>{usesText(table, field.name)}</Table.Cell
+							>{#if picking && picking.offers(table.name, field.name).length > 0}
+								{@const used = usesText(table, field.name)}
+								<UsePicker
+									{picking}
+									table={table.name}
+									column={field.name}
+									class={[
+										PICK,
+										'-my-1',
+										used === '' && 'text-muted-foreground',
+										placed(marked?.could ?? [], table.name, field.name) &&
+											'border-primary border-dashed',
+									]}>{used === '' ? 'Not used' : used}<ChevronDown
+										class="size-3 shrink-0"
+										aria-hidden="true"
+									/></UsePicker>
+							{:else}{usesText(table, field.name)}{/if}</Table.Cell
 						>
 						{#if joined}
 							<Table.Cell class="py-1.5">

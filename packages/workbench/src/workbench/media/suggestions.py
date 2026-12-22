@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from workbench.lancekit.descriptor import DeclaredBy
 from workbench.lancekit.registry import DatasetHandle
-from workbench.lancekit.suggestion import DescriptorSuggestion, from_declared, sampled_columns, suggest
+from workbench.lancekit.suggestion import DescriptorSuggestion, from_declared, from_stamp, sampled_columns, suggest
 
 
 def _samples(handle: DatasetHandle) -> dict[tuple[str, str], list[str]]:
@@ -23,13 +23,17 @@ def _samples(handle: DatasetHandle) -> dict[tuple[str, str], list[str]]:
 
 
 def descriptor_suggestion(handle: DatasetHandle) -> DescriptorSuggestion:
-    """The descriptor ``handle``'s tables tell, as its caller may read them: a dataset git's file or its writer's stamp
-    declares is answered from that, every role stated by it; any other is suggested afresh, beside the answers of the
-    person who described it, if one did."""
+    """The descriptor ``handle``'s tables tell, as its caller may read them: a dataset git's file declares is answered from
+    that, every role stated by it; one its writer stamped, with the stamp's roles filled in for a person to keep or
+    change; any other from its tables alone. One a person described carries their answers beside it."""
     descriptor = handle.descriptor
-    if descriptor.declared is not None and descriptor.declared_by in (DeclaredBy.FILE, DeclaredBy.STAMP):
+    if descriptor.declared is not None and descriptor.declared_by is DeclaredBy.FILE:
         return from_declared(descriptor.id, descriptor.declared, descriptor.tables, descriptor.declared_by)
-    suggestion = suggest(descriptor.id, descriptor.tables, _samples(handle))
+    samples = _samples(handle)
+    if descriptor.stamp is not None:
+        suggestion = from_stamp(descriptor.id, descriptor.stamp, descriptor.tables, samples)
+    else:
+        suggestion = suggest(descriptor.id, descriptor.tables, samples)
     if descriptor.declared_by is DeclaredBy.PERSON:
         return suggestion.model_copy(update={"declared_by": DeclaredBy.PERSON, "answers": descriptor.person_answers})
     return suggestion

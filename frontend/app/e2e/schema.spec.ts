@@ -228,3 +228,36 @@ test('a schema that is refused, fails, is of a version gone or holds no table sa
 	await page.reload();
 	await expect(panel(page)).toContainText('This dataset holds no table that can be read.');
 });
+
+test('a stamped dataset’s description is read beside its tables, each role lit where it sits, and says when the pipeline has stamped anew', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Barbara'));
+	await answering(page, (schema) => {
+		schema.description = {
+			...schema.description,
+			declared_by: 'person',
+			set_by: 'dex~someone',
+			set_at: '2026-12-01T09:00:00Z',
+			overrides: { differs: ['search.body', 'atlas'], changed: true },
+		};
+	});
+	await page.goto(`${LETTERS}?panel=schema`);
+	await toolbar(page, 'Schema').getByRole('button', { name: 'Description', exact: true }).click();
+
+	const pane = page.getByRole('region', { name: 'Description', exact: true });
+	await expect(pane.getByTestId('overrides')).toHaveText(
+		'It stands over the pipeline’s stamp, and differs in Body text and the atlas.',
+	);
+	await expect(pane.getByTestId('stamp-changed')).toHaveText(
+		'The pipeline has stamped a new description since this one was set.',
+	);
+	// Pointing at a role lights the columns that play it, and dims the tables that do not.
+	await pane.locator('[data-role="search.key_fields"]').hover();
+	await expect(card(page, 'documents')).toHaveAttribute('data-dimmed', 'true');
+	await expect(card(page, 'chunks')).not.toHaveAttribute('data-dimmed', 'true');
+	// Read, a role is no control; who may change it is said in the annotator's words.
+	await expect(pane.locator('[data-role]').getByRole('button')).toHaveCount(0);
+	await expect(pane.getByTestId('describe-refusal')).toContainText('only someone who may write');
+});

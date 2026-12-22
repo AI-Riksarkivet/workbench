@@ -8,6 +8,11 @@ stated choice is never a person's to answer. A choice not answered keeps what th
 stays out, except the row table and its key, without which there is no descriptor, and the model behind a score column or
 the vectors rows are compared by, which what sampling measures records.
 
+Over a pipeline's stamp (``base``, ADR 0048) the answers change only what they answer: the suggestion is filled in from the
+stamp (`workbench.lancekit.suggestion.from_stamp`), and what the stamp declares that no choice covers is kept
+(:func:`_kept_of`), so correcting a title loses no semantic search. :func:`differing` says which roles two descriptors give
+differently, by the same paths.
+
 A descriptor's titles and details are one list each, read in every table that holds the column (`Display`): the row
 table's and the document table's are answered apart, as the form shows them, and joined in that order.
 """
@@ -16,7 +21,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from http import HTTPStatus
-from typing import Final
+from typing import Any, Final
 
 from pydantic import TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
@@ -191,8 +196,99 @@ def _require_title(row_title: ListChoice[str], document_title: ListChoice[str] |
         raise AnswerRefused(path, f"name what an item is called: {', '.join(could)} could be its title")
 
 
-def declare(suggestion: DescriptorSuggestion, answers: Answers) -> Declared:
+#: The capabilities a choice names; any other a stamp declares is kept as it is.
+_CAPABILITIES: Final = frozenset({"frames", "alignments", "diarization", "topics", "graph"})
+
+
+def _presets(declared: Declared) -> dict[str, Any]:
+    """The graph's presets, which ride beside the typed roles: the column a clip is titled by among them."""
+    presets = (declared.model_extra or {}).get("graph_presets")
+    return dict(presets) if isinstance(presets, dict) else {}
+
+
+def _kept_of(base: Declared, declared: Declared) -> Declared:
+    """``declared`` with what ``base``, the stamp it overrides, declares and no choice covers: the pattern of a document
+    key kept; the default search's name, and, while its table is still the items, its vector bindings and reranking; the
+    further searches; an atlas's colour channels; a capability the workbench offers no choice of; the graph's other
+    presets while the graph is the same; and whatever else its writer put beside the roles."""
+    identity = declared.identity
+    if identity.doc_key == base.identity.doc_key:
+        identity = identity.model_copy(update={"doc_key_pattern": base.identity.doc_key_pattern})
+    first = declared.searches[0]
+    default = base.search
+    same = next((s for s in base.searches if s.row_table == first.row_table), None)
+    if same is not None:
+        first = same.model_copy(update={"fts": first.fts, "filterable": first.filterable})
+    elif default is not None:
+        first = first.model_copy(update={"name": default.name})
+    channels = {a.name: a.channels for a in base.atlas}
+    extra = {name: value for name, value in (base.model_extra or {}).items() if name != "graph_presets"}
+    presets = _presets(declared)
+    if declared.capabilities.get("graph") and declared.capabilities.get("graph") == base.capabilities.get("graph"):
+        presets = {**{k: v for k, v in _presets(base).items() if k != "clip_title_column"}, **presets}
+    return declared.model_copy(
+        update={
+            **extra,
+            **({"graph_presets": presets} if presets else {}),
+            "identity": identity,
+            "searches": [first, *(s for s in base.searches[1:] if s is not same)],
+            "atlas": [a.model_copy(update={"channels": channels.get(a.name, [])}) for a in declared.atlas],
+            "capabilities": {**{k: v for k, v in base.capabilities.items() if k not in _CAPABILITIES}, **declared.capabilities},
+        }
+    )
+
+
+def _roles(declared: Declared) -> dict[str, object]:
+    """Each role ``declared`` gives, by the path of the choice that answers it, and ``search.other`` and ``atlas`` for what
+    no single choice does."""
+    document, search, sampling = declared.document, declared.search, declared.sampling
+    capabilities = declared.capabilities
+    scores, embeddings = (sampling.scores, sampling.embeddings) if sampling else (None, None)
+    alignments = capabilities.get("alignments")
+    return {
+        "document": None if document is None else (document.table, document.media_blob),
+        "document.kind": document and document.kind,
+        "document.mime": document and document.mime,
+        "document.thumbnail": document and document.thumbnail,
+        "document.thumbnail_mime": document and document.thumbnail_mime,
+        "document.time_base": document and document.time_base,
+        "search": search and search.row_table,
+        "search.fts": search and search.fts,
+        "search.filterable": sorted(search.filterable) if search else [],
+        "search.key_fields": declared.identity.key_fields,
+        "search.doc_key": declared.identity.doc_key,
+        "search.time": declared.time,
+        "search.body": declared.display.body,
+        "search.title": declared.display.title,
+        "search.caption": declared.display.caption,
+        "search.metadata": declared.display.metadata,
+        "search.alignments": alignments,
+        "search.other": [(s.model_dump(exclude={"fts", "filterable", "row_table"}) if s is search else s.model_dump()) for s in declared.searches],
+        "frames": capabilities.get("frames"),
+        "diarization": capabilities.get("diarization"),
+        "topics": capabilities.get("topics"),
+        "graph": capabilities.get("graph"),
+        "graph.clip_title": _presets(declared).get("clip_title_column"),
+        "atlas": declared.atlas,
+        "embeddings": None if embeddings is None else (embeddings.table, embeddings.column),
+        "embeddings.model": embeddings and embeddings.model,
+        "scores": None if scores is None else (scores.table, scores.column),
+        "scores.model": scores and scores.model,
+    }
+
+
+def differing(one: Declared, other: Declared) -> list[str]:
+    """The roles ``one`` and ``other`` give differently, by their paths. A role that brings others of its own (another
+    document table, another graph) is named alone: what hangs from it differs with it."""
+    a, b = _roles(one), _roles(other)
+    paths = [path for path in a if a[path] != b[path]]
+    swapped = {path for path in paths if path in {"document", "graph", "embeddings", "scores"}}
+    return [path for path in paths if path.partition(".")[0] not in swapped or path in swapped]
+
+
+def declare(suggestion: DescriptorSuggestion, answers: Answers, base: Declared | None = None) -> Declared:
     """The descriptor ``answers`` give ``suggestion``'s dataset; `validate_descriptor` judges it against the tables next.
+    ``base`` is the pipeline's stamp it overrides, when there is one (:func:`_kept_of`).
 
     Raises:
         AnswerRefused: An answer names no choice, answers a stated one, or picks what is not a candidate; or the row
@@ -283,4 +379,6 @@ def declare(suggestion: DescriptorSuggestion, answers: Answers) -> Declared:
         capabilities={name: target for name, target in capabilities.items() if target},
     )
     # The column a graph's clip is titled by is read from the descriptor's `graph_presets`, beside its typed roles.
-    return declared.model_copy(update={"graph_presets": {"clip_title_column": clip_title}}) if clip_title else declared
+    if clip_title:
+        declared = declared.model_copy(update={"graph_presets": {"clip_title_column": clip_title}})
+    return declared if base is None else _kept_of(base, declared)

@@ -83,6 +83,7 @@ import {
 	FILMS_ID,
 	FILMS_TABLES,
 	descriptorsDoor,
+	applying,
 	filmsDeclared,
 	viewerRecord,
 	stampedSuggestion,
@@ -2100,7 +2101,7 @@ Bun.serve({
 				source: 'lake',
 				kind: 'rask',
 				stamped: true,
-				declared_by: 'stamp',
+				declared_by: applying(who.sub, url, id, DATASETS[id].declared).by,
 				tables: heldTables(who.sub, id, DATASETS[id].tables, latest),
 				capabilities: DATASETS[id].capabilities,
 				problem: null,
@@ -2312,14 +2313,19 @@ Bun.serve({
 				return gone;
 			}
 			ok(200);
+			const applies = applying(who.sub, url, id, DATASETS[id].declared);
 			return json(
 				schemaAnswer({
 					id,
 					source: 'lake',
 					kind: 'rask',
 					tables: at(DATASETS[id].tables),
-					declared: DATASETS[id].declared,
-					declaredBy: 'stamp',
+					declared: applies.declared,
+					declaredBy: applies.by,
+					setBy: applies.record?.set_by,
+					setAt: applies.record?.set_at,
+					stamped: true,
+					overrides: applies.record ? { differs: applies.differs, changed: false } : null,
 				}),
 			);
 		}
@@ -2336,7 +2342,14 @@ Bun.serve({
 				return json({ detail: `unknown dataset ${id}` }, 404);
 			}
 			ok(200);
-			return json(stampedSuggestion(id, DATASETS[id].declared));
+			return json(
+				stampedSuggestion(
+					id,
+					DATASETS[id].declared,
+					DATASETS[id].tables,
+					viewerRecord(who.sub, url, id),
+				),
+			);
 		}
 		const descriptor = /^\/api\/datasets\/([^/]+)\/descriptor$/.exec(url.pathname);
 		if (descriptor && req.method === 'GET') {
@@ -2372,7 +2385,11 @@ Bun.serve({
 							]),
 						)
 					: heldTables(who.sub, id, DATASETS[id].tables, latest);
-			return json({ id, tables, declared: DATASETS[id].declared });
+			return json({
+				id,
+				tables,
+				declared: applying(who.sub, url, id, DATASETS[id].declared).declared,
+			});
 		}
 		if (url.pathname === '/api/signed-media' && req.method === 'POST') {
 			if (faultOf(who.sub, url.pathname) === 'fail') {
@@ -3161,7 +3178,7 @@ Bun.serve({
 				req,
 				url,
 				{ sub: who.sub, name: who.name },
-				(dataset) => isDataset(dataset),
+				(dataset) => (isDataset(dataset) ? DATASETS[dataset].declared : null),
 				ok,
 			);
 			if (described) return described;

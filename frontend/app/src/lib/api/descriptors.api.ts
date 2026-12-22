@@ -157,8 +157,7 @@ const Answers = v.record(v.string(), AnswerValue);
 export type Answers = v.InferOutput<typeof Answers>;
 
 /** Who declared a dataset's descriptor (`workbench.lancekit.descriptor.DeclaredBy`). */
-export const DeclaredBy = v.picklist(['file', 'stamp', 'person']);
-export type DeclaredBy = v.InferOutput<typeof DeclaredBy>;
+const DeclaredBy = v.picklist(['file', 'stamp', 'person']);
 
 export const SuggestionSchema = v.object({
 	dataset: v.string(),

@@ -60,7 +60,7 @@
 </script>
 
 {#if marks.length > 0}
-	<span class="flex shrink-0 items-center gap-1">
+	<span class="relative flex shrink-0 items-center gap-1">
 		{#each marks as mark (mark.id)}
 			<Tooltip.Root>
 				<Tooltip.Trigger tabindex={-1}>

@@ -8,8 +8,10 @@ import {
 	columnsAnswer,
 	describeForm,
 	labelAnswer,
+	offersAt,
 	optionAnswer,
 	requestBody,
+	take,
 } from './form.ts';
 
 // The owner's video corpus in miniature, as the viewer suggests it
@@ -120,37 +122,42 @@ const paths = (fields: { path: string }[]): string[] => fields.map((f) => f.path
 describe('the describe form', () => {
 	it('groups what is asked, what is suggested and what the tables state, and counts what is required', () => {
 		const form = describeForm(FILMS, {});
-		expect(paths(form.asked)).toEqual([
+		const of = (state: string) =>
+			form.fields.filter((f) => f.state === state && f.kind !== 'fact').map((f) => f.path);
+		expect(of('asked')).toEqual([
 			'document.time_base',
 			'document.title',
 			'document.metadata',
 			'search',
+			'graph.clip_title',
 			'embeddings',
 			'vectors.chunks.text_embedding.model',
 			'scores',
 		]);
-		expect(paths(form.suggested)).toEqual([
+		expect(of('suggested')).toEqual([
 			'document',
 			'document.kind',
 			'document.mime',
 			'document.thumbnail',
 			'document.thumbnail_mime',
-		]);
-		expect(paths(form.stated)).toEqual(['vectors.chunks.text_embedding', 'atlas.atlas']);
-		// What else the tables hold is a group of its own, whatever each one's state.
-		expect(paths(form.capabilities)).toEqual([
 			'frames',
+			'graph',
+		]);
+		expect(paths(form.fields.filter((f) => f.kind === 'fact' && f.state === 'stated'))).toEqual([
+			'vectors.chunks.text_embedding',
+			'atlas.atlas',
+		]);
+		expect(paths(form.fields.filter((f) => f.state === 'absent'))).toEqual([
 			'diarization',
 			'topics',
-			'graph',
-			'graph.clip_title',
 		]);
 		// No title is named though a column could be one: the door refuses that, naming the columns, so the form does.
+		// Each leads to the role that answers it.
 		expect(form.missing).toEqual([
-			'The table whose rows are the items',
-			'A title (namn could be one)',
+			{ path: 'search', title: 'Table of items' },
+			{ path: 'document.title', title: 'A title (namn could be one)' },
 		]);
-		expect(form.suggested[0]).toMatchObject({
+		expect(form.fields[0]).toMatchObject({
 			value: 'documents.media_blob',
 			reason: 'The one column of blobs outside the frames.',
 			options: [
@@ -161,7 +168,7 @@ describe('the describe form', () => {
 	});
 
 	it('asks a film or a recording for its rate from the int32 column pairs, says a pipeline must add one where there are none, and asks a picture nothing', () => {
-		const rate = describeForm(FILMS, {}).asked.find((f) => f.path === 'document.time_base')!;
+		const rate = describeForm(FILMS, {}).fields.find((f) => f.path === 'document.time_base')!;
 		expect(rate).toMatchObject({
 			options: [
 				{ value: '["rate_n","rate_d"]', label: 'rate_n / rate_d' },
@@ -177,18 +184,18 @@ describe('the describe form', () => {
 			...FILMS,
 			document: { ...FILMS.document, value: { ...document, time_base: ABSENT } },
 		};
-		expect(describeForm(v.parse(SuggestionSchema, none), {}).stated).toContainEqual(
+		expect(describeForm(v.parse(SuggestionSchema, none), {}).fields).toContainEqual(
 			expect.objectContaining({ path: 'document.time_base', kind: 'fact', text: NO_TIME_BASE }),
 		);
 		const picture = describeForm(FILMS, answer({}, 'document.kind', 'image'));
-		expect(paths([...picture.asked, ...picture.stated])).not.toContain('document.time_base');
+		expect(paths(picture.fields)).not.toContain('document.time_base');
 	});
 
 	it('swaps in the dependent roles of the row table chosen, dropping what the other one was answered', () => {
 		let answers = answer({}, 'search', 'chunks');
 		answers = answer(answers, 'search.key_fields', ['doc_id', 'chunk_id']);
 		const chunks = describeForm(FILMS, answers);
-		expect(chunks.suggested.find((f) => f.path === 'search.filterable')).toMatchObject({
+		expect(chunks.fields.find((f) => f.path === 'search.filterable')).toMatchObject({
 			value: ['doc_id', 'doc_topic'],
 			options: [
 				{ value: 'doc_id' },
@@ -197,25 +204,25 @@ describe('the describe form', () => {
 				{ value: 'doc_topic' },
 			],
 		});
-		expect(chunks.suggested.find((f) => f.path === 'search.time')).toMatchObject({
+		expect(chunks.fields.find((f) => f.path === 'search.time')).toMatchObject({
 			value: '["start","end"]',
 			options: [{ label: 'start – end' }, { value: LEAVE_OUT }],
 		});
-		expect(chunks.missing).toEqual(['A title (namn, doc_topic could be one)']);
+		expect(chunks.missing.map((m) => m.title)).toEqual(['A title (namn, doc_topic could be one)']);
 		answers = answer(answers, 'search.title', ['namn']);
 		expect(describeForm(FILMS, answers).missing).toEqual([]);
 
 		answers = answer(answers, 'search', 'chunk_frames');
 		expect(answers).toEqual({ search: 'chunk_frames' });
 		const frames = describeForm(FILMS, answers);
-		expect(frames.suggested.find((f) => f.path === 'search.body')).toMatchObject({
+		expect(frames.fields.find((f) => f.path === 'search.body')).toMatchObject({
 			value: 'caption',
 		});
-		expect(frames.stated.find((f) => f.path === 'search.time')).toMatchObject({
+		expect(frames.fields.find((f) => f.path === 'search.time')).toMatchObject({
 			state: 'absent',
 			text: 'Nothing in the tables fits',
 		});
-		expect(frames.missing).toEqual(['A row’s key', 'A title (namn could be one)']);
+		expect(frames.missing.map((m) => m.title)).toEqual(['Item key', 'A title (namn could be one)']);
 	});
 
 	it('a score column chosen requires its model, and leaving it out again drops both', () => {
@@ -224,8 +231,10 @@ describe('the describe form', () => {
 			'scores',
 			'chunks.score',
 		);
-		expect(paths(describeForm(FILMS, chosen).asked)).toContain('scores.model');
-		expect(describeForm(FILMS, chosen).missing).toEqual(['Model behind chunks.score']);
+		expect(paths(describeForm(FILMS, chosen).fields)).toContain('scores.model');
+		expect(describeForm(FILMS, chosen).missing.map((m) => m.title)).toEqual([
+			'Model behind chunks.score',
+		]);
 		const left = answer({ ...chosen, 'scores.model': 'scorer-2' }, 'scores', null);
 		expect(left).toEqual({
 			search: 'chunks',
@@ -239,15 +248,17 @@ describe('the describe form', () => {
 		// leaves nothing out on its own.
 		const saved = { ...left, embeddings: 'chunks.text_embedding' };
 		const form = describeForm(FILMS, saved);
-		expect(form.missing).toEqual(['Model behind chunks.text_embedding']);
-		expect(form.asked.find((f) => f.path === 'vectors.chunks.text_embedding.model')).toMatchObject({
-			required: true,
-			note: expect.stringContaining('records the model that made them'),
-		});
+		expect(form.missing.map((m) => m.title)).toEqual(['Model behind chunks.text_embedding']);
+		expect(form.fields.find((f) => f.path === 'vectors.chunks.text_embedding.model')).toMatchObject(
+			{
+				required: true,
+				note: expect.stringContaining('records the model that made them'),
+			},
+		);
 		expect(requestBody(FILMS, saved).answers.embeddings).toBe('chunks.text_embedding');
 		const named = { ...saved, 'vectors.chunks.text_embedding.model': 'text-encoder-1' };
 		expect(
-			describeForm(FILMS, named).asked.find(
+			describeForm(FILMS, named).fields.find(
 				(f) => f.path === 'vectors.chunks.text_embedding.model',
 			),
 		).toMatchObject({ value: 'text-encoder-1', note: null });
@@ -255,7 +266,7 @@ describe('the describe form', () => {
 
 	it('sends only the answers to the choices shown, in the door’s shapes', () => {
 		let answers = answer({}, 'search', 'chunks');
-		const of = (path: string) => describeForm(FILMS, answers).asked.find((f) => f.path === path)!;
+		const of = (path: string) => describeForm(FILMS, answers).fields.find((f) => f.path === path)!;
 		answers = answer(answers, 'search.key_fields', ['doc_id', 'chunk_id']);
 		answers = answer(
 			answers,
@@ -265,7 +276,7 @@ describe('the describe form', () => {
 		answers = answer(answers, 'embeddings', 'chunks.text_embedding');
 		answers = answer(answers, 'vectors.chunks.text_embedding.model', '  text-encoder-1 ');
 		answers = answer(answers, 'scores.model', '');
-		const time = describeForm(FILMS, answers).suggested.find((f) => f.path === 'search.time')!;
+		const time = describeForm(FILMS, answers).fields.find((f) => f.path === 'search.time')!;
 		answers = answer(
 			answers,
 			'search.time',
@@ -288,6 +299,36 @@ describe('the describe form', () => {
 		});
 	});
 
+	it('offers a column every role it could play and takes or gives up one, as answering the role does', () => {
+		let answers = answer({}, 'search', 'chunks');
+		const at = (column: string | null, table = 'chunks') =>
+			offersAt(describeForm(FILMS, answers), table, column).map((o) => [o.field.path, o.on]);
+		expect(at('doc_topic')).toEqual([
+			['search.filterable', true],
+			['search.title', false],
+			['search.caption', false],
+			['search.metadata', false],
+		]);
+		expect(at(null)).toEqual([['search', true]]);
+		const offer = (column: string, path: string) =>
+			offersAt(describeForm(FILMS, answers), 'chunks', column).find((o) => o.field.path === path)!;
+
+		answers = take(answers, offer('doc_topic', 'search.filterable'));
+		answers = take(answers, offer('namn', 'search.title'));
+		answers = take(answers, offer('start', 'search.time'));
+
+		expect(answers).toEqual({
+			search: 'chunks',
+			'search.filterable': ['doc_id'],
+			'search.title': ['namn'],
+			// Held, it is left out.
+			'search.time': null,
+		});
+		// The items' table is required: it is given up only for another.
+		const rows = offersAt(describeForm(FILMS, answers), 'chunks', null)[0]!;
+		expect(take(answers, rows)).toBe(answers);
+	});
+
 	it('pre-fills an edit from the answers a person saved, the labels they gave kept', () => {
 		const saved = {
 			search: 'chunks',
@@ -295,7 +336,7 @@ describe('the describe form', () => {
 			'search.metadata': [{ field: 'doc_topic', label: 'Topic' }],
 		};
 		const form = describeForm({ ...FILMS, declared_by: 'person', answers: saved }, saved);
-		const metadata = form.asked.find((f) => f.path === 'search.metadata')!;
+		const metadata = form.fields.find((f) => f.path === 'search.metadata')!;
 		expect(metadata).toMatchObject({ value: ['doc_topic'] });
 		expect(columnsAnswer(metadata, ['doc_topic', 'namn'])).toEqual([
 			{ field: 'doc_topic', label: 'Topic' },

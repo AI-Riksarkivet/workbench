@@ -9,6 +9,9 @@
 	import { Button } from '@ui-kit/core/button';
 	import * as Tooltip from '@ui-kit/core/tooltip';
 	import type { DatasetSchema } from '#lib/api/datasets.api.ts';
+	import { placed, type Picking } from '#lib/describe/picking.ts';
+	import type { Place } from '#lib/describe/form.ts';
+	import UsePicker from '#lib/describe/UsePicker.svelte';
 	import { counted } from '#lib/dock/panel-footer.ts';
 	import { FOLD, INDEX_LINES, PART, type CardPlan } from './diagram.ts';
 	import FieldMarks from './FieldMarks.svelte';
@@ -30,6 +33,9 @@
 		plan,
 		lit,
 		dimmed,
+		on,
+		could,
+		picking,
 		unfolded,
 		onfold,
 		onopen,
@@ -40,6 +46,12 @@
 		/** The fields of this card a lit connection joins. */
 		lit: ReadonlySet<string>;
 		dimmed: boolean;
+		/** The card itself is lit: a connection joins it, or the role pointed at sits on it. */
+		on: boolean;
+		/** Where the role pointed at could sit. */
+		could: readonly Place[];
+		/** Gives a role to the table or a field of it, while the description is being edited. */
+		picking: Picking | null;
 		unfolded: boolean;
 		onfold: () => void;
 		onopen: () => void;
@@ -65,7 +77,7 @@
 	class={[
 		'bg-card @container absolute flex flex-col overflow-hidden border transition-colors duration-(--duration-fast) [&>*]:transition-opacity [&>*]:duration-(--duration-fast)',
 		suggested && 'border-dashed',
-		lit.size > 0 ? 'border-primary' : 'border-border-strong',
+		on ? 'border-primary' : 'border-border-strong',
 		dimmed && '[&>*]:opacity-35',
 	]}
 	style:left="{plan.x}px"
@@ -95,9 +107,29 @@
 				<OpenRows table={table.name} {opens} {onopen} />
 			</div>
 			<p class="text-muted-foreground flex items-center gap-2 pr-1 text-[11px]">
-				<span class="min-w-0 flex-1 truncate" title={roles.join(', ') || undefined}
-					>{roles.length === 0 ? 'No role' : roles.join(', ')}{suggested ? ', suggested' : ''}</span
-				>
+				{#snippet role()}
+					<span class="min-w-0 flex-1 truncate text-left" title={roles.join(', ') || undefined}
+						>{roles.length === 0 ? 'No role' : roles.join(', ')}{suggested
+							? ', suggested'
+							: ''}</span
+					>
+				{/snippet}
+				{#if picking && picking.offers(table.name, null).length > 0}
+					<UsePicker
+						{picking}
+						table={table.name}
+						class={[
+							'text-foreground hover:bg-accent focus-visible:ring-ring -ml-1 flex min-w-0 flex-1 items-center gap-1 border px-1 outline-none focus-visible:ring-2',
+							!placed(could, table.name, null)
+								? 'border-transparent'
+								: ['border-primary', !on && 'border-dashed'],
+						]}
+					>
+						{@render role()}<ChevronDown class="size-3 shrink-0" aria-hidden="true" />
+					</UsePicker>
+				{:else}
+					{@render role()}
+				{/if}
 				<span class="shrink-0 tabular-nums">{counted(table.row_count, 'row')}</span>
 			</p>
 		</div>
@@ -112,15 +144,30 @@
 			<li
 				data-schema-field={field.name}
 				class={[
-					'flex items-center gap-1.5 px-2 text-xs transition-colors duration-(--duration-fast)',
+					'relative flex items-center gap-1.5 px-2 text-xs transition-colors duration-(--duration-fast)',
 					lit.has(field.name) && 'bg-secondary',
 				]}
+				data-could={placed(could, table.name, field.name) || undefined}
 				style:height="{PART.row}px"
 				title={uses.length > 0 ? `${field.name}: ${uses.join(', ').toLowerCase()}` : field.name}
 			>
+				{#if picking}
+					<UsePicker
+						{picking}
+						table={table.name}
+						column={field.name}
+						class={[
+							'hover:bg-accent focus-visible:ring-ring absolute inset-0 outline-none focus-visible:ring-2 focus-visible:ring-inset',
+							placed(could, table.name, field.name) &&
+								(lit.has(field.name)
+									? 'border-primary border'
+									: 'border-primary border border-dashed'),
+						]}
+					/>
+				{/if}
 				<span
 					class={[
-						'min-w-0 truncate',
+						'pointer-events-none relative min-w-0 truncate',
 						uses.length > 0 || joined(field.name) ? 'text-foreground' : 'text-muted-foreground',
 					]}>{field.name}</span
 				>
@@ -128,12 +175,12 @@
 				{#if said}
 					<!-- What the description uses it for, where the card is wide enough to say it. -->
 					<span
-						class="text-muted-foreground hidden min-w-0 flex-1 truncate text-right text-[11px] @[17rem]:block"
+						class="text-muted-foreground pointer-events-none relative hidden min-w-0 flex-1 truncate text-right text-[11px] @[17rem]:block"
 						>{said}</span
 					>
 				{/if}
 				<span
-					class="text-muted-foreground ml-auto max-w-[55%] shrink-0 truncate pl-1 text-right font-mono text-[10px] @[17rem]:w-20"
+					class="text-muted-foreground relative ml-auto max-w-[55%] shrink-0 truncate pl-1 text-right font-mono text-[10px] @[17rem]:w-20"
 					title="{field.arrow_type}{field.nullable ? '' : ', never null'}">{typeText(field)}</span
 				>
 			</li>

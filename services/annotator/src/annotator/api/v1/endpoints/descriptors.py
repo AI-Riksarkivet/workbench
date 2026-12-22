@@ -15,7 +15,10 @@ Who may write:
   (:func:`workbench_lets_describe`); with authorization off, which the settings allow only with sign-in off, everyone;
 - a lakehouse's directory stand-in, read as nobody, which runs only with sign-in off: everyone.
 
-A dataset git's file or its writer's stamp declares is answered 409: those are used, and a person's would never be.
+Over a dataset its pipeline stamped, a person's description overrides the stamp (ADR 0048), by the same rule of who may:
+it starts from the stamp's roles, keeps what no choice covers, and clearing it brings the stamp back; the stamp stays on its
+tables, and nothing is written to a source. A dataset git's file declares is answered 409: that is used, and a person's
+would never be.
 """
 
 from __future__ import annotations
@@ -45,7 +48,7 @@ from workbench.governed.fga import Authorizer
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.catalog import CALL_TIMEOUT_S
 from workbench.lancekit.declaring import AnswerRefused, declare
-from workbench.lancekit.descriptor import Declared, DeclaredBy, validate_descriptor
+from workbench.lancekit.descriptor import Declared, DeclaredBy, stamp_digest, validate_descriptor
 from workbench.lancekit.registry import DatasetHandle
 from workbench.lancekit.suggestion import Answers
 from workbench.media.deps import StateDep
@@ -167,11 +170,9 @@ async def require_write(
 
 
 def _given_by(handle: DatasetHandle) -> str | None:
-    """Why a person's descriptor would never be used here: git's file or the pipeline's stamp describes the dataset."""
+    """Why a person's descriptor would never be used here: git's file describes the dataset."""
     if handle.descriptor.declared_by is DeclaredBy.FILE:
         return f"dataset {handle.id!r} is described by the deployment's descriptor file, which is used: a person's descriptor would never be"
-    if handle.descriptor.declared_by is DeclaredBy.STAMP:
-        return f"dataset {handle.id!r} is described by the pipeline's stamp, which is used: a person's descriptor would never be"
     return None
 
 
@@ -320,7 +321,7 @@ async def set_descriptor(
     authz: AuthorizerDep,
 ) -> RecordView:
     """Set ``dataset``'s descriptor from the caller's answers: 403 or 404 as a read of the dataset answers it, 409 for one
-    a file or a stamp describes; 422 for an answer the suggestion does not take (naming its choice) or a descriptor the
+    the deployment's file describes; 422 for an answer the suggestion does not take (naming its choice) or a descriptor the
     tables do not hold; 403 when they may not write a table the new one names, judged first as if no record stood; then
     409 when a record they may not see stands in the way, or the record changed while they set it (one answer for
     both); and 403 when they may not write a table the record it replaces names and that still exists
@@ -330,7 +331,7 @@ async def set_descriptor(
     # Judged first exactly as if no record stood (422, then 403 on the new descriptor's own tables), so the answer to a
     # caller who may not save says nothing of a record they may not see; only then does the record in the way count.
     suggestion = await run_in_threadpool(descriptor_suggestion, handle)
-    declared = declare(suggestion, payload.answers)
+    declared = declare(suggestion, payload.answers, handle.descriptor.stamp)
     if problems := validate_descriptor(declared, handle.descriptor.tables):
         raise AnswerRefused("descriptor", "the tables do not hold what it names: " + "; ".join(problems))
     await require_write(authz, handle.source, write_scope(handle, None, declared), caller, subject)
@@ -341,7 +342,13 @@ async def set_descriptor(
     tables = sorted(declared.tables_named())
     identities = await run_in_threadpool(lambda: {table: handle.table_identity(table) for table in tables})
     record = PersonDescriptor.model_construct(
-        dataset=handle.id, source=handle.source.name, answers=payload.answers, declared=declared, tables=identities, set_by=subject
+        dataset=handle.id,
+        source=handle.source.name,
+        answers=payload.answers,
+        declared=declared,
+        tables=identities,
+        stamp=stamp_digest(handle.descriptor.stamp),
+        set_by=subject,
     )
     # Kept only if the record is still the one the checks above judged: a save racing another is refused, never applied
     # on a stale read.
@@ -366,7 +373,8 @@ def _changed(handle: DatasetHandle) -> ConflictError:
 
 @router.delete("/{dataset}")
 async def clear_descriptor(dataset: DatasetPath, caller: CallerDep, state: StateDep, store: StoreDep, subject: CurrentSubject, authz: AuthorizerDep) -> Cleared:
-    """Clear the descriptor a person set on ``dataset``, after which it is a plain table again: its setter may, whatever
+    """Clear the descriptor a person set on ``dataset``, after which its pipeline's stamp applies again, or it is a plain
+    table: its setter may, whatever
     its tables' state; anyone else when it applies to them, or is dead, and they may write every table it names that
     still exists (403 otherwise); 404 when none applies to the caller's read of it, and 409 when it changed meanwhile.
     The answer's revision is what the dataset's reads name after it."""

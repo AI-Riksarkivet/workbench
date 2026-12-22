@@ -9,7 +9,7 @@ fields' metadata), each index with its columns (the index section) and the rows 
 fragment bitmaps against the fragments' row and deletion counts), the fragments and the rows deleted.
 
 The roles and connections are those of the description that applies (the deployment's file, the pipeline's stamp, or a
-person's record, in the registry's order): which table holds the documents and which the items, which column of each
+person's record, by `workbench.lancekit.registry.applying`): which table holds the documents and which the items, which column of each
 plays what, and which columns of one table name rows of another (a row's document key, a role table's key of an item,
 a graph's entity and clip ids, as the capabilities' contracts name them, `workbench.lancekit.capability_tables`). A
 dataset with no description it can use answers the suggestion's (`workbench.lancekit.suggestion.suggest`), each marked
@@ -31,7 +31,8 @@ from typing import Final
 from pydantic import AwareDatetime, BaseModel, Field
 
 from workbench.lancekit import capability_tables as contract
-from workbench.lancekit.descriptor import DatasetDescriptor, Declared, DeclaredBy
+from workbench.lancekit.declaring import differing
+from workbench.lancekit.descriptor import DatasetDescriptor, Declared, DeclaredBy, stamp_digest
 from workbench.lancekit.introspect import ColumnInfo, IndexInfo, TableInfo
 from workbench.lancekit.keys import FRAME_INDEX_COLUMN
 from workbench.lancekit.read_at import MOST_TABLES
@@ -127,6 +128,17 @@ class SchemaTable(BaseModel):
     roles: list[Played] = Field(default_factory=list)
 
 
+class Overrides(BaseModel):
+    """How a person's description stands to the pipeline's stamp it overrides (ADR 0048)."""
+
+    #: The roles the two give differently, by the paths the description form answers them by
+    #: (`workbench.lancekit.declaring.differing`).
+    differs: list[str]
+    #: Whether the pipeline stamped the dataset anew since the description was set: its stamp declares other than the one
+    #: the record kept the digest of. A table merely written since is no new stamp.
+    changed: bool
+
+
 class Description(BaseModel):
     """Which description gave the roles and connections, and who set it."""
 
@@ -135,7 +147,13 @@ class Description(BaseModel):
     #: The person who set it, as their principal (``<idp>~<subject>``), and when: a person's record alone names them.
     set_by: str | None = None
     set_at: datetime | None = None
-    #: Why a description the dataset carries could not be used.
+    #: What of the pipeline's stamp a person's description overrides, where one stands.
+    overrides: Overrides | None = None
+    #: Whether the pipeline stamped a description the tables hold, whichever applies.
+    stamped: bool = False
+    #: The descriptions people set could not be read just now: one may stand that is not the one applied.
+    unchecked: bool = False
+    #: Why a description the dataset carries, or one a person set, could not be used.
     problem: str | None = None
     #: The roles and connections are the suggestion's: no description applies.
     suggested: bool = False
@@ -376,6 +394,12 @@ def _table(info: TableInfo, roles: list[Played]) -> SchemaTable:
     )
 
 
+def _overrides(descriptor: DatasetDescriptor) -> Overrides | None:
+    if descriptor.declared_by is not DeclaredBy.PERSON or descriptor.declared is None or descriptor.stamp is None:
+        return None
+    return Overrides(differs=differing(descriptor.declared, descriptor.stamp), changed=descriptor.person_stamp != stamp_digest(descriptor.stamp))
+
+
 def dataset_schema(descriptor: DatasetDescriptor) -> DatasetSchema:
     """``descriptor``'s tables and how they connect: the roles and connections of its description, or of the suggestion
     made from its tables where none applies; every table it holds, at most :data:`TABLES` in full, those with a role or a
@@ -397,7 +421,10 @@ def dataset_schema(descriptor: DatasetDescriptor) -> DatasetSchema:
             declared_by=descriptor.declared_by,
             set_by=descriptor.person_set_by,
             set_at=descriptor.person_set_at,
-            problem=descriptor.problem,
+            overrides=_overrides(descriptor),
+            stamped=descriptor.stamp is not None,
+            unchecked=descriptor.person_unchecked,
+            problem=descriptor.problem or descriptor.person_problem,
             suggested=descriptor.declared is None,
         ),
         tables=[_table(tables[name], layout.roles.get(name, [])) for name in ordered[:TABLES]],

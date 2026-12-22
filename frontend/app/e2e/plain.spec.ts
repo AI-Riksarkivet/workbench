@@ -337,32 +337,41 @@ async function description(page: Page): Promise<Locator> {
 	return page.getByRole('dialog', { name: 'Description' });
 }
 
-/** The dock's menu, which opens the panels and the dataset's description. */
+/** The dock's menu, which opens the panels. */
 async function datasetMenu(page: Page): Promise<Locator> {
 	await page.getByRole('button', { name: 'Open a panel' }).first().click();
 	return page.getByRole('menu');
 }
 
+/** The description being edited, beside the tables in the Schema panel. */
+const editor = (page: Page): Locator =>
+	page.getByRole('region', { name: 'Edit the description', exact: true });
+const role = (within: Locator, path: string): Locator => within.locator(`[data-role="${path}"]`);
+/** Open a role of the description being edited, and answer its choices. */
+async function openRole(within: Locator, path: string): Promise<Locator> {
+	const row = role(within, path);
+	const head = row.locator('button[aria-expanded]');
+	if ((await head.getAttribute('aria-expanded')) !== 'true') await head.click();
+	return row.getByRole('group').first();
+}
+
+/** Start describing from the status bar. */
+async function describeFrom(page: Page): Promise<Locator> {
+	await statusBar(page).getByRole('button', { name: 'Describe', exact: true }).click();
+	await expect(role(editor(page), 'search')).toBeVisible();
+	return editor(page);
+}
+
 /** Answer what the films ask: the chunks are the items, keyed by document and chunk, a document is called by its
  *  `namn`, and the score column is a model's confidence, named with its model. */
-async function answerFilms(dialog: Locator): Promise<void> {
-	const asked = dialog.getByRole('region', { name: 'Asked: choose these' });
-	await asked
-		.getByRole('group', { name: 'A document’s title' })
-		.getByRole('checkbox', { name: 'namn' })
-		.click();
-	await asked
-		.getByRole('group', { name: /The table whose rows are the items/ })
-		.getByText('chunks', { exact: true })
-		.click();
-	const key = asked.getByRole('group', { name: /A row’s key/ });
+async function answerFilms(pane: Locator): Promise<void> {
+	await (await openRole(pane, 'document.title')).getByRole('checkbox', { name: 'namn' }).click();
+	await (await openRole(pane, 'search')).getByText('chunks', { exact: true }).click();
+	const key = await openRole(pane, 'search.key_fields');
 	await key.getByRole('checkbox', { name: 'doc_id' }).click();
 	await key.getByRole('checkbox', { name: 'chunk_id' }).click();
-	await asked
-		.getByRole('group', { name: /A model’s confidence/ })
-		.getByText('chunks.score', { exact: true })
-		.click();
-	await asked.getByLabel(/Model behind chunks\.score/).fill('scorer-2');
+	await (await openRole(pane, 'scores')).getByText('chunks.score', { exact: true }).click();
+	await (await openRole(pane, 'scores.model')).getByRole('textbox').fill('scorer-2');
 }
 
 test('a candidate naming a table the reader may not write is shown unavailable, and the save leaves it out', async ({
@@ -371,19 +380,15 @@ test('a candidate naming a table the reader may not write is shown unavailable, 
 }) => {
 	await signIn(context, person('Partial'));
 	await page.goto(FILMS);
-	const menu = await datasetMenu(page);
-	await menu.getByRole('menuitem', { name: 'Describe this dataset' }).click();
-	const dialog = page.getByRole('dialog', { name: 'Describe this dataset' });
+	const dialog = await describeFrom(page);
 
-	const rows = dialog.getByRole('list', {
-		name: 'The table whose rows are the items: not available to you',
-	});
-	await expect(rows.getByRole('listitem')).toHaveText(
-		'chunk_frames · You may not write chunk_frames, which it would name.',
-	);
+	const refusedTo = 'Not available to you';
 	await expect(
-		dialog.getByRole('list', { name: 'Frames: not available to you' }).getByRole('listitem'),
-	).toHaveText('chunk_frames.frame_blob · You may not write chunk_frames, which it would name.');
+		(await openRole(dialog, 'search')).getByRole('list', { name: refusedTo }).getByRole('listitem'),
+	).toHaveText('chunk_frames You may not write chunk_frames, which it would name.');
+	await expect(
+		(await openRole(dialog, 'frames')).getByRole('list', { name: refusedTo }).getByRole('listitem'),
+	).toHaveText('chunk_frames.frame_blob You may not write chunk_frames, which it would name.');
 	await answerFilms(dialog);
 	await dialog.getByRole('button', { name: 'Save description' }).click();
 
@@ -406,14 +411,20 @@ test('a description naming a table that no longer exists is offered to be descri
 	await expect(bar).toContainText(
 		'The description Ada set names a table that no longer exists, so it applies to nobody',
 	);
-	page.once('dialog', (confirm) => void confirm.accept());
-	await bar.getByRole('button', { name: 'Clear', exact: true }).click();
+	await bar.getByRole('button', { name: 'Show in Schema' }).click();
+	const pane = page.getByRole('region', { name: 'Description', exact: true });
+	await expect(pane).toContainText('The one Ada set names a table that is no longer there');
+	await pane.getByRole('button', { name: 'Clear', exact: true }).click();
+	const asked = page.getByRole('alertdialog', { name: 'Clear the description?' });
+	// The careful answer has the focus.
+	await expect(asked.getByRole('button', { name: 'Cancel' })).toBeFocused();
+	await asked.getByRole('button', { name: 'Clear', exact: true }).click();
 
 	await expect(statusBar(page)).toContainText('Plain table: not described');
 	await expect(
 		statusBar(page).getByRole('button', { name: 'Describe', exact: true }),
 	).toBeVisible();
-	await expect(bar).not.toContainText('no longer exists');
+	await expect(pane).toContainText('Nothing describes this dataset');
 });
 
 test('a dataset described on its page goes on reading the versions its page opened at', async ({
@@ -429,9 +440,7 @@ test('a dataset described on its page goes on reading the versions its page open
 	const who = person('Olga');
 	await signIn(context, who);
 	await page.goto(FILMS);
-	const menu = await datasetMenu(page);
-	await menu.getByRole('menuitem', { name: 'Describe this dataset' }).click();
-	const dialog = page.getByRole('dialog', { name: 'Describe this dataset' });
+	const dialog = await describeFrom(page);
 	await answerFilms(dialog);
 	await dialog.getByRole('button', { name: 'Save description' }).click();
 	await expect(dialog).toBeHidden();
@@ -468,50 +477,41 @@ test('a writer describes a plain dataset by answering what is asked, and it is e
 	await expect(send).toHaveAccessibleDescription(
 		'Describe this dataset first: its rows have no identity yet.',
 	);
-	const menu = await datasetMenu(page);
-	await menu.getByRole('menuitem', { name: 'Describe this dataset' }).click();
-
-	const dialog = page.getByRole('dialog', { name: 'Describe this dataset' });
+	const dialog = await describeFrom(page);
 	const save = dialog.getByRole('button', { name: 'Save description' });
 	await expect(save).toBeDisabled();
 	// A title is required where a column could be one, as the door refuses a description naming none.
 	await expect(save).toHaveAccessibleDescription(
-		'2 required choices left: The table whose rows are the items, A title (namn could be one)',
+		/^2 answers left before it can be saved\s*Table of items\s*A title \(namn could be one\)$/,
 	);
-	// Suggested: filled in, with why; read from the tables: closed until opened, never asked.
-	const suggested = dialog.getByRole('region', { name: /^Suggested/ });
+	// What is left leads to where it is answered.
+	await dialog.getByRole('button', { name: 'A title (namn could be one)' }).click();
+	await expect(role(dialog, 'document.title').locator('button[aria-expanded]')).toBeFocused();
 	await expect(
-		suggested.getByRole('group', { name: 'Kind of media' }).getByRole('radio', { name: 'video' }),
-	).toBeChecked();
-	await expect(suggested).toContainText(
+		role(dialog, 'document.title').getByRole('checkbox', { name: 'namn' }),
+	).toBeVisible();
+	// Suggested: filled in and dashed, with why once opened; what the tables state is said, never asked.
+	await expect(role(dialog, 'document.kind')).toHaveAttribute('data-suggested', 'true');
+	const kind = await openRole(dialog, 'document.kind');
+	await expect(kind.getByRole('radio', { name: 'video' })).toBeChecked();
+	await expect(kind).toContainText(
 		'The media types read from a sample of the rows name this kind.',
 	);
 	// The films' frame rate, the one pair of int32 columns named as a time base, filled in for the person to confirm.
-	await expect(
-		suggested
-			.getByRole('group', { name: 'Frame or sample rate' })
-			.getByRole('radio', { name: 'frame_num / frame_den' }),
-	).toBeChecked();
-	const stated = dialog.locator('details');
-	await expect(stated).not.toHaveAttribute('open');
-	await stated.locator('summary').click();
-	await expect(stated).toContainText('chunks.text_embedding');
+	await expect(role(dialog, 'document.time_base')).toContainText('frame_num / frame_den');
+	await role(dialog, 'document.time_base')
+		.getByRole('button', { name: /^Confirm/ })
+		.click();
+	await expect(role(dialog, 'document.time_base')).not.toHaveAttribute('data-suggested');
+	const stated = role(dialog, 'vectors.chunks.text_embedding');
 	await expect(stated).toContainText('2 numbers, compared by cosine, embedding text');
+	await expect(stated.getByRole('button')).toHaveCount(0);
 
 	await answerFilms(dialog);
-	// The row table chosen swaps in its own roles: its full-text index stated, its span and its indexed filter columns
-	// suggested.
-	await expect(
-		suggested
-			.getByRole('group', { name: 'Filter columns' })
-			.getByRole('checkbox', { name: 'doc_topic' }),
-	).toBeChecked();
-	await expect(
-		suggested
-			.getByRole('group', { name: 'Start and end' })
-			.getByRole('radio', { name: 'start – end' }),
-	).toBeChecked();
-	await expect(save).toHaveAccessibleDescription('Every required choice is answered.');
+	// The row table chosen swaps in its own roles: its span and its indexed filter columns suggested.
+	await expect(role(dialog, 'search.filterable')).toContainText('doc_id, doc_topic');
+	await expect(role(dialog, 'search.time')).toContainText('start – end');
+	await expect(save).toHaveAccessibleDescription(/suggestions are saved as they stand/);
 	await save.click();
 
 	await expect(dialog).toBeHidden();
@@ -521,8 +521,9 @@ test('a writer describes a plain dataset by answering what is asked, and it is e
 	await expect(statusBar(page)).toContainText('Described by a person');
 	const bar = await description(page);
 	await expect(bar).toContainText(`Described by ${who.name}`);
-	await expect(bar.getByRole('button', { name: 'Edit description' })).toBeVisible();
 	await page.keyboard.press('Escape');
+	// The dock is as it stood before the edit, the schema no longer alone.
+	await expect(page).not.toHaveURL(/max=/);
 	// Described, it may be sent: the Results panel's Send now waits only for something to be listed.
 	await expect(
 		footer(page, 'Results').getByRole('button', { name: 'Send to a project' }),
@@ -540,8 +541,7 @@ test('a refused save keeps the answers: a refused answer is marked on its choice
 }) => {
 	await signIn(context, person('Ada'));
 	await page.goto(FILMS);
-	await statusBar(page).getByRole('button', { name: 'Describe', exact: true }).click();
-	const dialog = page.getByRole('dialog', { name: 'Describe this dataset' });
+	const dialog = await describeFrom(page);
 	await answerFilms(dialog);
 
 	// The table lost a column between the read and the save, then someone else saved first: the door's two refusals,
@@ -588,11 +588,9 @@ test('a refused save keeps the answers: a refused answer is marked on its choice
 	const save = dialog.getByRole('button', { name: 'Save description' });
 	await save.click();
 
-	const key = dialog.getByRole('group', { name: /A row’s key/ });
+	// The role refused is opened, its refusal on it.
+	const key = role(dialog, 'search.key_fields');
 	await expect(key.getByRole('alert')).toHaveText(
-		'search.key_fields: chunk_id not among its candidates',
-	);
-	await expect(key).toHaveAccessibleDescription(
 		'search.key_fields: chunk_id not among its candidates',
 	);
 	await expect(key.getByRole('checkbox', { name: 'chunk_id' })).toBeChecked();
@@ -602,7 +600,7 @@ test('a refused save keeps the answers: a refused answer is marked on its choice
 		'This description could not be saved: the dataset’s description changed while you were editing, or one you cannot see is in place.',
 	);
 	await expect(key.getByRole('checkbox', { name: 'chunk_id' })).toBeChecked();
-	await expect(dialog.getByLabel(/Model behind chunks\.score/)).toHaveValue('scorer-2');
+	await expect(role(dialog, 'scores.model')).toContainText('scorer-2');
 	await save.click();
 	await expect(dialog).toBeHidden();
 });
@@ -621,11 +619,17 @@ test('a reader who may not write the tables is told why, and offered no form', a
 	const bar = await description(page);
 	await expect(bar.getByRole('paragraph').first()).toHaveText(`You may not describe it: ${why}`);
 	await expect(bar.getByTestId('describe-refusal')).toHaveText(why);
-	await page.keyboard.press('Escape');
-	const menu = await datasetMenu(page);
-	const row = menu.getByRole('menuitem', { name: 'Describe this dataset' });
-	await expect(row).toHaveAttribute('aria-disabled', 'true');
-	await expect(row).toHaveAccessibleDescription(why);
+	// The schema shows the description read-only, says who may, and offers the act disabled with the same words.
+	await bar.getByRole('button', { name: 'Show in Schema' }).click();
+	const pane = page.getByRole('region', { name: 'Description', exact: true });
+	await expect(pane.getByTestId('describe-refusal')).toHaveText(why);
+	await expect(role(pane, 'document')).toContainText('documents.media_blob');
+	await expect(role(pane, 'document').getByRole('button')).toHaveCount(0);
+	const act = footer(page, 'Schema').getByRole('button', { name: 'Describe' });
+	await expect(act).toHaveAttribute('aria-disabled', 'true');
+	await expect(act).toHaveAccessibleDescription(`You may not: ${why}`);
+	await act.click({ force: true });
+	await expect(editor(page)).toHaveCount(0);
 });
 
 test('a person’s description is edited from its answers, the page follows it at once, and it is cleared back to a plain table', async ({
@@ -634,8 +638,7 @@ test('a person’s description is edited from its answers, the page follows it a
 }) => {
 	await signIn(context, person('Grace'));
 	await page.goto(FILMS);
-	await statusBar(page).getByRole('button', { name: 'Describe', exact: true }).click();
-	const dialog = page.getByRole('dialog', { name: 'Describe this dataset' });
+	const dialog = await describeFrom(page);
 	await answerFilms(dialog);
 	await dialog.getByRole('button', { name: 'Save description' }).click();
 	await expect(dialog).toBeHidden();
@@ -650,15 +653,12 @@ test('a person’s description is edited from its answers, the page follows it a
 	await (await datasetMenu(page)).getByRole('menuitem', { name: 'Schema' }).click();
 	await expect(page.getByTestId('schema-description')).toHaveText(/^\s*Described by Grace, \d/);
 	await expect(page.getByRole('article', { name: 'documents' })).not.toContainText('suggested');
-	await (await description(page)).getByRole('button', { name: 'Edit description' }).click();
-	const key = dialog.getByRole('group', { name: /A row’s key/ });
-	await expect(key.getByRole('checkbox', { name: 'chunk_id' })).toBeChecked();
-	await expect(dialog.getByLabel(/Model behind chunks\.score/)).toHaveValue('scorer-2');
+	await footer(page, 'Schema').getByRole('button', { name: 'Edit description' }).click();
+	await expect(role(dialog, 'search.key_fields')).toContainText('doc_id, chunk_id');
+	await expect(role(dialog, 'scores.model')).toContainText('scorer-2');
 	// The frames become the items: no atlas is over them, so the page's own gate closes the Atlas, with no reload.
-	await dialog
-		.getByRole('group', { name: /The table whose rows are the items/ })
-		.getByText('chunk_frames', { exact: true })
-		.click();
+	await (await openRole(dialog, 'search')).getByText('chunk_frames', { exact: true }).click();
+	const key = await openRole(dialog, 'search.key_fields');
 	await key.getByRole('checkbox', { name: 'doc_id' }).click();
 	await key.getByRole('checkbox', { name: 'chunk_id' }).click();
 	await dialog.getByRole('button', { name: 'Save description' }).click();
@@ -670,35 +670,124 @@ test('a person’s description is edited from its answers, the page follows it a
 	);
 	await page.keyboard.press('Escape');
 
-	page.once('dialog', (confirm) => void confirm.accept());
-	const bar = await description(page);
-	await bar.getByRole('button', { name: 'Clear description' }).click();
-	await expect(bar).toContainText('Shown as a table.');
+	const pane = page.getByRole('region', { name: 'Description', exact: true });
+	await pane.getByRole('button', { name: 'Clear', exact: true }).click();
+	await page
+		.getByRole('alertdialog', { name: 'Clear the description?' })
+		.getByRole('button', { name: 'Clear', exact: true })
+		.click();
 	await expect(statusBar(page)).toContainText('Plain table: not described');
 	await expect(page.getByRole('region', { name: 'Rows' })).toBeVisible();
 });
 
-test('a dataset its pipeline describes shows its description read-only', async ({
+/** The Schema panel's own element: maximized, the dock's frame is a region of its name too. */
+const schemaPanel = (page: Page): Locator => page.locator('[data-dock-panel="schema"]');
+
+test('a role is given where the tables are, by the pointer on a card and by the keyboard in the list, and what is unsaved outlives the panel and is asked about on leaving', async ({
 	page,
 	context,
 }) => {
-	await signIn(context, person('Barbara'));
-	await page.goto('/datasets/lake~acme%24letters');
-	await expect(statusBar(page)).toContainText('Described by its pipeline');
-	// Read-only: the bar's detail says who described it and offers nothing to do.
-	const said = await description(page);
-	await expect(said).toContainText('Described by the pipeline that wrote its tables');
-	await expect(said.getByRole('button')).toHaveCount(0);
-	await page.keyboard.press('Escape');
-	const menu = await datasetMenu(page);
-	await menu.getByRole('menuitem', { name: 'Description' }).click();
+	await signIn(context, person('Ada'));
+	await page.goto(FILMS);
+	const pane = await describeFrom(page);
+	const cards = schemaPanel(page);
+	const card = (table: string): Locator => cards.getByRole('article', { name: table, exact: true });
 
-	const dialog = page.getByRole('dialog', { name: 'How this dataset is described' });
-	await expect(dialog).toContainText('The pipeline that wrote lake~acme$letters describes it');
-	await expect(dialog.getByRole('button', { name: 'Save description' })).toHaveCount(0);
-	await expect(dialog.locator('details')).toHaveAttribute('open');
-	await expect(dialog).toContainText('chunks');
-	await expect(dialog).toContainText('Its description states it.');
+	// The table's own role, on its card's head: what it is, and the column that names its document, follow at once.
+	await card('chunks').getByRole('button', { name: 'Use chunks as' }).click();
+	await page
+		.getByRole('list', { name: 'Roles for chunks' })
+		.getByRole('checkbox', { name: 'Table of items' })
+		.click();
+	await page.keyboard.press('Escape');
+	await expect(role(pane, 'search')).toContainText('chunks');
+	await expect(card('chunks')).toContainText('Items');
+	await expect(cards.locator('[data-schema-wire="chunks.doc_id>documents.doc_id"]')).toHaveCount(1);
+
+	// A role opened beside the tables marks each column it could take, and one press takes it.
+	await openRole(pane, 'search.key_fields');
+	await expect(card('chunks').locator('[data-could]')).toHaveCount(2);
+	const chunk = card('chunks').getByRole('button', { name: 'Item key: chunks.chunk_id' });
+	await chunk.click();
+	await expect(chunk).toHaveAttribute('aria-pressed', 'true');
+	await expect(role(pane, 'search.key_fields')).toContainText('chunk_id');
+
+	// The same in the list, by the keyboard alone.
+	await role(pane, 'search.key_fields').locator('button[aria-expanded]').press('Enter');
+	await cards.getByRole('button', { name: 'List', exact: true }).click();
+	await cards
+		.getByRole('table', { name: 'Tables and their fields' })
+		.getByRole('button', { name: 'Use documents.namn as' })
+		.press('Enter');
+	const title = page
+		.getByRole('list', { name: 'Roles for documents.namn' })
+		.getByRole('checkbox', { name: 'Document title' });
+	await title.press('Space');
+	await expect(title).toBeChecked();
+	await page.keyboard.press('Escape');
+	await expect(role(pane, 'document.title')).toContainText('namn');
+	await expect(pane.getByRole('button', { name: 'Save description' })).toBeEnabled();
+
+	// The panel mounted again, beside the others, holds every answer.
+	await page.getByRole('button', { name: /^Restore/ }).click();
+	await expect(page.getByRole('region', { name: 'Rows' })).toBeVisible();
+	await expect(role(pane, 'search.key_fields')).toContainText('chunk_id');
+
+	// Leaving asks, and staying keeps them.
+	await page.getByRole('link', { name: 'Datasets', exact: true }).first().click();
+	const leaving = page.getByRole('alertdialog', { name: 'Leave without saving the description?' });
+	await leaving.getByRole('button', { name: 'Keep editing' }).click();
+	await expect(role(pane, 'document.title')).toContainText('namn');
+	await pane.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await page
+		.getByRole('alertdialog', { name: 'Drop your changes?' })
+		.getByRole('button', { name: 'Drop changes' })
+		.click();
+	await expect(editor(page)).toHaveCount(0);
+	await expect(statusBar(page)).toContainText('Plain table: not described');
+	await page.getByRole('link', { name: 'Datasets', exact: true }).first().click();
+	await expect(page).toHaveURL(/\/datasets$/);
+});
+
+test('a pipeline’s stamp is overridden by who may describe the dataset, which says where they differ and gives it back', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Curator'));
+	await page.goto('/datasets/lake~acme%24letters?panel=schema');
+	await expect(statusBar(page)).toContainText('Described by its pipeline');
+	const act = footer(page, 'Schema').getByRole('button', { name: 'Override' });
+	await act.click();
+
+	// It starts from the stamp's own answers, none of them a suggestion.
+	const pane = editor(page);
+	await expect(role(pane, 'search.key_fields')).toContainText('doc_id, chunk_id');
+	await expect(pane.locator('[data-suggested]')).toHaveCount(0);
+	const titles = await openRole(pane, 'search.title');
+	await titles.getByRole('checkbox', { name: 'text' }).click();
+	// A table's rows are looked at with the editor beside them.
+	const cards = schemaPanel(page);
+	await cards.getByRole('button', { name: 'Open rows of documents' }).click();
+	await expect(cards.getByRole('navigation', { name: 'Where in the schema' })).toBeVisible();
+	await expect(role(pane, 'search.title')).toContainText('title, text');
+	await cards.getByRole('button', { name: 'Schema', exact: true }).click();
+	await pane.getByRole('button', { name: 'Save description' }).click();
+
+	await expect(statusBar(page)).toContainText('Described by a person');
+	const read = page.getByRole('region', { name: 'Description', exact: true });
+	await expect(read.getByTestId('overrides')).toHaveText(
+		'It stands over the pipeline’s stamp, and differs in Item title.',
+	);
+	await expect(read.getByTestId('stamp-changed')).toHaveCount(0);
+
+	await read.getByRole('button', { name: 'Use the pipeline’s again' }).click();
+	await page
+		.getByRole('alertdialog', { name: 'Use the pipeline’s description again?' })
+		.getByRole('button', { name: 'Use the pipeline’s' })
+		.click();
+	await expect(statusBar(page)).toContainText('Described by its pipeline');
+	await expect(read).toContainText('Given by the pipeline that wrote the tables');
+	await expect(read.getByTestId('overrides')).toHaveCount(0);
 });
 
 test('the status bar says whether a dataset is described and what it holds, and nothing stands above the dock', async ({

@@ -130,12 +130,11 @@ test('a dataset’s sidebar is the switch, the dataset switcher and the panels, 
 	await expect(rail(page).getByText('Send to a project')).toHaveCount(0);
 	await expect(rail(page).getByText('Description')).toHaveCount(0);
 	await expect(rail(page).getByText('Saved views')).toHaveCount(0);
-	// The dock's menu reaches the description; sending is the Results panel's footer action, once something is listed.
+	// The dock's menu opens panels alone: the description is the Schema panel's; sending is the Results panel's footer action, once something is listed.
 	const menu = page.getByRole('button', { name: 'Open a panel' }).first();
 	await menu.click();
 	await expect(page.getByRole('menuitem', { name: /Send/ })).toHaveCount(0);
-	await page.getByRole('menuitem', { name: 'Description' }).click();
-	await expect(page.getByRole('dialog', { name: 'How this dataset is described' })).toBeVisible();
+	await expect(page.getByRole('menuitem', { name: /Descri/ })).toHaveCount(0);
 	await page.keyboard.press('Escape');
 	const send = footer(page, 'Results').getByRole('button', { name: /^Send/ });
 	await expect(send).toHaveAccessibleDescription(

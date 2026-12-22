@@ -21,21 +21,39 @@
 	 * their metadata (`datasetSchema`, `GET /api/datasets/{id}/schema`). As a diagram, a card a table and a wire a
 	 * reference (`#lib/schema/diagram.ts`), or as a list, the same facts in one table for the keyboard and a screen
 	 * reader. The roles and references are those of the description that applies, or the workbench's suggestion, drawn
-	 * dashed and said to be one; nothing is set here.
+	 * dashed and said to be one.
+	 *
+	 * The description is read and set here too (`#lib/describe`), in a pane beside the tables: each role with what it names,
+	 * lit on its table when pointed at. Being edited, the tables are drawn as the answers so far would have them
+	 * (`draft.ts`), every one of them, and a role is given in the pane, on a card or in the list alike.
 	 *
 	 * A table's rows open from its card: a plain dataset's in Rows, on that table; a described one's items in Results, and
 	 * any other table's as plain rows in this panel, with the way back to the schema in its toolbar.
 	 */
-	import { ChevronLeft, ChevronRight, List as ListIcon, Scan, Workflow } from '@lucide/svelte';
+	import {
+		ChevronLeft,
+		ChevronRight,
+		List as ListIcon,
+		Scan,
+		SlidersHorizontal,
+		Workflow,
+	} from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import * as Empty from '@ui-kit/core/empty';
+	import { GatedAction } from '@ui-kit/core/gated-action';
 	import * as Tooltip from '@ui-kit/core/tooltip';
 	import { activeTable, activeView } from '@workbench/explorer-api/descriptor';
 	import { tick } from 'svelte';
 	import { datasetSchema, tableRows } from '#lib/api/datasets.api.ts';
-	import { descriptorStanding } from '#lib/api/descriptors.api.ts';
+	import { descriptorStanding, descriptorSuggestion } from '#lib/api/descriptors.api.ts';
 	import { writtenVersion } from '#lib/api/reading.ts';
 	import { formatDay } from '#lib/dates.ts';
+	import DescriptionPane from '#lib/describe/DescriptionPane.svelte';
+	import { describing } from '#lib/describe/describe.svelte.ts';
+	import { drafted } from '#lib/describe/draft.ts';
+	import { describeForm, offersAt, take, type Place } from '#lib/describe/form.ts';
+	import type { Lit, Picking } from '#lib/describe/picking.ts';
+	import { failureText } from '#lib/failure.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import FitItem from '#lib/dock/FitItem.svelte';
 	import FitTip from '#lib/dock/FitTip.svelte';
@@ -71,9 +89,75 @@
 	const read = $derived(datasetSchema(dataset));
 	const schema = $derived(read.current ?? null);
 
+	// ── the description beside the tables, and its editing (`#lib/describe`) ──────────────────────────────────────
+	const editing = $derived(describing.isEditing(dataset));
+	const described = $derived(describing.isOpen(dataset));
+	const suggestionRead = $derived(described ? descriptorSuggestion(dataset) : null);
+	const suggestion = $derived(suggestionRead?.current ?? null);
+	/** Whether the reader may set the description, as the annotator answers it, and the record a person set. */
+	const standingRead = $derived(descriptorStanding(dataset));
+	const standing = $derived(standingRead.current ?? null);
+	const form = $derived(
+		suggestion && standing
+			? describeForm(
+					suggestion,
+					(editing ? describing.given : null) ?? standing.record?.answers ?? {},
+					editing ? standing.writable : null,
+				)
+			: null,
+	);
+	/** The tables as they are drawn: by the answers so far while the description is being edited. */
+	const drawn = $derived(schema && form && editing ? drafted(schema, form) : schema);
+	const role = $derived(
+		editing ? (form?.fields.find((field) => field.path === describing.role) ?? null) : null,
+	);
+	/** The role the pointer or the focus is on in the pane, over the one being answered. */
+	let pointedAt = $state.raw<readonly Place[] | null>(null);
+	const marked = $derived.by((): Lit | null => {
+		if (!described) return null;
+		const could =
+			role && (role.kind === 'one' || role.kind === 'many')
+				? role.options.flatMap((option) => option.places)
+				: [];
+		if (role) return { on: role.places, could };
+		return pointedAt && pointedAt.length > 0 ? { on: pointedAt, could: [] } : null;
+	});
+	const picking = $derived.by((): Picking | null => {
+		if (!editing || !form) return null;
+		return {
+			role,
+			offers: (table, column) => offersAt(form, table, column),
+			take: (offer) =>
+				(describing.given = take(describing.given ?? standing?.record?.answers ?? {}, offer)),
+		};
+	});
+	/** Bring where the role being answered sits, or could, into view beside the pane. */
+	async function showRole(): Promise<void> {
+		await tick();
+		const place = role?.places[0] ?? marked?.could[0];
+		if (!place) return;
+		const use = place.column === null ? place.table : `${place.table}.${place.column}`;
+		body
+			?.querySelector(`[data-use="${CSS.escape(use)}"]`)
+			?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+	}
+
+	/** A card folds no field the role being answered could take. */
+	const shownWhole = $derived(new Set([...unfolded, ...(marked?.could.map((p) => p.table) ?? [])]));
+	/** What setting the description is called: a plain table is described, a person's edited, a pipeline's overridden. */
+	const act = $derived(
+		schema?.description.declared_by === 'person'
+			? 'Edit description'
+			: schema?.description.declared_by === null
+				? 'Describe'
+				: 'Override',
+	);
+
 	let size = $state.raw({ width: 0, height: 0 });
 	const whole = $derived(
-		schema && size.width > 0 ? planDiagram(schema, { width: size.width, unfolded }) : null,
+		drawn && size.width > 0
+			? planDiagram(drawn, { width: size.width, unfolded: shownWhole, every: editing })
+			: null,
 	);
 	const fitted = (plan: Diagram): number =>
 		Math.max(LEAST_SCALE, Math.min(1, size.width / plan.width, size.height / plan.height));
@@ -83,8 +167,12 @@
 	);
 	/** Drawn smaller, it has more room across, which its cards take. */
 	const diagram = $derived(
-		schema && whole && overflows && kept.fit
-			? planDiagram(schema, { width: Math.floor(size.width / fitted(whole)), unfolded })
+		drawn && whole && overflows && kept.fit
+			? planDiagram(drawn, {
+					width: Math.floor(size.width / fitted(whole)),
+					unfolded: shownWhole,
+					every: editing,
+				})
 			: whole,
 	);
 	const scale = $derived(diagram && overflows && kept.fit ? fitted(diagram) : 1);
@@ -93,6 +181,8 @@
 	const shownTable = $derived(
 		kept.rows === null ? null : (schema?.tables.find((t) => t.name === kept.rows?.table) ?? null),
 	);
+	/** The description stands beside the schema, and, being edited, beside a table's rows too: they help decide. */
+	const paned = $derived(described && (editing || shownTable === null));
 	const rowsRead = $derived(
 		shownTable && kept.rows
 			? tableRows({
@@ -156,9 +246,7 @@
 	const description = $derived(schema?.description ?? null);
 	/** Who set a person's description, by the name the annotator keeps of them, once it answers. */
 	const setBy = $derived(
-		description?.declared_by === 'person'
-			? (descriptorStanding(dataset).current?.record?.set_by ?? null)
-			: null,
+		description?.declared_by === 'person' ? (standing?.record?.set_by ?? null) : null,
 	);
 
 	const footer = $derived.by((): FooterFields | undefined => {
@@ -250,6 +338,37 @@
 			</FitTip>
 		</FitItem>
 	{/if}
+	{#if !editing}
+		<FitItem id="schema-description-toggle" steps="icon:3">
+			<FitTip tip="Description">
+				{#snippet control(props)}
+					<Button
+						{...props}
+						variant={described ? 'secondary' : 'ghost'}
+						size="xs"
+						aria-pressed={described}
+						aria-label="Description"
+						title="What each table and column is used as, and who said so"
+						onclick={() => describing.show(dataset, !described)}
+						><SlidersHorizontal /><span data-fit-word>Description</span></Button
+					>
+				{/snippet}
+			</FitTip>
+		</FitItem>
+	{/if}
+{/snippet}
+
+{#snippet setDescription()}
+	<GatedAction
+		allowed={standing?.may_set ?? false}
+		reason={standing
+			? `You may not: ${standing.refusal}`
+			: standingRead.error
+				? `Whether you may could not be read: ${failureText(standingRead.error)}`
+				: 'Reading whether you may'}
+	>
+		<Button variant="outline" size="xs" onclick={() => describing.edit(dataset)}>{act}</Button>
+	</GatedAction>
 {/snippet}
 
 {#snippet more()}
@@ -261,6 +380,7 @@
 			'Dashed is suggested: nothing describes the dataset, and this is what its tables tell.',
 			'A warning on an index means rows were added since it was built; one on deleted rows, that compacting the table would reclaim them.',
 			'List says the same field by field, with each whole type.',
+			'Description lists each role beside the tables. Point at one to see where it sits.',
 		]}
 	/>
 {/snippet}
@@ -312,82 +432,103 @@
 	{more}
 	{footer}
 	controls={schema ? controls : undefined}
+	action={schema && !shownTable && !editing ? setDescription : undefined}
 >
 	<Tooltip.Provider delayDuration={200}>
-		<div
-			bind:this={body}
-			tabindex="-1"
-			class={[
-				'h-full min-h-0 overflow-auto outline-none',
-				schema && kept.mode === 'diagram' && !shownTable && 'canvas',
-			]}
-			{@attach observeSize((width, height) => (size = { width, height }))}
-		>
-			{#if read.error && !schema}
-				<div class="grid h-full place-items-center">
-					<ReadFailure
-						what="The schema could not be read."
-						error={read.error}
-						onretry={() => void read.refresh()}
-					/>
-				</div>
-			{:else if !schema}
-				<p class="text-muted-foreground grid h-full place-items-center text-sm" role="status">
-					Reading the tables…
-				</p>
-			{:else if shownTable}
-				{#if rowsRead?.error && !page}
+		<div class="@container flex h-full min-h-0">
+			<div
+				bind:this={body}
+				tabindex="-1"
+				class={[
+					'h-full min-h-0 min-w-0 flex-1 overflow-auto outline-none',
+					paned && '@max-[36rem]:hidden',
+					schema && kept.mode === 'diagram' && !shownTable && 'canvas',
+				]}
+				{@attach observeSize((width, height) => (size = { width, height }))}
+			>
+				{#if read.error && !schema}
 					<div class="grid h-full place-items-center">
 						<ReadFailure
-							what="The rows could not be read."
-							error={rowsRead.error}
-							onretry={() => void rowsRead?.refresh()}
+							what="The schema could not be read."
+							error={read.error}
+							onretry={() => void read.refresh()}
 						/>
 					</div>
-				{:else if page && page.total === 0}
-					<p class="text-muted-foreground grid h-full place-items-center text-sm">
-						This table holds no rows.
-					</p>
-				{:else if page}
-					<TableRows {page} table={shownTable.name} />
-				{:else}
+				{:else if !schema}
 					<p class="text-muted-foreground grid h-full place-items-center text-sm" role="status">
-						Reading the rows…
+						Reading the tables…
 					</p>
-				{/if}
-			{:else}
-				{#if schema.tables.length === 0}
-					<Empty.Root size="sm" class="py-12">
-						<Empty.Header>
-							<Empty.Media variant="icon"><Workflow /></Empty.Media>
-							<Empty.Title>No table to show</Empty.Title>
-							<Empty.Description>This dataset holds no table that can be read.</Empty.Description>
-						</Empty.Header>
-					</Empty.Root>
-				{:else if kept.mode === 'list'}
-					<SchemaList
+				{:else if shownTable}
+					{#if rowsRead?.error && !page}
+						<div class="grid h-full place-items-center">
+							<ReadFailure
+								what="The rows could not be read."
+								error={rowsRead.error}
+								onretry={() => void rowsRead?.refresh()}
+							/>
+						</div>
+					{:else if page && page.total === 0}
+						<p class="text-muted-foreground grid h-full place-items-center text-sm">
+							This table holds no rows.
+						</p>
+					{:else if page}
+						<TableRows {page} table={shownTable.name} />
+					{:else}
+						<p class="text-muted-foreground grid h-full place-items-center text-sm" role="status">
+							Reading the rows…
+						</p>
+					{/if}
+				{:else}
+					{#if schema.tables.length === 0}
+						<Empty.Root size="sm" class="py-12">
+							<Empty.Header>
+								<Empty.Media variant="icon"><Workflow /></Empty.Media>
+								<Empty.Title>No table to show</Empty.Title>
+								<Empty.Description>This dataset holds no table that can be read.</Empty.Description>
+							</Empty.Header>
+						</Empty.Root>
+					{:else if kept.mode === 'list'}
+						<SchemaList
+							schema={drawn ?? schema}
+							{marked}
+							{picking}
+							{folded}
+							onfold={(name) => toggle(folded, name)}
+							onopen={open}
+							{opens}
+						/>
+					{:else if diagram}
+						<SchemaDiagram
+							schema={drawn ?? schema}
+							{marked}
+							{picking}
+							{diagram}
+							{scale}
+							unfolded={shownWhole}
+							onfold={(name) => toggle(unfolded, name)}
+							onopen={open}
+							{opens}
+						/>
+					{/if}
+					<SchemaRest
 						{schema}
-						{folded}
-						onfold={(name) => toggle(folded, name)}
+						listed={kept.mode === 'diagram' ? (diagram?.listed ?? []) : []}
 						onopen={open}
 						{opens}
 					/>
-				{:else if diagram}
-					<SchemaDiagram
-						{schema}
-						{diagram}
-						{scale}
-						{unfolded}
-						onfold={(name) => toggle(unfolded, name)}
-						onopen={open}
-						{opens}
-					/>
 				{/if}
-				<SchemaRest
-					{schema}
-					listed={kept.mode === 'diagram' ? (diagram?.listed ?? []) : []}
-					onopen={open}
-					{opens}
+			</div>
+			{#if schema && paned}
+				<DescriptionPane
+					{dataset}
+					description={schema.description}
+					{suggestion}
+					{standing}
+					{form}
+					failure={suggestionRead?.error ?? standingRead.error}
+					{act}
+					onpoint={(places) => (pointedAt = places)}
+					onrole={() => void showRole()}
 				/>
 			{/if}
 		</div>

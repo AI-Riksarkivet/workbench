@@ -10,6 +10,7 @@ second full-text index; and no primary key anywhere.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -42,7 +43,7 @@ def lakehouse(tmp_path: Path) -> Path:
     write_table(root, ["acme", "clips", "chunks"], pa.table({"id": ["c1"], "video_id": ["v1"], "text": ["hej"]})).create_scalar_index("text", "INVERTED")
     _write_lookalikes(root)
     stamp = {"identity": {"key_fields": ["doc_id"]}, "search": {"row_table": "chunks"}, "display": {"body": "text"}}
-    write_table(root, ["acme", "stamped", "chunks"], pa.table({"doc_id": ["d1"], "text": ["god dag"]}), descriptor=stamp)
+    write_table(root, ["acme", "stamped", "chunks"], pa.table({"doc_id": ["d1"], "text": ["god dag"], "start": [0.0], "end": [1.0]}), descriptor=stamp)
     return root
 
 
@@ -72,8 +73,9 @@ def _write_lookalikes(root: Path) -> None:
 
 
 @pytest.fixture
-def client(lakehouse: Path) -> Iterator[TestClient]:
-    settings = ViewerSettings.model_validate(lakehouse_dir(lakehouse))
+def client(lakehouse: Path, tmp_path: Path) -> Iterator[TestClient]:
+    (tmp_path / "descriptors").mkdir()
+    settings = ViewerSettings.model_validate({**lakehouse_dir(lakehouse), "WORKBENCH_DESCRIPTOR_DIR": tmp_path / "descriptors"})
     app = create_viewer_app(settings)
     app.dependency_overrides[get_viewer_settings] = lambda: settings
     with TestClient(app) as test_client:
@@ -230,11 +232,14 @@ def test_a_table_the_reader_is_refused_contributes_nothing_and_is_not_named(clie
     )
 
 
-def test_a_dataset_that_carries_a_descriptor_is_answered_from_it_every_role_stated_by_it(client: TestClient) -> None:
+def test_a_dataset_the_deployments_file_describes_is_answered_from_it_every_role_stated_by_it(client: TestClient, tmp_path: Path) -> None:
+    given = {"identity": {"key_fields": ["doc_id"]}, "search": {"row_table": "chunks"}, "display": {"body": "text"}}
+    (tmp_path / "descriptors" / f"{lake('acme$stamped')}.json").write_text(json.dumps(given))
+
     suggestion = _suggestion(client, "acme$stamped")
 
     assert (suggestion["declared_by"], suggestion["search"]["value"]) == (
-        "stamp",
+        "file",
         {
             "row_table": "chunks",
             "fts": ABSENT,
@@ -249,6 +254,18 @@ def test_a_dataset_that_carries_a_descriptor_is_answered_from_it_every_role_stat
             "alignments": ABSENT,
         },
     )
+
+
+def test_a_stamped_dataset_is_suggested_with_the_stamps_roles_filled_in_and_what_it_leaves_out_asked(client: TestClient) -> None:
+    suggestion = _suggestion(client, "acme$stamped")
+
+    assert (suggestion["declared_by"], suggestion["search"]["state"]) == ("stamp", "suggested")
+    search = suggestion["search"]["value"]
+    assert (search["body"], search["key_fields"]) == (suggested("text", "descriptor"), {**suggested(["doc_id"], "descriptor"), "candidates": ["doc_id"]})
+    # The stamp names no title, though the table holds a text column that could be one.
+    assert (search["title"]["state"], search["title"]["value"], search["title"]["candidates"]) == ("asked", None, ["text"])
+    # Nor a span, which an unstamped table's own columns would have filled in.
+    assert (search["time"]["state"], search["time"]["value"], search["time"]["candidates"]) == ("asked", None, [{"start": "start", "end": "end"}])
 
 
 def test_what_only_looks_like_a_role_is_asked_or_left_out_never_filled_in(client: TestClient) -> None:

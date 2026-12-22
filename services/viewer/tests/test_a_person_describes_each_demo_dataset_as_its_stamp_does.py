@@ -23,7 +23,7 @@ from scripts.seed_demo_corpus import DATASETS, DemoDataset
 from tests.media_catalog import lake, lakehouse_dir, write_table
 from viewer.core.config import ViewerSettings, get_viewer_settings
 from viewer.main import create_viewer_app
-from workbench.lancekit.declaring import declare
+from workbench.lancekit.declaring import declare, differing
 from workbench.lancekit.descriptor import Declared, validate_descriptor
 from workbench.lancekit.introspect import TableInfo
 from workbench.lancekit.suggestion import Answers, AnswerValue, ChoiceState, DescriptorSuggestion
@@ -52,9 +52,11 @@ def client(tmp_path_factory: pytest.TempPathFactory, demo: dict[str, DemoDataset
     root = tmp_path_factory.mktemp("lake")
     for name, dataset in demo.items():
         for table, data in dataset.tables.items():
-            written = write_table(root, ["acme", name, table], data)
-            if table == dataset.text_table:
-                written.create_scalar_index("text", "INVERTED")
+            for namespace, descriptor in ((name, None), (f"{name}_stamped", dataset.declared.model_dump(mode="json"))):
+                on_row_table = table == dataset.text_table
+                written = write_table(root, ["acme", namespace, table], data, descriptor=descriptor if on_row_table else None)
+                if on_row_table:
+                    written.create_scalar_index("text", "INVERTED")
     settings = ViewerSettings.model_validate(lakehouse_dir(root))
     app = create_viewer_app(settings)
     app.dependency_overrides[get_viewer_settings] = lambda: settings
@@ -174,3 +176,16 @@ def test_a_person_answering_what_is_asked_as_the_stamp_does_describes_a_demo_dat
     differences = _differences(stamp.model_dump(mode="json"), described.model_dump(mode="json"))
     assert (unoffered, {path: differences[path] for path in differences if path not in NOT_OFFERED.get(name, {})}) == ([], {})
     assert sorted(differences) == sorted(NOT_OFFERED.get(name, {}))
+
+
+@pytest.mark.parametrize("name", list(DATASETS))
+def test_an_override_that_changes_nothing_is_the_demo_datasets_stamp_itself(client: TestClient, demo: dict[str, DemoDataset], name: str) -> None:
+    """What a person overrides a stamp from is the whole stamp, what no choice offers with it: only what they change does."""
+    dataset = lake(f"acme${name}_stamped")
+    suggestion = DescriptorSuggestion.model_validate(client.get(f"/api/datasets/{dataset}/descriptor/suggestion").json())
+    stamp = Declared.model_validate(client.get(f"/api/datasets/{dataset}/descriptor").json()["declared"])
+
+    described = declare(suggestion, {}, stamp)
+
+    assert _differences(stamp.model_dump(mode="json"), described.model_dump(mode="json")) == {}
+    assert differing(stamp, described) == []
