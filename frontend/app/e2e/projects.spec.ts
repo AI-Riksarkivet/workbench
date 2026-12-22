@@ -37,6 +37,8 @@ const stateFilter = (page: Page, state: string) =>
 	page.locator(`[data-slot="state-strip-item"][data-value="${state}"]`);
 const row = (page: Page, key: string) =>
 	page.getByRole('row').filter({ has: page.locator(`[title^="${key} ·"]`) });
+/** What the last act did, as the toast in front says it. */
+const outcome = (page: Page) => page.locator('[data-sonner-toast][data-front="true"]');
 /** A row's step, from the menu its actions button opens: open, it is the one menu on the page. */
 const step = async (of: Locator, name: string | RegExp): Promise<Locator> => {
 	await of.getByTestId('row-actions').click();
@@ -55,7 +57,7 @@ test('the projects of the reader’s organisation are listed with their state an
 	await expect(page.getByRole('heading', { level: 1, name: 'Projects' })).toBeVisible();
 	const list = page.getByRole('list', { name: 'Projects of acme' });
 	await expect(
-		list.getByRole('link', { name: /Letters.*Labeling.*1\/4 items finished/s }),
+		list.getByRole('link', { name: /Letters.*Labeling.*1 of 4 items finished/s }),
 	).toBeVisible();
 	await expect(list.getByRole('link', { name: /Charters.*Frozen/s })).toBeVisible();
 	await expect(page).toHaveTitle('Projects · workbench');
@@ -73,6 +75,34 @@ test('the projects of the reader’s organisation are listed with their state an
 	});
 	expect((await callsOf(page, who)).filter((call) => call.refused !== undefined)).toEqual([]);
 	expect(await violations()).toEqual([]);
+});
+
+test('the projects are found by a search or a stage, which the address holds, those still worked on first', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Viewer');
+	await page.route(/\/api\/annotator\/projects\?tenant=acme/, async (route) => {
+		const answer = await route.fetch();
+		const body = (await answer.json()) as { projects: { slug: string; state: string }[] };
+		for (const p of body.projects) if (p.slug === 'letters') p.state = 'archived';
+		await route.fulfill({ response: answer, json: body });
+	});
+	await page.goto('/projects');
+	const links = page.getByRole('list', { name: 'Projects of acme' }).getByRole('link');
+	await expect(links.first()).toContainText('Panel');
+	await expect(links.last()).toContainText('Letters');
+
+	await page.getByRole('radio', { name: /^Archived/ }).click();
+	await expect(links).toHaveCount(1);
+	await expect(page).toHaveURL(/stage=archived/);
+	await page.getByRole('radio', { name: 'All' }).click();
+	await page.getByRole('searchbox', { name: 'Search the projects' }).fill('chart');
+	await page.reload();
+
+	await expect(links).toHaveText([/Charters/]);
+	await page.getByRole('searchbox', { name: 'Search the projects' }).press('Escape');
+	await expect(links.first()).toContainText('Panel');
 });
 
 test('a person in no organisation is told so, and nothing is listed for them', async ({
@@ -196,20 +226,47 @@ test('the queue offers the canvas’s events, claim, submit and fix & accept, an
 	).toHaveAttribute('href', '/projects/letters/tasks/letters-t1?project=letters');
 	// An action on one item says what was done, naming it.
 	await (await step(row(page, 'letter-001/1'), /^Submit/)).click();
-	await expect(page.getByTestId('queue-notice')).toHaveText(
-		`Submitted for review: ${NAMES['letter-001/1']}.`,
-	);
+	await expect(outcome(page)).toContainText(`Submitted for review: ${NAMES['letter-001/1']}.`);
+});
+
+test('the items table shows each item’s picture, and leaves out a column and a state no item has', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Manager');
+	await page.goto('/projects/heap');
+	const table = page.getByRole('table');
+	await expect(table.getByRole('row')).toHaveCount(26);
+	const picture = table.getByRole('row').nth(1).locator('img');
+	await expect
+		.poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth))
+		.toBeGreaterThan(0);
+
+	// Nobody has held, submitted or reviewed any of them; each was sent.
+	await expect(table.getByRole('columnheader')).toHaveText([
+		'',
+		'Item',
+		'State',
+		'Sent',
+		'Actions',
+	]);
+	const states = page.getByRole('group', { name: 'Filter by state' }).getByRole('button');
+	await expect(states).toHaveCount(1);
+	await expect(states).toHaveAccessibleName('Unassigned 1050');
 });
 
 test('an annotator is offered no review of others’ work', async ({ page, context }) => {
 	await as(context, 'Annotator');
 	await letters(page);
 
-	await expect(page.getByTestId('reader-role')).toHaveText(
+	// The role is a word in the header, what it lets them do its tooltip and its description.
+	await expect(page.getByTestId('reader-role')).toHaveText('Annotator');
+	await expect(page.getByTestId('reader-role')).toHaveAccessibleDescription(
 		'You annotate in this project: you claim items and label them.',
 	);
-	// Another's item in review offers the annotator no step at all.
-	await expect(row(page, 'letter-002/0').getByTestId('row-actions')).toHaveCount(0);
+	// Another's item in review offers the annotator nothing but to look at it.
+	await step(row(page, 'letter-002/0'), /^Look/);
+	await expect(page.getByRole('menuitem')).toHaveText(['Look beside the table']);
 });
 
 test('a reviewer requests changes with a note, and the note is read on the item’s row by whom, whole on demand', async ({
@@ -251,7 +308,7 @@ test('a viewer is offered no transition of the project, no publish, and not who 
 	await as(context, 'Viewer');
 	await letters(page);
 
-	await expect(page.getByTestId('reader-role')).toHaveText(
+	await expect(page.getByTestId('reader-role')).toHaveAccessibleDescription(
 		'You can view this project; your role does not let you change it.',
 	);
 	await expect(page.getByRole('button', { name: /Freeze|Send items/ })).toHaveCount(0);
@@ -279,7 +336,7 @@ test('a manager freezes and publishes a project whose items are all finished', a
 		.getByRole('button', { name: /Publish/ })
 		.click();
 
-	await expect(page.getByRole('heading', { level: 1, name: /Charters\s*Published/ })).toBeVisible();
+	await expect(page.getByTestId('project-state')).toHaveText('Published');
 	// No target named, none sent: the service publishes into its default namespace of the project's own warehouse.
 	expect((await sent).postDataJSON()).toEqual({ event: 'publish' });
 	expect(await annotatorCalls(page, who)).toContainEqual({
@@ -302,7 +359,7 @@ test('a manager edits the labels while labeling, and the edit is gone once the p
 
 	await page.getByRole('button', { name: 'Freeze' }).click();
 
-	await expect(page.getByRole('heading', { level: 1, name: /Letters\s*Frozen/ })).toBeVisible();
+	await expect(page.getByTestId('project-state')).toHaveText('Frozen');
 	await openScreen(page, 'Settings');
 	await expect(page.getByTestId('edit-ontology-trigger')).toHaveCount(0);
 });
@@ -347,7 +404,7 @@ test('a manager grants a role by name or by principal, and revoking the last own
 	await expect(members.getByTestId('member-row')).toHaveCount(3);
 });
 
-test('removing items and revoking a role fire on a held press or a second press, never on a single click', async ({
+test('removing an item waits for a yes, and removing many or revoking a role for a held or a second press, never a single click', async ({
 	page,
 	context,
 }) => {
@@ -358,17 +415,15 @@ test('removing items and revoking a role fire on a held press or a second press,
 			(c) => c.method === 'DELETE' && c.path.includes(fragment),
 		);
 
-	// A row's remove: one click arms it and says how to go on, and nothing is sent.
-	const first = row(page, 'letter-001/0').getByTestId('drop-task');
-	await first.click();
-	await expect(first).toHaveAccessibleName(
-		`Press again — remove ${NAMES['letter-001/0']} from the project`,
-	);
+	// A row's remove is the last of its menu and asks by name before anything is sent.
+	await (await step(row(page, 'letter-001/0'), /^Remove/)).click();
+	const ask = page.getByRole('alertdialog', { name: `Remove ${NAMES['letter-001/0']}?` });
+	await ask.getByRole('button', { name: 'Cancel' }).click();
+	await expect(ask).toHaveCount(0);
 	expect(await deletes('/tasks/')).toEqual([]);
-	// Held, the press itself removes it.
-	await page.mouse.down();
-	await expect(page.getByTestId('queue-notice')).toHaveText('Item removed.');
-	await page.mouse.up();
+	await (await step(row(page, 'letter-001/0'), /^Remove/)).click();
+	await ask.getByRole('button', { name: 'Remove' }).click();
+	await expect(outcome(page)).toContainText(`Removed: ${NAMES['letter-001/0']}.`);
 	await expect(row(page, 'letter-001/0')).toHaveCount(0);
 	expect(await deletes('/tasks/')).toHaveLength(1);
 
@@ -416,7 +471,7 @@ test('with authorization off, the header, Access and the assign dialog say every
 	);
 	await as(context, 'Owner');
 	await page.goto('/projects/letters?state=unassigned');
-	await expect(page.getByTestId('reader-role')).toHaveText(
+	await expect(page.getByTestId('reader-role')).toHaveAccessibleDescription(
 		'Authorization is off in this deployment: everyone holds every role on this project, and no role is granted.',
 	);
 	await page.getByRole('checkbox', { name: 'Select all rows' }).check();
@@ -559,6 +614,7 @@ test('a person’s accept rate is of their submissions a review decided, and non
 	await as(context, 'Manager');
 	await panel(page);
 	// alpha: one accepted, one in review; beta: one accepted; the reader: one in review; and one who holds an item.
+	await page.getByRole('button', { name: /^People/ }).click();
 	const rates = page.getByTestId('annotator-metrics').getByTestId('accept-rate');
 	await expect(rates).toHaveCount(4);
 	expect((await rates.allTextContents()).map((t) => t.trim()).sort()).toEqual([
@@ -633,9 +689,7 @@ test('assign names a recipient, and the item is theirs', async ({ page, context 
 
 	await expect(row(page, 'letter-001/0')).toContainText('Claimed');
 	// Assigned from its own row, the item is named.
-	await expect(page.getByTestId('queue-notice')).toHaveText(
-		`Assigned to fay: ${NAMES['letter-001/0']}.`,
-	);
+	await expect(outcome(page)).toContainText(`Assigned to fay: ${NAMES['letter-001/0']}.`);
 	// fay has written nothing, so no name is kept for her: her principal's subject, the principal its tooltip.
 	await expect(row(page, 'letter-001/0').getByTitle(/kc~fay/)).toHaveText(/^fay\s*pinned$/);
 });
@@ -681,9 +735,13 @@ test('an item the reader submitted is offered no verdict in the table, the quick
 	await step(replicas.filter({ hasText: 'Alma Alpha' }), verdict.name);
 	await expect(page.getByRole('menuitem', verdict)).toHaveCount(3);
 	await page.keyboard.press('Escape');
-	// The reader's own submission offers no step at all.
-	await expect(own.getByTestId('row-actions')).toHaveCount(0);
-	await own.getByRole('button', { name: /beside the table/ }).click();
+	// The reader's own submission offers no verdict.
+	await step(own, /^Look/);
+	await expect(page.getByRole('menuitem', verdict)).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	// A press on the row opens the item beside the table, as its own button does from the keyboard.
+	await own.getByRole('button', { name: /beside the table/ }).focus();
+	await page.keyboard.press('Enter');
 	const quick = page.getByTestId('quick-view');
 	// The pane names the item as the table does, and its actions stay in view at a laptop's height.
 	await expect(quick.getByTestId('quick-name')).toHaveText('A letter about the harvest · page 1');
@@ -694,7 +752,7 @@ test('an item the reader submitted is offered no verdict in the table, the quick
 
 	await page.getByTestId('bulk-accept').click();
 
-	await expect(page.getByTestId('queue-notice')).toHaveText('Accepted: 1 item.');
+	await expect(outcome(page)).toContainText('Accepted: 1 item.');
 	await expect(replicas.filter({ hasText: 'Alma Alpha' })).toContainText('Accepted');
 	await expect(own).toContainText('In review');
 });
@@ -706,15 +764,17 @@ test('annotations made elsewhere are imported into the item the reader holds', a
 	const who = await as(context, 'Annotator');
 	await letters(page);
 
-	await row(page, 'letter-001/1')
-		.locator('input[type=file]')
-		.setInputFiles({
-			name: 'shapes.arrow',
-			mimeType: 'application/vnd.apache.arrow.stream',
-			buffer: Buffer.from('ARROW'),
-		});
+	const chosen = page.waitForEvent('filechooser');
+	await (await step(row(page, 'letter-001/1'), /^Import annotations/)).click();
+	await (
+		await chosen
+	).setFiles({
+		name: 'shapes.arrow',
+		mimeType: 'application/vnd.apache.arrow.stream',
+		buffer: Buffer.from('ARROW'),
+	});
 
-	await expect(row(page, 'letter-001/1').getByTestId('import-done')).toHaveText('1 imported');
+	await expect(outcome(page)).toContainText(`Imported 1 annotation: ${NAMES['letter-001/1']}.`);
 	expect(await annotatorCalls(page, who)).toContainEqual({
 		service: 'annotator',
 		method: 'POST',
@@ -738,7 +798,7 @@ test('a failed publish says what stands, and a retry publishes and reads its lin
 
 	await page.getByRole('button', { name: 'Retry publish' }).click();
 
-	await expect(page.getByRole('heading', { level: 1, name: /Minutes\s*Published/ })).toBeVisible();
+	await expect(page.getByTestId('project-state')).toHaveText('Published');
 	await expect(page.getByTestId('publish-lineage')).toContainText(
 		"The lakehouse records this publish's run on every version it wrote, read from lake~acme$letters$chunks.",
 	);
@@ -1045,14 +1105,14 @@ test('select all matching reads the filter a page at a time up to its cap and sa
 
 	await page.getByTestId('select-all-matching').click();
 
-	await expect(page.getByTestId('select-all-held')).toContainText(
-		'1,000 matching items are selected.',
+	await expect(page.getByTestId('bulk-bar').getByRole('status').first()).toHaveText(
+		'1,000 selected',
 	);
 	await expect(page.getByTestId('queue-notice')).toHaveText(
 		'The filter matches 1,050 items: the first 1,000 are selected. Narrow the filter to act on the rest.',
 	);
 	expect(offsets).toEqual(['0', '200', '400', '600', '800']);
-	await page.getByTestId('select-all-clear').click();
+	await page.getByTestId('select-clear').click();
 	await page.getByLabel('Which date the range reads').click();
 	await expect(page.getByRole('option', { name: 'Sent' })).toBeVisible();
 	// The date field and both ends of the range are changed in one task, each before the navigation the one before it
@@ -1099,7 +1159,7 @@ test('a bulk assign over the items a filter matches assigns each one to the pers
 	await page.getByRole('dialog').getByRole('textbox', { name: 'Their principal' }).fill('kc~fay');
 	await page.getByRole('dialog').getByRole('button', { name: 'Assign', exact: true }).click();
 
-	await expect(page.getByTestId('queue-notice')).toHaveText(
+	await expect(outcome(page)).toContainText(
 		`Assigned to fay: ${count} item${count === 1 ? '' : 's'}.`,
 	);
 	await expect(stateFilter(page, 'unassigned')).toHaveAccessibleName('Unassigned 0');
@@ -1212,9 +1272,7 @@ test('the status bar says the project’s state and that live updates are connec
 		await (await step(row(other, 'letter-001/0'), event)).click();
 		await expect(stateFilter(other, 'claimed')).toHaveAccessibleName(reads(left));
 		// Said in the past, naming the item.
-		await expect(other.getByTestId('queue-notice')).toHaveText(
-			new RegExp(`^${done}: A [^:]+ · page \\d\\.$`),
-		);
+		await expect(outcome(other)).toContainText(new RegExp(`${done}: A [^:]+ · page \\d\\.`));
 	};
 	await act('Claim', 2, 'Claimed');
 	await expect(claimed).toHaveAccessibleName(reads(1));
@@ -1534,7 +1592,7 @@ test('a manager names the project’s judge from the endpoint’s judges and cle
 	await choose('Stand-in judge (stand-in-judge)');
 	await page.getByTestId('settings-save').click();
 	expect((await sent).postDataJSON()).toEqual({ judge_model: 'stand-in-judge' });
-	await expect(page.getByTestId('settings-notice')).toHaveText('Saved.');
+	await expect(outcome(page)).toContainText('The settings are saved.');
 
 	sent = patched();
 	await choose('No judge');
@@ -1670,6 +1728,27 @@ async function inApp(page: Page, href: string): Promise<void> {
 		(url) => url.searchParams.get('via') === new URL(href, url).searchParams.get('via'),
 	);
 }
+
+test('the grid’s help is there until it is put away, stays away after a reload, and comes back when asked', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await page.goto('/projects/sorting?tab=label');
+	const help = page.getByRole('region', { name: 'How the grid works' });
+	await expect(help).toBeVisible();
+
+	await help.getByRole('button', { name: 'Put the help away' }).click();
+	await expect(help).toHaveCount(0);
+	await page.reload();
+	await expect(grid(page).getByRole('gridcell')).toHaveCount(25);
+	await expect(help).toHaveCount(0);
+	// Its words stay the grid's description.
+	await expect(grid(page)).toHaveAccessibleDescription(/^Arrows move/);
+
+	await page.getByRole('button', { name: 'Help', exact: true }).click();
+	await expect(help).toBeVisible();
+});
 
 test('the grid undoes and redoes its last label, and clears one, each on the revision the item was left at', async ({
 	page,
@@ -3437,6 +3516,7 @@ for (const [width, height, theme, mode] of [
 					reviewed_by?: string | null;
 					review_action?: string | null;
 					review_notes?: unknown[];
+					sent_at?: string;
 				}[];
 				datasets?: string[];
 			};
@@ -3447,6 +3527,7 @@ for (const [width, height, theme, mode] of [
 				// A reviewer's long note, which the Reviewed cell cuts to a line.
 				t.reviewed_by = 'user:reviewer-x';
 				t.review_action = 'request_changes';
+				t.sent_at = '2026-11-19T09:00:00Z';
 				t.review_notes = [
 					{
 						by: 'user:reviewer-x',
@@ -3663,7 +3744,7 @@ test('with least sure on, the Label and Items tabs list the items doubted most f
 	);
 	await expect(page.getByTestId('grid-sampling-more')).toHaveCount(0);
 
-	await page.getByTestId('grid-order-plain').click();
+	await page.getByRole('radio', { name: 'Plain order' }).click();
 
 	await expect(page).toHaveURL(/queue=plain/);
 	await expect
@@ -3828,7 +3909,7 @@ test('a manager chooses the sampling strategy and a model that proposes, and bot
 		sampling: 'least_sure',
 		sampling_model: 'stand-in-tagger',
 	});
-	await expect(page.getByTestId('settings-notice')).toHaveText('Saved.');
+	await expect(outcome(page)).toContainText('The settings are saved.');
 
 	// With no model endpoint, what least sure can still order is said beside it.
 	await faultOn(page, who, '/api/assist/models', 'no-endpoint');

@@ -18,3 +18,12 @@ export function datasetName(id: string): string {
 	const { source, namespace } = datasetParts(id);
 	return namespace ?? source ?? id;
 }
+
+/** A dataset's name for a person: the last part of its namespace in words, its first letter a capital. A source's root
+ *  has no name of its own and is called by its tables, as they are. The id is what tells two of one name apart. */
+export function readableName(id: string, tables: readonly string[] = []): string {
+	const last = datasetParts(id).namespace?.split('$').at(-1);
+	if (!last) return tables.length > 0 ? [...tables].sort().join(', ') : 'The root';
+	const words = last.replaceAll(/[_-]+/g, ' ').trim();
+	return words === '' ? last : words.charAt(0).toUpperCase() + words.slice(1);
+}

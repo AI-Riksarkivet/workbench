@@ -1,31 +1,10 @@
 /**
- * Pure presentation maps for the projects plane — kept out of components so the chip colours and
+ * Pure presentation maps for the projects plane — kept out of components so the marks' tones and
  * progress math are unit-testable and cannot fork per surface.
  */
-import type { BadgeVariant } from '@ui-kit/core/badge';
+import type { StatusMarkTone } from '@ui-kit/core/status-mark';
 
 import type { ProjectState, TaskState } from '#lib/api/projects.types.ts';
-
-/** State → badge variant. `publish_failed` is destructive on purpose: it is an operator condition
- *  with a retry action, not a neutral fact. */
-export function projectStateVariant(state: ProjectState): BadgeVariant {
-	switch (state) {
-		case 'draft':
-			return 'secondary';
-		case 'labeling':
-			return 'default';
-		case 'frozen':
-			return 'outline';
-		case 'publishing':
-			return 'warning';
-		case 'published':
-			return 'success';
-		case 'publish_failed':
-			return 'destructive';
-		case 'archived':
-			return 'secondary';
-	}
-}
 
 /** A project's roles, the model's ladder from the top (`model.fga`). */
 type Role = 'owner' | 'manager' | 'reviewer' | 'annotator' | 'viewer';
@@ -58,10 +37,10 @@ export const PROJECT_STATE_LABELS: Record<ProjectState, string> = {
 	archived: 'Archived',
 };
 
-/** A project's state as the status bar says it, and the tone of its mark. */
+/** A project's state as the status bar says it, and the tone of its mark there and wherever the state stands. */
 export const PROJECT_STATE_STATUS: Record<
 	ProjectState,
-	{ text: string; tone: 'neutral' | 'accent' | 'success' | 'warning' | 'destructive' }
+	{ text: string; tone: NonNullable<StatusMarkTone> }
 > = {
 	draft: { text: 'Project in draft', tone: 'neutral' },
 	labeling: { text: 'Project open for labeling', tone: 'accent' },
@@ -72,8 +51,7 @@ export const PROJECT_STATE_STATUS: Record<
 	archived: { text: 'Project archived', tone: 'neutral' },
 };
 
-/** Each task state in words, in sentence case: a badge sets them in capitals by CSS alone, so its name keeps the words as
- *  written; everywhere else they show as written. */
+/** Each task state in words, in sentence case. */
 export const STATE_LABELS: Record<TaskState, string> = {
 	unassigned: 'Unassigned',
 	claimed: 'Claimed',
@@ -83,22 +61,15 @@ export const STATE_LABELS: Record<TaskState, string> = {
 	skipped: 'Skipped',
 };
 
-export function taskStateVariant(state: TaskState): BadgeVariant {
-	switch (state) {
-		case 'unassigned':
-			return 'secondary';
-		case 'claimed':
-			return 'default';
-		case 'in_review':
-			return 'warning';
-		case 'changes_requested':
-			return 'destructive';
-		case 'accepted':
-			return 'success';
-		case 'skipped':
-			return 'outline';
-	}
-}
+/** The tone of each task state's mark, the same in a row, on a card and in the strip that filters by it. */
+export const STATE_TONES: Record<TaskState, NonNullable<StatusMarkTone>> = {
+	unassigned: 'neutral',
+	claimed: 'accent',
+	changes_requested: 'destructive',
+	in_review: 'warning',
+	accepted: 'success',
+	skipped: 'neutral',
+};
 
 /** Terminal-vs-total off the project's derived counts — the landing card's progress bar. */
 export function taskProgress(counts: Record<string, number>): { done: number; total: number } {
@@ -173,6 +144,22 @@ export const ANNOTATOR_HINT =
  *  members read): no role is granted, because everyone holds every one. */
 export const EVERY_ROLE =
 	'Authorization is off in this deployment: everyone holds every role on this project, and no role is granted.';
+
+/** The role the reader's permissions on a project amount to, in a word (`roleSummary` says what it lets them do). */
+export function roleWord(permissions: readonly string[]): string {
+	const has = (p: string): boolean => permissions.includes(p);
+	if (has('can_administer')) return ROLE_LABELS.owner;
+	if (has('can_manage')) return ROLE_LABELS.manager;
+	if (has('can_review')) return ROLE_LABELS.reviewer;
+	return has('can_annotate') ? ROLE_LABELS.annotator : ROLE_LABELS.viewer;
+}
+
+/** What a project's own transition did, once it is done, as its outcome is told. */
+export const PROJECT_EVENT_DONE: Record<string, string> = {
+	open: 'Open for labeling',
+	freeze: 'Frozen',
+	archive: 'Archived',
+};
 
 /** The role the reader's permissions on a project amount to, highest first (the model's ladder:
  *  owner > manager > reviewer > annotator > viewer), and what it lets them do there. */

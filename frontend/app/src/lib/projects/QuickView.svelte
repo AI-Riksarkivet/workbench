@@ -13,13 +13,13 @@
 	//
 	// The pane is held to the window's height: its head (the item by name, its state), its actions and the walk stay
 	// in view, and the picture, the suggestions and the notes scroll beneath them.
-	import { Badge } from '@ui-kit/core/badge';
 	import { Chip } from '@ui-kit/core/chip';
 	import { Button } from '@ui-kit/core/button';
 	import { ChevronLeft, ChevronRight, ExternalLink, X } from '@lucide/svelte';
 
 	import { datasetVersionText, predictedLabels } from './item-columns.ts';
-	import { STATE_LABELS, eventLabel, taskStateVariant } from './presentation.ts';
+	import { eventLabel } from './presentation.ts';
+	import StateWord from './StateWord.svelte';
 	import { neighbours } from './quick-view.ts';
 	import { taskImageUrl } from './task-media.ts';
 	import PersonName from './PersonName.svelte';
@@ -87,13 +87,13 @@
 		<div class="flex shrink-0 flex-col gap-1">
 			<div class="flex items-center gap-2">
 				<h2
-					class="min-w-0 truncate text-sm"
+					class="min-w-0 truncate text-base"
 					title={task.source.keys.join(', ')}
 					data-testid="quick-name"
 				>
 					{nameOf(task)}
 				</h2>
-				<Badge variant={taskStateVariant(task.state)}>{STATE_LABELS[task.state]}</Badge>
+				<StateWord state={task.state} />
 				<!-- A pane has no backdrop to click and no Escape handler of its own, so it needs an
 				     explicit way out — a Sheet got both for free. -->
 				<Button
@@ -102,6 +102,7 @@
 					class="ml-auto shrink-0"
 					data-testid="quick-close"
 					title="Close the review pane"
+					aria-label="Close the review pane"
 					onclick={() => (open = false)}
 				>
 					<X class="size-4" />
@@ -109,7 +110,7 @@
 			</div>
 			<!-- WHERE THIS CAME FROM (#83): the dataset and its version at send, the reproducibility pin a publish
 			     records. `@v` rather than the bare number so it cannot read as part of the dataset name. -->
-			<p class="text-muted-foreground text-sm">
+			<p class="text-muted-foreground truncate text-xs">
 				{nav.position} of {nav.total} in view
 				{#if task.source.where}
 					· <span class="font-mono">{task.source.where}</span>{#if datasetVersionText(task)}<span
@@ -172,7 +173,7 @@
 					{src}
 					kind={task.media?.kind ?? 'image'}
 					alt=""
-					ratio="max-h-[45vh] rounded-md"
+					ratio="max-h-[55vh]"
 					fit="contain"
 				/>
 			{/key}
@@ -221,6 +222,7 @@
 					class="ml-auto shrink-0"
 					data-testid="quick-close"
 					title="Close the review pane"
+					aria-label="Close the review pane"
 					onclick={() => (open = false)}
 				>
 					<X class="size-4" />

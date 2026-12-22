@@ -1,8 +1,6 @@
 <script lang="ts">
 	// Who is doing the work, and how it is landing: each person's part over every item of the project, counted by the
 	// annotator (`include=contributors`), never from the one page the browser holds.
-	import { Badge } from '@ui-kit/core/badge';
-
 	import PersonName from './PersonName.svelte';
 	import { acceptRate } from './accept-rate.ts';
 	import type { Contributor, People } from '#lib/api/projects.types.ts';
@@ -12,7 +10,6 @@
 
 {#if rows.length > 0}
 	<section class="flex flex-col gap-2" data-testid="annotator-metrics">
-		<h3 class="text-lg">People</h3>
 		<div class="overflow-x-auto">
 			<table class="w-full min-w-[32rem] text-sm">
 				<thead>
@@ -35,11 +32,7 @@
 						<tr class="border-b last:border-0" data-testid="metrics-row">
 							<td class="py-1 text-xs"><PersonName principal={row.principal} {people} /></td>
 							<td class="py-1 text-right tabular-nums">
-								{#if row.open > 0}
-									<Badge variant="outline">{row.open}</Badge>
-								{:else}
-									<span class="text-muted-foreground">0</span>
-								{/if}
+								{row.open}
 							</td>
 							<td class="py-1 text-right tabular-nums">{row.submitted}</td>
 							<td class="py-1 text-right tabular-nums">{row.accepted}</td>

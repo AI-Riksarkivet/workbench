@@ -80,8 +80,8 @@
 <Popover.Root bind:open {onOpenChange}>
 	<Popover.Trigger>
 		{#snippet child({ props })}
-			<Button {...props} variant="outline" size="sm" data-testid="grid-assist-open">
-				<Sparkles class="size-4" /> Ask a model
+			<Button {...props} variant="ghost" size="sm" data-testid="grid-assist-open">
+				<Sparkles class="size-3.5" /> Ask a model
 			</Button>
 		{/snippet}
 	</Popover.Trigger>

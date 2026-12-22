@@ -8,7 +8,7 @@
 	import { Card } from '@ui-kit/core/card';
 
 	import { adjudicate, clearAdjudication, pageTasks } from '#lib/api/projects.api.ts';
-	import { STATE_LABELS, taskStateVariant } from './presentation.ts';
+	import StateWord from './StateWord.svelte';
 	import type { Adjudication, TaskDetail } from '#lib/api/projects.types.ts';
 
 	let {
@@ -112,7 +112,7 @@
 					{@const isCanonical = current?.task_id === member.task_id}
 					<div class="flex items-center gap-2 text-xs">
 						<span class="font-mono">r{replicaK(member.task_id)}</span>
-						<Badge variant={taskStateVariant(member.state)}>{STATE_LABELS[member.state]}</Badge>
+						<StateWord state={member.state} />
 						{#if member.submitted_by}
 							<span class="text-muted-foreground">{member.submitted_by}</span>
 						{/if}

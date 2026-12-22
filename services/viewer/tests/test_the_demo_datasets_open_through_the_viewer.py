@@ -52,6 +52,7 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(
         client = pair.viewer
         listed = sorted(d["id"] for source in client.get("/api/datasets").json()["sources"] for d in source["datasets"])
         described = {d: client.get(f"/api/datasets/{d}/descriptor") for d in (pages, recordings, films, letters)}
+        shown = {d: client.get(f"/api/datasets/{d}/summary").json()["facts"]["shown"] for d in (pages, recordings, films, letters)}
         frame = _signed(client, pages, {"role": "frame", "doc_id": "fe00cd746463ad2c", "keys": [1, 1], "frame_idx": 0})
         cover = _signed(client, pages, {"role": "media", "doc_id": "fe00cd746463ad2c"})
         thumb = _signed(client, pages, {"role": "thumbnail", "doc_id": "fe00cd746463ad2c"})
@@ -84,6 +85,13 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(
     kinds = {d: (r.status_code, (r.json().get("declared", {}).get("document") or {}).get("kind")) for d, r in described.items()}
     # The letters declare no document: an item of theirs is its text.
     assert kinds == {pages: (200, "image"), recordings: (200, "audio"), films: (200, "video"), letters: (200, None)}
+    # The list says what each holds, by which column its pictures are signed where it has any, and whether it has an atlas.
+    assert shown == {
+        pages: {"kind": "image", "pictures_by": "doc_id", "atlas": True},
+        recordings: {"kind": "audio", "pictures_by": None, "atlas": False},
+        films: {"kind": "video", "pictures_by": None, "atlas": False},
+        letters: {"kind": "text", "pictures_by": None, "atlas": False},
+    }
     # Each picture is a PNG of its own size (its IHDR's width and height), the large sheet's past the GPU's 16384 a side.
     sizes = [
         (status, media_type, body[:8], int.from_bytes(body[16:20]), int.from_bytes(body[20:24]))

@@ -6,6 +6,8 @@
 	import { APPEARANCE } from '#lib/appearance-options.ts';
 	import { untrack, type Snippet } from 'svelte';
 	import { AppShell, type NavUser } from '#lib/shell/index.ts';
+	import { Toaster } from '@ui-kit/core/toast';
+	import CommandPalette from '#lib/shell/command-palette.svelte';
 	import SessionPrompt from '#lib/shell/session-prompt.svelte';
 	import StoreReadout from '#lib/gpu/StoreReadout.svelte';
 	import { perfEnabled } from '#lib/gpu/perf.ts';
@@ -156,6 +158,9 @@
 		if (session.expiresAt - RENEW_MARGIN_SECONDS <= Date.now() / 1000) void renewOrAsk();
 	}
 
+	// The command palette (Ctrl+K), which goes to any dataset, project or screen from any page.
+	let paletteOpen = $state(false);
+
 	// The bell: the outcome of every write this app sent for the reader, kept in their browser.
 	const activityFeed = $derived({
 		entries: activity.entries,
@@ -202,9 +207,19 @@
 		pages={PAGE_NAMES}
 		activity={activityFeed}
 		{link}
+		onpalette={() => (paletteOpen = true)}
 	>
 		<SessionPrompt />
 		{@render children()}
+		<CommandPalette
+			bind:open={paletteOpen}
+			{link}
+			{pageNav}
+			orgs={(data.me?.orgs ?? []).map((o) => o.org)}
+			recents={{ datasets: recentDatasets, projects: recentProjects }}
+		/>
+		<!-- What an act did, said once and gone: above the status bar's line. -->
+		<Toaster offset={{ bottom: '2.75rem', right: '1.5rem' }} />
 		{#if perfEnabled()}
 			<StoreReadout />
 		{/if}

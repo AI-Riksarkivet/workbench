@@ -15,6 +15,7 @@
 		alt = '',
 		ratio = 'aspect-[4/3]',
 		fit = 'cover',
+		glyph = 'size-6',
 	}: {
 		/** The frame URL, or null when the item has none. */
 		src?: string | null;
@@ -25,9 +26,11 @@
 		 *  height. Passed rather than chosen here, because how big a preview is belongs to the
 		 *  surface showing it, not to the thing being shown. */
 		ratio?: string;
-		/** `cover` crops to fill (an index tile), `contain` shows the whole frame (quick view, where
-		 *  you are READING the item and a crop would hide the part you need). */
+		/** `cover` crops to fill from the top, where a page's words begin (an index tile), `contain` shows the whole frame
+		 *  (quick view and the label grid, where you are READING the item and a crop would hide the part you need). */
 		fit?: 'cover' | 'contain';
+		/** The fallback glyph's size. */
+		glyph?: string;
 	} = $props();
 
 	// `failed` is state, not derived: it is set by the image's own error event, which is a fact about
@@ -51,7 +54,10 @@
 		{src}
 		{alt}
 		loading="lazy"
-		class="bg-muted {ratio} w-full {fit === 'contain' ? 'object-contain' : 'object-cover'}"
+		decoding="async"
+		class="bg-muted {ratio} w-full {fit === 'contain'
+			? 'object-contain'
+			: 'object-cover object-top'}"
 		onerror={() => (failed = true)}
 		data-testid="media-thumb-img"
 	/>
@@ -66,6 +72,6 @@
 		data-testid="media-thumb-fallback"
 		data-kind={kind}
 	>
-		<Glyph class="size-6 opacity-60" />
+		<Glyph class="{glyph} opacity-60" />
 	</div>
 {/if}

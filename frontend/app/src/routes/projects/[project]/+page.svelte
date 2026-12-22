@@ -16,7 +16,11 @@
 	import { Badge } from '@ui-kit/core/badge';
 	import { Button } from '@ui-kit/core/button';
 	import { shapeTypeLabel } from '@workbench/labeling/shape-types';
-	import { ArrowLeft, Inbox, Pencil, RefreshCw } from '@lucide/svelte';
+	import { CircleAlert, FolderSearch, Pencil } from '@lucide/svelte';
+	import { Alert, AlertDescription } from '@ui-kit/core/alert';
+	import * as Empty from '@ui-kit/core/empty';
+	import { Skeleton } from '@ui-kit/core/skeleton';
+	import { toast } from '@ui-kit/core/toast';
 	import {
 		fetchMembers,
 		fetchProject,
@@ -24,7 +28,8 @@
 		pageTasks,
 	} from '#lib/api/projects.api.ts';
 	import AdjudicationPanel from '#lib/projects/AdjudicationPanel.svelte';
-	import AnnotatorMetrics from '#lib/projects/AnnotatorMetrics.svelte';
+	import ListSkeleton from '#lib/projects/ListSkeleton.svelte';
+	import ProjectHeader from '#lib/projects/ProjectHeader.svelte';
 	import EditOntologyDialog from '#lib/projects/EditOntologyDialog.svelte';
 	import MembersPanel from '#lib/projects/MembersPanel.svelte';
 	import PublishPanel from '#lib/projects/PublishPanel.svelte';
@@ -36,15 +41,8 @@
 	import ReviewPanel from '#lib/projects/ReviewPanel.svelte';
 	import SettingsPanel from '#lib/projects/SettingsPanel.svelte';
 	import ModelOutcomes from '#lib/projects/ModelOutcomes.svelte';
-	import {
-		ANNOTATOR_HINT,
-		EVENT_LABELS,
-		EVERY_ROLE,
-		PROJECT_STATE_LABELS,
-		eventLabel,
-		projectStateVariant,
-		roleSummary,
-	} from '#lib/projects/presentation.ts';
+	import { ANNOTATOR_HINT, eventLabel, PROJECT_EVENT_DONE } from '#lib/projects/presentation.ts';
+	import { told } from '#lib/told.ts';
 	import type { LegalEvent } from '#lib/api/projects.types.ts';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import BehindNotice from '#lib/projects/BehindNotice.svelte';
@@ -142,7 +140,7 @@
 	);
 	/** The chosen screen's name, which heads it: the sidebar's row for it says the same. */
 	const screenTitle = $derived(PROJECT_SCREENS.find((entry) => entry.id === tab)?.title ?? '');
-	const TAB_CLASS = 'flex min-w-0 flex-col gap-4';
+	const TAB_CLASS = 'flex min-w-0 flex-col gap-5';
 
 	// Past `frozen` a publish is being prepared against the answer set, so nothing may still change what this project
 	// will publish: editing the ontology and removing an item are both that. The doors enforce each on their own.
@@ -182,7 +180,10 @@
 		notice = '';
 		const result = await fireProjectEvent({ projectId, event });
 		firing = false;
-		if (result.ok) refresh();
+		if (result.ok) {
+			toast.success(told(PROJECT_EVENT_DONE[event] ?? eventLabel(event), name));
+			refresh();
+		}
 		// The door's words: a 403 names the missing role, a 409 the illegal edge.
 		else notice = result.detail;
 	}
@@ -210,7 +211,13 @@
 {#key projectId}
 	{#if answer === undefined}
 		<h1 class="sr-only">{projectId}</h1>
-		<p class="text-muted-foreground p-6 text-sm" role="status">Reading the project…</p>
+		<div class="flex flex-col gap-5 px-6 py-5">
+			<div class="flex items-center gap-3">
+				<Skeleton class="h-6 w-56" /><Skeleton class="h-4 w-20" />
+				<Skeleton class="ml-auto h-7 w-40" />
+			</div>
+			<ListSkeleton said="Reading the project…" />
+		</div>
 	{:else if !answer.ok && answer.status === 401}
 		<h1 class="sr-only">{projectId}</h1>
 		<!-- A 401 is a session that ended, not a project that is hidden: the shell's one prompt asks to sign in again. -->
@@ -219,13 +226,21 @@
 		</p>
 	{:else if !answer.ok && (answer.status === 403 || answer.status === 404)}
 		<!-- A 403 and a 404 read the same: the annotator keeps a project's existence to those who may view it. -->
-		<div class="flex flex-col gap-1 p-6 text-sm" data-testid="project-unseen">
-			<h1 class="text-lg">No project {projectId} that you can see</h1>
-			<p class="text-muted-foreground">It does not exist, or you hold no role on it.</p>
-			<p class="text-muted-foreground break-words">Details: {answer.detail}</p>
-			<!-- `back` resolves the path through `linkWith`, with the reader's project after it. -->
-			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
-			<a class="mt-2 w-fit underline underline-offset-2" href={back}>Back to the projects</a>
+		<div class="p-6">
+			<Empty.Root variant="card" data-testid="project-unseen">
+				<Empty.Header>
+					<Empty.Media variant="icon"><FolderSearch /></Empty.Media>
+					<Empty.Title><h1>No project {projectId} that you can see</h1></Empty.Title>
+					<Empty.Description>
+						<p>It does not exist, or you hold no role on it.</p>
+						<p class="break-words">Details: {answer.detail}</p>
+					</Empty.Description>
+				</Empty.Header>
+				<Empty.Content
+					><Button size="sm" variant="outline" href={back}>Back to the projects</Button
+					></Empty.Content
+				>
+			</Empty.Root>
 		</div>
 	{:else if !answer.ok}
 		<h1 class="sr-only">{projectId}</h1>
@@ -237,79 +252,34 @@
 		/>
 	{:else if detail}
 		{@const project = detail.project}
-		<div class="flex w-full min-w-0 flex-col gap-4 overflow-y-auto p-4 sm:p-6">
-			<header class="flex flex-wrap items-start justify-between gap-3">
-				<div class="flex min-w-0 items-start gap-2">
-					<Button variant="ghost" size="icon-sm" href={back} aria-label="Back to the projects">
-						<ArrowLeft class="size-4" />
-					</Button>
-					<div class="min-w-0">
-						<h1 class="flex flex-wrap items-center gap-2 text-2xl break-words">
-							{name}
-							<Badge variant={projectStateVariant(project.state)}
-								>{PROJECT_STATE_LABELS[project.state]}</Badge
-							>
-						</h1>
-						<p class="text-muted-foreground font-mono text-xs break-all">
-							{project.tenant} / {project.slug}
-						</p>
-						<p class="text-muted-foreground text-xs" data-testid="reader-role">
-							{authorizationOff ? EVERY_ROLE : roleSummary(detail.permissions)}
-						</p>
-					</div>
-				</div>
-				<div class="flex flex-wrap items-center gap-2">
-					<Button variant="outline" size="sm" onclick={refresh}>
-						<RefreshCw class="size-3.5" /> Refresh
-					</Button>
-					{#if canSend}
-						<Button variant="outline" size="sm" onclick={() => (sendOpen = true)}>
-							<Inbox class="size-3.5" />
-							{EVENT_LABELS['send']}
-						</Button>
-					{/if}
-					{#each headerEvents as event (event.event)}
-						<Button
-							variant="outline"
-							size="sm"
-							disabled={firing}
-							onclick={() => void fireProject(event.event)}
-						>
-							{eventLabel(event.event)}
-						</Button>
-					{/each}
-				</div>
-			</header>
-
-			{#if project.description}
-				<p class="text-muted-foreground max-w-3xl text-sm">{project.description}</p>
-			{/if}
-			{#if project.instructions}
-				<div
-					class="bg-muted/40 max-w-3xl rounded-md border px-3 py-2 text-sm"
-					data-testid="instructions"
-				>
-					<h2 class="text-base">Instructions</h2>
-					<p class="mt-1 whitespace-pre-line">{project.instructions}</p>
-				</div>
-			{/if}
+		<div class="relative flex w-full min-w-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
+			<ProjectHeader
+				{project}
+				{name}
+				screen={screenTitle}
+				permissions={detail.permissions}
+				{authorizationOff}
+				events={headerEvents}
+				{canSend}
+				busy={firing}
+				reading={detailRead.loading}
+				onevent={(event) => void fireProject(event)}
+				onsend={() => (sendOpen = true)}
+				onrefresh={refresh}
+			/>
 			{#if notice}
-				<p class="text-destructive text-sm break-words" role="alert">{notice}</p>
+				<Alert variant="destructive" live="assertive" size="sm">
+					<CircleAlert aria-hidden="true" />
+					<AlertDescription>{notice}</AlertDescription>
+				</Alert>
 			{/if}
 			<BehindNotice {behind} />
 
-			<!-- The screen the address chooses (`?tab=`), reached from the sidebar's rows of the project; its name heads it. -->
-			<section class="flex min-w-0 flex-col gap-3" aria-labelledby="project-screen">
-				<h2 id="project-screen" class="text-xl" data-testid="project-screen">
-					{screenTitle}
-				</h2>
-
+			<!-- The screen the address chooses (`?tab=`), reached from the sidebar's rows of the project; its name stands in the
+			     header, beside the project's. -->
+			<section class="flex min-w-0 flex-col" aria-labelledby="project-screen">
 				{#if tab === 'items'}
 					<div class={TAB_CLASS}>
-						<AnnotatorMetrics
-							rows={contributors?.contributors ?? []}
-							people={contributors?.people ?? {}}
-						/>
 						<DataManager
 							bind:this={manager}
 							{projectId}

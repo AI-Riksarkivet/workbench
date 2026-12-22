@@ -16,6 +16,7 @@
 	import { linkWith } from '#lib/project.ts';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import ItemList from './ItemList.svelte';
+	import ListSkeleton from './ListSkeleton.svelte';
 	import {
 		LABELED_STATES,
 		passParams,
@@ -72,10 +73,6 @@
 </script>
 
 <section class="flex flex-col gap-3" data-testid="browse-panel">
-	<p class="text-muted-foreground max-w-3xl text-sm">
-		Look through the labeled items one at a time, without claiming them: the items whose work holds
-		a shape or a link. The canvas shows each item's shapes and takes no edits.
-	</p>
 	<div class="flex flex-wrap items-center gap-2">
 		{#if classes.length > 0}
 			<Select
@@ -113,7 +110,13 @@
 			>
 		{/if}
 		{#if tasks[0]}
-			<Button size="sm" href={href(tasks[0])} data-testid="browse-start">
+			<Button
+				size="sm"
+				class="ml-auto"
+				href={href(tasks[0])}
+				data-testid="browse-start"
+				title="Look through the items whose work holds a shape or a link one at a time on the canvas, claiming none and changing nothing"
+			>
 				<Play class="size-3.5" /> Browse {listing?.matched ?? 0} item{listing?.matched === 1
 					? ''
 					: 's'}
@@ -128,7 +131,7 @@
 			onretry={() => void read.refresh()}
 		/>
 	{:else if !listing}
-		<p class="text-muted-foreground text-sm" role="status">Reading the items…</p>
+		<ListSkeleton said="Reading the items…" />
 	{:else}
 		<ItemList
 			{tasks}

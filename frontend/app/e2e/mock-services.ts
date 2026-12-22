@@ -467,6 +467,18 @@ const DATASETS = {
 	},
 } as const;
 
+/** What the list says a described dataset is, read from its descriptor as the viewer reads it
+ *  (`viewer.api.v1.endpoints.datasets._shown`). */
+function shownOf(id: keyof typeof DATASETS) {
+	const { declared } = DATASETS[id];
+	const document = 'document' in declared ? declared.document : null;
+	return {
+		kind: document ? 'image' : 'search' in declared ? 'text' : null,
+		pictures_by: document ? declared.identity.doc_key : null,
+		atlas: declared.atlas.length > 0,
+	};
+}
+
 /** A dataset with no workbench descriptor, in a read-only lance-namespace source: shown as a plain table, its
  *  rows read from its schema (`viewer.services.plain_rows`). Its note column carries a full-text index and its
  *  embedding a vector index, so search and similar rows work; its tags are a list, which Lance does not order. */
@@ -1854,6 +1866,7 @@ Bun.serve({
 					capabilities: [],
 					problem: null,
 					unreadable: { drafts: NOT_WRITTEN },
+					shown: null,
 				},
 				unopenable: null,
 			};
@@ -1958,6 +1971,7 @@ Bun.serve({
 						capabilities: facts.capabilities,
 						problem: null,
 						unreadable: {},
+						shown: facts.stamped ? { kind: 'video', pictures_by: null, atlas: false } : null,
 					},
 					unopenable: null,
 				});
@@ -1983,9 +1997,12 @@ Bun.serve({
 				facts: {
 					stamped: true,
 					tables: Object.fromEntries(tables),
-					capabilities: DATASETS[id].capabilities,
+					capabilities: Object.keys(
+						'capabilities' in DATASETS[id].declared ? DATASETS[id].declared.capabilities : {},
+					),
 					problem: null,
 					unreadable: {},
+					shown: shownOf(id),
 				},
 				unopenable: null,
 			});

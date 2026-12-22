@@ -28,18 +28,25 @@
 		type RowSelectionState,
 		type SortingState,
 	} from '@ui-kit/core/data-table';
+	import { Alert, AlertDescription } from '@ui-kit/core/alert';
+	import * as AlertDialog from '@ui-kit/core/alert-dialog';
 	import { Badge } from '@ui-kit/core/badge';
 	import { Chip } from '@ui-kit/core/chip';
-	import { Button } from '@ui-kit/core/button';
+	import { Button, buttonVariants } from '@ui-kit/core/button';
 	import { Dialog } from '@ui-kit/core/dialog';
 	import { DateRangePicker } from '@ui-kit/core/date-range-picker';
 	import { HoldToConfirm } from '@ui-kit/core/hold-to-confirm';
 	import { Input } from '@ui-kit/core/input';
 	import { ResizableSplit } from '@ui-kit/core/resizable-split';
 	import { Select } from '@ui-kit/core/select';
+	import { Skeleton } from '@ui-kit/core/skeleton';
 	import { StateStrip } from '@ui-kit/core/state-strip';
-	import { Ellipsis, ExternalLink, Eye, LayoutGrid, Rows3 } from '@lucide/svelte';
+	import { CircleAlert, Ellipsis, Inbox, LayoutGrid, Rows3, SearchX, Users } from '@lucide/svelte';
 	import * as DropdownMenu from '@ui-kit/core/dropdown-menu';
+	import * as Empty from '@ui-kit/core/empty';
+	import * as Sheet from '@ui-kit/core/sheet';
+	import { toast } from '@ui-kit/core/toast';
+	import * as ToggleGroup from '@ui-kit/core/toggle-group';
 
 	import { linkWith } from '#lib/project.ts';
 	import { taskCanvasHref } from '#lib/canvas/task-stream.ts';
@@ -51,6 +58,7 @@
 		dropTask,
 		fetchMembers,
 		fireTaskEvent,
+		importAnnotations,
 		pageTasks,
 	} from '#lib/api/projects.api.ts';
 	import { askJudgeAfterSubmit } from './judge.ts';
@@ -59,7 +67,9 @@
 	import { bulkActions, targetsFor } from './bulk-events.ts';
 	import { indexRows, rowFor, rowKeysFor } from './corpus-rows.ts';
 	import { corpusText, datasetShortNames, mediaText, predictedLabels } from './item-columns.ts';
-	import ImportButton from './ImportButton.svelte';
+	import AnnotatorMetrics from './AnnotatorMetrics.svelte';
+	import ItemThumb from './ItemThumb.svelte';
+	import StateWord from './StateWord.svelte';
 	import TaskGrid from './TaskGrid.svelte';
 	import { parseView, QUEUE_VIEW_KEY, type QueueView } from './queue-view.ts';
 	import QuickView from './QuickView.svelte';
@@ -75,8 +85,8 @@
 		ANNOTATOR_HINT,
 		EVENT_LABELS,
 		STATE_LABELS,
+		STATE_TONES,
 		eventLabel,
-		taskStateVariant,
 		VERDICTS,
 	} from './presentation.ts';
 	import { told } from '#lib/told.ts';
@@ -245,7 +255,8 @@
 			// A browser refusing storage keeps the default.
 		}
 	});
-	function setView(next: QueueView): void {
+	function setView(chosen: string): void {
+		const next = parseView(chosen);
 		view = next;
 		try {
 			localStorage.setItem(QUEUE_VIEW_KEY, next);
@@ -263,7 +274,9 @@
 	}
 
 	let busy = $state<string | null>(null);
-	let notice = $state<{ ok: boolean; text: string } | null>(null);
+	/** Why an act was refused, or what it left undone: it stays above the table until it is dismissed or another act is
+	 *  taken, since it names what to do about it. What an act DID is a toast, said once. */
+	let refusal = $state<string | null>(null);
 	let changesFor = $state<TaskDetail | null>(null);
 	/** Whether the reviewer found the judge's flag on the item they send back right; yes until they say no. */
 	let flagRight = $state(true);
@@ -277,20 +290,22 @@
 	): Promise<void> {
 		if (busy) return;
 		busy = `${task.task_id}:${event}`;
-		notice = null;
+		refusal = null;
 		const result = await fireTaskEvent({ taskId: task.task_id, event, ...opts });
 		busy = null;
-		if (result.ok && event === 'submit') askJudgeAfterSubmit(result.data);
-		notice = result.ok
-			? { ok: true, text: told(eventWording(event).done, called(task)) }
-			: { ok: false, text: result.detail };
-		if (result.ok) refresh();
+		if (!result.ok) {
+			refusal = result.detail;
+			return;
+		}
+		if (event === 'submit') askJudgeAfterSubmit(result.data);
+		toast.success(told(eventWording(event).done, called(task)));
+		refresh();
 	}
 
 	async function fireFromQuick(task: TaskDetail, event: string): Promise<void> {
 		const next = afterVerdict(tasks, task.task_id);
 		await fire(task, event);
-		if (notice?.ok === false) return;
+		if (refusal !== null) return;
 		quickId = next;
 		quickOpen = next !== null;
 	}
@@ -316,17 +331,14 @@
 		const result = await allMatching(projectId, filter);
 		selectingAll = false;
 		if (!result.ok) {
-			notice = { ok: false, text: result.detail };
+			refusal = result.detail;
 			return;
 		}
 		const all = result.data.tasks;
 		known = new Map(all.map((t) => [t.task_id, t]));
 		rowSelection = Object.fromEntries(all.map((t) => [t.task_id, true]));
 		if (result.data.capped)
-			notice = {
-				ok: false,
-				text: `The filter matches ${matched.toLocaleString()} items: the first ${BULK_CAP.toLocaleString()} are selected. Narrow the filter to act on the rest.`,
-			};
+			refusal = `The filter matches ${matched.toLocaleString()} items: the first ${BULK_CAP.toLocaleString()} are selected. Narrow the filter to act on the rest.`;
 	}
 	function clearSelection(): void {
 		rowSelection = {};
@@ -344,7 +356,7 @@
 	): Promise<void> {
 		if (bulkBusy || targets.length === 0) return;
 		bulkBusy = true;
-		notice = null;
+		refusal = null;
 		const failures: string[] = [];
 		for (const task of targets) {
 			const result = await act(task);
@@ -352,23 +364,14 @@
 		}
 		bulkBusy = false;
 		clearSelection();
-		notice =
-			failures.length === 0
-				? {
-						ok: true,
-						text: told(done, row && targets[0] ? called(targets[0]) : targets.length),
-					}
-				: {
-						ok: false,
-						text: `${targets.length - failures.length} of ${targets.length} — ${failures[0]}`,
-					};
+		if (failures.length === 0)
+			toast.success(told(done, row && targets[0] ? called(targets[0]) : targets.length));
+		else refusal = `${targets.length - failures.length} of ${targets.length} — ${failures[0]}`;
 		refresh();
 	}
 
 	async function bulkFire(event: string): Promise<void> {
 		const targets = targetsFor(selected, selectedIds, event);
-		if (event === 'skip' && !confirm(`Skip ${targets.length} item(s)? They leave the queue.`))
-			return;
 		await eachOf(
 			targets,
 			async (t) => {
@@ -388,23 +391,62 @@
 		bulkRemoved = false;
 	}
 
-	/** Each row's remove control's done state, by task: dropped once its remove is answered, refused or done, so an item
-	 *  that is back (a refusal, or the same task read again) offers a fresh control. */
-	const removed = $state<Record<string, boolean>>({});
+	/** An act asked for that takes something away, waiting for the person's yes: an item's removal from its row, or a
+	 *  selection's skip. */
+	let asked$ = $state<{ title: string; description: string; act: string; yes: () => void } | null>(
+		null,
+	);
+	let askOpen = $state(false);
+	function confirmFirst(asking: NonNullable<typeof asked$>): void {
+		asked$ = asking;
+		askOpen = true;
+	}
+
 	async function remove(task: TaskDetail): Promise<void> {
-		if (busy !== null) {
-			delete removed[task.task_id];
-			return;
-		}
+		if (busy !== null) return;
 		busy = `${task.task_id}:drop`;
-		notice = null;
+		refusal = null;
 		const result = await dropTask({ projectId, taskId: task.task_id });
 		busy = null;
-		notice = result.ok
-			? { ok: true, text: result.data.removed ? 'Item removed.' : 'That item was already gone.' }
-			: { ok: false, text: result.detail };
-		delete removed[task.task_id];
-		if (result.ok) refresh();
+		if (!result.ok) {
+			refusal = result.detail;
+			return;
+		}
+		if (result.data.removed) toast.success(told('Removed', called(task)));
+		else toast.info('That item was already gone.');
+		refresh();
+	}
+
+	// IMPORT: annotations made elsewhere, read into the draft of one item its holder has claimed. The file goes to the
+	// task's import door as raw Arrow IPC bytes; every refusal names its offender (a label outside the taxonomy, a
+	// relation not declared, an id already in the draft) and is shown in the door's own words, which is what lets someone
+	// fix the file. One file field serves the table: the menu item says which item it is for.
+	let importInput = $state<HTMLInputElement | null>(null);
+	let importFor: TaskDetail | null = null;
+	function chooseImport(task: TaskDetail): void {
+		importFor = task;
+		importInput?.click();
+	}
+	async function importChosen(e: Event & { currentTarget: HTMLInputElement }): Promise<void> {
+		const file = e.currentTarget.files?.[0];
+		// Emptied, so choosing the same file again after a refusal is a change too.
+		e.currentTarget.value = '';
+		const task = importFor;
+		if (!file || !task || busy !== null) return;
+		busy = `${task.task_id}:import`;
+		refusal = null;
+		const result = await importAnnotations({
+			taskId: task.task_id,
+			bytes: await file.arrayBuffer(),
+		});
+		busy = null;
+		if (!result.ok) {
+			refusal = `${called(task)}: ${result.detail}`;
+			return;
+		}
+		const n = result.data.imported;
+		toast.success(told(`Imported ${n} annotation${n === 1 ? '' : 's'}`, called(task)));
+		refresh();
 	}
 
 	// ASSIGN: a manager names who takes the items, chosen from the project's members by name (or typed as a principal).
@@ -465,12 +507,17 @@
 		pageSize: query.size,
 	});
 
-	// A column that would say the same on every row is left out: the suggestions when no item on the page has one, the
-	// sampling reason when the project samples nothing.
+	// A column that would say the same on every row is left out, one that would say nothing among them: the suggestions
+	// when no item on the page has one, the sampling reason when the project samples nothing, who holds, submitted or
+	// reviewed an item while nobody has. One the table is sorted by stays, so its order can be read and changed.
 	const shortNames = $derived(datasetShortNames(listing?.datasets ?? []));
 	const columnVisibility = $derived({
 		label: tasks.some((t) => t.prediction.length > 0),
 		sampling: sampling !== 'off',
+		assignee: query.sort === 'assignee' || tasks.some((t) => t.assignee),
+		submitted: query.sort === 'submitted' || tasks.some((t) => t.submitted_by),
+		reviewed: query.sort === 'reviewed' || tasks.some((t) => t.reviewed_by),
+		sent: query.sort === 'sent' || tasks.some((t) => t.sent_at),
 	});
 	// The dataset and the media kind are said on the item's own line, under its name, where they differ between items.
 	const showDataset = $derived((listing?.datasets.length ?? 0) > 1);
@@ -546,7 +593,7 @@
 			// Not pinned: a pinned column draws over the cells that scroll beneath it. The table fits its card with every
 			// optional column at 1440 wide (the dataset by its short name, the actions compact), and a narrower window
 			// scrolls the whole row, covering nothing.
-			meta: { cellClass: 'text-right' },
+			meta: { cellClass: 'text-right', headerLabel: 'Actions' },
 		},
 	];
 
@@ -601,14 +648,17 @@
 		value: c.principal,
 		label: personName(c.principal, contributorPeople),
 	});
-	/** Each state with how many items it holds under the other filters, in the strip that is also the filter by state. */
+	/** Each state with how many items it holds under the other filters, in the strip that is also the filter by state. A
+	 *  state holding none is not offered, unless it is the one filtered by. */
 	const stateItems = $derived(
 		TASK_STATES.map((state) => ({
 			value: state,
 			label: STATE_LABELS[state],
 			count: stateCounts[state] ?? 0,
-		})),
+			tone: STATE_TONES[state],
+		})).filter((item) => item.count > 0 || query.states.includes(item.value)),
 	);
+	let peopleOpen = $state(false);
 	const DATE_LABELS: Record<(typeof DATE_FIELDS)[number], string> = {
 		updated: 'Last moved',
 		sent: 'Sent',
@@ -620,53 +670,57 @@
 {#snippet itemCell(task: TaskDetail)}
 	{@const parts = namePartsOf(task)}
 	{@const where = corpusText(task)}
-	<div class="flex flex-col items-start gap-0.5">
-		{#if parts}
-			<span
-				class="flex flex-col"
-				title={`${task.source.keys.join(', ')} · task ${task.task_id}\n${parts.title}${parts.sep}${parts.place}`}
-			>
-				<span class="line-clamp-2 text-sm [overflow-wrap:anywhere]" data-testid="item-title"
-					>{parts.title}</span
+	<div class="flex items-center gap-3">
+		<ItemThumb {task} />
+		<div class="flex min-w-0 flex-col items-start gap-0.5">
+			{#if parts}
+				<span
+					class="flex flex-col"
+					title={`${task.source.keys.join(', ')} · task ${task.task_id}\n${parts.title}${parts.sep}${parts.place}`}
 				>
-			</span>
-		{:else}
-			<span class="font-mono text-xs" title={task.task_id}
-				>{task.source.keys.join(', ') || task.task_id}</span
-			>
-		{/if}
-		{#if parts?.place || (showDataset && where) || showMedia}
-			<span class="text-muted-foreground flex flex-wrap gap-x-2 text-xs">
-				{#if parts?.place}<span class="whitespace-nowrap" data-testid="item-place"
-						>{parts.place}</span
-					>{/if}
-				{#if showDataset && where}<span
-						class="max-w-48 truncate font-mono"
-						title={where}
-						data-testid="item-dataset">{shortNames.get(where) ?? where}</span
-					>{/if}
-				{#if showMedia}<span data-testid="item-media">{mediaText(task)}</span>{/if}
-			</span>
-		{/if}
-		{#if replicaLabel(task)}
-			<span class="flex items-center gap-1">
-				<Badge
-					variant="outline"
-					title="one of {consensusN} independent annotations of this item — group {task.replica_of}"
+					<span class="line-clamp-2 text-sm [overflow-wrap:anywhere]" data-testid="item-title"
+						>{parts.title}</span
+					>
+				</span>
+			{:else}
+				<span class="font-mono text-xs" title={task.task_id}
+					>{task.source.keys.join(', ') || task.task_id}</span
 				>
-					{replicaLabel(task)}
-				</Badge>
-				{#if task.replica_of && adjudications[task.replica_of]?.task_id === task.task_id}
-					<Badge title="the manager's canonical pick for group {task.replica_of}">Canonical</Badge>
-				{/if}
-			</span>
-		{/if}
+			{/if}
+			{#if parts?.place || (showDataset && where) || showMedia}
+				<span class="text-muted-foreground flex flex-wrap gap-x-2 text-xs">
+					{#if parts?.place}<span class="whitespace-nowrap" data-testid="item-place"
+							>{parts.place}</span
+						>{/if}
+					{#if showDataset && where}<span
+							class="max-w-48 truncate font-mono"
+							title={where}
+							data-testid="item-dataset">{shortNames.get(where) ?? where}</span
+						>{/if}
+					{#if showMedia}<span data-testid="item-media">{mediaText(task)}</span>{/if}
+				</span>
+			{/if}
+			{#if replicaLabel(task)}
+				<span class="flex items-center gap-1">
+					<Badge
+						variant="outline"
+						title="one of {consensusN} independent annotations of this item — group {task.replica_of}"
+					>
+						{replicaLabel(task)}
+					</Badge>
+					{#if task.replica_of && adjudications[task.replica_of]?.task_id === task.task_id}
+						<Badge title="the manager's canonical pick for group {task.replica_of}">Canonical</Badge
+						>
+					{/if}
+				</span>
+			{/if}
+		</div>
 	</div>
 {/snippet}
 
 {#snippet stateCell(task: TaskDetail)}
 	<span class="inline-flex flex-wrap items-center gap-1">
-		<Badge variant={taskStateVariant(task.state)}>{STATE_LABELS[task.state]}</Badge>
+		<StateWord state={task.state} />
 		<AutoMark acceptance={task.auto_acceptance} />
 	</span>
 {/snippet}
@@ -747,113 +801,131 @@
 {#snippet actionsCell(task: TaskDetail)}
 	{@const assignable = task.legal_events.some((e) => e.event === 'assign')}
 	{@const events = rowEvents(task)}
-	<!-- One line, so every row is as tall as its content and no taller. -->
+	<!-- The row's one main act is to open the item; everything else is in its menu, what takes it away last and set apart. -->
 	<div class="ml-auto flex items-center justify-end gap-1 whitespace-nowrap">
-		{#if droppable}
-			<!-- Held to confirm, or pressed twice: no single click discards an item's queued work. -->
-			<!-- The rarest action on a row is the quietest at rest: the neutral face, the destructive words only in its name. -->
-			<HoldToConfirm
-				size="xs"
-				label="Remove"
-				howTo="{called(task)} from the project: hold, or press twice"
-				armedName="Press again — remove {called(task)} from the project"
-				confirmedLabel="Removed"
-				disabled={busy !== null}
-				data-testid="drop-task"
-				title="Remove this item from the project: its queued work is discarded"
-				bind:confirmed={() => removed[task.task_id] ?? false, (v) => (removed[task.task_id] = v)}
-				onConfirm={() => void remove(task)}
-			/>
-		{/if}
 		<Button
 			variant="ghost"
-			size="icon-xs"
-			data-testid="row-quick-view"
-			aria-label="Review {called(task)} beside the table"
-			title="Review this item beside the table"
-			onclick={() => openQuick(task)}
-		>
-			<Eye />
-		</Button>
-		<Button
-			variant="outline"
-			size="icon-xs"
+			size="sm"
 			href={canvasHref(task)}
 			aria-label="{canvasVerb(task)} {called(task)}"
 			title="{canvasVerb(task)}: open this item on the labeling canvas"
 		>
-			<ExternalLink />
+			{canvasVerb(task)}
 		</Button>
-		{#if task.state === 'claimed'}
-			<ImportButton taskId={task.task_id} onimported={refresh} />
-		{/if}
-		{#if assignable || events.length > 0}
-			<!-- The row's steps in one menu, so the cell is as wide on a row with six as on a row with one, and the table fits
-			     its card with every column a project can add. -->
-			<DropdownMenu.Root>
-				<DropdownMenu.Trigger>
-					{#snippet child({ props })}
-						<Button
-							{...props}
-							variant="outline"
-							size="icon-xs"
-							data-testid="row-actions"
-							aria-label="Actions for {called(task)}"
-							title="What can be done with this item"
-						>
-							<Ellipsis />
-						</Button>
-					{/snippet}
-				</DropdownMenu.Trigger>
-				<DropdownMenu.Content align="end" class="min-w-44">
-					{#if assignable}
-						<DropdownMenu.Item
-							disabled={busy !== null}
-							title="assign this item to a named annotator (pinned — the lease never expires)"
-							onSelect={() => {
-								assignFor = [task];
-								assignRow = true;
-								assignee = '';
-							}}
-						>
-							{EVENT_LABELS['assign']}
-						</DropdownMenu.Item>
-					{/if}
-					{#each events as event (event)}
-						<DropdownMenu.Item
-							disabled={busy !== null}
-							title={(event === 'accept' || event === 'fix_and_accept') &&
-							me !== null &&
-							standsBehind(task) === me
-								? 'you submitted this — the door refuses a self-review'
-								: undefined}
-							onSelect={() => {
-								if (event === 'request_changes') {
-									changesFor = task;
-									flagRight = true;
-									changesOpen = true;
-								} else void fire(task, event);
-							}}
-						>
-							{eventLabel(event)}
-						</DropdownMenu.Item>
-					{/each}
-				</DropdownMenu.Content>
-			</DropdownMenu.Root>
-		{/if}
+		<DropdownMenu.Root>
+			<DropdownMenu.Trigger>
+				{#snippet child({ props })}
+					<Button
+						{...props}
+						variant="ghost"
+						size="icon-sm"
+						data-testid="row-actions"
+						aria-label="Actions for {called(task)}"
+						title="What can be done with this item"
+					>
+						<Ellipsis class="size-4" />
+					</Button>
+				{/snippet}
+			</DropdownMenu.Trigger>
+			<DropdownMenu.Content align="end" class="min-w-48">
+				<DropdownMenu.Item onSelect={() => openQuick(task)}>Look beside the table</DropdownMenu.Item
+				>
+				{#if assignable || events.length > 0 || task.state === 'claimed'}
+					<DropdownMenu.Separator />
+				{/if}
+				{#if assignable}
+					<DropdownMenu.Item
+						disabled={busy !== null}
+						title="assign this item to a named annotator (pinned — the lease never expires)"
+						onSelect={() => {
+							assignFor = [task];
+							assignRow = true;
+							assignee = '';
+						}}
+					>
+						{EVENT_LABELS['assign']}
+					</DropdownMenu.Item>
+				{/if}
+				{#each events as event (event)}
+					<DropdownMenu.Item
+						disabled={busy !== null}
+						title={(event === 'accept' || event === 'fix_and_accept') &&
+						me !== null &&
+						standsBehind(task) === me
+							? 'you submitted this — the door refuses a self-review'
+							: undefined}
+						onSelect={() => {
+							if (event === 'request_changes') {
+								changesFor = task;
+								flagRight = true;
+								changesOpen = true;
+							} else void fire(task, event);
+						}}
+					>
+						{eventLabel(event)}
+					</DropdownMenu.Item>
+				{/each}
+				{#if task.state === 'claimed'}
+					<DropdownMenu.Item
+						disabled={busy !== null}
+						title="read annotations from an Arrow file matching the annotations schema into this item"
+						onSelect={() => chooseImport(task)}
+					>
+						Import annotations…
+					</DropdownMenu.Item>
+				{/if}
+				{#if droppable}
+					<DropdownMenu.Separator />
+					<DropdownMenu.Item
+						variant="destructive"
+						disabled={busy !== null}
+						onSelect={() =>
+							confirmFirst({
+								title: `Remove ${called(task)}?`,
+								description:
+									'It leaves the project, and the work on it that was not published is discarded. The dataset keeps the item.',
+								act: 'Remove',
+								yes: () => void remove(task),
+							})}
+					>
+						Remove from the project…
+					</DropdownMenu.Item>
+				{/if}
+			</DropdownMenu.Content>
+		</DropdownMenu.Root>
 	</div>
 {/snippet}
 
 {#snippet filters()}
-	<div class="flex flex-col gap-2" data-testid="queue-filter">
-		<!-- Each state with how many items it holds under the other filters: where the work sits, and the filter by state.
+	<div class="flex flex-col gap-3" data-testid="queue-filter">
+		<div class="flex items-center gap-2">
+			<!-- Each state with how many items it holds under the other filters: where the work sits, and the filter by state.
 		     The pressed states are the address's (`?state=`), so a link, a reload and Back press the same ones. -->
-		<StateStrip
-			label="Filter by state"
-			items={stateItems}
-			pressed={[...query.states]}
-			onPressedChange={(states) => show({ ...query, states: states as TaskState[] })}
-		/>
+			{#if !listing}<Skeleton class="h-8 w-64" />{/if}
+			<StateStrip
+				label="Filter by state"
+				size="sm"
+				class="-ml-2.5"
+				items={stateItems}
+				pressed={[...query.states]}
+				onPressedChange={(states) => show({ ...query, states: states as TaskState[] })}
+			/>
+			<div class="ml-auto flex shrink-0 items-center gap-2">
+				{#if contributors.length > 0}
+					<Button variant="ghost" size="sm" onclick={() => (peopleOpen = true)}>
+						<Users class="size-3.5" /> People
+						<span class="text-xs tabular-nums">{contributors.length}</span>
+					</Button>
+				{/if}
+				<ToggleGroup.Root label="Show as" value={view} onValueChange={setView}>
+					<ToggleGroup.Item value="list" aria-label="List" title="List"><Rows3 /></ToggleGroup.Item>
+					<ToggleGroup.Item value="grid" aria-label="Pictures" title="Pictures"
+						><LayoutGrid /></ToggleGroup.Item
+					>
+				</ToggleGroup.Root>
+			</div>
+		</div>
+		<!-- A filter by person is offered once there is someone to choose. -->
 		<div class="flex flex-wrap items-center gap-2">
 			{#if classes.length > 0}
 				<Select
@@ -866,24 +938,30 @@
 					]}
 				/>
 			{/if}
-			<Select
-				value={query.assignee ?? ''}
-				ariaLabel="Filter by holder"
-				onValueChange={(v) => show({ ...query, assignee: v || null })}
-				options={[{ value: '', label: 'Held by anyone' }, ...holders.map(byName)]}
-			/>
-			<Select
-				value={query.submitter ?? ''}
-				ariaLabel="Filter by who submitted"
-				onValueChange={(v) => show({ ...query, submitter: v || null })}
-				options={[{ value: '', label: 'Submitted by anyone' }, ...submitters.map(byName)]}
-			/>
-			<Select
-				value={query.reviewer ?? ''}
-				ariaLabel="Filter by reviewer"
-				onValueChange={(v) => show({ ...query, reviewer: v || null })}
-				options={[{ value: '', label: 'Reviewed by anyone' }, ...reviewers.map(byName)]}
-			/>
+			{#if holders.length > 0 || query.assignee}
+				<Select
+					value={query.assignee ?? ''}
+					ariaLabel="Filter by holder"
+					onValueChange={(v) => show({ ...query, assignee: v || null })}
+					options={[{ value: '', label: 'Held by anyone' }, ...holders.map(byName)]}
+				/>
+			{/if}
+			{#if submitters.length > 0 || query.submitter}
+				<Select
+					value={query.submitter ?? ''}
+					ariaLabel="Filter by who submitted"
+					onValueChange={(v) => show({ ...query, submitter: v || null })}
+					options={[{ value: '', label: 'Submitted by anyone' }, ...submitters.map(byName)]}
+				/>
+			{/if}
+			{#if reviewers.length > 0 || query.reviewer}
+				<Select
+					value={query.reviewer ?? ''}
+					ariaLabel="Filter by reviewer"
+					onValueChange={(v) => show({ ...query, reviewer: v || null })}
+					options={[{ value: '', label: 'Reviewed by anyone' }, ...reviewers.map(byName)]}
+				/>
+			{/if}
 			{#if (listing?.datasets.length ?? 0) > 1 || query.dataset}
 				<Select
 					value={query.dataset ?? ''}
@@ -911,64 +989,132 @@
 					onValueChange={({ start, end }) => show({ ...query, since: start, until: end })}
 				/>
 			</span>
-			<div class="ml-auto flex items-center gap-1" data-testid="queue-view-toggle">
-				<Button
-					variant={view === 'list' ? 'secondary' : 'ghost'}
-					size="icon-sm"
-					aria-label="List view"
-					aria-pressed={view === 'list'}
-					data-testid="view-list"
-					onclick={() => setView('list')}
-				>
-					<Rows3 class="size-4" />
-				</Button>
-				<Button
-					variant={view === 'grid' ? 'secondary' : 'ghost'}
-					size="icon-sm"
-					aria-label="Grid view"
-					aria-pressed={view === 'grid'}
-					data-testid="view-grid"
-					onclick={() => setView('grid')}
-				>
-					<LayoutGrid class="size-4" />
-				</Button>
-			</div>
+			{#if filtering(query)}
+				<p class="text-muted-foreground flex items-center gap-2 text-xs" data-testid="filter-count">
+					{matched.toLocaleString()} of {(listing?.total ?? 0).toLocaleString()}
+					{rows} match.
+					<Button
+						variant="ghost"
+						size="xs"
+						data-testid="clear-filter"
+						onclick={() =>
+							show({ ...DEFAULT_QUERY, sort: query.sort, order: query.order, size: query.size })}
+					>
+						Clear the filter
+					</Button>
+				</p>
+			{/if}
 		</div>
-		{#if filtering(query)}
-			<p class="text-muted-foreground flex items-center gap-2 text-xs" data-testid="filter-count">
-				{matched.toLocaleString()} of {(listing?.total ?? 0).toLocaleString()}
-				{rows} match.
-				<Button
-					variant="ghost"
-					size="xs"
-					data-testid="clear-filter"
-					onclick={() =>
-						show({ ...DEFAULT_QUERY, sort: query.sort, order: query.order, size: query.size })}
-				>
-					Clear the filter
-				</Button>
-			</p>
-		{/if}
 	</div>
 {/snippet}
 
 {#snippet managerPane()}
-	<div class="flex min-w-0 flex-col gap-2">
-		{@render filters()}
+	<div class="flex min-w-0 flex-col gap-3">
+		{#if !(listing && listing.total === 0)}{@render filters()}{/if}
+		{#if refusal !== null}
+			<Alert
+				variant="destructive"
+				live="assertive"
+				size="sm"
+				dismissible
+				open
+				onOpenChange={() => (refusal = null)}
+				data-testid="queue-notice"
+			>
+				<CircleAlert aria-hidden="true" />
+				<AlertDescription>{refusal}</AlertDescription>
+			</Alert>
+		{/if}
+
+		{#if answer && !answer.ok}
+			<LoadFailure
+				what="The project's items could not be read."
+				detail={answer.detail}
+				hint={ANNOTATOR_HINT}
+				onretry={() => void read.refresh()}
+			/>
+		{:else if listing && listing.total === 0}
+			<Empty.Root variant="card" data-testid="queue-empty">
+				<Empty.Header>
+					<Empty.Media variant="icon"><Inbox /></Empty.Media>
+					<Empty.Title>No items yet</Empty.Title>
+					<Empty.Description
+						>Send items in from a dataset's search results, its atlas or a page of its rows.</Empty.Description
+					>
+				</Empty.Header>
+				<Empty.Content
+					><Button size="sm" href={link('/datasets')}>Choose a dataset</Button></Empty.Content
+				>
+			</Empty.Root>
+		{:else if listing && tasks.length === 0}
+			<Empty.Root variant="card" size="sm">
+				<Empty.Header>
+					<Empty.Media variant="icon"><SearchX /></Empty.Media>
+					<Empty.Title
+						>{filtering(query)
+							? 'No items match this filter'
+							: 'No items on this page'}</Empty.Title
+					>
+				</Empty.Header>
+			</Empty.Root>
+		{:else if view === 'grid'}
+			<TaskGrid {tasks} {nameOf} bind:selection={rowSelection} onopen={openQuick} />
+		{:else}
+			{#if !listing}<p class="sr-only" role="status">Reading the items…</p>{/if}
+			<DataTable
+				{table}
+				loading={!listing}
+				refreshing={read.loading}
+				onrowclick={openQuick}
+				rowLabel={(task) => `Look at ${called(task)} beside the table`}
+			/>
+		{/if}
 		{#if selectedIds.length > 0}
 			<div
-				class="bg-muted/50 flex flex-wrap items-center gap-2 rounded-md border px-3 py-1.5 text-sm"
+				class="bg-popover shadow-float animate-in fade-in-0 slide-in-from-bottom-2 sticky bottom-4 z-10 mx-auto flex max-w-full flex-wrap items-center gap-2 px-3 py-2 text-sm duration-(--duration-base)"
 				data-testid="bulk-bar"
+				role="group"
+				aria-label="The selected items"
 			>
-				<span class="text-muted-foreground shrink-0">{selectedIds.length} selected</span>
-				<div class="ml-auto flex flex-wrap items-center justify-end gap-1">
+				<span class="shrink-0 tabular-nums" role="status"
+					>{selectedIds.length.toLocaleString()} selected</span
+				>
+				<!-- SELECT THE REST: an offer, never automatic, so a bulk action never lands on rows nobody looked at unasked. -->
+				{#if pageAllSelected && matched > tasks.length && selectedIds.length < Math.min(matched, BULK_CAP)}
+					<Button
+						variant="link"
+						size="sm"
+						data-testid="select-all-matching"
+						disabled={selectingAll}
+						onclick={() => void selectAllMatching()}
+					>
+						{selectingAll
+							? 'Selecting…'
+							: `Select all ${Math.min(matched, BULK_CAP).toLocaleString()} matching`}
+					</Button>
+				{/if}
+				<Button variant="ghost" size="sm" data-testid="select-clear" onclick={clearSelection}
+					>Clear</Button
+				>
+				<div
+					class="border-border flex flex-wrap items-center justify-end gap-1 border-l pl-2 empty:hidden"
+				>
 					{#each available as action (action.event)}
 						<Button
 							variant={action.event === 'accept' ? 'default' : 'outline'}
 							size="sm"
 							data-testid="bulk-{action.event}"
 							disabled={bulkBusy}
-							onclick={() => void bulkFire(action.event)}
+							onclick={() =>
+								action.event === 'skip'
+									? confirmFirst({
+											title: `Skip ${action.count} item${action.count === 1 ? '' : 's'}?`,
+											description:
+												'They leave the queue unlabelled; a manager may put them back with Requeue.',
+											act: 'Skip',
+											yes: () => void bulkFire('skip'),
+										})
+									: void bulkFire(action.event)}
 						>
 							{eventLabel(action.event).replace('…', '')}
 							{action.count}
@@ -1007,72 +1153,6 @@
 					{/if}
 				</div>
 			</div>
-		{/if}
-		<!-- SELECT THE REST: an offer, never automatic, so a bulk action never lands on rows nobody looked at unasked. -->
-		{#if pageAllSelected && matched > tasks.length && selectedIds.length < Math.min(matched, BULK_CAP)}
-			<p class="text-muted-foreground text-xs" data-testid="select-all-offer">
-				All {tasks.length} on this page are selected.
-				<button
-					type="button"
-					class="text-foreground underline underline-offset-2"
-					data-testid="select-all-matching"
-					disabled={selectingAll}
-					onclick={() => void selectAllMatching()}
-				>
-					{selectingAll
-						? 'Selecting…'
-						: `Select all ${Math.min(matched, BULK_CAP).toLocaleString()} matching this filter`}
-				</button>
-			</p>
-		{:else if selectedIds.length > tasks.length}
-			<p class="text-muted-foreground text-xs" data-testid="select-all-held">
-				{selectedIds.length.toLocaleString()} matching items are selected.
-				<button
-					type="button"
-					class="text-foreground underline underline-offset-2"
-					data-testid="select-all-clear"
-					onclick={clearSelection}
-				>
-					Clear the selection
-				</button>
-			</p>
-		{/if}
-		{#if notice}
-			<p
-				class={notice.ok ? 'text-success text-sm' : 'text-destructive text-sm'}
-				role="status"
-				data-testid="queue-notice"
-			>
-				{notice.text}
-			</p>
-		{/if}
-
-		{#if answer && !answer.ok}
-			<LoadFailure
-				what="The project's items could not be read."
-				detail={answer.detail}
-				hint={ANNOTATOR_HINT}
-				onretry={() => void read.refresh()}
-			/>
-		{:else if !listing}
-			<p class="text-muted-foreground text-sm" role="status">Reading the items…</p>
-		{:else if listing.total === 0}
-			<div
-				class="flex flex-col gap-1 rounded-md border px-4 py-6 text-sm"
-				data-testid="queue-empty"
-			>
-				<p>No items yet.</p>
-				<p class="text-muted-foreground">
-					Send items in from a dataset's search results or its atlas.
-				</p>
-			</div>
-		{:else if view === 'grid' && tasks.length > 0}
-			<TaskGrid {tasks} bind:selection={rowSelection} onopen={openQuick} />
-		{:else}
-			<DataTable
-				{table}
-				emptyMessage={filtering(query) ? 'No items match this filter.' : 'No items yet.'}
-			/>
 		{/if}
 	</div>
 {/snippet}
@@ -1163,6 +1243,47 @@
 		</form>
 	</Dialog.Content>
 </Dialog.Root>
+
+<!-- One file field for the whole table (`chooseImport`). -->
+<input
+	bind:this={importInput}
+	type="file"
+	accept=".arrow,.ipc,application/vnd.apache.arrow.stream"
+	class="hidden"
+	aria-hidden="true"
+	tabindex="-1"
+	onchange={(e) => void importChosen(e)}
+/>
+
+<AlertDialog.Root bind:open={askOpen}>
+	<AlertDialog.Content>
+		<AlertDialog.Title>{asked$?.title}</AlertDialog.Title>
+		<AlertDialog.Description>{asked$?.description}</AlertDialog.Description>
+		<div class="flex justify-end gap-2">
+			<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
+			<AlertDialog.Action
+				class={buttonVariants({ variant: 'destructive' })}
+				onclick={() => {
+					askOpen = false;
+					asked$?.yes();
+				}}>{asked$?.act}</AlertDialog.Action
+			>
+		</div>
+	</AlertDialog.Content>
+</AlertDialog.Root>
+
+<!-- Who does the work, beside the list it is about. -->
+<Sheet.Root bind:open={peopleOpen}>
+	<Sheet.Content class="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
+		<Sheet.Header>
+			<Sheet.Title>People</Sheet.Title>
+			<Sheet.Description>Each person's part over every item of the project.</Sheet.Description>
+		</Sheet.Header>
+		<div class="overflow-y-auto px-4 pb-4">
+			<AnnotatorMetrics rows={contributors} people={contributorPeople} />
+		</div>
+	</Sheet.Content>
+</Sheet.Root>
 
 {#snippet judgeQuestion()}
 	<JudgeQuestion bind:agreed={flagRight} />

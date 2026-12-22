@@ -8,13 +8,13 @@
 	// It shares ONE selection with the table (`rowSelection`, keyed by task id, bound from the
 	// parent), so every bulk action works identically from either mode. That is what makes this a
 	// second VIEW rather than a second, weaker table.
-	import { Badge } from '@ui-kit/core/badge';
+	import { Button } from '@ui-kit/core/button';
 	import { Chip } from '@ui-kit/core/chip';
 	import { Checkbox } from '@ui-kit/core/checkbox';
 	import type { RowSelectionState } from '@ui-kit/core/data-table';
 
 	import { predictedLabels } from './item-columns.ts';
-	import { STATE_LABELS, taskStateVariant } from './presentation.ts';
+	import StateWord from './StateWord.svelte';
 	import { cardCaption } from './queue-view.ts';
 	import { taskImageUrl } from './task-media.ts';
 	import type { TaskDetail } from '#lib/api/projects.types.ts';
@@ -22,12 +22,15 @@
 
 	let {
 		tasks,
+		nameOf,
 		selection = $bindable({}),
 		onopen,
 	}: {
 		/** The tasks to show — already filtered and sorted by the parent, so the grid and the table
 		 *  can never disagree about WHICH items are in view. */
 		tasks: TaskDetail[];
+		/** The item's name (its document and where in it), once its row is read. */
+		nameOf: (task: TaskDetail) => string | null;
 		/** The shared selection, keyed by task id. Bindable so ticking a tile is the same act as
 		 *  ticking a row: the bulk bar reads one object either way. */
 		selection?: RowSelectionState;
@@ -46,37 +49,39 @@
 </script>
 
 <div
-	class="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-3"
+	class="grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-4"
 	data-testid="task-grid"
 	role="group"
-	aria-label="Task grid"
+	aria-label="Items as pictures"
 >
 	{#each tasks as task (task.task_id)}
 		{@const src = taskImageUrl(task)}
 		{@const picked = Boolean(selection[task.task_id])}
+		{@const name = nameOf(task) ?? cardCaption(task)}
 		<!-- The whole tile is the SELECT target, not just the checkbox: at this size the checkbox is a
 		     16px hit area, and selecting is the action this mode exists for. Reviewing one item is the
 		     secondary action and takes the explicit button below. -->
 		<div
-			class="border-border bg-card relative flex flex-col overflow-hidden rounded-lg border shadow-sm transition-colors {picked
-				? 'border-primary ring-primary/40 ring-2'
-				: 'hover:border-primary/60'}"
+			class={[
+				'bg-card group relative flex flex-col overflow-hidden transition-shadow duration-(--duration-fast)',
+				picked && 'ring-primary ring-2',
+			]}
 			data-testid="task-tile"
 			data-selected={picked}
 		>
 			<button
 				type="button"
-				class="block w-full text-left"
-				aria-label="Select {cardCaption(task)}"
+				class="focus-visible:ring-ring block w-full text-left outline-none focus-visible:ring-2 focus-visible:ring-inset"
+				aria-label="Select {name}"
 				aria-pressed={picked}
 				onclick={() => toggle(task.task_id)}
 			>
 				<!-- One component for every preview: `MediaThumb` answers a missing and a broken image alike
 				     with the media type's own glyph. -->
-				<MediaThumb {src} kind={task.media?.kind ?? 'image'} alt="" />
+				<MediaThumb {src} kind={task.media?.kind ?? 'image'} alt="" ratio="h-44" fit="contain" />
 			</button>
 
-			<div class="absolute top-1.5 left-1.5">
+			<div class="absolute top-2 left-2">
 				<Checkbox
 					checked={picked}
 					onCheckedChange={() => toggle(task.task_id)}
@@ -84,17 +89,19 @@
 				/>
 			</div>
 
-			<div class="flex flex-col gap-1 p-2">
-				<div class="flex items-center justify-between gap-1">
-					<span
-						class="text-muted-foreground truncate font-mono text-xs"
-						title={task.source.keys.join(', ')}
-					>
-						{cardCaption(task)}
-					</span>
-					<Badge variant={taskStateVariant(task.state)} class="shrink-0 text-xs">
-						{STATE_LABELS[task.state]}
-					</Badge>
+			<div class="flex flex-col gap-1.5 px-3 py-2.5">
+				<span class="truncate text-sm" title={task.source.keys.join(', ')}>{name}</span>
+				<div class="flex h-6 items-center justify-between gap-2">
+					<StateWord state={task.state} />
+					{#if onopen}
+						<Button
+							variant="ghost"
+							size="xs"
+							class="-mr-2"
+							aria-label="Look at {name} beside the pictures"
+							onclick={() => onopen?.(task)}>Look</Button
+						>
+					{/if}
 				</div>
 
 				<!-- The SUGGESTED label, `secondary` so it can never be mistaken for an accepted one. -->
@@ -104,16 +111,6 @@
 							<Chip {label} title="suggested — not reviewed" />
 						{/each}
 					</div>
-				{/if}
-
-				{#if onopen}
-					<button
-						type="button"
-						class="text-muted-foreground hover:text-foreground self-start text-xs underline underline-offset-2"
-						onclick={() => onopen?.(task)}
-					>
-						Review →
-					</button>
 				{/if}
 			</div>
 		</div>

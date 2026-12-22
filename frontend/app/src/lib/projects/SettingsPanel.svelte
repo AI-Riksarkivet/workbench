@@ -12,6 +12,7 @@
 	import { Select } from '@ui-kit/core/select';
 	import { Switch } from '@ui-kit/core/switch';
 	import { Textarea } from '@ui-kit/core/textarea';
+	import { toast } from '@ui-kit/core/toast';
 
 	import { judges, listModels, proposes } from '#lib/api/assist.api.ts';
 	import { updateProjectSettings, type ProjectSettings } from '#lib/api/projects.api.ts';
@@ -63,7 +64,7 @@
 	let autoThreshold = $state(initial.auto_accept.threshold);
 	let autoSampleRate = $state(initial.auto_accept.sample_rate);
 	let busy = $state(false);
-	let notice = $state<{ ok: boolean; text: string } | null>(null);
+	let refusal = $state<string | null>(null);
 
 	const takesWork = $derived(project.state === 'draft' || project.state === 'labeling');
 	const publishing = $derived(
@@ -142,14 +143,18 @@
 	async function save(): Promise<void> {
 		if (busy || !dirty) return;
 		busy = true;
-		notice = null;
+		refusal = null;
 		const result = await updateProjectSettings({
 			projectId: project.project_id,
 			settings: changes,
 		});
 		busy = false;
-		notice = result.ok ? { ok: true, text: 'Saved.' } : { ok: false, text: result.detail };
-		if (result.ok) onsaved();
+		if (!result.ok) {
+			refusal = result.detail;
+			return;
+		}
+		toast.success('The settings are saved.');
+		onsaved();
 	}
 </script>
 
@@ -161,7 +166,10 @@
 		void save();
 	}}
 >
-	<h3 class="text-lg">Project</h3>
+	<header class="flex items-baseline justify-between gap-3">
+		<h3 class="text-lg">Project</h3>
+		<span class="text-muted-foreground font-mono text-xs">{project.tenant} / {project.slug}</span>
+	</header>
 	{#if publishing}
 		<p class="text-muted-foreground text-xs">
 			This project's settings are fixed: a publish has started.
@@ -356,11 +364,9 @@
 			<Button type="submit" size="sm" disabled={busy || !dirty} data-testid="settings-save">
 				{busy ? 'Saving…' : 'Save the settings'}
 			</Button>
-			{#if notice}
-				<span
-					class={notice.ok ? 'text-success text-sm' : 'text-destructive text-sm'}
-					role="status"
-					data-testid="settings-notice">{notice.text}</span
+			{#if refusal !== null}
+				<span class="text-destructive text-sm" role="alert" data-testid="settings-notice"
+					>{refusal}</span
 				>
 			{/if}
 		</div>

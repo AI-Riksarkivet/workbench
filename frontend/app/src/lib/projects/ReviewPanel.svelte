@@ -9,7 +9,8 @@
 	// items of the page no judge has read are asked about here, a few at once, and the list read again; a judge that
 	// fails is said once and asked no more, and the list works as it does without one.
 	import { Button } from '@ui-kit/core/button';
-	import { Play } from '@lucide/svelte';
+	import * as Empty from '@ui-kit/core/empty';
+	import { CircleCheck, Play } from '@lucide/svelte';
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -20,6 +21,7 @@
 	import { linkWith } from '#lib/project.ts';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import ItemList from './ItemList.svelte';
+	import ListSkeleton from './ListSkeleton.svelte';
 	import JudgeVerdict from './JudgeVerdict.svelte';
 	import { judgeLine, TONE_CLASS } from './judge.ts';
 	import { JudgeTopUp } from './judge-top-up.svelte.ts';
@@ -91,6 +93,13 @@
 		const listed = tasks;
 		untrack(() => void topUp.offer(listed));
 	});
+	/** What each key does on the canvas during the pass; every verdict moves on to the next item. */
+	const KEYS = [
+		['Shift+A', 'accepts'],
+		['Shift+F', 'accepts with your fixes'],
+		['Shift+R', 'sends back'],
+		['Page Down', 'next'],
+	] as const;
 	const link = $derived(linkWith(projectId));
 	// A pass started here counts what waits now (`of`, `item-query.readPassCount`), so the canvas reads "item 2 of 3"
 	// as the reviewer moves through it, not the shrinking remainder.
@@ -137,23 +146,42 @@
 			onretry={() => void read?.refresh()}
 		/>
 	{:else if !listing}
-		<p class="text-muted-foreground text-sm" role="status">Reading the items in review…</p>
+		<ListSkeleton said="Reading the items in review…" />
 	{:else}
-		<div class="flex flex-wrap items-center gap-3">
-			{#if told}
-				<p class="text-success text-sm" role="status" data-testid="review-told">{told}</p>
-			{/if}
-			<p class="text-sm" data-testid="review-waiting">
-				{listing.matched === 0
-					? 'Nothing is waiting for your review.'
-					: `${listing.matched} item${listing.matched === 1 ? '' : 's'} wait${listing.matched === 1 ? 's' : ''} for your review.`}
-			</p>
-			{#if tasks[0]}
-				<Button size="sm" href={href(tasks[0])} data-testid="review-start">
-					<Play class="size-3.5" /> Start reviewing
-				</Button>
-			{/if}
-		</div>
+		{#if told}
+			<p class="text-success text-sm" role="status" data-testid="review-told">{told}</p>
+		{/if}
+		{#if listing.matched === 0}
+			<Empty.Root variant="card">
+				<Empty.Header>
+					<Empty.Media variant="icon"><CircleCheck /></Empty.Media>
+					<Empty.Title data-testid="review-waiting">Nothing is waiting for your review.</Empty.Title
+					>
+				</Empty.Header>
+			</Empty.Root>
+		{:else}
+			<div class="flex flex-wrap items-center gap-4">
+				<p class="text-sm" data-testid="review-waiting">
+					{listing.matched} item{listing.matched === 1 ? '' : 's'} wait{listing.matched === 1
+						? 's'
+						: ''} for your review.
+				</p>
+				<!-- The canvas's keys, said once where the pass starts. -->
+				<ul class="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+					{#each KEYS as [key, does] (key)}
+						<li class="flex items-center gap-1.5">
+							<kbd class="border-border text-foreground border px-1 font-mono">{key}</kbd>
+							{does}
+						</li>
+					{/each}
+				</ul>
+				{#if tasks[0]}
+					<Button size="sm" class="ml-auto" href={href(tasks[0])} data-testid="review-start">
+						<Play class="size-3.5" /> Start reviewing
+					</Button>
+				{/if}
+			</div>
+		{/if}
 		{#if topUp.failure !== null}
 			<p class={TONE_CLASS.warn} role="alert" data-testid="review-judge">
 				The judge is unavailable: {topUp.failure}
@@ -163,12 +191,6 @@
 				{line.text}{topUp.judging ? ' Asking the judge…' : ''}
 			</p>
 		{/if}
-		<p class="text-muted-foreground max-w-3xl text-xs">
-			On the canvas: <kbd>Shift+A</kbd> accepts, <kbd>Shift+F</kbd> accepts with your fixes,
-			<kbd>Shift+R</kbd>
-			sends the item back with a note, <kbd>Page Up</kbd> and <kbd>Page Down</kbd> step between items.
-			Each verdict moves on to the next item.
-		</p>
 		{#if listing.matched > 0}
 			<ItemList
 				{tasks}

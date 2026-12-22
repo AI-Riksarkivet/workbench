@@ -2,25 +2,41 @@
 	// The projects the reader can see, across every organisation they belong to, and those they label in elsewhere, each
 	// with its state and progress, and the designer that creates one. Items arrive by being SENT into a project, from a
 	// dataset's search or atlas.
+	import { untrack } from 'svelte';
+	import { afterNavigate, goto, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { Plus } from '@lucide/svelte';
+	import { page } from '$app/state';
 	import { shapeTypeLabel } from '@workbench/labeling/shape-types';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import { ANNOTATOR_HINT } from './presentation.ts';
-	import { Badge } from '@ui-kit/core/badge';
 	import { Button } from '@ui-kit/core/button';
-	import { Card } from '@ui-kit/core/card';
+	import * as Empty from '@ui-kit/core/empty';
 	import { Checkbox } from '@ui-kit/core/checkbox';
 	import { Input } from '@ui-kit/core/input';
 	import { Textarea } from '@ui-kit/core/textarea';
 	import { Progress } from '@ui-kit/core/progress';
+	import { SearchInput } from '@ui-kit/core/search-input';
 	import { Select } from '@ui-kit/core/select';
+	import * as Sheet from '@ui-kit/core/sheet';
+	import { Skeleton } from '@ui-kit/core/skeleton';
+	import { StatusMark } from '@ui-kit/core/status-mark';
 	import * as Tabs from '@ui-kit/core/tabs';
-	import { FolderPlus, RefreshCw } from '@lucide/svelte';
+	import { toast } from '@ui-kit/core/toast';
+	import * as ToggleGroup from '@ui-kit/core/toggle-group';
+	import { FolderPlus, Lock, RefreshCw, SearchX, Users } from '@lucide/svelte';
 
 	import { createProject, listProjects } from '#lib/api/projects.api.ts';
 	import type { Project } from '#lib/api/projects.types.ts';
-	import { PROJECT_STATE_LABELS, projectStateVariant, taskProgress } from './presentation.ts';
+	import { PROJECT_STATE_LABELS, PROJECT_STATE_STATUS, taskProgress } from './presentation.ts';
+	import {
+		projectsShown,
+		STAGE_NAMES,
+		stageCounts,
+		STAGES,
+		type ProjectQuery,
+		type Stage,
+	} from './project-list.ts';
+	import { told } from '#lib/told.ts';
 	import { PROJECT_TEMPLATES, templateById } from './templates.ts';
 	import TaskPreview from './TaskPreview.svelte';
 	import {
@@ -47,10 +63,47 @@
 			? labelled.current.data.projects.filter((p) => !orgs.includes(p.tenant))
 			: [],
 	);
+
+	const everyProject = $derived([
+		...reads.flatMap(({ read }) => (read.current?.ok ? read.current.data.projects : [])),
+		...elsewhere,
+	]);
+	const counts = $derived(stageCounts(everyProject));
+	const reading = $derived(reads.some(({ read }) => read.loading) || labelled.loading);
+
+	// WHAT IS ASKED is the address's (`?q=`, `stage=`), written in place as it changes, so a word typed is no step of
+	// the history.
+	const asked = (): ProjectQuery => ({
+		q: page.url.searchParams.get('q') ?? '',
+		stage: STAGES.find((s) => s === page.url.searchParams.get('stage')) ?? null,
+	});
+	let query = $state.raw<ProjectQuery>(untrack(asked));
+	afterNavigate(() => {
+		query = asked();
+	});
+	function ask(change: Partial<ProjectQuery>): void {
+		query = { ...query, ...change };
+		const address = new URLSearchParams(location.search);
+		for (const [name, value] of Object.entries(query))
+			if (value) address.set(name, value);
+			else address.delete(name);
+		// oxlint-disable-next-line svelte/no-navigation-without-resolve -- the same path, its query changed
+		replaceState(address.size > 0 ? `?${address}` : location.pathname, page.state);
+	}
+	const narrowed = $derived(query.q.trim() !== '' || query.stage !== null);
+	const found = $derived(projectsShown(everyProject, query).length);
+
 	/** The organisation a new project is created in: the only one, or the one the reader picks. */
 	let tenant = $derived(orgs[0] ?? '');
 
+	const GRID = 'grid grid-cols-[repeat(auto-fill,minmax(19rem,1fr))] gap-4';
+
 	let createOpen = $state(false);
+	/** Open the designer, on `org` where one is named. */
+	function newProject(org?: string): void {
+		if (org !== undefined) tenant = org;
+		createOpen = true;
+	}
 	let creating = $state(false);
 	let createError = $state('');
 	let slug = $state('');
@@ -238,7 +291,12 @@
 		});
 		creating = false;
 		if (result.ok) {
+			const { project_id: made, title: called, slug: named } = result.data;
 			createOpen = false;
+			toast.success(told('Created', called || named), {
+				// oxlint-disable-next-line svelte/no-navigation-without-resolve -- `projectHref` resolves the route id
+				action: { label: 'Open it', onClick: () => void goto(projectHref(made)) },
+			});
 			slug = title = description = instructions = '';
 			consensusN = 1;
 			// The next project starts from a blank task too: a template or YAML left from this one would be created again
@@ -255,148 +313,242 @@
 	}
 </script>
 
-<div class="mx-auto flex w-full max-w-5xl flex-col gap-4 overflow-y-auto p-4 sm:p-6">
-	<header class="flex flex-wrap items-end justify-between gap-3">
-		<div>
-			<h1 class="text-2xl">Projects</h1>
-			<p class="text-muted-foreground text-sm">
-				Send items in from a dataset's search or atlas, then claim, annotate, review and publish.
-			</p>
-		</div>
-		<div class="flex items-center gap-2">
-			<Button variant="outline" size="sm" onclick={refreshAll}>
-				<RefreshCw class="size-3.5" /> Refresh
-			</Button>
-			<Button
-				size="sm"
-				disabled={orgs.length === 0}
-				aria-describedby={inNoOrganisation ? 'projects-no-org' : undefined}
-				aria-expanded={createOpen}
-				onclick={() => (createOpen = !createOpen)}
-			>
-				<FolderPlus class="size-3.5" /> New project
-			</Button>
-		</div>
-	</header>
-
-	{#if createOpen}
-		{@render createTaskPanel()}
-	{/if}
-
-	{#if inNoOrganisation}
-		<Card class="flex flex-col items-start gap-1 px-4 py-6 text-sm" data-testid="no-org">
-			<p>You belong to no organisation.</p>
-			<p class="text-muted-foreground" id="projects-no-org">
-				A project lives in an organisation, and an organisation's members see its projects. Ask an
-				administrator of one to add you.
-			</p>
-		</Card>
-	{/if}
-
-	{#each reads as { org, read } (org)}
-		<section class="flex flex-col gap-3" aria-labelledby="org-{org}">
-			<h2 id="org-{org}" class="text-muted-foreground text-sm">
-				<span class="sr-only">Organisation </span><span class="font-mono">{org}</span>
-			</h2>
-			{#if !read.current}
-				<p class="text-muted-foreground text-sm" role="status">Reading the projects…</p>
-			{:else if !read.current.ok}
-				{#if read.current.status === 403 || read.current.status === 401}
-					<Card class="px-4 py-4 text-sm" data-testid="projects-refused">
-						<p>You may not list the projects of {org}.</p>
-						<p class="text-muted-foreground mt-1 break-words">{read.current.detail}</p>
-					</Card>
-				{:else}
-					<LoadFailure
-						what="The projects of {org} could not be read."
-						detail={read.current.detail}
-						hint={ANNOTATOR_HINT}
-						onretry={() => void read.refresh()}
-					/>
-				{/if}
-			{:else if read.current.data.projects.length === 0}
-				<Card class="flex flex-col items-start gap-2 px-4 py-6 text-sm" data-testid="no-projects">
-					<p>No projects yet.</p>
-					<p class="text-muted-foreground">
-						Create one, then send items into it from a dataset's search results or its atlas.
-					</p>
-					<Button
-						size="sm"
-						class="mt-1"
-						onclick={() => {
-							tenant = org;
-							createOpen = true;
-						}}
-					>
-						<Plus class="size-3.5" /> New project in {org}
-					</Button>
-				</Card>
-			{:else}
-				{@render projectCards(read.current.data.projects, `Projects of ${org}`)}
-			{/if}
-		</section>
-	{/each}
-
-	{#if labelled.current && !labelled.current.ok}
-		<LoadFailure
-			what="The projects you label in could not be read."
-			detail={labelled.current.detail}
-			hint={ANNOTATOR_HINT}
-			onretry={() => void labelled.refresh()}
-		/>
-	{:else if elsewhere.length > 0}
-		<section class="flex flex-col gap-3" aria-labelledby="projects-elsewhere">
-			<h2 id="projects-elsewhere" class="text-muted-foreground text-sm">
-				Projects you label in, in organisations you do not belong to
-			</h2>
-			{@render projectCards(elsewhere, 'Projects you label in elsewhere')}
-			{#if labelled.current?.ok && labelled.current.data.truncated}
-				<p class="text-muted-foreground text-xs" role="status">
-					You label in more projects than the workbench lists at once; some are not shown.
+<div class="relative flex w-full min-w-0 flex-1 flex-col overflow-y-auto">
+	<div class="mx-auto flex w-full max-w-[100rem] flex-col gap-6 px-6 py-5">
+		<header class="flex items-center gap-3">
+			<h1 class="text-xl">Projects</h1>
+			{#if everyProject.length > 0}
+				<p class="text-muted-foreground text-sm tabular-nums" role="status">
+					{narrowed ? `${found} of ${everyProject.length}` : everyProject.length}
 				</p>
 			{/if}
-		</section>
-	{/if}
+			<div class="ml-auto flex items-center gap-2">
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					aria-label="Refresh"
+					title="Read the projects again"
+					onclick={refreshAll}
+				>
+					<RefreshCw
+						class={['size-3.5', reading && 'motion-safe:animate-spin'].filter(Boolean).join(' ')}
+					/>
+				</Button>
+				<Button
+					size="sm"
+					disabled={orgs.length === 0}
+					aria-describedby={inNoOrganisation ? 'projects-no-org' : undefined}
+					onclick={() => newProject()}
+				>
+					<FolderPlus class="size-3.5" /> New project
+				</Button>
+			</div>
+		</header>
+
+		{#if everyProject.length > 0}
+			<div
+				class="bg-background sticky top-0 z-10 -my-2 flex flex-wrap items-center gap-2 py-2"
+				role="search"
+				aria-label="Find a project"
+			>
+				<SearchInput
+					label="Search the projects"
+					class="w-72"
+					value={query.q}
+					onValueChange={(q) => ask({ q })}
+				/>
+				<ToggleGroup.Root
+					label="Stage"
+					value={query.stage ?? 'all'}
+					onValueChange={(stage) => ask({ stage: stage === 'all' ? null : (stage as Stage) })}
+				>
+					<ToggleGroup.Item value="all">All</ToggleGroup.Item>
+					{#each STAGES as stage (stage)}
+						<ToggleGroup.Item value={stage}
+							>{STAGE_NAMES[stage]}
+							<span class="text-muted-foreground text-xs tabular-nums">{counts[stage]}</span></ToggleGroup.Item
+						>
+					{/each}
+				</ToggleGroup.Root>
+			</div>
+		{/if}
+
+		{#if inNoOrganisation}
+			<Empty.Root variant="card" data-testid="no-org">
+				<Empty.Header>
+					<Empty.Media variant="icon"><Users /></Empty.Media>
+					<Empty.Title>You belong to no organisation.</Empty.Title>
+					<Empty.Description id="projects-no-org">
+						A project lives in an organisation, and an organisation's members see its projects. Ask
+						an administrator of one to add you.
+					</Empty.Description>
+				</Empty.Header>
+			</Empty.Root>
+		{/if}
+
+		{#if narrowed && found === 0 && !reading}
+			<Empty.Root variant="card">
+				<Empty.Header>
+					<Empty.Media variant="icon"><SearchX /></Empty.Media>
+					<Empty.Title>No project matches</Empty.Title>
+				</Empty.Header>
+				<Empty.Content
+					><Button size="sm" variant="outline" onclick={() => ask({ q: '', stage: null })}
+						>Show every project</Button
+					></Empty.Content
+				>
+			</Empty.Root>
+		{/if}
+
+		{#each reads as { org, read } (org)}
+			{@const held = read.current?.ok ? read.current.data.projects : null}
+			{@const shown = held ? projectsShown(held, query) : []}
+			{#if held === null || held.length === 0 || shown.length > 0}
+				<section class="flex flex-col gap-3" aria-labelledby="org-{org}">
+					<h2 id="org-{org}" class="flex items-baseline gap-2.5 text-base">
+						<span class="sr-only">Organisation </span>{org}
+						{#if shown.length > 0}
+							<span class="text-muted-foreground text-xs tabular-nums" aria-hidden="true"
+								>{shown.length}</span
+							>
+						{/if}
+					</h2>
+					{#if !read.current}
+						<p class="sr-only" role="status">Reading the projects…</p>
+						<ul class={GRID} aria-hidden="true">
+							{#each { length: 6 }, i (i)}
+								<li class="bg-card flex flex-col gap-3 p-4">
+									<Skeleton class="h-4 w-1/2" />
+									<Skeleton class="h-3 w-3/4" />
+									<Skeleton class="mt-3 h-1.5 w-full" />
+									<Skeleton class="h-3 w-1/3" />
+								</li>
+							{/each}
+						</ul>
+					{:else if !read.current.ok}
+						{#if read.current.status === 403 || read.current.status === 401}
+							<Empty.Root variant="card" size="sm" data-testid="projects-refused">
+								<Empty.Header>
+									<Empty.Media variant="icon"><Lock /></Empty.Media>
+									<Empty.Title>You may not list the projects of {org}.</Empty.Title>
+									<Empty.Description class="break-words">{read.current.detail}</Empty.Description>
+								</Empty.Header>
+							</Empty.Root>
+						{:else}
+							<LoadFailure
+								what="The projects of {org} could not be read."
+								detail={read.current.detail}
+								hint={ANNOTATOR_HINT}
+								onretry={() => void read.refresh()}
+							/>
+						{/if}
+					{:else if held?.length === 0}
+						<Empty.Root variant="card" data-testid="no-projects">
+							<Empty.Header>
+								<Empty.Media variant="icon"><FolderPlus /></Empty.Media>
+								<Empty.Title>No projects yet</Empty.Title>
+								<Empty.Description>
+									Create one, then send items into it from a dataset's search results or its atlas.
+								</Empty.Description>
+							</Empty.Header>
+							<Empty.Content
+								><Button size="sm" onclick={() => newProject(org)}>New project in {org}</Button
+								></Empty.Content
+							>
+						</Empty.Root>
+					{:else}
+						{@render projectCards(shown, `Projects of ${org}`)}
+					{/if}
+				</section>
+			{/if}
+		{/each}
+
+		{#if labelled.current && !labelled.current.ok}
+			<LoadFailure
+				what="The projects you label in could not be read."
+				detail={labelled.current.detail}
+				hint={ANNOTATOR_HINT}
+				onretry={() => void labelled.refresh()}
+			/>
+		{:else if projectsShown(elsewhere, query).length > 0}
+			<section class="flex flex-col gap-3" aria-labelledby="projects-elsewhere">
+				<h2 id="projects-elsewhere" class="text-base">
+					Projects you label in, in organisations you do not belong to
+				</h2>
+				{@render projectCards(projectsShown(elsewhere, query), 'Projects you label in elsewhere')}
+				{#if labelled.current?.ok && labelled.current.data.truncated}
+					<p class="text-muted-foreground text-xs" role="status">
+						You label in more projects than the workbench lists at once; some are not shown.
+					</p>
+				{/if}
+			</section>
+		{/if}
+	</div>
 </div>
 
+<!-- The designer beside the projects it adds to, wide enough for a task's labels and their preview. -->
+<Sheet.Root bind:open={createOpen}>
+	<Sheet.Content
+		class="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-5xl"
+		data-testid="create-task"
+	>
+		<Sheet.Header>
+			<Sheet.Title>New project</Sheet.Title>
+			<Sheet.Description
+				>It starts as a draft: send it items, then open it for labeling.</Sheet.Description
+			>
+		</Sheet.Header>
+		{@render createTaskPanel()}
+	</Sheet.Content>
+</Sheet.Root>
+
 {#snippet projectCards(projects: Project[], label: string)}
-	<ul class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label={label}>
+	<ul class={GRID} aria-label={label}>
 		{#each projects as project (project.project_id)}
 			{@const progress = taskProgress(project.counts)}
-			<li>
+			{@const name = project.title || project.slug}
+			{@const stateSaid = PROJECT_STATE_LABELS[project.state]}
+			<li class="min-w-0">
 				<!-- `projectHref` resolves the route id. -->
 				<!-- eslint-disable svelte/no-navigation-without-resolve -->
 				<a
 					href={projectHref(project.project_id)}
-					class="group focus-visible:ring-ring/50 block h-full rounded-xl outline-none focus-visible:ring-3"
+					class="bg-card hover:bg-accent focus-visible:ring-ring flex h-full flex-col gap-1 p-4 transition-colors duration-(--duration-fast) outline-none focus-visible:ring-2"
 				>
 					<!-- eslint-enable svelte/no-navigation-without-resolve -->
-					<Card class="group-hover:border-ring flex h-full flex-col gap-2 p-4 transition-colors">
-						<div class="flex items-start justify-between gap-2">
-							<span class="min-w-0 text-sm break-words">{project.title || project.slug}</span>
-							<Badge variant={projectStateVariant(project.state)}
-								>{PROJECT_STATE_LABELS[project.state]}</Badge
-							>
-						</div>
-						<span class="text-muted-foreground font-mono text-xs break-all">{project.slug}</span>
-						{#if project.description}
-							<p class="text-muted-foreground line-clamp-2 text-xs">{project.description}</p>
+					<span class="flex min-w-0 items-baseline justify-between gap-3">
+						<span class="min-w-0 truncate text-base">{name}</span>
+						<span class="inline-flex shrink-0 items-center gap-1.5 text-xs">
+							<StatusMark tone={PROJECT_STATE_STATUS[project.state].tone} />{stateSaid}
+						</span>
+					</span>
+					<!-- What it is, or failing that the slug that tells two of one title apart. -->
+					<span
+						class={['text-muted-foreground truncate text-xs', !project.description && 'font-mono']}
+						title={project.description || project.slug}>{project.description || project.slug}</span
+					>
+					<span class="mt-auto flex flex-col gap-2 pt-4">
+						{#if progress.total > 0}
+							<Progress
+								value={progress.done}
+								max={progress.total}
+								aria-label="Items finished in {name}"
+							/>
 						{/if}
-						<Progress
-							value={progress.done}
-							max={Math.max(progress.total, 1)}
-							aria-label="Items finished in {project.title || project.slug}"
-						/>
-						<p class="text-muted-foreground text-xs">
-							{progress.done}/{progress.total}
-							{(project.consensus_n ?? 1) > 1 ? 'replicas' : 'items'} finished
-							{#if project.publish_error}
-								· <span class="text-destructive">publish failed</span>
+						<span class="text-muted-foreground text-xs tabular-nums">
+							{#if progress.total === 0}
+								No items yet
+							{:else}
+								{progress.done.toLocaleString()} of {progress.total.toLocaleString()}
+								{(project.consensus_n ?? 1) > 1 ? 'replicas' : 'items'} finished
+							{/if}
+							{#if project.publish_error && project.state !== 'publish_failed'}
+								· <span class="text-destructive-ink">publish failed</span>
 							{:else if project.state === 'publishing'}
 								· {project.publish_progress ?? 'publishing…'}
 							{/if}
-						</p>
-					</Card>
+						</span>
+					</span>
 				</a>
 			</li>
 		{/each}
@@ -404,340 +556,328 @@
 {/snippet}
 
 {#snippet createTaskPanel()}
-	<!-- INLINE, deliberately: a task DESIGNER (template gallery, per-label rows, a YAML pane, relations)
-	     in a narrow modal puts the editor below the fold of its own popup. In the page flow it gets the page's
-	     width: what the task is ABOUT on the left, the task DESIGN — the part that needs the
-	     room — on the right. -->
-	<Card class="flex flex-col gap-4 p-4" data-testid="create-task">
-		<div>
-			<h2 class="text-lg">New project</h2>
-			<p class="text-muted-foreground text-sm">
-				Born in <span class="font-mono">draft</span> — open it for labeling once items are sent.
-			</p>
-		</div>
-		<form
-			class="grid grid-cols-1 items-start gap-x-8 gap-y-3 lg:grid-cols-[minmax(15rem,2fr)_3fr]"
-			onsubmit={(e) => {
-				e.preventDefault();
-				void create();
-			}}
-		>
-			<div class="flex flex-col gap-3">
-				<label class="flex flex-col gap-1 text-sm">
-					<span>Slug</span>
-					<Input
-						bind:value={slug}
-						placeholder="e.g. vasa-portraits"
-						required
-						pattern="[a-z0-9\-]+"
-					/>
-				</label>
-				<label class="flex flex-col gap-1 text-sm">
-					<span>Title</span>
-					<Input bind:value={title} placeholder="e.g. Vasa portraits" />
-				</label>
-				<label class="flex flex-col gap-1 text-sm">
-					<span>Description</span>
-					<Textarea
-						bind:value={description}
-						rows={3}
-						placeholder="What is being labelled, and why"
-					/>
-				</label>
-				<label class="flex flex-col gap-1 text-sm">
-					<span
-						>Instructions <span class="text-muted-foreground"
-							>(shown to annotators — how to label)</span
-						></span
-					>
-					<Textarea
-						bind:value={instructions}
-						rows={3}
-						placeholder="e.g. Label every visible portrait; skip seals and marginalia."
-					/>
-				</label>
-				<label class="flex flex-col gap-1 text-sm">
-					<span
-						>Consensus <span class="text-muted-foreground"
-							>(annotators per item — 1 is ordinary, up to 5)</span
-						></span
-					>
-					<Input type="number" bind:value={consensusN} min={1} max={5} step={1} />
-				</label>
-				<label class="flex items-center gap-2 text-sm">
-					<Checkbox bind:checked={reviewRequired} />
-					Review required before a task is accepted
-				</label>
-			</div>
-
-			<div class="flex flex-col gap-3">
-				<label class="flex flex-col gap-1 text-sm">
-					<span
-						>Template <span class="text-muted-foreground"
-							>(a complete task — per-class tools, attributes, relations)</span
-						></span
-					>
+	<form
+		class="grid min-h-0 flex-1 grid-rows-[1fr_auto] grid-cols-[minmax(15rem,2fr)_3fr] items-start gap-x-8 gap-y-4 overflow-y-auto px-4 pb-4"
+		onsubmit={(e) => {
+			e.preventDefault();
+			void create();
+		}}
+	>
+		<div class="flex flex-col gap-3">
+			{#if orgs.length > 1}
+				<div class="flex flex-col gap-1 text-sm">
+					<span aria-hidden="true">Organisation</span>
 					<Select
-						bind:value={() => templateId, pickTemplate}
-						ariaLabel="Task template"
-						options={[
-							{ value: 'custom', label: 'Custom (type your own classes)' },
-							{ value: 'yaml', label: 'Custom (define in YAML)' },
-							...PROJECT_TEMPLATES.map((t) => ({ value: t.id, label: t.name })),
-						]}
+						bind:value={() => tenant, (org) => (tenant = org)}
+						ariaLabel="Organisation"
+						options={orgs.map((org) => ({ value: org, label: org }))}
 					/>
-				</label>
-				{#if templateId !== 'custom'}
-					<!-- THE TASK EDITOR — one working copy, two views. The FORM speaks plain language:
+				</div>
+			{/if}
+			<label class="flex flex-col gap-1 text-sm">
+				<span>Title</span>
+				<Input bind:value={title} placeholder="e.g. Vasa portraits" />
+			</label>
+			<label class="flex flex-col gap-1 text-sm">
+				<span>Slug</span>
+				<Input bind:value={slug} placeholder="e.g. vasa-portraits" required pattern="[a-z0-9\-]+" />
+			</label>
+			<label class="flex flex-col gap-1 text-sm">
+				<span>Description</span>
+				<Textarea bind:value={description} rows={3} placeholder="What is being labelled, and why" />
+			</label>
+			<label class="flex flex-col gap-1 text-sm">
+				<span
+					>Instructions <span class="text-muted-foreground"
+						>(shown to annotators — how to label)</span
+					></span
+				>
+				<Textarea
+					bind:value={instructions}
+					rows={3}
+					placeholder="e.g. Label every visible portrait; skip seals and marginalia."
+				/>
+			</label>
+			<label class="flex flex-col gap-1 text-sm">
+				<span
+					>Consensus <span class="text-muted-foreground"
+						>(annotators per item — 1 is ordinary, up to 5)</span
+					></span
+				>
+				<Input type="number" bind:value={consensusN} min={1} max={5} step={1} />
+			</label>
+			<label class="flex items-center gap-2 text-sm">
+				<Checkbox bind:checked={reviewRequired} />
+				Review required before a task is accepted
+			</label>
+		</div>
+
+		<div class="flex flex-col gap-3">
+			<label class="flex flex-col gap-1 text-sm">
+				<span
+					>Template <span class="text-muted-foreground"
+						>(a complete task — per-class tools, attributes, relations)</span
+					></span
+				>
+				<Select
+					bind:value={() => templateId, pickTemplate}
+					ariaLabel="Task template"
+					options={[
+						{ value: 'custom', label: 'Custom (type your own classes)' },
+						{ value: 'yaml', label: 'Custom (define in YAML)' },
+						...PROJECT_TEMPLATES.map((t) => ({ value: t.id, label: t.name })),
+					]}
+				/>
+			</label>
+			{#if templateId !== 'custom'}
+				<!-- THE TASK EDITOR — one working copy, two views. The FORM speaks plain language:
 				     a LABEL is what an annotator marks; HOW it is captured is stated per label
 				     (drawn on the canvas / ranges in the text / a whole-item choice); TRANSCRIBE
 				     declares that its regions carry transcribed text (the primary content, not a
 				     tool and not a field); FIELDS are the typed extras (reading order, script).
 				     The YAML view is the same draft as text — the full-power surface and the
 				     copy-out/paste-in exchange format. -->
-					<div
-						class="border-border bg-muted/40 flex flex-col gap-2 rounded-md border p-2 text-xs"
-						data-testid="template-summary"
-					>
-						<div class="flex items-start justify-between gap-2">
-							<p class="text-muted-foreground">
-								{pickedTemplate?.description ?? 'A task defined from scratch, in YAML.'}
-							</p>
-							<!-- The estate's Tabs primitive, not hand-rolled toggle buttons: Bits UI owns the
+				<div
+					class="border-border bg-muted/40 flex flex-col gap-2 rounded-md border p-2 text-xs"
+					data-testid="template-summary"
+				>
+					<div class="flex items-start justify-between gap-2">
+						<p class="text-muted-foreground">
+							{pickedTemplate?.description ?? 'A task defined from scratch, in YAML.'}
+						</p>
+						<!-- The estate's Tabs primitive, not hand-rolled toggle buttons: Bits UI owns the
 						     selected state and the keyboard interaction. Controlled, because switching TO
 						     the YAML view must serialize the current draft first. -->
-							<Tabs.Root
-								value={editorView}
-								onValueChange={(view) => (view === 'yaml' ? showYaml() : (editorView = 'form'))}
-							>
-								<Tabs.List class="h-6" aria-label="Editor view">
-									<Tabs.Trigger value="form" class="px-2 text-xs" data-testid="task-view-form">
-										Form
-									</Tabs.Trigger>
-									<Tabs.Trigger value="yaml" class="px-2 text-xs" data-testid="task-view-yaml">
-										YAML
-									</Tabs.Trigger>
-								</Tabs.List>
-							</Tabs.Root>
-						</div>
-						{#if editorView === 'yaml'}
-							<Textarea
-								class="min-h-72 font-mono text-xs leading-relaxed"
-								value={yamlText}
-								spellcheck="false"
-								aria-label="Task definition YAML"
-								data-testid="task-yaml"
-								oninput={(e) => onYamlInput(e.currentTarget.value)}
-							/>
-							{#if yamlErrors.length}
-								<ul class="text-destructive flex flex-col gap-0.5" data-testid="task-yaml-errors">
-									{#each yamlErrors as err, i (`${i}:${err}`)}<li>{err}</li>{/each}
-								</ul>
-							{:else}
-								<p class="text-muted-foreground text-xs">
-									draw = geometry on the canvas · span = ranges in the text · tag = whole-item
-									choice · transcribe = regions carry transcribed text · fields = typed extras per
-									region
-								</p>
-							{/if}
+						<Tabs.Root
+							value={editorView}
+							onValueChange={(view) => (view === 'yaml' ? showYaml() : (editorView = 'form'))}
+						>
+							<Tabs.List class="h-6" aria-label="Editor view">
+								<Tabs.Trigger value="form" class="px-2 text-xs" data-testid="task-view-form">
+									Form
+								</Tabs.Trigger>
+								<Tabs.Trigger value="yaml" class="px-2 text-xs" data-testid="task-view-yaml">
+									YAML
+								</Tabs.Trigger>
+							</Tabs.List>
+						</Tabs.Root>
+					</div>
+					{#if editorView === 'yaml'}
+						<Textarea
+							class="min-h-72 font-mono text-xs leading-relaxed"
+							value={yamlText}
+							spellcheck="false"
+							aria-label="Task definition YAML"
+							data-testid="task-yaml"
+							oninput={(e) => onYamlInput(e.currentTarget.value)}
+						/>
+						{#if yamlErrors.length}
+							<ul class="text-destructive flex flex-col gap-0.5" data-testid="task-yaml-errors">
+								{#each yamlErrors as err, i (`${i}:${err}`)}<li>{err}</li>{/each}
+							</ul>
 						{:else}
-							{#each draft.classes as row, i (i)}
-								<div
-									class="border-border/60 flex flex-col gap-1 rounded border-b pb-1.5 last:border-b-0"
-									data-testid="template-class-row"
-								>
-									<div class="flex flex-wrap items-center gap-1.5">
-										<Input
-											class="h-6 w-36 text-xs"
-											bind:value={row.name}
-											aria-label="Class name"
-											placeholder="class name"
-										/>
-										<label class="text-muted-foreground flex items-center gap-1 text-xs">
-											<Checkbox
-												bind:checked={row.required}
-												aria-label="Required on every item"
-												class="size-3"
-											/>
-											required
-										</label>
-										<span class="flex-1"></span>
-										<Button
-											variant="ghost"
-											size="icon-xs"
-											title="Remove this label"
-											data-testid={`remove-class-${i}`}
-											onclick={() => (draft.classes = draft.classes.filter((_, j) => j !== i))}
-										>
-											✕
-										</Button>
-									</div>
-									<div class="flex flex-wrap items-center gap-1">
-										<span class="text-muted-foreground w-14 shrink-0 text-xs">drawn as</span>
-										{#each DRAW_TOOLS as tool (tool)}
-											<Button
-												variant={row.draw.includes(tool) ? 'secondary' : 'ghost'}
-												size="xs"
-												class="h-5 px-1.5 text-xs"
-												aria-pressed={row.draw.includes(tool)}
-												data-testid={`class-${i}-tool-${tool}`}
-												onclick={() => toggleDraw(row, tool)}
-											>
-												{shapeTypeLabel(tool)}
-											</Button>
-										{/each}
-										<span class="text-muted-foreground px-0.5">·</span>
-										<Button
-											variant={row.transcribe ? 'secondary' : 'ghost'}
-											size="xs"
-											class="h-5 px-1.5 text-xs"
-											aria-pressed={row.transcribe}
-											title="Each region of this label carries transcribed text"
-											data-testid={`class-${i}-cap-transcribe`}
-											onclick={() => (row.transcribe = !row.transcribe)}
-										>
-											Transcribe
-										</Button>
-										<Button
-											variant={row.span ? 'secondary' : 'ghost'}
-											size="xs"
-											class="h-5 px-1.5 text-xs"
-											aria-pressed={row.span}
-											title="Marks character ranges in the text (NER)"
-											data-testid={`class-${i}-cap-span`}
-											onclick={() => (row.span = !row.span)}
-										>
-											Span
-										</Button>
-										<Button
-											variant={row.tag ? 'secondary' : 'ghost'}
-											size="xs"
-											class="h-5 px-1.5 text-xs"
-											aria-pressed={row.tag}
-											title="A whole-item choice — the classification chip bar"
-											data-testid={`class-${i}-cap-tag`}
-											onclick={() => (row.tag = !row.tag)}
-										>
-											Tag
-										</Button>
-									</div>
-									{#if row.fields.length}
-										<div class="flex flex-wrap items-center gap-1">
-											<span class="text-muted-foreground w-14 shrink-0 text-xs">fields</span>
-											{#each row.fields as field (field.name)}
-												{@const detail = `${field.options.length ? field.options.join(' | ') : field.type}${field.required ? ' · required' : ''}`}
-												<span
-													class="border-border bg-background inline-flex items-center gap-1 rounded border px-1 py-0.5 text-xs"
-													title="A typed per-region field — edit in the YAML view"
-												>
-													{field.name}
-													<span class="text-muted-foreground">{detail}</span>
-												</span>
-											{/each}
-										</div>
-									{/if}
-								</div>
-							{/each}
-							<div class="flex items-center justify-between gap-2">
-								<Button
-									variant="outline"
-									size="xs"
-									data-testid="add-class"
-									onclick={() =>
-										(draft.classes = [
-											...draft.classes,
-											{
-												name: '',
-												draw: ['bbox'],
-												span: false,
-												tag: false,
-												transcribe: false,
-												required: false,
-												fields: [],
-											},
-										])}
-								>
-									+ Add label
-								</Button>
-								<span class="text-muted-foreground text-xs"
-									>typed fields &amp; relations: the YAML view</span
-								>
-							</div>
-						{/if}
-						{#if draft.relations.length}
-							<p class="text-muted-foreground" data-testid="template-relations">
-								relations: {liveRelations.length
-									? liveRelations.map((r) => r.name).join(', ')
-									: 'none'}
-								{#if liveRelations.length < draft.relations.length}
-									<span class="text-warning">
-										— {draft.relations.length - liveRelations.length} dropped (an endpoint class was renamed
-										or removed)</span
-									>
-								{/if}
+							<p class="text-muted-foreground text-xs">
+								draw = geometry on the canvas · span = ranges in the text · tag = whole-item choice
+								· transcribe = regions carry transcribed text · fields = typed extras per region
 							</p>
 						{/if}
-					</div>
-					<!-- LIVE, from the same draft either view edits — "customize how the labeling task
+					{:else}
+						{#each draft.classes as row, i (i)}
+							<div
+								class="border-border/60 flex flex-col gap-1 rounded border-b pb-1.5 last:border-b-0"
+								data-testid="template-class-row"
+							>
+								<div class="flex flex-wrap items-center gap-1.5">
+									<Input
+										class="h-6 w-36 text-xs"
+										bind:value={row.name}
+										aria-label="Class name"
+										placeholder="class name"
+									/>
+									<label class="text-muted-foreground flex items-center gap-1 text-xs">
+										<Checkbox
+											bind:checked={row.required}
+											aria-label="Required on every item"
+											class="size-3"
+										/>
+										required
+									</label>
+									<span class="flex-1"></span>
+									<Button
+										variant="ghost"
+										size="icon-xs"
+										title="Remove this label"
+										data-testid={`remove-class-${i}`}
+										onclick={() => (draft.classes = draft.classes.filter((_, j) => j !== i))}
+									>
+										✕
+									</Button>
+								</div>
+								<div class="flex flex-wrap items-center gap-1">
+									<span class="text-muted-foreground w-14 shrink-0 text-xs">drawn as</span>
+									{#each DRAW_TOOLS as tool (tool)}
+										<Button
+											variant={row.draw.includes(tool) ? 'secondary' : 'ghost'}
+											size="xs"
+											class="h-5 px-1.5 text-xs"
+											aria-pressed={row.draw.includes(tool)}
+											data-testid={`class-${i}-tool-${tool}`}
+											onclick={() => toggleDraw(row, tool)}
+										>
+											{shapeTypeLabel(tool)}
+										</Button>
+									{/each}
+									<span class="text-muted-foreground px-0.5">·</span>
+									<Button
+										variant={row.transcribe ? 'secondary' : 'ghost'}
+										size="xs"
+										class="h-5 px-1.5 text-xs"
+										aria-pressed={row.transcribe}
+										title="Each region of this label carries transcribed text"
+										data-testid={`class-${i}-cap-transcribe`}
+										onclick={() => (row.transcribe = !row.transcribe)}
+									>
+										Transcribe
+									</Button>
+									<Button
+										variant={row.span ? 'secondary' : 'ghost'}
+										size="xs"
+										class="h-5 px-1.5 text-xs"
+										aria-pressed={row.span}
+										title="Marks character ranges in the text (NER)"
+										data-testid={`class-${i}-cap-span`}
+										onclick={() => (row.span = !row.span)}
+									>
+										Span
+									</Button>
+									<Button
+										variant={row.tag ? 'secondary' : 'ghost'}
+										size="xs"
+										class="h-5 px-1.5 text-xs"
+										aria-pressed={row.tag}
+										title="A whole-item choice — the classification chip bar"
+										data-testid={`class-${i}-cap-tag`}
+										onclick={() => (row.tag = !row.tag)}
+									>
+										Tag
+									</Button>
+								</div>
+								{#if row.fields.length}
+									<div class="flex flex-wrap items-center gap-1">
+										<span class="text-muted-foreground w-14 shrink-0 text-xs">fields</span>
+										{#each row.fields as field (field.name)}
+											{@const detail = `${field.options.length ? field.options.join(' | ') : field.type}${field.required ? ' · required' : ''}`}
+											<span
+												class="border-border bg-background inline-flex items-center gap-1 rounded border px-1 py-0.5 text-xs"
+												title="A typed per-region field — edit in the YAML view"
+											>
+												{field.name}
+												<span class="text-muted-foreground">{detail}</span>
+											</span>
+										{/each}
+									</div>
+								{/if}
+							</div>
+						{/each}
+						<div class="flex items-center justify-between gap-2">
+							<Button
+								variant="outline"
+								size="xs"
+								data-testid="add-class"
+								onclick={() =>
+									(draft.classes = [
+										...draft.classes,
+										{
+											name: '',
+											draw: ['bbox'],
+											span: false,
+											tag: false,
+											transcribe: false,
+											required: false,
+											fields: [],
+										},
+									])}
+							>
+								+ Add label
+							</Button>
+							<span class="text-muted-foreground text-xs"
+								>typed fields &amp; relations: the YAML view</span
+							>
+						</div>
+					{/if}
+					{#if draft.relations.length}
+						<p class="text-muted-foreground" data-testid="template-relations">
+							relations: {liveRelations.length
+								? liveRelations.map((r) => r.name).join(', ')
+								: 'none'}
+							{#if liveRelations.length < draft.relations.length}
+								<span class="text-warning">
+									— {draft.relations.length - liveRelations.length} dropped (an endpoint class was renamed
+									or removed)</span
+								>
+							{/if}
+						</p>
+					{/if}
+				</div>
+				<!-- LIVE, from the same draft either view edits — "customize how the labeling task
 					     is supposed to look" needs to SHOW the look while it is being customized. -->
-					<TaskPreview {draft} />
-				{:else}
-					<label class="flex flex-col gap-1 text-sm">
-						<span
-							>Label classes <span class="text-muted-foreground"
-								>(comma-separated — the labeling task)</span
-							></span
-						>
-						<Input bind:value={classesText} placeholder="e.g. person, ship, signature" />
-					</label>
-				{/if}
-				{#if templateId === 'custom'}
-					<!-- The free-form knobs are the CUSTOM path's; a template (or the YAML editor)
+				<TaskPreview {draft} />
+			{:else}
+				<label class="flex flex-col gap-1 text-sm">
+					<span
+						>Label classes <span class="text-muted-foreground"
+							>(comma-separated — the labeling task)</span
+						></span
+					>
+					<Input bind:value={classesText} placeholder="e.g. person, ship, signature" />
+				</label>
+			{/if}
+			{#if templateId === 'custom'}
+				<!-- The free-form knobs are the CUSTOM path's; a template (or the YAML editor)
 				     already answered all three, and dead controls under either would advertise
 				     overrides that do not apply. -->
-					<label class="flex flex-col gap-1 text-sm">
-						<span>Shape kind</span>
-						<Select
-							bind:value={shapeKind}
-							ariaLabel="Shape kind"
-							options={SHAPE_KINDS.map((kind) => ({ value: kind, label: shapeTypeLabel(kind) }))}
-						/>
-					</label>
-					<label class="flex flex-col gap-1 text-sm">
-						<span
-							>Task type <span class="text-muted-foreground"
-								>(seeds each class's tools — enforced at submit)</span
-							></span
-						>
-						<Select
-							bind:value={taskKind}
-							ariaLabel="Task type"
-							options={[
-								{ value: 'free', label: 'Free (no task type)' },
-								...Object.keys(TASK_PRESETS).map((kind) => ({ value: kind, label: kind })),
-							]}
-						/>
-					</label>
-					<label class="flex items-center gap-2 text-sm">
-						<Checkbox bind:checked={classesRequired} aria-label="Every class is required" />
-						<span
-							>Every class is required <span class="text-muted-foreground"
-								>(each must appear on every completed item)</span
-							></span
-						>
-					</label>
-				{/if}
-			</div>
+				<label class="flex flex-col gap-1 text-sm">
+					<span>Shape kind</span>
+					<Select
+						bind:value={shapeKind}
+						ariaLabel="Shape kind"
+						options={SHAPE_KINDS.map((kind) => ({ value: kind, label: shapeTypeLabel(kind) }))}
+					/>
+				</label>
+				<label class="flex flex-col gap-1 text-sm">
+					<span
+						>Task type <span class="text-muted-foreground"
+							>(seeds each class's tools — enforced at submit)</span
+						></span
+					>
+					<Select
+						bind:value={taskKind}
+						ariaLabel="Task type"
+						options={[
+							{ value: 'free', label: 'Free (no task type)' },
+							...Object.keys(TASK_PRESETS).map((kind) => ({ value: kind, label: kind })),
+						]}
+					/>
+				</label>
+				<label class="flex items-center gap-2 text-sm">
+					<Checkbox bind:checked={classesRequired} aria-label="Every class is required" />
+					<span
+						>Every class is required <span class="text-muted-foreground"
+							>(each must appear on every completed item)</span
+						></span
+					>
+				</label>
+			{/if}
+		</div>
 
-			<div class="border-border col-span-full flex items-center justify-end gap-2 border-t pt-3">
-				{#if createError}
-					<p class="text-destructive mr-auto text-sm">{createError}</p>
-				{/if}
-				<Button type="button" variant="outline" onclick={() => (createOpen = false)}>Cancel</Button>
-				<Button type="submit" disabled={creating || !slug.trim() || yamlErrors.length > 0}>
-					{creating ? 'Creating…' : 'Create project'}
-				</Button>
-			</div>
-		</form>
-	</Card>
+		<div class="border-border col-span-full flex items-center justify-end gap-2 border-t pt-3">
+			{#if createError}
+				<p class="text-destructive mr-auto text-sm">{createError}</p>
+			{/if}
+			<Button type="button" variant="outline" onclick={() => (createOpen = false)}>Cancel</Button>
+			<Button type="submit" disabled={creating || !slug.trim() || yamlErrors.length > 0}>
+				{creating ? 'Creating…' : 'Create project'}
+			</Button>
+		</div>
+	</form>
 {/snippet}

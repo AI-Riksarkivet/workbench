@@ -25,12 +25,21 @@
 	import { untrack } from 'svelte';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import type { Attachment } from 'svelte/attachments';
-	import { Badge } from '@ui-kit/core/badge';
+	import * as Empty from '@ui-kit/core/empty';
+	import * as ToggleGroup from '@ui-kit/core/toggle-group';
 	import { Button } from '@ui-kit/core/button';
 	import { Dialog } from '@ui-kit/core/dialog';
 	import { Select } from '@ui-kit/core/select';
 	import { Textarea } from '@ui-kit/core/textarea';
-	import { AudioLines, ExternalLink, Redo2, Undo2 } from '@lucide/svelte';
+	import {
+		AudioLines,
+		CircleCheck,
+		CircleQuestionMark,
+		ExternalLink,
+		Redo2,
+		Undo2,
+		X,
+	} from '@lucide/svelte';
 
 	import { linkWith } from '#lib/project.ts';
 	import { taskCanvasHref } from '#lib/canvas/task-stream.ts';
@@ -57,14 +66,17 @@
 	import { itemsLacking, readSamples, requestSampling, READ_BATCH } from '#lib/api/sampling.api.ts';
 	import { datasetView } from '#lib/api/explore.api.ts';
 	import { requestAssist, type AssistModel, type AssistUnit } from '#lib/api/assist.api.ts';
+	import { onceNear } from '#lib/in-view.ts';
 	import { formatClock } from '#lib/media/time/timeline.ts';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import { bulkActions, targetsFor } from './bulk-events.ts';
 	import { indexRows, rowFor, rowKeysFor } from './corpus-rows.ts';
 	import { itemNameParts } from '#lib/item-name.ts';
 	import GridAskPanel from './GridAskPanel.svelte';
+	import ListSkeleton from './ListSkeleton.svelte';
 	import MediaThumb from './MediaThumb.svelte';
-	import { ANNOTATOR_HINT, STATE_LABELS, eventLabel, taskStateVariant } from './presentation.ts';
+	import StateWord from './StateWord.svelte';
+	import { ANNOTATOR_HINT, eventLabel } from './presentation.ts';
 	import {
 		askWording,
 		eventWording,
@@ -516,6 +528,8 @@
 	}
 	let undos = $state.raw<Entry[]>([]);
 	let redos = $state.raw<Entry[]>([]);
+	/** Whether what the grid last said it did can be taken back by an undo now, which it then offers beside the words. */
+	let takesBack = $state(false);
 	/** How many label actions an undo reaches back. */
 	const UNDO_DEPTH = 50;
 
@@ -579,6 +593,7 @@
 		results: readonly Outcome[],
 		words: Words = CHANGED,
 	): void {
+		takesBack = false;
 		const refused: { reason: string; name: string }[] = [];
 		const skipped: { reason: string; name: string }[] = [];
 		const left: { reason: string; name: string }[] = [];
@@ -688,6 +703,7 @@
 		if (written.length > 0) {
 			undos = [...undos, { what, written }].slice(-UNDO_DEPTH);
 			redos = [];
+			takesBack = true;
 		}
 		if (known.size > 0) {
 			const fresh = await allMatching(projectId, filter, {
@@ -1086,7 +1102,7 @@
 	}
 
 	// LAYOUT: as many columns as fit, measured, so Up and Down move by a row the person sees.
-	const CELL_MIN = 176;
+	const CELL_MIN = 208;
 	const GAP = 12;
 	const measure: Attachment<HTMLElement> = (node) => {
 		const observer = new ResizeObserver(([entry]) => {
@@ -1106,23 +1122,6 @@
 
 	// A picture is signed only once its cell nears the screen, so a page of 200 asks for what is looked at.
 	const seen = new SvelteSet<string>();
-	let observer: IntersectionObserver | null = null;
-	const lazy =
-		(taskId: string): Attachment<HTMLElement> =>
-		(node) => {
-			observer ??= new IntersectionObserver(
-				(entries) => {
-					for (const entry of entries) {
-						const id = (entry.target as HTMLElement).dataset.task;
-						if (entry.isIntersecting && id) seen.add(id);
-					}
-				},
-				{ rootMargin: '400px 0px' },
-			);
-			node.dataset.task = taskId;
-			observer.observe(node);
-			return () => observer?.unobserve(node);
-		};
 
 	const link = $derived(linkWith(projectId));
 	const tagsOf = (task: TaskDetail) => task.work?.tags ?? [];
@@ -1157,6 +1156,44 @@
 			.join('; ');
 	}
 	const instructions = 'grid-keys';
+
+	// HOW THE GRID WORKS, on the screen the first time and put away for good by the person; the Help button brings it
+	// back. The words a screen reader is given stay the grid's description either way.
+	const HELP_KEY = 'workbench-label-help';
+	let help = $state(
+		untrack(() => {
+			try {
+				return localStorage.getItem(HELP_KEY) !== 'away';
+			} catch {
+				return true;
+			}
+		}),
+	);
+	function showHelp(on: boolean): void {
+		help = on;
+		try {
+			localStorage.setItem(HELP_KEY, on ? 'here' : 'away');
+		} catch {
+			// Not kept: it is there again on the next visit.
+		}
+	}
+	const KEYS: readonly (readonly [string[], string])[] = [
+		[['1', '9'], 'label, then the next item'],
+		[['Alt', '1'], 'add a label beside the others'],
+		[['Del'], 'clear the labels'],
+		[['←', '↑', '→', '↓'], 'move'],
+		[['Shift', '→'], 'select along the way'],
+		[['Space'], 'select one'],
+		[['Ctrl', 'A'], 'select the page'],
+		[['Esc'], 'select none'],
+		[['Alt', 'A'], 'keep a model’s proposals'],
+		[['Alt', 'R'], 'remove them'],
+		[['Ctrl', 'Z'], 'undo'],
+		[['Ctrl', 'Y'], 'redo'],
+		[['F'], 'find similar items'],
+		[['F2'], 'edit the text in place'],
+		[['Enter'], 'open on the canvas'],
+	];
 	const proposalCount = (n: number): string =>
 		`${n} proposal${n === 1 ? '' : 's'} to keep or remove`;
 	/** The proposals the next keep or remove acts on: the selection's, or the focused item's. */
@@ -1171,49 +1208,27 @@
 
 <div class="flex min-w-0 flex-col gap-3" data-testid="label-grid-panel">
 	<div class="flex flex-wrap items-center gap-2">
-		<div class="flex items-center gap-1" role="group" aria-label="Whose items">
-			<Button
-				variant={query.pass === 'label' ? 'secondary' : 'ghost'}
-				size="sm"
-				aria-pressed={query.pass === 'label'}
-				data-testid="grid-pass-label"
-				onclick={() => showList({ ...query, pass: 'label', page: 1 })}
+		{#if mayReview}
+			<ToggleGroup.Root
+				label="Whose items"
+				value={query.pass}
+				onValueChange={(pass) =>
+					showList({ ...query, pass: pass === 'review' ? 'review' : 'label', page: 1 })}
 			>
-				To label
-			</Button>
-			{#if mayReview}
-				<Button
-					variant={query.pass === 'review' ? 'secondary' : 'ghost'}
-					size="sm"
-					aria-pressed={query.pass === 'review'}
-					data-testid="grid-pass-review"
-					onclick={() => showList({ ...query, pass: 'review', page: 1 })}
-				>
-					To review
-				</Button>
-			{/if}
-		</div>
+				<ToggleGroup.Item value="label">To label</ToggleGroup.Item>
+				<ToggleGroup.Item value="review">To review</ToggleGroup.Item>
+			</ToggleGroup.Root>
+		{/if}
 		{#if samples}
-			<div class="flex items-center gap-1" role="group" aria-label="Order">
-				<Button
-					variant={query.queue === 'sampling' ? 'secondary' : 'ghost'}
-					size="sm"
-					aria-pressed={query.queue === 'sampling'}
-					data-testid="grid-order-sampling"
-					onclick={() => showList({ ...query, queue: 'sampling', page: 1 })}
-				>
-					Sampling order
-				</Button>
-				<Button
-					variant={query.queue === 'plain' ? 'secondary' : 'ghost'}
-					size="sm"
-					aria-pressed={query.queue === 'plain'}
-					data-testid="grid-order-plain"
-					onclick={() => showList({ ...query, queue: 'plain', page: 1 })}
-				>
-					Plain order
-				</Button>
-			</div>
+			<ToggleGroup.Root
+				label="Order"
+				value={query.queue}
+				onValueChange={(queue) =>
+					showList({ ...query, queue: queue === 'plain' ? 'plain' : 'sampling', page: 1 })}
+			>
+				<ToggleGroup.Item value="sampling">Sampling order</ToggleGroup.Item>
+				<ToggleGroup.Item value="plain">Plain order</ToggleGroup.Item>
+			</ToggleGroup.Root>
 		{/if}
 		{#if (listing?.datasets.length ?? 0) > 1 || query.dataset}
 			<Select
@@ -1247,7 +1262,7 @@
 		{/if}
 		{#if tasks.length > 0}
 			<Button
-				variant="outline"
+				variant="ghost"
 				size="sm"
 				aria-keyshortcuts="F"
 				data-testid="grid-find-similar"
@@ -1257,7 +1272,7 @@
 				Find similar {@render keyHint('F')}
 			</Button>
 			<Button
-				variant="outline"
+				variant="ghost"
 				size="sm"
 				aria-keyshortcuts="F2"
 				data-testid="grid-edit-text"
@@ -1270,13 +1285,73 @@
 				Edit text {@render keyHint('F2')}
 			</Button>
 		{/if}
-		<!-- A find-similar that found nothing to compare says only why (below), and counts no items. -->
-		{#if !similar?.reason}
-			<span class="text-muted-foreground ml-auto text-xs tabular-nums" data-testid="grid-count">
-				{matched.toLocaleString()} item{matched === 1 ? '' : 's'}
-			</span>
-		{/if}
+		<div class="ml-auto flex items-center gap-2">
+			<!-- A find-similar that found nothing to compare says only why (below), and counts no items. -->
+			{#if listing && !similar?.reason}
+				<span class="text-muted-foreground text-xs tabular-nums" data-testid="grid-count">
+					{matched.toLocaleString()} item{matched === 1 ? '' : 's'}
+				</span>
+			{/if}
+			<Button
+				variant="ghost"
+				size="sm"
+				aria-expanded={help}
+				aria-controls="label-help"
+				onclick={() => showHelp(!help)}
+			>
+				<CircleQuestionMark class="size-3.5" /> Help
+			</Button>
+		</div>
 	</div>
+
+	{#if help}
+		<!-- The panel is for the eyes; the grid's own description says the same to a screen reader. -->
+		<section
+			id="label-help"
+			class="bg-muted animate-in fade-in-0 relative flex flex-col gap-3 px-4 py-3 text-sm shadow-[inset_2px_0_0_0_var(--primary)] duration-(--duration-base)"
+			aria-label="How the grid works"
+			data-testid="label-help"
+		>
+			<Button
+				variant="ghost"
+				size="icon-xs"
+				class="absolute top-2 right-2"
+				aria-label="Put the help away"
+				onclick={() => showHelp(false)}><X /></Button
+			>
+			{#if labels.length > 0}
+				<ul
+					class="text-muted-foreground flex flex-wrap gap-x-5 gap-y-1.5 pr-8 text-xs"
+					aria-hidden="true"
+				>
+					{#each KEYS as [keys, does] (does)}
+						<li class="flex items-center gap-1.5">
+							<span class="flex gap-0.5"
+								>{#each keys as key, i (i)}{#if keys[0] === '1' && i === 1}–{/if}<kbd
+										class="bg-card text-foreground px-1.5 py-0.5 font-mono leading-none">{key}</kbd
+									>{/each}</span
+							>
+							{does}
+						</li>
+					{/each}
+				</ul>
+			{:else}
+				<p class="pr-8" data-testid="grid-no-labels">
+					The grid labels an item whole, with a class drawn as a tag, and this project has none.
+					{split.canvas.length > 0
+						? 'Open an item to label it on the canvas.'
+						: 'Its labels are defined under Settings.'}
+				</p>
+			{/if}
+			{#if split.canvas.length > 0}
+				<p class="text-muted-foreground text-xs" data-testid="grid-canvas-classes">
+					Labelled on the canvas, one item at a time: {split.canvas
+						.map((c) => `${c.name} (${c.why})`)
+						.join(', ')}.
+				</p>
+			{/if}
+		</section>
+	{/if}
 
 	{#if query.like !== null}
 		{@const like = likeNames.get(query.like) ?? query.like}
@@ -1354,117 +1429,107 @@
 		</div>
 	{/if}
 
-	{#if labels.length > 0}
-		<div
-			class="flex flex-wrap items-center gap-1.5"
-			role="toolbar"
-			aria-label="Labels"
-			data-testid="grid-palette"
-		>
-			{#each labels as c (c.name)}
+	<div class="flex flex-wrap items-center gap-x-4 gap-y-2 empty:hidden">
+		{#if labels.length > 0}
+			<div
+				class="flex flex-wrap items-center gap-1.5"
+				role="toolbar"
+				aria-label="Labels"
+				data-testid="grid-palette"
+			>
+				{#each labels as c (c.name)}
+					<Button
+						variant="outline"
+						size="sm"
+						data-testid="grid-label-{c.name}"
+						aria-keyshortcuts={c.key === null ? undefined : String(c.key)}
+						title="Label the selection {c.name} (Alt adds it beside its other labels)"
+						onclick={(e: MouseEvent) => pick(e, c.name)}
+					>
+						{#if c.key !== null}{@render keyHint(String(c.key))}{/if}
+						<span class="size-2.5 shrink-0" style:background-color={c.colour} aria-hidden="true"
+						></span>
+						{c.name}
+					</Button>
+				{/each}
+				<Button
+					variant="ghost"
+					size="sm"
+					data-testid="grid-clear"
+					aria-keyshortcuts="Delete"
+					onclick={() => label(targetIds(), { kind: 'clear' })}
+				>
+					Clear {@render keyHint('Del')}
+				</Button>
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					aria-label="Undo {undos.at(-1)?.what.done ?? ''}"
+					aria-keyshortcuts="Control+Z"
+					data-testid="grid-undo"
+					disabled={undos.length === 0}
+					onclick={undo}
+				>
+					<Undo2 class="size-4" />
+				</Button>
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					aria-label="Redo {redos.at(-1)?.what.done ?? ''}"
+					aria-keyshortcuts="Control+Shift+Z Control+Y"
+					data-testid="grid-redo"
+					disabled={redos.length === 0}
+					onclick={redo}
+				>
+					<Redo2 class="size-4" />
+				</Button>
+			</div>
+		{/if}
+		{#if proposalsIn(tasks) > 0 || proposalsIn(selected) > 0}
+			<div
+				class="flex flex-wrap items-center gap-1.5"
+				role="toolbar"
+				aria-label="Proposals"
+				data-testid="grid-proposals"
+			>
+				<span class="text-muted-foreground text-xs" data-testid="grid-proposals-count"
+					>{selection.size > 0 ? 'The selection' : 'The item in focus'} holds {acting} proposal{acting ===
+					1
+						? ''
+						: 's'}</span
+				>
 				<Button
 					variant="outline"
 					size="sm"
-					data-testid="grid-label-{c.name}"
-					aria-keyshortcuts={c.key === null ? undefined : String(c.key)}
-					title="Label the selection {c.name} (Alt adds it beside its other labels)"
-					onclick={(e: MouseEvent) => pick(e, c.name)}
+					disabled={acting === 0}
+					aria-keyshortcuts="Alt+A"
+					data-testid="grid-keep-proposals"
+					onclick={() => {
+						settleAll(targetIds(), 'keep');
+						cells.get(focusAt)?.focus();
+					}}
 				>
-					{#if c.key !== null}{@render keyHint(String(c.key))}{/if}
-					<span class="size-2.5 shrink-0" style:background-color={c.colour} aria-hidden="true"
-					></span>
-					{c.name}
+					Keep proposals {@render keyHint('Alt+A')}
 				</Button>
-			{/each}
-			<Button
-				variant="ghost"
-				size="sm"
-				data-testid="grid-clear"
-				aria-keyshortcuts="Delete"
-				onclick={() => label(targetIds(), { kind: 'clear' })}
-			>
-				Clear {@render keyHint('Del')}
-			</Button>
-			<Button
-				variant="ghost"
-				size="icon-sm"
-				aria-label="Undo {undos.at(-1)?.what.done ?? ''}"
-				aria-keyshortcuts="Control+Z"
-				data-testid="grid-undo"
-				disabled={undos.length === 0}
-				onclick={undo}
-			>
-				<Undo2 class="size-4" />
-			</Button>
-			<Button
-				variant="ghost"
-				size="icon-sm"
-				aria-label="Redo {redos.at(-1)?.what.done ?? ''}"
-				aria-keyshortcuts="Control+Shift+Z Control+Y"
-				data-testid="grid-redo"
-				disabled={redos.length === 0}
-				onclick={redo}
-			>
-				<Redo2 class="size-4" />
-			</Button>
-		</div>
-	{:else}
-		<p class="text-muted-foreground text-sm" data-testid="grid-no-labels">
-			This project has no grid labels: a grid label is a class drawn as a tag, one decision about
-			the whole item.
-		</p>
-	{/if}
-	{#if split.canvas.length > 0}
-		<p class="text-muted-foreground text-xs" data-testid="grid-canvas-classes">
-			Labelled on the canvas, one item at a time: {split.canvas
-				.map((c) => `${c.name} (${c.why})`)
-				.join(', ')}.
-		</p>
-	{/if}
-	{#if proposalsIn(tasks) > 0 || proposalsIn(selected) > 0}
-		<div
-			class="flex flex-wrap items-center gap-1.5"
-			role="toolbar"
-			aria-label="Proposals"
-			data-testid="grid-proposals"
-		>
-			<span class="text-muted-foreground text-xs" data-testid="grid-proposals-count"
-				>{selection.size > 0 ? 'The selection' : 'The item in focus'} holds {acting} proposal{acting ===
-				1
-					? ''
-					: 's'}</span
-			>
-			<Button
-				variant="outline"
-				size="sm"
-				disabled={acting === 0}
-				aria-keyshortcuts="Alt+A"
-				data-testid="grid-keep-proposals"
-				onclick={() => {
-					settleAll(targetIds(), 'keep');
-					cells.get(focusAt)?.focus();
-				}}
-			>
-				Keep proposals {@render keyHint('Alt+A')}
-			</Button>
-			<Button
-				variant="outline"
-				size="sm"
-				disabled={acting === 0}
-				aria-keyshortcuts="Alt+R"
-				data-testid="grid-remove-proposals"
-				onclick={() => {
-					settleAll(targetIds(), 'remove');
-					cells.get(focusAt)?.focus();
-				}}
-			>
-				Remove proposals {@render keyHint('Alt+R')}
-			</Button>
-		</div>
-	{/if}
+				<Button
+					variant="outline"
+					size="sm"
+					disabled={acting === 0}
+					aria-keyshortcuts="Alt+R"
+					data-testid="grid-remove-proposals"
+					onclick={() => {
+						settleAll(targetIds(), 'remove');
+						cells.get(focusAt)?.focus();
+					}}
+				>
+					Remove proposals {@render keyHint('Alt+R')}
+				</Button>
+			</div>
+		{/if}
+	</div>
 	{#if labels.length > 0}
 		<!-- The grid's keys, said only where it has classes to label. -->
-		<p id={instructions} class="text-muted-foreground text-xs" data-testid="grid-keys-help">
+		<p id={instructions} class="sr-only" data-testid="grid-keys-help">
 			Arrows move, Shift with an arrow selects, Space picks one, Ctrl+A the page; 1–9 label the
 			selection (or the item in focus, then the next), Alt with a digit adds a label beside the
 			others, Delete clears, Alt+A keeps and Alt+R removes every proposal, Ctrl+Z undoes and
@@ -1473,41 +1538,6 @@
 		</p>
 	{/if}
 
-	{#if selection.size > 0}
-		<div
-			class="bg-muted/50 flex flex-wrap items-center gap-2 border px-3 py-1.5 text-sm"
-			data-testid="grid-bulk-bar"
-		>
-			<span class="text-muted-foreground shrink-0">{selection.size} selected</span>
-			<div class="ml-auto flex flex-wrap items-center justify-end gap-1">
-				{#each available as action (action.event)}
-					<Button
-						variant={action.event === 'submit' || action.event === 'accept' ? 'default' : 'outline'}
-						size="sm"
-						data-testid="grid-bulk-{action.event}"
-						onclick={() => fireAll(action.event)}
-					>
-						{eventLabel(action.event).replace('…', '')}
-						{action.count}
-					</Button>
-				{/each}
-				{#if returnable.length > 0}
-					<Button
-						variant="outline"
-						size="sm"
-						data-testid="grid-bulk-request_changes"
-						onclick={() => {
-							flagsRight = true;
-							sendBackOpen = true;
-						}}
-					>
-						Send back {returnable.length}
-					</Button>
-				{/if}
-				<Button variant="ghost" size="sm" onclick={clearSelection}>Clear the selection</Button>
-			</div>
-		</div>
-	{/if}
 	{#if pageAllSelected && matched > tasks.length && selection.size < Math.min(matched, BULK_CAP)}
 		<p class="text-muted-foreground text-xs" data-testid="grid-select-all-offer">
 			All {tasks.length} on this page are selected.
@@ -1525,92 +1555,105 @@
 		</p>
 	{/if}
 
-	<div role="status" class="text-sm" data-testid="grid-notice">
-		{#if run}
-			<p
-				class="text-muted-foreground flex flex-wrap items-center gap-2"
-				data-testid="grid-progress"
-			>
-				<span class="tabular-nums">
-					{run.what}: {run.done.toLocaleString()} of {run.total.toLocaleString()}{stopAsked
-						? run.stop ===
-							'gives-up'
-							? ', giving up the asks in flight'
-							: ', stopping after the items in flight'
-						: ''}…
-				</span>
-				{#if run.total > 1}
-					<Button
-						variant="outline"
-						size="xs"
-						data-testid="grid-stop"
-						disabled={stopAsked}
-						onclick={stop}
-					>
-						Stop
-					</Button>
+	<div class={['flex items-start gap-2', (run || pending > 0 || notice) && 'min-h-6']}>
+		<div role="status" class="min-w-0 text-sm" data-testid="grid-notice">
+			{#if run}
+				<p
+					class="text-muted-foreground flex flex-wrap items-center gap-2"
+					data-testid="grid-progress"
+				>
+					<span class="tabular-nums">
+						{run.what}: {run.done.toLocaleString()} of {run.total.toLocaleString()}{stopAsked
+							? run.stop ===
+								'gives-up'
+								? ', giving up the asks in flight'
+								: ', stopping after the items in flight'
+							: ''}…
+					</span>
+					{#if run.total > 1}
+						<Button
+							variant="outline"
+							size="xs"
+							data-testid="grid-stop"
+							disabled={stopAsked}
+							onclick={stop}
+						>
+							Stop
+						</Button>
+					{/if}
+				</p>
+			{:else if pending > 0}
+				<p class="text-muted-foreground">Writing…</p>
+			{:else if notice}
+				<p
+					class={notice.tone === 'ok'
+						? 'text-success'
+						: notice.tone === 'stopped'
+							? 'text-foreground'
+							: 'text-destructive'}
+					data-tone={notice.tone}
+				>
+					{notice.text}
+				</p>
+				{#if notice.refused.length > 0}
+					<ul class="text-destructive mt-1 list-disc pl-5 text-xs" data-testid="grid-refusals">
+						{#each notice.refused as g (g.reason)}
+							<li>
+								{g.reason} ({g.names.length}): {g.names.slice(0, 5).join(', ')}{g.names.length > 5
+									? ` and ${g.names.length - 5} more, each marked in the grid`
+									: ''}
+							</li>
+						{/each}
+					</ul>
 				{/if}
-			</p>
-		{:else if pending > 0}
-			<p class="text-muted-foreground">Writing…</p>
-		{:else if notice}
-			<p
-				class={notice.tone === 'ok'
-					? 'text-success'
-					: notice.tone === 'stopped'
-						? 'text-foreground'
-						: 'text-destructive'}
-				data-tone={notice.tone}
+				{#if notice.left.length > 0}
+					<ul class="text-destructive mt-1 list-disc pl-5 text-xs" data-testid="grid-left-out">
+						{#each notice.left as g (g.reason)}
+							<li>
+								Left out of an answer, {g.reason} ({g.names.length}): {g.names
+									.slice(0, 5)
+									.join(', ')}{g.names.length > 5
+									? ` and ${g.names.length - 5} more, each marked in the grid`
+									: ''}
+							</li>
+						{/each}
+					</ul>
+				{/if}
+				{#if notice.stays.length > 0}
+					<ul class="text-destructive mt-1 list-disc pl-5 text-xs" data-testid="grid-stays">
+						{#each notice.stays as g (g.reason)}
+							<li>
+								{g.reason} ({g.names.length}): {g.names.slice(0, 5).join(', ')}{g.names.length > 5
+									? ` and ${g.names.length - 5} more, each marked in the grid`
+									: ''}
+							</li>
+						{/each}
+					</ul>
+				{/if}
+				{#if notice.skipped.length > 0}
+					<ul class="text-muted-foreground mt-1 list-disc pl-5 text-xs" data-testid="grid-skipped">
+						{#each notice.skipped as g (g.reason)}
+							<li>
+								Not attempted, {g.reason} ({g.names.length}): {g.names.slice(0, 5).join(', ')}{g
+									.names.length > 5
+									? ` and ${g.names.length - 5} more`
+									: ''}
+							</li>
+						{/each}
+					</ul>
+				{/if}
+			{/if}
+		</div>
+		{#if notice && takesBack && !run && pending === 0}
+			<Button
+				variant="ghost"
+				size="xs"
+				data-testid="grid-take-back"
+				onclick={() => {
+					undo();
+					cells.get(focusAt)?.focus();
+				}}><Undo2 /> Undo</Button
 			>
-				{notice.text}
-			</p>
-			{#if notice.refused.length > 0}
-				<ul class="text-destructive mt-1 list-disc pl-5 text-xs" data-testid="grid-refusals">
-					{#each notice.refused as g (g.reason)}
-						<li>
-							{g.reason} ({g.names.length}): {g.names.slice(0, 5).join(', ')}{g.names.length > 5
-								? ` and ${g.names.length - 5} more, each marked in the grid`
-								: ''}
-						</li>
-					{/each}
-				</ul>
-			{/if}
-			{#if notice.left.length > 0}
-				<ul class="text-destructive mt-1 list-disc pl-5 text-xs" data-testid="grid-left-out">
-					{#each notice.left as g (g.reason)}
-						<li>
-							Left out of an answer, {g.reason} ({g.names.length}): {g.names
-								.slice(0, 5)
-								.join(', ')}{g.names.length > 5
-								? ` and ${g.names.length - 5} more, each marked in the grid`
-								: ''}
-						</li>
-					{/each}
-				</ul>
-			{/if}
-			{#if notice.stays.length > 0}
-				<ul class="text-destructive mt-1 list-disc pl-5 text-xs" data-testid="grid-stays">
-					{#each notice.stays as g (g.reason)}
-						<li>
-							{g.reason} ({g.names.length}): {g.names.slice(0, 5).join(', ')}{g.names.length > 5
-								? ` and ${g.names.length - 5} more, each marked in the grid`
-								: ''}
-						</li>
-					{/each}
-				</ul>
-			{/if}
-			{#if notice.skipped.length > 0}
-				<ul class="text-muted-foreground mt-1 list-disc pl-5 text-xs" data-testid="grid-skipped">
-					{#each notice.skipped as g (g.reason)}
-						<li>
-							Not attempted, {g.reason} ({g.names.length}): {g.names.slice(0, 5).join(', ')}{g.names
-								.length > 5
-								? ` and ${g.names.length - 5} more`
-								: ''}
-						</li>
-					{/each}
-				</ul>
-			{/if}
 		{/if}
 	</div>
 
@@ -1622,17 +1665,22 @@
 			onretry={() => void read.refresh()}
 		/>
 	{:else if !listing}
-		<p class="text-muted-foreground text-sm" role="status">Reading the items…</p>
+		<ListSkeleton said="Reading the items…" />
 	{:else if tasks.length === 0 && similar?.reason}
 		<!-- Said above, where the list it would head is. -->
 	{:else if tasks.length === 0}
-		<p class="text-muted-foreground border px-4 py-6 text-sm" data-testid="grid-empty">
-			{query.like !== null
-				? 'No item of this project open to you is among the nearest to it.'
-				: query.pass === 'review'
-					? 'Nothing waits for your review.'
-					: 'Nothing is open to your labeling: every item is held by someone, or finished.'}
-		</p>
+		<Empty.Root variant="card">
+			<Empty.Header>
+				<Empty.Media variant="icon"><CircleCheck /></Empty.Media>
+				<Empty.Title data-testid="grid-empty">
+					{query.like !== null
+						? 'No item of this project open to you is among the nearest to it.'
+						: query.pass === 'review'
+							? 'Nothing waits for your review.'
+							: 'Nothing is open to your labeling: every item is held by someone, or finished.'}
+				</Empty.Title>
+			</Empty.Header>
+		</Empty.Root>
 	{:else}
 		<div
 			role="grid"
@@ -1653,7 +1701,7 @@
 				<div
 					role="row"
 					aria-rowindex={r + 1}
-					class="grid gap-3 p-1 [contain-intrinsic-block-size:auto_15.5rem] [content-visibility:auto]"
+					class="grid gap-3 p-1 [contain-intrinsic-block-size:auto_15rem] [content-visibility:auto]"
 					style:grid-template-columns="repeat({columns}, minmax(0, 1fr))"
 				>
 					{#each row as { task, index }, c (task.task_id)}
@@ -1675,12 +1723,12 @@
 							data-task={task.task_id}
 							data-selected={picked}
 							class={[
-								'group bg-card flex min-w-0 cursor-pointer flex-col overflow-hidden border outline-none select-none motion-safe:transition-colors',
+								'group bg-card hover:bg-accent flex min-w-0 cursor-pointer flex-col overflow-hidden outline-none select-none motion-safe:transition-colors',
 								'focus-visible:ring-ring focus-visible:ring-3',
-								picked ? 'border-primary ring-primary/50 ring-2' : 'hover:border-primary/60',
+								picked && 'ring-primary ring-2',
 							]}
 							{@attach cell(index)}
-							{@attach lazy(task.task_id)}
+							{@attach onceNear(() => seen.add(task.task_id))}
 							onpointerdown={() => (pointing = true)}
 							onclick={(e) => onclick(e, index)}
 							onfocus={() => {
@@ -1693,14 +1741,14 @@
 						>
 							{#if task.media?.kind === 'text'}
 								<p
-									class="bg-muted text-foreground h-28 overflow-hidden px-2 py-1.5 text-xs leading-snug"
+									class="bg-muted text-foreground h-40 overflow-hidden px-3 py-2.5 text-xs leading-relaxed"
 									data-testid="grid-excerpt"
 								>
 									{about.text ?? 'Reading its text…'}
 								</p>
 							{:else if task.media?.kind === 'audio'}
 								<div
-									class="bg-muted text-muted-foreground flex h-28 items-center justify-center gap-2 text-xs"
+									class="bg-muted text-muted-foreground flex h-40 items-center justify-center gap-2 text-xs"
 								>
 									<AudioLines class="size-6" aria-hidden="true" />
 									{#if about.seconds !== null}
@@ -1713,22 +1761,25 @@
 								<MediaThumb
 									src={seen.has(task.task_id) ? taskImageUrl(task) : null}
 									kind={task.media?.kind ?? 'image'}
-									ratio="h-28"
+									ratio="h-40"
+									fit="contain"
 								/>
 							{/if}
-							<div class="flex min-w-0 flex-col gap-1 p-2">
+							<div class="flex min-w-0 flex-col gap-1.5 px-2.5 py-2">
 								<div class="flex min-w-0 items-center gap-1">
 									<!-- The title is cut, never where in the document the item is: two pages of a letter differ by it. -->
-									<span class="flex min-w-0 gap-1 text-xs" title={`${about.name} · ${task.task_id}`}
+									<span
+										class="flex min-w-0 gap-1.5 text-sm"
+										title={`${about.name} · ${task.task_id}`}
 										><span class="truncate">{about.title}</span>{#if about.place}<span
-												class="text-muted-foreground shrink-0"
+												class="text-muted-foreground shrink-0 text-xs leading-5"
 												data-testid="grid-cell-place">{about.place}</span
 											>{/if}</span
 									>
 									<!-- `link` resolves the path through `linkWith`, with the reader's project after it. -->
 									<!-- eslint-disable svelte/no-navigation-without-resolve -->
 									<a
-										class="text-muted-foreground hover:text-foreground ml-auto shrink-0"
+										class="text-muted-foreground hover:text-foreground ml-auto shrink-0 opacity-0 transition-opacity duration-(--duration-fast) group-hover:opacity-100 group-focus:opacity-100"
 										href={link(taskCanvasHref(task, projectId))}
 										tabindex="-1"
 										aria-hidden="true"
@@ -1746,43 +1797,44 @@
 										chosen={task.chosen}
 									/>
 								{/if}
-								<div
-									class="flex min-h-5 flex-wrap items-center gap-1"
-									data-testid="grid-cell-labels"
-								>
-									{#each held as c (c.name)}
-										<span
-											class="bg-secondary text-secondary-foreground inline-flex items-center gap-1 px-1.5 text-xs"
-										>
+								<!-- One line of facts: its labels, and where its work stands. -->
+								<div class="flex min-w-0 items-center justify-between gap-2">
+									<div
+										class="flex min-h-5 min-w-0 flex-wrap items-center gap-1"
+										data-testid="grid-cell-labels"
+									>
+										{#each held as c (c.name)}
 											<span
-												class="size-2 shrink-0"
-												style:background-color={c.colour}
-												aria-hidden="true"
-											></span>
-											{c.name}
-										</span>
-									{:else}
-										<span class="text-muted-foreground text-xs">no label</span>
-									{/each}
-									{#each gridLabelsOf(tagsOf(task), labels, true) as c (c.name)}
-										<span
-											class="text-muted-foreground inline-flex items-center gap-1 border border-dashed px-1.5 text-xs"
-											title="suggested by a model: kept by nobody yet; its label key keeps it"
-											data-testid="grid-cell-suggested"
-										>
+												class="bg-secondary text-secondary-foreground inline-flex items-center gap-1 px-1.5 text-xs"
+											>
+												<span
+													class="size-2 shrink-0"
+													style:background-color={c.colour}
+													aria-hidden="true"
+												></span>
+												{c.name}
+											</span>
+										{:else}
+											<span class="text-muted-foreground text-xs">no label</span>
+										{/each}
+										{#each gridLabelsOf(tagsOf(task), labels, true) as c (c.name)}
 											<span
-												class="size-2 shrink-0"
-												style:background-color={c.colour}
-												aria-hidden="true"
-											></span>
-											{c.name}?
-										</span>
-									{/each}
+												class="text-muted-foreground inline-flex items-center gap-1 border border-dashed px-1.5 text-xs"
+												title="suggested by a model: kept by nobody yet; its label key keeps it"
+												data-testid="grid-cell-suggested"
+											>
+												<span
+													class="size-2 shrink-0"
+													style:background-color={c.colour}
+													aria-hidden="true"
+												></span>
+												{c.name}?
+											</span>
+										{/each}
+									</div>
+									<StateWord state={task.state} class="text-muted-foreground shrink-0" />
 								</div>
-								<div class="flex flex-col items-start gap-1">
-									<Badge variant={taskStateVariant(task.state)} class="text-xs">
-										{STATE_LABELS[task.state]}
-									</Badge>
+								<div class="flex flex-col items-start gap-1 empty:hidden">
 									{#if detailedIn(tagsOf(task), gridNames)}
 										<span
 											class="text-muted-foreground text-xs"
@@ -1968,6 +2020,45 @@
 				</Button>
 			</nav>
 		{/if}
+	{/if}
+	{#if selection.size > 0}
+		<div
+			class="bg-popover shadow-float animate-in fade-in-0 slide-in-from-bottom-2 sticky bottom-4 z-10 mx-auto flex max-w-full flex-wrap items-center gap-2 px-3 py-2 text-sm duration-(--duration-base)"
+			data-testid="grid-bulk-bar"
+			role="group"
+			aria-label="The selected items"
+		>
+			<span class="shrink-0 tabular-nums" role="status">{selection.size} selected</span>
+			<Button variant="ghost" size="sm" onclick={clearSelection}>Clear the selection</Button>
+			<div
+				class="border-border flex flex-wrap items-center justify-end gap-1 border-l pl-2 empty:hidden"
+			>
+				{#each available as action (action.event)}
+					<Button
+						variant={action.event === 'submit' || action.event === 'accept' ? 'default' : 'outline'}
+						size="sm"
+						data-testid="grid-bulk-{action.event}"
+						onclick={() => fireAll(action.event)}
+					>
+						{eventLabel(action.event).replace('…', '')}
+						{action.count}
+					</Button>
+				{/each}
+				{#if returnable.length > 0}
+					<Button
+						variant="outline"
+						size="sm"
+						data-testid="grid-bulk-request_changes"
+						onclick={() => {
+							flagsRight = true;
+							sendBackOpen = true;
+						}}
+					>
+						Send back {returnable.length}
+					</Button>
+				{/if}
+			</div>
+		</div>
 	{/if}
 </div>
 

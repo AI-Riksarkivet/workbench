@@ -20,6 +20,7 @@ import type { Entry } from '@workbench/explorer-api/store';
 import { answerEntry, readBytes, readJSON, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';
 import { FILTER_OPERATORS, type RowFilter } from './row-filters.ts';
+import { turns } from '#lib/turns.ts';
 import { descriptorRevisionQuery } from './descriptor-revision.ts';
 import { forgetOtherVersions, reading, withVersions } from './reading.ts';
 
@@ -35,6 +36,15 @@ const ListedFacts = v.object({
 	capabilities: v.array(v.string()),
 	problem: v.nullable(v.string()),
 	unreadable: v.record(v.string(), v.string()),
+	/** What its descriptor says it is: the media its items are, the documents' column its pictures are signed by where
+	 *  it has any, and whether it has an atlas; null for a plain table. */
+	shown: v.nullable(
+		v.object({
+			kind: v.nullable(v.picklist(['image', 'audio', 'video', 'text'])),
+			pictures_by: v.nullable(v.string()),
+			atlas: v.boolean(),
+		}),
+	),
 });
 
 const DatasetSummary = v.object({
@@ -244,6 +254,29 @@ export const datasetSummary = query(v.string(), async (id) =>
 	orFail(
 		await readJSON(serviceUrl('viewer', `${datasetPath(id)}/summary`), OpenedSummary, 'the viewer'),
 	),
+);
+
+/** How many pictures a dataset's cover shows. */
+const COVER_PICTURES = 3;
+
+/** How many covers are read at once: a gallery opened on many datasets asks the viewer for a few at a time. */
+const COVERS_AT_ONCE = 4;
+const coverTurn = turns(COVERS_AT_ONCE);
+
+/** The documents a dataset's cover shows, by the key their thumbnails are signed by (`shown.pictures_by`): the first
+ *  few of its documents, one page of the viewer's own listing, asked once the card nears the window and only of a
+ *  dataset the list has opened (`docs/design/data-path.md` §1.6 counts what a cover costs). */
+export const coverDocuments = stored(
+	'unchecked',
+	({ dataset, by }: { dataset: string; by: string }): Promise<string[]> =>
+		coverTurn(async () => {
+			const params = new URLSearchParams({ dataset, page: '1', per_page: String(COVER_PICTURES) });
+			const url = serviceUrl('viewer', `/api/documents?${params}`);
+			const entry = answerEntry('cover', url, orFail(await readBytes(url, 'the viewer')));
+			return entry.derive('cover', ({ rows }) =>
+				rows.has(by) ? rows.texts(by).filter((key) => key !== null) : [],
+			);
+		}),
 );
 
 /** The datasets this page life has read at their tables' latest versions (a Refresh, or the facts read when the reader

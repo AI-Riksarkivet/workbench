@@ -147,6 +147,17 @@ a new table version refetches only the chunks of the fragments it changed (§8).
    key's public versions, OpenFGA asked again for the reader the link names, and the cell read as the viewer's own
    ServiceAccount at the signed version; 1 MiB chunks, Range → 206, a strong ETag, `private, immutable`, sandboxed.
 
+**What the datasets page's covers cost.** A cover asks nothing of a source the list has not opened for its summary, and
+nothing at all of a dataset whose descriptor declares no thumbnail: a plain table's cover is its tables' row counts, any
+other's a drawing of its kind, both from the summary. For one that declares thumbnails (`ListedFacts.shown.pictures_by`,
+`viewer/api/v1/endpoints/datasets.py`), once its card comes within 300 px of the window, at most four datasets at a time
+(`coverDocuments`, `app/api/datasets.api.ts`): one `GET /api/documents` of three rows (the display columns, the count
+answered from the manifest, kept in the answer budget by version like any page of documents), one `POST
+/api/signed-media` of three items (one lookup by key each, on the caller's open), and three thumbnails the browser loads.
+On a lakehouse the first thumbnail of a table is the viewer's own first open of it at that version (§1.6 step 4), reused
+by every one after. In the list mode no cover is drawn and none of this is asked. A project's lists ask the same way for
+the pictures of their page of items alone, each once its row nears the window, batched into one signing a dataset.
+
 An image: signed URL → `<img>` → `createImageBitmap` → a texture. A video: a hidden `<video>` (Range requests to the
 viewer) → each presented frame copied to a texture. Audio's waveform: `derive`, asked by the viewer for the one cell on a
 signed link, streams the blob through PyAV and reduces it to three bytes a bucket (`derive/peaks.py`, ADR 0043), answered to the viewer as JSON with the bytes

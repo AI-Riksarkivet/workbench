@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { expect, test, person, signIn } from './session';
+import { callsOf, expect, test, person, signIn } from './session';
 import { ANNOTATE, EXPLORE, rail, railRow, railState, toggleRail } from './rail';
 import { footer } from './panel';
 
@@ -333,4 +333,51 @@ test('a project’s sidebar is the switch, the project switcher with its recents
 	await expect(page.getByTestId('review-not-yours')).toHaveText(
 		"Reviewing is for this project's reviewers and managers.",
 	);
+});
+
+test('the command palette goes from any page to a screen, a recent place or any dataset or project by its name, and asks nothing before it is opened', async ({
+	page,
+	context,
+}) => {
+	const who = person('Annotator');
+	await signIn(context, who);
+	await page.goto('/projects/letters');
+	await expect(rail(page).getByRole('list', { name: 'Screens' })).toBeVisible();
+	const listed = async () =>
+		(await callsOf(page, who)).filter((c) => c.path === '/api/datasets').length;
+	expect(await listed()).toBe(0);
+
+	// By its key, over the project's own screens; Escape closes it and gives the focus back.
+	const opener = page.getByRole('button', { name: /^Go to…/ });
+	await opener.focus();
+	await page.keyboard.press('Control+k');
+	const palette = page.getByRole('dialog', { name: 'Go to' });
+	await expect(palette.getByRole('option', { name: 'Settings' })).toBeVisible();
+	await expect(palette.getByRole('option', { name: /^Review/ })).toHaveAttribute(
+		'aria-disabled',
+		'true',
+	);
+	await page.keyboard.press('Escape');
+	await expect(palette).toHaveCount(0);
+	await expect(opener).toBeFocused();
+
+	// A dataset by part of its id, then a project by its title, each by Enter.
+	await opener.click();
+	const search = palette.getByRole('combobox');
+	await expect(search).toBeFocused();
+	await page.keyboard.type('acme$mem');
+	await expect(palette.getByRole('option')).toHaveCount(1);
+	await expect(palette.getByRole('option')).toHaveAttribute('aria-selected', 'true');
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(/\/datasets\/lake~acme%24memos/);
+	await expect(palette).toHaveCount(0);
+	await page.keyboard.press('Control+k');
+	await expect(search).toBeFocused();
+	await page.keyboard.type('sorting');
+	const sorting = palette.getByRole('option', { name: /^Sorting/ });
+	// The first place that matches is the one Enter goes to.
+	await expect(sorting).toHaveAttribute('aria-selected', 'true');
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(/\/projects\/sorting/);
+	expect(await listed()).toBe(1);
 });

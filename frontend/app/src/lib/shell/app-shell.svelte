@@ -6,7 +6,9 @@
 	import AppSidebar from './app-sidebar.svelte';
 	import NavbarUser from './navbar-user.svelte';
 	import ActivityCenter from './activity-center.svelte';
+	import { Button } from '@ui-kit/core/button';
 	import * as DropdownMenu from '@ui-kit/core/dropdown-menu';
+	import { Search } from '@lucide/svelte';
 	import * as Breadcrumb from '@ui-kit/core/breadcrumb';
 	import MenuLink from './menu-link.svelte';
 	import { gsap } from 'gsap';
@@ -16,6 +18,7 @@
 	import { statusBar } from './status-bar.svelte.ts';
 	import { rememberOpen, rememberedOpen, type RailKind } from './sidebar-memory.ts';
 	import { crumbNames } from './crumb-names.svelte.ts';
+	import { PALETTE_KEYS } from './palette.ts';
 
 	// Subtle content settle-in. Runs once when the shell MOUNTS — i.e. on a fresh
 	// document load, which is every full-page landing — so the page gently
@@ -57,6 +60,7 @@
 		pages = null,
 		groups = null,
 		link = (path: string) => path,
+		onpalette = null,
 		children,
 	}: {
 		pathname?: string;
@@ -86,6 +90,8 @@
 		groups?: ReadonlyMap<string, string> | null;
 		/** The href a crumb's path links to: the app resolves it and carries the reader's `?project=`. */
 		link?: (path: string) => string;
+		/** Opens the command palette (`command-palette.svelte`), from the header's own button; null renders none. */
+		onpalette?: (() => void) | null;
 		children: Snippet;
 	} = $props();
 
@@ -252,7 +258,18 @@
 					</div>
 				{/if}
 			</div>
-			<div class="ml-auto flex shrink-0 items-center">
+			<div class="ml-auto flex shrink-0 items-center gap-1">
+				{#if onpalette}
+					<Button
+						variant="ghost"
+						size="sm"
+						aria-keyshortcuts="Control+K Meta+K"
+						onclick={onpalette}
+					>
+						<Search class="size-3.5" /> Go to…
+						<kbd class="border-border border px-1 font-mono text-xs">{PALETTE_KEYS}</kbd>
+					</Button>
+				{/if}
 				{#if activity}
 					<ActivityCenter
 						entries={activity.entries}

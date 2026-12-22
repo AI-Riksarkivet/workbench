@@ -20,7 +20,7 @@ rows from its schema alone (`viewer.services.plain_rows`).
 import logging
 import threading
 from collections.abc import Callable
-from typing import Annotated
+from typing import Annotated, Literal
 
 import lance
 from fastapi import APIRouter, Path, Query, Request, Response
@@ -93,6 +93,20 @@ class TableFacts(BaseModel):
     n_columns: int
 
 
+class ListedShown(BaseModel):
+    """What a described dataset is, as the list draws and filters it, read from its descriptor alone: nothing is opened
+    for it that the summary did not open."""
+
+    #: What its items are: the media its documents hold, or text for a dataset whose items are its rows; ``None`` for one
+    #: whose descriptor names neither.
+    kind: Literal["image", "audio", "video", "text"] | None = None
+    #: The documents' column a thumbnail is signed by (`viewer.api.v1.endpoints.signed_media`, ``doc_id``), where the
+    #: documents declare one; ``None`` where the list has no picture to show.
+    pictures_by: str | None = None
+    #: Whether it declares an atlas; its other views are its ``capabilities``.
+    atlas: bool = False
+
+
 class ListedFacts(BaseModel):
     """What opening a dataset read of it, as the list shows it."""
 
@@ -104,6 +118,8 @@ class ListedFacts(BaseModel):
     problem: str | None = None
     #: The tables listed here that could not be opened, each with why.
     unreadable: dict[str, str] = Field(default_factory=dict)
+    #: What its descriptor says it is; ``None`` for a plain table.
+    shown: ListedShown | None = None
 
 
 class DatasetSummary(BaseModel):
@@ -179,6 +195,18 @@ def _capabilities(descriptor: DatasetDescriptor) -> list[str]:
     return [] if declared is None else [name for name in declared.capabilities if descriptor.capability_available(name)]
 
 
+def _shown(descriptor: DatasetDescriptor) -> ListedShown | None:
+    declared = descriptor.declared
+    if declared is None:
+        return None
+    document = declared.document
+    if document is None:
+        return ListedShown(kind="text" if declared.search is not None else None, atlas=bool(declared.atlas))
+    # Undeclared, the kind is told as the player tells it (`DocumentBinding`): a timed corpus is video, any other images.
+    kind = document.kind or ("video" if declared.time is not None else "image")
+    return ListedShown(kind=kind, pictures_by=declared.identity.doc_key if document.thumbnail is not None else None, atlas=bool(declared.atlas))
+
+
 def _facts(descriptor: DatasetDescriptor) -> ListedFacts:
     return ListedFacts(
         stamped=descriptor.declared is not None,
@@ -186,6 +214,7 @@ def _facts(descriptor: DatasetDescriptor) -> ListedFacts:
         capabilities=_capabilities(descriptor),
         problem=descriptor.problem,
         unreadable=descriptor.unreadable,
+        shown=_shown(descriptor),
     )
 
 

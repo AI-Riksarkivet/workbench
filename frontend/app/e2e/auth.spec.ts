@@ -532,13 +532,13 @@ for (const issuer of ['keycloak', 'dex'] as const)
 		const other = await tabAt(issuer, context);
 		const reads: (string | undefined)[] = [];
 		other.on('request', (req) => {
-			if (new URL(req.url()).pathname.startsWith('/api/viewer/'))
+			// A picture is fetched by its signed link, which is its permission: it never carries a token.
+			if (new URL(req.url()).pathname.startsWith('/api/viewer/') && req.resourceType() !== 'image')
 				reads.push(req.headers().authorization);
 		});
 		await other.goto(ADDRESS);
 		await arrive(issuer, other);
 		const asked = prompts(other);
-		const before = reads.length;
 
 		await page.getByRole('button', { name: 'Account' }).click();
 		await page.getByRole('menuitem', { name: 'Sign out' }).click();
@@ -548,6 +548,8 @@ for (const issuer of ['keycloak', 'dex'] as const)
 		await expect(prompt).toContainText('You signed out in another tab');
 		await expect(signedIn(other)).toBeVisible();
 		expect([new URL(other.url()).href, asked]).toEqual([`${EDGE}${ADDRESS}`, []]);
+		// The page's own reads, its covers' among them, are the ones before the prompt.
+		const before = reads.length;
 		// A read the page sends from now on carries no token.
 		await other.getByRole('link', { name: /acme\$letters/ }).click();
 		await expect.poll(() => reads.length).toBeGreaterThan(before);

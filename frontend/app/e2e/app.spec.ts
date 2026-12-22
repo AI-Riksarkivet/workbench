@@ -122,6 +122,8 @@ test('the CSP is a header, strict, and the pages report no violation', async ({
 	expect(response).not.toBeNull();
 
 	await page.getByRole('link', { name: /acme\$letters/ }).click();
+	// The datasets page has a search field of its own.
+	await expect(page.getByRole('region', { name: 'Results' })).toBeVisible();
 	await page.getByRole('searchbox').fill('harbour');
 	await page.getByRole('button', { name: 'Search', exact: true }).click();
 	await expect(
@@ -145,22 +147,109 @@ test('a supported browser whose GPU adapter answers slowly starts the app, and i
 	expect(await sawUnsupported(page)).toBe(false);
 });
 
-test('the dataset list shows what the viewer lists, each a link to its page', async ({
+test('the datasets are a gallery: each named, counted and linked, a picture dataset under its documents’ thumbnails, at a bounded cost', async ({
 	page,
 	context,
 }) => {
-	await signIn(context, person('Edsger'));
+	const who = person('Edsger');
+	await signIn(context, who);
 	await page.goto('/datasets?project=acme');
 
 	const list = page.getByRole('list', { name: 'Datasets in The lakehouse' });
 	await expect(list.getByRole('link')).toHaveCount(9);
 	const letters = list.getByRole('link', { name: /acme\$letters/ });
-	await expect(letters).toContainText('2 tables · 7 rows');
+	await expect(letters).toHaveAccessibleName(
+		/^Letters lake~acme\$letters Pictures · 2 tables · 7 rows/,
+	);
+	await expect(letters.getByRole('img', { name: 'Atlas' })).toBeVisible();
 	await expect(letters).toHaveAttribute('href', '/datasets/lake~acme%24letters?project=acme');
 	await expect(page).toHaveTitle('Datasets · workbench');
+	// Three of its documents, drawn.
+	const pictures = letters.getByTestId('cover').locator('img');
+	await expect(pictures).toHaveCount(3);
+	await expect
+		.poll(() => pictures.last().evaluate((img: HTMLImageElement) => img.naturalWidth))
+		.toBeGreaterThan(0);
+
+	// What the covers asked: one short page of documents and one signing for a dataset that declares thumbnails, once its
+	// card nears the window, and nothing of one that declares none.
+	const asked = async (path: string) =>
+		(await callsOf(page, who)).filter((c) => c.path === path).map((c) => c.query ?? '');
+	const covered = async () =>
+		(await asked('/api/documents')).map((q) => new URLSearchParams(q).get('dataset')).sort();
+	await expect.poll(covered).toEqual(['lake~acme$letters', 'lake~acme$maps']);
+	await list.getByRole('link', { name: /acme\$reels/ }).scrollIntoViewIfNeeded();
+	await expect.poll(covered).toEqual(['lake~acme$letters', 'lake~acme$maps', 'lake~acme$reels']);
+	for (const query of await asked('/api/documents'))
+		expect(new URLSearchParams(query).get('per_page')).toBe('3');
+	expect(await asked('/api/signed-media')).toHaveLength(1);
 });
 
-test('a source that did not answer in time is named with why, the others are listed, and the list is read again', async ({
+test('a dataset is found by a search, a kind or a source, which the address holds, and the list may be lines, kept in the browser', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Edsger'));
+	await page.goto('/datasets?project=acme');
+	const datasets = page.getByRole('main').getByRole('list', { name: /^Datasets in / });
+	await expect(datasets.getByRole('link')).toHaveCount(10);
+	const kind = page.getByRole('radiogroup', { name: 'Kind' });
+
+	await kind.getByRole('radio', { name: /^Text/ }).click();
+	await expect(datasets.getByRole('link')).toHaveCount(1);
+	await expect(datasets.getByRole('link', { name: /acme\$memos/ })).toBeVisible();
+	await kind.getByRole('radio', { name: 'All' }).click();
+	await page.getByRole('searchbox', { name: 'Search the datasets' }).fill('field survey');
+	await expect(datasets.getByRole('link')).toHaveCount(1);
+	await expect(page.getByTestId('datasets-count')).toHaveText('1 of 10 datasets');
+	await expect(page).toHaveURL(/\/datasets\?project=acme&q=field\+survey$/);
+	await page.getByRole('radio', { name: 'List' }).click();
+
+	await page.reload();
+	await expect(page.getByRole('searchbox', { name: 'Search the datasets' })).toHaveValue(
+		'field survey',
+	);
+	await expect(page.getByRole('radio', { name: 'List' })).toBeChecked();
+	await expect(datasets.getByRole('link', { name: /field\$survey/ })).toBeVisible();
+	await expect(page.getByTestId('cover')).toHaveCount(0);
+
+	await page.getByRole('searchbox', { name: 'Search the datasets' }).fill('nothing of the kind');
+	await page.getByRole('button', { name: 'Show every dataset' }).click();
+	await expect(datasets.getByRole('link')).toHaveCount(10);
+});
+
+test('a description that no longer applies is one mark on the card, whose words say why and offer who may describe the dataset to do it again', async ({
+	page,
+	context,
+}) => {
+	const who = person('Edsger');
+	await signIn(context, who);
+	const problem =
+		"the descriptor a person set names 'shots', which was made again since it was set, so it no longer applies";
+	await page.route(/\/api\/viewer\/api\/datasets\/lake~acme%24films\/summary$/, async (route) => {
+		const answer = await route.fetch();
+		const body = (await answer.json()) as { facts: { problem: string | null } };
+		body.facts.problem = problem;
+		await route.fulfill({ response: answer, json: body });
+	});
+	await page.goto('/datasets');
+
+	const films = page.getByRole('link', { name: /acme\$films/ });
+	await expect(films).toHaveAccessibleName(new RegExp(`shown as a table: ${problem}`));
+	// Whether they may describe it is asked only once the words are open.
+	const standings = async () =>
+		(await callsOf(page, who)).filter((c) => c.path.startsWith('/descriptors/')).length;
+	expect(await standings()).toBe(0);
+	await page.getByRole('button', { name: 'What is wrong with Films' }).click();
+	await expect(page.getByRole('dialog')).toContainText(`Shown as a table: ${problem}.`);
+
+	await page.getByRole('button', { name: 'Describe it again' }).click();
+
+	await expect(page).toHaveURL(/\/datasets\/lake~acme%24films/);
+	await expect(page.getByRole('dialog', { name: /Describe/ })).toBeVisible();
+});
+
+test('a source that did not answer in time says why on its own shelf, the others are listed, and the list is read again', async ({
 	consoleGuard,
 	page,
 	context,
@@ -173,7 +262,7 @@ test('a source that did not answer in time is named with why, the others are lis
 	await signIn(context, person('Edsger'));
 	// The viewer's answer when the lakehouse held its listings past the list's deadline, the archive answered
 	// only part of its walk by then, and a third source's root could not be listed at all: what answered, and
-	// each of the three named with why.
+	// each of the three with why.
 	const late = 'it did not answer within 5 s';
 	const failed = 'it could not be read right now';
 	await page.route('**/api/viewer/api/datasets', async (route) => {
@@ -199,20 +288,18 @@ test('a source that did not answer in time is named with why, the others are lis
 	});
 	await page.goto('/datasets');
 
-	const notice = page.getByRole('status', { name: 'Sources not shown in full' });
-	await expect(notice.getByRole('listitem')).toHaveText([
-		`The lakehouse is not shown: ${late}`,
-		`Field archive is shown only as far as it answered: ${late}`,
-		`Scans is not shown: ${failed}`,
-	]);
+	await expect(page.getByRole('button', { name: '3 sources not shown in full' })).toBeVisible();
 	const lake = page.getByRole('region', { name: 'The lakehouse' });
-	await expect(lake.getByText(`Not shown: ${late}`)).toBeVisible();
+	await expect(lake.getByRole('status')).toContainText(`Not shown: ${late}`);
 	await expect(lake.getByRole('list', { name: 'Datasets in The lakehouse' })).toHaveCount(0);
-	const archive = page.getByRole('list', { name: 'Datasets in Field archive' });
+	const archive = page.getByRole('region', { name: 'Field archive' });
+	await expect(archive.getByRole('status').first()).toContainText(
+		`Shown only as far as it answered: ${late}`,
+	);
 	await expect(archive.getByRole('link')).toHaveCount(1);
 	// The root's own reason is said once, under its heading, not again as a namespace not listed.
 	const scans = page.getByRole('region', { name: 'Scans' });
-	await expect(scans.getByText(`Not shown: ${failed}`)).toBeVisible();
+	await expect(scans.getByRole('status')).toContainText(`Not shown: ${failed}`);
 	await expect(scans.getByRole('list', { name: 'Not listed' })).toHaveCount(0);
 
 	// The read again is held until the test lets it go, then answered 503: a second press meanwhile sends
@@ -230,17 +317,15 @@ test('a source that did not answer in time is named with why, the others are lis
 		await held;
 		await route.fulfill({ status: 503, json: { detail: 'the viewer is busy' } });
 	});
-	const again = notice.getByRole('button', { name: 'Try again' });
+	const again = lake.getByRole('button', { name: 'Try again' });
 	await again.focus();
 	await page.keyboard.press('Enter');
-	await expect(notice).toContainText('Reading the list again…');
+	await expect(lake.getByRole('status')).toContainText('Reading the list again…');
 	await expect(again).toHaveAttribute('aria-disabled', 'true');
 	await page.keyboard.press('Enter');
 	await expect.poll(() => asked.length).toBe(1);
 	letGo();
-	await expect(notice.getByRole('alert')).toContainText(
-		'The list could not be read again just now',
-	);
+	await expect(page.getByRole('alert')).toContainText('The list could not be read again just now');
 	await expect(archive.getByRole('link')).toHaveCount(1);
 
 	await page.unroute('**/api/viewer/api/datasets');
@@ -248,7 +333,7 @@ test('a source that did not answer in time is named with why, the others are lis
 	await expect(
 		page.getByRole('list', { name: 'Datasets in The lakehouse' }).getByRole('link'),
 	).toHaveCount(9);
-	await expect(notice).toHaveCount(0);
+	await expect(page.getByTestId('source-cut')).toHaveCount(0);
 	await expect(page.getByRole('heading', { level: 1, name: 'Datasets' })).toBeFocused();
 	expect(asked).toHaveLength(2);
 });
