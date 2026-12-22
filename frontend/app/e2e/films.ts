@@ -1,7 +1,8 @@
 import { openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, type Page } from '@playwright/test';
-import { ipc } from './mock-annotations';
+import { serveLabels } from './labels';
+import type { Row } from './mock-projects';
 
 /**
  * The test films (`scripts/test_films.py`, written into `e2e/films/`): each frame carries its number in its pixels, 12
@@ -24,8 +25,8 @@ export const truthOf = (name: string): Truth =>
 	JSON.parse(readFileSync(new URL(`${name}.json`, DIR), 'utf8')) as Truth;
 
 /**
- * The films task's film is `name`, its labels none, under the time base `base` (the annotator names the item's base
- * with its rows): every signed link the page asks for in byte ranges serves the film, as the viewer serves a cell. What
+ * The films task's film is `name`, its labels `rows` (none), under the time base `base` (the annotator names the item's
+ * base with its rows): every signed link the page asks for in byte ranges serves the film, as the viewer serves a cell. What
  * is returned lists the byte-range requests answered, each with its status, its first byte (`from`) and the bytes it
  * served, makes every link seen so far stop serving (`expire`, as a link past its lifetime is refused 403), and
  * delays each answer by `delay` ms from then on. With `chunk`, an answer carries at most that many bytes of the range
@@ -43,7 +44,8 @@ export async function serveTestFilm(
 		chunk,
 		holdClock = false,
 		lifetime,
-	}: { chunk?: number; holdClock?: boolean; lifetime?: number } = {},
+		rows = [],
+	}: { chunk?: number; holdClock?: boolean; lifetime?: number; rows?: Row[] } = {},
 ) {
 	let releaseClock = (): void => {};
 	const clockHeld = holdClock
@@ -119,18 +121,7 @@ export async function serveTestFilm(
 				json: { urls: signed.urls.map((u) => ({ ...u, expires_at: at + lifetime })) },
 			});
 		});
-	const labels = Buffer.from(ipc([], [], { time_base: base }));
-	await page.route('**/api/annotations/**', async (route) => {
-		if (route.request().method() !== 'GET' || route.request().url().includes('/versions'))
-			return route.fallback();
-		await route.fulfill({
-			body: labels,
-			headers: {
-				'content-type': 'application/vnd.apache.arrow.stream',
-				'x-annotations-version': '0',
-			},
-		});
-	});
+	await serveLabels(page, rows, base);
 	return served;
 }
 
@@ -280,8 +271,14 @@ export const FILM_TASK = '/projects/films/tasks/films-t1?project=films';
 export const filmFrame = (page: Page) => page.getByTestId('video-frame');
 
 /** Open the films task on `name`, under `base`, and wait for its first frame drawn by the app's own decoder. */
-export async function openFilm(page: Page, name: string, base: string, chunk?: number) {
-	const served = await serveTestFilm(page, name, base, { chunk });
+export async function openFilm(
+	page: Page,
+	name: string,
+	base: string,
+	chunk?: number,
+	rows?: Row[],
+) {
+	const served = await serveTestFilm(page, name, base, { chunk, rows });
 	await page.goto(FILM_TASK);
 	await expect(filmFrame(page)).toHaveAttribute('data-path', 'decoded');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');

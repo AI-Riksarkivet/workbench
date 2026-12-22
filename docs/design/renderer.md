@@ -1249,6 +1249,13 @@ its density graph:
 the CPU into integer units and a fraction); when paused it is `pts[n]` or the sample number, exactly. Today the strip
 rebuilds 2,370–3,247 rectangles a frame.
 
+**The view** is the reader's. The wheel over the strip moves the strip alone: turned down or sideways it scrolls the view
+in time, and with Ctrl or Cmd it zooms about the pointer. Where a video's lanes do not all fit the time line's share of
+the canvas, the wheel turned down over them scrolls them, and time with Shift. While playing, the view follows the
+playhead until the reader takes it elsewhere, and then stays there until the playhead comes into it, is put somewhere or
+is played again. Paused, it moves only where a jump, a step or an opening puts the playhead outside it, just far enough
+to show it, at the same zoom.
+
 The waveform and the spectrogram are lanes of this surface and share its one view (a separate waveform zoom, as
 Rerun has, would break editing a region against the waveform). The ruler's numbers stay DOM. Audio mounts the strip
 with a tall waveform and a spectrogram lane; video mounts it with a short waveform and track lanes. Hit testing

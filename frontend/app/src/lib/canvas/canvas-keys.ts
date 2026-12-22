@@ -5,7 +5,7 @@
  */
 import type { Shortcut, ShortcutGroup } from '#lib/shell/shortcuts.svelte.ts';
 import { hasPicture, offeredTools } from './tool-defs.ts';
-import { TIME_LETTERS, timeShortcuts } from './temporal/time-keys.ts';
+import { TIME_LETTERS, timeShortcuts, type RegionKeys } from './temporal/time-keys.ts';
 
 /** The picture under the cursor, while the canvas has the focus. */
 export const CURSOR_KEYS = {
@@ -82,6 +82,9 @@ export function canvasShortcuts(canvas: {
 	kind: 'image' | 'audio' | 'video' | 'text' | null;
 	/** Whether the item shows lines of text. */
 	text: boolean;
+	/** What can be done with regions of time on it, and whether it takes an edit of time now. */
+	regions: RegionKeys;
+	edits: boolean;
 	reviewing: boolean;
 	tools: Parameters<typeof offeredTools>[0];
 }): ShortcutGroup[] {
@@ -94,7 +97,7 @@ export function canvasShortcuts(canvas: {
 		: [];
 	const { polygon, ...annotation } = ANNOTATION_KEYS;
 	return [
-		...(timed ? [timeShortcuts(kind)] : []),
+		...(timed ? [timeShortcuts({ kind, regions: canvas.regions, edits: canvas.edits })] : []),
 		{ heading: 'Tools', items: tools },
 		{
 			heading: 'Drawing',

@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import type { Locator, Page, Request, Route } from '@playwright/test';
 import { drawnPixels, pixelAt, pixelsIn } from './canvas-pixels';
-import { ipc } from './mock-annotations';
+import { labelRow, serveLabels } from './labels';
 import type { Row } from './mock-projects';
 import { canvasReading, rebuildsOf } from './readings';
-import { LATE_SOUND, serveFilm, serveLateSound } from './recording';
+import { LATE_SOUND, seededFilm, serveFilm, serveLateSound } from './recording';
 import {
 	bandOf,
 	BANDS,
@@ -35,6 +35,13 @@ async function onStrip(page: Page, fx: number, y: number): Promise<{ x: number; 
 	if (!box) throw new Error('the time strip has no box');
 	return { x: box.x + box.width * fx, y: box.y + y };
 }
+
+/** The stretch the strip draws, to the bit: its first and last moments and the seconds a pixel lasts. */
+const stretch = (page: Page): Promise<{ from: number; to: number; pixelSeconds: number }> =>
+	strip(page).evaluate((el: HTMLElement) => {
+		const [from, pixelSeconds] = [Number(el.dataset['from']), Number(el.dataset['pixelSeconds'])];
+		return { from, to: from + pixelSeconds * el.clientWidth, pixelSeconds };
+	});
 
 const saved = (page: Page, unit: string): Promise<Request> =>
 	page.waitForRequest(
@@ -155,7 +162,7 @@ test('the demo recording’s spectrogram is bright in each voice’s own band wh
 	expect((await at(4.25, a)) - (await at(3, a))).toBeGreaterThan(80);
 });
 
-test('M mutes a recording and lets it sound, as its sound button says; a region is marked from the keys, its end nudged 10 ms and the nudge undone with Ctrl+Z, and saved as its times', async ({
+test('M mutes a recording and lets it sound, as its sound button says; a region is marked from the keys the help lists for it, a start marked by mistake let go with Escape or by choosing a region, its end nudged 10 ms and the nudge undone with Ctrl+Z, and saved as its times; read and not worked on, the item lists the keys that go to a region and play it, and none that moves one', async ({
 	page,
 	context,
 }) => {
@@ -190,9 +197,17 @@ test('M mutes a recording and lets it sound, as its sound button says; a region 
 			.locator('xpath=following-sibling::dd'),
 	).toHaveText('M');
 	await expect(keys.getByRole('region', { name: 'Tools' })).toHaveCount(0);
+	await expect(keys.getByText(/at the playhead/)).toHaveCount(2);
 	await page.keyboard.press('Escape');
 	await expect(keys).toHaveCount(0);
 	await canvas.focus();
+	const status = page.getByTestId('temporal-status');
+	await page.keyboard.press('[');
+	await expect(status).toHaveText(
+		/^\s*Region from 0:02\S*: press \] at its end, or Esc to let it go\.\s*$/,
+	);
+	await page.keyboard.press('Escape');
+	await expect(status).toHaveText('Drag on the waveform to mark a region.');
 	// A region marked from the keys: [ at the playhead, the playhead moved a second on, ] at its end.
 	await page.keyboard.press('[');
 	await page.keyboard.press('Shift+ArrowRight');
@@ -212,7 +227,11 @@ test('M mutes a recording and lets it sound, as its sound button says; a region 
 
 	// Its end, nudged 10 ms later from the keys, then undone; then later again.
 	await page.getByTestId('region-label').waitFor();
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('[');
+	await expect(status).toHaveText(/^\s*Region from /);
 	await page.keyboard.press('n');
+	await expect(status).toHaveText(/^\s*Region \S+ · answer\s*$/);
 	await page.keyboard.press('>');
 	await page.keyboard.press('Control+z');
 	await page.keyboard.press('>');
@@ -225,13 +244,263 @@ test('M mutes a recording and lets it sound, as its sound button says; a region 
 	expect(
 		moved.temporal.map((t) => [t.time_end - (made?.time_end ?? 0), Object.keys(t).length]),
 	).toEqual([[80, 3]]);
+
+	await page.goto('/projects/sounds/tasks/sounds-t1?project=sounds&pass=browse');
+	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
+	await canvas.focus();
+	await page.keyboard.press('?');
+	const listed = keys.getByRole('region', { name: 'The recording' });
+	await expect(listed).toContainText('Next region');
+	await expect(listed).not.toContainText('Move the selected region');
 });
 
-test('a video’s box becomes a track, listed once by its class and number with its own controls; keyframed, stepped and put outside from visible buttons; and the clock reads to the frame', async ({
+test('a jump past the strip’s view while paused, by a key or the scrubber, moves the view to the playhead at the zoom it has, and one inside it moves nothing; opened again in the tab, the recording stands where it was left, its view on the playhead, and on its part where it no longer reaches that far', async ({
 	page,
 	context,
 }) => {
 	await signIn(context, person('Annotator'));
+	await page.goto('/projects/sounds?project=sounds');
+	const item = page.locator('a[href*="/tasks/sounds-t1"]').first();
+	const canvas = page.getByTestId('temporal-canvas');
+	const clock = page.getByTestId('clock');
+	const scrubber = page.getByTestId('scrubber').getByRole('slider');
+	await item.click();
+	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	// The item is 2 s to 4 s of the recording's six: the playhead opens on its start, the view half a second wider each way.
+	await expect(strip(page)).toHaveAttribute('data-view', '1.50-4.50');
+	await expect(clock).toContainText('0:02');
+	const opened = await stretch(page);
+
+	await canvas.focus();
+	await page.keyboard.press('Shift+ArrowRight');
+	await expect(clock).toContainText('0:03');
+	expect(await stretch(page)).toEqual(opened);
+
+	await page.keyboard.press('Shift+ArrowRight');
+	await page.keyboard.press('Shift+ArrowRight');
+	await expect(clock).toContainText('0:05');
+	const later = await stretch(page);
+	expect(later.to).toBeGreaterThan(5);
+	expect(later.pixelSeconds).toBe(opened.pixelSeconds);
+
+	// The scrubber's arrows go five seconds back, before the view, and five on again, past it.
+	await scrubber.press('ArrowLeft');
+	await expect(clock).toContainText('0:00');
+	expect((await stretch(page)).from).toBe(0);
+	await scrubber.press('ArrowRight');
+	await expect(clock).toContainText('0:05');
+	expect((await stretch(page)).to).toBeGreaterThan(5);
+
+	/** The item opened again: its view, once it stands on the part's three seconds. */
+	const reopened = async (): Promise<{ from: number; to: number }> => {
+		await page.goBack();
+		await item.click();
+		await expect(canvas).toHaveAttribute('data-ready', 'true');
+		await expect
+			.poll(async () => {
+				const { from, to } = await stretch(page);
+				return to - from;
+			})
+			.toBeCloseTo(3, 1);
+		return stretch(page);
+	};
+	expect((await reopened()).to).toBeGreaterThan(5);
+	await expect(clock).toContainText('0:05');
+
+	// A visit left while the element is still on its way there, the bytes it waits for held back, keeps the place too.
+	const bytes = seededFilm();
+	const held: Route[] = [];
+	await page.route('**/api/viewer/api/signed-media/*', async (route) => {
+		if (route.request().headers()['range'] !== 'bytes=0-') return void held.push(route);
+		await route.fulfill({
+			status: 206,
+			body: bytes.subarray(0, 32_768),
+			contentType: 'video/webm',
+			headers: { 'accept-ranges': 'bytes', 'content-range': `bytes 0-32767/${bytes.length}` },
+		});
+	});
+	await page.goBack();
+	await item.click();
+	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	expect(await page.locator('audio').evaluate((el: HTMLMediaElement) => el.seeking)).toBe(true);
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+	for (const route of held) await route.abort().catch(() => undefined);
+	expect((await reopened()).to).toBeGreaterThan(5);
+	await expect(clock).toContainText('0:05');
+
+	// Played and stopped from the bar, it opens again on the moment its sound stopped at.
+	const sounded = (): Promise<number> =>
+		page.locator('audio').evaluate((el: HTMLMediaElement) => el.currentTime);
+	const play = page.getByRole('button', { name: 'Play', exact: true });
+	await scrubber.press('ArrowLeft');
+	await expect(clock).toContainText('0:00');
+	await play.click();
+	await expect.poll(sounded).toBeGreaterThan(0.2);
+	await page.getByRole('button', { name: 'Pause', exact: true }).click();
+	await expect(play).toBeVisible();
+	const stopped = await sounded();
+	await reopened();
+	expect(await sounded()).toBeCloseTo(stopped, 4);
+
+	// Kept from a longer recording, whose file a shorter one has replaced since, the place is none in this one.
+	await page.evaluate(() => {
+		for (const key of Object.keys(sessionStorage))
+			if (key.startsWith('workbench.playhead:')) sessionStorage.setItem(key, '60');
+	});
+	expect((await reopened()).from).toBeCloseTo(1.5, 1);
+	await expect(clock).toContainText('0:02');
+});
+
+test('Space or an arrow pressed before a recording has been read goes on from its part, or from the place it was left at', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	await page.goto('/projects/sounds?project=sounds');
+	const item = page.locator('a[href*="/tasks/sounds-t1"]').first();
+	const canvas = page.getByTestId('temporal-canvas');
+	const clock = page.getByTestId('clock');
+	const sounded = (): Promise<number> =>
+		page.locator('audio').evaluate((el: HTMLMediaElement) => el.currentTime);
+	let holding = false;
+	const held: Route[] = [];
+	await page.route('**/api/viewer/api/signed-media/*', (route) => {
+		if (!holding) return route.continue();
+		held.push(route);
+	});
+	/** The item opened, and `key` pressed on it while its sound's bytes are held back, which puts the clock at `time`. */
+	const openPressing = async (key: string, time: string): Promise<void> => {
+		holding = true;
+		await item.click();
+		await expect(strip(page)).toHaveAttribute('data-ready', 'true');
+		await canvas.focus();
+		await page.keyboard.press(key);
+		await expect(clock).toContainText(time);
+		await expect(canvas).toHaveAttribute('data-ready', 'false');
+		holding = false;
+		for (const route of held.splice(0)) await route.continue();
+		await expect(canvas).toHaveAttribute('data-ready', 'true');
+	};
+	// The item is 2 s to 4 s of the recording's six.
+	await openPressing('Shift+ArrowRight', '0:03');
+	await expect(clock).toContainText('0:03');
+	await page.keyboard.press('Shift+ArrowRight');
+	await expect(clock).toContainText('0:04');
+	await page.goBack();
+	await openPressing(' ', '0:04');
+	expect(await sounded()).toBeGreaterThanOrEqual(4);
+	await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+});
+
+test('a time strip scrolled while its recording plays stays where it was scrolled to, through a stop as well, until the playhead is put somewhere again', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	await page.goto('/projects/sounds/tasks/sounds-t1?project=sounds');
+	const canvas = page.getByTestId('temporal-canvas');
+	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	await expect(strip(page)).toHaveAttribute('data-view', '1.50-4.50');
+	const sounded = (): Promise<number> =>
+		page.locator('audio').evaluate((el: HTMLMediaElement) => el.currentTime);
+	const { pixelSeconds } = await stretch(page);
+	const pointer = await onStrip(page, 0.5, 40);
+	await page.mouse.move(pointer.x, pointer.y);
+	// Slowly, so the playhead is still well before the end when the strip has been read there.
+	await page.locator('audio').evaluate((el: HTMLMediaElement) => {
+		el.playbackRate = 0.25;
+	});
+	await canvas.focus();
+	await page.keyboard.press(' ');
+	await expect.poll(sounded).toBeGreaterThan(2);
+	// To the recording's end, ahead of the playhead.
+	await page.mouse.wheel(0, 1.6 / pixelSeconds);
+	await expect(strip(page)).toHaveAttribute('data-view', '3.00-6.00');
+	const scrolled = await sounded();
+	expect(scrolled).toBeLessThan(3);
+	await expect.poll(sounded).toBeGreaterThan(scrolled + 0.1);
+	await expect(strip(page)).toHaveAttribute('data-view', '3.00-6.00');
+	await page.keyboard.press(' ');
+	await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+	await expect(strip(page)).toHaveAttribute('data-view', '3.00-6.00');
+
+	await page.keyboard.press('Shift+ArrowLeft');
+	const at = await sounded();
+	await expect.poll(async () => (await stretch(page)).from).toBeLessThanOrEqual(at);
+	expect((await stretch(page)).to).toBeGreaterThan(at);
+});
+
+test('over the time strip a plain wheel scrolls in time, as with Shift, and with Ctrl it zooms about the pointer, nothing around the strip scrolling; over lanes that do not all fit it scrolls them', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	// So low a window leaves the lanes less than their height: the box they are in could scroll.
+	await page.setViewportSize({ width: 1280, height: 560 });
+	await page.goto('/projects/films/tasks/films-t1?project=films');
+	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
+	await expect(strip(page)).toHaveAttribute('data-view', '0.00-3.75');
+	const { pixelSeconds } = await stretch(page);
+	/** Each box a wheel could scroll, from the strip out to the page: how far it is scrolled, and how far it could be. */
+	const around = (): Promise<{ at: number; room: number }[]> =>
+		strip(page).evaluate((el) => {
+			const boxes: { at: number; room: number }[] = [];
+			for (let box = el.parentElement; box; box = box.parentElement)
+				if (box === document.documentElement || getComputedStyle(box).overflowY === 'auto')
+					boxes.push({ at: box.scrollTop, room: box.scrollHeight - box.clientHeight });
+			return boxes;
+		});
+	const still = await around();
+	expect(still.some(({ room }) => room > 0)).toBe(true);
+
+	const pointer = await onStrip(page, 0.25, 40);
+	await page.mouse.move(pointer.x, pointer.y);
+	const from = async (): Promise<number> => (await stretch(page)).from;
+	await page.mouse.wheel(0, 120);
+	await expect.poll(from).toBeCloseTo(120 * pixelSeconds, 6);
+	await page.keyboard.down('Shift');
+	await page.mouse.wheel(0, 80);
+	await page.keyboard.up('Shift');
+	await expect.poll(from).toBeCloseTo(200 * pixelSeconds, 6);
+	const later = await stretch(page);
+	expect(later.pixelSeconds).toBe(pixelSeconds);
+
+	await page.keyboard.down('Control');
+	await page.mouse.wheel(0, -60);
+	await page.keyboard.up('Control');
+	await expect.poll(async () => (await stretch(page)).pixelSeconds).toBeLessThan(pixelSeconds);
+	// A quarter of the way across, where the pointer is, the same moment as before, to the pixel.
+	const closer = await stretch(page);
+	const under = (view: { from: number; to: number }): number =>
+		view.from + (view.to - view.from) / 4;
+	expect(Math.abs(under(closer) - under(later))).toBeLessThan(pixelSeconds);
+	expect(await around()).toEqual(still);
+
+	// The lanes lie under the ruler (18 px) and the waveform (40).
+	const lanes = await onStrip(page, 0.25, 18 + 40 + 11);
+	await page.mouse.move(lanes.x, lanes.y);
+	await page.mouse.wheel(0, 120);
+	await expect.poll(async () => (await around()).some(({ at }) => at > 0)).toBe(true);
+	expect(await stretch(page)).toEqual(closer);
+	await page.keyboard.down('Shift');
+	await page.mouse.wheel(0, 80);
+	await page.keyboard.up('Shift');
+	await expect.poll(from).toBeCloseTo(closer.from + 80 * closer.pixelSeconds, 6);
+});
+
+test('a video’s box becomes a track, listed once by its class and number with its own controls; keyframed, stepped and put outside from visible buttons, the strip’s view going where the playhead goes; the clock reads to the frame; the keys that mark a region of time, which its project’s classes do not, are neither listed nor answered; and read and not worked on, it lists none that edits a track', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	const help = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+	const itsKeys = help.getByRole('region', { name: 'The video' });
+	await page.goto('/projects/films/tasks/films-t1?project=films&pass=browse');
+	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
+	await page.keyboard.press('?');
+	await expect(itsKeys).toContainText('Step a frame back or on');
+	await expect(itsKeys).not.toContainText(/track/i);
+
 	await page.goto('/projects/films/tasks/films-t1?project=films');
 	const frame = page.getByTestId('video-frame');
 	await expect(frame.getByTestId('image-stage')).toHaveAttribute('data-fitted', /^[\d.]+x[\d.]+$/);
@@ -243,12 +512,33 @@ test('a video’s box becomes a track, listed once by its class and number with 
 
 	// On a video the keys help states the rule and lists each key once, with its meaning there.
 	await page.getByRole('button', { name: 'Keyboard shortcuts' }).click();
-	const help = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
-	await expect(help.getByRole('region', { name: 'The video' })).toContainText('move in time');
+	await expect(itsKeys).toContainText('move in time');
+	await expect(itsKeys).toContainText('Copy the selected track’s box to the next frame');
+	// Ten milliseconds are less than a frame.
+	await expect(itsKeys).not.toContainText('Move the playhead 10 ms');
+	await expect(help).toContainText('the wheel scrolls in time');
 	await expect(help).toContainText('Step a frame back or on');
 	await expect(help).not.toContainText('Move the cursor, or with Pan the view');
+	// This project's classes mark no region of time and the item holds none: nothing that is about one is offered, and [
+	// asks for no ].
+	await expect(itsKeys).not.toContainText(/region/i);
 	await page.keyboard.press('Escape');
 	await expect(help).toBeHidden();
+	await expect(page.getByRole('button', { name: /^(Snap|Loop)$/ })).toHaveCount(0);
+	await page.keyboard.press('[');
+	await expect(page.getByTestId('temporal-status')).toHaveText(/^Draw a box on the frame/);
+	// A recording's step of 10 ms is none on a video, but the browser's own Alt+← is still kept from leaving the page.
+	const leaves = await page.getByTestId('temporal-canvas').evaluate((el) =>
+		el.dispatchEvent(
+			new KeyboardEvent('keydown', {
+				key: 'ArrowLeft',
+				altKey: true,
+				bubbles: true,
+				cancelable: true,
+			}),
+		),
+	);
+	expect(leaves).toBe(false);
 
 	const box = await frame.boundingBox();
 	if (!box) throw new Error('the frame has no box');
@@ -335,13 +625,28 @@ test('a video’s box becomes a track, listed once by its class and number with 
 	await expect(keyframes).toHaveCount(3);
 	// A track is a box at every keyframe, so none is made a polygon, and the button says so.
 	await page.getByRole('button', { name: 'Convert to polygon' }).hover();
+	// Found by its words: another button's tooltip may still be closing beside it.
 	await expect(
-		page.locator('[data-slot="tooltip-content"]').filter({ visible: true }),
-	).toContainText('a track is made of boxes');
+		page.locator('[data-slot="tooltip-content"]').filter({ hasText: 'a track is made of boxes' }),
+	).toBeVisible();
+	const clock = page.getByTestId('clock');
+	const next = page.getByRole('button', { name: 'Next frame', exact: true });
+	// The strip zoomed in on the last, as close as it shows the film (some 1.2 s), leaves the first before its view.
+	await keyframes.last().click();
+	await expect(clock).toContainText('0:01.04');
+	for (let i = 0; i < 4; i += 1) await page.keyboard.press('+');
+	const close = await stretch(page);
+	expect(close.from).toBeGreaterThan(0.5);
 	await keyframes.first().click();
-	await expect(page.getByTestId('clock')).toContainText('0:00.00');
+	await expect(clock).toContainText('0:00.00');
+	expect(await stretch(page)).toMatchObject({ from: 0, pixelSeconds: close.pixelSeconds });
 	await page.getByRole('button', { name: 'Next keyframe', exact: true }).click();
-	await expect(page.getByTestId('clock')).toContainText('0:01.00');
+	await expect(clock).toContainText('0:01.00');
+	// Six frames on, stepped one by one, is past the view's end.
+	expect((await stretch(page)).to).toBeLessThan(1.24);
+	for (let i = 0; i < 6; i += 1) await next.click();
+	await expect(clock).toContainText('0:01.24');
+	expect((await stretch(page)).to).toBeGreaterThan(1.24);
 
 	const unfocus = () => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 	// A locked track takes no edit from any control or key: Delete leaves its keyframe and says why.
@@ -379,50 +684,22 @@ test('a video’s box becomes a track, listed once by its class and number with 
 });
 
 /** A track's keyframe on the film, as the annotator answers it: a `cart` box on frame `frame`, in the film's time base. */
-function keyframeRow(id: string, group: string, x: number, frame = 0): Row {
-	return {
+const keyframeRow = (id: string, group: string, x: number, frame = 0): Row =>
+	labelRow({
 		id,
-		shape_type: 'bbox',
+		group,
 		x,
 		y: 20,
 		width: 40,
 		height: 30,
-		rotation: 0,
-		polygon: [],
 		time_start: frame,
 		time_end: frame,
-		time_base_num: 1,
-		time_base_den: 25,
-		text: '',
-		parent_id: '',
-		char_start: null,
-		char_end: null,
 		label: 'cart',
-		status: 'accepted',
-		source: 'human',
-		reviewer: '',
-		confidence: null,
-		uncertainty: null,
-		model_version: '',
-		group,
-		metadata: '',
-		links: '',
-	};
-}
+	});
 
 /** The film's task opened holding `rows`. */
 async function openFilmHolding(page: Page, rows: Row[]): Promise<void> {
-	await page.route('**/api/annotations/**', async (route) => {
-		if (route.request().method() !== 'GET' || route.request().url().includes('/versions'))
-			return route.fallback();
-		await route.fulfill({
-			body: Buffer.from(ipc(rows, [], { time_base: '1/25' })),
-			headers: {
-				'content-type': 'application/vnd.apache.arrow.stream',
-				'x-annotations-version': '0',
-			},
-		});
-	});
+	await serveLabels(page, rows, '1/25');
 	await page.goto('/projects/films/tasks/films-t1?project=films');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 }
@@ -567,47 +844,21 @@ test('a video with 20 tracks and 50 boxes draws its picture and every box, keeps
 	)
 		.flat()
 		.slice(0, 50)
-		.map(({ track, t }, i) => ({
-			id: `b${i}`,
-			shape_type: 'bbox',
-			x: 4 + (track % 5) * 60 + t * 4,
-			y: 4 + Math.floor(track / 5) * 40,
-			width: 40,
-			height: 30,
-			rotation: 0,
-			polygon: [],
-			time_start: t * 25,
-			time_end: t * 25,
-			time_base_num: 1,
-			time_base_den: 25,
-			text: '',
-			parent_id: '',
-			char_start: null,
-			char_end: null,
-			label: 'cart',
-			status: 'accepted',
-			source: 'human',
-			reviewer: '',
-			confidence: null,
-			uncertainty: null,
-			model_version: '',
-			group: `trk-${track}`,
-			metadata: '',
-			links: '',
-		}));
+		.map(({ track, t }, i) =>
+			labelRow({
+				id: `b${i}`,
+				x: 4 + (track % 5) * 60 + t * 4,
+				y: 4 + Math.floor(track / 5) * 40,
+				width: 40,
+				height: 30,
+				time_start: t * 25,
+				time_end: t * 25,
+				label: 'cart',
+				group: `trk-${track}`,
+			}),
+		);
 	expect(rows).toHaveLength(50);
-	await page.route('**/api/annotations/**', async (route) => {
-		if (route.request().method() !== 'GET' || route.request().url().includes('/versions'))
-			return route.fallback();
-		await route.fulfill({
-			// The film's rows, under the time base its dataset declares, as the annotator names it.
-			body: Buffer.from(ipc(rows, [], { time_base: '1/25' })),
-			headers: {
-				'content-type': 'application/vnd.apache.arrow.stream',
-				'x-annotations-version': '0',
-			},
-		});
-	});
+	await serveLabels(page, rows, '1/25');
 	await page.goto('/projects/films/tasks/films-t1?project=films');
 	const stage = page.getByTestId('video-frame').getByTestId('image-stage');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
@@ -915,57 +1166,12 @@ test('each frame a playing video presents is one render of the picture and no re
 
 /** A film's box row: a track's keyframe on frame `frame` of the film's 25 a second where it names a `group`, else a box
  *  pinned to that frame. */
-function filmBox(
+const filmBox = (
 	id: string,
 	frame: number,
 	box: { x: number; y: number; width: number; height: number },
 	group: string,
-) {
-	return {
-		id,
-		shape_type: 'bbox',
-		...box,
-		rotation: 0,
-		polygon: [],
-		time_start: frame,
-		time_end: frame,
-		time_base_num: 1,
-		time_base_den: 25,
-		text: '',
-		parent_id: '',
-		char_start: null,
-		char_end: null,
-		label: 'cart',
-		status: 'accepted',
-		source: 'human',
-		reviewer: '',
-		confidence: null,
-		uncertainty: null,
-		model_version: '',
-		group,
-		metadata: '',
-		links: '',
-	};
-}
-
-/** Answer the film's annotations with `rows`, under the time base its dataset declares. */
-async function serveFilmRows(
-	page: Page,
-	rows: ReturnType<typeof filmBox>[],
-	links: Parameters<typeof ipc>[1] = [],
-): Promise<void> {
-	await page.route('**/api/annotations/**', async (route) => {
-		if (route.request().method() !== 'GET' || route.request().url().includes('/versions'))
-			return route.fallback();
-		await route.fulfill({
-			body: Buffer.from(ipc(rows, links, { time_base: '1/25' })),
-			headers: {
-				'content-type': 'application/vnd.apache.arrow.stream',
-				'x-annotations-version': '0',
-			},
-		});
-	});
-}
+): Row => labelRow({ id, ...box, time_start: frame, time_end: frame, label: 'cart', group });
 
 /** Every write the page makes into a GPU buffer, from before the app starts: the bytes written into storage buffers
  *  (records and style tables) and into uniforms, and those into the tracks' stretches alone. */
@@ -1016,7 +1222,7 @@ test('a track’s box is drawn by the GPU where the track’s rules put it, with
 		filmBox('k11', 11, { x: 0, y: 0, width: 0, height: 0 }, 'trk-a'),
 		filmBox('k12', 12, { x: 30, y: 20, width: 50, height: 60 }, 'trk-a'),
 	];
-	await serveFilmRows(page, keys);
+	await serveLabels(page, keys, '1/25');
 	// Where the track's rules (`#lib/canvas/temporal/tracks.ts`) put its box on each frame read: none before its first
 	// keyframe; on one; half way between two; held still toward an outside keyframe; none after it; held after its last.
 	const expected: [number, { x: number; y: number; width: number; height: number } | null][] = [
@@ -1131,7 +1337,7 @@ test('a link from a track’s keyframe is drawn while its track is in the pictur
 	await signIn(context, person('Annotator'));
 	// Track A from frame 3 until it goes out at frame 11; track B the whole film. The link runs from A's first keyframe
 	// to B's, along image row 45.
-	await serveFilmRows(
+	await serveLabels(
 		page,
 		[
 			filmBox('a3', 3, { x: 20, y: 30, width: 40, height: 30 }, 'trk-a'),
@@ -1139,6 +1345,7 @@ test('a link from a track’s keyframe is drawn while its track is in the pictur
 			filmBox('b0', 0, { x: 120, y: 30, width: 40, height: 30 }, 'trk-b'),
 			filmBox('b20', 20, { x: 120, y: 30, width: 40, height: 30 }, 'trk-b'),
 		],
+		'1/25',
 		[{ name: 'follows', from_shape: 'a3', to_shape: 'b0' }],
 	);
 	await page.goto('/projects/films/tasks/films-t1?project=films');
@@ -1185,13 +1392,11 @@ test('a time region chosen on a video draws no editor and no highlight on the pi
 	context,
 }) => {
 	await signIn(context, person('Annotator'));
-	await serveFilmRows(page, [
-		{
-			...filmBox('seg', 0, { x: 0, y: 0, width: 0, height: 0 }, ''),
-			shape_type: 'segment',
-			time_end: 20,
-		},
-	]);
+	await serveLabels(
+		page,
+		[labelRow({ id: 'seg', shape_type: 'segment', time_end: 20, label: 'cart' })],
+		'1/25',
+	);
 	await page.goto('/projects/films/tasks/films-t1?project=films');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	await expect(page.getByTestId('clock-frame')).toHaveText('frame 0');
@@ -1235,7 +1440,7 @@ test('a video with 20 tracks of 30 keyframes plays with no buffer written but th
 	).flat();
 	// One box pinned to the first frame, in no track: the save below deletes it.
 	rows.push(filmBox('pinned', 0, { x: 250, y: 160, width: 30, height: 20 }, ''));
-	await serveFilmRows(page, rows);
+	await serveLabels(page, rows, '1/25');
 	const writes = await watchWrites(page);
 	await page.goto('/projects/films/tasks/films-t1?project=films&perf=1');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
@@ -1369,6 +1574,32 @@ test('the picture’s performance panel opens beside its chip inside the picture
 	}
 });
 
+test('pressing the performance chip of the image canvas, or of a recording’s time strip, opens its panel and leaves the page where it was, with no more of it to scroll', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	const scrolled = (): Promise<{ at: number; room: number }> =>
+		page.evaluate(() => {
+			const { scrollTop, scrollHeight, clientHeight } = document.documentElement;
+			return { at: scrollTop, room: scrollHeight - clientHeight };
+		});
+	for (const [address, canvas] of [
+		['/projects/pages/tasks/pages-t1?project=pages&perf=1', 'labeling canvas'],
+		['/projects/sounds/tasks/sounds-t1?project=sounds&perf=1', 'time strip'],
+	] as const) {
+		await page.goto(address);
+		const chip = page.locator(`[data-testid="perf-readout"][data-canvas="${canvas}"]`);
+		await expect(chip).not.toHaveAttribute('data-frames', '0');
+		const before = await scrolled();
+		await chip.click();
+		// The focus moves to the panel's first control, at its foot, which a browser scrolls into view.
+		const copy = page.getByTestId('perf-panel').getByRole('button', { name: 'Copy readings' });
+		await expect(copy).toBeFocused();
+		expect(await scrolled()).toEqual(before);
+	}
+});
+
 test('the readout counts a strip’s layout and a pan’s mask pass inside a frame’s prepare, the stage’s pass apart from its uploads and from the wait for the GPU, and a slow frame as a stall with the scripts behind it', async ({
 	page,
 	context,
@@ -1448,45 +1679,11 @@ test('a playing video’s frame is drawn by the image stage’s own renderer, an
 }) => {
 	await signIn(context, person('Annotator'));
 	// One box over the film's middle, on its first frame.
-	const row = {
-		id: 'b0',
-		shape_type: 'bbox',
-		x: 40,
-		y: 30,
-		width: 120,
-		height: 80,
-		rotation: 0,
-		polygon: [],
-		time_start: 0,
-		time_end: 0,
-		time_base_num: 1,
-		time_base_den: 25,
-		text: '',
-		parent_id: '',
-		char_start: null,
-		char_end: null,
-		label: 'cart',
-		status: 'accepted',
-		source: 'human',
-		reviewer: '',
-		confidence: null,
-		uncertainty: null,
-		model_version: '',
-		group: 'trk-0',
-		metadata: '',
-		links: '',
-	};
-	await page.route('**/api/annotations/**', async (route) => {
-		if (route.request().method() !== 'GET' || route.request().url().includes('/versions'))
-			return route.fallback();
-		await route.fulfill({
-			body: Buffer.from(ipc([row], [], { time_base: '1/25' })),
-			headers: {
-				'content-type': 'application/vnd.apache.arrow.stream',
-				'x-annotations-version': '0',
-			},
-		});
-	});
+	await serveLabels(
+		page,
+		[filmBox('b0', 0, { x: 40, y: 30, width: 120, height: 80 }, 'trk-0')],
+		'1/25',
+	);
 	await page.goto('/projects/films/tasks/films-t1?project=films');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	const stage = page.getByTestId('video-frame').getByTestId('image-stage');
@@ -1713,46 +1910,8 @@ test('a video’s item holding a track, left while it opens, as it is drawn and 
 }) => {
 	await signIn(context, person('Annotator'));
 	// One track of two keyframes, so the canvas has a track to stop drawing when it is put away.
-	const rows = [0, 1].map((t) => ({
-		id: `k${t}`,
-		shape_type: 'bbox',
-		x: 20 + t * 10,
-		y: 20,
-		width: 40,
-		height: 30,
-		rotation: 0,
-		polygon: [],
-		time_start: t * 25,
-		time_end: t * 25,
-		time_base_num: 1,
-		time_base_den: 25,
-		text: '',
-		parent_id: '',
-		char_start: null,
-		char_end: null,
-		label: 'cart',
-		status: 'accepted',
-		source: 'human',
-		reviewer: '',
-		confidence: null,
-		uncertainty: null,
-		model_version: '',
-		group: 'trk-0',
-		metadata: '',
-		links: '',
-	}));
-	await page.route('**/api/annotations/**', async (route) => {
-		if (route.request().method() !== 'GET' || route.request().url().includes('/versions'))
-			return route.fallback();
-		await route.fulfill({
-			// The film's rows, under the time base its dataset declares, as the annotator names it.
-			body: Buffer.from(ipc(rows, [], { time_base: '1/25' })),
-			headers: {
-				'content-type': 'application/vnd.apache.arrow.stream',
-				'x-annotations-version': '0',
-			},
-		});
-	});
+	const rows = [0, 1].map((t) => keyframeRow(`k${t}`, 'trk-0', 20 + t * 10, t * 25));
+	await serveLabels(page, rows, '1/25');
 	await page.goto('/projects/films?project=films');
 	const item = page.locator('a[href*="/tasks/films-t1"]').first();
 	const frame = page.getByTestId('video-frame');
@@ -1773,62 +1932,12 @@ test('a video’s item holding a track, left while it opens, as it is drawn and 
 	await expect(frame).toHaveCount(0);
 });
 
-/** A label row as the annotator serves one, with `over` its own values. */
-const labelRow = (over: Record<string, unknown>): Record<string, unknown> => ({
-	shape_type: 'bbox',
-	x: 0,
-	y: 0,
-	width: 0,
-	height: 0,
-	rotation: 0,
-	polygon: [],
-	time_start: 0,
-	time_end: 0,
-	time_base_num: 1,
-	time_base_den: 25,
-	text: '',
-	parent_id: '',
-	char_start: null,
-	char_end: null,
-	label: '',
-	status: 'accepted',
-	source: 'human',
-	reviewer: '',
-	confidence: null,
-	uncertainty: null,
-	model_version: '',
-	group: '',
-	metadata: '',
-	links: '',
-	...over,
-});
-
-/** The task's labels are `rows`, under the time base `base`, as the annotator names it. */
-async function serveLabels(
-	page: Page,
-	rows: Record<string, unknown>[],
-	base: string,
-): Promise<void> {
-	const body = Buffer.from(ipc(rows as Parameters<typeof ipc>[0], [], { time_base: base }));
-	await page.route('**/api/annotations/**', async (route) => {
-		if (route.request().method() !== 'GET' || route.request().url().includes('/versions'))
-			return route.fallback();
-		await route.fulfill({
-			body,
-			headers: {
-				'content-type': 'application/vnd.apache.arrow.stream',
-				'x-annotations-version': '0',
-			},
-		});
-	});
-}
-
 test('a region chosen in the list is drawn selected on the strip from one write of the axis, no row uploaded again', async ({
 	page,
 	context,
 }) => {
 	await signIn(context, person('Annotator'));
-	// One region of the 8 kHz recording, from 2.5 s to 3.5 s.
+	// One region of the 8 kHz recording, from 2 s, where the playhead opens, to 3.5 s.
 	await serveLabels(
 		page,
 		[
@@ -1836,7 +1945,7 @@ test('a region chosen in the list is drawn selected on the strip from one write 
 				id: 'r1',
 				shape_type: 'segment',
 				label: 'question',
-				time_start: 20_000,
+				time_start: 16_000,
 				time_end: 28_000,
 				time_base_den: 8000,
 			}),
@@ -1889,7 +1998,7 @@ test('a region chosen in the list is drawn selected on the strip from one write 
 	}).toEqual({ calls: 1, rebuilds: 0 });
 });
 
-test('the toolbar zooms in to where a sample is 24 pixels wide and then says it is the closest zoom; there two regions of two samples each stand apart, N brings the next region into view at that zoom, and an edge dragged by one sample’s width is saved one sample on', async ({
+test('the toolbar zooms in to where a sample is 24 pixels wide and then says it is the closest zoom; there two regions of two samples each stand apart, N, or a press in the list, brings a region into view at that zoom, and an edge dragged by one sample’s width is saved one sample on', async ({
 	page,
 	context,
 }) => {
@@ -1990,6 +2099,18 @@ test('the toolbar zooms in to where a sample is 24 pixels wide and then says it 
 	await page.keyboard.press('p');
 	await expect(selected).toContainText('· answer');
 	await expect.poll(() => holds(8006 / 8000)).toBe(true);
+	// Chosen in the list it is gone to as well.
+	await page.getByRole('button', { name: 'Back to list', exact: true }).click();
+	await page
+		.getByTestId('annotation-list')
+		.getByRole('button', { name: /^pause/ })
+		.click();
+	await expect(selected).toContainText('· pause');
+	await expect.poll(() => holds(2.5)).toBe(true);
+	await expect(strip(page)).toHaveAttribute('data-closest', 'true');
+	await page.keyboard.press('p');
+	await expect(selected).toContainText('· answer');
+	await expect.poll(() => holds(8006 / 8000)).toBe(true);
 
 	// The end of the second, dragged later by the width of one sample, is saved exactly one sample on.
 	const end = await xOf(8006);
@@ -2045,11 +2166,15 @@ test('a recording whose own length the element has not read yet is zoomed, stepp
 	await expect.poll(async () => (await drawn()).across).toBeCloseTo(6, 1);
 	expect(await page.locator('audio').evaluate((el: HTMLMediaElement) => el.duration)).toBeNaN();
 
-	// Zoomed in eight steps about the playhead at 0: a quarter of a second from 0.
+	// Zoomed in eight steps about the playhead, on the item's own start at 2 s: a quarter of a second around it.
 	await strip(page).focus();
 	for (let i = 0; i < 8; i += 1) await page.keyboard.press('+');
 	const close = await drawn();
-	expect([close.from, close.across < 0.3]).toEqual([0, true]);
+	expect([close.from < 2, close.from + close.across > 2, close.across < 0.3]).toEqual([
+		true,
+		true,
+		true,
+	]);
 	// N takes the region at 2.5 s: the view moves to hold it, as close as it was.
 	await page.keyboard.press('n');
 	await expect(page.getByTestId('temporal-status')).toContainText('· pause');
@@ -2071,7 +2196,7 @@ test('a recording whose own length the element has not read yet is zoomed, stepp
 	for (const route of held) await route.abort().catch(() => undefined);
 });
 
-test('a recording that states less than it plays opens on its part’s whole stretch though its waveform comes after the element’s metadata, is spanned whole on the waveform’s length, steps with N to a region past what its element states, and a region’s end dragged there is saved there', async ({
+test('a recording that states less than it plays opens on its part’s whole stretch though its waveform comes after the element’s metadata and its own row after all the page’s other reads, is spanned whole on the waveform’s length, steps with N to a region past what its element states, and a region’s end dragged there is saved there', async ({
 	page,
 	context,
 }) => {
@@ -2094,6 +2219,11 @@ test('a recording that states less than it plays opens on its part’s whole str
 	await page.route('**/api/annotations/**', async (route) => {
 		if (route.request().method() !== 'POST') return route.fallback();
 		await route.fulfill({ json: { saved: 1, version: 1 } });
+	});
+	// The item's own row, which says which part of the recording it is, takes a second.
+	await page.route('**/api/viewer/api/atlas/chunks/by-key*', async (route) => {
+		await new Promise((done) => setTimeout(done, 1000));
+		await route.fallback();
 	});
 	// The waveform is answered once the element has read its metadata, stating its 3.03 s.
 	let answer = (): void => {};

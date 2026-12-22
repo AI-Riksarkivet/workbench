@@ -38,11 +38,17 @@ test('a rail row’s tooltip does not open over the page its click went to, unde
 			row.addEventListener('pointerenter', () => row.setAttribute('data-came-back', '')),
 		),
 	);
+	const box = await browse.boundingBox();
+	if (!box) throw new Error('the row has no box');
 	await browse.click();
 	await expect(page).toHaveURL(/\/projects\/pages\?.*tab=browse/);
 	// The page transition covers the rail for a moment, so the row sees the pointer leave and come back though it never
-	// moved, and a row that is an icon opens its tooltip at once.
-	await expect(browse).toHaveAttribute('data-came-back');
+	// moved, and a row that is an icon opens its tooltip at once. The browser looks again at what lies under a pointer
+	// resting still only when the page is laid out anew, so where it rests is told again until the row has seen it.
+	await expect(async () => {
+		await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+		await expect(browse).toHaveAttribute('data-came-back', '', { timeout: 100 });
+	}).toPass();
 	const shown = page.locator('[data-slot="tooltip-content"]').filter({ visible: true });
 	await expect(shown).toHaveCount(0);
 	// Once the pointer moves on, the rail's names show again on a hover.

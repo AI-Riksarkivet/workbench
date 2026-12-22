@@ -297,6 +297,8 @@
 	/** Said under the strip when the waveform's decode stopped short of the recording. */
 	const waveCut = $derived(wave ? cutNote(wave, formatClock) : null);
 	let stripView = $state(wholeView(0));
+	/** The strip, which shows a place the playhead is put at. */
+	let strip = $state<ReturnType<typeof TimeStrip> | null>(null);
 	/** What the strip's rows are counted in: the recording's own samples once its waveform names their rate, and the
 	 *  microsecond until then. */
 	const stripBase = $derived<TimeBase>(
@@ -402,10 +404,23 @@
 		}
 	}
 
-	/** Go there, past what the element states where the recording is longer (`seekThrough`). */
+	/** Go there, past what the element states where the recording is longer (`seekThrough`), and show it on the strip. */
 	const seek = (t: number) => {
-		if (mediaEl) seekThrough(mediaEl, t);
+		if (!mediaEl) return;
+		seekThrough(mediaEl, t);
+		strip?.reveal(t);
 	};
+
+	/** The element stopped, a little past where the strip last drew the playhead. */
+	const onpause = () => {
+		paused = true;
+		if (mediaEl) strip?.reveal(mediaEl.currentTime, true);
+	};
+
+	/** `seconds` on from where the element's own clock is, or back: a seek moves that one at once, and `currentTime` only at
+	 *  the element's next `timeupdate`, so quick presses add up. */
+	const skip = (seconds: number) =>
+		seek(Math.min(duration || 0, Math.max(0, (mediaEl?.currentTime ?? 0) + seconds)));
 
 	/** Jump there and play: a transcript line, a speaker's turn. */
 	const seekTo = (t: number) => {
@@ -478,10 +493,8 @@
 			else return;
 		} else if (plays) {
 			if (pressed(e, PLAY_KEYS.play) && control === null) paused = !paused;
-			else if (pressed(e, PLAY_KEYS.on) && control === null)
-				seek(Math.min(duration || 0, currentTime + 5));
-			else if (pressed(e, PLAY_KEYS.back) && control === null)
-				currentTime = Math.max(0, currentTime - 5);
+			else if (pressed(e, PLAY_KEYS.on) && control === null) skip(5);
+			else if (pressed(e, PLAY_KEYS.back) && control === null) skip(-5);
 			else if (pressed(e, PLAY_KEYS.mute)) bar?.toggleMute();
 			else return;
 		} else return;
@@ -756,7 +769,7 @@
 							class="hidden"
 							onseeked={() => videoStage?.image.showVideoFrame()}
 							onplay={() => (paused = false)}
-							onpause={() => (paused = true)}
+							{onpause}
 							onemptied={() => (paused = true)}
 						>
 							<track kind="captions" />
@@ -797,7 +810,7 @@
 						src={mediaSrc}
 						class="hidden"
 						onplay={() => (paused = false)}
-						onpause={() => (paused = true)}
+						{onpause}
 						onemptied={() => (paused = true)}
 					></audio>
 					{#if shown === null && viewsFailure === null}
@@ -831,6 +844,7 @@
 				{/if}
 				<div class="strip-row border-border shrink-0 border-t px-2 pt-1">
 					<TimeStrip
+						bind:this={strip}
 						{duration}
 						{currentTime}
 						bind:view={stripView}
@@ -876,6 +890,7 @@
 						{duration}
 						{noun}
 						onseek={seek}
+						onskip={skip}
 						compact={mediaKind === 'video'}
 					/>
 				</div>

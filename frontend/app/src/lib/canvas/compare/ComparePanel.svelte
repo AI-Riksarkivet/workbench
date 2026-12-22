@@ -193,7 +193,7 @@
 							class="hover:bg-muted min-w-0 flex-1 truncate px-1 text-left"
 							disabled={e.mine === null}
 							title={e.mine === null ? 'Only the other version has this' : 'Select yours'}
-							onclick={() => e.mine && controller.select(e.mine.index)}
+							onclick={() => e.mine && controller.pick(e.mine.index)}
 						>
 							<span class="text-muted-foreground">{WORDS[e.kind]}:</span>
 							{describe(e)}

@@ -29,6 +29,7 @@
 		clip = null,
 		compact = false,
 		onseek,
+		onskip,
 		actions,
 		class: className,
 	}: {
@@ -50,6 +51,9 @@
 		/** A seek the scrubber asks for, within the length: the holder's to make on its element, past what the element
 		 *  states (`seek.ts` `seekThrough`), never by `currentTime`, which the element would cut at that. */
 		onseek: (t: number) => void;
+		/** A step of so many seconds the scrubber's keys ask for, back where negative: the holder's to make from its
+		 *  element's own clock, which a seek moves at once while `currentTime` waits for the element to say so. */
+		onskip: (seconds: number) => void;
 		/** Controls at the end of the bar (fullscreen, a track's keyframe steps). */
 		actions?: Snippet;
 		class?: string;
@@ -107,7 +111,7 @@
 		if (delta === null) return;
 		e.preventDefault();
 		e.stopPropagation();
-		seek(currentTime + delta);
+		if (known) onskip(delta);
 	}
 </script>
 

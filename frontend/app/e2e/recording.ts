@@ -126,7 +126,7 @@ export async function refusePlay(page: Page): Promise<void> {
 }
 
 /** The demo's film as the viewer served it (`seeded-answers.json`): six seconds of real VP8 frames. */
-function seededFilm(): Buffer {
+export function seededFilm(): Buffer {
 	const recorded = JSON.parse(
 		readFileSync(new URL('./seeded-answers.json', import.meta.url), 'utf8'),
 	) as Record<string, { bytes?: string }>;

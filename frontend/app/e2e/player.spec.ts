@@ -311,7 +311,7 @@ for (const { kind, noun } of [
 	});
 }
 
-test('an hour-long recording’s scrubber has the same thousand positions as a short one’s, and a press on its middle seeks to the middle', async ({
+test('an hour-long recording’s scrubber has the same thousand positions as a short one’s, and a press on its middle seeks to the middle; paused, the strip’s view goes to the playhead at the zoom it has, from the scrubber and from the keys, and shows it where it stopped playing', async ({
 	page,
 	context,
 }) => {
@@ -330,6 +330,14 @@ test('an hour-long recording’s scrubber has the same thousand positions as a s
 	// A slider computes something for every position it can take on every change of its value; the scrubber's are a
 	// fixed thousand (`SCRUB_STEPS`) whatever the length.
 	await expect(scrubber).toHaveAttribute('aria-valuemax', '1000');
+
+	// The strip zoomed in on the start, half a minute of the hour.
+	const strip = viewer.getByTestId('time-strip');
+	await expect(strip).toHaveAttribute('data-ready', 'true');
+	await strip.focus();
+	for (let i = 0; i < 12; i += 1) await page.keyboard.press('+');
+	const zoom = await strip.getAttribute('data-pixel-seconds');
+	expect((await shownView(strip))[1]).toBeLessThan(40);
 
 	// A press on the middle of the scrubber seeks to the middle of the hour.
 	const box = await transport
@@ -350,6 +358,39 @@ test('an hour-long recording’s scrubber has the same thousand positions as a s
 	);
 	expect(Math.round(landed)).toBe(1800);
 	await expect(scrubber).toHaveAttribute('aria-valuetext', '30:00 of 1:00:00');
+	expect((await shownView(strip))[1]).toBeGreaterThan(1800);
+
+	// Back from there with the Player's own key, five seconds a press, out of the view on its other side.
+	await strip.focus();
+	for (let i = 0; i < 6; i += 1) await page.keyboard.press('ArrowLeft');
+	await expect(scrubber).toHaveAttribute('aria-valuetext', '29:30 of 1:00:00');
+	expect((await shownView(strip))[0]).toBeLessThan(1770);
+	await expect(strip).toHaveAttribute('data-pixel-seconds', zoom ?? '');
+
+	// The scrubber's own arrows add up too, however quickly they are pressed.
+	await scrubber.focus();
+	for (let i = 0; i < 6; i += 1) await page.keyboard.press('ArrowRight');
+	await expect(scrubber).toHaveAttribute('aria-valuetext', '30:00 of 1:00:00');
+
+	// At the closest zoom, some milliseconds of the hour, it stops past where the strip last drew it.
+	await strip.focus();
+	for (let i = 0; i < 40; i += 1) await page.keyboard.press('+');
+	const sounded = (): Promise<number> => element.evaluate((el: HTMLMediaElement) => el.currentTime);
+	await transport.getByRole('button', { name: 'Play', exact: true }).click();
+	await expect.poll(sounded).toBeGreaterThan(1800.2);
+	await transport.getByRole('button', { name: 'Pause' }).click();
+	await expect(transport.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+	/** The strip's length in seconds, and whether the playhead stands on it. */
+	const shows = async (): Promise<{ seconds: number; playhead: boolean }> => {
+		const at = await sounded();
+		return strip.evaluate((el: HTMLElement, t) => {
+			const from = Number(el.dataset['from']);
+			const seconds = Number(el.dataset['pixelSeconds']) * el.clientWidth;
+			return { seconds, playhead: from <= t && t <= from + seconds };
+		}, at);
+	};
+	expect((await shows()).seconds).toBeLessThan(1);
+	await expect.poll(async () => (await shows()).playhead).toBe(true);
 });
 
 test('a diarized 85-minute video in the inspector draws its picture three quarters of the panel wide or more with the synced views under it, its speakers on the time strip; maximized, the views take a narrow column beside the picture that folds away', async ({

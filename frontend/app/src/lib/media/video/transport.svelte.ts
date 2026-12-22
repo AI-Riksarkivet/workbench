@@ -44,12 +44,15 @@ export interface TransportHost {
 	cursor(): number;
 	/** Move the playhead, which the shapes are drawn at, to `unit`. */
 	setCursor(unit: number): void;
-	/** `seconds` within the recording. */
+	/** `seconds` within the recording, as far as its length is known. */
 	clamp(seconds: number): number;
 	/** Whether the item's dataset declares its time base: on the element's path a step has no frame to go to without it. */
 	declared(): boolean;
 	/** A source being renewed is paused by the browser: it must not play on once it is back. */
 	stayPaused(): void;
+	/** The person put the playhead at `seconds`, by a jump or a step, or is where playing left it (`stopped`): the time line
+	 *  shows it there. Where an item opens is the holder's own word (`VideoTransport.open`) and is not told back. */
+	placed(seconds: number, stopped?: boolean): void;
 }
 
 /** The stage a video's frames are drawn on, with the readout's meter. */
@@ -67,32 +70,53 @@ export interface VideoTransport {
 	markUnit(seconds: number): number;
 	/** Go to `seconds`, within the recording. */
 	seek(seconds: number): void;
+	/** Go `seconds` on from where the playhead is, or is on its way to (back, where negative), so that quick presses of a
+	 *  key add up. */
+	skip(seconds: number): void;
 	/** Go to unit `unit` of the item's base. */
 	seekUnit(unit: number): void;
 	/** Step `n` frames from the one the playhead is on. */
 	step(n: number): void;
+	/** Play from where the playhead is, or is on its way to. */
+	play(): void;
 	/** A gesture on the frame begins: playing stops on the frame shown. */
 	holdFrame(): void;
 	/** The element has read its media: the playhead opens at `seconds` (where the tab left it, or the part's start). */
 	open(seconds: number | null): void;
 	/** The element was paused or played: what is undone when it changes again. */
 	paused(paused: boolean): (() => void) | undefined;
+	/** The element's clock was sent somewhere, whoever sent it (its `seeking`). */
+	seeking(): void;
 	/** Draw on `stage` from now; what is returned lets it go. */
 	attach(stage: TransportStage): () => void;
 	/** The shapes over the stage are loaded: the frame shown is drawn and the playhead put on it. */
 	shapesLoaded(stage: TransportStage): void;
 }
 
+/** `el` played, as a key or a button asked. A play that a pause then interrupts (the person's own, a held frame, or the
+ *  browser's when the source fails) is rejected with an `AbortError` that is nobody's to hear; any other refusal is the
+ *  browser's and is left to surface. */
+function start(el: HTMLMediaElement): void {
+	el.play().catch((err: unknown) => {
+		if (!(err instanceof DOMException && err.name === 'AbortError')) throw err;
+	});
+}
+
 /** The app's own decoder's frames, on the hidden `<audio>` element's clock. */
 export class DecodedTransport implements VideoTransport {
 	readonly player: FilmPlayer;
 	readonly #host: TransportHost;
-	/** Whether the person has stepped or sought: the playhead is theirs, not the tab's stored one. */
+	/** Whether the person has stepped, sought or played: the playhead is theirs, not where the item opened. */
 	#moved = false;
 	/** Whether it has played since it was last paused: a pause then lands on the frame being heard. */
 	#playedSince = false;
 	/** A press that holds the frame shown paused it (`holdFrame`): the pause stays on that frame. */
 	#pauseOnShown = false;
+	/** The latest jump made while paused, or the opening's, until its frame is found: only then is the element's clock put
+	 *  there. */
+	#goingTo: { readonly seconds: number } | null = null;
+	/** Where the element's clock was last sent, until a frame is drawn after it: the frame shown is of before that. */
+	#sentTo: number | null = null;
 	#closed = false;
 
 	/** A film's transport, its readings taken in a build for the suite or for development. `onFail` is told why the
@@ -139,21 +163,47 @@ export class DecodedTransport implements VideoTransport {
 		return this.player.unitOf(frame, this.#host.base());
 	}
 
-	/** Put the element's clock inside `frame`, so its sound is there and playing again starts on it. */
-	#placeClock(frame: Frame): void {
+	/** A frame reached, by `jump` where one led to it, or where playing left it (`stopped`): the element's clock is put
+	 *  inside it, so its sound is there and playing again starts on it. The playhead is on it, unless a later jump is on
+	 *  its way elsewhere already. */
+	#land(
+		frame: Frame | null,
+		{ jump = null, stopped = false }: { jump?: object | null; stopped?: boolean } = {},
+	): void {
 		const el = this.#host.element();
-		if (!el) return;
+		if (!frame || !el || this.#closed) return;
+		if (jump !== null && this.#goingTo === jump) this.#goingTo = null;
 		const t = this.player.inside(frame);
+		if (this.#goingTo === null) this.#placed(t, stopped);
 		// Already there (or seeking there): another seek to the same moment is no news, and Chromium 159 left an element
 		// asked to seek again and again while it read its media seeking for good, measured in the suite.
-		if (el.currentTime === t) return;
-		seekThrough(el, t);
+		if (el.currentTime !== t) seekThrough(el, t);
 	}
 
-	/** A frame reached: the element's clock is put inside it. */
-	readonly #land = (frame: Frame | null): void => {
-		if (frame && !this.#closed) this.#placeClock(frame);
-	};
+	/** The holder is told of what the person did alone: where the item opens is its own word. */
+	#placed(seconds: number, stopped = false): void {
+		if (this.#moved) this.#host.placed(seconds, stopped);
+	}
+
+	/** Paused, a jump to `seconds`, whose frame `found` answers. */
+	#goTo(seconds: number, found: Promise<Frame | null>): void {
+		const jump = { seconds };
+		this.#goingTo = jump;
+		this.#placed(seconds);
+		void found.then((frame) => {
+			// No frame there could be read: the playhead is on the frame shown still.
+			if (frame === null && this.#goingTo === jump) this.#goingTo = null;
+			// Played meanwhile (`#toJump`), the clock is the element's again.
+			if (this.#goingTo !== null) this.#land(frame, { jump });
+		});
+	}
+
+	/** Playing starts from where a jump still being reached goes. */
+	#toJump(el: HTMLMediaElement): void {
+		const jump = this.#goingTo;
+		this.#goingTo = null;
+		if (jump !== null) seekThrough(el, jump.seconds);
+	}
 
 	moment(): number {
 		return this.player.moment ?? this.#host.element()?.currentTime ?? 0;
@@ -161,7 +211,9 @@ export class DecodedTransport implements VideoTransport {
 
 	markUnit(seconds: number): number {
 		const at = this.player.current;
-		return at ? this.#unitOf(at) : unitAt(seconds, this.#host.base());
+		return at && this.#goingTo === null
+			? this.#unitOf(at)
+			: unitAt(this.#goingTo?.seconds ?? seconds, this.#host.base());
 	}
 
 	seek(seconds: number): void {
@@ -170,17 +222,23 @@ export class DecodedTransport implements VideoTransport {
 		this.#moved = true;
 		// Paused, the frame the time falls in is reached, and the element's clock put inside it; playing, the element's
 		// clock is moved and names the frame.
-		if (el.paused) void this.player.seek(seconds).then(this.#land);
-		else seekThrough(el, seconds);
+		if (el.paused) return this.#goTo(seconds, this.player.seek(seconds));
+		seekThrough(el, seconds);
+		this.#placed(seconds);
+	}
+
+	skip(seconds: number): void {
+		const from = this.#goingTo?.seconds ?? this.#host.element()?.currentTime ?? 0;
+		this.seek(this.#host.clamp(from + seconds));
 	}
 
 	seekUnit(unit: number): void {
 		const base = this.#host.base();
+		const seconds = this.#host.clamp(unitMiddle(unit, base));
+		if (!this.#host.element()?.paused) return this.seek(seconds);
 		// Paused, the frame whose own unit it is (the inverse of `#unitOf`).
-		if (this.#host.element()?.paused) {
-			this.#moved = true;
-			void this.player.seekUnit(unit, base).then(this.#land);
-		} else this.seek(this.#host.clamp(unitMiddle(unit, base)));
+		this.#moved = true;
+		this.#goTo(seconds, this.player.seekUnit(unit, base));
 	}
 
 	step(n: number): void {
@@ -190,7 +248,14 @@ export class DecodedTransport implements VideoTransport {
 		// A step is to the frame beside the one shown in the file's own table, whatever its time.
 		this.#host.stayPaused();
 		el.pause();
-		void this.player.step(n).then(this.#land);
+		void this.player.step(n).then((frame) => this.#land(frame));
+	}
+
+	play(): void {
+		const el = this.#host.element();
+		if (!el) return;
+		this.#toJump(el);
+		start(el);
 	}
 
 	holdFrame(): void {
@@ -203,14 +268,16 @@ export class DecodedTransport implements VideoTransport {
 	}
 
 	open(seconds: number | null): void {
-		// A frame the person stepped or sought to already stays, and the element's clock is put inside it; else the
-		// playhead opens where it was asked to.
+		// Playing already, it plays from where it was to open (`paused`).
+		if (this.#host.element()?.paused === false) return;
+		// Where the person stepped or sought to already stays: a jump still being reached puts the element's clock there
+		// itself, and a frame reached has it put inside it again now. Else the playhead opens where it was asked to.
 		const reached = this.player.current;
-		if (this.#moved && reached) this.#placeClock(reached);
-		else
-			void this.player.seek(seconds ?? 0).then((frame) => {
-				if (!this.#moved) this.#land(frame);
-			});
+		if (this.#moved && (reached || this.#goingTo !== null)) {
+			if (this.#goingTo === null) this.#land(reached);
+			return;
+		}
+		this.#goTo(seconds ?? 0, this.player.seek(seconds ?? 0));
 	}
 
 	paused(paused: boolean): (() => void) | undefined {
@@ -220,22 +287,26 @@ export class DecodedTransport implements VideoTransport {
 		// Slowed or hurried speech keeps its pitch: how a transcriber listens (the browser's default, stated here).
 		el.preservesPitch = true;
 		if (paused) {
-			// The frame being heard is shown (decoded if it is not held), never one before the frame shown, and the
-			// element's clock is put inside it: the sound never goes back to a frame the person did not see. The latency is
-			// wall time: the film moves through `playbackRate` seconds of it each second.
+			// The frame being heard is shown (decoded if it is not held), never one before the frame shown, or before where
+			// the clock was sent since that one was drawn, and the element's clock is put inside it: the sound never goes back
+			// to a frame the person did not see. The latency is wall time: the film moves through `playbackRate` seconds of it
+			// each second.
 			const shown = p.shown;
 			const heard = el.currentTime - p.latency * el.playbackRate;
-			const onShown = this.#pauseOnShown || !this.#playedSince || !shown;
+			const least = this.#sentTo ?? (shown ? p.secondsOf(shown) : 0);
+			const onShown = this.#pauseOnShown || !this.#playedSince;
 			p.pause();
 			this.#playedSince = false;
 			this.#pauseOnShown = false;
-			if (onShown) {
-				if (shown) this.#placeClock(shown);
-			} else void p.seek(Math.max(heard, p.secondsOf(shown))).then(this.#land);
+			if (onShown) this.#land(shown, { stopped: true });
+			else
+				void p.seek(Math.max(heard, least)).then((frame) => this.#land(frame, { stopped: true }));
 			return undefined;
 		}
+		this.#toJump(el);
 		p.play(el.currentTime, performance.now(), el.playbackRate, outputLatency());
 		this.#playedSince = true;
+		this.#moved = true;
 		// The element's own window's frames: a popped-out Player is paced by its window, not the page's.
 		let cancel = frameIn(el, function each(now: number) {
 			// The element paused before its holder heard of it: the frame shown stays, no frame after it is drawn.
@@ -245,11 +316,16 @@ export class DecodedTransport implements VideoTransport {
 		return () => cancel();
 	}
 
+	seeking(): void {
+		this.#sentTo = this.#host.element()?.currentTime ?? null;
+	}
+
 	attach({ image }: TransportStage): () => void {
 		// Each frame drawn is the playhead the shapes are drawn at, in one render of the stage.
-		return this.player.attach(image, (frame) =>
-			image.showFrame(() => this.#host.setCursor(this.#unitOf(frame))),
-		);
+		return this.player.attach(image, (frame) => {
+			this.#sentTo = null;
+			image.showFrame(() => this.#host.setCursor(this.#unitOf(frame)));
+		});
 	}
 
 	shapesLoaded({ image }: TransportStage): void {
@@ -283,6 +359,8 @@ export class ElementTransport implements VideoTransport {
 	#stage: TransportStage | null = null;
 	/** The time of the frame playback was stopped on for a gesture, until the seek that holds it has landed. */
 	#heldFrame: number | null = null;
+	/** Whether it has played since it was last paused: the pause an element opens with puts the playhead nowhere. */
+	#playedSince = false;
 	/** The element read the file and found no picture it can show (its `videoWidth` is 0): only its sound plays. */
 	noPicture = $state(false);
 
@@ -307,7 +385,14 @@ export class ElementTransport implements VideoTransport {
 
 	seek(seconds: number): void {
 		const el = this.#host.element();
-		if (el) seekThrough(el, seconds);
+		if (!el) return;
+		seekThrough(el, seconds);
+		this.#host.placed(seconds);
+	}
+
+	/** From the element's own clock, which a seek moves at once. */
+	skip(seconds: number): void {
+		this.seek(this.#host.clamp(this.moment() + seconds));
 	}
 
 	/** A frame's middle on a video, so the element shows that frame whatever it rounds the time to; a sample's own moment
@@ -329,6 +414,11 @@ export class ElementTransport implements VideoTransport {
 		this.seekUnit(Math.max(0, this.#host.cursor() + n));
 	}
 
+	play(): void {
+		const el = this.#host.element();
+		if (el) start(el);
+	}
+
 	/** Playback stops on the frame the press was made on. The element's own time has run on past the frame it presented
 	 *  last, so it is put back inside that frame, and the playhead stays that frame's own time. A frame the element
 	 *  presents meanwhile (one it had queued when it was paused) moves neither the picture nor the playhead, so a shape
@@ -339,7 +429,7 @@ export class ElementTransport implements VideoTransport {
 		if (!el || el.paused || el.ended) return;
 		el.pause();
 		this.#heldFrame = secondsOf(this.#host.cursor(), this.#host.base());
-		el.currentTime = this.#heldFrame + INTO_FRAME;
+		seekThrough(el, this.#heldFrame + INTO_FRAME);
 	}
 
 	/** Whether the element is at, or on its way to, the seek that holds `held`. */
@@ -348,10 +438,11 @@ export class ElementTransport implements VideoTransport {
 	}
 
 	open(seconds: number | null): void {
-		// One opened after the app's decoder gave up opens on the frame that decoder was on (`metadata`).
-		if (this.#resumes) return;
 		const el = this.#host.element();
-		if (el && seconds !== null) seekThrough(el, seconds);
+		// One opened after the app's decoder gave up opens on the frame that decoder was on (`metadata`). An element put at
+		// a moment before it read its media goes there by itself, unless it states less than that: it is asked again then.
+		if (this.#resumes || seconds === null || !el || el.currentTime === seconds) return;
+		seekThrough(el, seconds);
 	}
 
 	/** The `<video>` element read its media: whether it has a picture, and, after the app's decoder gave up, the frame
@@ -360,11 +451,13 @@ export class ElementTransport implements VideoTransport {
 		this.noPicture = video.videoWidth === 0;
 		const at = this.#resumeAt;
 		this.#resumeAt = null;
-		if (at !== null) seekThrough(video, at);
+		if (at !== null) this.seek(at);
 	}
 
-	paused(): undefined {
-		return undefined;
+	/** Playback stopped: the playhead is put where the element stands, a little past where its holder last read it. */
+	paused(paused: boolean): undefined {
+		if (paused && this.#playedSince) this.#host.placed(this.moment(), true);
+		this.#playedSince = !paused;
 	}
 
 	attach(stage: TransportStage): () => void {

@@ -170,7 +170,6 @@
 		request_changes: 'Send back…',
 		claim: 'Claim',
 	};
-	/** What the unclassed marks are called: spans of a text, regions of a picture or a recording, marks when both. */
 	/** A reviewer's verdict by key, from anywhere on the page but a field: Shift+A accepts, Shift+F accepts with the
 	 *  fixes made here, Shift+R opens the note that sends it back. Only what the panel offers. */
 	function onKeydown(e: KeyboardEvent): void {
@@ -184,6 +183,7 @@
 		else if (event === 'request_changes') openNote();
 		else void fire(event);
 	}
+	/** What the unclassed marks are called: spans of a text, regions of a picture or a recording, marks when both. */
 	const unlabelledNoun = $derived.by(() => {
 		const spans = blockers.unlabelled.filter((index) => {
 			const row = controller.rows.find((r) => r.index === index);
@@ -235,7 +235,7 @@
 				shapeName={(id) => rowOf(id)?.label || null}
 				onshape={(id) => {
 					const row = rowOf(id);
-					if (row) controller.select(row.index);
+					if (row) controller.pick(row.index);
 				}}
 			/>
 		</div>
@@ -273,7 +273,7 @@
 							{i > 0 ? ', ' : ''}<button
 								type="button"
 								class="underline underline-offset-2"
-								onclick={() => controller.select(index)}>{rowNumber(index)}</button
+								onclick={() => controller.pick(index)}>{rowNumber(index)}</button
 							>
 						{/each}{blockers.unlabelled.length > 8 ? ' …' : ''}</span
 					>

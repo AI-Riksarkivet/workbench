@@ -2,7 +2,7 @@
  * A dataset page's keys, as tables its handlers ask and the sheet of shortcuts lists
  * (`#lib/shell/shortcuts.svelte.ts`): the page's own, and the Player's while it has the focus.
  */
-import { STAGE_KEYS, STRIP_KEYS } from '#lib/media/media-keys.ts';
+import { STAGE_KEYS, STRIP_KEYS, STRIP_WHEEL } from '#lib/media/media-keys.ts';
 import type { Shortcut, ShortcutGroup } from '#lib/shell/shortcuts.svelte.ts';
 
 export const DATASET_KEYS = {
@@ -34,7 +34,7 @@ export function playerShortcuts(shown: 'pages' | 'picture' | 'time' | null): Sho
 	return [
 		{
 			heading: 'The Player',
-			note: 'While the Player has the focus.',
+			note: `While the Player has the focus.${shown === 'time' ? ` ${STRIP_WHEEL}` : ''}`,
 			items: [
 				...(shown === 'pages' ? Object.values(PAGE_KEYS) : []),
 				...(shown === 'time'

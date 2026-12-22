@@ -5,13 +5,14 @@
 	// `docs/design/renderer.md` §5.1, §5.3). Shared by the dataset's player, where it is read-only, and the labeling
 	// canvas, which takes its pointer through `onpointer`.
 	//
-	// The view zooms and scrolls: Ctrl or Cmd with the wheel (a trackpad's pinch is the same event) zooms about the
-	// pointer, Shift with the wheel or a sideways swipe scrolls, and on the focused strip + and − zoom about the playhead
-	// and 0 shows the whole recording. The zoom goes on to where one unit of the strip's times (a sample, a frame) is
-	// `UNIT_PIXELS` wide (`axis.ts` `shortestSpan`); past two pixels a bucket the waveform is drawn as steps. A press on
-	// the ruler or the waveform seeks, unless `onpointer` takes it; a press on a block of merged spans zooms to it, the
-	// block in the middle of the view, or where that changes nothing takes the span of it nearest the pointer. While
-	// playing, the view follows the playhead. A holder with zoom controls of its own calls `zoomBy` and reads
+	// The view zooms and scrolls: the wheel scrolls in time, turned down or sideways, with Shift or without; with Ctrl or
+	// Cmd it zooms about the pointer (a trackpad's pinch is the same event); and on the focused strip + and − zoom about
+	// the playhead and 0 shows the whole recording. The zoom goes on to where one unit of the strip's times (a sample, a
+	// frame) is `UNIT_PIXELS` wide (`axis.ts` `shortestSpan`); past two pixels a bucket the waveform is drawn as steps. A
+	// press on the ruler or the waveform seeks, unless `onpointer` takes it; a press on a block of merged spans zooms to
+	// it, the block in the middle of the view, or where that changes nothing takes the span of it nearest the pointer.
+	// While playing, the view follows the playhead, until the reader takes it elsewhere (`away`); held still, it goes
+	// where a holder says the playhead was put (`reveal`). A holder with zoom controls of its own calls `zoomBy` and reads
 	// `closest`, so every zoom stops at the same bound and says so.
 	//
 	// What is drawn is the view placed on the recording's own grid of pixel columns (`axis.ts`): `shown`, which the
@@ -636,18 +637,24 @@
 		return () => (beat = null);
 	};
 
+	/** Whether the reader has taken the view elsewhere since the playhead was last put somewhere or played: it stays there
+	 *  then until the playhead comes into it. */
+	let away = false;
+
 	// While it plays the playhead is read on each tick, and the view moves on when the playhead leaves it.
 	$effect(() => {
 		if (!playing || !clock) {
 			ticked = null;
 			return;
 		}
+		away = false;
 		const read = clock;
 		return (ticker ?? everyFrame)(() => {
 			const t = read();
 			ticked = t;
 			const next = follow(shown, t, length, 0.05);
-			if (next !== shown) view = next;
+			if (next === shown) away = false;
+			else if (!away) view = next;
 		});
 	});
 
@@ -694,12 +701,17 @@
 		return hitAt(x, y);
 	}
 
-	/** Zoom by `factor` (above 1 closer) about the moment `at`, the playhead by default, no closer than the strip
-	 *  shows (`shortest`): the one zoom the strip's keys, its wheel and its holder's own controls all take. */
-	/** Brings `t` into view where it is not, at the zoom the view has. The strip's own length bounds it, which is
-	 *  known from the waveform before the media element has read its own. */
-	export function reveal(t: number): void {
-		if (known && (t < shown.start || t > shown.end)) view = follow(shown, t, length);
+	/** Brings the playhead, put at `t`, into view where its line would be drawn outside it, at the zoom the view has;
+	 *  where playing left it there (`stopped`), only when the reader has not taken the view elsewhere. The strip's own
+	 *  length bounds it, which is known from the waveform before the media element has read its own. While a press on the
+	 *  strip is held past its edge the view goes no further than the pointer has: with the margin a jump leaves, every
+	 *  move of the pointer would take it a tenth of itself on. */
+	export function reveal(t: number, stopped = false): void {
+		if (stopped && away) return;
+		away = false;
+		const at = secondsOf(unitAt(t, base), base);
+		if (known && (at < shown.start || at > shown.end))
+			view = follow(shown, at, length, pressed ? 0 : undefined);
 	}
 
 	/** Shows the whole recording. */
@@ -707,6 +719,8 @@
 		if (known) view = wholeView(length);
 	}
 
+	/** Zoom by `factor` (above 1 closer) about the moment `at`, the playhead by default, no closer than the strip
+	 *  shows (`shortest`): the one zoom the strip's keys, its wheel and its holder's own controls all take. */
 	export function zoomBy(factor: number, at: number = playhead): void {
 		if (known) view = zoomAt(shown, at, factor, length, shortest);
 	}
@@ -738,6 +752,7 @@
 			const closer = closerOn(h.block);
 			if (closer) {
 				view = closer;
+				away = true;
 				return;
 			}
 			// The strip shows this block as close as it shows anything: the press is on the span of it nearest the
@@ -769,17 +784,18 @@
 		else onpointer?.('up', hit(e), e);
 	}
 
-	// A zoom and a scroll start from the stretch as it is drawn, so a scroll by whole pixels moves it by whole columns.
+	// Every turn of the wheel over the strip is the strip's, so nothing around it scrolls. A zoom and a scroll start from
+	// the stretch as it is drawn, so a scroll by whole pixels moves it by whole columns.
 	function onwheel(e: WheelEvent): void {
 		if (!known) return;
-		const { x } = point(e);
-		const at = axis.start + x * pixelSeconds;
+		e.preventDefault();
+		away = true;
 		if (e.ctrlKey || e.metaKey) {
-			e.preventDefault();
+			const at = axis.start + point(e).x * pixelSeconds;
 			zoomBy(Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) * 0.01), at);
-		} else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-			e.preventDefault();
-			const delta = e.shiftKey && e.deltaX === 0 ? e.deltaY : e.deltaX;
+		} else {
+			// The way it turns the further: a swipe is seldom straight down or straight across.
+			const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
 			view = panBy(shown, delta * pixelSeconds, length);
 		}
 	}

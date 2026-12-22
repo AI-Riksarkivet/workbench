@@ -18,8 +18,9 @@
 	// and keyframes as diamonds (a press seeks there, a drag retimes it), or with none selected every track's keyframes
 	// as ticks (a press selects that track and seeks there).
 	//
-	// THE PLAYHEAD outlives a reload: it is kept in the browser's session storage per item (`playheadKey`), and the
-	// scrubber spans the item's own stretch until the reader asks for the whole recording.
+	// THE PLAYHEAD'S PLACE is kept in the browser's session storage per item (`place`), so every visit to the item in the
+	// tab opens where it was left, the strip's view on it. The scrubber spans the item's own stretch until the reader asks
+	// for the whole recording.
 	//
 	// FRAMES. Every time the controller holds is a whole unit of the item's own time base, which its dataset declares and
 	// the annotator names with the rows (`controller.timeBase`), so what is drawn here and what a save keeps are counted
@@ -46,7 +47,6 @@
 	// `#lib/media/media-source.ts`.
 	import { flushSync, onDestroy, onMount, untrack } from 'svelte';
 	import type { DiarTurns } from '@workbench/explorer-api';
-	import { toolsTake } from '@workbench/labeling/shape-types';
 	import {
 		CopyPlus,
 		Diamond,
@@ -95,7 +95,7 @@
 	import { spectrogramChoice } from '#lib/media/time/spectrogram/choice.svelte.ts';
 	import { soundNotes } from '#lib/media/time/sound-notes.ts';
 	import { seekThrough } from '#lib/media/time/seek.ts';
-	import { wholeView, xOf, type TimeView } from '#lib/media/time/view.ts';
+	import { follow, wholeView, xOf, type TimeView } from '#lib/media/time/view.ts';
 	import { rgba } from '#lib/gpu/css-color.ts';
 	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
 	import { speakerSpans } from '#lib/media/time/speakers.ts';
@@ -121,7 +121,7 @@
 		type Region,
 	} from './regions.ts';
 	import { boxAt, keyframeBeside, presence } from './tracks.ts';
-	import { TIME_KEYS } from './time-keys.ts';
+	import { offersKey, TIME_KEYS } from './time-keys.ts';
 	import { pressed as isKey } from '#lib/shell/shortcuts.svelte.ts';
 	import { nearestUnit, secondsOf, unitAt, unitsIn } from '#lib/media/time/time-base.ts';
 	import type { Part } from '../media.ts';
@@ -225,6 +225,12 @@
 		clamp: (seconds) => clampT(seconds),
 		declared: () => controller.timeBase !== null,
 		stayPaused: () => renewSource.stayPaused(),
+		placed: (seconds, stopped) => {
+			keepPlace(seconds);
+			// An element that has not read its media tells of no jump: the clock and what is drawn go there now.
+			if (!opened) currentTime = seconds;
+			strip?.reveal(seconds, stopped);
+		},
 	};
 	/** Why a video's frames are approximate: the reason its own decoder does not draw them, in an annotator's words, the
 	 *  library's or the browser's own words for it (the note's tooltip), and whether the browser has no decoder for its
@@ -293,10 +299,9 @@
 			}
 			made = t;
 			playback = { path: 'decoded', transport: t };
-			// The first frame is the app's to draw, without waiting on the clock element: the one the playhead opens on as
-			// far as is known now, else the film's first. Once the element has read its media the playhead is opened again
-			// where the tab left it (`opened`), unless the person has moved it.
-			t.open(untrack(storedPlayhead) ?? untrack(() => focus)?.start ?? 0);
+			// The first frame is the app's to draw, without waiting on the clock element: the one the playhead opens on, else
+			// the film's first. The clock is put inside it again once the element has read its media (`opened`).
+			t.open(place ?? untrack(() => focus)?.start ?? 0);
 		});
 		return () => {
 			gone = true;
@@ -395,50 +400,61 @@
 		return { start: Math.max(0, focus.start - pad), end: Math.min(duration, focus.end + pad) };
 	});
 
-	/** Where this item's playhead is kept for the tab (`sessionStorage`), so a reload comes back to the frame it was on. */
-	const playheadKey = $derived(`workbench.playhead:${annotationsUrl}`);
-	function storedPlayhead(): number | null {
+	const placeKey = $derived(`workbench.playhead:${annotationsUrl}`);
+	/** Where the playhead was last put, or has played to; null on the item's first visit in the tab, until it is put. */
+	let place = keptPlace();
+	// The playhead stands where it opens before the element has read its media, so a jump made meanwhile goes on from
+	// there, and is where it opens then.
+	currentTime = place ?? untrack(() => focus)?.start ?? 0;
+	function keptPlace(): number | null {
 		try {
-			const raw = sessionStorage.getItem(playheadKey);
-			const t = raw === null ? Number.NaN : Number(raw);
-			return Number.isFinite(t) && t >= 0 && t <= duration ? t : null;
+			const kept = sessionStorage.getItem(placeKey);
+			const t = kept === null ? Number.NaN : Number(kept);
+			return Number.isFinite(t) && t >= 0 ? t : null;
 		} catch {
 			return null;
 		}
 	}
+	function keepPlace(seconds: number): void {
+		place = seconds;
+		try {
+			sessionStorage.setItem(placeKey, String(seconds));
+		} catch {
+			// A browser that keeps no session storage keeps no place between visits; nothing else depends on it.
+		}
+	}
+	/** Where the playhead opens on a recording `length` long: where the tab left it, if it reaches that far, else at the
+	 *  part's start. */
+	const opensAt = (length: number): number | null =>
+		place !== null && place <= length ? place : (focus?.start ?? null);
 
-	// The playhead opens where the tab left it, else at the part's start, once the element has read its media. On path
-	// A′ the frame is the app's: one the person stepped or sought to already stays (the item's key is whole only now).
+	// The playhead opens for good once the element has read its media, which says how long the recording is. A place past
+	// what the element states may still be in the recording: its waveform says. On path A′ the frame is the app's: one the
+	// person stepped or sought to already stays.
 	let opened = $state(false);
 	$effect(() => {
 		if (untrack(() => opened) || !(elementDuration > 0)) return;
+		if (place !== null && place > duration && peaks === undefined && !peaksRead.error) return;
 		opened = true;
-		const f = untrack(() => focus);
-		untrack(() => transport)?.open(untrack(storedPlayhead) ?? f?.start ?? null);
+		untrack(() => transport?.open(opensAt(duration)));
 	});
-	// The view opens on the task's own part, with a little of what is around it, once the recording's length is the one
-	// it keeps: the element has read its media and the waveform's read has answered, so a waveform that says the
-	// recording is longer than its element does, arriving after the element's metadata, still gives the part's whole
-	// stretch.
+	// Held still, the playhead is where it was last put (`host.placed`), whatever the element's clock reads until its seek
+	// there has landed; while it plays, it is where that clock is, which `currentTime` follows a little later.
+	$effect(() => {
+		void currentTime;
+		if (opened && !paused && media) keepPlace(media.currentTime);
+	});
+	// The view opens on the task's own part, with a little of what is around it, moved on to the playhead where that is
+	// outside it, once the recording's length is the one it keeps: the element has read its media and the waveform's read
+	// has answered, so a waveform that says the recording is longer than its element does, arriving after the element's
+	// metadata, still gives the part's whole stretch.
 	let viewOpened = false;
 	$effect(() => {
 		if (viewOpened || !(elementDuration > 0) || peaks === undefined) return;
 		viewOpened = true;
-		const c = untrack(() => clip);
-		if (c) view = c;
-	});
-	// Kept as it moves, once the playhead has opened (before that it is the element's 0, not the reader's).
-	$effect(() => {
-		const t = currentTime;
-		if (!opened) return;
-		try {
-			sessionStorage.setItem(
-				untrack(() => playheadKey),
-				String(t),
-			);
-		} catch {
-			// A browser that keeps no session storage keeps no playhead; nothing else depends on it.
-		}
+		untrack(() => {
+			if (clip) view = follow(clip, opensAt(duration) ?? clip.start, duration);
+		});
 	});
 
 	// ── a video's frame, through the image stage, and its layer of shapes ──
@@ -713,12 +729,6 @@
 		return out;
 	});
 
-	/** Whether this task's regions of time can take a class: an ontology naming no class, or one a segment may take. */
-	const segmentsAllowed = $derived(
-		controller.classDefs.length === 0 ||
-			controller.classDefs.some((c) => toolsTake(c.tools, 'segment')),
-	);
-
 	// ── pointer on the strip ──
 	/** Pixels on the strip's time axis as seconds at the view as it is: the axis is the strip less its names' gutter. */
 	const pxToSeconds = (px: number): number => {
@@ -728,7 +738,7 @@
 	};
 	const snap = (t: number, moving: number | null): number =>
 		snapping ? snapTo(t, snapTargets(regions, moving, currentTime), pxToSeconds(8)) : t;
-	const clampT = (t: number): number => Math.min(Math.max(0, t), duration || 0);
+	const clampT = (t: number): number => Math.max(0, duration > 0 ? Math.min(t, duration) : t);
 
 	function onpointer(kindOf: 'down' | 'move' | 'up', hit: StripHit, e: PointerEvent): boolean {
 		if (kindOf === 'down') {
@@ -765,12 +775,7 @@
 				return true;
 			}
 			const onRegionLane = hit.area === 'row' && hit.row.startsWith('regions:');
-			if (
-				(hit.area === 'wave' || onRegionLane) &&
-				controller.canEditTime &&
-				segmentsAllowed &&
-				!e.shiftKey
-			) {
+			if ((hit.area === 'wave' || onRegionLane) && controller.canMarkTime && !e.shiftKey) {
 				const from = snap(t, null);
 				drag = { mode: 'create', from, start: from, end: from };
 				return true;
@@ -811,18 +816,12 @@
 	}
 
 	// ── playback ──
-	/** Play, as a key or a button asked. A play that a pause then interrupts (the person's own, a held frame, or the
-	 *  browser's when the source fails) is rejected with an `AbortError` that is nobody's to hear; any other refusal is
-	 *  the browser's and is left to surface. */
-	function play(el: HTMLMediaElement): void {
-		el.play().catch((err: unknown) => {
-			if (!(err instanceof DOMException && err.name === 'AbortError')) throw err;
-		});
-	}
-
 	function seek(t: number): void {
 		transport?.seek(clampT(t));
 	}
+
+	/** `seconds` on from where the playhead is, or is on its way to, or back. */
+	const skip = (seconds: number): void => transport?.skip(seconds);
 
 	/** Where `[` and `]` mark at the element's time `t`: on path A′ the unit of the frame being reached or shown, else the
 	 *  unit `t` is in. */
@@ -839,9 +838,9 @@
 
 	function playRegion(): void {
 		const r = selectedRegion;
-		if (!r || !media) return;
-		seekThrough(media, r.start);
-		play(media);
+		if (!r) return;
+		seek(r.start);
+		transport?.play();
 	}
 
 	// While a region plays, it stops at its end, or starts again with looping on.
@@ -879,8 +878,12 @@
 	/** `seconds` of the keyboard's nudge as whole units of the item: a frame's own step is one. */
 	const unitsOf = (seconds: number): number => unitsIn(seconds, controller.clockBase);
 
-	// A region marked from the keyboard: `[` at its start, `]` at its end.
-	let markedStart = $state<number | null>(null);
+	/** Where a region being marked from the keyboard starts (`[`), until its end is (`]`), it is let go of, or another
+	 *  annotation is chosen. */
+	let markedStart = $derived.by<number | null>(() => {
+		void controller.selectedIndex;
+		return null;
+	});
 
 	/** Whether a region is held under the pointer: the controller's autosave waits for its release. */
 	const holdsRegion = (): boolean => drag !== null;
@@ -900,14 +903,22 @@
 			e.preventDefault();
 			e.stopPropagation();
 		};
-		switch (TIME_IDS.find((id) => isKey(e, TIME_KEYS[id]))) {
+		const id = TIME_IDS.find((one) => isKey(e, TIME_KEYS[one]));
+		if (id === undefined) return false;
+		const item = { kind, regions: controller.regionKeys, edits: controller.canEditTime };
+		if (!offersKey(TIME_KEYS[id], item)) {
+			// 10 ms are no step on a video, but the browser's own Alt+← would leave the page.
+			if (id === 'fine') handled();
+			return id === 'fine';
+		}
+		switch (id) {
 			case 'playRegion':
 				handled();
 				playRegion();
 				return true;
 			case 'play':
 				handled();
-				if (media?.paused) play(media);
+				if (media?.paused) transport?.play();
 				else media?.pause();
 				return true;
 			case 'second':
@@ -915,8 +926,8 @@
 			case 'step': {
 				handled();
 				const sign = e.key === 'ArrowLeft' ? -1 : 1;
-				if (kind === 'video' && !e.shiftKey && !e.altKey) stepFrames(sign);
-				else seek(t + sign * (e.shiftKey ? 1 : e.altKey ? 0.01 : 0.1));
+				if (kind === 'video' && !e.shiftKey) stepFrames(sign);
+				else skip(sign * (e.shiftKey ? 1 : e.altKey ? 0.01 : 0.1));
 				return true;
 			}
 			// The element's clock, which a seek sets at once: the playhead a key just moved is where [ and ] mark, before
@@ -924,16 +935,21 @@
 			case 'start':
 				handled();
 				if (selectedRow?.tStart != null) nudge('start', markUnit(t) - selectedRow.tStart);
-				else markedStart = markUnit(t);
+				else if (controller.canMarkTime) markedStart = markUnit(t);
 				return true;
 			case 'end':
 				handled();
 				if (selectedRow?.tEnd != null) nudge('end', markUnit(t) - selectedRow.tEnd);
-				else if (markedStart !== null && segmentsAllowed) {
+				else if (markedStart !== null) {
 					const at = markUnit(t);
 					controller.addSegment(Math.min(markedStart, at), Math.max(markedStart, at));
 					markedStart = null;
 				}
+				return true;
+			case 'letGo':
+				if (markedStart === null) return false;
+				handled();
+				markedStart = null;
 				return true;
 			case 'nudgeStart':
 				handled();
@@ -951,12 +967,7 @@
 					controller.selectedIndex,
 					isKey(e, TIME_KEYS.next) ? 1 : -1,
 				);
-				if (next) {
-					controller.select(next.index);
-					seek(next.start);
-					// Brought into view where it is not: the view moves, at the zoom it has.
-					strip?.reveal(next.start);
-				}
+				if (next) controller.pick(next.index);
 				return true;
 			}
 			case 'loop':
@@ -972,12 +983,10 @@
 				bar?.toggleMute();
 				return true;
 			case 'outside':
-				if (kind !== 'video') return false;
 				handled();
 				controller.toggleOutside();
 				return true;
 			case 'copy':
-				if (kind !== 'video') return false;
 				handled();
 				controller.copyToNextFrame();
 				stepFrames(1);
@@ -995,12 +1004,31 @@
 				strip?.showWhole();
 				return true;
 		}
-		return false;
 	}
 
 	function onkeydown(e: KeyboardEvent): void {
 		timeKey(e);
 	}
+
+	/** The canvas's description to a screen reader: the keys an item with time has of its own. The sheet lists them all. */
+	const keysSaid = $derived(
+		[
+			`Space plays and M mutes. The arrows move the playhead ${kind === 'video' ? 'a frame' : '100 ms'}, with Shift a second.`,
+			...(controller.canMarkTime
+				? [
+						'Drag on the waveform to make a region; [ and ] set its start and end at the playhead, and S snaps its edges.',
+					]
+				: []),
+			...(controller.regionKeys === 'none'
+				? []
+				: [
+						'Shift+Space plays the selected region and L loops it; N and P go to the next and the previous.',
+					]),
+			...(kind === 'video' && controller.canEditTime
+				? ['T copies the selected track to the next frame; O marks it outside the picture.']
+				: []),
+		].join(' '),
+	);
 
 	/** What a reader who takes no edit sees counted: the tracks on a video and the regions, each said once. */
 	const countLine = $derived.by(() => {
@@ -1056,6 +1084,15 @@
 			height: 24,
 		};
 	});
+	/** Where the lanes do not all fit the time line's share of the canvas, a wheel turned down over them scrolls them, not
+	 *  time: it is kept from the strip, and the browser scrolls their box. */
+	function lanesTakeWheel(e: WheelEvent & { currentTarget: HTMLElement }): void {
+		const box = e.currentTarget;
+		if (e.ctrlKey || e.metaKey || e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+		if (box.scrollHeight <= box.clientHeight) return;
+		const top = box.querySelector('[data-testid="time-strip"]')?.getBoundingClientRect().top ?? 0;
+		if (e.clientY - top >= Math.min(...rowTops.values())) e.stopPropagation();
+	}
 	let regionEl = $state<HTMLDivElement | null>(null);
 	const refocus = (): void => regionEl?.focus();
 
@@ -1161,13 +1198,7 @@
 	data-path={kind === 'video' ? playback.path : null}
 	{onkeydown}
 >
-	<p id="temporal-keys" class="sr-only">
-		Space plays, Shift+Space plays the selected region. Arrows move the playhead{kind === 'video' ? ' a frame' : ' 100 ms'}, Shift a second. {segmentsAllowed
-			? 'Drag on the waveform to make a region; [ and ] set its start and end at the playhead; '
-			: ''}N and P go to the next and previous region; L loops; S snaps; M mutes.{kind === 'video'
-			? ' T copies the selected track to the next frame; O marks it outside the picture.'
-			: ''}
-	</p>
+	<p id="temporal-keys" class="sr-only">{keysSaid}</p>
 	{#if kind === 'video'}
 		<!-- The frame, drawn by the shared image stage: from the app's own decoder (path A′), the hidden `<audio>` element
 		     its sound and clock; or, for a file that decoder does not take, from the hidden `<video>` element. -->
@@ -1189,6 +1220,7 @@
 					preload="auto"
 					class="hidden"
 					data-testid="film-clock"
+					onseeking={() => transport?.seeking()}
 					onerror={onmediaerror}
 				></audio>
 			{:else if elementPath}
@@ -1205,7 +1237,7 @@
 					playsinline
 					preload="auto"
 					class="hidden"
-					onseeking={() => elementPath?.transport.seeking()}
+					onseeking={() => transport?.seeking()}
 					onseeked={() => elementPath?.transport.seeked()}
 					onloadedmetadata={(e) => elementPath?.transport.metadata(e.currentTarget)}
 					onerror={onmediaerror}
@@ -1279,7 +1311,7 @@
 			src={source}
 			preload="auto"
 			class="hidden"
-			onseeking={() => elementPath?.transport.seeking()}
+			onseeking={() => transport?.seeking()}
 			onseeked={() => elementPath?.transport.seeked()}
 			onerror={onmediaerror}
 		></audio>
@@ -1295,47 +1327,51 @@
 	>
 		<div class="flex shrink-0 items-center gap-1 px-2 py-1 text-xs">
 			<span class="text-muted-foreground min-w-0 flex-1 truncate" data-testid="temporal-status">
-				{#if markedStart !== null}Region from {formatClockTo(
+				{#if markedStart !== null && controller.canMarkTime}Region from {formatClockTo(
 					toSeconds(markedStart),
 					clockDecimals(0, unitSeconds),
-				)}: press ] at its end.
+				)}: press ] at its end, or Esc to let it go.
 				{:else if selectedRegion}Region {formatClockRange(
 						selectedRegion.start,
 						selectedRegion.end,
 						unitSeconds,
 						1,
 					)}{selectedRow?.label ? ` · ${selectedRow.label}` : ''}
-				{:else if controller.canEditTime && kind === 'video'}{segmentsAllowed
+				{:else if controller.canEditTime && kind === 'video'}{controller.canMarkTime
 						? 'Draw a box on the frame, or drag on the waveform to mark a region.'
 						: 'Draw a box on the frame: it follows its object through the keyframes you set.'}
-				{:else if controller.canEditTime && segmentsAllowed}Drag on the waveform to mark a region.
+				{:else if controller.canMarkTime}Drag on the waveform to mark a region.
 				{:else if controller.canEditTime}None of this project's classes marks a region of time.
 				{:else if controller.table !== null}{countLine}{/if}
 			</span>
-			{#if controller.canEditTime && segmentsAllowed && regions.length === 0 && parts.length > 0}
+			{#if controller.canMarkTime && regions.length === 0 && parts.length > 0}
 				<Button variant="secondary" size="xs" onclick={importParts} data-testid="import-parts">
 					<Rows3 class="size-3.5" /> Start from the {parts.length}
 					{kind === 'video' ? 'shots' : 'segments'}
 				</Button>
 			{/if}
-			<Button
-				variant={snapping ? 'secondary' : 'ghost'}
-				size="xs"
-				aria-pressed={snapping}
-				title="Snap edges to the playhead and to other regions (S)"
-				onclick={() => (snapping = !snapping)}
-			>
-				<Magnet class="size-3.5" /> Snap
-			</Button>
-			<Button
-				variant={looping ? 'secondary' : 'ghost'}
-				size="xs"
-				aria-pressed={looping}
-				title="Loop the selected region while it plays (L)"
-				onclick={() => (looping = !looping)}
-			>
-				<Repeat class="size-3.5" /> Loop
-			</Button>
+			{#if controller.regionKeys === 'edit'}
+				<Button
+					variant={snapping ? 'secondary' : 'ghost'}
+					size="xs"
+					aria-pressed={snapping}
+					title="Snap edges to the playhead and to other regions (S)"
+					onclick={() => (snapping = !snapping)}
+				>
+					<Magnet class="size-3.5" /> Snap
+				</Button>
+			{/if}
+			{#if controller.regionKeys !== 'none'}
+				<Button
+					variant={looping ? 'secondary' : 'ghost'}
+					size="xs"
+					aria-pressed={looping}
+					title="Loop the selected region while it plays (L)"
+					onclick={() => (looping = !looping)}
+				>
+					<Repeat class="size-3.5" /> Loop
+				</Button>
+			{/if}
 			<Button
 				variant="ghost"
 				size="icon-xs"
@@ -1364,7 +1400,7 @@
 			>
 		</div>
 		<!-- The lanes scroll inside the time line's share of the canvas, so the picture keeps its place. -->
-		<div class="min-h-0 shrink overflow-y-auto px-2">
+		<div class="min-h-0 shrink overflow-y-auto px-2" onwheelcapture={lanesTakeWheel}>
 			<TimeStrip
 				bind:this={strip}
 				{duration}
@@ -1448,6 +1484,7 @@
 			{noun}
 			{clip}
 			onseek={seek}
+			onskip={skip}
 			fps={kind === 'video' && controller.timeBase !== null
 				? controller.timeBase.den / controller.timeBase.num
 				: null}

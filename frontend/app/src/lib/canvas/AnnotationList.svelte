@@ -294,7 +294,7 @@
 								? controller.toggleSelect(r.index)
 								: pressed && controller.selectedSet.size <= 1 && controller.linkMode === null
 									? controller.select(null)
-									: controller.select(r.index)}
+									: controller.pick(r.index)}
 					>
 						{#snippet leading()}
 							{#if track}

@@ -527,7 +527,7 @@
 		<p class="text-muted-foreground p-6 text-sm" role="status">Reading your role on the project…</p>
 	{:else if textual && dataset && unitKey !== null}
 		{@render shell({ kind: 'text', text: view && row ? view.body(row) : '' })}
-	{:else if temporal && (!view || !partsRead?.current || (turnsRead && !turnsRead.current))}
+	{:else if temporal && (!view || !partsRead?.current || (turnsRead && !turnsRead.current) || (rowsRead && !rowsRead.current && !rowsRead.error))}
 		<p class="text-muted-foreground p-6 text-sm" role="status">
 			Reading the {kind === 'video' ? 'video' : 'recording'}'s time line…
 		</p>

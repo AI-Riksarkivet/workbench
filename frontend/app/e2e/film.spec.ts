@@ -19,6 +19,7 @@ import {
 	truthOf,
 	watchPlaying,
 } from './films';
+import { labelRow } from './labels';
 import { EDGE } from './ports';
 import { expect, test, person, signIn, watchCsp } from './session';
 
@@ -557,6 +558,111 @@ test('a long jump to a frame late in its group draws no frame on the way but one
 	expect(drawnOffTheClock(seen)).toEqual([]);
 });
 
+test('a film played while a jump into a stretch not read yet waits for its frame plays on from there, its picture moving with the sound', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	// A WebM file names its frames only where its bytes are read: with few bytes an answer and few frames held, the
+	// stretch jumped to is still to be read when the film is played.
+	await ringOf(page, 8);
+	const served = await open(page, 'uneven.webm', '1/1000', 32 * 1024);
+	await settled(page);
+	served.readDelay = 1500;
+	const asked = served.requests.length;
+	await page.getByTestId('film-clock').evaluate((el: HTMLMediaElement) => {
+		el.currentTime = 3;
+	});
+	await page.keyboard.press('Shift+ArrowRight');
+	await page.keyboard.press(' ');
+	expect(served.requests.slice(asked).filter((r) => !r.media)).toEqual([]);
+	served.readDelay = 0;
+	// The picture past the frame jumped to while the sound still plays (once the film has ended, its last frame shows
+	// whatever stood there before).
+	const sound = page.getByTestId('film-clock');
+	await expect
+		.poll(
+			async () => [
+				((await filmState(page)).shown?.seconds ?? 0) > 4.5,
+				await sound.evaluate((el: HTMLMediaElement) => el.paused),
+			],
+			{ timeout: 15_000 },
+		)
+		.toEqual([true, false]);
+	expect(served.requests.slice(asked).filter((r) => !r.media)).not.toEqual([]);
+});
+
+test('on a film still being read, seconds pressed quickly add up past a jump that has landed meanwhile, the film left before its last jump lands opens where that went, and one played and stopped before a frame there has come stands there', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	await ringOf(page, 8);
+	const served = await open(page, 'uneven.webm', '1/1000', 32 * 1024);
+	await settled(page);
+	const clock = (): Promise<number> =>
+		page.getByTestId('film-clock').evaluate((el: HTMLMediaElement) => el.currentTime);
+	/** `n` seconds on, or back, pressed at once while each read of the film takes a second and a half. */
+	const press = async (n: number): Promise<void> => {
+		served.readDelay = 1500;
+		for (let i = 0; i < Math.abs(n); i += 1)
+			await page.keyboard.press(n < 0 ? 'Shift+ArrowLeft' : 'Shift+ArrowRight');
+	};
+	// To 3 s, on to 5 before that has landed, and once it has, on to 6, left there at once.
+	await press(3);
+	await expect.poll(clock).toBeGreaterThanOrEqual(0.9);
+	await press(2);
+	await expect.poll(clock).toBeGreaterThanOrEqual(2.9);
+	await press(1);
+	await page.reload();
+	served.readDelay = 0;
+	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
+	await expect.poll(clock).toBeCloseTo(6, 0);
+	await frameDrawn(page);
+	await settled(page);
+
+	await press(-4);
+	await page.keyboard.press(' ');
+	await expect.poll(async () => (await filmState(page)).plays).toBe(1);
+	expect((await filmState(page)).shown?.seconds).toBeGreaterThan(5);
+	await page.keyboard.press(' ');
+	served.readDelay = 0;
+	await expect.poll(async () => (await filmState(page)).shown?.seconds).toBeLessThan(3);
+	expect(await clock()).toBeLessThan(3);
+	expect(await clock()).toBeGreaterThan(1.8);
+});
+
+test('a region of a film ended or played while a jump waits for its frame ends where that goes, and is played from its own start', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	await ringOf(page, 8);
+	const region = labelRow({
+		id: 'r1',
+		shape_type: 'segment',
+		label: 'boat',
+		time_start: 300,
+		time_end: 1000,
+		time_base_den: 1000,
+	});
+	const served = await open(page, 'uneven.webm', '1/1000', 32 * 1024, [region]);
+	await page.keyboard.press('n');
+	const status = page.getByTestId('temporal-status');
+	await expect(status).toContainText('· boat');
+	await settled(page);
+	served.readDelay = 1500;
+	for (let i = 0; i < 5; i += 1) await page.keyboard.press('Shift+ArrowRight');
+	await page.keyboard.press(']');
+	await expect(status).toHaveText(/^\s*Region 0:00\.3\d*–0:05\.3\d* · boat\s*$/);
+	await page.keyboard.press('Shift+ ');
+	await expect.poll(async () => (await filmState(page)).plays).toBe(1);
+	expect(
+		await page.getByTestId('film-clock').evaluate((el: HTMLMediaElement) => el.currentTime),
+	).toBeLessThan(2);
+	served.readDelay = 0;
+});
+
 test('uneven.webm: 100 steps on and 100 back over uneven frame times, some cold, land on the frame they started from', async ({
 	page,
 	context,
@@ -718,7 +824,7 @@ test('playing on past what the decoder keeps up with draws on, never stops, and 
 	expect(named.filter((s) => s.decoded).length / named.length).toBeGreaterThan(0.8);
 });
 
-test('a film opened where the tab left it, far from its start, shows that frame and reads it on the clock, stays on the app’s decoder and plays its own frames on the clock', async ({
+test('a film opened where the tab left it, far from its start, shows that frame, the time strip’s view around it, and reads it on the clock, stays on the app’s decoder and plays its own frames on the clock', async ({
 	page,
 	context,
 }) => {
@@ -732,6 +838,8 @@ test('a film opened where the tab left it, far from its start, shows that frame 
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	await expect.poll(() => drawnNumber(page)).toBe(240);
 	await expect(page.getByTestId('clock-frame')).toHaveText(readout ?? '');
+	// The strip's view, as long as the task's part at the film's start, is around frame 240, 8 s in.
+	await expect(page.getByTestId('time-strip')).toHaveAttribute('data-view', /^4\.\d\d-8\.\d\d$/);
 	// The clock element has read its media where it was put, far from the file's start.
 	await expect
 		.poll(() => page.getByTestId('film-clock').evaluate((el: HTMLMediaElement) => el.readyState))

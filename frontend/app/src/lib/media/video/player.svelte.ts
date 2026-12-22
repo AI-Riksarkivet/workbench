@@ -112,6 +112,8 @@ export class FilmPlayer {
 	#queue: Promise<unknown> = Promise.resolve();
 	/** The seek asked last: a seek still queued behind a later one is not made. */
 	#seekSeq = 0;
+	/** How often it has been played. */
+	#plays = 0;
 
 	constructor(film: Film, { onFail, ringBytes = RING_BYTES, probe = null, frames }: PlayerOptions) {
 		this.film = film;
@@ -268,6 +270,13 @@ export class FilmPlayer {
 		this.#onFail(reason, at);
 	}
 
+	/** Whether a step or a seek asked now is still to be reached, answered once its frame has been read: one that is played
+	 *  over meanwhile gives way to the clock. */
+	#wanted(): () => boolean {
+		const plays = this.#plays;
+		return () => this.#open && plays === this.#plays;
+	}
+
 	/** Run `job` after every step and seek asked before it; a failure in it is the film's, said once. */
 	#enqueue<T>(job: () => Promise<T | null>): Promise<T | null> {
 		const run = this.#queue.then(job).catch((error: unknown) => {
@@ -376,13 +385,14 @@ export class FilmPlayer {
 	}
 
 	/** Show the frame the moment `seconds` falls in, exactly. Resolves with it once found (it is drawn when decoded); a
-	 *  seek a later one replaced before its turn resolves null. */
+	 *  seek a later one replaced before its turn, or that was played over, resolves null. */
 	seek(seconds: number): Promise<Frame | null> {
 		const seq = ++this.#seekSeq;
+		const wanted = this.#wanted();
 		return this.#enqueue(async () => {
-			if (seq !== this.#seekSeq || !this.#open) return null;
+			if (seq !== this.#seekSeq || !wanted()) return null;
 			const frame = await this.decoder.frameAt(seconds);
-			if (frame === null || !this.#open) return frame;
+			if (frame === null || !wanted()) return null;
 			this.#reach(frame, { jumping: true });
 			return frame;
 		});
@@ -392,15 +402,16 @@ export class FilmPlayer {
 	 *  no frame begins near it, the frame its start falls in. */
 	seekUnit(unit: number, base: TimeBase): Promise<Frame | null> {
 		const seq = ++this.#seekSeq;
+		const wanted = this.#wanted();
 		return this.#enqueue(async () => {
-			if (seq !== this.#seekSeq || !this.#open) return null;
+			if (seq !== this.#seekSeq || !wanted()) return null;
 			const units = rebase(unit, base, { num: 1, den: this.film.resolution });
 			let frame = await this.decoder.frameAt(units / this.film.resolution);
-			if (frame === null || !this.#open) return frame;
-			if (this.unitOf(frame, base) < unit) {
+			if (frame !== null && this.unitOf(frame, base) < unit) {
 				const next = await this.decoder.beside(frame, 1);
 				if (next && this.unitOf(next, base) === unit) frame = next;
 			}
+			if (frame === null || !wanted()) return null;
 			this.#reach(frame, { jumping: true });
 			return frame;
 		});
@@ -410,16 +421,17 @@ export class FilmPlayer {
 	 *  asked before it has landed. */
 	step(n: number): Promise<Frame | null> {
 		const asked = performance.now();
+		const wanted = this.#wanted();
 		return this.#enqueue(async () => {
 			let at = this.current;
-			if (at === null || !this.#open) return null;
+			if (at === null || !wanted()) return null;
 			const sign: 1 | -1 = n < 0 ? -1 : 1;
 			for (let i = 0; i < Math.abs(n); i += 1) {
 				const next: Frame | null = await this.decoder.beside(at, sign);
 				if (next === null) break;
 				at = next;
 			}
-			if (!this.#open) return at;
+			if (!wanted()) return null;
 			this.#reach(at, {
 				jumping: false,
 				stepAsked: { at: asked, inRing: this.#ring?.has(at) ?? false },
@@ -435,6 +447,7 @@ export class FilmPlayer {
 	 *  was put (inside the frame shown) now, not at the first animation frame, which may come a frame's time later. */
 	play(seconds: number, now: number, rate: number, latency: number): void {
 		if (this.#mode.kind !== 'paused') return;
+		this.#plays += 1;
 		this.#probe?.played();
 		this.#stopSpinner();
 		this.#mode = { kind: 'playing', playhead: this.shown };

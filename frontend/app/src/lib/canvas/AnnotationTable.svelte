@@ -79,7 +79,7 @@
 			{#each sorted as r (r.index)}
 				<Table.Row
 					class={cn('cursor-pointer', controller.selectedIndex === r.index && 'bg-primary/10')}
-					onclick={() => controller.select(r.index)}
+					onclick={() => controller.pick(r.index)}
 				>
 					<Table.Cell class="max-w-28 truncate px-2 py-1" title={r.label}>
 						{r.label || `#${r.index}`}

@@ -375,6 +375,8 @@
 			canvasShortcuts({
 				kind: media.kind,
 				text: media.kind === 'text' || lane.length > 0,
+				regions: controller.regionKeys,
+				edits: controller.canEditTime,
 				reviewing: task.state === 'in_review',
 				tools: controller,
 			}),

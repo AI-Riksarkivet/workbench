@@ -40,6 +40,7 @@ import { store, type Entry } from '@workbench/explorer-api/store';
 import { readText, textAt, type TextColumn } from '#lib/gpu/labels/columns.ts';
 import { rowsListed } from '#lib/rows-read.ts';
 import { type AnnoRow, effectiveField, projectRows, rawField, timeOf } from './annotation-rows.ts';
+import type { RegionKeys } from './temporal/time-keys.ts';
 import { declaredBase, MICROSECONDS, secondsOf, type TimeBase } from '#lib/media/time/time-base.ts';
 import {
 	isEmpty,
@@ -1109,6 +1110,15 @@ export class AnnotatorController implements Zoomable {
 		this._selectRow(index);
 	}
 
+	/** Choose annotation `index` from a list of them, not where it is drawn: a region of time is gone to as well, unless a
+	 *  relation being drawn took the choice as its end. */
+	pick(index: number): void {
+		if (this._linkPick(index)) return;
+		this._selectRow(index);
+		const row = this.rows.find((r) => r.index === index);
+		if (row?.shape === 'segment' && row.tStart !== null) this.seekTime?.(row.tStart);
+	}
+
 	/** Selection WITHOUT the link interception. Undo/redo must reach this directly: routing an
 	 *  internal reselect through `select()` would feed the undone row into a half-drawn link. */
 	private _selectRow(index: number | null): void {
@@ -2000,7 +2010,7 @@ export class AnnotatorController implements Zoomable {
 		const pos = this.queuePos.at - 1; // queuePos is 1-based; -1 ⇒ nothing selected
 		const target = pos < 0 ? 0 : Math.min(Math.max(pos + delta, 0), q.length - 1);
 		const row = q[target];
-		if (row) this.select(row.index);
+		if (row) this.pick(row.index);
 	}
 	next(): void {
 		this.selectQueueRelative(1);
@@ -2025,7 +2035,8 @@ export class AnnotatorController implements Zoomable {
 			};
 		const rest = pos < 0 ? q : q.slice(pos + 1);
 		const nextRow = rest.find((r) => r.status === 'prediction') ?? rest[0];
-		this.select(nextRow ? nextRow.index : null);
+		if (nextRow) this.pick(nextRow.index);
+		else this.select(null);
 	}
 
 	// ── the write-plane seam: dispatch a LabelOp (all 3 modes flow through here) ──
@@ -3336,6 +3347,19 @@ export class AnnotatorController implements Zoomable {
 
 	/** Whether this canvas takes an edit of time now: it takes edits, of rows read with their time base. */
 	readonly canEditTime = $derived(this.editing && this.timeBase !== null);
+
+	/** Whether a region of time can be marked here now: an edit of time is taken, and the task's ontology names no class,
+	 *  or one a region may take. */
+	readonly canMarkTime = $derived(
+		this.canEditTime &&
+			(this.classDefs.length === 0 || classesFor(this.classDefs, 'segment').length > 0),
+	);
+
+	/** What can be done with regions of time on this item now, which is what its keys for them are offered by. */
+	readonly regionKeys = $derived.by((): RegionKeys => {
+		if (!this.canMarkTime && !this.rows.some((r) => r.shape === 'segment')) return 'none';
+		return this.canEditTime ? 'edit' : 'read';
+	});
 
 	/** A row's own time from the table, before any pending edit, in units of the playhead's base; null on a row with none. */
 	private _tableTime(index: number): TimeEdit | null {

@@ -7445,8 +7445,10 @@ test('a box converted to a polygon is one: a turned box’s corners are where it
 		// The pointer goes there whether or not the button takes it: one that takes none opens no tooltip.
 		await convert.hover({ force: true });
 		await expect(
-			page.locator('[data-slot="tooltip-content"]').filter({ visible: true }),
-		).toContainText(`Convert to polygon · ${why}`);
+			page
+				.locator('[data-slot="tooltip-content"]')
+				.filter({ hasText: `Convert to polygon · ${why}` }),
+		).toBeVisible();
 	}
 });
 
