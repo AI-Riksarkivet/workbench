@@ -10,8 +10,10 @@
 # rewrites the tables a running stack holds open. Run on its own it expects the app built
 # (`bun --cwd=frontend/app run build`) and seeds only with SEED=1.
 #
-# The stack's root process writes its PID to PID_FILE (default: $TMPDIR/workbench-local-stack.pid) and removes it when
-# it ends; `stop` (`make local-stop`) stops exactly that process and waits until every port is free.
+# The stack's root process records itself and its ports in PID_FILE (default: one file per EDGE_PORT,
+# $TMPDIR/workbench-local-stack-<EDGE_PORT>.pid) and removes it when it ends; `stop` (`make local-stop`, with EDGE_PORT for
+# a stack on another port) stops that process, never one the system has since given its PID to, and waits until the ports
+# it recorded are free.
 #
 #   LOCAL_CATALOG       the root every demo source lives under (default: $TMPDIR/workbench-catalog): the declaration
 #                       `scripts/local-sources.json` is copied there and names three sources beside it, one of each kind
@@ -50,8 +52,6 @@ export WORKBENCH_API_PREFIX="${WORKBENCH_API_PREFIX:-/api}"
 export WORKBENCH_OIDC_ENABLED=false
 export WORKBENCH_INSECURE_ALLOW_UNAUTHENTICATED=true
 LOCAL_CATALOG="${LOCAL_CATALOG:-${TMPDIR:-/tmp}/workbench-catalog}"
-mkdir -p "$LOCAL_CATALOG"
-cp "${LOCAL_SOURCES:-$ROOT/scripts/local-sources.json}" "$LOCAL_CATALOG/sources.json"
 export WORKBENCH_SOURCES_FILE="$LOCAL_CATALOG/sources.json"
 export WORKBENCH_DEFAULT_DATASET="${WORKBENCH_DEFAULT_DATASET:-lake~demo\$corpus}"
 
@@ -66,10 +66,16 @@ MODEL_PORT="${MODEL_PORT:-8706}"
 STORE_PORT="${STORE_PORT:-8707}"
 DERIVE_PORT="${DERIVE_PORT:-8709}"
 APP_CONFIG="$ROOT/frontend/app/dev/config.json"
-PID_FILE="${PID_FILE:-${TMPDIR:-/tmp}/workbench-local-stack.pid}"
+PID_FILE="${PID_FILE:-${TMPDIR:-/tmp}/workbench-local-stack-$EDGE_PORT.pid}"
 PORTS=("edge:$EDGE_PORT" "app:$((EDGE_PORT + 1000))" "viewer:$VIEWER_PORT" "search:$SEARCH_PORT" \
   "annotator:$ANNOTATOR_PORT" "state:$STATE_PORT" "model:$MODEL_PORT" "store:$STORE_PORT" \
   "store's cluster listener:$((STORE_PORT + 1))" "derive:$DERIVE_PORT")
+
+# When process $1 started, in clock ticks since boot, or nothing when there is none: one that has ended, and waits for its
+# parent to read how, is none. With its PID it names one process for good: a PID alone is given out again.
+started() {
+  { sed -n 's/.*) //; /^Z/!p' "/proc/$1/stat" | cut -d ' ' -f 20; } 2>/dev/null || true
+}
 
 # The ports something already listens on, each with its name.
 listening() {
@@ -102,7 +108,7 @@ refuse_busy_ports() {
   fi
   busy="$(listening | paste -sd ' ')"
   if [ -n "$busy" ]; then
-    echo "not starting: something already listens on port $busy. Stop it (\`make local-stop\` stops a local stack), or $choose." >&2
+    echo "not starting: something already listens on port $busy. Stop it (\`make local-stop EDGE_PORT=<its edge port>\` stops a local stack; 8700 when not given), or $choose." >&2
     exit 1
   fi
 }
@@ -117,15 +123,15 @@ case "${1:-run}" in
       echo "no local stack is recorded at $PID_FILE"
       exit 0
     fi
-    pid="$(cat "$PID_FILE")"
-    if ! kill -0 "$pid" 2>/dev/null; then
+    { read -r pid since || true; mapfile -t PORTS; } < "$PID_FILE"
+    if [ -z "$since" ] || [ "$(started "$pid")" != "$since" ]; then
       echo "the local stack recorded at $PID_FILE (pid $pid) is not running; forgetting it"
       rm -f "$PID_FILE"
       exit 0
     fi
     kill -TERM "$pid"
     for _ in $(seq 1 150); do
-      if ! kill -0 "$pid" 2>/dev/null && [ -z "$(listening)" ]; then
+      if [ "$(started "$pid")" != "$since" ] && [ -z "$(listening)" ]; then
         echo "the local stack (pid $pid) stopped, and its ports are free"
         exit 0
       fi
@@ -165,11 +171,8 @@ if [ ! -f "$ROOT/frontend/app/build/index.html" ]; then
 fi
 
 refuse_busy_ports
-echo "$$" > "$PID_FILE"
-
-if [ "${SEED:-}" = 1 ]; then
-  (cd "$ROOT" && uv run --no-sync python scripts/seed_demo_corpus.py "$LOCAL_CATALOG")
-fi
+mkdir -p "$LOCAL_CATALOG"
+cp "${LOCAL_SOURCES:-$ROOT/scripts/local-sources.json}" "$LOCAL_CATALOG/sources.json"
 
 # Each child in a process group of its own (job control), so stopping one stops its whole pipeline, and the terminal's
 # Ctrl-C reaches this script, which stops them, and not the children directly.
@@ -217,9 +220,22 @@ stop_children() {
 
 trap 'echo; echo "stopping the local stack..."; trap - INT TERM; stop; exit 0' INT TERM
 # The record goes with the stack, however it ends, unless another stack has written its own since.
-trap '[ "$(cat "$PID_FILE" 2>/dev/null)" = "$$" ] && rm -f "$PID_FILE"' EXIT
+trap '[ "$(head -n 1 "$PID_FILE" 2>/dev/null)" = "$$ $(started "$$")" ] && rm -f "$PID_FILE"' EXIT
+
+{ echo "$$ $(started "$$")"; printf '%s\n' "${PORTS[@]}"; } > "$PID_FILE"
 
 cd "$ROOT"
+
+# The seeder is a child as the rest are, so a stack stopped while it writes stops it too.
+if [ "${SEED:-}" = 1 ]; then
+  run seed uv run --no-sync python scripts/seed_demo_corpus.py "$LOCAL_CATALOG"
+  seeding=$!
+  if ! wait "$seeding"; then
+    echo "the demo data could not be written; not starting" >&2
+    exit 1
+  fi
+  unset "NAMES[$seeding]"
+fi
 
 # The services' state: the pinned PostgreSQL on the loopback, trusting only the loopback, its data kept in STATE_DIR, with
 # one database per service. Started first and waited for, since the annotator refuses to start without the database it
@@ -271,8 +287,9 @@ export ANNOTATOR_STATE_ROLE=annotator
 export WORKBENCH_DESCRIPTORS_HOST="$LOOPBACK" WORKBENCH_DESCRIPTORS_PORT="$STATE_PORT" \
   WORKBENCH_DESCRIPTORS_DATABASE=annotator WORKBENCH_DESCRIPTORS_USER=descriptor_reader WORKBENCH_DESCRIPTORS_SSLMODE=disable
 
-# The secret store the viewer signs its media links in, waited for: the viewer reads its settings at start.
-STORE_OUT="$DEV_SECRETS/secret-store"
+# The secret store the viewer signs its media links in, waited for: the viewer reads its settings at start. They and the
+# token it logs in with are in a directory of this stack's own: another stack's store refuses this one's token.
+STORE_OUT="$DEV_SECRETS/secret-store-$EDGE_PORT"
 mkdir -p "$STORE_OUT" && rm -f "$STORE_OUT/env"
 run store uv run --no-sync python -m scripts.local_secret_store --port "$STORE_PORT" --out "$STORE_OUT"
 for _ in $(seq 1 300); do

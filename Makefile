@@ -93,7 +93,7 @@ local:
 	bun --cwd=frontend/app run build
 	SEED=1 LOCAL_CATALOG=$(LOCAL_CATALOG) bash scripts/local-stack.sh
 
-# Stop the local stack `make local` started (the process its PID file names), and wait until its ports are free.
+# Stop the local stack `make local` started on EDGE_PORT (8700), and wait until its ports are free.
 local-stop:
 	bash scripts/local-stack.sh stop
 
