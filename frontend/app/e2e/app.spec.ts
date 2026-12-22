@@ -153,6 +153,8 @@ test('the datasets are a gallery: each named, counted and linked, a picture data
 }) => {
 	const who = person('Edsger');
 	await signIn(context, who);
+	// A window that ends above the maps' card, by less than a card is read ahead, and further above the reels'.
+	await page.setViewportSize({ width: 1280, height: 400 });
 	await page.goto('/datasets?project=acme');
 
 	const list = page.getByRole('list', { name: 'Datasets in The lakehouse' });
@@ -171,8 +173,10 @@ test('the datasets are a gallery: each named, counted and linked, a picture data
 		.poll(() => pictures.last().evaluate((img: HTMLImageElement) => img.naturalWidth))
 		.toBeGreaterThan(0);
 
-	// What the covers asked: one short page of documents and one signing for a dataset that declares thumbnails, once its
-	// card nears the window, and nothing of one that declares none.
+	// What the covers asked: one short page of documents and one signing for a dataset that declares thumbnails, a little
+	// before its card is scrolled into sight, and nothing of one that declares none.
+	const maps = list.getByRole('link', { name: /acme\$maps/ });
+	await expect(maps).not.toBeInViewport();
 	const asked = async (path: string) =>
 		(await callsOf(page, who)).filter((c) => c.path === path).map((c) => c.query ?? '');
 	const covered = async () =>
