@@ -805,6 +805,35 @@ from the page cache unless said, the host under a load of 10 to 20:
 A plain binary column (Lance reads each value whole) and a list (one read a row) take no filter; a blob column's nulls
 read its descriptors alone.
 
+### A check of a dataset's keys and references (WB-223)
+
+"Check this dataset" (`GET /api/datasets/{id}/check`, `viewer.services.integrity`) reads the key and reference columns
+the description names, in the scan slot a filter takes and under its time, when a person asks. Lance streams the columns;
+the viewer holds a 64-bit hash of each key, sorts them, and counts the runs. Lance's SQL counts repeats itself, and was
+measured and left: it is quicker and holds ten times as much, with no bound the viewer can set and nowhere to stop it.
+Measured 2026-12-22 on pylance 15.0.0, the media image's allocator settings, the local NVMe disk, a page-cached table, a
+key of three columns:
+
+| Counting a key's repeats | 1M rows | 10M rows |
+|---|---|---|
+| `LanceDataset.sql`, `GROUP BY … HAVING count(*) > 1` | 0.05 s, +112 MiB | 0.26 s, +937 MiB |
+| Arrow's `group_by` | 0.09 s, +475 MiB | 5.4 s, +2,312 MiB |
+| hashed in the viewer | 0.09 s, +17 MiB | 0.72 s, +100 MiB |
+
+A whole check (two keys and a reference) took 0.2 s and +18 MiB over the 1M dataset, 1.9 s and +115 MiB over the 10M one.
+
+- **What it reads** of a table is at most 16,777,216 rows (`CHECK_ROWS`) and the 1 GiB on disk any scan may read; past
+  either, one block of 65,536 rows in every so many, spread evenly, and the finding says it is of a sample. 40,000,000 rows
+  were read so in 2.1 s. A key found twice in a sample is a fact; none found is said to be none in what was read.
+- **A reference** is judged against every key of the table it names, streamed past the references held, so one with no
+  target is a fact whatever was sampled; a target past the bytes a scan may read is not judged against, and that is said.
+- **What it holds** is 8 bytes a row read and its counting's own, 1,048,576 rows at a time (`TALLIED`): at most +201 MiB
+  measured, 13,369,344 references every one of them broken against 16,000,000 keys (6.4 s), within the slot's 256 MiB.
+- **How long it runs** is at most 10 s, inside the slot's 15, after which it answers what it found and names what it did
+  not reach; an answer time cut is not kept, and any other is, until a version of its tables changes.
+- **What it says it read** (§10) is each table and version, the key columns, their bytes, and the bound that cut it: the
+  rows read of a sampled table, or its time.
+
 ## 7. One budgeted Arrow store in the page, with labels as a layer (WB-158)
 
 Every data answer the page reads (§5) is decoded once, by one module, `frontend/packages/explorer-api/src/store.ts`, into

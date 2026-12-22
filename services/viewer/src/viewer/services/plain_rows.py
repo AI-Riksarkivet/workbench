@@ -529,7 +529,7 @@ def _require_sort_within(ds: lance.LanceDataset, name: str, rows: int, query: Ro
     field = ds.lance_schema.field(name)
     if field is None:
         raise ValidationError(f"the table has no column {name!r} to sort by")
-    on_disk = _bytes_on_disk(ds)[field.id()]
+    on_disk = bytes_on_disk(ds)[field.id()]
     if on_disk > SORT_READ_BYTES:
         raise ValidationError(
             f"sorting by {name!r} reads its whole column, {on_disk:,} bytes on disk, past the {SORT_READ_BYTES:,}-byte bound a sort may read; "
@@ -543,7 +543,7 @@ def _require_sort_within(ds: lance.LanceDataset, name: str, rows: int, query: Ro
         )
 
 
-def _bytes_on_disk(ds: lance.LanceDataset) -> dict[int, int]:
+def bytes_on_disk(ds: lance.LanceDataset) -> dict[int, int]:
     """Each field id's bytes in the table's data files, from the table's own statistics."""
     # pylance 15.0.0 annotates `fields` as one FieldStatistics; it is a list of them, one per field id (measured).
     stats = cast("list[FieldStatistics]", ds.stats.data_stats().fields)
@@ -610,7 +610,7 @@ def require_read_within(ds: lance.LanceDataset, unread: Mapping[str, int], *, do
         ValidationError: It is more; the message names what was ``doing`` it, the bound (``may``), the figure and what
             ``helps``.
     """
-    rows, on_disk = ds.count_rows(), _bytes_on_disk(ds)
+    rows, on_disk = ds.count_rows(), bytes_on_disk(ds)
     read = sum(
         on_disk.get(field.id(), 0) * left // max(1, rows) for name, left in unread.items() if left and (field := ds.lance_schema.field(name)) is not None
     )
@@ -652,7 +652,7 @@ def in_scan_slot[T](
 
     def check() -> None:
         if late.is_set() or (stop is not None and stop.is_set()):
-            raise CallerGone("nobody waits for this page")
+            raise CallerGone("nobody waits for this read")
 
     def held() -> T:
         with slots.acquire():
@@ -825,6 +825,7 @@ __all__ = [
     "RowsQuery",
     "SortOrder",
     "at_version",
+    "bytes_on_disk",
     "column_kind",
     "columns_of",
     "cut_text",

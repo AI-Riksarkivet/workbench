@@ -4,7 +4,15 @@
 	 * an icon that says its word to a screen reader and shows it, whole, as the design system's tooltip. The marks are no
 	 * tab stops: the list says each in words, for a reader without a pointer.
 	 */
-	import { AlertTriangle, Binary, FileImage, KeyRound, Link2, Zap } from '@lucide/svelte';
+	import {
+		AlertTriangle,
+		Binary,
+		FileImage,
+		KeyRound,
+		Link2,
+		ShieldAlert,
+		Zap,
+	} from '@lucide/svelte';
 	import * as Tooltip from '@ui-kit/core/tooltip';
 	import type { DatasetSchema, SchemaField, SchemaTable } from '#lib/api/datasets.api.ts';
 	import type { IconComponent } from '#lib/shell/nav-config.ts';
@@ -14,8 +22,14 @@
 		schema,
 		table,
 		field,
-	}: { schema: Pick<DatasetSchema, 'connections'>; table: SchemaTable; field: SchemaField } =
-		$props();
+		faults = [],
+	}: {
+		schema: Pick<DatasetSchema, 'connections'>;
+		table: SchemaTable;
+		field: SchemaField;
+		/** What the last check found wrong with its values, each a sentence. */
+		faults?: readonly string[];
+	} = $props();
 
 	interface Mark {
 		id: string;
@@ -55,6 +69,13 @@
 				tone: behind === null ? quiet : 'text-warning',
 			});
 		}
+		if (faults.length > 0)
+			out.push({
+				id: 'faults',
+				text: `${faults.join('. ')}.`,
+				icon: ShieldAlert,
+				tone: 'text-destructive',
+			});
 		return out;
 	});
 </script>

@@ -4,7 +4,7 @@
 	 * says and what a card has no room for (every field's whole Arrow type, whether it may be null, what the description
 	 * uses it for, what it names, its indexes and what each leaves uncovered). A heading folds its table's fields.
 	 */
-	import { AlertTriangle, ChevronDown, ChevronRight } from '@lucide/svelte';
+	import { AlertTriangle, ChevronDown, ChevronRight, ShieldAlert } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import * as Table from '@ui-kit/core/table';
 	import type { DatasetSchema, SchemaTable } from '#lib/api/datasets.api.ts';
@@ -22,6 +22,7 @@
 		opens,
 		marked = null,
 		picking = null,
+		faults = null,
 	}: {
 		schema: DatasetSchema;
 		folded: ReadonlySet<string>;
@@ -32,10 +33,13 @@
 		marked?: Lit | null;
 		/** Gives a role to a table or a field, while the description is being edited. */
 		picking?: Picking | null;
+		/** What the last check found at fault, by `<table>.<column>`. */
+		faults?: ReadonlyMap<string, readonly string[]> | null;
 	} = $props();
 
 	/** Whether any table references another: with none, no column says so. */
 	const joined = $derived(schema.connections.length > 0);
+	const across = $derived(4 + (joined ? 1 : 0) + (faults ? 1 : 0));
 	/** A use offered in the list: the words it is, and a mark that they open. */
 	const PICK =
 		'text-foreground hover:bg-accent focus-visible:ring-ring inline-flex items-center gap-1 border border-transparent px-1.5 py-0.5 text-left outline-none focus-visible:ring-2';
@@ -55,6 +59,7 @@
 			<Table.Head class="h-8 text-xs">Used as</Table.Head>
 			{#if joined}<Table.Head class="h-8 text-xs">References</Table.Head>{/if}
 			<Table.Head class="h-8 text-xs">Index</Table.Head>
+			{#if faults}<Table.Head class="h-8 text-xs">Check</Table.Head>{/if}
 		</Table.Row>
 	</Table.Header>
 	{#each schema.tables as table (table.name)}
@@ -64,7 +69,7 @@
 		{@const stored = storage(table)}
 		<Table.Body data-schema-group={table.name}>
 			<Table.Row class="bg-muted/50 hover:bg-muted/50">
-				<th scope="rowgroup" colspan={joined ? 5 : 4} class="px-2 py-1.5 text-left font-normal">
+				<th scope="rowgroup" colspan={across} class="px-2 py-1.5 text-left font-normal">
 					<div class="flex flex-wrap items-center gap-x-3 gap-y-1">
 						<button
 							type="button"
@@ -185,11 +190,23 @@
 								</span>
 							{/each}
 						</Table.Cell>
+						{#if faults}
+							<Table.Cell class="min-w-32 py-1.5 whitespace-normal">
+								{#each faults.get(`${table.name}.${field.name}`) ?? [] as fault (fault)}
+									<span class="flex items-start gap-1">
+										<ShieldAlert
+											class="text-destructive mt-0.5 size-3 shrink-0"
+											aria-hidden="true"
+										/><span>{fault}</span>
+									</span>
+								{/each}
+							</Table.Cell>
+						{/if}
 					</Table.Row>
 				{/each}
 				{#if table.fields_cut > 0}
 					<Table.Row>
-						<Table.Cell colspan={joined ? 5 : 4} class="text-muted-foreground py-1.5 pl-9"
+						<Table.Cell colspan={across} class="text-muted-foreground py-1.5 pl-9"
 							>{counted(table.fields_cut, 'more field')}, past what is read of one table</Table.Cell
 						>
 					</Table.Row>

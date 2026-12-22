@@ -394,6 +394,31 @@ def _table(info: TableInfo, roles: list[Played]) -> SchemaTable:
     )
 
 
+def _laid_out(descriptor: DatasetDescriptor) -> _Layout:
+    """The roles and connections of ``descriptor``'s description, or of the suggestion made from its tables where none
+    applies."""
+    layout = _Layout(descriptor.tables, suggested=descriptor.declared is None)
+    if descriptor.declared is not None:
+        _declared(descriptor.declared, layout)
+    else:
+        _suggested(suggest(descriptor.id, descriptor.tables, {}), layout)
+    return layout
+
+
+#: The roles whose key names one row of their table and no other: a table that names an item by the items' key (its
+#: vectors, its frames) may hold several rows of one.
+_KEYED: Final = frozenset({Role.DOCUMENTS, Role.ITEMS, Role.ENTITIES, Role.CLIPS})
+
+
+def keys_and_references(descriptor: DatasetDescriptor) -> tuple[list[tuple[str, list[str]]], list[Connection]]:
+    """What ``descriptor``'s tables should hold for its description to be true: each table's key, a table and the columns
+    that name one row of it (the key Lance states among them), and each reference, as the Schema panel draws them."""
+    layout = _laid_out(descriptor)
+    keys = [(table, played.columns["key"]) for table, roles in layout.roles.items() for played in roles if played.role in _KEYED and "key" in played.columns]
+    keys += [(name, info.primary_key) for name, info in descriptor.tables.items() if info.primary_key]
+    return [(table, list(columns)) for table, columns in dict.fromkeys((table, tuple(columns)) for table, columns in keys)], layout.connections
+
+
 def _overrides(descriptor: DatasetDescriptor) -> Overrides | None:
     if descriptor.declared_by is not DeclaredBy.PERSON or descriptor.declared is None or descriptor.stamp is None:
         return None
@@ -405,11 +430,7 @@ def dataset_schema(descriptor: DatasetDescriptor) -> DatasetSchema:
     made from its tables where none applies; every table it holds, at most :data:`TABLES` in full, those with a role or a
     connection first, the rest by name."""
     tables = descriptor.tables
-    layout = _Layout(tables, suggested=descriptor.declared is None)
-    if descriptor.declared is not None:
-        _declared(descriptor.declared, layout)
-    else:
-        _suggested(suggest(descriptor.id, tables, {}), layout)
+    layout = _laid_out(descriptor)
     connected = {c.table for c in layout.connections} | {c.references for c in layout.connections}
     related = connected | layout.roles.keys()
     ordered = sorted(tables, key=lambda name: (name not in related, name))

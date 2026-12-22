@@ -424,3 +424,77 @@ export function schemaAnswer(of: SchemaOf): Json {
 		tables_cut: [],
 	};
 }
+
+/** The check door's answer (`GET /api/datasets/{id}/check`, `viewer.services.integrity`) at the versions a page names: the
+ *  letters with a fault of each kind and a reference read in part, a plain table with a key of its own, anything else with
+ *  nothing to check. */
+export function integrityOf(
+	id: string,
+	tables: Record<string, { version: number; committed_at: string }>,
+): Json {
+	const of = (more: Json): Json => ({
+		references: null,
+		referenced_columns: [],
+		sampled: false,
+		stopped: null,
+		nulls: {},
+		keys: 0,
+		bad_rows: 0,
+		unchecked: null,
+		examples: [],
+		...more,
+	});
+	const findings: Record<string, Json[]> = {
+		'lake~acme$letters': [
+			of({
+				kind: 'key',
+				table: 'documents',
+				columns: ['doc_id'],
+				rows: 3,
+				read: 3,
+				nulls: { doc_id: 1 },
+				keys: 1,
+				bad_rows: 2,
+				examples: [{ values: { doc_id: 'letter-002' }, rows: 2 }],
+			}),
+			of({
+				kind: 'key',
+				table: 'chunks',
+				columns: ['doc_id', 'chunk_id'],
+				rows: 4,
+				read: 4,
+				nulls: { doc_id: 0, chunk_id: 0 },
+			}),
+			of({
+				kind: 'reference',
+				table: 'chunks',
+				columns: ['doc_id'],
+				references: 'documents',
+				referenced_columns: ['doc_id'],
+				rows: 40_000_000,
+				read: 13_369_344,
+				sampled: true,
+				nulls: { doc_id: 0 },
+				keys: 1,
+				bad_rows: 6,
+				examples: [{ values: { doc_id: 'letter-009' }, rows: 6 }],
+			}),
+		],
+		'archive~field$survey': [
+			of({
+				kind: 'key',
+				table: 'observations',
+				columns: ['n'],
+				rows: 5,
+				read: 5,
+				nulls: { n: 2 },
+			}),
+		],
+	};
+	return {
+		made_at: '2026-12-22T09:30:00Z',
+		tables,
+		suggested: false,
+		findings: findings[id] ?? [],
+	};
+}

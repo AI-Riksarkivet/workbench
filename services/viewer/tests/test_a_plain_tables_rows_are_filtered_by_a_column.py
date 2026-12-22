@@ -198,7 +198,7 @@ def test_a_filter_past_a_bound_is_refused_naming_it_unless_an_index_answers_it(
     answered = client.get(ROWS, params=asked)
     substring = client.get(ROWS, params={"filter": _filters(("note", "contains", "salt"))})
 
-    figure = plain_rows._bytes_on_disk(ds)[1]
+    figure = plain_rows.bytes_on_disk(ds)[1]
     assert refused.status_code == 400
     assert detail.format(figure=figure) in refused.json()["detail"]
     assert read_table(answered).column("key").to_pylist() == [2]

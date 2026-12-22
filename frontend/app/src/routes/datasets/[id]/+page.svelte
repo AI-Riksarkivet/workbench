@@ -37,7 +37,7 @@
 	import { pageActions } from '#lib/shell/page-actions.svelte.ts';
 	import { DATASET_KEYS } from '#lib/explore/dataset-keys.ts';
 	import { pressed, shortcuts } from '#lib/shell/shortcuts.svelte.ts';
-	import { onMount, tick, untrack, type ComponentProps } from 'svelte';
+	import { onDestroy, onMount, tick, untrack, type ComponentProps } from 'svelte';
 	import type { LayoutConfig } from 'horizon-layout';
 	import { navigating, page } from '$app/state';
 	import { resolve } from '$app/paths';
@@ -86,6 +86,7 @@
 	import { describing } from '#lib/describe/describe.svelte.ts';
 	import { descriptorStanding } from '#lib/api/descriptors.api.ts';
 	import { failureText } from '#lib/failure.ts';
+	import { checking } from '#lib/schema/check.svelte.ts';
 	import LeaveDescribing from '#lib/describe/LeaveDescribing.svelte';
 	import { ORIGIN_PARAMS, taskHref, taskOrigin } from '#lib/item-link.ts';
 
@@ -254,6 +255,8 @@
 	}
 
 	onMount(() => serviceHealth.subscribe());
+	// A check nobody will read is not read out: it stops with the page.
+	onDestroy(() => checking.stop());
 
 	// The sidebar lists this dataset's panels (`#lib/nav.ts`), read from this page as it changes.
 	onMount(() =>

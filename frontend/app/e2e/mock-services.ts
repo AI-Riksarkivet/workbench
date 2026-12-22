@@ -77,7 +77,7 @@ import { lakehouseCallsOf, readAsPerson } from './mock-lakehouse';
 import { SHAPES, shapeOf } from './providers';
 import { annotationsDoor, assistDoor } from './mock-annotations';
 import { viewsDoor } from './mock-views';
-import { schemaAnswer, type SchemaOf } from './mock-schema';
+import { integrityOf, schemaAnswer, type SchemaOf } from './mock-schema';
 import { png } from './png';
 import { saying } from './read-summary';
 import {
@@ -2422,6 +2422,13 @@ serving({
 					overrides: applies.record ? { differs: applies.differs, changed: false } : null,
 				}),
 			);
+		}
+		const checked = /^\/api\/datasets\/([^/]+)\/check$/.exec(url.pathname);
+		if (checked && req.method === 'GET') {
+			const id = decodeURIComponent(checked[1] ?? '');
+			const named = Object.fromEntries(versionsNamed(url));
+			ok(200);
+			return json(integrityOf(id, named));
 		}
 		const suggestion = /^\/api\/datasets\/([^/]+)\/descriptor\/suggestion$/.exec(url.pathname);
 		if (suggestion && req.method === 'GET') {

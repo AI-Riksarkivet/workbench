@@ -8,7 +8,7 @@
 		mode: 'diagram' | 'list';
 		fit: boolean;
 		/** The table whose rows stand in for the schema, and where its page starts. */
-		rows: { table: string; offset: number } | null;
+		rows: { table: string; offset: number; filters: readonly RowFilter[] } | null;
 	}>({ dataset: null, mode: 'diagram', fit: false, rows: null });
 	/** The cards showing every field, and the tables of the list whose fields are folded. */
 	const unfolded = new SvelteSet<string>();
@@ -27,6 +27,9 @@
 	 * lit on its table when pointed at. Being edited, the tables are drawn as the answers so far would have them
 	 * (`draft.ts`), every one of them, and a role is given in the pane, on a card or in the list alike.
 	 *
+	 * "Check" counts the keys and references that do not hold, when a person asks (`#lib/schema/check.svelte.ts`): its
+	 * report stands in the same place, marks each column it found at fault, and opens the rows it counts.
+	 *
 	 * A table's rows open from its card: a plain dataset's in Rows, on that table; a described one's items in Results, and
 	 * any other table's as plain rows in this panel, with the way back to the schema in its toolbar.
 	 */
@@ -35,6 +38,7 @@
 		ChevronRight,
 		List as ListIcon,
 		Scan,
+		ShieldCheck,
 		SlidersHorizontal,
 		Workflow,
 	} from '@lucide/svelte';
@@ -44,23 +48,30 @@
 	import * as Tooltip from '@ui-kit/core/tooltip';
 	import { activeTable, activeView } from '@workbench/explorer-api/descriptor';
 	import { tick } from 'svelte';
-	import { datasetSchema, tableRows } from '#lib/api/datasets.api.ts';
+	import { datasetSchema, tableRows, type PlainPage } from '#lib/api/datasets.api.ts';
 	import { descriptorStanding, descriptorSuggestion } from '#lib/api/descriptors.api.ts';
 	import { writtenVersion } from '#lib/api/reading.ts';
 	import { formatDay } from '#lib/dates.ts';
 	import DescriptionPane from '#lib/describe/DescriptionPane.svelte';
+	import type { RowFilter } from '#lib/api/row-filters.ts';
+	import FilterChip from '#lib/dock/FilterChip.svelte';
+	import { filterLabel } from '#lib/plain/filters.ts';
+	import CheckPane from '#lib/schema/CheckPane.svelte';
+	import { checking } from '#lib/schema/check.svelte.ts';
+	import { columnFaults } from '#lib/schema/findings.ts';
 	import { describing } from '#lib/describe/describe.svelte.ts';
 	import { drafted } from '#lib/describe/draft.ts';
 	import { describeForm, offersAt, take, type Place } from '#lib/describe/form.ts';
 	import type { Lit, Picking } from '#lib/describe/picking.ts';
 	import { failureText } from '#lib/failure.ts';
+	import { pageActions } from '#lib/shell/page-actions.svelte.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import FitItem from '#lib/dock/FitItem.svelte';
 	import FitTip from '#lib/dock/FitTip.svelte';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
 	import PanelHelp from '#lib/dock/PanelHelp.svelte';
 	import ReadFailure from '#lib/dock/ReadFailure.svelte';
-	import { counted, range, type FooterFields } from '#lib/dock/panel-footer.ts';
+	import { counted, range, rangeOfMore, type FooterFields } from '#lib/dock/panel-footer.ts';
 	import { observeSize } from '#lib/element-size.ts';
 	import Subject from '#lib/identity/Subject.svelte';
 	import { plain as plainTable } from '#lib/plain/plain.svelte.ts';
@@ -187,6 +198,21 @@
 	);
 	/** The description stands beside the schema, and, being edited, beside a table's rows too: they help decide. */
 	const paned = $derived(described && (editing || shownTable === null));
+	/** The check's report stands in the description's place, and beside the rows it opened. */
+	const checked = $derived(checking.isOpen(dataset) && !described);
+	const report = $derived(checking.report(dataset));
+	/** The columns the last check found at fault, while it is of what the page shows. */
+	const faults = $derived(
+		schema && report && !editing && checking.outdated(schema) === null
+			? columnFaults(report)
+			: null,
+	);
+
+	/** Show one of the two panes, or neither. */
+	function pane(which: 'description' | 'check' | null): void {
+		describing.show(dataset, which === 'description');
+		checking.show(dataset, which === 'check');
+	}
 	const rowsRead = $derived(
 		shownTable && kept.rows
 			? tableRows({
@@ -199,7 +225,7 @@
 						order: 'asc',
 						q: null,
 						near: null,
-						filters: [],
+						filters: [...kept.rows.filters],
 					},
 					version: writtenVersion(shownTable),
 				})
@@ -221,16 +247,47 @@
 
 	let body = $state<HTMLElement | null>(null);
 
-	function open(name: string): void {
+	/** Open `name`'s rows, those `filters` admit alone where a finding of the check named them. */
+	function open(name: string, filters: readonly RowFilter[] = []): void {
 		if (plain) {
 			if (plainTable.table !== name) plainTable.choose(name);
+			if (filters.length > 0) {
+				plainTable.reset();
+				plainTable.filterBy(filters);
+			}
 			dockControl.focus('results');
-		} else if (listed?.table === name) dockControl.focus('results');
+		} else if (listed?.table === name && filters.length === 0) dockControl.focus('results');
 		else {
-			kept.rows = { table: name, offset: 0 };
+			kept.rows = { table: name, offset: 0, filters };
 			void tick().then(() => body?.focus({ preventScroll: true }));
 		}
 	}
+
+	/** Press Check: the first press runs one, and later ones show and hide its report. */
+	function check(): void {
+		if (checked) pane(null);
+		else showCheck();
+	}
+	function showCheck(): void {
+		pane('check');
+		if (schema && report === null && !checking.running(dataset)) void checking.run(schema);
+	}
+	$effect(() =>
+		pageActions.offer(() => [
+			{
+				key: 'check-keys',
+				title: 'Check its keys and references',
+				icon: ShieldCheck,
+				unavailable:
+					schema === null
+						? 'the schema is not read yet'
+						: editing
+							? 'its description is being edited'
+							: undefined,
+				run: showCheck,
+			},
+		]),
+	);
 
 	/** Back to the schema, the focus on the control that left it. */
 	async function back(): Promise<void> {
@@ -253,18 +310,19 @@
 		description?.declared_by === 'person' ? (standing?.record?.set_by ?? null) : null,
 	);
 
+	function pageShown(of: PlainPage, table: string): string {
+		const first = of.rows.length > 0 ? of.offset + 1 : 0;
+		const last = of.offset + of.rows.length;
+		return of.counted
+			? range(first, last, of.total, `rows of ${table}`)
+			: rangeOfMore(first, last, `rows of ${table}`);
+	}
+
 	const footer = $derived.by((): FooterFields | undefined => {
 		if (schema === null) return undefined;
 		if (shownTable)
 			return {
-				shown: page
-					? range(
-							page.rows.length > 0 ? page.offset + 1 : 0,
-							page.offset + page.rows.length,
-							page.total,
-							`rows of ${shownTable.name}`,
-						)
-					: null,
+				shown: page ? pageShown(page, shownTable.name) : null,
 				ms: rowsRead?.ms ?? null,
 			};
 		const rows = schema.tables.reduce((sum, table) => sum + table.row_count, 0);
@@ -353,13 +411,44 @@
 						aria-pressed={described}
 						aria-label="Description"
 						title="What each table and column is used as, and who said so"
-						onclick={() => describing.show(dataset, !described)}
+						onclick={() => pane(described ? null : 'description')}
 						><SlidersHorizontal /><span data-fit-word>Description</span></Button
 					>
 				{/snippet}
 			</FitTip>
 		</FitItem>
+		<FitItem id="schema-check" steps="icon:3">
+			<FitTip tip="Check">
+				{#snippet control(props)}
+					<Button
+						{...props}
+						variant={checked ? 'secondary' : 'ghost'}
+						size="xs"
+						aria-pressed={checked}
+						aria-label="Check"
+						title="Count the empty keys, the repeated keys and the references to rows that are not there"
+						onclick={check}><ShieldCheck /><span data-fit-word>Check</span></Button
+					>
+				{/snippet}
+			</FitTip>
+		</FitItem>
 	{/if}
+{/snippet}
+
+{#snippet filters()}
+	{#each kept.rows?.filters ?? [] as filter (filterLabel(filter))}
+		<FilterChip
+			label={filterLabel(filter)}
+			clear="Clear the filter {filterLabel(filter)}"
+			onclear={() =>
+				kept.rows &&
+				(kept.rows = {
+					...kept.rows,
+					offset: 0,
+					filters: kept.rows.filters.filter((held) => held !== filter),
+				})}
+		/>
+	{/each}
 {/snippet}
 
 {#snippet setDescription()}
@@ -385,6 +474,7 @@
 			'A warning on an index means rows were added since it was built; one on deleted rows, that compacting the table would reclaim them.',
 			'List says the same field by field, with each whole type.',
 			'Description lists each role beside the tables. Point at one to see where it sits.',
+			'Check reads the keys and references, when you ask, and lists the rows that break them.',
 		]}
 	/>
 {/snippet}
@@ -433,6 +523,7 @@
 	name="Schema"
 	scope={shownTable ? scope : undefined}
 	modes={schema && !shownTable ? modes : undefined}
+	filters={shownTable && kept.rows && kept.rows.filters.length > 0 ? filters : undefined}
 	{more}
 	{footer}
 	controls={schema ? controls : undefined}
@@ -445,7 +536,7 @@
 				tabindex="-1"
 				class={[
 					'h-full min-h-0 min-w-0 flex-1 overflow-auto outline-none',
-					paned && '@max-[36rem]:hidden',
+					(paned || (checked && !shownTable)) && '@max-[36rem]:hidden',
 					schema && kept.mode === 'diagram' && !shownTable && 'canvas',
 				]}
 				{@attach observeSize((width, height) => (size = { width, height }))}
@@ -473,7 +564,9 @@
 						</div>
 					{:else if page && page.total === 0}
 						<p class="text-muted-foreground grid h-full place-items-center text-sm">
-							This table holds no rows.
+							{kept.rows && kept.rows.filters.length > 0
+								? 'No row meets these filters.'
+								: 'This table holds no rows.'}
 						</p>
 					{:else if page}
 						<TableRows {page} table={shownTable.name} />
@@ -496,6 +589,7 @@
 							schema={drawn ?? schema}
 							{marked}
 							{picking}
+							{faults}
 							{folded}
 							onfold={(name) => toggle(folded, name)}
 							onopen={open}
@@ -506,6 +600,7 @@
 							schema={drawn ?? schema}
 							{marked}
 							{picking}
+							{faults}
 							{diagram}
 							{scale}
 							unfolded={shownWhole}
@@ -522,7 +617,9 @@
 					/>
 				{/if}
 			</div>
-			{#if schema && paned}
+			{#if schema && checked}
+				<CheckPane {schema} onrows={open} />
+			{:else if schema && paned}
 				<DescriptionPane
 					{dataset}
 					description={schema.description}

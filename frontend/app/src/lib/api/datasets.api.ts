@@ -660,3 +660,51 @@ forgetOtherVersions(schemaAt, ({ id, at }) => ({ dataset: id, at: at.join(',') }
 export function datasetSchema(id: string, at: readonly string[] = reading.versions(id)) {
 	return schemaAt({ id, at: [...at] });
 }
+
+/** What a check found of one table's key, or of one reference (`viewer.services.integrity.Finding`). */
+const Finding = v.object({
+	kind: v.picklist(['key', 'reference']),
+	table: v.string(),
+	columns: v.array(v.string()),
+	references: v.nullable(v.string()),
+	referenced_columns: v.array(v.string()),
+	rows: v.number(),
+	read: v.number(),
+	/** The rows read were blocks spread evenly over the table. */
+	sampled: v.boolean(),
+	/** Why the read ended before its rows did. */
+	stopped: v.nullable(v.string()),
+	/** How many of the rows read hold no value, by column. */
+	nulls: v.record(v.string(), v.number()),
+	/** How many keys several rows hold, or values name no row, and how many of the rows read hold them; null where that
+	 *  was not established, for the reason `unchecked` gives. */
+	keys: v.nullable(v.number()),
+	bad_rows: v.nullable(v.number()),
+	unchecked: v.nullable(v.string()),
+	/** The keys or values the most rows hold, each as the rows' filters take it. */
+	examples: v.array(v.object({ values: v.record(v.string(), v.string()), rows: v.number() })),
+});
+export type Finding = v.InferOutput<typeof Finding>;
+const IntegrityReport = v.object({
+	made_at: v.string(),
+	tables: v.record(v.string(), v.object({ version: v.number(), committed_at: v.string() })),
+	suggested: v.boolean(),
+	findings: v.array(Finding),
+});
+export type IntegrityReport = v.InferOutput<typeof IntegrityReport>;
+
+/** Check a dataset's keys and references at the versions its page reads, until `signal` gives it up. Asked for by a
+ *  person alone, so no read of this layer: nothing asks it again. */
+export const checkDataset = async (
+	id: string,
+	signal: AbortSignal,
+): Promise<ApiResult<IntegrityReport>> =>
+	readJSON(
+		serviceUrl(
+			'viewer',
+			withVersions(`${datasetPath(id)}/check${descriptorRevisionQuery(id)}`, reading.versions(id)),
+		),
+		IntegrityReport,
+		'the viewer',
+		{ signal, timeoutMs: FILTERED_TIMEOUT_MS },
+	);

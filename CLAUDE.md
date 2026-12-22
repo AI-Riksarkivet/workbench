@@ -567,7 +567,15 @@ Two language-pure planes, as in rask; never blur them.
     the one set of choices the suggestion offers (`form.ts`: `offersAt`, `take`), a suggestion dashed until it is
     confirmed, and the tables are drawn as the answers so far would have them (`draft.ts`). What is answered is kept by
     `describe.svelte.ts` across the panel's remounts, and leaving the dataset with it unsaved is asked first
-    (`LeaveDescribing.svelte`).
+    (`LeaveDescribing.svelte`). "Check" there counts, when a person asks and never on open, the null keys, the keys several
+    rows hold and the references to rows that are not there, over the columns the description that applies names
+    (`GET /api/datasets/{id}/check`, `viewer.services.integrity`, `keys_and_references`): Lance streams the columns and a
+    64-bit hash of each key is held, at most 16,777,216 rows of a table and the bytes a scan may read, past which blocks
+    spread evenly over it are read and the finding says so; a reference is judged against every key of its target; it runs
+    in the pod's scan slot, stops itself after 10 s saying what it did not reach, and writes nothing. Its report
+    (`#lib/schema/check.svelte.ts`, `CheckPane.svelte`, `findings.ts`) stands beside the tables with when and at which
+    versions it was made, marks each column at fault on its card and in the list until the page reads another version, and
+    opens the rows it counts through the rows' own filters.
     What is selected is shown in the inspector: Player, Row and Neighbours as the tabs of one group (a plain table's is Row
     alone, since nothing describes its media to a player and Row previews a cell's picture or sound). A panel that opens
     an item asks the dock for it at the selection itself (`dockControl.inspect`, `inspect` in `#lib/dock/layout.ts`):

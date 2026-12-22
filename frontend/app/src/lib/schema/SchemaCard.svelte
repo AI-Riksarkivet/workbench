@@ -37,6 +37,7 @@
 		on,
 		could,
 		picking,
+		faults,
 		unfolded,
 		onfold,
 		onopen,
@@ -53,6 +54,8 @@
 		could: readonly Place[];
 		/** Gives a role to the table or a field of it, while the description is being edited. */
 		picking: Picking | null;
+		/** What the last check found at fault, by `<table>.<column>`. */
+		faults: ReadonlyMap<string, readonly string[]> | null;
 		unfolded: boolean;
 		onfold: () => void;
 		onopen: () => void;
@@ -171,7 +174,12 @@
 						uses.length > 0 || joined(field.name) ? 'text-foreground' : 'text-muted-foreground',
 					]}>{field.name}</span
 				>
-				<FieldMarks {schema} {table} {field} />
+				<FieldMarks
+					{schema}
+					{table}
+					{field}
+					faults={faults?.get(`${table.name}.${field.name}`) ?? []}
+				/>
 				{#if said}
 					<!-- What the description uses it for, where the card is wide enough to say it. -->
 					<span

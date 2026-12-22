@@ -18,6 +18,7 @@ rows from its schema alone (`viewer.services.plain_rows`).
 """
 
 import logging
+import sys
 import threading
 from collections.abc import Callable
 from typing import Annotated, Literal
@@ -31,17 +32,19 @@ from viewer.api.dependencies import ScanSlotsDep
 from viewer.api.security import AUTHENTICATED, READS_DATASET, CallerDep
 from viewer.services.derived_views import VECTOR_MAX_DIM
 from viewer.services.history import MOST_VERSIONS, PAGE_VERSIONS, AsOf, TableHistory, as_of, table_history
+from viewer.services.integrity import check_integrity
 from viewer.services.plain_rows import (
     MAX_OFFSET,
     MAX_PAGE,
     RowsQuery,
     SortOrder,
     at_version,
+    in_scan_slot,
     read_page,
     read_row,
 )
 from viewer.services.row_filters import FiltersParam, RowFilter
-from viewer.services.schema import DatasetSchema
+from viewer.services.schema import DatasetSchema, keys_and_references
 from viewer.services.schema import dataset_schema as schema_of
 from workbench.arrow_answers import arrow_body
 from workbench.exceptions import NotFoundError, ServiceUnavailableError
@@ -54,6 +57,7 @@ from workbench.lancekit.answers import (
     answer_bytes,
     dataset_of,
     declared_digest,
+    keyed_reads,
     not_modified,
     request_digest,
     tagged,
@@ -433,6 +437,59 @@ async def dataset_schema(caller: CallerDep, dataset_id: str, state: StateDep, de
     table the caller may not read or that cannot be opened, named with why. Reads no row, and asks the catalog nothing
     the dataset's open does not."""
     return await run_in_threadpool(lambda: schema_of(dataset_handle(state, dataset_id, caller, known_revision=descriptor_revision, at=at).descriptor))
+
+
+def _counted(n: int, what: str) -> str:
+    return f"{n:,} {what}{'' if n == 1 else 's'}"
+
+
+@router.get("/datasets/{dataset_id}/check", dependencies=[READS_DATASET])
+async def check_dataset(
+    request: Request,
+    caller: CallerDep,
+    dataset_id: str,
+    state: StateDep,
+    slots: ScanSlotsDep,
+    descriptor_revision: KnownRevision = None,
+    at: AtParam = None,
+    if_none_match: IfNoneMatch = None,
+) -> Response:
+    """Whether the dataset's keys and references hold (`viewer.services.integrity`): for each key and reference its
+    description names, how many rows hold a null, a key another row holds, or a value that names no row, read as the caller
+    at the versions ``at`` names, else at the ones their open holds. Made when a person asks, never by a page's open; it
+    takes the pod's scan slot, or answers 503 with Retry-After, ends once nobody waits for it, and past its time or its
+    bounds says what it left out. Kept until a version changes, but for one time cut. Answers ``IntegrityReport``."""
+
+    def _open() -> tuple[AnswerKey, Callable[[threading.Event], tuple[bytes, bool]]]:
+        handle = dataset_handle(state, dataset_id, caller, known_revision=descriptor_revision, at=at)
+        keys, references = keys_and_references(handle.descriptor)
+        tables = [*(table for table, _ in keys), *(name for r in references for name in (r.table, r.references))]
+        held, answer = keyed_reads(handle, tables, "check")
+        asked(f"whether {_counted(len(keys), 'key')} and {_counted(len(references), 'reference')} hold")
+
+        def build(stop: threading.Event) -> tuple[bytes, bool]:
+            suggested = handle.descriptor.declared is None
+            report = in_scan_slot(
+                slots,
+                stop,
+                lambda check: check_integrity(held, keys, references, suggested=suggested, check=check),
+                doing="checking this dataset",
+                helps="try again",
+            )
+            return report.model_dump_json().encode(), report.whole
+
+        return answer, build
+
+    answer, build = await run_in_threadpool(_open)
+    if (unchanged := not_modified(answer, if_none_match)) is not None:
+        return unchanged
+
+    def size(built: tuple[bytes, bool]) -> int:
+        # One time cut is not kept: asked again, it may be reached.
+        return len(built[0]) if built[1] else sys.maxsize
+
+    body, whole = await state.answers.get_or_build_async(answer, build, size, gone=request.is_disconnected)
+    return tagged(body, answer if whole else None, media_type="application/json")
 
 
 TableParam = Annotated[str, Path(min_length=1, max_length=256)]

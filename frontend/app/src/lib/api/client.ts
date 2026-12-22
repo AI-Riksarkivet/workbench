@@ -340,7 +340,11 @@ async function failure(res: Response, upstream: string): Promise<ApiResult<never
  *  POST that changes nothing, sent again as a GET is when no service answered it (`GATEWAY_WAITS_MS`). */
 export type ReadInit = RequestInit & { timeoutMs?: number; repeatable?: boolean };
 
-/** A read of JSON, given up after its timeout, parsed against `schema`. Never throws. */
+/** The signal one send of a read is given up by: its timeout, and the reader's own `signal` where the read has one. */
+const sendSignal = (timeoutMs?: number, given?: AbortSignal | null): AbortSignal =>
+	given ? AbortSignal.any([timeoutSignal(timeoutMs), given]) : timeoutSignal(timeoutMs);
+
+/** A read of JSON, given up after its timeout or by a `signal` in `init`, parsed against `schema`. Never throws. */
 export async function readJSON<T>(
 	url: string,
 	schema: v.GenericSchema<unknown, T>,
@@ -351,7 +355,7 @@ export async function readJSON<T>(
 	const { timeoutMs, repeatable, ...request } = init;
 	let res: Response;
 	try {
-		res = await readFetch(url, request, () => timeoutSignal(timeoutMs), repeatable);
+		res = await readFetch(url, request, () => sendSignal(timeoutMs, request.signal), repeatable);
 	} catch (err) {
 		return { ok: false, status: 0, detail: `${upstream} is unreachable (${String(err)})` };
 	}
@@ -398,14 +402,8 @@ export async function readBytes(
 ): Promise<ApiResult<{ bytes: Uint8Array; etag: string | null; headers: Headers }>> {
 	let res: Response;
 	const { timeoutMs, repeatable, ...request } = init;
-	const given = request.signal;
 	try {
-		res = await readFetch(
-			url,
-			request,
-			() => (given ? AbortSignal.any([timeoutSignal(timeoutMs), given]) : timeoutSignal(timeoutMs)),
-			repeatable,
-		);
+		res = await readFetch(url, request, () => sendSignal(timeoutMs, request.signal), repeatable);
 	} catch (err) {
 		return { ok: false, status: 0, detail: `${upstream} is unreachable (${String(err)})` };
 	}

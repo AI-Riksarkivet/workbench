@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import type { Locator, Page } from '@playwright/test';
-import { expect, test, callsOf, person, signIn } from './session';
+import { expect, test, callsOf, person, signIn, wait } from './session';
 import { storeReading } from './readings';
 import { EDGE } from './ports';
 import { dockGroups, footer, openMore, shown, toolbar } from './panel';
@@ -908,15 +908,6 @@ async function cleanUp(
 /** How long after a dataset's page opens it asks for its tables' latest versions the first time
  *  (`#lib/dock/newer-versions.svelte.ts`). */
 const FIRST_CHECK_MS = 5_000;
-
-/** Let the page's clock run `ms` (its timers firing in turn) while its wall clock stays the spec's own: a DPoP proof
- *  names the page's time, which the services refuse more than a minute from theirs (`e2e/dpop.ts`). */
-async function wait(page: Page, ms: number): Promise<void> {
-	for (let left = ms; left > 0; left -= 10_000) {
-		await page.clock.fastForward(Math.min(10_000, left));
-		await page.clock.setSystemTime(Date.now());
-	}
-}
 
 /** Hold every check of newer versions the page makes until the returned function is called: one made in between,
  *  whenever the page's own clock, running at the spec's speed, made it, answers what the spec did before the call. */

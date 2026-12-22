@@ -104,6 +104,7 @@ const DOORS: readonly (readonly [RegExp, Named])[] = [
 		{ name: (at) => `A node’s rows of ${table(at)}`, shownIn: 'Rows' },
 	],
 	[/^\/api\/datasets\/[^/]+\/schema$/, { name: 'Schema', shownIn: 'Schema', about: METADATA }],
+	[/^\/api\/datasets\/[^/]+\/check$/, { name: 'Check of keys and references', shownIn: 'Schema' }],
 	[
 		/^\/api\/datasets\/[^/]+\/descriptor$/,
 		{

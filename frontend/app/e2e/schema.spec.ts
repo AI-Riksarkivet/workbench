@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
-import { expect, person, signIn, test } from './session';
+import { expect, person, signIn, test, wait } from './session';
+import { EDGE } from './ports';
 import { READ_TIME, dockGroups, footer, shown, toolbar } from './panel';
 import { rail } from './rail';
 import type { DatasetSchema } from '../src/lib/api/datasets.api.ts';
@@ -260,4 +261,124 @@ test('a stamped dataset’s description is read beside its tables, each role lit
 	// Read, a role is no control; who may change it is said in the annotator's words.
 	await expect(pane.locator('[data-role]').getByRole('button')).toHaveCount(0);
 	await expect(pane.getByTestId('describe-refusal')).toContainText('only someone who may write');
+});
+
+const CHECKED = /\/api\/viewer\/api\/datasets\/[^/]+\/check(\?|$)/;
+
+test('a check runs when it is asked for, marks each column it found at fault, and opens the rows it counted', async ({
+	page,
+	context,
+}) => {
+	const who = person('Ada');
+	await signIn(context, who);
+	const asked: string[] = [];
+	// The page's clock is the spec's to move: it asks for newer versions two minutes on.
+	await page.clock.install();
+	page.on('request', (req) => CHECKED.test(req.url()) && asked.push(req.url()));
+	await page.goto(`${LETTERS}?panel=schema&max=schema`);
+	await expect(card(page, 'documents')).toBeVisible();
+	const press = toolbar(page, 'Schema').getByRole('button', { name: 'Check', exact: true });
+	await expect(press).toBeVisible();
+	expect(asked).toEqual([]);
+
+	await press.click();
+	const report = page.getByRole('region', { name: 'Check', exact: true });
+	await expect(report.getByTestId('check-summary')).toHaveText(
+		'Faults in 2 of 3 keys and references, from part of the rows',
+	);
+	await expect(
+		page.getByRole('region', { name: 'Status' }).getByRole('button', { name: /^Last read:/ }),
+	).toHaveAccessibleName(/^Last read: Check of keys and references, /);
+	// It is made of the versions the page reads, and names a sample as one.
+	expect(new URL(asked[0]!).searchParams.getAll('at').length).toBe(2);
+	const reference = report.locator('[data-finding="doc_id → documents.doc_id"]');
+	await expect(reference).toContainText('6 rows name 1 value that is not in documents');
+	await expect(reference).toContainText('Counted in a sample: 13,369,344 of 40,000,000 rows');
+	await expect(report.getByRole('list', { name: 'No fault found' })).toContainText(
+		'chunks doc_id, chunk_id',
+	);
+	// Beside the columns: on the card, and in the list.
+	await expect(card(page, 'documents').locator('[data-schema-field="doc_id"]')).toContainText(
+		'1 row has no doc_id',
+	);
+	await toolbar(page, 'Schema').getByRole('button', { name: 'List', exact: true }).click();
+	await expect(list(page).getByRole('columnheader', { name: 'Check' })).toBeVisible();
+	await expect(list(page)).toContainText('1 key is held by more than one row, 2 rows in all');
+
+	// A finding's rows are the table's, filtered to it, with the report still beside them.
+	const rows = page.waitForRequest((req) => new URL(req.url()).searchParams.has('filter'));
+	await report
+		.getByRole('button', { name: /^Show the rows of documents: 1 row has no doc_id/ })
+		.click();
+	expect(
+		new URL((await rows).url()).searchParams.getAll('filter').map((f) => JSON.parse(f)),
+	).toEqual([{ column: 'doc_id', op: 'is_null' }]);
+	await expect(toolbar(page, 'Schema')).toContainText('doc_id is null');
+	await report.getByRole('button', { name: 'Show the rows of documents: letter-002' }).click();
+	await expect(toolbar(page, 'Schema')).toContainText('doc_id is “letter-002”');
+	await toolbar(page, 'Schema').getByRole('button', { name: 'Schema', exact: true }).click();
+
+	// Once the page reads a table at another version, the report says it is of an older one, and marks nothing.
+	await page.request.post(
+		`${EDGE}/api/viewer/__write?${new URLSearchParams({ sub: who.sub, dataset: 'lake~acme$letters', table: 'documents', version: '9', made: '0' })}`,
+	);
+	await wait(page, 120_000);
+	await page
+		.getByRole('region', { name: 'Status' })
+		.getByRole('button', { name: 'Refresh' })
+		.click();
+	await expect(report.getByTestId('check-outdated')).toContainText(
+		'The page reads documents at another version now.',
+	);
+	await expect(list(page).getByRole('columnheader', { name: 'Check' })).toHaveCount(0);
+});
+
+test('a check of a plain table lists its empty keys in Rows, says why one could not run, and is stopped by its reader', async ({
+	page,
+	context,
+	consoleGuard,
+}) => {
+	const who = person('Barbara');
+	await signIn(context, who);
+	await page.goto(`${SURVEY}?panel=schema`);
+	let release = (): void => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	await page.route(CHECKED, async (route) => {
+		await held;
+		await route.fallback().catch(() => undefined);
+	});
+	// The palette offers it too, beside what else the page does.
+	await expect(card(page, 'observations')).toBeVisible();
+	await page.keyboard.press('Control+k');
+	await page.getByRole('option', { name: 'Check its keys and references' }).click();
+	const report = page.getByRole('region', { name: 'Check', exact: true });
+	await expect(report.getByRole('status')).toContainText('Reading the keys and references…');
+	await report.getByRole('button', { name: 'Stop' }).click();
+	await expect(report.getByRole('status')).toHaveCount(0);
+	release();
+	await page.unroute(CHECKED);
+
+	consoleGuard.allowRefusal(
+		503,
+		CHECKED,
+		'the spec has the viewer refuse a check while its slot is taken',
+	);
+	const refusal = {
+		status: 503,
+		contentType: 'application/problem+json',
+		body: JSON.stringify({
+			title: 'Service Unavailable',
+			status: 503,
+			detail: 'all 1 sort or filter build slots are busy',
+		}),
+	};
+	await page.route(CHECKED, (route) => route.fulfill(refusal));
+	await report.getByRole('button', { name: 'Check', exact: true }).click();
+	await expect(report.getByRole('alert')).toContainText('build slots are busy');
+	await page.unroute(CHECKED);
+
+	await report.getByRole('button', { name: 'Check again' }).click();
+	await report.getByRole('button', { name: /2 rows have no n$/ }).click();
+	await expect(page.getByRole('region', { name: 'Rows' }).first()).toContainText('n is null');
+	await expect(page).toHaveURL(/where=n\.is_null/);
 });

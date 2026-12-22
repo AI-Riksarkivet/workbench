@@ -227,3 +227,12 @@ export async function animationFrames(page: Page, n: number): Promise<void> {
 		n,
 	);
 }
+
+/** Let the page's clock run `ms` (its timers firing in turn) while its wall clock stays the spec's own: a DPoP proof
+ *  names the page's time, which the services refuse more than a minute from theirs (`e2e/dpop.ts`). */
+export async function wait(page: Page, ms: number): Promise<void> {
+	for (let left = ms; left > 0; left -= 10_000) {
+		await page.clock.fastForward(Math.min(10_000, left));
+		await page.clock.setSystemTime(Date.now());
+	}
+}

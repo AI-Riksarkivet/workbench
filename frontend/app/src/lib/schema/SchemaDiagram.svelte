@@ -24,6 +24,7 @@
 		opens,
 		marked = null,
 		picking = null,
+		faults = null,
 	}: {
 		schema: Pick<DatasetSchema, 'connections'>;
 		diagram: Diagram;
@@ -34,6 +35,8 @@
 		opens: (table: string) => string;
 		marked?: Lit | null;
 		picking?: Picking | null;
+		/** What the last check found at fault, by `<table>.<column>`. */
+		faults?: ReadonlyMap<string, readonly string[]> | null;
 	} = $props();
 
 	/** What the reader points at: a table, or one connection. */
@@ -160,6 +163,7 @@
 						on={marked?.on.some((place) => place.table === name) ?? lit.has(name)}
 						could={marked?.could ?? []}
 						{picking}
+						{faults}
 						unfolded={unfolded.has(name)}
 						onfold={() => onfold(name)}
 						onopen={() => onopen(name)}

@@ -162,6 +162,7 @@ def test_each_door_of_a_described_dataset_names_the_tables_it_read(tmp_path: Pat
             "graph": (ask("graph/subgraph"), graph),
             "graph search": (ask("graph/search", q="harbour"), graph),
             "neighbours": (ask("neighbours", key=key), items),
+            "check": (client.get(f"/api/datasets/{dataset}/check"), items | graph),
             "history": (client.get(f"/api/datasets/{dataset}/history", params={"table": "chunks"}), {"chunks"}),
         }
         newer = client.get(f"/api/datasets/{dataset}/versions")
