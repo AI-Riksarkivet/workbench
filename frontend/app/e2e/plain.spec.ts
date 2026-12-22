@@ -632,6 +632,34 @@ test('a reader who may not write the tables is told why, and offered no form', a
 	await expect(editor(page)).toHaveCount(0);
 });
 
+test('a saved description whose record cannot be read again is never shown as answers left empty', async ({
+	page,
+	context,
+	consoleGuard,
+}) => {
+	consoleGuard.allowRefusal(
+		503,
+		/\/descriptors\//,
+		'the annotator answers no read of the record after the save',
+	);
+	await signIn(context, person('Hedda'));
+	await page.goto(FILMS);
+	const dialog = await describeFrom(page);
+	await answerFilms(dialog);
+	await page.route('**/descriptors/*', (route) =>
+		route.request().method() === 'GET'
+			? route.fulfill({ status: 503, json: { detail: 'the annotator is busy' } })
+			: route.fallback(),
+	);
+	await dialog.getByRole('button', { name: 'Save description' }).click();
+
+	await expect(dialog).toBeHidden();
+	await expect(statusBar(page)).toContainText('could not be read again (the annotator is busy)');
+	const pane = page.getByRole('region', { name: 'Description', exact: true });
+	await expect(pane.getByRole('alert')).toContainText('the annotator is busy');
+	await expect(role(pane, 'search.key_fields')).toHaveCount(0);
+});
+
 test('a person’s description is edited from its answers, the page follows it at once, and it is cleared back to a plain table', async ({
 	page,
 	context,
@@ -643,9 +671,18 @@ test('a person’s description is edited from its answers, the page follows it a
 	await dialog.getByRole('button', { name: 'Save description' }).click();
 	await expect(dialog).toBeHidden();
 	// The chunks are the items, and the films' atlas is over the chunks: the Atlas is fed.
-	const atlas = async (): Promise<Locator> =>
-		(await datasetMenu(page)).getByRole('menuitem', { name: /^Atlas/ });
-	await expect(await atlas()).not.toHaveAttribute('aria-disabled', 'true');
+	const atlas = page.getByRole('menu').getByRole('menuitem', { name: /^Atlas/ });
+	/** The menu's Atlas as the saved description leaves it: the page is drawn afresh after a save, which closes a menu
+	 *  opened before it. */
+	const atlasIs = (judge: () => Promise<void>): Promise<void> =>
+		expect(async () => {
+			await page.keyboard.press('Escape');
+			await datasetMenu(page);
+			await judge();
+		}).toPass();
+	await atlasIs(() =>
+		expect(atlas).not.toHaveAttribute('aria-disabled', 'true', { timeout: 1000 }),
+	);
 	await page.keyboard.press('Escape');
 
 	await expect(statusBar(page)).toContainText('Described by a person');
@@ -663,11 +700,13 @@ test('a person’s description is edited from its answers, the page follows it a
 	await key.getByRole('checkbox', { name: 'chunk_id' }).click();
 	await dialog.getByRole('button', { name: 'Save description' }).click();
 	await expect(dialog).toBeHidden();
-	const closed = await atlas();
-	await expect(closed).toHaveAttribute('aria-disabled', 'true');
-	await expect(closed).toHaveAccessibleDescription(
-		'this dataset declares no atlas projection for the table in view',
+	await atlasIs(() =>
+		expect(atlas).toHaveAccessibleDescription(
+			'this dataset declares no atlas projection for the table in view',
+			{ timeout: 1000 },
+		),
 	);
+	await expect(atlas).toHaveAttribute('aria-disabled', 'true');
 	await page.keyboard.press('Escape');
 
 	const pane = page.getByRole('region', { name: 'Description', exact: true });

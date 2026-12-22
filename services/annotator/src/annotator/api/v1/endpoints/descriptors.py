@@ -23,8 +23,10 @@ would never be.
 
 from __future__ import annotations
 
+import contextvars
 import json
 from collections.abc import Set as AbstractSet
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Final
@@ -63,6 +65,10 @@ router = APIRouter(prefix="/descriptors", tags=["descriptors"], dependencies=REC
 MAX_ANSWERS_BYTES: Final = 64 * 1024
 #: What the lakehouse names the permission to write a table's data (`docs/rask/catalog-openapi.json`, MyPermissionsResponse).
 CAN_WRITE_DATA: Final = "can_write_data"
+#: How many tables one check asks the lakehouse about at once, as a check of their versions does
+#: (`workbench.lancekit.registry.VERSIONS_FAN_OUT`): one at a time, seven tables took 2.3 to 5.7 s on the development
+#: estate, of the 8 s the app waits for an answer.
+PERMISSIONS_FAN_OUT: Final = 4
 
 DatasetPath = Annotated[str, Path(min_length=1, max_length=512)]
 
@@ -91,30 +97,36 @@ def _lakehouse_refuses(source: RaskSource, caller: LakehouseCaller, tables: dict
     save is refused 503 rather than decided on a check that did not run."""
     if source.uri is None or caller.token is None:
         raise ServiceUnavailableError("the lakehouse cannot be asked who may write its tables")
-    headers = {"Authorization": f"Bearer {caller.token()}"}
-    refused: list[str] = []
-    with httpx.Client(follow_redirects=False) as http:
-        for table, table_id in tables.items():
-            identifier = quote(source.delimiter.join(table_id), safe="")
-            try:
-                answer = request_within(
-                    http,
-                    "POST",
-                    f"{source.uri.rstrip('/')}/management/v1/table/{identifier}/access/my-permissions",
-                    seconds=CALL_TIMEOUT_S,
-                    params={"delimiter": source.delimiter},
-                    headers=headers,
-                )
-            except httpx.HTTPError as exc:
-                raise ServiceUnavailableError("the lakehouse did not answer who may write its tables") from exc
-            if answer.status_code in (401, 403, 404):
-                refused.append(table)
-                continue
-            if answer.status_code != 200:
-                raise ServiceUnavailableError(f"the lakehouse answered {answer.status_code} when asked who may write {table!r}")
-            if answer.json().get("permissions", {}).get(CAN_WRITE_DATA) is not True:
-                refused.append(table)
-    return refused
+    uri, headers = source.uri.rstrip("/"), {"Authorization": f"Bearer {caller.token()}"}
+
+    def refuses(http: httpx.Client, table: str, table_id: list[str]) -> bool:
+        identifier = quote(source.delimiter.join(table_id), safe="")
+        try:
+            answer = request_within(
+                http,
+                "POST",
+                f"{uri}/management/v1/table/{identifier}/access/my-permissions",
+                seconds=CALL_TIMEOUT_S,
+                params={"delimiter": source.delimiter},
+                headers=headers,
+            )
+        except httpx.HTTPError as exc:
+            raise ServiceUnavailableError("the lakehouse did not answer who may write its tables") from exc
+        if answer.status_code in (401, 403, 404):
+            return True
+        if answer.status_code != 200:
+            raise ServiceUnavailableError(f"the lakehouse answered {answer.status_code} when asked who may write {table!r}")
+        return answer.json().get("permissions", {}).get(CAN_WRITE_DATA) is not True
+
+    # Each ask keeps the request's own context (its trace). The first failure ends the check: an ask not started is
+    # cancelled, one under way is waited for, so nothing of the check outlives it.
+    with httpx.Client(follow_redirects=False) as http, ThreadPoolExecutor(max_workers=PERMISSIONS_FAN_OUT, thread_name_prefix="permissions-ask") as asks:
+        asked = {table: asks.submit(contextvars.copy_context().run, refuses, http, table, table_id) for table, table_id in tables.items()}
+        try:
+            return [table for table, answer in asked.items() if answer.result()]
+        except BaseException:
+            asks.shutdown(wait=False, cancel_futures=True)
+            raise
 
 
 async def workbench_lets_describe(authz: Authorizer, source: RaskSource | NamespaceSource | TablesSource, subject: str) -> bool:

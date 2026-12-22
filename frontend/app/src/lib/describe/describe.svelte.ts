@@ -19,6 +19,7 @@ import {
 import { datasetView } from '#lib/api/explore.api.ts';
 import { versionsOf } from '#lib/api/reading.ts';
 import { dockControl } from '#lib/dock/dock-control.svelte.ts';
+import { failureText } from '#lib/failure.ts';
 
 class Describing {
 	/** The dataset whose description the Schema panel shows beside its tables, or null. */
@@ -103,10 +104,9 @@ class Describing {
 			const facts = datasetFacts(dataset).current;
 			if (facts?.stamped) await datasetView(dataset, versionsOf(facts)).refresh();
 		} catch (err) {
-			const why = err instanceof Error ? err.message : String(err);
 			this.#problem = {
 				dataset,
-				text: `The change landed, but the dataset could not be read again (${why}): reload the page.`,
+				text: `The change landed, but the dataset could not be read again (${failureText(err)}): reload the page.`,
 			};
 		}
 		await invalidateAll();

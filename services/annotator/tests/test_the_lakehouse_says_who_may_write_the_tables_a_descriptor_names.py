@@ -8,7 +8,8 @@ The lakehouse is a third party, answered by a strict respx router: every call is
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Iterator
+import threading
+from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -24,7 +25,7 @@ from pydantic import SecretStr
 from annotator.api import security
 from annotator.api.security import authenticate, current_subject, get_authorizer
 from annotator.api.v1.endpoints import descriptors
-from annotator.api.v1.endpoints.descriptors import require_write
+from annotator.api.v1.endpoints.descriptors import require_write, writable
 from annotator.core.config import AnnotatorSettings, get_annotator_settings
 from annotator.state.store import AnnotatorStore
 from tests.films import write_films
@@ -81,6 +82,28 @@ async def test_a_lakehouse_that_does_not_answer_refuses_the_save_as_unavailable(
 
         with pytest.raises(ServiceUnavailableError):
             await require_write(None, LAKEHOUSE, TABLES, PERSON, PERSON.subject)
+
+
+@pytest.mark.asyncio
+async def test_the_tables_are_asked_about_together_and_each_answer_stays_its_own() -> None:
+    # Each ask is answered only once every other has arrived, so asking one at a time breaks the barrier.
+    tables = {name: ["acme", "films", name] for name in ("chunks", "documents", "topics", "frames")}
+    arrived = threading.Barrier(len(tables), timeout=10)
+
+    def answered(write: bool) -> Callable[[httpx.Request], httpx.Response]:
+        def answer(request: httpx.Request) -> httpx.Response:
+            arrived.wait()
+            return _may(write)
+
+        return answer
+
+    with lakehouse_router(assert_all_called=True) as lakehouse:
+        for name in tables:
+            lakehouse.post(_door(name), params={"delimiter": "$"}).mock(side_effect=answered(name != "topics"))
+
+        may = await writable(None, LAKEHOUSE, tables, PERSON, PERSON.subject)
+
+    assert may.tables == {"chunks": True, "documents": True, "topics": False, "frames": True}
 
 
 class _Hiding(lance.namespace.DirectoryNamespace):

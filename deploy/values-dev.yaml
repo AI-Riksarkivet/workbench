@@ -38,6 +38,9 @@ sources:
     # Its items may be sent to a project and labelled; the work stays in the annotator's own Postgres until a publish.
     annotatable: true
     readers:
+      # Its administrator (alice) may describe the demo's datasets, their stamps overridden (docs/DEPLOY.md § Who may
+      # describe a dataset); its two people are named below too.
+      orgs: [acme]
       people:
         - dex~08a8684b-db88-4b73-90a9-3cd1661f5466 # alice
         - dex~1b6e2f5a-7c4d-4e9b-9f1a-2d3c4b5a6e7f # bob

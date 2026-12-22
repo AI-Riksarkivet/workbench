@@ -96,7 +96,11 @@
 	const suggestion = $derived(suggestionRead?.current ?? null);
 	/** Whether the reader may set the description, as the annotator answers it, and the record a person set. */
 	const standingRead = $derived(descriptorStanding(dataset));
-	const standing = $derived(standingRead.current ?? null);
+	/** None while its latest read failed, so a record saved since is never drawn as the one before it. Editing keeps what it
+	 *  began from. */
+	const standing = $derived(
+		editing || standingRead.error === undefined ? (standingRead.current ?? null) : null,
+	);
 	const form = $derived(
 		suggestion && standing
 			? describeForm(
