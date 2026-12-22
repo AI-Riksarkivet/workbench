@@ -24,7 +24,7 @@ _DESCRIPTOR = {"identity": {"key_fields": ["doc_id"]}, "search": {"row_table": "
 _ROWS = pa.table({"doc_id": ["a"]}, schema=pa.schema([("doc_id", pa.string())], metadata={b"lance_media.descriptor": json.dumps(_DESCRIPTOR).encode()}))
 
 
-def test_a_refused_caller_is_not_served_what_another_caller_cached(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_a_refused_caller_is_not_served_what_another_caller_cached(tmp_path: Path) -> None:
     # Already expired, so no open is reused and every request asks the catalog again.
     expired = {"expires_at_millis": str(int(time.time() * 1000))}
     catalog = VendingCatalog(write_table(tmp_path, ["wh", "ns", "chunks"], _ROWS).uri, {"caller-a": expired, "caller-b": expired})

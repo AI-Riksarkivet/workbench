@@ -5,12 +5,12 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, cast
 
+from search.services.encoders.embedding import EmbeddingClient, VLLMEmbeddingClient
+from search.services.encoders.reranker import VLLMReranker
 from workbench.exceptions import ServiceUnavailableError
 
 
 if TYPE_CHECKING:
-    from search.services.encoders.embedding import EmbeddingClient
-    from search.services.encoders.reranker import VLLMReranker
     from workbench.media.state import AppState
 
 logger = logging.getLogger(__name__)
@@ -26,8 +26,6 @@ def ensure_embedder(state: AppState) -> EmbeddingClient:
         # Only this function fills the slot, which the shared state types by its ``close`` alone.
         return cast("EmbeddingClient", state.embedder)
     try:
-        from search.services.encoders.embedding import VLLMEmbeddingClient
-
         embedder = VLLMEmbeddingClient(state.settings.embed_url)
         state.embedder = embedder
         return embedder
@@ -46,8 +44,6 @@ def ensure_reranker(state: AppState) -> VLLMReranker:
         # Only this function fills the slot, which the shared state types by its ``close`` alone.
         return cast("VLLMReranker", state.reranker)
     try:
-        from search.services.encoders.reranker import VLLMReranker
-
         reranker = VLLMReranker(state.settings.rerank_url)
         state.reranker = reranker
         return reranker

@@ -320,12 +320,11 @@ class _Sound:
 
     def _placed(self, frame: av.AudioFrame, start: int) -> int:
         """The sample the first decoded ``frame`` begins at, by its own time."""
-        stream = self._stream
-        if frame.pts is None or stream.time_base is None:
+        if frame.pts is None:
             if start > 0:
                 raise ValueError("the sound's frames carry no time, so a stretch of it cannot be found")
             return 0
-        return min(max(0, round(float(frame.pts * stream.time_base) * self.sample_rate)), MAX_SECONDS * self.sample_rate)
+        return min(max(0, round(float(frame.pts * self._stream.time_base) * self.sample_rate)), MAX_SECONDS * self.sample_rate)
 
     def _silence(self, start: int, until: int) -> Iterator[tuple[np.ndarray, int]]:
         """Silence from sample ``start`` to ``until``, in parts, since sound may be stamped hours in."""
@@ -346,7 +345,7 @@ class _Sound:
         """
         stream, rate = self._stream, self.sample_rate
         max_samples = MAX_SECONDS * rate
-        if start > 0 and stream.time_base is not None:
+        if start > 0:
             target = max(0.0, start / rate - _PREROLL_SECONDS)
             self._container.seek(int(target / stream.time_base), stream=stream, backward=True, any_frame=False)
         planar = av.AudioResampler(format="fltp", layout=stream.codec_context.layout, rate=rate)

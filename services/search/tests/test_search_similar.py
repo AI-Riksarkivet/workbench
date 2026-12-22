@@ -6,6 +6,7 @@ from typing import Any
 
 import pyarrow as pa
 import pytest
+from pydantic import ValidationError as PydanticValidationError
 
 from search.services.similar import (
     SimilarSpec,
@@ -121,7 +122,7 @@ def test_only_the_seed_is_dropped_not_every_row_sharing_a_document() -> None:
 
 
 def test_n_is_capped_so_one_call_cannot_ask_for_the_corpus() -> None:
-    with pytest.raises(Exception):  # noqa: B017, PT011 - pydantic's own error type is not the point
+    with pytest.raises(PydanticValidationError):
         SimilarSpec(key="d1/2/3", n=100_000)
 
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, NoReturn
 
 import pyarrow as pa
 import pytest
@@ -73,11 +73,15 @@ def hit(dataset: str, doc: str, score: float = 0.0) -> dict[str, Any]:
     return {"_dataset": dataset, "_table": "default", "doc_id": doc, "_score": score}
 
 
+def _no_model() -> NoReturn:
+    pytest.fail("the replaced search asked for a model client")
+
+
 def fan(corpora: list[str], **kw: Any) -> list[dict[str, Any]]:
     # `_install` replaces all that is read from the state but its kept answers.
     state: Any = SimpleNamespace(answers=Answers(0))
     request: Any = _Request()
-    fused = router_mod._fused_search(state, corpora, request, _spec(kw.pop("n", 10)), None, None, ANONYMOUS_CALLER, None)
+    fused = router_mod._fused_search(state, corpora, request, _spec(kw.pop("n", 10)), _no_model, _no_model, ANONYMOUS_CALLER, None)
     assert not isinstance(fused, Response)
     return fused.rows.to_pylist()
 

@@ -7,13 +7,17 @@ declare finds nothing.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
 import httpx
 import pyarrow as pa
+from lancedb.query import LanceQueryBuilder, MatchQuery, PhraseQuery
+from lancedb.rerankers import LinearCombinationReranker, RRFReranker
 from pydantic import BaseModel, ConfigDict
 
 from search.services.encoders.base import Deadline
+from search.services.encoders.reranker import VLLMReranker
 from search.services.filters import build_where_clause
 from search.services.frames import frame_fts_search, frame_search
 from search.services.fuse import reciprocal_rank_fusion
@@ -28,10 +32,9 @@ from workbench.lancekit.read_summary import columns_read, scan, unmeasured
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    import numpy as np
 
     from search.services.encoders.embedding import EmbeddingClient
-    from search.services.encoders.reranker import VLLMReranker
     from workbench.lancekit.descriptor import FtsBinding, VectorBinding
     from workbench.lancekit.registry import DatasetHandle
 
@@ -46,7 +49,7 @@ class SearchContext(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     target: SearchTarget
-    get_reranker: Any  # Callable[[], VLLMReranker]
+    get_reranker: Callable[[], VLLMReranker]
     spec: SearchSpec
     where: str | None
     #: What the cross-encoder scores hits against: ``q`` and ``q_vec`` together.
@@ -80,7 +83,7 @@ def _maybe_rerank(ctx: SearchContext, hits: pa.Table) -> pa.Table:
         raise ServiceUnavailableError("rerank service unavailable") from e
 
 
-def _lancedb(query: Any, target: SearchTarget) -> pa.Table:
+def _lancedb(query: LanceQueryBuilder, target: SearchTarget) -> pa.Table:
     """The hits of a lancedb query, which reports no bytes read (`workbench.lancekit.read_summary`)."""
     unmeasured()
     columns_read(target.payload_columns)
@@ -99,7 +102,7 @@ def _fts_binding(target: SearchTarget) -> FtsBinding:
     return fts
 
 
-def _query_vec(ctx: SearchContext, binding: VectorBinding) -> Any | None:
+def _query_vec(ctx: SearchContext, binding: VectorBinding) -> np.ndarray | None:
     """The query's vector for one space, or ``None`` where neither text nor a picture can search it.
 
     Text and pictures are embedded in one space, so a query with only one of them searches the other's columns too. A space
@@ -112,7 +115,7 @@ def _query_vec(ctx: SearchContext, binding: VectorBinding) -> Any | None:
     return None
 
 
-def _vector_leg(ctx: SearchContext, binding: VectorBinding, vec: Any, *, n: int) -> pa.Table:
+def _vector_leg(ctx: SearchContext, binding: VectorBinding, vec: np.ndarray, *, n: int) -> pa.Table:
     """The hits nearest ``vec`` in one space, ranked on the row table or on the frames that join to it."""
     target = ctx.target
     if binding.table == target.row_table_name:
@@ -138,8 +141,6 @@ def _vector_leg(ctx: SearchContext, binding: VectorBinding, vec: Any, *, n: int)
 
 def _search_fts(ctx: SearchContext) -> pa.Table:
     """Rank rows by keyword, as a phrase or with the misspellings ``fuzziness`` allows."""
-    from lancedb.query import MatchQuery, PhraseQuery
-
     spec = ctx.spec
     fts = _fts_binding(ctx.target)
     if spec.phrase:
@@ -222,9 +223,6 @@ def _search_hybrid(ctx: SearchContext) -> pa.Table:
     if binding is None:
         raise ValidationError("text embeddings are not built for this dataset")
     try:
-        from lancedb.query import MatchQuery, PhraseQuery
-        from lancedb.rerankers import LinearCombinationReranker, RRFReranker
-
         fusion = LinearCombinationReranker(weight=spec.weight) if spec.weight is not None else RRFReranker()
         if spec.phrase:
             fts_query = PhraseQuery(spec.q, fts.column)
@@ -274,8 +272,6 @@ def _search_all(ctx: SearchContext) -> pa.Table:
     target = ctx.target
     rankings: list[pa.Table] = []
     attempted = 0
-    from lancedb.query import MatchQuery
-
     fts = target.fts
     if spec.q and fts is not None and fts.table == target.row_table_name:
         attempted += 1

@@ -13,7 +13,7 @@ import io
 import math
 import time
 from collections.abc import Buffer, Callable
-from typing import Final
+from typing import Final, override
 
 import av
 import numpy as np
@@ -52,18 +52,23 @@ class BoundedReader(io.RawIOBase):
         self.read_bytes = 0
         self.exhausted = False
 
+    @override
     def readable(self) -> bool:
         return True
 
+    @override
     def seekable(self) -> bool:
         return True
 
+    @override
     def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
         return self._source.seek(offset, whence)
 
+    @override
     def tell(self) -> int:
         return self._source.tell()
 
+    @override
     def readinto(self, buffer: Buffer, /) -> int:
         room = self._limit - self.read_bytes
         if room <= 0:
@@ -143,7 +148,7 @@ def duration_of(container: InputContainer, stream: AudioStream | None) -> float:
     from_zero = container.format.name in _STATES_ITS_END
     start = container.start_time / 1_000_000 if container.start_time is not None and not from_zero else 0.0
     whole = start + container.duration / 1_000_000 if container.duration is not None else 0.0
-    if stream is None or stream.duration is None or stream.time_base is None:
+    if stream is None or stream.duration is None:
         return max(whole, 0.0)
     begins = float(stream.start_time * stream.time_base) if stream.start_time is not None and not from_zero else 0.0
     return max(whole, begins + float(stream.duration * stream.time_base), 0.0)
@@ -239,7 +244,7 @@ def peaks_of(source: io.RawIOBase | io.BufferedIOBase, *, check: Callable[[], No
             Only the first frame's time places the sound. Chromium 159 plays sound that starts 2 s in from ``currentTime`` 2, but
             plays sound stamped after a gap straight after what came before the gap, so no later frame's time is read.
             """
-            if first.pts is None or stream.time_base is None:
+            if first.pts is None:
                 return True
             missing = min(round(float(first.pts * stream.time_base) * sample_rate), max_samples) - taken
             while missing > 0:

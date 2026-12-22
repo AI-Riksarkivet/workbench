@@ -12,12 +12,14 @@ import pyarrow as pa
 import pytest
 
 from search.core.config import SearchSettings
+from search.services.answer_keys import search_key
 from search.services.filters import extract_filters
 from search.services.spec import SearchSpec
 from search.services.target import resolve_target
 from tests.media_catalog import lake, lakehouse_dir, write_table
 from workbench.exceptions import ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
+from workbench.lancekit.answers import AnswerKey
 from workbench.lancekit.descriptor import DatasetDescriptor
 from workbench.lancekit.registry import DatasetHandle, DatasetRegistry
 
@@ -151,7 +153,8 @@ def test_an_UNKNOWN_table_is_refused_and_names_what_IS_declared(tmp_path: Path) 
 
     message = str(caught.value)
     assert "ghost" in message
-    assert "pages" in message and "lines" in message
+    assert "pages" in message
+    assert "lines" in message
 
 
 def test_a_corpus_with_NO_search_block_still_says_so(tmp_path: Path) -> None:
@@ -191,9 +194,7 @@ def _as_handle(fake: _CacheHandle) -> DatasetHandle:
     return cast("DatasetHandle", fake)
 
 
-def cache_key(handle: Any, spec: SearchSpec, filters: Any, image: Any) -> Any:
-    from search.services.answer_keys import search_key
-
+def cache_key(handle: DatasetHandle, spec: SearchSpec, filters: dict[str, str] | None, image: bytes | None) -> AnswerKey | None:
     return search_key(_SETTINGS, handle, spec, filters, image)
 
 

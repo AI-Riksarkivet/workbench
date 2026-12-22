@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from typing import TYPE_CHECKING, Any, cast
+from collections.abc import Callable, Iterator
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 import pyarrow as pa
 import pytest
@@ -35,13 +35,13 @@ class _Raises:
     def __init__(self, exc: Exception) -> None:
         self._exc = exc
 
-    def __getattr__(self, _name: str) -> Any:  # noqa: ANN401 — a stand-in for any builder method
+    def __getattr__(self, _name: str) -> Callable[..., _Raises]:
         def _chain(*_a: object, **_k: object) -> _Raises:
             return self
 
         return _chain
 
-    def to_arrow(self) -> Any:  # noqa: ANN401 — never returns
+    def to_arrow(self) -> NoReturn:
         raise self._exc
 
     to_table = to_arrow
@@ -125,15 +125,9 @@ def _browse_args() -> dict[str, Any]:
     }
 
 
-def _outage_propagates(call: Any) -> None:  # noqa: ANN401 — any zero-arg callable under test
-    try:
+def _outage_propagates(call: Callable[[], object]) -> None:
+    with pytest.raises(OSError, match="connection reset"):
         call()
-    except ValidationError as exc:
-        pytest.fail(f"an object-store outage was reported to the caller as HTTP 400 {str(exc)!r} — the operator sees a client error, not an outage")
-    except OSError as exc:
-        assert "connection reset" in str(exc)
-        return
-    pytest.fail("the outage was swallowed entirely — the call returned normally")
 
 
 class TestVectorSearch:
@@ -211,7 +205,7 @@ class TestFrameJoin:
 
 
 class TestSeedLookup:
-    def _seed(self, exc: Exception) -> Any:  # noqa: ANN401 — never returns
+    def _seed(self, exc: Exception) -> object:
         return similar.seed_vector(_Table(exc, ["v"]), where="doc_id = 'a'", column="v")
 
     def test_an_outage_is_not_a_400(self) -> None:

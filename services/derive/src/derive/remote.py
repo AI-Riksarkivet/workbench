@@ -9,7 +9,7 @@ from __future__ import annotations
 import io
 import re
 from collections.abc import Buffer
-from typing import Final
+from typing import Final, override
 
 import httpx
 from pydantic import BaseModel
@@ -53,20 +53,25 @@ class RemoteCell(io.RawIOBase):
         self._at = 0
         self.size = self._range(0, 0).size
 
+    @override
     def readable(self) -> bool:
         return True
 
+    @override
     def seekable(self) -> bool:
         return True
 
+    @override
     def tell(self) -> int:
         return self._at
 
+    @override
     def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
         base = {io.SEEK_SET: 0, io.SEEK_CUR: self._at, io.SEEK_END: self.size}[whence]
         self._at = max(0, base + offset)
         return self._at
 
+    @override
     def readinto(self, buffer: Buffer, /) -> int:
         view = memoryview(buffer).cast("B")
         if self._at >= self.size or not len(view):

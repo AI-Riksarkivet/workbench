@@ -6,6 +6,7 @@ import io
 import math
 import struct
 import wave
+from typing import override
 
 import av
 import numpy as np
@@ -84,6 +85,7 @@ class _Counted(io.BytesIO):
 
     read_bytes = 0
 
+    @override
     def read(self, size: int | None = -1, /) -> bytes:
         data = super().read(size)
         self.read_bytes += len(data)

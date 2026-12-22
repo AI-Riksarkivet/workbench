@@ -43,7 +43,7 @@ def stand_in(tmp_path: Path) -> Iterator[str]:
     for attempt in range(3):
         port = free_port()
         log = tmp_path / f"stand-in-{attempt}.log"
-        process = subprocess.Popen(  # noqa: S603 - argv is the interpreter and a module of this repository
+        process = subprocess.Popen(
             [sys.executable, "-m", "annotator.model_endpoint.stand_in"],
             cwd=ROOT,
             env={**os.environ, "MODEL_STAND_IN_HOST": "127.0.0.1", "MODEL_STAND_IN_PORT": str(port)},

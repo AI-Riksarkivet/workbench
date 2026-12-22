@@ -23,6 +23,8 @@ _MAX_JOIN_KEYS = 300
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    import numpy as np
+
     from search.services.target import SearchTarget
 
 logger = logging.getLogger(__name__)
@@ -51,7 +53,7 @@ def _ranked_or_fallback(rank: Callable[..., pa.Table], *, scoped: bool) -> pa.Ta
 def frame_search(
     frame_tbl: Any,
     target: SearchTarget,
-    vec: Any,
+    vec: np.ndarray | None,
     *,
     column: str,
     n: int,

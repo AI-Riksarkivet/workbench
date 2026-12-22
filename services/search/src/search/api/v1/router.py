@@ -4,7 +4,8 @@ A dataset's filters are parameters named after the fields its searched table dec
 """
 
 import logging
-from typing import Annotated, Any
+from collections.abc import Callable
+from typing import Annotated
 
 import pyarrow as pa
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
@@ -17,6 +18,8 @@ from search.api.security import READS_DATASET, CallerDep, FanOut
 from search.core.rate_limit import SEARCH_LIMIT, SEARCH_SCOPE, limiter
 from search.services.answer_keys import search_key, searched_tables
 from search.services.encoders.base import Deadline
+from search.services.encoders.embedding import EmbeddingClient
+from search.services.encoders.reranker import VLLMReranker
 from search.services.filters import extract_filters, search_in_words
 from search.services.fuse import reciprocal_rank_fusion
 from search.services.postprocess import postprocess_hits
@@ -70,8 +73,8 @@ def _cached_search(
     spec: SearchSpec,
     filters: dict[str, str],
     image_bytes: bytes | None,
-    get_embedder: Any,
-    get_reranker: Any,
+    get_embedder: Callable[[], EmbeddingClient],
+    get_reranker: Callable[[], VLLMReranker],
     key: AnswerKey | None,
 ) -> pa.Table:
     """The search's hits, kept under ``key`` or searched now. It blocks."""
@@ -145,8 +148,8 @@ def _search_rows(
     caller: LakehouseCaller,
     request: Request,
     state: AppState,
-    get_embedder: Any,
-    get_reranker: Any,
+    get_embedder: Callable[[], EmbeddingClient],
+    get_reranker: Callable[[], VLLMReranker],
     corpus: list[str] | None,
     at: list[str] | None,
     spec: SearchSpec,
@@ -173,8 +176,8 @@ def _fused_search(
     corpora: list[str],
     request: Request,
     spec: SearchSpec,
-    get_embedder: Any,
-    get_reranker: Any,
+    get_embedder: Callable[[], EmbeddingClient],
+    get_reranker: Callable[[], VLLMReranker],
     caller: LakehouseCaller,
     if_none_match: str | None,
 ) -> _Hits | Response:
@@ -289,7 +292,7 @@ async def search_post(
     return arrow_answer(await run_in_threadpool(_hits), headers=UNKEPT)
 
 
-def _run_similar(state: AppState, spec: SimilarSpec, handle: DatasetHandle, table: str | None) -> pa.Table:
+def _run_similar(spec: SimilarSpec, handle: DatasetHandle, table: str | None) -> pa.Table:
     """The hits nearest the seed row's own vector, without the seed. It blocks."""
     target = resolve_target(handle, table)
 
@@ -352,7 +355,7 @@ async def search_similar(
             tagged_key = moment_free(answer_key, spec.where)
         if (unchanged := not_modified(tagged_key, if_none_match)) is not None:
             return unchanged
-        rows = state.answers.get_or_build(tagged_key, lambda: compacted(_run_similar(state, spec, handle, table)), table_bytes)
+        rows = state.answers.get_or_build(tagged_key, lambda: compacted(_run_similar(spec, handle, table)), table_bytes)
         return _Hits(rows=rows, key=tagged_key)
 
     hits = await run_in_threadpool(_similar)

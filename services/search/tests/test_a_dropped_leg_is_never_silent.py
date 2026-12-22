@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +36,7 @@ class _Builder:
         self._exc = exc
         self._rows = rows
 
-    def __getattr__(self, _name: str) -> Any:  # noqa: ANN401 — a stand-in for any builder method
+    def __getattr__(self, _name: str) -> Callable[..., _Builder]:
         def _chain(*_a: object, **_k: object) -> _Builder:
             return self
 
