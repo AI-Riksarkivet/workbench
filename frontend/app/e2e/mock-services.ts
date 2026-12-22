@@ -1614,12 +1614,14 @@ function rowInFull(
 }
 
 /** Search hits: the chunk rows without their caption, which the search's projection leaves out. */
-function searchStream(hits: Chunk[]): Uint8Array {
+function searchStream(hits: Chunk[], found: { dataset: string } | null = null): Uint8Array {
 	return answerBytes(
 		chunkTable(
 			hits.map((hit, i) => {
 				const { caption: _caption, ...row } = chunkRow(hit, 1 / (i + 1));
-				return row;
+				// The search service names on each hit its dataset and its declared SEARCH, never a table
+				// (`search.services.postprocess`); the viewer's rows by their id name neither.
+				return found ? { ...row, _dataset: found.dataset, _table: 'default' } : row;
 			}),
 		),
 	);
@@ -3045,7 +3047,8 @@ Bun.serve({
 			}
 			ok(200);
 			// Several rows of one document: its chunks.
-			if (q === 'repeated') return arrow(searchStream(CHUNKS.slice(0, 3)));
+			const found = { dataset: url.searchParams.get('dataset') ?? '' };
+			if (q === 'repeated') return arrow(searchStream(CHUNKS.slice(0, 3), found));
 			const n = Number(url.searchParams.get('n') ?? 30);
 			const topic = url.searchParams.get('topic');
 			// The one predicate shape the filter builder writes over the one filterable column.
@@ -3066,6 +3069,7 @@ Bun.serve({
 					)
 						.filter(kept)
 						.slice(0, n),
+					found,
 				),
 			);
 		}

@@ -54,8 +54,11 @@ class Neighbours {
 
 	/** Why `item` has no neighbours to ask for, or null: only the rows of the dataset's default search are compared. */
 	refused(item: Hit): string | null {
-		const searched = activeView().descriptor.declared.search?.row_table ?? null;
-		const table = typeof item['_table'] === 'string' ? item['_table'] : activeTable();
+		const view = activeView();
+		const searched = view.defaultSearchTable?.row_table ?? null;
+		// A hit names the search that found it, not a table (`search.services.postprocess`).
+		const search = typeof item['_table'] === 'string' ? item['_table'] : activeTable();
+		const table = view.searchTable(search)?.row_table ?? null;
 		return table === null || searched === null || table === searched
 			? null
 			: `Only the rows of ${searched} are compared, and this one is a row of ${table}.`;
