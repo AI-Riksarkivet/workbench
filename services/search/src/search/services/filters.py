@@ -9,7 +9,9 @@ the deliberate exception — user SQL ANDed in verbatim.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from typing import Final
 
+from search.services.spec import SearchMode, SearchSpec
 from workbench.lancekit.capability_tables import TOPIC_FILTER
 from workbench.lancekit.predicate import eq
 
@@ -26,6 +28,24 @@ def extract_filters(params: Mapping[str, str], filterable: Sequence[str]) -> dic
         if value:
             out[field] = value
     return out
+
+
+#: How each composite and usual mode finds its hits, in words; any other is a vector space by the name it is declared under.
+_BY: Final = {
+    SearchMode.FTS.value: "by keyword",
+    SearchMode.SEMANTIC.value: "by meaning",
+    SearchMode.HYBRID.value: "by keyword and meaning",
+    SearchMode.ALL.value: "every way there is",
+}
+
+
+def search_in_words(spec: SearchSpec, filters: Mapping[str, str]) -> list[str]:
+    """What a search asks, a phrase each (`workbench.lancekit.read_summary.asked`)."""
+    words = [f"“{spec.q or spec.q_vec}” {_BY.get(spec.mode, f'by {spec.mode}')}"] if spec.q or spec.q_vec else []
+    words += [f"{field} is {value}" for field, value in filters.items()]
+    if spec.where and spec.where.strip():
+        words.append(f"where {spec.where.strip()}")
+    return [*words, "reranked" if spec.rerank else "", f"the best {spec.n}"]
 
 
 def build_where_clause(

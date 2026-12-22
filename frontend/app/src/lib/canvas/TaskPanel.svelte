@@ -28,8 +28,10 @@
 	import SendBackDialog from '#lib/projects/SendBackDialog.svelte';
 	import { SETTLES_PROPOSALS, submittable, unsettledProposals } from './classes.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
-	import { panelState, REVIEW_KEYS } from './task-panel.ts';
-	import { keyIsNotTheCanvas } from './walk-keys.ts';
+	import { panelState } from './task-panel.ts';
+	import { ANNOTATION_KEYS, REVIEW_KEYS } from './canvas-keys.ts';
+	import { ariaKeys, pressed } from '#lib/shell/shortcuts.svelte.ts';
+	import { keyIsTaken } from '#lib/shell/key-owner.ts';
 
 	let {
 		controller,
@@ -159,9 +161,9 @@
 	/** A reviewer's verdict by key, from anywhere on the page but a field: Shift+A accepts, Shift+F accepts with the
 	 *  fixes made here, Shift+R opens the note that sends it back. Only what the panel offers. */
 	function onKeydown(e: KeyboardEvent): void {
-		if (panel.mode !== 'reviewing' || !e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
-		if (keyIsNotTheCanvas(e)) return;
-		const event = REVIEW_KEYS[e.key.toLowerCase()];
+		if (panel.mode !== 'reviewing') return;
+		if (keyIsTaken(e)) return;
+		const event = Object.entries(REVIEW_KEYS).find(([, key]) => pressed(e, key))?.[0];
 		if (!event || !panel.actions.includes(event) || noteOpen) return;
 		e.preventDefault();
 		if (heldBack(event)) {
@@ -301,7 +303,7 @@
 				size="sm"
 				variant="outline"
 				class="flex-1"
-				aria-keyshortcuts="Alt+A"
+				aria-keyshortcuts={ariaKeys(ANNOTATION_KEYS.keepAll)}
 				title="Keep every proposal on this item as yours (Alt+A)"
 				data-testid="keep-all-proposals"
 				onclick={() => controller.keepAllProposals()}
@@ -312,7 +314,7 @@
 				size="sm"
 				variant="outline"
 				class="flex-1"
-				aria-keyshortcuts="Alt+R"
+				aria-keyshortcuts={ariaKeys(ANNOTATION_KEYS.removeAll)}
 				title="Remove every proposal from this item (Alt+R)"
 				data-testid="remove-all-proposals"
 				onclick={() => controller.removeAllProposals()}

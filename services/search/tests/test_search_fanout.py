@@ -20,6 +20,7 @@ from fastapi import Response
 
 from search.api.v1 import router as router_mod
 from search.services.fuse import RRF_SCORE
+from search.services.spec import SearchSpec
 from workbench.exceptions import ValidationError
 from workbench.governed.deps import ANONYMOUS_CALLER
 from workbench.lancekit.answers import Answers
@@ -73,8 +74,8 @@ class _Request:
     query_params: dict[str, str] = {}
 
 
-def _spec(n: int = 10) -> Any:
-    return type("Spec", (), {"q": "vasa", "q_vec": "", "n": n, "table": None, "dataset": None})()
+def _spec(n: int = 10) -> SearchSpec:
+    return SearchSpec(q="vasa", n=n)
 
 
 def hit(dataset: str, doc: str, score: float = 0.0) -> dict[str, Any]:

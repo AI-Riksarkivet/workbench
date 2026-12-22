@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict
 
 from workbench.exceptions import NotFoundError
 from workbench.lancekit.keys import FRAME_INDEX_COLUMN, chunk_key_filter, validate_doc_key
+from workbench.lancekit.read_summary import scan
 from workbench.lancekit.registry import DatasetHandle, table_dataset
 
 
@@ -74,7 +75,7 @@ def frame_row(handle: DatasetHandle, doc_id: str, keys: tuple[int, ...], frame_i
     # the identity fields in SQL and selecting frame_idx here sidesteps it; a
     # chunk has only a handful of frames, so the extra rows are negligible.
     columns = [FRAME_INDEX_COLUMN] + ([mime_column] if mime_column else [])
-    keyed = ds.to_table(columns=columns, filter=chunk_key_filter(declared, doc_id, keys), with_row_id=True)
+    keyed = scan(ds, columns=columns, filter=chunk_key_filter(declared, doc_id, keys), with_row_id=True)
     row = next(
         (i for i in range(keyed.num_rows) if keyed.column(FRAME_INDEX_COLUMN)[i].as_py() == int(frame_idx)),
         None,

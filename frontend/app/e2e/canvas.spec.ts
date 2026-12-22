@@ -309,10 +309,9 @@ test('every tool is chosen from the keyboard, by its hotkey and by its focused b
 	expect(ring).toMatchObject({ z: '10', inset: ['0px', '0px', '0px', '0px'] });
 
 	await page.keyboard.press('?');
-	const help = page.getByRole('dialog', { name: 'Canvas keys' });
-	await expect(help).toContainText('Space');
+	const help = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+	await expect(help).toContainText('Press at the cursor');
 	await expect(help).toContainText('Rectangle');
-	await expect(help).toContainText('Ctrl+Z');
 });
 
 test('the keyboard’s cursor is drawn while the keyboard drives the canvas, and not on a canvas only a pointer used', async ({

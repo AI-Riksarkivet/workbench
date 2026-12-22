@@ -1,4 +1,6 @@
 <script lang="ts" module>
+	import { STAGE_KEYS } from '../media-keys.ts';
+	import { pressed } from '#lib/shell/shortcuts.svelte.ts';
 	import type { FrameMeter } from '#lib/gpu/frame.ts';
 	import type { ImageView, ViewportBounds } from './ImageView.ts';
 	import type { PictureStage } from './picture.ts';
@@ -296,10 +298,10 @@
 			if (!image.overflows) return;
 			const step = e.shiftKey ? PAN_STEP * 4 : PAN_STEP;
 			image.panBy(arrow[0] * step, arrow[1] * step);
-		} else if (e.key === '+' || e.key === '=') image.zoomIn();
-		else if (e.key === '-' || e.key === '_') image.zoomOut();
-		else if (e.key === '0') image.resetView();
-		else if (e.key === '1') image.actualSize();
+		} else if (pressed(e, STAGE_KEYS.zoomIn)) image.zoomIn();
+		else if (pressed(e, STAGE_KEYS.zoomOut)) image.zoomOut();
+		else if (pressed(e, STAGE_KEYS.fit)) image.resetView();
+		else if (pressed(e, STAGE_KEYS.actual)) image.actualSize();
 		else return;
 		e.preventDefault();
 		e.stopPropagation();

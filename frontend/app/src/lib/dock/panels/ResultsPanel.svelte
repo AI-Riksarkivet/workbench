@@ -9,7 +9,7 @@
 	 */
 	import { CELL, HEAD_CELL, rowLook, TABLE } from '#lib/dock/table-look.ts';
 	import DownloadCsv from '#lib/dock/DownloadCsv.svelte';
-	import { csvName } from '#lib/csv.ts';
+	import { csvName, download } from '#lib/csv.ts';
 	import Facts from '#lib/explore/components/facts.svelte';
 	import ListSkeleton from '#lib/explore/components/list-skeleton.svelte';
 	import { HitTableView } from '#lib/explore/hit-table.svelte.ts';
@@ -19,6 +19,7 @@
 	import SendAction from '#lib/explore/components/send-action.svelte';
 	import { nothingListed } from '#lib/explore/pane-capabilities.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
+	import { pageActions } from '#lib/shell/page-actions.svelte.ts';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
 	import { counted, range, selectionListed, type FooterFields } from '#lib/dock/panel-footer.ts';
 	import FilterChip from '#lib/dock/FilterChip.svelte';
@@ -26,6 +27,7 @@
 	import { itemName } from '#lib/item-name.ts';
 	import { namesByKey, selectionKeys, SEND_TASK_CAP } from '#lib/explore/send.ts';
 	import {
+		Download,
 		ChevronLeft,
 		ChevronRight,
 		LayoutGrid,
@@ -300,6 +302,23 @@
 	/** The columns that hold a picture or a button and no value to write. */
 	const DRAWN = ['play', 'thumbnail'];
 	/** What Results lists as a file: the rows as they stand on the panel, under the columns its table shows. */
+	$effect(() =>
+		pageActions.offer(() => [
+			{
+				key: 'csv',
+				title: 'Download CSV',
+				icon: Download,
+				unavailable:
+					(browsingDocuments ? docs.length : listedHits.length) === 0
+						? 'no row is listed'
+						: undefined,
+				run: () => {
+					const { name, text } = csv();
+					download(document, name, text);
+				},
+			},
+		]),
+	);
 	function csv(): { name: string; text: string } {
 		const columns: ListedColumn[] = browsingDocuments
 			? DOC_COLUMNS.filter((c) => docTableCols.includes(c.key)).map((c) => ({ ...c, text: c.get }))

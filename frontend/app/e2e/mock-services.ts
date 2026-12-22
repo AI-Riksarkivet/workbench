@@ -79,6 +79,7 @@ import { annotationsDoor, assistDoor } from './mock-annotations';
 import { viewsDoor } from './mock-views';
 import { schemaAnswer, type SchemaOf } from './mock-schema';
 import { png } from './png';
+import { saying } from './read-summary';
 import {
 	FILMS_ID,
 	FILMS_TABLES,
@@ -1671,6 +1672,15 @@ const arrow = (bytes: Uint8Array, headers: Record<string, string> = {}): Respons
 		headers: { 'content-type': 'application/vnd.apache.arrow.stream', ...headers },
 	});
 
+/** A service whose every answer says what it read, as the viewer's and search's do (`read-summary.ts`). */
+const serving = ({
+	port,
+	fetch,
+}: {
+	port: number;
+	fetch: (req: Request) => Promise<Response>;
+}): unknown => Bun.serve({ port, fetch: async (req) => saying(req, await fetch(req)) });
+
 /** A recorded answer served as the kind it was recorded as: an Arrow stream, or JSON. */
 const recordedAnswer = (answer: Recorded): Response =>
 	'arrow' in answer
@@ -1721,7 +1731,7 @@ function goneOf(sub: string, dataset: string, url: URL): Response | null {
 
 // ── the viewer ─────────────────────────────────────────────────────────────────────────────────
 
-Bun.serve({
+serving({
 	port: MOCK_VIEWER_PORT,
 	async fetch(req) {
 		const url = new URL(req.url);
@@ -3121,7 +3131,7 @@ Bun.serve({
 
 // ── search ──────────────────────────────────────────────────────────────────────────────────────
 
-Bun.serve({
+serving({
 	port: MOCK_SEARCH_PORT,
 	async fetch(req) {
 		const url = new URL(req.url);

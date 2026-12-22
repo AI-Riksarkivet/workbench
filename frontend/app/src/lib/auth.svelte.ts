@@ -48,6 +48,7 @@ import type { DPoPState, OidcMetadata, UserManagerSettings } from 'oidc-client-t
 import * as v from 'valibot';
 import { readConfig, setCanvasSettings } from './config.ts';
 import { ENDED, setSigner, type Signer } from './api/client.ts';
+import { readLog } from './api/read-log.svelte.ts';
 import { setServices } from './api/services.ts';
 import { forgetDescriptorRevisions } from './api/descriptor-revision.ts';
 import { store } from '@workbench/explorer-api/store';
@@ -121,6 +122,8 @@ function dropTokens(): void {
 	// So was every answer the page's store holds: it lives in this page's memory only, and goes with the session. A view
 	// still on screen keeps what it shows (a canvas its unsaved edits) until it reads again.
 	store.clear();
+	// And what it asked for (`./api/read-log.svelte.ts`).
+	readLog.clear();
 }
 
 /** Hold `fresh` as this tab's session. */

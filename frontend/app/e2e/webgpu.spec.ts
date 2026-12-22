@@ -377,10 +377,10 @@ test('the atlas, the graph, the time strip and the picture draw at their windowâ
 			.poll(() => backingRatio(stripCanvas), { message: 'the time strip at 2' })
 			.toBeCloseTo(2, 2);
 		await expect.poll(() => backingRatio(stage), { message: 'the picture at 2' }).toBeCloseTo(2, 2);
-		expect(await atlas.boundingBox()).toMatchObject({
-			width: cssBefore.width,
-			height: cssBefore.height,
-		});
+		// The window arrives at its old size in device pixels, half as wide here, and is then given its own again.
+		await expect
+			.poll(() => atlas.boundingBox(), { message: 'the atlas at the size it had' })
+			.toMatchObject({ width: cssBefore.width, height: cssBefore.height });
 		await expect
 			.poll(async () => Math.abs((await spans()) - before), {
 				message: 'how far the share the points span moved',

@@ -15,6 +15,8 @@
 	 */
 	import { tick } from 'svelte';
 	import { Button } from '@ui-kit/core/button';
+	import { History, RefreshCw } from '@lucide/svelte';
+	import { pageActions } from '#lib/shell/page-actions.svelte.ts';
 	import StatusSegment from '#lib/shell/status-segment.svelte';
 	import { statusBar } from '#lib/shell/status-bar.svelte.ts';
 	import type { DatasetFacts } from '#lib/api/datasets.api.ts';
@@ -24,6 +26,10 @@
 	import { versionGone, type GoneVersion } from '#lib/api/version-gone.svelte.ts';
 	import { NewerVersions, type LatestTables } from './newer-versions.svelte.ts';
 	import { pageRefresh } from './page-refresh.svelte.ts';
+	import { readLog } from '#lib/api/read-log.svelte.ts';
+	import { lastRead, listReads, type Listed } from '#lib/read-list/list.ts';
+	import { dockControl } from './dock-control.svelte.ts';
+	import { readTime } from './panel-footer.ts';
 	import { asOfText, goneText, newerTables, newerText, tablesText } from './status.ts';
 	import TablesAndVersions from './TablesAndVersions.svelte';
 
@@ -64,6 +70,35 @@
 		document.querySelector<HTMLElement>('[data-status-segment="tables"]')?.focus();
 	}
 
+	$effect(() =>
+		pageActions.offer(() => {
+			const behind =
+				facts.as_of != null ||
+				newerTables(facts.tables, versions.latest ?? {}).length > 0 ||
+				versionGone.of(dataset, readingOf(facts)) !== null;
+			return [
+				{
+					key: 'refresh',
+					title: facts.as_of ? 'Back to the latest versions' : 'Refresh to the newest versions',
+					icon: RefreshCw,
+					unavailable: pageRefresh.refreshing
+						? 'the page is being refreshed'
+						: behind
+							? undefined
+							: 'no newer version of a table is known',
+					run: () => void refresh(),
+				},
+				{
+					key: 'check',
+					title: 'Check for newer versions',
+					icon: History,
+					unavailable: versions.checking ? 'a check is under way' : undefined,
+					run: () => void versions.checkNow(),
+				},
+			];
+		}),
+	);
+
 	/** Who hands the shell its part: this instance (`#lib/shell/shown.svelte.ts`). */
 	const owner = {};
 
@@ -77,7 +112,18 @@
 		/** Whether the check of newer versions is in flight. */
 		checking: boolean;
 		failure: string | null;
+		/** The last read that ended, once the page has stopped reading. */
+		read: Listed | null;
 	}
+
+	/** The last read, told once the reads around it have ended, so the bar does not flicker through a page's opening. */
+	let settled = $state.raw<Listed | null>(null);
+	$effect(() => {
+		const reads = readLog.reads.filter((r) => r.dataset === null || r.dataset === dataset);
+		if (reads.some((r) => r.state === 'running')) return;
+		const timer = setTimeout(() => (settled = lastRead(listReads(reads))), 250);
+		return () => clearTimeout(timer);
+	});
 
 	$effect(() =>
 		statusBar.show(owner, bar, {
@@ -87,6 +133,7 @@
 			refreshing: pageRefresh.refreshing,
 			checking: versions.checking,
 			failure,
+			read: settled,
 		} satisfies Said),
 	);
 </script>
@@ -158,5 +205,27 @@
 				onclick={() => void refresh()}>{said.refreshing ? 'Refreshing…' : 'Refresh'}</Button
 			>
 		</StatusSegment>
+	{/if}
+	{#if said.read}
+		{@const last = said.read}
+		{@const took = readTime(last.ms ?? 0)}
+		{@const cut = last.cut.length > 0}
+		<!-- Shown to the eye alone as it changes: the bar's region is polite, and every read said aloud would talk over the
+		     reader. Its name says the whole when it is reached. -->
+		<span class="ml-auto flex h-full" aria-live="off">
+			<StatusSegment
+				tone={last.state === 'failed' ? 'destructive' : cut ? 'warning' : null}
+				segment="reads"
+				label="Last read: {last.door.name}, {last.state === 'failed' ? 'failed' : took}{cut
+					? ', cut by a bound'
+					: ''}. Open the Reads panel"
+				onpress={() => dockControl.focus('reads')}
+			>
+				<span class="text-foreground">{last.door.name}</span>
+				<span class="tabular-nums"
+					>{last.state === 'failed' ? 'failed' : took}{cut ? ', cut' : ''}</span
+				>
+			</StatusSegment>
+		</span>
 	{/if}
 {/snippet}

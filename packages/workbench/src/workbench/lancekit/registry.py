@@ -59,6 +59,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
 from workbench.descriptors import DescriptorStore, PersonDescriptor, PostgresDescriptors
 from workbench.exceptions import DomainError, ForbiddenError, NotFoundError, ServiceUnavailableError, UnauthorizedError
 from workbench.governed.token_exchange import LakehouseCaller
+from workbench.lancekit import read_summary
 from workbench.lancekit.absence import reads_as_absent
 from workbench.lancekit.catalog import CALL_THREADS, CALL_TIMEOUT_S, bounded, translate_catalog_errors
 from workbench.lancekit.confined import OutsideDeclaredBase, OutsideDeclaredLocations
@@ -445,6 +446,7 @@ class DatasetHandle(BaseModel):
         """
         ds = self._latest(table)
         self.sync_table_info(table, ds)
+        read_summary.opened(self.qualified_table(table), int(ds.version))
         return ds
 
     def latest_versions(self, *, fresh_within: float = 0.0) -> LatestVersions:
@@ -583,6 +585,7 @@ class DatasetHandle(BaseModel):
                 held, pinned = entry.checked, entry.table
                 checked = self._latest_or_none(key, held)
                 if checked is not None and _same_version(checked, held):
+                    read_summary.opened(self.qualified_table(table), int(held.version))
                     return pinned, held
                 if checked is not None:
                     require_bases_declared(checked, self.source, table)
@@ -590,6 +593,7 @@ class DatasetHandle(BaseModel):
                     opened = bounded(lambda: connection.open_table(table, namespace_path=self.namespace, version=version))
                     # The credential the reuse reads on is the first open's, so its vend still bounds the entry's life.
                     self._keep(key, _Opened(table=opened, until=entry.until, checked=checked, identity=entry.identity, generation=generation))
+                    read_summary.opened(self.qualified_table(table), version)
                     return opened, checked
             identity = self.table_identity(table)
             opened = bounded(lambda: connection.open_table(table, namespace_path=self.namespace))
@@ -601,6 +605,7 @@ class DatasetHandle(BaseModel):
             require_bases_declared(checked, self.source, table)
         until = reusable_until(checked.initial_storage_options, clock=self.clock)
         self._keep(key, _Opened(table=opened, until=until, checked=checked, identity=identity, generation=generation))
+        read_summary.opened(self.qualified_table(table), int(checked.version))
         return opened, checked
 
     def at(self, read_at: ReadAt) -> PinnedHandle:
@@ -640,7 +645,7 @@ class DatasetHandle(BaseModel):
             if (kept := self._infos_at.get((table, at))) is not None:
                 self._infos_at.move_to_end((table, at))
                 return kept
-        info = info_at(pinned.dataset(table), table)
+        info = info_at(pinned.at_its_version(table), table)
         with self._opened_lock:
             _keep_bounded(self._infos_at, (table, at), info)
         return info
@@ -843,6 +848,12 @@ class PinnedHandle(DatasetHandle):
             VersionGoneError: The read names no version of it, or that version is gone.
             ForbiddenError: That version registers a storage base outside the source.
         """
+        ds = self.at_its_version(table)
+        read_summary.opened(self.qualified_table(table), int(ds.version))
+        return ds
+
+    def at_its_version(self, table: str) -> lance.LanceDataset:
+        """:meth:`dataset` for the read's own facts, which are no answer's: no summary names it."""
         if (mine := self._mine.get(table)) is not None:
             return mine
         at = self.version_of(table)

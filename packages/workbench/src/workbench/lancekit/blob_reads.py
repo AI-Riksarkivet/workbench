@@ -40,6 +40,7 @@ from pydantic import BaseModel, ConfigDict
 
 from workbench.exceptions import DomainError, NotFoundError
 from workbench.lancekit.confined import OutsideDeclaredMedia, split_location, under
+from workbench.lancekit.read_summary import scan, unmeasured
 from workbench.lancekit.walk import Escapes, Missing, Unreadable, open_file_beneath
 from workbench.sources import media_locations, require_bases_declared
 
@@ -238,7 +239,7 @@ type MediaFile = BlobFile | ExternalMediaFile
 
 def _descriptor(ds: lance.LanceDataset, column: str, row: int) -> _Descriptor | None:
     """The cell's blob descriptor, read without a payload byte; ``None`` for a null cell."""
-    found = ds.to_table(columns=[column], filter=f"_rowid = {int(row)}", limit=1, blob_handling="blobs_descriptions")
+    found = scan(ds, columns=[column], filter=f"_rowid = {int(row)}", limit=1, blob_handling="blobs_descriptions")
     cell = found.column(column)[0].as_py() if found.num_rows else None
     return _Descriptor.model_validate(cell) if isinstance(cell, dict) else None
 
@@ -276,6 +277,7 @@ def _taken(ds: lance.LanceDataset, column: str, row: int, place: _Place | None, 
     """Lance's handle on the cell. For an external object at ``place``, Lance's "not there" is :class:`MediaFileMissing`,
     and ``probe`` reads its first byte first, since a take whose descriptor records the length reads nothing."""
     try:
+        unmeasured()  # A blob is read in ranges, by its reader.
         blob = ds.take_blobs(column, ids=[row])[0]
         if blob is not None and probe:
             blob.read_range(0, 1)

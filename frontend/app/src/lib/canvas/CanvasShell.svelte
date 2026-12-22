@@ -18,8 +18,6 @@
 	import { onMount, untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Kbd } from '@ui-kit/core/kbd';
-	import { Dialog } from '@ui-kit/core/dialog';
 	import { ResizableSplit } from '@ui-kit/core/resizable-split';
 	import { cn } from '@ui-kit/core/utils';
 	import { readItem } from '#lib/api/projects.api.ts';
@@ -32,7 +30,16 @@
 	import ClassificationBar from './ClassificationBar.svelte';
 	import ClassPicker from './ClassPicker.svelte';
 	import TaskPanel from './TaskPanel.svelte';
-	import { REVIEW_KEYS } from './task-panel.ts';
+	import {
+		ANNOTATION_KEYS,
+		CURSOR_KEYS,
+		REVIEW_KEYS,
+		STROKE_KEYS,
+		TEXT_KEYS,
+		WORK_KEYS,
+		canvasShortcuts,
+	} from './canvas-keys.ts';
+	import { pressed as isKey, shortcuts } from '#lib/shell/shortcuts.svelte.ts';
 	import TemporalCanvas from './temporal/TemporalCanvas.svelte';
 	import TextCanvas from './text/TextCanvas.svelte';
 	import TextLane from './text/TextLane.svelte';
@@ -46,8 +53,8 @@
 	import { dropPendingEdits, isEmpty, keepPendingEdits, keptPendingEdits } from './pending.ts';
 	import { canvasSettings } from '#lib/config.ts';
 	import type { StreamPosition } from './task-stream.ts';
-	import { TOOL_DEFS, TOOL_KEYS, gestureOf, isCvTool } from './tool-defs.ts';
-	import { TIME_KEYS, TIME_LETTERS, timeKeyDoes } from './temporal/time-keys.ts';
+	import { TOOL_KEYS, gestureOf, isCvTool } from './tool-defs.ts';
+	import { TIME_LETTERS } from './temporal/time-keys.ts';
 
 	let {
 		task,
@@ -362,7 +369,17 @@
 		}),
 	);
 
-	let helpOpen = $state(false);
+	// The sheet of shortcuts lists the canvas's keys while it is open.
+	$effect(() =>
+		shortcuts.offer(() =>
+			canvasShortcuts({
+				kind: media.kind,
+				text: media.kind === 'text' || lane.length > 0,
+				reviewing: task.state === 'in_review',
+				tools: controller,
+			}),
+		),
+	);
 
 	// ── the keyboard's cursor, in image space ──
 	let cursor = $state<{ x: number; y: number } | null>(null);
@@ -437,7 +454,7 @@
 			if (pressed) interaction.pointerAt('move', next.x, next.y);
 			return;
 		}
-		if (e.key === ' ') {
+		if (isKey(e, CURSOR_KEYS.press)) {
 			e.preventDefault();
 			e.stopPropagation();
 			if (!cursor || gesture === 'view') return;
@@ -454,20 +471,20 @@
 			}
 			return;
 		}
-		if (e.key === 'Escape' && pressed) {
+		if (isKey(e, STROKE_KEYS.cancel) && pressed) {
 			// Cancel the held gesture: the tool's own Escape drops it, a press still a click picks nothing, and the press is
 			// let go.
 			controller.ctx?.interaction.giveUpClick();
 			pressed = false;
 			return;
 		}
-		if (e.key === '+' || e.key === '=') {
+		if (isKey(e, CURSOR_KEYS.zoomIn)) {
 			e.stopPropagation();
 			controller.zoomIn();
-		} else if (e.key === '-') {
+		} else if (isKey(e, CURSOR_KEYS.zoomOut)) {
 			e.stopPropagation();
 			controller.zoomOut();
-		} else if (e.key === '0') {
+		} else if (isKey(e, CURSOR_KEYS.fit)) {
 			e.stopPropagation();
 			controller.resetView();
 		}
@@ -504,17 +521,19 @@
 	function onKeydown(e: KeyboardEvent): void {
 		const el = e.target as HTMLElement | null;
 		// Escape lets go of text selected in a line too, so no later class key makes a span of it.
-		if (e.key === 'Escape') {
+		if (isKey(e, ANNOTATION_KEYS.letGo)) {
 			controller.textSelection = null;
 			window.getSelection()?.removeAllRanges();
 		}
 		// Ctrl+S saves from anywhere on the page, a transcription being typed included; every other key in a field is
 		// the field's (its own undo, its letters).
-		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+		if (isKey(e, WORK_KEYS.save)) {
 			e.preventDefault();
 			void controller.save();
 			return;
 		}
+		// Nothing under the open sheet of shortcuts acts on a key read there.
+		if (shortcuts.open) return;
 		if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
 		// An open list's keys are its own (its arrows, the letters that pick an option); a closed select's, and a switch's
 		// between a few choices, only the arrows, so B draws a box right after a grouping was picked.
@@ -522,38 +541,28 @@
 		if (e.key.startsWith('Arrow') && el?.closest('[role="combobox"], [role="radiogroup"]')) return;
 		const k = e.key.toLowerCase();
 		// Shift+A, Shift+F and Shift+R judge the whole item (the side panel's review keys, `REVIEW_KEYS`), not one annotation.
-		if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && REVIEW_KEYS[k]) return;
+		if (Object.values(REVIEW_KEYS).some((key) => isKey(e, key))) return;
 		// Alt+A and Alt+R keep and remove every proposal of the item, A's and R's own verdict made on all of them at once.
 		// Read from the physical key, so they hold where Alt makes a letter of its own (macOS) and on any layout.
-		if (
-			e.altKey &&
-			!e.shiftKey &&
-			!e.ctrlKey &&
-			!e.metaKey &&
-			(e.code === 'KeyA' || e.code === 'KeyR')
-		) {
+		if (!e.shiftKey && isKey(e, ANNOTATION_KEYS.keepAll)) {
 			e.preventDefault();
-			if (e.code === 'KeyA') controller.keepAllProposals();
-			else controller.removeAllProposals();
+			controller.keepAllProposals();
+			return;
+		}
+		if (!e.shiftKey && isKey(e, ANNOTATION_KEYS.removeAll)) {
+			e.preventDefault();
+			controller.removeAllProposals();
 			return;
 		}
 		if (e.ctrlKey || e.metaKey) {
-			if (k === 'z') {
-				e.preventDefault();
-				if (e.shiftKey) controller.redo();
-				else controller.undo();
-			} else if (k === 'y') {
+			// Redo first: its press is undo's with Shift.
+			if (isKey(e, WORK_KEYS.redo)) {
 				e.preventDefault();
 				controller.redo();
-			} else if (k === 's') {
+			} else if (isKey(e, WORK_KEYS.undo)) {
 				e.preventDefault();
-				void controller.save();
+				controller.undo();
 			}
-			return;
-		}
-		if (e.key === '?') {
-			e.preventDefault();
-			helpOpen = true;
 			return;
 		}
 		// An open class picker takes the keys, even one pressed before its field had the focus.
@@ -566,26 +575,33 @@
 		}
 		// The digits pick a class: the selection's, or the next region's when nothing is selected; C opens the picker on
 		// the selection.
-		if (/^[1-9]$/.test(e.key) && controller.classByKey(e.key)) {
+		if (
+			/^[1-9]$/.test(e.key) &&
+			isKey(e, ANNOTATION_KEYS.classes) &&
+			controller.classByKey(e.key)
+		) {
 			e.preventDefault();
 			return;
 		}
-		if (k === 'c' && controller.selectedIndex !== null) {
+		if (isKey(e, ANNOTATION_KEYS.picker) && controller.selectedIndex !== null) {
 			e.preventDefault();
 			controller.openPicker(controller.selectedIndex, 'relabel');
 			return;
 		}
 		// A selected text span: Alt+←/→ move its end, Alt+Shift+←/→ its start, a character at a time.
 		if (
-			e.altKey &&
-			(e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
+			(isKey(e, TEXT_KEYS.spanStart) || isKey(e, TEXT_KEYS.spanEnd)) &&
 			controller.nudgeSpan(e.shiftKey ? 'start' : 'end', e.key === 'ArrowLeft' ? -1 : 1)
 		) {
 			e.preventDefault();
 			return;
 		}
 		// Text selected in a line: Enter makes a span of it and opens the class picker.
-		if (e.key === 'Enter' && controller.textSelection !== null && controller.readOnly === null) {
+		if (
+			isKey(e, TEXT_KEYS.mark) &&
+			controller.textSelection !== null &&
+			controller.readOnly === null
+		) {
 			const chosen = controller.textSelection;
 			controller.textSelection = null;
 			window.getSelection()?.removeAllRanges();
@@ -623,31 +639,27 @@
 			controller.activeTool !== 'pan';
 		const focusable =
 			el && (el.tagName === 'BUTTON' || el.tagName === 'SELECT' || el.tagName === 'A');
-		if (
-			drawingActive &&
-			!focusable &&
-			(e.key === 'Enter' || e.key === 'Escape' || e.key === 'Backspace')
-		) {
+		if (drawingActive && !focusable && Object.values(STROKE_KEYS).some((key) => isKey(e, key))) {
 			e.preventDefault();
 			controller.forwardToolKey(e.key);
 			return;
 		}
 		if (focusable && (e.key === 'Enter' || e.key === ' ')) return;
-		if (k === 'a' || e.key === 'Enter') {
+		if (isKey(e, ANNOTATION_KEYS.keep)) {
 			controller.acceptAndAdvance('accepted');
-		} else if (k === 'r') {
+		} else if (isKey(e, ANNOTATION_KEYS.reject)) {
 			controller.acceptAndAdvance('rejected');
-		} else if (k === 'j' || e.key === 'ArrowDown') {
+		} else if (isKey(e, ANNOTATION_KEYS.next)) {
 			e.preventDefault();
 			controller.next();
-		} else if (k === 'k' || e.key === 'ArrowUp') {
+		} else if (isKey(e, ANNOTATION_KEYS.previous)) {
 			e.preventDefault();
 			controller.prev();
-		} else if (e.key === 'Delete' || e.key === 'Backspace') {
+		} else if (isKey(e, ANNOTATION_KEYS.remove)) {
 			controller.deleteSelected();
-		} else if (k === 'p') {
+		} else if (isKey(e, ANNOTATION_KEYS.polygon)) {
 			controller.convertToPolygon();
-		} else if (e.key === 'Escape') {
+		} else if (isKey(e, ANNOTATION_KEYS.letGo)) {
 			controller.select(null);
 		}
 	}
@@ -787,15 +799,6 @@
 	</div>
 {/snippet}
 
-<!-- The keys of one line of the list, each way to press it a cap of its own. -->
-{#snippet keys(said: string)}
-	<span class="flex flex-wrap gap-1">
-		{#each said.split(' · ') as one (one)}
-			<Kbd class="text-foreground">{one}</Kbd>
-		{/each}
-	</span>
-{/snippet}
-
 {#snippet taskPanel()}
 	<TaskPanel
 		{controller}
@@ -818,7 +821,7 @@
 		{controller}
 		{exitHref}
 		unreadable={status === 'failed'}
-		onhelp={() => (helpOpen = true)}
+		onhelp={() => (shortcuts.open = true)}
 		kind={media.kind}
 	/>
 
@@ -845,80 +848,3 @@
 		</div>
 	</div>
 </div>
-
-<Dialog.Root bind:open={helpOpen}>
-	<Dialog.Content class="sm:max-w-2xl" data-testid="canvas-keys-help">
-		<Dialog.Title>Canvas keys</Dialog.Title>
-		{#if media.kind === 'audio' || media.kind === 'video'}
-			<p class="text-muted-foreground text-sm" data-testid="keys-rule">
-				On a {media.kind === 'video' ? 'video' : 'recording'} the arrows, Space and + − 0 move in time,
-				wherever the focus is on the item.{media.kind === 'video'
-					? ' The picture zooms and pans with its own buttons, the wheel and the Pan tool.'
-					: ''}
-			</p>
-		{/if}
-		<dl
-			class="grid max-h-[70vh] grid-cols-[auto_1fr] items-baseline gap-x-5 gap-y-2 overflow-y-auto pr-2 text-sm [&>dd]:text-muted-foreground"
-		>
-			{#if media.kind === 'image' || media.kind === 'text'}
-				<dt>{@render keys('←↑↓→')}</dt>
-				<dd>Move the cursor on the canvas (Shift: ten steps); with Pan, move the view</dd>
-				<dt>{@render keys('Space')}</dt>
-				<dd>Press at the cursor: a click tool's click; a drag tool's stroke starts and ends</dd>
-			{/if}
-			<dt>{@render keys('Enter · Esc · ⌫')}</dt>
-			<dd>Finish a polygon · cancel the stroke · undo its last vertex</dd>
-			{#if media.kind === 'image' || media.kind === 'text'}
-				<dt>{@render keys('+ · − · 0')}</dt>
-				<dd>Zoom in · zoom out · fit the picture</dd>
-			{/if}
-			{#each TOOL_DEFS as t (t.tool)}
-				{#if !(media.kind !== 'image' && TIME_LETTERS.has(t.key.toLowerCase()))}
-					<dt>{@render keys(t.key)}</dt>
-					<dd>{t.label}</dd>
-				{/if}
-			{/each}
-			{#if media.kind === 'audio' || media.kind === 'video'}
-				{@const timeKind = media.kind}
-				{#each TIME_KEYS.filter((k) => timeKind === 'video' || !k.video) as k (k.keys)}
-					<dt>{@render keys(k.keys)}</dt>
-					<dd>{timeKeyDoes(k, timeKind)}</dd>
-				{/each}
-			{/if}
-			<dt>{@render keys('1 – 9')}</dt>
-			<dd>
-				Give the selected region the task's first nine classes (nothing selected: the next region's)
-			</dd>
-			{#if media.kind === 'text' || lane.length > 0}
-				<dt>{@render keys('Select text · Enter')}</dt>
-				<dd>
-					Mark the selected text as a span and pick its class; a digit gives it that class at once
-				</dd>
-				<dt>{@render keys('Alt+← → · Alt+Shift+← →')}</dt>
-				<dd>Move the selected span's end · its start</dd>
-				<dt>{@render keys('✎ · Enter · Shift+Enter')}</dt>
-				<dd>Correct a line's text · apply it · a new line in it</dd>
-			{/if}
-			<dt>{@render keys('C')}</dt>
-			<dd>Open the class picker on the selected region</dd>
-			<dt>{@render keys('Del')}</dt>
-			<dd>Delete the selected annotation</dd>
-			<dt>{@render keys('A · R')}</dt>
-			<dd>Accept · reject the selected annotation, and go to the next</dd>
-			<dt>{@render keys('Alt+A · Alt+R')}</dt>
-			<dd>Keep · remove every proposal on the item, as one action</dd>
-			<dt>{@render keys('Shift+A · Shift+F · Shift+R')}</dt>
-			<dd>Reviewing: accept the item · accept it with your fixes · send it back with a note</dd>
-			<dt>{@render keys('Page Up · Page Down')}</dt>
-			<dd>The previous · next item of the walk you are on</dd>
-			<dt>{@render keys('J · K · ↓ ↑')}</dt>
-			<dd>Next · previous annotation</dd>
-			<dt>{@render keys('Ctrl+Z · Ctrl+Shift+Z or Ctrl+Y')}</dt>
-			<dd>Undo · redo</dd>
-			<dt>{@render keys('Ctrl+S')}</dt>
-			<dd>Save</dd>
-			<dt>{@render keys('?')}</dt>
-			<dd>This list</dd>
-		</dl>
-	</Dialog.Content>
-</Dialog.Root>

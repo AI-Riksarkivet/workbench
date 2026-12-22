@@ -27,9 +27,10 @@ import pyarrow as pa
 from pydantic import BaseModel, HttpUrl, ValidationError
 
 from workbench.arrow_answers import dictionary_encoded
-from workbench.derived_media import ANSWER_JSON_BYTES, Peaks, PeaksAsked, Spectrogram, SpectrogramAsked, SpectrogramTile
+from workbench.derived_media import ANSWER_JSON_BYTES, Cut, Peaks, PeaksAsked, Spectrogram, SpectrogramAsked, SpectrogramTile
 from workbench.exceptions import DomainError, ForbiddenError, NotFoundError, ServiceUnavailableError
 from workbench.governed.token_exchange import ServiceToken
+from workbench.lancekit.read_summary import cut
 
 
 #: The longest the viewer waits for `derive`: its decode's deadline and its process's start, then `derive`'s own kill
@@ -61,9 +62,16 @@ class StoppedWaiting(Exception):
     """Every caller left while `derive` decoded; the call was cancelled."""
 
 
+#: The bound that stopped a decode (`workbench.derived_media.Cut`), as an answer names it to a reader
+#: (`workbench.lancekit.read_summary.cut`).
+CUT_WORDS: Final[dict[Cut, str]] = {"bytes": "bytes a decode reads", "length": "length a decode covers", "time": "time a decode takes"}
+
+
 def peaks_table(peaks: Peaks) -> pa.Table:
     """``peaks`` as its answer: one row, the levels a ``binary`` column the browser reads as bytes, the stream's sample
     rate and the samples one bucket spans as whole numbers, ``cut`` a closed text column (`docs/design/data-path.md` §5)."""
+    if peaks.cut is not None:
+        cut(CUT_WORDS[peaks.cut], f"stopped at {peaks.decoded:,.0f} of {peaks.duration:,.0f} s")
     table = pa.table(
         {
             "duration": pa.array([peaks.duration], pa.float64()),

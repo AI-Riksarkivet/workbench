@@ -16,6 +16,7 @@ import pyarrow.compute as pc
 from workbench.arrow_answers import compute, key_of, take_matching
 from workbench.lancekit.descriptor import Declared
 from workbench.lancekit.introspect import TableInfo
+from workbench.lancekit.read_summary import scan
 
 
 #: Documents per ``doc IN (...)`` read: a page of a thousand rows of a thousand documents is two reads, not one list of
@@ -52,7 +53,7 @@ def attach_document_fields(documents: lance.LanceDataset, doc_key: str, fields: 
     read: list[pa.Table] = []
     for start in range(0, len(docs), DOCUMENTS_PER_READ):
         batch = docs.slice(start, DOCUMENTS_PER_READ)
-        read.append(documents.to_table(columns=[doc_key, *fields], filter=pc.field(doc_key).isin(batch)))
+        read.append(scan(documents, columns=[doc_key, *fields], filter=pc.field(doc_key).isin(batch)))
     found = pa.concat_tables(read) if read else documents.schema.empty_table().select([doc_key, *fields])
     matched = take_matching(rows, key_of(rows, [doc_key]), found, key_of(found, [doc_key]))
     for field in fields:

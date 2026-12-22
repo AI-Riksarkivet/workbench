@@ -202,11 +202,11 @@ test('a video’s box becomes a track, listed once by its class and number with 
 	await expect(page.getByTestId('clock-frame')).toHaveText(/^frame \d+$/);
 
 	// On a video the keys help states the rule and lists each key once, with its meaning there.
-	await page.getByRole('button', { name: 'Canvas keys' }).click();
-	const help = page.getByRole('dialog');
-	await expect(help.getByTestId('keys-rule')).toContainText('move in time');
+	await page.getByRole('button', { name: 'Keyboard shortcuts' }).click();
+	const help = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+	await expect(help.getByRole('region', { name: 'The video' })).toContainText('move in time');
 	await expect(help).toContainText('Step a frame back or on');
-	await expect(help).not.toContainText('Move the cursor on the canvas');
+	await expect(help).not.toContainText('Move the cursor, or with Pan the view');
 	await page.keyboard.press('Escape');
 	await expect(help).toBeHidden();
 

@@ -19,6 +19,7 @@
 import * as v from 'valibot';
 import { store, type Entry } from '@workbench/explorer-api/store';
 import type { WriteKey } from '../write-key.svelte.ts';
+import { readLog } from './read-log.svelte.ts';
 import { versionGone } from './version-gone.svelte.ts';
 
 /** Per-request timeout for a read: a hung service must not stack reads. */
@@ -225,7 +226,9 @@ function pause(ms: number, signal: AbortSignal | null | undefined): Promise<void
 	});
 }
 
-/** A read through {@link authorizedFetch}, each send given its own `signal()`, sent again as {@link READ_RETRIES} says. */
+/** A read through {@link authorizedFetch}, each send given its own `signal()`, sent again as {@link READ_RETRIES} says.
+ *  A read of the viewer or search is told to the tab's list of them (`./read-log.svelte.ts`), once however often it was
+ *  sent, and is sent with an id of its own, by which its answer is told from a copy the browser held. */
 async function readFetch(
 	input: string,
 	init: RequestInit,
@@ -233,25 +236,34 @@ async function readFetch(
 	repeatable = false,
 ): Promise<Response> {
 	const asks = repeatable || (init.method ?? 'GET').toUpperCase() === 'GET';
-	let waited = 0;
-	for (let attempt = 0; ; attempt++) {
-		let res: Response | null = null;
-		let wait: number | null = asks ? (GATEWAY_WAITS_MS[attempt] ?? null) : null;
-		const spent = (): boolean =>
-			wait === null || attempt >= READ_RETRIES || waited + wait > READ_RETRY_BUDGET_MS;
-		try {
-			res = await authorizedFetch(input, { ...init, signal: signal() });
-		} catch (err) {
-			// A dropped connection is a TypeError; a read given up on (its timeout, its caller) is not.
-			if (!(err instanceof TypeError) || init.signal?.aborted || spent()) throw err;
+	const logged = readLog.begin(input, (init.method ?? 'GET').toUpperCase());
+	const headers = new Headers(init.headers);
+	if (logged !== null) headers.set('x-request-id', logged.requestId);
+	try {
+		let waited = 0;
+		for (let attempt = 0; ; attempt++) {
+			let res: Response | null = null;
+			let wait: number | null = asks ? (GATEWAY_WAITS_MS[attempt] ?? null) : null;
+			const spent = (): boolean =>
+				wait === null || attempt >= READ_RETRIES || waited + wait > READ_RETRY_BUDGET_MS;
+			try {
+				res = await authorizedFetch(input, { ...init, headers, signal: signal() });
+			} catch (err) {
+				// A dropped connection is a TypeError; a read given up on (its timeout, its caller) is not.
+				if (!(err instanceof TypeError) || init.signal?.aborted || spent()) throw err;
+			}
+			if (res !== null) {
+				wait = retryAfterMs(res) ?? (gatewayAnswered(res) ? wait : null);
+				if (spent()) return logged?.answered(res) ?? res;
+				await res.body?.cancel().catch(() => {});
+			}
+			await pause(wait ?? 0, init.signal);
+			waited += wait ?? 0;
+			logged?.again();
 		}
-		if (res !== null) {
-			wait = retryAfterMs(res) ?? (gatewayAnswered(res) ? wait : null);
-			if (spent()) return res;
-			await res.body?.cancel().catch(() => {});
-		}
-		await pause(wait ?? 0, init.signal);
-		waited += wait ?? 0;
+	} catch (err) {
+		logged?.failed(err);
+		throw err;
 	}
 }
 

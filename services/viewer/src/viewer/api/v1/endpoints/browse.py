@@ -18,7 +18,7 @@ from fastapi import APIRouter, Query, Response
 from viewer.api.security import READS_DATASET, CallerDep
 from viewer.api.v1.endpoints.atlas import finalize_hits, hit_columns, hit_tables, read_hits
 from viewer.api.v1.endpoints.datasets import table_at
-from viewer.api.v1.pagination import PaginationDep, page_of
+from viewer.api.v1.pagination import PaginationDep, page_of, rows_asked
 from viewer.services.plain_rows import ROW_ID, read_row
 from workbench.arrow_answers import arrow_body, with_metadata
 from workbench.exceptions import NotFoundError
@@ -26,6 +26,7 @@ from workbench.lancekit.answers import IfNoneMatch, answer_bytes, keyed_reads
 from workbench.lancekit.keys import doc_of_key, row_key_filter
 from workbench.lancekit.predicate import eq
 from workbench.lancekit.read_at import AtParam
+from workbench.lancekit.read_summary import asked, scan_batches
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.state import dataset_handle
 
@@ -52,6 +53,7 @@ def rows(
     if declared.search is None:
         raise NotFoundError(f"dataset {handle.id!r} declares no row table to list")
     row_table = declared.search.row_table
+    asked(rows_asked(pagination))
     opened, key = keyed_reads(handle, [row_table, *hit_tables(handle)], "browse", pagination.offset, pagination.page_size)
 
     def build() -> bytes:
@@ -95,6 +97,7 @@ def row(
         raise NotFoundError(f"dataset {handle.id!r} declares no table a key names a row of")
     opened, answer = keyed_reads(handle, named, "row-by-key", table, *key)
 
+    asked(f"the row {' / '.join(key)}")
     wanted = [(documents, eq(declared.identity.doc_key, doc_of_key(declared, key)))] if documents is not None else []
     if search is not None:
         wanted.insert(0, (search.row_table, row_key_filter(declared, opened[search.row_table].schema, key)))
@@ -118,7 +121,7 @@ def rowid_of(ds: lance.LanceDataset, where: str) -> int | None:
     ``analyze_plan`` reports all 200 fragments and 1,000,000 rows scanned, 3 MB of the key columns read and none of the
     2 GB text column, in 20.6 ms; stopped at its first batch, 1.9 ms). A scalar index on a key column narrows the scan
     to the fragments it names (one fragment, 15 KB read, with a BTREE on the document key)."""
-    for batch in ds.scanner(columns=[], filter=where, with_row_id=True, limit=1).to_batches():
+    for batch in scan_batches(ds, columns=[], filter=where, with_row_id=True, limit=1):
         if batch.num_rows:
             return int(batch.column(ROW_ID)[0].as_py())
     return None

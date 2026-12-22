@@ -5,7 +5,9 @@
 	// middle-clickable, copyable and restorable by reload — the canvas is URL-driven throughout.
 	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
 	import { goto } from '$app/navigation';
-	import { keyIsNotTheCanvas } from './walk-keys.ts';
+	import { keyIsTaken } from '#lib/shell/key-owner.ts';
+	import { pressed } from '#lib/shell/shortcuts.svelte.ts';
+	import { WALK_KEYS } from './canvas-keys.ts';
 	import { Button } from '@ui-kit/core/button';
 
 	import type { StreamPosition } from './task-stream.ts';
@@ -14,11 +16,12 @@
 		$props();
 
 	/** Page Up and Page Down step to the previous and next item, from anywhere but a control that takes them
-	 *  (`walk-keys.ts`). */
+	 *  (`key-owner.ts`). */
 	function onKeydown(e: KeyboardEvent): void {
-		if ((e.key !== 'PageDown' && e.key !== 'PageUp') || e.defaultPrevented) return;
-		if (keyIsNotTheCanvas(e)) return;
-		const to = e.key === 'PageDown' ? stream.nextHref : stream.prevHref;
+		const on = pressed(e, WALK_KEYS.next);
+		if ((!on && !pressed(e, WALK_KEYS.previous)) || e.defaultPrevented) return;
+		if (keyIsTaken(e)) return;
+		const to = on ? stream.nextHref : stream.prevHref;
 		if (!to) return;
 		e.preventDefault();
 		// oxlint-disable-next-line svelte/no-navigation-without-resolve -- the stream's hrefs are resolved (`linkWith`)

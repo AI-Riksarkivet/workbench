@@ -52,6 +52,7 @@ from workbench.lancekit.introspect import TableAt
 from workbench.lancekit.keys import validate_doc_key
 from workbench.lancekit.predicate import eq
 from workbench.lancekit.read_at import AtParam, VersionAt, VersionGoneError
+from workbench.lancekit.read_summary import scan
 from workbench.lancekit.registry import DatasetHandle, reason_for, table_dataset
 from workbench.media.deps import StateDep
 from workbench.media.frames import frame_row
@@ -158,7 +159,7 @@ def _document_cell(handle: DatasetHandle, item: DocumentItem) -> _Cell:
         column, mime_column, default_mime = binding.thumbnail, binding.thumbnail_mime, "image/jpeg"
     ds = table_dataset(handle, binding.table)
     columns = [mime_column] if mime_column else []
-    found = ds.to_table(columns=columns, filter=eq(declared.identity.doc_key, validate_doc_key(declared, item.doc_id)), with_row_id=True, limit=1)
+    found = scan(ds, columns=columns, filter=eq(declared.identity.doc_key, validate_doc_key(declared, item.doc_id)), with_row_id=True, limit=1)
     if found.num_rows == 0:
         raise NotFoundError("doc_id not found")
     row = int(found.column("_rowid")[0].as_py())
@@ -184,7 +185,7 @@ def _frame_cell(handle: DatasetHandle, item: FrameItem) -> _Cell:
 
 def _page_cell(state: AppState, caller: LakehouseCaller, item: PageItem) -> _Cell:
     ds = open_page_table(state, item.table, caller)
-    found = ds.to_table(columns=[], filter=eq("id", item.page_id), with_row_id=True, limit=1)
+    found = scan(ds, columns=[], filter=eq("id", item.page_id), with_row_id=True, limit=1)
     if found.num_rows == 0:
         raise NotFoundError(f"no page with id {item.page_id} in {item.table!r}")
     row = int(found.column("_rowid")[0].as_py())
@@ -204,7 +205,7 @@ def _require_payload(ds: lance.LanceDataset, column: str, row: int, what: str, s
         if blob is None:
             raise NotFoundError(f"{what} holds no {column!r} payload")
         blob.close()
-    elif ds.to_table(columns=[], filter=f"_rowid = {int(row)}", with_row_id=True, limit=1).num_rows == 0:
+    elif scan(ds, columns=[], filter=f"_rowid = {int(row)}", with_row_id=True, limit=1).num_rows == 0:
         raise NotFoundError(f"{what} holds no {column!r} payload")
 
 

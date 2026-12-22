@@ -13,6 +13,7 @@ outside all of these; the OpenTelemetry instrumentation, when on, wraps the whol
   3. CORS         — closed unless `settings.cors_origins` names an origin
   4. ProblemNoStore — marks every problem+json answer as kept by nobody (`problem.PROBLEM_CACHE_CONTROL`)
   5. BodySizeLimit— rejects an over-cap body as the bytes arrive
+  6. a service's own (`app.make_service_app`'s ``inner``): the viewer's and search's read summary
 
 The catch-all 500 is answered outside every layer (Starlette's server-error middleware), so its handlers set the same
 header themselves.
@@ -34,7 +35,7 @@ import logging
 import time
 import uuid
 from collections.abc import Sequence
-from typing import Final
+from typing import Final, Protocol
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -51,6 +52,14 @@ _REQUEST_ID_HEADER = "X-Request-ID"
 #: The probes a kubelet asks every few seconds: a line for each would bury the requests people make.
 _UNLOGGED_PATHS: Final = frozenset({"/livez", "/readyz"})
 _requests = logging.getLogger("workbench.requests")
+
+
+class ASGILayer(Protocol):
+    """A pure ASGI layer: built around the app it wraps, called as one."""
+
+    def __init__(self, app: ASGIApp) -> None: ...
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None: ...
 
 
 class RequestLogMiddleware:
@@ -176,14 +185,16 @@ class ProblemNoStoreMiddleware:
         await self.app(scope, receive, _send)
 
 
-def register_middleware(app: FastAPI, settings: Settings, *, expose_headers: Sequence[str] = ()) -> None:
-    """Register all HTTP middleware on the app: the request id, the request line, CORS, the problems' caching and the body
-    ceiling, in that order from the outside in.
+def register_middleware(app: FastAPI, settings: Settings, *, expose_headers: Sequence[str] = (), inner: Sequence[type[ASGILayer]] = ()) -> None:
+    """Register all HTTP middleware on the app: the request id, the request line, CORS, the problems' caching, the body
+    ceiling and the service's own ``inner`` layers, in that order from the outside in.
 
     Called once from `make_service_app` after `register_handlers()`. The call order here is
     INNERMOST-FIRST — see the module docstring for the order a request actually meets. ``expose_headers`` are the
     response headers a named origin's script may read beside `X-Request-ID` (the media services' Range headers).
     """
+    for layer in reversed(inner):
+        app.add_middleware(layer)
     # THE BODY CEILING. Pure-ASGI, so the cap applies as bytes ARRIVE — before the body is buffered (a multipart
     # file part is spooled whole before the handler runs) and independent of how the endpoint reads it.
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_body_bytes)

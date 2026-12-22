@@ -45,10 +45,12 @@ from workbench.lancekit.confined import OutsideDeclaredMedia
 from workbench.lancekit.introspect import TableAt, TableInfo, committed_at, is_text_type
 from workbench.lancekit.predicate import and_
 from workbench.lancekit.read_at import VersionAt, checkout
+from workbench.lancekit.read_summary import cut, scan, scan_batches, unmeasured
 from workbench.media.memory import release_memory
 from workbench.sources import NamespaceSource, RaskSource, TablesSource
 
 
+MiB: Final = 1024 * 1024
 #: The most rows one page answers.
 MAX_PAGE: Final = 200
 #: The most hits a text or similarity search ranks, which its pages are cut from.
@@ -226,6 +228,17 @@ class RowsQuery(BaseModel):
     #: The version the page reads; unset, the latest.
     version: VersionAt | None = None
 
+    def words(self) -> list[str]:
+        """What the page asks, a phrase each (`workbench.lancekit.read_summary.asked`)."""
+        phrases = [asked.words for asked in self.filters]
+        if self.q is not None:
+            phrases.insert(0, f"“{self.q}”{f' in {self.column}' if self.column else ''}")
+        elif self.near is not None:
+            phrases.insert(0, f"nearest to row {self.near}{f' by {self.vector}' if self.vector else ''}")
+        elif self.sort is not None:
+            phrases.append(f"by {self.sort}, {'lowest first' if self.order is SortOrder.ASC else 'highest first'}")
+        return [*phrases, f"rows {self.offset + 1} to {self.offset + self.limit}"]
+
 
 def column_kind(field: pa.Field) -> ColumnKind:
     """How a column is rendered, from its Arrow type alone."""
@@ -355,7 +368,7 @@ def _named(columns: list[ColumnView], name: str, what: str) -> ColumnView:
 def _read(ds: lance.LanceDataset, columns: list[ColumnView], projection: dict[str, str], **read: Any) -> pa.Table:
     """``ds`` read through ``projection`` with each row's ``_rowid``, as Lance gives it, and each column it leaves out
     answered as nulls of its own type (:func:`_projection` says which)."""
-    table = ds.to_table(columns=projection, with_row_id=True, **read)
+    table = scan(ds, columns=projection, with_row_id=True, **read)
     for column in columns:
         if column.name not in projection:
             field = ds.schema.field(column.name)
@@ -459,7 +472,7 @@ def read_page(
         vector = _named(columns, query.vector or "", "rank similar rows by") if query.vector else next((c for c in columns if c.similar), None)
         if vector is None or not vector.similar:
             raise ValidationError("similar rows need a vector index, and this table has none on that column")
-        seed = ds.to_table(columns=[vector.name], filter=f"{ROW_ID} = {int(query.near)}", with_row_id=True, limit=1)
+        seed = scan(ds, columns=[vector.name], filter=f"{ROW_ID} = {int(query.near)}", with_row_id=True, limit=1)
         if seed.num_rows == 0 or not seed.column(vector.name)[0].is_valid:
             raise NotFoundError(f"row {query.near} holds no {vector.name!r} to compare with")
         ranked = _hits(
@@ -491,7 +504,8 @@ def read_page(
     _require_sort_within(ds, sort.name, page.total, query)
     with sort_slots.acquire():
         try:
-            keys = ds.to_table(
+            keys = scan(
+                ds,
                 columns=[sort.name],
                 offset=query.offset,
                 limit=query.limit,
@@ -658,9 +672,9 @@ def _hits(ds: lance.LanceDataset, info: TableInfo, query: RowsQuery, where: str,
     """The row ids and scores of a text search or a ranking, among the rows ``where`` admits."""
     search |= {"with_row_id": True, "disable_scoring_autoprojection": True}
     if not where:
-        return ds.to_table(**search)
+        return scan(ds, **search)
     _judged(ds, info, query.model_copy(update={"sort": None}))
-    return in_scan_slot(slots, stop, lambda _: ds.to_table(filter=where, prefilter=True, **search, **SCAN_OPTIONS))
+    return in_scan_slot(slots, stop, lambda _: scan(ds, filter=where, prefilter=True, **search, **SCAN_OPTIONS))
 
 
 def _admitted(ds: lance.LanceDataset, where: str, query: RowsQuery, count: bool, check: Callable[[], None]) -> tuple[pa.Array, int, bool]:
@@ -674,18 +688,20 @@ def _admitted(ds: lance.LanceDataset, where: str, query: RowsQuery, count: bool,
     window: list[pa.Array] = [pa.array([], pa.uint64())]
     seen = 0
     for fragments in _steps(ds):
-        for batch in ds.scanner(columns=[], filter=where, with_row_id=True, fragments=fragments, **SCAN_OPTIONS).to_batches():
+        for batch in scan_batches(ds, columns=[], filter=where, with_row_id=True, fragments=fragments, **SCAN_OPTIONS):
             check()
             first, last = max(0, query.offset - seen), min(batch.num_rows, need - seen)
             if first < last and query.sort is None:
                 window.append(batch.column(ROW_ID).slice(first, last - first))
             seen += batch.num_rows
             if seen > need and not count and query.sort is None:
+                cut("count of a filter's rows", f"{FILTER_COUNT_BYTES // MiB} MiB on disk")
                 return pa.concat_arrays(window), need + 1, False
         check()
     if query.sort is None or seen <= query.offset:
         return pa.concat_arrays(window), seen, True
-    keys = ds.to_table(
+    keys = scan(
+        ds,
         columns=[query.sort],
         filter=where,
         offset=query.offset,
@@ -721,6 +737,7 @@ def decoded_width(ds: lance.LanceDataset, name: str, rows: int) -> int:
     if rows == 0:
         return 0
     taken = min(rows, SORT_SAMPLE_ROWS)
+    unmeasured()  # A take reports no bytes.
     sample = ds.take([i * (rows - 1) // max(1, taken - 1) for i in range(taken)], columns=[name])
     width = -(-sample.nbytes // max(1, sample.num_rows))
     with _widths_lock:
@@ -754,6 +771,8 @@ def _ranked(
     """A search's or a ranking's page: the hits' count, and the page's rows read by row id in rank order, each with the
     score Lance ranked it by, as Lance computed it."""
     page.total = ranked.num_rows
+    if ranked.num_rows >= MAX_HITS:
+        cut("hits a search ranks", f"{MAX_HITS:,}")
     window = ranked.slice(query.offset, query.limit)
     found = _by_rowid(ds, columns, projection, window.column(ROW_ID).combine_chunks())
     scores = take_matching(found, found.column(ROW_ID), window, window.column(ROW_ID)).column(score)

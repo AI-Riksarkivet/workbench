@@ -25,6 +25,7 @@ from workbench.exceptions import ServiceUnavailableError, ValidationError
 from workbench.lancekit.nearest import VECTOR_MAX_NPROBES, VECTOR_NPROBES, VECTOR_REFINE_FACTOR
 from workbench.lancekit.predicate import eq
 from workbench.lancekit.query_errors import is_caller_input_error
+from workbench.lancekit.read_summary import scan, unmeasured
 
 
 #: Cap on OR-of-ANDs composite-key clauses in the frame→row join — Lance's
@@ -108,6 +109,7 @@ def frame_search(
         )
         if scoped and scope_where:
             qb = qb.where(scope_where, prefilter=True)
+        unmeasured()  # A lancedb query tells nobody what it read.
         return qb.to_arrow()
 
     ranked = _ranked_or_fallback(rank, scoped=bool(scope_where))
@@ -140,6 +142,7 @@ def frame_fts_search(
         qb = frame_tbl.search(MatchQuery(query, column), query_type="fts").select([*target.key_fields, "_score"]).limit(n)
         if scoped and scope_where:
             qb = qb.where(scope_where, prefilter=True)
+        unmeasured()  # A lancedb query tells nobody what it read.
         return qb.to_arrow()
 
     ranked = _ranked_or_fallback(rank, scoped=bool(scope_where))
@@ -175,7 +178,7 @@ def frames_to_row_hits(target: SearchTarget, ranked: pa.Table, where: str | None
     # `table.search().where(...)` returns nothing.
     full_filter = f"({key_filter})" + (f" AND ({where})" if where else "")
     try:
-        rows = target.row_ds.to_table(columns=target.payload_columns, filter=full_filter)
+        rows = scan(target.row_ds, columns=target.payload_columns, filter=full_filter)
     except Exception as e:
         if not is_caller_input_error(e):
             raise

@@ -39,6 +39,7 @@ const OPEN: PanelGates = {
 	graph: null,
 	tree: null,
 	schema: null,
+	reads: null,
 };
 const NO_VIEWS: PanelGates = { ...OPEN, atlas: 'no', graph: 'no', tree: 'no' };
 const fits: Record<string, LayoutFit> = {
@@ -260,7 +261,7 @@ describe('bringing a panel in front', () => {
 		expect(shownPanels(revealPanel(maximized, 'results'))).toEqual(['results', 'player', 'atlas']);
 
 		const closed = closePanel(base, 'graph');
-		expect(closedPanels(closed)).toEqual(['row', 'neighbours', 'graph', 'schema']);
+		expect(closedPanels(closed)).toEqual(['row', 'neighbours', 'graph', 'schema', 'reads']);
 		expect(shownPanels(revealPanel(closed, 'graph'))).toContain('graph');
 	});
 });
@@ -327,7 +328,7 @@ describe('closing and opening a panel', () => {
 		});
 		const without = closePanel(closed, 'row');
 		expect(without.root).toEqual(columns([['results'], ['atlas', 'graph', 'tree']], [0.4]));
-		expect(closedPanels(without)).toEqual(['player', 'row', 'neighbours', 'schema']);
+		expect(closedPanels(without)).toEqual(['player', 'row', 'neighbours', 'schema', 'reads']);
 
 		const reopened = openPanel(without, 'player', 'results');
 		expect(reopened.root).toMatchObject({

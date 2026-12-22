@@ -98,7 +98,7 @@ _Avoid_: description (what the panel reads and sets), mapping, metadata
 
 **Status bar**:
 The one line at the foot of a page that has something to say of where it stands: whether the dataset is described,
-its tables and their versions, whether a newer version exists; a project's state, whether live updates are connected,
+its tables and their versions, whether a newer version exists, the last read; a project's state, whether live updates are connected,
 and on the labeling canvas its last outcome. A page with nothing to say has none.
 _Avoid_: bottom bar, footer (a footer is a panel's)
 
@@ -120,8 +120,10 @@ on what is listed or selected.
 _Avoid_: status bar (that is the page's)
 
 **Reads**:
-The panel that lists each read the page made: the door, the table and its version, the filter, the rows and bytes, the
-time, and the bound that cut it. It is the person's own view of this tab, kept nowhere else.
+The panel that lists each read the page made, the latest first: the door in words, what was asked, the tables and their
+versions, the rows and bytes, the time, where the answer came from, and the bound that cut it. The reads of one gesture
+are one line. It is the person's own view of this tab, kept nowhere else, and starts again on a reload.
+_Lives in_: `#lib/dock/panels/ReadsPanel.svelte`; `#lib/api/read-log.svelte.ts`; `workbench.lancekit.read_summary`.
 _Avoid_: log, console, history (history is the queries a person ran)
 
 **Saved view**:

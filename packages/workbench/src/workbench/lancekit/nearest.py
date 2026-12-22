@@ -19,6 +19,7 @@ import numpy as np
 import pyarrow as pa
 
 from workbench.exceptions import ValidationError
+from workbench.lancekit import read_summary
 from workbench.lancekit.descriptor import Declared, EmbeddingBinding
 from workbench.lancekit.introspect import TableInfo
 from workbench.lancekit.query_errors import is_caller_input_error
@@ -71,7 +72,8 @@ def vector_search(
         return pa.table({})
     try:
         if isinstance(table, lance.LanceDataset):
-            return table.to_table(
+            return read_summary.scan(
+                table,
                 columns=[*payload_columns, "_distance"],
                 nearest={
                     "column": column,
@@ -97,6 +99,9 @@ def vector_search(
         )
         if where:
             qb = qb.where(where, prefilter=prefilter)
+        # A lancedb query tells nobody what it read (`workbench.lancekit.read_summary`).
+        read_summary.unmeasured()
+        read_summary.columns_read(payload_columns)
         return qb.to_arrow()
     except Exception as e:
         if not is_caller_input_error(e):

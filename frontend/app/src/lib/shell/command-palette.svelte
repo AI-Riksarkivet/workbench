@@ -1,19 +1,24 @@
 <script lang="ts">
 	// THE COMMAND PALETTE: from any page, by Ctrl+K (⌘K) or the header's button, to any place of the app by its name: the
 	// open object's panels or screens, the places opened lately, and, once something is typed, every dataset and project
-	// the reader can see. It goes to places and does nothing else, as the sidebar does.
+	// the reader can see. Beside the places it lists what the open page offers to do now (`page-actions.svelte.ts`), one
+	// that cannot be done now disabled with why; the sheet of every shortcut is opened from its foot.
 	//
 	// The datasets and projects are the lists' own reads, made when the palette first opens and shared with the pages
 	// that show them, so a page never pays for a palette nobody opened. What a source or an organisation does not answer
 	// is missing here and said on its own page.
 	import { Database, FolderKanban } from '@lucide/svelte';
 	import { Kbd } from '@ui-kit/core/kbd';
+	import { Button } from '@ui-kit/core/button';
 	import * as Command from '@ui-kit/core/command';
 	import { datasetName, datasetParts, readableName, toldApart } from '#lib/dataset-label.ts';
 	import { fetchDatasets } from '#lib/api/datasets.api.ts';
 	import { listProjects } from '#lib/api/projects.api.ts';
 	import type { IconComponent, PageNav, PageNavLeaf } from './nav-config.ts';
 	import { asksForPalette, matching } from './palette.ts';
+	import Keycaps from './keycaps.svelte';
+	import { pageActions } from './page-actions.svelte.ts';
+	import { EVERYWHERE, shortcuts } from './shortcuts.svelte.ts';
 	import type { Recent } from './recents.ts';
 
 	let {
@@ -122,6 +127,15 @@
 		).filter((group) => group.places.length > 0),
 	);
 
+	const acts = $derived(
+		open
+			? matching(
+					pageActions.all.map((act) => ({ name: act.title, act })),
+					term,
+				)
+			: [],
+	);
+
 	const reading = $derived(
 		(datasetsRead !== null && !datasetsRead.current && !datasetsRead.error) ||
 			projectReads.some((read) => read.current === undefined),
@@ -139,6 +153,19 @@
 	function close(): void {
 		open = false;
 		term = '';
+	}
+	/** What was chosen, done once the palette has gone and given the focus back, so what it does may take the focus. */
+	let chosen: (() => void) | null = null;
+	function whenGone(): () => void {
+		return () => {
+			const act = chosen;
+			chosen = null;
+			if (act) setTimeout(act);
+		};
+	}
+	function choose(act: () => void): void {
+		chosen = act;
+		close();
 	}
 	/** Open or close it by the key, whatever page has the focus: taken before the page's own keys, and left alone while
 	 *  another dialog holds the page. */
@@ -185,17 +212,17 @@
 		if (!next) term = '';
 	}}
 	label="Go to"
-	description="Type the name of a dataset, a project or a screen, and press Enter to go there."
+	description="Type the name of a dataset, a project or a screen to go there, or of something this page can do."
 	noun={{ one: 'place', other: 'places' }}
 	shouldFilter={false}
 	class="sm:max-w-2xl"
 >
 	<Command.Input
 		bind:value={term}
-		placeholder="Go to a dataset, a project or a screen…"
+		placeholder="Go to a dataset or a project, or do something here…"
 		hint="Esc"
 	/>
-	<Command.List class="max-h-[26rem]">
+	<Command.List class="max-h-[24rem]">
 		{#if pageNav.rows && rows.length > 0}
 			<Command.Group heading={pageNav.rows.label}>
 				{#each rows as leaf (leaf.key ?? leaf.title)}
@@ -222,6 +249,26 @@
 				{/each}
 			</Command.Group>
 		{/if}
+		{#if acts.length > 0}
+			<Command.Group heading="On this page">
+				{#each acts as { act } (act.key)}
+					<Command.Item
+						value="act {act.key}"
+						disabled={act.unavailable !== undefined}
+						onSelect={() => choose(act.run)}
+					>
+						<act.icon class="text-muted-foreground size-4" aria-hidden="true" />
+						<span class="shrink-0">{act.title}</span>
+						<span class="ms-auto flex min-w-0 items-center gap-3">
+							{#if act.unavailable !== undefined}
+								<span class="text-muted-foreground truncate text-xs">{act.unavailable}</span>
+							{/if}
+							{#if act.shortcut}<Keycaps shortcut={act.shortcut} />{/if}
+						</span>
+					</Command.Item>
+				{/each}
+			</Command.Group>
+		{/if}
 		{#each groups as group (group.heading)}
 			<Command.Group heading={group.heading}>
 				{#each group.places as item (item.key)}{@render place(item)}{/each}
@@ -234,15 +281,23 @@
 		<Command.Empty
 			>{missed.length > 0
 				? `Nothing read so far is called that; ${missed.join(' and ')} could not be read just now.`
-				: 'No dataset, project or screen is called that.'}</Command.Empty
+				: 'No place, and nothing this page does, is called that.'}</Command.Empty
 		>
 	{/if}
-	<!-- What the keys do. The sheet of every shortcut (#148) is reached from this line. -->
+	<!-- What the keys do, and the way to the sheet of every shortcut. -->
 	<div
-		class="border-border text-muted-foreground flex items-center gap-4 border-t px-3 py-2 text-xs"
-		aria-hidden="true"
+		class="border-border text-muted-foreground flex items-center gap-4 border-t px-3 py-1.5 text-xs"
+		{@attach whenGone}
 	>
-		<span><Kbd>↑ ↓</Kbd> move</span>
-		<span><Kbd>Enter</Kbd> go there</span>
+		<span aria-hidden="true"><Kbd>↑ ↓</Kbd> move</span>
+		<span aria-hidden="true"><Kbd>Enter</Kbd> choose</span>
+		<Button
+			variant="ghost"
+			size="xs"
+			class="ms-auto"
+			onclick={() => choose(() => (shortcuts.open = true))}
+		>
+			Keyboard shortcuts <Keycaps shortcut={EVERYWHERE.sheet} />
+		</Button>
 	</div>
 </Command.Dialog>

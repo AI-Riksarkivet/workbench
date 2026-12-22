@@ -26,7 +26,7 @@ from search.api.security import READS_DATASET, CallerDep, FanOut
 from search.core.rate_limit import SEARCH_LIMIT, SEARCH_SCOPE, limiter
 from search.services.answer_keys import search_key, searched_tables
 from search.services.encoders.base import Deadline
-from search.services.filters import extract_filters
+from search.services.filters import extract_filters, search_in_words
 from search.services.fuse import reciprocal_rank_fusion
 from search.services.postprocess import postprocess_hits
 from search.services.service import run_search
@@ -40,6 +40,7 @@ from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, compacted
 from workbench.lancekit.capability_tables import TOPIC_FILTER
 from workbench.lancekit.nearest import vector_search
 from workbench.lancekit.read_at import AtParam
+from workbench.lancekit.read_summary import asked
 from workbench.lancekit.registry import DatasetHandle
 from workbench.media.state import AppState, dataset_handle
 
@@ -184,6 +185,7 @@ def _search_rows(
     # browse (the Tree page contract); other filters without a query stay [].
     if not spec.q and not spec.q_vec and not filters.get(TOPIC_FILTER):
         return _Hits(rows=pa.table({}))
+    asked(*search_in_words(spec, filters))
     key = _search_key(state, handle, spec, filters, None)
     if (unchanged := not_modified(key, if_none_match)) is not None:
         return unchanged
@@ -216,25 +218,26 @@ def _fused_search(
     fan-out after no commit to any of their tables is answered ``304``. Then each corpus's hits come from the pod's kept
     answers or are searched, sequentially: `run_search` is CPU- and IO-blocking and already offloaded by the caller.
     """
-    asked: dict[str, tuple[DatasetHandle, dict[str, str], AnswerKey | None]] = {}
+    corpora_read: dict[str, tuple[DatasetHandle, dict[str, str], AnswerKey | None]] = {}
     for dataset_id in dict.fromkeys(corpora):  # de-duplicated, order preserved
         try:
             handle = dataset_handle(state, dataset_id, caller)
             filters = extract_filters(request.query_params, _filterable(handle, spec.table))
             if not spec.q and not spec.q_vec and not filters.get(TOPIC_FILTER):
                 continue
-            asked[dataset_id] = (handle, filters, _search_key(state, handle, spec, filters, None))
+            corpora_read[dataset_id] = (handle, filters, _search_key(state, handle, spec, filters, None))
         except DomainError as exc:
             logger.warning("fan-out: skipping corpus %s — %s", dataset_id, exc)
-    keys = {dataset_id: key for dataset_id, (_, _, key) in asked.items() if key is not None}
-    fused_key = merged(keys, "fused", spec.n) if asked and len(keys) == len(asked) else None
+    keys = {dataset_id: key for dataset_id, (_, _, key) in corpora_read.items() if key is not None}
+    fused_key = merged(keys, "fused", spec.n) if corpora_read and len(keys) == len(corpora_read) else None
+    asked(*search_in_words(spec, {field: value for _, filters, _ in corpora_read.values() for field, value in filters.items()}))
     if (unchanged := not_modified(fused_key, if_none_match)) is not None:
         return unchanged
 
     def fuse() -> pa.Table:
         ranked: list[pa.Table] = []
         key_fields: list[str] = []
-        for dataset_id, (handle, filters, key) in asked.items():
+        for dataset_id, (handle, filters, key) in corpora_read.items():
             try:
                 hits = _cached_search(state, handle, spec, filters, None, get_embedder, get_reranker, key)
             except DomainError as exc:
@@ -322,6 +325,7 @@ async def search_post(
     spec = spec.model_copy(update={"table": table})
     if not spec.q and not spec.q_vec and not image_bytes and not filters.get(TOPIC_FILTER):
         return arrow_answer(pa.table({}))
+    asked(*search_in_words(spec, filters), "with a picture" if image_bytes else None)
     # The cache lookup does blocking version reads and run_search makes blocking
     # vLLM (httpx) + Lance calls — offload the whole cached path off the event loop.
 
@@ -404,6 +408,7 @@ async def search_similar(
     # the predicate stays — `duration > 60` is a real feature — but it can now only ever run against
     # the corpus TABLE this caller may read — `table=`, the same one `_run_similar` resolves rows from.
     spec = SimilarSpec(key=key, n=n, space=space, where=where)
+    asked(f"the {n} rows nearest {key}", f"by {space}" if space else None, f"where {where}" if where else None)
 
     def _similar() -> _Hits | Response:
         handle = dataset_handle(state, dataset, caller, at=at)

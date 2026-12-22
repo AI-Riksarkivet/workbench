@@ -64,7 +64,9 @@ def _with_rate_limiting(app: FastAPI) -> FastAPI:
 def build_app(settings: SearchSettings | None = None, *, telemetry: TelemetrySinks | None = None) -> FastAPI:
     """Search as the pod serves it, with its lifespan; ``telemetry`` names other sinks than the OTLP exporters."""
     return _with_rate_limiting(
-        build_media_app(title="search", settings=settings or get_search_settings(), routers=[api_router], lifespan=lifespan, telemetry=telemetry)
+        build_media_app(
+            title="search", settings=settings or get_search_settings(), routers=[api_router], lifespan=lifespan, telemetry=telemetry, summarise_reads=True
+        )
     )
 
 
@@ -77,6 +79,6 @@ def create_search_app(state: AppState, settings: SearchSettings | None = None) -
     THE SAME BUILDER production uses (X12), so an app built here maps every error, and shapes every 429, as the deployed
     one does. No lifespan, because the caller supplies the state this app runs over.
     """
-    test_app = _with_rate_limiting(build_media_app(title="search", settings=settings or get_search_settings(), routers=[api_router]))
+    test_app = _with_rate_limiting(build_media_app(title="search", settings=settings or get_search_settings(), routers=[api_router], summarise_reads=True))
     test_app.state.resources = state
     return test_app

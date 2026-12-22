@@ -11,6 +11,7 @@
 	 * table never empties and jumps; the first is awaited as the table's own columns over placeholders.
 	 */
 	import {
+		Download,
 		ArrowDown,
 		ArrowUp,
 		ChevronLeft,
@@ -44,6 +45,7 @@
 	import { cellFilter, filterLabel, goneFilters, MAX_FILTERS } from '#lib/plain/filters.ts';
 	import NoTable from '#lib/plain/NoTable.svelte';
 	import { plain } from '#lib/plain/plain.svelte.ts';
+	import { download } from '#lib/csv.ts';
 	import { rowsCsv } from '#lib/plain/rows-csv.ts';
 	import { qualifiedTable } from '#lib/plain/tables.ts';
 	import ColumnResizer from '#lib/dock/ColumnResizer.svelte';
@@ -51,6 +53,7 @@
 	import DownloadCsv from '#lib/dock/DownloadCsv.svelte';
 	import FitItem from '#lib/dock/FitItem.svelte';
 	import FitTip from '#lib/dock/FitTip.svelte';
+	import { pageActions } from '#lib/shell/page-actions.svelte.ts';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
 	import { extentCut, range, rangeOfMore, type FooterFields } from '#lib/dock/panel-footer.ts';
 	import { CELL, FIRST_CELL, FIRST_HEAD, HEAD_CELL, rowLook, TABLE } from '#lib/dock/table-look.ts';
@@ -233,6 +236,20 @@
 	);
 
 	/** The rows listed as a file: the columns shown, each cell as the table writes it. */
+	$effect(() =>
+		pageActions.offer(() => [
+			{
+				key: 'csv',
+				title: 'Download CSV',
+				icon: Download,
+				unavailable: listed.length === 0 ? 'no row is listed' : undefined,
+				run: () => {
+					const { name, text } = csv();
+					download(document, name, text);
+				},
+			},
+		]),
+	);
 	function csv(): { name: string; text: string } {
 		if (!page) throw new Error('no page is listed');
 		return rowsCsv(page, shown, {

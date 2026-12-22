@@ -2,7 +2,7 @@
 
 Status: design; §5 is built by WB-156 (issue #76), §6 by WB-157 (issue #77), §7 by WB-158 (issue #78), §8 (find, then
 fetch) by WB-159 (issue #79) for the atlas's points and a recording's rows, §9 (what each replica keeps of its own) by
-WB-169 (issue #89).
+WB-169 (issue #89), §10 (what an answer says it read) by WB-229 (issue #150).
 
 ## What this rests on
 
@@ -1170,3 +1170,91 @@ A volume a source reads from a claim (`sources[].claim`, the demo's `<release>-d
 cluster of more than one node a ReadWriteOnce claim is attached on one node only: a volume pinned to its node (k3s's
 local-path) schedules every pod that mounts it there, whatever the spread, and an attachable one leaves a replica placed
 on another node unstarted. Spreading them takes a class that serves ReadWriteMany.
+
+## 10. What an answer says it read (WB-229)
+
+Every answer of the viewer and search that opened a table says, in one response header, what it read and what that cost
+(`workbench.lancekit.read_summary`):
+
+```
+X-Read-Summary: {"door":"/api/documents","tables":[{"table":"lake~demo$corpus$documents","version":2}],
+  "asked":"rows 1 to 24","columns":["doc_id","title","n_chunks"],"rows":4,"bytes":473,"ms":5.48}
+```
+
+`door` is the route's template; `tables` each table by its qualified name and the version read; `asked` the filter, the
+order, the search or the page in words; `columns` the table's columns read; `rows` the rows of the answer; `bytes` what it
+read of the store; `ms` from the request's arrival to its answer; `kept` (`{"ms","bytes"}`), there only when nothing was
+read now, what reading the kept answer had cost; `cut` each bound that stopped the read or left rows out, by name and
+value. A member with nothing to say is left out.
+
+**A header, for every answer alike.** The Arrow metadata would do for Arrow alone (the topics, a tree, a profile are
+JSON), and would put what one request cost into a body kept for all of them. A header is there on every answer, and the
+body stays the same bytes under the same tag. It is ASCII (other characters escaped) and at most 2,048 bytes
+(`MAX_HEADER_BYTES`): 8 tables, 16 columns, 240 characters of words, and one still too long gives up columns, then
+tables, then words, counting what it left out (`more_columns`, `more_tables`). Same-origin reads need no CORS exposure;
+the two services expose it to an origin a deployment names (`READ_EXPOSE_HEADERS`). The content security policy governs
+no response header.
+
+**A 304 carries none, and says so.** A browser puts a 304's headers over its stored answer's (RFC 9111 § 3.2; seen in
+Chromium 2026-12-22), so a summary there would replace the one the copy came with. The tag proves the same tables at the
+same versions, so the copy's own summary stands and is right, and the 304 adds `X-Read-Unchanged`, the milliseconds the
+proof took, by which the page knows its copy was used. A chunk served from the browser's cache with no request at all is
+told by its `X-Request-ID`, which is the read's that made it: the page sends each read with an id of its own.
+
+**One place builds it.** A pure ASGI layer inside every other starts a record for the request (a context variable, which
+the threadpool and `catalog.bounded` carry on) and writes it on a 2xx. What fills it in are the seams a read passes
+anyway: the registry's opens name the tables, the one scan helper (`scan`, `scan_batches`) the columns and the bytes, the
+Arrow encoder the rows, the answer store (§6) what a build learned. A build has a record of its own, kept beside its
+answer and counted in the budget with it (`Facts.size`), so an answer kept or waited for is told whole. A door says only
+what it alone knows: `asked`, and `cut` where its bound struck.
+
+**What the bytes are.** What the request's scans asked the store for, as Lance counts it for each scan
+(`scan_stats_callback`). Measured 2026-12-22 on pylance 15.0.0 against the store's own counter
+(`io_stats_incremental`), alone and under eight concurrent readers of one open:
+
+| Read | The scan's count | The store's |
+|---|---|---|
+| a page of 50; one at offset 120,000 | 10,936; 12,992 | the same |
+| a filter with no index over 200,000 rows; a sort | 1,998,624 each | the same |
+| rows by row id; a whole text column | 9,444; 6,722,520 | the same |
+| a B-tree equality, its index loaded; again, in memory | 9,500; 2,544 | 44,002; 2,544 |
+| a full-text search, its index loaded; again | 9,500; 2,544 | 1,767,205; 2,544 |
+| a data file of 3,387 bytes, one column of it | 4,199, then 808 | 3,387 each time |
+| `take`; a scan stopped at its first batch | nothing | 23,728; 6,715,860 |
+
+The session's counter is not used, since it counts every request on the session; `analyze_plan` runs the scan a second
+time (0.93 ms beside a page's 0.68). So the bytes are said only where every read of the request was a scan that loaded no
+index, and otherwise the member is left out: an answer over a random read (the atlas's sample, a derived view, the
+knowledge graph's build, a sort judged for the first time on a sample of its column), a blob, a lancedb query (every
+search but a filter's) or an index loaded. The last row but one is the one inexactness: a data file under one block
+(4 KiB on a disk; 64 KiB measured on an S3 endpoint) is read whole whatever part was asked of it. An open's manifest reads
+are in no count.
+
+**What it costs.** 0.02 ms an answer to keep and write (273 bytes for the answer above's like), and 0.04 to 0.06 ms a
+scan for its statistics.
+
+**What it gives away.** Nothing the caller did not ask for or could not read: the tables this request opened as them, the
+columns and words of their own question. A kept answer's cost says that it was read before, never by whom. No location, no
+credential; a refused or failed request says nothing. It is written on the answer and nowhere else: neither the request
+line, the telemetry nor the audit trail has it.
+
+**In the page.** The fetch seam (`#lib/api/client.ts`) tells the tab's list (`#lib/api/read-log.svelte.ts`) of each read
+of the two services as it is sent, answered, refused or given up: the last 500, in memory, emptied by a sign-out and by a
+reload. The Reads panel lists the open dataset's, a gesture's reads (an atlas's manifest, sample and chunks sent within a
+second of each other) as one line whose bytes are known only where every part's are, and the status bar names the last.
+Not listed: the annotator's doors, and media the browser fetches through a signed link.
+
+Not covered: a door that answers from the dataset's facts alone (its facts, description, schema, filterable columns, the
+list) opens no table and so says nothing of itself; the page names it and times it. Two that read manifests do say what
+they read, with no bytes, which nothing counts: a table's history, and the facts as of a version (`?asof=`), which name
+each table at the version answered, not at the latest it was found from. Tables opened on threads of their own
+(`registry._opened_tables`, `history.as_of`) fill in the same record: each thread runs in a copy of the request's
+context, and the copy holds the one record.
+
+**A read sent again** (`#lib/api/client.ts`: nothing answered it, or the service said when to come back) is one line of
+the list, its time the whole wait, which says that it was sent again and how often.
+
+Pinned by `services/viewer/tests/test_every_data_answer_says_what_it_read.py` (the bytes against the store's own count,
+kept, 304, cut, refused, bounded, and each described door's tables),
+`services/search/tests/test_a_search_reads_the_versions_its_page_opened_at.py`, `#lib/api/read-log.test.ts` and
+`#lib/read-list/list.test.ts`, and in the browser `frontend/app/e2e/reads.spec.ts`.

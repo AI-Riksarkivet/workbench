@@ -27,6 +27,7 @@ from workbench.arrow_answers import compute
 from workbench.arrow_ipc import encode_arrow_stream
 from workbench.exceptions import ValidationError
 from workbench.lancekit.descriptor import AtlasSpace, Declared
+from workbench.lancekit.read_summary import answered
 
 
 def _dictionary(column: pa.ChunkedArray) -> pa.Array:
@@ -213,4 +214,5 @@ def encode_points(plan: PointsPlan, schema: pa.Schema, read: pa.Table, *, carrie
         [pa.field(n, a.type) for n, a in zip(names, arrays, strict=True)],
         metadata={k.encode(): v.encode() for k, v in described.items()},
     )
+    answered(tbl.num_rows)
     return PointsChunk(body=encode_arrow_stream(pa.table(arrays, schema=out_schema)), rows=tbl.num_rows)

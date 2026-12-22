@@ -22,6 +22,7 @@ from viewer.api.security import READS_DATASET, CallerDep
 from viewer.schemas.topics import TopicsResponse
 from workbench.lancekit import capability_tables
 from workbench.lancekit.read_at import AtParam
+from workbench.lancekit.read_summary import asked, scan
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.state import dataset_handle
 
@@ -55,11 +56,12 @@ def get_topics(caller: CallerDep, state: StateDep, dataset: DatasetParam = None,
     if target is None:
         return _NOT_BUILT
     table, _, column = target.partition(".")
+    asked("the whole topic tree")
     if not handle.has_table(table):
         return _NOT_BUILT
     ds, column = handle.dataset(table), column or _DEFAULT_HIERARCHY_COLUMN
     capability_tables.require_columns(table, int(ds.version), ds.schema.names, (_LAYERS, _N_CHUNKS, column))
-    rows = ds.to_table().to_pylist()
+    rows = scan(ds).to_pylist()
     if not rows:
         return _NOT_BUILT
     # Each is non-null by the writer's contract (build_topic_tree), so a null fails the read rather than answering a

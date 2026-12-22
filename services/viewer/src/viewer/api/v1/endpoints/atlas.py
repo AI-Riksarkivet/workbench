@@ -68,6 +68,7 @@ from workbench.arrow_answers import (
 )
 from workbench.exceptions import NotFoundError, ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
+from workbench.lancekit import read_summary
 from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, answer_bytes, dataset_of, keyed_reads, request_digest
 from workbench.lancekit.descriptor import AtlasSpace, Declared
 from workbench.lancekit.document_fields import attach_document_fields, document_only_fields
@@ -75,6 +76,7 @@ from workbench.lancekit.introspect import TableAt, is_text_type
 from workbench.lancekit.keys import FRAME_INDEX_COLUMN, chunk_key_filter, validate_doc_key
 from workbench.lancekit.predicate import or_
 from workbench.lancekit.read_at import AtParam, VersionAt
+from workbench.lancekit.read_summary import asked, columns_read, cut, scan, unmeasured
 from workbench.lancekit.registry import DatasetHandle, table_dataset
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.state import AppState, dataset_handle
@@ -116,7 +118,7 @@ def _built(ds: lance.LanceDataset, space: AtlasSpace) -> bool:
     answered. Measured on pylance 15.0.0 and the scale reading's 10M: 16 to 35 ms counted, 4 to 6 ms found."""
     if space.x not in ds.schema.names:
         return False
-    return ds.scanner(columns=[], filter=f"{space.x} IS NOT NULL", limit=1, with_row_id=True).to_table().num_rows > 0
+    return scan(ds, columns=[], filter=f"{space.x} IS NOT NULL", limit=1, with_row_id=True).num_rows > 0
 
 
 @router.get("/status", dependencies=[READS_DATASET])
@@ -126,6 +128,7 @@ def atlas_status(caller: CallerDep, state: StateDep, space: SpaceParam = None, d
     handle = dataset_handle(state, dataset, caller, at=at)
     declared = handle.declared
     requested = _space(declared, space)
+    asked("whether each map is built")
     datasets: dict[str, lance.LanceDataset] = {}
     built: dict[str, bool] = {}
     for s in declared.atlas:
@@ -158,6 +161,7 @@ def atlas_points_manifest(
     and only after the caller's own open of the table: tagged by its version, 304 while it stands, with nothing counted
     first."""
     declared, requested, ds, key, handle = _read_as_caller(state, caller, space, dataset, at, settings)
+    asked(f"the points of the map “{requested.name}”")
     table = _identity(handle, requested.table, ds)
     return answer_bytes(state.answers, key, if_none_match, lambda: _manifest(table, declared, requested, ds, settings))
 
@@ -182,8 +186,16 @@ def atlas_points_sample(
     (its ``version`` metadata), so each point's fragment and offset name a chunk of that manifest whatever was committed
     between the two reads; a version gone is a 410 (`workbench.lancekit.read_at.VersionGoneError`), which the page answers
     with the status bar's Refresh."""
-    declared, requested, ds, key, _ = _read_as_caller(state, caller, space, dataset, at, settings, "sample", SAMPLE_POINTS, version)
-    return answer_bytes(state.answers, key, if_none_match, lambda: _sample(declared, requested, at_version(ds, requested.table, version)))
+    declared, requested, ds, key, handle = _read_as_caller(state, caller, space, dataset, at, settings, "sample", SAMPLE_POINTS, version)
+    asked(f"points of the map “{requested.name}”, evenly spaced")
+
+    def build() -> bytes:
+        return _sample(declared, requested, at_version(ds, requested.table, version))
+
+    answer = answer_bytes(state.answers, key, if_none_match, build)
+    # Read at the version the manifest was planned at, which the open above may have moved past.
+    read_summary.opened(handle.qualified_table(requested.table), TableAt.parse(version).version)
+    return answer
 
 
 @router.get("/points/{chunk}", dependencies=[READS_DATASET])
@@ -208,6 +220,7 @@ def atlas_points_chunk(
     handle = dataset_handle(state, dataset, caller, at=at)
     declared = handle.declared
     requested = _space(declared, space)
+    asked(f"points of the map “{requested.name}”, rows {start + 1} to {end} of fragment {fragment}")
     ds = handle.dataset(requested.table)
     table = _identity(handle, requested.table, ds)
     plan = points_plan(declared, requested, ds.schema)
@@ -243,6 +256,7 @@ def _zone_boxes(ds: lance.LanceDataset, space: AtlasSpace) -> Callable[[Span, in
             return lambda _span, _deleted: None
         covered = {int(f) for segment in named[0].segments for f in segment.fragment_ids}
         by_fragment: dict[int, list[tuple[int, int, float | None, float | None]]] = {}
+        unmeasured()  # The zone maps are read with no count of their bytes.
         for zone in ds.stats.zone_statistics(named[0].name).to_pylist():
             if zone["fragment_id"] in covered:
                 start = int(zone["zone_start"])
@@ -315,6 +329,10 @@ def _sample(declared: Declared, space: AtlasSpace, ds: lance.LanceDataset) -> by
     firsts = np.concatenate([[0], np.cumsum(live)[:-1]]) if len(live) else np.zeros(0, dtype=np.int64)
     at = np.searchsorted(firsts, positions, side="right") - 1
     ids = np.array([f.fragment_id for f in fragments], dtype=np.int64)
+    if total > SAMPLE_POINTS:
+        cut("points of a sample", f"{SAMPLE_POINTS:,} of {total:,}")
+    unmeasured()  # A take reports no bytes.
+    columns_read(plan.read)
     read = ds.take(positions.tolist(), columns={**{c: c for c in plan.read}, "_rowid": "_rowid"})
     carried = {"fragment": pa.array(ids[at] if len(at) else [], pa.uint32()), "offset": pa.array(positions - firsts[at] if len(at) else [], pa.uint32())}
     return encode_points(plan, ds.schema, read, carried=carried, rows=str(total)).body
@@ -408,7 +426,7 @@ def read_hits(
             else (f"`{name}`" if "`" not in name else name)
             for name in read
         }
-    table = ds.to_table(columns=projection, filter=filter, limit=limit, offset=offset)
+    table = scan(ds, columns=projection, filter=filter, limit=limit, offset=offset)
     for name in binary:
         table = table.append_column(schema.field(name), pa.nulls(table.num_rows, schema.field(name).type))
     metadata: dict[str, object] = {}
@@ -511,7 +529,7 @@ def _attach_frame_captions(handle: DatasetHandle, rows: pa.Table) -> pa.Table:
             # One `doc IN (...)` read over the matched documents' frame-0 rows, not a per-hit OR-of-ANDs: membership is
             # a hash lookup (~2.4x faster, measured); the exact chunks are then matched by their whole key.
             wanted = pc.field(identity.doc_key).isin(docs.slice(start, _FRAME_CAPTION_BATCH_SIZE)) & (pc.field(FRAME_INDEX_COLUMN) == 0)
-            read.append(ds.to_table(columns=[*key_fields, column], filter=wanted))
+            read.append(scan(ds, columns=[*key_fields, column], filter=wanted))
         frames = pa.concat_tables(read) if read else ds.schema.empty_table().select([*key_fields, column])
         captions = take_matching(rows, key_of(rows, key_fields), frames, key_of(frames, key_fields)).column(column)
     except Exception:
@@ -542,6 +560,7 @@ def atlas_chunk(
     if declared.search is None:
         raise NotFoundError("no row table declared for dataset")
     row_table = declared.search.row_table
+    asked(f"the row {doc_id} / {group_id} / {chunk_id}")
     opened, key = keyed_reads(handle, [row_table, *hit_tables(handle)], "atlas-chunk", doc_id, group_id, chunk_id)
 
     def build() -> bytes:
@@ -585,6 +604,9 @@ def atlas_chunks_by_key(caller: CallerDep, state: StateDep, body: ChunkKeys, dat
         raise NotFoundError("no row table declared for dataset")
     key_fields = list(declared.identity.key_fields)
     wanted = body.keys[:1000]
+    asked(f"{len(wanted):,} row{'' if len(wanted) == 1 else 's'} by key")
+    if len(body.keys) > len(wanted):
+        cut("rows one selection reads", "1,000")
     ds = table_dataset(handle, declared.search.row_table)
     columns = hit_columns(declared, set(ds.schema.names))
     if not wanted:
@@ -612,6 +634,9 @@ def atlas_chunks(caller: CallerDep, state: StateDep, body: ChunkRowIds, dataset:
     if declared.search is None:
         raise NotFoundError("no row table declared for dataset")
     rowids = body.rowids[:1000]
+    asked(f"{len(rowids):,} row{'' if len(rowids) == 1 else 's'} picked on the map")
+    if len(body.rowids) > len(rowids):
+        cut("rows one selection reads", "1,000")
     ds = table_dataset(handle, declared.search.row_table)
     columns = hit_columns(declared, set(ds.schema.names))
     if not rowids:

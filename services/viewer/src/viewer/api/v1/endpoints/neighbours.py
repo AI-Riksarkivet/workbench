@@ -21,6 +21,7 @@ from workbench.lancekit.keys import row_key_filter
 from workbench.lancekit.nearest import no_vectors, similarity_binding
 from workbench.lancekit.predicate import and_, eq, or_
 from workbench.lancekit.read_at import AtParam
+from workbench.lancekit.read_summary import asked
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.state import dataset_handle
 
@@ -50,6 +51,8 @@ async def neighbours(
     descriptor's; 400 where the vectors no index covers are more than a scan may read; 503 with Retry-After while another
     scan runs.
     """
+
+    asked(f"the {n} rows nearest {' / '.join(key)}")
 
     def _open() -> tuple[AnswerKey, Callable[[threading.Event | None], bytes]]:
         handle = dataset_handle(state, dataset, caller, at=at)

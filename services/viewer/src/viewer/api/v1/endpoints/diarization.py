@@ -23,6 +23,7 @@ from workbench.lancekit import capability_tables
 from workbench.lancekit.answers import IfNoneMatch, answer_bytes, keyed_reads
 from workbench.lancekit.predicate import eq
 from workbench.lancekit.read_at import AtParam
+from workbench.lancekit.read_summary import asked, scan
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.state import dataset_handle
 
@@ -64,10 +65,11 @@ def get_diarization(
         return _not_built(doc_id)
     # The columns are a writer-guaranteed contract (every row carries all four, non-null), so they are named: a schema
     # drift fails the read loudly rather than answering a built-but-empty payload the timeline can't render.
+    asked(f"turns of {doc_id}, by start")
     opened, key = keyed_reads(handle, [table], "diarization", doc_id)
 
     def build() -> bytes:
-        turns = opened[table].to_table(columns=[_TURN_ID, _TURN_SPEAKER, _TURN_START, _TURN_END], filter=eq(_TURN_DOC, doc_id))
+        turns = scan(opened[table], columns=[_TURN_ID, _TURN_SPEAKER, _TURN_START, _TURN_END], filter=eq(_TURN_DOC, doc_id))
         if turns.num_rows == 0:
             return arrow_body(with_metadata(pa.table({}), built=False, doc_id=doc_id))
         return arrow_body(with_metadata(turns.sort_by([(_TURN_START, "ascending")]), built=True, doc_id=doc_id))

@@ -7,6 +7,7 @@
 	// template decides.
 	import { Badge } from '@ui-kit/core/badge';
 	import { Chip } from '@ui-kit/core/chip';
+	import { Kbd } from '@ui-kit/core/kbd';
 	import { LinkHorizontal, Square, SquareDashed, Timer, Waypoints } from '@lucide/svelte';
 	import { previewModel } from './task-preview.ts';
 	import { shapeTypeLabel } from '@workbench/labeling/shape-types';
@@ -76,7 +77,7 @@
 					<span
 						class="border-border bg-background inline-flex items-center gap-1 rounded border px-1.5 py-0.5"
 					>
-						<kbd class="text-muted-foreground font-mono text-xs">{i + 1}</kbd>
+						<Kbd class="h-4 min-w-4 px-1">{i + 1}</Kbd>
 						{span}
 					</span>
 				{/each}

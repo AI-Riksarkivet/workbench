@@ -120,6 +120,8 @@
 		type Region,
 	} from './regions.ts';
 	import { boxAt, keyframeBeside, presence } from './tracks.ts';
+	import { TIME_KEYS } from './time-keys.ts';
+	import { pressed as isKey } from '#lib/shell/shortcuts.svelte.ts';
 	import { nearestUnit, secondsOf, unitAt, unitsIn } from '#lib/media/time/time-base.ts';
 	import type { Part } from '../media.ts';
 
@@ -880,6 +882,8 @@
 	/** Whether a region is held under the pointer: the controller's autosave waits for its release. */
 	const holdsRegion = (): boolean => drag !== null;
 
+	const TIME_IDS = Object.keys(TIME_KEYS) as (keyof typeof TIME_KEYS)[];
+
 	/** The time keys (`time-keys.ts`), from the strip or, through the page's handler, from anywhere on the item (the
 	 *  frame a box was just drawn on included). True when the key was one of them. */
 	function timeKey(e: KeyboardEvent): boolean {
@@ -893,15 +897,19 @@
 			e.preventDefault();
 			e.stopPropagation();
 		};
-		switch (e.key) {
-			case ' ':
+		switch (TIME_IDS.find((id) => isKey(e, TIME_KEYS[id]))) {
+			case 'playRegion':
 				handled();
-				if (e.shiftKey) playRegion();
-				else if (media?.paused) play(media);
+				playRegion();
+				return true;
+			case 'play':
+				handled();
+				if (media?.paused) play(media);
 				else media?.pause();
 				return true;
-			case 'ArrowLeft':
-			case 'ArrowRight': {
+			case 'second':
+			case 'fine':
+			case 'step': {
 				handled();
 				const sign = e.key === 'ArrowLeft' ? -1 : 1;
 				if (kind === 'video' && !e.shiftKey && !e.altKey) stepFrames(sign);
@@ -910,12 +918,12 @@
 			}
 			// The element's clock, which a seek sets at once: the playhead a key just moved is where [ and ] mark, before
 			// the cursor that follows the element has caught up. On path A′ the frame being reached or shown: its unit.
-			case '[':
+			case 'start':
 				handled();
 				if (selectedRow?.tStart != null) nudge('start', markUnit(t) - selectedRow.tStart);
 				else markedStart = markUnit(t);
 				return true;
-			case ']':
+			case 'end':
 				handled();
 				if (selectedRow?.tEnd != null) nudge('end', markUnit(t) - selectedRow.tEnd);
 				else if (markedStart !== null && segmentsAllowed) {
@@ -924,20 +932,22 @@
 					markedStart = null;
 				}
 				return true;
-			case ',':
-			case '.':
+			case 'nudgeStart':
 				handled();
 				nudge('start', (e.key === ',' ? -1 : 1) * (e.altKey ? unitsOf(0.1) : step));
 				return true;
-			case '<':
-			case '>':
+			case 'nudgeEnd':
 				handled();
 				nudge('end', (e.key === '<' ? -1 : 1) * (e.altKey ? unitsOf(0.1) : step));
 				return true;
-			case 'n':
-			case 'p': {
+			case 'next':
+			case 'previous': {
 				handled();
-				const next = neighbour(regions, controller.selectedIndex, e.key === 'n' ? 1 : -1);
+				const next = neighbour(
+					regions,
+					controller.selectedIndex,
+					isKey(e, TIME_KEYS.next) ? 1 : -1,
+				);
 				if (next) {
 					controller.select(next.index);
 					seek(next.start);
@@ -946,35 +956,34 @@
 				}
 				return true;
 			}
-			case 'l':
+			case 'loop':
 				handled();
 				looping = !looping;
 				return true;
-			case 's':
+			case 'snap':
 				handled();
 				snapping = !snapping;
 				return true;
-			case 'o':
+			case 'outside':
 				if (kind !== 'video') return false;
 				handled();
 				controller.toggleOutside();
 				return true;
-			case 't':
+			case 'copy':
 				if (kind !== 'video') return false;
 				handled();
 				controller.copyToNextFrame();
 				stepFrames(1);
 				return true;
-			case '+':
-			case '=':
+			case 'zoomIn':
 				handled();
 				strip?.zoomBy(1.5, t);
 				return true;
-			case '-':
+			case 'zoomOut':
 				handled();
 				strip?.zoomBy(1 / 1.5, t);
 				return true;
-			case '0':
+			case 'whole':
 				handled();
 				strip?.showWhole();
 				return true;

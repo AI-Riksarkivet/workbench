@@ -47,6 +47,7 @@
 	import PlayerPanel from './panels/PlayerPanel.svelte';
 	import { plain as plainTable } from '#lib/plain/plain.svelte.ts';
 	import ResultsPanel from './panels/ResultsPanel.svelte';
+	import ReadsPanel from './panels/ReadsPanel.svelte';
 	import RowPanel from './panels/RowPanel.svelte';
 	import RowsPanel from './panels/RowsPanel.svelte';
 	import SchemaPanel from './panels/SchemaPanel.svelte';
@@ -72,7 +73,7 @@
 	import { keepPlaces } from './panel-place.ts';
 
 	/**
-	 * `dataset`: its id, which its schema is read by. `kind`: what the dataset holds, which the inspector's tabs and width are fitted to. `plain`: it carries no workbench
+	 * `dataset`: its id, which its schema is read by and its reads are listed of. `kind`: what the dataset holds, which the inspector's tabs and width are fitted to. `plain`: it carries no workbench
 	 * descriptor, so its results are the plain table's rows (`#lib/plain/plain.svelte.ts`), and its Atlas, Graph and Tree are the
 	 * person's to set up from the table's columns: the menu offers one not yet set up as "Set up…".
 	 * `gates`: which panels the dataset can feed (`pane-capabilities`); one it cannot is listed in the menu
@@ -199,6 +200,7 @@
 		['graph', { title: titleOf('graph'), snippet: graph, tabControls: [closeTab] }],
 		['tree', { title: titleOf('tree'), snippet: tree, tabControls: [closeTab] }],
 		['schema', { title: titleOf('schema'), snippet: schema, tabControls: [closeTab] }],
+		['reads', { title: titleOf('reads'), snippet: reads, tabControls: [closeTab] }],
 	]);
 
 	function popOutPanel(id: Id): void {
@@ -285,6 +287,11 @@
 {#snippet schema()}
 	<div class="dock-panel" tabindex="-1" data-dock-panel="schema" {@attach hiddenUntilStyled}>
 		<SchemaPanel {dataset} {plain} />
+	</div>
+{/snippet}
+{#snippet reads()}
+	<div class="dock-panel" tabindex="-1" data-dock-panel="reads" {@attach hiddenUntilStyled}>
+		<ReadsPanel {dataset} />
 	</div>
 {/snippet}
 

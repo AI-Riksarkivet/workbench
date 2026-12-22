@@ -53,6 +53,7 @@ from workbench.lancekit.blob_reads import MediaFile, open_blob
 from workbench.lancekit.blobs import is_blob_field
 from workbench.lancekit.catalog import translate_catalog_errors
 from workbench.lancekit.predicate import eq
+from workbench.lancekit.read_summary import asked, scan
 from workbench.lancekit.registry import open_once
 from workbench.media.deps import StateDep
 from workbench.media.state import AppState
@@ -167,7 +168,7 @@ def _page_rows(ds: lance.LanceDataset, limit: int) -> tuple[pa.Table, bool]:
     """
     descriptors = is_blob_field(ds.schema.field("payload"))
     columns = [*_PAGE_COLUMNS, "payload"] if descriptors else list(_PAGE_COLUMNS)
-    return ds.to_table(columns=columns, limit=limit), descriptors
+    return scan(ds, columns=columns, limit=limit), descriptors
 
 
 def _take_page(ds: lance.LanceDataset, table: str, page_id: int, source: RaskSource | NamespaceSource | TablesSource) -> tuple[MediaFile | BytesIO, int, str]:
@@ -272,6 +273,7 @@ async def list_pages(
     megabytes to render a contact sheet; the browser fetches each page's bytes from ``/api/page``,
     which the ``<img>`` tag streams on demand.
     """
+    asked(f"the first {limit:,} pages")
     ds = await run_in_threadpool(open_page_table, state, table, caller)
     # Keyed only once the caller's own open of the table passed (`workbench.lancekit.answers`).
     key = AnswerKey(dataset=table, reads=(TableRead.of(table, ds),), request=request_digest("pages", limit))

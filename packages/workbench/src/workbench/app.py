@@ -22,7 +22,7 @@ from workbench.draining import arm_drain_on_sigterm
 from workbench.exceptions import register_handlers
 from workbench.governed.audit import configure_audit
 from workbench.lifecycle import mark_draining, mark_started
-from workbench.middleware import register_middleware
+from workbench.middleware import ASGILayer, register_middleware
 from workbench.ns_errors import install_problem_handlers
 from workbench.otel import Telemetry, TelemetrySinks, setup_otel
 from workbench.probes import ReadyCheck, make_probes_router
@@ -150,6 +150,7 @@ def make_service_app(
     ready_check: ReadyCheck | None = None,
     settings: Settings | None = None,
     expose_headers: Sequence[str] = (),
+    inner: Sequence[type[ASGILayer]] = (),
     telemetry: TelemetrySinks | None = None,
 ) -> FastAPI:
     """Build a service's FastAPI app.
@@ -158,13 +159,13 @@ def make_service_app(
     ``routers`` are mounted under ``settings.api_prefix``, ``root_routers`` at the root, at the paths they name
     themselves. ``lifespan`` is the service's own (what it opens and closes); the factory runs it inside its own, which
     puts ``settings`` on ``app.state.settings`` first. ``expose_headers`` are the response headers a named origin may read
-    beside the request id. ``telemetry`` is where the telemetry goes when ``settings.otel_enabled``: the OTLP exporters
-    unless a test names its own sinks.
+    beside the request id. ``inner`` are the service's own layers, inside every other. ``telemetry`` is where the telemetry
+    goes when ``settings.otel_enabled``: the OTLP exporters unless a test names its own sinks.
 
     The layers a request meets, outermost first: the OpenTelemetry instrumentation (when telemetry is on), Starlette's
     server-error handler (the 500 for an exception nothing else handled), the trailing slash tolerance, the request id,
-    the request line (one per response, `middleware.RequestLogMiddleware`), CORS, the body cap, then the domain exception
-    handlers and the routers.
+    the request line (one per response, `middleware.RequestLogMiddleware`), CORS, the body cap, ``inner``, then the domain
+    exception handlers and the routers.
 
     `settings` IS INJECTABLE, and omitting it builds one from the environment: every caller builds its app at MODULE
     level, so the object passed is the one configuration the log level, the router prefix, the docs URLs, the
@@ -191,7 +192,7 @@ def make_service_app(
     # (500, or 503 for a store that did not answer), and a lance-namespace error a door lets through, mapped by its
     # code. Installed after the domain handlers, so every error body a service answers comes from one of the two.
     install_problem_handlers(app, logging.getLogger(__name__))
-    register_middleware(app, settings, expose_headers=expose_headers)
+    register_middleware(app, settings, expose_headers=expose_headers, inner=inner)
     _mount_routes(app, prefix=settings.api_prefix, routers=routers, root_routers=root_routers, ready_check=ready_check)
     telemetry_handle = setup_otel(app, service_name=title, settings=settings, sinks=telemetry)
     app.state.telemetry = telemetry_handle

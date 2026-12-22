@@ -16,6 +16,8 @@
 	 * transport and the transcript on the recording's time axis. This pane is what the explorer adds: which rows are
 	 * a document's pages and segments, the signed links, the speakers, the failures and how to ask again.
 	 */
+	import { FULLSCREEN, PAGE_KEYS, PLAY_KEYS, playerShortcuts } from '../dataset-keys.ts';
+	import { pressed, shortcuts } from '#lib/shell/shortcuts.svelte.ts';
 	import { onDestroy, untrack } from 'svelte';
 	import {
 		type Hit,
@@ -440,6 +442,21 @@
 	);
 
 	// ── the keyboard, on the focused viewer ──
+	$effect(() =>
+		shortcuts.offer(() =>
+			playerShortcuts(
+				!hit
+					? null
+					: plays
+						? 'time'
+						: mediaKind !== 'image'
+							? null
+							: pageCount > 1
+								? 'pages'
+								: 'picture',
+			),
+		),
+	);
 	// A control that takes the key itself (a button's Space, the scrubber's arrows) keeps it; the rest are the viewer's:
 	// the arrows and Page Up/Down turn a document's pages (the image stage keeps the arrows while the picture
 	// overflows, to pan), Space plays and pauses, the arrows step five seconds, M mutes, F goes fullscreen.
@@ -447,27 +464,23 @@
 		if (!hit || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
 		const target = e.target instanceof Element ? e.target : null;
 		const control = target?.closest('button, a, input, textarea, select, [role="slider"]') ?? null;
-		const key = e.key;
-		if (key === 'f' || key === 'F') {
+		if (pressed(e, FULLSCREEN)) {
 			if (control !== null && control.matches('input, textarea')) return;
 			toggleFullscreen();
 		} else if (mediaKind === 'image') {
-			const step =
-				key === 'ArrowRight' || key === 'PageDown'
-					? 1
-					: key === 'ArrowLeft' || key === 'PageUp'
-						? -1
-						: null;
+			const step = pressed(e, PAGE_KEYS.next) ? 1 : pressed(e, PAGE_KEYS.previous) ? -1 : null;
 			if (step !== null && pageCount > 1) goToPage(page + step);
-			else if (key === 'Home' && pageCount > 1 && control === null) goToPage(0);
-			else if (key === 'End' && pageCount > 1 && control === null) goToPage(pageCount - 1);
+			else if (pressed(e, PAGE_KEYS.first) && pageCount > 1 && control === null) goToPage(0);
+			else if (pressed(e, PAGE_KEYS.last) && pageCount > 1 && control === null)
+				goToPage(pageCount - 1);
 			else return;
 		} else if (plays) {
-			if ((key === ' ' || key === 'k') && control === null) paused = !paused;
-			else if (key === 'ArrowRight' && control === null)
+			if (pressed(e, PLAY_KEYS.play) && control === null) paused = !paused;
+			else if (pressed(e, PLAY_KEYS.on) && control === null)
 				seek(Math.min(duration || 0, currentTime + 5));
-			else if (key === 'ArrowLeft' && control === null) currentTime = Math.max(0, currentTime - 5);
-			else if (key === 'm' || key === 'M') muted = !muted;
+			else if (pressed(e, PLAY_KEYS.back) && control === null)
+				currentTime = Math.max(0, currentTime - 5);
+			else if (pressed(e, PLAY_KEYS.mute)) muted = !muted;
 			else return;
 		} else return;
 		e.preventDefault();

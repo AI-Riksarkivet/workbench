@@ -43,6 +43,7 @@ from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.catalog import CALL_TIMEOUT_S, bounded
 from workbench.lancekit.introspect import VERSION_WRITTEN, TableAt
 from workbench.lancekit.read_at import ReadAt, VersionGoneError, checkout
+from workbench.lancekit.read_summary import opened, unmeasured
 from workbench.lancekit.registry import VERSIONS_FAN_OUT, DatasetHandle
 from workbench.source_names import check_segments
 from workbench.sources import RaskSource, SourceIdentity
@@ -161,6 +162,7 @@ class AskedVersion(BaseModel):
 def _opened(handle: DatasetHandle, table: str) -> lance.LanceDataset:
     if table not in handle.descriptor.tables:
         raise NotFoundError(f"dataset {handle.id!r} holds no table {table!r}")
+    unmeasured()  # Versions are read from their manifests, whose bytes nothing tells.
     return handle.dataset(table)
 
 
@@ -305,6 +307,8 @@ def as_of(handle: DatasetHandle, written: str) -> tuple[ReadAt, AsOf]:
     with ThreadPoolExecutor(max_workers=VERSIONS_FAN_OUT, thread_name_prefix="as-of") as pool:
         found = list(pool.map(_in_this_context(resolve), others))
     versions = {asked.table: at, **{name: version for name, (version, _) in zip(others, found, strict=True)}}
+    for name, version in versions.items():
+        opened(handle.qualified_table(name), version.version)  # The version answered, not the latest it was found from.
     unmatched = {name: why for name, (_, why) in zip(others, found, strict=True) if why is not None}
     return ReadAt(versions=versions), AsOf(table=asked.table, version=at.version, committed_at=at.committed_at, tag=asked.tag, unmatched=unmatched)
 

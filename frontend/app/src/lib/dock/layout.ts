@@ -35,6 +35,11 @@ export const PANELS = [
 	{ id: 'graph', title: 'Graph', keywords: ['graph', 'knowledge', 'entities', 'cypher'] },
 	{ id: 'tree', title: 'Tree', keywords: ['tree', 'topics', 'treemap', 'hierarchy'] },
 	{ id: 'schema', title: 'Schema', keywords: ['schema', 'tables', 'columns', 'indexes', 'keys'] },
+	{
+		id: 'reads',
+		title: 'Reads',
+		keywords: ['reads', 'requests', 'time', 'bytes', 'slow', 'bound'],
+	},
 ] as const satisfies readonly { id: DockPanel; title: string; keywords: readonly string[] }[];
 
 export type PanelId = (typeof PANELS)[number]['id'];
@@ -56,7 +61,10 @@ export const INSPECTOR = ['player', 'row', 'neighbours'] as const satisfies read
 const isInspector = (id: Id): boolean => INSPECTOR.some((panel) => panel === id);
 
 /** The views beside the results, in the order a default layout tabs them. */
-const VIEW_PANELS: readonly PanelId[] = ['atlas', 'graph', 'tree', 'schema'];
+const VIEW_PANELS: readonly PanelId[] = ['atlas', 'graph', 'tree', 'schema', 'reads'];
+
+/** The views a described dataset's default layout leaves in the menu: what the dataset is made of, and what was read. */
+const ASKED_FOR: readonly PanelId[] = ['schema', 'reads'];
 
 /** What a dataset's items are, which its default layout and its inspector are fitted to: still pages (`image`), a
  *  recording or a film (`time`), described items with no media, a text each (`text`), or a table with no descriptor
@@ -85,6 +93,7 @@ const EVERY_VIEW: LayoutFit = {
 		graph: null,
 		tree: null,
 		schema: null,
+		reads: null,
 	},
 };
 
@@ -111,7 +120,7 @@ export function defaultLayout(fit: LayoutFit = EVERY_VIEW): LayoutConfig {
 	const views: PanelId[] =
 		fit.kind === 'plain'
 			? ['schema']
-			: VIEW_PANELS.filter((id) => id !== 'schema' && fit.gates[id] === null);
+			: VIEW_PANELS.filter((id) => !ASKED_FOR.includes(id) && fit.gates[id] === null);
 	if (views.length === 0) return { root: tabGroup(['results']) };
 	return {
 		root: {

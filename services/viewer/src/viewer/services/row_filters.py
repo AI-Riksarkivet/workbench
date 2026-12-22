@@ -66,6 +66,22 @@ _EQUAL: Final = (FilterOperator.EQ, FilterOperator.NE)
 _ORDERED: Final = {FilterOperator.LT: "<", FilterOperator.LTE: "<=", FilterOperator.GT: ">", FilterOperator.GTE: ">="}
 
 
+#: Each operator as a sentence says it, after its column.
+_WORDS: Final = {
+    FilterOperator.EQ: "is",
+    FilterOperator.NE: "is not",
+    FilterOperator.CONTAINS: "contains",
+    FilterOperator.LT: "is less than",
+    FilterOperator.LTE: "is at most",
+    FilterOperator.GT: "is more than",
+    FilterOperator.GTE: "is at least",
+    FilterOperator.IS_TRUE: "is true",
+    FilterOperator.IS_FALSE: "is false",
+    FilterOperator.IS_NULL: "is null",
+    FilterOperator.NOT_NULL: "is not null",
+}
+
+
 #: The query the rows door takes its filters on: ``filter=<a RowFilter as JSON>``, repeated.
 FiltersParam = Annotated[
     list[str] | None,
@@ -85,6 +101,12 @@ class RowFilter(BaseModel):
     column: str = Field(min_length=1, max_length=256)
     op: FilterOperator
     value: str | None = Field(default=None, max_length=MAX_FILTER_CHARS)
+
+    @property
+    def words(self) -> str:
+        """The filter as a sentence says it: ``year is at least 1890``."""
+        said = f"{self.column} {_WORDS[self.op]}"
+        return said if self.value is None else f"{said} {self.value}"
 
     @classmethod
     def parse(cls, values: list[str] | None) -> tuple[RowFilter, ...]:

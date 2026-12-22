@@ -16,6 +16,7 @@ import pyarrow.compute as pc
 from search.services.constants import REPRESENTATIVE_FRAME_INDEX
 from workbench.arrow_answers import compute, constant, key_of, take_matching
 from workbench.lancekit.document_fields import attach_document_fields
+from workbench.lancekit.read_summary import scan
 
 
 if TYPE_CHECKING:
@@ -94,7 +95,7 @@ def attach_captions(
     try:
         docs = compute("unique", hits.column(doc_field).drop_null()).cast(frames.schema.field(doc_field).type)
         wanted = pc.field(doc_field).isin(docs) & (pc.field("frame_idx") == REPRESENTATIVE_FRAME_INDEX)
-        rows = frames.to_table(columns=[*key_fields, caption_column], filter=wanted)
+        rows = scan(frames, columns=[*key_fields, caption_column], filter=wanted)
     except Exception:
         logger.warning("caption scan failed; %d hits answer without a caption", hits.num_rows, exc_info=True)
         return hits

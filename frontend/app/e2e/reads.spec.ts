@@ -1,0 +1,159 @@
+import type { Locator, Page } from '@playwright/test';
+import { expect, person, signIn, test } from './session';
+import { footer, shown, toolbar } from './panel';
+import { popOut } from './popout';
+import { rail } from './rail';
+
+// What the page read, as a panel of the dataset's dock (`#lib/dock/panels/ReadsPanel.svelte`): each answer's own summary
+// (`read-summary.ts` says one for a search and a page of documents), collected by the app's one fetch seam.
+
+const LETTERS = '/datasets/lake~acme%24letters';
+const SEARCH = /\/api\/search\/api\/search\?/;
+
+const list = (page: Page): Locator => page.getByRole('table', { name: 'Reads of this page' });
+/** The listed read called `name`, the latest of them. */
+const read = (page: Page, name: string): Locator =>
+	list(page)
+		.getByRole('row')
+		.filter({ has: page.getByRole('button', { name: `What ${name} read`, exact: true }) })
+		.first();
+const lastRead = (page: Page): Locator =>
+	page.getByRole('region', { name: 'Status' }).getByRole('button', { name: /^Last read:/ });
+
+async function search(page: Page, words: string): Promise<void> {
+	const box = page.locator('input[data-dataset-search]');
+	await box.fill(words);
+	await box.press('Enter');
+}
+
+test('the status bar says the last read and opens the list of them, each with its tables, versions, rows, bytes and time; a reload starts it again', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Ada'));
+	await page.goto(LETTERS);
+	await expect(lastRead(page)).toHaveAccessibleName(/^Last read: .+, \d.+\. Open the Reads panel$/);
+	// Told to the eye as it changes, not read aloud over the reader.
+	await expect(lastRead(page).locator('xpath=ancestor::*[@aria-live][1]')).toHaveAttribute(
+		'aria-live',
+		'off',
+	);
+	await search(page, 'harbour');
+	await expect(lastRead(page)).toHaveAccessibleName(/^Last read: Search, /);
+
+	await lastRead(page).click();
+	await expect(page.locator('[data-dock-panel="reads"]')).toBeFocused();
+	await expect(page).toHaveURL(/panel=reads/);
+	await page.getByRole('button', { name: 'Maximize Reads' }).click();
+
+	const documents = read(page, 'Documents');
+	await expect(documents).toContainText('Rows 1 to 24');
+	await expect(documents.getByRole('cell')).toHaveText([
+		/^\s*documents\s*v\d+\s*$/,
+		'3',
+		'14 KB',
+		/\d m?s/,
+	]);
+	// A search's bytes, which nothing counts, are said not to be known.
+	await expect(read(page, 'Search')).toContainText('Not known');
+
+	await page.reload();
+	await expect(read(page, 'Search')).toBeVisible();
+	await expect(read(page, 'Documents')).toHaveCount(0);
+});
+
+test('a read a bound cut names the bound, one still running says so, and one refused says why', async ({
+	page,
+	context,
+	consoleGuard,
+}) => {
+	consoleGuard.allowRefusal(400, SEARCH, 'the search that is refused');
+	await signIn(context, person('Ada'));
+	let answer = (): void => {};
+	await page.route(SEARCH, async (route) => {
+		if (new URL(route.request().url()).searchParams.get('q') === 'refused') {
+			await route.fulfill({
+				status: 400,
+				contentType: 'application/problem+json',
+				body: JSON.stringify({ title: 'Bad Request', detail: 'the filter names no column' }),
+			});
+			return;
+		}
+		const response = await route.fetch();
+		const headers = response.headers();
+		const said = JSON.parse(headers['x-read-summary'] ?? '{}') as object;
+		await new Promise<void>((resolve) => (answer = resolve));
+		const cut = [{ bound: 'hits a search ranks', value: '1,000' }];
+		await route.fulfill({
+			response,
+			headers: {
+				...headers,
+				'x-read-summary': JSON.stringify({ ...said, asked: 'the best 1,000', cut }),
+			},
+		});
+	});
+	await page.goto(`${LETTERS}?panel=reads`);
+	await expect(read(page, 'Documents')).toBeVisible();
+
+	await search(page, 'harbour');
+	await expect(read(page, 'Search')).toContainText('Waiting for the answer');
+	await expect(shown(page, 'Reads')).toContainText('1 running');
+	answer();
+	await expect(read(page, 'Search')).toContainText('Cut: hits a search ranks, 1,000');
+	await expect(lastRead(page)).toHaveAccessibleName(/^Last read: Search, .+, cut by a bound\./);
+
+	await search(page, 'refused');
+	await expect(read(page, 'Search')).toContainText('The filter names no column');
+	await expect(lastRead(page)).toHaveAccessibleName(/^Last read: Search, failed\./);
+});
+
+test('the list is narrowed by panel, unfolds to the whole of a read by the keyboard, and is copied as text and cleared', async ({
+	page,
+	context,
+}) => {
+	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+	await signIn(context, person('Ada'));
+	await page.goto(LETTERS);
+	// From the sidebar, as any panel.
+	await rail(page).getByRole('link', { name: 'Reads', exact: true }).click();
+	await expect(read(page, 'Documents')).toBeVisible();
+	await search(page, 'harbour');
+	await expect(read(page, 'Search')).toContainText('by keyword');
+
+	const unfold = page.getByRole('button', { name: 'What Search read', exact: true });
+	await unfold.press('Enter');
+	await expect(unfold).toHaveAttribute('aria-expanded', 'true');
+	const detail = page.getByTestId('read-detail');
+	await expect(detail).toContainText('lake~acme$letters$chunks');
+	await expect(detail).toContainText('doc_id, title');
+	await expect(detail).toContainText('/api/search');
+	await unfold.press('Enter');
+	await expect(detail).toHaveCount(0);
+
+	await toolbar(page, 'Reads').getByRole('button', { name: 'Every panel' }).click();
+	await page.getByRole('menuitemradio', { name: /^Results/ }).click();
+	await expect(read(page, 'Tables and versions')).toHaveCount(0);
+	await expect(read(page, 'Search')).toBeVisible();
+
+	await toolbar(page, 'Reads').getByRole('button', { name: 'Copy as text' }).click();
+	await expect(toolbar(page, 'Reads').getByRole('button', { name: 'Copied' })).toBeVisible();
+	const copied = await page.evaluate(() => navigator.clipboard.readText());
+	expect(copied).toContain('“harbour” by keyword, the best 100\n    lake~acme$letters$chunks v');
+
+	await toolbar(page, 'Reads').getByRole('button', { name: 'Clear' }).click();
+	await expect(page.getByText('Nothing read yet')).toBeVisible();
+	await expect(footer(page, 'Reads')).toHaveCount(0);
+});
+
+test('a popped-out list goes on listing what the page reads', async ({ page, context }) => {
+	await signIn(context, person('Ada'));
+	await page.goto(`${LETTERS}?panel=reads`);
+	await expect(read(page, 'Documents')).toBeVisible();
+	const popup = await popOut(page, 'Reads');
+	await expect(read(popup, 'Documents')).toBeVisible();
+
+	await search(page, 'harbour');
+
+	await expect(read(popup, 'Search')).toBeVisible();
+	await popup.close();
+});

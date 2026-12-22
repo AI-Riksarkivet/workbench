@@ -1761,7 +1761,7 @@ test('the grid’s help is there until it is put away, stays away after a reload
 	await expect(grid(page).getByRole('gridcell')).toHaveCount(25);
 	await expect(help).toHaveCount(0);
 	// Its words stay the grid's description.
-	await expect(grid(page)).toHaveAccessibleDescription(/^Arrows move/);
+	await expect(grid(page)).toHaveAccessibleDescription(/^1–9: Label it/);
 
 	await page.getByRole('button', { name: 'Help', exact: true }).click();
 	await expect(help).toBeVisible();
@@ -1788,7 +1788,7 @@ test('the grid undoes and redoes its last label, and clears one, each on the rev
 	);
 	await expect(page.getByTestId('grid-redo')).toHaveAttribute(
 		'aria-keyshortcuts',
-		'Control+Shift+Z Control+Y',
+		'Control+Shift+Z Meta+Shift+Z Control+Y Meta+Y',
 	);
 	await page.keyboard.press('Control+Shift+z');
 	await expect(labelsOf(page, 'sorting-00')).toHaveText(/letter\s*map/);
@@ -1970,7 +1970,7 @@ test('a label that would replace what another label carries is asked about once,
 	await page.getByTestId('grid-ask-replace').click();
 	await expect(labelsOf(page, 'sorting-20')).toHaveText('map');
 	await expect(cellOf(page, 'sorting-20').getByTestId('grid-cell-details')).toHaveCount(0);
-	// A key belongs to the question while it is on the page (`walk-keys.ts`), so the undo waits for it to go.
+	// A key belongs to the question while it is on the page (`key-owner.ts`), so the undo waits for it to go.
 	await expect(page.getByTestId('grid-ask')).toHaveCount(0);
 	await page.keyboard.press('Control+z');
 	await expect(labelsOf(page, 'sorting-20')).toHaveText('letter');
@@ -2633,8 +2633,8 @@ test('labels written twice over a selection are undone twice and redone twice, e
 	};
 	const notice = page.getByTestId('grid-notice');
 	// Both directions are named where the keys are said.
-	await expect(page.getByTestId('grid-keys-help')).toHaveText(
-		'Arrows move, Shift with an arrow selects, Space picks one, Ctrl+A the page; 1–9 label the selection (or the item in focus, then the next), Alt with a digit adds a label beside the others, Delete clears, Alt+A keeps and Alt+R removes every proposal, Ctrl+Z undoes and Ctrl+Shift+Z or Ctrl+Y redoes, F lists the items most like the one in focus, F2 edits its text in its cell, Enter opens the item on the canvas, Escape clears the selection.',
+	await expect(page.getByTestId('grid-keys-help')).toContainText(
+		'Ctrl Shift Z or Ctrl Y: Redo. Ctrl Z: Undo.',
 	);
 
 	await page.keyboard.press('1');

@@ -9,6 +9,7 @@ names, even the one a search that fails to read it answers without; every door t
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from datetime import timedelta
 from pathlib import Path
@@ -76,12 +77,19 @@ def _texts(answer: Any) -> list[str]:
     return read_table(answer).column("text").to_pylist() if answer.content else []
 
 
-def test_a_search_finds_what_the_versions_it_names_hold(searched: Searched) -> None:
+def test_a_search_finds_what_the_versions_it_names_hold_and_says_which_it_read(searched: Searched) -> None:
     latest = _search(searched.client, None)
     at_old = _search(searched.client, searched.old, latest.headers["etag"])
     at_new = _search(searched.client, searched.new)
 
     assert (_texts(at_old), _texts(at_new), _texts(latest)) == ([], NEW["pages"], NEW["pages"])
+    # What each says it read (`X-Read-Summary`): the hits at the new versions are those the latest's search left kept.
+    read, kept = (json.loads(answer.headers["x-read-summary"]) for answer in (at_old, at_new))
+    versions = {f"{DATASET}${name}": int(version) for name, version, _ in (at.split("@") for at in searched.old)}
+    assert {table["table"]: table["version"] for table in read["tables"]} == {name: versions[name] for name in (f"{DATASET}$chunks", f"{DATASET}$documents")}
+    assert (read["door"], read["asked"], read["rows"]) == ("/api/search", "“zebrafinch” by keyword, the best 5", 0)
+    assert "bytes" not in read  # A full-text search's bytes are counted by nothing.
+    assert ("kept" in read, "bytes" in kept["kept"], kept["bytes"]) == (False, False, 0)
 
 
 def test_a_version_cleanup_removed_is_refused_410_by_name(searched: Searched) -> None:

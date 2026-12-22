@@ -3,6 +3,7 @@
  * panels share one. A plain table's Rows is the Results panel under its own name, and keeps its icon.
  */
 import {
+	Gauge,
 	LayoutList,
 	ListTree,
 	Map as MapIcon,
@@ -24,4 +25,5 @@ export const PANEL_ICONS: Readonly<Record<PanelId, IconComponent>> = {
 	graph: Waypoints,
 	tree: ListTree,
 	schema: Workflow,
+	reads: Gauge,
 };

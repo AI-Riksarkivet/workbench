@@ -166,10 +166,3 @@ function browsed(
 		note: sentBack,
 	};
 }
-
-/** The keys a reviewer judges an item by (with Shift, so the canvas's own A and R keep judging one annotation). */
-export const REVIEW_KEYS: Record<string, string> = {
-	a: 'accept',
-	f: 'fix_and_accept',
-	r: 'request_changes',
-};

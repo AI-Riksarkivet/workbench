@@ -43,7 +43,7 @@ export function keyBelongsElsewhere(target: FocusTarget | null, open: boolean): 
 }
 
 /** The same question for a key event in the page. */
-export function keyIsNotTheCanvas(e: KeyboardEvent): boolean {
+export function keyIsTaken(e: KeyboardEvent): boolean {
 	const target = e.target instanceof Element ? (e.target as Element & FocusTarget) : null;
 	return keyBelongsElsewhere(target, document.querySelector(OPEN_OWNERS) !== null);
 }

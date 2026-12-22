@@ -8,6 +8,7 @@
 	import { AppShell, type NavUser } from '#lib/shell/index.ts';
 	import { Toaster } from '@ui-kit/core/toast';
 	import CommandPalette from '#lib/shell/command-palette.svelte';
+	import ShortcutSheet from '#lib/shell/shortcut-sheet.svelte';
 	import SessionPrompt from '#lib/shell/session-prompt.svelte';
 	import StoreReadout from '#lib/gpu/StoreReadout.svelte';
 	import { perfEnabled } from '#lib/gpu/perf.ts';
@@ -218,6 +219,7 @@
 			orgs={(data.me?.orgs ?? []).map((o) => o.org)}
 			recents={{ datasets: recentDatasets, projects: recentProjects }}
 		/>
+		<ShortcutSheet />
 		<!-- What an act did, said once and gone: above the status bar's line. -->
 		<Toaster offset={{ bottom: '2.75rem', right: '1.5rem' }} />
 		{#if perfEnabled()}

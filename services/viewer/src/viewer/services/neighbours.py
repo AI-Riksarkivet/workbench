@@ -37,6 +37,7 @@ from workbench.lancekit.descriptor import Declared, EmbeddingBinding
 from workbench.lancekit.introspect import TableInfo
 from workbench.lancekit.keys import row_key_filter
 from workbench.lancekit.nearest import vector_search
+from workbench.lancekit.read_summary import scan
 
 
 #: The most neighbours one item answers.
@@ -123,7 +124,7 @@ def nearest_to(
 
 def _vector(ds: lance.LanceDataset, column: str, own: str) -> list[float] | None:
     """The vector the row ``own`` admits holds, or None: no row, none stored, or one holding a value that is no number."""
-    read = ds.to_table(columns=[column], filter=own, limit=1).column(column)
+    read = scan(ds, columns=[column], filter=own, limit=1).column(column)
     if len(read) == 0 or not read[0].is_valid:
         return None
     vector = [float(x) if x is not None else math.nan for x in read[0].as_py()]

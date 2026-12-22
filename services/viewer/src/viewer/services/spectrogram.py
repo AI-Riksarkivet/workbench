@@ -12,10 +12,11 @@ from __future__ import annotations
 
 import pyarrow as pa
 
-from viewer.services.waveform import NotDerived
+from viewer.services.waveform import CUT_WORDS, NotDerived
 from workbench.arrow_answers import dictionary_encoded
 from workbench.derived_media import TILE_COLUMNS, Cut, Spectrogram, SpectrogramTile, level_columns
 from workbench.exceptions import NotFoundError
+from workbench.lancekit import read_summary
 
 
 #: The plan's columns, in its answer's order; the kept coarse build adds ``cells``.
@@ -40,6 +41,8 @@ _PLAN: tuple[tuple[str, pa.DataType], ...] = (
 
 def kept_coarse(made: Spectrogram) -> pa.Table:
     """The coarse build as the viewer keeps it: the plan's row and every coarse level's cells, one binary cell."""
+    if made.cut is not None:
+        read_summary.cut(CUT_WORDS[made.cut], f"stopped at {made.decoded:,.0f} of {made.duration:,.0f} s")
     values = {**made.model_dump(exclude={"cells"}), "tile_columns": TILE_COLUMNS}
     columns = {name: pa.array([values[name]], kind) for name, kind in _PLAN}
     return pa.table({**columns, "cells": pa.array([made.cells], pa.binary())})
@@ -103,6 +106,8 @@ def finer_tile(made: SpectrogramTile, columns: int) -> pa.Table:
         raise NotDerived(
             f"derive answered {made.columns} columns for tile {made.tile} of level {made.level}, whose stretch holds {stretch}, and named no bound that cut it"
         )
+    if made.cut is not None:
+        read_summary.cut(CUT_WORDS[made.cut], f"stopped at {made.columns:,} of {stretch:,} columns")
     return tile_table(made.level, made.tile, made.columns, made.cells, made.cut)
 
 

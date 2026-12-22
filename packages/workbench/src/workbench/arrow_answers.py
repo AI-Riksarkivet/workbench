@@ -22,6 +22,7 @@ import pyarrow.compute as pc
 from fastapi import Response
 
 from workbench.arrow_ipc import ARROW_STREAM_MEDIA_TYPE, encode_arrow_stream
+from workbench.lancekit.read_summary import answered
 
 
 #: The schema-metadata key naming a part of a several-table answer.
@@ -44,7 +45,9 @@ def compute(name: str, *args: object, options: pc.FunctionOptions | None = None)
 def arrow_body(*tables: pa.Table) -> bytes:
     """``tables`` as one body: an IPC stream each, in the order given (what a door keeps in a cache and answers). A
     dictionary column whose chunks were encoded apart (hits fused from several corpora) is given one dictionary first,
-    so each stream carries one dictionary per column and a reader never meets a replacement."""
+    so each stream carries one dictionary per column and a reader never meets a replacement. Its rows are what the
+    request answered (`workbench.lancekit.read_summary`)."""
+    answered(sum(table.num_rows for table in tables))
     return b"".join(encode_arrow_stream(table.unify_dictionaries()) for table in tables)
 
 

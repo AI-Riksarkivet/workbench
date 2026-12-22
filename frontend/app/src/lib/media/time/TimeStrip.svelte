@@ -23,6 +23,8 @@
 	// the finest held one under each column; its pitch scale is named at its left, and the pointer over it reads the
 	// time, the pitch and the level there. Whether it is shown, its contrast and its colour map are the reader's
 	// (`spectrogram/choice.svelte.ts`), in the lane's own menu; hidden, it folds to a strip that offers to show it.
+	import { STRIP_KEYS } from '../media-keys.ts';
+	import { pressed as isKey } from '#lib/shell/shortcuts.svelte.ts';
 	import { observeSize } from '#lib/element-size.ts';
 	import { onMount, untrack, type Snippet } from 'svelte';
 	import { appearance } from '@ui-kit/core/appearance';
@@ -784,9 +786,9 @@
 
 	function onkeydown(e: KeyboardEvent): void {
 		if (!known || e.ctrlKey || e.metaKey || e.altKey) return;
-		if (e.key === '+' || e.key === '=') zoomBy(1.5);
-		else if (e.key === '-' || e.key === '_') zoomBy(1 / 1.5);
-		else if (e.key === '0') showWhole();
+		if (isKey(e, STRIP_KEYS.zoomIn)) zoomBy(1.5);
+		else if (isKey(e, STRIP_KEYS.zoomOut)) zoomBy(1 / 1.5);
+		else if (isKey(e, STRIP_KEYS.whole)) showWhole();
 		else return;
 		e.preventDefault();
 		e.stopPropagation();

@@ -29,9 +29,12 @@
 	import * as ToggleGroup from '@ui-kit/core/toggle-group';
 	import { Button } from '@ui-kit/core/button';
 	import { Dialog } from '@ui-kit/core/dialog';
+	import { Kbd } from '@ui-kit/core/kbd';
 	import { Select } from '@ui-kit/core/select';
 	import { Textarea } from '@ui-kit/core/textarea';
 	import {
+		ListChecks,
+		Sparkles,
 		AudioLines,
 		CircleCheck,
 		CircleQuestionMark,
@@ -44,7 +47,7 @@
 	import { linkWith } from '#lib/project.ts';
 	import { taskCanvasHref } from '#lib/canvas/task-stream.ts';
 	import { classColours, SETTLES_PROPOSALS, unsettledProposals } from '#lib/canvas/classes.ts';
-	import { keyIsNotTheCanvas } from '#lib/canvas/walk-keys.ts';
+	import { keyIsTaken } from '#lib/shell/key-owner.ts';
 	import { proposalsOf } from '#lib/canvas/proposal-rows.ts';
 	import {
 		annotationsUrl,
@@ -122,6 +125,11 @@
 		type Intent,
 	} from './label-grid.ts';
 	import { ownTextOf, type Transcription } from './grid-text.ts';
+	import { GRID_KEYS } from './grid-keys.ts';
+	import { pageActions } from '#lib/shell/page-actions.svelte.ts';
+	import AllShortcuts from '#lib/shell/all-shortcuts.svelte';
+	import Keycaps from '#lib/shell/keycaps.svelte';
+	import { ariaKeys, pressed, printed, shortcuts } from '#lib/shell/shortcuts.svelte.ts';
 	import {
 		applyIntent,
 		askEach,
@@ -914,9 +922,9 @@
 	}
 	let sendBackOpen = $state(false);
 
-	// KEYS, while the focus is in the grid and not on a field, a menu or a dialog (`walk-keys.ts`).
+	// KEYS, while the focus is in the grid and not on a field, a menu or a dialog (`key-owner.ts`).
 	function onkeydown(e: KeyboardEvent): void {
-		if (keyIsNotTheCanvas(e)) return;
+		if (keyIsTaken(e)) return;
 		const ctrl = e.ctrlKey || e.metaKey;
 		const to = moved(focusAt, e.key, ctrl, {
 			count: tasks.length,
@@ -931,12 +939,15 @@
 			return;
 		}
 		const digit = digitOf(e.code);
-		if (digit !== null && !ctrl) {
+		if (digit !== null && (pressed(e, GRID_KEYS.label) || pressed(e, GRID_KEYS.add))) {
 			const target = labels.find((c) => c.key === digit);
 			if (!target) return;
 			e.preventDefault();
 			const single = selection.size === 0;
-			label(targetIds(), { kind: e.altKey ? 'toggle' : 'set', label: target.name });
+			label(targetIds(), {
+				kind: pressed(e, GRID_KEYS.add) ? 'toggle' : 'set',
+				label: target.name,
+			});
 			// One item labelled from the focus moves on to the next, so a run of items is labelled key after key.
 			if (single && focusAt < tasks.length - 1) {
 				anchor = focusAt + 1;
@@ -944,23 +955,24 @@
 			}
 			return;
 		}
-		if (ctrl && (e.key === 'z' || e.key === 'Z' || e.key === 'y')) {
+		// Redo first: its press is undo's with Shift.
+		if (pressed(e, GRID_KEYS.redo) || pressed(e, GRID_KEYS.undo)) {
 			e.preventDefault();
-			if (e.key === 'y' || e.shiftKey) redo();
+			if (pressed(e, GRID_KEYS.redo)) redo();
 			else undo();
 			return;
 		}
-		if (ctrl && e.key === 'a') {
+		if (pressed(e, GRID_KEYS.page)) {
 			e.preventDefault();
 			selectRange(0, tasks.length - 1);
 			return;
 		}
-		if (!ctrl && !e.altKey && !e.shiftKey && e.code === 'KeyF') {
+		if (!e.shiftKey && pressed(e, GRID_KEYS.similar)) {
 			e.preventDefault();
 			findSimilar();
 			return;
 		}
-		if (e.key === 'F2' && !ctrl && !e.altKey) {
+		if (pressed(e, GRID_KEYS.text)) {
 			e.preventDefault();
 			const task = tasks[focusAt];
 			if (task) void openText(task);
@@ -968,34 +980,28 @@
 		}
 		// Alt+A keeps and Alt+R removes every proposal of the selection (or the item in focus), as the canvas's do. Read from
 		// the physical key, so they hold where Alt makes a letter of its own.
-		if (e.altKey && !ctrl && !e.shiftKey && (e.code === 'KeyA' || e.code === 'KeyR')) {
+		const keeps = pressed(e, GRID_KEYS.keep);
+		if (!e.shiftKey && (keeps || pressed(e, GRID_KEYS.remove))) {
 			e.preventDefault();
-			settleAll(targetIds(), e.code === 'KeyA' ? 'keep' : 'remove');
+			settleAll(targetIds(), keeps ? 'keep' : 'remove');
 			return;
 		}
-		switch (e.key) {
-			case ' ':
-				e.preventDefault();
-				toggle(focusAt);
-				return;
-			case 'Escape':
-				if (selection.size === 0) return;
-				e.preventDefault();
-				clearSelection();
-				return;
-			case 'Delete':
-			case 'Backspace':
-				e.preventDefault();
-				label(targetIds(), { kind: 'clear' });
-				return;
-			case 'Enter': {
-				const task = tasks[focusAt];
-				if (!task) return;
-				e.preventDefault();
-				// oxlint-disable-next-line svelte/no-navigation-without-resolve -- `link` resolves the path with the project
-				void goto(link(taskCanvasHref(task, projectId)));
-				return;
-			}
+		if (pressed(e, GRID_KEYS.pick)) {
+			e.preventDefault();
+			toggle(focusAt);
+		} else if (pressed(e, GRID_KEYS.none)) {
+			if (selection.size === 0) return;
+			e.preventDefault();
+			clearSelection();
+		} else if (pressed(e, GRID_KEYS.clear)) {
+			e.preventDefault();
+			label(targetIds(), { kind: 'clear' });
+		} else if (pressed(e, GRID_KEYS.open)) {
+			const task = tasks[focusAt];
+			if (!task) return;
+			e.preventDefault();
+			// oxlint-disable-next-line svelte/no-navigation-without-resolve -- `link` resolves the path with the project
+			void goto(link(taskCanvasHref(task, projectId)));
 		}
 	}
 
@@ -1177,23 +1183,65 @@
 			// Not kept: it is there again on the next visit.
 		}
 	}
-	const KEYS: readonly (readonly [string[], string])[] = [
-		[['1', '9'], 'label, then the next item'],
-		[['Alt', '1'], 'add a label beside the others'],
-		[['Del'], 'clear the labels'],
-		[['←', '↑', '→', '↓'], 'move'],
-		[['Shift', '→'], 'select along the way'],
-		[['Space'], 'select one'],
-		[['Ctrl', 'A'], 'select the page'],
-		[['Esc'], 'select none'],
-		[['Alt', 'A'], 'keep a model’s proposals'],
-		[['Alt', 'R'], 'remove them'],
-		[['Ctrl', 'Z'], 'undo'],
-		[['Ctrl', 'Y'], 'redo'],
-		[['F'], 'find similar items'],
-		[['F2'], 'edit the text in place'],
-		[['Enter'], 'open on the canvas'],
-	];
+	// The command palette offers what the grid's bar does, on the items its keys act on.
+	$effect(() =>
+		pageActions.offer(() => {
+			const none = tasks.length === 0 ? 'no item is listed' : undefined;
+			return [
+				{
+					key: 'page',
+					title: GRID_KEYS.page.does,
+					icon: ListChecks,
+					shortcut: GRID_KEYS.page,
+					unavailable: none,
+					run: () => selectRange(0, tasks.length - 1),
+				},
+				{
+					key: 'similar',
+					title: 'Find the items most like the one in focus',
+					icon: Sparkles,
+					shortcut: GRID_KEYS.similar,
+					unavailable: none,
+					run: findSimilar,
+				},
+				{
+					key: 'undo',
+					title: GRID_KEYS.undo.does,
+					icon: Undo2,
+					shortcut: GRID_KEYS.undo,
+					unavailable: undos.length === 0 ? 'there is nothing to undo' : undefined,
+					run: () => void undo(),
+				},
+				{
+					key: 'redo',
+					title: GRID_KEYS.redo.does,
+					icon: Redo2,
+					shortcut: GRID_KEYS.redo,
+					unavailable: redos.length === 0 ? 'there is nothing to redo' : undefined,
+					run: () => void redo(),
+				},
+			];
+		}),
+	);
+
+	/** The grid's keys in a sentence each, as its description says them to a screen reader. */
+	const spoken = Object.values(GRID_KEYS)
+		.map(
+			(key) =>
+				`${printed(key)
+					.map((caps) => caps.join(' '))
+					.join(' or ')}: ${key.does}`,
+		)
+		.join('. ');
+	$effect(() =>
+		shortcuts.offer(() => [
+			{
+				heading: 'The Label grid',
+				note: 'On the selected items, or the one in focus where none is selected.',
+				items: Object.values(GRID_KEYS),
+			},
+		]),
+	);
 	const proposalCount = (n: number): string =>
 		`${n} proposal${n === 1 ? '' : 's'} to keep or remove`;
 	/** The proposals the next keep or remove acts on: the selection's, or the focused item's. */
@@ -1203,7 +1251,7 @@
 </script>
 
 {#snippet keyHint(key: string)}
-	<kbd class="bg-muted text-foreground border px-1 font-mono text-xs">{key}</kbd>
+	<Kbd class="text-foreground">{key}</Kbd>
 {/snippet}
 
 <div class="flex min-w-0 flex-col gap-3" data-testid="label-grid-panel">
@@ -1264,7 +1312,7 @@
 			<Button
 				variant="ghost"
 				size="sm"
-				aria-keyshortcuts="F"
+				aria-keyshortcuts={ariaKeys(GRID_KEYS.similar)}
 				data-testid="grid-find-similar"
 				title="List the items most like the one in focus, nearest first"
 				onclick={findSimilar}
@@ -1274,7 +1322,7 @@
 			<Button
 				variant="ghost"
 				size="sm"
-				aria-keyshortcuts="F2"
+				aria-keyshortcuts={ariaKeys(GRID_KEYS.text)}
 				data-testid="grid-edit-text"
 				title="Edit the text of the item in focus in its cell"
 				onclick={() => {
@@ -1324,17 +1372,11 @@
 					class="text-muted-foreground flex flex-wrap gap-x-5 gap-y-1.5 pr-8 text-xs"
 					aria-hidden="true"
 				>
-					{#each KEYS as [keys, does] (does)}
-						<li class="flex items-center gap-1.5">
-							<span class="flex gap-0.5"
-								>{#each keys as key, i (i)}{#if keys[0] === '1' && i === 1}–{/if}<kbd
-										class="bg-card text-foreground px-1.5 py-0.5 font-mono leading-none">{key}</kbd
-									>{/each}</span
-							>
-							{does}
-						</li>
+					{#each Object.values(GRID_KEYS) as key (key.does)}
+						<li class="flex items-center gap-1.5"><Keycaps shortcut={key} />{key.does}</li>
 					{/each}
 				</ul>
+				<div><AllShortcuts /></div>
 			{:else}
 				<p class="pr-8" data-testid="grid-no-labels">
 					The grid labels an item whole, with a class drawn as a tag, and this project has none.
@@ -1456,7 +1498,7 @@
 					variant="ghost"
 					size="sm"
 					data-testid="grid-clear"
-					aria-keyshortcuts="Delete"
+					aria-keyshortcuts={ariaKeys(GRID_KEYS.clear)}
 					onclick={() => label(targetIds(), { kind: 'clear' })}
 				>
 					Clear {@render keyHint('Del')}
@@ -1465,7 +1507,7 @@
 					variant="ghost"
 					size="icon-sm"
 					aria-label="Undo {undos.at(-1)?.what.done ?? ''}"
-					aria-keyshortcuts="Control+Z"
+					aria-keyshortcuts={ariaKeys(GRID_KEYS.undo)}
 					data-testid="grid-undo"
 					disabled={undos.length === 0}
 					onclick={undo}
@@ -1476,7 +1518,7 @@
 					variant="ghost"
 					size="icon-sm"
 					aria-label="Redo {redos.at(-1)?.what.done ?? ''}"
-					aria-keyshortcuts="Control+Shift+Z Control+Y"
+					aria-keyshortcuts={ariaKeys(GRID_KEYS.redo)}
 					data-testid="grid-redo"
 					disabled={redos.length === 0}
 					onclick={redo}
@@ -1502,7 +1544,7 @@
 					variant="outline"
 					size="sm"
 					disabled={acting === 0}
-					aria-keyshortcuts="Alt+A"
+					aria-keyshortcuts={ariaKeys(GRID_KEYS.keep)}
 					data-testid="grid-keep-proposals"
 					onclick={() => {
 						settleAll(targetIds(), 'keep');
@@ -1515,7 +1557,7 @@
 					variant="outline"
 					size="sm"
 					disabled={acting === 0}
-					aria-keyshortcuts="Alt+R"
+					aria-keyshortcuts={ariaKeys(GRID_KEYS.remove)}
 					data-testid="grid-remove-proposals"
 					onclick={() => {
 						settleAll(targetIds(), 'remove');
@@ -1530,11 +1572,7 @@
 	{#if labels.length > 0}
 		<!-- The grid's keys, said only where it has classes to label. -->
 		<p id={instructions} class="sr-only" data-testid="grid-keys-help">
-			Arrows move, Shift with an arrow selects, Space picks one, Ctrl+A the page; 1–9 label the
-			selection (or the item in focus, then the next), Alt with a digit adds a label beside the
-			others, Delete clears, Alt+A keeps and Alt+R removes every proposal, Ctrl+Z undoes and
-			Ctrl+Shift+Z or Ctrl+Y redoes, F lists the items most like the one in focus, F2 edits its text
-			in its cell, Enter opens the item on the canvas, Escape clears the selection.
+			{spoken}.
 		</p>
 	{/if}
 

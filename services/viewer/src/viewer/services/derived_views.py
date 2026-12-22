@@ -52,9 +52,11 @@ from viewer.services.plain_rows import MAX_OFFSET, MAX_PAGE, ROW_ID, ColumnKind,
 from workbench.arrow_answers import arrow_body, dictionary_encoded, part
 from workbench.arrow_ipc import decode_arrow_body, encode_arrow_stream
 from workbench.exceptions import ServiceUnavailableError, ValidationError
+from workbench.lancekit import read_summary
 from workbench.lancekit.answers import compacted
 from workbench.lancekit.introspect import committed_at
 from workbench.lancekit.read_at import VersionAt
+from workbench.lancekit.read_summary import answered, columns_read, scan, unmeasured
 from workbench.media.memory import MiB
 
 
@@ -222,6 +224,8 @@ def _read_as(column: ColumnView, chars: int | None = None) -> str:
 
 def _take(ds: lance.LanceDataset, positions: list[int], projection: dict[str, str]) -> pa.Table:
     """One chunk of a spread read: the rows at ``positions``, through ``projection``."""
+    unmeasured()  # A take reports no bytes.
+    columns_read(projection)
     return ds.take(positions, columns=projection)
 
 
@@ -253,9 +257,11 @@ def read_spread(
             if not parts and not held:
                 raise ServiceUnavailableError(f"this table did not answer within {DEADLINE_SECONDS * READ_SHARE:g} s; try again")
             cut = f"the read stopped after {DEADLINE_SECONDS * READ_SHARE:g} s"
+            read_summary.cut("deadline of a read", f"{DEADLINE_SECONDS * READ_SHARE:g} s")
             break
         if held + own >= bound:
             cut = f"the read stopped at {_size(bound)} of values"
+            read_summary.cut("values one read holds", _size(bound))
             break
         part = _take(ds, positions[start : start + step].tolist(), wanted)
         if held + own + part.nbytes > bound:
@@ -263,6 +269,7 @@ def read_spread(
             # rest of it is freed.
             part = compacted(part.slice(0, _fitting(part, bound - held - own)))
             cut = f"the read stopped at {_size(bound)} of values"
+            read_summary.cut("values one read holds", _size(bound))
         parts.append(part)
         start += step
         own += part.nbytes
@@ -270,6 +277,8 @@ def read_spread(
             break
         width = max(1, own // max(1, sum(p.num_rows for p in parts)))
         step = max(1, min(CHUNK_ROWS, CHUNK_BYTES // width, (bound - held - own) // width + 1))
+    if cut is None and total > len(positions):
+        read_summary.cut("rows of a sample", f"{cap:,} of {total:,}")
     table = _plain_strings(pa.concat_tables(parts) if parts else _take(ds, [], wanted))
     return table, ReadExtent(total=total, read=table.num_rows, sampled=total > len(positions) or cut is not None, cut=cut)
 
@@ -343,6 +352,7 @@ def _thinned(table: pa.Table, extent: ReadExtent, step: int, held: str) -> tuple
     alike."""
     if step == 1:
         return table, extent
+    read_summary.cut("keys a structure holds", f"every {_ordinal(step)} row read kept")
     # Taken a batch at a time: Arrow's take over a whole chunked table joins its chunks into one copy first.
     batches, at = [], 0
     for batch in table.to_batches():
@@ -569,7 +579,9 @@ def build_atlas(ds: lance.LanceDataset, columns: list[ColumnView], spec: AtlasSp
         arrays.append(_dictionary(_text(_column(table, "l"))))
         names.append("label")
     schema = pa.schema([pa.field(n, a.type) for n, a in zip(names, arrays, strict=True)], metadata=metadata)
-    return bounded(encode_arrow_stream(pa.table(arrays, schema=schema)))
+    points = pa.table(arrays, schema=schema)
+    answered(points.num_rows)
+    return bounded(encode_arrow_stream(points))
 
 
 # ── Graph ────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -811,6 +823,10 @@ def build_graph(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSp
         schema=NODES,
     )
     description = pc.fill_null(edges.column("r"), "") if picks.relation is not None else pa.array([""] * edges.num_rows, pa.string())
+    if nodes_seen > nodes.num_rows:
+        read_summary.cut("nodes a graph draws", f"{GRAPH_NODES:,}")
+    if edges_seen > GRAPH_EDGES:
+        read_summary.cut("edges a graph draws", f"{GRAPH_EDGES:,}")
     return DerivedGraph(
         nodes=nodes,
         edges=pa.table([edges.column("s"), edges.column("t"), description, edges.column("h")], schema=EDGES),
@@ -842,6 +858,7 @@ def graph_body(graph: DerivedGraph) -> bytes:
 def graph_kept(graph: DerivedGraph) -> bytes:
     """``graph`` as it is kept between its build and its naming: its diagnostics as one line of JSON, then its nodes'
     stream's length (eight bytes, little-endian), its nodes and its edges, each one Arrow IPC stream."""
+    answered(graph.nodes.num_rows + graph.edges.num_rows)
     nodes, edges = encode_arrow_stream(graph.nodes), encode_arrow_stream(graph.edges)
     return graph.diagnostics.model_dump_json().encode() + b"\n" + len(nodes).to_bytes(8, "little") + nodes + edges
 
@@ -915,7 +932,7 @@ def name_graph(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSpe
     if (label is None and group is None) or len(rowids) == 0:
         return graph
     projection = {name: _read_as(column, LABEL_CHARS) for name, column in (("l", label), ("g", group)) if column is not None}
-    found = ds.to_table(columns={**projection, ROW_ID: ROW_ID}, filter=f"{ROW_ID} IN ({', '.join(str(r) for r in rowids.to_numpy())})")
+    found = scan(ds, columns={**projection, ROW_ID: ROW_ID}, filter=f"{ROW_ID} IN ({', '.join(str(r) for r in rowids.to_numpy())})")
     at = _call("index_in", labelled_by, options=pc.SetLookupOptions(value_set=_column(found, ROW_ID).cast(pa.int64())))
     nodes = graph.nodes
     for name, read in (("name", "l"), ("type", "g")):
@@ -1623,6 +1640,8 @@ def build_tree(ds: lance.LanceDataset, columns: list[ColumnView], spec: TreeSpec
         top = _top(shaper)
         nodes, roots, orphans, cycles = len(path.parent), len(path.roots), 0, 0
     within.check()
+    if shaper.cut:
+        read_summary.cut("nodes a tree draws", f"{TREE_NODES:,}")
     return DerivedTree(
         hierarchy=top,
         diagnostics=TreeDiagnostics(
@@ -1670,7 +1689,7 @@ def name_tree(ds: lance.LanceDataset, columns: list[ColumnView], spec: TreeSpec,
     rowids = sorted({n.first for n in nodes if n.first is not None})
     if not rowids:
         return tree
-    found = ds.to_table(columns={"l": _read_as(label, LABEL_CHARS), ROW_ID: ROW_ID}, filter=f"{ROW_ID} IN ({', '.join(str(r) for r in rowids)})")
+    found = scan(ds, columns={"l": _read_as(label, LABEL_CHARS), ROW_ID: ROW_ID}, filter=f"{ROW_ID} IN ({', '.join(str(r) for r in rowids)})")
     by_row = {int(r[ROW_ID]): r["l"] for r in found.to_pylist()}
     for here in nodes:
         name = by_row.get(here.first) if here.first is not None else None

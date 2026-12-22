@@ -61,6 +61,7 @@ from workbench.lancekit.answers import (
 from workbench.lancekit.descriptor import DatasetDescriptor, DeclaredBy, validate_descriptor
 from workbench.lancekit.introspect import TableAt, TableInfo, dataset_info
 from workbench.lancekit.read_at import AtParam, VersionAt
+from workbench.lancekit.read_summary import asked, opened, unmeasured
 from workbench.lancekit.registry import (
     VERSIONS_FRESH_S,
     DatasetAbsentError,
@@ -316,6 +317,7 @@ async def dataset_facts(
         if asof is None:
             return handle.descriptor, None
         read_at, moment = as_of(handle, asof)
+        asked(f"every table as it was at version {moment.version} of {moment.table}", f"tagged {moment.tag}" if moment.tag else None)
         return handle.at(read_at).descriptor, moment
 
     descriptor, moment = await run_in_threadpool(read)
@@ -349,6 +351,7 @@ async def dataset_history(
     written, how many rows it holds and gained, by what operation, and on a lakehouse by whom and under which run. Read
     as the caller, and only read. Kept by nobody: a version may be written, and a tag moved, at any time."""
     response.headers.update(UNKEPT)
+    asked(f"the versions of {table}, newest first, {limit} at a time")
     return await run_in_threadpool(lambda: table_history(dataset_handle(state, dataset_id, caller), caller, table, limit=limit, page=page))
 
 
@@ -359,6 +362,8 @@ async def dataset_versions(caller: CallerDep, dataset_id: str, state: StateDep, 
     asked without reading an object), one check at a time per caller and dataset, bounded by a deadline past which the
     tables not asked about are named in ``unchecked``. Kept by nobody: sent ``Cache-Control: no-store``."""
     response.headers.update(UNKEPT)
+    asked("each table's latest version")
+    unmeasured()  # It reads manifests, whose bytes nothing counts.
     return await run_in_threadpool(lambda: held_versions(state, dataset_id, caller))
 
 
@@ -447,6 +452,7 @@ def table_at(handle: DatasetHandle, table: str, version: str | None) -> tuple[la
         # A read pinned at another version than the facts hold answers what that version holds: its own indices (an
         # index made since is no search at it) and row count, read from its manifest.
         info = dataset_info(ds, table)
+    opened(handle.qualified_table(table), int(ds.version))
     return ds, info
 
 
@@ -490,6 +496,8 @@ async def table_rows(
         version=version,
     )
 
+    asked(*query.words())
+
     def _open() -> tuple[AnswerKey, Callable[[threading.Event | None], bytes]]:
         handle = dataset_handle(state, dataset_id, caller)
         ds, info = table_at(handle, table, query.version)
@@ -521,6 +529,8 @@ async def table_row(
 ) -> Response:
     """One row in full, at the version its page was read at, with the media type of each blob cell that names one: one
     Arrow IPC stream of one row (`viewer.services.plain_rows.read_row`), tagged by the table at the version read."""
+
+    asked(f"row {rowid}")
 
     def _read() -> Response:
         handle = dataset_handle(state, dataset_id, caller)

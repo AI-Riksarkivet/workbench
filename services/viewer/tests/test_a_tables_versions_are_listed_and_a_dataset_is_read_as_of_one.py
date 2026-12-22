@@ -7,6 +7,7 @@ written in turns, so which version of each goes with another is told from the or
 
 from __future__ import annotations
 
+import json
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import timedelta
@@ -70,7 +71,12 @@ def _history(viewer: TestClient, table: str = "pages", **params: Any) -> dict[st
 def _as_of(viewer: TestClient, written: str) -> dict[str, Any]:
     answer = viewer.get(f"/api/datasets/{DATASET}", params={"asof": written})
     assert answer.status_code == 200, answer.text
-    return answer.json()
+    facts = answer.json()
+    read = json.loads(answer.headers["x-read-summary"])
+    # What it says it read are the versions it answers, never the latest they were found from; their manifests' bytes nothing tells.
+    assert {table["table"].removeprefix(f"{DATASET}$"): table["version"] for table in read["tables"]} == _versions(facts)
+    assert "bytes" not in read
+    return facts
 
 
 def _versions(facts: dict[str, Any]) -> dict[str, int]:

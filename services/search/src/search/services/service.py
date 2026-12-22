@@ -43,6 +43,7 @@ from search.services.target import SearchTarget, resolve_target
 from workbench.exceptions import ServiceUnavailableError, ValidationError
 from workbench.lancekit.nearest import VECTOR_MAX_NPROBES, VECTOR_NPROBES, VECTOR_REFINE_FACTOR, vector_search
 from workbench.lancekit.query_errors import is_caller_input_error
+from workbench.lancekit.read_summary import columns_read, scan, unmeasured
 
 
 if TYPE_CHECKING:
@@ -103,6 +104,13 @@ def _maybe_rerank(ctx: SearchContext, hits: pa.Table) -> pa.Table:
     except httpx.HTTPError as e:
         logger.warning("rerank call failed", exc_info=True)
         raise ServiceUnavailableError("rerank service unavailable") from e
+
+
+def _lancedb(query: Any, target: SearchTarget) -> pa.Table:
+    """A lancedb query's hits, which tells nobody the bytes it read (`workbench.lancekit.read_summary`)."""
+    unmeasured()
+    columns_read(target.payload_columns)
+    return query.to_arrow()
 
 
 def _fts_binding(target: SearchTarget) -> FtsBinding:
@@ -169,7 +177,7 @@ def _search_fts(ctx: SearchContext) -> pa.Table:
         qb = ctx.target.row_tbl.search(fts_query).select(["_score", *ctx.target.payload_columns]).limit(spec.n)
         if ctx.where:
             qb = qb.where(ctx.where, prefilter=spec.prefilter)
-        raw = qb.to_arrow()
+        raw = _lancedb(qb, ctx.target)
     except Exception as e:
         if not is_caller_input_error(e):
             raise
@@ -277,7 +285,7 @@ def _search_hybrid(ctx: SearchContext) -> pa.Table:
         )
         if ctx.where:
             qb = qb.where(ctx.where, prefilter=spec.prefilter)
-        raw = qb.to_arrow()
+        raw = _lancedb(qb, ctx.target)
     except Exception as e:
         if not is_caller_input_error(e):
             raise
@@ -331,7 +339,7 @@ def _search_all(ctx: SearchContext) -> pa.Table:
             qb = target.row_tbl.search(MatchQuery(spec.q, fts.column, fuzziness=spec.fuzziness)).select(["_score", *target.payload_columns]).limit(spec.n * 3)
             if ctx.where:
                 qb = qb.where(ctx.where, prefilter=spec.prefilter)
-            rankings.append(qb.to_arrow())
+            rankings.append(_lancedb(qb, target))
         except Exception as exc:
             _drop_or_raise("fts", exc)
 
@@ -443,7 +451,7 @@ def run_search(
         if not where:
             return pa.table({})
         try:
-            raw = target.row_ds.to_table(columns=target.payload_columns, filter=where, limit=spec.n)
+            raw = scan(target.row_ds, columns=target.payload_columns, filter=where, limit=spec.n)
         except Exception as e:
             if not is_caller_input_error(e):
                 raise

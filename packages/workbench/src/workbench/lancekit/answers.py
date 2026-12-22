@@ -50,6 +50,7 @@ from pydantic import BaseModel, ConfigDict
 from workbench.arrow_ipc import ARROW_STREAM_MEDIA_TYPE
 from workbench.exceptions import ServiceUnavailableError
 from workbench.lancekit.introspect import committed_at
+from workbench.lancekit.read_summary import Facts, answered, building, built, reused
 
 
 if TYPE_CHECKING:
@@ -226,6 +227,15 @@ class _Flight(BaseModel):
     waiters: int = 0
 
 
+def _learned[T](build: Callable[[], T]) -> tuple[T, Facts]:
+    """``build``'s answer and what it learned, on a record of its own (`workbench.lancekit.read_summary.building`)."""
+    with building() as record:
+        value = build()
+        if isinstance(value, pa.Table):
+            answered(value.num_rows)
+        return value, record.facts()
+
+
 class Answers:
     """One pod's kept answers, within one memory budget, each built once however many ask for it cold.
 
@@ -234,11 +244,15 @@ class Answers:
     A threadpool caller builds through :meth:`get_or_build` (one future per key, never waiting on another key's build); an
     event-loop caller through :meth:`get_or_build_async`, whose build runs in the threadpool, is stopped through its
     event once every caller waiting on it has left, and holds no thread while it waits.
+
+    Beside each answer is kept what its build learned (`workbench.lancekit.read_summary.Facts`: its cost, its rows, the
+    bound that cut it), counted in the budget with it, and every caller it answers has that told to their own request's
+    record, as read where they waited for the build and as kept where it was there.
     """
 
     def __init__(self, max_bytes: int) -> None:
         self.max_bytes = max_bytes
-        self._entries: OrderedDict[AnswerKey, tuple[object, int]] = OrderedDict()
+        self._entries: OrderedDict[AnswerKey, tuple[object, int, Facts]] = OrderedDict()
         self._size = 0
         self._guard = threading.Lock()
         #: The answer each threadpool build will give, shared by every thread that asks while it runs.
@@ -264,11 +278,13 @@ class Answers:
             if entry is None:
                 return None
             self._entries.move_to_end(key)
-            return entry[0]
+        reused(entry[2])
+        return entry[0]
 
-    def keep(self, key: AnswerKey, value: object, size: int) -> bool:
-        """Keep ``value`` under ``key``, dropping the least recently used to make room; one larger than :attr:`most_kept`
+    def keep(self, key: AnswerKey, value: object, size: int, facts: Facts) -> bool:
+        """Keep ``value`` and what its build learned under ``key``, dropping the least recently used to make room; one larger than :attr:`most_kept`
         is not kept, and drops nothing. Returns whether it was kept."""
+        size += facts.size
         if size > self.most_kept:
             return False
         with self._guard:
@@ -276,9 +292,9 @@ class Answers:
             if old is not None:
                 self._size -= old[1]
             while self._entries and (self._size + size > self.max_bytes or len(self._entries) >= MAX_ENTRIES):
-                _, (_, dropped) = self._entries.popitem(last=False)
+                _, (_, dropped, _) = self._entries.popitem(last=False)
                 self._size -= dropped
-            self._entries[key] = (value, size)
+            self._entries[key] = (value, size, facts)
             self._size += size
             return True
 
@@ -287,7 +303,9 @@ class Answers:
         where the budget takes it. The threads that asked while it was built share its one result, or its one failure,
         which is raised to each and kept nowhere: the next ask builds again. ``key`` ``None`` builds and keeps nothing."""
         if key is None:
-            return build()
+            value, facts = _learned(build)
+            built(facts)
+            return value
         found = self.get(key)
         if found is not None:
             return cast("T", found)
@@ -297,18 +315,21 @@ class Answers:
             if pending is None:
                 pending = self._pending[key] = Future()
         if not mine:
-            return cast("T", pending.result())
+            value, facts = cast("tuple[T, Facts]", pending.result())
+            built(facts)
+            return value
         try:
-            built = build()
-            self.keep(key, built, size_of(built))
-            pending.set_result(built)
-            return built
+            value, facts = _learned(build)
+            self.keep(key, value, size_of(value), facts)
+            pending.set_result((value, facts))
         except BaseException as exc:
             pending.set_exception(exc)
             raise
         finally:
             with self._guard:
                 self._pending.pop(key, None)
+        built(facts)
+        return value
 
     async def get_or_build_async[T](
         self,
@@ -344,7 +365,9 @@ class Answers:
             while True:
                 done, _ = await asyncio.wait({flight.task}, timeout=POLL_SECONDS if gone is not None else None)
                 if done:
-                    return flight.task.result()
+                    value, facts = flight.task.result()
+                    built(facts)
+                    return value
                 if gone is not None and await gone():
                     raise CallerGone("the caller went away")
         finally:
@@ -354,13 +377,13 @@ class Answers:
 
     async def _build[T](
         self, key: AnswerKey, build: Callable[[threading.Event], T], size_of: Callable[[T], int], cancelled: threading.Event, release: Callable[[], None] | None
-    ) -> T:
+    ) -> tuple[T, Facts]:
         from starlette.concurrency import run_in_threadpool
 
         try:
-            built = await run_in_threadpool(build, cancelled)
-            self.keep(key, built, size_of(built))
-            return built
+            value, facts = await run_in_threadpool(lambda: _learned(lambda: build(cancelled)))
+            self.keep(key, value, size_of(value), facts)
+            return value, facts
         finally:
             if release is not None:
                 release()

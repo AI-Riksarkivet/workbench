@@ -70,6 +70,11 @@ class PageOf(BaseModel):
     has_prev: bool
 
 
+def rows_asked(params: PaginationParams) -> str:
+    """The page as what a read asks, in words (`workbench.lancekit.read_summary.asked`)."""
+    return f"rows {params.offset + 1:,} to {params.offset + params.page_size:,}"
+
+
 def page_of(total: int, params: PaginationParams) -> dict[str, int | bool]:
     """The ``page`` metadata of one page of ``total`` rows."""
     pages = -(-total // params.page_size)  # ceil division

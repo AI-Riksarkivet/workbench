@@ -52,6 +52,7 @@ from workbench.exceptions import ServiceUnavailableError
 from workbench.lancekit import capability_tables
 from workbench.lancekit.answers import UNKEPT, AnswerKey, Answers, IfNoneMatch, held_bytes, keyed_reads, not_modified, request_digest
 from workbench.lancekit.read_at import AtParam
+from workbench.lancekit.read_summary import asked, cut
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.state import AppState, dataset_handle
 
@@ -395,6 +396,7 @@ def _not_built(*parts: str) -> Response:
 @router.get("/status", dependencies=[READS_DATASET])
 def get_status(caller: CallerDep, state: StateDep, slots: DerivedSlotsDep, dataset: DatasetParam = None, at: AtParam = None) -> GraphStatusResponse:
     """Row counts for the explorer header, or ``built: false`` if the KG is absent."""
+    asked("the whole graph, counted")
     engine = _resources(state, dataset_handle(state, dataset, caller, at=at), slots)
     if engine is None:
         return GraphStatusResponse(built=False)
@@ -426,6 +428,7 @@ def run_cypher(caller: CallerDep, body: CypherRequest, state: StateDep, slots: D
         return _not_built()
     res = engine.res
     raw = body.query.strip()
+    asked(f"Cypher: {raw}")
     statements = [s for s in raw.split(";") if s.strip()]
     error: str | None = None
     if not raw:
@@ -434,15 +437,19 @@ def run_cypher(caller: CallerDep, body: CypherRequest, state: StateDep, slots: D
         error = "Only a single statement is allowed."
     if error is not None:
         return arrow_answer(with_metadata(pa.table({}), built=True, error=error))
-    query = _enforce_limit(statements[0].strip(), max(1, min(body.limit, _MAX_LIMIT)))
+    most = max(1, min(body.limit, _MAX_LIMIT))
+    query = _enforce_limit(statements[0].strip(), most)
     try:
         result = res.engine.execute(query, timeout=QUERY_SECONDS)
     except TimeoutError:
+        cut("deadline of a graph query", f"{QUERY_SECONDS:g} s")
         return arrow_answer(with_metadata(pa.table({}), built=True, error=_STOPPED.format(seconds=QUERY_SECONDS)))
     # What lance-csr raises for the query it was given (`docs/api-reference.md` § Exceptions): an invalid query, a
     # feature that parses but is not supported (a write among them), and a failure while it ran.
     except (ValueError, NotImplementedError, RuntimeError) as exc:
         return arrow_answer(with_metadata(pa.table({}), built=True, error=f"{type(exc).__name__}: {exc}"))
+    if result.num_rows >= most:
+        cut("rows a graph query answers", f"{most:,}")
     return arrow_answer(with_metadata(result, built=True))
 
 
@@ -456,6 +463,7 @@ def search_entities(
     if engine is None:
         return _not_built()
     needle = q.strip().lower()
+    asked(f"entities named like “{needle}”, the 10 most mentioned")
     key, unchanged = engine.door(if_none_match, "search", needle)
     if unchanged is not None:
         return unchanged
@@ -597,6 +605,7 @@ def get_entity(
     engine = _resources(state, dataset_handle(state, dataset, caller, at=at), slots)
     if engine is None:
         return _not_built("entity", "clips", "neighbors", "cooccur")
+    asked(f"the entity {entity_id}, its clips and neighbours")
     key, unchanged = engine.door(if_none_match, "entity", entity_id)
     if unchanged is not None:
         return unchanged
@@ -615,8 +624,8 @@ def get_entity(
     if len(answered) == len(_ENTITY_PARTS):
         return arrow_answer(part(entity.drop_columns(["videos"]), "entity", built=True), *answered, headers=key.headers)
     unanswered = [part(pa.table({}), name) for name, _ in _ENTITY_PARTS[len(answered) :]]
-    cut = _STOPPED.format(seconds=QUERY_SECONDS)
-    head = part(entity.drop_columns(["videos"]), "entity", built=True, cut=cut)
+    cut("deadline of a graph query", f"{QUERY_SECONDS:g} s")
+    head = part(entity.drop_columns(["videos"]), "entity", built=True, cut=_STOPPED.format(seconds=QUERY_SECONDS))
     return arrow_answer(head, *answered, *unanswered, headers=dict(UNKEPT))
 
 
@@ -685,6 +694,7 @@ def get_subgraph(
     if engine is None:
         return _not_built("nodes", "edges")
     limit = max(1, min(limit, _MAX_LIMIT))
+    asked(f"the {limit:,} entities that relate most to each other" if entity_id is None else f"the entity {entity_id} and its neighbours, at most {limit:,}")
     key, unchanged = engine.door(if_none_match, "subgraph", entity_id, limit)
     if unchanged is not None:
         return unchanged

@@ -29,6 +29,7 @@ from workbench.exceptions import NotFoundError, ValidationError
 from workbench.lancekit.descriptor import Declared
 from workbench.lancekit.keys import chunk_key_filter
 from workbench.lancekit.query_errors import is_caller_input_error
+from workbench.lancekit.read_summary import unmeasured
 
 
 logger = logging.getLogger(__name__)
@@ -123,6 +124,7 @@ def seed_vector(table: Any, *, where: str, column: str) -> np.ndarray:
         raise ValidationError(f"this corpus declares a vector column {column!r} its table does not carry")
 
     try:
+        unmeasured()  # A lancedb query tells nobody what it read.
         rows = table.search().where(where).select([column]).limit(1).to_arrow()
     except Exception as e:
         if not is_caller_input_error(e):

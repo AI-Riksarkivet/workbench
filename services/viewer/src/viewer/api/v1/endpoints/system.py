@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 
 from viewer.api.security import READS_DATASET, CallerDep, CheckerDep, OptionalCallerDep
 from viewer.api.v1.endpoints.chunks import alignments_binding
-from viewer.api.v1.pagination import PaginationDep, page_of
+from viewer.api.v1.pagination import PaginationDep, page_of, rows_asked
 from viewer.schemas.system import ColumnKind, DbFacts, FilterColumn, HealthResponse, VllmPing
 from workbench.arrow_answers import arrow_answer, arrow_body, with_metadata
 from workbench.exceptions import NotFoundError
@@ -27,6 +27,7 @@ from workbench.lancekit.introspect import ColumnInfo
 from workbench.lancekit.keys import validate_doc_key
 from workbench.lancekit.predicate import eq
 from workbench.lancekit.read_at import AtParam
+from workbench.lancekit.read_summary import asked, scan
 from workbench.lancekit.registry import DatasetHandle
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.source_gate import admit
@@ -193,6 +194,7 @@ def documents(
     if shown is None:
         return arrow_answer(with_metadata(pa.table({}), page=page_of(total=0, params=pagination)))
     table, columns = shown
+    asked(rows_asked(pagination))
     opened, key = keyed_reads(handle, [table], "documents", pagination.offset, pagination.page_size)
 
     def build() -> bytes:
@@ -202,7 +204,7 @@ def documents(
         # not a table scan. Making `total` null on every later page would degrade the envelope for an
         # unproven saving.
         total = ds.count_rows()
-        tbl = ds.to_table(columns=columns, limit=pagination.page_size, offset=pagination.offset)
+        tbl = scan(ds, columns=columns, limit=pagination.page_size, offset=pagination.offset)
         return arrow_body(with_metadata(tbl, page=page_of(total=total, params=pagination)))
 
     return answer_bytes(state.answers, key, if_none_match, build)
@@ -219,10 +221,11 @@ def document(caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetPa
     if shown is None:
         raise NotFoundError("the dataset declares no document")
     table, columns = shown
+    asked(f"the document {doc_id}")
     opened, key = keyed_reads(handle, [table], "document", doc_id)
 
     def build() -> bytes:
-        found = opened[table].to_table(columns=columns, filter=eq(handle.declared.identity.doc_key, doc_id), limit=1)
+        found = scan(opened[table], columns=columns, filter=eq(handle.declared.identity.doc_key, doc_id), limit=1)
         if found.num_rows == 0:
             raise NotFoundError("no document by that key")
         return arrow_body(found)

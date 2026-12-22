@@ -46,7 +46,7 @@ OUTAGE = OSError("connection reset by peer while reading s3://warehouse/corpus.l
 
 
 class _Raises:
-    """A lancedb query builder whose terminal call raises — every chained method returns self."""
+    """A lancedb query builder, or a Lance scanner, whose terminal call raises — every chained method returns self."""
 
     def __init__(self, exc: Exception) -> None:
         self._exc = exc
@@ -59,6 +59,8 @@ class _Raises:
 
     def to_arrow(self) -> Any:  # noqa: ANN401 — never returns
         raise self._exc
+
+    to_table = to_arrow
 
 
 class _Schema:
@@ -76,8 +78,8 @@ class _Table:
     def search(self, *_a: object, **_k: object) -> _Raises:
         return _Raises(self._exc)
 
-    def to_table(self, *_a: object, **_k: object) -> Any:  # noqa: ANN401 — a Lance dataset's read, which raises
-        raise self._exc
+    def scanner(self, *_a: object, **_k: object) -> _Raises:
+        return _Raises(self._exc)
 
 
 class _Vec:

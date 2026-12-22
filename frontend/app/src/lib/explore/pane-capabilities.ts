@@ -151,7 +151,8 @@ export type DockPanel =
 	| 'atlas'
 	| 'graph'
 	| 'tree'
-	| 'schema';
+	| 'schema'
+	| 'reads';
 
 /** A panel's gate: null when the dataset can feed it, else why not. */
 export type PanelGates = Readonly<Record<DockPanel, string | null>>;
@@ -271,6 +272,7 @@ export function panelGates(
 			row: null,
 			neighbours,
 			schema: null,
+			reads: null,
 			...plainGates(columns, limits),
 		};
 	}
@@ -285,6 +287,7 @@ export function panelGates(
 			graph: reading,
 			tree: reading,
 			schema: null,
+			reads: null,
 		};
 	}
 	const atlas =
@@ -309,6 +312,8 @@ export function panelGates(
 		tree: view.hasCapability('topics') ? null : 'this dataset declares no topic hierarchy',
 		// Read from the tables' own metadata, which every dataset has.
 		schema: null,
+		// The page's own reads, whatever it reads.
+		reads: null,
 	};
 }
 

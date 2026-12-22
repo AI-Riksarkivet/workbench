@@ -61,7 +61,9 @@ lifespan = make_media_lifespan(
 
 def build_app(settings: ViewerSettings | None = None, *, telemetry: TelemetrySinks | None = None) -> FastAPI:
     """The viewer as the pod serves it, with its lifespan; ``telemetry`` names other sinks than the OTLP exporters."""
-    return build_media_app(title="viewer", settings=settings or get_viewer_settings(), routers=[api_router], lifespan=lifespan, telemetry=telemetry)
+    return build_media_app(
+        title="viewer", settings=settings or get_viewer_settings(), routers=[api_router], lifespan=lifespan, telemetry=telemetry, summarise_reads=True
+    )
 
 
 app = build_app()
@@ -74,6 +76,6 @@ def create_viewer_app(settings: MediaSettings | None = None, state: AppState | N
     because the caller supplies the state this app runs over.
     """
     resolved = settings or get_viewer_settings()
-    test_app = build_media_app(title="viewer", settings=resolved, routers=[api_router])
+    test_app = build_media_app(title="viewer", settings=resolved, routers=[api_router], summarise_reads=True)
     test_app.state.resources = state if state is not None else create_viewer_state(resolved)
     return test_app

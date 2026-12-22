@@ -82,6 +82,7 @@ from workbench.lancekit.introspect import TableAt, TableInfo
 from workbench.lancekit.keys import validate_doc_key
 from workbench.lancekit.predicate import eq
 from workbench.lancekit.read_at import AtParam
+from workbench.lancekit.read_summary import asked, scan
 from workbench.lancekit.registry import PinnedHandle
 from workbench.media.deps import StateDep
 from workbench.media.state import AppState, dataset_handle
@@ -183,6 +184,12 @@ def _unmembers(body: bytes) -> tuple[pa.Array, ReadExtent]:
     return pa.array(np.frombuffer(rest, dtype=np.uint64)), ReadExtent.model_validate_json(head)
 
 
+def _picks_in_words(spec: BaseModel) -> str:
+    """The columns a set-up picked, each by its role: ``x from longitude, y from latitude``."""
+    roles = spec.model_dump(mode="json", exclude={"version", "shape", "separator"}, exclude_defaults=True)
+    return ", ".join(f"{role} from {column}" for role, column in roles.items())
+
+
 async def _page(opened: _Opened, body: bytes, offset: int, limit: int, key: AnswerKey) -> Response:
     """One page of a node's rows: one Arrow IPC stream as the plain rows' (`plain_rows.page_of_rowids`), the read they
     were decided over as the page's ``extent``, tagged by ``key``."""
@@ -196,6 +203,7 @@ async def table_profile(request: Request, caller: CallerDep, state: StateDep, da
     """What a sample of the table says of each column (its kind, distinct values, nulls, a path's separator, the key
     columns its values are found among, whether a vector can be projected), for the set-up forms to suggest from.
     Answers ``TableProfile``."""
+    asked(f"what a sample of {PROFILE_ROWS:,} rows holds")
     opened = await _open(state, caller, dataset_id, table, picks.version)
     if (unchanged := _unchanged(request, key := _key(opened, "profile", ""))) is not None:
         return unchanged
@@ -214,6 +222,7 @@ async def table_atlas(
     ``rowid``, and a ``color`` and a ``label`` where picked; a vector column is projected to two dimensions. The
     schema's metadata says how much of the table was read, sampled and left out. 400 for a pick the table cannot
     answer, 503 with Retry-After while every build slot is taken."""
+    asked("a map", _picks_in_words(spec))
     opened = await _open(state, caller, dataset_id, table, spec.version)
     if (unchanged := _unchanged(request, key := _key(opened, "atlas", spec.cache_key()))) is not None:
         return unchanged
@@ -233,6 +242,7 @@ async def table_graph(
     them. The links are built once for every label and colour, which are read for the nodes drawn alone. Answers two
     Arrow parts, ``nodes`` and ``edges`` (`derived_views.graph_body`); 400 for a pick the table cannot answer, 503 with
     Retry-After while every slot is taken."""
+    asked("a graph", _picks_in_words(spec))
     opened = await _open(state, caller, dataset_id, table, spec.version)
     if (unchanged := _unchanged(request, key := _key(opened, "graph-arrow", spec.cache_key()))) is not None:
         return unchanged
@@ -255,6 +265,7 @@ async def table_graph_check(
 ) -> Response:
     """What the picked columns hold in the profile's sample alone (``PROFILE_ROWS`` rows): the graph's diagnostics, which
     the set-up form shows before anything is drawn. Answers ``GraphDiagnostics``."""
+    asked("a graph tried on a sample", _picks_in_words(spec))
     opened = await _open(state, caller, dataset_id, table, spec.version)
     if (unchanged := _unchanged(request, key := _key(opened, "graph-check", spec.structure_key()))) is not None:
         return unchanged
@@ -271,6 +282,7 @@ async def table_graph_rows(
 ) -> Response:
     """One page of the rows that name the graph's node ``key`` (as its from or to, or its id or points-to), in the read
     the graph was drawn from: the rows the node's count counted, as the plain rows' Arrow answer."""
+    asked(f"rows naming the node {query.key.partition(':')[2]}", f"rows {query.offset + 1:,} to {query.offset + query.limit:,}")
     opened = await _open(state, caller, dataset_id, table, query.version)
     spec = GraphSpec.model_validate(query.model_dump(exclude={"key", "offset", "limit"}))
     page_key = _key(opened, "graph-rows-page", f"{spec.structure_key()}\x00{query.key}\x00{query.offset}\x00{query.limit}")
@@ -291,6 +303,7 @@ async def table_tree(
     """The hierarchy the picked columns nest (an id and a parent, or one path), its largest branches kept, each node with
     its key and the rows at or below it, with its orphans, cycles and cuts counted. Answers ``DerivedTree``; 400 for a
     pick the table cannot answer, 503 with Retry-After while every slot is taken."""
+    asked("a tree", _picks_in_words(spec))
     opened = await _open(state, caller, dataset_id, table, spec.version)
     if (unchanged := _unchanged(request, key := _key(opened, "tree-named", spec.cache_key()))) is not None:
         return unchanged
@@ -315,6 +328,7 @@ async def table_tree_check(
 ) -> Response:
     """What the picked columns hold in the profile's sample alone (``PROFILE_ROWS`` rows): the tree's diagnostics, which
     the set-up form shows before anything is drawn. Answers ``TreeDiagnostics``."""
+    asked("a tree tried on a sample", _picks_in_words(spec))
     opened = await _open(state, caller, dataset_id, table, spec.version)
     if (unchanged := _unchanged(request, key := _key(opened, "tree-check", spec.structure_key()))) is not None:
         return unchanged
@@ -332,6 +346,7 @@ async def table_tree_rows(
     """One page of the rows the tree's node ``key`` stands for (the rows at or below it; a "(itself)" leaf's, the rows
     at it alone), in the read the tree was drawn from: the rows the node's count counted, as the plain rows' Arrow
     answer."""
+    asked("rows at or below a node", f"rows {query.offset + 1:,} to {query.offset + query.limit:,}")
     opened = await _open(state, caller, dataset_id, table, query.version)
     spec = TreeSpec.model_validate(query.model_dump(exclude={"key", "offset", "limit"}))
     key = query.tree_key()
@@ -387,7 +402,7 @@ def _derive_link(state: AppState, settings: ViewerSettings, subject: str, cell: 
     is never asked."""
     if not is_blob_field(ds.schema.field(cell.column)):
         raise UnreadableMedia(f"the media column {cell.column!r} is not a blob column: {made} is decoded from a blob, read in ranges")
-    found = ds.to_table(columns=[], filter=eq(cell.doc_key, cell.doc), with_row_id=True, limit=1)
+    found = scan(ds, columns=[], filter=eq(cell.doc_key, cell.doc), with_row_id=True, limit=1)
     if found.num_rows == 0:
         raise NotFoundError(f"no document {cell.doc!r}")
     row = int(found.column("_rowid")[0].as_py())
@@ -440,6 +455,7 @@ async def document_peaks(
     while `derive` is busy (its Retry-After) or where this viewer names none."""
     cell = await _document_cell(state, caller, dataset_id, doc_id, at)
     opened = await _open(state, caller, dataset_id, cell.table, cell.version)
+    asked(f"the waveform of {cell.doc}")
     if (unchanged := _unchanged(request, key := _key(opened, "levels-samples", cell.doc))) is not None:
         return unchanged
 
@@ -489,6 +505,7 @@ async def document_spectrogram(
     of `derive`'s is taken or where this viewer names none. Media with no sound answers a plan with ``audio`` false."""
     cell = await _document_cell(state, caller, dataset_id, doc_id, at)
     opened = await _open(state, caller, dataset_id, cell.table, cell.version)
+    asked(f"the spectrogram of {cell.doc}, its plan")
     if (unchanged := _unchanged(request, key := _key(opened, "spectrogram-plan", cell.doc))) is not None:
         return unchanged
     kept = await _kept_spectrogram(request, state, settings, subject, opened, cell)
@@ -515,6 +532,7 @@ async def document_spectrogram_tile(
     cell = await _document_cell(state, caller, dataset_id, doc_id, at)
     opened = await _open(state, caller, dataset_id, cell.table, cell.version)
     picks = f"{cell.doc}\x00{level}\x00{tile}"
+    asked(f"the spectrogram of {cell.doc}, level {level}, tile {tile}")
     if (unchanged := _unchanged(request, key := _key(opened, "spectrogram-tile", picks))) is not None:
         return unchanged
     # A finer tile kept already is answered as it is: the coarse build it was cut against may have been dropped from the

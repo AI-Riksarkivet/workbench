@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { keyBelongsElsewhere, type FocusTarget } from './walk-keys.ts';
+import { keyBelongsElsewhere, type FocusTarget } from './key-owner.ts';
 
 const el = (tagName: string, inside: string | null = null, editable = false): FocusTarget => ({
 	tagName,

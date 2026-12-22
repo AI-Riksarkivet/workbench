@@ -1,10 +1,11 @@
+import { EVERYWHERE, keycaps, pressed } from './shortcuts.svelte.ts';
+
 /** The command palette's keys, as the header's button shows them: the platform's own modifier. */
-const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent);
-export const PALETTE_KEYS = mac ? '⌘ K' : 'Ctrl K';
+export const PALETTE_KEYS = keycaps(EVERYWHERE.palette.press[0]).join(' ');
 
 /** Whether `e` asks for the palette. */
 export const asksForPalette = (e: KeyboardEvent): boolean =>
-	(e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k';
+	!e.shiftKey && pressed(e, EVERYWHERE.palette);
 
 /** The places whose name or detail (an id, an address) holds every word of `term`, in the order given, those whose name
  *  starts with the term first. */

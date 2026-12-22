@@ -41,6 +41,7 @@ from workbench.lancekit.descriptor import Declared
 from workbench.lancekit.keys import chunk_key_filter, validate_doc_key
 from workbench.lancekit.predicate import eq
 from workbench.lancekit.read_at import AtParam
+from workbench.lancekit.read_summary import asked, scan
 from workbench.lancekit.registry import DatasetHandle, table_dataset
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.state import AppState, dataset_handle
@@ -150,13 +151,14 @@ def doc_chunks(
     handle = dataset_handle(state, dataset, caller, at=at)
     doc_id = validate_doc_key(handle.declared, doc_id)
     parts = _parts(handle)
+    asked(f"the rows of the document {doc_id}")
     opened, key = keyed_reads(handle, [parts.table], "doc-chunks-manifest", doc_id, CHUNK_REVISION, find_fetch.CHUNK_ROWS)
     ds = opened[parts.table]
     table = TableIdentity(dataset=dataset_of(handle), table=handle.qualified_table(parts.table), location=ds.uri)
     doc_key = handle.declared.identity.doc_key
 
     def build() -> bytes:
-        addresses = ds.to_table(columns=[], filter=eq(doc_key, doc_id), with_row_address=True).column("_rowaddr").to_pylist()
+        addresses = scan(ds, columns=[], filter=eq(doc_key, doc_id), with_row_address=True).column("_rowaddr").to_pylist()
         listed: list[tuple[str, Span, _PartsChunk]] = []
         for fragment, offsets in sorted(live_offsets(ds, addresses).items()):
             for span in runs(fragment, offsets):
@@ -200,6 +202,7 @@ def doc_chunk(
     handle = dataset_handle(state, dataset, caller, at=at)
     validate_doc_key(handle.declared, doc_id)
     parts = _parts(handle)
+    asked(f"rows {start + 1} to {end} of fragment {fragment}")
     ds = handle.dataset(parts.table)
     table = TableIdentity(dataset=dataset_of(handle), table=handle.qualified_table(parts.table), location=ds.uri)
     span = Span(fragment=fragment, start=start, end=end)
@@ -231,8 +234,9 @@ def chunk_alignments(
     if binding is None:
         return ChunkAlignments()
     table, column = binding
+    asked(f"word timings of {doc_id} / {group_id} / {chunk_id}")
     info = handle.descriptor.tables.get(table)
     if info is None or info.column(column) is None:
         return ChunkAlignments()
-    found = table_dataset(handle, table).to_table(columns=[column], filter=chunk_key_filter(declared, doc_id, (group_id, chunk_id)), limit=1)
+    found = scan(table_dataset(handle, table), columns=[column], filter=chunk_key_filter(declared, doc_id, (group_id, chunk_id)), limit=1)
     return ChunkAlignments(alignments=parse_alignments_json(found.column(column)[0].as_py()) if found.num_rows else [])

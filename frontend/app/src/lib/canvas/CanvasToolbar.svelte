@@ -22,6 +22,9 @@
 	import { COMMITS_SHAPE } from '@workbench/labeling/shape-types';
 	import { bandsOf, offeredTools } from './tool-defs.ts';
 	import ToolButton from './ToolButton.svelte';
+	import { pageActions } from '#lib/shell/page-actions.svelte.ts';
+	import { EVERYWHERE, ariaKeys, keyText } from '#lib/shell/shortcuts.svelte.ts';
+	import { ANNOTATION_KEYS, WORK_KEYS } from './canvas-keys.ts';
 	import AssistPanel from './AssistPanel.svelte';
 	import { TIME_LETTERS } from './temporal/time-keys.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
@@ -38,7 +41,7 @@
 		exitHref: string;
 		/** The item's annotations could not be read: until then a canvas with no table is still loading. */
 		unreadable?: boolean;
-		/** Opens the list of the canvas's keys. */
+		/** Opens the sheet of keyboard shortcuts. */
 		onhelp: () => void;
 		/** What the item is, for the assist panel; null where no unit is labelled (no assist). */
 		kind?: 'image' | 'audio' | 'video' | 'text' | null;
@@ -51,11 +54,64 @@
 		return controller.timeKeys !== null && TIME_LETTERS.has(key.toLowerCase()) ? null : key;
 	}
 
+	/** What the rail's offer is made of, read off the controller. */
+	const railOf = ({ canDraw, cvCapable, allowedTools }: AnnotatorController) => ({
+		canDraw,
+		cvCapable,
+		allowedTools,
+	});
 	const visible = $derived(offeredTools(controller));
 
 	/** The bar in BANDS: navigate · draw · assist, in reading order. Empty bands are dropped, so a separator never
 	 *  stands beside nothing. */
 	const bands = $derived(bandsOf(visible));
+	/** Why the canvas takes no edit now, or null when it does. */
+	const held = $derived(
+		controller.readOnly ?? (controller.canDraw ? null : 'the canvas is in view mode'),
+	);
+	// The command palette offers what the bar does: each tool the task permits, and the work's own acts.
+	$effect(() =>
+		pageActions.offer(() => [
+			...(pictured ? offeredTools({ ...railOf(controller), canDraw: true }) : []).map((t) => ({
+				key: `tool:${t.tool}`,
+				title: `Tool: ${t.label}`,
+				icon: t.icon,
+				...(keyOf(t.key) === null ? {} : { shortcut: { press: [t.key], does: t.label } }),
+				unavailable: t.drawing && held !== null ? held : undefined,
+				run: () => controller.setTool(t.tool),
+			})),
+			{
+				key: 'save',
+				title: WORK_KEYS.save.does,
+				icon: Save,
+				shortcut: WORK_KEYS.save,
+				unavailable: controller.canSave
+					? undefined
+					: (controller.readOnly ?? 'there is no unsaved edit'),
+				run: () => void controller.save(),
+			},
+			{
+				key: 'undo',
+				title: WORK_KEYS.undo.does,
+				icon: Undo2,
+				shortcut: WORK_KEYS.undo,
+				unavailable: controller.canUndo
+					? undefined
+					: (controller.readOnly ?? 'there is nothing to undo'),
+				run: () => controller.undo(),
+			},
+			{
+				key: 'redo',
+				title: WORK_KEYS.redo.does,
+				icon: Redo2,
+				shortcut: WORK_KEYS.redo,
+				unavailable: controller.canRedo
+					? undefined
+					: (controller.readOnly ?? 'there is nothing to redo'),
+				run: () => controller.redo(),
+			},
+		]),
+	);
 	/** A text item has no picture: no drawing tool, adjustment or polygon applies to it. */
 	const pictured = $derived(kind !== 'text');
 	/** An item with time, where P goes to the previous region (`temporal/time-keys.ts`): converting has no key there. */
@@ -174,8 +230,8 @@
 			{#if pictured}
 				<ToolButton
 					label="Convert to polygon"
-					key={timed ? null : 'P'}
-					aria-keyshortcuts={timed ? undefined : 'P'}
+					key={timed ? null : keyText(ANNOTATION_KEYS.polygon)}
+					aria-keyshortcuts={timed ? undefined : ariaKeys(ANNOTATION_KEYS.polygon)}
 					disabled={!controller.convertible}
 					onclick={() => controller.convertToPolygon()}
 				>
@@ -185,8 +241,8 @@
 			<ToolButton
 				label="Delete"
 				hint="the selected annotation"
-				key="Del"
-				aria-keyshortcuts="Delete"
+				key={keyText(ANNOTATION_KEYS.remove)}
+				aria-keyshortcuts={ariaKeys(ANNOTATION_KEYS.remove)}
 				disabled={controller.selectedIndex == null}
 				onclick={() => controller.deleteSelected()}
 			>
@@ -195,8 +251,8 @@
 			{@render line()}
 			<ToolButton
 				label="Undo"
-				key="Ctrl+Z"
-				aria-keyshortcuts="Control+Z"
+				key={keyText(WORK_KEYS.undo)}
+				aria-keyshortcuts={ariaKeys(WORK_KEYS.undo)}
 				disabled={!controller.canUndo}
 				onclick={() => controller.undo()}
 			>
@@ -204,8 +260,8 @@
 			</ToolButton>
 			<ToolButton
 				label="Redo"
-				key="Ctrl+Shift+Z"
-				aria-keyshortcuts="Control+Shift+Z Control+Y"
+				key={keyText(WORK_KEYS.redo)}
+				aria-keyshortcuts={ariaKeys(WORK_KEYS.redo)}
 				disabled={!controller.canRedo}
 				onclick={() => controller.redo()}
 			>
@@ -214,8 +270,8 @@
 			<ToolButton
 				label="Save"
 				hint={controller.saveError}
-				key="Ctrl+S"
-				aria-keyshortcuts="Control+S"
+				key={keyText(WORK_KEYS.save)}
+				aria-keyshortcuts={ariaKeys(WORK_KEYS.save)}
 				disabled={!controller.canSave}
 				onclick={() => controller.save()}
 			>
@@ -280,7 +336,12 @@
 				</Popover.Content>
 			</Popover.Root>
 		{/if}
-		<ToolButton label="Canvas keys" key="?" aria-keyshortcuts="?" onclick={onhelp}>
+		<ToolButton
+			label="Keyboard shortcuts"
+			key={keyText(EVERYWHERE.sheet)}
+			aria-keyshortcuts={ariaKeys(EVERYWHERE.sheet)}
+			onclick={onhelp}
+		>
 			<Keyboard />
 		</ToolButton>
 	</div>

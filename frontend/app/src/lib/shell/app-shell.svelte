@@ -7,6 +7,7 @@
 	import NavbarUser from './navbar-user.svelte';
 	import ActivityCenter from './activity-center.svelte';
 	import { Button } from '@ui-kit/core/button';
+	import { Kbd } from '@ui-kit/core/kbd';
 	import * as DropdownMenu from '@ui-kit/core/dropdown-menu';
 	import { Search } from '@lucide/svelte';
 	import * as Breadcrumb from '@ui-kit/core/breadcrumb';
@@ -19,6 +20,7 @@
 	import { rememberOpen, rememberedOpen, type RailKind } from './sidebar-memory.ts';
 	import { crumbNames } from './crumb-names.svelte.ts';
 	import { PALETTE_KEYS } from './palette.ts';
+	import { EVERYWHERE, ariaKeys } from './shortcuts.svelte.ts';
 
 	// Subtle content settle-in. Runs once when the shell MOUNTS — i.e. on a fresh
 	// document load, which is every full-page landing — so the page gently
@@ -263,11 +265,11 @@
 					<Button
 						variant="ghost"
 						size="sm"
-						aria-keyshortcuts="Control+K Meta+K"
+						aria-keyshortcuts={ariaKeys(EVERYWHERE.palette)}
 						onclick={onpalette}
 					>
 						<Search class="size-3.5" /> Go to…
-						<kbd class="border-border border px-1 font-mono text-xs">{PALETTE_KEYS}</kbd>
+						<Kbd>{PALETTE_KEYS}</Kbd>
 					</Button>
 				{/if}
 				{#if activity}

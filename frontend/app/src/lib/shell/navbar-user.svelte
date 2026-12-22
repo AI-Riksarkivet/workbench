@@ -1,10 +1,12 @@
 <script lang="ts">
+	import Keycaps from './keycaps.svelte';
+	import { EVERYWHERE, shortcuts } from './shortcuts.svelte.ts';
 	import { Avatar, AvatarFallback } from '@ui-kit/core/avatar';
 	import * as DropdownMenu from '@ui-kit/core/dropdown-menu';
 	import MenuLink from './menu-link.svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { AccentDialog, AppearanceMenu } from '@ui-kit/core/appearance';
-	import { LogIn, LogOut } from '@lucide/svelte';
+	import { Keyboard, LogIn, LogOut } from '@lucide/svelte';
 	import type { NavUser } from './nav-config.ts';
 
 	// The shell's identity and appearance control, at the right of the top row: an avatar trigger and its
@@ -44,9 +46,17 @@
 	const loginHref = $derived(link(`/auth/login?redirect=${encodeURIComponent(pathname || '/')}`));
 	// The accent's dialog outlives the menu that opens it.
 	let accentOpen = $state(false);
+	/** The sheet of shortcuts was chosen, and opens once the menu has closed. */
+	let sheetAsked = false;
 </script>
 
-<DropdownMenu.Root>
+<DropdownMenu.Root
+	onOpenChangeComplete={(open) => {
+		if (open || !sheetAsked) return;
+		sheetAsked = false;
+		shortcuts.open = true;
+	}}
+>
 	<DropdownMenu.Trigger>
 		{#snippet child({ props })}
 			<Button {...props} variant="ghost" size="icon" aria-label="Account">
@@ -74,6 +84,14 @@
 		</DropdownMenu.Label>
 		<DropdownMenu.Separator />
 		<AppearanceMenu oncustom={() => (accentOpen = true)} />
+		<DropdownMenu.Separator />
+		<!-- Opened once the menu has closed (`onOpenChangeComplete`), so the menu's own return of the focus is not the
+		     sheet's to fight. -->
+		<DropdownMenu.Item onSelect={() => (sheetAsked = true)}>
+			<Keyboard class="size-4" />
+			<span class="flex-1">Keyboard shortcuts</span>
+			<Keycaps shortcut={EVERYWHERE.sheet} />
+		</DropdownMenu.Item>
 		{#if authEnabled}
 			<DropdownMenu.Separator />
 			{#if signedIn}

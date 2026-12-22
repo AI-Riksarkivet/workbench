@@ -4,6 +4,7 @@
 	import { Popover } from 'bits-ui';
 	import { HelpCircle, Image as ImageIcon } from '@lucide/svelte';
 	import { buttonVariants } from '@ui-kit/core';
+	import AllShortcuts from '#lib/shell/all-shortcuts.svelte';
 
 	type Example = { label: string; example: string; explain: string };
 	type Props = {
@@ -67,6 +68,7 @@
 					to add a visual pass.</span
 				>
 			</div>
+			<div class="mt-2"><AllShortcuts onopen={() => (open = false)} /></div>
 		</Popover.Content>
 	</Popover.Portal>
 </Popover.Root>

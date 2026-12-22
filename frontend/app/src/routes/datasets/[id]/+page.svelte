@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * One dataset: a dock of the workbench's panels over it (Results, Player, Row, Neighbours, Atlas, Graph, Tree, Schema), which the
+	 * One dataset: a dock of the workbench's panels over it (Results, Player, Row, Neighbours, Atlas, Graph, Tree, Schema, Reads), which the
 	 * sidebar lists (`dockRail`); its saved views are the picker the header shows beside its name (`ViewPicker`, through
 	 * `headerPart`), which says what an act on a view did; what kept one from happening, and what a view or a link
 	 * could not bring back, is said in the page's notice lines. The arrangement is the dataset's: restored once, autosaved after every change,
@@ -33,6 +33,10 @@
 	 * The page also hosts what every panel shares and none owns: the health poll the search modes read,
 	 * and the keyboard's `/` and Escape.
 	 */
+	import { FileText, Search } from '@lucide/svelte';
+	import { pageActions } from '#lib/shell/page-actions.svelte.ts';
+	import { DATASET_KEYS } from '#lib/explore/dataset-keys.ts';
+	import { pressed, shortcuts } from '#lib/shell/shortcuts.svelte.ts';
 	import { onMount, tick, untrack, type ComponentProps } from 'svelte';
 	import type { LayoutConfig } from 'horizon-layout';
 	import { navigating, page } from '$app/state';
@@ -79,6 +83,9 @@
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 	import { thumbSource } from '#lib/atlas/atlas-thumbs.ts';
 	import { titleOf } from '#lib/nav.ts';
+	import { describing } from '#lib/describe/describe.svelte.ts';
+	import { descriptorStanding } from '#lib/api/descriptors.api.ts';
+	import { failureText } from '#lib/failure.ts';
 	import LeaveDescribing from '#lib/describe/LeaveDescribing.svelte';
 	import { ORIGIN_PARAMS, taskHref, taskOrigin } from '#lib/item-link.ts';
 
@@ -211,6 +218,10 @@
 	const autosave = $derived(session?.autosave ?? null);
 	const views = $derived(session?.views ?? null);
 
+	$effect(() =>
+		shortcuts.offer(() => [{ heading: 'The dataset', items: Object.values(DATASET_KEYS) }]),
+	);
+
 	/** `/` focuses the search box; Escape closes the open item. Neither while typing in a field, nor for a key a layer
 	 *  above the page took (a dialog's Escape closes the dialog alone: its escape layer marks the key taken). */
 	function onKeydown(event: KeyboardEvent): void {
@@ -220,10 +231,10 @@
 			!!target &&
 			(target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
 		if (typing) return;
-		if (event.key === '/') {
+		if (pressed(event, DATASET_KEYS.search)) {
 			event.preventDefault();
 			void focusDatasetSearch();
-		} else if (event.key === 'Escape' && explore.active) {
+		} else if (pressed(event, DATASET_KEYS.close) && explore.active) {
 			explore.active = null;
 		}
 	}
@@ -526,6 +537,39 @@
 					: null,
 		});
 	}
+
+	/** Whether the reader may set this dataset's description, as the annotator answers it (the status bar's own read). */
+	const standing = $derived(data.facts === null ? null : descriptorStanding(id));
+	const undescribable = $derived(
+		describing.isEditing(id)
+			? 'it is being described'
+			: standing?.current
+				? standing.current.may_set
+					? undefined
+					: (standing.current.refusal ?? 'you may not describe it')
+				: standing?.error
+					? `whether you may describe it could not be read: ${failureText(standing.error)}`
+					: 'reading whether you may describe it',
+	);
+
+	$effect(() =>
+		pageActions.offer(() => [
+			{
+				key: 'search',
+				title: DATASET_KEYS.search.does,
+				icon: Search,
+				shortcut: DATASET_KEYS.search,
+				run: () => void focusDatasetSearch(),
+			},
+			{
+				key: 'describe',
+				title: data.facts?.stamped ? 'Edit its description' : 'Describe this dataset',
+				icon: FileText,
+				unavailable: undescribable,
+				run: () => describing.edit(id),
+			},
+		]),
+	);
 
 	/** The person's explicit choice to replace a stored layout that could not be read. */
 	function resetLayout(): void {

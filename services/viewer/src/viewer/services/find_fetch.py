@@ -32,6 +32,7 @@ from lance.fragment import LanceFragment
 from pydantic import BaseModel, ConfigDict
 
 from workbench.exceptions import NotFoundError, ValidationError
+from workbench.lancekit.read_summary import scan
 
 
 if TYPE_CHECKING:
@@ -187,7 +188,7 @@ def live_offsets(ds: lance.LanceDataset, addresses: Sequence[int]) -> dict[int, 
         if fragment.metadata.deletion_file is None:
             out[fragment_id] = physical
             continue
-        live = fragment.scanner(columns=[], with_row_address=True).to_table().column("_rowaddr").to_pylist()
+        live = scan(fragment, columns=[], with_row_address=True).column("_rowaddr").to_pylist()
         index = {address & 0xFFFFFFFF: at for at, address in enumerate(live)}
         out[fragment_id] = [index[p] for p in physical if p in index]
     return out
@@ -198,7 +199,7 @@ def read_span(ds: lance.LanceDataset, span: Span, columns: Sequence[str], *, wit
     fragment = ds.get_fragment(span.fragment)
     if fragment is None:
         raise NotFoundError("the chunk is no longer part of the table")
-    return fragment.scanner(columns=list(columns), offset=span.start, limit=span.end - span.start, with_row_id=with_row_id).to_table()
+    return scan(fragment, columns=list(columns), offset=span.start, limit=span.end - span.start, with_row_id=with_row_id)
 
 
 def require_current(ds: lance.LanceDataset, table: TableIdentity, span: Span, group: ColumnGroup, wanted: str) -> None:

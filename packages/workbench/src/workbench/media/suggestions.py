@@ -9,6 +9,7 @@ and projected to that column alone: no blob is read.
 from __future__ import annotations
 
 from workbench.lancekit.descriptor import DeclaredBy
+from workbench.lancekit.read_summary import scan
 from workbench.lancekit.registry import DatasetHandle
 from workbench.lancekit.suggestion import DescriptorSuggestion, from_declared, from_stamp, sampled_columns, suggest
 
@@ -17,7 +18,7 @@ def _samples(handle: DatasetHandle) -> dict[tuple[str, str], list[str]]:
     """The first values of each column :func:`sampled_columns` names, as many rows as it says, each column read alone."""
     samples: dict[tuple[str, str], list[str]] = {}
     for table, column, rows in sampled_columns(handle.descriptor.tables):
-        values = handle.dataset(table).to_table(columns=[column], limit=rows).column(column).to_pylist()
+        values = scan(handle.dataset(table), columns=[column], limit=rows).column(column).to_pylist()
         samples[(table, column)] = [value for value in values if isinstance(value, str)]
     return samples
 

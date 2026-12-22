@@ -17,6 +17,7 @@ from contextlib import AbstractAsyncContextManager
 from fastapi import APIRouter, FastAPI, Request
 
 from workbench.app import make_service_app
+from workbench.lancekit.read_summary import READ_EXPOSE_HEADERS, ReadSummaryMiddleware
 from workbench.media.config import MediaSettings
 from workbench.media.state import AppState
 from workbench.otel import TelemetrySinks
@@ -73,17 +74,20 @@ def build_media_app(
     lifespan: Callable[[FastAPI], AbstractAsyncContextManager[None]] | None = None,
     ready_check: ReadyCheck | None = None,
     telemetry: TelemetrySinks | None = None,
+    summarise_reads: bool = False,
 ) -> FastAPI:
     """One media service's app, from the kit's factory: ``title`` is the service's name (``viewer``, ``search``,
     ``annotator``), as its telemetry is exported under it. ``ready_check`` is the service's own part of readiness, beside
     the components every media service has. ``lifespan`` is optional so the test/composition seam can build the SAME app
-    around state it opened itself."""
+    around state it opened itself. ``summarise_reads`` is for a service whose answers are rows of tables (the viewer and
+    search): each says what it read (`workbench.lancekit.read_summary`)."""
     return make_service_app(
         title=title,
         settings=settings,
         root_routers=routers,
         lifespan=lifespan,
         ready_check=media_readiness(ready_check),
-        expose_headers=MEDIA_EXPOSE_HEADERS,
+        expose_headers=(*MEDIA_EXPOSE_HEADERS, *(READ_EXPOSE_HEADERS if summarise_reads else ())),
+        inner=(ReadSummaryMiddleware,) if summarise_reads else (),
         telemetry=telemetry,
     )

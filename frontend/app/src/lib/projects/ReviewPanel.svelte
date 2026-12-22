@@ -8,6 +8,8 @@
 	// then clear; `passParams`), each item marked with what it said, and the pass started here walks that order. The
 	// items of the page no judge has read are asked about here, a few at once, and the list read again; a judge that
 	// fails is said once and asked no more, and the list works as it does without one.
+	import { REVIEW_KEYS, WALK_KEYS } from '#lib/canvas/canvas-keys.ts';
+	import Keycaps from '#lib/shell/keycaps.svelte';
 	import { Button } from '@ui-kit/core/button';
 	import * as Empty from '@ui-kit/core/empty';
 	import { CircleCheck, Play } from '@lucide/svelte';
@@ -94,12 +96,7 @@
 		untrack(() => void topUp.offer(listed));
 	});
 	/** What each key does on the canvas during the pass; every verdict moves on to the next item. */
-	const KEYS = [
-		['Shift+A', 'accepts'],
-		['Shift+F', 'accepts with your fixes'],
-		['Shift+R', 'sends back'],
-		['Page Down', 'next'],
-	] as const;
+	const KEYS = [...Object.values(REVIEW_KEYS), WALK_KEYS.next];
 	const link = $derived(linkWith(projectId));
 	// A pass started here counts what waits now (`of`, `item-query.readPassCount`), so the canvas reads "item 2 of 3"
 	// as the reviewer moves through it, not the shrinking remainder.
@@ -168,11 +165,8 @@
 				</p>
 				<!-- The canvas's keys, said once where the pass starts. -->
 				<ul class="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-					{#each KEYS as [key, does] (key)}
-						<li class="flex items-center gap-1.5">
-							<kbd class="border-border text-foreground border px-1 font-mono">{key}</kbd>
-							{does}
-						</li>
+					{#each KEYS as key (key.does)}
+						<li class="flex items-center gap-1.5"><Keycaps shortcut={key} />{key.does}</li>
 					{/each}
 				</ul>
 				{#if tasks[0]}
