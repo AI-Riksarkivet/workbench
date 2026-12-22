@@ -567,7 +567,7 @@ function seed(sub: string): World {
 		ontology: {
 			kind: 'image-classification',
 			classes: [
-				{ name: 'letter', tools: ['tag'], required: false },
+				{ name: 'letter', colour: '#2a7f62', tools: ['tag'], required: false },
 				{ name: 'map', tools: ['tag'], required: false },
 			],
 			relations: [],
@@ -2237,13 +2237,19 @@ export async function projectsDoor(
 				'sampling_model',
 			] as const)
 				if (b[key] !== undefined) (p as unknown as Record<string, unknown>)[key] = b[key];
-			// The store stamps who changed the automatic acceptance and when (ADR 0031).
-			if (b.auto_accept !== undefined)
-				(p as unknown as Record<string, unknown>).auto_accept = {
+			// The store changes the parts of the automatic acceptance named, and stamps who did and when (ADR 0031).
+			if (b.auto_accept !== undefined) {
+				const project = p as unknown as { auto_accept?: Record<string, unknown> };
+				project.auto_accept = {
+					enabled: false,
+					threshold: 0.95,
+					sample_rate: 0.01,
+					...project.auto_accept,
 					...(b.auto_accept as Record<string, unknown>),
 					set_by: sub,
 					set_at: new Date().toISOString(),
 				};
+			}
 			return answer(withCounts(world, p));
 		}
 		// Export targets and exports (ADR 0039), as the annotator's doors answer: the deployment grants the locations

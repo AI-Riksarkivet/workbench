@@ -629,8 +629,8 @@ export interface ProjectSettings {
 	sampling?: SamplingStrategy;
 	/** The model whose doubt the queue is ordered by; empty names none. */
 	sampling_model?: string;
-	/** Automatic acceptance, set whole (ADR 0031). */
-	auto_accept?: { enabled: boolean; threshold: number; sample_rate: number };
+	/** The parts of the automatic acceptance to change (ADR 0031). */
+	auto_accept?: { enabled?: boolean; threshold?: number; sample_rate?: number };
 }
 
 /** Import annotations made elsewhere into a claimed task's draft, as an Arrow IPC stream, appended. */

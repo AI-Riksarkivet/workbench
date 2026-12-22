@@ -291,8 +291,9 @@ async def update_project_settings(
     if await store.get_project(project_id) is None:
         raise NotFoundError(f"annotation project {project_id} does not exist")
     stored = await store.update_settings(project_id, payload, actor=subject)
-    # Who changed the automatic acceptance and when is this record's subject and time (ADR 0031): it names what they set.
-    auto = payload.auto_accept
+    # Who changed the automatic acceptance and when is this record's subject and time (ADR 0031): it names the setting as
+    # it stands from then on.
+    auto = stored.auto_accept if payload.auto_accept else None
     named = {"auto_accept": auto.enabled, "auto_accept_threshold": auto.threshold, "auto_accept_sample_rate": auto.sample_rate} if auto else {}
     audit(
         AnnotatorAuditAction.ANNOTATION_PROJECT_UPDATE_SETTINGS, AuditOutcome.SUCCESS, subject=subject, resource=project_id, relation=MANAGE_RELATION, **named

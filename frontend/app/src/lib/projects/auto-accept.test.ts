@@ -1,19 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { autoAcceptChange, autoMark, percent } from './auto-accept.ts';
-
-const STORED = { enabled: false, threshold: 0.95, sample_rate: 0.01, set_by: null, set_at: null };
+import { autoMark, percent } from './auto-accept.ts';
 
 describe('automatic acceptance', () => {
-	it('sends the setting whole when any part of it changed, and nothing when none did', () => {
-		expect(autoAcceptChange(STORED, { enabled: false, threshold: 0.95, sample_rate: 0.01 })).toBe(
-			null,
-		);
-		expect(autoAcceptChange(STORED, { enabled: true, threshold: 0.95, sample_rate: 0.01 })).toEqual(
-			{ enabled: true, threshold: 0.95, sample_rate: 0.01 },
-		);
-	});
-
 	it.each([
 		[null, '—'],
 		[0, '0 %'],

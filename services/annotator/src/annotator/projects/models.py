@@ -701,26 +701,28 @@ AUTO_ACCEPT_SAMPLE_RATE: Final = 0.01
 type Fraction = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 
 
-class AutoAcceptSetting(BaseModel):
-    """A project's automatic acceptance as a manager sets it (ADR 0031): whether it is on, the score at or above which
-    every proposal of an item must be for the item to be accepted with no person, and the share of those items a person
-    still checks. Set whole."""
-
-    model_config = {"extra": "forbid"}
+class AutoAccept(BaseModel):
+    """A project's automatic acceptance (ADR 0031): whether it is on, the score at or above which every proposal of an item
+    must be for the item to be accepted with no person, the share of those items a person still checks, and who last
+    changed it and when (the store stamps both on a change; the audit trail keeps every change,
+    `ANNOTATION_PROJECT_UPDATE_SETTINGS`)."""
 
     enabled: bool = False
     threshold: Fraction = AUTO_ACCEPT_THRESHOLD
     sample_rate: Fraction = AUTO_ACCEPT_SAMPLE_RATE
-
-
-class AutoAccept(AutoAcceptSetting):
-    """A project's automatic acceptance, and who last changed it and when (the store stamps both on a change; the audit
-    trail keeps every change, `ANNOTATION_PROJECT_UPDATE_SETTINGS`)."""
-
-    model_config = {"extra": "ignore"}
-
     set_by: str | None = None
     set_at: datetime | None = None
+
+
+class AutoAcceptChange(BaseModel):
+    """A change of a project's automatic acceptance: each part named replaces its value, each absent one is left as it is,
+    so a manager who changes the share checked never switches back on what another has just switched off."""
+
+    model_config = {"extra": "forbid"}
+
+    enabled: bool | None = None
+    threshold: Fraction | None = None
+    sample_rate: Fraction | None = None
 
 
 class ProjectSettings(BaseModel):
@@ -743,8 +745,8 @@ class ProjectSettings(BaseModel):
     sampling: SamplingStrategy | None = None
     #: The model whose proposals score how sure it is of each item, as the deployment's endpoint names it; empty names none.
     sampling_model: Annotated[str, Field(max_length=128, pattern=MODEL_PATTERN)] | None = None
-    #: Automatic acceptance, set whole (ADR 0031).
-    auto_accept: AutoAcceptSetting | None = None
+    #: The parts of the automatic acceptance to change (ADR 0031).
+    auto_accept: AutoAcceptChange | None = None
 
 
 class AnnotationProject(BaseModel):

@@ -101,6 +101,27 @@ def test_a_manager_sets_automatic_acceptance_and_the_project_says_who_and_when(c
     )
 
 
+def test_a_change_of_one_part_of_automatic_acceptance_leaves_the_others_as_they_stand(client_for: Build, caplog: pytest.LogCaptureFixture) -> None:
+    """Two managers on the project's settings: one switches it off while the other, whose page still shows it on, changes
+    the share checked. It stays off, and each change's audit record holds the setting as it stood after it."""
+    client = client_for(None)
+    _auto(client, sample_rate=0.05)
+    caplog.clear()
+
+    with caplog.at_level("INFO", logger="workbench.audit"):
+        for change in ({"enabled": False}, {"sample_rate": 0.2}):
+            changed = client.patch("/projects/p1", json={"auto_accept": change})
+            assert changed.status_code == 200, changed.text
+
+    stored = client.get("/projects/p1").json()["project"]["auto_accept"]
+    assert (stored["enabled"], stored["threshold"], stored["sample_rate"]) == (False, 0.9, 0.2)
+    records = [r.__dict__ for r in caplog.records if r.name == "workbench.audit"]
+    assert [(r["audit.auto_accept"], r["audit.auto_accept_threshold"], r["audit.auto_accept_sample_rate"]) for r in records] == [
+        (False, 0.9, 0.05),
+        (False, 0.9, 0.2),
+    ]
+
+
 def test_an_item_whose_proposals_all_meet_the_threshold_is_accepted_by_its_model_and_marked(client_for: Build) -> None:
     """Drawn for no check (a sample rate of 0); an item drawn for one is the check's own test below."""
     client = client_for(None)

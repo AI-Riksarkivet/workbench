@@ -344,7 +344,6 @@
 							people={detail.people}
 							mayManage={held.has('can_manage')}
 							holdsItems={(contributors?.total ?? 0) > 0}
-							onsaved={refresh}
 						/>
 						{#if held.has('can_manage')}
 							<ModelOutcomes {projectId} />

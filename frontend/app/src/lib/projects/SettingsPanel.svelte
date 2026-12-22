@@ -5,7 +5,6 @@
 	// labels (ADR 0026); the sampling strategy that orders the queue and the model whose doubt it reads (ADR 0034); the
 	// automatic acceptance of a model's confident proposals with a checked share (ADR 0031), with who last changed it and
 	// when. Saved together, only what changed is sent.
-	import { untrack } from 'svelte';
 	import { formatDateTime } from '#lib/dates.ts';
 	import { Button } from '@ui-kit/core/button';
 	import { Input } from '@ui-kit/core/input';
@@ -16,7 +15,8 @@
 
 	import { judges, listModels, proposes } from '#lib/api/assist.api.ts';
 	import { updateProjectSettings, type ProjectSettings } from '#lib/api/projects.api.ts';
-	import { autoAcceptChange, percent } from './auto-accept.ts';
+	import { percent } from './auto-accept.ts';
+	import { edited } from './edits.ts';
 	import { personName } from './people.ts';
 	import { sentence } from './presentation.ts';
 	import { STRATEGY_LABELS } from './sampling.ts';
@@ -27,7 +27,6 @@
 		people = {},
 		mayManage,
 		holdsItems,
-		onsaved,
 	}: {
 		project: Project;
 		/** The names of the principals the project names, the principal itself where none is kept. */
@@ -35,34 +34,35 @@
 		mayManage: boolean;
 		/** Whether any item was sent: the consensus is fixed from then on. */
 		holdsItems: boolean;
-		onsaved: () => void;
 	} = $props();
 
-	// The form starts from the project as it was read; a save that lands reads the project again.
-	const initial = untrack(() => ({
-		title: project.title ?? '',
-		description: project.description ?? '',
-		instructions: project.instructions ?? '',
-		review_required: project.review_required ?? true,
-		lease_minutes: Math.round((project.lease_seconds ?? 1800) / 60),
-		consensus_n: project.consensus_n ?? 1,
-		judge_model: project.judge_model ?? '',
-		sampling: project.sampling ?? 'off',
-		sampling_model: project.sampling_model ?? '',
-		auto_accept: project.auto_accept,
-	}));
-	let title = $state(initial.title);
-	let description = $state(initial.description);
-	let instructions = $state(initial.instructions);
-	let reviewRequired = $state(initial.review_required);
-	let leaseMinutes = $state(initial.lease_minutes);
-	let consensus = $state(initial.consensus_n);
-	let judgeModel = $state(initial.judge_model);
-	let strategy = $state<SamplingStrategy>(initial.sampling);
-	let samplingModel = $state(initial.sampling_model);
-	let autoEnabled = $state(initial.auto_accept.enabled);
-	let autoThreshold = $state(initial.auto_accept.threshold);
-	let autoSampleRate = $state(initial.auto_accept.sample_rate);
+	/** The project as the door answered the last save, and the read it was saved over: it stands until the page has read
+	 *  the project again, since that read may fail, or be overtaken by one that does. */
+	let saved = $state.raw<{ answer: Project; over: Project } | null>(null);
+	const latest = $derived(saved?.over === project ? saved.answer : project);
+	/** The project's settings as they stand now, in the form's own units. */
+	const stored = $derived({
+		title: latest.title ?? '',
+		description: latest.description ?? '',
+		instructions: latest.instructions ?? '',
+		reviewRequired: latest.review_required ?? true,
+		leaseMinutes: Math.round((latest.lease_seconds ?? 1800) / 60),
+		consensus: latest.consensus_n ?? 1,
+		judgeModel: latest.judge_model ?? '',
+		strategy: latest.sampling ?? 'off',
+		samplingModel: latest.sampling_model ?? '',
+		autoEnabled: latest.auto_accept.enabled,
+		autoThreshold: latest.auto_accept.threshold,
+		autoSampleRate: latest.auto_accept.sample_rate,
+	});
+	type Fields = typeof stored;
+	/** What the reader changed, and nothing else. The project is read again while the form is open (a colleague saved, the
+	 *  reader came back to the window): a field they left alone follows it, and a save never sends it back as it was. */
+	let edits = $state.raw<Partial<Fields>>({});
+	const form = $derived<Fields>({ ...stored, ...edits });
+	function edit(change: Partial<Fields>): void {
+		edits = edited(stored, edits, change);
+	}
 	let busy = $state(false);
 	let refusal = $state<string | null>(null);
 
@@ -84,7 +84,7 @@
 		const offered = (models?.models ?? [])
 			.filter(judges)
 			.map((m) => ({ value: m.name, label: m.title ? `${m.title} (${m.name})` : m.name }));
-		const named = project.judge_model ?? '';
+		const named = stored.judgeModel;
 		if (!named || offered.some((o) => o.value === named)) return offered;
 		// Said not served only against a listing that was read: one never read (someone who cannot change the judge) or
 		// refused says nothing of what the endpoint serves.
@@ -98,7 +98,7 @@
 		const offered = (models?.models ?? [])
 			.filter(proposes)
 			.map((m) => ({ value: m.name, label: m.title ? `${m.title} (${m.name})` : m.name }));
-		const named = project.sampling_model ?? '';
+		const named = stored.samplingModel;
 		if (!named || offered.some((o) => o.value === named)) return offered;
 		const label = models !== null ? `${named} (not served by the model endpoint now)` : named;
 		return [...offered, { value: named, label }];
@@ -114,28 +114,26 @@
 
 	const changes = $derived.by<ProjectSettings>(() => {
 		const out: ProjectSettings = {};
-		if (title !== (project.title ?? '')) out.title = title;
-		if (description !== (project.description ?? '')) out.description = description;
-		if (instructions !== (project.instructions ?? '')) out.instructions = instructions;
-		if (reviewRequired !== (project.review_required ?? true)) out.review_required = reviewRequired;
-		if (leaseMinutes * 60 !== (project.lease_seconds ?? 1800))
-			out.lease_seconds = leaseMinutes * 60;
-		if (consensus !== (project.consensus_n ?? 1)) out.consensus_n = consensus;
-		if (judgeModel !== (project.judge_model ?? '')) out.judge_model = judgeModel;
-		if (strategy !== (project.sampling ?? 'off')) out.sampling = strategy;
-		if (samplingModel !== (project.sampling_model ?? '')) out.sampling_model = samplingModel;
-		const auto = autoAcceptChange(project.auto_accept, {
-			enabled: autoEnabled,
-			threshold: autoThreshold,
-			sample_rate: autoSampleRate,
-		});
-		if (auto !== null) out.auto_accept = auto;
+		if (form.title !== stored.title) out.title = form.title;
+		if (form.description !== stored.description) out.description = form.description;
+		if (form.instructions !== stored.instructions) out.instructions = form.instructions;
+		if (form.reviewRequired !== stored.reviewRequired) out.review_required = form.reviewRequired;
+		if (form.leaseMinutes !== stored.leaseMinutes) out.lease_seconds = form.leaseMinutes * 60;
+		if (form.consensus !== stored.consensus) out.consensus_n = form.consensus;
+		if (form.judgeModel !== stored.judgeModel) out.judge_model = form.judgeModel;
+		if (form.strategy !== stored.strategy) out.sampling = form.strategy;
+		if (form.samplingModel !== stored.samplingModel) out.sampling_model = form.samplingModel;
+		const auto: NonNullable<ProjectSettings['auto_accept']> = {};
+		if (form.autoEnabled !== stored.autoEnabled) auto.enabled = form.autoEnabled;
+		if (form.autoThreshold !== stored.autoThreshold) auto.threshold = form.autoThreshold;
+		if (form.autoSampleRate !== stored.autoSampleRate) auto.sample_rate = form.autoSampleRate;
+		if (Object.keys(auto).length > 0) out.auto_accept = auto;
 		return out;
 	});
 	const dirty = $derived(Object.keys(changes).length > 0);
 	/** Who last changed the automatic acceptance and when, as the project records it (the audit trail keeps each change). */
 	const lastChanged = $derived.by(() => {
-		const { set_by, set_at } = project.auto_accept;
+		const { set_by, set_at } = latest.auto_accept;
 		if (!set_by) return 'Off unless a manager switches it on.';
 		return `Last changed by ${personName(set_by, people)}${set_at ? ` on ${formatDateTime(set_at)}` : ''}.`;
 	});
@@ -144,6 +142,7 @@
 		if (busy || !dirty) return;
 		busy = true;
 		refusal = null;
+		const sent = edits;
 		const result = await updateProjectSettings({
 			projectId: project.project_id,
 			settings: changes,
@@ -153,8 +152,13 @@
 			refusal = result.detail;
 			return;
 		}
+		saved = { answer: result.data, over: project };
+		// The project holds what was sent; what the reader typed meanwhile is still theirs.
+		const left = { ...edits };
+		for (const field of Object.keys(sent) as (keyof Fields)[])
+			if (left[field] === sent[field]) delete left[field];
+		edits = left;
 		toast.success('The settings are saved.');
-		onsaved();
 	}
 </script>
 
@@ -179,18 +183,28 @@
 	{/if}
 	<label class="flex flex-col gap-1 text-sm">
 		Title
-		<Input bind:value={title} maxlength={200} disabled={!editable} data-testid="settings-title" />
+		<Input
+			bind:value={() => form.title, (title) => edit({ title })}
+			maxlength={200}
+			disabled={!editable}
+			data-testid="settings-title"
+		/>
 	</label>
 	<label class="flex flex-col gap-1 text-sm">
 		Description <span class="text-muted-foreground text-xs">What is labeled, and why.</span>
-		<Textarea bind:value={description} rows={2} maxlength={4000} disabled={!editable} />
+		<Textarea
+			bind:value={() => form.description, (description) => edit({ description })}
+			rows={2}
+			maxlength={4000}
+			disabled={!editable}
+		/>
 	</label>
 	<label class="flex flex-col gap-1 text-sm">
 		Instructions <span class="text-muted-foreground text-xs"
 			>How to label: shown to everyone who labels.</span
 		>
 		<Textarea
-			bind:value={instructions}
+			bind:value={() => form.instructions, (instructions) => edit({ instructions })}
 			rows={4}
 			maxlength={20000}
 			disabled={!editable}
@@ -203,16 +217,20 @@
 
 	<div class="flex flex-col gap-2 border-t pt-3">
 		<label class="flex items-center gap-2 text-sm" data-testid="settings-review">
-			<Switch bind:checked={reviewRequired} disabled={!editable || !takesWork} />
+			<Switch
+				bind:checked={() => form.reviewRequired, (reviewRequired) => edit({ reviewRequired })}
+				disabled={!editable || !takesWork}
+			/>
 			Every submission is reviewed before it is accepted
 		</label>
 		<label class="flex items-center gap-2 text-sm">
 			A claim lasts
 			<Input
 				type="number"
+				required
 				min={1}
 				max={10080}
-				bind:value={leaseMinutes}
+				bind:value={() => form.leaseMinutes, (leaseMinutes) => edit({ leaseMinutes })}
 				class="h-8 w-24"
 				disabled={!editable || !takesWork}
 			/>
@@ -229,14 +247,15 @@
 			Each item is labeled independently by
 			<Input
 				type="number"
+				required
 				min={1}
 				max={5}
-				bind:value={consensus}
+				bind:value={() => form.consensus, (consensus) => edit({ consensus })}
 				class="h-8 w-20"
 				disabled={!editable || holdsItems}
 				data-testid="settings-consensus"
 			/>
-			{consensus === 1 ? 'person' : 'people'}
+			{form.consensus === 1 ? 'person' : 'people'}
 		</label>
 		<p class="text-muted-foreground text-xs">
 			{holdsItems
@@ -253,7 +272,7 @@
 				nothing: reviewers still accept or send back every item, the flagged ones first.
 			</span>
 			<Select
-				bind:value={judgeModel}
+				bind:value={() => form.judgeModel, (judgeModel) => edit({ judgeModel })}
 				ariaLabel="Judge"
 				disabled={!editable}
 				options={[{ value: '', label: 'No judge' }, ...judgeOptions]}
@@ -282,7 +301,7 @@
 				decides nothing: anyone may still label in any order.
 			</span>
 			<Select
-				bind:value={() => strategy, (v) => (strategy = v as SamplingStrategy)}
+				bind:value={() => form.strategy, (v) => edit({ strategy: v as SamplingStrategy })}
 				ariaLabel="Sampling"
 				disabled={!editable}
 				options={(Object.keys(STRATEGY_LABELS) as SamplingStrategy[]).map((s) => ({
@@ -291,7 +310,7 @@
 				}))}
 			/>
 			<span class="text-muted-foreground text-xs" data-testid="settings-sampling-said"
-				>{STRATEGY_SAID[strategy]}</span
+				>{STRATEGY_SAID[form.strategy]}</span
 			>
 		</div>
 		<div class="flex flex-col gap-1 text-sm">
@@ -300,7 +319,7 @@
 				A model that proposes labels: how unsure it is of an item is what least sure orders by.
 			</span>
 			<Select
-				bind:value={samplingModel}
+				bind:value={() => form.samplingModel, (samplingModel) => edit({ samplingModel })}
 				ariaLabel="Sampling model"
 				disabled={!editable}
 				options={[{ value: '', label: 'No model' }, ...samplerOptions]}
@@ -316,7 +335,10 @@
 
 	<div class="flex flex-col gap-2 border-t pt-3" data-testid="settings-auto-accept">
 		<label class="flex items-center gap-2 text-sm" data-testid="settings-auto-accept-on">
-			<Switch bind:checked={autoEnabled} disabled={!editable} />
+			<Switch
+				bind:checked={() => form.autoEnabled, (autoEnabled) => edit({ autoEnabled })}
+				disabled={!editable}
+			/>
 			Accept a model's confident proposals with no person
 		</label>
 		<span class="text-muted-foreground text-xs">
@@ -332,7 +354,8 @@
 					min={0}
 					max={1}
 					step={0.01}
-					bind:value={autoThreshold}
+					required
+					bind:value={() => form.autoThreshold, (autoThreshold) => edit({ autoThreshold })}
 					class="h-8 w-24"
 					disabled={!editable}
 					data-testid="settings-auto-threshold"
@@ -345,12 +368,15 @@
 					min={0}
 					max={1}
 					step={0.01}
-					bind:value={autoSampleRate}
+					required
+					bind:value={() => form.autoSampleRate, (autoSampleRate) => edit({ autoSampleRate })}
 					class="h-8 w-24"
 					disabled={!editable}
 					data-testid="settings-auto-sample-rate"
 				/>
-				<span class="text-muted-foreground text-xs">{percent(autoSampleRate)} of the items</span>
+				<span class="text-muted-foreground text-xs"
+					>{percent(form.autoSampleRate)} of the items</span
+				>
 			</label>
 		</div>
 		<p class="text-muted-foreground text-xs" data-testid="settings-auto-accept-said">

@@ -1,28 +1,7 @@
 /**
- * A project's automatic acceptance of a model's confident proposals (ADR 0031), as the pages word and send it. Pure:
+ * A project's automatic acceptance of a model's confident proposals (ADR 0031), as the pages word it. Pure:
  * the settings form, the model counts and the item lists call these.
  */
-import type { AutoAccept } from '#lib/api/projects.types.ts';
-
-/** The setting as the settings door takes it: whole. */
-export interface AutoAcceptSetting {
-	enabled: boolean;
-	threshold: number;
-	sample_rate: number;
-}
-
-/** The setting the form holds, when it differs from the stored one; null when nothing changed. A fraction outside 0
- *  to 1 is sent as it is, for the door to refuse in its own words. */
-export function autoAcceptChange(
-	stored: AutoAccept,
-	form: AutoAcceptSetting,
-): AutoAcceptSetting | null {
-	const same =
-		form.enabled === stored.enabled &&
-		form.threshold === stored.threshold &&
-		form.sample_rate === stored.sample_rate;
-	return same ? null : { ...form };
-}
 
 /** A share as a person reads it: "1 %", "12.5 %"; "—" for none yet. */
 export function percent(share: number | null): string {

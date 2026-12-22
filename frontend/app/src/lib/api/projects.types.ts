@@ -216,14 +216,13 @@ export type SamplingStrategy = v.InferOutput<typeof SamplingStrategySchema>;
 
 /** A project's automatic acceptance (ADR 0031): on or off, the score every proposal of an item must meet, the share
  *  of the items it accepts a person still checks, and who last changed it and when. */
-export const AutoAcceptSchema = v.object({
+const AutoAcceptSchema = v.object({
 	enabled: v.boolean(),
 	threshold: v.number(),
 	sample_rate: v.number(),
 	set_by: v.nullable(v.string()),
 	set_at: v.nullable(v.string()),
 });
-export type AutoAccept = v.InferOutput<typeof AutoAcceptSchema>;
 
 export const ProjectSchema = v.object({
 	project_id: v.string(),

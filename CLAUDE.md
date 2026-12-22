@@ -682,7 +682,7 @@ Two language-pure planes, as in rask; never blur them.
     `draft_history`, while the work is as that save left it, so undo goes back step by step; submit, accept and send back many, per item), Browse and Review (lists that open the canvas on
     a pass, `?pass=browse` read-only or `?pass=review` with Accept, Accept with my fixes and Send back on the side panel
     and Shift+A, Shift+F, Shift+R, Page Up/Down stepping the walk the annotator reads around the open item), Settings
-    (`PATCH /projects/{id}`, the rules of what may still change said beside each) and Publish. People are shown by the
+    (`PATCH /projects/{id}`, the rules of what may still change said beside each; the form holds only what the reader changed, so a colleague's change shows in it and a save never sends the old value back) and Publish. People are shown by the
     name the annotator kept from their own verified token when they last signed in (the app's `/me` registers it) or
     wrote through one of its doors (`annotator.people`, the `people` beside the principals a read names,
     `PersonName.svelte`), never one a request states; the principal is the tooltip, and someone who never signed in is

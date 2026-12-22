@@ -1365,6 +1365,172 @@ test('a manager changes the settings, switches on automatic acceptance, and read
 	await expect(page).toHaveURL(/tab=settings/);
 });
 
+/** The reader comes back to the page's window, which reads the project again. */
+async function returnTo(page: Page): Promise<void> {
+	await page.bringToFront();
+	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+}
+
+test('a save of the settings sends what the reader changed, never what a colleague changed while the form was open', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Manager');
+	await page.goto('/projects/letters?tab=settings');
+	await expect(page.getByTestId('settings-title')).toHaveValue('Letters');
+	const save = page.getByTestId('settings-save');
+	await expect(save).toBeDisabled();
+	// A field put back as it was is no change.
+	await page.getByTestId('settings-title').fill('Letters and maps');
+	await expect(save).toBeEnabled();
+	await page.getByTestId('settings-title').fill('Letters');
+	await expect(save).toBeDisabled();
+	await page.getByTestId('settings-instructions').fill('Tag a page that is a letter.');
+	await page.getByTestId('settings-auto-sample-rate').fill('0.2');
+
+	// Another window renames the project and switches the automatic acceptance on, and the first page reads the project
+	// again when its reader comes back to it.
+	const other = await context.newPage();
+	await other.goto('/projects/letters?tab=settings');
+	await other.getByTestId('settings-title').fill('Harbour letters');
+	await other.getByTestId('settings-auto-accept-on').getByRole('switch').click();
+	await other.getByTestId('settings-save').click();
+	await expect(other.getByTestId('settings-save')).toBeDisabled();
+	await returnTo(page);
+	await expect(page.getByRole('heading', { level: 1, name: /Harbour letters/ })).toBeVisible();
+
+	// The form shows the title as it stands now, and what the reader typed is still there.
+	await expect(page.getByTestId('settings-title')).toHaveValue('Harbour letters');
+	await expect(page.getByTestId('settings-instructions')).toHaveValue(
+		'Tag a page that is a letter.',
+	);
+	const patched = page.waitForRequest(
+		(req) => req.method() === 'PATCH' && req.url().endsWith('/api/annotator/projects/letters'),
+	);
+	await save.click();
+
+	expect((await patched).postDataJSON()).toEqual({
+		instructions: 'Tag a page that is a letter.',
+		auto_accept: { sample_rate: 0.2 },
+	});
+	await expect(save).toBeDisabled();
+	await expect(page.getByTestId('settings-title')).toHaveValue('Harbour letters');
+	await expect(page.getByTestId('settings-auto-accept-on').getByRole('switch')).toBeChecked();
+	await expect(page.getByTestId('settings-auto-sample-rate')).toHaveValue('0.2');
+});
+
+test('the settings show what was saved though the page could not read the project again after it', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		503,
+		/\/api\/annotator\/projects\/letters$/,
+		'the test fails the read that overtakes the one after the save',
+	);
+	await as(context, 'Manager');
+	await page.goto('/projects/letters?tab=settings');
+	const title = page.getByTestId('settings-title');
+	await title.fill('Harbour letters');
+	const reads: Route[] = [];
+	await page.route('**/api/annotator/projects/letters', (route) =>
+		route.request().method() === 'GET' ? void reads.push(route) : route.continue(),
+	);
+	await page.getByTestId('settings-save').click();
+	await expect.poll(() => reads.length).toBe(1);
+
+	// The reader comes back to the window while the project is read after the save: the later read stands, and fails.
+	await returnTo(page);
+	await expect.poll(() => reads.length).toBe(2);
+	await reads[1]!.fulfill({
+		status: 503,
+		contentType: 'application/problem+json',
+		body: JSON.stringify({ detail: 'the state store does not answer' }),
+	});
+	await expect(page.getByTestId('live-behind')).toContainText('the state store does not answer');
+	await reads[0]!.continue();
+
+	await expect(title).toHaveValue('Harbour letters');
+	await expect(page.getByTestId('settings-save')).toBeDisabled();
+});
+
+test('the classes a colleague changed while the editor was open are named before a save replaces them', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Manager');
+	await page.goto('/projects/letters?tab=settings');
+	await page.getByTestId('edit-ontology-trigger').click();
+	const editor = page.getByTestId('edit-ontology');
+	await editor.getByLabel(/Label classes/).fill('letter, seal');
+	await expect(editor.getByRole('status')).toHaveCount(0);
+
+	const other = await context.newPage();
+	await other.goto('/projects/letters?tab=settings');
+	await other.getByTestId('edit-ontology-trigger').click();
+	await other
+		.getByTestId('edit-ontology')
+		.getByLabel(/Label classes/)
+		.fill('letter, map, stamp');
+	await other.getByTestId('edit-ontology').getByRole('button', { name: 'Save' }).click();
+	await expect(other.getByTestId('label-taxonomy')).toContainText('stamp');
+
+	await returnTo(page);
+	await expect(editor.getByRole('status')).toHaveText(
+		'Someone changed the classes while this was open. They are now letter, map, stamp. Saving replaces them with yours.',
+	);
+	await expect(editor.getByLabel(/Label classes/)).toHaveValue('letter, seal');
+});
+
+test('a save of the classes keeps what the reader left alone as it stands now, a class’s colour among it, and is no one else’s change', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Manager');
+	await page.goto('/projects/letters?tab=settings');
+	await page.getByTestId('edit-ontology-trigger').click();
+	const editor = page.getByTestId('edit-ontology');
+	await editor.getByLabel(/Label classes/).fill('letter, seal');
+	const other = await context.newPage();
+	await other.goto('/projects/letters?tab=settings');
+	await other.getByTestId('edit-ontology-trigger').click();
+	const theirs = other.getByTestId('edit-ontology');
+	await theirs.getByRole('checkbox', { name: 'Every class is required' }).click();
+	await theirs.getByRole('button', { name: 'Save' }).click();
+	await expect(theirs).toHaveCount(0);
+	await returnTo(page);
+	await expect(editor.getByRole('checkbox', { name: 'Every class is required' })).toBeChecked();
+
+	// The page reads the project again before the answer to the save comes.
+	let answer = (): void => {};
+	const answered = new Promise<void>((resolve) => (answer = resolve));
+	await page.route('**/projects/letters/ontology', async (route) => {
+		const response = await route.fetch();
+		await answered;
+		await route.fulfill({ response });
+	});
+	const patched = page.waitForRequest('**/projects/letters/ontology');
+	await editor.getByRole('button', { name: 'Save' }).click();
+	expect((await patched).postDataJSON()).toMatchObject({
+		ontology: {
+			kind: 'image-classification',
+			classes: [
+				{ name: 'letter', colour: '#2a7f62', tools: ['tag'], required: true },
+				{ name: 'seal', tools: ['tag'], required: true },
+			],
+		},
+	});
+	// A return right after another reads nothing: the reader comes back until one does.
+	await expect(async () => {
+		await returnTo(page);
+		await expect(page.getByTestId('label-taxonomy')).toContainText('seal', { timeout: 500 });
+	}).toPass();
+	await expect(editor.getByRole('status')).toHaveCount(0);
+	answer();
+	await expect(editor).toHaveCount(0);
+});
+
 // THE JUDGE (ADR 0026): `vetting` names the stand-in judge, which doubts every caption (suggesting a figure) and an item
 // nobody labelled; `appeals` names the stand-in that fails every ask (`e2e/mock-projects.ts`).
 const judgeAsks = async (page: Page, who: MockIdentity): Promise<Call[]> =>

@@ -77,8 +77,6 @@ from annotator.projects.models import (
     AbandonedPublish,
     Adjudication,
     AnnotationProject,
-    AutoAccept,
-    AutoAcceptSetting,
     AutoCheck,
     Draft,
     DraftOrigin,
@@ -757,11 +755,11 @@ class AnnotatorStore:
         - the consensus only while the project holds no item: each sent item was made into that many replicas, so a
           changed count would leave groups with too many or too few.
 
-        A change of the automatic acceptance (ADR 0031) is stamped with ``actor`` and the database's clock on the project;
-        naming it as it is changes nothing.
+        A change of any part of the automatic acceptance (ADR 0031) is stamped with ``actor`` and the database's clock on
+        the project; naming a part as it is changes nothing.
         """
         named = settings.model_dump(exclude_unset=True, exclude_none=True)
-        auto = named.pop("auto_accept", None)
+        auto = named.pop("auto_accept", {})
 
         async def change(conn: Connection, project: AnnotationProject) -> None:
             if project.state in FROZEN_PROJECT_STATES:
@@ -795,10 +793,8 @@ class AnnotatorStore:
                     )
             for key, value in named.items():
                 setattr(project, key, value)
-            if auto is not None and AutoAcceptSetting.model_validate(auto) != AutoAcceptSetting.model_validate(
-                project.auto_accept.model_dump(include=set(auto))
-            ):
-                project.auto_accept = AutoAccept(**auto, set_by=actor, set_at=await _clock(conn))
+            if auto != project.auto_accept.model_dump(include=set(auto)):
+                project.auto_accept = project.auto_accept.model_copy(update={**auto, "set_by": actor, "set_at": await _clock(conn)})
             if captured:
                 await _update_unstarted(conn, project_id, captured)
 
