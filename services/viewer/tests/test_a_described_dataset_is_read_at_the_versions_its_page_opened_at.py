@@ -222,6 +222,8 @@ def test_versions_that_predate_a_table_the_description_names_are_refused_410_by_
 BODIES: dict[str, dict[str, Any]] = {
     "/api/atlas/chunks": {"rowids": [0]},
     "/api/atlas/chunks/by-key": {"keys": []},
+    "/api/graph/neighbours": {"entity_id": "0" * 16},
+    "/api/graph/rows": {"entity_ids": ["0" * 16]},
     "/api/graph/cypher": {"query": "MATCH (n) RETURN n"},
 }
 #: Doors whose `at=` refusal another test holds, and why not here.
@@ -233,7 +235,7 @@ ELSEWHERE = {
 
 
 #: A value of each required parameter whose type alone does not make one a door takes.
-NAMED_VALUES = {"chunk": "0" * 32, "keys": "0", "version": f"1@{COMMITTED}"}
+NAMED_VALUES = {"chunk": "0" * 32, "keys": "0", "version": f"1@{COMMITTED}", "from": "0" * 16, "to": "1" * 16}
 
 
 def _value(name: str, schema: dict[str, Any]) -> object:

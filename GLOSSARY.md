@@ -77,6 +77,17 @@ cannot feed is offered disabled with its reason.
 _Lives in_: `#lib/dock/panels`; `panelGates` in `#lib/explore/pane-capabilities.ts`.
 _Avoid_: pane, widget, tab (a tab is a panel's handle)
 
+**Expansion**:
+The neighbours of a graph's node added to the graph drawn, in place, by expanding the node; collapsing it takes them away.
+_Lives in_: `#lib/graph/graph-steps.svelte.ts`; `POST /api/graph/neighbours`.
+_Avoid_: drill-down, subgraph
+
+**Graph selection**:
+The rows one or several of a graph's nodes are mentioned in (an entity picked, what an expansion added, a node and its
+neighbours, a path followed), listed as the results in place of a search, lit in the Atlas and sent to a project like any others.
+_Lives in_: `explore.mapSelection`; `POST /api/graph/rows`.
+_Avoid_: entity filter
+
 **Inspector**:
 The Player, Row and Neighbours panels as the tabs of one group, which opens on the right when something is selected and
 closes by its own button: the item's media, its row's values with their types, and the items nearest it (where the dataset

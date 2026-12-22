@@ -119,7 +119,7 @@ test('a maximized atlas refuses plainly without WebGPU and downloads no points',
 	for (const call of statuses) expect(call.query).toContain('space=umap');
 });
 
-test('picking an entity lists the rows that name it, and its clip plays in the player', async ({
+test('picking an entity lists the rows that mention it, by a link and a saved view too, and its clip plays in the player', async ({
 	page,
 	context,
 }) => {
@@ -145,12 +145,28 @@ test('picking an entity lists the rows that name it, and its clip plays in the p
 	const panel = page.getByRole('complementary', { name: 'The harbour master' });
 	await expect(panel.getByText('3 mentions')).toBeVisible();
 	await expect(panel.getByRole('button', { name: 'to The harbour', exact: true })).toBeVisible();
-	// The selection is the dataset's: the results search for the entity's name.
-	await expect(page.getByRole('searchbox', { name: /this dataset/ })).toHaveValue(
-		'The harbour master',
-	);
-	await expect(results(page).getByRole('listitem')).toHaveCount(1);
-	await expect(page).toHaveURL(/entity=a000000000000001/);
+	// The selection is the dataset's: the results are the rows that mention the entity, and no search.
+	const mentions = async (): Promise<void> => {
+		await expect(shown(page, 'Results')).toHaveText('1 row of the graph selection');
+		await expect(toolbar(page, 'Results')).toContainText('Graph: The harbour master');
+		await expect(results(page).getByRole('listitem')).toHaveCount(1);
+	};
+	await mentions();
+	await expect(page.getByRole('searchbox', { name: /this dataset/ })).toHaveValue('');
+	await expect(page).toHaveURL(/\?entity=a000000000000001&/);
+	await newView(page, 'The master');
+	// A link that names it lists them again; one that names a search beside it lists the search.
+	await page.reload();
+	await expect(panel).toBeVisible();
+	await mentions();
+	await page.goto('/datasets/lake~acme%24letters?q=fleet&entity=a000000000000001');
+	await expect(page.getByRole('searchbox', { name: /this dataset/ })).toHaveValue('fleet');
+	await expect(shown(page, 'Results')).toContainText('result');
+	await pickerOf(page).click();
+	await page.getByRole('menuitemradio', { name: /^The master/ }).click();
+	await mentions();
+	// The search under the selection is not the view's, and is not in the address while the selection is listed.
+	await expect(page).not.toHaveURL(/[?&]q=/);
 
 	await panel.getByRole('button', { name: /The ships came into the harbour at dawn/ }).click();
 	const player = page.getByRole('region', { name: 'Player' });

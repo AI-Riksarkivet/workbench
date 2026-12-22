@@ -1183,6 +1183,10 @@
 								? ` · ${selectionCount.toLocaleString()} selected${sampledOf !== null ? ' of the points drawn' : ''}`
 								: ''
 						}${
+							visible !== null && visible.size !== selectionCount
+								? ` · ${counted(visible.size, 'result')} lit`
+								: ''
+						}${
 							nearMarks !== null
 								? ` · ${nearMarks.marks.length} of ${counted(crossFilter.near?.keys.length ?? 0, 'neighbour')} lit`
 								: ''

@@ -11,6 +11,7 @@ const view: ViewSnapshot = {
 		atlas: { place: 'vector', vector: 'embedding', color: 'site' },
 		graph: { shape: 'edges', source: 'src', target: 'east' },
 	},
+	entity: null,
 	q: 'salt',
 	node: { of: 'graph', id: 's:Kalmar' },
 	filters: [
@@ -54,6 +55,7 @@ describe('a view held against the dataset it opens on', () => {
 			setups: {},
 			q: null,
 			node: null,
+			entity: null,
 			filters: [],
 			thumbs: false,
 			placement: 'grid',
@@ -72,6 +74,7 @@ describe('a view held against the dataset it opens on', () => {
 			setups: {},
 			q: null,
 			node: null,
+			entity: null,
 			filters: [],
 			thumbs: false,
 			placement: 'grid',

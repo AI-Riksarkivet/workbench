@@ -23,7 +23,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from scripts.seed_demo_corpus import pages_dataset, seed_dataset
-from tests.arrow_answer import meta, read_table
+from tests.arrow_answer import meta, read_parts, read_table
 from tests.media_catalog import lake, lakehouse_dir
 from viewer.api import security
 from viewer.core.config import ViewerSettings
@@ -144,6 +144,8 @@ def test_each_door_of_a_described_dataset_names_the_tables_it_read(tmp_path: Pat
 
         rows = ask("rows")
         key = [str(value) for value in read_table(rows).select(["doc_id", "speech_id", "chunk_id"]).to_pylist()[0].values()]
+        related = read_parts(ask("graph/subgraph"))["edges"].to_pylist()[0]
+        pair = [related["source"], related["target"]]
         points, parts = ask("atlas/points"), ask(f"doc-chunks/{key[0]}")
         spans = [{name: read_table(found).to_pylist()[0][name] for name in ("id", "fragment", "start", "end")} for found in (points, parts)]
         answers = {
@@ -161,6 +163,12 @@ def test_each_door_of_a_described_dataset_names_the_tables_it_read(tmp_path: Pat
             "topics": (ask("topics"), {"topics"}),
             "graph": (ask("graph/subgraph"), graph),
             "graph search": (ask("graph/search", q="harbour"), graph),
+            "graph neighbours": (
+                client.post("/api/graph/neighbours", params={"dataset": dataset}, json={"entity_id": pair[0], "shown": [], "limit": 5}),
+                graph,
+            ),
+            "graph paths": (ask("graph/paths", **{"from": pair[0], "to": pair[1]}), graph),
+            "graph rows": (client.post("/api/graph/rows", params={"dataset": dataset}, json={"entity_ids": pair}), graph | {"chunks"}),
             "neighbours": (ask("neighbours", key=key), items),
             "check": (client.get(f"/api/datasets/{dataset}/check"), items | graph),
             "history": (client.get(f"/api/datasets/{dataset}/history", params={"table": "chunks"}), {"chunks"}),

@@ -2,6 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { answerBytes, tablesOf } from './arrow-answer';
 import { drawnPixels, drawnPixelsClearOf } from './canvas-pixels';
 import { expect, test, callsOf, person, signIn, watchCsp } from './session';
+import { graphDrawn } from './graph-drawn';
 import { footer, shown, toolbar } from './panel';
 import { versionAt } from './table-at';
 
@@ -370,6 +371,41 @@ async function drawSuggested(
 	await expect(region.getByRole('alert')).toHaveCount(0);
 	return region;
 }
+
+test('a set-up graph joins two of its nodes by the shortest path between them, from a node’s menu, and lists the rows naming those on it', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Grace'));
+	await page.goto(DATASET);
+	await openPanel(page, 'Graph');
+	await page
+		.getByRole('form', { name: 'Set up the graph' })
+		.getByRole('button', { name: 'Draw the graph' })
+		.click();
+	const canvas = page.getByTestId('graph-canvas');
+	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	await expect.poll(async () => (await graphDrawn(page))?.nodes).toBe(4);
+	// Its nodes in their keys' order: Kalmar, Lübeck, Uppsala, Visby.
+	const { places } = (await graphDrawn(page))!;
+	const press = async (i: number, button: 'left' | 'right'): Promise<void> => {
+		const box = (await canvas.boundingBox())!;
+		await page.mouse.click(box.x + places[i]![0], box.y + places[i]![1], { button });
+	};
+	await press(2, 'right');
+	const menu = page.getByRole('menu', { name: 'Acts on Uppsala' });
+	await menu.getByRole('menuitem', { name: 'Paths from here…' }).click();
+	// The page takes the pointer again a moment after its menu is gone.
+	await expect(menu).toBeHidden();
+	await expect(page.locator('body')).toHaveCSS('pointer-events', 'auto');
+	await press(1, 'left');
+	const paths = page.getByRole('complementary', { name: 'Uppsala to Lübeck' });
+	await expect(paths.getByRole('status')).toHaveText('1 shortest path, 2 steps.');
+	await expect(paths.getByRole('button', { name: /^Path 1: / })).toHaveText(
+		'Uppsala → relates to → Visby → relates to → Lübeck',
+	);
+	await expect(shown(page, 'Rows')).toHaveText('1–4 of 4 rows naming Uppsala to Lübeck');
+});
 
 test('the demo survey draws its suggested atlas, graph and tree, and a port no cargo leaves lists the rows that name it', async ({
 	page,

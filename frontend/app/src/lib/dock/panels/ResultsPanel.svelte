@@ -106,8 +106,11 @@
 		if (explore.mapSelection)
 			out.push({
 				id: 'atlas',
-				label: `Atlas: ${counted(explore.mapSelection.points, 'point')} selected`,
-				clear: 'Clear the atlas selection',
+				label:
+					explore.mapSelection.of === 'graph'
+						? `Graph: ${explore.mapSelection.what}`
+						: `Atlas: ${counted(explore.mapSelection.points, 'point')} selected`,
+				clear: `Clear the ${explore.mapSelection.of} selection`,
 				onclear: () => explore.dismissMapSelection(),
 			});
 		return out;
@@ -189,8 +192,13 @@
 		if (explore.error && hits.length === 0) return { shown: null };
 		if (explore.mapSelection) {
 			return {
-				shown: `${counted(hits.length, 'row')} of the atlas selection`,
-				cut: selectionListed(hits.length, explore.mapSelection.points, SEND_TASK_CAP),
+				shown: `${counted(hits.length, 'row')} of the ${explore.mapSelection.of} selection`,
+				cut: explore.mapSelection.cut
+					? {
+							text: 'Some rows may be missing',
+							detail: `Not all were found: ${explore.mapSelection.cut}.`,
+						}
+					: selectionListed(hits.length, explore.mapSelection.points, SEND_TASK_CAP),
 				ms: explore.hitsMs,
 			};
 		}
@@ -556,7 +564,7 @@
 		names={sendNames}
 		total={sendable ? sendTotal : 0}
 		from={{ dataset: ds.id, version: ds.rowTableVersion, mediaKind: ds.mediaKind }}
-		origin={explore.mapSelection ? 'atlas' : browseRows ? 'rows' : 'search'}
+		origin={explore.mapSelection ? explore.mapSelection.of : browseRows ? 'rows' : 'search'}
 		empty={nothingListed(searchable)}
 		busy={selectionBusy}
 	/>

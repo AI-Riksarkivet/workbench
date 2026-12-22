@@ -20,6 +20,7 @@ import {
 	type GraphEdges,
 	type GraphNodes,
 } from '@workbench/explorer-api';
+import { grownFrom, pathsOf, type Grown } from './graph.api.ts';
 import { serviceUrl } from './services.ts';
 import { setupQuery, type AtlasSetup, type GraphSetup, type TreeSetup } from './setups.ts';
 
@@ -206,6 +207,37 @@ export const derivedGraph = stored('unchecked', async (args: TableArgs & { setup
 	});
 });
 
+/** The neighbours of a set-up graph's node past those `shown`, and the shortest paths between two of its nodes, in the
+ *  read the graph was drawn from. */
+export const derivedNeighbours = (
+	args: TableArgs & { setup: GraphSetup },
+	key: string,
+	shown: readonly string[],
+	limit: number,
+): Promise<Grown> =>
+	grownFrom(
+		serviceUrl(
+			'viewer',
+			`${tablePath(args, 'graph/neighbours')}?${withVersion(new URLSearchParams(), args.version)}`,
+		),
+		{ ...Object.fromEntries(setupQuery(args.setup)), key, shown, limit },
+	);
+
+export const derivedPaths = stored(
+	'unchecked',
+	async (args: TableArgs & { setup: GraphSetup; from: string; to: string }) => {
+		const params = setupQuery(args.setup);
+		params.set('start', args.from);
+		params.set('end', args.to);
+		const url = serviceUrl(
+			'viewer',
+			`${tablePath(args, 'graph/paths')}?${withVersion(params, args.version)}`,
+		);
+		const entry = answerEntry('graph-paths', url, orFail(await readBytes(url, 'the viewer')));
+		return entry.derive('graph-paths', () => pathsOf(entry, args.from, args.to));
+	},
+);
+
 export const derivedTree = query('unchecked', async (args: TableArgs & { setup: TreeSetup }) => {
 	const url = serviceUrl(
 		'viewer',
@@ -234,7 +266,13 @@ export const treeCheck = query('unchecked', async (args: TableArgs & { setup: Tr
 
 /** The node a Rows panel lists: which panel's, its key, and the set-up it was drawn from. */
 export type NodePick =
-	| { of: 'graph'; key: string; setup: GraphSetup }
+	| {
+			of: 'graph';
+			key: string;
+			setup: GraphSetup;
+			/** The rest of a selection of several nodes, whose rows are listed with `key`'s. */
+			with?: readonly string[];
+	  }
 	| { of: 'tree'; key: string; setup: TreeSetup };
 
 /** One page of the rows a graph's or a tree's node stands for, decided by the door that counted them. */
@@ -243,6 +281,7 @@ export const nodeRows = stored(
 	async (args: TableArgs & { node: NodePick; offset: number; limit: number }) => {
 		const params = setupQuery(args.node.setup);
 		params.set('key', args.node.key);
+		if (args.node.of === 'graph') for (const key of args.node.with ?? []) params.append('key', key);
 		params.set('offset', String(args.offset));
 		params.set('limit', String(args.limit));
 		const url = serviceUrl(

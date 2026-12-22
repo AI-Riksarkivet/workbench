@@ -51,6 +51,10 @@ export interface Focus {
 	shown: Uint8Array | null;
 	hover: number | null;
 	selected: number | null;
+	/** A path followed, its nodes in order: it is lit and the rest dimmed, but while a node is hovered. */
+	along?: readonly number[] | null;
+	/** The node the keyboard is on: as the pointer's, but on a path followed, which it moves over and leaves lit. */
+	cursor?: number | null;
 }
 
 export interface Look {
@@ -61,9 +65,14 @@ export interface Look {
 }
 
 /** How the graph is drawn with `focus`. */
-export function lookOf(adjacency: Adjacency, { shown, hover, selected }: Focus): Look {
+export function lookOf(
+	adjacency: Adjacency,
+	{ shown, hover: pointed, selected, along = null, cursor = null }: Focus,
+): Look {
 	const nodes = new Uint8Array(adjacency.length);
 	const edges = new Uint8Array(adjacency.edges.length / 2);
+	if (along !== null && pointed === null) return pathLook(nodes, edges, adjacency, along, cursor);
+	const hover = pointed ?? cursor;
 	const near = new Set(hover === null ? [] : [hover, ...adjacency.neighbours(hover)]);
 	for (let i = 0; i < nodes.length; i++) {
 		if (hover === null ? shown !== null && shown[i] !== 1 : !near.has(i)) nodes[i] = NODE.dimmed;
@@ -84,6 +93,28 @@ export function lookOf(adjacency: Adjacency, { shown, hover, selected }: Focus):
 	if (selected !== null) nodes[selected] = NODE.selected;
 	if (hover !== null) nodes[hover]! = NODE.hovered | (hover === selected ? NODE.selected : 0);
 	return { nodes, edges, named: [...new Set([...heads, ...beside])] };
+}
+
+/** How a path is followed: its nodes whole and named in order, the edges from each to the next lit, the rest dimmed. */
+function pathLook(
+	nodes: Uint8Array,
+	edges: Uint8Array,
+	adjacency: Adjacency,
+	along: readonly number[],
+	cursor: number | null,
+): Look {
+	nodes.fill(NODE.dimmed);
+	edges.fill(EDGE.dimmed);
+	along.forEach((node, i) => {
+		nodes[node] = i === 0 || i === along.length - 1 ? NODE.selected : NODE.normal;
+		for (const e of adjacency.edgesOf(node)) {
+			const [a, b] = [adjacency.edges[e * 2]!, adjacency.edges[e * 2 + 1]!];
+			if ((a === node ? b : a) === along[i + 1]) edges[e] = EDGE.lit;
+		}
+	});
+	if (cursor === null) return { nodes, edges, named: [...along] };
+	nodes[cursor] = NODE.hovered | (nodes[cursor] === NODE.selected ? NODE.selected : 0);
+	return { nodes, edges, named: [...new Set([...along, cursor])] };
 }
 
 /** The longest description that is drawn as a relationship's name: past it, it is a sentence about the two. */

@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
-	 * The rows a maximized view's selection searched for (a Tree's topic, a Graph's entity): the dataset's
-	 * search (`explore`, the same one the Results panel lists when the view is docked), listed and playable
+	 * The rows of a maximized view's selection (a Tree's topic, a Graph's entities): what `explore` lists, the same the
+	 * Results panel lists when the view is docked, listed and playable
 	 * in place, as the page the maximized view stands in for listed them.
 	 */
 	import { ArrowLeft, X } from '@lucide/svelte';
@@ -15,7 +15,7 @@
 		empty,
 		onClose,
 	}: {
-		/** What the rows were searched for, the panel's heading. */
+		/** What the rows are of, the panel's heading. */
 		title: string;
 		/** What an empty answer says. */
 		empty: string;

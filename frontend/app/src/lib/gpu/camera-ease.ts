@@ -47,6 +47,25 @@ export function heldOnResize(
  *  a divider or a window being dragged, and are drawn as they come. */
 export const RESIZE_STEP = 32;
 
+/** Call `step` with how far along an ease is (over 0, to 1 exactly at its end), a frame at a time, from now until it is
+ *  over or the function answered is called; once, at its end, where `node`'s window asks for reduced motion. */
+export function eased(node: Node, step: (t: number) => void): () => void {
+	const view = ownWindow(node);
+	if (view.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+		step(1);
+		return () => {};
+	}
+	const started = view.performance.now();
+	let id = 0;
+	const frame = (): void => {
+		const t = Math.min(1, (view.performance.now() - started) / EASE_MS);
+		if (t < 1) id = view.requestAnimationFrame(frame);
+		step(1 - (1 - t) ** 3);
+	};
+	id = view.requestAnimationFrame(frame);
+	return () => view.cancelAnimationFrame(id);
+}
+
 /** Eases one canvas's camera: `go` starts, a later `go` or `stop` ends the one before it. */
 export class CameraEase {
 	#frame: (() => void) | null = null;

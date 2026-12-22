@@ -45,6 +45,7 @@ async function viewsOver(storage: Storage, dataset = D, door: SharedViewsDoor | 
 			setups: live.setups,
 			q: null,
 			node: null,
+			entity: null,
 			filters: [],
 			thumbs: live.thumbs,
 			placement: live.placement,

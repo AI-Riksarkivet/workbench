@@ -37,6 +37,7 @@ const snap = (layout: LayoutConfig): ViewSnapshot => ({
 	setups: {},
 	q: null,
 	node: null,
+	entity: null,
 	filters: [],
 	thumbs: false,
 	placement: 'grid',

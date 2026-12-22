@@ -9,6 +9,7 @@ import {
 	pixelAt,
 	removeScreens,
 } from './canvas-pixels';
+import { graphDrawn } from './graph-drawn';
 import { EDGE } from './ports';
 import { png } from './png';
 import { emulateOpenerWithoutFrames, popOut, whileOpenerRendersNothing } from './popout';
@@ -492,7 +493,7 @@ test('in the dock, a map selection becomes the results, and a search afterwards 
 	await expect(page.getByText('Atlas selection: 20 points')).toHaveCount(0);
 });
 
-test('the graph draws its entities under the CSP, and a node’s panel re-centres it', async ({
+test('the graph draws its entities under the CSP, and a node’s panel leads to its neighbours', async ({
 	page,
 	context,
 }) => {
@@ -534,7 +535,7 @@ test('the graph draws its entities under the CSP, and a node’s panel re-centre
 	expect(await violations()).toEqual([]);
 });
 
-test('a maximized graph stays maximized when an entity is picked, beside its detail and the rows naming it', async ({
+test('a maximized graph stays maximized when an entity is picked, beside its detail and the rows mentioning it', async ({
 	page,
 	context,
 }) => {
@@ -557,6 +558,7 @@ test('a maximized graph stays maximized when an entity is picked, beside its det
 	await expect(
 		rows.getByRole('list', { name: 'Search results' }).getByRole('listitem'),
 	).toHaveCount(1);
+	await expect(page).not.toHaveURL(/[?&]q=/);
 	// Wide, the detail is beside the graph, which is still drawn.
 	await expect
 		.poll(() => drawnPixels(page, canvas), {
@@ -570,6 +572,11 @@ test('a maximized graph stays maximized when an entity is picked, beside its det
 		.boundingBox())!;
 	expect(graph.x + graph.width).toBeLessThanOrEqual(detail.x + 1);
 	await expect(page).toHaveURL(/max=graph/);
+	// Closed, the rows go and the entity's detail stays.
+	const close = page.getByRole('button', { name: 'Close the rows' });
+	await close.click();
+	await expect(close).toHaveCount(0);
+	await expect(page.getByRole('complementary', { name: 'The harbour master' })).toBeVisible();
 });
 
 test('a dataset of a source not marked annotatable offers no send: each send control says why', async ({
@@ -1346,27 +1353,6 @@ test('a map of a few points draws them large with no density, and says why it of
 	await expect(density).toHaveAccessibleDescription(/from 400 points; this map has 60/);
 });
 
-/** What the last frame of the graph's canvas drew (`#lib/gpu/core/test-hooks.ts`). */
-type GraphDrawn = {
-	nodes: number;
-	edges: number;
-	arrows: number;
-	icons: number;
-	names: string[];
-	relations: string[];
-	dimmed: number;
-	lit: number;
-	zoom: number;
-	places: [number, number][];
-};
-const graphDrawn = (page: Page): Promise<GraphDrawn | null> =>
-	page.evaluate(
-		// Installed as the app starts: the page may still be on its way through sign-in.
-		() =>
-			(window as unknown as { __workbenchGraph?: () => GraphDrawn | null }).__workbenchGraph?.() ??
-			null,
-	);
-
 test('the graph writes its entities’ names, draws their icons and an arrow a relationship, and names the relationships once zoomed in', async ({
 	page,
 	context,
@@ -1421,7 +1407,9 @@ test('pointing at an entity lights its neighbours and dims the rest, and a selec
 			const drawn = await graphDrawn(page);
 			return drawn && { nodes: drawn.nodes, names: drawn.names, dimmed: drawn.dimmed };
 		})
-		.toEqual({ nodes: 2, names: ['The fleet', 'The harbour'], dimmed: 0 });
+		.toMatchObject({ nodes: 6, dimmed: 0 });
+	// Selected where it is: nothing is laid out again, and its own names come first.
+	expect((await graphDrawn(page))!.names.slice(0, 2)).toEqual(['The fleet', 'The harbour']);
 });
 
 test('the graph’s legend counts the types it draws, and pressing one shows it alone until it is pressed again', async ({
@@ -1438,6 +1426,7 @@ test('the graph’s legend counts the types it draws, and pressing one shows it 
 		/^\s*Organisation\s*1$/,
 		/^\s*Person\s*1$/,
 	]);
+	await expect(shown(page, 'Graph')).toHaveText('6 entities and 4 relationships');
 	await expect.poll(async () => (await graphDrawn(page))?.dimmed).toBe(0);
 
 	const events = legend.getByRole('button', { name: 'Show only Event, 2' });

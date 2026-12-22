@@ -69,7 +69,10 @@
 	const points = (count: number): string =>
 		`${count.toLocaleString()} ${count === 1 ? 'point' : 'points'}`;
 
-	const clusters = $derived(legendMode === 'cluster' && clusterRows.length > 0);
+	// The points lit may all be of no cluster: they are counted still.
+	const clusters = $derived(
+		legendMode === 'cluster' && (clusterRows.length > 0 || clusterStats.noise > 0),
+	);
 	const entries = $derived.by((): Entry[] => {
 		if (!clusters)
 			return categoryRows.map((c) => ({

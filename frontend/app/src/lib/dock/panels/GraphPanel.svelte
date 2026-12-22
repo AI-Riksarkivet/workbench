@@ -3,8 +3,9 @@
 	 * The dataset's knowledge graph as a dock panel: an entity search, Cypher presets and a console drive a
 	 * result area with three views, the graph (a d3-force layout drawn by the WebGPU `<GpuGraph>`), a table
 	 * and JSON. Picking a node opens its panel: properties, the clips that mention it (each opens in the
-	 * Player panel at that moment) and the related and co-occurring entities, which re-centre the graph.
-	 * Picking an entity also lists the rows that name it in the Results panel, which the Atlas lights up
+	 * Player panel at that moment) and the related and co-occurring entities. The graph grows and narrows by the reader's steps
+	 * (`#lib/graph/GraphCanvas.svelte`): a node expanded in place, a node's neighbours alone, the paths between two.
+	 * Picking an entity also lists the rows that mention it in the Results panel, which the Atlas lights up
 	 * (`#lib/graph/graph-explorer.svelte.ts`, which holds what must survive the dock remounting the panel).
 	 *
 	 * The graph view needs WebGPU; the table and JSON views and the entity panel do not, so a browser
@@ -22,7 +23,10 @@
 	import { Select, type SelectOption } from '@ui-kit/core/select';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { graphStatus } from '#lib/api/graph.api.ts';
-	import GpuGraph from '#lib/graph/gpu-graph.svelte';
+	import GraphActs from '#lib/graph/GraphActs.svelte';
+	import GraphCanvas from '#lib/graph/GraphCanvas.svelte';
+	import GraphHistory from '#lib/graph/GraphHistory.svelte';
+	import GraphPaths from '#lib/graph/GraphPaths.svelte';
 	import GraphLegend from '#lib/graph/GraphLegend.svelte';
 	import GraphBreadcrumb from '#lib/graph/graph-breadcrumb.svelte';
 	import { relationName } from '#lib/graph/graph-look.ts';
@@ -34,6 +38,7 @@
 	import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
 	import { activeView } from '@workbench/explorer-api/descriptor';
 	import ReadFailure from '#lib/dock/ReadFailure.svelte';
+	import { explore } from '#lib/explore/explore.svelte.ts';
 	import SearchRowsPanel from '#lib/explore/components/search-rows-panel.svelte';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
@@ -130,6 +135,9 @@
 	/** Maximized, the panel stands in for the page it replaced and lists the entity's rows itself. */
 	const maximized = $derived(dockControl.maximized === 'graph');
 
+	/** The selection whose rows are listed, by its name: an entity, a path's two ends, an expansion's. */
+	const picked = $derived(explore.mapSelection?.of === 'graph' ? explore.mapSelection.what : null);
+
 	/** The option the arrows have moved to; -1 is none. */
 	let highlighted = $state(-1);
 
@@ -152,7 +160,7 @@
 			event.preventDefault();
 			const match = g.matches[highlighted];
 			highlighted = -1;
-			if (match) void g.selectEntity(match.entity_id);
+			if (match) g.pick(match.entity_id);
 		}
 	}
 
@@ -165,23 +173,25 @@
 
 	// Recoloured, not re-laid-out, when the theme changes.
 	const nodeRgb = $derived.by(() => {
-		const rgb = new Uint8Array(g.nodes.length * 3);
-		g.nodes.type.forEach((type, i) => {
+		const rgb = new Uint8Array(g.steps.shown.nodes.length * 3);
+		g.steps.shown.nodes.type.forEach((type, i) => {
 			const { r, g: green, b } = colourOf(type);
 			rgb.set([r, green, b], i * 3);
 		});
 		return rgb;
 	});
-	const icons = $derived(g.nodes.type.map((type) => typeLook(type).icon));
+	const icons = $derived(g.steps.shown.nodes.type.map((type) => typeLook(type).icon));
 	const relations = $derived(
-		Array.from(g.laid.edgeRow, (e) =>
-			relationName(g.edges.type[e] ?? '', g.edges.description[e] ?? ''),
+		Array.from(g.steps.laid.edgeRow, (e) =>
+			relationName(g.steps.shown.edges.type[e] ?? '', g.steps.shown.edges.description[e] ?? ''),
 		),
 	);
-	const weights = $derived(Float64Array.from(g.laid.edgeRow, (e) => g.edges.weight[e] ?? 1));
+	const weights = $derived(
+		Float64Array.from(g.steps.laid.edgeRow, (e) => g.steps.shown.edges.weight[e] ?? 1),
+	);
 	const legend = $derived.by(() => {
 		const counts: Record<string, number> = {};
-		for (const type of g.nodes.type) counts[type] = (counts[type] ?? 0) + 1;
+		for (const type of g.steps.shown.nodes.type) counts[type] = (counts[type] ?? 0) + 1;
 		return Object.entries(counts)
 			.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
 			.map(([type, count]) => {
@@ -193,17 +203,14 @@
 	const shown = $derived(
 		g.isolated === null
 			? null
-			: Uint8Array.from(g.nodes.type, (type) => (type === g.isolated ? 1 : 0)),
-	);
-	const markerIndex = $derived(
-		g.selectedId !== null ? (g.laid.idToIdx.get(g.selectedId) ?? null) : null,
+			: Uint8Array.from(g.steps.shown.nodes.type, (type) => (type === g.isolated ? 1 : 0)),
 	);
 
 	// What a graph is laid out for: the canvas's own shape, less the foot its legend and controls stand on, read when it is
 	// asked so a detail just opened beside it counts.
 	let canvasBox = $state<HTMLElement | null>(null);
 	$effect(() => {
-		g.measure = () =>
+		g.steps.measure = () =>
 			canvasBox && canvasBox.clientHeight > 0
 				? canvasBox.clientWidth / Math.max(1, canvasBox.clientHeight - 44)
 				: undefined;
@@ -215,12 +222,6 @@
 	// Whether this browser can draw the graph view: probed once. `undefined` is not yet known.
 	let gpuReason = $state<string | null | undefined>(undefined);
 	void gpuUnsupportedReason().then((reason) => (gpuReason = reason));
-
-	function onPick(index: number | null): void {
-		if (index === null) return;
-		const id = g.nodes.id[index];
-		if (id !== undefined) void g.selectEntity(id);
-	}
 
 	/** Whether a clip has a moment to show: a page corpus's clips have none. */
 	const timed = activeView().hasTime;
@@ -257,6 +258,9 @@
 		'A node’s size is how many entities it relates to here; its colour and icon are its type, named in the legend. Those that relate to none here are the small ones underneath.',
 		'An arrow runs from the entity a relationship starts at to the one it names, thicker where it stands for several. Point at an entity, or zoom in, to read what each one says.',
 		'Click a type in the legend to show it alone, and a node to list the clips that mention it.',
+		'Double-click a node to add its neighbours around it, the most related first and at most 100; again takes them away.',
+		'Right-click a node for the rest: its neighbours alone, or the paths from it to another. A path’s nodes are numbered in order.',
+		'Undo takes back a step on the graph, and every act has a key while the graph has the focus: the sheet below lists them.',
 		'Search an entity, or pick one related to the node open, to centre the graph on it.',
 		'Drag to pan, scroll to zoom.',
 		'One name can be several entities: they are linked by name only, so read each clip to tell them apart.',
@@ -278,9 +282,9 @@
 			const rows = g.cypherResult && !g.cypherResult.error ? g.cypherResult.rows.length : null;
 			return { shown: rows === null ? null : counted(rows, 'row'), cut, ms: g.cypherMs };
 		}
-		if (!status.current?.built || g.nodes.length === 0) return { shown: null, cut };
+		if (!status.current?.built || g.steps.shown.nodes.length === 0) return { shown: null, cut };
 		return {
-			shown: `${counted(g.nodes.length, 'entity', 'entities')} and ${counted(g.laid.edges.length / 2, 'relationship')}`,
+			shown: `${counted(g.steps.shown.nodes.length, 'entity', 'entities')} and ${counted(g.steps.laid.edges.length / 2, 'relationship')}`,
 			cut,
 			ms: g.readMs,
 		};
@@ -332,7 +336,7 @@
 								i === highlighted ? 'bg-muted' : 'hover:bg-muted',
 							]}
 							onpointerdown={(e) => e.preventDefault()}
-							onclick={() => void g.selectEntity(m.entity_id)}
+							onclick={() => g.pick(m.entity_id)}
 						>
 							<span class="truncate">{m.name}</span>
 							<span class="text-muted-foreground shrink-0 text-xs"
@@ -364,7 +368,7 @@
 					size="xs"
 					aria-label="Overview"
 					disabled={!status.current?.built}
-					onclick={() => void g.loadOverview()}><House /><span data-fit-word>Overview</span></Button
+					onclick={() => g.showOverview()}><House /><span data-fit-word>Overview</span></Button
 				>
 			{/snippet}
 		</FitTip>
@@ -392,6 +396,9 @@
 {/snippet}
 
 {#snippet modes()}
+	{#if g.view === 'graph'}
+		<FitItem id="graph-steps" steps="icon:0"><GraphHistory steps={g.steps} /></FitItem>
+	{/if}
 	<FitItem id="graph-views" steps="icon:1,more:4">{@render views()}</FitItem>
 {/snippet}
 
@@ -430,7 +437,7 @@
 							{#if g.trail.length > 0}
 								<GraphBreadcrumb
 									trail={g.trail}
-									onNavigate={(id) => (id ? g.selectEntity(id) : g.loadOverview())}
+									onNavigate={(id) => (id ? g.selectEntity(id) : g.showOverview())}
 								/>
 							{/if}
 
@@ -501,22 +508,22 @@
 												work without it.</span
 											>
 										</div>
-									{:else if gw > 0 && gh > 0 && g.nodes.length > 0 && gpuReason === null}
-										<GpuGraph
-											laid={g.laid}
-											names={g.nodes.name}
+									{:else if gw > 0 && gh > 0 && g.steps.shown.nodes.length > 0 && gpuReason === null}
+										<GraphCanvas
+											steps={g.steps}
+											typeOf={(type) => typeLook(type).name}
 											{icons}
 											{relations}
 											{weights}
 											{nodeRgb}
 											{shown}
-											fitBounds={g.fitBounds}
 											width={gw}
 											height={gh}
 											background={canvasBackground}
-											{markerIndex}
-											{onPick}
-											onfit={() => g.fitAsked()}
+											selected={g.selectedId}
+											onselect={(id) => g.pick(id)}
+											onaround={(id) => void g.selectEntity(id, { around: true })}
+											onrows={(ids, what) => g.listRows(ids, what)}
 										/>
 									{:else}
 										<div
@@ -526,7 +533,7 @@
 											{g.loading || gpuReason === undefined ? 'Reading the graph…' : 'No entities.'}
 										</div>
 									{/if}
-									{#if gpuReason === null && g.nodes.length > 0}
+									{#if gpuReason === null && g.steps.shown.nodes.length > 0}
 										<GraphLegend
 											entries={legend}
 											isolated={g.isolated}
@@ -606,7 +613,9 @@
 
 				<!-- ── entity panel: beside the graph when the panel is wide, below it when narrow, so the graph and
 		     its marked node stay in view ───── -->
-				{#if g.detailOpen && g.detail?.entity}
+				{#if g.steps.paths}
+					<GraphPaths steps={g.steps} onfollow={(index) => g.followPath(index)} />
+				{:else if g.detailOpen && g.detail?.entity}
 					{@const e = g.detail.entity}
 					<!-- Beside the graph it takes the graph's height and scrolls, and never lends its own: a long list of
 					     neighbours made the canvas taller than the panel, its legend and controls below the fold. -->
@@ -639,6 +648,7 @@
 								>{e.mention_count} {e.mention_count === 1 ? 'mention' : 'mentions'}</span
 							>
 						</div>
+						{#if g.selectedId !== null}<GraphActs steps={g.steps} id={g.selectedId} />{/if}
 						{#if g.detail.cut}
 							<p class="text-muted-foreground mt-2 text-xs" role="status">
 								Not all listed: {g.detail.cut}.
@@ -720,13 +730,14 @@
 				{/if}
 			</div>
 		</div>
-		{#if maximized && g.detailOpen && g.detail?.entity}
-			<!-- Maximized, the graph stands in for its page: the rows naming the entity, playable in place. -->
-			<div class="border-border w-96 max-w-[40%] shrink-0 border-l">
+		{#if maximized && picked !== null}
+			<!-- Maximized, the graph stands in for its page: the rows mentioning the entity, or a path's, playable in place. It
+			     takes the graph's height and scrolls, and never lends its own, as the detail beside it. -->
+			<div class="border-border w-96 max-w-[40%] shrink-0 [contain:size] border-l">
 				<SearchRowsPanel
-					title={g.detail.entity.name}
-					empty="No rows name this entity."
-					onClose={() => (g.detailOpen = false)}
+					title={picked}
+					empty="No row mentions it."
+					onClose={() => explore.dismissMapSelection()}
 				/>
 			</div>
 		{/if}

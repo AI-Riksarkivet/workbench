@@ -13,6 +13,13 @@
 	 *
 	 * Hover and pick are a CPU nearest-node search (cheap at this scale, no grid):
 	 *   • onPick(index | null) — a drag-free click
+	 *   • onOpen(index)        — a second click on the same node, wherever the graph has moved it to meanwhile
+	 *   • onMenu(index, x, y)  — a secondary click on a node, at client x, y
+	 * `cursor` is the node the keyboard is on, drawn as the pointer's (`GraphCanvas.svelte`, which reads the keys).
+	 *
+	 * A graph changed in place (`LaidOut.from`) keeps the camera, unless a node now lies outside the canvas, and its new
+	 * nodes ease from the node they grow out of to their own places, as the camera eases, and at once under reduced
+	 * motion.
 	 *
 	 * A lost device is restored by the app (`#lib/gpu/core/host.ts`): the pipelines and the buffers are made again on the
 	 * new one from the props this holds, with the camera where the reader left it.
@@ -21,7 +28,13 @@
 	import { Button } from '@ui-kit/core/button';
 	import { untrack } from 'svelte';
 	import { frameIn } from '#lib/element-size.ts';
-	import { CameraEase, heldOnResize, RESIZE_STEP, type Camera } from '#lib/gpu/camera-ease.ts';
+	import {
+		CameraEase,
+		eased,
+		heldOnResize,
+		RESIZE_STEP,
+		type Camera,
+	} from '#lib/gpu/camera-ease.ts';
 	import { inkOn } from '#lib/gpu/categorical.ts';
 	import { vertexBufferFor, writeBytes, type VertexBuffer } from '#lib/gpu/core/buffers.ts';
 	import { pipelinesOf } from '#lib/gpu/core/pipelines.ts';
@@ -74,8 +87,12 @@
 		height,
 		background,
 		onPick,
+		onOpen,
+		onMenu,
 		onfit,
 		markerIndex = null,
+		cursor = null,
+		along = null,
 	}: {
 		/** The graph as it was laid out; another one is another graph, and the camera is fitted to it. */
 		laid: LaidOut;
@@ -94,9 +111,14 @@
 		height: number; // css px
 		background: string; // css hex
 		onPick?: (index: number | null) => void;
+		onOpen?: (index: number) => void;
+		onMenu?: (index: number, x: number, y: number) => void;
 		/** The reader asked for a fit: the graph may be laid out again first, for the shape the canvas has now. */
 		onfit?: () => void;
 		markerIndex?: number | null; // the selected node, ringed
+		cursor?: number | null;
+		/** A path followed, by its nodes in order. */
+		along?: readonly number[] | null;
 	} = $props();
 
 	/** Device pixels to a CSS pixel: the canvas's own window's ratio (`Surface.ratio`), at most `MAX_CANVAS_RATIO`. The
@@ -152,6 +174,9 @@
 	const ease = new CameraEase();
 	/** The node under the pointer. */
 	let hovered = $state<number | null>(null);
+	/** Where each node is drawn now, data units: its place, or on its way there. */
+	let at: { x: Float32Array; y: Float32Array } = { x: new Float32Array(0), y: new Float32Array(0) };
+	let growing: (() => void) | null = null;
 	/** Where the last pick was made, CSS px: the graph it opens starts from there. */
 	let picked: { x: number; y: number } | null = null;
 
@@ -186,6 +211,8 @@
 		lookOf(adjacency, {
 			shown,
 			hover: hovered !== null && hovered < nodeCount ? hovered : null,
+			cursor: cursor !== null && cursor < nodeCount ? cursor : null,
+			along,
 			selected:
 				markerIndex !== null && markerIndex >= 0 && markerIndex < nodeCount ? markerIndex : null,
 		}),
@@ -239,8 +266,8 @@
 		const n = nodeCount;
 		const places = new Float32Array(n * 2);
 		for (let i = 0; i < n; i++) {
-			places[i * 2] = laid.x[i]!;
-			places[i * 2 + 1] = laid.y[i]!;
+			places[i * 2] = at.x[i]!;
+			places[i * 2 + 1] = at.y[i]!;
 		}
 		posBuffer = vertexBufferFor(positionLayout, posBuffer, n, (schema) =>
 			root.createBuffer(schema).$usage('vertex'),
@@ -287,7 +314,7 @@
 		for (let e = 0; e < m; e++) {
 			const a = laid.edges[e * 2]!;
 			const b = laid.edges[e * 2 + 1]!;
-			const ends = [laid.x[a]!, laid.y[a]!, laid.x[b]!, laid.y[b]!];
+			const ends = [at.x[a]!, at.y[a]!, at.x[b]!, at.y[b]!];
 			packed.set([...ends, laid.size[a]!, laid.size[b]!, widths[e]!, 0], e * EDGE_FLOATS);
 		}
 		edgeBuffer = vertexBufferFor(edgeLayout, edgeBuffer, m, (schema) =>
@@ -314,6 +341,55 @@
 		);
 		if (nodeCount > 0) writeBytes(root, lookBuffer, padded(look.nodes));
 		if (edgeCount > 0) writeBytes(root, edgeLookBuffer, padded(look.edges));
+	}
+
+	/** Draw every node in its place. */
+	function settleNodes(): void {
+		growing?.();
+		growing = null;
+		at = { x: laid.x, y: laid.y };
+	}
+
+	/** Take the nodes of a graph changed in place from where they start to their places; another graph's are there. */
+	function growNodes(): void {
+		settleNodes();
+		const [from, to] = [laid.from, { x: laid.x, y: laid.y }];
+		const node = gpuCanvas;
+		if (from === undefined || node === null || !drawnOnce) return;
+		if (from.x.every((x, i) => x === to.x[i] && from.y[i] === to.y[i])) return;
+		at = { x: from.x.slice(), y: from.y.slice() };
+		growing = eased(node, (t) => {
+			for (let i = 0; i < to.x.length; i++) {
+				at.x[i] = from.x[i]! + (to.x[i]! - from.x[i]!) * t;
+				at.y[i] = from.y[i]! + (to.y[i]! - from.y[i]!) * t;
+			}
+			if (t === 1) settleNodes();
+			upload(() => {
+				uploadNodes();
+				uploadEdges();
+			});
+			requestDraw();
+		});
+	}
+
+	/** Whether every node is inside the canvas, clear of its edges. */
+	function inView(): boolean {
+		const edge = 12;
+		return laid.x.every((px, i) => {
+			const left = ((px - center[0]) * scale) / dpr + width / 2;
+			const top = ((laid.y[i]! - center[1]) * scale) / dpr + height / 2;
+			return left > edge && top > edge && left < width - edge && top < height - edge;
+		});
+	}
+
+	/** Where node `i` is drawn, in the page's own pixels: what a menu opened by a key stands at. */
+	export function clientPlace(i: number): { x: number; y: number } | null {
+		const rect = gpuCanvas?.getBoundingClientRect();
+		if (!rect || at.x[i] === undefined) return null;
+		return {
+			x: rect.left + ((at.x[i]! - center[0]) * scale) / dpr + width / 2,
+			y: rect.top + ((at.y[i]! - center[1]) * scale) / dpr + height / 2,
+		};
 	}
 
 	/** The camera that fits the graph above the canvas's foot. */
@@ -346,6 +422,13 @@
 		}
 	}
 
+	/** Whether the camera shows what a fit would. */
+	function atFit(): boolean {
+		const to = fitCamera();
+		const off = Math.max(Math.abs(to.x - center[0]), Math.abs(to.y - center[1])) * scale;
+		return off < dpr && Math.abs(to.scale / scale - 1) < 1e-3;
+	}
+
 	/** Zoom by `factor` about the canvas's middle, eased: the controls' steps. */
 	function zoomBy(factor: number): void {
 		if (!gpuCanvas) return;
@@ -355,6 +438,8 @@
 	}
 
 	const ZOOM_STEP = 1.5;
+	/** The room kept around a path brought into view, for its nodes' names, CSS px. */
+	const ROUTE_MARGIN = 64;
 	/** How far in and out of the fit the camera goes. */
 	const clampScale = (next: number): number =>
 		Math.max(fitScale / 8, Math.min(fitScale * 40, next));
@@ -389,8 +474,8 @@
 		const y = new Float32Array(n);
 		const diameter = new Float32Array(n);
 		for (let i = 0; i < n; i++) {
-			x[i] = ((laid.x[i]! - center[0]) * scale) / dpr + width / 2;
-			y[i] = ((laid.y[i]! - center[1]) * scale) / dpr + height / 2;
+			x[i] = ((at.x[i]! - center[0]) * scale) / dpr + width / 2;
+			y[i] = ((at.y[i]! - center[1]) * scale) / dpr + height / 2;
 			diameter[i] = laid.size[i]! * grow;
 		}
 		const near = scale / fitScale;
@@ -486,7 +571,7 @@
 		let drawn = 0;
 		for (let e = 0; e < edgeCount; e++) {
 			const [a, b] = [laid.edges[e * 2]!, laid.edges[e * 2 + 1]!];
-			const apart = (Math.hypot(laid.x[b]! - laid.x[a]!, laid.y[b]! - laid.y[a]!) * scale) / dpr;
+			const apart = (Math.hypot(at.x[b]! - at.x[a]!, at.y[b]! - at.y[a]!) * scale) / dpr;
 			const open = apart - ((laid.size[a]! + laid.size[b]!) / 2) * grow - 2;
 			if (open > 2.5 * (5 + 2.2 * widths[e]!)) drawn += 1;
 		}
@@ -572,9 +657,9 @@
 			dimmed: look.nodes.reduce((sum, v) => sum + (v === NODE.dimmed ? 1 : 0), 0),
 			lit: look.edges.reduce((sum, v) => sum + (v === EDGE.lit ? 1 : 0), 0),
 			zoom: scale / fitScale,
-			places: Array.from(laid.x, (px, i) => [
+			places: Array.from(at.x, (px, i) => [
 				((px - center[0]) * scale) / dpr + width / 2,
-				((laid.y[i]! - center[1]) * scale) / dpr + height / 2,
+				((at.y[i]! - center[1]) * scale) / dpr + height / 2,
 			]),
 		});
 	}
@@ -594,8 +679,8 @@
 		let best: number | null = null;
 		let nearest = PICK_PAST;
 		for (let i = 0; i < nodeCount; i++) {
-			const x = ((laid.x[i]! - center[0]) * scale) / dpr + width / 2;
-			const y = ((laid.y[i]! - center[1]) * scale) / dpr + height / 2;
+			const x = ((at.x[i]! - center[0]) * scale) / dpr + width / 2;
+			const y = ((at.y[i]! - center[1]) * scale) / dpr + height / 2;
 			const past = Math.hypot(x - cssX, y - cssY) - (laid.size[i]! * grow) / 2;
 			if (past < nearest) {
 				nearest = past;
@@ -635,6 +720,7 @@
 				gpu = initGpu(on);
 				text = new TextLayer(on, dpr, requestDraw);
 				ready = true;
+				settleNodes();
 				upload(() => {
 					uploadNodes();
 					uploadColor();
@@ -655,6 +741,7 @@
 		surface = opening;
 		return () => {
 			ease.stop();
+			growing?.();
 			dropBuffers(true);
 			opening.close();
 			surface = null;
@@ -675,6 +762,7 @@
 			look: graph || now.look !== lastLook,
 		};
 		[lastLaid, lastWeights, lastRgb, lastLook] = [now.laid, now.weights, now.nodeRgb, now.look];
+		if (graph) growNodes();
 		upload(() => {
 			if (changed.graph) uploadNodes();
 			if (changed.colour) uploadColor();
@@ -692,13 +780,20 @@
 		lastFit = fitBounds;
 		untrack(() => {
 			hovered = null;
-			const at = picked;
+			const spot = picked;
 			picked = null;
-			if (at === null || markerIndex === null || laid.x[markerIndex] === undefined) return fit();
+			if (laid.from !== undefined) {
+				// Changed in place: the reader's camera stays, unless it would leave a node out.
+				fitScale = fitCamera().scale;
+				if (inView()) fitted &&= atFit();
+				else fit(true);
+				return;
+			}
+			if (spot === null || markerIndex === null || laid.x[markerIndex] === undefined) return fit();
 			const { scale: to } = fitCamera();
 			fit(true, {
-				x: laid.x[markerIndex]! - ((at.x - width / 2) * dpr) / to,
-				y: laid.y[markerIndex]! - ((at.y - height / 2) * dpr) / to,
+				x: laid.x[markerIndex]! - ((spot.x - width / 2) * dpr) / to,
+				y: laid.y[markerIndex]! - ((spot.y - height / 2) * dpr) / to,
 				scale: to,
 			});
 		});
@@ -708,7 +803,7 @@
 	// A node selected elsewhere (a neighbour in the detail) that lies off the canvas, or at its very edge, is brought to
 	// the middle; one in view stays where it is, and so does the camera.
 	$effect(() => {
-		const i = markerIndex;
+		const i = cursor ?? markerIndex;
 		const [x, y] = i === null ? [] : [laid.x[i], laid.y[i]];
 		if (!ready || x === undefined || y === undefined) return;
 		untrack(() => {
@@ -735,6 +830,40 @@
 			if (by < RESIZE_STEP || !drawnOnce) return fit();
 			setCamera(held);
 			fit(true, held);
+		});
+	});
+
+	// A path followed is seen whole: one that leaves the canvas (chosen in the list, or the canvas narrowed by the list
+	// opening) is brought to its middle, no closer than the reader was.
+	$effect(() => {
+		void width;
+		void height;
+		if (!ready || along === null || along.some((i) => laid.x[i] === undefined)) return;
+		const route = along;
+		untrack(() => {
+			if (!gpuCanvas || fitted) return;
+			const [xs, ys] = [route.map((i) => laid.x[i]!), route.map((i) => laid.y[i]!)];
+			const [left, right] = [Math.min(...xs), Math.max(...xs)];
+			const [top, bottom] = [Math.min(...ys), Math.max(...ys)];
+			const reach = (edge: number, middle: number, half: number): boolean =>
+				(Math.abs(edge - middle) * scale) / dpr <= half - ROUTE_MARGIN;
+			if (
+				[left, right].every((x) => reach(x, center[0], width / 2)) &&
+				[top, bottom].every((y) => reach(y, center[1], height / 2))
+			)
+				return;
+			const room = (span: number, size: number): number =>
+				(Math.max(1, size - 2 * ROUTE_MARGIN) * dpr) / (span || 1);
+			ease.go(
+				gpuCanvas,
+				{ x: center[0], y: center[1], scale },
+				{
+					x: (left + right) / 2,
+					y: (top + bottom) / 2,
+					scale: Math.min(scale, room(right - left, width), room(bottom - top, height)),
+				},
+				setCamera,
+			);
 		});
 	});
 
@@ -769,7 +898,21 @@
 		return [e.clientX - rect.left, e.clientY - rect.top];
 	}
 
+	/** The last click: another one this soon, this near, is of the same node, though the graph may have moved under it (a
+	 *  detail opened beside it by the first). */
+	let clicked: { of: LaidOut; node: number; x: number; y: number; at: number } | null = null;
+	const TWICE_MS = 400;
+
+	function onContextMenu(e: MouseEvent): void {
+		const rect = gpuCanvas?.getBoundingClientRect();
+		const node = rect && nodeAt(e.clientX - rect.left, e.clientY - rect.top);
+		if (node === null || node === undefined || !onMenu) return;
+		e.preventDefault();
+		onMenu(node, e.clientX, e.clientY);
+	}
+
 	function onPointerDown(e: PointerEvent): void {
+		if (e.button !== 0) return;
 		const [cx, cy] = localCss(e);
 		gpuCanvas?.setPointerCapture(e.pointerId);
 		ease.stop();
@@ -799,7 +942,19 @@
 		if (gpuCanvas?.hasPointerCapture(e.pointerId)) gpuCanvas.releasePointerCapture(e.pointerId);
 		if (!d || d.moved) return;
 		const [cx, cy] = localCss(e);
+		const last = clicked;
+		clicked = null;
+		if (
+			last !== null &&
+			e.timeStamp - last.at < TWICE_MS &&
+			Math.hypot(e.clientX - last.x, e.clientY - last.y) <= CLICK_SLOP &&
+			last.of === laid
+		) {
+			onOpen?.(last.node);
+			return;
+		}
 		const node = nodeAt(cx, cy);
+		if (node !== null) clicked = { of: laid, node, x: e.clientX, y: e.clientY, at: e.timeStamp };
 		picked = node === null ? null : { x: cx, y: cy };
 		onPick?.(node);
 	}
@@ -849,6 +1004,7 @@
 	data-ready={drawnOnce && !viewTransitions.running ? 'true' : 'false'}
 	style:cursor={hovered === null ? 'grab' : 'pointer'}
 	onpointerdown={onPointerDown}
+	oncontextmenu={onContextMenu}
 	onpointermove={onPointerMove}
 	onpointerup={onPointerUp}
 	onpointerleave={onPointerLeave}

@@ -39,7 +39,7 @@ import time
 from collections import defaultdict
 from collections.abc import Callable
 from enum import StrEnum
-from typing import Any, Final, Protocol
+from typing import Annotated, Any, Final, Protocol
 
 import lance
 import numpy as np
@@ -103,6 +103,8 @@ NODE_ROWS: Final = 400_000
 #: The most edges and nodes a graph answers.
 GRAPH_EDGES: Final = 3_000
 GRAPH_NODES: Final = 1_500
+#: The most neighbours one expansion of a node adds, and the most nodes one ask for rows names.
+GRAPH_EXPANSION: Final = 100
 #: The most nodes a tree answers, the most children one node shows, and the deepest it goes.
 TREE_NODES: Final = 2_000
 TREE_CHILDREN: Final = 40
@@ -659,6 +661,10 @@ EDGES: Final = pa.schema(
 )
 
 
+#: A graph node's typed key.
+type NodeKey = Annotated[str, Field(min_length=3, max_length=KEY_CHARS + 2)]
+
+
 class DerivedGraph(BaseModel):
     """Nodes and edges in the shape the Graph panel lays out (:data:`NODES`, :data:`EDGES`), with what the read saw."""
 
@@ -808,20 +814,7 @@ def build_graph(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSp
     keys = best.column("n").combine_chunks()
     shown = pc.SetLookupOptions(value_set=keys)
     edges = kept.append_column("h", heft).filter(_call("and", _call("is_in", kept.column("s"), options=shown), _call("is_in", kept.column("t"), options=shown)))
-    from_end, to_end = _first_naming(rows, keys)
-    mentions = _call("max_element_wise", _call("round", best.column("h_sum")), pa.scalar(1.0)).cast(pa.int64())
-    nodes = pa.table(
-        [
-            keys,
-            _call("utf8_slice_codeunits", keys, options=pc.SliceOptions(2, 2 + LABEL_CHARS)),
-            pa.array([""] * len(keys), pa.string()),
-            mentions,
-            _naming_counts(rows, keys),
-            _call("min_element_wise", from_end, to_end),
-            from_end,
-        ],
-        schema=NODES,
-    )
+    nodes = _nodes_table(rows, keys, best.column("h_sum").combine_chunks())
     description = pc.fill_null(edges.column("r"), "") if picks.relation is not None else pa.array([""] * edges.num_rows, pa.string())
     if nodes_seen > nodes.num_rows:
         read_summary.cut("nodes a graph draws", f"{GRAPH_NODES:,}")
@@ -846,12 +839,144 @@ def build_graph(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSp
     )
 
 
+def _nodes_table(rows: _GraphRows, keys: pa.Array, heft: pa.Array) -> pa.Table:
+    """The nodes ``keys`` names as :data:`NODES` has them, each with its ``heft`` among the edges drawn, before any label or
+    group is read (:func:`name_graph`)."""
+    from_end, to_end = _first_naming(rows, keys)
+    return pa.table(
+        [
+            keys,
+            _call("utf8_slice_codeunits", keys, options=pc.SliceOptions(2, 2 + LABEL_CHARS)),
+            pa.array([""] * len(keys), pa.string()),
+            _call("max_element_wise", _call("round", heft), pa.scalar(1.0)).cast(pa.int64()),
+            _naming_counts(rows, keys),
+            _call("min_element_wise", from_end, to_end),
+            from_end,
+        ],
+        schema=NODES,
+    )
+
+
+#: The diagnostics of a part of a graph, whose first answer said what its read holds.
+_NOTHING_SEEN: Final = GraphDiagnostics(
+    extent=ReadExtent(total=0, read=0, sampled=False), nodes=0, edges=0, null_rows=0, self_loops=0, unmatched_targets=0, cut_nodes=0, cut_edges=0
+)
+
+
+class _Joined(BaseModel):
+    """The rows of a graph's read that are edges, as the structure counts them."""
+
+    model_config = {"arbitrary_types_allowed": True}
+
+    rows: _GraphRows
+    #: ``s``, ``t``, ``h`` (what the row adds to its edge: its weight, or one) and ``r`` (its relation, where picked).
+    edges: pa.Table
+
+
+def _joined(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSpec, within: Budget) -> _Joined:
+    """The edges of the read ``spec``'s graph is drawn from (:func:`_graph_rows`), a row each and none ranked or cut: what
+    a graph grown past what it drew (:func:`grow_graph`) and a path through it (:func:`graph_between`) are found in."""
+    picks = _graph_columns(columns, spec)
+    rows = _graph_rows(ds, picks, spec, STRUCTURE_ROWS if spec.shape is GraphShape.EDGES else NODE_ROWS, within)
+    within.check()
+    is_edge = rows.complete
+    if spec.shape is GraphShape.SELF:
+        # A reference to no row is no edge: there is no node for it to point at (:func:`build_graph`).
+        is_edge = _call("and", is_edge, _call("is_in", rows.dst, options=pc.SetLookupOptions(value_set=rows.src.drop_null().unique())))
+    heft = _column(rows.table, "w").cast(pa.float64()) if picks.weight is not None else pa.array(np.ones(rows.table.num_rows))
+    held = {"s": rows.src, "t": rows.dst, "h": heft}
+    if picks.relation is not None:
+        held["r"] = _text(_column(rows.table, "r"))
+    return _Joined(rows=rows, edges=pa.table(held).filter(is_edge))
+
+
+def _between(joined: _Joined, kept: pa.Array, touching: pa.Array | None = None) -> pa.Table:
+    """The edges among the nodes ``kept`` names (with an end in ``touching``, where given) as :data:`EDGES` has them, the
+    heaviest :data:`GRAPH_EDGES`."""
+    edges = joined.edges
+
+    def among(ids: pa.Array, how: str) -> pa.ChunkedArray:
+        found = pc.SetLookupOptions(value_set=ids)
+        return _call(how, _call("is_in", edges.column("s"), options=found), _call("is_in", edges.column("t"), options=found))
+
+    chosen = edges.filter(among(kept, "and") if touching is None else _call("and", among(kept, "and"), among(touching, "or")))
+    keys = ["s", "t", *(["r"] if "r" in edges.column_names else [])]
+    grouped = chosen.group_by(keys, use_threads=False).aggregate([("h", "sum")])
+    ranked = grouped.sort_by([("h_sum", "descending"), ("s", "ascending"), ("t", "ascending")]).slice(0, GRAPH_EDGES)
+    relation = pc.fill_null(ranked.column("r"), "") if "r" in ranked.column_names else pa.array([""] * ranked.num_rows, pa.string())
+    return pa.table([ranked.column("s"), ranked.column("t"), relation, ranked.column("h_sum")], schema=EDGES)
+
+
+class GrownGraph(BaseModel):
+    """Part of a graph past what it drew first: nodes and edges as :class:`DerivedGraph`'s, and what the read saw."""
+
+    model_config = {"arbitrary_types_allowed": True}
+
+    nodes: pa.Table
+    edges: pa.Table
+    extent: ReadExtent
+
+
+def _part_of(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSpec, joined: _Joined, keys: pa.Array, edges: pa.Table) -> GrownGraph:
+    """The nodes ``keys`` names, labelled as the graph's own are, with ``edges``."""
+    ends = pa.concat_arrays([edges.column("source").combine_chunks(), edges.column("target").combine_chunks()])
+    heft = np.zeros(len(keys))
+    at = _positions(ends, keys)
+    np.add.at(heft, at[at >= 0], np.tile(edges.column("weight").to_numpy(), 2)[at >= 0])
+    graph = DerivedGraph(nodes=_nodes_table(joined.rows, keys, pa.array(heft)), edges=edges, diagnostics=_NOTHING_SEEN)
+    return GrownGraph(nodes=name_graph(ds, columns, spec, graph).nodes, edges=edges, extent=joined.rows.extent)
+
+
+def grow_graph(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSpec, growth: GraphGrowth, *, within: Budget) -> tuple[GrownGraph, int]:
+    """The neighbours of the node ``growth`` names that are not ``shown`` yet, the heaviest joined first, at most its
+    ``limit``, with every edge of theirs to it, to each other and to a node shown; and how many more it has. In the read
+    the graph was drawn from, past the nodes and edges it was cut to."""
+    joined = _joined(ds, columns, spec, within)
+    edges, key = joined.edges, pa.scalar(growth.key)
+    near = pa.concat_tables(
+        [edges.filter(_call("equal", edges.column(end), key)).select([other, "h"]).rename_columns(["n", "h"]) for end, other in (("s", "t"), ("t", "s"))]
+    )
+    held = pa.array([growth.key, *growth.shown], pa.string())
+    fresh = near.filter(_call("invert", _call("is_in", near.column("n"), options=pc.SetLookupOptions(value_set=held))))
+    ranked = fresh.group_by("n", use_threads=False).aggregate([("h", "sum")]).sort_by([("h_sum", "descending"), ("n", "ascending")])
+    within.check()
+    added = ranked.column("n").combine_chunks().slice(0, growth.limit)
+    among = _between(joined, pa.concat_arrays([added, held]), touching=added)
+    if ranked.num_rows > len(added):
+        read_summary.cut("neighbours one expansion adds", f"{growth.limit:,} of {ranked.num_rows:,}")
+    return _part_of(ds, columns, spec, joined, added, among), ranked.num_rows - len(added)
+
+
+def graph_between(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSpec, *, within: Budget) -> tuple[_Joined, pa.Array, np.ndarray, np.ndarray]:
+    """Every edge of the read ``spec``'s graph is drawn from, its ends numbered among the keys they name: what a path is
+    searched in (`viewer.services.graph_paths`)."""
+    joined = _joined(ds, columns, spec, within)
+    ends = pa.concat_arrays([joined.edges.column("s").combine_chunks(), joined.edges.column("t").combine_chunks()]).dictionary_encode()
+    numbers = ends.indices.to_numpy(zero_copy_only=False).astype(np.int64)
+    return joined, ends.dictionary, numbers[: joined.edges.num_rows], numbers[joined.edges.num_rows :]
+
+
+def graph_on(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSpec, joined: _Joined, keys: pa.Array) -> GrownGraph:
+    """The nodes ``keys`` names and the edges among them."""
+    return _part_of(ds, columns, spec, joined, keys, _between(joined, keys))
+
+
 def graph_body(graph: DerivedGraph) -> bytes:
     """``graph`` as its answer: two parts, ``nodes`` (with ``built`` and the ``diagnostics`` in their metadata) and
     ``edges``, the node's group dictionary-encoded, a closed set of a column's values (`docs/design/data-path.md` §5)."""
     return arrow_body(
         part(dictionary_encoded(graph.nodes, ["type"]), "nodes", built=graph.built, diagnostics=graph.diagnostics.model_dump(mode="json")),
         part(graph.edges, "edges"),
+    )
+
+
+def grown_body(grown: GrownGraph, paths: pa.Table | None = None, **metadata: object) -> bytes:
+    """``grown`` as its answer, shaped as :func:`graph_body`'s, ``metadata`` and the read's ``extent`` on the nodes and
+    ``paths`` a third part where there are any to give."""
+    return arrow_body(
+        part(dictionary_encoded(grown.nodes, ["type"]), "nodes", built=True, extent=grown.extent.model_dump(mode="json"), **metadata),
+        part(grown.edges, "edges"),
+        *([] if paths is None else [part(paths, "paths")]),
     )
 
 
@@ -875,10 +1000,11 @@ def graph_unkept(body: bytes) -> DerivedGraph:
     )
 
 
-def _naming(rows: _GraphRows, key: str) -> pa.Array:
-    """Which rows name ``key``: the counted rows whose ``source`` or ``target`` is it. The one definition both a node's
-    count and its rows read."""
-    mine = _call("or_kleene", _call("equal", rows.src, pa.scalar(key)), _call("equal", rows.dst, pa.scalar(key)))
+def _naming(rows: _GraphRows, keys: list[str]) -> pa.Array:
+    """Which rows name any of ``keys``: the counted rows whose ``source`` or ``target`` is one. The one definition both a
+    node's count and its rows read."""
+    any_of = pc.SetLookupOptions(value_set=pa.array(keys, pa.string()))
+    mine = _call("or_kleene", _call("is_in", rows.src, options=any_of), _call("is_in", rows.dst, options=any_of))
     return _call("and", _call("coalesce", mine, pa.scalar(value=False)), rows.counted)
 
 
@@ -943,12 +1069,13 @@ def name_graph(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSpe
     return graph.model_copy(update={"nodes": nodes})
 
 
-def graph_members(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSpec, key: str, *, within: Budget) -> tuple[pa.Array, ReadExtent]:
-    """The row ids of the rows that name the node ``key``, in the read its graph was drawn from (:func:`_naming`)."""
+def graph_members(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSpec, keys: list[str], *, within: Budget) -> tuple[pa.Array, ReadExtent]:
+    """The row ids of the rows that name any of the nodes ``keys``, in the read their graph was drawn from
+    (:func:`_naming`)."""
     picks = _graph_columns(columns, spec)
     rows = _graph_rows(ds, picks, spec, STRUCTURE_ROWS if spec.shape is GraphShape.EDGES else NODE_ROWS, within)
     within.check()
-    return _column(rows.table, ROW_ID).filter(_naming(rows, key)), rows.extent
+    return _column(rows.table, ROW_ID).filter(_naming(rows, keys)), rows.extent
 
 
 # ── Tree ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1738,10 +1865,31 @@ def tree_members(ds: lance.LanceDataset, columns: list[ColumnView], spec: TreeSp
 # ── A node's rows ────────────────────────────────────────────────────────────────────────────────────────────────
 
 
-class GraphNodeQuery(GraphSpec):
-    """A graph's set-up, one of its nodes by key, and which page of the rows naming it."""
+class GraphGrowth(GraphSpec):
+    """A graph's set-up, the node to add the neighbours of, and the nodes drawn already."""
 
-    key: str = Field(min_length=3, max_length=KEY_CHARS + 2)
+    key: NodeKey
+    shown: list[NodeKey] = Field(default_factory=list, max_length=5_000)
+    limit: int = Field(default=GRAPH_EXPANSION, ge=1, le=GRAPH_EXPANSION)
+
+    def spec(self) -> GraphSpec:
+        return GraphSpec.model_validate(self.model_dump(exclude={"key", "shown", "limit"}))
+
+
+class GraphPathQuery(GraphSpec):
+    """A graph's set-up and the two of its nodes to find the paths between, by key."""
+
+    start: NodeKey
+    end: NodeKey
+
+    def spec(self) -> GraphSpec:
+        return GraphSpec.model_validate(self.model_dump(exclude={"start", "end"}))
+
+
+class GraphNodeQuery(GraphSpec):
+    """A graph's set-up, its nodes by key (one, or a selection's), and which page of the rows naming any of them."""
+
+    key: list[NodeKey] = Field(min_length=1, max_length=GRAPH_EXPANSION)
     offset: int = Field(default=0, ge=0, le=MAX_OFFSET)
     limit: int = Field(default=50, ge=1, le=MAX_PAGE)
 

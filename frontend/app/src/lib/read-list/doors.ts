@@ -61,7 +61,7 @@ const DOORS: readonly (readonly [RegExp, Named])[] = [
 		/^\/api\/atlas\/points\/[^/]+$/,
 		{ name: 'Atlas points', shownIn: 'Atlas', family: 'atlas points', each: 'chunk' },
 	],
-	[/^\/api\/atlas\/chunks/, { name: 'Atlas selection', shownIn: 'Atlas' }],
+	[/^\/api\/atlas\/chunks/, { name: 'Rows of a selection', shownIn: 'Results' }],
 	[/^\/api\/atlas\/chunk\//, { name: 'Item', shownIn: 'Player' }],
 	[/^\/api\/doc-chunks\/[^/]+$/, { name: 'Transcript', shownIn: 'Player', family: 'transcript' }],
 	[
@@ -84,6 +84,9 @@ const DOORS: readonly (readonly [RegExp, Named])[] = [
 	[/^\/api\/graph\/subgraph$/, { name: 'Graph', shownIn: 'Graph' }],
 	[/^\/api\/graph\/search$/, { name: 'Entities by name', shownIn: 'Graph' }],
 	[/^\/api\/graph\/entity\//, { name: 'Entity', shownIn: 'Graph' }],
+	[/^\/api\/graph\/neighbours$/, { name: 'An entity’s neighbours', shownIn: 'Graph' }],
+	[/^\/api\/graph\/paths$/, { name: 'Paths between entities', shownIn: 'Graph' }],
+	[/^\/api\/graph\/rows$/, { name: 'Rows mentioning entities', shownIn: 'Results' }],
 	[/^\/api\/graph\/cypher$/, { name: 'Cypher query', shownIn: 'Graph' }],
 	[/\/tables\/([^/]+)\/rows$/, { name: (at) => `Rows of ${table(at)}`, shownIn: 'Rows' }],
 	[/\/tables\/([^/]+)\/rows\/\d+$/, { name: (at) => `Row of ${table(at)}`, shownIn: 'Row' }],
@@ -93,6 +96,14 @@ const DOORS: readonly (readonly [RegExp, Named])[] = [
 	[
 		/\/tables\/([^/]+)\/graph\/check$/,
 		{ name: (at) => `Graph of ${table(at)}, tried`, shownIn: 'Graph' },
+	],
+	[
+		/\/tables\/([^/]+)\/graph\/neighbours$/,
+		{ name: (at) => `A node’s neighbours in ${table(at)}`, shownIn: 'Graph' },
+	],
+	[
+		/\/tables\/([^/]+)\/graph\/paths$/,
+		{ name: (at) => `Paths between nodes of ${table(at)}`, shownIn: 'Graph' },
 	],
 	[/\/tables\/([^/]+)\/tree$/, { name: (at) => `Tree of ${table(at)}`, shownIn: 'Tree' }],
 	[

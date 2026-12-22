@@ -1601,6 +1601,7 @@ const FAULTS = [
 	'left-review',
 	'sampled',
 	'crowded',
+	'stopped',
 	'other-format',
 	'refused',
 ] as const;

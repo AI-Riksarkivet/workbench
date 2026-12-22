@@ -43,7 +43,7 @@
 		total: number;
 		from: SendSource;
 		/** Which surface the selection is from, said in the title. */
-		origin: 'search' | 'atlas' | 'rows' | 'neighbours';
+		origin: 'search' | 'atlas' | 'graph' | 'rows' | 'neighbours';
 		/** The organisations the reader belongs to: whose projects are offered, and where a new one is made. */
 		orgs: string[];
 		/** The project the page works in (`?project=`), offered first. */
@@ -225,19 +225,22 @@
 
 	const projectHref = (id: string): string =>
 		`${resolve('/projects/[project]', { project: encodeURIComponent(id) })}?${new URLSearchParams({ project: id })}`;
+
+	/** What the items were listed by, as the dialog says it. */
+	const FROM = {
+		atlas: 'the atlas selection',
+		graph: 'the graph selection',
+		rows: 'the rows listed',
+		neighbours: 'the neighbours listed',
+		search: 'the search results',
+	};
 </script>
 
 <Dialog.Root bind:open={() => open, reset}>
 	<Dialog.Content class="sm:max-w-md" data-testid="send-to-project">
 		<Dialog.Title>Send {count} to a project</Dialog.Title>
 		<Dialog.Description>
-			From {origin === 'atlas'
-				? 'the atlas selection'
-				: origin === 'rows'
-					? 'the rows listed'
-					: origin === 'neighbours'
-						? 'the neighbours listed'
-						: 'the search results'} on
+			From {FROM[origin]} on
 			<span class="font-mono break-all">{from.dataset}</span>. Each becomes an item of the project;
 			where it came from travels with it.
 		</Dialog.Description>

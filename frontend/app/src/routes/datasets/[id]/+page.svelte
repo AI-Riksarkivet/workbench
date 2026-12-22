@@ -194,8 +194,9 @@
 			layout: homeOf($state.snapshot(layout), home),
 			table: isPlain ? plain.table : null,
 			setups: isPlain ? $state.snapshot(plain.setups) : {},
-			q: isPlain ? plain.rows.q : explore.spec.q || null,
-			node: isPlain && plain.node ? { of: plain.node.of, id: plain.node.key } : null,
+			q: isPlain ? plain.rows.q : explore.mapSelection === null ? explore.spec.q || null : null,
+			node: isPlain ? plain.linked : null,
+			entity: isPlain ? null : graphExplorer.selectedId,
 			filters: isPlain ? $state.snapshot(plain.rows.filters) : [],
 			thumbs: picturesShown,
 			placement: crossFilter.picturePlacement,
@@ -399,8 +400,11 @@
 				plain.restore(held.setups, held.node, held.filters);
 				if (held.q || (held.node === null && plain.rows.q)) plain.search(held.q ?? '');
 			}
-		} else if (held.q && held.q !== explore.spec.q) {
-			explore.apply({ ...explore.spec, q: held.q });
+		} else {
+			if (held.entity !== null) graphExplorer.open(id, held.entity);
+			if (held.q === null && held.entity !== null) graphExplorer.listEntity(held.entity);
+			else if (held.q && (held.q !== explore.spec.q || explore.mapSelection !== null))
+				explore.apply({ ...explore.spec, q: held.q });
 		}
 		if (view !== null) {
 			crossFilter.setPictures(id, held.thumbs && canShowPictures);
@@ -517,7 +521,7 @@
 		}
 		return writeDockLink(here, {
 			setups: isPlain ? plain.setups : {},
-			node: isPlain && plain.node ? { of: plain.node.of, id: plain.node.key } : null,
+			node: isPlain ? plain.linked : null,
 			filters: isPlain ? plain.rows.filters : [],
 			q: isPlain ? plain.rows.q : searched && explore.spec.q ? explore.spec.q : null,
 			mode: searched && explore.spec.q ? (explore.spec.mode ?? null) : null,

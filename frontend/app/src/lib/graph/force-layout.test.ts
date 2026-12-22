@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { layoutGraph, type EdgeColumns, type NodeColumns } from './force-layout.ts';
+import { layoutAround, layoutGraph, type EdgeColumns, type NodeColumns } from './force-layout.ts';
 
 const nodesOf = (ids: string[], type = (_: string): string => 'PERSON'): NodeColumns => ({
 	length: ids.length,
@@ -85,5 +85,43 @@ describe('a graph laid out', () => {
 		const once = layoutGraph(nodesOf(['a', 'b', 'c']), edgesOf(pairs));
 		const again = layoutGraph(nodesOf(['a', 'b', 'c']), edgesOf(pairs));
 		expect([...once.x, ...once.y]).toEqual([...again.x, ...again.y]);
+	});
+});
+
+describe('a graph grown in place', () => {
+	it('keeps every node it had where it was, and puts the new ones apart, about the node they grow out of', () => {
+		const held = new Map(
+			laid.x.reduce<[string, readonly [number, number]][]>((all, x, i) => {
+				const id = [...laid.idToIdx.keys()][i]!;
+				return [...all, [id, [x, laid.y[i]!]]];
+			}, []),
+		);
+		const added = Array.from({ length: 12 }, (_, i) => `new${i}`);
+		const ids = [...held.keys(), ...added];
+		const next = layoutAround(
+			nodesOf(ids),
+			edgesOf([
+				...LEAVES.map((l): [string, string] => ['hub', l]),
+				...added.map((id): [string, string] => ['l2', id]),
+			]),
+			held,
+		);
+		const place = (id: string): [number, number] => {
+			const i = next.idToIdx.get(id)!;
+			return [next.x[i]!, next.y[i]!];
+		};
+		const between = (a: string, b: string): number =>
+			Math.hypot(place(a)[0] - place(b)[0], place(a)[1] - place(b)[1]);
+
+		for (const [id, at] of held) expect(place(id)).toEqual(at);
+		const all = [...LEAVES, 'hub', ...added];
+		for (const id of added) {
+			// Beside another node, never on it: the smallest is twelve wide.
+			for (const other of all) if (other !== id) expect(between(id, other)).toBeGreaterThan(12);
+			expect(between(id, 'l2')).toBeLessThan(400);
+			expect([next.from!.x, next.from!.y].map((at) => at[next.idToIdx.get(id)!])).toEqual(
+				place('l2'),
+			);
+		}
 	});
 });

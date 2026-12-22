@@ -7,16 +7,17 @@
  * (`#lib/dock/Dock.svelte`'s panel rule): a maximized graph shows the entity it showed docked. `open` starts
  * another dataset afresh.
  *
- * THE SELECTION IS SHARED. Selecting an entity searches the dataset for its name (`explore`), so the Results
- * panel lists the rows that mention it and the Atlas lights them up; entities are linked to the text by name
- * only (the graph's own help says so), and a text search is the one door that reads rows by what they say.
+ * The graph drawn and the steps made on it (a node expanded in place, a focus, paths, undo) are `./graph-steps.svelte.ts`.
+ *
+ * THE SELECTION IS SHARED, by one rule: the rows of an entity, or of several (those along a path, an expansion's or a
+ * focus's), are the rows of the clips the graph says mention them (`/api/graph/rows`, through `explore`), so what the
+ * Results panel lists, the Atlas lights up and a project is sent are the clips the entity's own panel counts. A search for
+ * an entity's name is another question, whose answer differs where a text spells the name otherwise.
  * A clip opens in the Player panel. Reads go through `#lib/api/graph.api.ts`, as the person; only the latest
  * load writes the state, so an answer for an entity the reader has left is dropped.
  */
 import { tick } from 'svelte';
 import {
-	graphNodesOf,
-	Rows,
 	type GraphCypherResponse,
 	type GraphEdges,
 	type GraphEntityResponse,
@@ -24,25 +25,23 @@ import {
 	type GraphNodes,
 } from '@workbench/explorer-api';
 import { activeView } from '@workbench/explorer-api/descriptor';
-import { graphEntity, graphMatches, graphSubgraph, runCypher } from '#lib/api/graph.api.ts';
+import {
+	graphEntity,
+	graphMatches,
+	graphNeighbours,
+	graphPaths,
+	graphRows,
+	graphSubgraph,
+	runCypher,
+} from '#lib/api/graph.api.ts';
 import { reading } from '#lib/api/reading.ts';
 import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
 import { timed, timedRead } from '#lib/reads.svelte.ts';
 import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 import { explore } from '#lib/explore/explore.svelte.ts';
-import { fitOf, layoutGraph, otherShape, type LaidOut } from './force-layout.ts';
+import { GraphSteps, NO_GRAPH } from './graph-steps.svelte.ts';
 
 export type GraphView = 'graph' | 'table' | 'json';
-
-const NO_NODES: GraphNodes = graphNodesOf(Rows.empty());
-const NO_EDGES: GraphEdges = {
-	length: 0,
-	source: [],
-	target: [],
-	description: [],
-	type: [],
-	weight: new Float64Array(0),
-};
 
 class GraphExplorer {
 	/** The dataset this state is for. */
@@ -71,20 +70,16 @@ class GraphExplorer {
 	/** The trail the breadcrumb shows; empty is the overview. */
 	trail = $state.raw<{ id: string; name: string }[]>([]);
 
-	/** The nodes and edges answered, as columns. */
-	nodes = $state.raw<GraphNodes>(NO_NODES);
-	edges = $state.raw<GraphEdges>(NO_EDGES);
-	/** Where they are laid out: a new layout is a new object, and the camera is fitted to it. */
-	laid = $state.raw<LaidOut>(layoutGraph(NO_NODES, NO_EDGES));
-	fitBounds = $state.raw(fitOf(new Float32Array(0), new Float32Array(0)));
+	/** The graph drawn, and the reader's steps on it: a node expanded, the graph narrowed to one, paths found, undo. */
+	readonly steps = new GraphSteps({
+		neighbours: (id, shown, limit) => graphNeighbours(this.dataset ?? '', id, shown, limit),
+		paths: async (from, to) => {
+			const dataset = this.dataset ?? '';
+			return await graphPaths({ dataset, at: reading.at(dataset), from, to });
+		},
+	});
 	/** The type the legend shows alone; null shows every one. */
 	isolated = $state<string | null>(null);
-
-	/** How wide the graph's canvas is for its height now, as the panel drawing it measures it: what a graph is laid out
-	 *  for. */
-	measure: () => number | undefined = () => undefined;
-	/** The shape the graph shown was laid out for. */
-	#laidFor: number | undefined;
 
 	#loadSeq = 0;
 	#cypherSeq = 0;
@@ -95,16 +90,16 @@ class GraphExplorer {
 	#attempted: string | null = null;
 
 	/**
-	 * Start `dataset` afresh, with `entity` selected when a link names one. For the dataset already open, a
-	 * link naming another entity selects it (its search is the link's own, so the results are left to it).
+	 * Start `dataset` afresh, with `entity` selected when a link or a saved view names one. For the dataset already open,
+	 * one naming another entity selects it. Answers whether `entity` was not the one selected already: its rows are the
+	 * caller's to list (`listEntity`), unless what names it lists a search.
 	 */
-	open(dataset: string, entity: string | null = null): void {
+	open(dataset: string, entity: string | null = null): boolean {
 		if (this.dataset === dataset) {
-			if (entity !== null && entity !== this.selectedId) {
-				this.selectedId = entity;
-				if (this.#attempted === dataset) void this.selectEntity(entity, { filter: false });
-			}
-			return;
+			if (entity === null || entity === this.selectedId) return false;
+			this.selectedId = entity;
+			if (this.#attempted === dataset) void this.selectEntity(entity, { list: false });
+			return true;
 		}
 		this.#attempted = null;
 		this.#loadSeq++;
@@ -127,7 +122,9 @@ class GraphExplorer {
 		this.detailOpen = false;
 		this.selectedId = entity;
 		this.trail = [];
-		this.#layout(NO_NODES, NO_EDGES);
+		this.steps.open(NO_GRAPH);
+		this.isolated = null;
+		return entity !== null;
 	}
 
 	/**
@@ -140,19 +137,27 @@ class GraphExplorer {
 		const dataset = this.dataset;
 		if (dataset === null || this.#attempted === dataset) return;
 		this.#attempted = dataset;
-		if (this.selectedId !== null) void this.selectEntity(this.selectedId, { filter: false });
+		if (this.selectedId !== null) void this.selectEntity(this.selectedId, { list: false });
 		else void this.loadOverview();
 	}
 
 	/** The page reads `dataset` at newer versions (the status bar's Refresh): what is shown is asked again at them when
 	 *  the panel next lays it out (`ensureLoaded`), the entity selected kept. */
 	readAgain(dataset: string): void {
-		if (this.dataset === dataset && this.#attempted === dataset) this.#attempted = null;
+		if (this.dataset !== dataset || this.#attempted !== dataset) return;
+		this.#attempted = null;
+		this.steps.open(NO_GRAPH);
 	}
 
 	/** The person's Try again: the read that failed is asked once more. */
 	retry(): Promise<void> {
 		return this.#lastLoad();
+	}
+
+	/** The reader asked for the overview: the graph's selection goes with the graph it was made on. */
+	showOverview(): void {
+		if (explore.mapSelection?.of === 'graph') explore.dismissMapSelection();
+		void this.loadOverview();
 	}
 
 	async loadOverview(): Promise<void> {
@@ -182,36 +187,44 @@ class GraphExplorer {
 	}
 
 	/**
-	 * Select an entity: its neighbourhood is laid out, its panel opens, and (unless `filter` is off, as when
-	 * a link restores the selection beside its own search) the results search for its name.
+	 * Select an entity: its panel opens and (unless `list` is off, as when a link restores it, whose rows it has listed)
+	 * the results list the rows that mention it. One drawn already is selected where it is; another's neighbourhood is laid
+	 * out in the graph's place, as it is for one drawn when asked for (`around`).
 	 */
-	async selectEntity(id: string, { filter = true }: { filter?: boolean } = {}): Promise<void> {
+	async selectEntity(
+		id: string,
+		{ list = true, around = false }: { list?: boolean; around?: boolean } = {},
+	): Promise<void> {
 		const dataset = this.dataset;
 		if (dataset === null) return;
 		const mine = ++this.#loadSeq;
-		this.#lastLoad = () => this.selectEntity(id, { filter });
+		this.#lastLoad = () => this.selectEntity(id, { list, around });
+		const inPlace = !around && this.steps.has(id);
 		this.dropdownOpen = false;
 		this.view = 'graph';
 		this.loading = true;
 		this.failure = null;
 		try {
 			// The two reads run at once: what is shown took as long as the slower.
-			const [{ value: sub, ms: subMs }, { value: d, ms: entityMs }] = await Promise.all([
-				timedRead(graphSubgraph({ dataset, at: reading.at(dataset), entityId: id, limit: 60 })),
-				timedRead(graphEntity({ dataset, at: reading.at(dataset), entityId: id })),
+			const at = reading.at(dataset);
+			const [sub, { value: d, ms: entityMs }] = await Promise.all([
+				inPlace ? null : timedRead(graphSubgraph({ dataset, at, entityId: id, limit: 60 })),
+				timedRead(graphEntity({ dataset, at, entityId: id })),
 			]);
 			if (mine !== this.#loadSeq) return;
-			this.readMs = subMs === null || entityMs === null ? null : Math.max(subMs, entityMs);
+			// What the footer times is the graph drawn, which an entity selected where it is does not read again.
+			if (sub !== null)
+				this.readMs = sub.ms === null || entityMs === null ? null : Math.max(sub.ms, entityMs);
 			this.selectedId = id;
 			this.detail = d;
 			this.detailOpen = true;
 			// Revisiting a crumb truncates the trail back to it; a new hop appends.
-			const at = this.trail.findIndex((c) => c.id === id);
+			const back = this.trail.findIndex((c) => c.id === id);
 			const label = d.entity?.name ?? id;
-			this.trail = at >= 0 ? this.trail.slice(0, at + 1) : [...this.trail, { id, name: label }];
-			await this.#place(mine, sub);
+			this.trail = back >= 0 ? this.trail.slice(0, back + 1) : [...this.trail, { id, name: label }];
+			if (sub !== null) await this.#place(mine, sub.value);
 			if (mine !== this.#loadSeq) return;
-			if (filter && d.entity) this.#searchFor(d.entity.name);
+			if (list && d.entity) this.listRows([id], d.entity.name);
 		} catch (err) {
 			if (mine === this.#loadSeq)
 				this.failure = { what: 'This entity could not be loaded.', error: err };
@@ -220,14 +233,52 @@ class GraphExplorer {
 		}
 	}
 
-	/** The results list the rows that name the entity, within the filters set (the topic among them), and the Results
-	 *  panel comes in front. */
-	#searchFor(name: string): void {
-		const view = activeView();
-		if (!view.hasMode('fts')) return;
-		explore.apply({ ...explore.spec, q: name, image: undefined, mode: 'fts' });
+	/** A node picked in the graph or found by the search: where a path is waiting for its other end it is that, else it is
+	 *  selected. */
+	pick(id: string): void {
+		if (this.steps.pathFrom === null) void this.selectEntity(id);
+		else void this.pathTo(id);
+	}
+
+	/** Find the paths to `id`, and list the rows along the first. */
+	async pathTo(id: string): Promise<void> {
+		this.dropdownOpen = false;
+		this.searchQ = '';
+		this.matches = [];
+		this.view = 'graph';
+		if (await this.steps.pathTo(id)) this.followPath(0);
+	}
+
+	/** Follow one of the paths found: it is lit, and the rows its entities are mentioned in are the panels' selection. */
+	followPath(index: number): void {
+		const { steps } = this;
+		steps.followed = index;
+		const route = steps.route;
+		if (route === null) return;
+		this.listRows(route, `${steps.nameOf(route[0]!)} to ${steps.nameOf(route.at(-1)!)}`);
+	}
+
+	/** List the rows `ids` are mentioned in as the results, which the Atlas lights and a project can be sent. */
+	listRows(ids: readonly string[], what: string): void {
+		const dataset = this.dataset;
+		if (dataset === null) return;
+		void explore.showSelection({ of: 'graph', what }, () => graphRows(dataset, ids));
 		// A maximized graph lists the rows itself, as the page it stands in for did.
 		if (dockControl.maximized !== 'graph') dockControl.reveal('results');
+	}
+
+	/** List the rows entity `id` is mentioned in, for a link or a saved view that names it by its id alone: its name is
+	 *  read beside them. Whatever panel is in front stays there. */
+	listEntity(id: string): void {
+		const { dataset } = this;
+		if (dataset === null) return;
+		void explore.showSelection({ of: 'graph', what: 'an entity' }, async () => {
+			const [rows, { entity }] = await Promise.all([
+				graphRows(dataset, [id]),
+				graphEntity({ dataset, at: reading.at(dataset), entityId: id }),
+			]);
+			return { ...rows, what: entity?.name ?? 'an entity the graph does not hold' };
+		});
 	}
 
 	/** Open a clip in the inspector, at the moment it mentions the entity, titled and worded as the clip is. */
@@ -239,7 +290,7 @@ class GraphExplorer {
 		text: string;
 	}): void {
 		const view = activeView();
-		// The row the results already hold for this clip (the search for the entity found it) is opened as it
+		// The row the results already hold for this clip (the entity's rows are listed) is opened as it
 		// is: a page corpus's clip names its document, not which of its pages, and the hit names both.
 		// Read from the hits' columns: the document key and the body.
 		const hits = explore.hits;
@@ -323,24 +374,8 @@ class GraphExplorer {
 		{ nodes, edges }: { nodes: GraphNodes; edges: GraphEdges },
 	): Promise<void> {
 		await tick();
-		if (mine === this.#loadSeq) this.#layout(nodes, edges);
-	}
-
-	/** The reader asked for a fit: the graph is laid out again where its canvas has taken another shape since. */
-	fitAsked(): void {
-		if (!otherShape(this.#laidFor, this.measure())) return;
-		const isolated = this.isolated;
-		this.#layout(this.nodes, this.edges);
-		this.isolated = isolated;
-	}
-
-	/** Lay `nodes` out (`./force-layout.ts`) and fit the camera to them once. */
-	#layout(nodes: GraphNodes, edges: GraphEdges): void {
-		this.nodes = nodes;
-		this.edges = edges;
-		this.#laidFor = this.measure();
-		this.laid = layoutGraph(nodes, edges, this.#laidFor);
-		this.fitBounds = fitOf(this.laid.x, this.laid.y);
+		if (mine !== this.#loadSeq) return;
+		this.steps.lay({ nodes, edges });
 		this.isolated = null;
 	}
 }

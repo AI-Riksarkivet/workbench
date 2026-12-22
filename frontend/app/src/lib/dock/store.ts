@@ -47,6 +47,8 @@ export interface ViewSnapshot {
 	/** The search the rows were listed by, or the node they were filtered to. */
 	q: string | null;
 	node: LinkedNode | null;
+	/** The knowledge graph's entity selected, whose rows are listed where there is no search. */
+	entity: string | null;
 	/** What a plain table's rows were narrowed by. */
 	filters: readonly RowFilter[];
 	/** Whether the atlas draws its points as their pictures, and where it draws them. */
@@ -67,6 +69,8 @@ export interface StoredView {
 	readonly table?: string | null;
 	readonly q?: string | null;
 	readonly node?: unknown;
+	/** Read with `readEntity` when applied. */
+	readonly entity?: unknown;
 	/** Read with `parseFilters` when applied. */
 	readonly filters?: unknown;
 	readonly thumbs?: unknown;
@@ -327,6 +331,7 @@ export function viewsOf(
 		table: snapshot.table,
 		q: snapshot.q,
 		node: snapshot.node,
+		entity: snapshot.entity,
 		filters: snapshot.filters,
 		thumbs: snapshot.thumbs,
 		placement: snapshot.placement,

@@ -7,7 +7,7 @@
  * - `q`, `mode`, `topic`: the search (a topic is the tree's selection);
  * - `row`, once per key field in the descriptor's order (the opened row's key), and `t` (the moment of a
  *   recording it opened at); `doc` with `t` names a moment of a document alone;
- * - `entity`: the knowledge graph's selected entity;
+ * - `entity`: the knowledge graph's selected entity, whose rows are listed where the link names no search and no topic;
  * - `thumbs`: `1` while the atlas draws its points as their pictures (`crossFilter.picturesOn`), and beside it
  *   `at`: `points` while those pictures are drawn at their points rather than on the grid, absent (and any other
  *   value read) for the grid (`crossFilter.picturePlacement`);
@@ -87,6 +87,9 @@ const OWNED = [
 
 /** An entity id as the graph doors take it: 16 lowercase hex characters. */
 const ENTITY_ID = /^[0-9a-f]{16}$/;
+/** `value` where it is an entity's id, else none. */
+export const readEntity = (value: unknown): string | null =>
+	typeof value === 'string' && ENTITY_ID.test(value) ? value : null;
 
 const text = (value: string | null): string | null => (value ? value : null);
 
@@ -95,7 +98,6 @@ export function readDockLink(params: Pick<URLSearchParams, 'get' | 'getAll' | 'h
 	const row = params.getAll('row');
 	const panels = params.getAll('panel').filter((id): id is PanelId => isPanelId(id));
 	const max = params.get('max');
-	const entity = params.get('entity');
 	const { setups, problem } = readSetups(params);
 	const where = readFilters(params);
 	const node = params.get('node');
@@ -107,7 +109,7 @@ export function readDockLink(params: Pick<URLSearchParams, 'get' | 'getAll' | 'h
 		row: row.length > 0 ? row : null,
 		doc: text(params.get('doc')),
 		t: params.has('t') && Number.isFinite(t) ? Math.max(0, t) : null,
-		entity: entity && ENTITY_ID.test(entity) ? entity : null,
+		entity: readEntity(params.get('entity')),
 		thumbs: params.get('thumbs') === '1',
 		placement: readPlacement(params.get('at')),
 		panels: [...new Set(panels)],

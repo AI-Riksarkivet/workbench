@@ -587,6 +587,17 @@ afterwards keeps the layout, since nodes that move lose the reader, until they a
 readers (`#lib/gpu/categorical.ts`), which the atlas's clusters share, and a type always carries its icon too. A dimmed
 node is mixed toward the page rather than faded, so no edge shows through it.
 
+**The steps on a graph** (`graph-steps.svelte.ts`, `GraphCanvas.svelte`). A node expanded brings its neighbours in place:
+those drawn already stay exactly where they are (`layoutAround` lays out the new ones alone, about the nodes they grow
+out of, in some sixty ticks: 46 ms for 100 around one of 120 nodes, 313 ms among 1,900), and each new one eases from its
+node to its place. The camera stays, unless a node would lie outside the canvas. A place once given is kept while its
+graph can be gone back to, so undo shows what was seen. A graph grows to 2,000 nodes at most. A path followed is lit, its
+nodes numbered in order and the rest dimmed, and is brought into view whole. A canvas has no elements for a keyboard or a
+screen reader to reach, so over it lies a listbox of the nodes: the arrows go to the nearest node that way, the active
+option says the node, its type and how many it is joined to, and every act has a key and a place in the node's menu.
+Nothing is drawn while nothing changes, and an expansion costs a pan no more than the graph alone (the demo's 120 nodes
+and 245 edges, 2026-12-22, an NVIDIA GB10: main thread about 1.2 ms a frame at the median, GPU 0.02 ms, with it and without).
+
 **The atlas** (`#lib/atlas`). A point's size and opacity follow how many share the view (`atlas-look.ts`): 11 CSS px and
 whole for a few, 1.8 px and faint at a million, so a crowd reads darker than a scattering. The **density** under them
 (`atlas-density.ts`) is made in data space, not on the screen: the points are splatted as colour and count into a

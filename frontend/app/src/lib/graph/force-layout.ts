@@ -40,6 +40,9 @@ export interface LaidOut {
 	edges: Uint32Array<ArrayBuffer>;
 	/** Each drawn edge's row in the answer: its type and its weight are read from there. */
 	edgeRow: Uint32Array<ArrayBuffer>;
+	/** A graph changed in place (`layoutAround`): where each node starts from, the new ones at the node they grow out of
+	 *  and the rest where they are. The camera stays unless a node falls outside what it shows. */
+	from?: { x: Float32Array<ArrayBuffer>; y: Float32Array<ArrayBuffer> };
 }
 
 /** A graph's nodes as the layout reads them: columns, one entry per node. */
@@ -71,20 +74,8 @@ export function otherShape(was: number | undefined, now: number | undefined): bo
  *  as wide as it is tall; the simulation settles synchronously (milliseconds at the few thousand nodes either graph
  *  answers). */
 export function layoutGraph(nodes: NodeColumns, edges: EdgeColumns, aspect = WIDE): LaidOut {
+	const { idToIdx, pairs, rows, degree } = linksOf(nodes, edges);
 	const n = nodes.length;
-	const idToIdx = new Map(nodes.id.map((id, i) => [id, i]));
-	const pairs: number[] = [];
-	const rows: number[] = [];
-	const degree = new Uint32Array(n);
-	for (let e = 0; e < edges.length; e++) {
-		const a = idToIdx.get(edges.source[e]!);
-		const b = idToIdx.get(edges.target[e]!);
-		if (a === undefined || b === undefined || a === b) continue;
-		pairs.push(a, b);
-		rows.push(e);
-		degree[a]! += 1;
-		degree[b]! += 1;
-	}
 	const x = new Float32Array(n);
 	const y = new Float32Array(n);
 	settle(degree, pairs, x, y, Math.min(3, Math.max(1 / 3, aspect)));
@@ -98,6 +89,149 @@ export function layoutGraph(nodes: NodeColumns, edges: EdgeColumns, aspect = WID
 		edges: Uint32Array.from(pairs),
 		edgeRow: Uint32Array.from(rows),
 	};
+}
+
+/** The edges whose two ends are both among `nodes` and are two nodes, as pairs of their places there, with each one's row
+ *  and how many end at each node. */
+function linksOf(nodes: NodeColumns, edges: EdgeColumns) {
+	const idToIdx = new Map(nodes.id.map((id, i) => [id, i]));
+	const pairs: number[] = [];
+	const rows: number[] = [];
+	const degree = new Uint32Array(nodes.length);
+	for (let e = 0; e < edges.length; e++) {
+		const a = idToIdx.get(edges.source[e]!);
+		const b = idToIdx.get(edges.target[e]!);
+		if (a === undefined || b === undefined || a === b) continue;
+		pairs.push(a, b);
+		rows.push(e);
+		degree[a]! += 1;
+		degree[b]! += 1;
+	}
+	return { idToIdx, pairs, rows, degree };
+}
+
+/** The angle between one new node of a parent and the next, which fills a fan evenly however many there are. */
+const TURN = Math.PI * (3 - Math.sqrt(5));
+
+/**
+ * Lay `nodes` out around those `held` has places for, which stay exactly there: a graph grown in place, whose reader
+ * knows where everything is. A new node starts at the nodes it relates to, on the side of them away from the middle of
+ * the graph, and settles where the rest leaves it room.
+ */
+export function layoutAround(
+	nodes: NodeColumns,
+	edges: EdgeColumns,
+	held: ReadonlyMap<string, readonly [number, number]>,
+): LaidOut {
+	const { idToIdx, pairs, rows, degree } = linksOf(nodes, edges);
+	const n = nodes.length;
+	const x = new Float32Array(n);
+	const y = new Float32Array(n);
+	const near: number[][] = Array.from({ length: n }, () => []);
+	for (let e = 0; e < pairs.length; e += 2) {
+		near[pairs[e]!]!.push(pairs[e + 1]!);
+		near[pairs[e + 1]!]!.push(pairs[e]!);
+	}
+	const placed = new Uint8Array(n);
+	const fresh: number[] = [];
+	let [midX, midY, count] = [0, 0, 0];
+	nodes.id.forEach((id, i) => {
+		const at = held.get(id);
+		if (at === undefined) {
+			fresh.push(i);
+			return;
+		}
+		[x[i], y[i]] = at;
+		placed[i] = 1;
+		midX += at[0];
+		midY += at[1];
+		count += 1;
+	});
+	midX /= Math.max(1, count);
+	midY /= Math.max(1, count);
+	const from = { x: x.slice(), y: y.slice() };
+	// Those beside a node with a place first, then those beside them: a path of new nodes is laid from its known end on.
+	const sims = new Map<number, SimNode>();
+	let waiting = fresh;
+	while (waiting.length > 0) {
+		const next = waiting.filter((i) => near[i]!.some((j) => placed[j] === 1));
+		const now = next.length > 0 ? next : waiting.slice(0, 1);
+		now.forEach((i, k) => {
+			const beside = near[i]!.filter((j) => placed[j] === 1);
+			const [px, py] = beside.length
+				? [beside, beside].map(
+						(all, axis) => all.reduce((sum, j) => sum + (axis ? y : x)[j]!, 0) / all.length,
+					)
+				: [midX, midY];
+			const outward = Math.atan2(py! - midY, px! - midX);
+			const turn = now.length === 1 ? outward : k * TURN;
+			const out = 50 + Math.sqrt(k) * 16;
+			// A fan around its node, leaning away from the middle.
+			sims.set(i, {
+				idx: i,
+				x: px! + Math.cos(turn) * out + Math.cos(outward) * 40,
+				y: py! + Math.sin(turn) * out + Math.sin(outward) * 40,
+			});
+			const grownFrom = beside[0];
+			from.x[i] = grownFrom === undefined ? px! : from.x[grownFrom]!;
+			from.y[i] = grownFrom === undefined ? py! : from.y[grownFrom]!;
+		});
+		for (const i of now) {
+			const node = sims.get(i)!;
+			[x[i], y[i]] = [node.x!, node.y!];
+			placed[i] = 1;
+		}
+		const taken = new Set(now);
+		waiting = waiting.filter((i) => !taken.has(i));
+	}
+	if (fresh.length > 0) {
+		const all: SimNode[] = nodes.id.map(
+			(_, i) => sims.get(i) ?? { idx: i, x: x[i]!, y: y[i]!, fx: x[i]!, fy: y[i]! },
+		);
+		const links = Array.from({ length: pairs.length / 2 }, (_, e) => ({
+			source: all[pairs[e * 2]!]!,
+			target: all[pairs[e * 2 + 1]!]!,
+		})).filter(({ source, target }) => sims.has(source.idx) || sims.has(target.idx));
+		// Cooled in about sixty ticks, not the whole graph's hundred and seventy: the rest is settled already.
+		const sim = forces(all, links, degree).alpha(0.6).alphaDecay(0.06);
+		for (let tick = 0; sim.alpha() > 0.02 && tick < 200; tick++) sim.tick();
+		for (const [i, node] of sims) [x[i], y[i]] = [node.x!, node.y!];
+	}
+	return {
+		idToIdx,
+		x,
+		y,
+		size: Float32Array.from(degree, sizeOf),
+		degree,
+		edges: Uint32Array.from(pairs),
+		edgeRow: Uint32Array.from(rows),
+		from,
+	};
+}
+
+/** What draws a graph's nodes together and keeps them apart, before the pull that shapes the whole. */
+function forces(
+	nodes: SimNode[],
+	links: { source: SimNode; target: SimNode }[],
+	degree: Uint32Array,
+) {
+	const sizeAt = (node: SimNode): number => sizeOf(degree[node.idx]!);
+	return forceSimulation<SimNode>(nodes)
+		.stop()
+		.force(
+			'charge',
+			forceManyBody<SimNode>().strength((node) => -260 - 12 * sizeAt(node)),
+		)
+		.force(
+			'link',
+			forceLink<SimNode, { source: SimNode; target: SimNode }>(links).distance(
+				(link) => 76 + (sizeAt(link.source) + sizeAt(link.target)) / 2,
+			),
+		)
+		.force(
+			'collide',
+			forceCollide<SimNode>((node) => sizeAt(node) / 2 + 12),
+		);
 }
 
 /** Place the connected nodes by a settled simulation, drawn together more across the canvas's short side and then
@@ -124,23 +258,7 @@ function settle(
 	const links: { source: SimNode; target: SimNode }[] = [];
 	for (let e = 0; e < pairs.length; e += 2)
 		links.push({ source: at.get(pairs[e]!)!, target: at.get(pairs[e + 1]!)! });
-	const sizeAt = (node: SimNode): number => sizeOf(degree[node.idx]!);
-	const sim = forceSimulation<SimNode>(joined)
-		.stop()
-		.force(
-			'charge',
-			forceManyBody<SimNode>().strength((node) => -260 - 12 * sizeAt(node)),
-		)
-		.force(
-			'link',
-			forceLink<SimNode, { source: SimNode; target: SimNode }>(links).distance(
-				(link) => 76 + (sizeAt(link.source) + sizeAt(link.target)) / 2,
-			),
-		)
-		.force(
-			'collide',
-			forceCollide<SimNode>((node) => sizeAt(node) / 2 + 12),
-		)
+	const sim = forces(joined, links, degree)
 		.force('x', forceX<SimNode>(0).strength(0.05 / aspect))
 		.force('y', forceY<SimNode>(0).strength(0.05 * aspect));
 	for (let tick = 0; sim.alpha() > 0.02 && tick < 400; tick++) sim.tick();

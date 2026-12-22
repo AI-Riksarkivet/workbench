@@ -76,6 +76,14 @@ import { FIRST_KEY, athOf, readToken, verifyProof, type TokenClaims } from './dp
 import { lakehouseCallsOf, readAsPerson } from './mock-lakehouse';
 import { SHAPES, shapeOf } from './providers';
 import { annotationsDoor, assistDoor } from './mock-annotations';
+import {
+	neighboursAnswer,
+	pathsAnswer,
+	rowsAnswer,
+	wholeOf,
+	type Edge,
+	type Entity,
+} from './mock-graph';
 import { viewsDoor } from './mock-views';
 import { integrityOf, schemaAnswer, type SchemaOf } from './mock-schema';
 import { png } from './png';
@@ -910,9 +918,15 @@ function plainGraph(params: URLSearchParams) {
 	};
 }
 
-/** The rows the graph door's node `key` stands for. */
+/** The rows the graph door's nodes `key` stand for. */
 const plainGraphRows = (params: URLSearchParams): number[] =>
-	rowsNaming(params.get('key') ?? '', params.get('source') ?? '', params.get('target') ?? '');
+	[
+		...new Set(
+			params
+				.getAll('key')
+				.flatMap((key) => rowsNaming(key, params.get('source') ?? '', params.get('target') ?? '')),
+		),
+	].toSorted((a, b) => a - b);
 
 interface PlainNode {
 	name: string;
@@ -1348,15 +1362,6 @@ function pointsStream(points: Point[], first = 0, sampled?: number[], rows?: num
 }
 
 // ── the knowledge graph and the topics ──────────────────────────────────────────────────────────
-
-type Entity = { id: string; name: string; type: string; mentions: number; videos: number };
-type Edge = {
-	source: string;
-	target: string;
-	description: string;
-	type: string;
-	weight: number;
-};
 
 const ENTITIES: Entity[] = [
 	{ id: 'a000000000000001', name: 'The harbour master', type: 'PERSON', mentions: 3, videos: 2 },
@@ -2318,7 +2323,7 @@ serving({
 			);
 		}
 		const derived =
-			/^\/api\/datasets\/([^/]+)\/tables\/([^/]+)\/(profile|atlas|graph|tree)(?:\/(check|rows))?$/.exec(
+			/^\/api\/datasets\/([^/]+)\/tables\/([^/]+)\/(profile|atlas|graph|tree)(?:\/(check|rows|paths|neighbours))?$/.exec(
 				url.pathname,
 			);
 		if (derived && req.method === 'GET' && decodeURIComponent(derived[1] ?? '') === PLAIN_ID) {
@@ -2328,6 +2333,14 @@ serving({
 			if (read === 'profile') return json(plainProfile());
 			if (read === 'graph' && part === 'rows')
 				return arrow(nodePage(plainGraphRows(params), params));
+			if (read === 'graph' && part === 'paths') {
+				const { nodes, edges } = plainGraph(params);
+				const drawn = {
+					entities: nodes.map((n) => ({ ...n, mentions: Number(n.mentions), videos: 0 })),
+					edges: edges.map((e) => ({ ...e, type: '', weight: 1 })),
+				};
+				return arrow(pathsAnswer(drawn, params.get('start') ?? '', params.get('end') ?? '', false));
+			}
 			if (read === 'tree' && part === 'rows') return arrow(nodePage(plainTreeRows(params), params));
 			if (read === 'graph') {
 				const graph = plainGraph(params);
@@ -2905,6 +2918,22 @@ serving({
 					),
 				),
 			);
+		}
+		if (url.pathname === '/api/graph/neighbours' && req.method === 'POST') {
+			const { entity_id, shown } = (await req.json()) as { entity_id: string; shown: string[] };
+			ok(200);
+			return arrow(neighboursAnswer(wholeOf(graphOf(dataset)), entity_id, shown));
+		}
+		if (url.pathname === '/api/graph/paths' && req.method === 'GET') {
+			ok(200);
+			const [from, to] = [url.searchParams.get('from') ?? '', url.searchParams.get('to') ?? ''];
+			return arrow(pathsAnswer(wholeOf(graphOf(dataset)), from, to, fault === 'stopped'));
+		}
+		if (url.pathname === '/api/graph/rows' && req.method === 'POST') {
+			const { entity_ids } = (await req.json()) as { entity_ids: string[] };
+			ok(200);
+			const cut = 'no row of the dataset holds the words of 2 of the 4 clips';
+			return arrow(rowsAnswer(entity_ids, fault === 'sampled' ? cut : null));
 		}
 		const entity = /^\/api\/graph\/entity\/([0-9a-f]{16})$/.exec(url.pathname);
 		if (entity && req.method === 'GET') {

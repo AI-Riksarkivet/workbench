@@ -30,6 +30,7 @@ import { readPlacement } from '#lib/atlas/atlas-thumbs.ts';
 import { parseFilters } from '#lib/plain/filters.ts';
 import { parseSetups } from '#lib/plain/setup.ts';
 import { readStoredLayout } from './layout.ts';
+import { readEntity } from './link.ts';
 import type { StoredView, ViewSnapshot, ViewsStore } from './store.ts';
 
 /** One dataset's shared views (ADR 0022): kept by a service, listed only to their owner, opened by their link. */
@@ -88,6 +89,7 @@ function readView(view: StoredView): ViewRead {
 			table: typeof view.table === 'string' ? view.table : null,
 			q: typeof view.q === 'string' ? view.q : null,
 			node: view.node ?? null,
+			entity: readEntity(view.entity),
 			filters,
 			// A view saved before the atlas had pictures holds none: it draws dots.
 			thumbs: view.thumbs === true,
@@ -109,6 +111,7 @@ function fromShared(view: SharedView): StoredView {
 		table: typeof snapshot.table === 'string' ? snapshot.table : null,
 		q: typeof snapshot.q === 'string' ? snapshot.q : null,
 		node: snapshot.node,
+		entity: snapshot.entity,
 		filters: snapshot.filters,
 		thumbs: snapshot.thumbs,
 		placement: snapshot.placement,

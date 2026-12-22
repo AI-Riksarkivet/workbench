@@ -32,27 +32,31 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
-from typing import TYPE_CHECKING, Annotated, Final
+from typing import TYPE_CHECKING, Annotated, Any, Final
 
 import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Query, Request, Response
 from lance_csr import CypherEngine, GraphConfig
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from viewer.api.dependencies import DerivedSlotsDep
 from viewer.api.security import READS_DATASET, CallerDep
 from viewer.schemas.graph import GraphStatusResponse
-from viewer.services.derived_views import DEADLINE_SECONDS, STRUCTURE_ROWS, Budget, ReadExtent, budget, read_spread
-from viewer.services.plain_rows import ROW_ID, quote_column
-from workbench.arrow_answers import CLOSED_TEXT, arrow_answer, compute, constant, key_of, part, take_matching, with_metadata
-from workbench.exceptions import ServiceUnavailableError
+from viewer.services.derived_views import DEADLINE_SECONDS, STRUCTURE_ROWS, Abandoned, Budget, ReadExtent, budget, read_spread
+from viewer.services.graph_paths import STEPS, Paths, PathsStoppedError, paths_table, shortest_paths
+from viewer.services.plain_rows import ROW_ID, SCAN_OPTIONS, quote_column
+from workbench.arrow_answers import CLOSED_TEXT, arrow_answer, arrow_body, compute, constant, key_of, part, take_matching, with_metadata
+from workbench.exceptions import NotFoundError, ServiceUnavailableError, UnprocessableError
 from workbench.lancekit import capability_tables
-from workbench.lancekit.answers import UNKEPT, AnswerKey, Answers, IfNoneMatch, held_bytes, keyed_reads, not_modified, request_digest
+from workbench.lancekit.answers import UNKEPT, AnswerKey, Answers, IfNoneMatch, held_bytes, keyed_reads, not_modified, request_digest, tagged
+from workbench.lancekit.predicate import eq, or_
 from workbench.lancekit.read_at import AtParam
-from workbench.lancekit.read_summary import asked, cut
+from workbench.lancekit.read_summary import asked, cut, scan_batches
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.state import AppState, dataset_handle
 
@@ -121,6 +125,13 @@ _STOPPED = "the graph's query stopped at its deadline of {seconds:g} s"
 #: against this before they are inlined into a query (a parameter binds a value, never a property name).
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
+#: The most neighbours one expansion of an entity adds, and the most entities a request names as drawn or selected.
+EXPANSION: Final = 100
+MOST_SHOWN: Final = 5_000
+#: The most clips a selection's rows are looked for by: as many rows as the atlas's door answers of one selection.
+MOST_CLIPS: Final = 1_000
+#: How far apart, in seconds, a clip's start and a row's may lie and be one moment: what a float32 column rounds.
+_SAME_MOMENT: Final = 0.01
 _DEFAULT_LIMIT = 200
 _MAX_LIMIT = 1000
 
@@ -524,7 +535,8 @@ def _clips(res: _GraphResources, entity_id: str, within: _Deadline) -> pa.Table:
 
 
 def _neighbors(res: _GraphResources, entity_id: str, within: _Deadline) -> pa.Table:
-    """The entity's relationship neighbours, out and in, as the engine answers them, each with its ``direction``.
+    """The entity's relationship neighbours, out and in, as the engine answers them, each once a ``direction`` however many
+    relationships join the two that way, with what those say.
 
     Raises:
         TimeoutError: A query ran past ``within``.
@@ -535,7 +547,7 @@ def _neighbors(res: _GraphResources, entity_id: str, within: _Deadline) -> pa.Ta
         ("in", "(b:Entity)-[r:RELATIONSHIP]->(a:Entity {entity_id: $id})"),
     ):
         rows = res.engine.execute(
-            f"MATCH {pattern} RETURN b.entity_id, b.name, b.entity_type, r.description ORDER BY b.name, b.entity_id LIMIT 30",
+            f"MATCH {pattern} RETURN b.entity_id, b.name, b.entity_type, collect(DISTINCT r.description) AS said ORDER BY b.name, b.entity_id LIMIT 30",
             {"id": entity_id},
             timeout=within.left(),
         )
@@ -544,7 +556,7 @@ def _neighbors(res: _GraphResources, entity_id: str, within: _Deadline) -> pa.Ta
                 "entity_id": rows.column("b.entity_id"),
                 "name": rows.column("b.name"),
                 "entity_type": pc.fill_null(rows.column("b.entity_type"), "OTHER"),
-                "description": pc.fill_null(rows.column("r.description"), ""),
+                "description": pc.fill_null(compute("binary_join", rows.column("said"), "; "), ""),
             }
         )
         found.append(constant(named, "direction", direction).cast(_NEIGHBORS))
@@ -668,6 +680,52 @@ def _overview(nodes: pa.Table, rels: pa.Table, limit: int) -> pa.Table:
     return nodes.take(pa.array(np.concatenate(order) if order else np.zeros(0, dtype=np.int64)))
 
 
+def _in(column: pa.ChunkedArray, ids: pa.Array) -> pa.ChunkedArray:
+    """Whether each value of ``column`` is one of ``ids``."""
+    return compute("is_in", column, options=pc.SetLookupOptions(value_set=ids))
+
+
+def _short_of_all(why: str | None) -> dict[str, str]:
+    """``cut`` in an answer's metadata, said only where something was left out."""
+    return {} if why is None else {"cut": why}
+
+
+def _edges_among(rels: pa.Table, kept: pa.Array, *, touching: pa.Array | None = None) -> pa.Table:
+    """The edges between the entities ``kept`` names (with an end in ``touching``, where given), as every graph answer has
+    them: ``source``, ``target``, ``description``, ``type`` and ``weight``, a pair of entities once, by the first
+    relationship between them in the table's order, with how many it stands for."""
+    among = rels.filter(compute("and", _in(rels.column("source"), kept), _in(rels.column("target"), kept)))
+    if touching is not None:
+        among = among.filter(compute("or", _in(among.column("source"), touching), _in(among.column("target"), touching)))
+    # Dedupe undirected: collapse both per-mention repeats AND a reversed pair, so an edge never renders twice in the
+    # force layout; the first in the relationships' order is kept.
+    src, tgt = among.column("source"), among.column("target")
+    first = compute("less_equal", src, tgt)
+    pair = compute("binary_join_element_wise", compute("if_else", first, src, tgt), compute("if_else", first, tgt, src), "\x1f")
+    indexed = pa.table({"pair": pair, "i": pa.array(range(among.num_rows), pa.int64())})
+    pairs = indexed.group_by("pair", use_threads=False).aggregate([("i", "min"), ("i", "count")]).sort_by("i_min")
+    picked = among.take(pairs.column("i_min")) if among.num_rows else among
+
+    def words(name: str) -> pa.Array | pa.ChunkedArray:
+        """The edges' text in ``name``, empty where the relationships hold none."""
+        return pc.fill_null(picked.column(name).cast(pa.string()), "") if name in picked.column_names else pa.array([""] * picked.num_rows, pa.string())
+
+    return pa.table(
+        {
+            "source": picked.column("source"),
+            "target": picked.column("target"),
+            "description": words("description"),
+            "type": words("type"),
+            "weight": pairs.column("i_count").cast(pa.float64()),
+        }
+    )
+
+
+def _graph_nodes(entities: pa.Table) -> pa.Table:
+    """Entities as every graph answer names its nodes."""
+    return entities.rename_columns(["id", "name", "type", "mentions", "videos"])
+
+
 @router.get("/subgraph", dependencies=[READS_DATASET])
 def get_subgraph(
     caller: CallerDep,
@@ -718,35 +776,205 @@ def get_subgraph(
     else:
         chosen = _overview(nodes, rels, limit)
 
-    kept = chosen.column(_ENTITY_ID_COL).combine_chunks()
-    among = rels.filter(
-        compute(
-            "and",
-            compute("is_in", rels.column("source"), options=pc.SetLookupOptions(value_set=kept)),
-            compute("is_in", rels.column("target"), options=pc.SetLookupOptions(value_set=kept)),
+    edges = _edges_among(rels, chosen.column(_ENTITY_ID_COL).combine_chunks())
+    return arrow_answer(part(_graph_nodes(chosen), "nodes", built=True), part(edges, "edges"), headers=key.headers)
+
+
+class NeighboursRequest(BaseModel):
+    """An entity and those drawn beside it already."""
+
+    entity_id: str = Field(max_length=64)
+    #: The entities drawn: none of them is answered again, and the new ones' relationships to them are.
+    shown: list[str] = Field(default_factory=list, max_length=MOST_SHOWN)
+    limit: int = Field(default=EXPANSION, ge=1, le=EXPANSION)
+
+
+@router.post("/neighbours", dependencies=[READS_DATASET])
+def grow(caller: CallerDep, body: NeighboursRequest, state: StateDep, slots: DerivedSlotsDep, dataset: DatasetParam = None, at: AtParam = None) -> Response:
+    """The neighbours of an entity that are not drawn yet, for a graph grown in place: two Arrow parts as the subgraph's,
+    ``nodes`` (at most :data:`EXPANSION`, those with the most relationships to it first, then the most mentioned) and
+    ``edges`` (every relationship of theirs with it, with each other and with an entity ``shown``), and ``more`` on the
+    first, how many further neighbours are not answered. An unknown id has none."""
+    engine = _resources(state, dataset_handle(state, dataset, caller, at=at), slots)
+    if engine is None:
+        return _not_built("nodes", "edges")
+    asked(f"the neighbours of the entity {body.entity_id}, the {body.limit:,} it relates most to that are not drawn yet")
+    nodes, rels = engine.res.nodes, engine.res.rels
+    ids = nodes.column(_ENTITY_ID_COL)
+    seed = pa.scalar(body.entity_id)
+    ends = pa.concat_tables(
+        [pa.table({"id": rels.column(other).filter(compute("equal", rels.column(end), seed))}) for end, other in (("source", "target"), ("target", "source"))]
+    )
+    held = pa.array([body.entity_id, *body.shown], pa.string())
+    fresh = ends.filter(compute("invert", _in(ends.column("id"), held))).group_by("id").aggregate([("id", "count")])
+    joined = take_matching(nodes, key_of(nodes, [_ENTITY_ID_COL]), fresh, key_of(fresh, ["id"])).column("id_count")
+    near = nodes.append_column("links", joined).filter(compute("is_valid", joined))
+    ranked = near.sort_by([("links", "descending"), (_ENTITY_MENTIONS_COL, "descending"), (_ENTITY_ID_COL, "ascending")])
+    chosen = ranked.slice(0, body.limit).drop_columns(["links"])
+    if near.num_rows > chosen.num_rows:
+        cut("neighbours one expansion adds", f"{body.limit:,} of {near.num_rows:,}")
+    added = chosen.column(_ENTITY_ID_COL).combine_chunks()
+    kept = compute("unique", pa.concat_arrays([added.cast(pa.string()), held])).cast(ids.type)
+    edges = _edges_among(rels, kept, touching=added)
+    return arrow_answer(part(_graph_nodes(chosen), "nodes", built=True, more=near.num_rows - chosen.num_rows), part(edges, "edges"), headers=dict(UNKEPT))
+
+
+@router.get("/paths", dependencies=[READS_DATASET])
+async def paths_between(
+    request: Request,
+    caller: CallerDep,
+    state: StateDep,
+    slots: DerivedSlotsDep,
+    start: Annotated[str, Query(alias="from", max_length=64)],
+    end: Annotated[str, Query(alias="to", max_length=64)],
+    dataset: DatasetParam = None,
+    at: AtParam = None,
+    if_none_match: IfNoneMatch = None,
+) -> Response:
+    """The shortest paths between two entities, their relationships walked either way (`viewer.services.graph_paths`): three
+    Arrow parts, ``nodes`` and ``edges`` (the entities on them and every relationship among those, as the subgraph's) and
+    ``paths`` (``path``, ``step``, ``id``); on the first, how many ``steps`` each takes (null where none joins the two
+    within ``most_steps``), how many there are in all (``total``) and why the search stopped short (``cut``).
+
+    Found in one of the viewer's derived build slots, kept and tagged by the tables read; a search its deadline stopped is
+    answered and not kept, and one nobody waits for stops at its next step. 404 for an id that names no entity; 422 for one
+    entity given twice.
+    """
+    if start == end:
+        raise UnprocessableError("a path is between two entities; from and to name the same one")
+    engine = await run_in_threadpool(lambda: _resources(state, dataset_handle(state, dataset, caller, at=at), slots))
+    if engine is None:
+        return _not_built("nodes", "edges", "paths")
+    asked(f"the shortest paths from the entity {start} to {end}, at most {STEPS} steps")
+    key, unchanged = engine.door(if_none_match, "paths", start, end)
+    if unchanged is not None:
+        return unchanged
+    res = engine.res
+
+    def answer(found: Paths, stopped: str | None = None) -> bytes:
+        entities = res.nodes.take(pa.array(sorted({n for route in found.routes for n in route}), pa.int64()))
+        ids = res.nodes.column(_ENTITY_ID_COL)
+        return arrow_body(
+            part(_graph_nodes(entities), "nodes", built=True, steps=found.steps, total=found.total, most_steps=STEPS, **_short_of_all(stopped)),
+            part(_edges_among(res.rels, entities.column(_ENTITY_ID_COL).combine_chunks()), "edges"),
+            part(paths_table(found, lambda numbers: ids.take(pa.array(numbers, pa.int64())).combine_chunks()), "paths"),
         )
-    )
-    # Dedupe undirected: collapse both per-mention repeats AND a reversed pair, so an edge never renders twice in the
-    # force layout; the first in the relationships' order is kept.
-    src, tgt = among.column("source"), among.column("target")
-    first = compute("less_equal", src, tgt)
-    pair = compute("binary_join_element_wise", compute("if_else", first, src, tgt), compute("if_else", first, tgt, src), "\x1f")
-    indexed = pa.table({"pair": pair, "i": pa.array(range(among.num_rows), pa.int64())})
-    pairs = indexed.group_by("pair", use_threads=False).aggregate([("i", "min"), ("i", "count")]).sort_by("i_min")
-    picked = among.take(pairs.column("i_min")) if among.num_rows else among
 
-    def words(name: str) -> pa.Array | pa.ChunkedArray:
-        """The edges' text in ``name``, empty where the relationships hold none."""
-        return pc.fill_null(picked.column(name).cast(pa.string()), "") if name in picked.column_names else pa.array([""] * picked.num_rows, pa.string())
+    def build(stop: threading.Event) -> bytes:
+        within = budget(stop)
+        ids = pc.SetLookupOptions(value_set=res.nodes.column(_ENTITY_ID_COL).combine_chunks())
 
-    edges = pa.table(
-        {
-            "source": picked.column("source"),
-            "target": picked.column("target"),
-            "description": words("description"),
-            "type": words("type"),
-            "weight": pairs.column("i_count").cast(pa.float64()),
-        }
-    )
-    graph_nodes = chosen.rename_columns(["id", "name", "type", "mentions", "videos"])
-    return arrow_answer(part(graph_nodes, "nodes", built=True), part(edges, "edges"), headers=key.headers)
+        def numbered(values: pa.ChunkedArray | pa.Array) -> np.ndarray:
+            return pc.fill_null(compute("index_in", values, options=ids), -1).to_numpy(zero_copy_only=False).astype(np.int64)
+
+        ends = numbered(pa.array([start, end], res.nodes.schema.field(_ENTITY_ID_COL).type))
+        for entity_id, number in zip((start, end), ends, strict=True):
+            if number < 0:
+                raise NotFoundError(f"the graph holds no entity {entity_id!r}")
+        found = shortest_paths(numbered(res.rels.column("source")), numbered(res.rels.column("target")), res.nodes.num_rows, int(ends[0]), int(ends[1]), within)
+        return answer(found)
+
+    try:
+        body = await state.answers.get_or_build_async(key, build, len, gone=request.is_disconnected, start=lambda: slots.acquire().release)
+    except PathsStoppedError:
+        cut("deadline of a graph query", f"{QUERY_SECONDS:g} s")
+        return tagged(answer(Paths(), _STOPPED.format(seconds=QUERY_SECONDS)), None)
+    except Abandoned as exc:
+        raise ServiceUnavailableError("these paths were being searched for a caller who left; ask again", headers={"Retry-After": "1"}) from exc
+    return tagged(body, key)
+
+
+class _Clips:
+    """The graph's clips a selection is looked for by, and which of them a row of the dataset is.
+
+    A clip is the row of its document whose words it holds, whole or as the start of them: a graph's writer may keep only
+    the first few hundred characters. In a timed dataset it is the one that also starts when the clip does, so two rows
+    that say the same are told apart; elsewhere a clip shorter than :data:`CUT_CHARS` is no cut one, and must say it all.
+    """
+
+    #: The shortest text taken for the start of a longer one where no time tells which.
+    CUT_CHARS: Final = 100
+
+    def __init__(self, clips: list[dict[str, Any]], *, timed: bool) -> None:
+        self.documents = list(dict.fromkeys(clip["doc"] for clip in clips))
+        self._timed = timed
+        self._of: dict[str, list[tuple[int, str, float]]] = {}
+        for place, clip in enumerate(clips):
+            self._of.setdefault(str(clip["doc"]), []).append((place, clip["text"] or "", clip["start"] or 0.0))
+
+    def said_by(self, doc: object, text: str, start: float | None) -> list[int]:
+        """The places of the clips the row of ``doc`` saying ``text`` (at ``start``) is."""
+        return [
+            place
+            for place, words, at in self._of.get(str(doc), ())
+            if (self._timed and start is not None and abs(at - start) < _SAME_MOMENT and text.startswith(words))
+            or (not self._timed and (words == text or (len(words) >= self.CUT_CHARS and text.startswith(words))))
+        ]
+
+
+class RowsRequest(BaseModel):
+    """The entities a selection of the graph holds."""
+
+    entity_ids: list[str] = Field(min_length=1, max_length=MOST_SHOWN)
+
+
+@router.post("/rows", dependencies=[READS_DATASET])
+def rows_of(caller: CallerDep, body: RowsRequest, state: StateDep, slots: DerivedSlotsDep, dataset: DatasetParam = None, at: AtParam = None) -> Response:
+    """The dataset's own rows a selection of entities is mentioned in, by their ``_rowid``, for the panels to list, light and
+    send: one Arrow IPC stream, by document and in the order the clips run, ``clips`` (how many clips mention them) and
+    ``cut`` (why not every one was looked for) in the metadata.
+
+    A clip of the graph names its document and holds its words, and no key of the row it was made from, so a clip is the
+    row of its document that says the same (:class:`_Clips`). At most :data:`MOST_CLIPS` clips are looked for, and the
+    documents' rows are read until :data:`QUERY_SECONDS`.
+    """
+    handle = dataset_handle(state, dataset, caller, at=at)
+    engine = _resources(state, handle, slots)
+    empty = pa.table({"_rowid": pa.array([], pa.int64())})
+    if engine is None:
+        return arrow_answer(with_metadata(empty, built=False), headers=dict(UNKEPT))
+    declared = handle.declared
+    words = declared.display.body
+    if declared.search is None or words is None:
+        why = "the dataset names no text of its rows a clip could be found by"
+        return arrow_answer(with_metadata(empty, built=True, clips=0, cut=why), headers=dict(UNKEPT))
+    asked(f"the rows that mention {f'the entity {body.entity_ids[0]}' if len(body.entity_ids) == 1 else f'any of {len(body.entity_ids):,} entities'}")
+    within = _Deadline.starting()
+    match = "MATCH (e:Entity)-[:MENTIONS]->(c:Chunk) WHERE e.entity_id IN $ids"
+    named: dict[str, Any] = {"ids": body.entity_ids}
+    try:
+        total = int(engine.res.engine.execute(f"{match} RETURN count(DISTINCT c.chunk_id) AS n", named, timeout=within.left()).column("n")[0].as_py())
+        clips = engine.res.engine.execute(
+            f"{match} RETURN DISTINCT c.chunk_id AS chunk, c.doc_id AS doc, c.start_s AS start, c.text AS text ORDER BY doc, start, chunk LIMIT {MOST_CLIPS}",
+            named,
+            timeout=within.left(),
+        )
+    except TimeoutError:
+        cut("deadline of a graph query", f"{QUERY_SECONDS:g} s")
+        return arrow_answer(with_metadata(empty, built=True, clips=0, cut=_STOPPED.format(seconds=QUERY_SECONDS)), headers=dict(UNKEPT))
+    left_out = None
+    if total > clips.num_rows:
+        left_out = f"the first {MOST_CLIPS:,} of {total:,} clips are looked for"
+        cut("clips a selection is looked for by", f"{MOST_CLIPS:,} of {total:,}")
+    ds, key = handle.dataset(declared.search.row_table), declared.identity.doc_key
+    time_column = declared.time.start if declared.time is not None and declared.time.start in ds.schema.names else None
+    wanted = _Clips(clips.to_pylist(), timed=time_column is not None)
+    #: Each row that is one of the clips, by where the first of those stands.
+    found: dict[int, int] = {}
+    matched: set[int] = set()
+    columns = [key, words, *([time_column] if time_column is not None else [])]
+    in_them = or_(*(eq(key, doc) for doc in wanted.documents)) if clips.num_rows else None
+    for batch in scan_batches(ds, columns=columns, filter=in_them, with_row_id=True, **SCAN_OPTIONS) if in_them is not None else ():
+        starts = batch.column(time_column).to_pylist() if time_column is not None else [None] * batch.num_rows
+        for rowid, doc, text, start in zip(*(batch.column(name).to_pylist() for name in ("_rowid", key, words)), starts, strict=True):
+            if places := wanted.said_by(doc, text or "", start):
+                found[rowid] = places[0]
+                matched.update(places)
+        if within.left() == 0:
+            left_out = f"the documents' rows were read until {QUERY_SECONDS:g} s"
+            cut("deadline of a graph query", f"{QUERY_SECONDS:g} s")
+            break
+    if left_out is None and (unsaid := clips.num_rows - len(matched)):
+        left_out = f"no row of the dataset holds the words of {unsaid:,} of the {clips.num_rows:,} clips"
+    rows = pa.table({"_rowid": pa.array(sorted(found, key=lambda rowid: (found[rowid], rowid)), pa.int64())})
+    return arrow_answer(with_metadata(rows, built=True, clips=total, **_short_of_all(left_out)), headers=dict(UNKEPT))

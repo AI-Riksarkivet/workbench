@@ -384,13 +384,27 @@ Common rules:
 | `GET /api/graph/search` | one stream of matches (`entity_id`, `name`, `entity_type`, `mention_count`, `videos`); `built` |
 | `GET /api/graph/entity/{id}` | four parts: `entity` (the entities table's row; none for an unknown id), `clips` (`chunk_id`, `doc_id`, `title`, `start`, `end`, `text`), `neighbors` (`entity_id`, `name`, `entity_type`, `description`, `direction`) and `cooccur` (`entity_id`, `name`, `shared`), each as the Cypher engine answered over the tables within one deadline (`QUERY_SECONDS`); `built`, and `cut` on `entity` when the deadline stopped them, the parts it did not reach answered with no rows and the answer not tagged |
 | `POST /api/graph/cypher` | one stream, the engine's answer as it is; `built` and `error` in the metadata (an invalid query, a write, a query past its deadline: no columns) |
+| `POST /api/graph/neighbours` | an entity (`entity_id`) and those drawn (`shown`, at most 5,000): two parts as the subgraph's, `nodes` (its neighbours not drawn, at most 100, those with the most relationships to it first, then the most mentioned) and `edges` (theirs to it, to each other and to those drawn); `more` on `nodes`, how many further neighbours it has. Never kept |
+| `GET /api/graph/paths` (`from`, `to`) | three parts, `nodes` and `edges` (the entities on the paths and every relationship among them, as the subgraph's) and `paths` (`path`, `step`, `int32`; `id`), at most 25, the most related first; on `nodes`, `steps` (null: none within `most_steps`, 6), `total` (how many there are in all) and, only where it stopped short, `cut` (a text: why the search stopped, the answer then neither kept nor tagged). § Paths below |
+| `POST /api/graph/rows` | the entities of a selection (`entity_ids`): one stream, `_rowid`, the dataset's rows the clips that mention any of them are, at most 1,000 clips looked for; `clips` and `cut` in the metadata. A clip names its document and holds its words but no key of its row, so it is the row of its document that starts when it does and holds its words (the graph may keep only their start), or in a dataset with no time the one that says the same; `cut`, a text there only where something was left out, says how many clips no row says. Never kept |
 | `GET /api/datasets/{id}/tables/{t}/graph` | two parts, `nodes` (`id`, `name`, `type`, `mentions`, `rows`, `first`, `labelled_by`) and `edges` (`source`, `target`, `description`, and `weight`, `float64`, what the edge was ranked by); `diagnostics` (JSON) on `nodes` |
+| `POST /api/datasets/{id}/tables/{t}/graph/neighbours`, `GET …/graph/paths` (`start`, `end`) | the same two of a set-up graph, its nodes and edges as that graph's own, found in the read it is drawn from (not in the nodes and edges it was cut to); the read's `extent` on `nodes` |
 
 Unchanged, because each is a control answer or already Arrow from its table: the atlas's points and status, a dataset's
 schema (`GET /api/datasets/{id}/schema`, §6), a plain table's atlas, profile and checks, the derived tree and topics (a hierarchy, not rows), a chunk's alignments (one cell's
 word timings), and a task's labels. Two answers are computed rather than read, and their columns are typed as the panel
 reads them: a plain table's graph (its nodes are keys the builder makes, `i:1` and `s:1`, with counts over a sample) and
 the waveform.
+
+**Paths.** `viewer.services.graph_paths` finds the shortest paths between two nodes for the knowledge graph and a set-up
+graph alike, in lance-csr with the two ends as bound parameters. lance-csr 0.20.0 walks a path over one relationship type
+and integer keys alone ("shortestPath over the non-integer key …; it needs integer node keys"), so the nodes are numbered
+and an engine is made for the ask, over each pair of nodes once. It counts the paths, then reads at most 2,000 of them and
+answers the 25 whose pairs hold the most relationships. It runs in a derived build slot, its deadline the other derived
+reads', and stops between its queries once nobody waits. Measured 2026-12-22 (aarch64): the demo's 3,000 entities 7 to
+16 ms; 400,000 nodes and 600,000 pairs 34 to 178 ms; 2,000 nodes and 700,000 pairs 43 to 201 ms; the engine 0.1 to 0.7 s
+to build, at most +57 MiB. A set-up table of 1,000,000 rows and 300,000 nodes: its read 0.4 to 0.6 s, its paths about
+0.3 s and an expansion 0.2 s, +278 MiB at the most, inside the slot's 352 MiB; so a plain table's graph offers both.
 
 The browser decodes each answer with arrow-js (`@workbench/explorer-api`'s `arrow.ts`). A panel reads columns; a panel
 that lists rows as DOM builds an object for each row it shows, from the columns it shows. A cell becomes plain

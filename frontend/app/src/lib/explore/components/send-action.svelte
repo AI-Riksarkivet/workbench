@@ -34,7 +34,7 @@
 		total: number;
 		/** Where the items come from; null where the rows have no identity a task can name (a plain table). */
 		from: SendSource | null;
-		origin: 'search' | 'atlas' | 'rows' | 'neighbours';
+		origin: 'search' | 'atlas' | 'graph' | 'rows' | 'neighbours';
 		/** Why there is nothing to send while nothing is listed or selected; a plain table's rows say `UNDESCRIBED`. */
 		empty?: string;
 		/** Why the items cannot be sent yet: what they are is still being read. */

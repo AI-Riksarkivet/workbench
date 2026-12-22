@@ -41,12 +41,11 @@
 	const view = activeView();
 	const maximized = $derived(dockControl.maximized === 'atlas');
 
-	// The search's hits dim the map's other points: the map's filter follows the results, once the map
-	// has indexed its points (a search run before the points arrived is applied when they do).
+	// The results' hits dim the map's other points: the map's filter follows the results. Hits listed before the points
+	// arrived are kept by the filter, which projects them again as each chunk is keyed (`resetForSpace`).
 	$effect(() => {
 		const hits = explore.hits;
-		const indexed = !crossFilter.keyToIndex.empty;
-		if (!explore.browsing && hits.length > 0 && indexed) crossFilter.setFilteredFromHits(hits);
+		if (!explore.browsing && hits.length > 0) crossFilter.setFilteredFromHits(hits);
 		else crossFilter.clearFilter();
 	});
 

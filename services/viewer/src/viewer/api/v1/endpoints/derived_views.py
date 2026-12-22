@@ -28,6 +28,7 @@ from typing import Annotated
 import lance
 import numpy as np
 import pyarrow as pa
+import pyarrow.compute as pc
 from fastapi import APIRouter, Path, Query, Request, Response
 from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
@@ -39,12 +40,15 @@ from viewer.api.v1.endpoints.signed_media import media_links
 from viewer.core.config import ViewerSettings
 from viewer.services import signed_media
 from viewer.services.derived_views import (
+    DEADLINE_SECONDS,
     PROFILE_ROWS,
     Abandoned,
     AtlasSpec,
     Budget,
     DerivedTree,
+    GraphGrowth,
     GraphNodeQuery,
+    GraphPathQuery,
     GraphSpec,
     Picks,
     ReadExtent,
@@ -54,10 +58,14 @@ from viewer.services.derived_views import (
     build_atlas,
     build_graph,
     build_tree,
+    graph_between,
     graph_body,
     graph_kept,
     graph_members,
+    graph_on,
     graph_unkept,
+    grow_graph,
+    grown_body,
     name_graph,
     name_tree,
     profile_table,
@@ -65,6 +73,7 @@ from viewer.services.derived_views import (
     tree_json,
     tree_members,
 )
+from viewer.services.graph_paths import STEPS, Paths, PathsStoppedError, paths_table, shortest_paths
 from viewer.services.plain_rows import ColumnView, columns_of, page_of_rowids
 from viewer.services.signed_media import SignedBlob
 from viewer.services.spectrogram import coarse_tile, finer_tile, kept_coarse, plan_table
@@ -73,7 +82,7 @@ from workbench.arrow_answers import arrow_answer, arrow_body
 from workbench.arrow_ipc import decode_arrow_body
 from workbench.build_slots import BuildSlots
 from workbench.derived_media import DERIVE_LINK_SECONDS, MAX_SPECTRUM_LEVELS, MAX_TILE, TILE_COLUMNS, level_columns
-from workbench.exceptions import NotFoundError, ServiceUnavailableError
+from workbench.exceptions import NotFoundError, ServiceUnavailableError, UnprocessableError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.answers import AnswerKey, TableRead, dataset_of, declared_digest, not_modified, request_digest, tagged
 from workbench.lancekit.blob_reads import open_blob
@@ -81,7 +90,7 @@ from workbench.lancekit.blobs import is_blob_field
 from workbench.lancekit.introspect import TableAt, TableInfo
 from workbench.lancekit.keys import validate_doc_key
 from workbench.lancekit.predicate import eq
-from workbench.lancekit.read_at import AtParam
+from workbench.lancekit.read_at import AtParam, VersionAt
 from workbench.lancekit.read_summary import asked, scan
 from workbench.lancekit.registry import PinnedHandle
 from workbench.media.deps import StateDep
@@ -190,6 +199,11 @@ def _picks_in_words(spec: BaseModel) -> str:
     return ", ".join(f"{role} from {column}" for role, column in roles.items())
 
 
+def _name(key: str) -> str:
+    """The value a graph node's typed key holds (``s:Uppsala``)."""
+    return key.partition(":")[2]
+
+
 async def _page(opened: _Opened, body: bytes, offset: int, limit: int, key: AnswerKey) -> Response:
     """One page of a node's rows: one Arrow IPC stream as the plain rows' (`plain_rows.page_of_rowids`), the read they
     were decided over as the page's ``extent``, tagged by ``key``."""
@@ -276,23 +290,82 @@ async def table_graph_check(
     return _json(await _answer(request, state, opened, "graph-check", spec.structure_key(), check, slots=None), key)
 
 
+@router.post("/{dataset_id}/tables/{table}/graph/neighbours", dependencies=[READS_DATASET])
+async def table_graph_neighbours(
+    request: Request,
+    caller: CallerDep,
+    state: StateDep,
+    settings: SettingsDep,
+    dataset_id: str,
+    table: TableParam,
+    growth: GraphGrowth,
+    version: Annotated[VersionAt | None, Query()] = None,
+) -> Response:
+    """The neighbours of one of the graph's nodes that are not drawn yet (`derived_views.grow_graph`), for a graph grown in
+    place: two Arrow parts as the graph's, ``more`` (how many further neighbours it has) and the read's ``extent`` on the
+    first. Read again from the table, in one of the build slots, and stopped when the caller leaves."""
+    asked(f"the neighbours of the node {_name(growth.key)}, the {growth.limit:,} heaviest not drawn yet", _picks_in_words(growth.spec()))
+    opened = await _open(state, caller, dataset_id, table, version)
+
+    def grown(ds: lance.LanceDataset, columns: list[ColumnView], within: Budget) -> bytes:
+        found, more = grow_graph(ds, columns, growth.spec(), growth, within=within)
+        return grown_body(found, more=more)
+
+    picks = f"{growth.spec().cache_key()}\x00{growth.model_dump_json(include={'key', 'shown', 'limit'})}"
+    return tagged(await _answer(request, state, opened, "graph-neighbours", picks, grown, slots=await derived_slots(state, settings)), None)
+
+
+@router.get("/{dataset_id}/tables/{table}/graph/paths", dependencies=[READS_DATASET])
+async def table_graph_paths(
+    request: Request, caller: CallerDep, state: StateDep, settings: SettingsDep, dataset_id: str, table: TableParam, query: Annotated[GraphPathQuery, Query()]
+) -> Response:
+    """The shortest paths between two of the graph's nodes, its edges walked either way (`viewer.services.graph_paths`), in
+    the read the graph was drawn from: the knowledge graph's paths' three Arrow parts (`viewer.api.v1.endpoints.graph`)."""
+    if query.start == query.end:
+        raise UnprocessableError("a path is between two nodes; start and end name the same one")
+    asked(f"the shortest paths from {_name(query.start)} to {_name(query.end)}, at most {STEPS} steps", _picks_in_words(query.spec()))
+    opened = await _open(state, caller, dataset_id, table, query.version)
+    spec = query.spec()
+    picks = f"{spec.cache_key()}\x00{query.start}\x00{query.end}"
+    if (unchanged := _unchanged(request, key := _key(opened, "graph-paths", picks))) is not None:
+        return unchanged
+
+    def searched(ds: lance.LanceDataset, columns: list[ColumnView], within: Budget) -> bytes:
+        joined, keys, source, target = graph_between(ds, columns, spec, within=within)
+        ends = [pc.index(keys, end).as_py() for end in (query.start, query.end)]
+        # A node whose rows all lack an end is in no edge, so no path reaches it.
+        found = Paths() if min(ends) < 0 else shortest_paths(source, target, len(keys), ends[0], ends[1], within)
+        on = keys.take(pa.array(sorted({n for route in found.routes for n in route}), pa.int64()))
+        part_of = graph_on(ds, columns, spec, joined, on)
+        paths = paths_table(found, lambda numbers: keys.take(pa.array(numbers, pa.int64())))
+        return grown_body(part_of, paths, steps=found.steps, total=found.total, most_steps=STEPS)
+
+    try:
+        body = await _answer(request, state, opened, "graph-paths", picks, searched, slots=await derived_slots(state, settings))
+    except PathsStoppedError as exc:
+        raise ServiceUnavailableError(f"the search for paths stopped at its deadline of {DEADLINE_SECONDS:g} s") from exc
+    return tagged(body, key)
+
+
 @router.get("/{dataset_id}/tables/{table}/graph/rows", dependencies=[READS_DATASET])
 async def table_graph_rows(
     request: Request, caller: CallerDep, state: StateDep, settings: SettingsDep, dataset_id: str, table: TableParam, query: Annotated[GraphNodeQuery, Query()]
 ) -> Response:
-    """One page of the rows that name the graph's node ``key`` (as its from or to, or its id or points-to), in the read
-    the graph was drawn from: the rows the node's count counted, as the plain rows' Arrow answer."""
-    asked(f"rows naming the node {query.key.partition(':')[2]}", f"rows {query.offset + 1:,} to {query.offset + query.limit:,}")
+    """One page of the rows that name the graph's node ``key``, or any of several (as its from or to, or its id or points-to), in the read
+    the graph was drawn from: the rows a node's count counted, as the plain rows' Arrow answer."""
+    named = f"the node {_name(query.key[0])}" if len(query.key) == 1 else f"any of {len(query.key):,} nodes"
+    asked(f"rows naming {named}", f"rows {query.offset + 1:,} to {query.offset + query.limit:,}")
     opened = await _open(state, caller, dataset_id, table, query.version)
     spec = GraphSpec.model_validate(query.model_dump(exclude={"key", "offset", "limit"}))
-    page_key = _key(opened, "graph-rows-page", f"{spec.structure_key()}\x00{query.key}\x00{query.offset}\x00{query.limit}")
+    keys = "\x00".join(sorted(set(query.key)))
+    page_key = _key(opened, "graph-rows-page", f"{spec.structure_key()}\x00{keys}\x00{query.offset}\x00{query.limit}")
     if (unchanged := _unchanged(request, page_key)) is not None:
         return unchanged
 
     def members(ds: lance.LanceDataset, columns: list[ColumnView], within: Budget) -> bytes:
         return _members(*graph_members(ds, columns, spec, query.key, within=within))
 
-    body = await _answer(request, state, opened, "graph-rows", f"{spec.structure_key()}\x00{query.key}", members, slots=await derived_slots(state, settings))
+    body = await _answer(request, state, opened, "graph-rows", f"{spec.structure_key()}\x00{keys}", members, slots=await derived_slots(state, settings))
     return await _page(opened, body, query.offset, query.limit, page_key)
 
 

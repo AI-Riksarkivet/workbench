@@ -44,6 +44,24 @@ describe('what a graph draws lit and what it dims', () => {
 	});
 });
 
+describe('a path followed', () => {
+	it('is lit in its order and the rest dimmed, the keyboard’s node marked beside it, until a node is pointed at', () => {
+		const along = [2, 1, 0];
+		const look = lookOf(adjacency, { ...none, selected: 3, along, cursor: 4 });
+
+		expect([...look.nodes]).toEqual([
+			NODE.selected,
+			NODE.normal,
+			NODE.selected,
+			NODE.dimmed,
+			NODE.hovered,
+		]);
+		expect([...look.edges]).toEqual([EDGE.lit, EDGE.lit, EDGE.dimmed]);
+		expect(look.named).toEqual([2, 1, 0, 4]);
+		expect(lookOf(adjacency, { ...none, along, hover: 3 }).nodes[0]).toBe(NODE.dimmed);
+	});
+});
+
 describe('a type isolated around a selection', () => {
 	it('names and lights only the selection’s neighbours of that type, and every neighbour of a hovered node', () => {
 		const shown = Uint8Array.from([1, 0, 0, 0, 0]);

@@ -19,6 +19,8 @@ import type { TableAt } from '#lib/api/reading.ts';
 import type { RowFilter } from '#lib/api/row-filters.ts';
 
 const PAGE_ROWS = 50;
+/** The most nodes one listing of rows names, as the viewer bounds it. */
+const MOST_KEYS = 100;
 
 const FIRST_PAGE: RowsQuery = {
 	offset: 0,
@@ -209,6 +211,28 @@ class PlainTable {
 
 	edit(panel: SetupPanel, open = true): void {
 		this.editing = { ...this.editing, [panel]: open };
+	}
+
+	/** The node a link or a saved view names, for its rows to be listed again: none for a selection of several, which is
+	 *  the graph's steps' and not an address's. */
+	get linked(): LinkedNode | null {
+		const { node } = this;
+		if (node === null || (node.of === 'graph' && node.with !== undefined)) return null;
+		return { of: node.of, id: node.key };
+	}
+
+	/** List the rows naming any of the graph's nodes `keys` in the Rows panel, called `name`: a path's, or those an
+	 *  expansion added. */
+	pickNodes(keys: readonly string[], name: string): void {
+		const [key, ...rest] = keys.slice(0, MOST_KEYS);
+		const pick = key === undefined ? null : nodePick(this.setups, { of: 'graph', id: key });
+		if (pick?.of !== 'graph') return;
+		const listed =
+			keys.length > MOST_KEYS
+				? `the first ${MOST_KEYS} of the ${keys.length} nodes of ${name}`
+				: name;
+		this.node = { ...pick, with: rest, name: listed };
+		this.rows = { ...FIRST_PAGE };
 	}
 
 	/** List the rows the node keyed `id` stands for in the Rows panel, in its panel's set-up. */

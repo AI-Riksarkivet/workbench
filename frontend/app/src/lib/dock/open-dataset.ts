@@ -79,7 +79,7 @@ export function followDatasetLink(opened: OpenedDataset, link: DockLink): void {
 	if (plain.facts?.id !== opened.id) return;
 	// The link the page holds already (a page mounted again on newer versions follows its own address once more) moves
 	// nothing: the rows' page, sort and open row the reader has are kept.
-	const node = plain.node === null ? null : { of: plain.node.of, id: plain.node.key };
+	const node = plain.linked;
 	const held =
 		JSON.stringify(link.setups) === JSON.stringify(plain.setups) &&
 		JSON.stringify(link.node) === JSON.stringify(node) &&

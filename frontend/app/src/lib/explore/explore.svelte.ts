@@ -42,6 +42,22 @@ export type ResultsLayout = 'list' | 'grid' | 'table';
 const failureOf = (e: unknown): string =>
 	e instanceof ApiError ? e.detail : e instanceof Error ? e.message : 'unknown error';
 
+/** What the results list in place of a search ({@link Explore.mapSelection}). */
+interface Selection {
+	of: 'atlas' | 'graph';
+	points: number;
+	what: string;
+	/** Why not every row of it was looked for, where that is so. */
+	cut: string | null;
+}
+
+/** A selection's rows by their row ids, why some may be missing, and what it is called where only the read tells. */
+interface Selected {
+	rowids: readonly number[];
+	cut: string | null;
+	what?: string;
+}
+
 class Explore {
 	/** The dataset being explored. */
 	dataset = $state<string | null>(null);
@@ -80,10 +96,11 @@ class Explore {
 
 	layout = $state<ResultsLayout>('list');
 	docsPage = $state(1);
-	/** The atlas selection shown as the results instead of a search: how many points it holds. The rows
+	/** A selection shown as the results instead of a search: the atlas's, by how many points it holds, or the graph's
+	 *  (`what` names it: an entity, a path's two ends, an expansion's), by how many rows its entities are mentioned in. The rows
 	 *  listed are its first {@link MAP_ROWS_MAX}, the most the viewer answers for one selection. */
-	mapSelection = $state<{ points: number } | null>(null);
-	#mapRowids: number[] = [];
+	mapSelection = $state<Selection | null>(null);
+	#select: () => Promise<Selected> = async () => ({ rowids: [], cut: null });
 	/** The row a link opened, opened again once the search the link names has answered (`seq`, the search
 	 *  it waits for): the search's own hit for it where it is among them (with its text and score), else
 	 *  `fallback`, built from its key. Any later search or browse supersedes it. */
@@ -276,10 +293,18 @@ class Explore {
 
 	/** Show the rows of an atlas selection as the results, by the points' stable row ids (`points` is the
 	 *  selection's whole size, of which the viewer answers the first {@link MAP_ROWS_MAX}). */
-	async showMapSelection(rowids: number[], points: number): Promise<void> {
+	showMapSelection(rowids: number[], points: number): Promise<void> {
+		return this.showSelection({ of: 'atlas', points }, async () => ({ rowids, cut: null }));
+	}
+
+	/** Show a selection's rows as the results: `select` answers their row ids, asked again when the reader tries again. */
+	async showSelection(
+		selection: { of: 'atlas'; points: number } | { of: 'graph'; what: string },
+		select: () => Promise<Selected>,
+	): Promise<void> {
 		const seq = this.#next();
-		this.mapSelection = { points };
-		this.#mapRowids = rowids;
+		this.mapSelection = { points: 0, what: '', cut: null, ...selection };
+		this.#select = select;
 		// The search's hits are not the selection's: nothing is listed, and nothing can be sent, until its rows answer.
 		this.hits = Rows.empty();
 		this.hitsMs = null;
@@ -288,15 +313,28 @@ class Explore {
 		this.error = null;
 		this.failure = null;
 		try {
-			const { value: rows, ms } = await timed(() => atlasRows(rowids.slice(0, MAP_ROWS_MAX)));
+			let found: Selected = { rowids: [], cut: null };
+			const { value: rows, ms } = await timed(async () => {
+				found = await select();
+				const { rowids } = found;
+				return rowids.length === 0 ? Rows.empty() : atlasRows(rowids.slice(0, MAP_ROWS_MAX));
+			});
 			if (seq !== this.#seq) return;
+			if (selection.of === 'graph')
+				this.mapSelection = {
+					points: found.rowids.length,
+					what: found.what ?? selection.what,
+					of: 'graph',
+					cut: found.cut,
+				};
 			this.hits = rows;
 			this.hitsMs = ms;
-			this.active = null;
+			this.active = this.#takeLinked(rows);
 			this.allLoaded = true;
 		} catch (e) {
 			if (seq !== this.#seq) return;
 			this.hits = Rows.empty();
+			this.active = this.#takeLinked(Rows.empty());
 			this.error = failureOf(e);
 			this.failure = e;
 		} finally {
@@ -313,7 +351,8 @@ class Explore {
 	 *  never rejects: a failure is the panel's to say, from the search's `error` or the browse read's own. */
 	async refresh(): Promise<void> {
 		if (this.mapSelection !== null) {
-			await this.showMapSelection(this.#mapRowids, this.mapSelection.points);
+			const { of, points, what } = this.mapSelection;
+			await this.showSelection(of === 'atlas' ? { of, points } : { of, what }, this.#select);
 			return;
 		}
 		if (this.browsing) {

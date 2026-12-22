@@ -1,6 +1,6 @@
 /**
  * A dataset's dock opened on what its link says (`#lib/dock/link.ts`): the search and the topic, the row opened and
- * the graph's entity. The panels the link names are the page's to bring in front, over the layout it restores: the
+ * the graph's entity, whose rows are listed where the link names no search. The panels the link names are the page's to bring in front, over the layout it restores: the
  * link is answered for that.
  *
  * Two halves, so a load stays pure: `linkFor` reads the link and says what of it this dataset cannot use, touching no
@@ -55,7 +55,7 @@ export function linkFor(
 
 /** Make the explorer, the graph and the atlas follow `link` (as `linkFor` read it), on the dataset `view` shows. */
 export function applyLink(view: LinkedView, link: DockLink): void {
-	graphExplorer.open(view.id, link.entity);
+	const entity = graphExplorer.open(view.id, link.entity) ? link.entity : null;
 	crossFilter.setPictures(view.id, link.thumbs);
 	crossFilter.picturePlacement = link.placement;
 	if (link.q || link.topic) {
@@ -67,7 +67,7 @@ export function applyLink(view: LinkedView, link: DockLink): void {
 			topic: link.topic ?? undefined,
 			...(mode ? { mode: mode as SearchMode } : {}),
 		});
-	}
+	} else if (entity !== null) graphExplorer.listEntity(entity);
 	if (link.row !== null) explore.openLinked(link.row, link.t);
 	else if (link.doc !== null)
 		explore.active = explore.playerRow(link.doc, link.t ?? 0, link.t ?? 0);

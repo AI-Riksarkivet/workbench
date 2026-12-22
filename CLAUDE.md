@@ -605,14 +605,20 @@ Two language-pure planes, as in rask; never blur them.
     applying it (Share a link, Make default and Delete; Copy link and Stop sharing on a shared one), Delete and Stop
     sharing after a yes in an alert dialog, a link shown and copied in a popover on the picker, what an act did said beside
     it, and only a refusal, or what a view or a link could not bring back, in a line above the dock;
-    `#lib/dock/views.svelte.ts`) are the arrangement, a plain table's set-ups and the search, filters or node its rows listed,
+    `#lib/dock/views.svelte.ts`) are the arrangement, a plain table's set-ups and the search, filters, node or graph's entity its rows listed,
     several per dataset, one of which may be its default, which it opens with when no link says otherwise. A view is kept
     in its owner's browser until they share it (ADR 0022): the annotator's `/views` doors keep a copy and give it a link,
     `/datasets/<id>?view=<view_id>`, which opens as a read of the dataset under the reader's own rights (the link grants
     nothing), applied through the same checks as a stored view, saying by name a table or column it names that is gone
-    (`#lib/dock/view-fit.ts`); the owner's shared views are listed to them alone, in any browser, until they stop sharing. The panels share one selection (`explore`, the atlas's `crossFilter`, `#lib/graph/graph-explorer.svelte.ts`):
-    a topic chosen in the tree is the search's `topic=`, an entity picked in the graph searches for its name, and the
-    Atlas lights up the results. With "Show pictures" on (`thumbs=1` in the address and in a saved view), the atlas
+    (`#lib/dock/view-fit.ts`); the owner's shared views are listed to them alone, in any browser, until they stop sharing. A graph drawn, stamped or set up, is worked in place (`#lib/graph/graph-steps.svelte.ts`, `GraphCanvas.svelte`): a node
+    expanded (a double click, E or its menu) adds its neighbours, at most 100, the heaviest first, moving nothing, and
+    collapsed takes them away; the graph is narrowed to a node and its neighbours; the shortest paths between two nodes
+    are found (at most 6 steps and 25 paths, `viewer.services.graph_paths`) and one followed; each is undone and
+    nothing is written. Its nodes are a listbox worked by the keys of `#lib/graph/graph-keys.ts`, and what a step shows can be the rows listed.
+    The panels share one selection (`explore`, the atlas's `crossFilter`, `#lib/graph/graph-explorer.svelte.ts`):
+    a topic chosen in the tree is the search's `topic=`, an entity picked in the graph, or several (a path's, an expansion's), lists the
+    rows of the clips the graph says mention it (`POST /api/graph/rows`, never a search for its name; a link naming an entity
+    and no search lists them too), and the Atlas lights up the results. With "Show pictures" on (`thumbs=1` in the address and in a saved view), the atlas
     draws a point as its own item's picture once the camera is close enough: a chunk's own frame where the dataset
     declares frames, a document's thumbnail where a point is a document (`#lib/atlas/atlas-thumbs.ts`), one picture per
     screen cell with the count of points it stands for, read through signed media links in bounded batches that a pan
@@ -631,7 +637,7 @@ Two language-pure planes, as in rask; never blur them.
     their kinds' colours from one checked order (`#lib/gpu/categorical.ts`) and carry the image stage's zoom controls
     (`ZoomControls.svelte`). The graph draws a node by its degree with its type's icon (`#lib/graph/type-icons.ts`), an
     edge by its weight with an arrowhead and, once zoomed in, its type; a hovered node lights its neighbours and dims the
-    rest, the legend (`GraphLegend.svelte`) counts the types present and shows one alone, and the nodes that relate to
+    rest, the legend (`GraphLegend.svelte`) counts the types present on two whole lines at most, those past them one entry with their count, so its counts sum to the footer's, and shows one alone, and the nodes that relate to
     nothing are packed under the connected ones (`force-layout.ts`); it is laid out for the shape of the canvas it opens
     in, and again when the reader asks for a fit once that has changed. The viewer's overview picks the entities that relate
     to each other. The atlas sizes and fades its points by how many share the view, names its regions
