@@ -393,6 +393,7 @@ Rerun's labels: a group (a track, a multi-part object) gets **one chip at its ce
 a **hit target** for its row (it is a DOM element, so its own pointer events select the row before the canvas's pick
 runs). Rerun's own default is 30 labels an entity, viewport-culled. An MSDF text renderer is
 **deferred**, to be built only if a label on every shape is asked for; it needs a font atlas generated at build time.
+(The graph and the atlas draw their names on the GPU, from whole names rasterised by the browser: §2.11.)
 
 *As built (#85).* Hover and selection are two flags of the style table (`selected` 2, `hovered` 4): hovering a shape,
 selecting it or leaving it writes that row's 8 bytes and nothing else, and every pipeline draws such a row in the
@@ -553,6 +554,63 @@ its own stroke, and fill alpha is 0.04–0.10. Rerun gives no evidence either wa
 are the evidence. If a fill-only shape is ever wanted at high alpha, 4x MSAA on the pass is one field (WebGPU allows 1
 or 4 samples) at 4× the colour target memory. Start without it: MSAA combined with coverage alpha is where Rerun's
 worst workaround lives.
+
+### 2.11 Names, the graph and the atlas's map
+
+*As built (#149).* What these two canvases write and shade, and what each is bounded by.
+
+**Names and icons** (`#lib/gpu/text`). A name is rasterised whole, once, by the browser's own 2-D canvas in the page's
+face at the canvas's pixel ratio (`text-atlas.ts`), so its shaping, its scripts and its sharpness are the page's and no
+font atlas is generated at build time; an icon is a stroked path rasterised the same way. A raster holds two channels,
+the glyphs and the glyphs with a border, so the ink and the page-coloured border under it are colours of the instance
+and a theme change makes nothing again. The rasters lie on shelves of one `rg8unorm` texture of 2048 × 1024 (4 MiB a
+canvas, whatever the dataset), emptied and filled again with what is drawn when it is full. One pipeline draws them,
+48 bytes an instance; a level name is kept on whole device pixels, a relationship's is turned along its edge.
+Where names stand is worked out on the CPU for each camera (`placement.ts`): asked for in the order they matter, each
+takes the first side of its mark free of the names before it and of every mark, and one that finds none is not drawn,
+so no name covers another; a pinned one (the hovered and the selected node's, and their neighbours') may cover a mark.
+What the page lays over a canvas (its legend, its zoom controls) is held against every name, the pinned ones too.
+
+**The graph** (`#lib/graph`). One pass: the edges, their names, the nodes, their icons, their names.
+
+| What | Bound | When |
+|---|---|---|
+| node names | 160 | where they find room, the best connected first; a hovered or selected node's and its neighbours' before any |
+| relationship names | 60 | a lit edge's always, the others from 1.6 times the fit; only on an edge longer than its name |
+| icons | 400 | in a node drawn at 15 CSS px or more |
+| arrowheads | one an edge | where the edge has two and a half arrowheads' length to show |
+
+A node's size is its degree, an edge's width its weight. Only connected nodes are simulated; the others are packed in a
+block of small marks under them. The layout takes the shape of the canvas it opens in: the forces draw it together more
+across the short side, and what is left is spread along the long one, only ever apart. A canvas that changes shape
+afterwards keeps the layout, since nodes that move lose the reader, until they ask for a fit. The types' colours are one order of seven hues checked for contrast and colour-blind
+readers (`#lib/gpu/categorical.ts`), which the atlas's clusters share, and a type always carries its icon too. A dimmed
+node is mixed toward the page rather than faded, so no edge shows through it.
+
+**The atlas** (`#lib/atlas`). A point's size and opacity follow how many share the view (`atlas-look.ts`): 11 CSS px and
+whole for a few, 1.8 px and faint at a million, so a crowd reads darker than a scattering. The **density** under them
+(`atlas-density.ts`) is made in data space, not on the screen: the points are splatted as colour and count into a
+384 × 384 half-float texture over the whole map, blurred by a Gaussian in two passes, and drawn as one quad, a wash and
+a contour at each doubling of the crowding. It is made again only when the points, their colours or their states change,
+so panning and zooming cost one quad however many points there are; it takes 2.25 MiB, is drawn from 400 points up, and
+gives way to the points between 3 and 12 times the fit. The names of the regions are at most 64, the larger group's
+where two would meet, each fading as its group fills the view; a group scattered over the whole map has none. A cluster
+is called by the topic at least four fifths of its points carry, where the space declares a `topic` channel, else by its
+number: no descriptor names a cluster. Where two carry the same topic, each one's number stands after it, smaller and
+in the muted colour.
+
+**The camera** eases to a fit, a zoom step and a node or point brought into view in 220 ms (`#lib/gpu/camera-ease.ts`),
+at once under reduced motion; any gesture takes it over. A picked node's neighbourhood is laid out with that node under
+the pointer and eases from there. A canvas resized, by a pane opening beside it or a divider dragged, draws every point
+where it was and then eases to its new fit; a camera the reader moved stays, and only a point just picked that the new
+edge would hide is brought to the middle. Both canvases carry the image stage's zoom controls, their percent of the fit.
+
+**What a frame costs** (2026-12-22, an NVIDIA GB10, 1600 × 1000 at a ratio of 1, `perf/gestures.ts`'s pan and zoom,
+median, before → after). The atlas at 1,000,000 points: GPU 0.92 → 0.84 ms (the points are smaller, the density one
+quad), the app's own work before the draw 0.1 → 0.4 ms (its names). The graph's overview, 120 nodes and 245 edges with
+65 names and 120 icons: GPU 0.02 → 0.02 ms, the app's own work 0.1 → 1.0 ms, 8.8 KB written a frame. The first frame to
+write a graph's names rasters them, 12 ms. The readout states each canvas's names, icons and memory beside their
+budgets.
 
 ## 3. Image
 

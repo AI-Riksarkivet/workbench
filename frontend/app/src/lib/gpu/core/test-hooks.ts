@@ -8,7 +8,10 @@
  *   by the test id of its canvas or of the nearest element around it that has one;
  * - `__workbenchRests()`: how many times a canvas's view came to rest and the work it leaves to a rest was done (the
  *   atlas's pictures laid out, `#lib/atlas/gpu-scatter.svelte`), so a test waits for the rest after a gesture rather
- *   than for its delay.
+ *   than for its delay;
+ * - `__workbenchGraph()`: what the last frame of a graph's canvas drew (`#lib/graph/gpu-graph.svelte`): its names,
+ *   relationship names, icons and arrowheads, what it lit and dimmed, and where each node stands, so a test asserts what
+ *   the canvas says and points at a node.
  */
 import { checkShaders } from './programs.ts';
 import { Surface } from './surface.ts';
@@ -42,10 +45,35 @@ export function rested(): void {
 	rests += 1;
 }
 
+/** What a frame of a graph's canvas drew. */
+export interface GraphDrawn {
+	nodes: number;
+	edges: number;
+	arrows: number;
+	icons: number;
+	names: string[];
+	relations: string[];
+	/** Nodes dimmed, and edges lit. */
+	dimmed: number;
+	lit: number;
+	/** The camera's zoom, in fits. */
+	zoom: number;
+	/** Each node's middle, CSS px from the canvas's top left. */
+	places: number[][];
+}
+
+let graph: GraphDrawn | null = null;
+
+/** A graph's canvas drew a frame. */
+export function graphDrawn(drawn: GraphDrawn): void {
+	graph = drawn;
+}
+
 export function installTestHooks(): void {
 	Object.assign(globalThis, {
 		__workbenchShaders: checkShaders,
 		__workbenchViews: readViews,
 		__workbenchRests: () => rests,
+		__workbenchGraph: () => graph,
 	});
 }

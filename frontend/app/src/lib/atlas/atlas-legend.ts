@@ -75,16 +75,14 @@ export function buildClusterLegend(
 	visible: Set<number> | null,
 	isDark: boolean,
 ): ClusterLegendRow[] {
-	const { slotOf, distinct } = ranking;
+	const { slotOf } = ranking;
 	const rows = [...tally(cluster, visible).entries()].filter(([id]) => id >= 0);
 	const max = maxCount(rows.map(([, count]) => count));
 	return rows
 		.map(([id, count]) => {
 			const rank = slotOf.get(id) ?? -1;
 			const color =
-				rank < 0
-					? (isDark ? ATLAS_PALETTE.dark : ATLAS_PALETTE.light).other
-					: hueCss(rank + 1, distinct + 1, isDark);
+				rank < 0 ? (isDark ? ATLAS_PALETTE.dark : ATLAS_PALETTE.light).other : hueCss(rank, isDark);
 			return { id, color, count, frac: count / max };
 		})
 		.sort((a, b) => b.count - a.count);
@@ -130,7 +128,7 @@ export function buildCategoryLegend(
 				empty,
 				frac: count / max,
 				label: empty ? '(ej klustrad)' : raw,
-				color: empty ? noiseCss : code < distinct ? hueCss(code + 1, distinct + 1, isDark) : grey,
+				color: empty ? noiseCss : code < distinct ? hueCss(code, isDark) : grey,
 			};
 		})
 		.sort((a, b) => b.count - a.count);

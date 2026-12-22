@@ -23,8 +23,13 @@
 	import { appearance } from '@ui-kit/core/appearance';
 	import { graphStatus } from '#lib/api/graph.api.ts';
 	import GpuGraph from '#lib/graph/gpu-graph.svelte';
+	import GraphLegend from '#lib/graph/GraphLegend.svelte';
 	import GraphBreadcrumb from '#lib/graph/graph-breadcrumb.svelte';
+	import { relationName } from '#lib/graph/graph-look.ts';
+	import { typeLook } from '#lib/graph/type-icons.ts';
 	import { graphExplorer as g } from '#lib/graph/graph-explorer.svelte.ts';
+	import { ATLAS_PALETTE } from '#lib/atlas/atlas-colors.ts';
+	import { CATEGORICAL, hexToRgb, type Rgb } from '#lib/gpu/categorical.ts';
 	import { themeBackground } from '#lib/gpu/css-color.ts';
 	import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
 	import { activeView } from '@workbench/explorer-api/descriptor';
@@ -41,43 +46,16 @@
 	/** How far the toolbar gave way: the More menu draws the views it folded. */
 	const fit = new FitState();
 
-	// ── type → colour, per theme: Tailwind 400 on the dark canvas, 600 on the light one, so a node
-	// stands out from the canvas the theme clears it to. An entity in more than one document is drawn
-	// in a more intense shade: towards white on dark, towards black on light.
-	type Rgb = [number, number, number];
-	const TYPE_RGB_DARK: Record<string, Rgb> = {
-		PERSON: [56, 189, 248],
-		ORG: [52, 211, 153],
-		GEO: [251, 191, 36],
-		EVENT: [167, 139, 250],
-		CONCEPT: [244, 114, 182],
-		WORK: [251, 146, 60],
-		VESSEL: [163, 230, 53],
-		OTHER: [148, 163, 184],
-	};
-	const TYPE_RGB_LIGHT: Record<string, Rgb> = {
-		PERSON: [2, 132, 199],
-		ORG: [5, 150, 105],
-		GEO: [217, 119, 6],
-		EVENT: [124, 58, 237],
-		CONCEPT: [219, 39, 119],
-		WORK: [234, 88, 12],
-		VESSEL: [101, 163, 13],
-		OTHER: [100, 116, 139],
-	};
-	const typeRgb = $derived(appearance.dark ? TYPE_RGB_DARK : TYPE_RGB_LIGHT);
 	/** The canvas clears to the page's own `--background`, read again when the theme changes. */
 	const canvasBackground = $derived((void appearance.resolved, themeBackground()));
-	function nodeColor(type: string, videos: number): Rgb {
-		const base = typeRgb[type] ?? typeRgb.OTHER!;
-		if (videos <= 1) return base;
-		const toward = appearance.dark ? 255 : 0;
-		return [
-			Math.round(base[0] + (toward - base[0]) * 0.35),
-			Math.round(base[1] + (toward - base[1]) * 0.35),
-			Math.round(base[2] + (toward - base[2]) * 0.35),
-		];
-	}
+	/** A type's colour: its own slot of the categorical order, or the grey of a type the set does not know. */
+	const colourOf = (type: string): Rgb => {
+		const mode = appearance.dark ? 'dark' : 'light';
+		const { slot } = typeLook(type);
+		return (
+			(slot === null ? undefined : CATEGORICAL[mode][slot]) ?? hexToRgb(ATLAS_PALETTE[mode].other)
+		);
+	};
 
 	const PRESETS: SelectOption[] = [
 		{
@@ -188,18 +166,51 @@
 	// Recoloured, not re-laid-out, when the theme changes.
 	const nodeRgb = $derived.by(() => {
 		const rgb = new Uint8Array(g.nodes.length * 3);
-		const { type, videos } = g.nodes;
-		for (let i = 0; i < g.nodes.length; i++)
-			rgb.set(nodeColor(type[i] ?? '', videos[i] ?? 0), i * 3);
+		g.nodes.type.forEach((type, i) => {
+			const { r, g: green, b } = colourOf(type);
+			rgb.set([r, green, b], i * 3);
+		});
 		return rgb;
 	});
-	const markerIndex = $derived(
-		g.selectedId !== null ? (g.idToIdx.get(g.selectedId) ?? null) : null,
+	const icons = $derived(g.nodes.type.map((type) => typeLook(type).icon));
+	const relations = $derived(
+		Array.from(g.laid.edgeRow, (e) =>
+			relationName(g.edges.type[e] ?? '', g.edges.description[e] ?? ''),
+		),
 	);
+	const weights = $derived(Float64Array.from(g.laid.edgeRow, (e) => g.edges.weight[e] ?? 1));
+	const legend = $derived.by(() => {
+		const counts: Record<string, number> = {};
+		for (const type of g.nodes.type) counts[type] = (counts[type] ?? 0) + 1;
+		return Object.entries(counts)
+			.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+			.map(([type, count]) => {
+				const { r, g: green, b } = colourOf(type);
+				const { name, icon } = typeLook(type);
+				return { type, name, icon, count, color: `rgb(${r} ${green} ${b})` };
+			});
+	});
+	const shown = $derived(
+		g.isolated === null
+			? null
+			: Uint8Array.from(g.nodes.type, (type) => (type === g.isolated ? 1 : 0)),
+	);
+	const markerIndex = $derived(
+		g.selectedId !== null ? (g.laid.idToIdx.get(g.selectedId) ?? null) : null,
+	);
+
+	// What a graph is laid out for: the canvas's own shape, less the foot its legend and controls stand on, read when it is
+	// asked so a detail just opened beside it counts.
+	let canvasBox = $state<HTMLElement | null>(null);
+	$effect(() => {
+		g.measure = () =>
+			canvasBox && canvasBox.clientHeight > 0
+				? canvasBox.clientWidth / Math.max(1, canvasBox.clientHeight - 44)
+				: undefined;
+	});
 
 	let gw = $state(0);
 	let gh = $state(0);
-	let hover = $state<{ name: string; type: string; x: number; y: number } | null>(null);
 
 	// Whether this browser can draw the graph view: probed once. `undefined` is not yet known.
 	let gpuReason = $state<string | null | undefined>(undefined);
@@ -209,18 +220,6 @@
 		if (index === null) return;
 		const id = g.nodes.id[index];
 		if (id !== undefined) void g.selectEntity(id);
-	}
-
-	function onHover(index: number | null, clientX: number, clientY: number): void {
-		if (index === null) {
-			hover = null;
-			return;
-		}
-		const { name, type } = g.nodes;
-		hover =
-			index < g.nodes.length
-				? { name: name[index] ?? '', type: type[index] ?? '', x: clientX, y: clientY }
-				: null;
 	}
 
 	/** Whether a clip has a moment to show: a page corpus's clips have none. */
@@ -255,9 +254,9 @@
 	] as const;
 	const HELP = [
 		'Each node is an entity (a person, an organisation, a place, an event) and each edge a relationship read from the dataset’s text.',
-		'A node’s size is how many clips mention it.',
-		'A deeper shade means it appears in more than one document; its colour is its type, named in the legend.',
-		'Click a node to list the clips that mention it.',
+		'A node’s size is how many entities it relates to here; its colour and icon are its type, named in the legend. Those that relate to none here are the small ones underneath.',
+		'An arrow runs from the entity a relationship starts at to the one it names, thicker where it stands for several. Point at an entity, or zoom in, to read what each one says.',
+		'Click a type in the legend to show it alone, and a node to list the clips that mention it.',
 		'Search an entity, or pick one related to the node open, to centre the graph on it.',
 		'Drag to pan, scroll to zoom.',
 		'One name can be several entities: they are linked by name only, so read each clip to tell them apart.',
@@ -281,7 +280,7 @@
 		}
 		if (!status.current?.built || g.nodes.length === 0) return { shown: null, cut };
 		return {
-			shown: `${counted(g.nodes.length, 'entity', 'entities')} and ${counted(g.edgesIdx.length / 2, 'relationship')}`,
+			shown: `${counted(g.nodes.length, 'entity', 'entities')} and ${counted(g.laid.edges.length / 2, 'relationship')}`,
 			cut,
 			ms: g.readMs,
 		};
@@ -337,7 +336,7 @@
 						>
 							<span class="truncate">{m.name}</span>
 							<span class="text-muted-foreground shrink-0 text-xs"
-								>{m.entity_type} · {m.mention_count}×</span
+								>{typeLook(m.entity_type).name} · {m.mention_count}×</span
 							>
 						</li>
 					{:else}
@@ -486,7 +485,11 @@
 									/>
 								</div>
 							{:else if g.view === 'graph'}
-								<div class="absolute inset-0" {@attach observeSize((w, h) => ([gw, gh] = [w, h]))}>
+								<div
+									bind:this={canvasBox}
+									class="absolute inset-0"
+									{@attach observeSize((w, h) => ([gw, gh] = [w, h]))}
+								>
 									{#if gpuReason}
 										<div
 											class="flex h-full flex-col items-center justify-center gap-1 px-6 text-center text-sm"
@@ -500,20 +503,20 @@
 										</div>
 									{:else if gw > 0 && gh > 0 && g.nodes.length > 0 && gpuReason === null}
 										<GpuGraph
-											nodesX={g.nodesX}
-											nodesY={g.nodesY}
-											layoutVersion={g.layoutVersion}
+											laid={g.laid}
+											names={g.nodes.name}
+											{icons}
+											{relations}
+											{weights}
 											{nodeRgb}
-											nodeSize={g.nodeSize}
-											nodeState={g.nodeState}
-											edges={g.edgesIdx}
+											{shown}
 											fitBounds={g.fitBounds}
 											width={gw}
 											height={gh}
 											background={canvasBackground}
 											{markerIndex}
-											{onHover}
 											{onPick}
+											onfit={() => g.fitAsked()}
 										/>
 									{:else}
 										<div
@@ -523,35 +526,12 @@
 											{g.loading || gpuReason === undefined ? 'Reading the graph…' : 'No entities.'}
 										</div>
 									{/if}
-									{#if hover}
-										<div
-											class="border-border bg-popover text-popover-foreground pointer-events-none fixed z-30 rounded-lg border px-2 py-1 text-xs shadow-md"
-											style:left="{hover.x + 12}px"
-											style:top="{hover.y + 12}px"
-										>
-											<span class="font-medium">{hover.name}</span>
-											<span class="text-muted-foreground"> · {hover.type}</span>
-										</div>
-									{/if}
 									{#if gpuReason === null && g.nodes.length > 0}
-										<div class="absolute right-2 bottom-2">
-											<Button variant="outline" size="sm" onclick={() => g.recomputeFit()}
-												>Fit</Button
-											>
-										</div>
-										<div
-											class="bg-card/85 border-border text-muted-foreground absolute bottom-2 left-2 flex max-w-[calc(100%-4.5rem)] flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-2 py-1 text-[0.7rem] backdrop-blur"
-										>
-											{#each Object.entries(typeRgb) as [t, rgb] (t)}
-												<span class="flex items-center gap-1">
-													<span
-														class="size-2 rounded-full"
-														style:background="rgb({rgb[0]},{rgb[1]},{rgb[2]})"
-													></span>
-													{t}
-												</span>
-											{/each}
-										</div>
+										<GraphLegend
+											entries={legend}
+											isolated={g.isolated}
+											onisolate={(type) => (g.isolated = type)}
+										/>
 									{/if}
 								</div>
 							{:else if g.view === 'table'}
@@ -628,9 +608,11 @@
 		     its marked node stay in view ───── -->
 				{#if g.detailOpen && g.detail?.entity}
 					{@const e = g.detail.entity}
+					<!-- Beside the graph it takes the graph's height and scrolls, and never lends its own: a long list of
+					     neighbours made the canvas taller than the panel, its legend and controls below the fold. -->
 					<aside
 						aria-labelledby="graph-entity-heading"
-						class="border-border bg-card max-h-[45%] w-full shrink-0 overflow-auto border-t p-3 @2xl:max-h-none @2xl:w-80 @2xl:border-t-0 @2xl:border-l"
+						class="border-border bg-card max-h-[45%] w-full shrink-0 overflow-auto border-t p-3 @2xl:max-h-none @2xl:[contain:size] @2xl:w-80 @2xl:border-t-0 @2xl:border-l"
 					>
 						<div class="flex items-start justify-between gap-2">
 							<h2
@@ -650,7 +632,9 @@
 							</Button>
 						</div>
 						<div class="text-muted-foreground mt-1 flex flex-wrap gap-1 text-xs">
-							<span class="bg-secondary rounded-full px-2 py-0.5">{e.entity_type}</span>
+							<span class="bg-secondary rounded-full px-2 py-0.5"
+								>{typeLook(e.entity_type).name}</span
+							>
 							<span class="bg-secondary rounded-full px-2 py-0.5"
 								>{e.mention_count} {e.mention_count === 1 ? 'mention' : 'mentions'}</span
 							>

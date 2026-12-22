@@ -583,10 +583,23 @@ Two language-pure planes, as in rask; never blur them.
     the graph's entity, a plain table's set-ups, its rows' filters and the node they are filtered to (validated, bounded, and left out
     with a notice when they are not readable, `#lib/plain/setup.ts`), the panels shown and the one maximized are written
     into it and restored from it. A maximized
-    Atlas or Tree stands in for the page it replaced (the map beside its player over the selection's table; the treemap
-    beside the topic's rows). The old `/datasets/[id]/atlas`, `graph` and `tree` links redirect to the dock with that
+    Tree stands in for the page it replaced (the treemap beside the topic's rows); a maximized Atlas fills its panel
+    (`#lib/atlas/MapPanes.svelte`) until a point picked opens the player beside it or a selection lists its rows under
+    it, each pane with a close, the map the same one throughout and the reader's camera kept. The old `/datasets/[id]/atlas`, `graph` and `tree` links redirect to the dock with that
     panel in front. The atlas and the graph draw with WebGPU only (`#lib/gpu`, on TypeGPU), surfaces on the app's one device whose
-    canvas and buffers a panel's unmount releases; a browser without it gets their plain refusal and fetches no points. The datasets page (`/datasets`, `#lib/gallery`) is a gallery: under each
+    canvas and buffers a panel's unmount releases; a browser without it gets their plain refusal and fetches no points.
+    Both write their names on the GPU (`#lib/gpu/text`, `docs/design/renderer.md` §2.11: a name rasterised whole by the
+    browser, none drawn over another), ease their camera (`#lib/gpu/camera-ease.ts`, none under reduced motion), take
+    their kinds' colours from one checked order (`#lib/gpu/categorical.ts`) and carry the image stage's zoom controls
+    (`ZoomControls.svelte`). The graph draws a node by its degree with its type's icon (`#lib/graph/type-icons.ts`), an
+    edge by its weight with an arrowhead and, once zoomed in, its type; a hovered node lights its neighbours and dims the
+    rest, the legend (`GraphLegend.svelte`) counts the types present and shows one alone, and the nodes that relate to
+    nothing are packed under the connected ones (`force-layout.ts`); it is laid out for the shape of the canvas it opens
+    in, and again when the reader asks for a fit once that has changed. The viewer's overview picks the entities that relate
+    to each other. The atlas sizes and fades its points by how many share the view, names its regions
+    (`atlas-names.ts`: a cluster by the topic its points agree on, else its number) and draws the density under them from
+    400 points up (`atlas-density.ts`, "Density" in More).
+    The datasets page (`/datasets`, `#lib/gallery`) is a gallery: under each
     source a card per dataset with a cover (three of its documents' thumbnails where its descriptor declares them, a plain
     table's tables as bars as long as their rows, else its kind drawn; what a cover costs is `docs/design/data-path.md`
     §1.6), its name in words (`readableName`, `#lib/dataset-label.ts`) over its full id, its amounts, and an icon for each

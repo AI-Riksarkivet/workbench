@@ -1,17 +1,22 @@
 <script lang="ts">
 	/**
-	 * Hover/click ANALYSIS popover for the atlas — what turns the map from a
-	 * viewer into a cluster-discovery + data-inspection tool.
+	 * The card beside a hovered point: its item's picture where the dataset has one, what it is called and says, and
+	 * the group it lies in, in the group's colour.
 	 *
-	 * Cluster id and the declared categorical channel values come INSTANTLY from
-	 * the point arrays; the title/body/caption (read through the dataset view) are
-	 * lazy-fetched by the point's stable row id on a ~150ms hover-settle debounce and
-	 * memoised in a tiny LRU keyed by point index. Absolutely positioned
-	 * (bg-card/85 backdrop-blur) to match the toolbar/legend overlays.
+	 * The cluster and the declared channels' values come at once from the point arrays; the title, the text and the
+	 * picture are read by the point's stable row id once the pointer has rested on it (~150 ms), and the texts are kept
+	 * in a small LRU keyed by point index. The picture is the point's own item's, through the signed media links the
+	 * map's pictures use (`atlas-thumbs.ts`).
 	 */
 	import type { AtlasPoints } from '@workbench/explorer-api';
 	import { activeView } from '@workbench/explorer-api/descriptor';
 	import { atlasRows } from '#lib/api/atlas.api.ts';
+	import { mediaLinks } from '#lib/api/media.api.ts';
+	import { observeSize } from '#lib/element-size.ts';
+	import { itemName } from '#lib/item-name.ts';
+	import { channelLabel } from './atlas-legend.ts';
+	import type { GroupName } from './atlas-names.ts';
+	import { pointItem, type ThumbSource } from './atlas-thumbs.ts';
 
 	let {
 		pts,
@@ -19,144 +24,169 @@
 		standsFor = 1,
 		x,
 		y,
+		within,
+		source,
+		names,
+		rgb,
 	}: {
 		pts: AtlasPoints;
 		/** Hovered point index, or null when nothing is hovered. */
 		index: number | null;
 		/** How many points the hovered picture stands for (1 for a dot). */
 		standsFor?: number;
-		/** Screen position (px, relative to the map container) of the point. */
+		/** Where the pointer is, CSS px from the map's top left. */
 		x: number;
 		y: number;
+		/** The map's own size: the card stays inside it. */
+		within: { width: number; height: number };
+		/** What the dataset's points are pictured by, if anything. */
+		source: ThumbSource;
+		/** What each cluster is called. */
+		names: ReadonlyMap<number, GroupName>;
+		/** The point's own colour, as bytes. */
+		rgb: readonly [number, number, number] | null;
 	} = $props();
 
 	const view = activeView();
+	const WIDTH = 256;
+	/** The card's distance from the pointer. */
+	const OFF = 18;
+	const SETTLE_MS = 150;
 
-	// ── instant fields from the arrays (no fetch) ─────────────────────────────
-	const clusterId = $derived(index != null ? (pts.cluster?.[index] ?? null) : null);
-
-	/** Each declared colour channel's value at the hovered point (empty dropped) —
-	 *  the generic replacement for the old hardcoded language/name/video lines. */
-	const channelChips = $derived.by((): { name: string; value: string }[] => {
-		const i = index;
-		if (i == null) return [];
-		const out: { name: string; value: string }[] = [];
-		for (const [name, ch] of Object.entries(pts.channels)) {
-			const code = ch.codes[i];
-			const value = code != null ? (ch.labels[code] ?? '') : '';
-			if (value) out.push({ name, value });
-		}
-		return out;
+	const cluster = $derived.by((): string | null => {
+		const id = index === null ? undefined : pts.cluster?.[index];
+		if (id === undefined) return null;
+		if (id < 0) return 'Unclustered';
+		const { text, number } = names.get(id) ?? { text: `#${id}`, number: null };
+		return text.startsWith('#') ? `Cluster ${text}` : number ? `${text} ${number}` : text;
 	});
 
-	// ── lazy title/body/caption snippet (debounced fetch + LRU) ───────────────
-	const LRU_MAX = 200;
-	type Snip = { title: string; body: string; caption: string };
-	const cache = new Map<number, Snip>();
-	let snip = $state<Snip | null>(null);
-	let snipFor = $state<number | null>(null);
+	/** Each declared colour channel's value at the hovered point, the empty ones left out. */
+	const channels = $derived.by((): { name: string; value: string }[] => {
+		const i = index;
+		if (i === null) return [];
+		return Object.entries(pts.channels).flatMap(([name, { codes, labels }]) => {
+			const value = labels[codes[i] ?? -1] ?? '';
+			return value === '' ? [] : [{ name: channelLabel(name), value }];
+		});
+	});
 
-	function remember(i: number, s: Snip) {
-		cache.delete(i);
-		cache.set(i, s);
-		if (cache.size > LRU_MAX) {
-			const oldest = cache.keys().next().value;
-			if (oldest !== undefined) cache.delete(oldest);
-		}
+	// ── the item's own words and picture, read once the pointer rests ─────────
+	const KEPT = 200;
+	type Said = { of: number; title: string; body: string; caption: string };
+	const kept = new Map<number, Said>();
+	let read = $state.raw<Said | null>(null);
+	let picture = $state.raw<{ of: number; url: string } | null>(null);
+	const said = $derived(read !== null && read.of === index ? read : null);
+	/** Whether this dataset's points have pictures: the card keeps the picture's room, so it does not grow under the eye. */
+	const pictured = $derived(source.role !== null);
+
+	function keep(entry: Said): void {
+		kept.delete(entry.of);
+		kept.set(entry.of, entry);
+		const oldest = kept.keys().next().value;
+		if (kept.size > KEPT && oldest !== undefined) kept.delete(oldest);
+	}
+
+	async function readWords(i: number): Promise<void> {
+		const rowid = pts.rowid?.[i];
+		if (rowid === undefined) return;
+		const rows = await atlasRows([rowid]);
+		if (rows.length === 0) return;
+		const hit = rows.row(0);
+		const entry = {
+			of: i,
+			title: itemName(view, hit),
+			body: view.body(hit).slice(0, 240),
+			caption: (view.caption(hit) ?? '').slice(0, 200),
+		};
+		keep(entry);
+		if (index === i) read = entry;
+	}
+
+	async function readPicture(i: number): Promise<void> {
+		const item = pointItem(source, pts, i, view);
+		if (item === null) return;
+		const link = await mediaLinks.resolve(view.id, item);
+		if (index === i && link.url) picture = { of: i, url: link.url };
 	}
 
 	$effect(() => {
 		const i = index;
-		if (i == null) {
-			snip = null;
-			snipFor = null;
-			return;
-		}
-		const cached = cache.get(i);
-		if (cached !== undefined) {
-			snip = cached;
-			snipFor = i;
-			return;
-		}
-		snip = null;
-		snipFor = null;
-		const rowid = pts.rowid?.[i];
-		if (rowid === undefined) return;
-		const timer = setTimeout(async () => {
-			try {
-				const rows = await atlasRows([rowid]);
-				if (rows.length === 0) return;
-				const hit = rows.row(0);
-				const s: Snip = {
-					title: view.title(hit),
-					body: view.body(hit).slice(0, 240),
-					caption: (view.caption(hit) ?? '').slice(0, 200),
-				};
-				remember(i, s);
-				// Only apply if still hovering the same point.
-				if (index === i) {
-					snip = s;
-					snipFor = i;
-				}
-			} catch {
-				/* snip stays null — instant fields still show */
-			}
-		}, 150);
+		if (i === null) return;
+		const held = kept.get(i);
+		if (held) read = held;
+		// A read that fails leaves the card with what the point itself carries.
+		const timer = setTimeout(() => {
+			if (!held) readWords(i).catch(() => {});
+			readPicture(i).catch(() => {});
+		}, SETTLE_MS);
 		return () => clearTimeout(timer);
 	});
 
-	// Once the title is known, drop the channel chip that merely repeats it (for
-	// this corpus the title IS a channel), so it shows once as the header.
-	const chips = $derived(
-		snip && snipFor === index ? channelChips.filter((c) => c.value !== snip!.title) : channelChips,
+	// The title is often one of the channels (a volume's name): it is said once, as the title.
+	const others = $derived(
+		channels.filter(
+			({ value }) => !(cluster ?? '').startsWith(value) && !(said?.title ?? '').startsWith(value),
+		),
 	);
+
+	let height = $state(0);
+	const left = $derived(
+		x + OFF + WIDTH + 8 <= within.width ? x + OFF : Math.max(8, x - OFF - WIDTH),
+	);
+	const top = $derived(Math.max(8, Math.min(y - height / 2, within.height - height - 8)));
 </script>
 
-{#if index != null}
+{#if index !== null}
 	<div
-		class="border-border bg-card/85 pointer-events-none absolute z-20 w-64 max-w-[80vw] -translate-x-1/2 -translate-y-full rounded-md border p-2.5 text-xs shadow-md backdrop-blur"
-		style:left="{x}px"
-		style:top="{Math.max(8, y - 10)}px"
+		data-testid="atlas-card"
+		class="border-border bg-popover text-popover-foreground pointer-events-none absolute z-20 flex flex-col overflow-hidden rounded-lg border text-xs shadow-md"
+		style:width="{WIDTH}px"
+		style:left="{left}px"
+		style:top="{top}px"
+		{@attach observeSize((_, h) => (height = h))}
 	>
-		<div class="mb-1 flex flex-wrap items-center gap-1.5">
-			{#if clusterId != null}
-				<span class="bg-secondary/70 text-foreground rounded-md px-1.5 py-0.5 font-mono">
-					{clusterId < 0 ? 'noise' : `cluster #${clusterId}`}
-				</span>
-			{/if}
-			{#each chips as ch (ch.name)}
-				<span
-					class="bg-secondary/40 text-muted-foreground truncate rounded-md px-1.5 py-0.5"
-					title={ch.value}
-				>
-					{ch.value}
-				</span>
-			{/each}
-		</div>
-		{#if snip && snipFor === index}
-			{#if snip.title}
-				<div class="text-foreground mb-1 truncate font-medium" title={snip.title}>{snip.title}</div>
-			{/if}
-			{#if snip.body}
-				<div class="text-muted-foreground line-clamp-2">{snip.body}</div>
-			{/if}
-			{#if snip.caption}
-				<div class="text-foreground/80 mt-1 line-clamp-2 italic" title={snip.caption}>
-					<span class="text-muted-foreground">caption:</span>
-					{snip.caption}
-				</div>
-			{/if}
-			{#if !snip.body && !snip.caption}
-				<div class="text-muted-foreground italic">no text</div>
-			{/if}
-		{:else}
-			<div class="text-muted-foreground italic">loading…</div>
-		{/if}
-		{#if standsFor > 1}
-			<div class="text-muted-foreground mt-1 text-[0.7rem]">
-				This picture stands for {standsFor.toLocaleString()} points; zoom in to separate them.
+		{#if pictured}
+			<div class="bg-muted h-32 w-full">
+				{#if picture !== null && picture.of === index}
+					<img src={picture.url} alt="" class="size-full object-cover object-top" />
+				{/if}
 			</div>
 		{/if}
-		<div class="text-muted-foreground mt-1 text-[0.7rem]">click to play</div>
+		<div class="flex flex-col gap-1.5 p-2.5">
+			<p class="truncate text-sm">
+				{#if said}{said.title || 'Untitled'}{:else}<span class="text-muted-foreground"
+						>Reading…</span
+					>{/if}
+			</p>
+			{#if said?.body || said?.caption}
+				<p class="text-muted-foreground line-clamp-2">{said.body || said.caption}</p>
+			{/if}
+			{#if cluster !== null}
+				<p class="flex items-center gap-1.5">
+					{#if rgb}
+						<span
+							class="size-2 shrink-0 rounded-full"
+							style:background="rgb({rgb[0]}
+							{rgb[1]}
+							{rgb[2]})"
+						></span>
+					{/if}
+					<span class="truncate">{cluster}</span>
+				</p>
+			{/if}
+			{#each others as { name, value } (name)}
+				<p class="flex gap-1.5">
+					<span class="text-muted-foreground shrink-0">{name}</span>
+					<span class="truncate">{value}</span>
+				</p>
+			{/each}
+			{#if standsFor > 1}
+				<p class="text-muted-foreground">
+					This picture stands for {standsFor.toLocaleString()} points; zoom in to separate them.
+				</p>
+			{/if}
+		</div>
 	</div>
 {/if}

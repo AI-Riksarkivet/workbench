@@ -47,6 +47,8 @@ MENTION_TARGET: Final = "target_chunk_id"
 RELATIONSHIP_SOURCE: Final = "source_entity_id"
 RELATIONSHIP_TARGET: Final = "target_entity_id"
 RELATIONSHIP_DESCRIPTION: Final = "description"
+#: A relationship's kind (``WORKS_AT``), read where the relationships table holds it; no writer must.
+RELATIONSHIP_TYPE: Final = "relationship_type"
 GRAPH_TABLES: Final[dict[str, dict[str, ValueKind]]] = {
     GRAPH_ENTITIES_SUFFIX: {ENTITY_ID: "text", ENTITY_NAME: "text", ENTITY_TYPE: "text", ENTITY_MENTIONS: "integer"},
     GRAPH_CHUNKS_SUFFIX: {CHUNK_ID: "text", CHUNK_DOC: "key", CHUNK_START: "number", CHUNK_END: "number", CHUNK_TEXT: "text"},

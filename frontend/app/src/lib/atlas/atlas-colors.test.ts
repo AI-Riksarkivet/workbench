@@ -29,7 +29,7 @@ const contrast = (a: Rgb, b: Rgb): number => {
 
 describe('the dark atlas palette', () => {
 	it('draws every hue and both greys, the noise as it lands, at 3:1 or more on the dark background', () => {
-		const hues = Array.from({ length: 360 }, (_, degree) => hueRgb(degree, 360, true));
+		const hues = Array.from({ length: 360 }, (_, rank) => hueRgb(rank, true));
 		// Noise is drawn at `NOISE_ALPHA` over the background, so its grey is judged as it lands.
 		const noise = hexToRgb(ATLAS_PALETTE.dark.noise);
 		const a = NOISE_ALPHA / 255;
@@ -59,7 +59,7 @@ describe('a dimmed point', () => {
 			[DARK_BACKGROUND, true, 1.45],
 			[LIGHT_BACKGROUND, false, 1.2],
 		] as const) {
-			const hues = Array.from({ length: 360 }, (_, degree) => hueRgb(degree, 360, dark));
+			const hues = Array.from({ length: 360 }, (_, rank) => hueRgb(rank, dark));
 			const faintest = Math.min(
 				...hues.map((rgb) => contrast(landed(rgb, background, DIM_ALPHA / 255), background)),
 			);

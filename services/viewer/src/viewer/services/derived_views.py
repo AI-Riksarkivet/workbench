@@ -641,8 +641,10 @@ NODES: Final = pa.schema(
         pa.field("labelled_by", pa.int64()),
     ]
 )
-#: A graph's edges.
-EDGES: Final = pa.schema([pa.field("source", pa.string()), pa.field("target", pa.string()), pa.field("description", pa.string())])
+#: A graph's edges, each with what it was ranked by: its summed weight, or how many rows join the two.
+EDGES: Final = pa.schema(
+    [pa.field("source", pa.string()), pa.field("target", pa.string()), pa.field("description", pa.string()), pa.field("weight", pa.float64())]
+)
 
 
 class DerivedGraph(BaseModel):
@@ -793,7 +795,7 @@ def build_graph(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSp
     best = degree.sort_by([("h_sum", "descending"), ("n", "ascending")]).slice(0, GRAPH_NODES)
     keys = best.column("n").combine_chunks()
     shown = pc.SetLookupOptions(value_set=keys)
-    edges = kept.filter(_call("and", _call("is_in", kept.column("s"), options=shown), _call("is_in", kept.column("t"), options=shown)))
+    edges = kept.append_column("h", heft).filter(_call("and", _call("is_in", kept.column("s"), options=shown), _call("is_in", kept.column("t"), options=shown)))
     from_end, to_end = _first_naming(rows, keys)
     mentions = _call("max_element_wise", _call("round", best.column("h_sum")), pa.scalar(1.0)).cast(pa.int64())
     nodes = pa.table(
@@ -811,7 +813,7 @@ def build_graph(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSp
     description = pc.fill_null(edges.column("r"), "") if picks.relation is not None else pa.array([""] * edges.num_rows, pa.string())
     return DerivedGraph(
         nodes=nodes,
-        edges=pa.table([edges.column("s"), edges.column("t"), description], schema=EDGES),
+        edges=pa.table([edges.column("s"), edges.column("t"), description, edges.column("h")], schema=EDGES),
         diagnostics=GraphDiagnostics(
             extent=rows.extent,
             nodes=nodes_seen,

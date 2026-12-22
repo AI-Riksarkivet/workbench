@@ -3696,16 +3696,19 @@ for (const item of [
 		// The atlas beside it is centred on the item's point, which its ring marks.
 		const atlas = page.getByRole('region', { name: 'Atlas' });
 		const map = atlas.getByTestId('atlas-canvas');
-		const ring = atlas.getByTestId('atlas-marker');
 		await expect(map).toHaveAttribute('data-ready', 'true');
 		await expect
 			.poll(async () => {
-				const [m, r] = await Promise.all([map.boundingBox(), ring.boundingBox()]);
-				if (!m || !r) return Infinity;
-				return Math.hypot(
-					r.x + r.width / 2 - (m.x + m.width / 2),
-					r.y + r.height / 2 - (m.y + m.height / 2),
-				);
+				const [m, ring] = await Promise.all([
+					map.boundingBox(),
+					page.evaluate(
+						() =>
+							(window as unknown as { __atlasStats?: { marker: [number, number] | null } })
+								.__atlasStats?.marker,
+					),
+				]);
+				if (!m || !ring) return Infinity;
+				return Math.hypot(ring[0] - m.width / 2, ring[1] - m.height / 2);
 			})
 			.toBeLessThan(1.5);
 

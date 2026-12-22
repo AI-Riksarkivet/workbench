@@ -1451,6 +1451,10 @@ export interface GraphEdges {
 	source: readonly string[];
 	target: readonly string[];
 	description: readonly string[];
+	/** The kind of relationship each edge is (`WORKS_AT`), empty where the graph holds none. */
+	type: readonly string[];
+	/** How much each edge stands for: its summed weight, or how many rows join its two ends. */
+	weight: Float64Array;
 }
 
 const texts = (rows: Rows, name: string): string[] => rows.texts(name).map((t) => t ?? '');
@@ -1478,6 +1482,8 @@ export function graphEdgesOf(rows: Rows): GraphEdges {
 		source: texts(rows, 'source'),
 		target: texts(rows, 'target'),
 		description: texts(rows, 'description'),
+		type: rows.has('type') ? texts(rows, 'type') : new Array<string>(rows.length).fill(''),
+		weight: counts(rows, 'weight'),
 	};
 }
 

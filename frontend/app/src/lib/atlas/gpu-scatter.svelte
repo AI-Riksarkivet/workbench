@@ -4,7 +4,24 @@
 	import { vertexBufferFor, writeBytes, type VertexBuffer } from '#lib/gpu/core/buffers.ts';
 	import { d, type RenderPipeline } from '#lib/gpu/core/shaders.ts';
 	import { MAX_CANVAS_RATIO, Surface, type SurfaceGpu } from '#lib/gpu/core/surface.ts';
-	import { pipelinesCompiled } from '#lib/gpu/core/pipelines.ts';
+	import { pipelinesCompiled, pipelinesOf } from '#lib/gpu/core/pipelines.ts';
+	import { CameraEase, heldOnResize, RESIZE_STEP, type Camera } from '#lib/gpu/camera-ease.ts';
+	import { LabelPlacer } from '#lib/gpu/text/placement.ts';
+	import { RASTER_BYTES } from '#lib/gpu/text/text-atlas.ts';
+	import { TextLayer, type Drawn } from '#lib/gpu/text/text-layer.ts';
+	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
+	import ZoomControls from '#lib/media/image/ZoomControls.svelte';
+	import { DensityLayer } from './atlas-density.ts';
+	import { DENSITY_BYTES } from './atlas-density.pipeline.ts';
+	import { densityOpacity, pointLook } from './atlas-look.ts';
+	import {
+		MARK_FLOATS,
+		markLayout,
+		marksLayout,
+		program as marksProgram,
+	} from './atlas-marks.pipeline.ts';
+	import { nameOpacity, type MapName } from './atlas-names.ts';
+	import { appearance } from '@ui-kit/core/appearance';
 	import { Button } from '@ui-kit/core/button';
 	import { perfMeter } from '#lib/gpu/perf.ts';
 	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
@@ -58,6 +75,11 @@
 	 *   • filterAlpha/noiseAlpha — uniforms the shader applies per state.
 	 * A slider drag writes the uniforms only, never a vertex buffer.
 	 *
+	 * Drawn in one pass, in this order: the density under the points (`atlas-density.ts`), the points, sized and faded
+	 * by how many share the view (`atlas-look.ts`), their pictures, the hovered and the active point ringed, and the
+	 * names of the regions (at most MAP_NAMES, the larger group's where two would meet, `atlas-names.ts`). A hovered
+	 * point's own group stays lit and the others dim.
+	 *
 	 *   • onHover(dataX, dataY, over, covered) — rAF-throttled cursor → data coords, the picture under it (its point
 	 *                                   and how many points it stands for), and whether a data position lies in a cell
 	 *                                   whose dots are left out under its picture (no dot is drawn there to find)
@@ -78,6 +100,8 @@
 
 	type Mode = 'lasso' | 'pan';
 	type FitBounds = { minX: number; minY: number; maxX: number; maxY: number };
+	/** A point to mark: where it is, and its colour's bytes. */
+	type Mark = { x: number; y: number; rgb: readonly [number, number, number] };
 	type Insets = { top: number; right: number; bottom: number; left: number };
 	type Box = { left: number; top: number; width: number; height: number };
 	type PictureHit = { index: number; count: number };
@@ -103,7 +127,10 @@
 		onPick,
 		onLasso,
 		mode,
-		markerXY = null,
+		marker = null,
+		hovered = null,
+		names = [],
+		density = true,
 		focus = null,
 		onFocused,
 		onMoved,
@@ -125,7 +152,7 @@
 		state: Uint8Array; // length count, membership enum (0 NORMAL / 1 NOISE / 2 DIMMED / 3 HIDDEN)
 		filterAlpha: number; // 0..120 byte-scale opacity of DIMMED points (slider)
 		noiseAlpha: number; // 0..255 byte-scale opacity of NOISE points (const)
-		pointSize: number; // CSS px diameter, drawn at the canvas's ratio; clamped to a sane minimum
+		pointSize: number; // CSS px diameter, drawn at the canvas's ratio; 0 sizes them by how many share the view
 		width: number; // css px
 		height: number; // css px
 		background: string; // css hex, e.g. '#0a0a0a'
@@ -139,7 +166,14 @@
 			pictured: { cells: { x: number; y: number }[]; side: number },
 		) => void;
 		mode: Mode;
-		markerXY?: [number, number] | null; // active point in DATA coords → highlight ring
+		/** The active point, ringed in the accent, and its name beside it; and the hovered one, ringed in the text's
+		 *  colour, whose group stays lit while the rest dims. */
+		marker?: (Mark & { name: string }) | null;
+		hovered?: Mark | null;
+		/** The regions' names, any order. */
+		names?: readonly MapName[];
+		/** Whether the density is drawn under the points, where there are enough of them. */
+		density?: boolean;
 		/** A point to centre the camera on once, in DATA coords, numbered so each request moves the camera once. */
 		focus?: { seq: number; x: number; y: number } | null;
 		/** Told the request it moved the camera for. */
@@ -171,8 +205,10 @@
 	function ratioChanged(next: number): void {
 		const by = next / dpr;
 		dpr = next;
+		ease.stop();
 		scale *= by;
 		fitScale *= by;
+		text?.rescale(next);
 		thumbLayer?.rescale(dpr);
 		if (thumbs) scheduleRest(0);
 		requestDraw();
@@ -191,8 +227,21 @@
 	let scale = $state(1);
 	/** Whether the reader moved the camera since the last fit: a fit on an overlay's resize never undoes their view. */
 	let moved = false;
-	/** The scale of the last fit, which the pictures' zoom floor is measured from. */
-	let fitScale = 1;
+	/** Whether the camera is where a request centred it (`focus`), and the reader has not moved it since: a resize keeps
+	 *  the point in the middle. */
+	let centred = false;
+	/** The scale of the last fit, which the pictures' zoom floor and the zoom's percent are measured from. */
+	let fitScale = $state(1);
+	const ease = new CameraEase();
+	/** The most names drawn on the regions, their size, CSS px, and how long one is drawn, in characters. */
+	const MAP_NAMES = 64;
+	const MAP_NAME_PX = 13;
+	const MAP_NUMBER_PX = 10;
+	/** How much of the room around a name and its number is shared, CSS px, so they stand a space apart. */
+	const NUMBER_OVERLAP = 3;
+	const MAP_NAME_CHARS = 36;
+	/** A group of fewer points than this is named beside its points, not over them. */
+	const NAMED_OVER = 60;
 
 	// ── GPU handles (plain refs; not reactive) ────────────────────────────────
 	let surface: Surface | null = null;
@@ -206,6 +255,12 @@
 	let colorBuffer: VertexBuffer<typeof colourLayout> | null = null;
 	let stateBuffer: VertexBuffer<typeof stateLayout> | null = null;
 	let count = 0;
+	let text: TextLayer | null = null;
+	let marksPipeline: RenderPipeline | null = null;
+	let marksBuffer: VertexBuffer<typeof marksLayout> | null = null;
+	let densityLayer: DensityLayer | null = null;
+	/** Whether the points, their colours, their states or which are drawn changed since the density was made. */
+	let densityStale = true;
 	let ready = false; // device + pipeline initialised
 	/** Bumped each time a device is set up, so what is built on it (the pictures) is built again. */
 	let gpuGeneration = $state(0);
@@ -250,6 +305,7 @@
 	 *  float16x2 positions (half a float32x2 buffer). */
 	/** Write the positions of `ranges` alone into the buffer that holds every point's. */
 	function uploadPositionRanges(ranges: readonly (readonly [number, number])[]): void {
+		densityStale = true;
 		if (!gpu || !posBuffer) return;
 		const { root } = gpu.on;
 		for (const [from, to] of ranges) {
@@ -264,6 +320,7 @@
 	}
 
 	function uploadPositions(): void {
+		densityStale = true;
 		if (!gpu) return;
 		const { root } = gpu.on;
 		const n = Math.min(xBits.length, yBits.length);
@@ -284,6 +341,7 @@
 	 *  3-byte/point source and expands, or a 4-byte/point source uploaded as-is.
 	 *  Rebuilt rarely (colorBy / theme change), so the expand cost is negligible. */
 	function uploadBase(): void {
+		densityStale = true;
 		if (!gpu) return;
 		const { root } = gpu.on;
 		const n = count;
@@ -308,6 +366,7 @@
 	 *  GPU attribute is uint8x4 (a vertex buffer's stride is a multiple of 4), so
 	 *  each byte is expanded into `.x` with the rest zero. */
 	function uploadState(): void {
+		densityStale = true;
 		if (!gpu) return;
 		const { root } = gpu.on;
 		const n = count;
@@ -323,7 +382,7 @@
 	 *  extent is computed by AtlasMap from the SAME decoded f32 x/y the grid uses
 	 *  (we only hold the raw f16 bits here), so the initial fit matches the
 	 *  rendered f16 positions. */
-	function fit(): void {
+	function fitCamera(): Camera {
 		let { minX, minY, maxX, maxY } = fitBounds;
 		if (!Number.isFinite(minX)) {
 			minX = 0;
@@ -339,15 +398,37 @@
 		// so the data's midpoint is placed off it by the free area's offset from the canvas centre.
 		const freeW = Math.max(1, w - insets.left - insets.right);
 		const freeH = Math.max(1, h - insets.top - insets.bottom);
-		scale = 0.9 * Math.min((freeW * dpr) / spanX, (freeH * dpr) / spanY);
-		fitScale = scale;
+		const to = 0.9 * Math.min((freeW * dpr) / spanX, (freeH * dpr) / spanY);
 		const offsetX = insets.left + freeW / 2 - w / 2;
 		const offsetY = insets.top + freeH / 2 - h / 2;
-		center = [
-			(minX + maxX) / 2 - (offsetX * dpr) / scale,
-			(minY + maxY) / 2 - (offsetY * dpr) / scale,
-		];
+		return {
+			x: (minX + maxX) / 2 - (offsetX * dpr) / to,
+			y: (minY + maxY) / 2 - (offsetY * dpr) / to,
+			scale: to,
+		};
+	}
+
+	function setCamera(camera: Camera): void {
+		center = [camera.x, camera.y];
+		scale = camera.scale;
+	}
+
+	/** Take the camera to `to`: eased once the reader has seen the map, at once before. */
+	function moveTo(to: Camera, eased: boolean): void {
+		if (eased && gpuCanvas && drawnOnce)
+			ease.go(gpuCanvas, { x: center[0], y: center[1], scale }, to, setCamera);
+		else {
+			ease.stop();
+			setCamera(to);
+		}
+	}
+
+	function fit(eased = false): void {
+		const to = fitCamera();
+		fitScale = to.scale;
 		moved = false;
+		centred = false;
+		moveTo(to, eased);
 	}
 
 	/** Centre the camera on data `(x, y)`: the point at the canvas's middle, which lies inside the area the overlays leave
@@ -357,10 +438,33 @@
 	 *  point. The camera counts as moved, so no later fit on an overlay's resize or a growing extent takes the person off
 	 *  the point. */
 	function centreOn(x: number, y: number): void {
-		scale = Math.max(scale, fitScale);
-		center = [x, y];
 		moved = true;
+		centred = true;
+		moveTo({ x, y, scale: Math.max(scale, fitScale) }, true);
 	}
+
+	const ZOOM_STEP = 1.5;
+	/** Zoom by `factor` about the canvas's middle: the controls' steps. */
+	function zoomBy(factor: number): void {
+		moved = true;
+		centred = false;
+		onMoved?.();
+		moveTo(
+			{ x: center[0], y: center[1], scale: Math.min(1e7, Math.max(1e-4, scale * factor)) },
+			true,
+		);
+	}
+	const zoom = {
+		get scale() {
+			return scale / fitScale;
+		},
+		zoomIn: () => zoomBy(ZOOM_STEP),
+		zoomOut: () => zoomBy(1 / ZOOM_STEP),
+		resetView: () => {
+			onMoved?.();
+			fit(true);
+		},
+	};
 
 	// ── coalesced redraw (one animation frame, the surface's; never a synchronous loop) ───
 	function requestDraw(): void {
@@ -375,6 +479,12 @@
 			return;
 		}
 		const { pipeline, uniforms } = gpu;
+		const runs = (spans ?? [[0, count] as const])
+			.map(([from, to]) => [from, Math.min(to, count)] as const)
+			.filter(([from, to]) => to > from);
+		const held = runs.reduce((sum, [from, to]) => sum + to - from, 0);
+		const near = scale / fitScale;
+		const drawnAs = pointLook(held, width * height, near);
 		meter?.begin();
 		s.resize(width, height, dpr);
 
@@ -383,10 +493,21 @@
 		uniforms.write({
 			center: d.vec2f(center[0], center[1]),
 			scale,
-			pointSize: Math.max(1.5, pointSize) * dpr,
+			ratio: dpr,
+			pointSize: (pointSize > 0 ? Math.max(1.5, pointSize) : drawnAs.size) * dpr,
+			opacity: drawnAs.opacity,
 			filterAlpha: filterAlpha / 255,
 			noiseAlpha: noiseAlpha / 255,
+			page: d.vec4f(...themeRgba('--background', background)),
+			near: hovered
+				? d.vec4f(hovered.rgb[0] / 255, hovered.rgb[1] / 255, hovered.rgb[2] / 255, 1)
+				: d.vec4f(0, 0, 0, 0),
 		});
+		const shade = density ? densityOpacity(held, near) * (hovered ? 0.5 : 1) : 0;
+		if (shade > 0) makeDensity(gpu, runs, held);
+		densityLayer?.fade(shade);
+		const marked = writeMarks(gpu);
+		const written = text ? writeNames(text) : [];
 
 		// Every picture that landed, and every change to what is drawn, since the last frame: one rebuild.
 		if (thumbsDirty) {
@@ -396,28 +517,39 @@
 
 		let drawn = 0;
 		let calls = 0;
+		let shaded = false;
 		s.render(clearRgb(background), (pass) => {
+			shaded = densityLayer?.draw(pass, shade) ?? false;
+			if (shaded) calls += 1;
 			if (count > 0 && posBuffer && colorBuffer && stateBuffer) {
 				const points = pipeline
 					.with(positionLayout, posBuffer)
 					.with(colourLayout, colorBuffer)
 					.with(stateLayout, stateBuffer)
 					.with(pass);
-				for (const [from, to] of spans ?? [[0, count] as const]) {
-					const n = Math.min(to, count) - from;
-					if (n <= 0) continue;
-					points.draw(6, n, 0, from);
-					drawn += n;
+				for (const [from, to] of runs) {
+					points.draw(6, to - from, 0, from);
+					drawn += to - from;
 					calls += 1;
 				}
 			}
 			thumbLayer?.draw(pass);
+			if (marked > 0 && marksPipeline && marksBuffer) {
+				marksPipeline.with(marksLayout, marksBuffer).with(pass).draw(6, marked);
+				calls += 1;
+			}
+			text?.draw(pass);
+			if (written.length > 0) calls += 1;
 		});
 		if (!drawnOnce) drawnOnce = true;
 		if (meter) {
 			const pictures = thumbLayer?.count ?? 0;
 			meter.count('points', drawn);
 			meter.count('pictures', pictures);
+			meter.count('names', written.length);
+			meter.count('names budget', MAP_NAMES);
+			meter.count('text MiB', RASTER_BYTES / 2 ** 20);
+			meter.count('density MiB', densityLayer ? DENSITY_BYTES / 2 ** 20 : 0);
 			meter.count('picture tiles MiB', thumbLayer ? TILE_BYTES / 2 ** 20 : 0);
 			meter.count('picture tiles held', lru?.size ?? 0);
 			meter.calls(calls + (pictures > 0 ? 1 : 0));
@@ -434,9 +566,144 @@
 				thumbPlacement: placementNow,
 				thumbsOffCentre: offCentre,
 				camera: { x: center[0], y: center[1], scale },
+				names: written,
+				density: shaded,
+				pointSize: pointSize > 0 ? pointSize : drawnAs.size,
+				marker: marker ? [onCanvasX(marker.x), onCanvasY(marker.y)] : null,
+				hovered: hovered ? [onCanvasX(hovered.x), onCanvasY(hovered.y)] : null,
 			};
 		}
 	}
+
+	/** Make the density again if what it is of changed since. */
+	function makeDensity(
+		{ on, uniforms }: GpuHandles,
+		runs: readonly (readonly [number, number])[],
+		held: number,
+	): void {
+		if (!densityStale || !posBuffer || !colorBuffer || !stateBuffer) return;
+		densityLayer ??= new DensityLayer(on, uniforms);
+		densityLayer.make({
+			positions: posBuffer,
+			colours: colorBuffer,
+			states: stateBuffer,
+			spans: runs,
+			count: held,
+			box: fitBounds,
+		});
+		densityStale = false;
+	}
+
+	/** Write the marked points, the active one last, over the other; how many there are. */
+	function writeMarks({ on }: GpuHandles): number {
+		const marks = [
+			hovered ? { at: hovered, ring: themeRgba('--foreground', '#dddddd') } : null,
+			marker ? { at: marker, ring: themeRgba('--primary', '#6a7fd4') } : null,
+		].filter((mark) => mark !== null);
+		if (marks.length === 0) return 0;
+		const packed = new Float32Array(marks.length * MARK_FLOATS);
+		marks.forEach(({ at, ring }, i) => {
+			const [r, g, b] = at.rgb;
+			packed.set([at.x, at.y, 0, 0, r / 255, g / 255, b / 255, 1, ...ring], i * MARK_FLOATS);
+		});
+		marksBuffer = vertexBufferFor(marksLayout, marksBuffer, 2, (schema) =>
+			on.root.createBuffer(schema).$usage('vertex'),
+		);
+		writeBytes(on.root, marksBuffer, packed);
+		return marks.length;
+	}
+
+	/** Lay the names out for this camera and hand them to the text layer; what is written. The active point's name is
+	 *  placed first, then the regions', the larger group's first; none lies under an overlay. */
+	function writeNames(layer: TextLayer): string[] {
+		const short = (name: string): string =>
+			name.length <= MAP_NAME_CHARS ? name : `${name.slice(0, MAP_NAME_CHARS - 1).trimEnd()}…`;
+		const ink = themeRgba('--foreground', '#dddddd');
+		const quiet = themeRgba('--muted-foreground', '#999999');
+		const halo = themeRgba('--background', background, 0.85);
+		const placer = new LabelPlacer({ width, height });
+		for (const o of overlays()) placer.hold(o);
+		const list: Drawn[] = [];
+		const written: string[] = [];
+		if (marker && marker.name !== '') {
+			const name = short(marker.name);
+			const at = { x: onCanvasX(marker.x), y: onCanvasY(marker.y) };
+			const [placed] = placer.place(
+				[{ ...at, ...layer.measure(name, MAP_NAME_PX), gap: 12, pinned: true }],
+				{ sides: ['above', 'below', 'right', 'left'], budget: 1 },
+			);
+			if (placed) {
+				list.push({
+					x: placed.left + placed.width / 2,
+					y: placed.top + placed.height / 2,
+					what: { text: name },
+					px: MAP_NAME_PX,
+					ink,
+					halo,
+				});
+				written.push(name);
+			}
+		}
+		const regions = names
+			.map((name) => {
+				const reach = (name.spread * scale) / dpr;
+				return { name, reach, opacity: nameOpacity(reach * 4, Math.min(width, height)) };
+			})
+			.filter(({ opacity }) => opacity > 0)
+			.sort((a, b) => b.name.count - a.name.count);
+		// A number that only tells two clusters of one name apart stands after it, smaller and quieter.
+		const asks = regions.map(({ name, reach }) => {
+			const word = layer.measure(short(name.text), MAP_NAME_PX);
+			const mark = name.number ? layer.measure(name.number, MAP_NUMBER_PX) : null;
+			return {
+				x: onCanvasX(name.x),
+				y: onCanvasY(name.y),
+				width: word.width + (mark ? mark.width - NUMBER_OVERLAP : 0),
+				height: word.height,
+				// A few points are named beside them: a name over their middle would cover them.
+				gap: name.count < NAMED_OVER ? reach * 1.3 + 8 : 0,
+				word,
+				mark,
+			};
+		});
+		const over = asks.filter((ask) => ask.gap === 0);
+		const beside = asks.filter((ask) => ask.gap > 0);
+		for (const [group, sides] of [
+			[over, ['centre']],
+			[beside, ['above', 'below']],
+		] as const)
+			for (const placed of placer.place(group, { sides, budget: MAP_NAMES - written.length })) {
+				const ask = group[placed.ask]!;
+				const { name, opacity } = regions[asks.indexOf(ask)]!;
+				const alpha = opacity * (hovered !== null && !sameColour(name.rgb, hovered.rgb) ? 0.35 : 1);
+				const y = placed.top + placed.height / 2;
+				const faded = ([r, g, b, a]: readonly number[]) => [r!, g!, b!, a! * alpha] as const;
+				if (ask.mark && name.number)
+					list.push({
+						x: placed.left + placed.width - ask.mark.width / 2,
+						// On the word's own baseline.
+						y: y + 1,
+						what: { text: name.number },
+						px: MAP_NUMBER_PX,
+						ink: faded(quiet),
+						halo: faded(halo),
+					});
+				list.push({
+					x: placed.left + ask.word.width / 2,
+					y,
+					what: { text: short(name.text) },
+					px: MAP_NAME_PX,
+					ink: faded(ink),
+					halo: faded(halo),
+				});
+				written.push(name.number ? `${name.text} ${name.number}` : name.text);
+			}
+		layer.set(list, dpr);
+		return written;
+	}
+
+	const sameColour = (a: readonly number[], b: readonly number[]): boolean =>
+		a.every((v, i) => v === b[i]);
 
 	// ── coord helpers ─────────────────────────────────────────────────────────
 	/** CSS-px (relative to canvas) → data coords. */
@@ -448,6 +715,10 @@
 		return [dx, dy];
 	}
 
+	/** Data x and y → CSS px from the canvas's top left. */
+	const onCanvasX = (x: number): number => ((x - center[0]) * scale) / dpr + width / 2;
+	const onCanvasY = (y: number): number => ((y - center[1]) * scale) / dpr + height / 2;
+
 	// ── pictures (#45): laid out at rest, fetched by the loader, drawn by the thumbnail layer ─────────
 	type AtlasStats = {
 		pointsDrawn: number;
@@ -458,9 +729,14 @@
 		thumbPlacement: ThumbPlacement;
 		thumbsOffCentre: number;
 		camera: Camera;
+		/** The names drawn, whether the density was, and how large a point is, CSS px. */
+		names: string[];
+		density: boolean;
+		pointSize: number;
+		/** Where the active and the hovered point's rings are drawn, CSS px from the canvas's top left. */
+		marker: [number, number] | null;
+		hovered: [number, number] | null;
 	};
-	/** The camera the frame was drawn with: its centre in data units and its device pixels per data unit. */
-	type Camera = { x: number; y: number; scale: number };
 	/** A quad drawn, with where it is drawn and the centre of the cell whose points it stands for (both data units). */
 	type DrawnPicture = DrawnThumb & {
 		rep: number;
@@ -471,8 +747,10 @@
 		cells: { x: number; y: number }[];
 		cellY: number;
 	};
-	/** The performance readout's chip: pictures keep clear of it as of the map's other overlays. */
+	/** The performance readout's chip and the zoom controls: pictures and names keep clear of them as of the map's other
+	 *  overlays. */
 	let perfEl = $state<HTMLDivElement | null>(null);
+	let zoomEl = $state<HTMLDivElement | null>(null);
 	let thumbLayer: ThumbLayer | null = null;
 	let loader: ThumbLoader | null = null;
 	let lru: TileLru | null = null;
@@ -623,7 +901,7 @@
 		const y = ((dataY - center[1]) * scale) / dpr + height / 2;
 		const box = { left: x - half, top: y - half, right: x + half, bottom: y + half };
 		if (box.left < 0 || box.top < 0 || box.right > width || box.bottom > height) return false;
-		return [...obstacles(), ...perfChip()].every(
+		return overlays().every(
 			(o) =>
 				box.right <= o.left ||
 				box.left >= o.left + o.width ||
@@ -632,18 +910,20 @@
 		);
 	}
 
-	/** The performance readout's chip, in css px from the canvas's top left, while it is shown (`perf=1`). */
-	function perfChip(): { left: number; top: number; width: number; height: number }[] {
-		const chip = perfEl?.getBoundingClientRect();
+	/** Every overlay over the canvas, in css px from its top left: the map's own, the performance readout's chip while it
+	 *  is shown (`perf=1`) and the zoom controls. */
+	function overlays(): Box[] {
 		const origin = gpuCanvas?.getBoundingClientRect();
-		if (!chip || !origin || chip.width === 0) return [];
+		if (!origin) return obstacles();
+		const own = [perfEl, zoomEl].flatMap((el) => (el ? [...el.children] : []));
 		return [
-			{
-				left: chip.left - origin.left,
-				top: chip.top - origin.top,
-				width: chip.width,
-				height: chip.height,
-			},
+			...obstacles(),
+			...own.flatMap((el) => {
+				const box = el.getBoundingClientRect();
+				if (box.width === 0) return [];
+				const [left, top] = [box.left - origin.left, box.top - origin.top];
+				return [{ left, top, width: box.width, height: box.height }];
+			}),
 		];
 	}
 
@@ -776,7 +1056,14 @@
 			held?.uniforms.buffer.destroy();
 			held?.cover.buffer.destroy();
 			held?.coverBits.buffer.destroy();
+			text?.destroy();
+			densityLayer?.destroy();
+			marksBuffer?.destroy();
 		}
+		text = null;
+		densityLayer = null;
+		marksPipeline = null;
+		marksBuffer = null;
 		drawnOnce = false;
 		posBuffer = null;
 		colorBuffer = null;
@@ -813,6 +1100,10 @@
 		/** What `ready` does once the dot pipeline is there. */
 		function setUp(on: SurfaceGpu, dots: RenderPipeline): void {
 			gpu = initGpu(on, dots);
+			text = new TextLayer(on, dpr, requestDraw);
+			marksPipeline = pipelinesOf(on, marksProgram).with(
+				on.root.createBindGroup(markLayout, { u: gpu.uniforms, view: on.view }),
+			);
 			ready = true;
 			upload(() => {
 				uploadPositions();
@@ -833,6 +1124,7 @@
 		dpr = opening.ratio;
 		surface = opening;
 		return () => {
+			ease.stop();
 			dropGpu(true);
 			opening.close();
 			surface = null;
@@ -866,8 +1158,9 @@
 		if (!ready || fitBounds === lastFit) return;
 		const grown = fitGrows && lastFit !== null;
 		lastFit = fitBounds;
+		densityStale = true;
 		if (grown && untrack(() => moved)) return;
-		fit();
+		untrack(() => fit());
 		requestDraw();
 	});
 
@@ -885,19 +1178,40 @@
 	});
 
 	// The fit is made for the canvas's size and the area its overlays leave free, and either changes after it: the
-	// canvas as its panel or window is resized (a popout's window is first laid out before the page's styles it copies
-	// apply), the overlays as they measure after the map mounts and as the toolbar wraps. Refit to them, unless the
-	// reader has moved the camera since. Every input is read here, before the `ready` check (a plain flag, not state),
-	// so the effect follows each of them from its first run.
+	// canvas as its panel or window is resized or a pane opens beside it (a popout's window is first laid out before the
+	// page's styles it copies apply), the overlays as they measure after the map mounts and as the toolbar wraps. The
+	// camera goes to its new fit, unless the reader has moved it since: theirs stays, every point where it was, and only
+	// a point just picked that the new edge would hide is brought to the middle. Every input is read here, before the
+	// `ready` check (a plain flag, not state), so the effect follows each of them from its first run.
+	let seen = { width: 0, height: 0 };
 	$effect(() => {
-		void width;
-		void height;
+		const size = { width, height };
 		void insets.top;
 		void insets.right;
 		void insets.bottom;
 		void insets.left;
-		if (!ready || moved) return;
-		untrack(fit);
+		const was = seen;
+		seen = size;
+		if (!ready) return;
+		untrack(() => {
+			const now = { x: center[0], y: center[1], scale };
+			const by = Math.max(Math.abs(size.width - was.width), Math.abs(size.height - was.height));
+			const held = heldOnResize(now, was, size, dpr);
+			let to = held;
+			if (!moved) {
+				to = fitCamera();
+				fitScale = to.scale;
+			} else if (centred) to = now;
+			else if (marker) {
+				const x = ((marker.x - held.x) * scale) / dpr + width / 2;
+				const y = ((marker.y - held.y) * scale) / dpr + height / 2;
+				if (x < 24 || y < 24 || x > width - 24 || y > height - 24)
+					to = { x: marker.x, y: marker.y, scale };
+			}
+			const eased = by >= RESIZE_STEP && drawnOnce;
+			if (eased) setCamera(held);
+			moveTo(to, eased);
+		});
 		requestDraw();
 	});
 
@@ -936,6 +1250,17 @@
 		void height;
 		void pointSize;
 		void background;
+		void marker;
+		void hovered;
+		void names;
+		void density;
+		void appearance.resolved;
+		if (ready) requestDraw();
+	});
+	// Which points are drawn changed (a chunk arrived, or was let go).
+	$effect(() => {
+		void spans;
+		densityStale = true;
 		if (ready) requestDraw();
 	});
 
@@ -1043,6 +1368,7 @@
 	}
 
 	function onPointerDown(e: PointerEvent): void {
+		ease.stop();
 		const [cx, cy] = localCss(e);
 		gpuCanvas?.setPointerCapture(e.pointerId);
 		// Pan when: middle button, OR shift+left, OR pan-mode left.
@@ -1073,6 +1399,7 @@
 				// center -= deltaDevicePx / scale
 				center = [center[0] - (dxCss * dpr) / scale, center[1] - (dyCss * dpr) / scale];
 				moved = true;
+				centred = false;
 				onMoved?.();
 			} else {
 				drag.lassoPts.push([cx, cy]);
@@ -1132,6 +1459,7 @@
 
 	function onWheel(e: WheelEvent): void {
 		e.preventDefault();
+		ease.stop();
 		const [cx, cy] = localCss(e);
 		// data point under the cursor before zoom
 		const [dx, dy] = screenToData(cx, cy);
@@ -1144,6 +1472,7 @@
 		scale = next;
 		center = [dx - cxDev / next, dy - cyDev / next];
 		moved = true;
+		centred = false;
 		onMoved?.();
 	}
 
@@ -1161,8 +1490,12 @@
 		ctx2d.save();
 		ctx2d.scale(dpr, dpr);
 		ctx2d.lineWidth = 1.5;
-		ctx2d.strokeStyle = 'rgba(99,102,241,0.9)';
-		ctx2d.fillStyle = 'rgba(99,102,241,0.12)';
+		const css = (alpha: number): string => {
+			const [r, g, b] = themeRgba('--primary', '#6a7fd4');
+			return `rgb(${r * 255} ${g * 255} ${b * 255} / ${alpha})`;
+		};
+		ctx2d.strokeStyle = css(0.95);
+		ctx2d.fillStyle = css(0.12);
 		ctx2d.beginPath();
 		const first = d.lassoPts[0]!;
 		ctx2d.moveTo(first[0], first[1]);
@@ -1185,17 +1518,6 @@
 	});
 
 	const cursor = $derived(mode === 'pan' ? 'grab' : 'crosshair');
-
-	// Screen position (css px) of the active-point highlight ring, recomputed as
-	// the camera pans/zooms (reads center/scale — the same transform `screenToData`
-	// inverts). Hidden when the point is off-screen.
-	const markerScreen = $derived.by((): { left: number; top: number } | null => {
-		if (!markerXY) return null;
-		const left = ((markerXY[0] - center[0]) * scale) / dpr + width / 2;
-		const top = ((markerXY[1] - center[1]) * scale) / dpr + height / 2;
-		if (left < -8 || left > width + 8 || top < -8 || top > height + 8) return null;
-		return { left, top };
-	});
 </script>
 
 <!-- The canvas stays while there is no device, so Try again (or another canvas's) sets it up on the one that comes.
@@ -1225,28 +1547,15 @@
 	style:width="{width}px"
 	style:height="{height}px"
 ></canvas>
-<!-- subtle dot grid backing the embedding space (theme-neutral grey) -->
-<div
-	class="pointer-events-none absolute inset-0"
-	style:background-image="radial-gradient(rgba(130,130,130,0.14) 1px, transparent 1.5px)"
-	style:background-size="22px 22px"
-></div>
 {#if meter}
-	<!-- Bottom right: the map's toolbar is top left, its legend top right and its status bar bottom left. -->
-	<div bind:this={perfEl} class="absolute right-3 bottom-3 z-20">
+	<!-- Bottom right over the zoom controls: the map's legend is top right. -->
+	<div bind:this={perfEl} class="absolute right-2 bottom-14 z-20">
 		<PerfReadout {meter} />
 	</div>
 {/if}
-{#if markerScreen}
-	<!-- highlight ring for the active hit (the point shown in the player / table) -->
-	<div
-		data-testid="atlas-marker"
-		class="border-primary pointer-events-none absolute z-10 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2"
-		style:left="{markerScreen.left}px"
-		style:top="{markerScreen.top}px"
-		style:box-shadow="0 0 0 2px rgba(0,0,0,0.45), 0 0 10px 2px var(--color-primary)"
-	></div>
-{/if}
+<div bind:this={zoomEl} class="contents">
+	{#if !gpuError}<ZoomControls target={zoom} keys={false} />{/if}
+</div>
 {#if gpuError}
 	<div
 		class="bg-background absolute inset-0 z-30 grid place-items-center p-6 text-center text-sm"

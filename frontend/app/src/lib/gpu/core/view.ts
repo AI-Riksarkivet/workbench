@@ -10,7 +10,6 @@ export const View = d.struct({
 	size: d.vec2f,
 	/** The canvas in device pixels: its drawing buffer. */
 	resolution: d.vec2f,
-	/** 1: every analytic coverage is drawn as `step(0.5)` (`host.ts` `deterministicCoverage`); 0: feathered. No shader
-	 *  computes a feathered edge yet (every edge drawn today is a hard one), so it changes no pixel until one does. */
+	/** 1: every analytic coverage is drawn as `step(0.5)` (`host.ts` `deterministicCoverage`); 0: feathered. */
 	deterministic: d.u32,
 });

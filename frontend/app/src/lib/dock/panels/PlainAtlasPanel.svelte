@@ -22,11 +22,15 @@
 	 * the way to set it up again, and nothing is read for it.
 	 */
 	import { observeSize } from '#lib/element-size.ts';
-	import { Hand, Lasso, List as ListIcon, Loader2, Settings2 } from '@lucide/svelte';
+	import { Hand, Lasso, List as ListIcon, Loader2, Rows3, Settings2, Waves } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { interpolateViridis } from 'd3-scale-chromatic';
 	import { derivedPoints, tableProfile } from '#lib/api/derived.api.ts';
+	import { DENSITY_FROM } from '#lib/atlas/atlas-look.ts';
+	import { groupPlaces, type MapName } from '#lib/atlas/atlas-names.ts';
+	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
+	import MapPanes from '#lib/atlas/MapPanes.svelte';
 	import AtlasLegend from '#lib/atlas/AtlasLegend.svelte';
 	import GpuScatter from '#lib/atlas/gpu-scatter.svelte';
 	import {
@@ -34,7 +38,6 @@
 		DIM_ALPHA,
 		hexToRgb,
 		ATLAS_PALETTE,
-		hueRgb,
 		NOISE_ALPHA,
 	} from '#lib/atlas/atlas-colors.ts';
 	import { indicesInPolygon, type Pt } from '#lib/atlas/atlas-geometry.ts';
@@ -42,6 +45,7 @@
 	import { buildCategoryLegend } from '#lib/atlas/atlas-legend.ts';
 	import { LEGEND_BESIDE_PX } from '#lib/atlas/atlas-tools.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
+	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
 	import { themeBackground } from '#lib/gpu/css-color.ts';
 	import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
 	import NoTable from '#lib/plain/NoTable.svelte';
@@ -168,8 +172,8 @@
 				put(i, c.r, c.g, c.b);
 			}
 		} else {
-			const accent = hueRgb(1, 4, isDark);
-			for (let i = 0; i < pts.count; i++) put(i, accent.r, accent.g, accent.b);
+			const [r, g, b] = themeRgba('--primary', '#6a7fd4').map((v) => Math.round(v * 255));
+			for (let i = 0; i < pts.count; i++) put(i, r ?? 0, g ?? 0, b ?? 0);
 		}
 		return buf;
 	});
@@ -195,9 +199,6 @@
 	);
 
 	const maximized = $derived(dockControl.maximized === 'atlas');
-	/** The panel's own width: the rows stand beside it only where both fit. */
-	let panelWidth = $state(0);
-	const beside = $derived(maximized && panelWidth >= 768);
 	let mode = $state<'lasso' | 'pan'>('lasso');
 	/** Whether the legend shows on a narrow map, where it is a toggle (always shown when wide). */
 	let legendOpen = $state(false);
@@ -207,10 +208,35 @@
 	let hover = $state<{ index: number; x: number; y: number } | null>(null);
 	let pointer = { x: 0, y: 0 };
 	const opened = $derived(plain.opened);
-	const marker = $derived.by((): [number, number] | null => {
+	// What the maximized map's panes show, until the reader closes one: the row open, and the rows selected.
+	let closedRow = $state.raw<typeof plain.opened>(null);
+	let closedRows = $state.raw<number[] | null>(null);
+	const rowOpen = $derived(opened !== null && opened.table === table && opened !== closedRow);
+	/** The most selected rows listed at once. */
+	const LISTED = 500;
+	const listed = $derived([...selected].slice(0, LISTED));
+	const markAt = (i: number): { x: number; y: number; rgb: [number, number, number] } | null => {
+		const [px, py] = [pts?.x[i], pts?.y[i]];
+		if (px === undefined || py === undefined || !baseRgb) return null;
+		return { x: px, y: py, rgb: [baseRgb[i * 3]!, baseRgb[i * 3 + 1]!, baseRgb[i * 3 + 2]!] };
+	};
+	const marker = $derived.by(() => {
 		if (!pts || !opened || opened.table !== table) return null;
 		const i = pts.rowid.indexOf(opened.rowid);
-		return i >= 0 ? [pts.x[i]!, pts.y[i]!] : null;
+		const mark = i < 0 ? null : markAt(i);
+		return mark && { ...mark, name: label(i) ?? '' };
+	});
+	const hoveredMark = $derived(hover ? markAt(hover.index) : null);
+	/** Each category's name at the middle of its rows. */
+	const mapNames = $derived.by((): MapName[] => {
+		if (!pts || !category || !baseRgb) return [];
+		return [...groupPlaces(category.codes, pts.x, pts.y)].flatMap(([code, place]) => {
+			const text = category.labels[code] ?? '';
+			const mark = markAt(place.first);
+			return text === '' || !mark || hidden.has(code)
+				? []
+				: [{ ...place, text, number: null, rgb: mark.rgb }];
+		});
 	});
 
 	/** Select `indices` of this set-up's points; a selection kept for another set-up is let go. */
@@ -227,9 +253,14 @@
 	}
 
 	function onPick(dataX: number, dataY: number): void {
-		if (!grid || !pts || !facts || !table || !info) return;
+		if (!grid || !pts) return;
 		const i = nearestIndex(grid, pts.x, pts.y, dataX, dataY);
-		if (i === null) return;
+		if (i !== null) openPoint(i);
+	}
+
+	/** Open the row of the point `i` in full. */
+	function openPoint(i: number): void {
+		if (!pts || !facts || !table || !info) return;
 		plain.opened = {
 			table,
 			rowid: pts.rowid[i]!,
@@ -348,6 +379,17 @@
 {/snippet}
 
 {#snippet more()}
+	{#if pts && pts.count >= DENSITY_FROM}
+		<Button
+			variant={crossFilter.density ? 'secondary' : 'ghost'}
+			size="xs"
+			aria-label="Show density"
+			aria-pressed={crossFilter.density}
+			onclick={() => (crossFilter.density = !crossFilter.density)}
+		>
+			<Waves /> Density
+		</Button>
+	{/if}
 	<Button variant="ghost" size="xs" onclick={() => plain.edit('atlas')}>
 		<Settings2 /> Change set-up…
 	</Button>
@@ -355,6 +397,13 @@
 {/snippet}
 
 {#snippet filters()}
+	{#if maximized && closedRows === kept.selected}
+		<FitItem id="plain-atlas-rows" steps="icon:2">
+			<Button variant="ghost" size="xs" aria-label="List rows" onclick={() => (closedRows = null)}
+				><Rows3 /><span data-fit-word>List rows</span></Button
+			>
+		</FitItem>
+	{/if}
 	<FitItem id="plain-atlas-selection" steps="truncate:6:76">
 		<FilterChip
 			label="{n(selected.size)} selected"
@@ -369,6 +418,142 @@
 	<SendAction keys={[]} total={selected.size} from={null} origin="atlas" />
 {/snippet}
 
+{#snippet map()}
+	{#if pts && baseRgb && pointState}
+		<div
+			{@attach observeSize((w, h) => ([mapW, mapH] = [w, h]))}
+			onpointermove={(e) => {
+				const rect = e.currentTarget.getBoundingClientRect();
+				pointer = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+			}}
+			role="presentation"
+			class="bg-background @container relative h-full min-h-0"
+		>
+			{#if mapW > 0 && mapH > 0}
+				<GpuScatter
+					xBits={pts.xBits}
+					yBits={pts.yBits}
+					{fitBounds}
+					{baseRgb}
+					state={pointState}
+					filterAlpha={DIM_ALPHA}
+					noiseAlpha={NOISE_ALPHA}
+					pointSize={0}
+					width={mapW}
+					height={mapH}
+					{background}
+					{onHover}
+					onHoverEnd={() => (hover = null)}
+					{onPick}
+					{onLasso}
+					{mode}
+					{marker}
+					hovered={hoveredMark}
+					names={mapNames}
+					density={crossFilter.density}
+					insets={{
+						top: 20,
+						// Beside the legend where it stands at the map's side (a wide map); a narrow map holds it
+						// at its top, behind the toolbar's Legend.
+						right: (category || numberRange) && legendBeside ? 240 : 20,
+						bottom: 20,
+						left: 20,
+					}}
+				/>
+			{/if}
+
+			{#if hover}
+				<div
+					class="border-border bg-popover text-popover-foreground pointer-events-none absolute z-30 max-w-xs rounded-lg border px-2 py-1 text-xs shadow-md"
+					style:left="{hover.x + 12}px"
+					style:top="{hover.y + 12}px"
+				>
+					<span class="font-medium">{label(hover.index) ?? `row ${pts.rowid[hover.index]}`}</span>
+					{#if colourOf(hover.index) !== null}
+						<span class="text-muted-foreground"> · {setup?.color} {colourOf(hover.index)}</span>
+					{/if}
+				</div>
+			{/if}
+
+			<div class={legendOpen || legendBeside ? 'contents' : 'hidden'}>
+				{#if category}
+					<AtlasLegend
+						legendMode={setup?.color ?? 'none'}
+						clusterRows={[]}
+						categoryRows={legendRows}
+						clusterStats={{ total: 0, noise: 0 }}
+						categoryTitle={setup?.color ?? ''}
+						categoryTotal={category.labels.length}
+						legendFiltered={selected.size > 0}
+						{hidden}
+						{isDark}
+						onPickCluster={() => {}}
+						onPickCategory={pickCategory}
+						onToggleHidden={toggleHidden}
+						onShowAll={() => (kept.hidden = [])}
+					/>
+				{:else if numberRange}
+					<div
+						class="border-border bg-card/85 absolute top-3 right-3 flex flex-col gap-1 rounded-lg border p-2 text-xs shadow-sm backdrop-blur"
+						aria-label="Colour scale"
+					>
+						<span class="text-muted-foreground font-medium">{setup?.color}</span>
+						<span
+							class="block h-2 w-40 rounded"
+							style:background="linear-gradient(to right, {interpolateViridis(0)}, {interpolateViridis(
+								0.5,
+							)}, {interpolateViridis(1)})"
+						></span>
+						<span class="text-muted-foreground flex justify-between tabular-nums"
+							><span>{numberRange.lo.toLocaleString()}</span><span
+								>{numberRange.hi.toLocaleString()}</span
+							></span
+						>
+					</div>
+				{/if}
+			</div>
+		</div>
+	{/if}
+{/snippet}
+
+{#snippet row()}
+	<RowPanel plain />
+{/snippet}
+
+{#snippet selection()}
+	{#if pts}
+		<!-- The selected rows as the map read them: what they are called and coloured by, each opening in full. -->
+		<table class="w-full text-left text-xs">
+			<thead class="text-muted-foreground border-border bg-card sticky top-0 border-b">
+				<tr>
+					<th class="px-3 py-1.5 font-medium">{setup?.label ?? 'Row'}</th>
+					{#if setup?.color}<th class="px-3 py-1.5 font-medium">{setup.color}</th>{/if}
+				</tr>
+			</thead>
+			<tbody>
+				{#each listed as i (i)}
+					<tr class="border-border/50 hover:bg-muted/60 border-b">
+						<td class="px-3 py-1">
+							<button
+								type="button"
+								class="focus-visible:ring-ring/50 rounded-sm text-left outline-none focus-visible:ring-2"
+								onclick={() => openPoint(i)}>{label(i) ?? `row ${pts.rowid[i]}`}</button
+							>
+						</td>
+						{#if setup?.color}<td class="text-muted-foreground px-3 py-1">{colourOf(i) ?? ''}</td
+							>{/if}
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+		{#if selected.size > listed.length}
+			<p class="text-muted-foreground p-3 text-xs">
+				The first {n(listed.length)} of {n(selected.size)} selected are listed.
+			</p>
+		{/if}
+	{/if}
+{/snippet}
+
 <PanelFrame
 	name="Atlas"
 	filters={pts && !editing && selected.size > 0 ? filters : undefined}
@@ -377,7 +562,7 @@
 	{footer}
 	action={pts && !editing ? action : undefined}
 >
-	<div class="flex h-full min-h-0 flex-col" {@attach observeSize((w) => (panelWidth = w))}>
+	<div class="flex h-full min-h-0 flex-col">
 		{#if !args}
 			<NoTable />
 		{:else if editing}
@@ -434,104 +619,24 @@
 				<Loader2 class="size-4 animate-spin" /> Placing the points…
 			</p>
 		{:else}
-			<div class="flex min-h-0 flex-1">
-				<div
-					{@attach observeSize((w, h) => ([mapW, mapH] = [w, h]))}
-					onpointermove={(e) => {
-						const rect = e.currentTarget.getBoundingClientRect();
-						pointer = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-					}}
-					role="presentation"
-					class="bg-background @container relative min-h-0 min-w-0 flex-1"
-				>
-					{#if mapW > 0 && mapH > 0}
-						<GpuScatter
-							xBits={pts.xBits}
-							yBits={pts.yBits}
-							{fitBounds}
-							{baseRgb}
-							state={pointState}
-							filterAlpha={DIM_ALPHA}
-							noiseAlpha={NOISE_ALPHA}
-							pointSize={pts.count > 5000 ? 4 : 7}
-							width={mapW}
-							height={mapH}
-							{background}
-							{onHover}
-							onHoverEnd={() => (hover = null)}
-							{onPick}
-							{onLasso}
-							{mode}
-							markerXY={marker}
-							insets={{
-								top: 20,
-								// Beside the legend where it stands at the map's side (a wide map); a narrow map holds it
-								// at its top, behind the toolbar's Legend.
-								right: (category || numberRange) && legendBeside ? 240 : 20,
-								bottom: 20,
-								left: 20,
-							}}
-						/>
-					{/if}
-
-					{#if hover}
-						<div
-							class="border-border bg-popover text-popover-foreground pointer-events-none absolute z-30 max-w-xs rounded-lg border px-2 py-1 text-xs shadow-md"
-							style:left="{hover.x + 12}px"
-							style:top="{hover.y + 12}px"
-						>
-							<span class="font-medium"
-								>{label(hover.index) ?? `row ${pts.rowid[hover.index]}`}</span
-							>
-							{#if colourOf(hover.index) !== null}
-								<span class="text-muted-foreground"> · {setup?.color} {colourOf(hover.index)}</span>
-							{/if}
-						</div>
-					{/if}
-
-					<div class={legendOpen || legendBeside ? 'contents' : 'hidden'}>
-						{#if category}
-							<AtlasLegend
-								legendMode={setup?.color ?? 'none'}
-								clusterRows={[]}
-								categoryRows={legendRows}
-								clusterStats={{ total: 0, noise: 0 }}
-								categoryTitle={setup?.color ?? ''}
-								categoryTotal={category.labels.length}
-								legendFiltered={selected.size > 0}
-								{hidden}
-								{isDark}
-								onPickCluster={() => {}}
-								onPickCategory={pickCategory}
-								onToggleHidden={toggleHidden}
-								onShowAll={() => (kept.hidden = [])}
-							/>
-						{:else if numberRange}
-							<div
-								class="border-border bg-card/85 absolute top-3 right-3 flex flex-col gap-1 rounded-lg border p-2 text-xs shadow-sm backdrop-blur"
-								aria-label="Colour scale"
-							>
-								<span class="text-muted-foreground font-medium">{setup?.color}</span>
-								<span
-									class="block h-2 w-40 rounded"
-									style:background="linear-gradient(to right, {interpolateViridis(0)}, {interpolateViridis(
-										0.5,
-									)}, {interpolateViridis(1)})"
-								></span>
-								<span class="text-muted-foreground flex justify-between tabular-nums"
-									><span>{numberRange.lo.toLocaleString()}</span><span
-										>{numberRange.hi.toLocaleString()}</span
-									></span
-								>
-							</div>
-						{/if}
-					</div>
-				</div>
-				{#if beside}
-					<!-- Maximized, the atlas stands in for its page: the point opened, in full, beside it. -->
-					<div class="border-border w-[26rem] max-w-[40%] shrink-0 border-l">
-						<RowPanel plain />
-					</div>
+			<div class="min-h-0 flex-1">
+				{#if maximized}
+					<MapPanes
+						{map}
+						storageKey="workbench-plain-atlas-pane"
+						beside={rowOpen
+							? { title: 'Row', content: row, onclose: () => (closedRow = opened) }
+							: null}
+						under={selected.size > 0 && !(closedRows === kept.selected)
+							? {
+									title: 'Selection',
+									content: selection,
+									onclose: () => (closedRows = kept.selected),
+								}
+							: null}
+					/>
+				{:else}
+					{@render map()}
 				{/if}
 			</div>
 		{/if}

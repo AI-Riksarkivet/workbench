@@ -1,9 +1,10 @@
 {
-	// WebGPU has no point-size primitive: each point is an instanced quad, its corner from the vertex index.
+	// WebGPU has no point-size primitive: each point is an instanced quad, its corner from the vertex index, half a pixel
+	// larger each way than the disc it holds, for the disc's feathered edge.
 	var C = array<vec2f,6>(
 		vec2f(-0.5,-0.5), vec2f(0.5,-0.5), vec2f(-0.5,0.5),
 		vec2f(-0.5,0.5),  vec2f(0.5,-0.5), vec2f(0.5,0.5));
-	let corner = C[in.vi];
+	let corner = C[in.vi] * (u.pointSize + 1.0);
 	// A dot whose cell draws a picture is left out: the picture stands for it. Its cell is found as the layout found
 	// it (the same float16 position over the same power-of-two side), and the quad is put outside the clip volume.
 	if (cv.on == 1u) {
@@ -16,7 +17,7 @@
 		}
 	}
 	let screen = (in.iPos - u.center) * u.scale + view.resolution * 0.5;
-	let p = screen + corner * u.pointSize;
+	let p = screen + corner;
 	let clip = (p / view.resolution) * 2.0 - vec2f(1.0, 1.0);
 	// Flip Y: the screen is y-down.
 	return Out(vec4f(clip.x, -clip.y, 0.0, 1.0), in.iColor.rgb, corner, in.iState.x);

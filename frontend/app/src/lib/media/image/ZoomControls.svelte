@@ -1,6 +1,6 @@
 <script lang="ts">
-	// The zoom cluster that floats over a still (bottom right): zoom out, the scale, zoom in, fit and actual size.
-	// It drives whatever view it is handed: the player's viewer or the labeling canvas.
+	// The zoom cluster that floats over a canvas (bottom right): zoom out, the scale, zoom in, fit and, for a picture,
+	// actual size. It drives whatever view it is handed: the player's viewer, the labeling canvas, the atlas or the graph.
 	import { Maximize, ZoomIn, ZoomOut } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { cn } from '@ui-kit/core/utils';
@@ -31,6 +31,7 @@
 	role="toolbar"
 	aria-label="Zoom"
 	data-testid="zoom-controls"
+	data-over-canvas
 >
 	<Button
 		variant="ghost"
@@ -65,14 +66,16 @@
 	>
 		<Maximize class="size-4" />
 	</Button>
-	<Button
-		variant="ghost"
-		size="xs"
-		class="px-1.5 text-xs tabular-nums"
-		title={`Actual size, 100%${key('1')}`}
-		aria-label="Actual size"
-		onclick={() => target.actualSize()}
-	>
-		1:1
-	</Button>
+	{#if target.actualSize}
+		<Button
+			variant="ghost"
+			size="xs"
+			class="px-1.5 text-xs tabular-nums"
+			title={`Actual size, 100%${key('1')}`}
+			aria-label="Actual size"
+			onclick={() => target.actualSize?.()}
+		>
+			1:1
+		</Button>
+	{/if}
 </div>

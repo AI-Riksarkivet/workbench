@@ -107,12 +107,9 @@ test('a maximized atlas refuses plainly without WebGPU and downloads no points',
 
 	await expect(page.getByRole('button', { name: 'Restore' })).toBeVisible();
 	await expect(page.getByText('WebGPU is required (no GPU adapter available)')).toBeVisible();
-	await expect(
-		page.getByText('Lasso a region, or pick a cluster in the legend, to list its rows.'),
-	).toBeVisible();
-	await expect(
-		page.getByText('Click a point on the map, or a row of the selection, to play it.'),
-	).toBeVisible();
+	// Nothing is chosen, so no part of the panel waits for it.
+	for (const pane of ['Player', 'Selection'])
+		await expect(page.getByRole('region', { name: pane })).toHaveCount(0);
 	const calls = await callsOf(page, who);
 	expect(calls.filter((call) => call.path.startsWith('/api/atlas/points'))).toEqual([]);
 	// Only the space the dataset declares is asked about.
@@ -172,7 +169,7 @@ test('the Cypher console answers in the table, and a query it cannot run says wh
 	await page.keyboard.press('Escape');
 	await page.getByRole('button', { name: /Who are the people\?/ }).click();
 	const table = page.getByRole('table');
-	await expect(table.getByRole('row')).toHaveCount(6);
+	await expect(table.getByRole('row')).toHaveCount(7);
 	await expect(table).toContainText('The harbour master');
 
 	await page.getByRole('textbox', { name: 'Cypher query' }).fill('RETURN 1');
@@ -969,8 +966,10 @@ test('every panel’s toolbar draws its tools in one order, search or scope, fil
 	// The graph's Help says what its drawing means: what a node's size counts, and what a click on one does.
 	await toolbar(page, 'Graph').getByRole('button', { name: 'More', exact: true }).click();
 	await page.getByRole('button', { name: 'Help', exact: true }).click();
-	await expect(page.getByText('A node’s size is how many clips mention it.')).toBeVisible();
-	await expect(page.getByText('Click a node to list the clips that mention it.')).toBeVisible();
+	await expect(
+		page.getByText('A node’s size is how many entities it relates to here'),
+	).toBeVisible();
+	await expect(page.getByText('a node to list the clips that mention it.')).toBeVisible();
 	await page.keyboard.press('Escape');
 	await page.goto('/datasets/lake~acme%24letters?panel=tree&table=chunks');
 	await page.getByRole('button', { name: /^Collections — 4 chunks/ }).click();

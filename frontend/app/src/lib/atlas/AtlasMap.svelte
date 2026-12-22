@@ -36,6 +36,10 @@
 	import { untrack } from 'svelte';
 	import { atlasChunk, atlasManifest, atlasRows, atlasStatus } from '#lib/api/atlas.api.ts';
 	import { themeBackground } from '#lib/gpu/css-color.ts';
+	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
+	import { itemName } from '#lib/item-name.ts';
+	import { clusterNames, groupPlaces, type GroupName, type MapName } from './atlas-names.ts';
+	import { DENSITY_FROM } from './atlas-look.ts';
 	import ReadFailure from '#lib/dock/ReadFailure.svelte';
 	import {
 		crossFilter,
@@ -54,7 +58,6 @@
 		NOISE_ALPHA,
 		DIM_ALPHA,
 		hexToRgb,
-		hueRgb,
 		buildHuePalette,
 		type Rgb,
 	} from './atlas-colors.ts';
@@ -602,11 +605,15 @@
 		crossFilter.setSpace(space);
 	}
 
-	// Colour math (hslToRgb / hexToRgb / hueRgb / hueCss / buildHuePalette) is in
+	// Colour math (hexToRgb / hueRgb / hueCss / buildHuePalette) is in
 	// ./atlas-colors; the derived swatch/point colours below pass the live theme.
 	const NOISE_RGB = $derived(hexToRgb((isDark ? ATLAS_PALETTE.dark : ATLAS_PALETTE.light).noise));
 	const OTHER_RGB = $derived(hexToRgb((isDark ? ATLAS_PALETTE.dark : ATLAS_PALETTE.light).other));
-	const ACCENT_RGB = $derived(hueRgb(1, 4, isDark));
+	/** Every point's colour where none is chosen: the person's accent. */
+	const ACCENT_RGB = $derived.by((): Rgb => {
+		const [r, g, b] = themeRgba('--primary', '#6a7fd4');
+		return { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255) };
+	});
 	// The canvas clears to the page's own `--background`, read again when the theme changes.
 	// Read again whenever the theme, mode or accent changes, not only when light and dark swap.
 	const BG_COLOR = $derived((void appearance.resolved, themeBackground()));
@@ -782,7 +789,37 @@
 		spans ? spans.reduce((n, [from, to]) => n + to - from, 0) : (pts?.count ?? 0),
 	);
 
-	const autoPointSize = $derived(pointSize > 0 ? pointSize : 5);
+	// ── the regions' names and the marked points ─────────────────────────────
+	/** What each cluster is called: its topic, where the space declares a `topic` channel and the cluster's points agree
+	 *  on one, else its number (`atlas-names.ts`). The legend and the hover card say the same. */
+	const clusterCalled = $derived(
+		pts?.cluster
+			? clusterNames(pts.cluster, pts.channels['topic'] ?? null)
+			: new Map<number, GroupName>(),
+	);
+	/** Each colour group's name at the middle of its points: a cluster's, or a channel's value. */
+	const mapNames = $derived.by((): MapName[] => {
+		const [p, xs, ys, rgb] = [pts, x, y, baseRgb];
+		if (!p || !xs || !ys || !rgb) return [];
+		const channel = channelFor(p, crossFilter.colorBy);
+		const codes = crossFilter.colorBy === 'cluster' ? p.cluster : channel?.codes;
+		if (!codes) return [];
+		return [...groupPlaces(codes, xs, ys, p.loaded ?? null)].flatMap(([code, place]) => {
+			const called = channel
+				? { text: channel.labels[code] ?? '', number: null }
+				: clusterCalled.get(code);
+			const i = place.first;
+			if (!called || called.text === '' || hiddenCodes.has(code)) return [];
+			return [{ ...place, ...called, rgb: [rgb[i * 3]!, rgb[i * 3 + 1]!, rgb[i * 3 + 2]!] }];
+		});
+	});
+	/** The point `i` as the scatter marks it. */
+	const markAt = (i: number): { x: number; y: number; rgb: [number, number, number] } | null => {
+		const [mx, my] = [x?.[i], y?.[i]];
+		if (mx === undefined || my === undefined || !baseRgb) return null;
+		return { x: mx, y: my, rgb: [baseRgb[i * 3]!, baseRgb[i * 3 + 1]!, baseRgb[i * 3 + 2]!] };
+	};
+	const hoveredMark = $derived(hoverIndex === null ? null : markAt(hoverIndex));
 
 	// ── pictures (#45) ────────────────────────────────────────────────────────
 	/** What this dataset's points are drawn with when the switch is on, or why they cannot be. */
@@ -810,18 +847,17 @@
 		};
 	});
 
-	// Data-space coords of the active hit's point (the one in the player / table)
-	// so <GpuScatter> can ring it — resolves via the shared key→index map.
-	const activeMarkerXY = $derived.by((): [number, number] | null => {
-		const a = active;
-		const xs = x;
-		const ys = y;
-		if (!a || !xs || !ys) return null;
-		const i = crossFilter.keyToIndex.get(hitKey(a));
-		if (i === undefined) return null;
-		const mx = xs[i];
-		const my = ys[i];
-		return mx !== undefined && my !== undefined ? [mx, my] : null;
+	// The active hit's point (the one in the player or the table), ringed and named: resolved via the shared key→index map.
+	const activeMark = $derived.by(() => {
+		// The positions are read before the key is looked up: the index is added to in place as points arrive, so it is
+		// they that say it may hold the row now.
+		if (!active || !x || !y) return null;
+		const i = crossFilter.keyToIndex.get(hitKey(active));
+		const mark = i === undefined ? null : markAt(i);
+		// A row a link opened may carry its keys alone, whose id is no name: the ring marks it, and the player says it.
+		const name = itemName(view, active);
+		const named = !name.startsWith(String(active[view.docKeyField]));
+		return mark && { ...mark, name: named ? name : '' };
 	});
 
 	// Data-space coords of the row the map is asked to centre on, once that row's point has arrived (a point not yet
@@ -1102,6 +1138,10 @@
 			colorOptions,
 			pictures,
 			picturesOn,
+			density:
+				total < DENSITY_FROM
+					? `The density is drawn from ${DENSITY_FROM} points; this map has ${total.toLocaleString()}.`
+					: null,
 			selectionCount,
 			tableLoading,
 			legendBeside,
@@ -1196,7 +1236,7 @@
 					state={pointState}
 					{filterAlpha}
 					noiseAlpha={NOISE_ALPHA}
-					pointSize={autoPointSize}
+					{pointSize}
 					width={mapW}
 					height={mapH}
 					background={BG_COLOR}
@@ -1205,7 +1245,10 @@
 					onPick={onScatterPick}
 					onLasso={onScatterLasso}
 					{mode}
-					markerXY={activeMarkerXY}
+					marker={activeMark}
+					hovered={hoveredMark}
+					names={mapNames}
+					density={crossFilter.density}
 					focus={focusXY}
 					onFocused={onCentred}
 					onMoved={() => {
@@ -1221,13 +1264,24 @@
 				/>
 			{/if}
 
-			<AtlasTooltip {pts} index={hoverIndex} standsFor={hoverStandsFor} x={hoverX} y={hoverY} />
+			<AtlasTooltip
+				{pts}
+				index={hoverIndex}
+				standsFor={hoverStandsFor}
+				x={hoverX}
+				y={hoverY}
+				within={{ width: mapW, height: mapH }}
+				source={pictures}
+				names={clusterCalled}
+				rgb={hoveredMark?.rgb ?? null}
+			/>
 
 			<!-- legend / distribution (clickable → select); behind the toolbar's Legend on a narrow map -->
 			<div bind:this={legendEl} class={legendOpen || legendBeside ? 'contents' : 'hidden'}>
 				<AtlasLegend
 					{legendMode}
 					{clusterRows}
+					clusterNames={clusterCalled}
 					{categoryRows}
 					clusterStats={clusterStatsValue}
 					categoryTitle={categoryTitleValue}

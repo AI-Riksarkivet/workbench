@@ -2,21 +2,24 @@
 	/**
 	 * AtlasLegend — presentational legend / distribution panel for AtlasMap.
 	 *
-	 * Renders the two-branch legend (cluster vs categorical colour mode) with its
-	 * clickable rows + distribution bars. Pure props-in / callbacks-out: it does
-	 * NO data computation and never touches the cross-filter store directly —
-	 * AtlasMap computes the rows (via ./atlas-legend) and threads the click/toggle
-	 * handlers through, so the component stays dumb + testable.
+	 * One row a cluster, or a category of the channel the points are coloured by: its colour, its name and how many
+	 * points it has over a quiet bar of that size, the largest first. Past {@link FILTER_FROM} rows a box finds one by
+	 * its name, and the list fades at an edge there is more past. Pure props-in / callbacks-out: it does NO data
+	 * computation and never touches the cross-filter store directly — AtlasMap computes the rows (via ./atlas-legend)
+	 * and threads the click/toggle handlers through, so the component stays dumb + testable.
 	 */
 	import { Eye, EyeOff } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core';
+	import { observeSize } from '#lib/element-size.ts';
 	import { ATLAS_PALETTE } from './atlas-colors.ts';
 	import type { ClusterLegendRow, CategoryLegendRow } from './atlas-legend.ts';
+	import type { GroupName } from './atlas-names.ts';
 	import type { ColorBy } from './cross-filter.svelte.ts';
 
 	let {
 		legendMode,
 		clusterRows,
+		clusterNames,
 		categoryRows,
 		clusterStats,
 		categoryTitle,
@@ -31,6 +34,8 @@
 	}: {
 		legendMode: ColorBy;
 		clusterRows: ClusterLegendRow[];
+		/** What each cluster is called (`atlas-names.ts`); its number where it is missing. */
+		clusterNames?: ReadonlyMap<number, GroupName>;
 		categoryRows: CategoryLegendRow[];
 		clusterStats: { total: number; noise: number };
 		categoryTitle: string;
@@ -43,183 +48,205 @@
 		onToggleHidden: (code: number) => void;
 		onShowAll: () => void;
 	} = $props();
+
+	/** The rows from which a legend is looked through by name. */
+	const FILTER_FROM = 13;
+
+	interface Entry extends GroupName {
+		code: number;
+		color: string;
+		count: number;
+		/** Its count as a share of the largest one's. */
+		frac: number;
+		/** Said fainter: the points no category names, or the clustering's noise. */
+		faint: boolean;
+		/** What its two buttons are called. */
+		select: string;
+		hide: string;
+		pick: () => void;
+	}
+
+	const points = (count: number): string =>
+		`${count.toLocaleString()} ${count === 1 ? 'point' : 'points'}`;
+
+	const clusters = $derived(legendMode === 'cluster' && clusterRows.length > 0);
+	const entries = $derived.by((): Entry[] => {
+		if (!clusters)
+			return categoryRows.map((c) => ({
+				...c,
+				text: c.label,
+				number: null,
+				faint: c.empty,
+				select: `Select ${c.label}, ${points(c.count)}`,
+				hide: `Hide ${c.label} on the map`,
+				pick: () => void onPickCategory(c.code),
+			}));
+		const rows = clusterRows.map((c): Entry => {
+			const name = clusterNames?.get(c.id) ?? { text: `#${c.id}`, number: null };
+			return {
+				...c,
+				...name,
+				code: c.id,
+				faint: false,
+				select: `Select cluster #${c.id}, ${points(c.count)}`,
+				hide: `Hide cluster #${c.id} on the map`,
+				pick: () => void onPickCluster(c.id),
+			};
+		});
+		if (clusterStats.noise > 0)
+			rows.push({
+				code: -1,
+				text: 'Unclustered',
+				number: null,
+				color: (isDark ? ATLAS_PALETTE.dark : ATLAS_PALETTE.light).noise,
+				count: clusterStats.noise,
+				frac: 0,
+				faint: true,
+				select: `Select the unclustered points, ${clusterStats.noise.toLocaleString()}`,
+				hide: 'Hide the unclustered points on the map',
+				pick: () => void onPickCluster(-1),
+			});
+		return rows;
+	});
+	const title = $derived.by((): string => {
+		if (clusters) return `Clusters · ${clusterStats.total.toLocaleString()}`;
+		const total = categoryTotal.toLocaleString();
+		return `${categoryTitle} · ${legendFiltered ? `${categoryRows.length} of ${total}` : total}`;
+	});
+
+	let wanted = $state('');
+	const filtered = $derived.by(() => {
+		const words = entries.length >= FILTER_FROM ? wanted.trim().toLocaleLowerCase() : '';
+		return words === ''
+			? entries
+			: entries.filter((e) => `${e.text} ${e.number ?? ''}`.toLocaleLowerCase().includes(words));
+	});
+
+	// Which edges the list goes on past, read off the list itself.
+	let list = $state<HTMLElement | null>(null);
+	let above = $state(false);
+	let below = $state(false);
+	function edges(): void {
+		if (!list) return;
+		above = list.scrollTop > 1;
+		below = list.scrollTop + list.clientHeight < list.scrollHeight - 1;
+	}
+	$effect(() => {
+		void filtered;
+		edges();
+	});
 </script>
 
-<!-- legend / distribution (clickable → select) -->
-{#if legendMode === 'cluster' && clusterRows.length}
-	<div
-		class="border-border bg-card/85 absolute top-3 right-3 max-h-[60%] w-52 max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-lg border p-2 text-xs shadow-sm backdrop-blur"
+{#if entries.length > 0}
+	<section
+		aria-label="Legend"
+		class="border-border bg-card/90 absolute top-3 right-3 flex max-h-[60%] w-60 max-w-[calc(100%-1.5rem)] flex-col rounded-lg border text-xs shadow-sm backdrop-blur"
 	>
-		<div class="mb-1 flex items-center gap-2">
-			<span class="text-muted-foreground font-medium"
-				>Clusters · {clusterStats.total.toLocaleString()}</span
-			>
+		<header class="flex h-8 shrink-0 items-center gap-2 px-2.5">
+			<span class="text-muted-foreground font-medium">{title}</span>
 			{#if hidden.size > 0}
 				<Button
 					variant="ghost"
 					size="xs"
 					class="text-primary ml-auto"
 					onclick={() => onShowAll()}
-					title="Show all hidden clusters"
+					title="Show all hidden">Show all</Button
 				>
-					Show all
-				</Button>
 			{/if}
-		</div>
-		{#each clusterRows as c (c.id)}
-			{@const isHidden = hidden.has(c.id)}
-			<div
-				class="hover:bg-muted/60 relative flex w-full items-center gap-1 overflow-hidden rounded-md px-1 py-0.5"
-			>
-				<span
-					class="pointer-events-none absolute inset-y-0 left-0 rounded-sm"
-					style:width="{(c.frac * 100).toFixed(1)}%"
-					style:background={c.color}
-					style:opacity="0.16"
-				></span>
-				<button
-					type="button"
-					class="relative flex flex-1 items-center gap-2 rounded-sm text-left focus-visible:ring-ring/50 outline-none focus-visible:ring-2"
-					onclick={() => onPickCluster(c.id)}
-					title="Select cluster #{c.id}"
-					aria-label="Select cluster #{c.id}, {c.count.toLocaleString()} {c.count === 1
-						? 'point'
-						: 'points'}"
-				>
-					<span
-						class="size-2.5 shrink-0 rounded-full border-2"
-						style:border-color={c.color}
-						style:background={isHidden ? 'transparent' : c.color}
-					></span>
-					<span class={isHidden ? 'text-muted-foreground line-through' : 'text-foreground'}
-						>#{c.id}</span
-					>
-					<span class="text-muted-foreground ml-auto font-mono">{c.count.toLocaleString()}</span>
-				</button>
-				<button
-					type="button"
-					class="text-muted-foreground hover:text-foreground shrink-0 rounded-md p-0.5 focus-visible:ring-ring/50 outline-none focus-visible:ring-2"
-					onclick={() => onToggleHidden(c.id)}
-					title={isHidden ? 'Show cluster on map' : 'Hide cluster on map'}
-					aria-label="Hide cluster #{c.id} on the map"
-					aria-pressed={isHidden}
-				>
-					{#if isHidden}
-						<EyeOff class="size-3.5" />
-					{:else}
-						<Eye class="size-3.5" />
-					{/if}
-				</button>
-			</div>
-		{/each}
-		{#if clusterStats.noise > 0}
-			{@const noiseHidden = hidden.has(-1)}
-			<div
-				class="border-border/60 hover:bg-muted/60 mt-1 flex w-full items-center gap-1 rounded-md border-t px-1 pt-1"
-			>
-				<button
-					type="button"
-					class="text-muted-foreground flex flex-1 items-center gap-2 rounded-sm text-left focus-visible:ring-ring/50 outline-none focus-visible:ring-2"
-					onclick={() => onPickCluster(-1)}
-					title="Select the unclustered (noise) points"
-				>
-					<span
-						class="size-2.5 shrink-0 rounded-full"
-						style:background={(isDark ? ATLAS_PALETTE.dark : ATLAS_PALETTE.light).noise}
-					></span>
-					<span class={{ 'line-through': noiseHidden }}>Noise (unclustered)</span>
-					<span class="ml-auto font-mono">{clusterStats.noise.toLocaleString()}</span>
-				</button>
-				<button
-					type="button"
-					class="text-muted-foreground hover:text-foreground shrink-0 rounded-md p-0.5 focus-visible:ring-ring/50 outline-none focus-visible:ring-2"
-					onclick={() => onToggleHidden(-1)}
-					title={noiseHidden ? 'Show noise on map' : 'Hide noise on map'}
-					aria-label="Hide the unclustered points on the map"
-					aria-pressed={noiseHidden}
-				>
-					{#if noiseHidden}
-						<EyeOff class="size-3.5" />
-					{:else}
-						<Eye class="size-3.5" />
-					{/if}
-				</button>
-			</div>
+		</header>
+		{#if entries.length >= FILTER_FROM}
+			<input
+				type="search"
+				bind:value={wanted}
+				placeholder="Find…"
+				aria-label="Find in the legend"
+				class="bg-input border-field-line focus-visible:ring-ring/50 mx-2 mb-1.5 h-6 shrink-0 border-b px-1.5 text-xs outline-none focus-visible:ring-2"
+			/>
 		{/if}
-	</div>
-{:else if categoryRows.length}
-	<div
-		class="border-border bg-card/85 absolute top-3 right-3 max-h-[60%] w-60 max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-lg border p-2 text-xs shadow-sm backdrop-blur"
-	>
-		<div class="mb-1 flex items-center gap-2">
-			<span class="text-muted-foreground font-medium">
-				{categoryTitle} · {legendFiltered
-					? `${categoryRows.length} of ${categoryTotal.toLocaleString()}`
-					: categoryTotal.toLocaleString()}
-			</span>
-			{#if hidden.size > 0}
-				<Button
-					variant="ghost"
-					size="xs"
-					class="text-primary ml-auto"
-					onclick={() => onShowAll()}
-					title="Show all hidden"
-				>
-					Show all
-				</Button>
-			{/if}
-		</div>
-		{#each categoryRows as c (c.code)}
-			{@const isHidden = hidden.has(c.code)}
-			<div
-				class="hover:bg-muted/60 relative flex w-full items-center gap-1 overflow-hidden rounded-md px-1 py-0.5"
-			>
-				<span
-					class="pointer-events-none absolute inset-y-0 left-0 rounded-sm"
-					style:width="{(c.frac * 100).toFixed(1)}%"
-					style:background={c.color}
-					style:opacity="0.16"
-				></span>
-				<button
-					type="button"
-					class="relative flex flex-1 items-center gap-2 rounded-sm text-left focus-visible:ring-ring/50 outline-none focus-visible:ring-2"
-					onclick={() => onPickCategory(c.code)}
-					title="Select {c.label}"
-					aria-label="Select {c.label}, {c.count.toLocaleString()} {c.count === 1
-						? 'point'
-						: 'points'}"
-				>
-					<span
-						class="size-2.5 shrink-0 rounded-full border-2"
-						style:border-color={c.color}
-						style:background={isHidden ? 'transparent' : c.color}
-					></span>
-					<span
+		<ul
+			bind:this={list}
+			{@attach observeSize(edges)}
+			onscroll={edges}
+			class={['legend min-h-0 overflow-y-auto px-1 pb-1', { above, below }]}
+		>
+			{#each filtered as e (e.code)}
+				{@const isHidden = hidden.has(e.code)}
+				<li class="group hover:bg-muted/60 flex items-center rounded-md">
+					<button
+						type="button"
+						class="focus-visible:ring-ring/50 flex min-w-0 flex-1 items-center gap-2 rounded-sm px-1.5 py-0.5 text-left outline-none focus-visible:ring-2"
+						onclick={e.pick}
+						title={e.number ? `${e.text} ${e.number}` : e.text}
+						aria-label={e.select}
+					>
+						<span
+							class="size-2 shrink-0 rounded-full border"
+							style:border-color={e.color}
+							style:background={isHidden ? 'transparent' : e.color}
+						></span>
+						<span class="flex min-w-0 flex-1 items-baseline gap-1">
+							<span
+								class={[
+									'truncate',
+									e.faint || isHidden ? 'text-muted-foreground' : 'text-foreground',
+									{ 'line-through': isHidden },
+								]}>{e.text}</span
+							>
+							{#if e.number}<span class="text-muted-foreground shrink-0 text-[0.65rem]"
+									>{e.number}</span
+								>{/if}
+						</span>
+						<!-- How many, over a bar of that share of the largest: the eye compares lengths down the column. -->
+						<span class="relative w-18 shrink-0 py-0.5 pr-1 text-right font-mono">
+							<span
+								class="bg-foreground/10 absolute inset-y-0.5 right-0"
+								style:width="{(e.frac * 100).toFixed(1)}%"
+							></span>
+							<span class="text-muted-foreground relative">{e.count.toLocaleString()}</span>
+						</span>
+					</button>
+					<button
+						type="button"
 						class={[
-							'truncate',
-							c.empty || isHidden ? 'text-muted-foreground' : 'text-foreground',
-							{ 'line-through': isHidden },
-						]}>{c.label}</span
+							'text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 shrink-0 rounded-md p-1 outline-none focus-visible:opacity-100 focus-visible:ring-2',
+							isHidden ? '' : 'opacity-40 group-hover:opacity-100',
+						]}
+						onclick={() => onToggleHidden(e.code)}
+						title={isHidden ? 'Show on map' : 'Hide on map'}
+						aria-label={e.hide}
+						aria-pressed={isHidden}
 					>
-					<span class="text-muted-foreground ml-auto shrink-0 font-mono"
-						>{c.count.toLocaleString()}</span
-					>
-				</button>
-				<button
-					type="button"
-					class="text-muted-foreground hover:text-foreground shrink-0 rounded-md p-0.5 focus-visible:ring-ring/50 outline-none focus-visible:ring-2"
-					onclick={() => onToggleHidden(c.code)}
-					title={isHidden ? 'Show on map' : 'Hide on map'}
-					aria-label="Hide {c.label} on the map"
-					aria-pressed={isHidden}
-				>
-					{#if isHidden}
-						<EyeOff class="size-3.5" />
-					{:else}
-						<Eye class="size-3.5" />
-					{/if}
-				</button>
-			</div>
-		{/each}
-	</div>
+						{#if isHidden}<EyeOff class="size-3.5" />{:else}<Eye class="size-3.5" />{/if}
+					</button>
+				</li>
+			{:else}
+				<li class="text-muted-foreground px-1.5 py-1">None is called that.</li>
+			{/each}
+		</ul>
+	</section>
 {/if}
+
+<style>
+	/* The list fades at each edge there is more past, and its scrollbar is always drawn, so a long legend is seen to
+	   scroll. */
+	.legend {
+		--fade: 1.5rem;
+		scrollbar-width: thin;
+		scrollbar-color: var(--field-line) transparent;
+	}
+	.legend.below {
+		mask-image: linear-gradient(to top, transparent, black var(--fade));
+	}
+	.legend.above {
+		mask-image: linear-gradient(to bottom, transparent, black var(--fade));
+	}
+	.legend.above.below {
+		mask-image: linear-gradient(
+			to bottom,
+			transparent,
+			black var(--fade),
+			black calc(100% - var(--fade)),
+			transparent
+		);
+	}
+</style>

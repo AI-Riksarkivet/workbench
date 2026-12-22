@@ -14,6 +14,7 @@
 		ListPlus,
 		Loader2,
 		Settings2,
+		Waves,
 	} from '@lucide/svelte';
 	import { Button, buttonVariants } from '@ui-kit/core/button';
 	import { GatedAction } from '@ui-kit/core/gated-action';
@@ -66,7 +67,8 @@
 	];
 	const GESTURES = [
 		'Drag to lasso a region, or click a legend entry to select its points.',
-		'Click a point to play it.',
+		'Click a point to play it; point at one to light its group.',
+		'Contours mark where points crowd, each line twice as crowded as the last; Density, in More, turns them off.',
 		'Scroll to zoom; with Pan, or a shift- or middle-drag, move the map.',
 	];
 	const colorValues = $derived(new Set(mapState.colorOptions.map((o) => o.value)));
@@ -214,6 +216,22 @@
 	{#if !mapState.legendBeside && fit.stage('atlas-legend') >= 2}{@render legend()}{/if}
 	{#if fit.stage('atlas-pictures') >= 2}{@render pictures()}{/if}
 	{#if fit.stage('atlas-colour') >= 2}<div class="px-2 py-1">{@render colour()}</div>{/if}
+	<!-- density: where the points crowd, as a wash and contours under them -->
+	<GatedAction
+		allowed={mapState.density === null}
+		action="Show density"
+		reason={mapState.density ?? ''}
+	>
+		<Button
+			variant={crossFilter.density && mapState.density === null ? 'secondary' : 'ghost'}
+			size="xs"
+			aria-label="Show density"
+			aria-pressed={crossFilter.density && mapState.density === null}
+			onclick={() => (crossFilter.density = !crossFilter.density)}
+		>
+			<Waves /> Density
+		</Button>
+	</GatedAction>
 	<!-- display settings: the point size, how visible the points left out are, and where pictures are drawn -->
 	<Popover.Root>
 		<Popover.Trigger class={buttonVariants({ variant: 'ghost', size: 'xs' })}>

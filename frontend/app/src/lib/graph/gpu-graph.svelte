@@ -1,93 +1,135 @@
 <script lang="ts">
-	import { frameIn } from '#lib/element-size.ts';
-	import { untrack } from 'svelte';
-	import { vertexBufferFor, writeBytes, type VertexBuffer } from '#lib/gpu/core/buffers.ts';
-	import { pipelinesOf } from '#lib/gpu/core/pipelines.ts';
-	import { d, type RenderPipeline, type Root, type Uniform } from '#lib/gpu/core/shaders.ts';
-	import { MAX_CANVAS_RATIO, Surface, type SurfaceGpu } from '#lib/gpu/core/surface.ts';
-	import { Button } from '@ui-kit/core/button';
-	import { perfMeter } from '#lib/gpu/perf.ts';
-	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
-	import {
-		colourLayout,
-		edgeLayout,
-		graphLayout,
-		GraphUniforms as Uniforms,
-		program,
-		positionLayout,
-		sizeLayout,
-		stateLayout,
-	} from './graph.pipeline.ts';
 	/**
-	 * gpu-graph — a self-contained WebGPU node-link renderer for the KG explorer.
+	 * gpu-graph — a self-contained WebGPU node-link renderer for the graphs the panels lay out
+	 * (`./force-layout.ts`), a surface on the app's one device (`#lib/gpu/core`): data-space pan and cursor-anchored
+	 * wheel zoom, one coalesced frame, and one pass that draws, in this order, the edges (instanced ribbons, thicker
+	 * by weight, each with an arrowhead where it is long enough to carry one), their names, the nodes (instanced
+	 * discs sized by their degree), their types' icons, and their names.
 	 *
-	 * A sibling of atlas/gpu-scatter, also a surface on the app's one device (`#lib/gpu/core`): data-space pan +
-	 * cursor-anchored wheel zoom, coalesced rAF redraw, and instanced-quad node
-	 * sprites. Two differences make it a graph renderer:
-	 *   1. positions arrive as plain Float32Array (node counts are small, ≤ ~2000),
-	 *      and they MUTATE IN PLACE during the d3-force ticks — so the parent bumps
-	 *      `layoutVersion` each tick as the re-upload signal (buffer identity is
-	 *      stable; only the contents change);
-	 *   2. an EDGE pipeline (instanced thin quads, one instance per edge) is drawn
-	 *      BENEATH the nodes — each instance expands the A→B segment into a 2 px
-	 *      ribbon in screen space.
+	 * What is written, and what is not (`./graph-names.ts`): at most NODE_NAMES node names and EDGE_NAMES relationship
+	 * names a frame, none over another; ICONS icons, in nodes drawn at ICON_FROM px or more. A hovered node is ringed
+	 * and named, its neighbours and their edges lit and the rest dimmed; the selected one is ringed in the accent and
+	 * its neighbours always named (`./graph-look.ts`).
 	 *
-	 * Hover/pick are a CPU nearest-node search (cheap at this scale, no grid):
-	 *   • onHover(index | null, clientX, clientY) — rAF-throttled
-	 *   • onPick(index | null)                    — a drag-free click
-	 * Hidden nodes (state 3) are skipped in both render and picking.
+	 * Hover and pick are a CPU nearest-node search (cheap at this scale, no grid):
+	 *   • onPick(index | null) — a drag-free click
 	 *
 	 * A lost device is restored by the app (`#lib/gpu/core/host.ts`): the pipelines and the buffers are made again on the
 	 * new one from the props this holds, with the camera where the reader left it.
 	 */
+	import { appearance } from '@ui-kit/core/appearance';
+	import { Button } from '@ui-kit/core/button';
+	import { untrack } from 'svelte';
+	import { frameIn } from '#lib/element-size.ts';
+	import { CameraEase, heldOnResize, RESIZE_STEP, type Camera } from '#lib/gpu/camera-ease.ts';
+	import { inkOn } from '#lib/gpu/categorical.ts';
+	import { vertexBufferFor, writeBytes, type VertexBuffer } from '#lib/gpu/core/buffers.ts';
+	import { pipelinesOf } from '#lib/gpu/core/pipelines.ts';
+	import { d, type RenderPipeline, type Root, type Uniform } from '#lib/gpu/core/shaders.ts';
+	import { MAX_CANVAS_RATIO, Surface, type SurfaceGpu } from '#lib/gpu/core/surface.ts';
+	import type { GraphDrawn } from '#lib/gpu/core/test-hooks.ts';
+	import { perfMeter } from '#lib/gpu/perf.ts';
+	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
+	import { RASTER_BYTES } from '#lib/gpu/text/text-atlas.ts';
+	import { TextLayer, type Drawn } from '#lib/gpu/text/text-layer.ts';
+	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
+	import { viewTransitions } from '#lib/view-transition.svelte.ts';
+	import ZoomControls from '#lib/media/image/ZoomControls.svelte';
+	import type { LaidOut } from './force-layout.ts';
+	import { Adjacency, EDGE, lookOf, NODE, type Look } from './graph-look.ts';
+	import {
+		EDGE_NAMES,
+		EDGE_NAMES_FROM,
+		EDGE_PX,
+		graphNames,
+		NAME_PX,
+		NODE_NAMES,
+	} from './graph-names.ts';
+	import {
+		colourLayout,
+		EDGE_FLOATS,
+		edgeLayout,
+		edgeLookLayout,
+		graphLayout,
+		GraphUniforms as Uniforms,
+		lookLayout,
+		positionLayout,
+		program,
+		sizeLayout,
+	} from './graph.pipeline.ts';
+	import { TYPE_ICONS, type TypeIconName } from './type-icons.ts';
 
 	type FitBounds = { minX: number; minY: number; maxX: number; maxY: number };
 
 	let {
-		nodesX,
-		nodesY,
-		layoutVersion,
+		laid,
+		names,
+		icons = null,
+		relations,
+		weights,
 		nodeRgb,
-		nodeSize,
-		nodeState,
-		edges,
-		edgeAlpha = 90,
+		shown = null,
 		fitBounds,
 		width,
 		height,
 		background,
-		onHover,
 		onPick,
+		onfit,
 		markerIndex = null,
 	}: {
-		nodesX: Float32Array; // data-space X per node
-		nodesY: Float32Array; // data-space Y per node
-		layoutVersion: number; // bump to re-upload positions (they mutate in place)
-		nodeRgb: Uint8Array; // 3 bytes/node, category hue
-		nodeSize: Float32Array; // CSS-px diameter per node, drawn at the canvas's ratio
-		nodeState: Uint8Array; // 0 normal / 2 dimmed / 3 hidden
-		edges: Uint32Array; // flat node-index pairs [a0,b0,a1,b1,...]
-		edgeAlpha?: number; // 0..255
+		/** The graph as it was laid out; another one is another graph, and the camera is fitted to it. */
+		laid: LaidOut;
+		/** Each node's name. */
+		names: readonly string[];
+		/** Each node's icon; null draws none (a plain table's groups are not kinds of thing). */
+		icons?: readonly TypeIconName[] | null;
+		/** Each drawn edge's name, empty for none, and its weight. */
+		relations: readonly string[];
+		weights: ArrayLike<number>;
+		nodeRgb: Uint8Array; // 3 bytes/node, its type's hue
+		/** Whether each node is of the type isolated in the legend; null isolates none. */
+		shown?: Uint8Array | null;
 		fitBounds: FitBounds; // data extent; swap identity to refit
 		width: number; // css px
 		height: number; // css px
 		background: string; // css hex
-		onHover?: (index: number | null, clientX: number, clientY: number) => void;
 		onPick?: (index: number | null) => void;
-		markerIndex?: number | null; // node index to ring-highlight
+		/** The reader asked for a fit: the graph may be laid out again first, for the shape the canvas has now. */
+		onfit?: () => void;
+		markerIndex?: number | null; // the selected node, ringed
 	} = $props();
 
 	/** Device pixels to a CSS pixel: the canvas's own window's ratio (`Surface.ratio`), at most `MAX_CANVAS_RATIO`. The
 	 *  camera's `scale` is in device pixels, so a change of it rescales the camera to show the same. */
 	let dpr = $state(1);
 	function ratioChanged(next: number): void {
+		ease.stop();
 		scale *= next / dpr;
+		fitScale *= next / dpr;
 		dpr = next;
+		text?.rescale(next);
 		requestDraw();
 	}
-	const PICK_RADIUS = 14; // css px — nearest-node hit radius
-	const DIMMED_ALPHA = 0.16;
-	const EDGE_RGB: [number, number, number] = [0.55, 0.58, 0.64]; // slate
+	/** How far past a node's rim the pointer still finds it, CSS px. */
+	const PICK_PAST = 8;
+	/** The share of its colour a dimmed node or edge keeps. */
+	const DIMMED = 0.2;
+	/** The opacity of an edge at rest: found at a glance, and quieter than the nodes. */
+	const EDGE_ALPHA = 0.5;
+	/** An edge's width, CSS px, from the lightest to the heaviest of the graph's. */
+	const THIN = 1.2;
+	const THICK = 4;
+	/** The most icons drawn, and the smallest node that carries one, CSS px across. */
+	const ICONS = 400;
+	const ICON_FROM = 15;
+	/** The sizes icons are rasterised at: a node takes the nearest, so a zoom makes a few rasters and not one a step. */
+	const ICON_SIZES = [9, 11, 13, 16, 20, 25];
+	/** The closest a fit comes, CSS px to a unit of the layout: a graph of a few nodes is not blown up to fill a wall. */
+	const FIT_CLOSEST = 1.5;
+	/** The room a fit leaves at the bottom for the legend and the zoom controls, CSS px. */
+	const FIT_FOOT = 44;
+	/** The zoom, in fits, from which a node that relates to nothing is named where there is room. */
+	const ALONE_NAMED_FROM = 2.5;
 
 	/** The performance readout's meter, only while `perf=1` is on (`#lib/gpu/perf.ts`); null costs a check a frame. */
 	const meter = perfMeter('graph');
@@ -95,15 +137,23 @@
 
 	let gpuCanvas = $state<HTMLCanvasElement | null>(null);
 	let gpuError = $state<string | null>(null);
+	/** Whether the graph has drawn on the device it holds: with no page transition covering it, it takes the pointer
+	 *  (`data-ready`, as the atlas's canvas has it). */
+	let drawnOnce = $state(false);
 
 	// camera (data coords at canvas centre + device-px per data unit)
 	let center = $state.raw<[number, number]>([0, 0]);
 	let scale = $state(1);
+	/** The scale of the last fit, in device pixels: what the zoom's percent is of. */
+	let fitScale = $state(1);
 	/** Whether the camera is still at its fit: a resized canvas (a panel resized, an entity's detail opening
 	 *  beside it) is fitted again, until the reader pans or zooms. */
 	let fitted = true;
-	// a $state counter the marker derivation depends on so the ring tracks ticks
-	let posTick = $state(0);
+	const ease = new CameraEase();
+	/** The node under the pointer. */
+	let hovered = $state<number | null>(null);
+	/** Where the last pick was made, CSS px: the graph it opens starts from there. */
+	let picked: { x: number; y: number } | null = null;
 
 	// GPU handles (plain refs; not reactive)
 	let surface: Surface | null = null;
@@ -113,18 +163,42 @@
 	let posBuffer: VertexBuffer<typeof positionLayout> | null = null;
 	let sizeBuffer: VertexBuffer<typeof sizeLayout> | null = null;
 	let colorBuffer: VertexBuffer<typeof colourLayout> | null = null;
-	let stateBuffer: VertexBuffer<typeof stateLayout> | null = null;
+	let lookBuffer: VertexBuffer<typeof lookLayout> | null = null;
 	let edgeBuffer: VertexBuffer<typeof edgeLayout> | null = null;
-	let nodeCount = 0;
-	let edgeCount = 0;
+	let edgeLookBuffer: VertexBuffer<typeof edgeLookLayout> | null = null;
+	let text: TextLayer | null = null;
 	let ready = false;
 
-	let lastLayout = -1;
-	let lastEdges: Uint32Array | null = null;
+	let lastLaid: LaidOut | null = null;
+	let lastWeights: ArrayLike<number> | null = null;
 	let lastRgb: Uint8Array | null = null;
-	let lastSize: Float32Array | null = null;
-	let lastState: Uint8Array | null = null;
+	let lastLook: Look | null = null;
 	let lastFit: FitBounds | null = null;
+
+	const nodeCount = $derived(laid.x.length);
+	const edgeCount = $derived(laid.edges.length / 2);
+	const adjacency = $derived(new Adjacency(laid.x.length, laid.edges));
+	/** The nodes best connected first: the order they are named in. */
+	const ranked = $derived(
+		Array.from(laid.degree, (_, i) => i).sort((a, b) => laid.degree[b]! - laid.degree[a]! || a - b),
+	);
+	const look = $derived(
+		lookOf(adjacency, {
+			shown,
+			hover: hovered !== null && hovered < nodeCount ? hovered : null,
+			selected:
+				markerIndex !== null && markerIndex >= 0 && markerIndex < nodeCount ? markerIndex : null,
+		}),
+	);
+
+	/** Told what each frame drew, in a build for the browser suite or for development only. */
+	let told: ((drawn: GraphDrawn) => void) | undefined;
+	if (import.meta.env.DEV || import.meta.env.MODE === 'e2e') {
+		void import('#lib/gpu/core/test-hooks.ts').then((hooks) => {
+			told = hooks.graphDrawn;
+			requestDraw();
+		});
+	}
 
 	function clearRgb(hex: string): GPUColor {
 		let h = hex.trim().replace('#', '');
@@ -159,31 +233,24 @@
 		if (surface) surface.uploading(work);
 	}
 
-	function uploadPositions(): void {
+	function uploadNodes(): void {
 		if (!gpu) return;
 		const { root } = gpu;
-		const n = Math.min(nodesX.length, nodesY.length);
-		nodeCount = n;
-		const inter = new Float32Array(n * 2);
+		const n = nodeCount;
+		const places = new Float32Array(n * 2);
 		for (let i = 0; i < n; i++) {
-			inter[i * 2] = nodesX[i]!;
-			inter[i * 2 + 1] = nodesY[i]!;
+			places[i * 2] = laid.x[i]!;
+			places[i * 2 + 1] = laid.y[i]!;
 		}
 		posBuffer = vertexBufferFor(positionLayout, posBuffer, n, (schema) =>
 			root.createBuffer(schema).$usage('vertex'),
 		);
-		if (n > 0) writeBytes(root, posBuffer, inter);
-	}
-
-	function uploadSize(): void {
-		if (!gpu) return;
-		const { root } = gpu;
-		const n = nodeCount;
-		const arr = nodeSize.length >= n ? nodeSize.subarray(0, n) : new Float32Array(n).fill(10);
 		sizeBuffer = vertexBufferFor(sizeLayout, sizeBuffer, n, (schema) =>
 			root.createBuffer(schema).$usage('vertex'),
 		);
-		if (n > 0) writeBytes(root, sizeBuffer, arr);
+		if (n === 0) return;
+		writeBytes(root, posBuffer, places);
+		writeBytes(root, sizeBuffer, laid.size);
 	}
 
 	function uploadColor(): void {
@@ -191,73 +258,245 @@
 		const { root } = gpu;
 		const n = nodeCount;
 		const rgba = new Uint8Array(n * 4);
-		for (let i = 0; i < n; i++) {
-			rgba[i * 4] = nodeRgb[i * 3] ?? 0;
-			rgba[i * 4 + 1] = nodeRgb[i * 3 + 1] ?? 0;
-			rgba[i * 4 + 2] = nodeRgb[i * 3 + 2] ?? 0;
-		}
+		for (let i = 0; i < n; i++) rgba.set(nodeRgb.subarray(i * 3, i * 3 + 3), i * 4);
 		colorBuffer = vertexBufferFor(colourLayout, colorBuffer, n, (schema) =>
 			root.createBuffer(schema).$usage('vertex'),
 		);
 		if (n > 0) writeBytes(root, colorBuffer, rgba);
 	}
 
-	function uploadState(): void {
-		if (!gpu) return;
-		const { root } = gpu;
-		const n = nodeCount;
-		const padded = new Uint8Array(n * 4);
-		for (let i = 0; i < n; i++) padded[i * 4] = nodeState[i] ?? 0;
-		stateBuffer = vertexBufferFor(stateLayout, stateBuffer, n, (schema) =>
-			root.createBuffer(schema).$usage('vertex'),
+	/** Each edge's width, by its weight among the graph's: all alike where the weights are. */
+	const widths = $derived.by((): Float32Array => {
+		let least = Infinity;
+		let most = -Infinity;
+		for (let e = 0; e < edgeCount; e++) {
+			least = Math.min(least, weights[e] ?? 0);
+			most = Math.max(most, weights[e] ?? 0);
+		}
+		const span = most - least;
+		return Float32Array.from({ length: edgeCount }, (_, e) =>
+			span > 0 ? THIN + (THICK - THIN) * Math.sqrt(((weights[e] ?? 0) - least) / span) : THIN,
 		);
-		if (n > 0) writeBytes(root, stateBuffer, padded);
-	}
+	});
 
 	function uploadEdges(): void {
 		if (!gpu) return;
 		const { root } = gpu;
-		const m = Math.floor(edges.length / 2);
-		edgeCount = m;
-		const seg = new Float32Array(m * 4);
+		const m = edgeCount;
+		const packed = new Float32Array(m * EDGE_FLOATS);
 		for (let e = 0; e < m; e++) {
-			const a = edges[e * 2]!;
-			const b = edges[e * 2 + 1]!;
-			seg[e * 4] = nodesX[a] ?? 0;
-			seg[e * 4 + 1] = nodesY[a] ?? 0;
-			seg[e * 4 + 2] = nodesX[b] ?? 0;
-			seg[e * 4 + 3] = nodesY[b] ?? 0;
+			const a = laid.edges[e * 2]!;
+			const b = laid.edges[e * 2 + 1]!;
+			const ends = [laid.x[a]!, laid.y[a]!, laid.x[b]!, laid.y[b]!];
+			packed.set([...ends, laid.size[a]!, laid.size[b]!, widths[e]!, 0], e * EDGE_FLOATS);
 		}
 		edgeBuffer = vertexBufferFor(edgeLayout, edgeBuffer, m, (schema) =>
 			root.createBuffer(schema).$usage('vertex'),
 		);
-		if (m > 0) writeBytes(root, edgeBuffer, seg);
+		if (m > 0) writeBytes(root, edgeBuffer, packed);
 	}
 
-	function fit(): void {
-		let { minX, minY, maxX, maxY } = fitBounds;
-		if (!Number.isFinite(minX)) {
-			minX = 0;
-			minY = 0;
-			maxX = 1;
-			maxY = 1;
-		}
-		const spanX = maxX - minX || 1;
-		const spanY = maxY - minY || 1;
-		const w = Math.max(1, width);
-		const h = Math.max(1, height);
-		scale = 0.9 * Math.min((w * dpr) / spanX, (h * dpr) / spanY);
-		center = [(minX + maxX) / 2, (minY + maxY) / 2];
-		fitted = true;
+	/** One byte an instance, each padded to the four a vertex attribute takes. */
+	const padded = (bytes: Uint8Array): Uint8Array => {
+		const out = new Uint8Array(bytes.length * 4);
+		bytes.forEach((v, i) => (out[i * 4] = v));
+		return out;
+	};
+
+	function uploadLook(): void {
+		if (!gpu) return;
+		const { root } = gpu;
+		lookBuffer = vertexBufferFor(lookLayout, lookBuffer, nodeCount, (schema) =>
+			root.createBuffer(schema).$usage('vertex'),
+		);
+		edgeLookBuffer = vertexBufferFor(edgeLookLayout, edgeLookBuffer, edgeCount, (schema) =>
+			root.createBuffer(schema).$usage('vertex'),
+		);
+		if (nodeCount > 0) writeBytes(root, lookBuffer, padded(look.nodes));
+		if (edgeCount > 0) writeBytes(root, edgeLookBuffer, padded(look.edges));
 	}
+
+	/** The camera that fits the graph above the canvas's foot. */
+	function fitCamera(): Camera {
+		const { minX, minY, maxX, maxY } = fitBounds;
+		const w = Math.max(1, width);
+		const h = Math.max(1, height - FIT_FOOT);
+		const css = Math.min(FIT_CLOSEST, w / (maxX - minX || 1), h / (maxY - minY || 1));
+		return {
+			x: (minX + maxX) / 2,
+			y: (minY + maxY) / 2 + FIT_FOOT / 2 / css,
+			scale: css * dpr,
+		};
+	}
+
+	function setCamera(camera: Camera): void {
+		center = [camera.x, camera.y];
+		scale = camera.scale;
+	}
+
+	/** Fit at once, or eased from where the camera is (or from `from`). */
+	function fit(eased = false, from: Camera = { x: center[0], y: center[1], scale }): void {
+		const to = fitCamera();
+		fitScale = to.scale;
+		fitted = true;
+		if (eased && gpuCanvas) ease.go(gpuCanvas, from, to, setCamera);
+		else {
+			ease.stop();
+			setCamera(to);
+		}
+	}
+
+	/** Zoom by `factor` about the canvas's middle, eased: the controls' steps. */
+	function zoomBy(factor: number): void {
+		if (!gpuCanvas) return;
+		fitted = false;
+		const [x, y] = center;
+		ease.go(gpuCanvas, { x, y, scale }, { x, y, scale: clampScale(scale * factor) }, setCamera);
+	}
+
+	const ZOOM_STEP = 1.5;
+	/** How far in and out of the fit the camera goes. */
+	const clampScale = (next: number): number =>
+		Math.max(fitScale / 8, Math.min(fitScale * 40, next));
+	const zoom = {
+		get scale() {
+			return scale / fitScale;
+		},
+		zoomIn: () => zoomBy(ZOOM_STEP),
+		zoomOut: () => zoomBy(1 / ZOOM_STEP),
+		resetView: () => {
+			onfit?.();
+			fit(true);
+		},
+	};
 
 	function requestDraw(): void {
 		surface?.requestFrame();
 	}
 
+	/** How much larger than their own size nodes are drawn: they grow with the zoom, but slower than the space between
+	 *  them, so a closer look spreads them apart. */
+	const growth = (): number => Math.min(1.9, Math.max(0.5, Math.sqrt(scale / dpr)));
+
+	/** What is written on the graph with this camera, handed to the text layer in the order it is drawn; how many of it
+	 *  each kind is. */
+	function write(
+		layer: TextLayer,
+		grow: number,
+	): { relations: number; icons: number; names: string[]; written: string[] } {
+		const n = nodeCount;
+		const x = new Float32Array(n);
+		const y = new Float32Array(n);
+		const diameter = new Float32Array(n);
+		for (let i = 0; i < n; i++) {
+			x[i] = ((laid.x[i]! - center[0]) * scale) / dpr + width / 2;
+			y[i] = ((laid.y[i]! - center[1]) * scale) / dpr + height / 2;
+			diameter[i] = laid.size[i]! * grow;
+		}
+		const near = scale / fitScale;
+		const alone = near >= ALONE_NAMED_FROM || edgeCount === 0;
+		const every = Array.from({ length: edgeCount }, (_, e) => e);
+		const { nodes: nodeNames, edges: edgeNames } = graphNames(
+			{ width, height, x, y, diameter, edges: laid.edges, overlays: overlays() },
+			{
+				named: look.named,
+				ranked: alone ? ranked : ranked.filter((i) => laid.degree[i]! > 0),
+				open: (i) => look.nodes[i] !== NODE.dimmed,
+				name: (i) => names[i] ?? '',
+				lit: every.filter((e) => look.edges[e] === EDGE.lit),
+				others: near >= EDGE_NAMES_FROM ? every.filter((e) => look.edges[e] === EDGE.normal) : [],
+				relation: (e) => relations[e] ?? '',
+				measure: (words, px) => layer.measure(words, px),
+			},
+		);
+		const page = themeRgba('--background', background);
+		const ink = themeRgba('--foreground', '#888888');
+		const quiet = themeRgba('--muted-foreground', '#888888');
+		const head = new Set(
+			look.named.slice(0, 2).filter((i) => (look.nodes[i]! & ~NODE.dimmed) !== 0),
+		);
+		const drawnIcons: Drawn[] = [];
+		if (icons)
+			for (let i = 0; i < n && drawnIcons.length < ICONS; i++) {
+				const across = diameter[i]!;
+				if (across < ICON_FROM) continue;
+				if (x[i]! < -across || y[i]! < -across || x[i]! > width + across || y[i]! > height + across)
+					continue;
+				const icon = icons[i] ?? 'other';
+				const rgb = { r: nodeRgb[i * 3]!, g: nodeRgb[i * 3 + 1]!, b: nodeRgb[i * 3 + 2]! };
+				const on = inkOn(rgb);
+				const alpha = look.nodes[i] === NODE.dimmed ? 0.35 : 0.95;
+				drawnIcons.push({
+					x: x[i]!,
+					y: y[i]!,
+					what: { icon, paths: TYPE_ICONS[icon] },
+					px: ICON_SIZES.findLast((px) => px <= across * 0.62) ?? ICON_SIZES[0]!,
+					ink: [on.r / 255, on.g / 255, on.b / 255, alpha],
+				});
+			}
+		layer.set(
+			[
+				...edgeNames.map((e): Drawn => ({
+					x: e.x,
+					y: e.y,
+					what: { text: e.text },
+					px: EDGE_PX,
+					ink: look.edges[e.edge] === EDGE.lit ? ink : quiet,
+					halo: page,
+					turn: e.turn,
+				})),
+				...drawnIcons,
+				...nodeNames.map((name): Drawn => ({
+					x: name.x,
+					y: name.y,
+					what: { text: name.text },
+					px: NAME_PX,
+					ink: head.has(name.node) || laid.degree[name.node]! > 0 ? ink : quiet,
+					halo: page,
+				})),
+			],
+			dpr,
+		);
+		return {
+			relations: edgeNames.length,
+			icons: drawnIcons.length,
+			names: nodeNames.map((name) => name.text),
+			written: edgeNames.map((e) => e.text),
+		};
+	}
+
+	/** What the page lays over the canvas beside it (the legend, the zoom controls), CSS px from its top left. */
+	function overlays(): { left: number; top: number; width: number; height: number }[] {
+		const origin = gpuCanvas?.getBoundingClientRect();
+		const over = gpuCanvas?.parentElement?.querySelectorAll('[data-over-canvas]') ?? [];
+		if (!origin) return [];
+		return Array.from(over, (el) => {
+			const box = el.getBoundingClientRect();
+			return {
+				left: box.left - origin.left,
+				top: box.top - origin.top,
+				width: box.width,
+				height: box.height,
+			};
+		});
+	}
+
+	/** How many edges are long enough on the canvas to carry an arrowhead, as the shader decides it. */
+	function arrowsAt(grow: number): number {
+		let drawn = 0;
+		for (let e = 0; e < edgeCount; e++) {
+			const [a, b] = [laid.edges[e * 2]!, laid.edges[e * 2 + 1]!];
+			const apart = (Math.hypot(laid.x[b]! - laid.x[a]!, laid.y[b]! - laid.y[a]!) * scale) / dpr;
+			const open = apart - ((laid.size[a]! + laid.size[b]!) / 2) * grow - 2;
+			if (open > 2.5 * (5 + 2.2 * widths[e]!)) drawn += 1;
+		}
+		return drawn;
+	}
+
 	function draw(): void {
 		const s = surface;
-		if (!gpu || !s) {
+		const layer = text;
+		if (!gpu || !s || !layer) {
 			// Nothing can be drawn: the ask this frame answered is not left to stretch a later frame's wait.
 			meter?.withdraw();
 			return;
@@ -265,38 +504,79 @@
 		const { nodePipeline, edgePipeline, uniforms } = gpu;
 		meter?.begin();
 		s.resize(width, height, dpr);
-
+		const grow = growth();
+		const colour = (token: string, fallback: string, alpha = 1) =>
+			d.vec4f(...themeRgba(token, fallback, alpha));
 		uniforms.write({
 			center: d.vec2f(center[0], center[1]),
 			scale,
-			lineWidth: Math.max(1, 2 * dpr),
-			edgeAlpha: Math.max(0, Math.min(255, edgeAlpha)) / 255,
-			dimmed: DIMMED_ALPHA,
 			ratio: dpr,
-			edgeRgb: d.vec3f(...EDGE_RGB),
+			grow,
+			dimmed: DIMMED,
+			// Fainter the smaller the graph is drawn: its edges crowd as its nodes do.
+			edge: colour(
+				'--muted-foreground',
+				'#888888',
+				EDGE_ALPHA * Math.min(1, Math.max(0.55, (1.3 * scale) / dpr)),
+			),
+			lit: colour('--primary', '#6a7fd4'),
+			page: colour('--background', background),
+			ink: colour('--foreground', '#dddddd'),
 		});
+		const wrote = write(layer, grow);
 
+		let calls = 0;
 		s.render(clearRgb(background), (pass) => {
-			if (edgeCount > 0 && edgeBuffer) {
-				edgePipeline.with(edgeLayout, edgeBuffer).with(pass).draw(6, edgeCount);
+			if (edgeCount > 0 && edgeBuffer && edgeLookBuffer) {
+				edgePipeline
+					.with(edgeLayout, edgeBuffer)
+					.with(edgeLookLayout, edgeLookBuffer)
+					.with(pass)
+					.draw(12, edgeCount);
+				calls += 1;
 			}
-			if (nodeCount > 0 && posBuffer && sizeBuffer && colorBuffer && stateBuffer) {
+			layer.draw(pass, 0, wrote.relations);
+			if (nodeCount > 0 && posBuffer && sizeBuffer && colorBuffer && lookBuffer) {
 				nodePipeline
 					.with(positionLayout, posBuffer)
 					.with(sizeLayout, sizeBuffer)
 					.with(colourLayout, colorBuffer)
-					.with(stateLayout, stateBuffer)
+					.with(lookLayout, lookBuffer)
 					.with(pass)
 					.draw(6, nodeCount);
+				calls += 1;
 			}
+			layer.draw(pass, wrote.relations);
+			calls += (wrote.relations > 0 ? 1 : 0) + (layer.count > wrote.relations ? 1 : 0);
 		});
+		drawnOnce = true;
 		if (meter) {
-			const edgesDrawn = edgeCount > 0 && edgeBuffer ? edgeCount : 0;
-			const nodesDrawn = nodeCount > 0 && posBuffer ? nodeCount : 0;
-			meter.count('nodes', nodesDrawn);
-			meter.count('edges', edgesDrawn);
-			meter.calls((edgesDrawn > 0 ? 1 : 0) + (nodesDrawn > 0 ? 1 : 0));
+			meter.count('nodes', nodeCount);
+			meter.count('edges', edgeCount);
+			meter.count('names', wrote.names.length);
+			meter.count('names budget', NODE_NAMES);
+			meter.count('relationship names', wrote.relations);
+			meter.count('relationship names budget', EDGE_NAMES);
+			meter.count('icons', wrote.icons);
+			meter.count('icons budget', ICONS);
+			meter.count('text MiB', RASTER_BYTES / 2 ** 20);
+			meter.calls(calls);
 		}
+		told?.({
+			nodes: nodeCount,
+			edges: edgeCount,
+			arrows: arrowsAt(grow),
+			icons: wrote.icons,
+			names: wrote.names,
+			relations: wrote.written,
+			dimmed: look.nodes.reduce((sum, v) => sum + (v === NODE.dimmed ? 1 : 0), 0),
+			lit: look.edges.reduce((sum, v) => sum + (v === EDGE.lit ? 1 : 0), 0),
+			zoom: scale / fitScale,
+			places: Array.from(laid.x, (px, i) => [
+				((px - center[0]) * scale) / dpr + width / 2,
+				((laid.y[i]! - center[1]) * scale) / dpr + height / 2,
+			]),
+		});
 	}
 
 	function screenToData(cssX: number, cssY: number): [number, number] {
@@ -308,31 +588,35 @@
 		];
 	}
 
-	/** Nearest non-hidden node to a css-px point, within PICK_RADIUS, else null. */
-	function nearestNode(cssX: number, cssY: number): number | null {
-		let best = -1;
-		let bestD = PICK_RADIUS * PICK_RADIUS;
+	/** The node at a css-px point: the nearest whose rim is within PICK_PAST of it, else null. */
+	function nodeAt(cssX: number, cssY: number): number | null {
+		const grow = growth();
+		let best: number | null = null;
+		let nearest = PICK_PAST;
 		for (let i = 0; i < nodeCount; i++) {
-			if ((nodeState[i] ?? 0) === 3) continue;
-			const sx = ((nodesX[i]! - center[0]) * scale) / dpr + width / 2;
-			const sy = ((nodesY[i]! - center[1]) * scale) / dpr + height / 2;
-			const d = (sx - cssX) * (sx - cssX) + (sy - cssY) * (sy - cssY);
-			if (d < bestD) {
-				bestD = d;
+			const x = ((laid.x[i]! - center[0]) * scale) / dpr + width / 2;
+			const y = ((laid.y[i]! - center[1]) * scale) / dpr + height / 2;
+			const past = Math.hypot(x - cssX, y - cssY) - (laid.size[i]! * grow) / 2;
+			if (past < nearest) {
+				nearest = past;
 				best = i;
 			}
 		}
-		return best < 0 ? null : best;
+		return best;
 	}
 
 	/** Every buffer made on the device: what a loss drops and an unmount releases. */
 	function dropBuffers(release: boolean): void {
 		if (release) {
-			for (const b of [posBuffer, sizeBuffer, colorBuffer, stateBuffer, edgeBuffer]) b?.destroy();
+			for (const b of [posBuffer, sizeBuffer, colorBuffer, lookBuffer, edgeBuffer, edgeLookBuffer])
+				b?.destroy();
 			gpu?.uniforms.buffer.destroy();
+			text?.destroy();
 		}
 		gpu = null;
-		posBuffer = sizeBuffer = colorBuffer = stateBuffer = edgeBuffer = null;
+		text = null;
+		drawnOnce = false;
+		posBuffer = sizeBuffer = colorBuffer = lookBuffer = edgeBuffer = edgeLookBuffer = null;
 		ready = false;
 	}
 
@@ -349,19 +633,18 @@
 			ready: (on) => {
 				gpuError = null;
 				gpu = initGpu(on);
+				text = new TextLayer(on, dpr, requestDraw);
 				ready = true;
 				upload(() => {
-					uploadPositions();
-					uploadSize();
+					uploadNodes();
 					uploadColor();
-					uploadState();
 					uploadEdges();
+					uploadLook();
 				});
-				lastLayout = layoutVersion;
-				lastEdges = edges;
+				lastLaid = laid;
+				lastWeights = weights;
 				lastRgb = nodeRgb;
-				lastSize = nodeSize;
-				lastState = nodeState;
+				lastLook = look;
 				lastFit = fitBounds;
 				if (!opened) fit();
 				opened = true;
@@ -371,6 +654,7 @@
 		dpr = opening.ratio;
 		surface = opening;
 		return () => {
+			ease.stop();
 			dropBuffers(true);
 			opening.close();
 			surface = null;
@@ -378,66 +662,80 @@
 		};
 	});
 
-	// positions mutate in place every force tick — layoutVersion is the signal.
+	// Another graph, or the same one's weights, colours or looks: what changed is written again.
 	$effect(() => {
-		void layoutVersion;
-		if (!ready || layoutVersion === lastLayout) return;
-		lastLayout = layoutVersion;
+		// Each is read here, before anything else is asked, so the effect follows every one from its first run.
+		const now = { laid, weights, nodeRgb, look };
+		if (!ready) return;
+		const graph = now.laid !== lastLaid;
+		const changed = {
+			graph,
+			edges: graph || now.weights !== lastWeights,
+			colour: graph || now.nodeRgb !== lastRgb,
+			look: graph || now.look !== lastLook,
+		};
+		[lastLaid, lastWeights, lastRgb, lastLook] = [now.laid, now.weights, now.nodeRgb, now.look];
 		upload(() => {
-			uploadPositions();
-			uploadEdges(); // endpoints are derived from the (moved) positions
+			if (changed.graph) uploadNodes();
+			if (changed.colour) uploadColor();
+			if (changed.edges) uploadEdges();
+			if (changed.look) uploadLook();
 		});
-		posTick++;
 		requestDraw();
 	});
 
-	// edge topology changed (new subgraph) — rebuild from current positions.
-	$effect(() => {
-		void edges;
-		if (!ready || edges === lastEdges) return;
-		lastEdges = edges;
-		upload(uploadEdges);
-		requestDraw();
-	});
-
-	$effect(() => {
-		void nodeRgb;
-		if (!ready || nodeRgb === lastRgb) return;
-		lastRgb = nodeRgb;
-		upload(uploadColor);
-		requestDraw();
-	});
-
-	$effect(() => {
-		void nodeSize;
-		if (!ready || nodeSize === lastSize) return;
-		lastSize = nodeSize;
-		upload(uploadSize);
-		requestDraw();
-	});
-
-	$effect(() => {
-		void nodeState;
-		if (!ready || nodeState === lastState) return;
-		lastState = nodeState;
-		upload(uploadState);
-		requestDraw();
-	});
-
-	// parent swaps the fitBounds object to request a refit (Fit button / settle).
+	// The parent swaps the fitBounds object with another graph: the camera is fitted to it. Where the reader picked the
+	// node it is around, it starts with that node under the pointer and eases from there, so the eye never loses it.
 	$effect(() => {
 		void fitBounds;
 		if (!ready || fitBounds === lastFit) return;
 		lastFit = fitBounds;
-		fit();
+		untrack(() => {
+			hovered = null;
+			const at = picked;
+			picked = null;
+			if (at === null || markerIndex === null || laid.x[markerIndex] === undefined) return fit();
+			const { scale: to } = fitCamera();
+			fit(true, {
+				x: laid.x[markerIndex]! - ((at.x - width / 2) * dpr) / to,
+				y: laid.y[markerIndex]! - ((at.y - height / 2) * dpr) / to,
+				scale: to,
+			});
+		});
 		requestDraw();
 	});
 
-	// The canvas resized while the camera was at its fit: fit it again.
+	// A node selected elsewhere (a neighbour in the detail) that lies off the canvas, or at its very edge, is brought to
+	// the middle; one in view stays where it is, and so does the camera.
 	$effect(() => {
-		void width;
-		void height;
-		if (ready && fitted) untrack(() => fit());
+		const i = markerIndex;
+		const [x, y] = i === null ? [] : [laid.x[i], laid.y[i]];
+		if (!ready || x === undefined || y === undefined) return;
+		untrack(() => {
+			if (!gpuCanvas || ease.running) return;
+			const left = ((x - center[0]) * scale) / dpr + width / 2;
+			const top = ((y - center[1]) * scale) / dpr + height / 2;
+			if (left > 24 && top > 24 && left < width - 24 && top < height - 24) return;
+			fitted = false;
+			ease.go(gpuCanvas, { x: center[0], y: center[1], scale }, { x, y, scale }, setCamera);
+		});
+	});
+
+	// The canvas resized: a camera at its fit goes to the new one, and the reader's own stays, every node where it was.
+	let seen = { width: 0, height: 0 };
+	$effect(() => {
+		const size = { width, height };
+		const was = seen;
+		seen = size;
+		if (!ready) return;
+		untrack(() => {
+			const by = Math.max(Math.abs(size.width - was.width), Math.abs(size.height - was.height));
+			const held = heldOnResize({ x: center[0], y: center[1], scale }, was, size, dpr);
+			if (!fitted) return setCamera(held);
+			if (by < RESIZE_STEP || !drawnOnce) return fit();
+			setCamera(held);
+			fit(true, held);
+		});
 	});
 
 	$effect(() => {
@@ -445,8 +743,11 @@
 		void scale;
 		void width;
 		void height;
-		void edgeAlpha;
 		void background;
+		void names;
+		void icons;
+		void relations;
+		void appearance.resolved;
 		if (ready) requestDraw();
 	});
 
@@ -456,10 +757,10 @@
 	const CLICK_SLOP = 4;
 
 	let hoverRaf: (() => void) | null = null;
-	let pendingHover: { idx: number | null; cx: number; cy: number } | null = null;
+	let pendingHover: number | null = null;
 	function flushHover(): void {
 		hoverRaf = null;
-		if (pendingHover) onHover?.(pendingHover.idx, pendingHover.cx, pendingHover.cy);
+		hovered = pendingHover;
 	}
 
 	function localCss(e: PointerEvent | WheelEvent): [number, number] {
@@ -471,6 +772,7 @@
 	function onPointerDown(e: PointerEvent): void {
 		const [cx, cy] = localCss(e);
 		gpuCanvas?.setPointerCapture(e.pointerId);
+		ease.stop();
 		drag = { startX: cx, startY: cy, lastX: cx, lastY: cy, moved: false };
 	}
 
@@ -487,7 +789,7 @@
 			fitted = false;
 			return;
 		}
-		pendingHover = { idx: nearestNode(cx, cy), cx: e.clientX, cy: e.clientY };
+		pendingHover = nodeAt(cx, cy);
 		hoverRaf ??= frameIn(gpuCanvas, flushHover);
 	}
 
@@ -497,7 +799,9 @@
 		if (gpuCanvas?.hasPointerCapture(e.pointerId)) gpuCanvas.releasePointerCapture(e.pointerId);
 		if (!d || d.moved) return;
 		const [cx, cy] = localCss(e);
-		onPick?.(nearestNode(cx, cy));
+		const node = nodeAt(cx, cy);
+		picked = node === null ? null : { x: cx, y: cy };
+		onPick?.(node);
 	}
 
 	function onPointerLeave(): void {
@@ -506,7 +810,7 @@
 			hoverRaf = null;
 		}
 		pendingHover = null;
-		onHover?.(null, 0, 0);
+		hovered = null;
 	}
 
 	function onPointerCancel(): void {
@@ -515,9 +819,10 @@
 
 	function onWheel(e: WheelEvent): void {
 		e.preventDefault();
+		ease.stop();
 		const [cx, cy] = localCss(e);
 		const [dx, dy] = screenToData(cx, cy);
-		const next = Math.max(1e-4, Math.min(1e7, scale * Math.exp(-e.deltaY * 0.001)));
+		const next = clampScale(scale * Math.exp(-e.deltaY * 0.001));
 		const resW = width * dpr;
 		const resH = height * dpr;
 		scale = next;
@@ -527,16 +832,6 @@
 
 	$effect(() => () => {
 		hoverRaf?.();
-	});
-
-	const markerScreen = $derived.by((): { left: number; top: number } | null => {
-		void posTick;
-		// The props' own length, not the uploaded count: a remounted graph rings its node before its first upload.
-		if (markerIndex === null || markerIndex < 0 || markerIndex >= nodesX.length) return null;
-		const left = ((nodesX[markerIndex]! - center[0]) * scale) / dpr + width / 2;
-		const top = ((nodesY[markerIndex]! - center[1]) * scale) / dpr + height / 2;
-		if (left < -8 || left > width + 8 || top < -8 || top > height + 8) return null;
-		return { left, top };
 	});
 </script>
 
@@ -551,7 +846,8 @@
 	style:position="absolute"
 	style:width="{width}px"
 	style:height="{height}px"
-	style:cursor="grab"
+	data-ready={drawnOnce && !viewTransitions.running ? 'true' : 'false'}
+	style:cursor={hovered === null ? 'grab' : 'pointer'}
 	onpointerdown={onPointerDown}
 	onpointermove={onPointerMove}
 	onpointerup={onPointerUp}
@@ -559,23 +855,11 @@
 	onpointercancel={onPointerCancel}
 	onwheel={onWheel}
 ></canvas>
-<div
-	class="pointer-events-none absolute inset-0"
-	style:background-image="radial-gradient(rgba(130,130,130,0.12) 1px, transparent 1.5px)"
-	style:background-size="24px 24px"
-></div>
 {#if meter}
 	<!-- Top right: the panels lay their legend and their controls along the bottom. -->
 	<PerfReadout {meter} class="absolute top-2 right-2 z-20" />
 {/if}
-{#if markerScreen}
-	<div
-		class="border-primary pointer-events-none absolute z-10 size-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2"
-		style:left="{markerScreen.left}px"
-		style:top="{markerScreen.top}px"
-		style:box-shadow="0 0 0 2px rgba(0,0,0,0.45), 0 0 10px 2px var(--color-primary)"
-	></div>
-{/if}
+{#if !gpuError}<ZoomControls target={zoom} keys={false} />{/if}
 {#if gpuError}
 	<div
 		class="bg-background absolute inset-0 z-30 grid place-items-center p-6 text-center text-sm"

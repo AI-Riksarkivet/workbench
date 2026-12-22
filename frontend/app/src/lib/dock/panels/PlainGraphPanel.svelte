@@ -11,6 +11,7 @@
 	 * neighbours, each of which re-centres the selection) and lists the rows that name it in the Rows panel,
 	 * by the set-up's own columns (`plain.pickNode`). What the read left out is said in the panel's footer.
 	 */
+	import { untrack } from 'svelte';
 	import { observeSize } from '#lib/element-size.ts';
 	import { Loader2, Settings2, X } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
@@ -20,8 +21,10 @@
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import { themeBackground } from '#lib/gpu/css-color.ts';
 	import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
-	import { fitOf, layoutGraph } from '#lib/graph/force-layout.ts';
+	import { fitOf, layoutGraph, otherShape } from '#lib/graph/force-layout.ts';
 	import GpuGraph from '#lib/graph/gpu-graph.svelte';
+	import GraphLegend from '#lib/graph/GraphLegend.svelte';
+	import { relationName } from '#lib/graph/graph-look.ts';
 	import NoTable from '#lib/plain/NoTable.svelte';
 	import SetupForm from '#lib/plain/SetupForm.svelte';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
@@ -61,11 +64,29 @@
 		args && setup && !editing && missing.length === 0 ? derivedGraph({ ...args, setup }) : null,
 	);
 	const graph = $derived(read?.current ?? null);
-	const laid = $derived(graph ? layoutGraph(graph.nodes, graph.edges) : null);
+	/** The panel's own size: what the graph is laid out for as it is first drawn, and again when the reader asks for a fit
+	 *  once the canvas has taken another shape. */
+	let panelSize = $state.raw({ width: 0, height: 0 });
+	let refitted = $state.raw<{ of: unknown; aspect: number | undefined } | null>(null);
+	const aspectNow = (): number | undefined => {
+		const [width, height] = gh > 0 ? [gw, gh] : [panelSize.width, panelSize.height];
+		return height > 0 ? width / Math.max(1, height - 44) : undefined;
+	};
+	const placed = $derived.by(() => {
+		if (!graph) return null;
+		const aspect = refitted?.of === graph ? refitted.aspect : untrack(aspectNow);
+		return { aspect, laid: layoutGraph(graph.nodes, graph.edges, aspect) };
+	});
+	const laid = $derived(placed?.laid ?? null);
 	const fit = $derived(laid ? fitOf(laid.x, laid.y) : { minX: -1, minY: -1, maxX: 1, maxY: 1 });
-	/** The renderer re-uploads positions when this changes: a new layout is a new number. */
-	let layouts = 0;
-	const layoutVersion = $derived((void laid, ++layouts));
+	const relations = $derived(
+		laid && graph
+			? Array.from(laid.edgeRow, (e) => relationName('', graph.edges.description[e] ?? ''))
+			: [],
+	);
+	const weights = $derived(
+		laid && graph ? Float64Array.from(laid.edgeRow, (e) => graph.edges.weight[e] ?? 1) : [],
+	);
 
 	let gpuReason = $state<string | null | undefined>(undefined);
 	void gpuUnsupportedReason().then((reason) => (gpuReason = reason));
@@ -91,7 +112,14 @@
 		});
 		return rgb;
 	});
-	const nodeState = $derived(new Uint8Array(graph?.nodes.length ?? 0));
+	/** The group the legend shows alone, of the graph it was picked in; null shows every one. */
+	let picked = $state.raw<{ of: unknown; group: string } | null>(null);
+	const isolated = $derived(picked !== null && picked.of === graph ? picked.group : null);
+	const shown = $derived(
+		isolated === null || !graph
+			? null
+			: Uint8Array.from(graph.nodes.type, (type) => (type === isolated ? 1 : 0)),
+	);
 
 	/** The node at `index` of the layout, built from the nodes' columns for the one place that shows it. */
 	function nodeAt(
@@ -134,13 +162,11 @@
 
 	let gw = $state(0);
 	let gh = $state(0);
-	let hover = $state<{ name: string; type: string; x: number; y: number } | null>(null);
 
 	/** Maximized, the panel lists the node's rows itself, as a page of its own would. */
 	const maximized = $derived(dockControl.maximized === 'graph');
 	/** The panel's own width: the rows stand beside it only where both fit. */
-	let panelWidth = $state(0);
-	const beside = $derived(maximized && panelWidth >= 768);
+	const beside = $derived(maximized && panelSize.width >= 768);
 
 	function pick(id: string, name: string): void {
 		plain.pickNode('graph', id, name);
@@ -152,11 +178,6 @@
 		if (node) pick(node.id, node.name);
 	}
 
-	function onHover(index: number | null, clientX: number, clientY: number): void {
-		const node = nodeAt(index);
-		hover = node ? { name: node.name, type: node.type, x: clientX, y: clientY } : null;
-	}
-
 	const n = (v: number): string => v.toLocaleString();
 
 	/** What the graph draws; every edge, node or row its build left out, the read's own bound last; and how its ids
@@ -164,6 +185,7 @@
 	const footer = $derived.by((): FooterFields | undefined => {
 		if (!graph) return undefined;
 		const d = graph.diagnostics;
+		const loops = laid ? graph.edges.length - laid.edgeRow.length : 0;
 		const left = [
 			...(d.cut_edges > 0 || d.cut_nodes > 0
 				? [`the heaviest of ${counted(d.nodes, 'node')} and ${counted(d.edges, 'edge')} kept`]
@@ -179,9 +201,16 @@
 		return {
 			shown: `${counted(graph.nodes.length, 'node')} and ${counted(graph.edges.length, 'edge')}`,
 			cut: bothCuts(notesCut(left), extentCut(d.extent)),
-			notes: d.mixed_types
-				? ['The from and to columns hold different kinds of value, so 1 and “1” are two nodes.']
-				: [],
+			notes: [
+				...(d.mixed_types
+					? ['The from and to columns hold different kinds of value, so 1 and “1” are two nodes.']
+					: []),
+				...(loops > 0
+					? [
+							`${counted(loops, 'edge')} ${loops === 1 ? 'joins' : 'join'} a node to itself, with no line`,
+						]
+					: []),
+			],
 			ms: read?.ms ?? null,
 		};
 	});
@@ -196,14 +225,18 @@
 		items={[
 			'A node is a value of the from or to column; an edge, the rows that join two.',
 			'An edge’s width is its weight, by the column the set-up names, else how many rows join the two.',
-			'Click a node to list in Rows the rows that name it.',
+			'A node’s size is how many others it is joined to; the small ones underneath are joined to none.',
+			'Click a node to list in Rows the rows that name it, and a group in the legend to show it alone.',
 			'Drag to move the map, and scroll to zoom.',
 		]}
 	/>
 {/snippet}
 
 <PanelFrame name="Graph" more={graph ? more : undefined} {footer}>
-	<div class="flex h-full min-h-0 flex-col" {@attach observeSize((w) => (panelWidth = w))}>
+	<div
+		class="flex h-full min-h-0 flex-col"
+		{@attach observeSize((width, height) => (panelSize = { width, height }))}
+	>
 		{#if !args}
 			<NoTable />
 		{:else if editing}
@@ -270,52 +303,40 @@
 							</div>
 						{:else if gpuReason === null && gw > 0 && gh > 0 && graph.nodes.length > 0}
 							<GpuGraph
-								nodesX={laid.x}
-								nodesY={laid.y}
-								{layoutVersion}
+								{laid}
+								names={graph.nodes.name}
+								{relations}
+								{weights}
 								{nodeRgb}
-								nodeSize={laid.size}
-								{nodeState}
-								edges={laid.edges}
+								{shown}
 								fitBounds={fit}
 								width={gw}
 								height={gh}
 								{background}
 								{markerIndex}
-								{onHover}
 								{onPick}
+								onfit={() => {
+									const now = aspectNow();
+									if (otherShape(placed?.aspect, now)) refitted = { of: graph, aspect: now };
+								}}
 							/>
 						{:else if graph.nodes.length === 0}
 							<p class="text-muted-foreground grid h-full place-items-center text-sm">
 								These columns link no rows.
 							</p>
 						{/if}
-						{#if hover}
-							<div
-								class="border-border bg-popover text-popover-foreground pointer-events-none fixed z-30 rounded-lg border px-2 py-1 text-xs shadow-md"
-								style:left="{hover.x + 12}px"
-								style:top="{hover.y + 12}px"
-							>
-								<span class="font-medium">{hover.name}</span>{#if hover.type}<span
-										class="text-muted-foreground">{` · ${hover.type}`}</span
-									>{/if}
-							</div>
-						{/if}
-						{#if groups.length > 1 || (groups[0]?.name ?? '') !== ''}
-							<div
-								class="bg-card/85 border-border text-muted-foreground absolute bottom-2 left-2 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-2 py-1 text-[0.7rem] backdrop-blur"
-								aria-label="Node colours"
-							>
-								{#each groups.slice(0, 12) as g (g.name)}
-									<span class="flex items-center gap-1">
-										<span
-											class="size-2 rounded-full"
-											style:background="rgb({g.rgb.r},{g.rgb.g},{g.rgb.b})"
-										></span>
-										{g.name || '(none)'}
-									</span>
-								{/each}
-							</div>
+						{#if gpuReason === null && (groups.length > 1 || (groups[0]?.name ?? '') !== '')}
+							<GraphLegend
+								entries={groups.slice(0, 12).map(({ name, count, rgb }) => ({
+									type: name,
+									name: name || '(none)',
+									count,
+									color: `rgb(${rgb.r} ${rgb.g} ${rgb.b})`,
+								}))}
+								total={groups.length}
+								{isolated}
+								onisolate={(group) => (picked = group === null ? null : { of: graph, group })}
+							/>
 						{/if}
 					</div>
 					{#if detail}

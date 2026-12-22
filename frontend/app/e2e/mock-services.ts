@@ -1106,7 +1106,13 @@ type Point = Chunk & { cluster: number; x: number; y: number };
 /** The `umap` space's points: in `lake~acme$letters` sixty, every chunk first, then further passages, in
  *  three clusters; in `lake~acme$maps` twenty-four. */
 const pointsOf = (dataset: string | null): Point[] =>
-	dataset === 'lake~acme$maps' ? MAP_POINTS : dataset === REELS ? REEL_POINTS : POINTS;
+	dataset === 'lake~acme$maps'
+		? MAP_POINTS
+		: dataset === REELS
+			? REEL_POINTS
+			: dataset === CROWDED
+				? CROWDED_POINTS
+				: POINTS;
 
 const REELS = 'lake~acme$reels';
 /** The reels' points: chunks 0 to 15 on a grid one unit apart about x = -40, chunks 100 to 115 about x = 40. */
@@ -1143,6 +1149,21 @@ const POINTS: Point[] = Array.from({ length: 60 }, (_, i) => {
 		cluster,
 		x: [-3, 3, 0][cluster]! + Math.cos(angle) * radius,
 		y: [-1, -1, 3][cluster]! + Math.sin(angle) * radius,
+	};
+});
+
+/** The points a person's atlas answers with once a test asks for a `crowded` one: 480 in twenty clusters on a grid of
+ *  five by four, enough for a map to draw where they crowd and for its legend to be looked through. */
+const CROWDED = 'crowded';
+const CROWDED_POINTS: Point[] = Array.from({ length: 480 }, (_, i) => {
+	const cluster = i % 20;
+	const reach = 0.1 + Math.floor(i / 20) / 24;
+	return {
+		doc: DOCS[i % DOCS.length]!,
+		chunk_id: 1000 + i,
+		cluster,
+		x: (cluster % 5) * 3 + Math.cos(i * 2.399) * reach,
+		y: Math.floor(cluster / 5) * 3 + Math.sin(i * 2.399) * reach,
 	};
 });
 
@@ -1326,7 +1347,13 @@ function pointsStream(points: Point[], first = 0, sampled?: number[], rows?: num
 // ── the knowledge graph and the topics ──────────────────────────────────────────────────────────
 
 type Entity = { id: string; name: string; type: string; mentions: number; videos: number };
-type Edge = { source: string; target: string; description: string };
+type Edge = {
+	source: string;
+	target: string;
+	description: string;
+	type: string;
+	weight: number;
+};
 
 const ENTITIES: Entity[] = [
 	{ id: 'a000000000000001', name: 'The harbour master', type: 'PERSON', mentions: 3, videos: 2 },
@@ -1334,12 +1361,38 @@ const ENTITIES: Entity[] = [
 	{ id: 'a000000000000003', name: 'The harvest', type: 'EVENT', mentions: 1, videos: 1 },
 	{ id: 'a000000000000004', name: 'The fleet', type: 'ORG', mentions: 2, videos: 1 },
 	{ id: 'a000000000000005', name: 'Soundings', type: 'CONCEPT', mentions: 1, videos: 1 },
+	// Related to nothing.
+	{ id: 'a000000000000006', name: 'Winter', type: 'EVENT', mentions: 1, videos: 1 },
 ];
 const EDGES: Edge[] = [
-	{ source: 'a000000000000001', target: 'a000000000000002', description: 'works at' },
-	{ source: 'a000000000000004', target: 'a000000000000002', description: 'came into' },
-	{ source: 'a000000000000005', target: 'a000000000000002', description: 'taken along' },
-	{ source: 'a000000000000003', target: 'a000000000000001', description: 'counted by' },
+	{
+		source: 'a000000000000001',
+		target: 'a000000000000002',
+		description: 'works at',
+		type: 'WORKS_AT',
+		weight: 3,
+	},
+	{
+		source: 'a000000000000004',
+		target: 'a000000000000002',
+		description: 'came into',
+		type: 'CAME_INTO',
+		weight: 1,
+	},
+	{
+		source: 'a000000000000005',
+		target: 'a000000000000002',
+		description: 'taken along',
+		type: 'TAKEN_ALONG',
+		weight: 1,
+	},
+	{
+		source: 'a000000000000003',
+		target: 'a000000000000001',
+		description: 'counted by',
+		type: 'COUNTED_BY',
+		weight: 1,
+	},
 ];
 
 const MAP_ENTITIES: Entity[] = [
@@ -1347,7 +1400,13 @@ const MAP_ENTITIES: Entity[] = [
 	{ id: 'b000000000000002', name: 'The lighthouse', type: 'WORK', mentions: 1, videos: 1 },
 ];
 const MAP_EDGES: Edge[] = [
-	{ source: 'b000000000000002', target: 'b000000000000001', description: 'stands on' },
+	{
+		source: 'b000000000000002',
+		target: 'b000000000000001',
+		description: 'stands on',
+		type: '',
+		weight: 1,
+	},
 ];
 
 /** A dataset's knowledge graph. */
@@ -2694,7 +2753,8 @@ Bun.serve({
 					),
 					named(
 						tableOf(edges, {
-							columns: ['source', 'target', 'description'],
+							columns: ['source', 'target', 'description', 'type', 'weight'],
+							types: { weight: new Float64() },
 							metadata: { built: 'true' },
 						}),
 						'edges',
@@ -2876,6 +2936,7 @@ Bun.serve({
 			});
 		}
 		const sampled = faultOf(who.sub, '/api/atlas/points') === 'sampled';
+		const held = faultOf(who.sub, '/api/atlas/points') === CROWDED ? CROWDED : (dataset ?? '');
 		if (
 			(url.pathname === '/api/atlas/points' ||
 				url.pathname === '/api/atlas/sample' ||
@@ -2895,11 +2956,11 @@ Bun.serve({
 			}
 			if (pointsChunk) {
 				// A chunk is the person's read like the manifest (the gate above), sent to be kept: its id fixes its bytes.
-				const points = pointsOf(dataset);
+				const points = pointsOf(held);
 				const span = spanAsked(
 					url,
 					pointsChunk[1]!,
-					(_s, i) => chunkIdOf(dataset, 'umap', i),
+					(_s, i) => chunkIdOf(held, 'umap', i),
 					spansOf(points.length),
 				);
 				if (!span) {
@@ -2917,14 +2978,14 @@ Bun.serve({
 				ok(422);
 				return json({ detail: 'the sample is read at the version its manifest names' }, 422);
 			}
-			const etag = pointsEtag(`${dataset}${sampled ? '-sampled' : ''}${sample ? '-sample' : ''}`);
+			const etag = pointsEtag(`${held}${sampled ? '-sampled' : ''}${sample ? '-sample' : ''}`);
 			const headers = { etag, 'cache-control': 'private, no-cache' };
 			if (req.headers.get('if-none-match') === etag) {
 				ok(304);
 				return new Response(null, { status: 304, headers });
 			}
 			ok(200);
-			return arrow(sample ? pointsSample(dataset) : pointsManifest(dataset, sampled), headers);
+			return arrow(sample ? pointsSample(held) : pointsManifest(held, sampled), headers);
 		}
 		ok(404);
 		return json({ detail: `unstubbed ${req.method} ${url.pathname}` }, 404);

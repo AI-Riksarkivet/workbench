@@ -175,6 +175,8 @@ class CrossFilter {
 	/** Where the pictures are drawn: at their cells' centres (the default) or at their points; part of the address and
 	 *  the saved views beside the switch. */
 	picturePlacement = $state<ThumbPlacement>('grid');
+	/** Whether the maps draw the density under their points, where there are enough of them. */
+	density = $state(true);
 	/** Per-colour-mode hidden categories, by their label (a cluster's id as text, `-1` its noise; a channel's value), not
 	 *  their code: a channel's codes are given in the order its labels arrive, which differs between two assemblies of
 	 *  the same points (chunks arriving in another order), so a code would name another category in the next. Keyed by

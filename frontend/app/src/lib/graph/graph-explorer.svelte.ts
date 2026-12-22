@@ -13,6 +13,7 @@
  * A clip opens in the Player panel. Reads go through `#lib/api/graph.api.ts`, as the person; only the latest
  * load writes the state, so an answer for an entity the reader has left is dropped.
  */
+import { tick } from 'svelte';
 import {
 	graphNodesOf,
 	Rows,
@@ -29,12 +30,19 @@ import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
 import { timed, timedRead } from '#lib/reads.svelte.ts';
 import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 import { explore } from '#lib/explore/explore.svelte.ts';
-import { fitOf, layoutGraph } from './force-layout.ts';
+import { fitOf, layoutGraph, otherShape, type LaidOut } from './force-layout.ts';
 
 export type GraphView = 'graph' | 'table' | 'json';
 
 const NO_NODES: GraphNodes = graphNodesOf(Rows.empty());
-const NO_EDGES: GraphEdges = { length: 0, source: [], target: [], description: [] };
+const NO_EDGES: GraphEdges = {
+	length: 0,
+	source: [],
+	target: [],
+	description: [],
+	type: [],
+	weight: new Float64Array(0),
+};
 
 class GraphExplorer {
 	/** The dataset this state is for. */
@@ -63,17 +71,20 @@ class GraphExplorer {
 	/** The trail the breadcrumb shows; empty is the overview. */
 	trail = $state.raw<{ id: string; name: string }[]>([]);
 
-	// The force layout's buffers; `layoutVersion` is the GPU's signal that they changed.
-	/** The laid-out nodes as columns, in the layout's order. */
+	/** The nodes and edges answered, as columns. */
 	nodes = $state.raw<GraphNodes>(NO_NODES);
-	idToIdx = $state.raw<Map<string, number>>(new Map());
-	nodesX = $state.raw(new Float32Array(0));
-	nodesY = $state.raw(new Float32Array(0));
-	nodeSize = $state.raw(new Float32Array(0));
-	nodeState = $state.raw(new Uint8Array(0));
-	edgesIdx = $state.raw(new Uint32Array(0));
-	layoutVersion = $state(0);
-	fitBounds = $state.raw({ minX: -1, minY: -1, maxX: 1, maxY: 1 });
+	edges = $state.raw<GraphEdges>(NO_EDGES);
+	/** Where they are laid out: a new layout is a new object, and the camera is fitted to it. */
+	laid = $state.raw<LaidOut>(layoutGraph(NO_NODES, NO_EDGES));
+	fitBounds = $state.raw(fitOf(new Float32Array(0), new Float32Array(0)));
+	/** The type the legend shows alone; null shows every one. */
+	isolated = $state<string | null>(null);
+
+	/** How wide the graph's canvas is for its height now, as the panel drawing it measures it: what a graph is laid out
+	 *  for. */
+	measure: () => number | undefined = () => undefined;
+	/** The shape the graph shown was laid out for. */
+	#laidFor: number | undefined;
 
 	#loadSeq = 0;
 	#cypherSeq = 0;
@@ -161,7 +172,7 @@ class GraphExplorer {
 			this.detail = null;
 			this.detailOpen = false;
 			this.trail = [];
-			this.#layout(sub.nodes, sub.edges);
+			await this.#place(mine, sub);
 		} catch (err) {
 			if (mine === this.#loadSeq)
 				this.failure = { what: 'The graph could not be loaded.', error: err };
@@ -198,7 +209,8 @@ class GraphExplorer {
 			const at = this.trail.findIndex((c) => c.id === id);
 			const label = d.entity?.name ?? id;
 			this.trail = at >= 0 ? this.trail.slice(0, at + 1) : [...this.trail, { id, name: label }];
-			this.#layout(sub.nodes, sub.edges);
+			await this.#place(mine, sub);
+			if (mine !== this.#loadSeq) return;
 			if (filter && d.entity) this.#searchFor(d.entity.name);
 		} catch (err) {
 			if (mine === this.#loadSeq)
@@ -304,24 +316,32 @@ class GraphExplorer {
 		}, 250);
 	}
 
-	/** Fit the camera to the nodes again. */
-	recomputeFit(): void {
-		if (this.nodesX.length === 0) return;
-		this.fitBounds = fitOf(this.nodesX, this.nodesY);
+	/** Lay the answer out for the canvas as the panel stands with it: an entity's detail opens beside the graph and takes
+	 *  some of its width, so the panel is let draw that first. */
+	async #place(
+		mine: number,
+		{ nodes, edges }: { nodes: GraphNodes; edges: GraphEdges },
+	): Promise<void> {
+		await tick();
+		if (mine === this.#loadSeq) this.#layout(nodes, edges);
+	}
+
+	/** The reader asked for a fit: the graph is laid out again where its canvas has taken another shape since. */
+	fitAsked(): void {
+		if (!otherShape(this.#laidFor, this.measure())) return;
+		const isolated = this.isolated;
+		this.#layout(this.nodes, this.edges);
+		this.isolated = isolated;
 	}
 
 	/** Lay `nodes` out (`./force-layout.ts`) and fit the camera to them once. */
 	#layout(nodes: GraphNodes, edges: GraphEdges): void {
-		const laid = layoutGraph(nodes, edges);
 		this.nodes = nodes;
-		this.idToIdx = laid.idToIdx;
-		this.nodesX = laid.x;
-		this.nodesY = laid.y;
-		this.nodeSize = laid.size;
-		this.nodeState = new Uint8Array(nodes.length);
-		this.edgesIdx = laid.edges;
-		this.recomputeFit();
-		this.layoutVersion++;
+		this.edges = edges;
+		this.#laidFor = this.measure();
+		this.laid = layoutGraph(nodes, edges, this.#laidFor);
+		this.fitBounds = fitOf(this.laid.x, this.laid.y);
+		this.isolated = null;
 	}
 }
 

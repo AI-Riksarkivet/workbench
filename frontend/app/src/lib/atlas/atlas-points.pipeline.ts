@@ -1,6 +1,6 @@
 /**
  * The atlas's dot pipeline (`gpu-scatter.svelte`): one instanced quad per point, shaded into a round premultiplied
- * sprite, its opacity from its membership state, and left out where a picture stands for its cell
+ * sprite with a feathered edge, its opacity from its membership state and how many share the view, and left out where a picture stands for its cell
  * (`atlas-points.*.wgsl`).
  */
 import type { PipelineGpu, Program } from '#lib/gpu/core/pipelines.ts';
@@ -13,6 +13,7 @@ import {
 	vertexFn,
 	vertexLayout,
 	wgsl,
+	wgslFn,
 	type ReadonlyBuffer,
 	type RenderPipeline,
 	type Uniform,
@@ -75,14 +76,18 @@ export const program: Program<RenderPipeline> = {
 			out: {
 				pos: d.builtin.position,
 				rgb: d.vec3f, // per-point category hue
-				quad: d.vec2f, // [-0.5,0.5] local, for the round mask
+				quad: d.vec2f, // device px from the point's middle
 				state: d.interpolate('flat', d.u32), // membership enum
 			},
 		})(wgsl('atlas/atlas-points.vertex')).$uses(bound(pointsLayout));
+		const coverage = wgslFn(
+			[d.f32],
+			d.f32,
+		)(wgsl('gpu/draw/shapes-coverage')).$uses(bound(pointsLayout));
 		const fragment = fragmentFn({
 			in: { rgb: d.vec3f, quad: d.vec2f, state: d.interpolate('flat', d.u32) },
 			out: d.vec4f,
-		})(wgsl('atlas/atlas-points.fragment')).$uses(bound(pointsLayout));
+		})(wgsl('atlas/atlas-points.fragment')).$uses(bound(pointsLayout, { coverage }));
 		const pipeline = root
 			.createRenderPipeline({
 				attribs: {

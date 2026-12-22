@@ -35,6 +35,7 @@ import re
 import time
 from typing import TYPE_CHECKING, Annotated, Final
 
+import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 from fastapi import APIRouter, Query, Response
@@ -84,6 +85,7 @@ _MENTION_TARGET_COL = capability_tables.MENTION_TARGET
 _REL_SOURCE_COL = capability_tables.RELATIONSHIP_SOURCE
 _REL_TARGET_COL = capability_tables.RELATIONSHIP_TARGET
 _REL_DESCRIPTION_COL = capability_tables.RELATIONSHIP_DESCRIPTION
+_REL_TYPE_COL = capability_tables.RELATIONSHIP_TYPE
 
 #: entity_id is sha1(name)[:16] — 16 lowercase hex chars, the KG writer's contract; any other id names no entity.
 _ENTITY_ID = re.compile(r"^[0-9a-f]{16}$")
@@ -121,19 +123,11 @@ _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _DEFAULT_LIMIT = 200
 _MAX_LIMIT = 1000
 
-# Overview ranking preference — specific named entities (people/places/events)
-# rank above orgs/works, which rank above abstract CONCEPT and OTHER. Within a
-# tier, mention_count breaks the tie. Corpus content pending descriptor-ization
-# (these are the LightRAG extraction's type labels, not schema names).
-_OVERVIEW_TYPE_RANK: dict[str, int] = {
-    "PERSON": 0,
-    "GEO": 0,
-    "EVENT": 0,
-    "ORG": 1,
-    "WORK": 2,
-    "CONCEPT": 3,
-    "OTHER": 4,
-}
+#: The entity types an overview starts from last: generic abstractions, which an extraction relates to nearly everything
+#: (the LightRAG extraction's type labels, not schema names). Between entities linked alike, the named ones come first.
+_GENERIC_TYPES: Final = ("CONCEPT", "OTHER")
+#: The fewest entities one round of an overview's growth adds (:func:`_overview`): the first ones around its start.
+_OVERVIEW_ROUND: Final = 8
 
 #: Trailing ``LIMIT <n>`` (the only place a LIMIT can legally sit in a single
 #: read statement). Matched case-insensitively at end-of-query.
@@ -196,8 +190,8 @@ class _GraphResources(BaseModel):
 
     Holds the live :class:`CypherEngine` (which keeps its four pyarrow tables alive), the entities with each one's
     count of documents (``nodes``: ``entity_id``, ``name``, ``entity_type``, ``mention_count`` as the entities table
-    holds them, and ``videos``) and the relationships (``rels``: ``source``, ``target``, and ``description`` where the
-    relationships hold one), so the non-Cypher routes (status, search, subgraph) are Arrow operations over tables in
+    holds them, and ``videos``) and the relationships (``rels``: ``source``, ``target``, and ``description`` and ``type``
+    where the relationships hold them), so the non-Cypher routes (status, search, subgraph) are Arrow operations over tables in
     memory.
     """
 
@@ -300,7 +294,11 @@ def _build_resources(handle: DatasetHandle, names: _KgTables, opened: dict[str, 
         {
             "source": relationships.column(_REL_SOURCE_COL),
             "target": relationships.column(_REL_TARGET_COL),
-            **({"description": relationships.column(_REL_DESCRIPTION_COL)} if _REL_DESCRIPTION_COL in relationships.column_names else {}),
+            **{
+                name: relationships.column(column)
+                for name, column in (("description", _REL_DESCRIPTION_COL), ("type", _REL_TYPE_COL))
+                if column in relationships.column_names
+            },
         }
     )
     resident, held = RESIDENT_PER_HELD
@@ -620,6 +618,45 @@ def get_entity(
     return arrow_answer(head, *answered, *unanswered, headers=dict(UNKEPT))
 
 
+def _overview(nodes: pa.Table, rels: pa.Table, limit: int) -> pa.Table:
+    """The ``limit`` entities an overview draws, those that relate to each other: grown from the entity with the most
+    relationships, each round (which at most doubles what is chosen) taking the entities with the most relationships to
+    those chosen so far, then the most in all, then the most mentioned, so every one added is joined to one before it.
+    Where nothing left relates to what is chosen, the growth starts again from the best related of the rest; the
+    entities that relate to nothing fill only what the bound then leaves, the most mentioned first."""
+    ids = nodes.column(_ENTITY_ID_COL)
+    lookup = pc.SetLookupOptions(value_set=ids.combine_chunks())
+    source, target = (pc.fill_null(compute("index_in", rels.column(end), options=lookup), -1).to_numpy() for end in ("source", "target"))
+    joins = (source >= 0) & (target >= 0) & (source != target)
+    source, target = source[joins], target[joins]
+    total = nodes.num_rows
+    degree = np.bincount(np.concatenate([source, target]), minlength=total)
+    mentions = pc.fill_null(nodes.column(_ENTITY_MENTIONS_COL), 0).to_numpy()
+    kinds = pc.fill_null(nodes.column(_ENTITY_TYPE_COL), _GENERIC_TYPES[-1])
+    generic = compute("is_in", kinds, options=pc.SetLookupOptions(value_set=pa.array(_GENERIC_TYPES, kinds.type))).to_numpy()
+
+    taken = np.zeros(total, dtype=bool)
+    order: list[np.ndarray] = []
+    room = min(limit, total)
+    while room > 0:
+        links = np.bincount(target[taken[source]], minlength=total) + np.bincount(source[taken[target]], minlength=total)
+        links[taken] = 0
+        if links.any():
+            open_to, size = np.flatnonzero(links), max(_OVERVIEW_ROUND, int(taken.sum()))
+        else:
+            open_to = np.flatnonzero(~taken & (degree > 0))
+            # Nothing is chosen yet, or what is chosen relates to nothing left: a quarter of the room starts afresh, the
+            # rest is theirs to fill.
+            size = max(1, room // 4) if taken.any() else 1
+        if open_to.size == 0:
+            open_to, size = np.flatnonzero(~taken), room
+        ranked = open_to[np.lexsort((-mentions[open_to], -degree[open_to], generic[open_to], -links[open_to]))][: min(size, room)]
+        taken[ranked] = True
+        order.append(ranked)
+        room -= ranked.size
+    return nodes.take(pa.array(np.concatenate(order) if order else np.zeros(0, dtype=np.int64)))
+
+
 @router.get("/subgraph", dependencies=[READS_DATASET])
 def get_subgraph(
     caller: CallerDep,
@@ -634,10 +671,11 @@ def get_subgraph(
     if_none_match: IfNoneMatch = None,
 ) -> Response:
     """Nodes and edges for the force-layout view: two Arrow parts, ``nodes`` (``id``, ``name``, ``type``, ``mentions``,
-    ``videos``, the entities table's types) and ``edges`` (``source``, ``target``, ``description``), ``built`` on the
-    first.
+    ``videos``, the entities table's types) and ``edges`` (``source``, ``target``, ``description``, ``type``, ``weight``),
+    ``built`` on the first. An edge is a pair of entities: the first relationship between them in the table's order, its
+    type (empty where the table holds none) and how many relationships it stands for.
 
-    No ``entity_id`` → overview (top ``limit`` entities by mention count + every
+    No ``entity_id`` → overview (the ``limit`` entities that relate most to each other, :func:`_overview`, and every
     relationship among them). With one → that entity plus its 1-hop relationship
     neighbourhood.
     """
@@ -666,19 +704,7 @@ def get_subgraph(
             ranked = around.append_column("_other", compute("not_equal", around.column(_ENTITY_ID_COL), seed))
             chosen = ranked.sort_by([("_other", "ascending"), (_ENTITY_MENTIONS_COL, "descending")]).slice(0, limit).drop_columns(["_other"])
     else:
-        # Default overview: surface NAMED entities first, not the generic
-        # abstractions that dominate by raw mention count. Rank by a coarse
-        # type preference, then mention_count within each tier — so the first
-        # thing a user sees is people/places/events/orgs, not CONCEPT/OTHER.
-        tiers = pa.array(list(_OVERVIEW_TYPE_RANK.values()), pa.int32())
-        at = compute(
-            "index_in",
-            pc.fill_null(nodes.column(_ENTITY_TYPE_COL), "OTHER"),
-            options=pc.SetLookupOptions(value_set=pa.array(list(_OVERVIEW_TYPE_RANK), pa.string())),
-        )
-        tier = pc.fill_null(tiers.take(at), 9)
-        ranked = nodes.append_column("_tier", tier)
-        chosen = ranked.sort_by([("_tier", "ascending"), (_ENTITY_MENTIONS_COL, "descending")]).slice(0, limit).drop_columns(["_tier"])
+        chosen = _overview(nodes, rels, limit)
 
     kept = chosen.column(_ENTITY_ID_COL).combine_chunks()
     among = rels.filter(
@@ -694,9 +720,21 @@ def get_subgraph(
     first = compute("less_equal", src, tgt)
     pair = compute("binary_join_element_wise", compute("if_else", first, src, tgt), compute("if_else", first, tgt, src), "\x1f")
     indexed = pa.table({"pair": pair, "i": pa.array(range(among.num_rows), pa.int64())})
-    keep = indexed.group_by("pair", use_threads=False).aggregate([("i", "min")]).column("i_min")
-    picked = among.take(keep.take(compute("sort_indices", keep))) if among.num_rows else among
-    description = picked.column("description") if "description" in picked.column_names else pa.nulls(picked.num_rows, pa.string())
-    edges = pa.table({"source": picked.column("source"), "target": picked.column("target"), "description": pc.fill_null(description, "")})
+    pairs = indexed.group_by("pair", use_threads=False).aggregate([("i", "min"), ("i", "count")]).sort_by("i_min")
+    picked = among.take(pairs.column("i_min")) if among.num_rows else among
+
+    def words(name: str) -> pa.Array | pa.ChunkedArray:
+        """The edges' text in ``name``, empty where the relationships hold none."""
+        return pc.fill_null(picked.column(name).cast(pa.string()), "") if name in picked.column_names else pa.array([""] * picked.num_rows, pa.string())
+
+    edges = pa.table(
+        {
+            "source": picked.column("source"),
+            "target": picked.column("target"),
+            "description": words("description"),
+            "type": words("type"),
+            "weight": pairs.column("i_count").cast(pa.float64()),
+        }
+    )
     graph_nodes = chosen.rename_columns(["id", "name", "type", "mentions", "videos"])
     return arrow_answer(part(graph_nodes, "nodes", built=True), part(edges, "edges"), headers=key.headers)

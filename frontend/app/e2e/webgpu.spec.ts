@@ -828,6 +828,12 @@ type AtlasStats = {
 	thumbsOffCentre: number;
 	/** The camera the frame was drawn with: device pixels per data unit, among the rest. */
 	camera: { x: number; y: number; scale: number };
+	/** The names written on the map, whether the density was drawn, and where the active point is ringed, CSS px. */
+	names: string[];
+	density: boolean;
+	pointSize: number;
+	marker: [number, number] | null;
+	hovered: [number, number] | null;
 };
 /** How many times a canvas's view came to rest and its rest's work was done (`#lib/gpu/core/test-hooks.ts`). */
 const rests = (page: Page): Promise<number> =>
@@ -1050,7 +1056,7 @@ test('the atlas’s pictures drawn at their points leave the grid’s cell centr
 	// (-41.5, -1.5), over it, and does not reach chunk 5's: hovering there finds nothing, as nothing is drawn there;
 	// over the picture, its point is found.
 	const camera = (await atlasStats(page))!.camera;
-	const card = page.getByText(/^cluster #\d+$/);
+	const card = page.getByText(/^Cluster #\d+$/);
 	const hidden = onScreen(camera, -40.5, -0.5);
 	await page.mouse.move(hidden.x, hidden.y);
 	await page.mouse.move(hidden.x + 1, hidden.y);
@@ -1139,20 +1145,278 @@ test('a picture reads its points’ state, and a lasso, a pick and hiding act on
 		.poll(async () => apart(await pixelAt(page, inA.x, inA.y), before.a))
 		.toBeGreaterThan(40);
 	expect(apart(await pixelAt(page, inB.x, inB.y), before.b)).toBeLessThan(8);
-	expect((await atlasStats(page))!.thumbsDrawn).toBe(drawn);
+	// The selection's rows opened under the map, which moved nothing and shows less of it; closed, it shows all again.
+	await page.getByRole('button', { name: 'Close Selection' }).click();
+	await expect.poll(async () => (await atlasStats(page))!.thumbsDrawn).toBe(drawn);
 
 	// A click on a picture picks its point, as a click on a dot does: the ring marks chunk 2 at (-39.5, -1.5).
 	await page.mouse.click(inB.x, inB.y);
-	const marker = canvas.locator('xpath=..').locator('div.rounded-full.border-2');
-	await expect(marker).toBeVisible();
-	const at = (await marker.boundingBox())!;
+	const map = (await canvas.boundingBox())!;
 	const chunk2 = onScreen(camera, -39.5, -1.5);
-	expect(Math.abs(at.x + at.width / 2 - chunk2.x)).toBeLessThan(3);
-	expect(Math.abs(at.y + at.height / 2 - chunk2.y)).toBeLessThan(3);
+	await expect
+		.poll(async () => {
+			const at = (await atlasStats(page))?.marker;
+			return at
+				? Math.hypot(map.x + at[0] - chunk2.x, map.y + at[1] - chunk2.y)
+				: Number.POSITIVE_INFINITY;
+		})
+		.toBeLessThan(3);
 
 	// Hidden, the group's points draw no picture at all.
 	await page.getByRole('button', { name: 'Hide cluster #0 on the map' }).click();
 	await expect.poll(async () => (await atlasStats(page))?.thumbsDrawn).toBe(0);
+});
+
+/** Have this person's atlas answer 480 points in twenty clusters (`mock-services.ts`'s `crowded`). */
+async function crowd(page: Page, sub: string): Promise<void> {
+	const asked = new URLSearchParams({ sub, path: '/api/atlas/points', kind: 'crowded' });
+	await page.request.post(`${EDGE}/api/viewer/__fault?${asked}`);
+}
+
+test('the atlas writes each cluster’s name on its region, draws the density where its points crowd, and leaves it out once the reader turns it off', async ({
+	page,
+	context,
+}) => {
+	const who = person('Grace');
+	await signIn(context, who);
+	await crowd(page, who.sub);
+	await page.goto('/datasets/lake~acme%24letters?max=atlas');
+	await expect(shown(page, 'Atlas')).toHaveText('480 points');
+	const every = Array.from({ length: 20 }, (_, i) => `#${i}`).toSorted();
+	const names = async () => (await atlasStats(page))?.names.toSorted();
+	await expect.poll(names).toEqual(every);
+	await expect.poll(async () => (await atlasStats(page))?.density).toBe(true);
+
+	await openMore(page, 'Atlas');
+	const density = page.getByRole('button', { name: 'Show density' });
+	await expect(density).toHaveAttribute('aria-pressed', 'true');
+	await density.click();
+	await expect(density).toHaveAttribute('aria-pressed', 'false');
+	await expect.poll(async () => (await atlasStats(page))?.density).toBe(false);
+	await page.keyboard.press('Escape');
+
+	// Inside one group its name has gone; the fit brings every name back.
+	const zoom = page.getByRole('region', { name: 'Atlas' }).getByRole('toolbar', { name: 'Zoom' });
+	const canvas = page.getByTestId('atlas-canvas');
+	const box = (await canvas.boundingBox())!;
+	const { camera } = (await atlasStats(page))!;
+	await page.mouse.move(
+		box.x + box.width / 2 + (6 - camera.x) * camera.scale,
+		box.y + box.height / 2 + (3 - camera.y) * camera.scale,
+	);
+	await page.mouse.wheel(0, -2400);
+	await expect.poll(names).toEqual([]);
+	await zoom.getByRole('button', { name: 'Fit to view' }).click();
+	await expect(zoom.getByTestId('zoom-level')).toHaveText('100%');
+	await expect.poll(names).toEqual(every);
+});
+
+test('a legend of many clusters is looked through by name, and the one found selects its points', async ({
+	page,
+	context,
+}) => {
+	const who = person('Grace');
+	await signIn(context, who);
+	await crowd(page, who.sub);
+	await page.goto('/datasets/lake~acme%24letters?max=atlas');
+	const legend = page.getByRole('region', { name: 'Legend' });
+	await expect(legend.getByRole('listitem')).toHaveCount(20);
+	await legend.getByRole('searchbox', { name: 'Find in the legend' }).fill('#17');
+	await expect(legend.getByRole('listitem')).toHaveCount(1);
+	await legend.getByRole('button', { name: 'Select cluster #17, 24 points' }).click();
+	await expect(shown(page, 'Atlas')).toHaveText('480 points · 24 selected');
+});
+
+test('a maximized atlas fills its panel until a point or a selection opens a pane beside or under it, which closes again, and the reader’s own camera stays', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Grace'));
+	await page.goto('/datasets/lake~acme%24letters?max=atlas');
+	const canvas = page.getByTestId('atlas-canvas');
+	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	const atlas = page.getByRole('region', { name: 'Atlas', exact: true }).first();
+	const size = async () => {
+		const box = (await canvas.boundingBox())!;
+		return { width: Math.round(box.width), height: Math.round(box.height) };
+	};
+	const full = await size();
+	const fitted = (await atlasStats(page))!.camera;
+	expect(full.width).toBeGreaterThan((await atlas.boundingBox())!.width - 4);
+	for (const pane of ['Player', 'Selection'])
+		await expect(page.getByRole('region', { name: pane })).toHaveCount(0);
+
+	// A cluster picked lists its rows under the map, which goes to its new fit.
+	await page.getByRole('button', { name: 'Select cluster #1, 20 points' }).click();
+	const selection = page.getByRole('region', { name: 'Selection' });
+	await expect(selection.getByRole('row')).not.toHaveCount(0);
+	await expect.poll(async () => (await size()).height).toBeLessThan(full.height - 100);
+	await expect(atlas.getByTestId('zoom-level').first()).toHaveText('100%');
+	await selection.getByRole('button', { name: 'Close Selection' }).click();
+	await expect.poll(size).toEqual(full);
+	await atlas.getByRole('button', { name: 'List rows' }).click();
+	await expect(selection).toBeVisible();
+	await selection.getByRole('button', { name: 'Close Selection' }).click();
+	await expect.poll(size).toEqual(full);
+
+	// Zoomed in by the reader, on a point of the cluster at the right (the stand-in's eleventh): a point picked there plays beside the map, whose zoom stays,
+	// and the point is not left under the pane.
+	const box = (await canvas.boundingBox())!;
+	// The map has eased back to the fit it opened at.
+	await expect.poll(async () => (await atlasStats(page))!.camera).toEqual(fitted);
+	const at = fitted;
+	const right = {
+		x: box.x + box.width / 2 + (3.166 - at.x) * at.scale,
+		y: box.y + box.height / 2 + (-1.364 - at.y) * at.scale,
+	};
+	await page.mouse.move(right.x, right.y);
+	await page.mouse.wheel(0, -900);
+	await expect
+		.poll(async () => (await atlasStats(page))!.camera.scale)
+		.toBeGreaterThan(at.scale * 2);
+	const { scale } = (await atlasStats(page))!.camera;
+	await expect
+		.poll(
+			async () => {
+				await page.mouse.move(right.x, right.y);
+				return (await atlasStats(page))!.hovered;
+			},
+			{ message: 'a point under the pointer' },
+		)
+		.not.toBeNull();
+	await page.mouse.click(right.x, right.y);
+	const player = page.getByRole('region', { name: 'Player' });
+	await expect(player).toBeVisible();
+	await expect.poll(async () => (await size()).width).toBeLessThan(full.width - 100);
+	expect((await atlasStats(page))!.camera.scale).toBeCloseTo(scale, 6);
+	const { width } = await size();
+	await expect
+		.poll(async () => (await atlasStats(page))!.marker?.[0] ?? Number.POSITIVE_INFINITY)
+		.toBeLessThan(width);
+	await player.getByRole('button', { name: 'Close Player' }).click();
+	await expect.poll(size).toEqual(full);
+	expect((await atlasStats(page))!.camera.scale).toBeCloseTo(scale, 6);
+});
+
+test('a map of a few points draws them large with no density, and says why it offers none', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Grace'));
+	await page.goto('/datasets/lake~acme%24letters?max=atlas');
+	await expect(shown(page, 'Atlas')).toHaveText('60 points');
+	await expect.poll(async () => (await atlasStats(page))?.pointsDrawn).toBe(60);
+	expect((await atlasStats(page))!.pointSize).toBeGreaterThanOrEqual(8);
+	expect((await atlasStats(page))!.density).toBe(false);
+	await openMore(page, 'Atlas');
+	const density = page.getByRole('button', { name: 'Show density' });
+	await expect(density).toHaveAttribute('aria-disabled', 'true');
+	await expect(density).toHaveAccessibleDescription(/from 400 points; this map has 60/);
+});
+
+/** What the last frame of the graph's canvas drew (`#lib/gpu/core/test-hooks.ts`). */
+type GraphDrawn = {
+	nodes: number;
+	edges: number;
+	arrows: number;
+	icons: number;
+	names: string[];
+	relations: string[];
+	dimmed: number;
+	lit: number;
+	zoom: number;
+	places: [number, number][];
+};
+const graphDrawn = (page: Page): Promise<GraphDrawn | null> =>
+	page.evaluate(
+		// Installed as the app starts: the page may still be on its way through sign-in.
+		() =>
+			(window as unknown as { __workbenchGraph?: () => GraphDrawn | null }).__workbenchGraph?.() ??
+			null,
+	);
+
+test('the graph writes its entities’ names, draws their icons and an arrow a relationship, and names the relationships once zoomed in', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Barbara'));
+	await page.goto('/datasets/lake~acme%24letters?max=graph');
+	await expect(shown(page, 'Graph')).toHaveText('6 entities and 4 relationships');
+	await expect
+		.poll(async () => (await graphDrawn(page))?.names.toSorted())
+		.toEqual(['Soundings', 'The fleet', 'The harbour', 'The harbour master', 'The harvest']);
+	// The one entity that relates to nothing is a small mark, with no icon and no name of its own.
+	expect(await graphDrawn(page)).toMatchObject({ icons: 5, arrows: 4, relations: [] });
+
+	const zoom = page.getByRole('toolbar', { name: 'Zoom' });
+	await zoom.getByRole('button', { name: 'Zoom in' }).click();
+	await expect(zoom.getByTestId('zoom-level')).toHaveText('150%');
+	await zoom.getByRole('button', { name: 'Zoom in' }).click();
+	await expect
+		.poll(async () => (await graphDrawn(page))?.relations.toSorted())
+		.toEqual(['came into', 'counted by', 'taken along', 'works at']);
+	await zoom.getByRole('button', { name: 'Fit to view' }).click();
+	await expect.poll(async () => (await graphDrawn(page))?.relations).toEqual([]);
+	await expect(zoom.getByTestId('zoom-level')).toHaveText('100%');
+});
+
+test('pointing at an entity lights its neighbours and dims the rest, and a selected one is named with its neighbours', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Barbara'));
+	await page.goto('/datasets/lake~acme%24letters?max=graph');
+	const canvas = page.getByTestId('graph-canvas');
+	// No page transition covers the graph: while one runs, the pointer goes to the document root.
+	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	await expect.poll(async () => (await graphDrawn(page))?.nodes).toBe(6);
+	const box = (await canvas.boundingBox())!;
+	// The fleet, the fourth entity, relates to the harbour alone.
+	const [x, y] = (await graphDrawn(page))!.places[3]!;
+	await page.mouse.move(box.x + x, box.y + y);
+	await expect.poll(async () => (await graphDrawn(page))?.dimmed).toBe(4);
+	expect(await graphDrawn(page)).toMatchObject({
+		lit: 1,
+		names: ['The fleet', 'The harbour'],
+		relations: ['came into'],
+	});
+
+	await page.mouse.click(box.x + x, box.y + y);
+	await expect(page.getByRole('complementary', { name: 'The fleet' })).toBeVisible();
+	await page.mouse.move(box.x + 2, box.y + 2);
+	await expect
+		.poll(async () => {
+			const drawn = await graphDrawn(page);
+			return drawn && { nodes: drawn.nodes, names: drawn.names, dimmed: drawn.dimmed };
+		})
+		.toEqual({ nodes: 2, names: ['The fleet', 'The harbour'], dimmed: 0 });
+});
+
+test('the graph’s legend counts the types it draws, and pressing one shows it alone until it is pressed again', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Barbara'));
+	await page.goto('/datasets/lake~acme%24letters?max=graph');
+	const legend = page.getByRole('group', { name: 'Types shown' });
+	await expect(legend.getByRole('button')).toHaveText([
+		/^\s*Event\s*2$/,
+		/^\s*Concept\s*1$/,
+		/^\s*Place\s*1$/,
+		/^\s*Organisation\s*1$/,
+		/^\s*Person\s*1$/,
+	]);
+	await expect.poll(async () => (await graphDrawn(page))?.dimmed).toBe(0);
+
+	const events = legend.getByRole('button', { name: 'Show only Event, 2' });
+	await events.click();
+	await expect(events).toHaveAttribute('aria-pressed', 'true');
+	await page.mouse.move(0, 0);
+	await expect.poll(async () => (await graphDrawn(page))?.dimmed).toBe(4);
+	expect((await graphDrawn(page))!.names).toEqual(['The harvest']);
+	await events.click();
+	await expect(events).toHaveAttribute('aria-pressed', 'false');
+	await expect.poll(async () => (await graphDrawn(page))?.dimmed).toBe(0);
 });
 
 test('a cluster hidden on the map keeps its legend row legible (WCAG 2.2 1.4.3)', async ({
