@@ -151,6 +151,7 @@ export type DockPanel =
 	| 'atlas'
 	| 'graph'
 	| 'tree'
+	| 'query'
 	| 'schema'
 	| 'reads';
 
@@ -180,8 +181,9 @@ function vectorDim(arrowType: string): number {
 	return found ? Number(found[2]) : 0;
 }
 
-/** A column's kind from its Arrow type, as the viewer's `column_kind` reads it, for the kinds a set-up reads. */
-function schemaKind(column: SchemaColumn): string {
+/** A column's kind from its Arrow type, as the viewer's `column_kind` reads it, for the kinds a set-up reads;
+ *  any other is `other`. */
+export function schemaKind(column: SchemaColumn): string {
 	const t = column.arrow_type.toLowerCase();
 	if (column.is_blob) return 'blob';
 	if ((column.vector_dim ?? 0) > 0 || vectorDim(t) > 0) return 'vector';
@@ -189,8 +191,8 @@ function schemaKind(column: SchemaColumn): string {
 	if (t === 'bool') return 'boolean';
 	if (/^u?int(8|16|32|64)$/.test(t)) return 'integer';
 	if (/^(halffloat|float|double)$/.test(t)) return 'float';
-	if (t.startsWith('decimal')) return 'decimal';
-	return 'other';
+	const named = /^(decimal|timestamp|date|time|duration)/.exec(t)?.[1];
+	return named ?? 'other';
 }
 
 /** What the viewer's set-up reads can name, as its dataset facts answer it (`setup_limits`). */
@@ -254,13 +256,17 @@ export function panelGates(
 		plain = false,
 		columns = [],
 		limits = DEFAULT_SETUP_LIMITS,
+		tables = null,
 	}: {
 		rowTable?: string | null;
 		plain?: boolean;
 		columns?: readonly SchemaColumn[];
 		limits?: SetupLimits;
+		/** How many of the dataset's tables could be opened; null while that is not known. */
+		tables?: number | null;
 	} = {},
 ): PanelGates {
+	const query = tables === 0 ? 'none of this dataset’s tables could be opened' : null;
 	if (plain) {
 		const player =
 			'nothing describes this table’s media to a player, and Row shows a row’s own pictures and sound';
@@ -271,6 +277,7 @@ export function panelGates(
 			player,
 			row: null,
 			neighbours,
+			query,
 			schema: null,
 			reads: null,
 			...plainGates(columns, limits),
@@ -286,6 +293,7 @@ export function panelGates(
 			atlas: reading,
 			graph: reading,
 			tree: reading,
+			query: reading,
 			schema: null,
 			reads: null,
 		};
@@ -310,6 +318,7 @@ export function panelGates(
 		// The schema, not whether the hierarchy has been computed: a declared tree that is not built yet
 		// opens, and its panel says none has been written.
 		tree: view.hasCapability('topics') ? null : 'this dataset declares no topic hierarchy',
+		query,
 		// Read from the tables' own metadata, which every dataset has.
 		schema: null,
 		// The page's own reads, whatever it reads.

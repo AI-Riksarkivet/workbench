@@ -417,6 +417,12 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
   lakehouse is sent a token and published to.
 - **Authorization:** `auth.fga.apiUrl` and `auth.fga.store`; the store admits each client by its pod's projected token
   for `auth.fga.identity.audience` (§ Credentials).
+- **A person's SQL** (the Query panel, ADR 0049) runs in a process of its own inside the viewer's pod, at most 336 MiB
+  and 17 s, and takes one of `media.viewer.derivedBuilds`' slots: with one, a query, a derived view and the knowledge
+  graph's cold build wait on each other, the later refused with Retry-After. A second slot needs 352 MiB more of the
+  viewer's memory limit (`chart/values.yaml` holds the sum). It reads a lakehouse's tables on the credentials the catalog
+  vended to its asker. A source on an object store that the viewer reads on its pod's own identity, whose tables' opens
+  carry no credential, is open to no query, and the panel says so: nothing of the pod's identity is handed to a statement.
 - **Media parsing:** `derive` (ADR 0043) decodes a document's waveform for the viewer and holds no grant. It verifies
   the viewer's projected token (audience `derive.audience`) against the cluster's ServiceAccount issuer:
   `derive.callerIssuer.issuer` is the `iss` the cluster's tokens carry, required with sign-in on. A managed cluster's

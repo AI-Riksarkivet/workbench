@@ -44,6 +44,8 @@ class KeyedStore:
         self.keys: list[str | None] = []
         #: The path of every request, so a test can say which objects were asked for.
         self.paths: list[str] = []
+        #: The bytes of every object body it answered.
+        self.answered = 0
         store = self
 
         class _Handler(http.server.BaseHTTPRequestHandler):
@@ -70,9 +72,13 @@ class KeyedStore:
                 for name, value in headers.items():
                     if name.lower() not in ("content-length", "transfer-encoding", "connection", "date", "server"):
                         self.send_header(name, value)
-                self.send_header("content-length", str(len(data)))
+                # A HEAD's answer names the size of the object it carries none of.
+                named = next((value for name, value in headers.items() if name.lower() == "content-length"), "0")
+                size = named if self.command == "HEAD" else str(len(data))
+                self.send_header("content-length", size)
                 self.end_headers()
                 if self.command != "HEAD":
+                    store.answered += len(data)
                     self.wfile.write(data)
 
             do_GET = do_HEAD = _serve
@@ -112,10 +118,11 @@ def keyed_store(admitted: set[str], table: pa.Table, *, external: bool = False) 
     s3 = boto3.client("s3", endpoint_url=moto_url, region_name=REGION, aws_access_key_id="seed", aws_secret_access_key="seed")
     s3.create_bucket(Bucket=BUCKET)
     # The proxy forwards unsigned (it has already judged the key), so moto serves the bucket to anyone it is asked by.
+    # moto judges a HEAD as `s3:HeadObject`, which on S3 is `s3:GetObject`'s own.
     policy = {
         "Effect": "Allow",
         "Principal": "*",
-        "Action": ["s3:GetObject", "s3:ListBucket"],
+        "Action": ["s3:GetObject", "s3:HeadObject", "s3:ListBucket"],
         "Resource": [f"arn:aws:s3:::{BUCKET}", f"arn:aws:s3:::{BUCKET}/*"],
     }
     s3.put_bucket_policy(Bucket=BUCKET, Policy=json.dumps({"Version": "2012-10-17", "Statement": [policy]}))

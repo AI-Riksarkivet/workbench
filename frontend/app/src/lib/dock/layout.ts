@@ -34,6 +34,11 @@ export const PANELS = [
 	{ id: 'atlas', title: 'Atlas', keywords: ['atlas', 'map', 'projection', 'embedding'] },
 	{ id: 'graph', title: 'Graph', keywords: ['graph', 'knowledge', 'entities', 'cypher'] },
 	{ id: 'tree', title: 'Tree', keywords: ['tree', 'topics', 'treemap', 'hierarchy'] },
+	{
+		id: 'query',
+		title: 'Query',
+		keywords: ['query', 'sql', 'ask', 'count', 'group', 'join', 'select'],
+	},
 	{ id: 'schema', title: 'Schema', keywords: ['schema', 'tables', 'columns', 'indexes', 'keys'] },
 	{
 		id: 'reads',
@@ -61,10 +66,11 @@ export const INSPECTOR = ['player', 'row', 'neighbours'] as const satisfies read
 const isInspector = (id: Id): boolean => INSPECTOR.some((panel) => panel === id);
 
 /** The views beside the results, in the order a default layout tabs them. */
-const VIEW_PANELS: readonly PanelId[] = ['atlas', 'graph', 'tree', 'schema', 'reads'];
+const VIEW_PANELS: readonly PanelId[] = ['atlas', 'graph', 'tree', 'query', 'schema', 'reads'];
 
-/** The views a described dataset's default layout leaves in the menu: what the dataset is made of, and what was read. */
-const ASKED_FOR: readonly PanelId[] = ['schema', 'reads'];
+/** The views a described dataset's default layout leaves in the menu: a question of the reader's own, what the dataset is
+ *  made of, and what was read. */
+const ASKED_FOR: readonly PanelId[] = ['query', 'schema', 'reads'];
 
 /** What a dataset's items are, which its default layout and its inspector are fitted to: still pages (`image`), a
  *  recording or a film (`time`), described items with no media, a text each (`text`), or a table with no descriptor
@@ -92,6 +98,7 @@ const EVERY_VIEW: LayoutFit = {
 		atlas: null,
 		graph: null,
 		tree: null,
+		query: null,
 		schema: null,
 		reads: null,
 	},

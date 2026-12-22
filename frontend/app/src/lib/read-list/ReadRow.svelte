@@ -42,6 +42,7 @@
 		Atlas: PANEL_ICONS.atlas,
 		Graph: PANEL_ICONS.graph,
 		Tree: PANEL_ICONS.tree,
+		Query: PANEL_ICONS.query,
 		Schema: PANEL_ICONS.schema,
 		Page: FileStack,
 	};

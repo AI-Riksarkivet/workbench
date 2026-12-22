@@ -87,6 +87,7 @@ import {
 import { viewsDoor } from './mock-views';
 import { integrityOf, schemaAnswer, type SchemaOf } from './mock-schema';
 import { png } from './png';
+import { askedQuery, type AskedQuery } from './mock-query';
 import { saying } from './read-summary';
 import {
 	FILMS_ID,
@@ -3064,6 +3065,12 @@ serving({
 					),
 				),
 			);
+		}
+		const queried = /^\/api\/datasets\/[^/]+\/query$/.exec(url.pathname);
+		if (queried && req.method === 'POST') {
+			const answer = await askedQuery((await req.json()) as AskedQuery, req.signal);
+			ok('refused' in answer ? answer.status : 200);
+			return 'refused' in answer ? json(answer.refused, answer.status) : arrow(answer.bytes);
 		}
 		if (url.pathname === '/api/graph/cypher' && req.method === 'POST') {
 			const { query } = (await req.json()) as { query: string };

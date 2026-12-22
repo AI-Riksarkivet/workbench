@@ -9,6 +9,7 @@ import {
 	Map as MapIcon,
 	MonitorPlay,
 	Radar,
+	SquareTerminal,
 	TableProperties,
 	Waypoints,
 	Workflow,
@@ -24,6 +25,7 @@ export const PANEL_ICONS: Readonly<Record<PanelId, IconComponent>> = {
 	atlas: MapIcon,
 	graph: Waypoints,
 	tree: ListTree,
+	query: SquareTerminal,
 	schema: Workflow,
 	reads: Gauge,
 };

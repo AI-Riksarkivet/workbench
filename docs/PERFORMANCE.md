@@ -1134,8 +1134,8 @@ holds follows how much of the table Lance reads ahead, not the rows answered.
 
 ### What was not measured
 
-- **A lakehouse or an object store.** Every case read the local disk. lance-csr opening the URI with the storage
-  options a catalog vends (and their refresh), a cold read's requests on a store, and its memory there are not read.
+- **An object store, through `make sql-readings`.** Its cases read the local disk; § On an object store below was read by
+  hand. A credential renewed while a query runs is not read: a query is over in 17 s, and a vend lasts minutes.
 - **A process forked from the viewer or a pooled one.** The child here is a new Python (165 to 200 MB before its query);
   a door's own child may differ, and the slot holds what is measured.
 - **Readers at once.** One query at a time; the slots make a second wait or be refused.
@@ -1147,3 +1147,29 @@ holds follows how much of the table Lance reads ahead, not the rows answered.
   having held 3.1 GB before its query.
 - **`csr-lance` on one core**: the one-core reading is `lance`'s; on 20 cores the two are within each other's spread.
 - **Vector distance in SQL** (`array_distance` and similar): the vector query projects the column, filtered and limited.
+
+### On an object store, on a vended credential
+
+A lakehouse's tables lie on an object store and are read on the session credentials its catalog vends, so what a URI open
+reads there was measured before the Query door was built on it (#152, 2026-12-22, by hand, not by `make sql-readings`):
+`scale~m1`'s `chunks` (223,530,465 bytes) and `documents` in the pinned RustFS, opened by `lance.dataset(uri, version=,
+storage_options=)` on a session credential of its STS, through a proxy that counted the requests and the bytes the store
+answered, each query in a new process held to one CPU as the door holds its own.
+
+| Read | Requests | Bytes | Resident at its peak |
+|---|---|---|---|
+| the engine built over both tables, nothing asked | 8 | 11,187 | 170 MB |
+| `count(*)` | 8 | 11,187 | 191 MB |
+| `count(*) WHERE atlas_x > 10` | 11 | 4,081,927 | 205 MB |
+| `… WHERE atlas_cluster = 7 LIMIT 100` | 19 | 5,523,140 | |
+| `GROUP BY topic_l0` | 11 | 132,691 | |
+| the join with `documents`, grouped | 17 | 266,376 | |
+
+**A table opened by its URI on vended options reads what the query needs and no more**, as on a disk: the engine's build
+reads the manifests, a count nothing else, and the rest the columns they name. Each took about 1.3 s, most of it the
+process's start and the opens. The suite holds it on every run through a stand-in store that counts and judges the
+credential (`services/viewer/tests/test_a_dataset_is_asked_in_read_only_sql.py`).
+
+The order of an answer, on `scale~m1f` (500 fragments), 10,000 rows of each query from three processes of one CPU: the same
+rows in the same order for a plain read, a filter, a grouping, a join, a `DISTINCT`, a `LIMIT` and an `ORDER BY` with ties;
+other ones for a `UNION ALL`. On every core a grouping, a join, a `DISTINCT` and a union each differed from run to run.

@@ -172,7 +172,7 @@
 		},
 		{
 			// Explore imports no Annotate code.
-			"files": ["app/src/lib/explore/**", "app/src/lib/dock/**", "app/src/lib/atlas/**", "app/src/lib/graph/**", "app/src/lib/plain/**", "app/src/lib/topics/**", "app/src/lib/describe/**", "app/src/lib/schema/**", "app/src/lib/gallery/**", "app/src/lib/read-list/**", "app/src/routes/datasets/**"],
+			"files": ["app/src/lib/explore/**", "app/src/lib/dock/**", "app/src/lib/atlas/**", "app/src/lib/graph/**", "app/src/lib/plain/**", "app/src/lib/topics/**", "app/src/lib/describe/**", "app/src/lib/schema/**", "app/src/lib/gallery/**", "app/src/lib/read-list/**", "app/src/lib/query/**", "app/src/routes/datasets/**"],
 			"rules": {
 				"no-restricted-imports": [
 					"error",
@@ -487,6 +487,7 @@
 				"app/src/lib/topics/**",
 				"app/src/lib/schema/**",
 				"app/src/lib/plain/**",
+				"app/src/lib/query/**",
 				"app/src/lib/media/**",
 				"app/src/lib/gpu/**",
 				"app/src/lib/explore/**"

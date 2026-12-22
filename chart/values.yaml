@@ -526,7 +526,8 @@ media:
     # settings over 1,000,000 rows, one build at a time, at the structure bounds every build thins its read to and says
     # so, at most a graph +301 MiB, a parent tree +249 MiB, a path tree +231 MiB and an atlas +68 MiB; the knowledge
     # graph's engine +163 MiB at a 96 MiB read, `docs/design/data-path.md` §6), a build past them refused with 503
-    # and Retry-After;
+    # and Retry-After; a person's SQL takes such a slot too, its process killed at 336 MiB resident and its answer the 16 MiB
+    # left (`viewer.services.sql_query`), so it waits on a build and a build on it;
     # 48 MiB for the answers of derive's it reads at once (`viewer.core.config.DERIVE_READS` x `DERIVE_READ_BYTES`: a
     # waveform or a spectrogram's coarse levels as JSON, validated and made Arrow, 16 MB at the largest, measured
     # 2026-12-14); 256 MiB for the one sorted page read at a time; 16 MiB for its own session (signed media cells); and 0.5 MiB

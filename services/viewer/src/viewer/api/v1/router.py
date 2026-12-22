@@ -16,6 +16,7 @@ from viewer.api.v1.endpoints.graph import router as graph_router
 from viewer.api.v1.endpoints.media import router as media_router
 from viewer.api.v1.endpoints.neighbours import router as neighbours_router
 from viewer.api.v1.endpoints.pages import router as pages_router
+from viewer.api.v1.endpoints.query import router as query_router
 from viewer.api.v1.endpoints.signed_media import router as signed_media_router
 from viewer.api.v1.endpoints.system import router as system_router
 from viewer.api.v1.endpoints.topics import router as topics_router
@@ -25,6 +26,7 @@ router = APIRouter()
 for r in (
     datasets_router,
     derived_views_router,
+    query_router,
     media_router,
     signed_media_router,
     pages_router,

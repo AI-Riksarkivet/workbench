@@ -14,6 +14,7 @@ export const SHOWN_IN = [
 	'Atlas',
 	'Graph',
 	'Tree',
+	'Query',
 	'Schema',
 	'Page',
 ] as const;
@@ -114,6 +115,7 @@ const DOORS: readonly (readonly [RegExp, Named])[] = [
 		/\/tables\/([^/]+)\/(?:graph|tree)\/rows$/,
 		{ name: (at) => `A node’s rows of ${table(at)}`, shownIn: 'Rows' },
 	],
+	[/^\/api\/datasets\/[^/]+\/query$/, { name: 'SQL query', shownIn: 'Query' }],
 	[/^\/api\/datasets\/[^/]+\/schema$/, { name: 'Schema', shownIn: 'Schema', about: METADATA }],
 	[/^\/api\/datasets\/[^/]+\/check$/, { name: 'Check of keys and references', shownIn: 'Schema' }],
 	[

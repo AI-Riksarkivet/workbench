@@ -19,6 +19,7 @@ import { reading, versionsOf } from '#lib/api/reading.ts';
 import { graphExplorer } from '#lib/graph/graph-explorer.svelte.ts';
 import { explore } from '#lib/explore/explore.svelte.ts';
 import { plain } from '#lib/plain/plain.svelte.ts';
+import { queryConsole } from '#lib/query/query.svelte.ts';
 import { readDockLink, type DockLink } from './link.ts';
 import { applyLink } from './follow-link.ts';
 
@@ -37,6 +38,7 @@ export function openDataset(opened: OpenedDataset): number {
 	const hold = reading.set(opened.id, versionsOf(opened.facts));
 	const refreshed = reading.refreshed(opened.id);
 	explore.open(opened.id);
+	if (opened.facts !== null) queryConsole.open(opened.facts);
 	setActiveTable(opened.table);
 	if (opened.view !== null) setActiveView(opened.view);
 	else if (opened.facts !== null && !opened.facts.stamped)

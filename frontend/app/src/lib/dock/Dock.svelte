@@ -47,6 +47,7 @@
 	import PlayerPanel from './panels/PlayerPanel.svelte';
 	import { plain as plainTable } from '#lib/plain/plain.svelte.ts';
 	import ResultsPanel from './panels/ResultsPanel.svelte';
+	import QueryPanel from './panels/QueryPanel.svelte';
 	import ReadsPanel from './panels/ReadsPanel.svelte';
 	import RowPanel from './panels/RowPanel.svelte';
 	import RowsPanel from './panels/RowsPanel.svelte';
@@ -199,6 +200,7 @@
 		['atlas', { title: titleOf('atlas'), snippet: atlas, tabControls: [closeTab] }],
 		['graph', { title: titleOf('graph'), snippet: graph, tabControls: [closeTab] }],
 		['tree', { title: titleOf('tree'), snippet: tree, tabControls: [closeTab] }],
+		['query', { title: titleOf('query'), snippet: query, tabControls: [closeTab] }],
 		['schema', { title: titleOf('schema'), snippet: schema, tabControls: [closeTab] }],
 		['reads', { title: titleOf('reads'), snippet: reads, tabControls: [closeTab] }],
 	]);
@@ -284,6 +286,15 @@
 	</div>
 {/snippet}
 
+{#snippet query()}
+	<div class="dock-panel" tabindex="-1" data-dock-panel="query" {@attach hiddenUntilStyled}>
+		{#if gates.query !== null}
+			<UnavailablePanel title={titleOf('query')} reason={gates.query} {plain} setUp={false} />
+		{:else}
+			<QueryPanel />
+		{/if}
+	</div>
+{/snippet}
 {#snippet schema()}
 	<div class="dock-panel" tabindex="-1" data-dock-panel="schema" {@attach hiddenUntilStyled}>
 		<SchemaPanel {dataset} {plain} />

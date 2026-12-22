@@ -3,7 +3,8 @@
 A decode is a child process, never a thread of this one, for one reason: its memory limit. ``RLIMIT_AS`` is a process's,
 so a decode that needs more than :attr:`DeriveSettings.decode_memory_bytes` fails itself (`derive.decode`) and this
 process answers that one request with the reason, while it and every other decode go on. A child that ends without an
-answer (a decoder crashing on hostile media, a signal) is that request's failure too, named by how it ended.
+answer (a decoder crashing on hostile media, a signal) is that request's failure too, named by how it ended. How one is
+started and read is `workbench.child_process`.
 
 A decode past :attr:`DeriveSettings.decodes` at once is refused with 503 and Retry-After (`workbench.build_slots`), a
 caller that leaves ends its decode (the child is killed), and a decode past its deadline is killed.
@@ -14,18 +15,16 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import signal
-import subprocess
-import sys
 from collections.abc import Awaitable, Callable
 from http import HTTPStatus
-from typing import IO, Final
+from typing import Final
 
 from pydantic import ValidationError
 
 from derive.config import DeriveSettings
 from derive.decode import DecodeJob, DecodeOutcome
 from workbench.build_slots import BuildSlots
+from workbench.child_process import ended, read_bounded, read_tail, spawn
 from workbench.derived_media import ANSWER_JSON_BYTES, Peaks, Spectrogram, SpectrogramTile
 from workbench.exceptions import DomainError, ForbiddenError, NotFoundError, ServiceUnavailableError
 
@@ -48,10 +47,6 @@ _OUTCOME_BYTES: Final = 1024
 DECODE_ENVIRONMENT: Final = {"OPENBLAS_NUM_THREADS": "1", "MALLOC_ARENA_MAX": "2"}
 log = logging.getLogger(__name__)
 
-#: How much of a decode's stderr is kept for the log of a decode that ended without an answer: FFmpeg's own warnings
-#: and a crash's traceback.
-_STDERR_BYTES: Final = 8 * 1024
-
 
 class UnreadableMedia(DomainError):
     """The cell's bytes are no media FFmpeg decodes, or decoding them needs more than one decode may hold."""
@@ -65,55 +60,9 @@ class CallerLeft(Exception):
     """The caller went away; its decode was ended."""
 
 
-def _bounded(stream: IO[bytes], limit: int) -> bytes | None:
-    """All of ``stream`` up to its end, or ``None`` once it passes ``limit`` bytes; read on a worker thread."""
-    held = bytearray()
-    while chunk := stream.read(64 * 1024):
-        held += chunk
-        if len(held) > limit:
-            return None
-    return bytes(held)
-
-
-def _tail(stream: IO[bytes]) -> bytes:
-    """``stream`` drained to its end, its last bytes kept; read on a worker thread."""
-    kept = b""
-    while chunk := stream.read(64 * 1024):
-        kept = (kept + chunk)[-_STDERR_BYTES:]
-    return kept
-
-
-def _spawn(address_bytes: int) -> subprocess.Popen[bytes]:
-    """A decode's process, started by posix_spawn.
-
-    NOT BY THE EVENT LOOP. uvicorn runs on uvloop where it is installed (the image's), and uvloop starts a subprocess
-    with libuv, which forks the serving process and runs every at-fork hook a library registered (``after_in_child``) in
-    that copy of a multi-threaded process before the exec: measured 2026-12-09, a hook ran in the child of every decode
-    started through ``asyncio.create_subprocess_exec`` under uvloop (`tests/derive_service.py`'s marker). CPython's
-    ``subprocess`` takes posix_spawn, which runs no hook, whatever loop runs this, when nothing asks it for a fork:
-    `close_fds` off (this build has no posix_spawn close-from, ``subprocess._HAVE_POSIX_SPAWN_CLOSEFROM`` False with
-    glibc 2.39), no ``cwd``, no ``preexec_fn``. Off is safe here: every descriptor Python opens is close-on-exec
-    (PEP 446), and the child is given only its three pipes.
-    """
-    return subprocess.Popen(  # noqa: S603 - this interpreter, this package's own module, and a number
-        [sys.executable, "-m", "derive.decode", str(address_bytes)],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env={**os.environ, **DECODE_ENVIRONMENT},
-        close_fds=False,
-    )
-
-
 def _log_failed(returncode: int, stderr: bytes) -> None:
     """A decode that ended without an answer, logged with the last of what FFmpeg and Python wrote to its stderr."""
-    log.warning("decode_failed", extra={"ended": _ended(returncode), "stderr": stderr.decode("utf-8", "replace")})
-
-
-def _ended(returncode: int) -> str:
-    if returncode < 0:
-        return f"on signal {signal.Signals(-returncode).name}"
-    return f"with exit status {returncode}"
+    log.warning("decode_failed", extra={"ended": ended(returncode), "stderr": stderr.decode("utf-8", "replace")})
 
 
 class Decodes:
@@ -163,12 +112,12 @@ class Decodes:
         return self._answer(outcome)
 
     async def _run(self, job: DecodeJob, gone: Callable[[], Awaitable[bool]]) -> DecodeOutcome:
-        child = _spawn(self._settings.decode_memory_bytes)
+        child = spawn("derive.decode", [str(self._settings.decode_memory_bytes)], env={**os.environ, **DECODE_ENVIRONMENT})
         if child.stdin is None or child.stdout is None or child.stderr is None:
             raise TypeError("a decode's process is started with its three pipes")
         limit = ANSWER_JSON_BYTES[job.make] + _OUTCOME_BYTES
-        answer = asyncio.ensure_future(asyncio.to_thread(_bounded, child.stdout, limit))
-        errors = asyncio.ensure_future(asyncio.to_thread(_tail, child.stderr))
+        answer = asyncio.ensure_future(asyncio.to_thread(read_bounded, child.stdout, limit))
+        errors = asyncio.ensure_future(asyncio.to_thread(read_tail, child.stderr))
         loop = asyncio.get_running_loop()
         deadline = loop.time() + KILL_AFTER_SECONDS
         try:
@@ -197,7 +146,7 @@ class Decodes:
             return DecodeOutcome.model_validate_json(body)
         except ValidationError as exc:
             _log_failed(child.returncode, stderr)
-            raise UnreadableMedia(f"the decode of this media ended without an answer, {_ended(child.returncode)}") from exc
+            raise UnreadableMedia(f"the decode of this media ended without an answer, {ended(child.returncode)}") from exc
 
     def _answer(self, outcome: DecodeOutcome) -> DecodeOutcome:
         if outcome.peaks is not None or outcome.spectrogram is not None or outcome.tile is not None:

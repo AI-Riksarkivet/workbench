@@ -1301,3 +1301,60 @@ Pinned by `services/viewer/tests/test_every_data_answer_says_what_it_read.py` (t
 kept, 304, cut, refused, bounded, and each described door's tables),
 `services/search/tests/test_a_search_reads_the_versions_its_page_opened_at.py`, `#lib/api/read-log.test.ts` and
 `#lib/read-list/list.test.ts`, and in the browser `frontend/app/e2e/reads.spec.ts`.
+
+## 11. A person's own question: read-only SQL (WB-231)
+
+`POST /api/datasets/{id}/query` (`viewer.api.v1.endpoints.query`, `viewer.services.sql_query`, ADR 0049) answers one page
+of what a statement answers, for the Query panel. The body is `{"sql", "offset", "limit", "answer"}`: the statement is in
+no address, access log or browser history. `at=` names the versions, as on every described read.
+
+**Behind the gate, as the caller.** The dataset is resolved and opened as every read opens it. The statement's tables are
+those of the dataset's it names, each opened as the caller at its version; its process is handed those locations, their
+versions and the storage options vended for them, over a pipe, and opens them again by location. Any other name is one the
+engine does not find: a table the caller may not read, another dataset's, a path, a URL, a function that reads files, the
+engine's catalog. They are refused in the same words, which name only tables the statement was given. A table whose store
+gives no credential to hand on (one the service reads as itself) is refused by name (`source`). A table made again under
+its name since is a 410, as anywhere.
+
+**Media is read by no statement.** A blob column's cell names where its bytes lie, so one named in a statement is refused
+(`media`), and one a `*` names is left out and listed (`left_out`).
+
+**What it refuses, each by a `reason` of a 422**, and where it is known the place in the text (`at`: line, column and
+length, in characters from 1): `empty`, `statement` (it does not begin as a read), `names` (two tables alike but for
+their case), `source`, `plan` (the engine's words: its syntax, a name it does not find), `media`, `run` (a division by
+zero), `deadline` (15 s, its process killed 2 s after), `memory` (336 MiB resident), `bytes` (one row past 16 MiB) and
+`ended` (the process died). A store that could not be read is a 503 that names no location.
+
+**What it cuts.** 10,000 rows or 16 MiB of Arrow, whichever comes first: `cut` in the page and in `X-Read-Summary` (§10),
+which says of a query its words, its page, its tables and versions, and no bytes, since the process's are not counted.
+
+The engine is asked for one row more than the bounds let through: a `LIMIT` is added at the statement's end, or its own
+lowered, to the fewer of 10,000 rows and what 16 MiB holds of the answer's fixed-width columns (`sql_text.at_most`).
+Without it the engine reads ahead of what is taken: `SELECT *` over 145,175 rows of three 2,048-number vectors held 2 GB
+for the 549 rows it answered, and with it 198 MB in 0.3 s (2026-12-22). It is never put around the statement, since the
+engine drops an `ORDER BY` that stands inside another query.
+
+**Its pages.** The whole answer is one entry of the answer store (§6), keyed by the statement and its tables' versions,
+and a page is a slice, so turning one runs nothing. A replica that holds no such entry runs the statement again. For that
+to be the same answer, the process is held to one CPU, on which the engine's plans run in one order
+(`docs/PERFORMANCE.md` § On an object store), and an answer whose statement names no order is ordered by its columns (a list or a vector by a digest of it). For
+the rest, each page names its answer (`answer`, a digest of its rows) and a later page's request carries it: other rows
+are a 409 (`query-answer-changed`), never a page that quietly continues another answer. Two cases meet it: a union of more
+rows than are kept, with no order, and a statement about the moment (`now()`, `random()`), whose runs are never shared and
+whose later pages only the pod that ran it holds.
+
+**What it takes.** One derived build slot (§6), 503 with Retry-After while none is free. The process may hold 336 MiB of
+the slot's 352, and its answer the other 16. Its bound is judged every 10 ms on what is resident.
+
+**Cancel** is leaving: a request nobody waits for has its process killed, and the slot is free again at once. Two people
+asking the same statement of the same versions as the same caller's key wait on one process, which ends when both left.
+
+**The trail** (`dataset.query`) names who, the dataset, the tables, how it ended and a SHA-256 of the statement, never its
+text, which may hold a name searched for.
+
+**The panel** (`#lib/dock/panels/QueryPanel.svelte`, `#lib/query`). What is written, running and answered is kept in one
+module across the dock's remounts, and per dataset while the page lives; it is stored nowhere. A busy viewer's 503 is
+waited out as every read's is (`#lib/api/client.ts`), inside the running time shown.
+
+Pinned by `services/viewer/tests/test_a_dataset_is_asked_in_read_only_sql.py` and, in the browser,
+`frontend/app/e2e/query.spec.ts`.

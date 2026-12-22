@@ -72,8 +72,8 @@ _Lives in_: `#lib/dock`; ADR 0008.
 _Avoid_: workspace, layout manager, dockview
 
 **Panel**:
-One view inside the dock: Results (Rows on a plain table), Player, Row, Atlas, Graph, Tree, Schema, Reads. A panel the dataset
-cannot feed is offered disabled with its reason.
+One view inside the dock: Results (Rows on a plain table), Player, Row, Atlas, Graph, Tree, Query, Schema,
+Reads. A panel the dataset cannot feed is offered disabled with its reason.
 _Lives in_: `#lib/dock/panels`; `panelGates` in `#lib/explore/pane-capabilities.ts`.
 _Avoid_: pane, widget, tab (a tab is a panel's handle)
 
@@ -136,6 +136,13 @@ versions, the rows and bytes, the time, where the answer came from, and the boun
 are one line. It is the person's own view of this tab, kept nowhere else, and starts again on a reload.
 _Lives in_: `#lib/dock/panels/ReadsPanel.svelte`; `#lib/api/read-log.svelte.ts`; `workbench.lancekit.read_summary`.
 _Avoid_: log, console, history (history is the queries a person ran)
+
+**Query**:
+A question a person writes in read-only SQL over the open dataset's tables, and the panel it is written in: the statement,
+the tables and columns it may name, and the rows it answers, a page at a time. It runs as the person, within bounds the
+answer names when they strike. The Graph panel's Cypher is the knowledge graph's own.
+_Lives in_: `#lib/dock/panels/QueryPanel.svelte`, `#lib/query`; `viewer.services.sql_query`.
+_Avoid_: search (which finds rows by words or likeness), console, report
 
 **Saved view**:
 A named arrangement of a dataset page: the dock's panels, a plain table's set-ups, and the search or node its rows

@@ -216,6 +216,13 @@ describe('the view panels follow what the dataset declares', () => {
 		expect(openable(panelGates(stamped({ capabilities: { frames: 'chunks.image' } })))).toEqual([]);
 	});
 
+	it('offers a query on any dataset, a plain table’s too, until none of its tables could be opened', () => {
+		expect(panelGates(stamped(), { tables: 1 }).query).toBeNull();
+		expect(panelGates(stamped(), { tables: 0 }).query).toBe(
+			'none of this dataset’s tables could be opened',
+		);
+	});
+
 	it('a closed view says why, about the dataset; an open one carries no reason', () => {
 		const closed = panelGates(stamped());
 		expect(why(closed, 'graph')).toMatch(/dataset declares no knowledge graph/);

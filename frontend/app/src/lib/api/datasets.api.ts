@@ -141,7 +141,7 @@ const DatasetFacts = v.object({
 export type AsOf = NonNullable<v.InferOutput<typeof DatasetFacts>['as_of']>;
 export type DatasetFacts = v.InferOutput<typeof DatasetFacts>;
 
-const COLUMN_KINDS = [
+export const COLUMN_KINDS = [
 	'text',
 	'integer',
 	'float',

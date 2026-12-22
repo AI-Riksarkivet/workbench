@@ -116,6 +116,7 @@
 		panelGates(view, {
 			rowTable: view?.searchTable(page.url.searchParams.get('table'))?.row_table ?? null,
 			plain: isPlain,
+			tables: data.facts === null ? null : Object.keys(data.facts.tables).length,
 			columns: isPlain && plain.table ? (plain.facts?.tables[plain.table]?.columns ?? []) : [],
 			...(plain.facts ? { limits: plain.facts.setup_limits } : {}),
 		}),

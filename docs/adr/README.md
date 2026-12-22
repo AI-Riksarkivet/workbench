@@ -74,3 +74,4 @@ in issues #1, #7, #9 and #10, their comments, and the commit messages named in e
 | [0046](0046-the-labeling-canvas-draws-on-the-workbenchs-own-renderer-and-pixi-is-gone.md) | The labeling canvas draws on the workbench's own renderer, and pixi is gone | 2026-12-12 | accepted; amends 0007 |
 | [0047](0047-undo-reaches-saved-edits-and-the-canvas-saves-itself.md) | Undo reaches saved edits, and the canvas saves itself after quiet and on leaving | 2026-12-13 | accepted; amends 0031 |
 | [0048](0048-a-persons-description-of-a-dataset-comes-before-its-pipelines-stamp.md) | A person's description of a dataset comes before its pipeline's stamp | 2026-12-20 | accepted, built; amends 0014 |
+| [0049](0049-a-persons-sql-runs-in-a-process-of-its-own-over-tables-opened-by-uri.md) | A person's SQL runs in a process of its own, over tables opened by their locations | 2026-12-22 | accepted, built |
