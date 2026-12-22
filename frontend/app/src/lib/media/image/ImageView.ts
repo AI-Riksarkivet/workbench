@@ -140,8 +140,8 @@ export class ImageView {
 	 * presents (`requestVideoFrameCallback`) and after each seek. Resolves once the element's metadata is read.
 	 *
 	 * Nothing is drawn until the element has a frame of its own size: an element with no current frame (metadata only,
-	 * between sources, or no video track) is a copy the GPU refuses. Its first frame is shown from the holder's call or
-	 * from the element's own `loadeddata` and `resize`.
+	 * between sources, or no video track) is a copy the GPU refuses. Its first frame is shown from the holder's call,
+	 * from the element's own `loadeddata` and `resize`, or once there is a GPU device to show it on.
 	 */
 	async attachVideo(video: HTMLVideoElement): Promise<void> {
 		const seq = ++this.loadSeq;
@@ -166,14 +166,14 @@ export class ImageView {
 			});
 		}
 		if (seq !== this.loadSeq) return;
+		const show = (): void => this.showVideoFrame();
 		this.stopVideo();
-		this.picture.attachVideo(video);
+		this.picture.attachVideo(video, show);
 		this.shown = false;
 		this.video = video;
 		this.imageWidth = video.videoWidth;
 		this.imageHeight = video.videoHeight;
 		this._imageElement = null; // a video frame: the corner tools' still-image source does not apply
-		const show = (): void => this.showVideoFrame();
 		video.addEventListener('loadeddata', show);
 		video.addEventListener('resize', show);
 		this.stopFrameEvents = () => {

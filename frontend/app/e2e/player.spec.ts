@@ -50,6 +50,18 @@ async function centreColour(page: Page, stage: Locator): Promise<[number, number
 	);
 }
 
+/** `HTMLMediaElement.HAVE_CURRENT_DATA`: the element says it has the frame it stands at. */
+const HAVE_CURRENT_DATA = 2;
+
+/** How much of its stage a picture takes along the side that bounds it: nearly all of it once it is fitted. */
+async function shareOfStage(stage: Locator): Promise<number> {
+	const [width = 0, height = 0] = ((await stage.getAttribute('data-picture')) ?? '')
+		.split('x')
+		.map(Number);
+	const box = await stage.boundingBox();
+	return box ? Math.max(width / box.width, height / box.height) : 0;
+}
+
 /** A colour, not the grey of an empty stage: the picture is drawn. */
 const coloured = ([r, g, b]: [number, number, number]): boolean =>
 	Math.max(r, g, b) - Math.min(r, g, b) > 40;
@@ -584,6 +596,66 @@ test('a diarized 85-minute video in the inspector draws its picture three quarte
 	await expect.poll(pictureShare).toBeGreaterThan(0.5);
 	expect((await views.boundingBox())?.width).toBeLessThanOrEqual(18 * 16 + 1);
 	expect(await order()).toEqual(['strip', 'transport', 'views']);
+});
+
+test('a film whose first copies the GPU refuses, as of a frame the browser has not handed over yet, is drawn from the next frame it presents', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Ada'));
+	await asRecording(page, 'video');
+	await serveFilm(page, 60);
+	// What Chromium answers a copy of a frame its decoder's thread has not handed over: here to the first three asked for.
+	await page.addInitScript(() => {
+		const copy = GPUQueue.prototype.copyExternalImageToTexture;
+		let refused = 0;
+		GPUQueue.prototype.copyExternalImageToTexture = function (source, ...rest) {
+			if (source.source instanceof HTMLVideoElement && refused < 3) {
+				refused += 1;
+				throw new DOMException(
+					"Failed to import texture from video element that doesn't have back resource.",
+					'OperationError',
+				);
+			}
+			return copy.call(this, source, ...rest);
+		};
+	});
+	await page.goto('/datasets/lake~acme%24letters');
+	await open(page, /A letter from the harbour/);
+	const stage = player(page).getByTestId('viewer-media').getByTestId('image-stage');
+	await expect(stage).toHaveAttribute('data-natural', /^\d+x\d+$/);
+	await expect.poll(async () => coloured(await centreColour(page, stage))).toBe(true);
+});
+
+test('a paused film whose first frame came before the GPU device is drawn, fitted, once there is one', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Ada'));
+	await asRecording(page, 'video');
+	await serveFilm(page, 60);
+	await refusePlay(page);
+	// The app's one device is given when the test says so, as a slow driver gives it.
+	await page.addInitScript(() => {
+		const request = GPUAdapter.prototype.requestDevice;
+		const given = new Promise<void>((give) => Object.assign(window, { giveDevice: give }));
+		GPUAdapter.prototype.requestDevice = async function (...asked) {
+			await given;
+			return request.apply(this, asked);
+		};
+	});
+	await page.goto('/datasets/lake~acme%24letters');
+	await open(page, /A letter from the harbour/);
+	const element = player(page).locator('video');
+	await expect
+		.poll(() => element.evaluate((video: HTMLVideoElement) => video.readyState))
+		.toBeGreaterThanOrEqual(HAVE_CURRENT_DATA);
+	const stage = player(page).getByTestId('viewer-media').getByTestId('image-stage');
+	await expect(stage).not.toHaveAttribute('data-natural', /x/);
+	await page.evaluate(() => (window as unknown as { giveDevice: () => void }).giveDevice());
+	await expect(stage).toHaveAttribute('data-natural', /^\d+x\d+$/);
+	await expect.poll(() => shareOfStage(stage)).toBeGreaterThan(0.8);
+	expect(coloured(await centreColour(page, stage))).toBe(true);
 });
 
 test('a video whose link stops serving plays on from a renewed link, which the closing stage leaves on the element', async ({

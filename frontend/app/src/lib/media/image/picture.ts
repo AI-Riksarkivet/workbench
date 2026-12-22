@@ -159,7 +159,7 @@ type Source =
 			uploaded: (() => void) | null;
 			failed: (e: unknown) => void;
 	  }
-	| { kind: 'video'; video: HTMLVideoElement }
+	| { kind: 'video'; video: HTMLVideoElement; ready: () => void }
 	| { kind: 'frames'; width: number; height: number; shown: FrameSlot | null; events: FrameEvents };
 
 const CLEAR: GPUColor = { r: 0, g: 0, b: 0, a: 0 };
@@ -245,7 +245,7 @@ export class PictureStage {
 		for (const layer of this.#layers) layer.ready?.(on.gpu);
 		const source = this.#source;
 		if (source?.kind === 'still') void this.#upload(source, this.#seq);
-		else if (source?.kind === 'video') this.copyVideoFrame();
+		else if (source?.kind === 'video') source.ready();
 		else if (source?.kind === 'frames') source.events.ready();
 	}
 
@@ -408,9 +408,11 @@ export class PictureStage {
 			this.onSized?.(size);
 	}
 
-	/** Show `video`'s frames as the picture: each is copied into the stage's texture by `copyVideoFrame`. */
-	attachVideo(video: HTMLVideoElement): void {
-		this.#replace({ kind: 'video', video });
+	/** Show `video`'s frames as the picture: each is copied into the stage's texture by `copyVideoFrame`. A device that
+	 *  comes later (the first, or one after a loss) holds none of them: `ready` tells the holder, which shows the one the
+	 *  element stands at. */
+	attachVideo(video: HTMLVideoElement, ready: () => void): void {
+		this.#replace({ kind: 'video', video, ready });
 		if (this.#on) this.#holdTexture(this.#on, null, null);
 	}
 
@@ -418,6 +420,10 @@ export class PictureStage {
 	 * Copy the video's current frame into the picture's texture (made, or made again at a new frame size, here): its
 	 * size, or null when there is nothing to copy (no device, no video, or no frame of a size yet), and the frame shown
 	 * last stays. Called by the frame that draws it, so the copy is that frame's upload.
+	 *
+	 * An element can say it has a frame before the browser can hand it over (`readyState` moves on the page's thread, the
+	 * frame comes on the decoder's), and the copy is then refused. That is no frame yet: the element presents it a moment
+	 * later (`requestVideoFrameCallback`), which copies it.
 	 */
 	copyVideoFrame(): { width: number; height: number } | null {
 		const on = this.#on;
@@ -433,12 +439,18 @@ export class PictureStage {
 			);
 			return null;
 		}
-		let texture = on.texture;
-		if (!texture || this.#sized?.drawnWidth !== width || this.#sized.drawnHeight !== height) {
-			texture = pictureTexture(on.gpu.root, width, height, 1);
-			this.#holdTexture(on, texture, { width, height, drawnWidth: width, drawnHeight: height });
+		const fits = this.#sized?.drawnWidth === width && this.#sized.drawnHeight === height;
+		const held = fits ? on.texture : null;
+		const texture = held ?? pictureTexture(on.gpu.root, width, height, 1);
+		try {
+			texture.write(video);
+		} catch (err) {
+			if (!held) texture.destroy();
+			if (err instanceof DOMException && err.name === 'OperationError') return null;
+			throw err;
 		}
-		texture.write(video);
+		if (!held)
+			this.#holdTexture(on, texture, { width, height, drawnWidth: width, drawnHeight: height });
 		return { width, height };
 	}
 

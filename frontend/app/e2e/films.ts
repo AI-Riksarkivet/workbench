@@ -416,10 +416,11 @@ export type Seen = Awaited<ReturnType<typeof watchPlaying>>;
 export const steady = (seen: Seen): Seen => seen.filter((s) => s.wall >= 500);
 
 /** The animation frames the page's own tick of this play has answered: before it (an animation frame can come between
- *  the press and the page's effect that starts playing, and its first tick), what the page says is the last play's. */
+ *  the press and the page's effect that starts playing, and its first tick), what the page says is the last play's, and
+ *  the clock, stopped, says no moment. */
 function ticked(seen: Seen): Seen {
 	const play = Math.max(...seen.map((s) => s.plays));
-	return seen.filter((s) => s.plays === play && s.told !== null);
+	return seen.filter((s) => s.plays === play && s.told !== null && s.said !== null);
 }
 
 /** The animation frames at which the frame the clock named was decoded by then and the frame drawn is not it, or starts
@@ -436,7 +437,7 @@ export const drawnOffTheClock = (seen: Seen): Seen =>
 
 /** The animation frames at which the moment named is not the one the clock said: none, nothing added to it. */
 export const toldOtherThanSaid = (seen: Seen): Seen =>
-	ticked(seen).filter((s) => s.told !== null && s.told !== s.said);
+	ticked(seen).filter((s) => s.told !== s.said);
 
 /** The number FFmpeg presents at `seconds` of `truth`: the last frame starting at or before it. */
 export function numberAt(
