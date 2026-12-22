@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describedAs, goneText, newerTables, newerText, tablesText } from './status.ts';
+import { asOfText, describedAs, goneText, newerTables, newerText, tablesText } from './status.ts';
 
 // The wordings the browser suite reads on one dataset of each kind; the branches it does not reach are held here.
 describe('what the status bar says of a dataset', () => {
@@ -86,5 +86,23 @@ describe('which tables have a newer version than the page reads', () => {
 	it('names what is gone: the version, or the table the page predates', () => {
 		expect(goneText({ table: 'chunks', version: 3 })).toBe('Version 3 of chunks is gone');
 		expect(goneText({ table: 'chunks', version: null })).toBe('chunks is newer than this page');
+		expect(goneText({ table: 'chunks', version: null, tag: 'reviewed' })).toBe(
+			'chunks has no tag “reviewed” any more',
+		);
+	});
+});
+
+describe('a page read as of an older version', () => {
+	it('says the moment and the version, and the tag it was named by', () => {
+		// In the reader's own time zone, as every time the app shows.
+		const at = {
+			table: 'chunks',
+			version: 3,
+			committed_at: new Date(2026, 11, 12, 9, 5).toISOString(),
+		};
+		expect(asOfText({ ...at, tag: null })).toBe('As of 12 December 2026, 09:05: chunks version 3');
+		expect(asOfText({ ...at, tag: 'reviewed' })).toBe(
+			'As of 12 December 2026, 09:05: chunks tag “reviewed” (version 3)',
+		);
 	});
 });

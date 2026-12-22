@@ -244,6 +244,7 @@ def _read_tables(names: _KgTables, opened: dict[str, lance.LanceDataset], within
 
     Raises:
         ServiceUnavailableError: The deadline passed before a single row of any table was read.
+        ValidationError: A table, at the version read, lacks a column the graph is drawn from.
     """
     files = {"Entity": names.entities, "Chunk": names.chunks, "MENTIONS": names.mentions, "RELATIONSHIP": names.relationships}
     tables: dict[str, pa.Table] = {}
@@ -251,6 +252,7 @@ def _read_tables(names: _KgTables, opened: dict[str, lance.LanceDataset], within
     held = 0
     for label, word in _LABELS:
         ds = opened[files[label]]
+        capability_tables.require_columns(files[label], int(ds.version), ds.schema.names, capability_tables.GRAPH_TABLES[word])
         read, extents[word] = read_spread(ds, {f.name: quote_column(f.name) for f in ds.schema}, STRUCTURE_ROWS, within=within, held=held, limit=limit)
         held += read.nbytes
         tables[label] = read.drop_columns([ROW_ID])

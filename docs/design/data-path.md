@@ -371,6 +371,7 @@ Common rules:
 | `GET /api/doc-chunks/{doc}`, then `GET /api/doc-chunks/{doc}/{chunk}` | the manifest of the document's rows (§8), then each chunk: the document's rows in it ordered by the declared start, with `alignments`; `doc_id` in the metadata of both |
 | `GET /api/datasets/{id}/tables/{t}/rows` (narrowed by `filter`, repeated: §6.1), `…/rows/{rowid}`, `…/graph/rows`, `…/tree/rows` | one stream: `_rowid`, every column as read (text cut to the page's or the detail's characters plus one, a list to 50 items, a blob as its size), and `_score` or `_distance` for a search or a ranking; a plain binary column, and in a page a vector (its dimension is its column's), is not read and answered as nulls of its own type; `page` (JSON: `table`, `qualified`, `version`, `columns` (each with the `operators` a filter may ask of it), `total`, `counted` (false where a filter's scan stopped at the page: `total` is then the least there are), `offset`, `limit`, `max_offset`, `unread`, the columns not read, and a node's `extent`); a row's detail reads its vectors and adds `media` (JSON: column → media type) |
 | `GET /api/row?key=…` | a described dataset's one row by its key (a value per key field, repeated): the row's detail as above, from the declared search's row table, or the document's row where that holds none by the key; `page.table` names which |
+| `GET /api/datasets/{id}/history?table=…` | JSON, `no-store`: a table's versions newest first, at most 100 (25) and `next_page`, each with its commit time, rows, rows gained, operation, and on a lakehouse who wrote it, its run and job; its tags (at most 100, the rest counted); `provenance` says whether anyone keeps who wrote what (`viewer.services.history`) |
 | `GET /api/neighbours?key=…` | the items nearest one by its key (at most 100): one stream of hits as `GET /api/rows` answers them, nearest first and the item itself left out, each with `_distance` (`float32`) as Lance answers it; `neighbours` in the metadata (JSON: `vectors`, `<table>.<column>`; `model`; `metric`, what the distance is; `indexed`, whether an index ranked them; `why`, where the dataset declares no vectors or the item holds none, with no rows) |
 | `GET /api/pages` | one stream: `id`, `source_uri`, `stage` with the table's types, `size` (`int64`), `has_payload` (`bool`, null where unknowable); `dataset` in the metadata |
 | `GET /api/diarization/{doc}` | one stream of the document's turns ordered by start, the turns table's own columns (`turn_id`, `speaker_label`, `start`, `end`); `built` and `doc_id` in the metadata; no columns where none is built |
@@ -509,6 +510,19 @@ is what the reuse exists to avoid.
 inside quotes or not, is answered and kept nowhere (`answers.moment_free`): the filter's quoting is the engine's to
 read, and an escaped quote can hide a call from a reader that strips quoted text (`E'\'' > now() OR '' = ''`). A
 value that only looks like one costs a kept answer, never a wrong one.
+
+**A dataset as it was** (`viewer.services.history.as_of`). A page's address may name one version of one table,
+`?asof=<table>@<version>@<commit time>`, or a tag of it, `?asof=<table>@<tag>`, resolved each time the address is opened.
+The facts door answers every table at the version current when that one was committed, and the page then reads at those
+versions by the same `at=` as any other, so nothing is keyed or cached differently. Every other table at its latest was
+the alternative, and is not offered: old rows beside new documents are a dataset that never was, whose keys need not
+meet. A table first written later is read at its first version (tables of one load are written seconds apart), and one
+whose version of then cleanup removed at the nearest left, each said (`as_of.unmatched`); the version asked for itself,
+gone, is a 410. The version of a moment is found by halving over the numbers one listing answers (`version_refs`, no
+manifest read), so a table of a thousand versions reads about ten manifests: measured 2026-12-22 on a local table of
+1,501 versions, 9 ms for the listing and 4 ms for a checkout, against 546 ms for every manifest. The description applied
+is the dataset's as it is now: what it names that a table lacked then is listed (`lacks`), and a view that needs it says
+which column of which version is missing.
 
 **What the latest version costs and means.** A dataset's latest version is found by listing `_versions/`
 (`lance_docs/lance/format/table/transaction.md:24-31`, V2 naming, latest by lexicographic order;

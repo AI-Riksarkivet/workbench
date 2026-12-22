@@ -120,7 +120,25 @@ const DatasetFacts = v.object({
 	read_only: v.nullable(v.string()),
 	/** What a set-up of a table's views can name (the widest vector the viewer projects). */
 	setup_limits: v.object({ vector_max_dim: v.number() }),
+	/** The moment the tables are read as of, where the page's address names one (`?asof=`, `factsAsOf`). */
+	as_of: v.optional(
+		v.nullable(
+			v.object({
+				table: v.string(),
+				version: v.number(),
+				committed_at: v.string(),
+				tag: v.nullable(v.string()),
+				/** The tables no version of which fits that moment: first written `later`, so read at the first, or its
+				 *  version of then `removed` by cleanup, so read at the nearest left. */
+				unmatched: v.record(v.string(), v.picklist(['later', 'removed'])),
+			}),
+		),
+		null,
+	),
+	/** What the description names that the tables lacked then. */
+	lacks: v.optional(v.array(v.string()), []),
 });
+export type AsOf = NonNullable<v.InferOutput<typeof DatasetFacts>['as_of']>;
 export type DatasetFacts = v.InferOutput<typeof DatasetFacts>;
 
 const COLUMN_KINDS = [
@@ -308,6 +326,68 @@ export const datasetFacts = query(v.string(), async (id) =>
 			'the viewer',
 		),
 	),
+);
+
+/** One dataset's facts as it was when a version of one table was written (`asof`, as the page's address names it:
+ *  `<table>@<version>@<commit time>` or `<table>@<tag>`): every table at the version of that moment
+ *  (`viewer.services.history`). A version or a tag gone is a 410. */
+export const factsAsOf = query(
+	v.object({ id: v.string(), asof: v.string() }),
+	async ({ id, asof }) => {
+		const path = factsPath(id, readsAtLatest(id));
+		return orFail(
+			await readJSON(
+				serviceUrl(
+					'viewer',
+					`${path}${path.includes('?') ? '&' : '?'}asof=${encodeURIComponent(asof)}`,
+				),
+				DatasetFacts,
+				'the viewer',
+			),
+		);
+	},
+);
+
+const TableHistory = v.object({
+	table: v.string(),
+	/** Newest first. */
+	versions: v.array(
+		v.object({
+			version: v.number(),
+			committed_at: v.string(),
+			rows: v.number(),
+			/** The rows it holds more than the version before it; null where there is none to compare with. */
+			gained: v.nullable(v.number()),
+			/** What was done, by Lance's own name (`Append`, `Delete`, …). */
+			operation: v.nullable(v.string()),
+			author: v.nullable(v.string()),
+			run_id: v.nullable(v.string()),
+			job: v.nullable(v.string()),
+		}),
+	),
+	next_page: v.nullable(v.string()),
+	tags: v.array(v.object({ name: v.string(), version: v.number() })),
+	tags_cut: v.number(),
+	/** Whether the source says who wrote a version. */
+	provenance: v.picklist(['recorded', 'not_kept', 'unanswered']),
+});
+export type TableHistory = v.InferOutput<typeof TableHistory>;
+export type HistoryVersion = TableHistory['versions'][number];
+
+/** A page of a table's versions and its tags, read as the reader (`GET /api/datasets/{id}/history`); `page` is what the
+ *  page before it answered, null for the newest. */
+export const tableHistory = query(
+	v.object({ dataset: v.string(), table: v.string(), page: v.nullable(v.string()) }),
+	async ({ dataset, table, page }) => {
+		const params = new URLSearchParams({ table, ...(page === null ? {} : { page }) });
+		return orFail(
+			await readJSON(
+				serviceUrl('viewer', `${datasetPath(dataset)}/history?${params}`),
+				TableHistory,
+				'the viewer',
+			),
+		);
+	},
 );
 
 /** Read the dataset's facts again at each table's latest version (`?latest=true`): the status bar's Refresh, which lands

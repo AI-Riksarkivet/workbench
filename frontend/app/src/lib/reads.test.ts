@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { reading } from './api/reading';
 import { activity } from './activity.svelte';
 import { command, query, stored, timed, timedRead } from './reads.svelte';
 
@@ -140,6 +141,25 @@ describe('how long a read took', () => {
 		const now = vi.spyOn(performance, 'now');
 		now.mockReturnValueOnce(500).mockReturnValueOnce(513);
 		expect(await timed(async () => 'answered')).toEqual({ value: 'answered', ms: 13 });
+	});
+});
+
+describe('a data read of the dataset a page shows', () => {
+	it('is asked again at once when the page moves to other versions, and answered as it was when it moves back', async () => {
+		const asked: string[] = [];
+		const read = stored('unchecked', async ({ dataset }: { dataset: string }) => {
+			asked.push(reading.at(dataset));
+			return reading.at(dataset);
+		});
+		const at = async (versions: string[]): Promise<string> => {
+			reading.set('lake~a', versions);
+			return read({ dataset: 'lake~a' });
+		};
+		expect(await at(['chunks@3'])).toBe('chunks@3');
+		expect(await at(['chunks@2'])).toBe('chunks@2');
+		expect(await at(['chunks@3'])).toBe('chunks@3');
+		reading.leave(reading.set('lake~a', []));
+		expect(asked).toEqual(['chunks@3', 'chunks@2']);
 	});
 });
 

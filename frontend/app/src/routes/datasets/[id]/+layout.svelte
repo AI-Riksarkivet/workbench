@@ -8,8 +8,10 @@
 	 */
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
-	import { invalidateAll } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, invalidateAll } from '$app/navigation';
+	import { Button } from '@ui-kit/core/button';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
+	import { AS_OF, openAsOf } from '#lib/dock/as-of.ts';
 	import DatasetScope from '#lib/dock/DatasetScope.svelte';
 	import DatasetStatus from '#lib/dock/DatasetStatus.svelte';
 	import VersionGoneNote from '#lib/dock/VersionGoneNote.svelte';
@@ -34,6 +36,14 @@
 	 *  of the older ones. */
 	const reading = $derived(readingOf(data.facts));
 
+	// Moving between versions of the dataset shown, by its history, the way back or the browser's Back, is the reader's
+	// own as a Refresh is: every panel reads the other versions, and they keep their search, their page and their row.
+	beforeNavigate(({ to }) => {
+		if (to?.params?.['id'] === id && to.url.searchParams.get(AS_OF) !== data.asof)
+			versionsRead.refreshing(id);
+	});
+	afterNavigate(() => versionsRead.refreshDone(id));
+
 	/** The descriptor read the load makes: at the versions of the facts it read (`./+layout.ts`). */
 	const descriptorRead = () => datasetView(id, versionsOf(datasetFacts(id).current ?? null));
 
@@ -44,6 +54,8 @@
 	 *  reuses a read settled within a second): each is read once. */
 	async function refresh(): Promise<void> {
 		await refreshFactsAtLatest(id);
+		// Read as of an older version, the page's Refresh is the way back to the latest: its address names it no more.
+		if (data.asof !== null) return openAsOf(page.url, id, null);
 		// Read at the versions the load names, the facts just read: the load reuses it.
 		if (datasetFacts(id).current?.stamped) await descriptorRead().refresh();
 		// The open this brings is the Refresh's: it keeps what the reader had (`#lib/api/reading.ts`).
@@ -69,6 +81,18 @@
 					.finally(() => invalidateAll())}
 		/>
 	</div>
+{:else if data.failure !== null && data.asof !== null}
+	<!-- The address names a version the dataset cannot be read as of: a table it does not hold, or no version at all. -->
+	<div class="mx-auto flex max-w-md flex-col items-center gap-2 p-6 text-center">
+		<h1 class="sr-only">{id}</h1>
+		<p class="text-sm font-medium" role="alert">
+			The address names no version this dataset can be read at.
+		</p>
+		<p class="text-muted-foreground text-xs break-words">{data.failure}</p>
+		<Button variant="outline" size="sm" onclick={() => void openAsOf(page.url, id, null)}
+			>Open the latest</Button
+		>
+	</div>
 {:else if data.failure !== null}
 	<div class="flex flex-col gap-2 p-6">
 		<h1 class="sr-only">{id}</h1>
@@ -84,6 +108,13 @@
 				: resolve(`/datasets?${new URLSearchParams({ project })}`)}>All datasets</a
 		>
 	</div>
+{:else if data.gone && data.asof !== null}
+	<!-- What the address names is gone, or a version that goes with it: the dataset is there at its latest. -->
+	<h1 class="sr-only">{id}</h1>
+	<VersionGoneNote
+		gone={versionGone.of(data.id, data.asof)}
+		onlatest={() => void openAsOf(page.url, id, null)}
+	/>
 {:else if data.gone && data.facts}
 	<!-- The versions the facts name are gone: the page offers the bar's Refresh, which reads the latest. -->
 	<h1 class="sr-only">{id}</h1>

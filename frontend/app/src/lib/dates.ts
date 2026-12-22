@@ -15,6 +15,13 @@ export function formatDateTime(iso: string | number | Date): string {
 	return new Date(iso).toLocaleString(DATE_LOCALE, { dateStyle: 'short', timeStyle: 'short' });
 }
 
+/** A day in words and its time, for a moment read as a sentence: "3 December 2026, 14:25". */
+export function formatMoment(iso: string | number | Date): string {
+	return new Date(iso)
+		.toLocaleString(DATE_LOCALE, { dateStyle: 'long', timeStyle: 'short' })
+		.replace(' at ', ', ');
+}
+
 /** A time of day: "14:25". */
 export function formatTime(iso: string | number | Date): string {
 	return new Date(iso).toLocaleTimeString(DATE_LOCALE, { timeStyle: 'short' });

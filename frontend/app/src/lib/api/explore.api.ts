@@ -89,7 +89,8 @@ export const speakerTurns = stored(
 );
 
 /** The columns a filter can name, per dataset. */
-export const filterColumns = query(v.string(), () => listColumns());
+const columnsAt = query(v.object({ dataset: v.string(), at: v.string() }), () => listColumns());
+export const filterColumns = (dataset: string) => columnsAt({ dataset, at: reading.at(dataset) });
 
 /** Whether the viewer reaches its encoders: the search modes that need one wait for it. */
 export const serviceHealthRead = query(() => getHealth());

@@ -75,6 +75,9 @@ async def neighbours(
             if binding is None:
                 return none(no_vectors(handle.id), Compared())
             ds, info = table_at(handle, binding.table, None)
+            if info.column(binding.column) is None:
+                # Read at a version from before the column was added, whose description is of the tables as they are now.
+                return none(f"Version {info.version} of {binding.table}, which this reads, has no column {binding.column}", Compared())
             found = nearest_to(ds, info, declared, binding, key, n, slots, stop)
             vectors = f"{binding.table}.{binding.column}"
             if found is None:

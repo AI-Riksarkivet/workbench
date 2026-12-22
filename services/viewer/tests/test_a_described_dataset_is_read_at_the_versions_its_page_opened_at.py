@@ -247,6 +247,8 @@ UNPINNED = {
     # What a page's versions come from, and what it compares them with.
     ("get", "/api/datasets/{dataset_id}"),
     ("get", "/api/datasets/{dataset_id}/versions"),
+    # Every version of a table, whichever one a page reads.
+    ("get", "/api/datasets/{dataset_id}/history"),
     # The list's own facts of a dataset, which no page of it shows.
     ("get", "/api/datasets/{dataset_id}/summary"),
     # Whether the services behind the viewer answer.

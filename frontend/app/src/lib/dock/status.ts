@@ -3,9 +3,10 @@
  * and at which versions the page reads it, and which tables have a newer version than that. Pure, so each wording is
  * held by its unit test; the bar (`DatasetStatus.svelte`) draws them.
  */
-import type { DatasetFacts } from '#lib/api/datasets.api.ts';
+import type { AsOf, DatasetFacts } from '#lib/api/datasets.api.ts';
 import type { TableAt } from '#lib/api/reading.ts';
 import type { GoneVersion } from '#lib/api/version-gone.svelte.ts';
+import { formatMoment } from '#lib/dates.ts';
 
 /** Who declared a dataset's descriptor, as the viewer's facts name it. */
 type DeclaredBy = DatasetFacts['declared_by'];
@@ -40,6 +41,19 @@ export function tablesText(facts: { tables: Readonly<Record<string, unknown>> })
 	const count = Object.keys(facts.tables).length;
 	return count === 1 ? '1 table, version pinned' : `${count} tables, versions pinned`;
 }
+
+/** What a page read as of a version says of itself: the table and version its address names, and when that was. */
+export function asOfText(asOf: Pick<AsOf, 'table' | 'version' | 'committed_at' | 'tag'>): string {
+	const at =
+		asOf.tag === null ? `version ${asOf.version}` : `tag “${asOf.tag}” (version ${asOf.version})`;
+	return `As of ${formatMoment(asOf.committed_at)}: ${asOf.table} ${at}`;
+}
+
+/** Why a table is read at a version that was not its current one at the moment the page is read as of. */
+export const UNMATCHED: Readonly<Record<AsOf['unmatched'][string], string>> = {
+	later: 'first written later, so its first version is read',
+	removed: 'its version of then was cleaned up, so the nearest left is read',
+};
 
 /** A table the page reads at one version whose store now holds a newer one. */
 export interface NewerTable {
@@ -90,6 +104,7 @@ export function newerText(newer: readonly NewerTable[]): string {
 /** The notice when a read met a version that is gone: the table and the version by name; or, where the page's versions
  *  predate the table, that it is newer than the page. */
 export function goneText(gone: GoneVersion): string {
+	if (gone.tag !== undefined) return `${gone.table} has no tag “${gone.tag}” any more`;
 	if (gone.version === null) return `${gone.table} is newer than this page`;
 	return `Version ${gone.version} of ${gone.table} is gone`;
 }

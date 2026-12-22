@@ -93,14 +93,21 @@ MADE_AGAIN: Final = "the table was made again"
 class VersionGoneError(DomainError):
     """The versions a read names are not the dataset's any more: a version cleanup removed (`lance_docs/lance/guide/
     read_and_write.md` § Cleanup old versions: "time travel queries to those versions are no longer possible"), a table
-    dropped or made again under its name, or one the dataset's description names now that the versions predate
-    (``version`` None). Gone for good, so 410: the page reads the dataset again at its latest versions."""
+    dropped or made again under its name, one the dataset's description names now that the versions predate (``version``
+    None), or a tag the table no longer has (``tag``). Gone for good, so 410: the page reads the dataset again at its
+    latest versions."""
 
     status_code = HTTPStatus.GONE
     title = "Gone"
     problem_type = "about:blank#version-gone"
 
-    def __init__(self, table: str, version: int | None, why: str = "cleanup removed it") -> None:
+    def __init__(self, table: str, version: int | None, why: str = "cleanup removed it", *, tag: str | None = None) -> None:
+        if tag is not None:
+            super().__init__(
+                f"table {table!r} has no tag {tag!r} any more. Refresh reads the dataset at its latest versions",
+                extensions={"table": table, "tag": tag},
+            )
+            return
         if version is None:
             super().__init__(
                 f"the versions this read names predate table {table!r}, which the dataset's description names now. "

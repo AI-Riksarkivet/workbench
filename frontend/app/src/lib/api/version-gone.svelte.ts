@@ -15,6 +15,8 @@ import { datasetOfRead, reading } from './reading.ts';
 export interface GoneVersion {
 	table: string;
 	version: number | null;
+	/** The tag a page's address named that the table no longer has. */
+	tag?: string;
 }
 
 const GONE_TYPE = 'about:blank#version-gone';
@@ -40,7 +42,9 @@ class VersionGone {
 	 *  dataset the read names (its address's, else the one a page reads at those versions, as the signed media door's
 	 *  body names it). */
 	async report(url: string, res: Response): Promise<void> {
-		const named = new URL(url, 'http://url.invalid').searchParams.getAll('at');
+		const params = new URL(url, 'http://url.invalid').searchParams;
+		// The facts of a page opened as of a version (`?asof=`) are what its versions come from, so they name none yet.
+		const named = params.has('asof') ? params.getAll('asof') : params.getAll('at');
 		if (named.length === 0) return;
 		const at = [...named].sort().join(',');
 		const dataset = datasetOfRead(url) ?? reading.showing(at);
@@ -60,9 +64,13 @@ class VersionGone {
 /** The table and version a problem body names, where it is a version gone (`about:blank#version-gone`); else null. */
 function goneOf(body: unknown): GoneVersion | null {
 	if (typeof body !== 'object' || body === null) return null;
-	const { type, table, version } = body as Record<string, unknown>;
+	const { type, table, version, tag } = body as Record<string, unknown>;
 	return type === GONE_TYPE && typeof table === 'string'
-		? { table, version: typeof version === 'number' ? version : null }
+		? {
+				table,
+				version: typeof version === 'number' ? version : null,
+				...(typeof tag === 'string' ? { tag } : {}),
+			}
 		: null;
 }
 

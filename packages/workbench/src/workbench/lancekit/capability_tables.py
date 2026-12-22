@@ -7,7 +7,10 @@ or a float, which the door reads as a float), or ``key`` (text or an integer, as
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Final, Literal
+
+from workbench.exceptions import ValidationError
 
 
 type ValueKind = Literal["text", "integer", "number", "key"]
@@ -60,6 +63,19 @@ GRAPH_TABLES: Final[dict[str, dict[str, ValueKind]]] = {
 #: (``topic_l0`` … ``topic_lN``, broadest first).
 TOPIC_FILTER: Final = "topic"
 TOPIC_LAYER_PREFIX: Final = "topic_l"
+
+
+def require_columns(table: str, version: int, holds: Iterable[str], needs: Iterable[str]) -> None:
+    """Refuse a capability's read of ``table`` at ``version`` where the columns it ``holds`` lack one the read ``needs``:
+    a version from before the column was added, since a description is of the tables as they are now.
+
+    Raises:
+        ValidationError: Naming the table, the version and each column it lacks.
+    """
+    held = set(holds)
+    if lacks := [name for name in needs if name not in held]:
+        named = " and ".join(repr(name) for name in lacks)
+        raise ValidationError(f"version {version} of {table}, which this reads, has no column {named}, which the dataset's description names")
 
 
 def topic_layer_columns(names: list[str] | tuple[str, ...]) -> list[str]:

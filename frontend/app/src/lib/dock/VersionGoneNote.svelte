@@ -10,14 +10,25 @@
 	import { goneText } from './status.ts';
 
 	/** The table and version gone, said by name where the page has no panel to stand in (its bar names them for one). */
-	let { gone = null }: { gone?: GoneVersion | null } = $props();
+	let {
+		gone = null,
+		onlatest = null,
+	}: {
+		gone?: GoneVersion | null;
+		/** Opens the dataset at the latest, for a page whose address names what is gone and that has no Refresh. */
+		onlatest?: (() => void) | null;
+	} = $props();
 </script>
 
 <div class="mx-auto flex max-w-md flex-col items-center gap-2 p-6 text-center" data-version-gone>
 	<p class="text-sm font-medium" role="alert">
-		{gone === null ? 'This version is gone' : goneText(gone)}. Refresh reads the latest.
+		{gone === null ? 'This version is gone' : goneText(gone)}.{onlatest === null
+			? ' Refresh reads the latest.'
+			: ''}
 	</p>
-	{#if pageRefresh.offered}
+	{#if onlatest !== null}
+		<Button variant="outline" size="sm" onclick={onlatest}>Open the latest</Button>
+	{:else if pageRefresh.offered}
 		<Button
 			variant="outline"
 			size="sm"

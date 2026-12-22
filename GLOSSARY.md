@@ -102,6 +102,18 @@ its tables and their versions, whether a newer version exists; a project's state
 and on the labeling canvas its last outcome. A page with nothing to say has none.
 _Avoid_: bottom bar, footer (a footer is a panel's)
 
+**As of**:
+A dataset read as it was when one version of one of its tables was written: every table at the version it was at then. The
+page's address names it, by version or by tag, and the status bar says it and leads back to the latest.
+_Lives in_: `viewer.services.history`, `#lib/dock/as-of.ts`.
+_Avoid_: snapshot, time travel, rollback
+
+**History** (a table's):
+A table's versions, newest first, with what each did, who wrote it where a lakehouse records that, and the tags that name
+one. Read, never changed.
+_Lives in_: `viewer.services.history`, `#lib/dock/TableHistory.svelte`.
+_Avoid_: log, changelog
+
 **Panel footer**:
 The last line of a panel: what it shows, what a bound or a sample left out, how long the read took, and the one action
 on what is listed or selected.

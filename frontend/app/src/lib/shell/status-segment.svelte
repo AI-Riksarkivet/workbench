@@ -17,6 +17,7 @@
 		shrink = false,
 		segment = undefined,
 		busy = false,
+		wide = false,
 		children,
 	}: {
 		/** The state's tone, drawn as a mark before the words; none for a fact that is no state. */
@@ -34,6 +35,8 @@
 		segment?: string;
 		/** Whether what the segment says is being checked again now (`aria-busy`). */
 		busy?: boolean;
+		/** Whether the detail sets its own width, as one that opens a second column beside its first does. */
+		wide?: boolean;
 		children: Snippet;
 	} = $props();
 
@@ -72,7 +75,10 @@
 			side="top"
 			align="start"
 			aria-label={detailLabel}
-			class="text-muted-foreground flex w-96 flex-col gap-2 p-3 text-xs"
+			class={[
+				'text-muted-foreground flex text-xs',
+				wide ? 'w-auto max-w-[calc(100vw-1rem)]' : 'w-96 flex-col gap-2 p-3',
+			]}
 		>
 			{@render detail(close)}
 		</Popover.Content>

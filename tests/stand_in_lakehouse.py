@@ -108,6 +108,7 @@ class Provenance(BaseModel):
     job_namespace: str | None
     job: str | None
     inputs: list[Input] = Field(default_factory=list)
+    author: str | None = None
 
 
 class _Kept(BaseModel):
@@ -187,6 +188,9 @@ class StandInLakehouse:
         self.inside = ""
         self.writes: list[Write] = []
         self.provenance: dict[tuple[str, int], Provenance] = {}
+        #: The status the commit log (``history``) answers instead of its rows, and the bearer each ask of it carried.
+        self.log_refused: int | None = None
+        self.log_bearers: list[str | None] = []
         #: The ``Authorization`` every catalog request carried, in order (none is checked).
         self.bearers: list[str | None] = []
         #: Tables (catalog ids) the caller may not read.
@@ -324,6 +328,24 @@ class StandInLakehouse:
                     "complete": True,
                 }
             )
+
+        @app.get("/management/v1/table/{table_id}/history")
+        async def history(request: Request, table_id: str, limit: int = 50, page_token: str | None = None) -> JSONResponse:
+            """The table's commit log, newest first: Lance's own versions, each with what :attr:`provenance` holds of it."""
+            lakehouse.log_bearers.append(request.headers.get("authorization"))
+            if lakehouse.log_refused is not None:
+                return JSONResponse({"error": "the commit log is not answered", "code": 17}, status_code=lakehouse.log_refused)
+            ds = lakehouse.table(table_id)
+            numbers = [v["version"] for v in ds.versions(descending=True) if page_token is None or v["version"] < int(page_token)]
+            rows: list[dict[str, object]] = []
+            for number in numbers[:limit]:
+                transaction = ds.read_transaction(number)
+                held = lakehouse.provenance.get((table_id, number))
+                row = {"version": number, "timestamp": "2026-11-30T00:00:00", "operation": type(transaction.operation).__name__ if transaction else None}
+                if held is not None:
+                    row |= {"author": held.author, "run_id": held.run_id, "job_namespace": held.job_namespace, "job": held.job}
+                rows.append({name: value for name, value in row.items() if value is not None})
+            return JSONResponse({"table": table_id, "versions": rows, **({"page_token": str(numbers[limit - 1])} if len(numbers) > limit else {})})
 
         @app.api_route("/v1/{kind}/{object_id}/{door}", methods=["GET", "POST"])
         async def door(kind: str, object_id: str, door: str, request: Request) -> Response:

@@ -1,7 +1,8 @@
 import { ApiError } from '@workbench/explorer-api';
-import { datasetFacts } from '#lib/api/datasets.api.ts';
+import { datasetFacts, factsAsOf } from '#lib/api/datasets.api.ts';
 import { datasetView } from '#lib/api/explore.api.ts';
 import { versionsOf } from '#lib/api/reading.ts';
+import { AS_OF } from '#lib/dock/as-of.ts';
 import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
 import { failureText } from '#lib/failure.ts';
 import type { LayoutLoad } from './$types';
@@ -16,6 +17,9 @@ import type { LayoutLoad } from './$types';
  * descriptor is never asked for. A descriptor refused because the versions the facts name are gone (cleanup removed one
  * since the reader's open read them) is `gone`: the dataset is there, and its page offers the Refresh that reads it at
  * its latest, never the "no such dataset" state.
+ *
+ * An address that names a version (`?asof=`, `#lib/dock/as-of.ts`) reads the facts as of it, and everything after them
+ * at the versions they name. One that is gone is `gone` too, with no facts: the page says which, and offers the latest.
  *
  * The load only reads and returns: it opens nothing. SvelteKit runs it for a hover's preload, out of order, and for
  * navigations it never shows, so the dataset is made the explorer's and the plain table's only by the layout that
@@ -34,19 +38,22 @@ export const load: LayoutLoad = async ({ params, url, parent }) => {
 	await parent();
 	const id = params.id;
 	const table = url.searchParams.get('table');
-	const shown = { id, table, failure: null, unreachable: false, gone: false };
+	const asof = url.searchParams.get(AS_OF);
+	const shown = { id, table, asof, failure: null, unreachable: false, gone: false };
 	let facts: Awaited<ReturnType<typeof datasetFacts>> | null = null;
 	try {
-		facts = await datasetFacts(id);
+		facts = await (asof === null ? datasetFacts(id) : factsAsOf({ id, asof }));
 		if (!facts.stamped) return { ...shown, view: null, facts };
 		// The versions the page will read at, named before the page that shows them is mounted (`#lib/api/reading.ts`).
 		const view = await datasetView(id, versionsOf(facts));
 		return { ...shown, view, facts };
 	} catch (err) {
-		if (facts !== null && isVersionGone(err)) return { ...shown, gone: true, view: null, facts };
+		if (isVersionGone(err) && (facts !== null || asof !== null))
+			return { ...shown, gone: true, view: null, facts };
 		return {
 			id,
 			table,
+			asof,
 			failure: failureText(err),
 			unreachable: unreachable(err),
 			gone: false,

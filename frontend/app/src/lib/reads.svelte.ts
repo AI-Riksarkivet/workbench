@@ -37,6 +37,7 @@
  */
 import { error, isHttpError } from '@sveltejs/kit';
 import type { ApiResult } from '#lib/api/client.ts';
+import { reading } from '#lib/api/reading.ts';
 import { store, type Entry } from '@workbench/explorer-api/store';
 import { untrack } from 'svelte';
 import { createSubscriber } from 'svelte/reactivity';
@@ -295,6 +296,16 @@ export async function timed<T>(run: () => Promise<T>): Promise<{ value: T; ms: n
 
 const keyOf = (args: unknown[]): string => JSON.stringify(args);
 
+/** A data read's identity: its arguments, and, where they name the dataset whose page is shown, the versions that page
+ *  reads it at (`#lib/api/reading.ts`), which its request names too. So an answer read at other versions is never served
+ *  for these, however soon the page moved between them. */
+function readKey(args: unknown[]): string {
+	const input = args[0];
+	const dataset =
+		typeof input === 'object' && input !== null && 'dataset' in input ? input.dataset : null;
+	return keyOf(typeof dataset === 'string' ? [...args, reading.at(dataset)] : args);
+}
+
 type Read<A extends unknown[], T> = (...args: A) => Query<T>;
 
 /** A read declared by `query`, which can also let go of the instances it holds for arguments no page reads any more. */
@@ -380,7 +391,7 @@ export function stored(
 	const [schema, run] = declared.length === 1 ? (['unchecked', declared[0]] as const) : declared;
 	return (...args: unknown[]) =>
 		untrack(() => {
-			const key = keyOf(args);
+			const key = readKey(args);
 			const held = instances.get(key);
 			if (held) {
 				held.touch();

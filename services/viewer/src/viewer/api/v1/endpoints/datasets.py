@@ -30,6 +30,7 @@ from starlette.concurrency import run_in_threadpool
 from viewer.api.dependencies import ScanSlotsDep
 from viewer.api.security import AUTHENTICATED, READS_DATASET, CallerDep
 from viewer.services.derived_views import VECTOR_MAX_DIM
+from viewer.services.history import MOST_VERSIONS, PAGE_VERSIONS, AsOf, TableHistory, as_of, table_history
 from viewer.services.plain_rows import (
     MAX_OFFSET,
     MAX_PAGE,
@@ -57,7 +58,7 @@ from workbench.lancekit.answers import (
     request_digest,
     tagged,
 )
-from workbench.lancekit.descriptor import DatasetDescriptor, DeclaredBy
+from workbench.lancekit.descriptor import DatasetDescriptor, DeclaredBy, validate_descriptor
 from workbench.lancekit.introspect import TableAt, TableInfo, dataset_info
 from workbench.lancekit.read_at import AtParam, VersionAt
 from workbench.lancekit.registry import (
@@ -187,6 +188,11 @@ class DatasetFacts(BaseModel):
     unreadable: dict[str, str] = Field(default_factory=dict)
     read_only: str | None = None
     setup_limits: SetupLimits = Field(default_factory=SetupLimits)
+    #: The moment the tables are read as of, where the read asked for one (``asof=``): every table is at the version it
+    #: was at then. ``None`` for a dataset read as its caller's open holds it.
+    as_of: AsOf | None = None
+    #: What the descriptor names that the tables, as of then, lack; empty for a dataset read at no such moment.
+    lacks: list[str] = Field(default_factory=list)
 
 
 def _capabilities(descriptor: DatasetDescriptor) -> list[str]:
@@ -269,6 +275,15 @@ KnownRevision = Annotated[int | None, Query(ge=1, le=2**62)]
 Latest = Annotated[bool, Query()]
 
 
+#: One version of one table, which the dataset is read as of.
+AsOfParam = Annotated[
+    str | None,
+    Query(
+        max_length=1024, description="Read every table as it was when this version of one was committed: `<table>@<version>@<commit time>`, or `<table>@<tag>`."
+    ),
+]
+
+
 def current(handle: DatasetHandle, *, latest: bool) -> DatasetHandle:
     """``handle``, with every table's facts at the version its store holds now where ``latest`` asks for it
     (`DatasetHandle.latest_versions`), so a Refresh lands on the latest whichever replica answers it; else as the
@@ -287,13 +302,23 @@ def current(handle: DatasetHandle, *, latest: bool) -> DatasetHandle:
 
 
 @router.get("/datasets/{dataset_id}", dependencies=[READS_DATASET])
-async def dataset_facts(caller: CallerDep, dataset_id: str, state: StateDep, descriptor_revision: KnownRevision = None, latest: Latest = False) -> DatasetFacts:
+async def dataset_facts(
+    caller: CallerDep, dataset_id: str, state: StateDep, descriptor_revision: KnownRevision = None, latest: Latest = False, asof: AsOfParam = None
+) -> DatasetFacts:
     """One dataset's facts, read as the caller, at the versions the caller's open holds, or at each table's latest with
     ``latest``; 404 for an id no source holds, and for a dataset no table of which holds a version to read, with why;
-    403 for one every table of which the catalog refuses the caller, with why."""
-    descriptor = (
-        await run_in_threadpool(lambda: current(dataset_handle(state, dataset_id, caller, known_revision=descriptor_revision), latest=latest))
-    ).descriptor
+    403 for one every table of which the catalog refuses the caller, with why. ``asof`` answers them as they were when
+    one version of one table was committed (`viewer.services.history.as_of`), for a page to read every panel at; a
+    version or a tag the table holds no more is a 410 by name."""
+
+    def read() -> tuple[DatasetDescriptor, AsOf | None]:
+        handle = current(dataset_handle(state, dataset_id, caller, known_revision=descriptor_revision), latest=latest)
+        if asof is None:
+            return handle.descriptor, None
+        read_at, moment = as_of(handle, asof)
+        return handle.at(read_at).descriptor, moment
+
+    descriptor, moment = await run_in_threadpool(read)
     return DatasetFacts(
         id=descriptor.id,
         source=descriptor.source,
@@ -305,7 +330,26 @@ async def dataset_facts(caller: CallerDep, dataset_id: str, state: StateDep, des
         problem=descriptor.problem,
         unreadable=descriptor.unreadable,
         read_only=descriptor.read_only,
+        as_of=moment,
+        lacks=[] if moment is None or descriptor.declared is None else validate_descriptor(descriptor.declared, descriptor.tables),
     )
+
+
+@router.get("/datasets/{dataset_id}/history", dependencies=[READS_DATASET])
+async def dataset_history(
+    caller: CallerDep,
+    dataset_id: str,
+    state: StateDep,
+    response: Response,
+    table: Annotated[str, Query(min_length=1, max_length=256)],
+    limit: Annotated[int, Query(ge=1, le=MOST_VERSIONS)] = PAGE_VERSIONS,
+    page: Annotated[str | None, Query(max_length=2048, description="The page to continue at, as the one before it answered (`next_page`).")] = None,
+) -> TableHistory:
+    """One table's versions, newest first, a page at a time, and its tags (`viewer.services.history`): when each was
+    written, how many rows it holds and gained, by what operation, and on a lakehouse by whom and under which run. Read
+    as the caller, and only read. Kept by nobody: a version may be written, and a tag moved, at any time."""
+    response.headers.update(UNKEPT)
+    return await run_in_threadpool(lambda: table_history(dataset_handle(state, dataset_id, caller), caller, table, limit=limit, page=page))
 
 
 @router.get("/datasets/{dataset_id}/versions", dependencies=[READS_DATASET])

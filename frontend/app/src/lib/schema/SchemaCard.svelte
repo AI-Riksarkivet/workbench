@@ -13,6 +13,7 @@
 	import type { Place } from '#lib/describe/form.ts';
 	import UsePicker from '#lib/describe/UsePicker.svelte';
 	import { counted } from '#lib/dock/panel-footer.ts';
+	import VersionButton from '#lib/dock/VersionButton.svelte';
 	import { FOLD, INDEX_LINES, PART, type CardPlan } from './diagram.ts';
 	import FieldMarks from './FieldMarks.svelte';
 	import OpenRows from './OpenRows.svelte';
@@ -102,8 +103,7 @@
 				>
 					{table.name}
 				</h3>
-				<span class="text-muted-foreground shrink-0 text-[11px] tabular-nums">v{table.version}</span
-				>
+				<VersionButton table={table.name} version={table.version} />
 				<OpenRows table={table.name} {opens} {onopen} />
 			</div>
 			<p class="text-muted-foreground flex items-center gap-2 pr-1 text-[11px]">

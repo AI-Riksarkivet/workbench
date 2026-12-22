@@ -1494,6 +1494,44 @@ function asWritten<T extends TableAt>(
 	);
 }
 
+/** The one tag every mock table has, on its first version. */
+const FIRST_TAG = 'first-delivery';
+
+/** `dataset`'s tables as they were when the version `asof` names was written (`viewer.services.history`), or the 410 of
+ *  one gone: a mock version is a minute after the one before it, in every table alike. */
+function asOf<T extends TableAt>(
+	sub: string,
+	dataset: string,
+	tables: Record<string, T>,
+	asof: string,
+) {
+	const [table = '', named = ''] = asof.split('@');
+	const tag = asof.split('@').length === 2 ? named : null;
+	const version = tag === null ? Number(named) : 1;
+	const below = cleaned.get(sub)?.get(tableKey(dataset, table)) ?? 1;
+	if (version < below || (tag !== null && tag !== FIRST_TAG))
+		return {
+			gone: {
+				type: 'about:blank#version-gone',
+				title: 'Gone',
+				status: 410,
+				detail: `table '${table}' holds no ${asof} any more`,
+				table,
+				...(tag === null ? { version } : { tag }),
+			},
+		};
+	const latest = asWritten(sub, dataset, tables);
+	return {
+		tables: Object.fromEntries(
+			Object.entries(latest).map(([name, info]) => [
+				name,
+				{ ...info, ...tableAt(Math.min(info.version, version)) },
+			]),
+		),
+		as_of: { table, ...tableAt(version), tag, unmatched: {} },
+	};
+}
+
 /** The versions a person's open of a dataset holds its tables at, by person (and replica, `replicaOf`) and dataset:
  *  set when they first read it there and when a read asks for the latest (`?latest=true`). */
 const opened = new Map<string, Map<string, Record<string, TableAt>>>();
@@ -1959,6 +1997,37 @@ Bun.serve({
 				],
 			});
 		}
+		const history = /^\/api\/datasets\/([^/]+)\/history$/.exec(url.pathname);
+		if (history && req.method === 'GET') {
+			const id = decodeURIComponent(history[1] ?? '');
+			const table = url.searchParams.get('table') ?? '';
+			const kept = id === PLAIN_ID ? PLAIN_FACTS.tables : isDataset(id) ? DATASETS[id].tables : {};
+			const latest = asWritten<TableAt>(who.sub, id, kept)[table];
+			if (latest === undefined) {
+				ok(404);
+				return json({ detail: `dataset ${id} holds no table ${table}` }, 404);
+			}
+			ok(200);
+			// A page of two, newest first: each version of a row more than the one before it, the first by nobody recorded.
+			const from = Number(url.searchParams.get('page') ?? latest.version + 1) - 1;
+			const listed = [from, from - 1].filter((n) => n >= 1);
+			return json({
+				table,
+				versions: listed.map((n) => ({
+					...tableAt(n),
+					rows: n,
+					gained: n === 1 ? null : 1,
+					operation: n === 1 ? 'Overwrite' : 'Append',
+					author: n === 1 ? null : 'dex~loader',
+					run_id: null,
+					job: n === 1 ? null : 'nightly',
+				})),
+				next_page: from > 2 ? String(from - 1) : null,
+				tags: [{ name: FIRST_TAG, version: 1 }],
+				tags_cut: 0,
+				provenance: id === PLAIN_ID ? 'not_kept' : 'recorded',
+			});
+		}
 		const versions = /^\/api\/datasets\/([^/]+)\/versions$/.exec(url.pathname);
 		if (versions && req.method === 'GET') {
 			// Each table at its latest version, as the viewer's door answers it: the tables of the facts this person reads.
@@ -2076,10 +2145,17 @@ Bun.serve({
 			const id = decodeURIComponent(facts[1] ?? '');
 			const latest = url.searchParams.get('latest') === 'true';
 			if (id === PLAIN_ID) {
+				const asof = url.searchParams.get('asof');
+				const then = asof === null ? null : asOf(who.sub, id, PLAIN_FACTS.tables, asof);
+				if (then !== null && 'gone' in then) {
+					ok(410);
+					return json(then.gone, 410);
+				}
 				ok(200);
 				return json({
 					...PLAIN_FACTS,
-					tables: heldTables(who.sub, id, PLAIN_FACTS.tables, latest),
+					tables: then?.tables ?? heldTables(who.sub, id, PLAIN_FACTS.tables, latest),
+					as_of: then?.as_of ?? null,
 				});
 			}
 			if (id === FILMS_ID) {
@@ -2095,6 +2171,12 @@ Bun.serve({
 				ok(404);
 				return json({ detail: `unknown dataset ${id}` }, 404);
 			}
+			const asof = url.searchParams.get('asof');
+			const then = asof === null ? null : asOf<TableAt>(who.sub, id, DATASETS[id].tables, asof);
+			if (then !== null && 'gone' in then) {
+				ok(410);
+				return json(then.gone, 410);
+			}
 			ok(200);
 			return json({
 				id,
@@ -2102,7 +2184,9 @@ Bun.serve({
 				kind: 'rask',
 				stamped: true,
 				declared_by: applying(who.sub, url, id, DATASETS[id].declared).by,
-				tables: heldTables(who.sub, id, DATASETS[id].tables, latest),
+				tables: then?.tables ?? heldTables(who.sub, id, DATASETS[id].tables, latest),
+				as_of: then?.as_of ?? null,
+				lacks: [],
 				capabilities: DATASETS[id].capabilities,
 				problem: null,
 				unreadable: {},

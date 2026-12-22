@@ -57,17 +57,18 @@ def get_topics(caller: CallerDep, state: StateDep, dataset: DatasetParam = None,
     table, _, column = target.partition(".")
     if not handle.has_table(table):
         return _NOT_BUILT
-    rows = handle.dataset(table).to_table().to_pylist()
+    ds, column = handle.dataset(table), column or _DEFAULT_HIERARCHY_COLUMN
+    capability_tables.require_columns(table, int(ds.version), ds.schema.names, (_LAYERS, _N_CHUNKS, column))
+    rows = ds.to_table().to_pylist()
     if not rows:
         return _NOT_BUILT
-    # The columns are a writer-guaranteed contract (build_topic_tree always
-    # writes all three non-null), so index directly — a schema drift should
-    # 500 loudly, not silently return a payload the treemap can't render.
+    # Each is non-null by the writer's contract (build_topic_tree), so a null fails the read rather than answering a
+    # payload the treemap cannot draw.
     row = rows[0]
     return TopicsResponse(
         built=True,
         layers=int(row[_LAYERS]),
         n_chunks=int(row[_N_CHUNKS]),
-        hierarchy=_decode_jsonb(row[column or _DEFAULT_HIERARCHY_COLUMN]),
+        hierarchy=_decode_jsonb(row[column]),
         noise_label=NOISE_LABEL,
     )

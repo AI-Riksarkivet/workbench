@@ -49,12 +49,12 @@ export function withVersions(path: string, versions: readonly string[]): string 
 }
 
 /** The dataset a read of the viewer or search names in its address, any of its doors: `?dataset=`, or the dataset its
- *  path is under (`/api/datasets/<id>/…`); null for a read whose dataset is its body's (the signed media door). */
+ *  path is, or is under (`/api/datasets/<id>`); null for a read whose dataset is its body's (the signed media door). */
 export function datasetOfRead(url: string): string | null {
 	const parsed = new URL(url, 'http://url.invalid');
 	const named = parsed.searchParams.get('dataset');
 	if (named !== null) return named;
-	const under = /\/api\/datasets\/([^/]+)\//.exec(parsed.pathname);
+	const under = /\/api\/datasets\/([^/]+)(?:\/|$)/.exec(parsed.pathname);
 	return under ? decodeURIComponent(under[1] ?? '') : null;
 }
 
