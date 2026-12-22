@@ -58,6 +58,7 @@
 		inspecting,
 		isPanelId,
 		maximizePanel,
+		panelAbout,
 		panelTitle,
 		shownPanels,
 		type Arranged,
@@ -268,6 +269,7 @@
 				return PANELS.map((panel) => ({
 					id: panel.id,
 					title: panelTitle(panel.id, isPlain),
+					about: panelAbout(panel.id, isPlain),
 					icon: PANEL_ICONS[panel.id],
 					unavailable: gates[panel.id],
 				}));

@@ -47,6 +47,8 @@ export type PageNavLeaf = {
 	key?: string;
 	/** The row's own icon: no two rows of one list share one, since the icons are all the rail shows collapsed. */
 	icon: IconComponent;
+	/** What it is for, in a few words: said under its name in the row's tooltip and where the halves are offered. */
+	about?: string;
 	/** WHY this row cannot be opened by the current identity — one plain sentence, or absent when it can.
 	 *
 	 *  A leaf carrying this renders DISABLED rather than being dropped: a missing row reads as a product without the
@@ -55,6 +57,14 @@ export type PageNavLeaf = {
 	 *  route's own guard refuses regardless, and a disabled row cannot navigate. */
 	unavailable?: string;
 };
+
+/** How long the pointer rests on a part of the sidebar before its tooltip opens, in milliseconds, where the tooltip
+ *  would lie over something the pointer may be on its way to. */
+export const REST_MS = 600;
+
+/** What `aria-current` says on `leaf` at `pathname`: only an active row says anything. */
+export const currentOf = (leaf: PageNavLeaf, pathname: string): 'page' | 'true' | undefined =>
+	leaf.match(pathname) ? (leaf.current ?? 'page') : undefined;
 
 /** One place the switcher offers: an object opened lately, by the name it was shown by, its id the tooltip. */
 export type PageNavPlace = {

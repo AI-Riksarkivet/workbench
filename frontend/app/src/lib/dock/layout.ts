@@ -17,41 +17,87 @@ import {
 } from 'horizon-layout';
 import type { DockPanel, PanelGates } from '#lib/explore/pane-capabilities.ts';
 
-/** Every panel the workbench can show, in the order the panel picker lists them. */
+/** Every panel the workbench can show, in the order the panel picker lists them, and what each is for (`about`), as
+ *  the sidebar says it. */
 export const PANELS = [
-	{ id: 'results', title: 'Results', keywords: ['search', 'results', 'hits', 'thumbnails'] },
+	{
+		id: 'results',
+		title: 'Results',
+		about: 'Search the items and list them',
+		keywords: ['search', 'results', 'hits', 'thumbnails'],
+	},
 	{
 		id: 'player',
 		title: 'Player',
+		about: 'See or play the item selected',
 		keywords: ['player', 'media', 'image', 'video', 'audio', 'transcript', 'speakers'],
 	},
-	{ id: 'row', title: 'Row', keywords: ['row', 'values', 'fields', 'columns', 'types', 'copy'] },
+	{
+		id: 'row',
+		title: 'Row',
+		about: 'Every column of the item selected',
+		keywords: ['row', 'values', 'fields', 'columns', 'types', 'copy'],
+	},
 	{
 		id: 'neighbours',
 		title: 'Neighbours',
+		about: 'The items most like the one selected',
 		keywords: ['neighbours', 'nearest', 'similar', 'like', 'vectors', 'distance'],
 	},
-	{ id: 'atlas', title: 'Atlas', keywords: ['atlas', 'map', 'projection', 'embedding'] },
-	{ id: 'graph', title: 'Graph', keywords: ['graph', 'knowledge', 'entities', 'cypher'] },
-	{ id: 'tree', title: 'Tree', keywords: ['tree', 'topics', 'treemap', 'hierarchy'] },
+	{
+		id: 'atlas',
+		title: 'Atlas',
+		about: 'Every item as a point, similar ones close together',
+		keywords: ['atlas', 'map', 'projection', 'embedding'],
+	},
+	{
+		id: 'graph',
+		title: 'Graph',
+		about: 'What relates to what',
+		keywords: ['graph', 'knowledge', 'entities', 'cypher'],
+	},
+	{
+		id: 'tree',
+		title: 'Tree',
+		about: 'What lies under what, from broad to narrow',
+		keywords: ['tree', 'topics', 'treemap', 'hierarchy'],
+	},
 	{
 		id: 'query',
 		title: 'Query',
+		about: 'Ask the tables a question in SQL',
 		keywords: ['query', 'sql', 'ask', 'count', 'group', 'join', 'select'],
 	},
-	{ id: 'schema', title: 'Schema', keywords: ['schema', 'tables', 'columns', 'indexes', 'keys'] },
+	{
+		id: 'schema',
+		title: 'Schema',
+		about: 'The tables, their columns and how they join',
+		keywords: ['schema', 'tables', 'columns', 'indexes', 'keys'],
+	},
 	{
 		id: 'reads',
 		title: 'Reads',
+		about: 'What was read to show this, and how long it took',
 		keywords: ['reads', 'requests', 'time', 'bytes', 'slow', 'bound'],
 	},
-] as const satisfies readonly { id: DockPanel; title: string; keywords: readonly string[] }[];
+] as const satisfies readonly {
+	id: DockPanel;
+	title: string;
+	about: string;
+	keywords: readonly string[];
+}[];
 
 export type PanelId = (typeof PANELS)[number]['id'];
 
 /** A panel's name as the dock's tabs, its menu and the sidebar say it: a plain table's results are its rows. */
 export const panelTitle = (id: string, plain: boolean): string =>
 	plain && id === 'results' ? 'Rows' : (PANELS.find((p) => p.id === id)?.title ?? id);
+
+/** What a panel is for, as the sidebar says it: a plain table's rows are searched only where it has an index for that. */
+export const panelAbout = (id: PanelId, plain: boolean): string =>
+	plain && id === 'results'
+		? 'List the table’s rows, sorted and narrowed'
+		: PANELS.find((p) => p.id === id)!.about;
 
 const PANEL_IDS: ReadonlySet<string> = new Set(PANELS.map((p) => p.id));
 

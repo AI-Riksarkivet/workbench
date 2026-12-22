@@ -2,18 +2,27 @@
 	import { mergeProps } from 'bits-ui';
 	import * as Sidebar from '@ui-kit/core/sidebar';
 	import { useSidebar } from '@ui-kit/core/sidebar';
-	import type { PageNavLeaf } from './nav-config.ts';
+	import { currentOf, REST_MS, type PageNavLeaf } from './nav-config.ts';
 
 	// One list of the sidebar's rows: the halves of the product, or the open object's panels or screens. Each row is
-	// its icon and its name; collapsed to icons, the name is its tooltip and stays its accessible name.
+	// its icon and its name, and its tooltip what it is for; collapsed to icons, the tooltip leads with the name, which
+	// stays the row's accessible name. `hints` off leaves the tooltip to the icons.
 	let {
 		pathname = '',
 		items,
 		label,
+		hints = true,
 		class: className = '',
-	}: { pathname?: string; items: PageNavLeaf[]; label: string; class?: string } = $props();
+	}: {
+		pathname?: string;
+		items: PageNavLeaf[];
+		label: string;
+		hints?: boolean;
+		class?: string;
+	} = $props();
 
 	const sidebar = useSidebar();
+	const icons = $derived(sidebar.state === 'collapsed');
 
 	/** The rows that cannot be opened: each one's reason is said under the list, named with its row. */
 	const refused = $derived(items.filter((i) => i.unavailable !== undefined));
@@ -40,10 +49,6 @@
 		if (quiet && Math.hypot(e.clientX - quiet.x, e.clientY - quiet.y) > MOVED) quiet = null;
 	}
 
-	/** What `aria-current` says on the row: only an active one says anything. */
-	const currentOf = (leaf: PageNavLeaf): 'page' | 'true' | undefined =>
-		leaf.match(pathname) ? (leaf.current ?? 'page') : undefined;
-
 	/** A row that acts on its page runs its act on a plain click; a click asking for another tab or window (a
 	 *  modifier, the middle button) is left to the link. */
 	function acted(leaf: PageNavLeaf, e: MouseEvent): void {
@@ -59,10 +64,25 @@
 
 <Sidebar.Menu aria-label={label} class={className}>
 	{#each items as leaf (keyOf(leaf))}
+		{@const said = leaf.unavailable ? `Not available: ${leaf.unavailable}` : leaf.about}
+		{#snippet tooltip()}
+			<span class="grid gap-0.5">
+				{#if icons}<span>{leaf.title}</span>{/if}
+				{#if said}<span class={[icons && 'opacity-75']}>{said}</span>{/if}
+			</span>
+		{/snippet}
 		<Sidebar.MenuItem>
 			<Sidebar.MenuButton
-				tooltipContent={leaf.unavailable ? `${leaf.title}: ${leaf.unavailable}` : leaf.title}
-				tooltipContentProps={quiet?.key === keyOf(leaf) ? { class: 'hidden' } : {}}
+				tooltipContent={tooltip}
+				tooltipContentProps={{
+					hidden: !icons && !(hints && said),
+					class: quiet?.key === keyOf(leaf) ? 'hidden' : '',
+				}}
+				tooltipProps={{
+					// It lies over the page beside the sidebar, whose controls a press on it is for.
+					disableHoverableContent: true,
+					...(icons ? {} : { delayDuration: REST_MS }),
+				}}
 				isActive={leaf.mark !== 'quiet' && leaf.match(pathname)}
 				class={leaf.mark === 'quiet' && leaf.match(pathname)
 					? 'shadow-[inset_2px_0_0_0_var(--primary)]'
@@ -95,7 +115,7 @@
 								onpointerdown: (e: PointerEvent) => held(leaf, e),
 								onclick: (e: MouseEvent) => acted(leaf, e),
 							})}
-							aria-current={currentOf(leaf)}
+							aria-current={currentOf(leaf, pathname)}
 						>
 							<leaf.icon />
 							<span>{leaf.title}</span>

@@ -12,3 +12,7 @@ export const EXPLORE = 'Explore';
 
 /** The row that opens the projects: annotating a dataset's items with people and models. */
 export const ANNOTATE = 'Annotate';
+
+/** What is done in each half, said under its name where the two are offered. */
+export const EXPLORE_ABOUT = 'Look at datasets and search them';
+export const ANNOTATE_ABOUT = 'Label items in projects';

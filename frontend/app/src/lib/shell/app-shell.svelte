@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import * as Sidebar from '@ui-kit/core/sidebar';
 	import { Separator } from '@ui-kit/core/separator';
 	import { BlockMark } from '@ui-kit/core/block-mark';
@@ -56,7 +57,7 @@
 		user = null,
 		authEnabled = false,
 		railKey = null,
-		canvas = false,
+		rail = 'page',
 		pageNav = null,
 		activity = null,
 		pages = null,
@@ -75,9 +76,8 @@
 		/** The key the person's rail choices are kept under (`sidebar-memory.ts`'s `railKey`, made by the app's first
 		 *  load), or null where nothing is remembered. */
 		railKey?: string | null;
-		/** Whether the page is a canvas the reader works on (a dataset's dock, a task): the rail starts there as
-		 *  icons, and open on every other page, until the reader opens or collapses it by hand. */
-		canvas?: boolean;
+		/** The kind of page this is to the rail: how it starts, until the reader opens or collapses it by hand. */
+		rail?: RailKind;
 		/** The sidebar's routes; null renders an empty rail. */
 		pageNav?: PageNav | null;
 		/** The reader's activity for the bell (see `ActivityFeed`). The shell never stores it; `null`
@@ -132,22 +132,30 @@
 	type ShellCrumb = Crumb & { page: boolean; title?: string };
 
 	// Bound, so the trigger and cmd/ctrl+b open and close the rail. Until the reader opens or collapses it by hand, it
-	// follows the page: icons on a canvas, which wants the width, open everywhere else, where its rows say where the
-	// reader is. Their choice is remembered in this browser per kind of page (`sidebar-memory.ts`), read as the shell
-	// first renders so the rail is drawn as they left it from the first paint, and holds on every page of that kind; on
-	// a phone the sidebar is the off-canvas sheet, which this does not touch.
-	const kind = $derived<RailKind>(canvas ? 'canvas' : 'page');
+	// follows the page and the window: an icon alone does not say what a dataset's panel is, so its rows are named
+	// wherever the window has the room for them beside the dock. Their choice is remembered in this browser per kind of
+	// page (`sidebar-memory.ts`), read as the shell first renders so the rail is drawn as they left it from the first
+	// paint, and holds on every page of that kind; on a phone the sidebar is the off-canvas sheet, which this does not
+	// touch.
 	const remembered = (key: string | null): Record<RailKind, boolean | null> => ({
+		dock: key === null ? null : rememberedOpen(key, 'dock'),
 		canvas: key === null ? null : rememberedOpen(key, 'canvas'),
 		page: key === null ? null : rememberedOpen(key, 'page'),
 	});
 	// Read again for another person's key, and set by hand in between.
 	let chosen = $derived(remembered(railKey));
-	const sidebarOpen = $derived(chosen[kind] ?? !canvas);
+	/** A window with room for the rows' names beside a dataset's panels: 1440 pixels and more. */
+	const roomy = new MediaQuery('min-width: 90rem');
+	const starts = $derived<Record<RailKind, boolean>>({
+		dock: roomy.current,
+		canvas: false,
+		page: true,
+	});
+	const sidebarOpen = $derived(chosen[rail] ?? starts[rail]);
 	/** The reader opened or collapsed the rail by hand: their choice holds on this kind of page, and after a reload. */
 	function remember(open: boolean): void {
-		chosen = { ...chosen, [kind]: open };
-		if (railKey !== null) rememberOpen(railKey, kind, open);
+		chosen = { ...chosen, [rail]: open };
+		if (railKey !== null) rememberOpen(railKey, rail, open);
 	}
 </script>
 
@@ -176,7 +184,7 @@
 	}}>Skip to content</a
 >
 <Sidebar.Provider
-	bind:open={() => sidebarOpen, (open) => (chosen = { ...chosen, [kind]: open })}
+	bind:open={() => sidebarOpen, (open) => (chosen = { ...chosen, [rail]: open })}
 	onOpenChange={remember}
 	class="h-svh overflow-hidden"
 >

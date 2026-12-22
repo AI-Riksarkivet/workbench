@@ -18,8 +18,9 @@ import type {
 	PageNavSwitcher,
 } from '#lib/shell/nav-config.ts';
 import type { Recent } from '#lib/shell/recents.ts';
+import type { RailKind } from '#lib/shell/sidebar-memory.ts';
 import { datasetName, datasetParts } from './dataset-label.ts';
-import { EXPLORE, ANNOTATE } from './nav-names.ts';
+import { ANNOTATE, ANNOTATE_ABOUT, EXPLORE, EXPLORE_ABOUT } from './nav-names.ts';
 
 /**
  * The app's one navigation: places a reader can go, and nothing else, on three levels. At the top the two halves of
@@ -55,9 +56,15 @@ export interface Here {
 /** What the open dataset page tells the sidebar (`#lib/dock/dock-rail.svelte.ts`). */
 export interface DatasetRows {
 	dataset: string;
-	/** Every panel the dock offers, in its menu's order, with its icon and why the dataset cannot feed it
+	/** Every panel the dock offers, in its menu's order, with what it is for, its icon and why the dataset cannot feed it
 	 *  (`panelGates`). */
-	panels: readonly { id: string; title: string; icon: IconComponent; unavailable: string | null }[];
+	panels: readonly {
+		id: string;
+		title: string;
+		about: string;
+		icon: IconComponent;
+		unavailable: string | null;
+	}[];
 	/** The panels in front now: each tab group's active tab (`shownPanels`), so several are marked at once, each by
 	 *  the quiet mark of one of several things current, never the fill of where the reader is. */
 	shown: readonly string[];
@@ -68,14 +75,25 @@ export interface DatasetRows {
 	panelQuery(panel: string): string;
 }
 
-/** A project page's screens, in the order the sidebar lists them: each one's `?tab=`, its name and its icon. */
+/** A project page's screens, in the order the sidebar lists them: each one's `?tab=`, its name, what it is for and its
+ *  icon. */
 export const PROJECT_SCREENS = [
-	{ id: 'items', title: 'Items', icon: Rows3 },
-	{ id: 'label', title: 'Label', icon: Tags },
-	{ id: 'browse', title: 'Browse', icon: BookOpen },
-	{ id: 'review', title: 'Review', icon: ClipboardCheck },
-	{ id: 'settings', title: 'Settings', icon: Settings },
-	{ id: 'publish', title: 'Publish', icon: Upload },
+	{ id: 'items', title: 'Items', about: 'Every item, who has it and its state', icon: Rows3 },
+	{ id: 'label', title: 'Label', about: 'Label many items at once, in a grid', icon: Tags },
+	{
+		id: 'browse',
+		title: 'Browse',
+		about: 'Look through the work without changing it',
+		icon: BookOpen,
+	},
+	{
+		id: 'review',
+		title: 'Review',
+		about: 'Accept submitted work or send it back',
+		icon: ClipboardCheck,
+	},
+	{ id: 'settings', title: 'Settings', about: 'The project’s classes and rules', icon: Settings },
+	{ id: 'publish', title: 'Publish', about: 'Write the finished labels out', icon: Upload },
 ] as const;
 export type ProjectScreen = (typeof PROJECT_SCREENS)[number]['id'];
 
@@ -100,9 +118,13 @@ export interface Recents {
 	projects: readonly Recent[];
 }
 
-/** The pages whose content is a canvas the reader works on (a dataset's dock, a task): the rail starts as icons. */
-export const isCanvas = (routeId: string | null): boolean =>
-	routeId === '/datasets/[id]' || routeId === '/projects/[project]/tasks/[task]';
+/** The kind of page a route is to the rail, which starts each its own way and remembers the reader's choice on each. */
+export const railKind = (routeId: string | null): RailKind =>
+	routeId === '/datasets/[id]'
+		? 'dock'
+		: routeId === '/projects/[project]/tasks/[task]'
+			? 'canvas'
+			: 'page';
 
 const datasetPath = (id: string): string => `${DATASETS.path}/${encodeURIComponent(id)}`;
 const projectPath = (id: string): string => `${PROJECTS.path}/${encodeURIComponent(id)}`;
@@ -112,6 +134,7 @@ function panelRows(link: (path: string) => string, rows: DatasetRows): PageNavLe
 	const path = datasetPath(rows.dataset);
 	return rows.panels.map((panel): PageNavLeaf => ({
 		title: panel.title,
+		about: panel.about,
 		key: `panel:${panel.id}`,
 		href: link(`${path}?${rows.panelQuery(panel.id)}`),
 		onselect: () => rows.reveal(panel.id),
@@ -133,6 +156,7 @@ function screenRows(link: (path: string) => string, here: Here, rows: ProjectRow
 		const refused = screen.id === 'review' ? reviewRefusal(rows.permissions) : null;
 		return {
 			title: screen.title,
+			about: screen.about,
 			key: `screen:${screen.id}`,
 			href: link(
 				screen.id === 'items' ? path : `${path}?${new URLSearchParams({ tab: screen.id })}`,
@@ -214,11 +238,13 @@ function half(
 	link: (path: string) => string,
 	here: Here,
 	title: string,
+	about: string,
 	path: string,
 	icon: IconComponent,
 ): PageNavLeaf {
 	return {
 		title,
+		about,
 		href: link(path),
 		match: seg(path),
 		current: norm(here.pathname) === path ? 'page' : 'true',
@@ -240,8 +266,8 @@ export function appSidebar(
 	const halves = {
 		label: `${EXPLORE} or ${ANNOTATE}`,
 		items: [
-			half(link, here, EXPLORE, DATASETS.path, Telescope),
-			half(link, here, ANNOTATE, PROJECTS.path, PencilLine),
+			half(link, here, EXPLORE, EXPLORE_ABOUT, DATASETS.path, Telescope),
+			half(link, here, ANNOTATE, ANNOTATE_ABOUT, PROJECTS.path, PencilLine),
 		],
 	};
 	if (seg(DATASETS.path)(here.pathname))

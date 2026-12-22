@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ListTree, LayoutList, Map as MapIcon } from '@lucide/svelte';
-import { appSidebar, isCanvas, type DatasetRows, type Here } from './nav.ts';
+import { appSidebar, railKind, type DatasetRows, type Here } from './nav.ts';
 import { EXPLORE, ANNOTATE } from './nav-names.ts';
 import type { PageNavLeaf } from '#lib/shell/nav-config.ts';
 
@@ -24,11 +24,12 @@ const here = (address: string, at: Partial<Pick<Here, 'dataset' | 'project'>> = 
 const dataset = (over: Partial<DatasetRows> = {}): DatasetRows => ({
 	dataset: 'lake~acme$letters',
 	panels: [
-		{ id: 'results', title: 'Results', icon: LayoutList, unavailable: null },
-		{ id: 'atlas', title: 'Atlas', icon: MapIcon, unavailable: null },
+		{ id: 'results', title: 'Results', about: 'a list', icon: LayoutList, unavailable: null },
+		{ id: 'atlas', title: 'Atlas', about: 'a map', icon: MapIcon, unavailable: null },
 		{
 			id: 'tree',
 			title: 'Tree',
+			about: 'a tree',
 			icon: ListTree,
 			unavailable: 'this dataset declares no topic tree',
 		},
@@ -165,14 +166,14 @@ describe('the sidebar inside a project', () => {
 	});
 });
 
-describe('a canvas page', () => {
+describe('the kind of page a route is to the rail', () => {
 	it.each([
-		['/datasets/[id]', true],
-		['/projects/[project]/tasks/[task]', true],
-		['/datasets', false],
-		['/projects/[project]', false],
-		[null, false],
-	])('%s is a canvas: %s', (route, canvas) => {
-		expect(isCanvas(route)).toBe(canvas);
+		['/datasets/[id]', 'dock'],
+		['/projects/[project]/tasks/[task]', 'canvas'],
+		['/datasets', 'page'],
+		['/projects/[project]', 'page'],
+		[null, 'page'],
+	])('%s: %s', (route, kind) => {
+		expect(railKind(route)).toBe(kind);
 	});
 });

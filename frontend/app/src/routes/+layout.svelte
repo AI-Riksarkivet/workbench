@@ -16,7 +16,7 @@
 	import { sessionEnded } from '#lib/reauth.svelte.ts';
 	import { activity } from '#lib/activity.svelte.ts';
 	import { track } from '#lib/view-transition.svelte.ts';
-	import { appSidebar, isCanvas, PAGE_NAMES, type ProjectRows } from '#lib/nav.ts';
+	import { appSidebar, PAGE_NAMES, railKind, type ProjectRows } from '#lib/nav.ts';
 	import { dockRail } from '#lib/dock/dock-rail.svelte.ts';
 	import { datasetName } from '#lib/dataset-label.ts';
 	import {
@@ -203,7 +203,7 @@
 		{user}
 		authEnabled={data.authEnabled}
 		railKey={data.railKey}
-		canvas={isCanvas(page.route.id)}
+		rail={railKind(page.route.id)}
 		{pageNav}
 		pages={PAGE_NAMES}
 		activity={activityFeed}

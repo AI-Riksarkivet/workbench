@@ -10,9 +10,25 @@ export { EXPLORE, ANNOTATE };
 export const rail = (page: Page): Locator =>
 	page.getByRole('navigation', { name: 'Pages', exact: true });
 
-/** One of the sidebar's two halves of the product, by its word. */
-export const railRow = (page: Page, word: typeof EXPLORE | typeof ANNOTATE): Locator =>
+type Half = typeof EXPLORE | typeof ANNOTATE;
+
+/** One of the sidebar's two halves of the product, by its word, where the rail is open. */
+export const railRow = (page: Page, word: Half): Locator =>
 	rail(page).getByRole('link', { name: word, exact: true });
+
+/** The halves where the rail is icons: one button, which says the half the page is in and offers the other. */
+export const railSwitch = (page: Page): Locator =>
+	rail(page).getByRole('button', { name: /switch to/ });
+
+/** What the pressed switch offers: each half by its word. */
+export const offered = (page: Page, word: Half): Locator =>
+	page.getByRole('menu').getByRole('menuitem', { name: word });
+
+/** Go to a half of the product from the rail as icons. */
+export async function switchTo(page: Page, word: Half): Promise<void> {
+	await railSwitch(page).click();
+	await offered(page, word).click();
+}
 
 /** The rail itself, which carries `data-state` (`expanded` or `collapsed`). */
 export const railState = (page: Page): Locator => page.locator('[data-slot="sidebar"][data-state]');

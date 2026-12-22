@@ -10,6 +10,8 @@ import { defineConfig } from '@playwright/test';
 // `isFallbackAdapter` false; the full Chromium in its new headless mode, `channel: 'chromium'`, found no adapter
 // there). Each reading names its adapter, so one taken on a software adapter says so. `PERF_HEADED=1` runs it in a
 // window on the machine's display, where the intervals between animation frames follow its refresh.
+const BASE = process.env.PERF_BASE ?? 'http://127.0.0.1:8700';
+
 export default defineConfig({
 	testDir: '.',
 	testMatch: 'gestures.ts',
@@ -20,7 +22,18 @@ export default defineConfig({
 	reporter: 'list',
 	outputDir: '../test-results/perf',
 	use: {
-		baseURL: process.env.PERF_BASE ?? 'http://127.0.0.1:8700',
+		baseURL: BASE,
+		// The sidebar as icons on a dataset's page (`#lib/shell/sidebar-memory.ts`, sign-in off): a canvas there keeps the
+		// size the baselines were taken at.
+		storageState: {
+			cookies: [],
+			origins: [
+				{
+					origin: BASE,
+					localStorage: [{ name: 'workbench-rail:local:dock', value: 'collapsed' }],
+				},
+			],
+		},
 		headless: process.env.PERF_HEADED !== '1',
 		viewport: { width: 1600, height: 1000 },
 		deviceScaleFactor: 1,
