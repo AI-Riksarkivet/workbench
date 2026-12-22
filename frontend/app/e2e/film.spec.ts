@@ -560,6 +560,8 @@ test('uneven.webm: 100 steps on and 100 back over uneven frame times, some cold,
 }) => {
 	test.setTimeout(120_000);
 	await signIn(context, person('Annotator'));
+	// A ring of 8 frames, so stepping back soon leaves it however far ahead the decoder had got between two presses.
+	await ringOf(page, 8);
 	await open(page, 'uneven.webm', '1/1000');
 	await step(page, 20);
 	const start = await drawnNumber(page);
