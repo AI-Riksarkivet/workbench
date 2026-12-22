@@ -4,7 +4,7 @@
 to what the viewer serves: seeded into a directory catalog under ``tmp_path`` and read back through the viewer app over
 HTTP (beside the `derive` its waveforms are decoded by, `tests.derive_service`), the three datasets list, the page corpus signs and serves its frame, its cover and its thumbnail and answers its
 topic tree and its synthetic knowledge graph, built from every row (an entity's clips and neighbours), an item's row by its key with the details only its
-document's table holds, the recordings serve their WAV, their timed
+document's table holds, the recordings serve their speech, their timed
 segments with word alignments, their speaker turns and their waveform, and the films serve their WebM, their timed shots
 and the waveform of their sound; a page's picture answers that it holds no sound. The demo's plain tables answer the set-ups the app's browser suite draws
 exactly as that suite's recording says (`tests.derived_recording`), every node named by rows it lists.
@@ -21,8 +21,9 @@ from urllib.parse import parse_qs
 import httpx
 import lance_namespace
 import lancedb
+import pytest
 
-from scripts.seed_demo_corpus import seed
+from scripts.seed_demo_corpus import SPOKEN, seed
 from tests.arrow_answer import chunk_rows, decoded, meta, read_by_chunks, read_parts, read_table
 from tests.derive_service import viewer_and_derive
 from tests.derived_recording import record, recorded
@@ -99,20 +100,29 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(
     ]
     png = (200, "image/png", b"\x89PNG\r\n\x1a\n")
     assert sizes == [(*png, 900, 1200), (*png, 900, 1200), (*png, 180, 240), (*png, 20000, 14000), (*png, 20000, 14000)]
-    assert (audio[0], audio[1], audio[2][:4], audio[2][8:12]) == (200, "audio/wav", b"RIFF", b"WAVE")
-    assert [(c["chunk_id"], c["start"], c["end"], len(json.loads(c["alignments"]))) for c in chunks] == [(0, 0.0, 2.0, 1), (1, 2.0, 4.0, 1), (2, 4.0, 6.0, 1)]
-    assert (meta(turns, "built"), sorted(set(turns.column("speaker_label").to_pylist()))) == (True, ["Speaker A", "Speaker B"])
-    # Six seconds at a thousand buckets a second, each its three levels: 16 of the recording's 16,000 samples a second.
+    assert audio == (200, "audio/flac", (SPOKEN / "harbour-1952.flac").read_bytes())
+    # Each turn between the moments it is spoken at, and each of its words within it, in the order they are said.
+    assert [(c["chunk_id"], round(c["start"], 2), round(c["end"], 2)) for c in chunks] == [(0, 0.3, 4.12), (1, 4.52, 9.35), (2, 9.75, 12.92)]
+    for chunk in chunks:
+        [said] = json.loads(chunk["alignments"])
+        moments = [moment for word in said["words"] for moment in (word["start"], word["end"])]
+        assert "".join(word["text"] for word in said["words"]) == chunk["text"]
+        assert moments == sorted(moments) and chunk["start"] <= moments[0] and moments[-1] <= chunk["end"]
+    assert (meta(turns, "built"), turns.column("speaker_label").to_pylist()) == (True, ["Speaker A", "Speaker B", "Speaker A"])
+    # Its 211,561 samples in buckets of 16, a thousand a second, each its three levels: loud where a word is said, and
+    # under -50 dBFS (a level of 42 on the scale from -60) in the pause between the first two turns.
     heard = sound["levels"]
     assert (sound["duration"], sound["decoded"], sound["sample_rate"], sound["samples_per_bucket"], sound["audio"], sound["cut"], len(heard)) == (
-        6.0,
-        6.0,
+        # The file states its length in whole microseconds.
+        pytest.approx(211_561 / 16_000, abs=1e-6),
+        211_561 / 16_000,
         16_000,
         16,
         True,
         None,
-        18_000,
+        3 * 13_223,
     )
+    assert max(heard[3 * 330 : 3 * 900]) > 128 and max(heard[3 * 4_150 : 3 * 4_500]) < 42
     assert (video[0], video[1], video[2][:4]) == (200, "video/webm", b"\x1aE\xdf\xa3")
     assert [(c["chunk_id"], c["start"], c["end"]) for c in shots] == [(0, 0.0, 3.0), (1, 3.0, 6.0)]
     assert (round(soundtrack["duration"]), soundtrack["decoded"], soundtrack["audio"], soundtrack["cut"]) == (6, 6.0, True, None)

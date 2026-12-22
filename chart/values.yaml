@@ -118,7 +118,7 @@ forwardedAllowIps: 127.0.0.1
 sources: []
 
 # DEVELOPMENT ONLY: the workbench's own demo data, read with no lakehouse (`templates/demo.yaml`). On, the release renders
-# a PersistentVolumeClaim `<release>-demo` and a Job that fills it once, from the media image, with the demo corpus,
+# a PersistentVolumeClaim `<release>-demo` and a Job that fills it once, from the demo image, with the demo corpus,
 # recordings and films the local stack uses (`scripts/seed_demo_corpus.py`: a directory catalog at `lakehouse/` holding
 # `demo$corpus`, `demo$recordings` and `demo$films`, beside `archive/` and `loose/`). A source in `sources` reads it:
 # `{kind: namespace, impl: dir, claim: <release>-demo, path: lakehouse, annotatable: true, readers: ...}`, which every service mounts
@@ -149,7 +149,8 @@ demo:
   # DEVELOPMENT ONLY: the same demo datasets loaded into the release's rask lakehouse (the `rask` source), through its
   # catalog's doors, by a Job (`templates/demo-lakehouse.yaml`, `scripts/load_demo_lakehouse.py`) that runs as its own
   # pod: each dataset a namespace under `namespace`, unstamped (a person describes it in the app). Every run writes only
-  # what the lakehouse lacks, and a change to the Job's pod template (its image among it) runs it again. Independent of
+  # what the lakehouse lacks, or holds from an earlier version of its definition, and a change to the Job's pod template
+  # (its image among it) runs it again. Independent of
   # `demo.enabled`. It presents its pod's projected ServiceAccount token (`<release>-demo-load`, for
   # `auth.lakehouse.identity.audience`), and the lakehouse grants that account what it may do (`writer` on the
   # warehouse, which its administrator declares; docs/DEPLOY.md § What the workbench needs from a lakehouse).

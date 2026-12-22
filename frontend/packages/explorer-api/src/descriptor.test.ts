@@ -148,6 +148,24 @@ describe('DatasetView — transcripts corpus', () => {
 		]);
 	});
 
+	it('says of an item what neither its title nor the length beside it says already', () => {
+		const { display } = TRANSCRIPTS.declared;
+		const timed = view({
+			...TRANSCRIPTS,
+			declared: {
+				...TRANSCRIPTS.declared,
+				display: {
+					...display,
+					metadata: [...display.metadata, { field: 'duration', label: 'Seconds' }],
+				},
+			},
+		});
+		const row = { title_name: 'N', ref_code: 'R1', duration: 13.2225625 } as Row;
+		expect(timed.facts(row, true).map((fact) => fact.label)).toEqual(['Ref']);
+		// Where no clock stands beside the item, its length is said here or nowhere.
+		expect(timed.facts(row, false).map((fact) => fact.label)).toEqual(['Ref', 'Seconds']);
+	});
+
 	it('derives search modes from declared bindings', () => {
 		expect(v.searchModes).toEqual([
 			'fts',

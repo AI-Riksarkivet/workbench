@@ -1041,7 +1041,7 @@ const SEEDED = new Map(
 		return [seededKey(path, new URLSearchParams(query)), answer] as const;
 	}),
 );
-/** The demo's recording and film the canvas specs label: their media, served by the signed link as the viewer serves
+/** The recording and the film the canvas specs label: their media, served by the signed link as the viewer serves
  *  it. The film is its recorded WebM; the recording a WAV of tones of its own six seconds (the recording records the
  *  waveform the viewer decodes, `/peaks`, not the recording's bytes). */
 const TIMED_MEDIA: Record<string, () => { body: Uint8Array; type: string }> = {

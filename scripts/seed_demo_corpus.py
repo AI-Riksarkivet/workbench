@@ -23,11 +23,10 @@ The three stamped datasets, in one warehouse:
   endpoint's scorer (every fourth page of a volume unscored) and an embedding per page. It also holds one large page
   that the lakehouse's copy of the corpus does not: a 20000 x 14000 chart, wider than a GPU draws in one texture
   (:data:`LARGE_SHEET`). A step of this seeder's own adds it (:func:`add_large_sheet`), because the lakehouse loader
-  writes each table once and never appends, so a page added to its definition could never reach a lakehouse already
-  loaded.
-- ``<warehouse>$recordings``: audio. Three short WAV recordings synthesized here, each a few seconds of two alternating
-  voices, cut into timed segments with an FTS index, word alignments (the transcript window) and speaker turns (the
-  speakers timeline).
+  never adds a row to a table it wrote, so a page added to its definition could never reach a lakehouse already loaded.
+- ``<warehouse>$recordings``: audio. Three short recordings of two people taking turns, said in Swedish by a synthetic
+  voice (`scripts/demo_recordings`, whose README says how they were made), each turn a timed segment, with an FTS index,
+  the moment each word is said (the transcript window) and speaker turns (the speakers timeline).
 
 - ``<warehouse>$films``: video. Two short films synthesized here, each a few seconds of a shape moving across a plain
   ground (an object to follow through keyframes) with a tone that swells and fades as its sound, encoded as WebM (VP8 and
@@ -37,8 +36,9 @@ The three stamped datasets, in one warehouse:
 broken while being "correct". So: several documents, several rows each, distinct prose per row, and an FTS index, so a
 query for a common word returns MANY hits across MANY documents.
 
-This is a DEV FIXTURE, not production data. Every image and sound is made here rather than shipped as a binary, so the
-fixture stays reviewable in a diff.
+This is a DEV FIXTURE, not production data. Every image and film is made here rather than shipped as a binary, so the
+fixture stays reviewable in a diff. Speech is not made in a few lines, so the recordings' sound is kept beside this file,
+with a list of its words that a diff can show.
 
     uv run python scripts/seed_demo_corpus.py [--once] <root>
 
@@ -64,12 +64,11 @@ import math
 import os
 import random
 import re
-import struct
 import sys
-import wave
 from collections.abc import Callable, Generator, Mapping, Sequence
 from fractions import Fraction
 from functools import cache, partial
+from pathlib import Path
 from typing import Any
 
 import av
@@ -102,13 +101,18 @@ from workbench.stand_in_vectors import hash_vector
 class DemoDataset(BaseModel):
     """One demo dataset as both its writers write it: its tables (in the order they are written), the table whose
     ``text`` column carries the full-text index, and the descriptor the local seed stamps on that table (the lakehouse
-    loader stamps none: a person describes the dataset there)."""
+    loader stamps none: a person describes the dataset there).
+
+    ``version`` goes up when the rows of a definition change that a writer has written somewhere: each writer then brings
+    the tables it wrote to it, their rows told apart by ``keys``, each table's own columns (:func:`renew_table`)."""
 
     model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
 
     tables: dict[str, pa.Table]
     text_table: str
     declared: Declared
+    version: int = 1
+    keys: dict[str, list[str]] = Field(default_factory=dict)
 
 
 #: The warehouse the fixture is written in when the command line names none.
@@ -210,41 +214,47 @@ RELATIONSHIPS: list[tuple[str, str, str, str]] = [
     ("Sjöfart", "Hamnen", "PASSES_THROUGH", "passes through"),
 ]
 
-#: The audio fixture: three recordings, each a few segments of two speakers taking turns. Each segment is one turn, so
-#: the transcript window and the speakers timeline agree on who spoke when.
-RECORDINGS_FIXTURE: list[dict] = [
-    {
-        "doc_id": "c41f0e2a9b7d3e15",
-        "title": "Intervju om hamnen 1952",
-        "segments": [
-            ("A", "Berätta om hamnen och tullen när ni började arbeta där."),
-            ("B", "Hamnen var full av fartyg som lastade salt och järn varje sommar."),
-            ("A", "Och protokollen från tullen, var förvarades de?"),
-        ],
-    },
-    {
-        "doc_id": "d82e6b1c4a0f9e73",
-        "title": "Minnen från tinget 1961",
-        "segments": [
-            ("B", "På tinget avkunnade nämnden dom i tvisten om fiskevattnet."),
-            ("A", "Var det många vittnen som hördes i målet?"),
-            ("B", "Fyra vittnen, och registret finns kvar i arkivet."),
-        ],
-    },
-    {
-        "doc_id": "e6a3d9f20c5b1847",
-        "title": "Samtal om arkivet 1974",
-        "segments": [
-            ("A", "Arkivet tog emot handlingarna från landskapet samma år."),
-            ("B", "Jordeböckerna och skattelängderna kom i flera omgångar."),
-        ],
-    },
-]
-
-#: Each speaker's voice: a fundamental and its overtones' weights, so the two are told apart by ear.
-VOICES: dict[str, tuple[float, tuple[float, ...]]] = {"A": (196.0, (1.0, 0.5, 0.25)), "B": (294.0, (1.0, 0.35, 0.15))}
+#: How many samples a second the recordings hold.
 SAMPLE_RATE = 16_000
-SEGMENT_SECONDS = 2.0
+
+
+class SpokenTurn(BaseModel):
+    """One turn of a recording: who speaks, the samples it lies between, and each word with the samples it is said
+    between."""
+
+    speaker: str
+    start: int
+    end: int
+    words: list[tuple[str, int, int]]
+
+    @property
+    def text(self) -> str:
+        return " ".join(word for word, _, _ in self.words)
+
+
+class Recording(BaseModel):
+    """A recording as its tables are made of it: its sound with its type, how many samples it holds
+    (:data:`SAMPLE_RATE` a second), and who says what when. Each turn is a segment, so the transcript window and the
+    speakers timeline agree on who spoke when."""
+
+    doc_id: str
+    title: str
+    sound: bytes
+    mime: str
+    samples: int
+    turns: list[SpokenTurn]
+
+
+#: The demo's recordings: each one's sound, and who says each word when (`recordings.json`).
+SPOKEN = Path(__file__).with_name("demo_recordings")
+#: The version of the recordings' definition (:class:`DemoDataset`). The first held a steady tone in place of each voice.
+RECORDINGS_VERSION = 2
+
+
+def spoken_recordings() -> list[Recording]:
+    """The demo's three recordings of speech, as :data:`SPOKEN` holds them."""
+    listed = json.loads((SPOKEN / "recordings.json").read_text(encoding="utf-8"))
+    return [Recording.model_validate(one | {"sound": (SPOKEN / one["sound"]).read_bytes(), "mime": "audio/flac"}) for one in listed]
 
 
 def page_image(title: str, page_no: int, width: int = 900, height: int = 1200) -> bytes:
@@ -333,37 +343,13 @@ def _atlas_xy(doc_index: int, page_no: int) -> tuple[float, float]:
     return (math.cos(theta) + jitter_x, math.sin(theta) + jitter_y)
 
 
-def speech(turns: Sequence[str]) -> bytes:
-    """A mono 16-bit WAV of ``turns``, one :data:`SEGMENT_SECONDS` turn per speaker named: each turn a voice's tone,
-    pulsed at a syllable's pace and faded at both ends so turns do not click."""
-    frames = bytearray()
-    per_turn = int(SAMPLE_RATE * SEGMENT_SECONDS)
-    for speaker in turns:
-        fundamental, overtones = VOICES[speaker]
-        norm = sum(overtones)
-        for i in range(per_turn):
-            t = i / SAMPLE_RATE
-            tone = sum(weight * math.sin(2 * math.pi * fundamental * (n + 1) * t) for n, weight in enumerate(overtones)) / norm
-            syllables = 0.55 + 0.45 * math.sin(2 * math.pi * 4.0 * t) ** 2
-            fade = min(1.0, i / 800, (per_turn - i) / 800)
-            frames += struct.pack("<h", int(12_000 * tone * syllables * fade))
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as out:
-        out.setnchannels(1)
-        out.setsampwidth(2)
-        out.setframerate(SAMPLE_RATE)
-        out.writeframes(bytes(frames))
-    return buf.getvalue()
-
-
-def _alignments(text: str, start: float, end: float) -> str:
-    """One segment's word alignments as the transcript window reads them: the words spread evenly over the segment, each
-    after the first carrying its leading space, as a speech recognizer's word tokens do (the window renders them as
-    written)."""
-    words = text.split()
-    step = (end - start) / len(words)
-    timed = [{"text": w if i == 0 else f" {w}", "start": round(start + i * step, 3), "end": round(start + (i + 1) * step, 3)} for i, w in enumerate(words)]
-    return json.dumps([{"start": start, "end": end, "text": text, "words": timed}], ensure_ascii=False)
+def _alignments(turn: SpokenTurn) -> str:
+    """One turn's word alignments as the transcript window reads them: each word after the first carries its leading
+    space, as a speech recognizer's word tokens do (the window renders them as written)."""
+    words = [
+        {"text": word if i == 0 else f" {word}", "start": start / SAMPLE_RATE, "end": end / SAMPLE_RATE} for i, (word, start, end) in enumerate(turn.words)
+    ]
+    return json.dumps([{"start": turn.start / SAMPLE_RATE, "end": turn.end / SAMPLE_RATE, "text": turn.text, "words": words}], ensure_ascii=False)
 
 
 def fresh_table(client: LanceNamespace, table_id: list[str], data: pa.Table, storage_options: dict[str, str] | None = None) -> lance.LanceDataset:
@@ -388,6 +374,22 @@ def fresh_table(client: LanceNamespace, table_id: list[str], data: pa.Table, sto
         enable_stable_row_ids=True,
         storage_options=storage_options,
     )
+
+
+def indexes_cover(table: lance.LanceDataset) -> bool:
+    """Whether every index of ``table`` covers every row: a run cut short between a write and
+    ``optimize.optimize_indices`` leaves them behind it, and a search then scans what they lack."""
+    return not any(table.stats.index_stats(index.name)["num_unindexed_rows"] for index in table.describe_indices())
+
+
+def renew_table(client: LanceNamespace, table_id: list[str], data: pa.Table, keys: list[str]) -> None:
+    """Bring each row of the table at ``table_id`` to ``data``'s row of the same ``keys``, in one commit, and its indexes
+    over the rows it wrote: Lance's bulk update (`lance_docs/lance/guide/read_and_write.md` § Bulk Update). A row keeps
+    its row id, the table its metadata, and an earlier version reads as it was, its media included (measured 2026-12-22
+    on pylance 15.0.0, a blob column among the rows updated)."""
+    table = lance.dataset(namespace_client=client, table_id=table_id)
+    table.merge_insert(keys).when_matched_update_all().execute(data)
+    table.optimize.optimize_indices()
 
 
 def ensure_namespace(client: LanceNamespace, namespace: list[str]) -> None:
@@ -1058,29 +1060,29 @@ def _synthetic_graph_present(client: LanceNamespace, namespace: list[str]) -> bo
     return True
 
 
-def recordings_dataset() -> DemoDataset:
-    """The audio dataset: ``segments`` (one timed row per turn), ``recordings`` (one row per recording, its WAV),
-    ``turns`` (the speaker turns) and the descriptor."""
+def recordings_dataset(recordings: Sequence[Recording]) -> DemoDataset:
+    """The audio dataset of ``recordings``: ``segments`` (one timed row per turn), ``recordings`` (one row per recording,
+    its sound), ``turns`` (the speaker turns) and the descriptor."""
     segments: list[dict] = []
     turns: list[dict] = []
-    for recording in RECORDINGS_FIXTURE:
-        for index, (speaker, text) in enumerate(recording["segments"]):
-            start, end = index * SEGMENT_SECONDS, (index + 1) * SEGMENT_SECONDS
+    for recording in recordings:
+        for index, turn in enumerate(recording.turns):
+            start, end = turn.start / SAMPLE_RATE, turn.end / SAMPLE_RATE
             segments.append(
                 {
-                    "doc_id": recording["doc_id"],
+                    "doc_id": recording.doc_id,
                     "speech_id": 0,
                     "chunk_id": index,
                     "start": start,
                     "end": end,
-                    "speaker": speaker,
-                    "text": text,
-                    "title": recording["title"],
-                    "alignments": _alignments(text, start, end),
+                    "speaker": turn.speaker,
+                    "text": turn.text,
+                    "title": recording.title,
+                    "alignments": _alignments(turn),
                 }
             )
             # The turns table's columns are the diarization capability's contract (`viewer.api.v1.endpoints.diarization`).
-            turns.append({"doc_id": recording["doc_id"], "turn_id": index, "speaker_label": f"Speaker {speaker}", "start": start, "end": end})
+            turns.append({"doc_id": recording.doc_id, "turn_id": index, "speaker_label": f"Speaker {turn.speaker}", "start": start, "end": end})
     segment_schema = pa.schema(
         [
             pa.field("doc_id", pa.utf8()),
@@ -1111,19 +1113,19 @@ def recordings_dataset() -> DemoDataset:
             lance.blob_field("audio"),
             pa.field("mime", pa.utf8()),
             # What one sample lasts, ``sample_num / sample_den`` seconds: the time base a label's sample numbers count in
-            # (`workbench.lancekit.descriptor.TimeBaseColumns`), as the writer that made the WAV knows it.
+            # (`workbench.lancekit.descriptor.TimeBaseColumns`), as the writer that made the sound knows it.
             pa.field(TIME_BASES[RECORDINGS].columns.num, pa.int32()),
             pa.field(TIME_BASES[RECORDINGS].columns.den, pa.int32()),
         ]
     )
-    recordings = {
-        "doc_id": [r["doc_id"] for r in RECORDINGS_FIXTURE],
-        "title": [r["title"] for r in RECORDINGS_FIXTURE],
-        "duration": [len(r["segments"]) * SEGMENT_SECONDS for r in RECORDINGS_FIXTURE],
-        "audio": lance.blob_array([speech([speaker for speaker, _ in r["segments"]]) for r in RECORDINGS_FIXTURE]),
-        "mime": ["audio/wav"] * len(RECORDINGS_FIXTURE),
-        TIME_BASES[RECORDINGS].columns.num: [TIME_BASES[RECORDINGS].num] * len(RECORDINGS_FIXTURE),
-        TIME_BASES[RECORDINGS].columns.den: [TIME_BASES[RECORDINGS].den] * len(RECORDINGS_FIXTURE),
+    documents = {
+        "doc_id": [r.doc_id for r in recordings],
+        "title": [r.title for r in recordings],
+        "duration": [r.samples / SAMPLE_RATE for r in recordings],
+        "audio": lance.blob_array([r.sound for r in recordings]),
+        "mime": [r.mime for r in recordings],
+        TIME_BASES[RECORDINGS].columns.num: [TIME_BASES[RECORDINGS].num] * len(recordings),
+        TIME_BASES[RECORDINGS].columns.den: [TIME_BASES[RECORDINGS].den] * len(recordings),
     }
 
     declared = Declared.model_validate(
@@ -1153,10 +1155,12 @@ def recordings_dataset() -> DemoDataset:
         tables={
             "segments": pa.Table.from_pylist(segments, schema=segment_schema),
             "turns": pa.Table.from_pylist(turns, schema=turn_schema),
-            "recordings": pa.table(recordings, schema=recording_schema),
+            "recordings": pa.table(documents, schema=recording_schema),
         },
         text_table="segments",
         declared=declared,
+        version=RECORDINGS_VERSION,
+        keys={"segments": ["doc_id", "speech_id", "chunk_id"], "turns": ["doc_id", "turn_id"], "recordings": ["doc_id"]},
     )
 
 
@@ -1316,7 +1320,7 @@ def letters_dataset() -> DemoDataset:
 #: (unstamped, `scripts/load_demo_lakehouse.py`).
 DATASETS: dict[str, Callable[[], DemoDataset]] = {
     PAGES: pages_dataset,
-    RECORDINGS: recordings_dataset,
+    RECORDINGS: lambda: recordings_dataset(spoken_recordings()),
     FILMS: films_dataset,
     LETTERS: letters_dataset,
 }
@@ -1521,9 +1525,10 @@ def main() -> None:
 
     With ``--once`` (the chart's demo Job, `chart/templates/demo.yaml`), each dataset a completed seed already wrote (its
     marker under ``<root>/.seeded.d``) is left as it is and every other is written, so a release installed or upgraded from
-    git converges: it adds a dataset this seeder learned since, and never rewrites data a person's annotations refer to. A
-    dataset whose seed was cut short (no marker) is written again from nothing, which every table's drop-and-create makes
-    safe. Without ``--once`` every table is rewritten, as the local stack wants on each start."""
+    git converges: it adds a dataset this seeder learned since, and changes one that is there only in place, by a step of
+    its own, so every item a person's annotations name is still there. A dataset whose seed was cut short (no marker) is
+    written again from nothing, which every table's drop-and-create makes safe. Without ``--once`` every table is
+    rewritten, as the local stack wants on each start."""
     args = sys.argv[1:]
     once = args[:1] == ["--once"]
     if once:
@@ -1543,6 +1548,8 @@ def main() -> None:
         PAGE_SAMPLING_MARKER: partial(_seed_page_sampling, client, [DEFAULT_WAREHOUSE, PAGES]),
         PAGE_VECTORS_MARKER: partial(_seed_page_query_vectors, client, [DEFAULT_WAREHOUSE, PAGES]),
         TIME_BASES_MARKER: partial(_seed_time_bases, client, DEFAULT_WAREHOUSE),
+        # After the time bases, so the recordings hold every column of their definition.
+        SPEECH_MARKER: partial(_seed_speech, client, [DEFAULT_WAREHOUSE, RECORDINGS]),
         # After the corpus's columns, so the sheet's page carries every column the table holds.
         LARGE_SHEET_MARKER: partial(_seed_large_sheet, client, [DEFAULT_WAREHOUSE, PAGES]),
         GRAPH_MARKER: partial(_seed_synthetic_graph, client, [DEFAULT_WAREHOUSE, PAGES]),
@@ -1604,7 +1611,7 @@ def _large_sheet_missing(client: LanceNamespace, namespace: list[str]) -> list[s
     doc = eq("doc_id", LARGE_SHEET["doc_id"])
     missing: list[str] = []
     chunks = lance.dataset(namespace_client=client, table_id=[*namespace, "chunks"])
-    if chunks.count_rows(filter=doc) == 0 or any(chunks.stats.index_stats(index.name)["num_unindexed_rows"] for index in chunks.describe_indices()):
+    if chunks.count_rows(filter=doc) == 0 or not indexes_cover(chunks):
         missing.append("chunks")
     missing.extend(
         table for table in ("documents", "kg_chunks") if lance.dataset(namespace_client=client, table_id=[*namespace, table]).count_rows(filter=doc) == 0
@@ -1716,6 +1723,31 @@ def add_time_bases(client: LanceNamespace, warehouse: str) -> list[str]:
 def _seed_time_bases(client: LanceNamespace, warehouse: str) -> str:
     wrote = add_time_bases(client, warehouse)
     return f"lakehouse time bases ({'added to ' + ', '.join(wrote) if wrote else 'already there'})"
+
+
+#: The marker of the recordings' speech, a step of its own after their dataset's; the definition's version names it.
+SPEECH_MARKER = f"lakehouse-{RECORDINGS}-v{RECORDINGS_VERSION}"
+
+
+def add_speech(client: LanceNamespace, namespace: list[str]) -> list[str]:
+    """Give the recordings under ``namespace`` the voices of their definition, and each segment and turn the moments they
+    are said at, where a table does not have them or an index is behind its rows. The tables it wrote to."""
+    dataset = DATASETS[RECORDINGS]()
+    wrote: list[str] = []
+    for name, data in dataset.tables.items():
+        told = [field.name for field in data.schema if not isinstance(field.type, pa.BaseExtensionType)]
+        order = [(key, "ascending") for key in dataset.keys[name]]
+        table = lance.dataset(namespace_client=client, table_id=[*namespace, name])
+        held = table.to_table(columns=told).sort_by(order)
+        if not (held.equals(data.select(told).sort_by(order)) and indexes_cover(table)):
+            renew_table(client, [*namespace, name], data, dataset.keys[name])
+            wrote.append(name)
+    return wrote
+
+
+def _seed_speech(client: LanceNamespace, namespace: list[str]) -> str:
+    wrote = add_speech(client, namespace)
+    return f"lakehouse {CATALOG_DELIMITER.join(namespace)} speech ({'written to ' + ', '.join(wrote) if wrote else 'already there'})"
 
 
 #: The marker of the text indexes that find phrases, a step of its own after their datasets'.

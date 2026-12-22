@@ -270,25 +270,29 @@ Beside rask's tables, the development release reads demo data of its own, so the
 lakehouse holds: the corpus, recordings and films `make local` seeds (`demo~demo$corpus`, `demo~demo$recordings`,
 `demo~demo$films`), as the source `demo` (`kind: namespace`, a directory catalog). `demo.enabled` renders a
 PersistentVolumeClaim `workbench-demo` (k3s's default `local-path` class, 1Gi) and a Job `workbench-demo-seed-<digest>`
-that runs `scripts/seed_demo_corpus.py --once` from the media image into it; the viewer, search and the annotator mount
+that runs `scripts/seed_demo_corpus.py --once` from the demo image into it; the viewer, search and the annotator mount
 the claim read-only, and only the Job mounts it writable. The Job is a plain object of the release, named by the digest
 of its whole rendered pod template (which a Job cannot change in place), so an upgrade that changes nothing in it leaves
 it as it is, and one that changes anything starts a new Job that writes only the demo datasets the volume lacks (each
-written dataset has its marker under `.seeded.d/` on the volume) and leaves every other as it is. The claim carries
+written dataset has its marker under `.seeded.d/` on the volume) and changes one it holds only in place, by a step of the
+seeder's own with a marker of its own, so every item a person's work names is still there. The claim carries
 `helm.sh/resource-policy: keep`: an uninstall leaves the data, a reinstall from git adopts it, and only deleting the
 claim (or `make undeploy-dev`, which deletes the namespace) seeds again. The corpus holds one large picture beside its
 volumes, the 20000 × 14000 chart "Karta af Hamnen och Farleden 1705", wider than the GPU draws in one texture, which the
 image stage shows smaller with its note "Shown at … of 20000 × 14000 pixels"; a step of the seeder's own adds it (its
 marker `lakehouse-corpus-large-sheet`), so a volume seeded before it gains it in place, and the lakehouse's demo
-namespace does not hold it. Its knowledge graph is a synthetic one, big enough to judge the Graph panel by: 3,000
-entities of seven types (every name made up from syllables, from one fixed seed), 4,968 relationships in communities
-around a few hubs with long chains and 24 isolated entities, and 7,901 mentions over the corpus's pages. A step of the
-seeder's own writes it too (its marker `lakehouse-corpus-graph-v<n>`, the generator's version, so a new version is
-written into a volume holding an earlier one), replacing the graph's entities, relationships and mentions and leaving
-every table an item is sent from as it is; the lakehouse's demo namespace holds the definition's ten-entity graph. Its readers are four of the dev Dex's demo
-people (alice, bob, carol and dave, as `dex~<user id>`), granted `reader` on `source:demo` by the model writer; erin is
-left out on purpose, so a signed-in person who is not a reader is refused the demo's list entry, its rows, its signed
-links and its search, and that refusal can be read back on the cluster.
+namespace does not hold it. The recordings are Swedish speech (`scripts/demo_recordings/README.md` says how it was
+made); a volume, or a lakehouse, that holds the steady tones they once were gains the speech in place (the seeder's
+marker `lakehouse-recordings-v2`), its rows keeping their ids: regions drawn on the tones then lie over other sound. The
+corpus's knowledge graph is a synthetic one, big enough to judge the Graph panel by: 3,000 entities of seven types
+(every name made up from syllables, from one fixed seed), 4,968 relationships in communities around a few hubs with long
+chains and 24 isolated entities, and 7,901 mentions over the corpus's pages. A step of the seeder's own writes it too
+(its marker `lakehouse-corpus-graph-v<n>`, the generator's version, so a new version is written into a volume holding an
+earlier one), replacing the graph's entities, relationships and mentions and leaving every table an item is sent from as
+it is; the lakehouse's demo namespace holds the definition's ten-entity graph. Its readers are four of the dev Dex's
+demo people (alice, bob, carol and dave, as `dex~<user id>`), granted `reader` on `source:demo` by the model writer;
+erin is left out on purpose, so a signed-in person who is not a reader is refused the demo's list entry, its rows, its
+signed links and its search, and that refusal can be read back on the cluster.
 
 The demo source is read-only, as every source but a rask lakehouse is, and marked `annotatable: true`, so its items are
 sent to a project, labelled and reviewed: each records the table it was read from and the version the sender saw, and
@@ -302,7 +306,7 @@ The same four demo datasets (the page corpus, the recordings, the films and the 
 be described, sampled, assisted and judged end to end: `lake~workbench-demo$demo$corpus`, `$recordings`, `$films` and
 `$letters`, each a namespace of the demo's warehouse `workbench-demo` (§ What the workbench needs from a lakehouse). `demo.lakehouse.enabled` renders a Job
 `workbench-demo-load-<digest>` (named as the seed's is, by its whole pod template) that runs
-`python -m scripts.load_demo_lakehouse` from the media image as its own pod: it presents its ServiceAccount's projected
+`python -m scripts.load_demo_lakehouse` from the demo image as its own pod: it presents its ServiceAccount's projected
 token for the lakehouse's audience (`workbench-demo-load`, `auth.lakehouse.identity`), read from its file at every
 call, and writes through the catalog's doors: each namespace,
 each table through `CreateTable` (its rows as one Arrow IPC body, written and committed by the catalog in that one
@@ -311,20 +315,23 @@ opened through the namespace and committed at `version/create`; the catalog's ow
 each carries the loader's own mark (`workbench.demo_loader` in its schema metadata), by which it tells its tables from
 anyone else's. A person who may write a dataset's tables describes it in the app.
 
-Every run converges: a table's state is read from `DescribeTable` with `check_declared` (absent, declared and holding
-no version, or holding versions), a namespace or table the lakehouse holds is kept, a missing one is created, a
-full-text index that is missing or keeps no word positions (which finding a phrase needs) is built, and a second run
-writes nothing. A table declared and holding no version (a create stopped between its
-declare and its write, which rask's own create door can leave, as a stock writer can) is filled: `CreateTable` writes its
-first version into the declaration, as rask's create door does for any declared table. It holds no data, so nothing is
-overwritten, and every demo table lives in the namespace the loader creates. A table that holds versions and that the
-loader did not create, or that has since changed (its column names and types, or its row count), is never overwritten,
-dropped, appended to or indexed; a table whose handling raises is named with what it raised. Either way the run writes everything else, names that table, and fails, so the Job
-shows the lakehouse did not converge, and `make dev-release` (which waits for the Job) fails with it; dropping the table
-at the catalog's drop door and running the Job again (any change to its pod template, or deleting the completed Job
-before the next `make dev-release`) loads it again. The Job runs one pod at a time, a retry only once the failed pod has
-ended (`podReplacementPolicy: Failed`), and two runs at once (an upgrade's Job beside an old one still ending) still
-write each table once: the catalog refuses a create of a table that exists, and the refused run reads back the other's.
+Every run converges: a table's state is read from `DescribeTable` with `check_declared` (absent, declared and holding no
+version, or holding versions), a namespace or table the lakehouse holds is kept, a missing one is created, a table the
+loader wrote from an earlier version of its definition (which its mark names) has its rows brought to this one's in
+place, over a value someone changed in them since (the table's version before still holds it), a dataset's tables
+together or, while one of them is not as the loader wrote it, none, a full-text index that is missing or keeps no word
+positions (which finding a phrase needs) is built, and a second run writes nothing. A table declared and holding no
+version (a create stopped between its declare and its write, which rask's own create door can leave, as a stock writer
+can) is filled: `CreateTable` writes its first version into the declaration, as rask's create door does for any declared
+table. It holds no data, so nothing is overwritten, and every demo table lives in the namespace the loader creates. A
+table that holds versions and that the loader did not create, or that has since changed (its column names and types, or
+its row count), is never overwritten, dropped, appended to or indexed; a table whose handling raises is named with what
+it raised. Either way the run writes everything else, names that table, and fails, so the Job shows the lakehouse did
+not converge, and `make dev-release` (which waits for the Job) fails with it; dropping the table at the catalog's drop
+door and running the Job again (any change to its pod template, or deleting the completed Job before the next `make
+dev-release`) loads it again. The Job runs one pod at a time, a retry only once the failed pod has ended
+(`podReplacementPolicy: Failed`), and two runs at once (an upgrade's Job beside an old one still ending) still write
+each table once: the catalog refuses a create of a table that exists, and the refused run reads back the other's.
 
 The loader's warehouse and its `writer` there are the lakehouse's to hold, asked in `deploy/lakehouse-tenant.yaml` and
 made once the estate's administrator has applied it (§ What the workbench needs from a lakehouse); the Job runs as soon

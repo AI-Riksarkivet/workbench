@@ -4,10 +4,13 @@ The app's Playwright suite runs against mock services (`frontend/app/e2e/mock-se
 its author believed the viewer answers. For the set-ups a person draws on the demo's plain tables (the field survey's
 observations and the bare scans table, `scripts/seed_demo_corpus.py`), the mock serves instead the viewer's own answers,
 recorded here: the dataset's facts, its first page of rows, the profile, each set-up's drawn view and its check, and the
-rows of every node drawn. For the labeling canvas over a recording and a video, the demo's stamped recordings and films
-(`seed`): one recording's and one film's descriptor, parts (their manifest and each chunk it lists), waveform (`viewer.services.waveform`), the recording's spectrogram (`viewer.services.spectrogram`) and the film's own WebM
-bytes, as the signed link serves them (`{"bytes": <base64>}`), so the canvas decodes and draws a real video. `scripts/record_derived_answers.py` writes them to :data:`RECORDING`, and the viewer's suite
-holds that file to what the viewer answers now, so the browser draws what the server sends.
+rows of every node drawn. For the labeling canvas over a recording and a video, the demo's stamped films and its
+recordings in tones (`tests.tones`, six seconds a test knows every sample of): one recording's and one film's
+descriptor, parts (their manifest and each chunk it lists), waveform (`viewer.services.waveform`), the recording's
+spectrogram (`viewer.services.spectrogram`) and the film's own WebM bytes, as the signed link serves them
+(`{"bytes": <base64>}`), so the canvas decodes and draws a real video. `scripts/record_derived_answers.py` writes them to
+:data:`RECORDING`, and the viewer's suite holds that file to what the viewer answers now, so the browser draws what the
+server sends.
 
 A version is named by its commit time too, which every seed writes anew, so each is recorded as :data:`COMMITTED`.
 
@@ -26,10 +29,22 @@ from urllib.parse import quote, urlencode
 import lance_namespace
 import lancedb
 
-from scripts.seed_demo_corpus import ARCHIVE_NAMESPACE, OBSERVATIONS, SCANS, seed, seed_archive, seed_loose
+from scripts.seed_demo_corpus import (
+    ARCHIVE_NAMESPACE,
+    OBSERVATIONS,
+    RECORDINGS,
+    SCANS,
+    recordings_dataset,
+    seed,
+    seed_archive,
+    seed_dataset,
+    seed_loose,
+    spoken_recordings,
+)
 from tests.arrow_answer import streams
 from tests.derive_service import viewer_and_derive
 from tests.identity import ServiceAccountIssuer
+from tests.tones import toned
 
 
 #: Where the recording lives: beside the mock that serves it.
@@ -43,7 +58,7 @@ COMMITTED = "2026-12-21T09:00:00.000001Z"
 SURVEY = f"seeded~{'$'.join(ARCHIVE_NAMESPACE)}"
 LOOSE = "loose~"
 
-#: The demo's recording and film the canvas specs label, by dataset and document.
+#: The recording and the film the canvas specs label, by dataset and document.
 TIMED: tuple[tuple[str, str], ...] = (("lake~demo$recordings", "c41f0e2a9b7d3e15"), ("lake~demo$films", "f1a07c3e9d2b4e68"))
 
 #: The set-ups the browser suite draws: what the forms suggest on each table, as the person confirms them.
@@ -90,7 +105,9 @@ def record(root: Path, store: Mapping[str, str], cluster: ServiceAccountIssuer) 
     seed_archive(str(root / "archive"))
     scans = seed_loose(str(root / "loose"))
     lakehouse = {"root": str(root / "lake")}
-    seed(lance_namespace.connect("dir", lakehouse), lancedb.connect_namespace("dir", lakehouse), "demo")
+    catalog, connection = lance_namespace.connect("dir", lakehouse), lancedb.connect_namespace("dir", lakehouse)
+    seed(catalog, connection, "demo")
+    seed_dataset(catalog, connection, ["demo", RECORDINGS], recordings_dataset([toned(one) for one in spoken_recordings()]))
     settings = {
         **store,
         "WORKBENCH_SOURCES": [

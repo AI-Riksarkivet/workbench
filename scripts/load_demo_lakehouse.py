@@ -3,44 +3,49 @@
     python -m scripts.load_demo_lakehouse --catalog <the catalog's REST door> --namespace <warehouse>$<namespace> \\
         --token-file <the pod's projected ServiceAccount token for the lakehouse's audience>
 
-The chart's development Job runs it (`chart/templates/demo-lakehouse.yaml`, `demo.lakehouse`), from the media image,
+The chart's development Job runs it (`chart/templates/demo-lakehouse.yaml`, `demo.lakehouse`), from the demo image,
 which carries this file and the definitions it loads. It writes the demo datasets `scripts/seed_demo_corpus.py`'s
 `DATASETS` defines (the page corpus, the recordings, the films and the letters), each a namespace of its own under
 ``--namespace`` (``workbench-demo$demo$corpus``, ...), with those definitions' tables, columns, rows and blobs, the page
 corpus's score column and embedding among them, and each dataset's full-text index on its row table's ``text``. The
 local seed writes more than those definitions: its page corpus also holds the large sheet and the query vectors, added
-by steps of its own, which this loader does not write, since it writes each table once and never appends to it; and a
+by steps of its own, which this loader does not write, since it never adds a row or a column to a table; and a
 synthetic knowledge graph in place of the definition's ten entities, which this loader does not write either, since it
 leaves and names any table that is not as its definition writes it, and the lakehouse's graph tables were loaded with the
-ten. Each write goes through one of the doors
-`docs/rask/WRITE-GOVERNANCE.md` names for a client: a namespace through
+ten. Each write goes through one of the doors `docs/rask/WRITE-GOVERNANCE.md` names for a client: a namespace through
 `CreateNamespace`, a table through `CreateTable` (its rows as one Arrow IPC body, which the catalog writes and commits
-in that one request, at file format 2.2 with stable row ids), and an index through pylance's ``create_scalar_index`` on
-the table opened through the namespace (built on this compute and committed through ``version/create``: the catalog's
-own index doors answer 406). A table is created through `CreateTable`, the first door that page names, rather than
-pylance's ``write_dataset`` (``DeclareTable``, the vended credential, ``version/create``): one request carries the
-table's rows and its mark, and leaves the catalog to write and commit them.
+in that one request, at file format 2.2 with stable row ids), and an index, or the rows of a definition's new version,
+through stock pylance on the table opened through the namespace (written on this compute and committed through
+``version/create``: the catalog's own index doors answer 406). A table is created through `CreateTable`, the first door
+that page names, rather than pylance's ``write_dataset`` (``DeclareTable``, the vended credential, ``version/create``):
+one request carries the table's rows and its mark, and leaves the catalog to write and commit them.
 
 It stamps no descriptor: a person who may write a dataset's tables describes it in the app. No table carries a
 ``lineage.*`` or ``rask.*`` key, which the catalog refuses from a writer. Each table carries one key of its own in its
 schema metadata, :data:`LOADED_BY`, naming which demo table it is, so the loader can tell its own tables from anyone
 else's; it rides the IPC body's schema, so a table holds it from its first version.
 
-**It converges and writes only what is missing.** A table's state is read from `DescribeTable` with ``check_declared``
-(:func:`table_state`): absent, declared and holding no version, or holding versions. An absent table is created. A
-declared table holding no version is filled: `CreateTable` writes its first version into the declaration, as rask's
-create door does for every declared table (its own create declares and then writes, so a catalog stopped between the two
-leaves one, as does a stock writer stopped between its declare and its commit). Filling it overwrites nothing, since it
-holds no data, and every demo table lives in the namespace the loader itself creates. A table of the loader's with no
-full-text index that finds phrases gets one. A table that holds versions and is not as the loader writes it (no mark, other columns,
-another row count; :func:`columns` says what columns must agree on) is never overwritten, dropped, appended to or
-indexed. Every table is judged on its own: one that is left, or whose handling fails, is named on stderr and the run goes
-on with the rest, then exits 1, so the Job says the lakehouse did not converge. A second run over a loaded lakehouse
-writes nothing and exits 0.
+**It converges, and writes only what is missing or out of date.** A table's state is read from `DescribeTable` with
+``check_declared`` (:func:`table_state`): absent, declared and holding no version, or holding versions. An absent table
+is created. A declared table holding no version is filled: `CreateTable` writes its first version into the declaration,
+as rask's create door does for every declared table (its own create declares and then writes, so a catalog stopped
+between the two leaves one, as does a stock writer stopped between its declare and its commit). Filling it overwrites
+nothing, since it holds no data, and every demo table lives in the namespace the loader itself creates. A table of the
+loader's whose mark names another version of its definition has its rows brought to this one's in place, each by its key
+(`scripts.seed_demo_corpus.renew_table`), over a value someone changed in them since, which the table's version before
+still holds, and then its mark: a run cut short between the two writes the same rows again. The tables of one dataset
+are brought to a new version together, since they speak of each other (a segment's moments are those of its recording's
+sound): while one of them is not as the loader wrote it, the others keep the version they have. A table of the loader's
+with no full-text index that finds phrases gets one. A table that holds versions and is not as the loader writes it (no
+mark, other columns, another row count; :func:`columns` says what columns must agree on) is never overwritten, dropped,
+appended to or indexed. A table that is left, or whose handling fails, is named on stderr and the run goes on with the
+rest, then exits 1, so the Job says the lakehouse did not converge. A second run over a loaded lakehouse writes nothing
+and exits 0.
 
 Two runs at once (an upgrade's Job beside a previous one still ending) cannot double-write: `CreateTable` in create mode
 refuses a table that holds a version, a namespace's create one that exists, and Lance's commit one index of two built at
-once, and the run that is refused reads back what the other wrote and judges it as it judges anything already there.
+once, and the run that is refused reads back what the other wrote and judges it as it judges anything already there. Two
+that bring one table to a new version write the same rows.
 
 An index commit whose outcome pylance cannot tell is judged by the table too. When the catalog refuses a stock client's
 ``version/create``, pylance 15.0.0 does not raise the catalog's refusal: it reads the version back, finds none, and
@@ -87,14 +92,14 @@ from lance_namespace import (
 )
 from pydantic import BaseModel, Field
 
-from scripts.seed_demo_corpus import DATASETS, finds_phrases
+from scripts.seed_demo_corpus import DATASETS, DemoDataset, finds_phrases, renew_table
 from workbench.governed.token_exchange import ServiceToken
 from workbench.lancekit.catalog import connect_catalog
 from workbench.naming import CATALOG_DELIMITER
 
 
-#: The schema-metadata key each table the loader creates carries, its value ``<dataset>/<table>``: its own mark, which
-#: no catalog reserves and no reader of the table needs.
+#: The schema-metadata key each table the loader creates carries: its own mark (:func:`mark_of`), which no catalog
+#: reserves and no reader of the table needs.
 LOADED_BY: Final = "workbench.demo_loader"
 #: The column of a dataset's row table its full-text index is on.
 TEXT: Final = "text"
@@ -138,17 +143,25 @@ def load(client: LanceNamespace, namespace: list[str]) -> LoadReport:
         except Exception as exc:  # one dataset's failure is reported, and the others are still loaded
             report.leave(f"failed: {CATALOG_DELIMITER.join([*namespace, name])}: {type(exc).__name__}: {exc}")
             continue
-        for table, data in dataset.tables.items():
+        for table in dataset.tables:
             table_id = [*namespace, name, table]
             try:
-                _converge(client, table_id, f"{name}/{table}", data, indexed=table == dataset.text_table, report=report)
+                _converge(client, table_id, name, table, dataset, report=report)
             except Exception as exc:  # one table's failure is reported, and the others are still loaded
                 report.leave(f"failed: {CATALOG_DELIMITER.join(table_id)}: {type(exc).__name__}: {exc}")
     return report
 
 
-def _converge(client: LanceNamespace, table_id: list[str], mark: str, data: pa.Table, *, indexed: bool, report: LoadReport) -> None:
-    """Bring the table at ``table_id`` to ``data``, marked ``mark``, and its full-text index when ``indexed``."""
+def mark_of(name: str, table: str, version: int) -> str:
+    """The mark of ``table`` of the dataset ``name`` as ``version`` of its definition writes it: ``<name>/<table>``, and
+    from the second on ``@<version>`` after it."""
+    return f"{name}/{table}" if version == 1 else f"{name}/{table}@{version}"
+
+
+def _converge(client: LanceNamespace, table_id: list[str], name: str, table: str, dataset: DemoDataset, *, report: LoadReport) -> None:
+    """Bring the table at ``table_id`` to ``table`` of ``dataset``, the definition ``name``: its rows, its mark, and its
+    full-text index where it is the dataset's text table."""
+    data, mark = dataset.tables[table], mark_of(name, table, dataset.version)
     named = CATALOG_DELIMITER.join(table_id)
     state = table_state(client, table_id)
     if state is not TableState.VERSIONED:
@@ -169,7 +182,16 @@ def _converge(client: LanceNamespace, table_id: list[str], mark: str, data: pa.T
     if (why := _not_as_defined(ds, mark, data)) is not None:
         report.leave(f"left as it is: {named}: {why}")
         return
-    if indexed and not finds_phrases(ds):
+    if _mark(ds) != mark:
+        if others := _left(client, table_id[:-1], name, dataset):
+            together = f"a dataset's tables are brought to version {dataset.version} of their definition together"
+            report.leave(f"left as it is: {named}: {together}, and not all are as the loader wrote them: {', '.join(others)}")
+            return
+        renew_table(client, table_id, data, dataset.keys[table])
+        ds = lance.dataset(namespace_client=client, table_id=table_id)
+        ds.update_schema_metadata({LOADED_BY: mark})
+        report.wrote(f"renewed {named} ({data.num_rows} rows)")
+    if table == dataset.text_table and not finds_phrases(ds):
         try:
             ds.create_scalar_index(TEXT, "INVERTED", with_position=True)
         except CommitConflictError:
@@ -289,16 +311,38 @@ def _is_blob(field: pa.Field) -> bool:
     return getattr(field.type, "extension_name", None) == BLOB_V2 or (field.metadata or {}).get(b"ARROW:extension:name") == BLOB_V2.encode()
 
 
-def _not_as_defined(ds: lance.LanceDataset, mark: str, data: pa.Table) -> str | None:
-    """Why the table ``ds`` is not the loader's table ``mark`` as ``data`` defines it, or ``None`` when it is."""
+def _mark(ds: lance.LanceDataset) -> str | None:
     carried = (ds.schema.metadata or {}).get(LOADED_BY.encode())
-    if carried != mark.encode():
-        return f"the loader did not create it (no {LOADED_BY} mark)" if carried is None else f"its {LOADED_BY} mark names {carried.decode()!r}"
+    return None if carried is None else carried.decode()
+
+
+def _not_as_defined(ds: lance.LanceDataset, mark: str, data: pa.Table) -> str | None:
+    """Why the table ``ds`` is not the loader's table ``mark``, of any version of its definition, with the columns and as
+    many rows as ``data``, or ``None`` when it is."""
+    carried = _mark(ds)
+    if carried is None:
+        return f"the loader did not create it (no {LOADED_BY} mark)"
+    if carried.partition("@")[0] != mark.partition("@")[0]:
+        return f"its {LOADED_BY} mark names {carried!r}"
     if columns(ds.schema) != columns(data.schema):
         return "its columns are not its definition's"
     if (rows := ds.count_rows()) != data.num_rows:
         return f"it holds {rows} rows, and its definition {data.num_rows}"
     return None
+
+
+def _left(client: LanceNamespace, namespace: list[str], name: str, dataset: DemoDataset) -> list[str]:
+    """The tables of ``dataset``, the definition ``name``, that hold a version under ``namespace`` and are not as the
+    loader writes them."""
+    left: list[str] = []
+    for table, data in dataset.tables.items():
+        table_id = [*namespace, table]
+        if table_state(client, table_id) is not TableState.VERSIONED:
+            continue
+        ds = lance.dataset(namespace_client=client, table_id=table_id)
+        if _not_as_defined(ds, mark_of(name, table, dataset.version), data) is not None:
+            left.append(table)
+    return left
 
 
 def main() -> None:

@@ -686,8 +686,8 @@
 			{:else}
 				<ul aria-label="Documents">
 					{#each docs as doc (ds.docId(doc))}
-						{@const facts = ds.metadata(doc).filter((m) => m.value !== ds.title(doc))}
 						{@const length = ds.duration(doc)}
+						{@const facts = ds.facts(doc, length !== null)}
 						{@const isOpen = activeDocId === ds.docId(doc)}
 						<li class="border-border border-b">
 							<button

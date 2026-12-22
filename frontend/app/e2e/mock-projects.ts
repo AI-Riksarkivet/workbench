@@ -751,7 +751,8 @@ function seed(sub: string): World {
 			ontology: pagesOntology,
 		}),
 	);
-	// The canvas over a recording and a video: the demo's own, whose answers the viewer recorded (`seeded-answers.json`).
+	// The canvas over a recording and a video: the demo's recording in tones (`tests/tones.py`) and its film, whose
+	// answers the viewer recorded (`seeded-answers.json`).
 	const soundOntology = {
 		kind: 'audio-classification',
 		modality: 'audio',

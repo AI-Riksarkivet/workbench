@@ -18,8 +18,8 @@
 	const view = activeView();
 	const title = $derived(view.title(doc));
 	const duration = $derived(view.duration(doc));
-	/** What the dataset declares of the document, each under its word, but for one that only repeats the title. */
-	const facts = $derived(view.metadata(doc).filter((m) => m.value !== title));
+	/** What the dataset declares of the document, each under its word. */
+	const facts = $derived(view.facts(doc, duration !== null));
 </script>
 
 <button

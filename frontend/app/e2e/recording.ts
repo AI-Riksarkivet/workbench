@@ -243,7 +243,7 @@ export async function asRecording(
 			{ seconds, sampleRate: seconds > 60 ? 3000 : 8000, audio: true },
 			() => 0,
 		);
-	// The waveform, as the viewer answered it for one of the demo's recordings (`seeded-answers.json`).
+	// The waveform, as the viewer answered it for the suite's own recording (`seeded-answers.json`).
 	const recorded = JSON.parse(
 		readFileSync(new URL('./seeded-answers.json', import.meta.url), 'utf8'),
 	) as Record<string, { arrow?: string }>;

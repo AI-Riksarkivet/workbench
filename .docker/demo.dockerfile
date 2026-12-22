@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.11
 # The demo image: the development demo's seeder and loader (chart/templates/demo.yaml, demo-lakehouse.yaml, both off by
-# default), and nothing that serves. The seeder encodes the demo's recordings and films with PyAV, writes Lance tables and
-# builds lancedb's full-text indexes, and draws its pages with Pillow; the loader sends the same definitions through a
+# default), and nothing that serves. The seeder encodes the demo's films with PyAV, writes Lance tables and builds
+# lancedb's full-text indexes, and draws its pages with Pillow; the loader sends the same definitions through a
 # lakehouse's catalog doors on its pod's own token. Its closure is `search`'s (pylance, lancedb, Pillow, workbench) and
 # `derive`'s (PyAV, numpy): neither the media image, which must carry no media parser (ADR 0043), nor derive's, which
 # ships only what derive runs, is the place for a tool that writes tables.
@@ -64,6 +64,7 @@ COPY --from=builder --link /opt/venv /opt/venv
 # rather than its Job. The loader runs as `python -m scripts.load_demo_lakehouse` from /opt/workbench, importing the
 # seeder's definitions as `scripts.seed_demo_corpus`, so both keep the repository's layout; its `--help` imports all of it.
 COPY --chmod=0444 scripts/seed_demo_corpus.py scripts/load_demo_lakehouse.py /opt/workbench/scripts/
+COPY --chmod=0444 scripts/demo_recordings/*.flac scripts/demo_recordings/recordings.json /opt/workbench/scripts/demo_recordings/
 RUN --network=none /opt/venv/bin/python /opt/workbench/scripts/seed_demo_corpus.py --once /tmp/seed-gate && rm -rf /tmp/seed-gate \
     && cd /opt/workbench && /opt/venv/bin/python -m scripts.load_demo_lakehouse --help >/dev/null
 

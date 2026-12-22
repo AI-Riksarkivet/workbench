@@ -60,8 +60,8 @@
 					: FileText,
 	);
 
-	/** What the dataset declares of the item, each under its word, but for one that only repeats the title. */
-	const facts = $derived(view.metadata(hit).filter((m) => m.value !== title));
+	/** What the dataset declares of the item, each under its word. */
+	const facts = $derived(view.facts(hit, time !== null));
 	const span = $derived(time ? `${fmtTime(time.start)} – ${fmtTime(time.end)}` : null);
 </script>
 

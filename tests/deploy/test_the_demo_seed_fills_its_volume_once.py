@@ -16,10 +16,13 @@ from pathlib import Path
 
 import lance
 import lance_namespace
+import lancedb
+import pyarrow as pa
 from lance.query import PhraseQuery
 from lance_namespace import DropNamespaceRequest, DropTableRequest
 
-from scripts.seed_demo_corpus import fresh_table, pages_dataset
+from scripts.seed_demo_corpus import fresh_table, pages_dataset, recordings_dataset, seed_dataset, spoken_recordings
+from tests.tones import toned
 from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY
 
 
@@ -43,6 +46,12 @@ def _started(volume: Path) -> _Run:
 
 def _files(volume: Path) -> dict[str, tuple[int, int]]:
     return {str(path.relative_to(volume)): (path.stat().st_size, path.stat().st_mtime_ns) for path in sorted(volume.rglob("*")) if path.is_file()}
+
+
+def _unindexed(table: lance.LanceDataset) -> int:
+    """How many rows of ``table`` its one index does not cover."""
+    [index] = table.describe_indices()
+    return table.stats.index_stats(index.name)["num_unindexed_rows"]
 
 
 def test_a_second_seed_over_a_filled_volume_writes_nothing_and_exits_zero(tmp_path: Path) -> None:
@@ -91,7 +100,7 @@ def test_two_seeds_at_once_write_each_dataset_once(tmp_path: Path) -> None:
 
     assert [r.returncode for r in runs] == [0, 0], [r.stderr for r in runs]
     written = sorted(line for r in runs for line in r.stdout.splitlines() if line.startswith("seeded"))
-    assert len(written) == 12 and len(set(written)) == 12, written
+    assert len(written) == 13 and len(set(written)) == 13, written
     assert sorted(path.name for path in (volume / ".seeded.d").iterdir()) == [
         "archive",
         "lakehouse-corpus",
@@ -103,6 +112,7 @@ def test_two_seeds_at_once_write_each_dataset_once(tmp_path: Path) -> None:
         "lakehouse-letters",
         "lakehouse-phrases",
         "lakehouse-recordings",
+        "lakehouse-recordings-v2",
         "lakehouse-time-bases",
         "loose",
     ]
@@ -215,3 +225,62 @@ def test_recordings_and_films_an_earlier_seeder_wrote_gain_their_time_bases_in_p
         assert stamp["document"]["time_base"] == {"num": num, "den": den}
     assert {(r["frame_num"], r["frame_den"]) for r in rows.to_pylist()} == {(1, 25)}, "every film holds its 1/25"
     assert {name: stat for name, stat in _files(volume).items() if name in kept} == kept
+
+
+def test_recordings_an_earlier_seeder_wrote_in_tones_gain_their_speech_in_place(tmp_path: Path) -> None:
+    """A volume whose recordings are their definition's first version, a steady tone in place of each voice: the next run
+    gives each recording its voices, and each segment, turn and word the moments it is said at, as new versions of the
+    rows that are there, and rewrites no other file."""
+    volume = tmp_path / "demo"
+    assert _seed_once(volume).returncode == 0
+    root = {"root": str(volume / "lakehouse")}
+    lakehouse = lance_namespace.connect("dir", root)
+    tones = recordings_dataset([toned(one) for one in spoken_recordings()])
+    seed_dataset(lakehouse, lancedb.connect_namespace("dir", root), ["demo", "recordings"], tones)
+    (volume / ".seeded.d" / "lakehouse-recordings-v2").unlink()
+
+    def opened(table: str, version: int | None = None) -> lance.LanceDataset:
+        return lance.dataset(namespace_client=lakehouse, table_id=["demo", "recordings", table], version=version)
+
+    def sounds(version: int | None = None) -> dict[str, bytes | None]:
+        ds = opened("recordings", version)
+        docs = ds.to_table(columns=["doc_id"]).column("doc_id").to_pylist()
+        blobs = ds.take_blobs("audio", indices=list(range(len(docs))))
+        return {doc: None if blob is None else blob.readall() for doc, blob in zip(docs, blobs, strict=True)}
+
+    def row_ids(table: str) -> pa.Table:
+        keys = tones.keys[table]
+        return opened(table).to_table(columns=keys, with_row_id=True).sort_by([(key, "ascending") for key in keys])
+
+    toned_version = opened("recordings").version
+    ids = {table: row_ids(table) for table in tones.tables}
+    kept = {
+        name: stat
+        for name, stat in _files(volume).items()
+        if not any(f"recordings${table}" in name for table in tones.tables) and not name.startswith((".seeded", ".seeding"))
+    }
+
+    run = _seed_once(volume)
+
+    assert (run.returncode, run.stdout.strip()) == (0, "seeded lakehouse demo$recordings speech (written to segments, turns, recordings)"), run.stderr
+    assert {table: row_ids(table) for table in tones.tables} == ids
+    assert sounds() == {one.doc_id: one.sound for one in spoken_recordings()}
+    assert sounds(toned_version) == {one.doc_id: toned(one).sound for one in spoken_recordings()}
+    # Found by its words where it is said now, every row under the one index, and the dataset still described.
+    segments = opened("segments")
+    found = segments.to_table(columns=["start", "end"], full_text_query=PhraseQuery("fartyg som lastade salt", "text")).to_pylist()
+    assert [(round(row["start"], 2), round(row["end"], 2)) for row in found] == [(4.52, 9.35)]
+    assert _unindexed(segments) == 0
+    assert DESCRIPTOR_METADATA_KEY in (segments.schema.metadata or {})
+    assert {name: stat for name, stat in _files(volume).items() if name in kept} == kept
+
+    # A run cut short after it wrote the segments and before their index was over them.
+    said = segments.to_table()
+    segments.merge_insert(tones.keys["segments"]).when_matched_update_all().execute(said)
+    assert _unindexed(opened("segments")) == said.num_rows
+    (volume / ".seeded.d" / "lakehouse-recordings-v2").unlink()
+
+    finished = _seed_once(volume)
+
+    assert (finished.returncode, finished.stdout.strip()) == (0, "seeded lakehouse demo$recordings speech (written to segments)"), finished.stderr
+    assert _unindexed(opened("segments")) == 0

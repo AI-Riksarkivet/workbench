@@ -30,9 +30,10 @@ from lance_namespace import (
 )
 
 from scripts.load_demo_lakehouse import LOADED_BY, TableState, columns, table_state
-from scripts.seed_demo_corpus import DATASETS, DemoDataset
+from scripts.seed_demo_corpus import DATASETS, DemoDataset, recordings_dataset, spoken_recordings
 from tests.identity import ServiceAccountIssuer
 from tests.stand_in_lakehouse import StandInLakehouse, stand_in_lakehouse
+from tests.tones import toned
 from workbench.lancekit.catalog import connect_catalog
 from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY
 
@@ -120,7 +121,8 @@ def test_a_first_load_writes_the_four_datasets_unstamped_and_a_second_writes_not
                 assert read == [cell["data"][:4] for cell in defined.column(column).to_pylist()], f"{name}${table}.{column}"
             written = {key.decode() for key in ds.schema.metadata or {}} | {key.decode() for field in ds.schema for key in field.metadata or {}}
             assert [key for key in written if key.startswith(NEVER_WRITTEN)] == [], f"{name}${table}"
-            assert (ds.schema.metadata or {})[LOADED_BY.encode()] == f"{name}/{table}".encode()
+            # The recordings' definition is its second version.
+            assert (ds.schema.metadata or {})[LOADED_BY.encode()].decode() == f"{name}/{table}" + ("@2" if name == "recordings" else "")
         assert [(ix.field_names, ix.details["with_position"]) for ix in _table(client, name, dataset.text_table).describe_indices()] == [(["text"], True)]
     # The model loop's inputs, as the demo source carries them: a score by its model on most pages, an embedding on each.
     chunks = _table(client, "corpus", "chunks").to_table(columns=["model_score", "embedding"])
@@ -153,6 +155,60 @@ def test_a_load_cut_short_is_finished_and_nothing_it_wrote_is_written_again(
         "created workbench-demo$demo$films$films (2 rows)",
     ]
     assert {table: version for table, version in _versions(client, definitions).items() if table in kept} == kept
+
+
+def test_recordings_an_earlier_loader_wrote_in_tones_gain_their_speech_in_place(
+    load: Callable[[], subprocess.CompletedProcess[str]], client: LanceNamespace, definitions: dict[str, DemoDataset]
+) -> None:
+    """The recordings as a loader of their definition's first version left them, a steady tone in place of each voice and
+    marks that name no version: the next run brings their rows to the definition's and marks them with its version, and
+    the run after it writes nothing. While one of the three is not as the loader wrote it, all are left: the moments two
+    hold are those of the sound the third does."""
+    assert load().returncode == 0
+    tones = recordings_dataset([toned(one) for one in spoken_recordings()])
+    for table, data in tones.tables.items():
+        table_id = [*NAMESPACE, "recordings", table]
+        client.drop_table(DropTableRequest(id=table_id))
+        marked = data.replace_schema_metadata({LOADED_BY: f"recordings/{table}"})
+        lance.write_dataset(marked, namespace_client=client, table_id=table_id, mode="create", data_storage_version="2.2", enable_stable_row_ids=True)
+    _table(client, "recordings", "segments").create_scalar_index("text", "INVERTED", with_position=True)
+    _table(client, "recordings", "recordings").add_columns({"note": "'a person added it'"})
+    before = _versions(client, definitions)
+
+    held = load()
+
+    together = "a dataset's tables are brought to version 2 of their definition together, and not all are as the loader wrote them: recordings"
+    assert (held.returncode, held.stdout) == (1, "")
+    assert held.stderr.splitlines() == [
+        f"left as it is: workbench-demo$demo$recordings$segments: {together}",
+        f"left as it is: workbench-demo$demo$recordings$turns: {together}",
+        "left as it is: workbench-demo$demo$recordings$recordings: its columns are not its definition's",
+    ]
+    assert _versions(client, definitions) == before
+
+    _table(client, "recordings", "recordings").drop_columns(["note"])
+    others = _versions(client, {name: dataset for name, dataset in definitions.items() if name != "recordings"})
+
+    run = load()
+    renewed = _versions(client, definitions)
+    again = load()
+
+    assert (run.returncode, run.stderr) == (0, "")
+    assert run.stdout.splitlines() == [
+        "renewed workbench-demo$demo$recordings$segments (8 rows)",
+        "renewed workbench-demo$demo$recordings$turns (8 rows)",
+        "renewed workbench-demo$demo$recordings$recordings (3 rows)",
+    ]
+    for table, defined in definitions["recordings"].tables.items():
+        ds, order = _table(client, "recordings", table), [(key, "ascending") for key in tones.keys[table]]
+        plain = [column for column in defined.column_names if column not in _blobs(defined.schema)]
+        assert ds.to_table(columns=plain).sort_by(order).equals(defined.select(plain).sort_by(order)), table
+        assert (ds.schema.metadata or {})[LOADED_BY.encode()] == f"recordings/{table}@2".encode()
+    sounds = _table(client, "recordings", "recordings").take_blobs("audio", indices=[0, 1, 2])
+    assert [None if blob is None else blob.readall()[:4] for blob in sounds] == [b"fLaC"] * 3
+    assert (again.returncode, again.stdout.strip(), again.stderr) == (0, "workbench-demo$demo holds every demo dataset: nothing written", "")
+    assert _versions(client, definitions) == renewed
+    assert {table: version for table, version in renewed.items() if table in others} == others
 
 
 def _not_the_loaders(client: LanceNamespace, load: Callable[[], subprocess.CompletedProcess[str]]) -> str:

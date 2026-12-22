@@ -276,6 +276,9 @@ function num(value: unknown): number | null {
 	return typeof n === 'number' && Number.isFinite(n) ? n : null;
 }
 
+/** The column a row states its own length in, in seconds, where its dataset has one. */
+const LENGTH_FIELD = 'duration';
+
 export class DatasetView {
 	constructor(readonly descriptor: DatasetDescriptor) {}
 
@@ -362,6 +365,15 @@ export class DatasetView {
 		return out;
 	}
 
+	/** {@link metadata} as a line beside the item's title says it: without a value that only repeats the title, nor the
+	 *  length again where a clock beside it (`timed`) says that. */
+	facts(row: Row, timed: boolean): { field: string; label: string; value: string }[] {
+		const title = this.title(row);
+		return this.metadata(row).filter(
+			(fact) => fact.value !== title && !(timed && fact.field === LENGTH_FIELD),
+		);
+	}
+
 	// ── time ──────────────────────────────────────────────────────────
 	get hasTime(): boolean {
 		return this.declared.time !== null;
@@ -376,7 +388,7 @@ export class DatasetView {
 	}
 
 	duration(row: Row): number | null {
-		const d = num(row['duration']);
+		const d = num(row[LENGTH_FIELD]);
 		if (d !== null) return d;
 		const t = this.time(row);
 		return t ? t.end - t.start : null;

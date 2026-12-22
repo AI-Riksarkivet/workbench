@@ -12,11 +12,11 @@ import {
 } from '../src/lib/media/time/spectrogram/spectrogram.ts';
 import { expect, test, person, signIn, watchCsp } from './session';
 
-// The labeling canvas over a recording and a video: the demo's own, whose descriptor, parts, speakers, waveform and film
-// the stand-in viewer answers as the real viewer recorded them (`seeded-answers.json`). One time strip carries the
-// waveform, the speakers on one lane, the parts, the regions and, on a video, ONE objects lane (the selected track's
-// keyframes, or every track's as ticks); the frame above it is the shared image stage, and the tracks are listed at the
-// side, each with its own controls.
+// The labeling canvas over a recording and a video: the demo's recording in tones (`tests/tones.py`) and its film, whose
+// descriptor, parts, speakers, waveform and film the stand-in viewer answers as the real viewer recorded them
+// (`seeded-answers.json`). One time strip carries the waveform, the speakers on one lane, the parts, the regions and, on a
+// video, ONE objects lane (the selected track's keyframes, or every track's as ticks); the frame above it is the shared
+// image stage, and the tracks are listed at the side, each with its own controls.
 
 const strip = (page: Page) => page.getByTestId('time-strip');
 
@@ -147,7 +147,7 @@ test('a recording opens on its waveform, offers no tool of a picture, a dragged 
 	expect(await violations()).toEqual([]);
 });
 
-test('the demo recording’s spectrogram is bright in each voice’s own band while it speaks, and dark there while the other does', async ({
+test('a recording’s spectrogram is bright in each voice’s own band while it speaks, and dark there while the other does', async ({
 	page,
 	context,
 }) => {

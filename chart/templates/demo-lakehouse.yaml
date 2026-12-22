@@ -11,7 +11,8 @@ release. A run before they stand waits for them, up to `demo.lakehouse.waitSecon
 The Job is a plain object of the release, named by the digest of its whole rendered pod template, as the demo seed's
 (`demo.yaml`): a release that changes none of it leaves the completed Job as it is, and one that changes any of it (the
 image, which carries the definitions, among it) runs a new Job. Every run converges: it writes only what the lakehouse
-lacks, never rewrites a table, and fails naming any table at a demo table's name that is not as it would write it.
+lacks, brings the rows of a table it wrote from an earlier definition to the new one in place, and fails naming any
+other table at a demo table's name that is not as it would write it, which it leaves as it is.
 
 The loader's token is its pod's projected ServiceAccount token for the lakehouse's audience (`auth.lakehouse.identity`),
 issued and rotated by the kubelet and read from its file at every catalog call: no secret exists for it. Its pod mounts
