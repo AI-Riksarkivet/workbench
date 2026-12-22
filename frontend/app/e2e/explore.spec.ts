@@ -1,7 +1,8 @@
+import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { textContrast } from './contrast';
 import { serveRecording } from './recording';
-import { animationFrames, expect, test, person, signIn } from './session';
+import { animationFrames, callsOf, expect, test, person, signIn } from './session';
 import { EDGE } from './ports';
 import { READ_TIME, dockGroups, footer, openMore, shown } from './panel';
 import { versionAt } from './table-at';
@@ -35,7 +36,7 @@ test('before a search the dataset’s documents are browsed, and one opens in th
 	await expect(documents.getByRole('listitem')).toHaveCount(3);
 	// Each row carries its preview and its metadata with the label that says what the value is.
 	const first = documents.getByRole('listitem').first();
-	await expect(first).toContainText('Collection: Letters');
+	await expect(first).toContainText('Collection Letters');
 	await expect
 		.poll(() => first.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth))
 		.toBeGreaterThan(0);
@@ -370,6 +371,33 @@ test('the hits are a list, a grid or a table, and a still-image dataset offers n
 	await expect(table.getByRole('columnheader', { name: 'Collection' })).toBeVisible();
 	await expect(table.getByRole('columnheader', { name: 'Play' })).toHaveCount(0);
 	await expect(table.getByRole('cell', { name: 'Maps' })).toBeVisible();
+});
+
+test('the results listed download as a CSV file as the table lists them, and nothing is asked for them', async ({
+	page,
+	context,
+}) => {
+	const who = person('Grace');
+	await signIn(context, who);
+	await page.goto('/datasets/lake~acme%24letters');
+	await searchFor(page, 'harbour');
+	await expect(shown(page, 'Results')).toHaveText('3 results in 2 documents');
+	await page.getByRole('button', { name: 'Table', exact: true }).click();
+	await page.getByRole('button', { name: 'Narrow', exact: true }).click();
+	await page.getByRole('textbox', { name: 'Filter Collection' }).fill('maps');
+	await expect(shown(page, 'Results')).toHaveText('1 of 3 rows listed');
+	await openMore(page, 'Results');
+	const before = (await callsOf(page, who)).length;
+	const [file] = await Promise.all([
+		page.waitForEvent('download'),
+		page.getByRole('button', { name: 'Download CSV' }).click(),
+	]);
+
+	expect(file.suggestedFilename()).toBe('lake-acme-letters-chunks-v3-rows-1-1.csv');
+	expect(await readFile(await file.path(), 'utf8')).toMatch(
+		/^\u{FEFF}Text,Relevance,Collection,Caption\r\nSoundings along the harbour mouth\.,\d\.\d{3},Maps,\r\n$/u,
+	);
+	expect((await callsOf(page, who)).length).toBe(before);
 });
 
 test('a saved search is kept for the person and applied again on another visit', async ({

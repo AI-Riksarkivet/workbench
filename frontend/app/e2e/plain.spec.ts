@@ -1,8 +1,10 @@
+import { readFile } from 'node:fs/promises';
 import type { Locator, Page } from '@playwright/test';
 import { expect, test, callsOf, person, signIn } from './session';
 import { storeReading } from './readings';
 import { EDGE } from './ports';
-import { dockGroups, footer, shown } from './panel';
+import { dockGroups, footer, openMore, shown, toolbar } from './panel';
+import { popOut } from './popout';
 import { versionAt } from './table-at';
 
 // A dataset with no workbench descriptor, in a source that is not a lakehouse: listed under its source as a
@@ -102,6 +104,85 @@ test('a plain table pages, sorts, searches and ranks its rows, and opens one in 
 			`offset=0&limit=50&near=0&${at}`,
 		]),
 	);
+});
+
+test('a plain table’s rows are narrowed by a column, by a cell and from the address, and a filter it cannot use is said by name', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(422, /\/rows\?/, 'the last link asks a number column for a word');
+	const who = person('Grace');
+	await signIn(context, who);
+	await page.goto('/datasets/archive~field%24survey');
+	const table = page.getByRole('region', { name: 'Rows' }).getByRole('table');
+	const chips = toolbar(page, 'Rows').getByRole('button', { name: /^Remove the filter/ });
+	await expect(table.getByRole('row')).toHaveCount(5);
+
+	await toolbar(page, 'Rows').getByRole('button', { name: 'Add filter' }).click();
+	const form = page.getByRole('form', { name: 'Filter the rows' });
+	await form.getByRole('combobox', { name: /^Column/ }).click();
+	await page.getByRole('option', { name: /^note/ }).click();
+	await form.getByLabel('Value').fill('salt');
+	await form.getByRole('button', { name: 'Add filter' }).click();
+	await expect(shown(page, 'Rows')).toHaveText('1–2 of 2 matching rows');
+
+	await table.getByRole('cell', { name: 'Lübeck' }).click({ button: 'right' });
+	await page.getByRole('menuitem', { name: 'Not this value' }).click();
+	await expect(shown(page, 'Rows')).toHaveText('1–1 of 1 matching rows');
+	await expect(table.getByRole('row').nth(1)).toContainText('salt in the harbour');
+	expect(new URL(page.url()).searchParams.getAll('where')).toEqual([
+		'note.contains.salt',
+		'dst.ne.Lübeck',
+	]);
+
+	await page.reload();
+	await expect(shown(page, 'Rows')).toHaveText('1–1 of 1 matching rows');
+	await expect(chips).toHaveCount(2);
+	await chips.first().click();
+	await expect(shown(page, 'Rows')).toHaveText('1–3 of 3 matching rows');
+	const asked = (await callsOf(page, who)).findLast((c) => c.path.endsWith('/rows'));
+	expect(new URLSearchParams(asked?.query ?? '').getAll('filter')).toEqual([
+		'{"column":"dst","op":"ne","value":"Lübeck"}',
+	]);
+
+	await page.goto('/datasets/archive~field%24survey?where=depth.gt.3');
+	const rows = page.getByRole('region', { name: 'Rows' });
+	await expect(rows).toContainText('depth is a column this table no longer has');
+	await expect(shown(page, 'Rows')).toHaveText('1–4 of 4 rows');
+
+	await page.goto('/datasets/archive~field%24survey?where=n.eq.many');
+	await expect(rows.getByRole('alert')).toHaveText(
+		"column 'n' holds int64 values, and 'many' is not one",
+	);
+	await rows.getByRole('button', { name: 'Clear the filters' }).click();
+	await expect(shown(page, 'Rows')).toHaveText('1–4 of 4 rows');
+});
+
+test('the rows listed download as a CSV file from a popped-out Rows, and nothing is asked for them', async ({
+	page,
+	context,
+}) => {
+	const who = person('Grace');
+	await signIn(context, who);
+	await page.goto('/datasets/archive~field%24survey?where=note.contains.salt');
+	await expect(shown(page, 'Rows')).toHaveText('1–2 of 2 matching rows');
+	const popout = await popOut(page, 'Rows');
+	await expect(shown(popout, 'Rows')).toHaveText('1–2 of 2 matching rows');
+	await openMore(popout, 'Rows');
+	const before = (await callsOf(page, who)).length;
+	const [file] = await Promise.all([
+		popout.waitForEvent('download'),
+		popout.getByRole('button', { name: 'Download CSV' }).click(),
+	]);
+
+	expect(file.suggestedFilename()).toBe('archive-field-survey-observations-v3-rows-1-2.csv');
+	expect(await readFile(await file.path(), 'utf8')).toBe(
+		'\u{FEFF}n,note,tags,embedding,image,site,src,dst,place\r\n' +
+			'3,salt in the harbour,"[""coast""]",4d,1.0 KiB,Visby,Visby,Kalmar,Sverige/Gotland/Visby\r\n' +
+			'4,salt and grain,"[""coast"",""trade""]",4d,1.0 KiB,Visby,Visby,Lübeck,Sverige/Gotland/Visby\r\n',
+	);
+	expect((await callsOf(page, who)).length).toBe(before);
 });
 
 test('a plain table opens on its rows beside its schema; a row opened from the keyboard opens Row at the right, the reader left on the row where they were', async ({

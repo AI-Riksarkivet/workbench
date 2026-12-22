@@ -27,6 +27,7 @@
 import type { ApiResult } from '#lib/api/client.ts';
 import type { SharedView, SharedViewsListing } from '#lib/api/views.api.ts';
 import { readPlacement } from '#lib/atlas/atlas-thumbs.ts';
+import { parseFilters } from '#lib/plain/filters.ts';
 import { parseSetups } from '#lib/plain/setup.ts';
 import { readStoredLayout } from './layout.ts';
 import type { StoredView, ViewSnapshot, ViewsStore } from './store.ts';
@@ -72,6 +73,13 @@ function readView(view: StoredView): ViewRead {
 			status: 'unreadable',
 			detail: 'the node it listed is not one this workbench can read',
 		};
+	// A view saved before rows were filtered holds none.
+	const filters = parseFilters(view.filters ?? []);
+	if (filters === null)
+		return {
+			status: 'unreadable',
+			detail: 'the filters of its rows are not ones this workbench can read',
+		};
 	return {
 		status: 'ok',
 		view: {
@@ -80,6 +88,7 @@ function readView(view: StoredView): ViewRead {
 			table: typeof view.table === 'string' ? view.table : null,
 			q: typeof view.q === 'string' ? view.q : null,
 			node: view.node ?? null,
+			filters,
 			// A view saved before the atlas had pictures holds none: it draws dots.
 			thumbs: view.thumbs === true,
 			placement: readPlacement(view.placement),
@@ -100,6 +109,7 @@ function fromShared(view: SharedView): StoredView {
 		table: typeof snapshot.table === 'string' ? snapshot.table : null,
 		q: typeof snapshot.q === 'string' ? snapshot.q : null,
 		node: snapshot.node,
+		filters: snapshot.filters,
 		thumbs: snapshot.thumbs,
 		placement: snapshot.placement,
 		updated: view.shared_at ?? '',

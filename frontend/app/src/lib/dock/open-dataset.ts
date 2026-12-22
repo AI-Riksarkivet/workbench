@@ -82,8 +82,12 @@ export function followDatasetLink(opened: OpenedDataset, link: DockLink): void {
 	const node = plain.node === null ? null : { of: plain.node.of, id: plain.node.key };
 	const held =
 		JSON.stringify(link.setups) === JSON.stringify(plain.setups) &&
-		JSON.stringify(link.node) === JSON.stringify(node);
-	if (!held && (Object.keys(link.setups).length > 0 || link.node !== null))
-		plain.restore(link.setups, link.node);
+		JSON.stringify(link.node) === JSON.stringify(node) &&
+		JSON.stringify(link.filters) === JSON.stringify(plain.rows.filters);
+	if (
+		!held &&
+		(Object.keys(link.setups).length > 0 || link.node !== null || link.filters.length > 0)
+	)
+		plain.restore(link.setups, link.node, link.filters);
 	if (link.q && link.q !== plain.rows.q) plain.search(link.q);
 }

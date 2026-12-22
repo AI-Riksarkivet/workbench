@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Facts from '#lib/explore/components/facts.svelte';
 	import SignedImage from '#lib/explore/components/signed-image.svelte';
 	import RowPreview from '#lib/explore/components/row-preview.svelte';
 	import { type Hit, viewForHit } from '@workbench/explorer-api';
@@ -58,15 +59,9 @@
 					: FileText,
 	);
 
-	// Compact meta line: the time span (when the dataset has one) followed by the
-	// declared metadata values (empties already dropped), skipping any row that
-	// just repeats the title. ` · `-joined, truncated to a single line.
-	const metaLine = $derived.by(() => {
-		const segs: string[] = [];
-		if (time) segs.push(`${fmtTime(time.start)} → ${fmtTime(time.end)}`);
-		for (const m of view.metadata(hit)) if (m.value !== title) segs.push(m.value);
-		return segs.join('  ·  ');
-	});
+	/** What the dataset declares of the item, each under its word, but for one that only repeats the title. */
+	const facts = $derived(view.metadata(hit).filter((m) => m.value !== title));
+	const span = $derived(time ? `${fmtTime(time.start)} – ${fmtTime(time.end)}` : null);
 </script>
 
 {#snippet playButton(extra: string)}
@@ -81,7 +76,7 @@
 		type="button"
 		disabled={failed}
 		title={failed
-			? 'Audio unavailable — media failed to load'
+			? 'The recording could not be loaded'
 			: playing
 				? 'Pause'
 				: `Play ${fmtTime(clipStart)}–${fmtTime(clipEnd)}`}
@@ -92,7 +87,7 @@
 			audioPreview.toggle({ key: rowKey, docId, start: clipStart, end: clipEnd });
 		}}
 		class={cn(
-			'focus-visible:ring-ring inline-flex size-6 items-center justify-center rounded-md transition-opacity focus-visible:opacity-100 focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed',
+			'focus-visible:ring-ring inline-flex size-6 items-center justify-center transition-opacity focus-visible:opacity-100 focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed',
 			extra,
 			playing ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
 			failed && 'group-hover:opacity-40',
@@ -106,63 +101,67 @@
 	</button>
 {/snippet}
 
+{#snippet matched(lines: string)}
+	<!-- highlight() escapes, then marks the matches: safe to inject. -->
+	<span class={['text-muted-foreground [overflow-wrap:anywhere]', lines]}>
+		<!-- eslint-disable-next-line svelte/no-at-html-tags -->
+		{@html highlight(body)}
+	</span>
+{/snippet}
+
+{#snippet captioned()}
+	{#if caption && caption !== title}
+		<span class="text-muted-foreground flex min-w-0 items-center gap-1 text-xs" title={caption}>
+			<CaptionIcon class="size-3 shrink-0" aria-hidden="true" /><span class="truncate"
+				>{caption}</span
+			>
+		</span>
+	{/if}
+{/snippet}
+
 {#if layout === 'tile'}
-	<!-- Relative wrapper: the card root is a <button>, so the play action must
-       be a SIBLING overlay (nested buttons are invalid HTML). -->
+	<!-- The play button is a sibling of the card, which is a button itself. -->
 	<div class="group relative h-full" data-hit-key={hitKey(hit)}>
 		<button
 			type="button"
 			{onclick}
 			aria-pressed={active}
 			class={cn(
-				'bg-card flex h-full w-full flex-col overflow-hidden rounded-lg border text-left transition-all',
-				'focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none',
-				active
-					? 'border-primary ring-primary -translate-y-0.5 shadow-md ring-2'
-					: 'border-border hover:border-primary hover:-translate-y-0.5 hover:shadow-md',
+				'bg-background flex h-full w-full flex-col overflow-hidden text-left transition-colors duration-(--duration-fast)',
+				'focus-visible:ring-ring outline-none focus-visible:ring-2',
+				active ? 'bg-secondary ring-primary ring-2' : 'hover:bg-accent',
 			)}
 		>
 			<div class="bg-muted relative aspect-video w-full overflow-hidden">
-				<RowPreview
-					row={hit}
-					class="h-full w-full object-cover transition-transform group-hover:scale-105"
-				/>
+				<RowPreview row={hit} class="h-full w-full object-cover object-top" />
 				{#if frame}
 					<SignedImage
 						src={frame}
-						class="border-background absolute right-1.5 bottom-1.5 h-10 w-16 rounded-md border bg-black object-cover shadow"
+						class="border-background absolute right-0 bottom-0 h-10 w-16 border-t-2 border-l-2 object-cover object-top"
 					/>
 				{/if}
 				{#if time}
 					<span
-						class="absolute bottom-1.5 left-1.5 rounded-md bg-black/70 px-1.5 py-0.5 font-mono text-[0.7rem] text-white"
+						class="absolute bottom-1.5 left-1.5 bg-black/70 px-1.5 py-0.5 text-[0.7rem] text-white tabular-nums"
 					>
 						{fmtTime(time.start)}
 					</span>
 				{/if}
 			</div>
-			<div class="flex flex-1 flex-col gap-1 p-2.5">
-				<div class="line-clamp-1 text-xs leading-snug font-semibold">{title}</div>
-				{#if metaLine}
-					<div class="text-muted-foreground truncate font-mono text-[0.7rem]">{metaLine}</div>
-				{/if}
-				<div class="line-clamp-3 text-xs leading-snug [overflow-wrap:anywhere]">
-					<!-- highlight() HTML-escapes then wraps matches — safe to inject -->
-					<!-- eslint-disable-next-line svelte/no-at-html-tags -->
-					{@html highlight(body)}
-				</div>
-				{#if caption}
-					<div class="text-muted-foreground line-clamp-2 text-[0.7rem] italic" title={caption}>
-						<CaptionIcon class="mr-0.5 inline size-3 align-[-2px]" aria-hidden="true" />{caption}
-					</div>
-				{/if}
+			<div class="flex w-full flex-1 flex-col gap-1.5 p-3">
+				<span class="line-clamp-2 text-sm leading-snug">{title}</span>
+				{@render matched('line-clamp-3 text-xs leading-relaxed')}
+				<span class="mt-auto flex min-w-0 flex-col gap-1 pt-1">
+					<Facts {facts} />
+					{@render captioned()}
+				</span>
 			</div>
 		</button>
-		<div class="absolute top-1.5 right-1.5 z-[2] flex gap-1">
-			{#if view.isPlayable}
+		{#if view.isPlayable}
+			<div class="absolute top-1.5 right-1.5 z-[2] flex gap-1">
 				{@render playButton('bg-black/60 text-white enabled:hover:bg-primary')}
-			{/if}
-		</div>
+			</div>
+		{/if}
 	</div>
 {:else}
 	<div class="group relative" data-hit-key={hitKey(hit)}>
@@ -171,50 +170,37 @@
 			{onclick}
 			aria-pressed={active}
 			class={cn(
-				'border-border flex w-full items-start gap-3 border-b px-3 py-2.5 text-left transition-colors',
-				'hover:bg-muted/60',
-				// ring-inset keeps the highlight inside the row's box so it survives
-				// the parent's overflow-clip; bg + thick left bar make selection
-				// unmistakable in both light and dark themes.
-				active &&
-					'bg-primary/15 ring-primary relative z-[1] shadow-[inset_4px_0_0_0_var(--color-primary)] ring-2 ring-inset',
+				'border-border flex w-full items-start gap-3 border-b px-3 py-3 text-left transition-colors duration-(--duration-fast)',
+				'focus-visible:ring-ring outline-none focus-visible:ring-2 focus-visible:ring-inset',
+				active ? 'bg-secondary shadow-[inset_2px_0_0_0_var(--primary)]' : 'hover:bg-accent',
 			)}
 		>
-			<div class="relative flex-none">
-				<RowPreview row={hit} class="h-[54px] w-[96px] rounded-md object-cover" />
+			<div class="bg-muted relative flex h-[60px] w-[88px] flex-none overflow-hidden">
+				<RowPreview row={hit} class="h-full w-full object-cover object-top" />
 				{#if frame}
 					<SignedImage
 						src={frame}
-						class="border-background absolute -right-0.5 -bottom-0.5 h-5 w-9 rounded-sm border bg-black object-cover"
+						class="border-background absolute right-0 bottom-0 h-5 w-9 border-t border-l object-cover object-top"
 					/>
 				{/if}
 			</div>
 
-			<div class="flex min-w-0 flex-1 flex-col gap-0.5">
-				<div class="line-clamp-2 text-sm leading-snug font-semibold [overflow-wrap:anywhere]">
-					{title}
-				</div>
-				{#if metaLine}
-					<div class="text-muted-foreground truncate font-mono text-xs">{metaLine}</div>
-				{/if}
-				<div class="line-clamp-3 text-sm leading-snug [overflow-wrap:anywhere]">
-					<!-- highlight() HTML-escapes then wraps matches — safe to inject -->
-					<!-- eslint-disable-next-line svelte/no-at-html-tags -->
-					{@html highlight(body)}
-				</div>
-				{#if caption}
-					<div class="text-muted-foreground line-clamp-1 text-xs italic" title={caption}>
-						<CaptionIcon class="mr-0.5 inline size-3 align-[-2px]" aria-hidden="true" />{caption}
-					</div>
-				{/if}
+			<!-- The title, the words that matched, then what is known of it: three voices, one line each where it can. -->
+			<div class="flex min-w-0 flex-1 flex-col gap-1">
+				<span class="truncate text-sm leading-tight">{title}</span>
+				{@render matched('line-clamp-2 text-sm leading-snug')}
+				<span class="flex min-w-0 items-center gap-x-3">
+					<Facts {facts} {span} />
+					{@render captioned()}
+				</span>
 			</div>
 		</button>
-		<div class="absolute top-2 right-2 z-[2] flex gap-1">
-			{#if view.isPlayable}
+		{#if view.isPlayable}
+			<div class="absolute top-2 right-2 z-[2] flex gap-1">
 				{@render playButton(
-					'border border-border bg-card text-muted-foreground shadow-sm enabled:hover:text-primary',
+					'border-border bg-card text-muted-foreground enabled:hover:text-foreground border',
 				)}
-			{/if}
-		</div>
+			</div>
+		{/if}
 	</div>
 {/if}

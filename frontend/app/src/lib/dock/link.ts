@@ -15,7 +15,8 @@
  * - a table nobody stamped: the Atlas, Graph and Tree set-ups (`#lib/plain/setup.ts`, `ax`, `gs`, `tn`, …), so a
  *   link draws what its sender drew on a browser that never saved it, and `node` with `nodeof` (`graph` or
  *   `tree`): the node whose rows the Rows panel lists. A set-up that does not validate, or is longer than a
- *   link should carry, is left out and `setupProblem` says why.
+ *   link should carry, is left out and `setupProblem` says why; and its rows' filters (`#lib/plain/filters.ts`,
+ *   `where`, once each).
  *
  * A list is the parameter repeated rather than one value joined by a separator, so no value needs a
  * separator escaped and the query stays as `URLSearchParams` writes it.
@@ -27,6 +28,8 @@
  * browser.
  */
 import { readSetups, SETUP_PARAMS, writeSetups, type Setups } from '#lib/plain/setup.ts';
+import { FILTER_PARAM, readFilters, writeFilters } from '#lib/plain/filters.ts';
+import type { RowFilter } from '#lib/api/row-filters.ts';
 import { readPlacement, type ThumbPlacement } from '#lib/atlas/atlas-thumbs.ts';
 import { isPanelId, type PanelId } from './layout.ts';
 
@@ -57,7 +60,9 @@ export interface DockLink {
 	max: PanelId | null;
 	setups: Setups;
 	node: LinkedNode | null;
-	/** Why a link's set-up was left out; never written. */
+	/** What a plain table's rows are narrowed by. */
+	filters: readonly RowFilter[];
+	/** Why a link's set-up or its filters were left out; never written. */
 	setupProblem?: string | null;
 }
 
@@ -76,6 +81,7 @@ const OWNED = [
 	'max',
 	'node',
 	'nodeof',
+	FILTER_PARAM,
 	...SETUP_PARAMS,
 ] as const;
 
@@ -91,6 +97,7 @@ export function readDockLink(params: Pick<URLSearchParams, 'get' | 'getAll' | 'h
 	const max = params.get('max');
 	const entity = params.get('entity');
 	const { setups, problem } = readSetups(params);
+	const where = readFilters(params);
 	const node = params.get('node');
 	const nodeOf = params.get('nodeof');
 	return {
@@ -110,7 +117,8 @@ export function readDockLink(params: Pick<URLSearchParams, 'get' | 'getAll' | 'h
 			node !== null && node.length <= MAX_NODE && (nodeOf === 'graph' || nodeOf === 'tree')
 				? { of: nodeOf, id: node }
 				: null,
-		setupProblem: problem,
+		filters: where.filters,
+		setupProblem: [problem, where.problem].filter((p) => p !== null).join('; and ') || null,
 	};
 }
 
@@ -137,5 +145,6 @@ export function writeDockLink(params: URLSearchParams, link: DockLink): URLSearc
 		out.set('node', link.node.id);
 		out.set('nodeof', link.node.of);
 	}
+	writeFilters(out, link.filters);
 	return out;
 }

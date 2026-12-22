@@ -190,6 +190,7 @@
 			setups: isPlain ? $state.snapshot(plain.setups) : {},
 			q: isPlain ? plain.rows.q : explore.spec.q || null,
 			node: isPlain && plain.node ? { of: plain.node.of, id: plain.node.key } : null,
+			filters: isPlain ? $state.snapshot(plain.rows.filters) : [],
 			thumbs: picturesShown,
 			placement: crossFilter.picturePlacement,
 		};
@@ -201,6 +202,7 @@
 		link.max !== null ||
 		Object.keys(link.setups).length > 0 ||
 		link.node !== null ||
+		link.filters.length > 0 ||
 		link.q !== null ||
 		link.topic !== null ||
 		link.row !== null ||
@@ -382,9 +384,8 @@
 			// A table that is gone takes its set-ups, node and search with it: the table in view keeps its own.
 			if (saved.table === null || held.table !== null) {
 				if (held.table !== null && held.table !== plain.table) plain.choose(held.table);
-				plain.restore(held.setups, held.node);
-				if (held.q) plain.search(held.q);
-				else if (held.node === null && plain.rows.q) plain.reset();
+				plain.restore(held.setups, held.node, held.filters);
+				if (held.q || (held.node === null && plain.rows.q)) plain.search(held.q ?? '');
 			}
 		} else if (held.q && held.q !== explore.spec.q) {
 			explore.apply({ ...explore.spec, q: held.q });
@@ -505,6 +506,7 @@
 		return writeDockLink(here, {
 			setups: isPlain ? plain.setups : {},
 			node: isPlain && plain.node ? { of: plain.node.of, id: plain.node.key } : null,
+			filters: isPlain ? plain.rows.filters : [],
 			q: isPlain ? plain.rows.q : searched && explore.spec.q ? explore.spec.q : null,
 			mode: searched && explore.spec.q ? (explore.spec.mode ?? null) : null,
 			topic: searched ? (explore.spec.topic ?? null) : null,

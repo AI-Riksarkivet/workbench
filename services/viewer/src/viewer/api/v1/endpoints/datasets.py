@@ -18,10 +18,12 @@ rows from its schema alone (`viewer.services.plain_rows`).
 """
 
 import logging
+import threading
+from collections.abc import Callable
 from typing import Annotated
 
 import lance
-from fastapi import APIRouter, Path, Query, Response
+from fastapi import APIRouter, Path, Query, Request, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -37,13 +39,25 @@ from viewer.services.plain_rows import (
     read_page,
     read_row,
 )
+from viewer.services.row_filters import FiltersParam, RowFilter
 from viewer.services.schema import DatasetSchema
 from viewer.services.schema import dataset_schema as schema_of
 from workbench.arrow_answers import arrow_body
 from workbench.build_slots import BuildSlots
 from workbench.exceptions import NotFoundError, ServiceUnavailableError
 from workbench.governed.token_exchange import LakehouseCaller
-from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, TableRead, answer_bytes, dataset_of, declared_digest, request_digest
+from workbench.lancekit.answers import (
+    UNKEPT,
+    AnswerKey,
+    IfNoneMatch,
+    TableRead,
+    answer_bytes,
+    dataset_of,
+    declared_digest,
+    not_modified,
+    request_digest,
+    tagged,
+)
 from workbench.lancekit.descriptor import DatasetDescriptor, DeclaredBy
 from workbench.lancekit.introspect import TableAt, TableInfo, dataset_info
 from workbench.lancekit.read_at import AtParam, VersionAt
@@ -366,6 +380,7 @@ def table_at(handle: DatasetHandle, table: str, version: str | None) -> tuple[la
 
 @router.get("/datasets/{dataset_id}/tables/{table}/rows", dependencies=[READS_DATASET])
 async def table_rows(
+    request: Request,
     caller: CallerDep,
     state: StateDep,
     dataset_id: str,
@@ -378,13 +393,17 @@ async def table_rows(
     column: Annotated[str | None, Query(max_length=256)] = None,
     near: Annotated[int | None, Query(ge=0)] = None,
     vector: Annotated[str | None, Query(max_length=256)] = None,
+    filters: FiltersParam = None,
     version: VersionAt | None = None,
     if_none_match: IfNoneMatch = None,
 ) -> Response:
     """One page of a table's rows, from its schema alone, read as the caller: in table order or sorted, a full-text
-    search's hits where a full-text index is, or the rows most like one where a vector index is (400 otherwise). One
-    Arrow IPC stream of the rows as Lance reads them (`viewer.services.plain_rows.read_page`), tagged by the table at
-    the version read (`workbench.lancekit.answers`): the same page after no commit is answered 304."""
+    search's hits where a full-text index is, or the rows most like one where a vector index is (400 otherwise), each
+    narrowed by every ``filter``, a column, an operator and a value (`viewer.services.row_filters.RowFilter`;
+    422 for one the table cannot answer, 400 for one past its bounds). One Arrow IPC stream of the rows as Lance reads
+    them (`viewer.services.plain_rows.read_page`), tagged by the table at the version read
+    (`workbench.lancekit.answers`): the same page after no commit is answered 304. A filtered read stops once every
+    caller waiting for it has left."""
     query = RowsQuery(
         offset=offset,
         limit=limit,
@@ -394,10 +413,11 @@ async def table_rows(
         column=column,
         near=near,
         vector=vector,
+        filters=RowFilter.parse(filters),
         version=version,
     )
 
-    def _read() -> Response:
+    def _open() -> tuple[AnswerKey, Callable[[threading.Event | None], bytes]]:
         handle = dataset_handle(state, dataset_id, caller)
         ds, info = table_at(handle, table, query.version)
         qualified = handle.qualified_table(table)
@@ -406,12 +426,17 @@ async def table_rows(
             reads=(TableRead.of(qualified, ds),),
             request=request_digest(declared_digest(handle), "rows", query.model_dump(mode="json")),
         )
-        return answer_bytes(state.answers, key, if_none_match, lambda: arrow_body(read_page(ds, info, qualified, query, sorts)))
+        return key, lambda stop: arrow_body(read_page(ds, info, qualified, query, sorts, stop))
 
     if not isinstance(state.sort_slots, BuildSlots):
-        state.sort_slots = BuildSlots("sort", SORT_SLOTS)
+        state.sort_slots = BuildSlots("sort or filter", SORT_SLOTS)
     sorts = state.sort_slots
-    return await run_in_threadpool(_read)
+    key, build = await run_in_threadpool(_open)
+    if not query.filters:
+        return await run_in_threadpool(lambda: answer_bytes(state.answers, key, if_none_match, lambda: build(None)))
+    if (unchanged := not_modified(key, if_none_match)) is not None:
+        return unchanged
+    return tagged(await state.answers.get_or_build_async(key, build, len, gone=request.is_disconnected), key)
 
 
 @router.get("/datasets/{dataset_id}/tables/{table}/rows/{rowid}", dependencies=[READS_DATASET])

@@ -105,6 +105,7 @@
 						order: 'asc',
 						q: null,
 						near: null,
+						filters: [],
 					},
 					version: writtenVersion(shownTable),
 				})

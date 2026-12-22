@@ -9,6 +9,8 @@ full-text query and a nearest-neighbour query on its own (pylance 13.0.0 ``Lance
 - a column sorts only where Lance orders it (a primitive: numbers, text, booleans, times);
 - text search is offered only on a column that carries an inverted index, and similar rows only on a vector column
   that carries a vector index (the table's own ``describe_indices``); nothing builds one;
+- a filter names a column, one of the operators its type offers and a value (`viewer.services.row_filters`), and is judged
+  by what it reads and holds before it runs;
 - every read is bounded at the read (`read_page`, `read_row`): a page's depth, the keys a sort reads, the hits a search
   ranks, each cell's text and list length; a plain binary cell is never read (Lance reads one only whole), and a blob
   cell is sized and sniffed through Lance's blob API, a few bytes at a time, so an image or a recording can be
@@ -19,6 +21,7 @@ from __future__ import annotations
 
 import threading
 from collections import OrderedDict
+from collections.abc import Callable
 from enum import StrEnum
 from typing import Any, Final, cast
 
@@ -30,13 +33,17 @@ from lance.dataset import ColumnOrdering
 from pydantic import AwareDatetime, BaseModel, Field
 
 from viewer.api.v1.endpoints.pages import sniff_media_type
+from viewer.services.row_filters import MAX_FILTERS, FilterOperator, RowFilter, operators_of, predicate_of, served_by_index
 from workbench.arrow_answers import compute, take_matching, with_metadata
 from workbench.build_slots import BuildSlots
-from workbench.exceptions import NotFoundError, ValidationError
+from workbench.exceptions import NotFoundError, ServiceUnavailableError, UnprocessableError, ValidationError
+from workbench.lancekit.answers import CallerGone
 from workbench.lancekit.blob_reads import MediaFileMissing, MediaFileUnreadable, open_blob
 from workbench.lancekit.blobs import is_blob_field
+from workbench.lancekit.catalog import CallTimeoutError, bounded
 from workbench.lancekit.confined import OutsideDeclaredMedia
 from workbench.lancekit.introspect import TableAt, TableInfo, committed_at, is_text_type
+from workbench.lancekit.predicate import and_
 from workbench.lancekit.read_at import VersionAt, checkout
 from workbench.media.memory import release_memory
 from workbench.sources import NamespaceSource, RaskSource, TablesSource
@@ -80,7 +87,7 @@ SORT_HELD_BYTES: Final = 144 * 1024 * 1024
 SORT_ROW_FACTOR: Final = 5
 SORT_ROW_OVERHEAD: Final = 128
 SORT_SAMPLE_ROWS: Final = 256
-#: How many sorts run at once in a pod; a sort past them is refused with 503 and Retry-After.
+#: How many sorts and filtered reads run at once in a pod; one past them is refused with 503 and Retry-After.
 SORT_SLOTS: Final = 1
 #: The sort's scan: one fragment and one batch decoded ahead, at most :data:`SORT_IO_BUFFER_BYTES` of storage reads
 #: buffered and batches of about :data:`SORT_BATCH_BYTES` (pylance 15.0.0 ``scanner``; `lance_docs/lance/guide/performance.md`
@@ -91,6 +98,40 @@ SORT_SLOTS: Final = 1
 #: took 2.2 s each, not 1.7 s.
 SORT_IO_BUFFER_BYTES: Final = 32 * 1024 * 1024
 SORT_BATCH_BYTES: Final = 4 * 1024 * 1024
+SCAN_OPTIONS: Final[dict[str, Any]] = {
+    "fragment_readahead": 1,
+    "batch_readahead": 1,
+    "io_buffer_size": SORT_IO_BUFFER_BYTES,
+    "batch_size_bytes": SORT_BATCH_BYTES,
+}
+#: A filter on a column with no index that answers it reads that column whole where few rows match, so before it runs
+#: its cost is judged, as a sort's is, over the columns it reads (:func:`_judged`), a sort's own among them:
+#:
+#: - :data:`FILTER_READ_BYTES`, their bytes on disk. Measured 2026-12-21 on pylance 15.0.0 with the scan options below: a
+#:   filter that matched nothing read the 10,000,000-row table's text (590 MB) in 0.8-0.9 s from the page cache, its
+#:   40 MB of numbers in 0.1 s, and 1.28 GB of vectors in 10.3 s from the disk and 0.9 s from the page cache; the same
+#:   questions over a BTREE, a bitmap or an N-gram index took 1 to 90 ms, one of three letters found in 47,854 rows 0.6 s.
+#: - :data:`FILTER_HELD_BYTES`, what the scan holds: up to a whole FRAGMENT's values of the filter's columns, decoded, whatever
+#:   the scan's batch and buffer sizes are. Peak over the process, the media image's allocator settings: +960 MiB for one
+#:   fragment of 3,000,000 texts of 350 characters (1,013 MiB decoded), +345 for one of 1,000,000 (338), +421 for 150,000
+#:   of 3,000 characters (429), +90 for six fragments of 500,000 (169 each), +70 for ten of 100,000 (34 each), +61 for ten
+#:   of 1,000,000 texts of 77 characters (84 each). So at most 36 MiB past the largest fragment's decoded columns (what is
+#:   judged), and with a text search beside it +191 on the 10,000,000 rows: within the sort slot (`viewer.core.config.SORT_SLOT_BYTES`) a filtered read takes too.
+FILTER_READ_BYTES: Final = 1024 * 1024 * 1024
+FILTER_HELD_BYTES: Final = 192 * 1024 * 1024
+#: How many bytes on disk a filter may read to COUNT every row it admits. Past it the scan stops at the page, which says
+#: that more rows follow and not how many: over the text above a page of a common word took 14-70 ms and its count 0.9 s,
+#: and what is under this bound was counted within 0.2 s from the page cache and is about a second from that disk.
+FILTER_COUNT_BYTES: Final = 128 * 1024 * 1024
+#: How long a filtered read may run, seconds: the bytes above from the disk measured, and half as long again.
+FILTER_SECONDS: Final = 15.0
+#: How many rows' fragments one step of a filter's scan reads, between which it stops if nobody waits for it. A scan that
+#: finds nothing answers no batch until it ends, so the steps are what it can be stopped at; ten of them cost the
+#: 10,000,000 rows nothing measurable (0.88 s whole, 0.88 s in steps).
+FILTER_STEP_ROWS: Final = 1_000_000
+#: What Arrow holds of one blob cell a filter reads: Lance's descriptor, never the blob (measured: 554 KB read of 20,000
+#: blobs of 80 KB).
+BLOB_DESCRIPTOR_BYTES: Final = 64
 #: How many (table, version, column) decoded widths one process keeps.
 WIDTHS_KEPT: Final = 1024
 _widths: OrderedDict[tuple[str, TableAt, str], int] = OrderedDict()
@@ -135,6 +176,8 @@ class ColumnView(BaseModel):
     #: A vector index is on this column, so similar rows may be ranked by it.
     similar: bool
     dim: int | None = None
+    #: What a filter may ask of this column (`viewer.services.row_filters.operators_of`).
+    operators: list[FilterOperator] = Field(default_factory=list)
 
 
 class SortOrder(StrEnum):
@@ -155,8 +198,12 @@ class RowsPage(BaseModel):
     #: When that version was committed, which with its number names it (`workbench.lancekit.introspect.TableAt`).
     committed_at: AwareDatetime
     columns: list[ColumnView]
-    #: How many rows the page is cut from: the table's (or a search's hits, at most :data:`MAX_HITS`).
+    #: How many rows the page is cut from: the table's, those its filters admit, or a search's hits, at most
+    #: :data:`MAX_HITS`.
     total: int
+    #: Whether ``total`` is all of them. False where a filter's scan stopped at the page (:data:`FILTER_COUNT_BYTES`) and
+    #: more rows follow: ``total`` is then the page's end and one more, the least there are.
+    counted: bool = True
     offset: int
     limit: int
 
@@ -174,6 +221,8 @@ class RowsQuery(BaseModel):
     #: Rank by similarity to this row's value of the vector column ``vector``.
     near: int | None = Field(default=None, ge=0)
     vector: str | None = None
+    #: What a row must meet, every one of them.
+    filters: tuple[RowFilter, ...] = Field(default=(), max_length=MAX_FILTERS)
     #: The version the page reads; unset, the latest.
     version: VersionAt | None = None
 
@@ -246,6 +295,7 @@ def columns_of(schema: pa.Schema, info: TableInfo) -> list[ColumnView]:
                 text_search=kind is ColumnKind.TEXT and FULL_TEXT_INDEX in kinds,
                 similar=kind is ColumnKind.VECTOR and VECTOR_INDEX in kinds,
                 dim=field.type.list_size if kind is ColumnKind.VECTOR else None,
+                operators=operators_of(field),
             )
         )
     return views
@@ -351,21 +401,28 @@ def at_version(ds: lance.LanceDataset, table: str, version: str | None) -> lance
     return ds if version is None else checkout(ds, table, TableAt.parse(version))
 
 
-def read_page(ds: lance.LanceDataset, info: TableInfo, qualified: str, query: RowsQuery, sort_slots: BuildSlots) -> pa.Table:
+def read_page(
+    ds: lance.LanceDataset, info: TableInfo, qualified: str, query: RowsQuery, sort_slots: BuildSlots, stop: threading.Event | None = None
+) -> pa.Table:
     """One page of ``ds`` as the Arrow Lance reads it: its rows in table order or sorted, a text search's hits, or the
     rows most like one row, each with its ``_rowid`` and, for a search or a ranking, its ``_score`` or ``_distance``; what
-    the page is cut from in the metadata's ``page`` (:class:`RowsPage`).
+    the page is cut from in the metadata's ``page`` (:class:`RowsPage`). The query's filters narrow each of them before it
+    is sorted, searched or ranked, so a page holds the best rows they admit (pylance's ``prefilter``).
 
     Every read is bounded: a page starts no deeper than :data:`MAX_OFFSET`; a sort reads only its key column and row ids
     for the rows it skips, then the page's rows, within its bytes bounds and one of ``sort_slots``; a search or a ranking
-    reads at most :data:`MAX_HITS` row ids and scores, then the page's rows; and each row is read through
-    :func:`_projection`.
+    reads at most :data:`MAX_HITS` row ids and scores, then the page's rows; a filtered read is judged before it runs
+    (:func:`_judged`), takes one of ``sort_slots`` and ends at :data:`FILTER_SECONDS`, or at its next step once ``stop``
+    is set; and each row is read through :func:`_projection`.
 
     Raises:
         ValidationError: The page asks for what the table cannot answer: a sort on a column Lance does not order or past
             its bytes bounds (:func:`_require_sort_within`), text search where no full-text index is, similar rows where
-            no vector index is.
+            no vector index is; or its filters read or hold more than their bounds (:func:`_judged`).
+        UnprocessableError: A filter names no column of the table, or an operator or a value its column does not take.
         BuildsBusy: Every sort slot is taken (503 with Retry-After).
+        CallerGone: ``stop`` was set: nobody waits for the page.
+        ServiceUnavailableError: A filtered read ran past :data:`FILTER_SECONDS`.
         NotFoundError: The row similar rows are asked for is not in the table.
     """
     columns = columns_of(ds.schema, info)
@@ -380,17 +437,22 @@ def read_page(ds: lance.LanceDataset, info: TableInfo, qualified: str, query: Ro
         offset=query.offset,
         limit=query.limit,
     )
+    where = _where(ds.schema, columns, query.filters)
     if query.q is not None:
         searchable = [c for c in columns if c.text_search]
         target = _named(columns, query.column, "search") if query.column else (searchable[0] if searchable else None)
         if target is None or not target.text_search:
             raise ValidationError("text search needs a full-text index, and this table has none on that column")
-        ranked = ds.to_table(
+        ranked = _hits(
+            ds,
+            info,
+            query,
+            where,
+            sort_slots,
+            stop,
             columns=["_score"],
             full_text_query={"query": query.q, "columns": [target.name]},
             limit=MAX_HITS,
-            with_row_id=True,
-            disable_scoring_autoprojection=True,
         )
         return _ranked(ds, page, projection, columns, ranked, "_score", query)
     if query.near is not None:
@@ -400,24 +462,32 @@ def read_page(ds: lance.LanceDataset, info: TableInfo, qualified: str, query: Ro
         seed = ds.to_table(columns=[vector.name], filter=f"{ROW_ID} = {int(query.near)}", with_row_id=True, limit=1)
         if seed.num_rows == 0 or not seed.column(vector.name)[0].is_valid:
             raise NotFoundError(f"row {query.near} holds no {vector.name!r} to compare with")
-        ranked = ds.to_table(
+        ranked = _hits(
+            ds,
+            info,
+            query,
+            where,
+            sort_slots,
+            stop,
             columns=["_distance"],
             nearest={
                 "column": vector.name,
                 "q": seed.column(vector.name).combine_chunks().values,
                 "k": min(MAX_HITS, max(SIMILAR_RANKED, query.offset + query.limit) + 1),
             },
-            with_row_id=True,
-            disable_scoring_autoprojection=True,
         )
         ranked = ranked.filter(compute("not_equal", ranked.column(ROW_ID), pa.scalar(query.near, pa.uint64())))
         return _ranked(ds, page, projection, columns, ranked, "_distance", query)
-    page.total = ds.count_rows()
-    if query.sort is None:
-        return _answer(_read(ds, columns, projection, offset=query.offset, limit=query.limit), page, projection)
-    sort = _named(columns, query.sort, "sort by")
-    if not sort.sortable:
+    sort = None if query.sort is None else _named(columns, query.sort, "sort by")
+    if sort is not None and not sort.sortable:
         raise ValidationError(f"column {sort.name!r} holds {sort.kind} values, which Lance does not order")
+    if where:
+        read = _judged(ds, info, query)
+        rowids, page.total, page.counted = _in_slot(sort_slots, stop, lambda check: _admitted(ds, where, query, read <= FILTER_COUNT_BYTES, check))
+        return _answer(_by_rowid(ds, columns, projection, rowids), page, projection)
+    page.total = ds.count_rows()
+    if sort is None:
+        return _answer(_read(ds, columns, projection, offset=query.offset, limit=query.limit), page, projection)
     _require_sort_within(ds, sort.name, page.total, query)
     with sort_slots.acquire():
         try:
@@ -427,10 +497,7 @@ def read_page(ds: lance.LanceDataset, info: TableInfo, qualified: str, query: Ro
                 limit=query.limit,
                 order_by=[ColumnOrdering(sort.name, ascending=query.order is SortOrder.ASC)],
                 with_row_id=True,
-                fragment_readahead=1,
-                batch_readahead=1,
-                io_buffer_size=SORT_IO_BUFFER_BYTES,
-                batch_size_bytes=SORT_BATCH_BYTES,
+                **SCAN_OPTIONS,
             )
         finally:
             release_memory()
@@ -448,9 +515,7 @@ def _require_sort_within(ds: lance.LanceDataset, name: str, rows: int, query: Ro
     field = ds.lance_schema.field(name)
     if field is None:
         raise ValidationError(f"the table has no column {name!r} to sort by")
-    # pylance 15.0.0 annotates `fields` as one FieldStatistics; it is a list of them, one per field id (measured).
-    stats = cast("list[FieldStatistics]", ds.stats.data_stats().fields)
-    on_disk = sum(stat.bytes_on_disk for stat in stats if stat.id == field.id())
+    on_disk = _bytes_on_disk(ds)[field.id()]
     if on_disk > SORT_READ_BYTES:
         raise ValidationError(
             f"sorting by {name!r} reads its whole column, {on_disk:,} bytes on disk, past the {SORT_READ_BYTES:,}-byte bound a sort may read; "
@@ -462,6 +527,166 @@ def _require_sort_within(ds: lance.LanceDataset, name: str, rows: int, query: Ro
             f"a page sorted by {name!r} at offset {query.offset:,} keeps about {held:,} bytes of its rows, past the {SORT_HELD_BYTES:,}-byte bound "
             "a sort may keep; ask for a page nearer the start"
         )
+
+
+def _bytes_on_disk(ds: lance.LanceDataset) -> dict[int, int]:
+    """Each field id's bytes in the table's data files, from the table's own statistics."""
+    # pylance 15.0.0 annotates `fields` as one FieldStatistics; it is a list of them, one per field id (measured).
+    stats = cast("list[FieldStatistics]", ds.stats.data_stats().fields)
+    return {stat.id: stat.bytes_on_disk for stat in stats}
+
+
+def _where(schema: pa.Schema, columns: list[ColumnView], filters: tuple[RowFilter, ...]) -> str:
+    """The one Lance predicate ``filters`` make, every one of them met; empty for none.
+
+    Raises:
+        UnprocessableError: One names no column of the table, or an operator or a value its column does not take.
+    """
+    named = {column.name for column in columns}
+    clauses = []
+    for asked in filters:
+        if asked.column not in named:
+            raise UnprocessableError(f"the table has no column {asked.column!r} to filter by")
+        clauses.append(predicate_of(asked, schema.field(asked.column), quote_column(asked.column)))
+    return and_(*clauses)
+
+
+def _judged(ds: lance.LanceDataset, info: TableInfo, query: RowsQuery) -> int:
+    """How many bytes on disk ``query``'s filters read where nothing stops them early, a sort's column among them,
+    judged from the table's statistics and a sample of a text column's width before the read runs. A column an index
+    answers (`viewer.services.row_filters.served_by_index`) is read for the rows the index does not cover alone.
+
+    Raises:
+        ValidationError: It reads more than :data:`FILTER_READ_BYTES`, or holds more than :data:`FILTER_HELD_BYTES`; the
+            message names the bound, the figure and what would help.
+    """
+    rows = ds.count_rows()
+    covered = {index.name: index.num_rows_indexed for index in ds.describe_indices()}
+    unread: dict[str, int] = {}
+    for asked in query.filters:
+        field = ds.schema.field(asked.column)
+        over = [index for index in info.indexes if index.columns == [asked.column] and served_by_index(asked, field, {index.index_type})]
+        left = max(0, rows - max((covered.get(index.name, 0) for index in over), default=0))
+        unread[asked.column] = max(unread.get(asked.column, 0), left)
+    if query.sort is not None:
+        unread[query.sort] = rows
+    on_disk = _bytes_on_disk(ds)
+    together = max((fragment.metadata.physical_rows for fragment in ds.get_fragments()), default=0)
+    read = held = 0
+    for name, left in unread.items():
+        if left == 0 or (field := ds.lance_schema.field(name)) is None:
+            continue
+        read += on_disk.get(field.id(), 0) * left // max(1, rows)
+        held += _held_width(ds, name, rows) * min(left, together)
+    if query.sort is not None:
+        held += (query.offset + query.limit) * (SORT_ROW_FACTOR * _held_width(ds, query.sort, rows) + SORT_ROW_OVERHEAD)
+    scanned = " and ".join(repr(name) for name, left in unread.items() if left)
+    helps = "an index on the column (N-gram for contains, B-tree or bitmap for the rest) would answer it, or filter by another column"
+    if read > FILTER_READ_BYTES:
+        raise ValidationError(f"filtering reads {scanned} whole, {read:,} bytes on disk, past the {FILTER_READ_BYTES:,}-byte bound a filter may read; {helps}")
+    if held > FILTER_HELD_BYTES:
+        raise ValidationError(
+            f"filtering holds about {held:,} bytes of {scanned} at once, past the {FILTER_HELD_BYTES:,}-byte bound a filter may hold; {helps}"
+        )
+    return read
+
+
+def _held_width(ds: lance.LanceDataset, name: str, rows: int) -> int:
+    """The bytes a scan holds per value of column ``name``: a fixed-width type's own, a blob's descriptor, a text's as a
+    sample of it decodes (:func:`decoded_width`)."""
+    field = ds.schema.field(name)
+    if is_blob_field(field):
+        return BLOB_DESCRIPTOR_BYTES
+    if is_text_type(field.type):
+        return decoded_width(ds, name, rows)
+    t = field.type
+    return t.list_size * t.value_type.bit_width // 8 if pa.types.is_fixed_size_list(t) else max(1, t.bit_width // 8)
+
+
+def _in_slot[T](slots: BuildSlots, stop: threading.Event | None, read: Callable[[Callable[[], None]], T]) -> T:
+    """``read``, a filtered read, in one of ``slots`` and for at most :data:`FILTER_SECONDS`. It is handed a check that
+    ends it between two steps once nobody waits for it. The slot is the read's own: a step past the deadline keeps it
+    until Lance answers, so no second read's memory is added to its.
+
+    Raises:
+        BuildsBusy: Every slot is taken.
+        CallerGone: ``stop`` was set.
+        ServiceUnavailableError: The deadline passed.
+    """
+    late = threading.Event()
+
+    def check() -> None:
+        if late.is_set() or (stop is not None and stop.is_set()):
+            raise CallerGone("nobody waits for this page")
+
+    def held() -> T:
+        with slots.acquire():
+            try:
+                return read(check)
+            finally:
+                release_memory()
+
+    try:
+        return bounded(held, timeout=FILTER_SECONDS)
+    except CallTimeoutError as exc:
+        late.set()
+        raise ServiceUnavailableError(f"filtering took longer than {FILTER_SECONDS:g} s and was stopped; filter by a column with an index") from exc
+
+
+def _hits(ds: lance.LanceDataset, info: TableInfo, query: RowsQuery, where: str, slots: BuildSlots, stop: threading.Event | None, **search: Any) -> pa.Table:
+    """The row ids and scores of a text search or a ranking, among the rows ``where`` admits."""
+    search |= {"with_row_id": True, "disable_scoring_autoprojection": True}
+    if not where:
+        return ds.to_table(**search)
+    _judged(ds, info, query.model_copy(update={"sort": None}))
+    return _in_slot(slots, stop, lambda _: ds.to_table(filter=where, prefilter=True, **search, **SCAN_OPTIONS))
+
+
+def _admitted(ds: lance.LanceDataset, where: str, query: RowsQuery, count: bool, check: Callable[[], None]) -> tuple[pa.Array, int, bool]:
+    """The row ids of ``query``'s page of the rows ``where`` admits, how many it admits, and whether that is all of them.
+
+    The filter's columns are scanned in table order, :data:`FILTER_STEP_ROWS` rows' fragments at a time, and unless the
+    rows are to be counted the scan stops at the batch that shows one row past the page (``to_table(limit=)`` reads on:
+    `viewer.api.v1.endpoints.browse`). A sorted page is always counted, since a sort reads every row's key anyway, and is
+    then Lance's own TopK over the rows the filter admits."""
+    need = query.offset + query.limit
+    window: list[pa.Array] = [pa.array([], pa.uint64())]
+    seen = 0
+    for fragments in _steps(ds):
+        for batch in ds.scanner(columns=[], filter=where, with_row_id=True, fragments=fragments, **SCAN_OPTIONS).to_batches():
+            check()
+            first, last = max(0, query.offset - seen), min(batch.num_rows, need - seen)
+            if first < last and query.sort is None:
+                window.append(batch.column(ROW_ID).slice(first, last - first))
+            seen += batch.num_rows
+            if seen > need and not count and query.sort is None:
+                return pa.concat_arrays(window), need + 1, False
+        check()
+    if query.sort is None or seen <= query.offset:
+        return pa.concat_arrays(window), seen, True
+    keys = ds.to_table(
+        columns=[query.sort],
+        filter=where,
+        offset=query.offset,
+        limit=query.limit,
+        order_by=[ColumnOrdering(query.sort, ascending=query.order is SortOrder.ASC)],
+        with_row_id=True,
+        **SCAN_OPTIONS,
+    )
+    return keys.column(ROW_ID).combine_chunks(), seen, True
+
+
+def _steps(ds: lance.LanceDataset) -> list[list[lance.LanceFragment]]:
+    """The table's fragments in order, as many together as hold :data:`FILTER_STEP_ROWS` rows."""
+    steps: list[list[lance.LanceFragment]] = [[]]
+    rows = 0
+    for fragment in ds.get_fragments():
+        if rows >= FILTER_STEP_ROWS:
+            steps.append([])
+            rows = 0
+        steps[-1].append(fragment)
+        rows += fragment.metadata.physical_rows
+    return [step for step in steps if step]
 
 
 def decoded_width(ds: lance.LanceDataset, name: str, rows: int) -> int:

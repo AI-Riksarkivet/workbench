@@ -67,7 +67,9 @@ export function cellText(
 			return Number.isFinite(size) ? bytes(size) : 'bytes';
 		}
 		case 'timestamp':
-			return String(value).replace('T', ' ');
+			return String(value)
+				.replace('T', ' ')
+				.replace(/(\+00:00|Z)$/, ' UTC');
 		case 'duration':
 			return `${String(value)} s`;
 		case 'json':
@@ -77,6 +79,13 @@ export function cellText(
 			return typeof value === 'object' ? json(value) : String(value);
 	}
 }
+
+/** Whether a page's cell holds more than it shows: a text past `chars`. */
+export const cellIsCut = (
+	column: Pick<ColumnView, 'kind'>,
+	value: unknown,
+	chars: number,
+): boolean => column.kind === 'text' && String(value ?? '').length > chars;
 
 /** One cell of a row's detail: its text, null for a null cell, and what of the value the text leaves out, null when it is
  *  whole. */

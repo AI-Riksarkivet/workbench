@@ -50,12 +50,13 @@ test('the atlas opens on the vector the schema suggests, draws once confirmed, a
 
 	await openPanel(page, 'Atlas');
 	const form = page.getByRole('form', { name: 'Set up the atlas' });
-	await expect(form.getByRole('combobox', { name: /^Vector/ })).toHaveValue('embedding');
-	await expect(form.getByRole('combobox', { name: /^Label/ })).toHaveValue('note');
-	await expect(form.getByRole('combobox', { name: /^Colour by/ })).toHaveValue('');
+	await expect(form.getByRole('combobox', { name: 'Vector: embedding' })).toBeVisible();
+	await expect(form.getByRole('combobox', { name: 'Label: note' })).toBeVisible();
+	await expect(form.getByRole('combobox', { name: 'Colour by: None' })).toBeVisible();
 	expect((await callsOf(page, who)).filter((c) => c.path.endsWith('/atlas'))).toEqual([]);
 
-	await form.getByRole('combobox', { name: /^Colour by/ }).selectOption('site');
+	await form.getByRole('combobox', { name: /^Colour by/ }).click();
+	await page.getByRole('option', { name: /^site/ }).click();
 	await form.getByRole('button', { name: 'Draw the atlas' }).click();
 
 	const atlas = page.getByRole('region', { name: 'Atlas' });
@@ -87,8 +88,8 @@ test('the graph says what its columns hold before it is drawn, and a node lists 
 
 	await openPanel(page, 'Graph');
 	const form = page.getByRole('form', { name: 'Set up the graph' });
-	await expect(form.getByRole('combobox', { name: /^From/ })).toHaveValue('src');
-	await expect(form.getByRole('combobox', { name: /^To/ })).toHaveValue('dst');
+	await expect(form.getByRole('combobox', { name: 'From: src' })).toBeVisible();
+	await expect(form.getByRole('combobox', { name: 'To: dst' })).toBeVisible();
 	const check = form.getByRole('status');
 	await expect(check).toContainText('Distinct nodes: 4; distinct edges: 4');
 	await expect(check).toContainText('“To” values that never appear as a “from”: 1');
@@ -154,7 +155,7 @@ test('a tree nests the rows by their path, and choosing a node lists the rows at
 
 	await openPanel(page, 'Tree');
 	const form = page.getByRole('form', { name: 'Set up the tree' });
-	await expect(form.getByRole('combobox', { name: /^Path/ })).toHaveValue('place');
+	await expect(form.getByRole('combobox', { name: 'Path: place' })).toBeVisible();
 	await expect(form.getByRole('status')).toContainText('Nodes: 7; levels: 3');
 	await form.getByRole('button', { name: 'Draw the tree' }).click();
 
@@ -178,16 +179,17 @@ test('a view keeps the set-ups and opens with the dataset, a link draws them in 
 }) => {
 	const who = person('Barbara');
 	await signIn(context, who);
-	await page.goto(DATASET);
+	await page.goto(`${DATASET}?where=note.contains.salt`);
 	await openPanel(page, 'Atlas');
 	await page.getByRole('button', { name: 'Draw the atlas' }).click();
 	await newView(page, 'Embedding');
 	await viewAction(page, 'Make default: Embedding');
 	const link = page.url();
 
-	// The dataset opened afresh opens with its default view, set-up and all.
+	// The dataset opened afresh opens with its default view, set-up, filter and all.
 	await page.goto(DATASET);
 	await expect(page).toHaveURL(/av=embedding/);
+	await expect(page).toHaveURL(/where=note\.contains\.salt/);
 	await expect(
 		page.getByRole('region', { name: 'Atlas' }).getByRole('status').first(),
 	).toContainText('4 of 4 rows');
@@ -309,7 +311,7 @@ test('a view shared by its link opens for another reader as it was saved and is 
 	});
 	await reader.goto(link);
 	await expect(reader.getByRole('status').filter({ hasText: 'table gone' })).toHaveText(
-		/This view names the table gone, which this dataset no longer holds: its set-ups and search were left out\./,
+		/This view names the table gone, which this dataset no longer holds: its set-ups, search and filters were left out\./,
 	);
 	await expect(reader.getByRole('tab', { name: /^Atlas/ })).toBeVisible();
 	await reader.unrouteAll();

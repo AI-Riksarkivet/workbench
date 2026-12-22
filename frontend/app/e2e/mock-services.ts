@@ -472,6 +472,13 @@ const DATASETS = {
  *  embedding a vector index, so search and similar rows work; its tags are a list, which Lance does not order. */
 const PLAIN_ID = 'archive~field$survey';
 const PLAIN_TABLE = 'observations';
+/** What a filter may ask of a column, by its kind (`viewer.services.row_filters.operators_of`). */
+const OPERATORS: Record<string, string[]> = {
+	text: ['contains', 'eq', 'ne', 'is_null', 'not_null'],
+	integer: ['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'is_null', 'not_null'],
+	vector: ['is_null', 'not_null'],
+	blob: ['is_null', 'not_null'],
+};
 const column = (
 	name: string,
 	arrow_type: string,
@@ -485,6 +492,7 @@ const column = (
 	text_search: false,
 	similar: false,
 	dim: null,
+	operators: OPERATORS[kind] ?? [],
 	...extra,
 });
 const PLAIN_COLUMNS = [
@@ -686,11 +694,44 @@ function plainAnswer(
 	);
 }
 
-/** One page of the plain table, as the viewer answers it: sorted, searched or ranked. */
+type AskedFilter = { column: string; op: string; value?: string };
+
+/** The filters a rows read asks. */
+const askedFilters = (params: URLSearchParams): AskedFilter[] =>
+	params.getAll('filter').map((one) => JSON.parse(one) as AskedFilter);
+
+/** The first filter the viewer would refuse, as it words it: a number's value that is none. */
+function refusedFilter(params: URLSearchParams): string | null {
+	const wrong = askedFilters(params).find(
+		(f) => f.column === 'n' && f.value !== undefined && !/^-?\d+$/.test(f.value),
+	);
+	return wrong ? `column 'n' holds int64 values, and '${wrong.value}' is not one` : null;
+}
+
+/** Whether a row meets a filter; the plain table holds no null. */
+function meets(row: PlainRow, { column: name, op, value = '' }: AskedFilter): boolean {
+	const cell = row.cells[name];
+	const order = name === 'n' ? Number(cell) - Number(value) : 0;
+	const tests: Record<string, boolean> = {
+		eq: String(cell) === value,
+		ne: String(cell) !== value,
+		contains: String(cell).includes(value),
+		lt: order < 0,
+		lte: order <= 0,
+		gt: order > 0,
+		gte: order >= 0,
+		is_null: false,
+		not_null: true,
+	};
+	return tests[op] ?? false;
+}
+
+/** One page of the plain table, as the viewer answers it: filtered, then sorted, searched or ranked. */
 function plainPage(params: URLSearchParams): Uint8Array {
 	const offset = Number(params.get('offset') ?? 0);
 	const limit = Number(params.get('limit') ?? 50);
-	let rows = [...PLAIN_ROWS];
+	const filters = askedFilters(params);
+	let rows = PLAIN_ROWS.filter((row) => filters.every((f) => meets(row, f)));
 	const q = params.get('q');
 	const near = params.get('near');
 	const sort = params.get('sort');
@@ -2002,6 +2043,11 @@ Bun.serve({
 				if (req.headers.get('if-none-match') === headers.etag) {
 					ok(304);
 					return new Response(null, { status: 304, headers });
+				}
+				const refused = refusedFilter(url.searchParams);
+				if (refused !== null) {
+					ok(422);
+					return json({ title: 'Unprocessable Content', status: 422, detail: refused }, 422);
 				}
 				ok(200);
 				return arrow(plainPage(url.searchParams), headers);

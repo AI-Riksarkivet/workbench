@@ -12,6 +12,8 @@ const IDS = PANELS.map((panel) => panel.id);
 /** A value a person may give: any well-formed text. */
 const words = (maxLength: number) => fc.string({ unit: 'binary', minLength: 1, maxLength });
 const column = words(12);
+/** A column a filter may name: Lance lets no name hold a period. */
+const columnName = column.filter((name) => !name.includes('.'));
 const optional = { requiredKeys: [] as never[] };
 const atlas = fc.oneof(
 	fc
@@ -78,6 +80,17 @@ const views: fc.Arbitrary<DockLink> = fc
 			}),
 			{ nil: null },
 		),
+		filters: fc.array(
+			fc.oneof(
+				fc.record({ column: columnName, op: fc.constant('is_null' as const) }),
+				fc.record({
+					column: columnName,
+					op: fc.constantFrom('eq' as const, 'contains' as const, 'gte' as const),
+					value: fc.string({ unit: 'binary', maxLength: 20 }),
+				}),
+			),
+			{ maxLength: 3 },
+		),
 		setupProblem: fc.constant(null),
 	})
 	.map((view) => ({
@@ -111,6 +124,7 @@ const addresses = fc
 					'max',
 					'node',
 					'nodeof',
+					'where',
 				),
 				fc.constantFrom(...SETUP_PARAMS),
 				fc.string({ maxLength: 6 }),
@@ -136,6 +150,7 @@ const EMPTY: DockLink = {
 	max: null,
 	setups: {},
 	node: null,
+	filters: [],
 	thumbs: false,
 	placement: 'grid',
 	setupProblem: null,
@@ -159,6 +174,10 @@ describe('a dataset page’s link', () => {
 				tree: { shape: 'path', node: 'path', separator: ' > ' },
 			},
 			node: { of: 'tree', id: 'a > b' },
+			filters: [
+				{ column: 'price', op: 'lt', value: '1.50' },
+				{ column: 'kind', op: 'not_null' },
+			],
 			thumbs: true,
 			placement: 'points',
 			setupProblem: null,
@@ -168,6 +187,7 @@ describe('a dataset page’s link', () => {
 		expect(written.getAll('row')).toEqual(['letter/001', '2']);
 		expect(written.toString()).toContain('panel=results&panel=graph');
 		expect(written.toString()).toContain('thumbs=1&at=points');
+		expect(written.getAll('where')).toEqual(['price.lt.1.50', 'kind.not_null']);
 		expect(readDockLink(written)).toEqual(link);
 	});
 
@@ -240,6 +260,8 @@ describe('a dataset page’s link', () => {
 					const kept = link.setups[panel as keyof typeof SETUP_OF] !== undefined;
 					if (given && !kept) expect(link.setupProblem).toEqual(expect.any(String));
 				}
+				if (params.has('where') && link.filters.length === 0)
+					expect(link.setupProblem).toEqual(expect.any(String));
 			}),
 			RUNS,
 		);

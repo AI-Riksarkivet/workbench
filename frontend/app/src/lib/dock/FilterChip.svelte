@@ -2,7 +2,9 @@
 	/**
 	 * What narrows a panel, as a chip in its toolbar's Filters group: its words, and a remove button named for what it
 	 * clears. The same chip as the search's own filters (`#lib/explore/filter-pills.ts`), so a topic, a
-	 * map selection or a node reads as one more filter. `title` is the whole of it where the words are cut.
+	 * map selection or a node reads as one more filter. `title` is the whole of it where the words are cut. A filter that
+	 * can be changed (`onedit`) has its words as the button that opens it; one that applies to nothing any more (`gone`)
+	 * is struck through.
 	 */
 	import { X } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core';
@@ -13,12 +15,16 @@
 		title,
 		clear,
 		onclear,
+		onedit,
+		gone = false,
 	}: {
 		label: string;
 		title?: string;
 		/** The remove button's name: what it clears. */
 		clear: string;
 		onclear: () => void;
+		onedit?: () => void;
+		gone?: boolean;
 	} = $props();
 </script>
 
@@ -31,7 +37,16 @@
 	]}
 	title={title ?? label}
 >
-	<span class="truncate">{label}</span>
+	{#if onedit}
+		<button
+			type="button"
+			class="hover:text-foreground focus-visible:ring-ring min-w-0 truncate outline-none focus-visible:ring-2"
+			aria-label="Change the filter {label}"
+			onclick={onedit}>{label}</button
+		>
+	{:else}
+		<span class={['truncate', gone && 'line-through']}>{label}</span>
+	{/if}
 	<Button
 		variant="ghost"
 		size="icon-xs"

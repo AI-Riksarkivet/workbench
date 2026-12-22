@@ -71,10 +71,14 @@ covers and does not, with the roles and connections of the descriptor that appli
 suggestion's, marked suggested, made with no sample), from the metadata the caller's open holds: it reads no row and asks
 the catalog nothing past the dataset's open (`docs/design/data-path.md` §6). A dataset with none (or an invalid one) is shown from its
 schema as a plain table (`viewer.services.plain_rows`, the dock's Rows and Row panels, `#lib/plain`): paging, sorting where
-Lance orders a column, text search only where a full-text index is, similar rows only where a vector index is, a blob
+Lance orders a column, narrowing by typed filters (a column, an operator its type offers and a value, never SQL:
+`viewer.services.row_filters`, each column's `operators` in the answer; the chips and form of `#lib/plain/filters.ts`,
+`where=<column>.<operator>.<value>` in the address and in a saved view), text search only where a full-text index is, similar rows only where a vector index is, a blob
 cell's image or audio previewed through a signed media URL, every read bounded (a page's depth; a sort's keys, judged
 before it runs, a column past 1 GiB on disk (the table's own statistics) or a page whose kept rows, estimated from a
-256-row sample of the column's decoded width, pass 144 MiB refused with the bound named, one sort at a time or 503 and
+256-row sample of the column's decoded width, pass 144 MiB refused with the bound named; a filter likewise, with a sort beside it, past 1 GiB of the columns it reads
+on disk or 192 MiB of the largest fragment's values decoded, a column an index answers costing neither, its rows counted
+only while that is under 128 MiB on disk and else said to be more, ended at 15 s and when nobody waits; one sort or filter at a time or 503 and
 Retry-After; a cell's text and list cut at the read, a plain binary cell never read); nothing is guessed and nothing is
 built. Its Atlas, Graph
 and Tree are the person's to set up (`viewer.services.derived_views`, `#lib/plain/SetupForm.svelte`): they pick the
@@ -500,7 +504,9 @@ Two language-pure planes, as in rask; never blur them.
     (a named group, "<panel> tools", one line at any width, two for Results, whose search box has its own) whose groups
     come in one order, search or scope, filters (a filter, a topic, a node or a selection is a chip with its remove,
     `#lib/dock/FilterChip.svelte`), view, more, all of one button look, and More one menu holding what is asked for less
-    (refresh, saved searches, settings, display, set-up, Cypher) and on every panel its Help (`#lib/dock/PanelHelp.svelte`;
+    (refresh, saved searches, settings, display, set-up, Cypher, and on Results and Rows Download CSV, the rows listed
+    written in the browser from what the panel holds, `#lib/csv.ts`, no request made: RFC 4180 in UTF-8 with a byte order
+    mark, a null an empty field, a text a spreadsheet would run given an apostrophe) and on every panel its Help (`#lib/dock/PanelHelp.svelte`;
     the search's own for Results), popovers and menus opening in the panel's own document, a popped-out one's included
     (bits-ui's portal target); a toolbar that would hold More alone holds its entries instead. Each button carries a word,
     except the grid's per-row steps, a chip's remove and the footer's page arrows. And one panel footer ("<panel>
@@ -519,7 +525,7 @@ Two language-pure planes, as in rask; never blur them.
     the Graph's views and the Tree's layouts), then the chips and the scope are cut (a tree's path folding its levels
     above behind one ellipsis, so the level shown stays whole); More, Filters and a selection's count stay. In the
     footer the action takes its short words first ("Send 20 items", its whole name kept), then the time hides, then
-    what was left out folds to its mark, and the count gives way last. Page arrows show only past one page. A panel with
+    what was left out folds to its mark, and the count gives way last. Page arrows show only past one page. The tables a panel lists (Rows, the hits, the documents) are drawn one way (`#lib/dock/table-look.ts`), and what a list waits for is placeholders in its own layout, the page shown staying while the next is read. A panel with
     nothing to say has no footer: the Player, whose header names what is open and which reads its document whole, and
     Row with nothing selected. A read's time is measured in the app from its request to its answer parsed: a read
     of `#lib/reads.svelte.ts` at its one seam (`read().ms`, and `timedRead` for a caller awaiting it), a read made
@@ -561,7 +567,7 @@ Two language-pure planes, as in rask; never blur them.
     applying it (Share a link, Make default and Delete; Copy link and Stop sharing on a shared one), Delete and Stop
     sharing after a yes in an alert dialog, a link shown and copied in a popover on the picker, what an act did said beside
     it, and only a refusal, or what a view or a link could not bring back, in a line above the dock;
-    `#lib/dock/views.svelte.ts`) are the arrangement, a plain table's set-ups and the search or node its rows listed,
+    `#lib/dock/views.svelte.ts`) are the arrangement, a plain table's set-ups and the search, filters or node its rows listed,
     several per dataset, one of which may be its default, which it opens with when no link says otherwise. A view is kept
     in its owner's browser until they share it (ADR 0022): the annotator's `/views` doors keep a copy and give it a link,
     `/datasets/<id>?view=<view_id>`, which opens as a read of the dataset under the reader's own rights (the link grants
@@ -574,7 +580,7 @@ Two language-pure planes, as in rask; never blur them.
     screen cell with the count of points it stands for, read through signed media links in bounded batches that a pan
     abandons (`atlas-thumb-loader.ts`), from one capped texture array drawn by a second TypeGPU pipeline
     (`atlas-thumb-layer.ts`); a dataset that offers neither shows the switch disabled with that reason. The address is the view (`#lib/dock/link.ts`): the search, the topic, the row opened,
-    the graph's entity, a plain table's set-ups and the node its rows are filtered to (validated, bounded, and left out
+    the graph's entity, a plain table's set-ups, its rows' filters and the node they are filtered to (validated, bounded, and left out
     with a notice when they are not readable, `#lib/plain/setup.ts`), the panels shown and the one maximized are written
     into it and restored from it. A maximized
     Atlas or Tree stands in for the page it replaced (the map beside its player over the selection's table; the treemap

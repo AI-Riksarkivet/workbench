@@ -34,6 +34,12 @@ export function range(first: number, last: number, total: number, things: string
 	return `${first.toLocaleString()}–${last.toLocaleString()} of ${total.toLocaleString()} ${things}`;
 }
 
+/** A page of things no one counted, by the positions of its first and last, more of them following: "1–50 shown, more rows follow",
+ *  as {@link range} says a counted one. */
+export function rangeOfMore(first: number, last: number, things: string): string {
+	return `${first.toLocaleString()}–${last.toLocaleString()} shown, more ${things} follow`;
+}
+
 /** How long a read took, at the precision a person reads it: "42 ms", "1.2 s", "12 s". */
 export function readTime(ms: number): string {
 	if (ms < 1) return '<1 ms';

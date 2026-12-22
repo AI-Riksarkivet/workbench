@@ -1,0 +1,239 @@
+"""A table nobody stamped is narrowed by its columns' values: typed filters, judged before they run.
+
+Driven through the real viewer app over HTTP on real Lance tables: each operator on each kind of column that offers it,
+with nulls and NaN where they decide the answer; what a column cannot take refused by name; filters together with a page,
+a sort, a text search and a ranking; and the bounds a filter is judged by, which an index on its column lifts.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import decimal
+import json
+import threading
+from collections.abc import Iterator
+from pathlib import Path
+
+import lance
+import pyarrow as pa
+import pytest
+from fastapi.testclient import TestClient
+
+from tests.arrow_answer import meta, read_table
+from viewer.core.config import ViewerSettings, get_viewer_settings
+from viewer.main import create_viewer_app
+from viewer.services import plain_rows
+from workbench.build_slots import BuildSlots
+from workbench.lancekit.answers import CallerGone
+from workbench.lancekit.introspect import dataset_info
+
+
+ROWS = "/api/datasets/survey~/tables/survey/rows"
+
+
+def _survey() -> pa.Table:
+    """Four rows, the last holding nothing but its key; row 2's reading is NaN."""
+    return pa.table(
+        {
+            "key": pa.array([0, 1, 2, 3], pa.int64()),
+            "note": pa.array(["salt in the harbour", "Å 'iron' 50%", "salt and grain", None]),
+            "kind": pa.array(["cargo", "post", "cargo", None]).dictionary_encode(),
+            "count": pa.array([3, 200, 4, None], pa.uint8()),
+            "reading": pa.array([0.1, -2.5, float("nan"), None], pa.float32()),
+            "price": pa.array([decimal.Decimal("1.10"), decimal.Decimal("-2.00"), decimal.Decimal("7.25"), None], pa.decimal128(10, 2)),
+            "open": pa.array([True, False, True, None]),
+            "day": pa.array([dt.date(1701, 5, 1), dt.date(1702, 1, 1), dt.date(1702, 6, 1), None]),
+            "seen": pa.array([1704164645123456, 0, 1, None], pa.timestamp("us", "Europe/Stockholm")),
+            "at": pa.array([3723004000, 18000000000, 18000100000, None], pa.time64("us")),
+            "place": pa.FixedSizeListArray.from_arrays(pa.array([1, 0, 0.9, 0.1, 0, 1, 0, 0], pa.float32()), 2, mask=pa.array([False, False, False, True])),
+            "tags": pa.array([["a"], [], ["b"], None], pa.list_(pa.utf8())),
+            "scan": lance.blob_array([b"one", b"two", b"three", None]),
+        },
+    )
+
+
+@pytest.fixture
+def client(tmp_path: Path) -> Iterator[TestClient]:
+    lance.write_dataset(_survey(), str(tmp_path / "survey.lance"), data_storage_version="2.2")
+    settings = ViewerSettings.model_validate({"WORKBENCH_SOURCES": [{"kind": "tables", "name": "survey", "uri": str(tmp_path / "survey.lance")}]})
+    app = create_viewer_app(settings)
+    app.dependency_overrides[get_viewer_settings] = lambda: settings
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def _filters(*asked: tuple[str, ...]) -> list[str]:
+    return [json.dumps(dict(zip(("column", "op", "value"), one, strict=False))) for one in asked]
+
+
+@pytest.mark.parametrize(
+    ("asked", "keys"),
+    [
+        pytest.param(("note", "contains", "salt"), [0, 2], id="text-contains"),
+        pytest.param(("note", "eq", "Å 'iron' 50%"), [1], id="text-is-a-quoted-value"),
+        pytest.param(("note", "eq", "' OR 1=1 --"), [], id="text-is-never-sql"),
+        pytest.param(("note", "ne", "salt and grain"), [0, 1, 3], id="text-is-not-keeps-the-null"),
+        pytest.param(("note", "is_null"), [3], id="text-is-null"),
+        pytest.param(("note", "not_null"), [0, 1, 2], id="text-is-not-null"),
+        pytest.param(("kind", "eq", "cargo"), [0, 2], id="a-dictionary-of-names"),
+        pytest.param(("count", "eq", "200"), [1], id="number-is"),
+        pytest.param(("count", "gte", "4"), [1, 2], id="number-from"),
+        pytest.param(("count", "lt", "4"), [0], id="number-under"),
+        pytest.param(("count", "is_null"), [3], id="number-is-null"),
+        pytest.param(("reading", "gt", "0.05"), [0], id="float-above-leaves-nan-out"),
+        pytest.param(("reading", "eq", "0.1"), [0], id="float-is-as-shown"),
+        pytest.param(("price", "eq", "1.1"), [0], id="decimal-is"),
+        pytest.param(("price", "lte", "0"), [1], id="decimal-to"),
+        pytest.param(("open", "is_true"), [0, 2], id="boolean-true"),
+        pytest.param(("open", "is_false"), [1], id="boolean-false"),
+        pytest.param(("day", "gte", "1702-01-01"), [1, 2], id="date-from"),
+        pytest.param(("seen", "eq", "2024-01-02T03:04:05.123456Z"), [0], id="time-stamp-is-as-shown"),
+        pytest.param(("seen", "lte", "1970-01-01"), [1], id="time-stamp-to-a-day-in-utc"),
+        pytest.param(("at", "eq", "05:00:00.1"), [2], id="time-of-day-is"),
+        pytest.param(("at", "lte", "05:00"), [0, 1], id="time-of-day-to"),
+        pytest.param(("place", "is_null"), [3], id="vector-is-null"),
+        pytest.param(("scan", "not_null"), [0, 1, 2], id="blob-is-not-null"),
+    ],
+)
+def test_a_filter_admits_the_rows_whose_value_meets_it(client: TestClient, asked: tuple[str, ...], keys: list[int]) -> None:
+    answer = read_table(client.get(ROWS, params={"filter": _filters(asked)}))
+
+    assert answer.column("key").to_pylist() == keys
+    assert (meta(answer, "page")["total"], meta(answer, "page")["counted"]) == (len(keys), True)
+
+
+@pytest.mark.parametrize(
+    ("asked", "detail"),
+    [
+        pytest.param(("gone", "eq", "1"), "the table has no column 'gone' to filter by", id="no-such-column"),
+        pytest.param(("count", "eq", "300"), "column 'count' holds uint8 values, and '300' is not one", id="past-the-type"),
+        pytest.param(("price", "eq", "1.105"), "column 'price' holds decimal128(10, 2) values, and '1.105' is not one", id="finer-than-the-type"),
+        pytest.param(("reading", "gt", "nan"), "column 'reading' holds float values, and 'nan' is not one", id="not-a-number"),
+        pytest.param(("day", "gt", "May"), "column 'day' holds date32[day] values, and 'May' is not one", id="not-a-date"),
+        pytest.param(("at", "gt", "25:00"), "column 'at' holds time64[us] values, and '25:00' is not one", id="not-a-time"),
+        pytest.param(("count", "contains", "3"), "the filter 'contains' does not apply to", id="an-operator-of-another-kind"),
+        pytest.param(("tags", "is_null"), "no filter reads it", id="a-list"),
+        pytest.param(("count", "gt"), "the filter 'gt' on column 'count' needs a value", id="no-value"),
+        pytest.param(("count", "like", "3"), "a filter could not be read: op: Input should be 'eq'", id="no-such-operator"),
+        pytest.param(("count", "is_null", "3"), "the filter 'is_null' on column 'count' takes no value", id="a-value-too-many"),
+    ],
+)
+def test_a_filter_its_column_cannot_take_is_refused_by_name(client: TestClient, asked: tuple[str, ...], detail: str) -> None:
+    refused = client.get(ROWS, params={"filter": _filters(asked)})
+
+    assert refused.status_code == 422
+    assert detail in refused.json()["detail"]
+
+
+def test_each_column_says_which_filters_it_takes(client: TestClient) -> None:
+    columns = meta(read_table(client.get(ROWS)), "page")["columns"]
+
+    nulls = ["is_null", "not_null"]
+    ordered = ["eq", "ne", "lt", "lte", "gt", "gte", *nulls]
+    assert {c["name"]: c["operators"] for c in columns} == {
+        "key": ordered,
+        "note": ["contains", "eq", "ne", *nulls],
+        "kind": ["contains", "eq", "ne", *nulls],
+        "count": ordered,
+        "reading": ordered,
+        "price": ordered,
+        "open": ["is_true", "is_false", *nulls],
+        "day": ordered,
+        "seen": ordered,
+        "at": ordered,
+        "place": nulls,
+        "tags": [],
+        "scan": nulls,
+    }
+
+
+def test_filters_narrow_a_sorted_page_together_and_count_what_they_admit(client: TestClient) -> None:
+    # The highest price is the one filtered out: sorted before they are narrowed, it would lead the page.
+    filters = _filters(("key", "ne", "2"), ("price", "not_null"))
+    answer = read_table(client.get(ROWS, params={"filter": filters, "sort": "price", "order": "desc", "limit": 2}))
+
+    assert (answer.column("key").to_pylist(), meta(answer, "page")["total"]) == ([0, 1], 2)
+
+
+def test_filters_narrow_a_text_search_and_a_ranking_before_they_rank(client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # One hit ranked, and one neighbour: narrowed after they were ranked, neither would be left.
+    monkeypatch.setattr(plain_rows, "MAX_HITS", 1)
+    monkeypatch.setattr(plain_rows, "SIMILAR_RANKED", 0)
+    ds = lance.dataset(str(tmp_path / "survey.lance"))
+    ds.create_scalar_index("note", "INVERTED")
+    ds.create_index("place", "IVF_FLAT", num_partitions=1, metric="l2")
+
+    hits = read_table(client.get(ROWS, params={"q": "salt", "filter": _filters(("key", "lt", "2"))}))
+    nearest = read_table(client.get(ROWS, params={"near": 0, "limit": 1, "filter": _filters(("key", "gt", "1"))}))
+
+    assert (hits.column("key").to_pylist(), "_score" in hits.column_names) == ([0], True)
+    assert (nearest.column("key").to_pylist(), "_distance" in nearest.column_names) == ([2], True)
+
+
+def test_a_filter_too_wide_to_count_stops_at_its_page_and_says_that_more_rows_follow(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(plain_rows, "FILTER_COUNT_BYTES", 0)
+    filters = _filters(("key", "gte", "1"))
+    first, last = (meta(read_table(client.get(ROWS, params={"filter": filters, "limit": 2, "offset": offset})), "page") for offset in (0, 2))
+
+    assert (first["total"], first["counted"]) == (3, False)
+    assert (last["total"], last["counted"]) == (3, True)
+
+
+@pytest.mark.parametrize(
+    ("bound", "detail"),
+    [
+        pytest.param("FILTER_READ_BYTES", "filtering reads 'note' whole, {figure:,} bytes on disk, past the 1-byte bound a filter may read", id="read"),
+        pytest.param("FILTER_HELD_BYTES", "bytes of 'note' at once, past the 1-byte bound a filter may hold", id="held"),
+    ],
+)
+def test_a_filter_past_a_bound_is_refused_naming_it_unless_an_index_answers_it(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bound: str, detail: str
+) -> None:
+    ds = lance.dataset(str(tmp_path / "survey.lance"))
+    monkeypatch.setattr(plain_rows, bound, 1)
+    asked = {"filter": _filters(("note", "eq", "salt and grain"))}
+
+    refused = client.get(ROWS, params=asked)
+    ds.create_scalar_index("note", "BTREE")
+    answered = client.get(ROWS, params=asked)
+    substring = client.get(ROWS, params={"filter": _filters(("note", "contains", "salt"))})
+
+    figure = plain_rows._bytes_on_disk(ds)[1]
+    assert refused.status_code == 400
+    assert detail.format(figure=figure) in refused.json()["detail"]
+    assert read_table(answered).column("key").to_pylist() == [2]
+    assert substring.status_code == 400
+
+
+def test_a_filtered_read_past_its_time_is_refused_and_keeps_its_slot_until_it_ends(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    released, ended = threading.Event(), threading.Event()
+
+    def held_open() -> None:
+        assert released.wait(30)
+        ended.set()
+
+    # A filtered read holds its slot until its memory is given back: held there, it runs past its time.
+    monkeypatch.setattr(plain_rows, "release_memory", held_open)
+    monkeypatch.setattr(plain_rows, "FILTER_SECONDS", 0.05)
+    late = client.get(ROWS, params={"filter": _filters(("key", "gte", "1"))})
+    busy = client.get(ROWS, params={"filter": _filters(("key", "gte", "2"))})
+    released.set()
+
+    assert (late.status_code, late.json()["detail"]) == (
+        503,
+        "filtering took longer than 0.05 s and was stopped; filter by a column with an index",
+    )
+    assert (busy.status_code, busy.headers.get("retry-after")) == (503, "5")
+    assert ended.wait(30)
+
+
+def test_a_filtered_read_nobody_waits_for_stops_and_gives_its_slot_back(tmp_path: Path) -> None:
+    ds = lance.write_dataset(_survey(), str(tmp_path / "survey.lance"), data_storage_version="2.2")
+    slots, stop = BuildSlots("sort or filter", 1), threading.Event()
+    asked = plain_rows.RowsQuery.model_validate({"filters": [{"column": "key", "op": "gte", "value": "1"}]})
+    stop.set()
+
+    with pytest.raises(CallerGone):
+        plain_rows.read_page(ds, dataset_info(ds, "survey"), "survey~survey", asked, slots, stop)
+
+    slots.acquire().release()

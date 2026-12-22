@@ -11,7 +11,21 @@
 	 * person has stopped changing the columns for a moment (`CHECK_AFTER_MS`), never of the whole view: a
 	 * form being edited starts one small read, not a build per keystroke. It warns; it does not block.
 	 */
+	import {
+		ArrowRightLeft,
+		Check,
+		CornerDownRight,
+		FolderTree,
+		GitFork,
+		Move,
+		Sparkles,
+		TriangleAlert,
+		Waypoints,
+	} from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
+	import { Input } from '@ui-kit/core/input';
+	import { Skeleton } from '@ui-kit/core/skeleton';
+	import ColumnPicker, { type ColumnOption } from './ColumnPicker.svelte';
 	import { graphCheck, treeCheck, type TableProfile } from '#lib/api/derived.api.ts';
 	import { failureText } from '#lib/failure.ts';
 	import { prefillAtlas, prefillGraph, prefillTree, suggest, type Candidate } from './suggest.ts';
@@ -164,48 +178,56 @@
 		];
 	});
 
+	/** One way the schema suggests to place, link or nest the rows, and whether the form holds it now. */
+	interface Lead {
+		label: string;
+		reason: string;
+		isPicked: boolean;
+		apply: () => void;
+	}
+
 	/** The main role's candidates: where the points sit, how the rows link, how they nest. */
-	const leads = $derived.by((): { label: string; reason: string; apply: () => void }[] => {
+	const leads = $derived.by((): Lead[] => {
 		const s = suggestions;
-		if (panel === 'atlas') {
-			return s.atlas.place.map((c) => ({
-				label: c.value.place === 'vector' ? c.value.vector : `${c.value.x}, ${c.value.y}`,
-				reason: c.reason,
-				apply: () => {
-					draft = { ...draft, ...c.value } as Draft;
-				},
-			}));
-		}
-		if (panel === 'graph') {
-			return s.graph.links.map((c) => ({
-				label: `${c.value.source} → ${c.value.target}`,
-				reason: c.reason,
-				apply: () => {
-					draft = { ...draft, ...c.value } as Draft;
-				},
-			}));
-		}
-		return s.tree.nesting.map((c) => ({
-			label:
+		const lead = (label: string, reason: string, value: object): Lead => ({
+			label,
+			reason,
+			isPicked: Object.entries(value).every(([key, of]) => draft[key] === of),
+			apply: () => (draft = { ...draft, ...value } as Draft),
+		});
+		if (panel === 'atlas')
+			return s.atlas.place.map((c) =>
+				lead(
+					c.value.place === 'vector' ? c.value.vector : `${c.value.x}, ${c.value.y}`,
+					c.reason,
+					c.value,
+				),
+			);
+		if (panel === 'graph')
+			return s.graph.links.map((c) =>
+				lead(`${c.value.source} → ${c.value.target}`, c.reason, c.value),
+			);
+		return s.tree.nesting.map((c) =>
+			lead(
 				c.value.shape === 'path'
 					? `${c.value.node} (split at “${c.value.separator}”)`
 					: `${c.value.node}, each under its ${c.value.parent}`,
-			reason: c.reason,
-			apply: () => {
-				draft = { ...draft, ...c.value } as Draft;
-			},
-		}));
+				c.reason,
+				c.value,
+			),
+		);
 	});
 
-	function options(field: Field): { suggested: Candidate<string>[]; other: string[] } {
-		const suggested = field.candidates.filter((c) =>
-			profile.columns.some((col) => col.name === c.value && field.kinds.includes(col.kind)),
-		);
-		const named = new Set(suggested.map((c) => c.value));
-		const other = profile.columns
-			.filter((col) => field.kinds.includes(col.kind) && !named.has(col.name))
-			.map((col) => col.name);
-		return { suggested, other };
+	/** The columns that can play `field`'s part: those suggested for it, each with why, then the rest. */
+	function options(field: Field): ColumnOption[] {
+		const fits = profile.columns.filter((col) => field.kinds.includes(col.kind));
+		const why = new Map(field.candidates.map((c) => [c.value, c.reason]));
+		const option = ({ name, kind }: (typeof fits)[number]): ColumnOption => {
+			const reason = why.get(name);
+			return reason === undefined ? { name, kind } : { name, kind, reason };
+		};
+		const suggested = field.candidates.flatMap((c) => fits.filter((col) => col.name === c.value));
+		return [...suggested, ...fits.filter((col) => !why.has(col.name))].map(option);
 	}
 
 	/** The set-up the draft names, or why it cannot be confirmed yet. */
@@ -236,12 +258,12 @@
 		const timer = setTimeout(() => (settled = next), CHECK_AFTER_MS);
 		return () => clearTimeout(timer);
 	});
-	type Check =
+	type Checked =
 		| { graph: ReturnType<typeof graphCheck>; tree?: undefined }
 		| { tree: ReturnType<typeof treeCheck>; graph?: undefined }
 		| null;
 	/** What the settled draft's columns hold in the profile's sample. */
-	const check: Check = $derived(
+	const check: Checked = $derived(
 		!('setup' in result) || settled !== pending || panel === 'atlas'
 			? null
 			: panel === 'graph'
@@ -352,21 +374,62 @@
 		graph: 'Set up the graph',
 		tree: 'Set up the tree',
 	};
-	const SHAPES: Record<SetupPanel, { value: string; label: string; hint: string }[]> = {
+	const SHAPES: Record<
+		SetupPanel,
+		{ value: string; label: string; hint: string; icon: typeof Move }[]
+	> = {
 		atlas: [
-			{ value: 'columns', label: 'Two numeric columns', hint: 'each row sits at its x and y' },
-			{ value: 'vector', label: 'One vector column', hint: 'projected to two dimensions (PCA)' },
+			{
+				value: 'columns',
+				label: 'Two numeric columns',
+				hint: 'each row sits at its x and y',
+				icon: Move,
+			},
+			{
+				value: 'vector',
+				label: 'One vector column',
+				hint: 'projected to two dimensions (PCA)',
+				icon: Waypoints,
+			},
 		],
 		graph: [
-			{ value: 'edges', label: 'Each row is an edge', hint: 'a from and a to column' },
-			{ value: 'self', label: 'Each row points to another', hint: 'an id and a points-to column' },
+			{
+				value: 'edges',
+				label: 'Each row is an edge',
+				hint: 'a from and a to column',
+				icon: ArrowRightLeft,
+			},
+			{
+				value: 'self',
+				label: 'Each row points to another',
+				hint: 'an id and a points-to column',
+				icon: CornerDownRight,
+			},
 		],
 		tree: [
-			{ value: 'parent', label: 'An id and a parent', hint: 'each row names its parent row' },
-			{ value: 'path', label: 'One path column', hint: 'levels joined by a separator' },
+			{
+				value: 'parent',
+				label: 'An id and a parent',
+				hint: 'each row names its parent row',
+				icon: GitFork,
+			},
+			{
+				value: 'path',
+				label: 'One path column',
+				hint: 'levels joined by a separator',
+				icon: FolderTree,
+			},
 		],
 	};
 	const shapeKey = $derived(panel === 'atlas' ? 'place' : 'shape');
+
+	const required = $derived(fields.filter((field) => field.required));
+	const optional = $derived(fields.filter((field) => !field.required));
+	const VERBS: Record<SetupPanel, string> = {
+		atlas: 'Place each point by',
+		graph: 'Link rows by',
+		tree: 'Nest rows by',
+	};
 
 	function confirm(event: SubmitEvent): void {
 		event.preventDefault();
@@ -374,173 +437,207 @@
 	}
 </script>
 
-<form
-	class="mx-auto flex w-full max-w-xl flex-col gap-4 p-4 text-sm"
-	aria-labelledby="{id}-title"
-	onsubmit={confirm}
->
-	<header class="flex flex-col gap-1">
-		<h3 id="{id}-title" class="text-foreground text-base font-semibold">{TITLES[panel]}</h3>
-		<p class="text-muted-foreground text-xs">
-			Pick the columns of <span class="text-foreground font-mono">{profile.table}</span> that draw it.
-			Nothing is written to the table; the choice is kept with this view.
-		</p>
-	</header>
-
-	{#if leads.length > 0}
-		<section aria-labelledby="{id}-suggested" class="flex flex-col gap-1.5">
-			<h4
-				id="{id}-suggested"
-				class="text-muted-foreground text-xs font-medium tracking-wide uppercase"
+{#snippet picker(field: Field)}
+	{@const choices = options(field)}
+	{@const chosen = choices.find((c) => c.name === draft[field.key] && c.reason !== undefined)}
+	<div class="flex min-w-0 flex-col gap-1">
+		<span class="text-xs">{field.label}</span>
+		<ColumnPicker
+			label={field.label}
+			value={draft[field.key] ?? ''}
+			options={choices}
+			none={field.required ? undefined : 'None'}
+			onpick={(name) => (draft = { ...draft, [field.key]: name })}
+		/>
+		{#if chosen}
+			<span class="text-muted-foreground truncate text-xs" title={chosen.reason}
+				>Suggested: {chosen.reason}</span
 			>
-				Suggested from the schema
-			</h4>
-			<ul class="flex flex-col gap-1">
-				{#each leads as lead (lead.label)}
-					<li>
-						<button
-							type="button"
-							class="border-border hover:bg-muted/60 focus-visible:ring-ring/50 flex w-full flex-col items-start rounded-md border px-2.5 py-1.5 text-left outline-none focus-visible:ring-3"
-							onclick={lead.apply}
-						>
-							<span class="text-foreground font-mono text-xs">{lead.label}</span>
-							<span class="text-muted-foreground text-xs">{lead.reason}</span>
-						</button>
-					</li>
-				{/each}
-			</ul>
-			{#if leads.length > 1}
-				<p class="text-muted-foreground text-xs">
-					More than one fits, so none is filled in: choose one, or pick the columns below.
-				</p>
-			{/if}
-		</section>
-	{/if}
-
-	<fieldset class="flex flex-col gap-1.5">
-		<legend class="text-muted-foreground mb-1 text-xs font-medium tracking-wide uppercase"
-			>{panel === 'atlas'
-				? 'Place each point by'
-				: panel === 'graph'
-					? 'Link rows by'
-					: 'Nest rows by'}</legend
-		>
-		{#each SHAPES[panel] as shape (shape.value)}
-			<label class="flex items-start gap-2">
-				<input
-					type="radio"
-					name="{id}-shape"
-					value={shape.value}
-					checked={draft[shapeKey] === shape.value}
-					onchange={() => (draft = { ...draft, [shapeKey]: shape.value })}
-					class="accent-primary mt-0.5"
-				/>
-				<span
-					>{shape.label} <span class="text-muted-foreground text-xs">{` · ${shape.hint}`}</span></span
-				>
-			</label>
-		{/each}
-	</fieldset>
-
-	<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-		{#each fields as field (field.key)}
-			{@const choices = options(field)}
-			{@const chosen = field.candidates.find((c) => c.value === draft[field.key])}
-			<label class="flex min-w-0 flex-col gap-1">
-				<span class="text-xs font-medium"
-					>{field.label}{#if !field.required}<span class="text-muted-foreground ml-1 font-normal"
-							>· optional</span
-						>{/if}</span
-				>
-				<select
-					class="border-input bg-background focus-visible:ring-ring/50 h-8 w-full rounded-md border px-2 text-sm outline-none focus-visible:ring-3"
-					value={draft[field.key] ?? ''}
-					onchange={(e) => (draft = { ...draft, [field.key]: e.currentTarget.value })}
-				>
-					<option value="">{field.required ? 'Choose a column…' : 'None'}</option>
-					{#if choices.suggested.length > 0}
-						<optgroup label="Suggested">
-							{#each choices.suggested as c (c.value)}
-								<option value={c.value}>{c.value} — {c.reason}</option>
-							{/each}
-						</optgroup>
-					{/if}
-					{#if choices.other.length > 0}
-						<optgroup label={choices.suggested.length > 0 ? 'Other columns' : 'Columns'}>
-							{#each choices.other as name (name)}
-								<option value={name}>{name}</option>
-							{/each}
-						</optgroup>
-					{/if}
-				</select>
-				{#if chosen}
-					<span class="text-muted-foreground text-xs">Suggested: {chosen.reason}</span>
-				{:else if choices.suggested.length + choices.other.length === 0}
-					<span class="text-muted-foreground text-xs">No column of this table can be one.</span>
-				{/if}
-			</label>
-		{/each}
-		{#if panel === 'tree' && draft.shape === 'path'}
-			<label class="flex flex-col gap-1">
-				<span class="text-xs font-medium">Separator</span>
-				<input
-					type="text"
-					maxlength="8"
-					class="border-input bg-background focus-visible:ring-ring/50 h-8 rounded-md border px-2 font-mono text-sm outline-none focus-visible:ring-3"
-					value={draft.separator}
-					oninput={(e) => (draft = { ...draft, separator: e.currentTarget.value })}
-				/>
-			</label>
+		{:else if choices.length === 0}
+			<span class="text-muted-foreground text-xs">No column of this table can be one.</span>
 		{/if}
 	</div>
+{/snippet}
 
-	{#if checkRead}
-		<section
-			aria-labelledby="{id}-check"
-			class="border-border bg-muted/30 flex flex-col gap-1 rounded-md border p-3 text-xs"
-			role="status"
-		>
-			<h4 id="{id}-check" class="text-foreground font-medium">What these columns hold</h4>
-			{#if checkRead.error && !checkRead.current}
-				<p class="text-destructive">
-					These columns could not be read: {failureText(checkRead.error)}
-				</p>
-			{:else if !checkRead.current}
-				<p class="text-muted-foreground">Reading a sample of the table…</p>
-			{:else}
-				{#if extent}
-					<p class="text-muted-foreground">
-						{extent.sampled
-							? `In a sample of ${n(extent.read)} of the table’s ${n(extent.total)} rows; the drawn view reads more.`
-							: `In all ${n(extent.total)} rows.`}
-					</p>
-				{/if}
-				<ul class="flex flex-col gap-0.5">
-					{#each findings as finding (finding.text)}
-						<li class={finding.warn ? 'text-amber-700 dark:text-amber-400' : 'text-foreground'}>
-							{finding.warn ? '⚠ ' : ''}{finding.text}
+{#snippet heading(text: string, headingId?: string)}
+	<h4 id={headingId} class="text-muted-foreground text-[0.6875rem] tracking-[0.07em] uppercase">
+		{text}
+	</h4>
+{/snippet}
+
+<form class="flex min-h-full flex-col text-sm" aria-labelledby="{id}-title" onsubmit={confirm}>
+	<div class="mx-auto flex w-full max-w-xl flex-1 flex-col gap-6 px-4 pt-6 pb-8">
+		<header class="flex flex-col gap-1">
+			<h3 id="{id}-title" class="text-foreground text-lg leading-tight">{TITLES[panel]}</h3>
+			<p class="text-muted-foreground text-xs">
+				From the columns of <span class="text-foreground font-mono">{profile.table}</span>. Nothing
+				is written to the table.
+			</p>
+		</header>
+
+		{#if leads.length > 0}
+			<section aria-labelledby="{id}-suggested" class="flex flex-col gap-2">
+				{@render heading('Suggested from the schema', `${id}-suggested`)}
+				<ul class="flex flex-col gap-1">
+					{#each leads as lead (lead.label)}
+						<li>
+							<button
+								type="button"
+								aria-pressed={lead.isPicked}
+								class={[
+									'focus-visible:ring-ring flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors duration-(--duration-fast) outline-none focus-visible:ring-2',
+									lead.isPicked
+										? 'bg-secondary shadow-[inset_2px_0_0_0_var(--primary)]'
+										: 'bg-background hover:bg-accent',
+								]}
+								onclick={lead.apply}
+							>
+								<Sparkles
+									class={[
+										'size-4 shrink-0',
+										lead.isPicked ? 'text-primary' : 'text-muted-foreground',
+									]}
+									aria-hidden="true"
+								/>
+								<span class="flex min-w-0 flex-1 flex-col gap-0.5">
+									<span class="text-foreground truncate font-mono text-xs">{lead.label}</span>
+									<span class="text-muted-foreground text-xs">{lead.reason}</span>
+								</span>
+								{#if lead.isPicked}
+									<Check class="text-primary size-4 shrink-0" aria-hidden="true" />
+								{/if}
+							</button>
 						</li>
 					{/each}
 				</ul>
-			{/if}
-		</section>
-	{/if}
+				{#if leads.length > 1 && !leads.some((lead) => lead.isPicked)}
+					<p class="text-muted-foreground text-xs">
+						More than one fits, so none is filled in: choose one, or pick the columns below.
+					</p>
+				{/if}
+			</section>
+		{/if}
 
-	<footer class="flex flex-wrap items-center justify-end gap-2">
-		{#if 'missing' in result}
-			<span class="text-muted-foreground mr-auto text-xs">{result.missing}</span>
-		{/if}
-		{#if oncancel}
-			<Button type="button" variant="ghost" size="sm" onclick={oncancel}
-				>Keep the current set-up</Button
+		<fieldset class="flex min-w-0 flex-col gap-2">
+			<legend class="text-muted-foreground mb-2 text-[0.6875rem] tracking-[0.07em] uppercase"
+				>{VERBS[panel]}</legend
 			>
+			<div class="grid grid-cols-2 gap-1">
+				{#each SHAPES[panel] as shape (shape.value)}
+					{@const isOn = draft[shapeKey] === shape.value}
+					{@const Icon = shape.icon}
+					<label
+						class={[
+							'has-focus-visible:ring-ring flex cursor-pointer items-start gap-2.5 p-3 transition-colors duration-(--duration-fast) has-focus-visible:ring-2',
+							isOn
+								? 'bg-secondary shadow-[inset_0_-2px_0_0_var(--primary)]'
+								: 'bg-background hover:bg-accent',
+						]}
+					>
+						<input
+							type="radio"
+							name="{id}-shape"
+							value={shape.value}
+							checked={isOn}
+							onchange={() => (draft = { ...draft, [shapeKey]: shape.value })}
+							class="sr-only"
+						/>
+						<Icon
+							class={['mt-0.5 size-4 shrink-0', isOn ? 'text-primary' : 'text-muted-foreground']}
+							aria-hidden="true"
+						/>
+						<span class="flex min-w-0 flex-col gap-0.5">
+							<span class="text-foreground leading-tight">{shape.label}</span>
+							<span class="text-muted-foreground text-xs">{shape.hint}</span>
+						</span>
+					</label>
+				{/each}
+			</div>
+			<div class="grid grid-cols-2 gap-3 pt-1">
+				{#each required as field (field.key)}{@render picker(field)}{/each}
+				{#if panel === 'tree' && draft.shape === 'path'}
+					<div class="flex flex-col gap-1">
+						<label class="text-xs" for="{id}-separator">Separator</label>
+						<Input
+							id="{id}-separator"
+							maxlength={8}
+							class="h-7 font-mono"
+							value={draft.separator}
+							oninput={(e) => (draft = { ...draft, separator: e.currentTarget.value })}
+						/>
+					</div>
+				{/if}
+			</div>
+		</fieldset>
+
+		{#if optional.length > 0}
+			<section class="flex flex-col gap-2" aria-labelledby="{id}-optional">
+				{@render heading('Optional', `${id}-optional`)}
+				<div class="grid grid-cols-2 gap-3">
+					{#each optional as field (field.key)}{@render picker(field)}{/each}
+				</div>
+			</section>
 		{/if}
-		<Button type="submit" size="sm" disabled={'missing' in result}>
-			{panel === 'atlas'
-				? 'Draw the atlas'
-				: panel === 'graph'
-					? 'Draw the graph'
-					: 'Draw the tree'}
-		</Button>
+
+		{#if checkRead}
+			<section aria-labelledby="{id}-check" class="flex flex-col gap-2 text-xs" role="status">
+				{@render heading('What these columns hold', `${id}-check`)}
+				{#if checkRead.error && !checkRead.current}
+					<p class="text-destructive-ink">
+						These columns could not be read: {failureText(checkRead.error)}
+					</p>
+				{:else if !checkRead.current}
+					<p class="sr-only">Reading a sample of the table…</p>
+					<Skeleton class="h-3 w-2/5" />
+					<Skeleton class="h-3 w-3/5" />
+				{:else}
+					<ul class="flex flex-col gap-1.5">
+						{#each findings as finding (finding.text)}
+							<li class="flex items-start gap-2">
+								{#if finding.warn}
+									<TriangleAlert
+										class="text-warning mt-px size-3.5 shrink-0"
+										aria-label="Look at this"
+									/>
+								{:else}
+									<Check class="text-muted-foreground mt-px size-3.5 shrink-0" aria-hidden="true" />
+								{/if}
+								<span class={finding.warn ? 'text-foreground' : 'text-muted-foreground'}
+									>{finding.text}</span
+								>
+							</li>
+						{/each}
+					</ul>
+					{#if extent}
+						<p class="text-muted-foreground">
+							{extent.sampled
+								? `In a sample of ${n(extent.read)} of the table’s ${n(extent.total)} rows; the drawn view reads more.`
+								: `In all ${n(extent.total)} rows.`}
+						</p>
+					{/if}
+				{/if}
+			</section>
+		{/if}
+	</div>
+
+	<!-- Kept in sight whatever the form's length, so what was suggested is drawn with one press. -->
+	<footer class="bg-card border-border sticky bottom-0 border-t">
+		<div class="mx-auto flex w-full max-w-xl items-center justify-end gap-2 px-4 py-3">
+			{#if 'missing' in result}
+				<span class="text-muted-foreground mr-auto text-xs">{result.missing}</span>
+			{/if}
+			{#if oncancel}
+				<Button type="button" variant="ghost" size="sm" onclick={oncancel}
+					>Keep the current set-up</Button
+				>
+			{/if}
+			<Button type="submit" size="sm" disabled={'missing' in result}>
+				{panel === 'atlas'
+					? 'Draw the atlas'
+					: panel === 'graph'
+						? 'Draw the graph'
+						: 'Draw the tree'}
+			</Button>
+		</div>
 	</footer>
 </form>

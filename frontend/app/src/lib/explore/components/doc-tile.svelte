@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Facts from '#lib/explore/components/facts.svelte';
 	import RowPreview from '#lib/explore/components/row-preview.svelte';
 	import type { Document } from '@workbench/explorer-api';
 	import { activeView } from '@workbench/explorer-api/descriptor';
@@ -16,15 +17,8 @@
 	const view = activeView();
 	const title = $derived(view.title(doc));
 	const duration = $derived(view.duration(doc));
-	// Declared metadata (label+value, empties dropped) minus any row that just
-	// repeats the title, joined into one compact identifier line.
-	const metaLine = $derived(
-		view
-			.metadata(doc)
-			.filter((m) => m.value !== title)
-			.map((m) => m.value)
-			.join('  ·  '),
-	);
+	/** What the dataset declares of the document, each under its word, but for one that only repeats the title. */
+	const facts = $derived(view.metadata(doc).filter((m) => m.value !== title));
 </script>
 
 <button
@@ -32,34 +26,23 @@
 	{onclick}
 	aria-pressed={active}
 	class={cn(
-		'group bg-card flex flex-col overflow-hidden rounded-lg border text-left transition-all',
-		'focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none',
-		active
-			? 'border-primary ring-primary -translate-y-0.5 shadow-md ring-2'
-			: 'border-border hover:border-primary hover:-translate-y-0.5 hover:shadow-md',
+		'bg-background flex h-full w-full flex-col overflow-hidden text-left transition-colors duration-(--duration-fast)',
+		'focus-visible:ring-ring outline-none focus-visible:ring-2',
+		active ? 'bg-secondary ring-primary ring-2' : 'hover:bg-accent',
 	)}
 >
 	<div class="bg-muted relative aspect-video w-full overflow-hidden">
-		<RowPreview
-			row={doc}
-			class="h-full w-full object-cover transition-transform group-hover:scale-105"
-		/>
+		<RowPreview row={doc} class="h-full w-full object-cover object-top" />
 		{#if duration != null}
 			<span
-				class="absolute right-1.5 bottom-1.5 rounded-md bg-black/70 px-1.5 py-0.5 font-mono text-[0.7rem] text-white backdrop-blur-sm"
+				class="absolute right-1.5 bottom-1.5 bg-black/70 px-1.5 py-0.5 text-[0.7rem] text-white tabular-nums"
 			>
 				{fmtTime(duration)}
 			</span>
 		{/if}
 	</div>
-	<div class="flex flex-1 flex-col gap-1 p-3">
-		<div class="line-clamp-2 text-sm leading-snug font-medium">
-			{title}
-		</div>
-		{#if metaLine}
-			<div class="text-muted-foreground truncate font-mono text-[0.7rem]" title={metaLine}>
-				{metaLine}
-			</div>
-		{/if}
+	<div class="flex w-full flex-1 flex-col gap-1.5 p-3">
+		<span class="line-clamp-2 text-sm leading-snug">{title}</span>
+		<Facts {facts} />
 	</div>
 </button>

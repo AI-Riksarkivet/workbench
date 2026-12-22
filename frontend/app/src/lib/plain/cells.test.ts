@@ -93,7 +93,7 @@ describe('a plain cell as text, from its Arrow value and its column type', () =>
 			'timestamp',
 			one(new TimestampMicrosecond('UTC'), new BigInt64Array([1_601_641_600_000_000n])),
 			false,
-			'2020-10-02 12:26:40+00:00',
+			'2020-10-02 12:26:40 UTC',
 		],
 		['date', one(new DateDay(), new Int32Array([19724])), false, '2024-01-02'],
 		[

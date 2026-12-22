@@ -5,6 +5,7 @@ import {
 	extentCut,
 	notesCut,
 	range,
+	rangeOfMore,
 	readTime,
 	selectionListed,
 	sendLabel,
@@ -27,6 +28,12 @@ describe("a panel footer's count", () => {
 		[0, 0, 0, '0 rows'],
 	])('rows %d to %d of %d read %j', (first, last, total, text) => {
 		expect(range(first, last, total, 'rows')).toBe(text);
+	});
+
+	it('says that more follow a page no one counted past', () => {
+		expect(rangeOfMore(1_001, 1_050, 'matching rows')).toBe(
+			'1,001–1,050 shown, more matching rows follow',
+		);
 	});
 });
 

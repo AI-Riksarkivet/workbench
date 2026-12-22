@@ -15,6 +15,8 @@ export type TableColumn = {
 	key: string;
 	label: string;
 	render: (h: Hit) => string;
+	/** The hit's field the column shows, where it shows one as it is: what tells a null from an empty text. */
+	field?: string;
 	numeric?: boolean;
 	/** Comparable value for sort/filter; defaults to `render` for string cols.
 	 *  Returns null when the hit has no value (sorted/filtered as absent). */
@@ -28,7 +30,13 @@ export type TableColumn = {
 export const fieldColumnKey = (field: string): string => `field:${field}`;
 
 /** A column of the documents table: a document carries fewer fields than a hit. */
-export type DocumentColumn = { key: string; label: string; get: (d: Document) => string };
+export type DocumentColumn = {
+	key: string;
+	label: string;
+	/** The document's field the column shows as it is, where it shows one. */
+	field?: string;
+	get: (d: Document) => string;
+};
 
 const asStr = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
 const asNum = (v: unknown): number | null =>
@@ -78,6 +86,7 @@ function valueColumn(view: DatasetView, field: string, label: string): TableColu
 	const col: TableColumn = {
 		key: fieldColumnKey(field),
 		label,
+		field,
 		numeric,
 		render: (h) => asStr(h[field]) ?? '',
 	};
@@ -135,7 +144,7 @@ export function hitColumns(view: DatasetView): TableColumn[] {
 		});
 		cols.push({
 			key: 'duration',
-			label: 'Dur',
+			label: 'Length',
 			numeric: true,
 			sortValue: (h) => view.duration(h),
 			render: (h) => {
@@ -153,11 +162,30 @@ export function hitColumns(view: DatasetView): TableColumn[] {
 	}
 
 	// Body + caption (rendered specially in the markup, keyed by their role).
-	if (view.bodyField) cols.push({ key: 'text', label: 'Text', render: (h) => view.body(h) });
+	if (view.bodyField)
+		cols.push({
+			key: 'text',
+			label: 'Text',
+			field: view.bodyField,
+			render: (h) => view.body(h),
+		});
 	if (view.captionField)
-		cols.push({ key: 'caption', label: 'Caption', render: (h) => view.caption(h) ?? '' });
+		cols.push({
+			key: 'caption',
+			label: 'Caption',
+			field: view.captionField,
+			render: (h) => view.caption(h) ?? '',
+		});
 
-	return cols;
+	// What an item is called and what it says stand first, beside its picture: the rest is read once they are.
+	const first = new Set([...view.titleFields.map(fieldColumnKey), 'text']);
+	const drawn = cols.filter((c) => c.key === 'play' || c.key === 'thumbnail');
+	const rest = cols.filter((c) => !drawn.includes(c));
+	return [
+		...drawn,
+		...rest.filter((c) => first.has(c.key)),
+		...rest.filter((c) => !first.has(c.key)),
+	];
 }
 
 /** The documents table's column set, from the dataset's descriptor: the thumbnail, the declared metadata, and the
@@ -168,6 +196,7 @@ export function documentColumns(view: DatasetView): DocumentColumn[] {
 		...view.metadataFields.map(({ field, label }) => ({
 			key: fieldColumnKey(field),
 			label,
+			field,
 			get: (d: Document) => {
 				const value = d[field];
 				return value == null ? '' : String(value);

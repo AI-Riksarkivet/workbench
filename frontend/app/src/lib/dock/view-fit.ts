@@ -9,11 +9,12 @@
  * - A table the dataset still lists but the reader cannot open (the viewer's `unreadable`: a table the catalog lists to
  *   them and refuses them the rows of, or one with no version to read) is left out the same way, and named with the
  *   dataset's own reason, never as gone: the viewer leaves such a table out of `tables`.
- * - A set-up naming a column its table no longer has is left out, with the node drawn from it.
+ * - A set-up naming a column its table no longer has is left out, with the node drawn from it, and so is a filter.
  *
  * Pure, so each branch is testable without a browser.
  */
 import { missingColumns, type SetupPanel, type Setups } from '#lib/plain/setup.ts';
+import { goneFilters } from '#lib/plain/filters.ts';
 import type { ViewSnapshot } from './store.ts';
 
 /** What of a view is applied, and what it names that is gone, as sentences; none when nothing is. */
@@ -42,11 +43,11 @@ export function fitView(
 	if (columns === undefined) {
 		const why = Object.hasOwn(unreadable, view.table) ? unreadable[view.table] : undefined;
 		return {
-			view: { ...view, table: null, setups: {}, node: null, q: null },
+			view: { ...view, table: null, setups: {}, node: null, q: null, filters: [] },
 			missing: [
 				why === undefined
-					? `This view names the table ${view.table}, which this dataset no longer holds: its set-ups and search were left out.`
-					: `This view names the table ${view.table}, which you cannot read here (${why}): its set-ups and search were left out.`,
+					? `This view names the table ${view.table}, which this dataset no longer holds: its set-ups, search and filters were left out.`
+					: `This view names the table ${view.table}, which you cannot read here (${why}): its set-ups, search and filters were left out.`,
 			],
 		};
 	}
@@ -63,5 +64,11 @@ export function fitView(
 			);
 	}
 	const node = view.node !== null && view.node.of in setups ? view.node : null;
-	return { view: { ...view, setups, node }, missing };
+	const gone = goneFilters(view.filters, columns);
+	if (gone.length > 0)
+		missing.push(
+			`This view filters the rows by ${listed([...new Set(gone.map((f) => f.column))])}, which the table ${view.table} no longer has: ${gone.length === 1 ? 'that filter was' : 'those filters were'} left out.`,
+		);
+	const filters = view.filters.filter((f) => !gone.includes(f));
+	return { view: { ...view, setups, node, filters }, missing };
 }

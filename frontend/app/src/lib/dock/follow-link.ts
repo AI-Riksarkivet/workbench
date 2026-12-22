@@ -28,12 +28,16 @@ export function linkFor(
 		link.thumbs && pictures.role === null
 			? `the atlas’s pictures are for a dataset that declares frames or thumbnails: ${pictures.reason.replace(/\.$/, '')}`
 			: null;
-	// A stamped dataset draws its Atlas, Graph and Tree from its descriptor: a set-up the link carries
-	// is for a table with none, so it is not used, and the page says so rather than dropping it unseen.
-	const carried = Object.keys(link.setups).length > 0 || link.node !== null || link.setupProblem;
+	// A stamped dataset draws its Atlas, Graph and Tree from its descriptor, and filters its results by its own fields: a
+	// set-up or a column's filter the link carries is for a table with none, so it is not used, and the page says so rather than dropping it unseen.
+	const carried =
+		Object.keys(link.setups).length > 0 ||
+		link.node !== null ||
+		link.filters.length > 0 ||
+		link.setupProblem;
 	const problems = [
 		carried
-			? 'set-ups of the Atlas, Graph and Tree apply to a table with no workbench descriptor, and this dataset has one, which draws them'
+			? 'set-ups of the Atlas, Graph and Tree, and filters of the rows by a column, apply to a table with no workbench descriptor, and this dataset has one, which draws them'
 			: null,
 		picturesProblem,
 	].filter((p): p is string => p !== null);
@@ -42,6 +46,7 @@ export function linkFor(
 				...link,
 				setups: carried ? {} : link.setups,
 				node: carried ? null : link.node,
+				filters: carried ? [] : link.filters,
 				thumbs: link.thumbs && pictures.role !== null,
 				setupProblem: problems.join('; and '),
 			}

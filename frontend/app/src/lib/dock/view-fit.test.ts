@@ -13,6 +13,10 @@ const view: ViewSnapshot = {
 	},
 	q: 'salt',
 	node: { of: 'graph', id: 's:Kalmar' },
+	filters: [
+		{ column: 'src', op: 'eq', value: 'Kalmar' },
+		{ column: 'site', op: 'is_null' },
+	],
 	thumbs: false,
 	placement: 'grid',
 };
@@ -31,6 +35,17 @@ describe('a view held against the dataset it opens on', () => {
 		]);
 	});
 
+	it('leaves out a filter on a column the table no longer has, by name, and keeps the rest', () => {
+		const fitted = fitView(
+			{ ...view, setups: {}, node: null },
+			{ observations: ['embedding', 'src', 'east'] },
+		);
+		expect(fitted.view.filters).toEqual([{ column: 'src', op: 'eq', value: 'Kalmar' }]);
+		expect(fitted.missing).toEqual([
+			'This view filters the rows by the column site, which the table observations no longer has: that filter was left out.',
+		]);
+	});
+
 	it('keeps only the arrangement of a view whose table the dataset no longer holds, and names the table', () => {
 		const fitted = fitView(view, { other: ['embedding'] });
 		expect(fitted.view).toEqual({
@@ -39,11 +54,12 @@ describe('a view held against the dataset it opens on', () => {
 			setups: {},
 			q: null,
 			node: null,
+			filters: [],
 			thumbs: false,
 			placement: 'grid',
 		});
 		expect(fitted.missing).toEqual([
-			'This view names the table observations, which this dataset no longer holds: its set-ups and search were left out.',
+			'This view names the table observations, which this dataset no longer holds: its set-ups, search and filters were left out.',
 		]);
 	});
 
@@ -56,11 +72,12 @@ describe('a view held against the dataset it opens on', () => {
 			setups: {},
 			q: null,
 			node: null,
+			filters: [],
 			thumbs: false,
 			placement: 'grid',
 		});
 		expect(fitted.missing).toEqual([
-			`This view names the table observations, which you cannot read here (${refused}): its set-ups and search were left out.`,
+			`This view names the table observations, which you cannot read here (${refused}): its set-ups, search and filters were left out.`,
 		]);
 	});
 

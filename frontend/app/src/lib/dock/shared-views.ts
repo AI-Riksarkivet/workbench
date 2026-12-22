@@ -19,6 +19,7 @@ export function sharedViewsOf(dataset: string): SharedViewsDoor {
 					setups: snapshot.setups,
 					q: snapshot.q,
 					node: snapshot.node,
+					filters: snapshot.filters,
 				},
 			}),
 		stop: (viewId, name) => stopSharingView({ viewId, name }),

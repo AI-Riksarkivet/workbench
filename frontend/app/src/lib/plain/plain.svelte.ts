@@ -1,6 +1,6 @@
 /**
  * The plain table a dataset with no workbench descriptor is shown as: which of its tables is in view, the
- * page asked of it (offset, sort, a text search, a similar-rows ranking, or the rows a node names), the row
+ * page asked of it (offset, sort, filters, a text search, a similar-rows ranking, or the rows a node names), the row
  * opened, and the person's set-ups of its Atlas, Graph and Tree (`./setup.ts`). The dock's panels read and
  * write it here, not in component state, since the dock remounts a panel whenever it is moved, maximized
  * or popped out (`#lib/dock/Dock.svelte`'s panel rule).
@@ -16,6 +16,7 @@ import type { LinkedNode } from '#lib/dock/link.ts';
 import type { AtlasSetup, GraphSetup, TreeSetup } from '#lib/api/setups.ts';
 import type { SetupPanel, Setups } from './setup.ts';
 import type { TableAt } from '#lib/api/reading.ts';
+import type { RowFilter } from '#lib/api/row-filters.ts';
 
 const PAGE_ROWS = 50;
 
@@ -26,6 +27,7 @@ const FIRST_PAGE: RowsQuery = {
 	order: 'asc',
 	q: null,
 	near: null,
+	filters: [],
 };
 
 /** The node `node` names in `setups`' graph or tree, or null when that panel is not set up. */
@@ -63,6 +65,11 @@ class PlainTable {
 	setups = $state.raw<Setups>({});
 	/** The panels whose set-up form is open over what they draw. */
 	editing = $state.raw<Record<SetupPanel, boolean>>(CLOSED);
+	/** How the reader has the table in view drawn: the columns hidden, the widths dragged, and whether text wraps. It is
+	 *  this page life's and the table's, never part of a view or a link. */
+	hidden = $state.raw<readonly string[]>([]);
+	widths = $state.raw<Readonly<Record<string, number>>>({});
+	wrap = $state(false);
 	/** The node whose rows the Rows panel lists, the set-up it was drawn from, and the name it is shown by. */
 	node = $state.raw<(NodePick & { name: string }) | null>(null);
 
@@ -79,6 +86,12 @@ class PlainTable {
 		this.setups = {};
 		this.editing = CLOSED;
 		this.node = null;
+		this.#undraw();
+	}
+
+	#undraw(): void {
+		this.hidden = [];
+		this.widths = {};
 	}
 
 	/** The status bar's Refresh read the same dataset again (`#lib/api/reading.ts` says so; never inferred): the
@@ -115,17 +128,26 @@ class PlainTable {
 		this.setups = {};
 		this.editing = CLOSED;
 		this.node = null;
+		this.#undraw();
 		return true;
 	}
 
+	/** Search the rows, or with no words list them unsearched; the filters stay, and narrow the search. */
 	search(q: string): void {
 		this.node = null;
-		this.rows = { ...FIRST_PAGE, q: q.trim() || null };
+		this.rows = { ...FIRST_PAGE, filters: this.rows.filters, q: q.trim() || null };
 	}
 
 	similarTo(rowid: number): void {
 		this.node = null;
-		this.rows = { ...FIRST_PAGE, near: rowid };
+		this.rows = { ...FIRST_PAGE, filters: this.rows.filters, near: rowid };
+	}
+
+	/** Narrow the rows by `filters` instead of those in force, from the first page, the search, ranking or sort kept. A
+	 *  node's rows are its door's own, which takes no filter: a filter lists the table's rows again. */
+	filterBy(filters: readonly RowFilter[]): void {
+		this.node = null;
+		this.rows = { ...this.rows, offset: 0, filters };
 	}
 
 	/** Sort by `column`: ascending first, then descending, then the table's own order. A node's rows keep the
@@ -138,13 +160,30 @@ class PlainTable {
 				: order === 'asc'
 					? { sort: column, order: 'desc' as const }
 					: { sort: null, order: 'asc' as const };
-		this.rows = { ...FIRST_PAGE, ...next };
+		this.rows = { ...FIRST_PAGE, filters: this.rows.filters, ...next };
 	}
 
-	/** Back to the table's own order, every search, ranking and node filter dropped. */
+	/** Sort by `column` in `order`, as a column's menu asks. */
+	sort(column: string, order: 'asc' | 'desc'): void {
+		this.rows = { ...FIRST_PAGE, filters: this.rows.filters, sort: column, order };
+	}
+
+	/** Back to the whole table in its own order: every search, ranking, filter and node dropped. */
 	reset(): void {
 		this.node = null;
 		this.rows = { ...FIRST_PAGE };
+	}
+
+	toggleColumn(name: string): void {
+		this.hidden = this.hidden.includes(name)
+			? this.hidden.filter((held) => held !== name)
+			: [...this.hidden, name];
+	}
+
+	/** Draw the column `name` `width` pixels wide, or as wide as it needs with null. */
+	setWidth(name: string, width: number | null): void {
+		const { [name]: _, ...rest } = this.widths;
+		this.widths = width === null ? rest : { ...rest, [name]: width };
 	}
 
 	turn(offset: number): void {
@@ -158,12 +197,14 @@ class PlainTable {
 		if (this.node?.of === panel) this.reset();
 	}
 
-	/** Take a view's or a link's set-ups, and the node it filtered by, as they were saved. */
-	restore(setups: Setups, node: LinkedNode | null): void {
+	/** Take a view's or a link's set-ups, the node it listed the rows of, and its filters, as they were saved. */
+	restore(setups: Setups, node: LinkedNode | null, filters: readonly RowFilter[]): void {
 		this.setups = setups;
 		this.editing = CLOSED;
 		if (node !== null) this.pickNode(node.of, node.id, keyName(node.of, node.id));
 		else if (this.node !== null) this.reset();
+		if (this.node === null && JSON.stringify(filters) !== JSON.stringify(this.rows.filters))
+			this.filterBy(filters);
 	}
 
 	edit(panel: SetupPanel, open = true): void {

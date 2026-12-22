@@ -27,6 +27,7 @@
 import type { LayoutConfig } from 'horizon-layout';
 import type { ThumbPlacement } from '#lib/atlas/atlas-thumbs.ts';
 import type { Setups } from '#lib/plain/setup.ts';
+import type { RowFilter } from '#lib/api/row-filters.ts';
 import type { LayoutStore } from './autosave.ts';
 import { personKey } from '#lib/person-key.ts';
 import { readStoredLayout, type LayoutRead } from './layout.ts';
@@ -46,6 +47,8 @@ export interface ViewSnapshot {
 	/** The search the rows were listed by, or the node they were filtered to. */
 	q: string | null;
 	node: LinkedNode | null;
+	/** What a plain table's rows were narrowed by. */
+	filters: readonly RowFilter[];
 	/** Whether the atlas draws its points as their pictures, and where it draws them. */
 	thumbs: boolean;
 	placement: ThumbPlacement;
@@ -64,6 +67,8 @@ export interface StoredView {
 	readonly table?: string | null;
 	readonly q?: string | null;
 	readonly node?: unknown;
+	/** Read with `parseFilters` when applied. */
+	readonly filters?: unknown;
 	readonly thumbs?: unknown;
 	/** Read with `readPlacement` when applied. */
 	readonly placement?: unknown;
@@ -322,6 +327,7 @@ export function viewsOf(
 		table: snapshot.table,
 		q: snapshot.q,
 		node: snapshot.node,
+		filters: snapshot.filters,
 		thumbs: snapshot.thumbs,
 		placement: snapshot.placement,
 	});

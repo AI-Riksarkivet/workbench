@@ -358,7 +358,7 @@ Common rules:
 | `POST /api/atlas/chunks` (the lasso), `POST /api/atlas/chunks/by-key`, `GET /api/atlas/chunk/{doc}/{group}/{chunk}` | one stream of the row table's hit projection with its own types and the document-only titles, details and caption as above, without `_dataset`, `_table` or a score: each door reads the one dataset its request names, from its row table, and ranks nothing; with `alignments` (the alignments column, its own type) where the dataset declares one on the row table; by-key adds `key_fields` (JSON) to the metadata; the single chunk is one row, 404 when none |
 | `GET /api/rows`, `GET /api/documents`, `GET /api/documents/{doc}` | one stream of hits or documents; a page carries `page` (JSON: `total`, `page`, `page_size`, `pages`, `has_next`, `has_prev`) and `cut_at` (the characters a text cell is cut to) |
 | `GET /api/doc-chunks/{doc}`, then `GET /api/doc-chunks/{doc}/{chunk}` | the manifest of the document's rows (§8), then each chunk: the document's rows in it ordered by the declared start, with `alignments`; `doc_id` in the metadata of both |
-| `GET /api/datasets/{id}/tables/{t}/rows`, `…/rows/{rowid}`, `…/graph/rows`, `…/tree/rows` | one stream: `_rowid`, every column as read (text cut to the page's or the detail's characters plus one, a list to 50 items, a blob as its size), and `_score` or `_distance` for a search or a ranking; a plain binary column, and in a page a vector (its dimension is its column's), is not read and answered as nulls of its own type; `page` (JSON: `table`, `qualified`, `version`, `columns`, `total`, `offset`, `limit`, `max_offset`, `unread`, the columns not read, and a node's `extent`); a row's detail reads its vectors and adds `media` (JSON: column → media type) |
+| `GET /api/datasets/{id}/tables/{t}/rows` (narrowed by `filter`, repeated: §6.1), `…/rows/{rowid}`, `…/graph/rows`, `…/tree/rows` | one stream: `_rowid`, every column as read (text cut to the page's or the detail's characters plus one, a list to 50 items, a blob as its size), and `_score` or `_distance` for a search or a ranking; a plain binary column, and in a page a vector (its dimension is its column's), is not read and answered as nulls of its own type; `page` (JSON: `table`, `qualified`, `version`, `columns` (each with the `operators` a filter may ask of it), `total`, `counted` (false where a filter's scan stopped at the page: `total` is then the least there are), `offset`, `limit`, `max_offset`, `unread`, the columns not read, and a node's `extent`); a row's detail reads its vectors and adds `media` (JSON: column → media type) |
 | `GET /api/row?key=…` | a described dataset's one row by its key (a value per key field, repeated): the row's detail as above, from the declared search's row table, or the document's row where that holds none by the key; `page.table` names which |
 | `GET /api/pages` | one stream: `id`, `source_uri`, `stage` with the table's types, `size` (`int64`), `has_payload` (`bool`, null where unknowable); `dataset` in the metadata |
 | `GET /api/diarization/{doc}` | one stream of the document's turns ordered by start, the turns table's own columns (`turn_id`, `speaker_label`, `start`, `end`); `built` and `doc_id` in the metadata; no columns where none is built |
@@ -729,6 +729,46 @@ it not kept, one build shared kept or not, one failure shared and not kept),
 beside a smaller answer, every door answered from one engine; a viewer keeping no answers refuses the graph), and `services/search/tests/test_search_table_selector.py` (a key names its dataset;
 a search over a table not found, or with a filter of the moment, is not kept).
 
+### 6.1 A plain table's rows narrowed by a column (WB-224)
+
+A filter is a column, an operator and a value as text (`viewer.services.row_filters.RowFilter`, JSON in the rows door's
+repeated `filter`), never SQL: the column is looked up in the schema, the operator is one its Arrow type offers, the value
+is converted by that type, and the predicate is rendered through the one quoting (422 by name for what does not pass).
+Several are met together, and they narrow a sort, a text search and a ranking BEFORE those pick their rows (`prefilter`).
+
+Lance reads a filter's column whole where no index answers it and few rows match, so a filtered read is judged before it
+runs (`viewer.services.plain_rows`), as a sort is. Measured 2026-12-21 on pylance 15.0.0 over the scale datasets' shape
+(`scripts/seed_scale_corpus.py`), the media image's allocator settings, the local NVMe disk, one page of 50, milliseconds
+from the page cache unless said, the host under a load of 10 to 20:
+
+| Filter | 1M rows, 1 fragment | 1M, 500 fragments | 10M, 10 fragments | 10M with an index |
+|---|---|---|---|---|
+| a number, 1 row in 1,000, counted whole | 17 | 197 | 92 (131 cold) | 13 (bitmap) |
+| a short text nothing holds, counted | 9 | 212 | 99 | 9 (zone map) |
+| `contains`, common, 59 MB on disk (590 MB at 10M) | 81, counted | 331, counted | 21, the page alone; 800 to 970 counted | 23, the page alone |
+| `contains`, matching nothing | 74 | 354 | 809 (1,058 cold) | 11 (N-gram) |
+| the same, sorted by a number | 199 | 744 | 1,792 | 1,661 |
+| within a text search | 95 | 363 | 1,121 | 1,060 |
+
+1.28 GB of vectors read for their nulls took 10.3 s from the disk, 0.9 s from the page cache. So:
+
+- **What it reads** is at most 1 GiB on disk (`FILTER_READ_BYTES`, a sort's own bound), a sort's column counted with the
+  filter's. A column whose index answers the filter (a B-tree or bitmap for an equality, an order or a null, an N-gram or
+  FM index for `contains`) counts only the rows the index does not cover, so an index lifts the bound.
+- **What it holds** is at most 192 MiB (`FILTER_HELD_BYTES`). Lance decodes a filter's column up to a whole fragment at a
+  time, whatever `batch_size_bytes` and `io_buffer_size` say: one fragment of 3,000,000 texts of 350 characters held
+  960 MiB. The largest fragment's rows times the column's decoded width is judged; what was measured was never more than
+  36 MiB past it, which the slot's 256 MiB holds.
+- **How many rows match** is counted by the same scan while the columns are under 128 MiB on disk (`FILTER_COUNT_BYTES`);
+  past it the scan stops at the batch that shows one row more than the page, and the page says that more follow. A sorted
+  page is always counted, since a sort reads every key.
+- **How long it runs** is at most 15 s (`FILTER_SECONDS`, through `catalog.bounded`), in the one slot a sort takes, which
+  the scan itself holds until Lance answers. It is read a million rows' fragments at a time, and stops between two steps
+  once every caller waiting for it has left: a scan that finds nothing answers no batch to stop at.
+
+A plain binary column (Lance reads each value whole) and a list (one read a row) take no filter; a blob column's nulls
+read its descriptors alone.
+
 ## 7. One budgeted Arrow store in the page, with labels as a layer (WB-158)
 
 Every data answer the page reads (§5) is decoded once, by one module, `frontend/packages/explorer-api/src/store.ts`, into
@@ -1079,7 +1119,7 @@ What each pod keeps for itself, and what a second replica changes:
   there: two replicas build each answer up to twice and halve the hit rate of a reader whose requests alternate. Accepted
   (the owner, #89) until a shared cache (foyer) arrives with the read path's next step. Correctness is unchanged: every
   answer is keyed by its tables' versions.
-- **Admission bounds are per pod**: the viewer's derived-view build slots and its one sort slot (`media.viewer.derivedBuilds`,
+- **Admission bounds are per pod**: the viewer's derived-view build slots and its one slot for a sorted or filtered page (`media.viewer.derivedBuilds`,
   `workbench.build_slots`), derive's decodes (`derive.decodes`), and the annotator's live streams (`live.streams`,
   `live.streamsPerPerson`). They bound one pod's memory and CPU, so N replicas admit N times as much in all; a person may
   hold `live.streamsPerPerson` streams on each annotator replica.

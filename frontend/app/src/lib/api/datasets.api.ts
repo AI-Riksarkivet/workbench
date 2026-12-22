@@ -19,6 +19,7 @@ import type { Rows } from '@workbench/explorer-api';
 import type { Entry } from '@workbench/explorer-api/store';
 import { answerEntry, readBytes, readJSON, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';
+import { FILTER_OPERATORS, type RowFilter } from './row-filters.ts';
 import { descriptorRevisionQuery } from './descriptor-revision.ts';
 import { forgetOtherVersions, reading, withVersions } from './reading.ts';
 
@@ -137,6 +138,8 @@ const ColumnView = v.object({
 	text_search: v.boolean(),
 	similar: v.boolean(),
 	dim: v.nullable(v.number()),
+	/** What a filter may ask of the column, by its type; the viewer decides. */
+	operators: v.optional(v.array(v.picklist(FILTER_OPERATORS)), []),
 });
 export type ColumnView = v.InferOutput<typeof ColumnView>;
 
@@ -148,6 +151,7 @@ const PageMeta = v.looseObject({
 	committed_at: v.string(),
 	columns: v.array(ColumnView),
 	total: v.number(),
+	counted: v.optional(v.boolean(), true),
 	offset: v.number(),
 	limit: v.number(),
 	/** The columns whose cells this answer did not read (a plain binary column; a vector in a page). */
@@ -164,6 +168,8 @@ export interface PlainPage {
 	committed_at: string;
 	columns: ColumnView[];
 	total: number;
+	/** False where a filter's scan stopped at the page: more rows follow, and `total` is the least there are. */
+	counted: boolean;
 	offset: number;
 	limit: number;
 	unread: ReadonlySet<string>;
@@ -195,6 +201,7 @@ function plainPage(rows: Rows): PlainPage {
 		committed_at: meta.committed_at,
 		columns: meta.columns,
 		total: meta.total,
+		counted: meta.counted,
 		offset: meta.offset,
 		limit: meta.limit,
 		unread: new Set(meta.unread),
@@ -215,6 +222,8 @@ export interface RowsQuery {
 	q: string | null;
 	/** Rank by similarity to this row (Lance's row id) on the first column with a vector index. */
 	near: number | null;
+	/** What every row must meet, together with the search, the ranking or the sort. */
+	filters: readonly RowFilter[];
 }
 
 /** A failed read as the page shows it: SvelteKit's `error`, with the service's own status and detail
@@ -306,7 +315,10 @@ export async function datasetVersions(id: string): Promise<ApiResult<DatasetVers
 	);
 }
 
-/** The query string one page of rows asks with: a search, a similarity ranking, or a sort. */
+/** How long a filtered page is waited for: the viewer reads one for up to 15 s (`plain_rows.FILTER_SECONDS`). */
+const FILTERED_TIMEOUT_MS = 20_000;
+
+/** The query string one page of rows asks with: a search, a similarity ranking, or a sort, and the filters. */
 function rowsParams(rows: RowsQuery): URLSearchParams {
 	const params = new URLSearchParams({ offset: String(rows.offset), limit: String(rows.limit) });
 	if (rows.q) params.set('q', rows.q);
@@ -315,6 +327,7 @@ function rowsParams(rows: RowsQuery): URLSearchParams {
 		params.set('sort', rows.sort);
 		params.set('order', rows.order);
 	}
+	for (const filter of rows.filters) params.append('filter', JSON.stringify(filter));
 	return params;
 }
 
@@ -340,7 +353,10 @@ export const tableRows = stored(
 			'viewer',
 			`${datasetPath(dataset)}/tables/${encodeURIComponent(table)}/rows?${params}`,
 		);
-		return plainPageOf(answerEntry('table-rows', url, orFail(await readBytes(url, 'the viewer'))));
+		const init = rows.filters.length > 0 ? { timeoutMs: FILTERED_TIMEOUT_MS } : {};
+		return plainPageOf(
+			answerEntry('table-rows', url, orFail(await readBytes(url, 'the viewer', init))),
+		);
 	},
 );
 

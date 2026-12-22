@@ -57,7 +57,7 @@ if TYPE_CHECKING:
 
 #: The revision of the code that encodes an answer: raised when an answer's bytes for the same tables and request change,
 #: so a tag a browser kept from before is not answered 304.
-WIRE_REVISION: Final = "wb157.1"
+WIRE_REVISION: Final = "wb224.1"
 #: The most answers one pod keeps, whatever their size: the lookup bound beside the memory bound.
 MAX_ENTRIES: Final = 4096
 #: The most of the budget one kept answer takes, as a fraction: half, so keeping any one answer leaves room for the

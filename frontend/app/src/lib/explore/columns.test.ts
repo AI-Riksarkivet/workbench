@@ -76,6 +76,6 @@ describe('a dataset whose declared field is named like a role', () => {
 		const cols = hitColumns(FILMS);
 		expect(duplicates(cols.map((c) => c.key))).toEqual([]);
 		expect(cols.map((c) => c.label)).toContain('Seconds');
-		expect(cols.map((c) => c.label)).toContain('Dur');
+		expect(cols.map((c) => c.label)).toContain('Length');
 	});
 });

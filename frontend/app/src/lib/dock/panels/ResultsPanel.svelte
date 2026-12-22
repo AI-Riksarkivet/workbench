@@ -7,6 +7,14 @@
 	 * What must survive a remount lives in `explore` (the dock's first invariant); the table's columns,
 	 * widths and wrap and the grid's column count are the reader's preferences, kept in this browser.
 	 */
+	import { CELL, HEAD_CELL, rowLook, TABLE } from '#lib/dock/table-look.ts';
+	import DownloadCsv from '#lib/dock/DownloadCsv.svelte';
+	import { csvName } from '#lib/csv.ts';
+	import Facts from '#lib/explore/components/facts.svelte';
+	import ListSkeleton from '#lib/explore/components/list-skeleton.svelte';
+	import { HitTableView } from '#lib/explore/hit-table.svelte.ts';
+	import { listedCsv, type ListedColumn } from '#lib/explore/listed-csv.ts';
+	import * as Empty from '@ui-kit/core/empty';
 	import RowPreview from '#lib/explore/components/row-preview.svelte';
 	import SendAction from '#lib/explore/components/send-action.svelte';
 	import { nothingListed } from '#lib/explore/pane-capabilities.ts';
@@ -21,8 +29,8 @@
 		ChevronLeft,
 		ChevronRight,
 		LayoutGrid,
+		ListFilter,
 		List as ListIcon,
-		Loader2,
 		Minus,
 		Plus,
 		SearchX,
@@ -55,7 +63,7 @@
 		persistCols,
 		persistTablePrefs,
 	} from '#lib/explore/table-columns.ts';
-	import { hitKey, makeHighlighter, queryTerms } from '#lib/explore/utils.ts';
+	import { fmtTime, hitKey, makeHighlighter, queryTerms } from '#lib/explore/utils.ts';
 	import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
 	import VersionGoneNote from '#lib/dock/VersionGoneNote.svelte';
 
@@ -152,6 +160,14 @@
 
 	/** What the footer says of what is listed. */
 	const footerFields = $derived.by((): FooterFields => {
+		if (listedHits.length < hits.length)
+			return {
+				shown: `${listedHits.length.toLocaleString()} of ${counted(hits.length, 'row')} listed`,
+				cut: {
+					text: 'Narrowed in the table',
+					detail: 'The fields under the table’s heads keep these of the rows the search answered.',
+				},
+			};
 		if (paged) {
 			if (!pageRead?.current) return { shown: null };
 			const first = (explore.docsPage - 1) * PER_PAGE + 1;
@@ -231,6 +247,12 @@
 	}
 	/** The results table's columns a reader can choose; a dataset whose media does not play has no clip. */
 	const offeredHitColumns = hitColumns(ds).filter((c) => c.key !== 'play' || ds.isPlayable);
+	/** The table's own order and filters: what it lists of the hits is what the footer counts and the file holds. */
+	const table = new HitTableView();
+	const shownHitColumns = $derived(offeredHitColumns.filter((c) => tableCols.includes(c.key)));
+	const listedHits = $derived(
+		explore.layout === 'table' ? table.listed(hits, shownHitColumns, offeredHitColumns) : hits,
+	);
 	function toggleCol(key: string): void {
 		tableCols = tableCols.includes(key) ? tableCols.filter((k) => k !== key) : [...tableCols, key];
 		persistTable();
@@ -273,6 +295,31 @@
 		} catch {
 			// A browser that keeps no site storage keeps the count for this panel's life.
 		}
+	}
+
+	/** The columns that hold a picture or a button and no value to write. */
+	const DRAWN = ['play', 'thumbnail'];
+	/** What Results lists as a file: the rows as they stand on the panel, under the columns its table shows. */
+	function csv(): { name: string; text: string } {
+		const columns: ListedColumn[] = browsingDocuments
+			? DOC_COLUMNS.filter((c) => docTableCols.includes(c.key)).map((c) => ({ ...c, text: c.get }))
+			: shownHitColumns
+					.filter((c) => !DRAWN.includes(c.key))
+					.map((c) => ({ ...c, text: c.render }));
+		const kept = columns.filter((c) => !('key' in c && DRAWN.includes(String(c.key))));
+		const rows = browsingDocuments ? docs : listedHits;
+		const first = paged ? (explore.docsPage - 1) * PER_PAGE + 1 : 1;
+		return {
+			name: csvName(
+				ds.id,
+				browsingDocuments
+					? (ds.descriptor.declared.document?.table ?? 'documents')
+					: (ds.descriptor.declared.search?.row_table ?? 'rows'),
+				...(browsingDocuments || ds.rowTableVersion === null ? [] : [`v${ds.rowTableVersion}`]),
+				`${browsingDocuments ? 'documents' : 'rows'} ${first}-${first + rows.length - 1}`,
+			),
+			text: listedCsv(rows, kept),
+		};
 	}
 
 	/** Open `hit`: the inspector shows it. */
@@ -399,6 +446,22 @@
 				</label>
 			</ColumnsMenu>
 		</FitItem>
+		<FitItem id="results-narrow" steps="icon:2">
+			<FitTip tip="Narrow the rows listed by a column">
+				{#snippet control(props)}
+					<Button
+						{...props}
+						variant="ghost"
+						size="xs"
+						aria-label="Narrow"
+						aria-pressed={table.filtering}
+						onclick={() => table.toggleFilters()}
+					>
+						<ListFilter /><span data-fit-word>Narrow</span>
+					</Button>
+				{/snippet}
+			</FitTip>
+		</FitItem>
 	{/if}
 {/snippet}
 
@@ -406,6 +469,7 @@
 	{#if explore.layout === 'grid' && fit.stage('results-per-row') > 0}
 		<div class="px-2 py-1">{@render perRow()}</div>
 	{/if}
+	<DownloadCsv count={browsingDocuments ? docs.length : listedHits.length} file={csv} />
 	{#if searchable}
 		<SavedViews spec={explore.spec} onapply={(next) => explore.apply(next)} />
 		<SearchSettings
@@ -513,9 +577,7 @@
 					</Button>
 				</div>
 			{:else if !documents?.current}
-				<div class="text-muted-foreground flex items-center justify-center py-8 text-sm">
-					<Loader2 class="mr-2 size-4 animate-spin" /> Reading the documents…
-				</div>
+				<ListSkeleton layout={explore.layout} perRow={gridCols} label="Reading the documents…" />
 			{:else if docs.length === 0}
 				<p class="text-muted-foreground px-6 py-8 text-center text-sm">
 					This dataset has no documents to browse.{searchable ? ' Search it instead.' : ''}
@@ -538,75 +600,79 @@
 				</ul>
 			{:else if explore.layout === 'table'}
 				{@const docCols = DOC_COLUMNS.filter((c) => docTableCols.includes(c.key))}
-				<div class="overflow-x-auto">
-					<table class="w-full border-collapse text-xs" aria-label="Documents">
-						<thead>
-							<tr
-								class="border-border bg-card text-muted-foreground sticky top-0 z-10 border-b text-left"
-							>
-								{#each docCols as c (c.key)}
-									<th class="px-3 py-2 font-medium whitespace-nowrap">{c.label}</th>
-								{/each}
-								<th class="px-3 py-2"><span class="sr-only">Open</span></th>
-							</tr>
-						</thead>
-						<tbody>
-							{#each docs as doc (ds.docId(doc))}
-								{@const id = ds.docId(doc)}
-								<tr
-									class={'border-border/60 hover:bg-muted/60 border-b ' +
-										(activeDocId === id
-											? 'bg-primary/15 font-medium [box-shadow:inset_3px_0_0_0_var(--color-primary)]'
-											: '')}
+				<table class={TABLE} aria-label="Documents">
+					<thead>
+						<tr>
+							{#each docCols as c (c.key)}
+								<th class={HEAD_CELL}
+									><span class={[c.key === 'thumbnail' && 'sr-only']}>{c.label}</span></th
 								>
-									{#each docCols as c (c.key)}
-										{#if c.key === 'thumbnail'}
-											<td class="px-3 py-1.5 align-top">
-												<RowPreview row={doc} class="bg-muted h-9 w-16 rounded-md object-cover" />
-											</td>
-										{:else}
-											<td
-												class="text-muted-foreground max-w-[28rem] truncate px-3 py-1.5 align-top whitespace-nowrap"
-												title={c.get(doc)}
-											>
-												{c.get(doc)}
-											</td>
-										{/if}
-									{/each}
-									<td class="px-3 py-1.5 text-right align-top">
-										<Button
-											variant="ghost"
-											size="xs"
-											aria-label={`Open ${ds.title(doc)}`}
-											onclick={() => openDocument(doc)}
-										>
-											Open
-										</Button>
-									</td>
-								</tr>
 							{/each}
-						</tbody>
-					</table>
-				</div>
+							<th class={HEAD_CELL}><span class="sr-only">Open</span></th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each docs as doc (ds.docId(doc))}
+							{@const id = ds.docId(doc)}
+							<!-- The row's button is what the keyboard opens it by; a click anywhere on it is a convenience. -->
+							<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+							<tr class={rowLook(activeDocId === id)} onclick={() => openDocument(doc)}>
+								{#each docCols as c (c.key)}
+									{#if c.key === 'thumbnail'}
+										<td class={[CELL, 'w-px']}>
+											<RowPreview
+												row={doc}
+												class="bg-muted h-8 w-12 max-w-none object-cover object-top"
+											/>
+										</td>
+									{:else}
+										<td class={[CELL, 'max-w-[28rem] truncate']} title={c.get(doc)}>
+											{c.get(doc)}
+										</td>
+									{/if}
+								{/each}
+								<td class={[CELL, 'text-right']}>
+									<Button
+										variant="ghost"
+										size="xs"
+										class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"
+										aria-label={`Open ${ds.title(doc)}`}
+										onclick={(e: MouseEvent) => {
+											e.stopPropagation();
+											openDocument(doc);
+										}}
+									>
+										Open
+									</Button>
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
 			{:else}
-				<ul class="divide-border divide-y" aria-label="Documents">
+				<ul aria-label="Documents">
 					{#each docs as doc (ds.docId(doc))}
-						{@const shownMeta = ds.metadata(doc).find((m) => m.value !== ds.title(doc))}
-						<li>
+						{@const facts = ds.metadata(doc).filter((m) => m.value !== ds.title(doc))}
+						{@const length = ds.duration(doc)}
+						{@const isOpen = activeDocId === ds.docId(doc)}
+						<li class="border-border border-b">
 							<button
 								type="button"
 								onclick={() => openDocument(doc)}
-								aria-pressed={activeDocId === ds.docId(doc)}
-								class="hover:bg-muted/60 focus-visible:ring-ring aria-pressed:bg-primary/10 flex w-full items-center gap-3 px-4 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset"
+								aria-pressed={isOpen}
+								class={[
+									'hover:bg-accent focus-visible:ring-ring flex w-full items-center gap-3 px-3 py-2 text-left transition-colors duration-(--duration-fast) outline-none focus-visible:ring-2 focus-visible:ring-inset',
+									isOpen && 'bg-secondary shadow-[inset_2px_0_0_0_var(--primary)]',
+								]}
 							>
-								<RowPreview row={doc} class="h-9 w-16 shrink-0 rounded-md object-cover" />
-								<span class="min-w-0 flex-1 truncate text-sm">{ds.title(doc)}</span>
-								<!-- A value is shown with its declared label, so a count or a length is never a bare number. -->
-								{#if shownMeta}
-									<span class="text-muted-foreground shrink-0 truncate text-xs">
-										{shownMeta.label}: <span class="font-mono">{shownMeta.value}</span>
-									</span>
-								{/if}
+								<RowPreview
+									row={doc}
+									class="bg-muted h-12 w-[72px] shrink-0 object-cover object-top"
+								/>
+								<span class="flex min-w-0 flex-1 flex-col gap-1">
+									<span class="truncate text-sm">{ds.title(doc)}</span>
+									<Facts {facts} span={length === null ? null : fmtTime(length)} />
+								</span>
 							</button>
 						</li>
 					{/each}
@@ -624,18 +690,17 @@
 				</Button>
 			</div>
 		{:else if browseRows && !browseRows.current}
-			<div class="text-muted-foreground flex items-center justify-center py-8 text-sm">
-				<Loader2 class="mr-2 size-4 animate-spin" /> Reading the rows…
-			</div>
+			<ListSkeleton layout={explore.layout} perRow={gridCols} label="Reading the rows…" />
 		{:else if browseRows && hits.length === 0}
 			<p class="text-muted-foreground px-6 py-8 text-center text-sm">
 				This dataset has no rows to browse.
 			</p>
 		{:else if explore.loadingHits}
-			<div class="text-muted-foreground flex items-center justify-center py-8 text-sm">
-				<Loader2 class="mr-2 size-4 animate-spin" />
-				{explore.mapSelection ? 'Reading the selection…' : 'Searching…'}
-			</div>
+			<ListSkeleton
+				layout={explore.layout}
+				perRow={gridCols}
+				label={explore.mapSelection ? 'Reading the selection…' : 'Searching…'}
+			/>
 		{:else if explore.error && hits.length === 0 && isVersionGone(explore.failure)}
 			<VersionGoneNote />
 		{:else if explore.error && hits.length === 0}
@@ -645,16 +710,15 @@
 				>
 			</div>
 		{:else if hits.length === 0}
-			<div
-				class="text-muted-foreground flex flex-col items-center justify-center gap-2 px-6 py-8 text-center text-sm"
-			>
-				<SearchX class="text-muted-foreground size-6" />
-				<p>No hits.</p>
-				<p class="text-xs">
-					Try <strong>Match by</strong> <em>Semantic</em>, or <strong>Style</strong>
-					<em>Fuzzy</em>.
-				</p>
-			</div>
+			<Empty.Root size="sm" class="h-full">
+				<Empty.Header>
+					<Empty.Media variant="icon"><SearchX /></Empty.Media>
+					<Empty.Title>No hits</Empty.Title>
+					<Empty.Description>
+						Try matching by meaning (Semantic), or a fuzzy style in More, Search settings.
+					</Empty.Description>
+				</Empty.Header>
+			</Empty.Root>
 		{:else if explore.layout === 'grid'}
 			<ul
 				class="grid gap-3 p-3"
@@ -682,6 +746,7 @@
 				widths={tableWidths}
 				wrap={tableWrap}
 				onwidthchange={setColWidth}
+				{table}
 				query={explore.spec.q}
 				onselect={(hit) => open(hit)}
 			/>
