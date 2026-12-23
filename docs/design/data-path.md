@@ -505,7 +505,10 @@ fits.
   caller was given; for search the question with runs of whitespace collapsed and its case kept, since an embedder, a
   reranker and a case-sensitive full-text index answer `Apple` and `apple` apart, and each model's endpoint and the name
   the client asks it for).
-- `revision`: the wire's revision (`WIRE_REVISION`), so a change to an answer's shape is a new key.
+- `revision`: a digest of the code that answers (`answers.revision`): every file of the `workbench`, `viewer` and `search`
+  packages and the version of every library installed, so a release that changes any of them is a new key, and nobody
+  raises a number by hand. What `derive` decodes is another image's: a change to its decoding that leaves the shape of
+  its answers alone (`workbench.derived_media`) is not a new key, and a browser may keep a waveform made before it.
 
 The ETag is a digest of the key. A data answer is sent with it and `Cache-Control: private, no-cache`, and an
 `If-None-Match` that names it (or `*`) is a 304 with no body. A POST answer is never tagged and is sent `Cache-Control: no-store` (`answers.UNKEPT`): search still keeps its hits in the pod, and the atlas's lasso doors keep nothing.

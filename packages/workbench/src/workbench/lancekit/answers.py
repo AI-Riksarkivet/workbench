@@ -3,9 +3,9 @@
 An answer is a pure function of what it read and what was asked: the tables at their versions, the request, and the code
 that encodes it. So it is kept under exactly that (:class:`AnswerKey`): each table it read (:class:`TableRead`: its
 qualified name, its location and the version read with that version's commit time, which a table dropped and made
-again under the same name and location does not share), a digest of the request, and :data:`WIRE_REVISION`. A commit to
-any table read moves its version, so the key changes and the old answer is never reached again: nothing is invalidated
-by hand.
+again under the same name and location does not share), a digest of the request, and :func:`revision`, a digest of that
+code. A commit to any table read moves its version and a release that changes the code moves the revision, so the key
+changes and the old answer is never reached again: nothing is invalidated by hand.
 
 The key is also the answer's ``ETag``: a browser keeps the answer (``Cache-Control: private, no-cache``) and sends the
 tag back, and the same request after no commit is answered ``304`` with no body (:func:`not_modified`).
@@ -33,19 +33,23 @@ nothing), and a cold answer built once however many ask for it at the same time.
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
+import importlib.metadata
+import importlib.util
 import json
 import re
 import threading
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from concurrent.futures import Future
+from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Final, cast
 
 import lance
 import pyarrow as pa
 from fastapi import Header, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from workbench.arrow_ipc import ARROW_STREAM_MEDIA_TYPE
 from workbench.exceptions import ServiceUnavailableError
@@ -56,9 +60,9 @@ from workbench.lancekit.read_summary import Facts, answered, building, built, re
 if TYPE_CHECKING:
     from workbench.lancekit.registry import DatasetHandle
 
-#: The revision of the code that encodes an answer: raised when an answer's bytes for the same tables and request change,
-#: so a tag a browser kept from before is not answered 304.
-WIRE_REVISION: Final = "wb224.1"
+#: The packages that make an answer. What `derive` decodes is another image's: only the shape it answers in
+#: (`workbench.derived_media`) is among these.
+_MAKERS: Final = ("workbench", "viewer", "search")
 #: The most answers one pod keeps, whatever their size: the lookup bound beside the memory bound.
 MAX_ENTRIES: Final = 4096
 #: The most of the budget one kept answer takes, as a fraction: half, so keeping any one answer leaves room for the
@@ -73,6 +77,26 @@ UNKEPT: Final = {"Cache-Control": "no-store"}
 
 #: The request header a browser sends a kept answer's tag back in.
 IfNoneMatch = Annotated[str | None, Header()]
+
+
+def code_digest(packages: Iterable[Path], libraries: Iterable[tuple[str, str]]) -> str:
+    """A digest of every file of ``packages``, by its place in its package, and of the names and versions of ``libraries``."""
+    digest = hashlib.sha256(json.dumps(sorted(libraries)).encode())
+    for package in packages:
+        for path in sorted(package.rglob("*")):
+            if path.is_file() and path.suffix != ".pyc":
+                digest.update(json.dumps([package.name, path.relative_to(package).as_posix(), hashlib.sha256(path.read_bytes()).hexdigest()]).encode())
+    return digest.hexdigest()[:32]
+
+
+@functools.cache
+def revision() -> str:
+    """The code this process answers with: the packages that make an answer and every library installed beside them. So the
+    tag a browser kept from another release is not answered 304, whichever of them changed, and the replicas of one release
+    share their tags."""
+    makers = [spec for name in _MAKERS if (spec := importlib.util.find_spec(name)) is not None]
+    places = [Path(place) for spec in makers for place in spec.submodule_search_locations or ()]
+    return code_digest(places, ((one.name, one.version) for one in importlib.metadata.distributions()))
 
 
 class TableRead(BaseModel):
@@ -95,14 +119,14 @@ class TableRead(BaseModel):
 
 class AnswerKey(BaseModel):
     """What an answer is a function of: the dataset it was asked of, the tables it read, the request, and the code's
-    :data:`WIRE_REVISION`. The dataset is named even where the tables are, so no key of one dataset is another's."""
+    :func:`revision`. The dataset is named even where the tables are, so no key of one dataset is another's."""
 
     model_config = ConfigDict(frozen=True)
 
     dataset: str
     reads: tuple[TableRead, ...]
     request: str
-    revision: str = WIRE_REVISION
+    revision: str = Field(default_factory=revision)
 
     @property
     def etag(self) -> str:
@@ -424,13 +448,13 @@ __all__ = [
     "KEPT_SHARE",
     "MAX_ENTRIES",
     "UNKEPT",
-    "WIRE_REVISION",
     "AnswerKey",
     "Answers",
     "CallerGone",
     "IfNoneMatch",
     "TableRead",
     "answer_bytes",
+    "code_digest",
     "compacted",
     "dataset_of",
     "declared_digest",
