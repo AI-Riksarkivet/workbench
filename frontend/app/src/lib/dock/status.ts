@@ -1,45 +1,46 @@
 /**
- * What a dataset page's status bar says of the dataset, in words: whether it is described and by what, what it holds
- * and at which versions the page reads it, and which tables have a newer version than that. Pure, so each wording is
- * held by its unit test; the bar (`DatasetStatus.svelte`) draws them.
+ * What a dataset page's status bar says of the dataset, in words: that nothing describes it yet, where nothing does; how
+ * many tables it holds and when the newest of what the page reads was written; and which tables have a newer version
+ * than that. Pure, so each wording is held by its unit test; the bar (`DatasetStatus.svelte`) draws them.
  */
 import type { AsOf, DatasetFacts } from '#lib/api/datasets.api.ts';
 import type { TableAt } from '#lib/api/reading.ts';
 import type { GoneVersion } from '#lib/api/version-gone.svelte.ts';
 import { formatMoment } from '#lib/dates.ts';
+import { counted } from './panel-footer.ts';
 
-/** Who declared a dataset's descriptor, as the viewer's facts name it. */
-type DeclaredBy = DatasetFacts['declared_by'];
-
-/** The description segment: its words in the line, and whether it is a plain table. */
-export interface DescriptionStatus {
+/** What the bar says of a dataset no description applies to, and offers who may describe it. */
+export interface Undescribed {
 	text: string;
-	plain: boolean;
+	act: string;
+	/** Whether it has a description, which could not be used. */
+	unused: boolean;
 }
 
-const BY: Record<NonNullable<DeclaredBy>, string> = {
-	file: 'Described by the deployment',
-	stamp: 'Described by its pipeline',
-	person: 'Described by a person',
-};
-
-/** Whether the dataset is described, and by what; a plain table says why it is one. `dead`: a person's description of
- *  it names a table that no longer exists, so it applies to nobody (the annotator's record of it says so). */
-export function describedAs(
-	facts: Pick<DatasetFacts, 'stamped' | 'declared_by' | 'problem'>,
+/** What the bar says of a dataset nothing describes, or null of a described one, which needs nothing said: who described
+ *  it is the Schema panel's. `dead`: a person's description of it names a table that no longer exists, so it applies to
+ *  nobody (the annotator's record of it says so). */
+export function undescribed(
+	facts: Pick<DatasetFacts, 'stamped' | 'problem'>,
 	dead = false,
-): DescriptionStatus {
-	if (facts.stamped && facts.declared_by) return { text: BY[facts.declared_by], plain: false };
-	if (facts.problem || dead)
-		return { text: 'Plain table: its description could not be used', plain: true };
-	return { text: 'Plain table: not described', plain: true };
+): Undescribed | null {
+	if (facts.stamped) return null;
+	return facts.problem !== null || dead
+		? { text: 'This dataset’s description could not be used', act: 'Describe again', unused: true }
+		: { text: 'This dataset is not described yet', act: 'Describe', unused: false };
 }
 
-/** The tables segment: how many tables the page reads, and that the versions are pinned: every read of a dataset's
- *  page names the version the page opened each table at (`#lib/api/reading.ts`), described or plain, until Refresh. */
-export function tablesText(facts: { tables: Readonly<Record<string, unknown>> }): string {
-	const count = Object.keys(facts.tables).length;
-	return count === 1 ? '1 table, version pinned' : `${count} tables, versions pinned`;
+/** The tables segment: how many tables the page reads, and when the newest of what it reads of them was written, which
+ *  stays so until Refresh (`#lib/api/reading.ts`). A page read as of an older version says that moment beside it. */
+export function tablesText(facts: {
+	tables: Readonly<Record<string, TableAt>>;
+	as_of?: DatasetFacts['as_of'];
+}): string {
+	const written = Object.values(facts.tables).map((at) => Date.parse(at.committed_at));
+	const count = counted(written.length, 'table');
+	return written.length === 0 || facts.as_of
+		? count
+		: `${count}, last written ${formatMoment(Math.max(...written))}`;
 }
 
 /** What a page read as of a version says of itself: the table and version its address names, and when that was. */

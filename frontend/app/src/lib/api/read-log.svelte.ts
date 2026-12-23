@@ -1,6 +1,6 @@
 /**
  * What this tab asked of the viewer and search, and what each answer said it read: collected by the one fetch seam
- * (`./client.ts`), listed by the Load times panel and the status bar. It lives in the page's memory alone: a reload
+ * (`./client.ts`), listed by the Load times panel. It lives in the page's memory alone: a reload
  * starts it again, a sign-out empties it, and nothing of it is stored or sent anywhere.
  *
  * At most {@link KEPT_READS} reads are kept, the oldest let go of first (never one still running). The annotator's

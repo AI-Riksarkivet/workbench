@@ -8,13 +8,14 @@
 	import { activeView } from '@workbench/explorer-api/descriptor';
 	import { ArrowDown, ArrowUp, Pause, Play } from '@lucide/svelte';
 	import { Input } from '@ui-kit/core/input';
+	import { isPlainClick } from '@ui-kit/core/utils';
 	import ColumnResizer from '#lib/dock/ColumnResizer.svelte';
 	import { CELL, HEAD_CELL, rowLook, TABLE } from '#lib/dock/table-look.ts';
-	import { fieldColumnKey, hitColumns } from '#lib/explore/columns.ts';
+	import { fieldColumnKey, hitColumns, type TableColumn } from '#lib/explore/columns.ts';
 	import RowPreview from '#lib/explore/components/row-preview.svelte';
 	import { audioPreview } from '#lib/explore/audio-preview.svelte.ts';
 	import { HitTableView, holdsValue } from '#lib/explore/hit-table.svelte.ts';
-	import { fmtTime, hitKey, makeHighlighter, queryTerms } from '#lib/explore/utils.ts';
+	import { fmtTime, hitKey, makeHighlighter, pastTitle, queryTerms } from '#lib/explore/utils.ts';
 
 	/** A table drawn on its own keeps its own order, its filter fields shown. */
 	function ownTable(): HitTableView {
@@ -67,6 +68,17 @@
 			...view.descriptor.declared.display.title.map(fieldColumnKey),
 		]),
 	);
+
+	/** Whether the item's title stands in the table, which a caption that begins with it need not say again. */
+	const titled = $derived(
+		view.titleFields.length > 0 &&
+			view.titleFields.every((field) => cols.some((c) => c.key === fieldColumnKey(field))),
+	);
+	/** What a cell says; its tooltip, its sort and its filter are of the whole value. */
+	function said(column: TableColumn, hit: Hit): string {
+		const whole = column.render(hit);
+		return titled && column.key === 'caption' ? pastTitle(whole, view.title(hit)) || whole : whole;
+	}
 
 	/** The column being dragged and its width so far, ahead of what is kept. */
 	let drag = $state.raw<{ key: string; width: number } | null>(null);
@@ -151,7 +163,9 @@
 				class={rowLook(activeKey === key)}
 				tabindex="0"
 				aria-selected={activeKey === key}
-				onclick={() => onselect?.(hit)}
+				onclick={(event) => {
+					if (isPlainClick(event)) onselect?.(hit);
+				}}
 				onkeydown={(event) => {
 					if (event.target !== event.currentTarget) return;
 					if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -223,7 +237,7 @@
 							style={w === undefined ? undefined : `max-width:${w}px`}
 							title={c.render(hit)}
 						>
-							{c.render(hit)}
+							{said(c, hit)}
 						</td>
 					{/if}
 				{/each}

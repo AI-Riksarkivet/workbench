@@ -21,8 +21,9 @@ export const openMore = (page: Page, panel: string): Promise<void> =>
 export const shown = (page: Page, panel: string): Locator =>
 	footer(page, panel).getByRole('status');
 
-/** A read's time as the footer words it: "<1 ms", "42 ms", "1.2 s", "12 s". */
-export const READ_TIME = /^(<1 ms|\d{1,3} ms|\d(\.\d)? s|\d+ s)$/;
+/** How long what the panel shows took to load, which its footer says only of a slow one. */
+export const slowLoad = (page: Page, panel: string): Locator =>
+	footer(page, panel).getByRole('button', { name: /^Took / });
 
 /** A box a person reads or presses, as its text and where it is drawn. */
 export type Box = { text: string; x: number; y: number; width: number; height: number };

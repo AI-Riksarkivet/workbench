@@ -1,45 +1,50 @@
 import { describe, expect, it } from 'vitest';
-import { asOfText, describedAs, goneText, newerTables, newerText, tablesText } from './status.ts';
+import { asOfText, goneText, newerTables, newerText, tablesText, undescribed } from './status.ts';
 
 // The wordings the browser suite reads on one dataset of each kind; the branches it does not reach are held here.
 describe('what the status bar says of a dataset', () => {
-	it.each([
-		['file', 'Described by the deployment'],
-		['stamp', 'Described by its pipeline'],
-		['person', 'Described by a person'],
-	] as const)('names who described it (%s)', (by, text) => {
-		expect(describedAs({ stamped: true, declared_by: by, problem: null })).toEqual({
-			text,
-			plain: false,
+	it('says nothing of a described one', () => {
+		expect(undescribed({ stamped: true, problem: null })).toBeNull();
+	});
+
+	it('says one nothing describes is not described yet, and offers to describe it', () => {
+		expect(undescribed({ stamped: false, problem: null })).toEqual({
+			text: 'This dataset is not described yet',
+			act: 'Describe',
+			unused: false,
 		});
 	});
 
-	it('says a plain table whose description could not be used is one, and why in short', () => {
-		expect(describedAs({ stamped: false, declared_by: null, problem: 'no such column' })).toEqual({
-			text: 'Plain table: its description could not be used',
-			plain: true,
-		});
+	it('says a description that names what is gone, a column or a table, could not be used, and offers to describe it again', () => {
+		const unused = {
+			text: 'This dataset’s description could not be used',
+			act: 'Describe again',
+			unused: true,
+		};
+		expect(undescribed({ stamped: false, problem: 'no such column' })).toEqual(unused);
+		expect(undescribed({ stamped: false, problem: null }, true)).toEqual(unused);
 	});
 
-	it('says a plain table whose person’s description names a table gone is one whose description could not be used', () => {
-		expect(describedAs({ stamped: false, declared_by: null, problem: null }, true)).toEqual({
-			text: 'Plain table: its description could not be used',
-			plain: true,
+	it('says how many tables it holds and when the newest of what the page reads was written', () => {
+		// In the reader's own time zone, as every time the app shows.
+		const at = (minute: number) => ({
+			version: 1,
+			committed_at: new Date(2026, 11, 12, 9, minute).toISOString(),
 		});
-	});
-
-	it('says a plain table nothing describes is one', () => {
-		expect(describedAs({ stamped: false, declared_by: null, problem: null })).toEqual({
-			text: 'Plain table: not described',
-			plain: true,
-		});
-	});
-
-	it('says the versions are pinned, one table or several, described or plain', () => {
-		const one = { t: { version: 1 } };
-		const two = { a: { version: 1 }, b: { version: 2 } };
-		expect(tablesText({ tables: one })).toBe('1 table, version pinned');
-		expect(tablesText({ tables: two })).toBe('2 tables, versions pinned');
+		const tables = { a: at(5), b: at(40), c: at(7) };
+		expect(tablesText({ tables })).toBe('3 tables, last written 12 December 2026, 09:40');
+		expect(tablesText({ tables: { a: at(5) } })).toBe(
+			'1 table, last written 12 December 2026, 09:05',
+		);
+		// Read as of an older version, the bar says the moment beside it.
+		const as_of = {
+			table: 'a',
+			version: 1,
+			committed_at: at(5).committed_at,
+			tag: null,
+			unmatched: {},
+		};
+		expect(tablesText({ tables, as_of })).toBe('3 tables');
 	});
 });
 

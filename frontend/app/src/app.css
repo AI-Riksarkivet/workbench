@@ -78,3 +78,48 @@
 		position: relative;
 	}
 }
+
+/* What lies over a canvas (a legend, the zoom, a note): on the panel's own ground, seen through a little, with no edge of
+   its own, so that over a map it reads as its margin and over a picture its words stay readable. */
+@utility over-canvas {
+	border-radius: var(--radius-md);
+	background-color: color-mix(in oklch, var(--card) 90%, transparent);
+	color: var(--card-foreground);
+	backdrop-filter: blur(4px);
+}
+
+/* A box that scrolls in a panel is told from what stands above and under it by a line at an edge that more lies past, so
+   a row cut there never runs into the words beyond it, and by none where nothing is cut. For a box laid out as a block. */
+.cut-lines {
+	container-type: scroll-state;
+}
+.cut-lines::before,
+.cut-lines::after {
+	content: '';
+	position: sticky;
+	left: 0;
+	z-index: 5;
+	display: block;
+	height: 1px;
+	pointer-events: none;
+}
+.cut-lines::before {
+	top: 0;
+	margin-bottom: -1px;
+}
+/* Over a heading that is on its way in from below, which sticks to the top. */
+.cut-lines::after {
+	bottom: 0;
+	z-index: 20;
+	margin-top: -1px;
+}
+@container scroll-state(scrollable: top) {
+	.cut-lines::before {
+		background: var(--border);
+	}
+}
+@container scroll-state(scrollable: bottom) {
+	.cut-lines::after {
+		background: var(--border);
+	}
+}

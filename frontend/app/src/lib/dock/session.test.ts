@@ -41,6 +41,7 @@ async function start(
 				thumbs: false,
 				placement: 'grid',
 			}),
+			rearranged: () => false,
 			onLayout,
 			started: (session) => held.push(session),
 		},
@@ -90,6 +91,7 @@ describe('starting the workbench', () => {
 					thumbs: false,
 					placement: 'grid',
 				}),
+				rearranged: () => false,
 				onLayout: () => {},
 				started: (session) => {
 					order.push('held');

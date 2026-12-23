@@ -120,7 +120,7 @@
 			{@const c = colorOf(speaker)}
 			{@const isActiveLane = speaker === activeSpeaker}
 			<div class="flex items-center gap-2">
-				<div class="flex w-20 shrink-0 items-center gap-1 text-[0.7rem] font-medium">
+				<div class="flex w-20 shrink-0 items-center gap-1 text-xs font-medium">
 					<span class="size-1.5 shrink-0 rounded-sm" style:background-color={c}></span>
 					<span class="truncate {isActiveLane ? 'text-foreground' : 'text-muted-foreground'}">
 						{speaker}

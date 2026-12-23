@@ -1,9 +1,9 @@
 import type { Locator, Page } from '@playwright/test';
 import { graphDrawn } from './graph-drawn';
-import { footer, READ_TIME, shown, toolbar } from './panel';
+import { footer, shown, slowLoad, toolbar } from './panel';
 import { popOut } from './popout';
 import { EDGE } from './ports';
-import { expect, person, signIn, test } from './session';
+import { callsOf, expect, person, signIn, test } from './session';
 import { newView, pickerOf, sharedLink } from './view-picker';
 
 // A query of the open dataset's knowledge graph in Cypher, as the Query panel asks it: what may be written next is listed from
@@ -32,7 +32,7 @@ async function run(page: Page, text: string): Promise<void> {
 	await editor(page).press('Control+Enter');
 }
 
-test('what may be written next is listed as it is typed: a node type, a relationship, a column and a function, each written by a key; Tab never leaves a list that is only opening, and Enter after a word that is whole is the new line', async ({
+test('what may be written next is listed as it is typed: a node type, a relationship, a column and a function, each written by a key; Tab never leaves a list that is only opening, Enter after a word that is whole is the new line, and none opens once the editor is left', async ({
 	page,
 	context,
 }) => {
@@ -77,9 +77,19 @@ test('what may be written next is listed as it is typed: a node type, a relation
 	await expect(offered(page).getByRole('option', { selected: true })).toHaveText('n');
 	await later();
 	await page.keyboard.press('Enter');
-	await page.keyboard.type('LIMIT 5');
+	await page.keyboard.type('UNION');
+	await later();
+	await expect(offered(page).getByRole('option')).toHaveText(['UNION', 'UNION ALL']);
+	await later();
+	await page.keyboard.press('Enter');
+	// Left while a list is on its way, the editor opens none over what is used next.
+	await page.keyboard.type('MA');
+	await button(page, 'Run').focus();
+	await later();
+	await later();
+	await expect(offered(page)).toHaveCount(0);
 	await expect(editor(page)).toHaveText(
-		'MATCH (a:Entity)-[r:RELATIONSHIP]->(b) RETURN count(b) AS n, a.name ORDER BY n\nLIMIT 5',
+		'MATCH (a:Entity)-[r:RELATIONSHIP]->(b) RETURN count(b) AS n, a.name ORDER BY n\nUNION\nMA',
 		{ useInnerText: true },
 	);
 });
@@ -104,11 +114,12 @@ test('a column pressed among the names of a narrow panel puts them away and is w
 	await expect(editor(page)).toHaveText('MATCH (a:Entity) RETURN a.name LIMIT 2');
 });
 
-test('an example waits for its value, which is found by the graph’s own search, or typed whole, and asked beside the text; its answer is drawn, and its rows are listed and lit in the atlas', async ({
+test('an example waits for its value, which is found by the graph’s own search, or typed whole, and asked beside the text, never while another name is typed and not taken; its answer is drawn, and its rows are listed and lit in the atlas', async ({
 	page,
 	context,
 }) => {
-	await signIn(context, person('Ada'));
+	const who = person('Ada');
+	await signIn(context, who);
 	await open(page, 'panel=results&panel=query');
 	await toolbar(page, 'Query').getByRole('button', { name: 'Examples' }).click();
 	await page.getByRole('menuitem', { name: /^What is one Entity related to/ }).click();
@@ -125,7 +136,8 @@ test('an example waits for its value, which is found by the graph’s own search
 	await expect(page.getByRole('option')).toHaveText(['The harbour master', 'Use “harbour m”']);
 	await page.keyboard.press('Enter');
 	await expect(value).toHaveText('The harbour master');
-	// Left with a name begun, the box is empty when it opens again, and still offers what was typed.
+	// Escape clears a name begun, and one pressed takes the value's place as it is taken. Left for Run it is no value, nor is
+	// the one before it, and is offered again.
 	await value.click();
 	await box.fill('fleet');
 	await expect(page.getByRole('option')).toHaveText(['The fleet', 'Use “fleet”']);
@@ -133,11 +145,26 @@ test('an example waits for its value, which is found by the graph’s own search
 	await expect(value).toHaveText('The harbour master');
 	await value.click();
 	await expect(box).toHaveValue('');
+	await expect(page.getByRole('option')).toHaveCount(0);
+	await box.fill('fleet');
+	await page.getByRole('option', { name: 'The fleet' }).hover();
+	await page.mouse.down();
+	await expect(value).toHaveText('The harbour master');
+	await page.mouse.up();
+	await expect(value).toHaveText('The fleet');
+	await value.click();
+	await box.fill('fleet');
+	await button(page, 'Run').click();
+	await expect(panel(page).getByRole('alert')).toHaveText('Give $name a value first.');
+	await expect(value).toHaveText('Which Entity?');
+	await expect(value).toBeFocused();
+	await value.click();
+	await expect(box).toHaveValue('');
 	await expect(page.getByRole('option')).toHaveText(['Use “fleet”']);
 	await box.fill('The fleet');
 	await expect(page.getByRole('option')).toHaveText(['The fleet']);
 
-	// Its answer is held until the query has run a second.
+	// Its answer is held until the query has run more than a second.
 	let answer = (): void => {};
 	await page.route(/\/query\?/, async (route) => {
 		await new Promise<void>((resolve) => (answer = resolve));
@@ -152,13 +179,16 @@ test('an example waits for its value, which is found by the graph’s own search
 		parameters: { name: { type: 'text', value: 'The fleet' } },
 	});
 	await expect(value).toHaveText('The fleet');
-	await expect(panel(page).getByTestId('query-elapsed')).toHaveText(/^[1-9]\d*\.\d s$/);
+	await expect(panel(page).getByTestId('query-elapsed')).toHaveText(
+		/^(1\.[1-9]|([2-9]|\d\d)\.\d) s$/,
+	);
 	answer();
 	await expect(shown(page, 'Query')).toHaveText('2 entities and 1 relationship');
-	// The time is the query's and the drawing's together.
-	await expect(footer(page, 'Query').getByText(READ_TIME)).toHaveText(/ s$/);
+	await expect(slowLoad(page, 'Query')).toBeVisible();
 	await expect.poll(() => graphDrawn(page)).toMatchObject({ nodes: 2, edges: 1, still: true });
 	await expect(shown(page, 'Results')).toHaveText('2 rows of the graph selection');
+	const calls = await callsOf(page, who);
+	expect(calls.filter(({ path }) => path.endsWith('/query'))).toHaveLength(1);
 
 	await button(page, 'Table').click();
 	await expect(panel(page).getByRole('table')).toContainText('The harbour');
@@ -166,6 +196,18 @@ test('an example waits for its value, which is found by the graph’s own search
 
 	await page.getByRole('tab', { name: 'Atlas' }).click();
 	await expect(shown(page, 'Atlas')).toHaveText('60 points · 2 results lit');
+
+	// A node of the answer is expanded as one of the Graph panel's is, and what of its neighbours is not drawn is said.
+	await page.getByRole('tab', { name: 'Query' }).click();
+	await button(page, 'Graph').click();
+	await expect.poll(() => graphDrawn(page)).toMatchObject({ nodes: 2, still: true });
+	const canvas = (await panel(page).getByTestId('graph-canvas').boundingBox())!;
+	const [, fleet] = (await graphDrawn(page))!.places;
+	await page.mouse.dblclick(canvas.x + fleet![0], canvas.y + fleet![1]);
+	await expect(shown(page, 'Query')).toHaveText('4 entities and 6 relationships');
+	await expect(
+		footer(page, 'Query').getByRole('button', { name: '1 neighbour not shown' }),
+	).toBeVisible();
 });
 
 /** Write `table` of the letters again at `version`, for `who`'s reads alone. */
@@ -174,17 +216,33 @@ async function write(page: Page, who: { sub: string }, table: string, version: n
 	await page.request.post(`${EDGE}/api/viewer/__write?${new URLSearchParams(again)}`);
 }
 
-test('the rows of an answer drawn are listed for as long as it is: a query of the tables leaves them, and the dataset read again takes them with it', async ({
+test('the rows of an answer drawn are listed for as long as it is, and offered only where they are not seen: a query of the tables leaves them, and the dataset read again takes them with it; the footer says what is drawn that the query did not return', async ({
 	page,
 	context,
 }) => {
 	const who = person('Ada');
 	await signIn(context, who);
-	await open(page, 'panel=results&panel=query');
+	await open(page, 'panel=query');
+	const note = footer(page, 'Query').getByRole('button', { name: 'Note' });
+	await run(page, 'MATCH (a:Entity)-[r:MENTIONS]->(p:Chunk) RETURN a, r, p');
+	await note.hover();
+	await expect(page.locator('[data-slot="tooltip-content"]')).toHaveText(
+		/Every relationship among these nodes is drawn, as the query returns none between them\..*The 2 passages it names are not drawn/,
+	);
 	await run(page, 'MATCH (a:Entity)-[r:RELATIONSHIP]->(b) RETURN a, r, b');
 	await expect(shown(page, 'Query')).toHaveText('5 entities and 6 relationships');
+	await expect(note).toHaveCount(0);
+	const list = footer(page, 'Query').getByRole('button', { name: 'List the answer’s rows' });
 	const chip = toolbar(page, 'Results').getByText('Graph: the query’s answer');
 	await expect(chip).toBeVisible();
+	await expect(list).toHaveCount(0);
+	// Maximized, the panel lists them beside the graph, once they are asked for.
+	await page.getByRole('button', { name: 'Maximize Query' }).click();
+	await list.press('Enter');
+	await expect(panel(page)).toBeFocused();
+	await expect(panel(page).getByRole('region', { name: 'The query’s answer' })).toBeVisible();
+	await expect(list).toHaveCount(0);
+	await page.getByRole('button', { name: 'Restore', exact: true }).click();
 
 	await button(page, 'SQL').click();
 	await button(page, 'Run').click();
@@ -204,7 +262,7 @@ test('the rows of an answer drawn are listed for as long as it is: a query of th
 	await expect(shown(page, 'Results')).toHaveText(/documents$/);
 });
 
-test('an answer drawn beside the Graph panel is a graph of its own: the palette offers what each can do, the sheet names their keys once, and a node of the one is opened in the other, its rows listed', async ({
+test('an answer drawn beside the Graph panel is a graph of its own: the palette offers what each can do, the sheet names their keys once, and a node of the one is opened in the other, its rows listed until the answer’s are asked for', async ({
 	page,
 	context,
 }) => {
@@ -243,6 +301,16 @@ test('an answer drawn beside the Graph panel is a graph of its own: the palette 
 	await expect(page.getByRole('heading', { name: 'The harbour' })).toBeVisible();
 	await expect(toolbar(page, 'Results').getByText('Graph: The harbour')).toBeVisible();
 	await expect(shown(window, 'Query')).toHaveText('5 entities and 6 relationships');
+
+	const list = footer(window, 'Query').getByRole('button', { name: 'List the answer’s rows' });
+	const chip = toolbar(page, 'Results').getByText('Graph: the query’s answer');
+	await list.click();
+	await expect(chip).toBeVisible();
+	await expect(list).toHaveCount(0);
+	await page.getByRole('button', { name: 'Close Results' }).click();
+	await list.press('Enter');
+	await expect(page.locator('[data-dock-panel="results"]')).toBeFocused();
+	await expect(chip).toBeVisible();
 });
 
 test('a query saved by name in a view goes with a link made after: whoever opens it finds it written and listed, runs it as themselves and has it in a view of their own; one saved since is not in it, which is said, and one taken out comes back by Undo where it stood', async ({

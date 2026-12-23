@@ -71,6 +71,7 @@
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
 	import PanelHelp from '#lib/dock/PanelHelp.svelte';
 	import ReadFailure from '#lib/dock/ReadFailure.svelte';
+	import { undescribed } from '#lib/dock/status.ts';
 	import { counted, range, rangeOfMore, type FooterFields } from '#lib/dock/panel-footer.ts';
 	import { observeSize } from '#lib/element-size.ts';
 	import Subject from '#lib/identity/Subject.svelte';
@@ -80,7 +81,7 @@
 	import SchemaRest from '#lib/schema/SchemaRest.svelte';
 	import TableRows from '#lib/schema/TableRows.svelte';
 	import { planDiagram, type Diagram } from '#lib/schema/diagram.ts';
-	import { descriptionText } from '#lib/schema/words.ts';
+	import { DESCRIBED_BY } from '#lib/schema/words.ts';
 
 	let { dataset, plain }: { dataset: string; plain: boolean } = $props();
 
@@ -159,14 +160,15 @@
 
 	/** A card folds no field the role being answered could take. */
 	const shownWhole = $derived(new Set([...unfolded, ...(marked?.could.map((p) => p.table) ?? [])]));
-	/** What setting the description is called: a plain table is described, a person's edited, a pipeline's overridden. */
-	const act = $derived(
-		schema?.description.declared_by === 'person'
-			? 'Edit description'
-			: schema?.description.declared_by === null
-				? 'Describe'
-				: 'Override',
+	/** That nothing describes the dataset, in the words the status bar has for it while this panel is not shown; from the
+	 *  page's facts, so it is said while the schema is read too, and once it could not be. */
+	const lacking = $derived(
+		plain && plainTable.facts
+			? undescribed(plainTable.facts, standing?.record?.dead ?? false)
+			: null,
 	);
+	/** What setting the description is called. */
+	const act = $derived(lacking?.act ?? 'Edit description');
 
 	let size = $state.raw({ width: 0, height: 0 });
 	const whole = $derived(
@@ -318,8 +320,10 @@
 			: rangeOfMore(first, last, `rows of ${table}`);
 	}
 
+	/** What the footer says: that nothing describes the dataset first, so that is what stays where there is no room for the
+	 *  rest; then the rows. How many tables there are is the status bar's. */
 	const footer = $derived.by((): FooterFields | undefined => {
-		if (schema === null) return undefined;
+		if (schema === null) return lacking === null ? undefined : { shown: lacking.text };
 		if (shownTable)
 			return {
 				shown: page ? pageShown(page, shownTable.name) : null,
@@ -327,8 +331,10 @@
 			};
 		const rows = schema.tables.reduce((sum, table) => sum + table.row_count, 0);
 		const cut = schema.tables_cut.length;
+		const problem = plainTable.facts?.problem ?? null;
 		return {
-			shown: `${counted(schema.tables.length + cut, 'table')} · ${counted(rows, 'row')}`,
+			shown: `${lacking === null ? '' : `${lacking.text} · `}${counted(rows, 'row')}`,
+			notes: lacking !== null && problem !== null ? [`It could not be used: ${problem}`] : [],
 			cut:
 				cut > 0
 					? {
@@ -461,7 +467,7 @@
 				? `Whether you may could not be read: ${failureText(standingRead.error)}`
 				: 'Reading whether you may'}
 	>
-		<Button variant="secondary" size="xs" onclick={() => describing.edit(dataset)}>{act}</Button>
+		<Button variant="ghost" size="xs" onclick={() => describing.edit(dataset)}>{act}</Button>
 	</GatedAction>
 {/snippet}
 
@@ -502,14 +508,10 @@
 				>
 			</nav>
 		{/if}
-	{:else if description}
+	{:else if description?.declared_by}
 		<FitItem id="schema-description" steps="hide:3">
-			<span
-				class="text-muted-foreground"
-				data-testid="schema-description"
-				title={description.problem ?? undefined}
-			>
-				{descriptionText(description)}
+			<span class="text-muted-foreground" data-testid="schema-description">
+				{DESCRIBED_BY[description.declared_by]}
 				{#if description.declared_by === 'person'}
 					{#if setBy}<span title={description.set_by ?? undefined}>{setBy}</span>{:else}<Subject
 							value={description.set_by}
@@ -538,7 +540,6 @@
 				class={[
 					'h-full min-h-0 min-w-0 flex-1 overflow-auto outline-none',
 					(paned || (checked && !shownTable)) && '@max-[36rem]:hidden',
-					schema && kept.mode === 'diagram' && !shownTable && 'canvas',
 				]}
 				{@attach observeSize((width, height) => (size = { width, height }))}
 			>
@@ -637,12 +638,3 @@
 		</div>
 	</Tooltip.Provider>
 </PanelFrame>
-
-<style>
-	/* The diagram's ground: the page's own surface under a quiet dot grid, so the cards stand out from it. */
-	.canvas {
-		background-color: var(--background);
-		background-image: radial-gradient(circle, var(--border-strong) 0.5px, transparent 1px);
-		background-size: 20px 20px;
-	}
-</style>

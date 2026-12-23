@@ -9,7 +9,6 @@
  * browser's storage is, part by part, when it is applied (`#lib/dock/views.svelte.ts`).
  */
 import * as v from 'valibot';
-import { command } from '#lib/reads.svelte.ts';
 import { readJSON, writeJSON, writeNoContent, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';
 
@@ -49,30 +48,24 @@ export function listSharedViews(dataset: string): Promise<ApiResult<SharedViewsL
 }
 
 /** Share a saved view of `dataset`: its name and what it holds. */
-export const shareView = command(
-	(input: { name: string }) => `Share view ${input.name}`,
-	'unchecked',
-	({
-		dataset,
-		name,
-		snapshot,
-	}: {
-		dataset: string;
-		name: string;
-		snapshot: Record<string, unknown>;
-	}): Promise<ApiResult<SharedView>> =>
-		writeJSON(
-			serviceUrl('annotator', '/views'),
-			{ dataset, name, snapshot },
-			SharedViewSchema,
-			UPSTREAM,
-		),
-);
+export function shareView({
+	dataset,
+	name,
+	snapshot,
+}: {
+	dataset: string;
+	name: string;
+	snapshot: Record<string, unknown>;
+}): Promise<ApiResult<SharedView>> {
+	return writeJSON(
+		serviceUrl('annotator', '/views'),
+		{ dataset, name, snapshot },
+		SharedViewSchema,
+		UPSTREAM,
+	);
+}
 
 /** Stop sharing a view the caller shares: its link opens nothing after. */
-export const stopSharingView = command(
-	(input: { name: string }) => `Stop sharing view ${input.name}`,
-	'unchecked',
-	({ viewId }: { viewId: string; name: string }): Promise<ApiResult<null>> =>
-		writeNoContent(serviceUrl('annotator', `/views/${enc(viewId)}`), UPSTREAM),
-);
+export function stopSharingView(viewId: string): Promise<ApiResult<null>> {
+	return writeNoContent(serviceUrl('annotator', `/views/${enc(viewId)}`), UPSTREAM);
+}

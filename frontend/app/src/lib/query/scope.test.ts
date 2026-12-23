@@ -108,6 +108,16 @@ describe('the columns a query may name', () => {
 		['a dot stands before it', 'MATCH (b:Ort) RETURN b.^', 'called'],
 		['a pattern tells a node apart by it', 'MATCH (b:Ort {^}) RETURN b', 'called'],
 		['a pattern asks for its value', 'MATCH (b:Ort)-->(a {no: ^', 'b.called'],
+		[
+			'a WITH gives one of two on',
+			'MATCH (a:Ort)-->(b:Ort) WITH b, count(a) AS n RETURN ^',
+			'b.called',
+		],
+		[
+			'the part before calls another so',
+			'MATCH (a:Ort) RETURN a.no AS no UNION ALL MATCH (b:Ort) RETURN ^',
+			'b.called',
+		],
 	])(
 		'are put in a query of Cypher as it reads them there, a place’s name where %s',
 		(_where, text, put) => {
@@ -133,6 +143,16 @@ describe('the $names a statement waits for values of', () => {
 			['north', 'number'],
 			['from', 'integer'],
 			['most', 'integer'],
+		]);
+		// One name may be of another type in each part of a statement.
+		expect(
+			waited(
+				'cypher',
+				'MATCH (a:Person) WHERE a.`full name` = $who RETURN a.no AS no UNION MATCH (a:Ort) WHERE a.called = $port RETURN a.no AS no',
+			),
+		).toEqual([
+			['who', 'text', 'Person'],
+			['port', 'text', 'Ort'],
 		]);
 		expect(
 			waited(
@@ -161,6 +181,9 @@ describe('the $names a statement waits for values of', () => {
 		// Cypher has no escape: the string ends at the backslash's quote, and what follows is the statement's.
 		['cypher', String.raw`RETURN 'it\' + $a, "$b", ` + '`$c`', ['a']],
 		['cypher', 'MATCH (a) // $a\nWHERE a.n = $önskat /* $b */ RETURN a', ['önskat']],
+		// A vowel sign is of the name; an accent that stands apart from its letter ends it (lance-csr 0.20.0).
+		['cypher', 'RETURN $नाम, $o\u0308nskat', ['नाम', 'o']],
+		['sql', 'SELECT $नाम, $o\u0308nskat', ['नाम', 'o']],
 		['cypher', "RETURN 'left open $a", []],
 	] as const)(
 		'are none of what stands in a string, a quoted name or a comment, in %s: %s',

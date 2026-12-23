@@ -4,8 +4,9 @@
 	 * leaves to its host — close a tab, open a closed panel, maximize and restore, pop out.
 	 *
 	 * The inspector (the Player, Row and Similar panels, `layout.ts`) opens on the right when something is selected
-	 * (`dockControl.inspect`) and has a close button of its own in its group's controls; closed, it is opened again where it
-	 * stood. Opening or closing it leaves the reader where they were in every other panel (`panel-place.ts`).
+	 * (`dockControl.inspect`) and has a close button of its own in its group's controls. It is put away once nothing is
+	 * selected any more (`selected`); closed or put away, it is opened again where it stood. Opening or closing it
+	 * leaves the reader where they were in every other panel (`panel-place.ts`).
 	 *
 	 * Every panel the workbench has is reached from the one "open a panel" menu on each group, and from
 	 * the sidebar's rows of the dataset, which bring it in front as that menu does (`dockControl.reveal`). The
@@ -21,7 +22,7 @@
 	 * scroll position is lost and that is accepted.
 	 */
 	import { HorizonLayout, type Id, type LayoutConfig, type View } from 'horizon-layout';
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import {
 		Check,
@@ -67,13 +68,15 @@
 		panelGroups,
 		panelTitle,
 		popOut,
+		putAway,
 		shownPanels,
+		unmaximized,
 		type Arranged,
 		type DatasetKind,
 		type PanelId,
 	} from './layout.ts';
 	import { PANEL_ICONS } from './panel-icons.ts';
-	import { keepPlaces } from './panel-place.ts';
+	import { PanelPlaces } from './panel-place.ts';
 	import type { DockViews } from './views.svelte.ts';
 
 	/**
@@ -85,13 +88,15 @@
 	 * disabled with its reason, and shows that reason inside where a saved view or a link opened it.
 	 * `home`: while any panel is popped out, the arrangement with every one of them docked (`layout.ts`), which their
 	 * return and what the page stores are made from; null while none is.
-	 * `place`: where the inspector stood when it was closed, which it opens at again; null while that is not known.
+	 * `place`: where the inspector stood when it left the dock, which it opens at again; null while it is in it.
+	 * `selected`: whether something is selected for it to show.
 	 * `savedViews`: the dataset's, whose queries the Query panel lists.
 	 */
 	let {
 		layout = $bindable(),
 		home = $bindable(null),
 		place = $bindable(null),
+		selected,
 		dataset,
 		kind,
 		gates,
@@ -99,7 +104,8 @@
 	}: {
 		layout: LayoutConfig;
 		home?: LayoutConfig | null;
-		place?: LayoutConfig | null;
+		place?: Arranged['place'];
+		selected: boolean;
 		dataset: string;
 		kind: DatasetKind;
 		gates: PanelGates;
@@ -122,45 +128,65 @@
 	/** The dock's frame, where the panels shown in this window are. */
 	let frame = $state<HTMLElement | undefined>();
 
+	const arranged = (): Arranged => ({ layout, home, place });
+
 	function arrange(next: Arranged): void {
-		({ layout, home } = next);
+		({ layout, home, place } = next);
 	}
 
-	/** Make `change` to the arrangement, the reader left where they are in every panel it does not close. */
-	async function around(change: () => void): Promise<void> {
-		const back = frame ? keepPlaces(frame) : null;
-		change();
+	const places = new PanelPlaces();
+
+	/** Show `next`, the reader left where they are in every panel it does not close. */
+	async function change(next: Arranged): Promise<void> {
+		if (next.layout === layout) return;
+		if (frame) places.note(frame);
+		arrange(next);
 		await tick();
-		back?.();
+		if (frame) places.giveBack(frame, closed);
 	}
 
-	/** Close `ids`; the control that did it is gone with them, so the focus goes to the panel that lists what was open. */
-	async function close(ids: readonly Id[]): Promise<void> {
-		await around(() => {
-			const closed = closePanels({ layout, home }, ids);
-			layout = closed.layout;
-			if (closed.place !== null) place = closed.place;
-		});
+	/** Where what held the focus is gone, or under a maximized panel, give it to `id`'s panel. */
+	function land(id: Id): void {
 		if (document.activeElement !== document.body) return;
-		const left = frame?.querySelector<HTMLElement>(
-			'[data-dock-panel="results"], [data-dock-panel]',
-		);
-		left?.focus({ preventScroll: true });
+		const panel = (which: string): HTMLElement | null | undefined =>
+			frame?.querySelector<HTMLElement>(which);
+		const to = panel(`[data-dock-panel="${id}"]`) ?? panel('[data-dock-panel]');
+		to?.focus({ preventScroll: true });
 	}
 
-	/** Something was selected: the inspector shows it, and the focus stays on what was selected. */
-	async function inspectSelected(): Promise<void> {
-		const next = inspect({ layout, home }, { kind, gates }, place);
-		if (next.layout !== layout) await around(() => arrange(next));
+	/** Take panels out of the dock (`next`); the focus one of them held goes to the panel that lists what was open. */
+	async function takeOut(next: Arranged): Promise<void> {
+		if (next.layout === layout) return;
+		await change(next);
+		land('results');
 	}
+
+	const close = (ids: readonly Id[]): Promise<void> =>
+		takeOut(closePanels(arranged(), ids, { kind, gates }));
+
+	/** Something was selected: the inspector shows it, and the focus stays on what was selected, where that is drawn. */
+	async function inspectSelected(): Promise<void> {
+		const held = document.activeElement !== document.body;
+		await change(inspect(arranged(), { kind, gates }));
+		if (held) land('results');
+	}
+
+	// The item closed, or gone with the table it was a row of.
+	// svelte-ignore state_referenced_locally
+	let was = selected;
+	$effect(() => {
+		if (was && !selected) untrack(() => void takeOut(putAway(arranged())));
+		was = selected;
+	});
 
 	/** Bring `id` in front, open or closed, asked for from the group holding `beside` (`bring`). */
 	function reveal(id: PanelId, beside?: Id): void {
-		arrange(bring({ layout, home }, id, { kind, gates }, { place, beside }));
+		arrange(bring(arranged(), id, { kind, gates }, beside));
 	}
 
-	function maximize(id: Id): void {
-		layout = maximizePanel(layout, id);
+	async function maximize(id: Id): Promise<void> {
+		await change({ ...arranged(), layout: maximizePanel(layout, id) });
+		land(id);
 	}
 
 	/** What the panel menu's chosen item does, done once the menu has closed (`settleChosen`). */
@@ -205,15 +231,16 @@
 			reveal: (id) => reveal(id),
 			inspect: () => void inspectSelected(),
 			focus: (id) => void focusPanel(id),
-			maximize: (id) => (id === null ? restore() : maximize(id)),
+			maximize: (id) => void (id === null ? restore() : maximize(id)),
 			maximized: () => layout.maximizedView,
 		}),
 	);
 
-	function restore(): void {
-		const next = { ...layout };
-		delete next.maximizedView;
-		layout = next;
+	async function restore(): Promise<void> {
+		const was = layout.maximizedView;
+		if (was === undefined) return;
+		await change({ ...arranged(), layout: unmaximized(layout) });
+		land(was);
 	}
 
 	// Top-level snippets, so the script can hand them to the library. One map for the dock's life:
@@ -232,7 +259,7 @@
 	]);
 
 	function popOutPanel(id: Id): void {
-		({ layout, home } = popOut(layout, home, id));
+		arrange(popOut(arranged(), id));
 	}
 
 	/** A closed popout window, or one the browser kept blocking, returns its panel to where it stands in the dock's home
@@ -240,7 +267,7 @@
 	 *  held it, has it no more. */
 	function returnFromPopout(id: Id): void {
 		if (!isPanelId(id)) return;
-		({ layout, home } = dockBack(layout, home, id));
+		arrange(dockBack(arranged(), id));
 		void focusPanel(id);
 	}
 </script>
@@ -515,6 +542,8 @@
 		height: 100%;
 		width: 100%;
 		overflow: auto;
+		/* No stop of the Tab key: it holds the focus only between two of its own, and the tab in front says which it is. */
+		outline: none;
 	}
 	.dock-maximized-bar {
 		display: flex;

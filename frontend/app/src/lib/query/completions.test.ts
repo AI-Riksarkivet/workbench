@@ -53,16 +53,26 @@ function offered(language: Language, text: string, asked = false): string[] | nu
 	return found?.options.map((option) => option.text) ?? null;
 }
 
-it.each([
-	['sql', ['SELECT', 'WITH']],
-	['cypher', ['MATCH', 'UNWIND', 'WITH', 'RETURN']],
-] as const)(
-	'where nothing is written a query of %s is offered the words it may begin with, and nothing else',
-	(language, words) => {
-		expect(offered(language, '^', true)).toEqual(words);
-		expect(offered(language, `/* its first */ ${words[0].slice(0, 1).toLowerCase()}^`)).toEqual([
-			words[0],
-		]);
+const CYPHER = ['MATCH', 'UNWIND', 'WITH', 'RETURN'];
+it.each<[Language, string, string[]]>([
+	['sql', '^', ['SELECT', 'WITH']],
+	['sql', 'SELECT no FROM people UNION ^', ['ALL', 'SELECT']],
+	['sql', 'SELECT no FROM people UNION ALL ^', ['SELECT']],
+	['sql', 'SELECT no FROM people EXCEPT (^', ['SELECT', 'WITH']],
+	['sql', 'WITH crew AS (^', ['SELECT', 'WITH']],
+	['sql', 'WITH crew AS (SELECT no FROM people) ^', ['SELECT']],
+	['sql', 'SELECT * FROM people, (^', ['SELECT', 'WITH']],
+	['sql', 'SELECT * FROM people WHERE no IN (^', ['SELECT', 'WITH']],
+	['cypher', '/* its first */ ^', CYPHER],
+	['cypher', 'MATCH (a:Person) RETURN a.no UNION ^', ['ALL', ...CYPHER]],
+	['cypher', 'MATCH (a:Person) RETURN a.no UNION ALL ^', CYPHER],
+])(
+	'where a part of a query begins it is offered the words that may begin one there, and nothing else, in %s: %s',
+	(language, text, words) => {
+		const last = words.at(-1)!;
+
+		expect(offered(language, text, true)).toEqual(words);
+		expect(offered(language, text.replace('^', `${last[0]!.toLowerCase()}^`))).toEqual([last]);
 	},
 );
 
@@ -91,10 +101,42 @@ describe('what a query of SQL is offered', () => {
 		['nothing where a name is being given', 'SELECT count(*) AS n^', null],
 		['nor for one letter after a table, which is its alias', 'SELECT 1 FROM people w^', null],
 		['but its words for two', 'SELECT 1 FROM people wh^', ['WHERE']],
+		[
+			'a word that is whole by itself before the longer one',
+			'SELECT 1 FROM people UNION^',
+			['UNION', 'UNION ALL'],
+		],
+		['and past a table too', 'SELECT 1 FROM people LIMIT 5 UNION^', ['UNION', 'UNION ALL']],
 		['nothing in a string', "SELECT 1 FROM people WHERE no = 'pe^", null],
 		['nor in a comment', 'SELECT 1 -- pe^', null],
 		['nor for a number', 'SELECT 1 FROM people LIMIT 1^', null],
 		['nor of a name that stands for nothing', 'SELECT x.^ FROM people', null],
+		[
+			'nor of one that another part of the query gives',
+			'SELECT no FROM people AS p UNION SELECT p.^ FROM places',
+			null,
+		],
+		['be it a later one', 'SELECT p.^ FROM places EXCEPT SELECT no FROM people AS p', null],
+		[
+			'but of one the query around a bracket gives',
+			'SELECT 1 FROM people AS p WHERE no IN (SELECT 1 UNION SELECT p.^)',
+			['no', '"full name"', '"b.orn"'],
+		],
+		[
+			'whatever a bracket beside it puts together',
+			'SELECT p.^ FROM (SELECT 1 UNION SELECT 2) AS s, people AS p',
+			['no', '"full name"', '"b.orn"'],
+		],
+		[
+			'or the EXCEPT of a star leaves out',
+			'SELECT p.^, * EXCEPT (no) FROM people AS p',
+			['no', '"full name"', '"b.orn"'],
+		],
+		[
+			'which is offered columns',
+			'SELECT * EXCEPT (n^) FROM people',
+			['no', 'nullif', 'NOT', 'NULLS LAST', 'NULL', '"full name"'],
+		],
 	])('%s: %s', (_what, text, names) => {
 		expect(offered('sql', text)).toEqual(names);
 	});
@@ -139,9 +181,24 @@ describe('what a query of Cypher is offered', () => {
 		],
 		['what may follow a pattern', 'MATCH (a:Person) R^', ['RETURN']],
 		[
-			'the names the query gives',
-			'MATCH (port:Ort) WITH port, 1 AS portion RETURN po^',
+			'the names a WITH gives, and none it leaves',
+			'MATCH (port:Ort)<-[posted:SAILED_TO]-(post) WITH DISTINCT port, coalesce(1, post, 2) AS portion RETURN po^',
 			['port', 'portion'],
+		],
+		[
+			'what a WITH has called anew as what it was',
+			'MATCH (a:Ort) WITH a AS port ORDER BY port.no RETURN port.^',
+			['no', 'called'],
+		],
+		[
+			'nothing of a name that another part of the query gives',
+			'MATCH (a:Ort) RETURN a.no UNION MATCH (b:Ort) RETURN a.^',
+			null,
+		],
+		[
+			'a word that is whole by itself before the longer one',
+			'MATCH (a:Ort) RETURN a.no UNION^',
+			['UNION', 'UNION ALL'],
 		],
 		['its functions', 'MATCH (a:Person) RETURN col^', ['collect']],
 		[

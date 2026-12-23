@@ -122,7 +122,7 @@ export function isPanelId(id: string): id is PanelId {
  *  nearest it. */
 export const INSPECTOR = ['player', 'row', 'neighbours'] as const satisfies readonly PanelId[];
 
-const isInspector = (id: Id): boolean => INSPECTOR.some((panel) => panel === id);
+export const isInspector = (id: Id): boolean => INSPECTOR.some((panel) => panel === id);
 
 /** The views beside the results, in the order a default layout tabs them. */
 const VIEW_PANELS: readonly PanelId[] = ['atlas', 'graph', 'tree', 'query', 'schema', 'reads'];
@@ -380,12 +380,10 @@ export function revealPanel(config: LayoutConfig, id: Id): LayoutConfig {
 	};
 }
 
-/** Maximize `id`, opening it first where it is closed; a popped-out panel is left in its window. */
+/** Maximize the open `id`; a popped-out panel is left in its window. */
 export function maximizePanel(config: LayoutConfig, id: Id): LayoutConfig {
 	// A popped-out panel already fills a window of its own, and the library shows no maximized view that is in one.
-	if (config.popouts?.includes(id)) return config;
-	const opened = openPanels(config).has(id) ? config : openPanel(config, id);
-	return { ...opened, maximizedView: id };
+	return config.popouts?.includes(id) ? config : { ...config, maximizedView: id };
 }
 
 /**
@@ -423,7 +421,7 @@ export function showable(config: LayoutConfig): boolean {
  * docked, as it was when the first left. What the dock shows is `home` with the panels still out closed (`shown`, which
  * keeps the survivors' proportions), and a panel coming back is that again with one fewer out: the last back is `home`
  * itself, so out and back in any orders is the arrangement it was. What is stored and saved as a view is `home`
- * (`homeOf`), since a popout's window closes with its page.
+ * (`storedOf`), since a popout's window closes with its page.
  *
  * A docked edit while panels are out (a divider moved, a tab brought in front or closed, a panel opened or moved) is
  * carried into home by one rule (`homeOf`): where the edited layout still has the splits and groups home shows, home
@@ -598,41 +596,49 @@ const carried = (
 	out: readonly Id[],
 ): LayoutConfig => carriedInto(home, layout, out) ?? dockedBeside(home, layout, out);
 
-/** The arrangement with every popped-out panel docked where it stands in `home` (null while none is out): what is
- *  stored and saved as a view. */
-export function homeOf(layout: LayoutConfig, home: LayoutConfig | null): LayoutConfig {
+/** What the dock holds: the layout it shows; its home while any panel is popped out (else null); and, while the
+ *  inspector is out of the dock, where it stood (null where it never was in it). */
+export interface Arranged {
+	layout: LayoutConfig;
+	home: LayoutConfig | null;
+	place: Stood | null;
+}
+
+/** The arrangement, every panel docked, as it was when the inspector left the dock. The reader `closed` it, or it was put
+ *  away because nothing is selected (`putAway`), and then what is stored holds it still. */
+export interface Stood {
+	layout: LayoutConfig;
+	closed: boolean;
+}
+
+/** The arrangement with every popped-out panel docked where it stands in `home`. */
+function homeOf({ layout, home }: Arranged): LayoutConfig {
 	const out = layout.popouts ?? [];
 	return out.length === 0 ? layout : carried(home, layout, out);
 }
 
-/** What the dock holds: the layout it shows, and its home while any panel is popped out (else null). */
-export interface Arranged {
-	layout: LayoutConfig;
-	home: LayoutConfig | null;
-}
+/** `home`, an arrangement with every panel docked, as the dock holds it with the panels in `out` popped out. */
+const withOut = (home: LayoutConfig, out: readonly Id[]): Pick<Arranged, 'layout' | 'home'> =>
+	out.length === 0 ? { layout: home, home: null } : { layout: shown(home, out), home };
 
 /** Pop the docked `id` out into a window of its own. */
-export function popOut(layout: LayoutConfig, home: LayoutConfig | null, id: Id): Arranged {
-	const now = homeOf(layout, home);
-	return { layout: shown(now, [...(layout.popouts ?? []), id]), home: now };
+export function popOut(at: Arranged, id: Id): Arranged {
+	return { ...at, ...withOut(homeOf(at), [...(at.layout.popouts ?? []), id]) };
 }
-
-/** `home`, an arrangement with every panel docked, as the dock holds it with the panels in `out` popped out. */
-const withOut = (home: LayoutConfig, out: readonly Id[]): Arranged =>
-	out.length === 0 ? { layout: home, home: null } : { layout: shown(home, out), home };
 
 /** The popped-out `id` docked again where it stands in `home`, its window closed (the library may already have dropped
  *  it from `popouts`). */
-export function dockBack(layout: LayoutConfig, home: LayoutConfig | null, id: Id): Arranged {
-	const rest = (layout.popouts ?? []).filter((p) => p !== id);
-	return withOut(carried(home, layout, [...rest, id]), rest);
+export function dockBack(at: Arranged, id: Id): Arranged {
+	const out = (at.layout.popouts ?? []).filter((p) => p !== id);
+	return { ...at, ...withOut(carried(at.home, at.layout, [...out, id]), out) };
 }
 
 /*
  * The inspector: the Player, Row and Similar panels as the tabs of one group, those the dataset can feed (a described
  * one with no vectors has no Similar; a plain table's is Row alone: nothing describes
  * its media to a player, and Row previews a cell's picture or sound). It opens on the right when something is selected
- * and closes as one; closed, it opens again where it stood, by the rule a popped-out panel comes back by.
+ * and closes as one. A dock opened with nothing selected, or whose open item the reader closed, has it put away, since
+ * it would stand empty. Closed or put away, it opens again where it stood, by the rule a popped-out panel comes back by.
  */
 
 const inspectorOf = ({ gates }: LayoutFit): readonly PanelId[] =>
@@ -643,7 +649,7 @@ const frontOf = (fit: LayoutFit): PanelId =>
 	fit.kind === 'text' ? 'row' : (inspectorOf(fit)[0] ?? 'row');
 
 /** `config` with nothing maximized. */
-function unmaximized(config: LayoutConfig): LayoutConfig {
+export function unmaximized(config: LayoutConfig): LayoutConfig {
 	const next = { ...config };
 	delete next.maximizedView;
 	return next;
@@ -682,17 +688,15 @@ function onTheRight(
 	};
 }
 
-/** Where the closed inspector stood (`place`), with any of `tabs` closed before the last of them back beside it; null
- *  where none of them stands in it. */
-function wholePlace(place: LayoutConfig, tabs: readonly PanelId[]): LayoutConfig | null {
-	const stood = tabsOf(place.root);
+/** `config`, which holds the last of the inspector's `tabs` still open, with those closed before it back beside it. */
+function whole(config: LayoutConfig, tabs: readonly PanelId[]): LayoutConfig {
+	const stood = tabsOf(config.root);
 	const beside = tabs.find((id) => stood.includes(id));
-	if (beside === undefined || place.root === undefined) return null;
 	const missing = tabs.filter((id) => !stood.includes(id));
-	if (missing.length === 0) return place;
+	if (config.root === undefined || beside === undefined || missing.length === 0) return config;
 	return {
-		...place,
-		root: mapGroups(place.root, (g) => {
+		...config,
+		root: mapGroups(config.root, (g) => {
 			if (!g.tabs.includes(beside)) return g;
 			const all = withOutTabs(tabs, g.tabs, new Set(missing)) as TabGroupConfig['tabs'];
 			return { tabs: all, activeTabIndex: all.indexOf(g.tabs[g.activeTabIndex]!) };
@@ -700,43 +704,129 @@ function wholePlace(place: LayoutConfig, tabs: readonly PanelId[]): LayoutConfig
 	};
 }
 
-/** The closed inspector opened: where it stood (`place`, `closeInspector`), the tab that was in front there in front
- *  again unless `front` is asked for; else on the right, `frontOf` the dataset in front. A maximized panel stays maximized over
- *  it. */
-function openInspector(
-	{ layout, home }: Arranged,
-	fit: LayoutFit,
-	place: LayoutConfig | null,
-	front?: PanelId,
-): Arranged {
-	const tabs = inspectorOf(fit);
-	const now = homeOf(layout, home);
-	const stood = place === null ? null : wholePlace(place, tabs);
-	const back = stood === null ? null : carriedInto(stood, now, tabs);
-	const max = now.maximizedView;
-	let next = unmaximized(back ?? onTheRight(unmaximized(now), tabs, INSPECTOR_SHARE[fit.kind]));
+/** `now`, every panel docked, with the inspector's tabs that left it where they stood in `place` and what the reader
+ *  moved since kept; null where the splits themselves changed since. */
+function backIn(place: LayoutConfig, now: LayoutConfig): LayoutConfig | null {
+	const docked = tabsOf(now.root);
+	return carriedInto(
+		place,
+		now,
+		tabsOf(place.root).filter((id) => isInspector(id) && !docked.includes(id)),
+	);
+}
+
+/** What is maximized once the inspector that was put away is back in the dock: what is so `now`, else its own panel that
+ *  was then. */
+function maximizedAgain({ place }: Arranged, now: LayoutConfig): Id | undefined {
+	const was = place === null || place.closed ? undefined : place.layout.maximizedView;
+	return now.maximizedView ?? (was !== undefined && isInspector(was) ? was : undefined);
+}
+
+/** What is stored and saved as a view: every panel docked, none in a window that closes with its page, and the inspector
+ *  as it stood when it was put away. */
+export function storedOf(at: Arranged): LayoutConfig {
+	const now = homeOf(at);
+	const back = at.place === null || at.place.closed ? null : backIn(at.place.layout, now);
+	if (back === null) return now;
+	const max = maximizedAgain(at, now);
+	return max === undefined ? back : { ...back, maximizedView: max };
+}
+
+/** Whether the inspector is out of the dock because nothing was selected, not by the reader's own closing. */
+const isPutAway = ({ place }: Arranged): boolean => place !== null && !place.closed;
+
+/** The inspector opened: where it stood, the tab that was in front there in front again and the one that was maximized
+ *  maximized, unless `front` is asked for; else on the right, `frontOf` the dataset in front. Another panel maximized
+ *  stays so over it. */
+function openInspector(at: Arranged, fit: LayoutFit, front?: PanelId): Arranged {
+	const now = homeOf(at);
+	const docked = tabsOf(now.root);
+	const back = at.place === null ? null : backIn(at.place.layout, now);
+	const max = front === undefined && back !== null ? maximizedAgain(at, now) : now.maximizedView;
+	let next = unmaximized(
+		back ??
+			onTheRight(
+				unmaximized(now),
+				inspectorOf(fit).filter((id) => !docked.includes(id)),
+				INSPECTOR_SHARE[fit.kind],
+			),
+	);
+	const tabs = tabsOf(next.root).filter(isInspector);
 	const shows = shownPanels(next);
-	if (front !== undefined) next = revealPanel(next, front);
+	if (front !== undefined) next = revealPanel(openPanel(next, front, tabs[0]), front);
 	else if (back === null || !tabs.some((id) => shows.includes(id)))
-		next = revealPanel(next, frontOf(fit));
-	return withOut(max === undefined ? next : { ...next, maximizedView: max }, layout.popouts ?? []);
+		next = revealPanel(next, tabs.includes(frontOf(fit)) ? frontOf(fit) : tabs[0]!);
+	return {
+		...withOut(max === undefined ? next : { ...next, maximizedView: max }, at.layout.popouts ?? []),
+		place: null,
+	};
 }
 
 /**
- * Something was selected: the inspector shows it. Closed, it opens (`openInspector`); open with a tab in front, nothing
- * moves, whichever tab the reader chose; open behind other tabs, it is brought in front. Under a maximized panel only a
- * closed one changes, to be there once the panel is restored.
+ * Something was selected: the inspector shows it. Closed or put away, it opens (`openInspector`); open with a tab in
+ * front, nothing moves, whichever tab the reader chose; open behind other tabs, it is brought in front. Under a maximized
+ * panel only one out of the dock changes, to be there once the panel is restored.
  */
-export function inspect(at: Arranged, fit: LayoutFit, place: LayoutConfig | null = null): Arranged {
+export function inspect(at: Arranged, fit: LayoutFit): Arranged {
 	const open = openPanels(at.layout);
 	const tabs = inspectorOf(fit).filter((id) => open.has(id));
-	if (tabs.length === 0) return openInspector(at, fit, place);
+	if (tabs.length === 0 || isPutAway(at)) return openInspector(at, fit);
 	const shows = shownPanels(at.layout);
 	if (at.layout.maximizedView !== undefined || tabs.some((id) => shows.includes(id))) return at;
 	return {
 		...at,
 		layout: revealPanel(at.layout, tabs.includes(frontOf(fit)) ? frontOf(fit) : tabs[0]!),
 	};
+}
+
+/**
+ * Nothing is selected, so the inspector would stand empty: its docked tabs leave the dock, and its room goes to the other
+ * panels, until the next selection opens it where it stood (`inspect`). `at` itself where none of them is in front, or
+ * where the dock holds nothing else.
+ */
+export function putAway(at: Arranged): Arranged {
+	const tabs = tabsOf(at.layout.root).filter(isInspector);
+	const shows = shownPanels(unmaximized(at.layout));
+	if (!tabs.some((id) => shows.includes(id))) return at;
+	if (tabs.reduce(closePanel, at.layout).root === undefined) return at;
+	const now = homeOf(at);
+	return {
+		...withOut(tabs.reduce(closePanel, now), at.layout.popouts ?? []),
+		place: { layout: now, closed: false },
+	};
+}
+
+/** How far a divider's point may stand from another and be the same: panels that open and close again round it. */
+const HAIR = 0.001;
+
+function sameNode(a: NodeConfig, b: NodeConfig): boolean {
+	if (isSplit(a) && isSplit(b))
+		return (
+			a.direction === b.direction &&
+			a.views.length === b.views.length &&
+			a.views.every((view, i) => sameNode(view, b.views[i]!)) &&
+			a.splitPoints.every((point, i) => Math.abs(point - b.splitPoints[i]!) < HAIR)
+		);
+	if (isSplit(a) || isSplit(b)) return false;
+	return a.activeTabIndex === b.activeTabIndex && `${a.tabs}` === `${b.tabs}`;
+}
+
+const sameLayout = (a: LayoutConfig, b: LayoutConfig): boolean =>
+	a.maximizedView === b.maximizedView &&
+	(a.root === undefined || b.root === undefined ? a.root === b.root : sameNode(a.root, b.root));
+
+/** Whether the reader arranged `now` otherwise than `saved`, each as it is stored (`storedOf`), in a dataset of `kind`. A
+ *  saved arrangement with no inspector says nothing of one: what stands open of it where it opens by itself, whichever
+ *  tab is in front, is no change. */
+export function rearranged(saved: LayoutConfig, now: LayoutConfig, kind: DatasetKind): boolean {
+	if (sameLayout(saved, now)) return false;
+	if (tabsOf(saved.root).some(isInspector)) return true;
+	const open = tabsOf(now.root);
+	const tabs = INSPECTOR.filter((id) => open.includes(id));
+	const { root } = onTheRight(saved, tabs, INSPECTOR_SHARE[kind]);
+	return !tabs.some((front) =>
+		sameLayout({ ...saved, root: revealPanel({ root }, front).root }, now),
+	);
 }
 
 const holdsMain = (node: NodeConfig): boolean => !isSplit(node) && node.tabs.includes('results');
@@ -787,35 +877,30 @@ function openView(
  * inspector's in its place (beside its other tab where that is open), a view as `openView` says, the main panel as a tab
  * of the group holding `beside`, else of the first.
  */
-export function bring(
-	at: Arranged,
-	id: PanelId,
-	fit: LayoutFit,
-	{ place = null, beside }: { place?: LayoutConfig | null; beside?: Id | undefined } = {},
-): Arranged {
+export function bring(at: Arranged, id: PanelId, fit: LayoutFit, beside?: Id): Arranged {
 	if (openPanels(at.layout).has(id)) return { ...at, layout: revealPanel(at.layout, id) };
-	const layout = unmaximized(at.layout);
-	const now = homeOf(layout, at.home);
-	const out = layout.popouts ?? [];
-	if (VIEW_PANELS.includes(id))
-		return withOut(openView(now, id, MAIN_SHARE[fit.kind], beside), out);
-	if (!inspectorOf(fit).includes(id)) return withOut(openPanel(now, id, beside), out);
+	const restored = { ...at, layout: unmaximized(at.layout) };
+	const now = homeOf(restored);
+	const opened = (layout: LayoutConfig): Arranged => ({
+		...at,
+		...withOut(layout, at.layout.popouts ?? []),
+	});
+	if (VIEW_PANELS.includes(id)) return opened(openView(now, id, MAIN_SHARE[fit.kind], beside));
+	if (!inspectorOf(fit).includes(id)) return opened(openPanel(now, id, beside));
 	const other = INSPECTOR.find((tab) => tabsOf(now.root).includes(tab));
-	return other === undefined
-		? openInspector({ ...at, layout }, fit, place, id)
-		: withOut(openPanel(now, id, other), out);
+	return other === undefined || isPutAway(at)
+		? openInspector(restored, fit, id)
+		: opened(openPanel(now, id, other));
 }
 
-/** Close `ids` wherever they are. `place` is where the inspector stood, when this closed the last of it: what
- *  `openInspector` opens it at again. */
-export function closePanels(
-	{ layout, home }: Arranged,
-	ids: readonly Id[],
-): { layout: LayoutConfig; place: LayoutConfig | null } {
-	const next = ids.reduce(closePanel, layout);
-	const was = [...openPanels(layout)].some(isInspector);
-	const is = [...openPanels(next)].some(isInspector);
-	return { layout: next, place: was && !is ? unmaximized(homeOf(layout, home)) : null };
+/** Close `ids` wherever they are. When that closes the last of the inspector, where it stood is kept, whole. */
+export function closePanels(at: Arranged, ids: readonly Id[], fit: LayoutFit): Arranged {
+	const layout = ids.reduce(closePanel, at.layout);
+	const was = [...openPanels(at.layout)].some(isInspector);
+	const is = [...openPanels(layout)].some(isInspector);
+	if (!was || is) return { ...at, layout };
+	const place = whole(homeOf(at), inspectorOf(fit));
+	return { ...at, layout, place: { layout: place, closed: true } };
 }
 
 /** The three outcomes of reading a stored layout. `unreadable` means one exists and could not be

@@ -49,7 +49,10 @@ export const AskedSchema = v.object({
 	language: LanguageSchema,
 	text: v.pipe(v.string(), v.minLength(1), v.maxLength(MOST.text)),
 	parameters: v.pipe(
-		v.record(v.pipe(v.string(), v.regex(/^[\p{L}\p{N}_]+$/u), v.maxLength(MOST.name)), GivenSchema),
+		v.record(
+			v.pipe(v.string(), v.regex(/^[\p{Alphabetic}\p{N}_]+$/u), v.maxLength(MOST.name)),
+			GivenSchema,
+		),
 		v.maxEntries(MOST.values),
 	),
 });
@@ -102,14 +105,14 @@ const QueryPageMeta = v.object({
 	/** Whether the query orders its rows; else they stand in the order of their columns. */
 	ordered: v.boolean(),
 	cut: v.nullable(v.object({ bound: v.string(), value: v.string() })),
-	/** The columns a `*` or a whole relationship named that hold media, and are left out. */
+	/** The columns a `*` named that hold media, and are left out. */
 	left_out: v.array(v.string()),
 });
 
 /** One page of an answer. Its columns are read by their place: two may share a name. */
 export type QueryPage = v.InferOutput<typeof QueryPageMeta> & { rows: Rows };
 
-const DrawnMeta = v.object({ named: v.number(), missing: v.number() });
+const DrawnMeta = v.object({ named: v.number(), missing: v.number(), every: v.boolean() });
 
 const More = v.object({ more: v.number() });
 
@@ -122,6 +125,8 @@ export interface DrawnAnswer {
 	/** How many nodes it names, drawn or not, and how many of them the graph as it was read does not hold. */
 	named: number;
 	missing: number;
+	/** Whether every relationship among the nodes drawn is, and not those alone the query returns. */
+	every: boolean;
 	/** What the read of the graph left out. */
 	cut: string | null;
 }
@@ -204,6 +209,7 @@ export const drawAnswer = (asking: Asking, signal: AbortSignal): Promise<ApiResu
 			...v.parse(DrawnMeta, {
 				named: nodes.metaJson('named'),
 				missing: nodes.metaJson('missing'),
+				every: nodes.metaJson('every'),
 			}),
 			cut: nodes.meta('cut'),
 		};

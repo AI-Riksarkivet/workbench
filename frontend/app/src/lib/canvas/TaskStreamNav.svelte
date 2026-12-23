@@ -33,7 +33,7 @@
 
 {#if stream.active}
 	<nav
-		class="border-border bg-card/90 text-card-foreground pointer-events-auto absolute top-2 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-lg border p-1 shadow-sm backdrop-blur"
+		class="over-canvas pointer-events-auto absolute top-2 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1"
 		aria-label={label}
 		data-testid="task-stream-nav"
 	>

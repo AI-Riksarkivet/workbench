@@ -1,8 +1,9 @@
 /**
  * The hues a canvas tells kinds apart by (the graph's entity types, the atlas's clusters and categories), in the one
  * order they are given out: seven, checked with the data visualisation skill's palette validator on the shipped themes'
- * page colours (2026-12-21): in both modes every one inside its lightness band and at 3:1 or more on the page
- * (WCAG 2.2 § 1.4.11), the worst neighbours in the order 10.1 (dark) and 8.8 (light) apart for a colour-blind reader and
+ * colours (2026-12-21, 2026-12-23): in both modes every one inside its lightness band and at 3:1 or more (WCAG 2.2
+ * § 1.4.11) on the ground a canvas stands on (`--card`: 4.89 the least in the dark, 3.58 in the light), the worst
+ * neighbours in the order 10.1 (dark) and 8.8 (light) apart for a colour-blind reader and
  * 18.7 for any other. Colour alone never says what a mark is: a node carries its icon, a cluster its name.
  *
  * They are the marks' own and not the theme's, which has one accent and no ramp of kinds: the accent stays what is

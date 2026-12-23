@@ -1,7 +1,8 @@
 /**
  * What a panel's footer says, in words (the glossary's Panel footer): what the panel shows, what a bound or a sample
- * left out of it, how long the read that produced it took, and the one action on what it lists or selects. Pure, so
- * every panel says each of them the same way and each wording is held by its unit test; `PanelFrame.svelte` draws them.
+ * left out of it, how long the read that produced it took where that was slow, and the one action on what it lists or
+ * selects. Pure, so every panel says each of them the same way and each wording is held by its unit test;
+ * `PanelFrame.svelte` draws them.
  */
 
 /** What a bound or a sample left out: the few words the line holds, and the whole of it, shown on hover and focus. */
@@ -46,6 +47,14 @@ export function readTime(ms: number): string {
 	if (ms < 999.5) return `${Math.round(ms)} ms`;
 	if (ms < 9950) return `${(ms / 1000).toFixed(1)} s`;
 	return `${Math.round(ms / 1000)} s`;
+}
+
+/** From how long a read took it is worth saying, ms: one under it kept nobody waiting. */
+const SLOW_MS = 1_000;
+
+/** How long a read took, where it was slow; null for a quick one, and where none was made. */
+export function slowTime(ms: number | null): string | null {
+	return ms === null || ms < SLOW_MS ? null : readTime(ms);
 }
 
 /** What a derived read of a table saw (the viewer's `extent`): how many of its rows it read, whether it thinned them

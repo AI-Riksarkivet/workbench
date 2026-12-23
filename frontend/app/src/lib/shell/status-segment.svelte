@@ -1,9 +1,8 @@
 <script lang="ts">
 	/**
 	 * One fact in the status bar (`status-bar.svelte.ts`): a few plain words, a mark of its tone where the fact is a
-	 * state, and, where there is more to say (which tables at which versions; who described the dataset), that detail in
-	 * a popover its words open, reachable by the keyboard as by the pointer; one whose detail is a panel of the page
-	 * opens it instead (`onpress`). The bar separates the segments.
+	 * state, and, where there is more to say (which tables at which versions; why the dataset is not described), that
+	 * detail in a popover its words open, reachable by the keyboard as by the pointer.
 	 */
 	import type { Snippet } from 'svelte';
 	import * as Popover from '@ui-kit/core/popover';
@@ -19,7 +18,6 @@
 		segment = undefined,
 		busy = false,
 		wide = false,
-		onpress = undefined,
 		children,
 	}: {
 		/** The state's tone, drawn as a mark before the words; none for a fact that is no state. */
@@ -39,8 +37,6 @@
 		busy?: boolean;
 		/** Whether the detail sets its own width, as one that opens a second column beside its first does. */
 		wide?: boolean;
-		/** What pressing the words does, on a segment that leads somewhere rather than opening a detail. */
-		onpress?: () => void;
 		children: Snippet;
 	} = $props();
 
@@ -87,19 +83,6 @@
 			{@render detail(close)}
 		</Popover.Content>
 	</Popover.Root>
-{:else if onpress}
-	<button
-		type="button"
-		class={[
-			SEGMENT,
-			'hover:text-foreground focus-visible:ring-ring cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset',
-		]}
-		aria-label={label}
-		data-status-segment={segment}
-		onclick={onpress}
-	>
-		{@render words()}
-	</button>
 {:else}
 	<span class={SEGMENT} data-status-segment={segment} aria-busy={busy || undefined}
 		>{@render words()}</span

@@ -154,7 +154,7 @@
 			<span class="text-foreground max-w-1/2 shrink-0 truncate" title={name}
 				>{name || 'Unnamed'}</span
 			>
-			<span class="text-muted-foreground truncate font-mono text-[11px]" title={says}>{says}</span>
+			<span class="text-muted-foreground truncate font-mono text-xs" title={says}>{says}</span>
 		</button>
 		<Button variant="ghost" size="icon-xs" aria-label="Remove {name}" onclick={ondrop}><X /></Button
 		>
@@ -181,7 +181,7 @@
 	<div class="flex flex-col gap-3">
 		<section aria-labelledby="{uid}-nodes">
 			<div class="flex items-center justify-between">
-				<h5 id="{uid}-nodes" class="text-muted-foreground text-[11px]">Node types</h5>
+				<h5 id="{uid}-nodes" class="text-muted-foreground text-xs">Node types</h5>
 				<Button
 					variant="ghost"
 					size="xs"
@@ -285,7 +285,7 @@
 		</section>
 		<section aria-labelledby="{uid}-relationships">
 			<div class="flex items-center justify-between">
-				<h5 id="{uid}-relationships" class="text-muted-foreground text-[11px]">Relationships</h5>
+				<h5 id="{uid}-relationships" class="text-muted-foreground text-xs">Relationships</h5>
 				<Button
 					variant="ghost"
 					size="xs"

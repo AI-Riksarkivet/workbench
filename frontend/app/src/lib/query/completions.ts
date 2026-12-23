@@ -7,6 +7,7 @@
 import type { Language } from '#lib/api/query.api.ts';
 import {
 	clausesOf,
+	endsPart,
 	folded,
 	isMark,
 	isName,
@@ -39,27 +40,29 @@ const listOf = (kind: 'word' | 'function', names: string): Suggestion[] =>
 
 const SQL_WORDS = listOf(
 	'word',
-	'SELECT, DISTINCT, FROM, WHERE, GROUP BY, HAVING, ORDER BY, LIMIT, OFFSET, JOIN, LEFT JOIN, RIGHT JOIN, FULL JOIN, CROSS JOIN, ON, USING, AS, AND, OR, NOT, IN, BETWEEN, LIKE, ILIKE, IS NULL, IS NOT NULL, CASE, WHEN, THEN, ELSE, END, UNION ALL, EXCEPT, WITH, DESC, NULLS LAST, OVER, PARTITION BY, TRUE, FALSE, NULL',
+	'SELECT, DISTINCT, FROM, WHERE, GROUP BY, HAVING, ORDER BY, LIMIT, OFFSET, JOIN, LEFT JOIN, RIGHT JOIN, FULL JOIN, CROSS JOIN, ON, USING, AS, AND, OR, NOT, IN, BETWEEN, LIKE, ILIKE, IS NULL, IS NOT NULL, CASE, WHEN, THEN, ELSE, END, UNION, UNION ALL, EXCEPT, WITH, DESC, NULLS LAST, OVER, PARTITION BY, TRUE, FALSE, NULL',
 );
 const SQL_FUNCTIONS = listOf(
 	'function',
 	'count, sum, avg, min, max, median, stddev, approx_distinct, round, abs, ceil, floor, sqrt, power, length, lower, upper, trim, substr, replace, concat, split_part, contains, starts_with, regexp_like, coalesce, nullif, cast, date_trunc, date_part, to_char, array_length, array_agg, string_agg, unnest, row_number, rank, lag',
 );
-/** The words a statement begins with: the engine takes no `OPTIONAL MATCH` there. */
+/** The words a query begins with: the engine takes no `OPTIONAL MATCH` there. */
 const BEGINNINGS: Readonly<Record<Language, readonly Suggestion[]>> = {
 	sql: listOf('word', 'SELECT, WITH'),
 	cypher: listOf('word', 'MATCH, UNWIND, WITH, RETURN'),
 };
+/** In SQL, after a set operation and after what a WITH names, no WITH is taken but in a bracket. */
+const SELECT = listOf('word', 'SELECT');
 
 /** What may stand after a table a statement reads. */
 const AFTER_TABLE = listOf(
 	'word',
-	'AS, WHERE, JOIN, LEFT JOIN, RIGHT JOIN, FULL JOIN, CROSS JOIN, ON, USING, GROUP BY, HAVING, ORDER BY, LIMIT, UNION ALL, EXCEPT',
+	'AS, WHERE, JOIN, LEFT JOIN, RIGHT JOIN, FULL JOIN, CROSS JOIN, ON, USING, GROUP BY, HAVING, ORDER BY, LIMIT, UNION, UNION ALL, EXCEPT',
 );
 
 const CYPHER_WORDS = listOf(
 	'word',
-	'MATCH, OPTIONAL MATCH, WHERE, RETURN, DISTINCT, WITH, UNWIND, ORDER BY, DESC, SKIP, LIMIT, AS, AND, OR, NOT, IN, CONTAINS, STARTS WITH, ENDS WITH, IS NULL, IS NOT NULL, CASE, WHEN, THEN, ELSE, END, UNION ALL, TRUE, FALSE, NULL',
+	'MATCH, OPTIONAL MATCH, WHERE, RETURN, DISTINCT, WITH, UNWIND, ORDER BY, DESC, SKIP, LIMIT, AS, AND, OR, NOT, IN, CONTAINS, STARTS WITH, ENDS WITH, IS NULL, IS NOT NULL, CASE, WHEN, THEN, ELSE, END, UNION, UNION ALL, TRUE, FALSE, NULL',
 );
 const CYPHER_FUNCTIONS = listOf(
 	'function',
@@ -94,6 +97,26 @@ const restOf = (last: Word | undefined, words: readonly Suggestion[]): Suggestio
 				.filter(({ text }) => text.startsWith(`${last.text.toUpperCase()} `))
 				.map((word) => ({ ...word, text: word.text.slice(last.text.length + 1) }))
 		: [];
+
+/** The words a query may begin with, where one does after `lead`: at the start of the statement, past a set operation and,
+ *  in SQL, in a bracket and past what a WITH names. */
+function beginningsAt(lead: readonly Word[], language: Language): readonly Suggestion[] {
+	const last = lead.at(-1);
+	const before = lead.at(-2);
+	if (last === undefined) return BEGINNINGS[language];
+	const added = endsPart(lead, lead.length - (isKeyword(last, 'ALL') ? 2 : 1), language);
+	if (language === 'cypher') return added ? BEGINNINGS.cypher : [];
+	if (isMark(last, '(')) {
+		const holds =
+			beginningsAt(lead.slice(0, -1), 'sql').length > 0 ||
+			namesTable(lead, clausesOf(lead, 'sql'), lead.length - 2) ||
+			['AS', 'IN', 'EXISTS'].some((keyword) => isKeyword(before, keyword));
+		return holds ? BEGINNINGS.sql : [];
+	}
+	const opened = isMark(last, ')') ? openIn(lead.slice(0, -1)).at(-1) : undefined;
+	const named = opened !== undefined && isKeyword(lead[opened - 1], 'AS');
+	return added || named ? SELECT : [];
+}
 
 /** The columns of `of` a query can read, each once, with the types it is of and, past one, whose it is. */
 function columnsOf(of: readonly Nameable[]): Suggestion[] {
@@ -236,13 +259,17 @@ export function suggestedAt(
 	const spoken = ({ kind }: Word): boolean => kind !== 'comment';
 	const lead = (typing === undefined ? before : before.slice(0, -1)).filter(spoken);
 	const words = [...lead, ...wordsOf(text.slice(at), language).filter(spoken)];
-	const scope = scopeOf(words, language, held);
+	const scope = scopeOf(words, lead.length, language, held);
 	const from = typing?.start ?? at;
 	const said = text.slice(from, at).replace(/^["`]/, '').toLowerCase();
 
 	const offer = ((): Offer | null => {
 		const last = lead.at(-1);
-		if (last === undefined) return { options: BEGINNINGS[language] };
+		const next = [
+			...restOf(last, language === 'sql' ? SQL_WORDS : CYPHER_WORDS),
+			...beginningsAt(lead, language),
+		];
+		if (next.length > 0) return { options: next };
 		if (isMark(last, '.')) {
 			const owner = lead.at(-2);
 			const of = isName(owner) ? scope.get(folded(owner, language))?.of : undefined;
@@ -250,8 +277,6 @@ export function suggestedAt(
 		}
 		// A name is given here, and nothing the dataset holds is it.
 		if (isKeyword(last, 'AS')) return null;
-		const rest = restOf(last, language === 'sql' ? SQL_WORDS : CYPHER_WORDS);
-		if (rest.length > 0) return { options: rest };
 		return language === 'sql' ? inSql(lead, scope, held) : inCypher(lead, scope, held);
 	})();
 	if (offer === null || (!asked && said.length < (offer.must ? 0 : (offer.least ?? 1))))

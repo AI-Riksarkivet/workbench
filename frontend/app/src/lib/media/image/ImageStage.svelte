@@ -63,6 +63,7 @@
 		onready,
 		onerror,
 		onviewport,
+		loading = $bindable(true),
 		perfName = 'image stage',
 		perfRebuilds = false,
 		refusalNote = 'The picture is drawn with WebGPU.',
@@ -95,6 +96,8 @@
 		onready?: (stage: ImageStageContext) => (() => void) | void;
 		onerror?: (failure: ImageStageFailure) => void;
 		onviewport?: (bounds: ViewportBounds) => void;
+		/** Whether the picture asked for is on its way: the stage's to say. None is where there is no device to draw it on. */
+		loading?: boolean;
 		/** What the performance readout names this stage (`perf=1`): the labeling canvas names itself. */
 		perfName?: string;
 		/** Whether the readout counts the frames the layers over the stage build their shapes again for: the labeling
@@ -121,7 +124,6 @@
 	let onScreen = $state<string | null>(null);
 	let stageView = $state.raw<View | null>(null);
 	let scale = $state(1);
-	let loading = $state(true);
 	/** The performance readout's meter, only while `perf=1` is on (`#lib/gpu/perf.ts`); null adds nothing. */
 	const meter = perfMeter(
 		untrack(() => perfName),
@@ -140,18 +142,24 @@
 
 	/** The picture asked for last: a load that finishes after another was asked for is not reported. */
 	let wanted = '';
+	/** Whether the picture asked for is not here yet. */
+	let awaited = true;
+	function awaits(picture: boolean): void {
+		awaited = picture;
+		loading = awaited && refusal === null;
+	}
 
 	async function show(image: View, next: string): Promise<boolean> {
 		wanted = next;
-		loading = true;
+		awaits(true);
 		try {
 			await image.load(next);
 			if (wanted !== next) return false;
-			loading = false;
+			awaits(false);
 			return true;
 		} catch (err) {
 			if (wanted !== next) return false;
-			loading = false;
+			awaits(false);
 			onerror?.({ kind: 'load', message: err instanceof Error ? err.message : String(err) });
 			return false;
 		}
@@ -171,12 +179,15 @@
 			refused: (reason) => {
 				if (destroyed) return;
 				refusal = reason;
+				awaits(awaited);
 				onerror?.({ kind: 'gpu', message: reason });
 			},
 			// A device that came, by this stage's Try again or another canvas's: what it said of the refusal no longer
 			// stands.
 			ready: () => {
-				if (!destroyed) refusal = null;
+				if (destroyed) return;
+				refusal = null;
+				awaits(awaited);
 			},
 		});
 		stage = picture;
@@ -227,6 +238,7 @@
 		// The first picture, on the device there is or the first that comes (a refused one waits for a Try again), then
 		// the layers over it.
 		async function start(): Promise<void> {
+			awaits(true);
 			if (video) {
 				try {
 					await image.attachVideo(video);
@@ -234,16 +246,16 @@
 					failed(err instanceof Error ? err.message : String(err));
 					return;
 				}
-				loading = false;
+				awaits(false);
 				if (destroyed) return;
 			} else if (frames) {
-				loading = false;
+				awaits(false);
 			} else if (!(await show(image, url)) || destroyed) return;
 			layerCleanup = onready?.({ picture, image, meter });
 		}
 		start().catch((err: unknown) => {
 			if (destroyed) return;
-			failed(`the viewer could not start: ${err instanceof Error ? err.message : String(err)}`);
+			failed(`it could not be drawn: ${err instanceof Error ? err.message : String(err)}`);
 		});
 
 		return () => {
@@ -263,6 +275,7 @@
 	 *  or the refusal is said again. */
 	function retry(): void {
 		refusal = null;
+		awaits(awaited);
 		stage?.retry();
 	}
 

@@ -64,7 +64,8 @@ describe('the queries a view holds', () => {
 	});
 
 	it('are read as they were kept, none where a view holds none, and not at all where one is no query', () => {
-		const held = [query('ages'), query('ships')];
+		const ships = { ...query('').asked, parameters: { नाम: { type: 'text', value: 'Ada' } } };
+		const held = [query('ages'), { name: 'ships', asked: ships }];
 
 		expect(savedOf(JSON.parse(JSON.stringify(held)))).toEqual(held);
 		expect(savedOf(undefined)).toEqual([]);

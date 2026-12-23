@@ -21,10 +21,12 @@
  * `dirty` is computed by comparing the live layout against the loaded snapshot rather than by setting
  * a flag on every mutation. A flag would drift the moment anything changed a layout without going
  * through this class — and the honest question is not "did something happen?" but "does what is on
- * screen still match what was saved?", which only a comparison can answer. Serialized layouts are
- * plain JSON of bounded size, so the comparison is cheap and, unlike a flag, self-correcting: drag a
- * panel away and back, and the marker clears itself.
+ * screen still match what was saved?", which only a comparison can answer. A layout is a small plain
+ * object, so the comparison is cheap and, unlike a flag, self-correcting: drag a panel away and back,
+ * and the marker clears itself. Of the layout only what the reader arranged counts (`rearranged`,
+ * `./layout.ts`): the inspector an item opens by itself is none of it.
  */
+import type { LayoutConfig } from 'horizon-layout';
 import type { ApiResult } from '#lib/api/client.ts';
 import type { SharedView, SharedViewsListing } from '#lib/api/views.api.ts';
 import { readPlacement } from '#lib/atlas/atlas-thumbs.ts';
@@ -42,7 +44,7 @@ export type SharedSnapshot = ViewSnapshot & { queries: readonly SavedQuery[] };
 export interface SharedViewsDoor {
 	list(): Promise<ApiResult<SharedViewsListing>>;
 	share(name: string, snapshot: SharedSnapshot): Promise<ApiResult<SharedView>>;
-	stop(viewId: string, name: string): Promise<ApiResult<null>>;
+	stop(viewId: string): Promise<ApiResult<null>>;
 }
 
 /** Applying a view: `ok` with what it holds, `absent` for a view no longer stored, or `unreadable` with why. */
@@ -132,11 +134,10 @@ const fromShared = ({ view_id, name, dataset, snapshot, shared_at }: SharedView)
 /** What a shared view holds, checked part by part as a stored view is. */
 export const readSharedView = (view: SharedView): ViewRead => readView(fromShared(view));
 
-/** JSON with SORTED object keys, recursively — the divergence baseline's serializer. A layout built
- *  by the dock and the same layout read back from storage can list their keys in different orders,
- *  and key order is not layout. */
-function stableStringify(value: unknown): string {
-	return JSON.stringify(value, (_key, v: unknown) => {
+/** What a view holds besides the arrangement, as JSON with SORTED object keys, recursively: what is on screen and the
+ *  same read back from storage can list their keys in different orders, and key order says nothing. */
+function besideLayout(view: ViewSnapshot): string {
+	return JSON.stringify({ ...view, layout: null }, (_key, v: unknown) => {
 		if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
 			const rec = v as Record<string, unknown>;
 			return Object.fromEntries(
@@ -177,6 +178,8 @@ export class DockViews {
 	#store: ViewsStore;
 	/** Reads what is on screen now. */
 	#snapshot: () => ViewSnapshot | null;
+	/** Whether the reader arranged the dock otherwise since (`rearranged`, `./layout.ts`). */
+	#rearranged: (saved: LayoutConfig, now: LayoutConfig) => boolean;
 	#door: SharedViewsDoor | null;
 
 	/** The person's own shared views of the dataset, newest first, from the service that keeps them. */
@@ -192,8 +195,8 @@ export class DockViews {
 
 	#views = $state<StoredView[]>([]);
 	#activeId = $state<string | null>(null);
-	/** The layout as it was when the active view was loaded or last saved — the divergence baseline. */
-	#baseline = $state<string | null>(null);
+	/** What was on screen when the active view was loaded or last saved — the divergence baseline. */
+	#baseline = $state.raw<ViewSnapshot | null>(null);
 	/** Bumped whenever the dock's layout changes, so `dirty` re-derives. */
 	#revision = $state(0);
 	#phase = $state<ViewsPhase>('loading');
@@ -205,10 +208,12 @@ export class DockViews {
 	constructor(
 		store: ViewsStore,
 		snapshot: () => ViewSnapshot | null,
+		rearranged: (saved: LayoutConfig, now: LayoutConfig) => boolean,
 		door: SharedViewsDoor | null = null,
 	) {
 		this.#store = store;
 		this.#snapshot = snapshot;
+		this.#rearranged = rearranged;
 		this.#door = door;
 	}
 
@@ -320,16 +325,20 @@ export class DockViews {
 	}
 
 	/**
-	 * Has the live arrangement moved away from the active view?
+	 * Has what is on screen moved away from the active view?
 	 *
 	 * False when no view is active: the draft is not "dirty" against nothing, it is simply the draft.
 	 */
 	get dirty(): boolean {
-		if (this.#activeId === null || this.#baseline === null) return false;
+		const saved = this.#baseline;
+		if (this.#activeId === null || saved === null) return false;
 		// `#revision` is read so this re-derives when `touch()` fires; the comparison is the answer.
 		void this.#revision;
 		const live = this.#snapshot();
-		return live !== null && stableStringify(live) !== this.#baseline;
+		if (live === null) return false;
+		return (
+			this.#rearranged(saved.layout, live.layout) || besideLayout(live) !== besideLayout(saved)
+		);
 	}
 
 	/**
@@ -402,11 +411,10 @@ export class DockViews {
 	/** Stop sharing the shared view `id`: its link opens nothing after. The person has confirmed it. */
 	async stopSharing(id: string): Promise<boolean> {
 		const door = this.#door;
-		const view = this.#shared.find((v) => v.view_id === id);
-		if (door === null || view === undefined || this.#busy) return false;
+		if (door === null || this.#busy || !this.#shared.some((v) => v.view_id === id)) return false;
 		this.#busy = true;
 		try {
-			const result = await door.stop(id, view.name);
+			const result = await door.stop(id);
 			if (!result.ok) {
 				this.#lastError = `Stopping sharing failed: ${result.detail}`;
 				return false;
@@ -450,7 +458,7 @@ export class DockViews {
 		const read = readView(view);
 		this.#activeId = id;
 		this.#linked = null;
-		this.#baseline = read.status === 'ok' ? stableStringify(read.view) : null;
+		this.#baseline = read.status === 'ok' ? read.view : null;
 		this.#revision += 1;
 	}
 
@@ -497,7 +505,7 @@ export class DockViews {
 			this.#views = [created, ...this.#views];
 			this.#activeId = created.id;
 			this.#linked = null;
-			this.#baseline = stableStringify(snapshot);
+			this.#baseline = snapshot;
 			return true;
 		});
 	}
@@ -537,7 +545,7 @@ export class DockViews {
 		return this.#write('Save', async () => {
 			if (!(await this.#store.update(id, snapshot))) return false;
 			this.#views = this.#views.map((v) => (v.id === id ? { ...v, ...snapshot } : v));
-			this.#baseline = stableStringify(snapshot);
+			this.#baseline = snapshot;
 			return true;
 		});
 	}

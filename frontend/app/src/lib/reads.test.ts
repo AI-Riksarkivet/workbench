@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { reading } from './api/reading';
-import { activity } from './activity.svelte';
-import { command, query, stored, timed, timedRead } from './reads.svelte';
+import { query, stored, timed, timedRead } from './reads.svelte';
 
 /** A read whose every start waits for the test to answer it, in whatever order the test chooses. */
 function heldRead() {
@@ -260,24 +259,5 @@ describe('the instance cache', () => {
 		await expect(failed).rejects.toThrow('no x');
 		await settle();
 		expect(failing('x')).not.toBe(failed);
-	});
-});
-
-describe('a command', () => {
-	it('records a write that got no answer in the reader’s activity log as not confirmed', async () => {
-		const write = command('Save annotation letter-001', async () => ({
-			ok: false as const,
-			status: 0,
-			detail: 'Not confirmed: the annotator gave no answer, so the write may have landed',
-		}));
-
-		await write();
-
-		expect(activity.entries[0]).toMatchObject({
-			label: 'Save annotation letter-001',
-			ok: false,
-			status: 0,
-			detail: expect.stringMatching(/^Not confirmed/),
-		});
 	});
 });

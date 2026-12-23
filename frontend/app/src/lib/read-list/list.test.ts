@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LoggedRead } from '#lib/api/read-log.svelte.ts';
 import type { ReadSummary } from '#lib/api/read-summary.ts';
-import { bytesText, lastRead, listReads, readsAsText } from './list.ts';
+import { bytesText, listReads, readsAsText } from './list.ts';
 
 // The reads of a tab as the Load times panel lists them. What each says of itself is the service's
 // (`workbench.lancekit.read_summary`); here is what the page makes of several: one line for a gesture, and a sum only
@@ -89,22 +89,7 @@ describe('where an answer came from', () => {
 	});
 });
 
-it('the status bar’s last read is the latest that ended, never one the page asks on its own', () => {
-	const items = listReads([
-		read('/api/search', 0),
-		read('/api/datasets/lake~acme%24letters/versions', 5000),
-		read('/api/graph/subgraph', 6000, { state: 'running', ms: null, summary: null }),
-	]);
-
-	expect(items.map((item) => item.door.name)).toEqual([
-		'Graph',
-		'Check for newer versions',
-		'Search',
-	]);
-	expect(lastRead(items)?.door.name).toBe('Search');
-});
-
-it('copied as text, a line says what the list does, and why one has no answer', () => {
+it('copied as text, a line says what the list does, and one the service refused says why', () => {
 	const text = readsAsText(
 		listReads([
 			read('/api/datasets/x~/tables/survey/rows', 0, {

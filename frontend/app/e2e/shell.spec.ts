@@ -93,7 +93,7 @@ test('a dataset’s sidebar is the switch, the dataset switcher and the panels, 
 	await expect(railRow(page, ANNOTATE)).not.toHaveAttribute('aria-current');
 	// The switcher names the open dataset and its source, its id the tooltip.
 	const switcher = rail(page).getByRole('combobox', { name: 'Dataset' });
-	await expect(switcher).toHaveText(/^\s*acme\$letters\s*lake\s*$/);
+	await expect(switcher).toHaveText(/^\s*Letters\s*lake\s*$/);
 	await expect(switcher).toHaveAttribute('title', 'lake~acme$letters');
 	// The panels under what they are of, each drawn with its icon.
 	for (const [heading, names] of [
@@ -178,25 +178,25 @@ test('a dataset opened before is chosen from the switcher’s recents, by a clic
 }) => {
 	await signIn(context, person('Ada'));
 	await page.goto('/datasets/lake~acme%24maps');
-	await expect(rail(page).getByRole('combobox', { name: 'Dataset' })).toHaveText(/acme\$maps/);
+	await expect(rail(page).getByRole('combobox', { name: 'Dataset' })).toHaveText(/Maps/);
 	await page.goto(LETTERS);
 	await toggleRail(page);
 	const switcher = rail(page).getByRole('combobox', { name: 'Dataset' });
-	await expect(switcher).toHaveText(/acme\$letters/);
+	await expect(switcher).toHaveText(/Letters/);
 
 	const went: string[] = [];
 	page.on('framenavigated', (frame) => went.push(new URL(frame.url()).pathname));
 	await switcher.click();
 	const options = recents(page, 'datasets');
 	// Most recent first; the way to every dataset is a link under the list, not one of its rows.
-	await expect(options).toHaveText([/^acme\$letters/, /^acme\$maps/]);
+	await expect(options).toHaveText([/^\s*Letters/, /^\s*Maps/]);
 	await expect(page.getByRole('link', { name: 'All datasets' })).toBeVisible();
 	await expect(page.getByRole('status').filter({ hasText: 'available' })).toHaveText(
 		'2 datasets available.',
 	);
-	await options.filter({ hasText: 'acme$maps' }).click();
+	await options.filter({ hasText: 'Maps' }).click();
 	await expect(page).toHaveURL(/\/datasets\/lake~acme%24maps/);
-	await expect(switcher).toHaveText(/acme\$maps/);
+	await expect(switcher).toHaveText(/Maps/);
 
 	// A name typed and Enter opens that dataset; a text that matches none says so, and Enter does nothing.
 	await switcher.click();
@@ -207,11 +207,11 @@ test('a dataset opened before is chosen from the switcher’s recents, by a clic
 	await field.press('Enter');
 	await expect(page).toHaveURL(/\/datasets\/lake~acme%24maps/);
 	await field.fill('letters');
-	await expect(options).toHaveText([/^acme\$letters/]);
+	await expect(options).toHaveText([/^\s*Letters/]);
 	await expect(options.first()).toHaveAttribute('aria-selected', 'true');
 	await field.press('Enter');
 	await expect(page).toHaveURL(/\/datasets\/lake~acme%24letters/);
-	await expect(switcher).toHaveText(/acme\$letters/);
+	await expect(switcher).toHaveText(/Letters/);
 	expect(went.filter((path) => path === '/datasets')).toEqual([]);
 
 	// On the list page nothing is chosen, and the recents are still offered.
@@ -220,7 +220,7 @@ test('a dataset opened before is chosen from the switcher’s recents, by a clic
 	await expect(railRow(page, EXPLORE)).toHaveAttribute('aria-current', 'page');
 	await expect(switcher).toHaveText(/Choose a dataset/);
 	await switcher.click();
-	await expect(options).toHaveText([/^acme\$letters/, /^acme\$maps/]);
+	await expect(options).toHaveText([/^\s*Letters/, /^\s*Maps/]);
 });
 
 test('the sidebar as icons has one switch, the half the reader is in on top: pressed it offers both, and the one chosen is on top', async ({
@@ -369,13 +369,13 @@ test('the sidebar as icons is the switch, the switcher and the panels, each name
 	const switcher = rail(page).getByRole('combobox', { name: 'Dataset' });
 	await page.mouse.move(800, 500);
 	await switcher.hover();
-	await expect(tooltip(page, 'Dataset: acme$notes · lake')).toBeVisible();
+	await expect(tooltip(page, 'Dataset: Notes · lake')).toBeVisible();
 	await page.mouse.move(800, 500);
-	await expect(tooltip(page, 'Dataset: acme$notes · lake')).toHaveCount(0);
+	await expect(tooltip(page, 'Dataset: Notes · lake')).toHaveCount(0);
 	await railSwitch(page).focus();
 	await page.keyboard.press('Tab');
 	await expect(switcher).toBeFocused();
-	await expect(tooltip(page, 'Dataset: acme$notes · lake')).toBeVisible();
+	await expect(tooltip(page, 'Dataset: Notes · lake')).toBeVisible();
 	await switcher.click();
 	await expect(page.getByRole('link', { name: 'All datasets' })).toBeVisible();
 	await page.keyboard.press('Escape');

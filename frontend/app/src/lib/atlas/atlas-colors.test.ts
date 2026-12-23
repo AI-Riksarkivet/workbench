@@ -1,6 +1,6 @@
 /**
  * The atlas's points are graphics a reader must make out on the dark theme: WCAG 2.2 1.4.11 asks 3:1 of each against
- * what is behind it, the dark `--background` (oklch(0.13 0.006 270), sRGB 6 7 10).
+ * what is behind it, the panel's ground (`--card` of the theme a first visit gets, as the browser paints it).
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -12,7 +12,7 @@ import {
 	type Rgb,
 } from './atlas-colors.ts';
 
-const DARK_BACKGROUND: Rgb = { r: 6, g: 7, b: 10 };
+const DARK_GROUND: Rgb = { r: 21, g: 22, b: 25 };
 
 function luminance({ r, g, b }: Rgb): number {
 	const [lr = 0, lg = 0, lb = 0] = [r, g, b].map((c) => {
@@ -28,26 +28,26 @@ const contrast = (a: Rgb, b: Rgb): number => {
 };
 
 describe('the dark atlas palette', () => {
-	it('draws every hue and both greys, the noise as it lands, at 3:1 or more on the dark background', () => {
+	it('draws every hue and both greys, the noise as it lands, at 3:1 or more on the dark ground', () => {
 		const hues = Array.from({ length: 360 }, (_, rank) => hueRgb(rank, true));
-		// Noise is drawn at `NOISE_ALPHA` over the background, so its grey is judged as it lands.
+		// Noise is drawn at `NOISE_ALPHA` over the ground, so its grey is judged as it lands.
 		const noise = hexToRgb(ATLAS_PALETTE.dark.noise);
 		const a = NOISE_ALPHA / 255;
 		const landed: Rgb = {
-			r: a * noise.r + (1 - a) * DARK_BACKGROUND.r,
-			g: a * noise.g + (1 - a) * DARK_BACKGROUND.g,
-			b: a * noise.b + (1 - a) * DARK_BACKGROUND.b,
+			r: a * noise.r + (1 - a) * DARK_GROUND.r,
+			g: a * noise.g + (1 - a) * DARK_GROUND.g,
+			b: a * noise.b + (1 - a) * DARK_GROUND.b,
 		};
 		const greys = [hexToRgb(ATLAS_PALETTE.dark.other), landed];
 
-		const lowest = Math.min(...[...hues, ...greys].map((rgb) => contrast(rgb, DARK_BACKGROUND)));
+		const lowest = Math.min(...[...hues, ...greys].map((rgb) => contrast(rgb, DARK_GROUND)));
 
 		expect(lowest).toBeGreaterThanOrEqual(3);
 	});
 });
 
 describe('a dimmed point', () => {
-	const LIGHT_BACKGROUND: Rgb = { r: 250, g: 249, b: 246 };
+	const LIGHT_GROUND: Rgb = { r: 252, g: 253, b: 254 };
 	const landed = (rgb: Rgb, background: Rgb, alpha: number): Rgb => ({
 		r: alpha * rgb.r + (1 - alpha) * background.r,
 		g: alpha * rgb.g + (1 - alpha) * background.g,
@@ -56,8 +56,8 @@ describe('a dimmed point', () => {
 
 	it('stays visible in both themes, and fainter than the points in view', () => {
 		for (const [background, dark, floor] of [
-			[DARK_BACKGROUND, true, 1.45],
-			[LIGHT_BACKGROUND, false, 1.2],
+			[DARK_GROUND, true, 1.45],
+			[LIGHT_GROUND, false, 1.2],
 		] as const) {
 			const hues = Array.from({ length: 360 }, (_, rank) => hueRgb(rank, dark));
 			const faintest = Math.min(

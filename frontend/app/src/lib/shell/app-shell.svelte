@@ -3,10 +3,8 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import * as Sidebar from '@ui-kit/core/sidebar';
 	import { Separator } from '@ui-kit/core/separator';
-	import { BlockMark } from '@ui-kit/core/block-mark';
 	import AppSidebar from './app-sidebar.svelte';
 	import NavbarUser from './navbar-user.svelte';
-	import ActivityCenter from './activity-center.svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { Kbd } from '@ui-kit/core/kbd';
 	import * as DropdownMenu from '@ui-kit/core/dropdown-menu';
@@ -14,7 +12,7 @@
 	import * as Breadcrumb from '@ui-kit/core/breadcrumb';
 	import MenuLink from './menu-link.svelte';
 	import { gsap } from 'gsap';
-	import type { ActivityFeed, NavUser, PageNav } from './nav-config.ts';
+	import type { NavUser, PageNav } from './nav-config.ts';
 	import { pathCrumbs, type Crumb } from './breadcrumb.ts';
 	import { headerPart } from './header-part.svelte.ts';
 	import { statusBar } from './status-bar.svelte.ts';
@@ -46,8 +44,8 @@
 	}
 
 	// The application shell: the app's one navigation, a sidebar of every page's routes,
-	// beside a content inset headed by one slim row — the rail's toggle, the breadcrumb, the bell and
-	// the account menu. `pathname` and `routeId` come from the app's `$app/state` and drive the
+	// beside a content inset headed by one slim row — the rail's toggle, the breadcrumb and the
+	// account menu. `pathname` and `routeId` come from the app's `$app/state` and drive the
 	// breadcrumb and the rail's active row.
 	let {
 		pathname = '',
@@ -59,7 +57,6 @@
 		railKey = null,
 		rail = 'page',
 		pageNav = null,
-		activity = null,
 		pages = null,
 		groups = null,
 		link = (path: string) => path,
@@ -80,9 +77,6 @@
 		rail?: RailKind;
 		/** The sidebar's routes; null renders an empty rail. */
 		pageNav?: PageNav | null;
-		/** The reader's activity for the bell (see `ActivityFeed`). The shell never stores it; `null`
-		 *  renders no bell at all. */
-		activity?: ActivityFeed | null;
 		/** Every path that is a page of its own, with the name the sidebar gives it. A crumb on one of
 		 *  them reads that name and links there; a crumb on a path that is no page (`/catalog`, a group)
 		 *  is plain text. Null: every crumb is a link with its route word. */
@@ -152,6 +146,8 @@
 		page: true,
 	});
 	const sidebarOpen = $derived(chosen[rail] ?? starts[rail]);
+	/** Whether the page draws edges of its own, as a dataset's panels do: the header and the status bar draw none then. */
+	const framed = $derived(rail === 'dock');
 	/** The reader opened or collapsed the rail by hand: their choice holds on this kind of page, and after a reload. */
 	function remember(open: boolean): void {
 		chosen = { ...chosen, [rail]: open };
@@ -195,20 +191,17 @@
 		     opens. A page whose content paints over chrome lowers itself (the workbench's dock isolates
 		     its own stacking context); the shared shell is never raised. -->
 		<header
-			class="border-border flex h-13 min-w-0 shrink-0 items-center gap-3 border-b px-4 md:px-6"
+			class={[
+				'border-border flex h-13 min-w-0 shrink-0 items-center gap-3 px-4 md:px-6',
+				!framed && 'border-b',
+			]}
 		>
 			<Sidebar.Trigger class="text-muted-foreground hover:text-foreground -ml-1.5 shrink-0" />
-			<!-- The app's mark: the accent's ramp as a row of blocks, beside the product's name. -->
-			<span class="flex shrink-0 items-center gap-2" data-slot="app-mark">
-				<BlockMark />
-				<span class="text-foreground hidden text-sm leading-none font-medium sm:inline"
-					>Workbench</span
-				>
-			</span>
+			<span class="text-foreground shrink-0 text-sm leading-none font-medium">Workbench</span>
 			<Separator orientation="vertical" class="data-[orientation=vertical]:h-4" />
 			<!-- The path and what the page puts beside its name take the row's free width; a trail too long to fit folds
 			     its MIDDLE behind the ellipsis menu (`foldTrail`) instead of shrinking the current page. -->
-			<div class="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+			<div class="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
 				<Breadcrumb.Root class="min-w-0 overflow-hidden">
 					<Breadcrumb.List class="flex-nowrap">
 						{#each trail.lead as crumb (crumb.id)}
@@ -260,7 +253,6 @@
 				{#if headerPart.segments}
 					<!-- What the page puts beside its name (a dataset's view picker): after the path in reading and Tab order,
 					     outside its landmark, since it is no level of the path. -->
-					<span aria-hidden="true" class="text-muted-foreground/40 shrink-0">/</span>
 					<div class="flex min-w-0 items-center" data-slot="header-part">
 						{#key headerPart.owner}
 							{@render headerPart.segments(headerPart.value)}
@@ -279,14 +271,6 @@
 						<Search class="size-3.5" /> Go to…
 						<Kbd>{PALETTE_KEYS}</Kbd>
 					</Button>
-				{/if}
-				{#if activity}
-					<ActivityCenter
-						entries={activity.entries}
-						unread={activity.unread}
-						onopen={activity.onopen}
-						onclear={activity.onclear}
-					/>
 				{/if}
 				<NavbarUser {user} {authEnabled} {pathname} {link} />
 			</div>
@@ -309,7 +293,10 @@
 				<section
 					aria-label="Status"
 					aria-live="polite"
-					class="border-border text-muted-foreground flex h-7 min-w-0 shrink-0 items-center overflow-hidden border-t text-xs md:px-3 [&>*+*]:border-l"
+					class={[
+						'border-border text-muted-foreground flex h-7 min-w-0 shrink-0 items-center overflow-hidden text-xs md:px-3',
+						!framed && 'border-t',
+					]}
 				>
 					{@render statusBar.segments(statusBar.value)}
 				</section>

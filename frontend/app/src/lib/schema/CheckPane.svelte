@@ -10,7 +10,7 @@
 	import { Spinner } from '@ui-kit/core/spinner';
 	import type { DatasetSchema, Finding } from '#lib/api/datasets.api.ts';
 	import type { RowFilter } from '#lib/api/row-filters.ts';
-	import { formatDateTime } from '#lib/dates.ts';
+	import { formatMoment } from '#lib/dates.ts';
 	import { counted } from '#lib/dock/panel-footer.ts';
 	import { checking } from './check.svelte.ts';
 	import {
@@ -65,7 +65,7 @@
 	aria-label="Check"
 	class="bg-card border-border flex h-full w-80 shrink-0 flex-col border-l @max-[44rem]:w-64 @max-[36rem]:w-full @max-[36rem]:border-l-0"
 >
-	<header class="border-border flex flex-col gap-1.5 border-b px-3 py-2.5 text-xs">
+	<header class="flex flex-col gap-1.5 px-3 py-2.5 text-xs">
 		<div class="flex h-6 items-center gap-2">
 			<h3 class="text-foreground flex-1 text-sm">Check</h3>
 			<Button
@@ -95,7 +95,7 @@
 					{reportText(report)}
 				</p>
 				<p class="text-muted-foreground" title={versions}>
-					{formatDateTime(report.made_at)}, at the versions the page read
+					{formatMoment(report.made_at)}, at the versions the page read
 				</p>
 				{#if outdated}
 					<p class="text-foreground leading-relaxed" data-testid="check-outdated">
@@ -119,10 +119,10 @@
 		{/if}
 	</header>
 
-	<div class={['min-h-0 flex-1 overflow-y-auto', (running || outdated) && 'opacity-60']}>
+	<div class={['cut-lines min-h-0 flex-1 overflow-y-auto', (running || outdated) && 'opacity-60']}>
 		{#each tables as [table, findings] (table)}
 			<h4
-				class="bg-muted text-muted-foreground border-border sticky top-0 z-10 border-b px-3 py-1.5 font-mono text-[11px]"
+				class="bg-card text-muted-foreground sticky top-0 z-10 px-3 pt-2.5 pb-1 font-mono text-xs"
 			>
 				{table}
 			</h4>
@@ -132,14 +132,14 @@
 					{@const part = readText(finding)}
 					{@const Icon = finding.kind === 'key' ? KeyRound : Link2}
 					<li
-						class="border-border flex flex-col gap-1 border-b px-3 py-2 text-xs"
+						class="flex flex-col gap-1 px-3 py-1.5 text-xs"
 						data-finding={findingName(finding)}
 						data-faults={faults.length}
 					>
 						<div class="flex items-start gap-2">
 							<Icon class="text-muted-foreground mt-0.5 size-3 shrink-0" aria-hidden="true" />
 							<span
-								class="text-foreground min-w-0 flex-1 font-mono text-[11px] [overflow-wrap:anywhere]"
+								class="text-foreground min-w-0 flex-1 font-mono text-xs [overflow-wrap:anywhere]"
 								><span class="sr-only">{finding.kind === 'key' ? 'Key ' : 'Reference '}</span>{findingName(
 									finding,
 								)}</span
@@ -172,7 +172,7 @@
 								>
 									{#each finding.examples as { values, rows } (JSON.stringify(values))}
 										{@const shown = Object.values(values).join(' · ')}
-										<li class="flex items-baseline gap-2 font-mono text-[11px]">
+										<li class="flex items-baseline gap-2 font-mono text-xs">
 											{@render rowsLink(finding, exampleFilters(values), shown, shown)}
 											<span class="text-muted-foreground ml-auto shrink-0 font-sans"
 												>{counted(rows, 'row')}</span
@@ -203,14 +203,14 @@
 		{#if sound.length > 0}
 			<h4
 				id="{uid}-sound"
-				class="bg-muted text-muted-foreground border-border sticky top-0 z-10 border-b px-3 py-1.5 text-[11px]"
+				class="bg-card text-muted-foreground sticky top-0 z-10 px-3 pt-2.5 pb-1 text-xs"
 			>
-				No fault found
+				{tables.length === 0 ? 'Checked' : 'No fault found'}
 			</h4>
-			<ul aria-labelledby="{uid}-sound" class="flex flex-col gap-1.5 px-3 py-2">
+			<ul aria-labelledby="{uid}-sound" class="flex flex-col gap-1.5 px-3 py-1.5">
 				{#each sound as finding (`${finding.table}.${findingName(finding)}`)}
 					{@const Icon = finding.kind === 'key' ? KeyRound : Link2}
-					<li class="flex items-start gap-2 font-mono text-[11px]">
+					<li class="flex items-start gap-2 font-mono text-xs">
 						<Icon class="text-muted-foreground mt-0.5 size-3 shrink-0" aria-hidden="true" />
 						<span class="text-muted-foreground min-w-0 flex-1 [overflow-wrap:anywhere]"
 							><span class="sr-only">{finding.kind === 'key' ? 'Key ' : 'Reference '}</span><span class="text-foreground">{finding.table}</span>

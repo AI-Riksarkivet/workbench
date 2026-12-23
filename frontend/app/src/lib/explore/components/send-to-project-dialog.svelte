@@ -23,6 +23,7 @@
 	import { createProject, fetchProject, listProjects, sendItems } from '#lib/api/projects.api.ts';
 	import { PROPOSAL_CAP, proposeItems } from '#lib/api/sampling.api.ts';
 	import { reasonText } from '#lib/sampling-reason.ts';
+	import { toldSent } from '#lib/told.ts';
 	import { keysToSend, sendItemsFor, sendRefusal, type SendSource } from '#lib/explore/send.ts';
 	import type { Proposal } from '#lib/api/projects.types.ts';
 
@@ -219,13 +220,6 @@
 		error = '';
 	}
 
-	/** What a send did, and nothing it did not. */
-	function outcome(sent: number, already: number): string {
-		const items = `${sent} item${sent === 1 ? '' : 's'}`;
-		if (already === 0) return `Sent ${items}.`;
-		return `Sent ${items}: ${sent - already} new, ${already} already in the project.`;
-	}
-
 	const projectHref = (id: string): string =>
 		`${resolve('/projects/[project]', { project: encodeURIComponent(id) })}?${new URLSearchParams({ project: id })}`;
 
@@ -250,9 +244,7 @@
 
 		{#if done}
 			<div class="flex flex-col gap-2 text-sm" role="status" data-testid="send-done">
-				<p>
-					{outcome(done.sent, done.already)}
-				</p>
+				<p>{toldSent(done.sent, done.already)}</p>
 				<!-- `projectHref` resolves the route id. -->
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
 				<a class="w-fit underline underline-offset-2" href={projectHref(done.projectId)}

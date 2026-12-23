@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
-import { expect, person, signIn, test } from './session';
-import { footer, shown, toolbar } from './panel';
+import { expect, person, signIn, slowly, test } from './session';
+import { footer, shown, slowLoad, toolbar } from './panel';
 import { popOut } from './popout';
 import { rail } from './rail';
 
@@ -17,8 +17,6 @@ const read = (page: Page, name: string): Locator =>
 		.getByRole('row')
 		.filter({ has: page.getByRole('button', { name: `What ${name} read`, exact: true }) })
 		.first();
-const lastRead = (page: Page): Locator =>
-	page.getByRole('region', { name: 'Status' }).getByRole('button', { name: /^Last loaded:/ });
 
 async function search(page: Page, words: string): Promise<void> {
 	const box = page.locator('input[data-dataset-search]');
@@ -26,22 +24,21 @@ async function search(page: Page, words: string): Promise<void> {
 	await box.press('Enter');
 }
 
-test('the status bar says the last read and opens the list of them, each with its tables, versions, rows, bytes and time; a reload starts it again', async ({
+test('a panel that took a second or more says how long, which opens the list of what was loaded, each with its tables, versions, rows, bytes and time; a reload starts it again', async ({
 	page,
 	context,
 }) => {
 	await signIn(context, person('Ada'));
+	await page.clock.install();
 	await page.goto(LETTERS);
-	await expect(lastRead(page)).toHaveAccessibleName(/^Last loaded: .+, \d.+\. Open Load times$/);
-	// Told to the eye as it changes, not read aloud over the reader.
-	await expect(lastRead(page).locator('xpath=ancestor::*[@aria-live][1]')).toHaveAttribute(
-		'aria-live',
-		'off',
-	);
-	await search(page, 'harbour');
-	await expect(lastRead(page)).toHaveAccessibleName(/^Last loaded: Search, /);
+	await search(page, 'harvest');
+	await expect(shown(page, 'Results')).toHaveText('1 result in 1 document');
+	await expect(slowLoad(page, 'Results')).toHaveCount(0);
+	await slowly(page, SEARCH, 1_500, () => search(page, 'harbour'));
 
-	await lastRead(page).click();
+	await slowLoad(page, 'Results')
+		.filter({ hasText: /^Took \d\.\d s$/ })
+		.click();
 	await expect(page.locator('[data-dock-panel="reads"]')).toBeFocused();
 	await expect(page).toHaveURL(/panel=reads/);
 	await page.getByRole('button', { name: 'Maximize Load times' }).click();
@@ -100,11 +97,9 @@ test('a read a bound cut names the bound, one still running says so, and one ref
 	await expect(shown(page, 'Load times')).toContainText('1 running');
 	answer();
 	await expect(read(page, 'Search')).toContainText('Cut: hits a search ranks, 1,000');
-	await expect(lastRead(page)).toHaveAccessibleName(/^Last loaded: Search, .+, cut by a bound\./);
 
 	await search(page, 'refused');
 	await expect(read(page, 'Search')).toContainText('The filter names no column');
-	await expect(lastRead(page)).toHaveAccessibleName(/^Last loaded: Search, failed\./);
 });
 
 test('the list is narrowed by panel, unfolds to the whole of a read by the keyboard, and is copied as text and cleared', async ({

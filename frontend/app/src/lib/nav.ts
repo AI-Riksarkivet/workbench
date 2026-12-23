@@ -14,13 +14,12 @@ import type {
 	IconComponent,
 	PageNav,
 	PageNavLeaf,
-	PageNavPlace,
 	PageNavRows,
 	PageNavSwitcher,
 } from '#lib/shell/nav-config.ts';
 import type { Recent } from '#lib/shell/recents.ts';
 import type { RailKind } from '#lib/shell/sidebar-memory.ts';
-import { datasetName, datasetParts } from './dataset-label.ts';
+import { datasetName, datasetParts, toldApart } from './dataset-label.ts';
 import { ANNOTATE, ANNOTATE_ABOUT, EXPLORE, EXPLORE_ABOUT } from './nav-names.ts';
 
 /**
@@ -180,22 +179,15 @@ function screenRows(link: (path: string) => string, here: Here, rows: ProjectRow
 	return { label: 'Screens', groups: [{ label: 'Screens', items }] };
 }
 
-/** A dataset as the switcher names it: the name it was shown by, its source beside it, its id the tooltip. */
-function datasetPlace(link: (path: string) => string, { id, name }: Recent): PageNavPlace {
-	const source = datasetParts(id).source;
-	return {
-		key: id,
-		name,
-		...(source === null ? {} : { detail: source }),
-		title: id,
-		href: link(datasetPath(id)),
-	};
-}
-
-/** The open dataset as the switcher names it: its name, its source, its id. */
-function datasetChosen(id: string): { name: string; detail?: string; title: string } {
-	const source = datasetParts(id).source;
-	return { name: datasetName(id), ...(source === null ? {} : { detail: source }), title: id };
+/** A dataset as the switcher names it: its name, beside it what tells it from another there of that name, else its
+ *  source (a source's root is named by it), and its id the tooltip. */
+function datasetNamed(
+	id: string,
+	apart: ReadonlyMap<string, string>,
+): { name: string; detail?: string; title: string } {
+	const { source, namespace } = datasetParts(id);
+	const detail = apart.get(id) ?? (namespace === null ? null : source);
+	return { name: datasetName(id), ...(detail === null ? {} : { detail }), title: id };
 }
 
 function datasetSwitcher(
@@ -203,14 +195,23 @@ function datasetSwitcher(
 	here: Here,
 	recents: readonly Recent[],
 ): PageNavSwitcher {
+	const ids = new Set([
+		...(here.dataset === null ? [] : [here.dataset]),
+		...recents.map((r) => r.id),
+	]);
+	const apart = toldApart([...ids].map((id) => ({ id, name: datasetName(id) })));
 	return {
 		label: 'Dataset',
 		icon: Database,
-		chosen: here.dataset === null ? null : datasetChosen(here.dataset),
+		chosen: here.dataset === null ? null : datasetNamed(here.dataset, apart),
 		placeholder: 'Choose a dataset',
 		search: 'Search recent datasets',
 		noun: { one: 'dataset', other: 'datasets' },
-		recents: recents.map((r) => datasetPlace(link, r)),
+		recents: recents.map(({ id }) => ({
+			key: id,
+			...datasetNamed(id, apart),
+			href: link(datasetPath(id)),
+		})),
 		empty: 'No recent datasets yet.',
 		unmatched: 'No recent dataset matches.',
 		all: { title: 'All datasets', href: link(DATASETS.path) },

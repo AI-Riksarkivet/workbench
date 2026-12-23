@@ -46,6 +46,16 @@ describe('names laid out on a canvas', () => {
 		expect(name).toEqual({ ask: 0, left: 460, top: 274, width: 80, height: 16 });
 	});
 
+	it('judges a name written along a line by its own slant: over a mark on the line, clear of one beside it', () => {
+		const along = ask(500, 300, { gap: 0, turn: [Math.SQRT1_2, Math.SQRT1_2] });
+		const placed = (x: number, y: number) =>
+			new LabelPlacer(VIEW, [{ x, y, radius: 8 }]).place([along], { sides: ['centre'], budget: 1 });
+
+		expect(placed(520, 320)).toEqual([]);
+		// Within the upright box the slanted name lies in, and off the name itself.
+		expect(placed(522, 278)).toHaveLength(1);
+	});
+
 	it('draws a pinned name over marks that a free one gives way to', () => {
 		const marks = [{ x: 500, y: 318, radius: 9 }];
 		const options = { sides: ['below'] as const, budget: 5 };

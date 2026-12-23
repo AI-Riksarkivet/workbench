@@ -81,8 +81,8 @@
 	<div>
 		<h3 class="text-lg">Publish to the lakehouse</h3>
 		<p class="text-muted-foreground text-xs">
-			One governed table per publish, written through the catalog in batches — nothing lands before
-			every item is terminal.
+			The accepted labels are written as one new table in the lakehouse, once every item is accepted
+			or skipped.
 		</p>
 	</div>
 	<div class="flex flex-col gap-3 text-sm">
@@ -171,12 +171,7 @@
 			</div>
 		{:else}
 			<p class="text-muted-foreground text-xs">
-				{listing?.terminal ?? 0}/{listing?.total ?? 0} items terminal —
-				{#if listing?.may_publish && (listing?.total ?? 0) > 0}
-					ready to publish.
-				{:else}
-					every item must be accepted or skipped first.
-				{/if}
+				{listing?.terminal ?? 0} of {listing?.total ?? 0} items are accepted or skipped.
 			</p>
 			<Button
 				size="sm"
@@ -193,7 +188,7 @@
 				</p>
 			{:else if !canPublish}
 				<p class="text-muted-foreground text-xs" id="publish-reason">
-					Freeze the project first: it is published only from frozen.
+					Freeze the project first, so that nothing more is sent to it.
 				</p>
 			{/if}
 		{/if}

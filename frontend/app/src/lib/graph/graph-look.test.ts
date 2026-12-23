@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Adjacency, EDGE, edgeShares, lookOf, namedAtRest, NODE } from './graph-look.ts';
+import { Adjacency, EDGE, edgeShares, litShare, lookOf, namedAtRest, NODE } from './graph-look.ts';
 
 /** A path a – b – c, and d joined to e. */
 const adjacency = new Adjacency(5, Uint32Array.from([0, 1, 1, 2, 3, 4]));
@@ -86,6 +86,10 @@ describe('how strongly an edge at rest is drawn', () => {
 		expect(namedAtRest(drawn(1))).toEqual([0, 1]);
 		expect(namedAtRest(drawn(60))).toEqual([0]);
 	});
+});
+
+it('an edge is lit whole among a few, and fainter the more are lit with it, down to a share still seen', () => {
+	expect([1, 24, 96, 5_000].map(litShare)).toEqual([1, 1, 0.5, 0.4]);
 });
 
 describe('a path followed', () => {

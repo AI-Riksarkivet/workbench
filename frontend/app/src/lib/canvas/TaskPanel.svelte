@@ -20,7 +20,7 @@
 	} from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { cn } from '@ui-kit/core/utils';
-	import { readableName } from '#lib/dataset-label.ts';
+	import { datasetName } from '#lib/dataset-label.ts';
 	import { askJudgeAfterSubmit } from '#lib/projects/judge.ts';
 	import { fireTaskEvent } from '#lib/api/projects.api.ts';
 	import type { Judgement, TaskDetail } from '#lib/api/projects.types.ts';
@@ -212,7 +212,7 @@
 		<p class="text-muted-foreground text-xs">{panel.detail}</p>
 		{#if explore}
 			<p class="text-muted-foreground mt-1 text-xs" data-testid="task-dataset">
-				From <span title={explore.dataset}>{readableName(explore.dataset)}</span> ·
+				From <span title={explore.dataset}>{datasetName(explore.dataset)}</span> ·
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by `#lib/item-link.ts` -->
 				<a class="text-primary underline-offset-2 hover:underline" href={explore.href}
 					>Open in Explore</a

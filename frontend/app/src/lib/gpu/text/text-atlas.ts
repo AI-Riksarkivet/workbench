@@ -5,15 +5,15 @@
  * it is emptied, and the names drawn now are made again.
  */
 import type { Root } from '#lib/gpu/core/shaders.ts';
+import { BORDER_ROOM } from './placement.ts';
 import { rasterTexture } from './text.pipeline.ts';
 
 const WIDTH = 2048;
 const HEIGHT = 1024;
 /** The GPU memory a canvas's names and icons take: two bytes a texel. */
 export const RASTER_BYTES = WIDTH * HEIGHT * 2;
-/** The border drawn around a text, CSS px, and the room each raster keeps for it. */
+/** The border drawn around a text, CSS px. */
 const BORDER = 2.5;
-const PAD = 3;
 
 /** A raster's place in the texture, in texels. */
 export interface Raster {
@@ -73,7 +73,10 @@ export class TextAtlas {
 			width = context.measureText(text).width / this.#ratio;
 			this.#widths.set(key, width);
 		}
-		return { width: Math.ceil(width) + 2 * PAD, height: Math.ceil(px * 1.35) + 2 * PAD };
+		return {
+			width: Math.ceil(width) + 2 * BORDER_ROOM,
+			height: Math.ceil(px * 1.35) + 2 * BORDER_ROOM,
+		};
 	}
 
 	/** `text`'s raster at `px`; null when the texture is full. */
@@ -86,7 +89,7 @@ export class TextAtlas {
 				context.textBaseline = 'alphabetic';
 				context.lineJoin = 'round';
 				context.lineWidth = 2 * BORDER * r;
-				const at = [PAD * r, Math.round((height / 2 + px * 0.35) * r)] as const;
+				const at = [BORDER_ROOM * r, Math.round((height / 2 + px * 0.35) * r)] as const;
 				context.strokeStyle = '#0f0';
 				context.strokeText(text, ...at);
 				context.fillStyle = '#ff0';

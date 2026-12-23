@@ -14,17 +14,27 @@ import { graphDrawn } from './graph-drawn';
 import { EDGE } from './ports';
 import { png } from './png';
 import { emulateOpenerWithoutFrames, popOut, whileOpenerRendersNothing } from './popout';
+import { panelRow } from './rail';
 import { asRecording, serveFilm } from './recording';
 import { storeReading } from './readings';
-import { animationFrames, expect, test, callsOf, person, signIn, watchCsp } from './session';
+import {
+	animationFrames,
+	callsOf,
+	expect,
+	person,
+	signIn,
+	slowly,
+	test,
+	watchCsp,
+} from './session';
 import {
 	footer,
 	footerBoxes,
 	groupsAsDrawn,
 	openMore,
 	overlap,
-	READ_TIME,
 	shown,
+	slowLoad,
 	toolbar as tools,
 	toolbarBoxes,
 } from './panel';
@@ -524,7 +534,6 @@ test('the graph draws its entities under the CSP, and a node’s panel leads to 
 	const panel = page.getByRole('complementary', { name: 'The fleet' });
 	await panel.getByRole('button', { name: 'to The harbour', exact: true }).click();
 	await expect(page.getByRole('complementary', { name: 'The harbour', exact: true })).toBeVisible();
-	await expect(page.getByRole('navigation', { name: 'Graph trail' })).toContainText('The harbour');
 	// At the panel's default width the entity's detail sits below the graph, once the canvas has taken the
 	// height the detail leaves it, and the graph stays drawn above it: its nodes are coloured pixels anywhere on
 	// the canvas above the legend (the canvas is short, so its middle alone may fall between nodes).
@@ -578,16 +587,23 @@ test('a maximized graph stays maximized when an entity is picked, beside its det
 		})
 		.toBeGreaterThan(100);
 	const graph = (await canvas.boundingBox())!;
-	const detail = (await page
-		.getByRole('complementary', { name: 'The harbour master' })
-		.boundingBox())!;
-	expect(graph.x + graph.width).toBeLessThanOrEqual(detail.x + 1);
+	const detail = page.getByRole('complementary', { name: 'The harbour master' });
+	expect(graph.x + graph.width).toBeLessThanOrEqual((await detail.boundingBox())!.x + 1);
 	await expect(page).toHaveURL(/max=graph/);
-	// Closed, the rows go and the entity's detail stays.
+	// The rows that mention it are listed once. Closed, they go, and the detail that stays names its passages.
+	const passages = detail.getByRole('heading', { name: /^Passages/ });
+	await expect(passages).toHaveCount(0);
 	const close = page.getByRole('button', { name: 'Close the rows' });
 	await close.click();
 	await expect(close).toHaveCount(0);
-	await expect(page.getByRole('complementary', { name: 'The harbour master' })).toBeVisible();
+	await expect(passages).toBeVisible();
+
+	// An entity no row mentions says so in its detail: no empty list takes a part of the panel.
+	await page.getByRole('combobox', { name: 'Search entities' }).fill('Winter');
+	await page.getByRole('option', { name: /^Winter/ }).click();
+	await expect(page.getByRole('complementary', { name: 'Winter' })).toContainText('0 mentions');
+	await expect(footer(page, 'Graph')).toBeVisible();
+	await expect(close).toHaveCount(0);
 });
 
 test('a dataset of a source not marked annotatable offers no send: each send control says why', async ({
@@ -1319,6 +1335,76 @@ test('a maximized atlas fills its panel until a point or a selection opens a pan
 	expect((await atlasStats(page))!.camera.scale).toBeCloseTo(scale, 6);
 });
 
+test('an item opened from the rows listed under a maximized atlas is open in its place once the atlas is docked again, and in the address', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Grace'));
+	await page.goto('/datasets/lake~acme%24letters?max=atlas');
+	await page.getByRole('button', { name: 'Select cluster #1, 20 points' }).click();
+	const selection = page.getByRole('region', { name: 'Selection' });
+	await selection.getByRole('row', { name: /The harbour master counted twelve/ }).click();
+	await expect(page.getByRole('region', { name: 'Player' })).toBeVisible();
+	await page.getByRole('button', { name: 'Restore' }).click();
+	await expect(page.locator('[data-dock-panel="player"]').getByTestId('viewer')).toBeVisible();
+	await expect(page).toHaveURL(/[?&]row=/);
+});
+
+test('a point that cannot be opened, and a selection whose rows cannot be read, say why over the map and come when they are asked for again', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	const rowsOf = /\/api\/viewer\/api\/atlas\/chunks(\?|$)/;
+	consoleGuard.allowRefusal(503, rowsOf, 'the test has the rows of the map’s points not be read');
+	await signIn(context, person('Grace'));
+	await page.goto('/datasets/lake~acme%24letters?max=atlas');
+	const canvas = page.getByTestId('atlas-canvas');
+	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	let refused = true;
+	await page.route(rowsOf, (route) =>
+		refused
+			? route.fulfill({ status: 503, json: { detail: 'the lakehouse did not answer' } })
+			: route.fallback(),
+	);
+	const map = page.locator('[data-map]');
+	const said = map.getByRole('alert');
+	const again = map.getByRole('button', { name: 'Try again' });
+
+	// The stand-in's eleventh point, alone at the right.
+	const { camera } = (await atlasStats(page))!;
+	const box = (await canvas.boundingBox())!;
+	await page.mouse.click(
+		box.x + box.width / 2 + (3.166 - camera.x) * camera.scale,
+		box.y + box.height / 2 + (-1.364 - camera.y) * camera.scale,
+	);
+	await expect(said).toHaveText('The item could not be opened. the lakehouse did not answer');
+	// It is ringed meanwhile, so what the words are of is seen.
+	expect((await atlasStats(page))!.marker).not.toBeNull();
+	await expect(page.getByRole('region', { name: 'Player' })).toHaveCount(0);
+	refused = false;
+	await again.click();
+	await expect(page.getByRole('region', { name: 'Player' })).toBeVisible();
+	await expect(said).toHaveCount(0);
+
+	refused = true;
+	await page.getByRole('button', { name: 'Select cluster #1, 20 points' }).click();
+	await expect(said).toHaveText(
+		'The rows of the selection could not be read. the lakehouse did not answer',
+	);
+	const selection = page.getByRole('region', { name: 'Selection' });
+	await expect(selection).toHaveCount(0);
+	const send = footer(page, 'Atlas').getByRole('button', { name: /^Send/ });
+	await expect(send).toHaveAttribute('aria-disabled', 'true');
+	await expect(send).toHaveAccessibleDescription(/could not be read/);
+	refused = false;
+	await again.click();
+	await expect(
+		selection.getByRole('row', { name: /The harbour master counted twelve/ }),
+	).toBeVisible();
+	await expect(said).toHaveCount(0);
+});
+
 test('an atlas on its way to the item a link opened goes on to it when its panel changes size meanwhile', async ({
 	page,
 	context,
@@ -1606,7 +1692,7 @@ function contrastOf(target: Locator): Promise<number> {
 	});
 }
 
-test('the graph clears to the page background, and to the new one when another theme of the same mode is picked', async ({
+test('the graph clears to its panel’s ground, and to the new one when another theme of the same mode is picked', async ({
 	page,
 	context,
 }) => {
@@ -1638,26 +1724,24 @@ test('the graph clears to the page background, and to the new one when another t
 			},
 			[...(await canvas.screenshot())],
 		);
-	/** The page's `--background` as the browser paints it. */
-	const pageBackground = (): Promise<number[]> =>
+	/** The panel's ground, `--card`, as the browser paints it. */
+	const ground = (): Promise<number[]> =>
 		page.evaluate(() => {
 			const context = document.createElement('canvas').getContext('2d')!;
-			context.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(
-				'--background',
-			);
+			context.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--card');
 			context.fillRect(0, 0, 1, 1);
 			return Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3));
 		});
 	const near = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - (b[i] ?? 0)) <= 3);
 	expect(Math.min(...(await corner()))).toBeGreaterThan(230);
-	expect(near(await corner(), await pageBackground())).toBe(true);
+	expect(near(await corner(), await ground())).toBe(true);
 
 	// Paper is light too: no light/dark swap, only the theme. The canvas follows it.
 	const before = await corner();
 	await page.getByRole('button', { name: 'Account' }).click();
 	await page.getByRole('menuitemradio', { name: 'Paper' }).click();
 	await page.keyboard.press('Escape');
-	const paper = await pageBackground();
+	const paper = await ground();
 	expect(near(paper, before)).toBe(false);
 	await expect.poll(async () => near(await corner(), paper)).toBe(true);
 });
@@ -2125,8 +2209,8 @@ for (const [width, height] of [
 		await page.getByRole('tab', { name: /^Graph/ }).click();
 		expect((await tools(page, 'Graph').boundingBox())!.height).toBeLessThanOrEqual(lineBound(1));
 		await page.getByRole('tab', { name: /^Tree/ }).click();
-		await page.getByRole('button', { name: /^Collections — 4 chunks/ }).click();
-		await page.getByRole('button', { name: /^Letters — 3 chunks/ }).focus();
+		await page.getByRole('button', { name: /^Collections — 4 rows/ }).click();
+		await page.getByRole('button', { name: /^Letters — 3 rows/ }).focus();
 		await page.keyboard.press('Enter');
 		await expect(tools(page, 'Tree').getByRole('group', { name: 'Filters' })).toContainText(
 			'Letters',
@@ -2143,10 +2227,6 @@ for (const [width, height] of [
 		);
 	});
 }
-
-/** The footer's read time, by what its tooltip says it is. */
-const readTime = (page: Page, panel: string): Locator =>
-	footer(page, panel).getByTitle('How long the read of what is shown took');
 
 /** Whether `el` shows the whole of its text, cut by no ellipsis. */
 const whole = (el: Locator): Promise<boolean> =>
@@ -2241,7 +2321,7 @@ for (const [width, height] of [
 	[1600, 1000],
 	[1280, 800],
 ] as const) {
-	test(`at ${width}×${height}, in the default layout, every footer shows its read time, the views keep their words, and the tree's level is whole`, async ({
+	test(`at ${width}×${height}, in the default layout, the views keep their words and the tree's level is whole`, async ({
 		page,
 		context,
 	}) => {
@@ -2252,10 +2332,6 @@ for (const [width, height] of [
 		await page.getByRole('searchbox', { name: /this dataset/ }).fill('harbour');
 		await page.getByRole('searchbox', { name: /this dataset/ }).press('Enter');
 		await expect(shown(page, 'Results')).toHaveText('3 results in 2 documents');
-		await expect(readTime(page, 'Results')).toBeVisible();
-		await expect(readTime(page, 'Results')).toHaveText(READ_TIME);
-		await expect(readTime(page, 'Atlas')).toBeVisible();
-		await expect(readTime(page, 'Atlas')).toHaveText(READ_TIME);
 		// Where there is room, a view's controls are their words, and the atlas's colour stays on the line, worded where
 		// the window gives it the room (a third of 1,280 pixels does not).
 		await expect(tools(page, 'Results').getByRole('button', { name: 'Grid' })).toHaveText(
@@ -2269,14 +2345,9 @@ for (const [width, height] of [
 				tools(page, 'Atlas').getByText('Colour by', { exact: true }).first(),
 			).toBeVisible();
 		await expect(tools(page, 'Atlas').getByRole('combobox', { name: /^Colour by/ })).toBeVisible();
-		await page.getByRole('tab', { name: /^Graph/ }).click();
-		await expect(readTime(page, 'Graph')).toBeVisible();
-		await expect(readTime(page, 'Graph')).toHaveText(READ_TIME);
-		// At the graph's root there is no trail to walk back along.
-		await expect(page.getByRole('navigation', { name: 'Graph trail' })).toHaveCount(0);
 		await page.getByRole('tab', { name: /^Tree/ }).click();
-		await page.getByRole('button', { name: /^Collections — 4 chunks/ }).click();
-		await page.getByRole('button', { name: /^Letters — 3 chunks/ }).focus();
+		await page.getByRole('button', { name: /^Collections — 4 rows/ }).click();
+		await page.getByRole('button', { name: /^Letters — 3 rows/ }).focus();
 		await page.keyboard.press('Enter');
 		await expect(tools(page, 'Tree').getByRole('group', { name: 'Filters' })).toContainText(
 			'Letters',
@@ -2288,7 +2359,6 @@ for (const [width, height] of [
 		await expect(level).toBeVisible();
 		expect(await whole(level)).toBe(true);
 		await expect(tools(page, 'Tree').getByRole('button', { name: 'Show results' })).toHaveCount(0);
-		await expect(readTime(page, 'Tree')).toBeVisible();
 	});
 }
 
@@ -2325,8 +2395,8 @@ test('a long SQL filter is a chip whose remove is in reach, and filters that do 
 	// A second filter beside it: the topic chosen in the tree.
 	await where("collection = 'Letters' AND title NOT LIKE '%draft%' AND year BETWEEN 1850 AND 1899");
 	await page.getByRole('tab', { name: /^Tree/ }).click();
-	await page.getByRole('button', { name: /^Collections — 4 chunks/ }).click();
-	await page.getByRole('button', { name: /^Letters — 3 chunks/ }).focus();
+	await page.getByRole('button', { name: /^Collections — 4 rows/ }).click();
+	await page.getByRole('button', { name: /^Letters — 3 rows/ }).focus();
 	await page.keyboard.press('Enter');
 	await narrow(page, 'Results', 1, 'ArrowLeft', 420);
 	const button = filters.getByRole('button', { name: /^Filters/ });
@@ -2356,8 +2426,8 @@ test('a topic chosen in the tree is a filter: adding a SQL filter after it keeps
 	await signIn(context, person('Ada'));
 	await page.goto('/datasets/lake~acme%24letters?project=letters');
 	await page.getByRole('tab', { name: /^Tree/ }).click();
-	await page.getByRole('button', { name: /^Collections — 4 chunks/ }).click();
-	await page.getByRole('button', { name: /^Letters — 3 chunks/ }).focus();
+	await page.getByRole('button', { name: /^Collections — 4 rows/ }).click();
+	await page.getByRole('button', { name: /^Letters — 3 rows/ }).focus();
 	await page.keyboard.press('Enter');
 	const button = tools(page, 'Results')
 		.getByRole('group', { name: 'Filters' })
@@ -2417,7 +2487,7 @@ test('a narrow tree keeps its layouts on the line at its root, shows its noise f
 	await expect(tree.getByText('unclustered', { exact: true })).toBeVisible();
 	await page.keyboard.press('Escape');
 	// Into a branch the path folds what is above behind its ellipsis; going back up by keyboard keeps the focus there.
-	await page.getByRole('button', { name: /^Collections — 4 chunks/ }).click();
+	await page.getByRole('button', { name: /^Collections — 4 rows/ }).click();
 	const crumbs = tools(page, 'Tree').getByRole('navigation', { name: 'Where in the tree' });
 	const above = crumbs.getByRole('button', { name: 'Show the levels above' });
 	await above.focus();
@@ -2443,7 +2513,7 @@ test('an open select on the atlas toolbar stays on its line while the page narro
 	const colour = tools(page, 'Atlas').getByRole('combobox', { name: /^Colour by/ });
 	await colour.click();
 	await expect(page.getByRole('listbox')).toBeVisible();
-	await page.setViewportSize({ width: 1024, height: 800 });
+	await page.setViewportSize({ width: 900, height: 800 });
 	await expect(() => toolbarFits(page, 'Atlas', [/^More$/])).toPass({ timeout: 10_000 });
 	await expect(colour).toBeVisible();
 	await page.keyboard.press('Escape');
@@ -2452,12 +2522,13 @@ test('an open select on the atlas toolbar stays on its line while the page narro
 	await expect(colour).toHaveCount(0);
 });
 
-test('at 280 px wide each docked panel keeps its toolbar apart and inside it, a word dropped to its icon is a tooltip, and the footer keeps its count and action', async ({
+test('at 280 px wide each docked panel keeps its toolbar apart and inside it, a word dropped to its icon is a tooltip, and the footer keeps its count and action, not how long it took', async ({
 	page,
 	context,
 }) => {
 	await page.setViewportSize({ width: 1280, height: 800 });
 	await signIn(context, person('Ada'));
+	await page.clock.install();
 	await page.goto('/datasets/lake~acme%24letters?project=letters');
 	await expect(shown(page, 'Atlas')).toHaveText('60 points');
 	const legend = tools(page, 'Atlas').getByRole('button', { name: 'Legend' });
@@ -2465,8 +2536,11 @@ test('at 280 px wide each docked panel keeps its toolbar apart and inside it, a 
 	await page.getByRole('button', { name: 'Select cluster #1, 20 points' }).click();
 	await expect(shown(page, 'Atlas')).toHaveText('60 points · 20 selected');
 	await page.getByRole('searchbox', { name: /this dataset/ }).fill('harbour');
-	await page.getByRole('searchbox', { name: /this dataset/ }).press('Enter');
+	await slowly(page, /\/api\/search\/api\/search\?/, 1_500, () =>
+		page.getByRole('searchbox', { name: /this dataset/ }).press('Enter'),
+	);
 	await expect(shown(page, 'Results')).toHaveText('3 results in 2 documents');
+	await expect(slowLoad(page, 'Results')).toBeVisible();
 
 	await narrow(page, 'Results', 1, 'ArrowLeft', 290);
 	await toolbarHolds(page, 'Results', [/^Filters/, /^More$/]);
@@ -2478,7 +2552,7 @@ test('at 280 px wide each docked panel keeps its toolbar apart and inside it, a 
 		(await page.getByRole('searchbox', { name: /this dataset/ }).boundingBox())!.width,
 	).toBeGreaterThanOrEqual(96);
 	await expect(() => footerHolds(page, 'Results')).toPass();
-	await expect(readTime(page, 'Results')).toBeHidden();
+	await expect(slowLoad(page, 'Results')).toBeHidden();
 	await expect(footer(page, 'Results').getByRole('button', { name: /^Send/ })).toBeVisible();
 	await tools(page, 'Results').getByRole('button', { name: 'Grid' }).click();
 	await toolbarHolds(page, 'Results', [/^Filters/, /^More$/]);
@@ -2486,7 +2560,6 @@ test('at 280 px wide each docked panel keeps its toolbar apart and inside it, a 
 	await narrow(page, 'Atlas', 1, 'ArrowRight', 290);
 	await toolbarHolds(page, 'Atlas', [/selected/, /^More$/]);
 	await expect(() => footerHolds(page, 'Atlas')).toPass();
-	await expect(readTime(page, 'Atlas')).toBeHidden();
 	// The tool's word is its icon's tooltip, on focus as on hover.
 	const lasso = tools(page, 'Atlas').getByRole('button', { name: 'Lasso' });
 	await expect(lasso).toHaveText('', { useInnerText: true });
@@ -2503,8 +2576,16 @@ test('at 280 px wide each docked panel keeps its toolbar apart and inside it, a 
 		if (panel === 'Graph')
 			await expect(tools(page, 'Graph').getByRole('button', { name: 'Overview' })).toBeVisible();
 	}
-	await page.getByRole('button', { name: /^Collections — 4 chunks/ }).click();
+	await page.getByRole('button', { name: /^Collections — 4 rows/ }).click();
 	await toolbarHolds(page, 'Tree', [/^More$/, /^Collections$/]);
+	// The Query panel's holds the most: how its answer is shown moves into More.
+	await panelRow(page, 'Query').click();
+	await tools(page, 'Query').getByRole('button', { name: 'Cypher' }).click();
+	await toolbarHolds(page, 'Query', [/^SQL$/, /^Cypher$/, /^More$/]);
+	const either = page.getByRole('group', { name: 'Show the answer as' });
+	await expect(either).toBeHidden();
+	await openMore(page, 'Query');
+	await expect(either.getByRole('button', { name: 'Table' })).toBeVisible();
 });
 
 test('an atlas selection shown as results sends nothing until its rows are read, then exactly them', async ({

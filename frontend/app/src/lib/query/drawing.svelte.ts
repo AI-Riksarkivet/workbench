@@ -8,9 +8,15 @@
 import { drawAnswer, type Asking, type DrawnAnswer } from '#lib/api/query.api.ts';
 import { graphRows } from '#lib/api/graph.api.ts';
 import { dockControl } from '#lib/dock/dock-control.svelte.ts';
+import { dockRail } from '#lib/dock/dock-rail.svelte.ts';
 import { counted } from '#lib/dock/panel-footer.ts';
 import { explore } from '#lib/explore/explore.svelte.ts';
-import { graphExplorer, graphReads, listRowsOf } from '#lib/graph/graph-explorer.svelte.ts';
+import {
+	graphExplorer,
+	graphReads,
+	listRowsOf,
+	type ListedNodes,
+} from '#lib/graph/graph-explorer.svelte.ts';
 import { GraphSteps, NO_GRAPH } from '#lib/graph/graph-steps.svelte.ts';
 import { failureOf, type Failure } from './failure-words.ts';
 
@@ -35,7 +41,9 @@ export class Drawing {
 	/** Whether the reader asked for rows from here: a maximized panel lists them beside the drawing only then. */
 	listing = $state(false);
 	/** Whether the rows listed last as {@link ANSWER} are this one's, and not those of another console's answer. */
-	#lists = false;
+	#lists = $state(false);
+	/** The nodes whose rows were last listed from here; null for the answer's own. */
+	#listedNodes: ListedNodes | null = null;
 
 	constructor(dataset: string) {
 		this.#dataset = dataset;
@@ -43,6 +51,18 @@ export class Drawing {
 			graphReads(() => dataset),
 			graphExplorer.steps.met,
 		);
+		this.steps.beside = () => {
+			const { selected, listing } = this;
+			const listed = this.#listedNodes;
+			return () => {
+				this.selected = selected;
+				this.listing = listing;
+				if (listed === this.#listedNodes) return;
+				this.#listedNodes = listed;
+				if (listed !== null) listRowsOf(dataset, listed.ids, listed.what);
+				else if (this.answer !== null) this.#list(this.answer);
+			};
+		};
 	}
 
 	get reading(): boolean {
@@ -87,6 +107,7 @@ export class Drawing {
 		this.failure = null;
 		this.selected = null;
 		this.listing = false;
+		this.#listedNodes = null;
 		this.steps.open(NO_GRAPH);
 	}
 
@@ -94,6 +115,13 @@ export class Drawing {
 		return (
 			this.#lists && explore.mapSelection?.of === 'graph' && explore.mapSelection.what === ANSWER
 		);
+	}
+
+	/** Whether the rows the reader sees listed are the answer's: beside the drawing in a maximized panel, else in Results. */
+	get rowsShown(): boolean {
+		const { maximized } = dockControl;
+		const seen = maximized === 'query' ? this.listing : dockRail.current?.shown.includes('results');
+		return this.#listed && seen === true;
 	}
 
 	/** List the rows of the passages the answer names, where it names any, else those its nodes are found in. */
@@ -114,27 +142,27 @@ export class Drawing {
 		this.#lists = false;
 	}
 
-	/** Bring the answer's rows in front of the reader. */
+	/** Bring the answer's rows in front of the reader, with the focus: what asks for them is offered no more once they are. */
 	showRows(): void {
 		if (this.answer === null) return;
+		this.#listedNodes = null;
 		if (!this.#listed) this.#list(this.answer);
-		this.#show();
-	}
-
-	#show(): void {
 		this.listing = true;
-		if (dockControl.maximized !== 'query') dockControl.reveal('results');
+		dockControl.focus(dockControl.maximized === 'query' ? 'query' : 'results');
 	}
 
 	/** List the rows `ids` are mentioned in, called `what`. */
 	listRows(ids: readonly string[], what: string): void {
+		this.#listedNodes = { ids, what };
 		listRowsOf(this.#dataset, ids, what);
-		this.#show();
+		this.listing = true;
+		if (dockControl.maximized !== 'query') dockControl.reveal('results');
 	}
 
 	/** A node picked: where a path waits for its other end it is that, else its rows are listed. */
 	async pick(id: string): Promise<void> {
 		if (this.steps.pathFrom === null) {
+			if (id !== this.selected) this.steps.selecting(id);
 			this.selected = id;
 			this.listRows([id], this.steps.nameOf(id));
 		} else if (await this.steps.pathTo(id)) this.follow(0);

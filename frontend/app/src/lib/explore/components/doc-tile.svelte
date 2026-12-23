@@ -36,7 +36,7 @@
 		<RowPreview row={doc} class="h-full w-full object-cover object-top" />
 		{#if duration != null}
 			<span
-				class="absolute right-1.5 bottom-1.5 rounded-xs bg-black/70 px-1.5 py-0.5 text-[0.7rem] text-white tabular-nums"
+				class="absolute right-1.5 bottom-1.5 rounded-xs bg-black/70 px-1.5 py-0.5 text-xs text-white tabular-nums"
 			>
 				{fmtTime(duration)}
 			</span>

@@ -3,28 +3,6 @@ import type { Database } from '@lucide/svelte';
 /** All lucide icons share one component signature, so any icon's type fits. */
 export type IconComponent = typeof Database;
 
-/** One entry of the reader's activity log, as the bell renders it: a write the app sent and its
- *  outcome. Declared structurally, so the app's own store satisfies it without importing from here.
- *  A failure's `status` is the HTTP status the door answered (0: unreachable), or `null` when the
- *  write failed before any answer. */
-export type ActivityEntryLike = { id: string; label: string; at: number } & (
-	| { ok: true }
-	| { ok: false; status: number | null; detail: string }
-);
-
-/** What the app hands the shell to light up the navbar's bell: the reader's own activity, newest
- *  first, which the app keeps. The shell never stores it; opening the panel and clearing the log come
- *  back through the callbacks. */
-export type ActivityFeed = {
-	entries: readonly ActivityEntryLike[];
-	/** Entries recorded since the panel was last opened. */
-	unread: number;
-	/** The panel opened: the app marks every entry seen. */
-	onopen?: () => void;
-	/** The reader asked to clear the log. */
-	onclear?: () => void;
-};
-
 /** One row of the sidebar: one of the two halves of the product, or one of the open object's panels or screens. */
 export type PageNavLeaf = {
 	title: string;

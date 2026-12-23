@@ -84,7 +84,14 @@ describe('the steps on a graph drawn', () => {
 		const after = placesOf(steps);
 		expect(Object.keys(after)).toEqual(['a', 'b', 'c', 'd', 'e']);
 		expect(after).toMatchObject(before);
-		expect(steps.said).toEqual({ kind: 'expanded', id: 'c', added: ['d', 'e'], more: 7 });
+		expect(steps.unshown).toEqual([{ name: 'c', more: 7 }]);
+		// Narrowed to one node, the graph means to show that one's neighbours alone, and misses those of no other.
+		steps.narrow('a');
+		expect(steps.unshown).toEqual([]);
+		steps.narrow('c');
+		expect(steps.unshown).toEqual([{ name: 'c', more: 7 }]);
+		steps.back();
+		steps.back();
 
 		steps.back();
 		expect(placesOf(steps)).toEqual(before);
@@ -99,6 +106,60 @@ describe('the steps on a graph drawn', () => {
 		steps.narrow('a');
 		expect(steps.shown.nodes.id).toEqual(['a', 'b']);
 		expect(steps.ahead).toBeNull();
+	});
+
+	it('give back with each drawing what stood beside it as it was left: the node selected, the path followed, the type shown alone', async () => {
+		const steps = opened({
+			paths: async () => ({ ...found, routes: [...found.routes, ['a', 'b']], total: 2 }),
+		});
+		let selected: string | null = null;
+		steps.beside = () => {
+			const was = selected;
+			return () => (selected = was);
+		};
+		const select = (id: string): void => {
+			steps.selecting(id);
+			selected = id;
+		};
+		const laid = (): unknown => steps.laid;
+		const stands = () => [selected, steps.shown.nodes.length, steps.followed, steps.isolated];
+
+		const first = laid();
+		select('a');
+		expect(steps.behind).toBe('a was selected');
+		await steps.toggle('c');
+		steps.isolated = 'Ort';
+		select('d');
+		steps.startPath('d');
+		await steps.pathTo('z');
+		steps.follow(1);
+		// Another graph's selection is made before it is laid out, for its detail to take its room.
+		const giveBack = steps.beside();
+		selected = 'z';
+		steps.lay(partOf(['z'], []), 'the graph around z was drawn', giveBack);
+		expect(stands()).toEqual(['z', 1, 0, null]);
+
+		const left = [
+			['d', 6, 1, 'Ort'],
+			['d', 5, 0, 'Ort'],
+			['a', 5, 0, 'Ort'],
+			['a', 3, 0, null],
+			[null, 3, 0, null],
+		];
+		for (const as of left) {
+			steps.back();
+			expect(stands()).toEqual(as);
+		}
+		for (const as of [...left.slice(0, -1).reverse(), ['z', 1, 0, null]]) {
+			steps.forward();
+			expect(stands()).toEqual(as);
+		}
+		// A node selected where it stands draws nothing anew.
+		for (let i = 0; i < 5; i++) steps.back();
+		const again = laid();
+		steps.forward();
+		expect(laid()).toBe(again);
+		expect(again).not.toBe(first);
 	});
 
 	it('stand a node where the reader moves it, with what hangs on it alone, and go back from a move whole', async () => {

@@ -10,6 +10,10 @@ export interface Box {
 	readonly height: number;
 }
 
+/** A line over the canvas's top edge: what a map waits for, or why an act on it did nothing. */
+export const NOTE =
+	'over-canvas pointer-events-auto flex max-w-full items-center gap-2 px-2 py-0.5 text-xs';
+
 /** Where everything shown over `canvas` is, CSS px from its top left. */
 export function boxesOver(canvas: Element | null): Box[] {
 	const origin = canvas?.getBoundingClientRect();

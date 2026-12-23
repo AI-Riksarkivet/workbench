@@ -2,8 +2,8 @@
 	/**
 	 * A graph drawn (`./gpu-graph.svelte`) with every act on its nodes, for the knowledge graph and a plain table's alike:
 	 * a click selects a node, a double click expands it in place or collapses it again, a drag moves it, a secondary click
-	 * opens its menu, and while paths are asked for the next node picked is where they lead. What the last act did is said
-	 * over the canvas, with the way back.
+	 * opens its menu, and while paths are asked for the next node picked is where they lead. What it waits for, what it is
+	 * narrowed to and why an act drew nothing are said over the canvas; what an act drew is seen, and counted in the footer.
 	 *
 	 * THE KEYBOARD, since a canvas has no elements of its own: the graph is a listbox of its nodes, one of them the active
 	 * option, worked by the keys of `./graph-keys.ts`, which the sheet of shortcuts lists; the node's menu offers its acts,
@@ -26,10 +26,14 @@
 	import { Button } from '@ui-kit/core/button';
 	import * as DropdownMenu from '@ui-kit/core/dropdown-menu';
 	import type { Snippet } from 'svelte';
+	import { on } from 'svelte/events';
 	import { counted } from '#lib/dock/panel-footer.ts';
+	import { ownWindow } from '#lib/element-size.ts';
 	import { failureText } from '#lib/failure.ts';
+	import { NOTE } from '#lib/gpu/over-canvas.ts';
 	import GpuGraph from './gpu-graph.svelte';
 	import GraphHistory from './GraphHistory.svelte';
+	import { controlTakes } from '#lib/shell/key-owner.ts';
 	import Keycaps from '#lib/shell/keycaps.svelte';
 	import { pageActions } from '#lib/shell/page-actions.svelte.ts';
 	import { pressed, printed, shortcuts, type Shortcut } from '#lib/shell/shortcuts.svelte.ts';
@@ -140,10 +144,6 @@
 
 	const expanded = (node: string): boolean => steps.expansionOf(node) !== null;
 
-	/** A line over the graph's top edge, in the look of its legend. */
-	const NOTE =
-		'border-border bg-card/90 pointer-events-auto flex max-w-full items-center gap-2 rounded-lg border px-2 py-1 shadow-sm backdrop-blur';
-
 	/** How far a key moves a node, CSS px, and which way each does. */
 	const NUDGE = 24;
 	const WAYS: Readonly<Record<Arrow, readonly [number, number]>> = {
@@ -185,9 +185,7 @@
 			? () => steps.forward()
 			: pressed(event, GRAPH_KEYS.back)
 				? () => steps.back()
-				: pressed(event, GRAPH_KEYS.cancel) && (steps.placing ?? steps.pathFrom) !== null
-					? () => steps.cancelPicking()
-					: null;
+				: null;
 		const act = step ?? (active === null || cursor === null ? null : actOf(event, active, cursor));
 		if (act === null) return;
 		event.preventDefault();
@@ -207,6 +205,23 @@
 		if (on('menu')) return () => menuAt(node);
 		return null;
 	}
+	/** While a node or a place is being picked, Escape ends that wherever the focus is, a detail's button that began it
+	 *  included, before it closes anything of the page's. */
+	const picking = $derived((steps.placing ?? steps.pathFrom) !== null);
+	const cancels = (node: HTMLElement): (() => void) | void => {
+		if (!picking) return;
+		return on(
+			ownWindow(node),
+			'keydown',
+			(event) => {
+				if (!pressed(event, GRAPH_KEYS.cancel) || controlTakes(event)) return;
+				event.preventDefault();
+				steps.cancelPicking();
+			},
+			{ capture: true },
+		);
+	};
+
 	function menuAt(node: string): void {
 		const at = gpu?.clientPlace(laid.idToIdx.get(node) ?? -1);
 		if (at) openMenu(node, at.x, at.y);
@@ -222,11 +237,11 @@
 			ways: ways.map((way) => {
 				const rows = way.map((e) => laid.edgeRow[e]!);
 				const every = (of: readonly string[]): string => rows.map((row) => of[row]).join('\n');
-				return {
+				const ends = {
 					from: steps.nameOf(source[rows[0]!]!),
 					to: steps.nameOf(target[rows[0]!]!),
-					...told(every(type), every(description)),
 				};
+				return { ...ends, ...told(every(type), every(description), ends) };
 			}),
 			stands: weighed(ways.flat().reduce((sum, e) => sum + (weights[e] ?? 0), 0)),
 		};
@@ -236,7 +251,7 @@
 		shortcuts.offer(() => [
 			{
 				heading: 'The Graph',
-				note: 'While the graph has the focus, on the node the keys are on.',
+				note: 'While the graph has the focus: the arrows go from one to the next, and the others act on the one they are on.',
 				items: Object.values(GRAPH_KEYS),
 			},
 		]),
@@ -244,8 +259,8 @@
 	$effect(() =>
 		pageActions.offer(() => {
 			const node = selected !== null && steps.has(selected) ? selected : null;
-			const name = node === null ? 'the node selected' : steps.nameOf(node);
-			const unavailable = node === null ? `no node of ${what} is selected` : undefined;
+			const name = node === null ? 'the one selected' : steps.nameOf(node);
+			const unavailable = node === null ? `nothing in ${what} is selected` : undefined;
 			const act = (run: (node: string) => void) => (): void => {
 				if (node !== null) run(node);
 			};
@@ -332,7 +347,7 @@
 	</div>
 {/snippet}
 
-<div class="absolute inset-0" data-map>
+<div class="absolute inset-0" data-map {@attach cancels}>
 	<!-- The pointer acts on the drawing and leaves the focus on the listbox, whose keys the graph is worked by. -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
@@ -425,16 +440,16 @@
 	</div>
 	<p id="{id}-keys" class="sr-only">{keysSaid}</p>
 
-	<!-- What the graph is narrowed to, what it waits for and what the last act did, one line each. -->
+	<!-- What the graph is narrowed to, what it waits for and why the last act drew nothing, one line each. -->
 	<div
-		class="pointer-events-none absolute top-2 right-2 left-2 z-10 flex flex-col items-start gap-1 text-xs"
+		class="pointer-events-none absolute top-2 right-2 left-2 z-10 flex flex-col items-start gap-1"
 		role="status"
 	>
 		{#if steps.placing !== null}
 			<div class={NOTE} data-over-canvas>
 				<Move class="text-primary size-3.5 shrink-0" aria-hidden="true" />
 				{@render note(`Moving ${steps.nameOf(steps.placing)}: click where it should stand`)}
-				<Button variant="secondary" size="xs" onclick={() => steps.cancelPicking()}>Cancel</Button>
+				<Button variant="ghost" size="xs" onclick={() => steps.cancelPicking()}>Cancel</Button>
 			</div>
 		{/if}
 		{#if steps.pathFrom !== null}
@@ -445,7 +460,7 @@
 						? `Paths from ${steps.nameOf(steps.pathFrom)}: pick where to${onaround ? ', in the graph or by its search' : ' in the graph'}`
 						: `Searching the paths from ${steps.nameOf(steps.pathFrom)}…`,
 				)}
-				<Button variant="secondary" size="xs" onclick={() => steps.cancelPicking()}>Cancel</Button>
+				<Button variant="ghost" size="xs" onclick={() => steps.cancelPicking()}>Cancel</Button>
 			</div>
 		{/if}
 		{#if steps.only !== null}
@@ -455,34 +470,22 @@
 				<Focus class="text-primary size-3.5 shrink-0" aria-hidden="true" />
 				{@render note(`Only ${steps.nameOf(only)} and its ${counted(near, 'neighbour')}`)}
 				<Button
-					variant="secondary"
+					variant="ghost"
 					size="xs"
+					title="List the rows of {steps.nameOf(only)} and its neighbours"
 					onclick={() => onrows(steps.narrowed(), `${steps.nameOf(only)} and its neighbours`)}
 					>List rows</Button
 				>
-				<Button variant="secondary" size="xs" onclick={() => steps.narrow(null)}>Show all</Button>
+				<Button variant="ghost" size="xs" onclick={() => steps.narrow(null)}>Show all</Button>
 			</div>
 		{/if}
 		{#if said !== null}
 			<div class={NOTE} data-over-canvas>
-				{#if said.kind === 'expanded'}
-					{@const { id: node, added, more } = said}
-					{@render note(
-						`${counted(added.length, 'neighbour')} added around ${steps.nameOf(node)}${more > 0 ? `, the heaviest; ${more.toLocaleString()} more not shown` : ''}`,
-					)}
-					<Button
-						variant="secondary"
-						size="xs"
-						onclick={() => onrows(added, `added around ${steps.nameOf(node)}`)}>List rows</Button
-					>
-					<Button variant="secondary" size="xs" onclick={() => steps.collapse(node)}
-						>Collapse</Button
-					>
-				{:else if said.kind === 'nothing'}
-					{@render note(`${steps.nameOf(said.id)} has no neighbour that is not shown`)}
+				{#if said.kind === 'nothing'}
+					{@render note(`All of ${steps.nameOf(said.id)}’s neighbours are shown`)}
 				{:else if said.kind === 'full'}
 					{@render note(
-						`The graph holds the ${MOST_NODES.toLocaleString()} nodes it draws at most: collapse some first`,
+						`The graph draws at most ${MOST_NODES.toLocaleString()} at once: collapse some first`,
 					)}
 				{:else}
 					<span class="text-destructive min-w-0">{said.what} {failureText(said.error)}</span>

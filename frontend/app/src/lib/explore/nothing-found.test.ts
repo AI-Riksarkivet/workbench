@@ -18,7 +18,7 @@ it.each([
 ] as const)(
 	'a search %s names only the other ways this dataset offers',
 	(_, spec, offers, next) => {
-		expect(noHitsOf(spec, offers)).toEqual({ title: 'No hits', next });
+		expect(noHitsOf(spec, offers)).toEqual({ title: 'No results', next });
 	},
 );
 

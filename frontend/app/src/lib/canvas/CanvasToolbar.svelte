@@ -124,7 +124,7 @@
 >
 	<ToolButton label="Back to the project's queue" href={exitHref}><ArrowLeft /></ToolButton>
 	{#if editable}
-		{@render line()}
+		{@render room()}
 		<ToolButton
 			label="Edit mode"
 			hint={controller.mode === 'edit' ? 'on: press to only look' : 'off: press to edit'}
@@ -136,7 +136,7 @@
 	{/if}
 
 	{#each pictured ? bands : [] as band (band.group)}
-		{@render line()}
+		{@render room()}
 		{#each band.tools as t (t.tool)}
 			{@const Icon = t.icon}
 			{@const cvLoading =
@@ -215,7 +215,7 @@
 	{/if}
 
 	{#if editable && kind !== null}
-		{@render line()}
+		{@render room()}
 		<AssistPanel {controller} {kind} />
 	{/if}
 
@@ -245,7 +245,7 @@
 			>
 				<Trash />
 			</ToolButton>
-			{@render line()}
+			{@render room()}
 			<ToolButton
 				label="Undo"
 				key={keyText(WORK_KEYS.undo)}
@@ -280,7 +280,7 @@
 					)}
 				/>
 			</ToolButton>
-			{@render line()}
+			{@render room()}
 		{/if}
 		{#if pictured}
 			{@const changed = labelLook.changed || controller.imageAdjusted}
@@ -315,6 +315,6 @@
 	</div>
 </div>
 
-{#snippet line()}
-	<span class="bg-sidebar-border mx-1 h-5 w-px shrink-0" aria-hidden="true"></span>
+{#snippet room()}
+	<span class="w-3 shrink-0" aria-hidden="true"></span>
 {/snippet}

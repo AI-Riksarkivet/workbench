@@ -10,21 +10,19 @@ import type {
 } from '@workbench/explorer-api/descriptor';
 import { drawnTypes } from '#lib/graph/graph-declared.ts';
 import { relationName } from '#lib/graph/graph-words.ts';
-import { answerable, type Example, type QueryTable } from './sql-text.ts';
+import { answerable, unread, type Example, type QueryTable } from './sql-text.ts';
 
 /** `name` as Cypher takes it: a plain word as it is, anything else between backticks, a backtick doubled. */
 export const cypherName = (name: string): string =>
 	/^[A-Za-z_]\w*$/.test(name) ? name : `\`${name.replaceAll('`', '``')}\``;
 
-/** Why no query can read the column `name`; null where one can. The engine takes what follows a `.` for a name of its own,
- *  in backticks or not (lance-csr 0.20.0), and Lance reads no column whose name holds a backtick (pylance 15.0.0). */
-export const unreadable = (name: string): string | null => {
-	if (name.includes('.')) return 'has a dot in its name, past which Cypher does not read';
-	return name.includes('`') ? 'has a backtick in its name, which a query does not read' : null;
-};
+/** Why Cypher does not read the column `name` where SQL does; null where both do. The engine takes what follows a `.` for a
+ *  name of its own, in backticks or not (lance-csr 0.20.0). */
+export const pastDot = (name: string): string | null =>
+	name.includes('.') ? 'has a dot in its name, past which Cypher does not read' : null;
 
 const readable = (column: string | null): column is string =>
-	column !== null && unreadable(column) === null;
+	column !== null && unread({ name: column }) === null && pastDot(column) === null;
 const property = (as: string, column: string): string => `${as}.${cypherName(column)}`;
 
 /** The column a node is called by, or null where no query can read it. */
@@ -64,9 +62,11 @@ function joined(graph: GraphDecl): Joined[] {
 }
 
 /** Which nodes `join` relates, and what one of them is related to. The relationship is returned whole, so it is drawn with
- *  its two nodes, and no other between them is. The nodes are not returned as well, which on a graph of 200,000 takes the
- *  first question past what a query may hold (`docs/PERFORMANCE.md` § A graph asked in Cypher). Where no query answers it
- *  `whole`, its nodes are returned with what it says. */
+ *  its two nodes, and no other between them is. The nodes are not returned as well, which on a graph of 200,000 with
+ *  1,000,000 relationships takes the first question past the 336 MiB a query may hold. As it is, what it holds there
+ *  follows the length of the nodes' keys, which both ends are looked up by: 293 MiB where a key is 7 characters, 314 at 14,
+ *  356 at 24 and 388 at 36, a UUID's, so that with keys that long it is refused (`docs/PERFORMANCE.md` § A graph asked in
+ *  Cypher). Where no query answers it `whole`, its nodes are returned with what it says. */
 function related({ of, from, to }: Joined, whole: boolean): { each: Example; one: Example } {
 	const says = [of.kind, of.description];
 	const text = (one: boolean): string => {

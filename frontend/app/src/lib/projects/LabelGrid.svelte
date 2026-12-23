@@ -209,7 +209,7 @@
 	function showList(next: GridQuery): void {
 		clearSelection();
 		focusId = null;
-		lastIndex = 0;
+		onward = [];
 		show({ ...next, at: null });
 	}
 
@@ -307,11 +307,17 @@
 	// matching" may reach past this page, whose items `known` keeps.
 	// The focus is an ITEM, so a page read again (after a label, a submit) keeps it on that item; its place is derived.
 	let focusId = $state<string | null>(null);
-	let lastIndex = 0;
+	/** The item in focus and those after it, as listed when it last was: once it is gone the first of them still listed has
+	 *  the focus, however many left and in however many reads, so none is passed over. */
+	let onward: readonly string[] = [];
 	const focusAt = $derived.by(() => {
 		const id = focusId ?? query.at;
-		const index = id === null ? -1 : tasks.findIndex((t) => t.task_id === id);
-		return index >= 0 ? index : Math.max(0, Math.min(lastIndex, tasks.length - 1));
+		const index = tasks.findIndex((t) => t.task_id === id);
+		if (index >= 0 || onward.length === 0) return Math.max(0, index);
+		const next = onward.find((id) => tasks.some((t) => t.task_id === id));
+		return next === undefined
+			? Math.max(0, tasks.length - 1)
+			: tasks.findIndex((t) => t.task_id === next);
 	});
 	// An address the person navigated to (a link, Back or Forward) names the item to focus: the grid's own focus gives
 	// way to it, or an item focused before would hide the address's, and a gone one would stay in the address. The grid's
@@ -344,7 +350,6 @@
 		const task = tasks[index];
 		if (!task) return;
 		focusId = task.task_id;
-		lastIndex = index;
 		moving = true;
 		cells.get(index)?.focus();
 		moving = false;
@@ -356,13 +361,12 @@
 	}
 
 	// The address names an item the grid lists. One the focus or the address named that is gone (released, submitted, or
-	// another's now) gives way to the item at the focus's place: the first listed on arrival, the one now where the focus
-	// was during a session, so a person working by keyboard goes on where they were. In place, with no navigation.
+	// another's now) gives way: to the first listed on arrival, to where the focus was during a session (`focusAt`),
+	// so a person working by keyboard goes on where they were. In place, with no navigation.
 	const addressed = $derived(focusId ?? query.at);
-	// The place of the item the address names, kept while it is listed: where its successor stands once it is gone.
 	$effect(() => {
-		const index = addressed === null ? -1 : tasks.findIndex((t) => t.task_id === addressed);
-		if (index >= 0) lastIndex = index;
+		const index = tasks.findIndex((t) => t.task_id === addressed);
+		if (index >= 0) onward = tasks.slice(index).map((t) => t.task_id);
 	});
 	const goneAt = $derived(
 		listing && addressed !== null && !tasks.some((t) => t.task_id === addressed) ? addressed : null,
@@ -1797,7 +1801,6 @@
 							onclick={(e) => onclick(e, index)}
 							onfocus={() => {
 								focusId = task.task_id;
-								lastIndex = index;
 								// Focus that arrives from outside (a Tab into the grid) anchors a range; the grid's own keys and a
 								// click set the anchor themselves.
 								if (!moving && !pointing) anchor = index;

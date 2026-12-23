@@ -207,7 +207,7 @@
 
 <!-- The tab names the project once it is read, never by its id: a screen reader announces the title on arrival. -->
 <svelte:head><title>{detail ? titleOf(name, 'Projects') : titleOf('Projects')}</title></svelte:head>
-<ProjectStatus project={detail?.project.state ?? null} live={feed.status} />
+<ProjectStatus live={feed.status} />
 
 {#key projectId}
 	{#if answer === undefined}

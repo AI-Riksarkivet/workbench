@@ -33,7 +33,8 @@ export const GraphUniforms = d.struct({
 	dimmed: d.f32,
 	/** 1 where an edge at rest carries its arrowhead, 0 where only a lit one does. */
 	heads: d.f32,
-	/** The theme's colours: an edge, a lit edge and the selection's ring, the page, and the hovered node's ring. */
+	/** The theme's colours: an edge, a lit edge (`litShare`) and the selection's ring, the ground it is all drawn on, and
+	 *  the hovered node's ring. */
 	edge: d.vec4f,
 	lit: d.vec4f,
 	page: d.vec4f,

@@ -10,6 +10,6 @@ export function sharedViewsOf(dataset: string): SharedViewsDoor {
 	return {
 		list: () => listSharedViews(dataset),
 		share: (name, snapshot) => shareView({ dataset, name, snapshot: { ...snapshot } }),
-		stop: (viewId, name) => stopSharingView({ viewId, name }),
+		stop: stopSharingView,
 	};
 }

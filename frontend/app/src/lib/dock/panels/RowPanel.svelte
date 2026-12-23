@@ -11,7 +11,7 @@
 	 * where the Player turns a still-image document's pages, the page it shows, each a row of the row table. Its footer
 	 * says which.
 	 *
-	 * Its footer names the row, the table and the version, and its action sends the row to a project where it is an item
+	 * Its footer names the row and its table, and its action sends the row to a project where it is an item
 	 * of the dataset. On a plain table its toolbar finds the rows most like it, where a vector column carries a vector
 	 * index. With no row open it has neither.
 	 */
@@ -37,6 +37,7 @@
 	import { failureText } from '#lib/failure.ts';
 	import { itemName } from '#lib/item-name.ts';
 	import { cellDetail } from '#lib/plain/cells.ts';
+	import { typeText } from '#lib/schema/words.ts';
 	import { plain as plainTable } from '#lib/plain/plain.svelte.ts';
 
 	let { plain }: { plain: boolean } = $props();
@@ -47,13 +48,11 @@
 	const dataset = $derived(plain ? (plainTable.facts?.id ?? null) : (view?.id ?? null));
 	/** The row shown: the page the Player shows of a still-image document, or the selected row. */
 	const shownHit = $derived(selected.hit);
-	/** Which row Row shows, in the footer's words. */
-	const source = $derived(
-		plain
-			? null
-			: selected.page >= 0
-				? `Page ${selected.page + 1} of ${selected.pages} in Player`
-				: 'Selected row',
+	/** Which of the document's pages the row is, where the Player turns them. */
+	const page = $derived(
+		!plain && selected.page >= 0
+			? `Page ${selected.page + 1} of ${selected.pages} in Player`
+			: null,
 	);
 
 	const read = $derived.by(() => {
@@ -152,7 +151,11 @@
 				mediaKind: item.view.mediaKind,
 			}}
 			origin="rows"
-			busy={row === null ? 'The row is still being read.' : null}
+			busy={row !== null
+				? null
+				: read?.error
+					? 'The row could not be read.'
+					: 'The row is still being read.'}
 		/>
 	{:else}
 		<SendAction
@@ -172,9 +175,7 @@
 	footer={read
 		? {
 				shown: row
-					? [source, `Row id ${rowid}`, `${row.table} v${row.version}`]
-							.filter((part) => part !== null)
-							.join(' · ')
+					? [page, `${row.table}, row id ${rowid}`].filter((part) => part !== null).join(' · ')
 					: read.error
 						? null
 						: 'Reading the row…',
@@ -204,18 +205,23 @@
 	{:else if !row}
 		<p class="text-muted-foreground p-3 text-sm" role="status">Reading the row…</p>
 	{:else}
-		<dl class="divide-border/60 divide-y text-xs">
+		<dl class="pb-2 text-xs">
 			{#each fields as { column, media, text, cut } (column.name)}
 				<div
-					class="hover:bg-muted/40 grid grid-cols-[minmax(6rem,min(30%,14rem))_minmax(0,48rem)_1.5rem] items-start gap-x-3 px-3 py-1.5"
+					class="group/value hover:bg-muted/40 grid grid-cols-[minmax(6rem,min(30%,14rem))_minmax(0,48rem)_1.5rem] items-start gap-x-3 px-3 py-1.5"
 				>
 					<dt class="min-w-0 py-0.5">
 						<span class="text-foreground block font-medium [overflow-wrap:anywhere]"
 							>{column.name}</span
 						>
 						<span
-							class="text-muted-foreground block truncate font-mono text-[10px]"
-							title={column.arrow_type}>{column.arrow_type}</span
+							class="text-muted-foreground block truncate font-mono text-xs"
+							title={column.arrow_type}
+							>{typeText({
+								...column,
+								is_blob: column.kind === 'blob',
+								vector_dim: column.dim,
+							})}</span
 						>
 					</dt>
 					<dd class="min-w-0 py-0.5">
@@ -256,7 +262,9 @@
 						{/if}
 					</dd>
 					{#if text !== null}
+						<!-- One a value, so it is drawn only where the reader points or stands. -->
 						<CopyButton
+							class="opacity-0 transition-opacity duration-(--duration-fast) group-hover/value:opacity-100 focus-visible:opacity-100"
 							value={text}
 							label={cut ? `${column.name} as shown, ${cut}` : column.name}
 						/>

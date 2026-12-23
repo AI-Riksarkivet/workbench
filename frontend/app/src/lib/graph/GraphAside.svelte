@@ -10,11 +10,17 @@
 
 	let {
 		title,
+		facts = [],
+		behind = false,
 		closes = title,
 		onclose,
 		children,
 	}: {
 		title: string;
+		/** What it is, in a word or two each. */
+		facts?: readonly string[];
+		/** Whether another is being read in its place. */
+		behind?: boolean;
 		/** What its button closes. */
 		closes?: string;
 		onclose: () => void;
@@ -26,10 +32,14 @@
 
 <aside
 	aria-labelledby="{id}-title"
-	class="border-border bg-card max-h-[45%] min-h-24 w-full overflow-auto border-t p-3 @2xl:max-h-none @2xl:w-80 @2xl:shrink-0 @2xl:[contain:size] @2xl:border-t-0 @2xl:border-l"
+	aria-busy={behind}
+	class={[
+		'border-border bg-card max-h-[45%] min-h-24 w-full overflow-auto border-t p-3 @2xl:max-h-none @2xl:w-80 @2xl:shrink-0 @2xl:[contain:size] @2xl:border-t-0 @2xl:border-l',
+		behind && 'opacity-60',
+	]}
 >
 	<div class="flex items-start justify-between gap-2">
-		<h2 id="{id}-title" class="text-foreground text-sm break-words">{title}</h2>
+		<h2 id="{id}-title" class="text-foreground text-sm font-medium break-words">{title}</h2>
 		<Button
 			variant="ghost"
 			size="icon-xs"
@@ -38,5 +48,6 @@
 			onclick={onclose}><X /></Button
 		>
 	</div>
+	{#if facts.length > 0}<p class="text-muted-foreground text-xs">{facts.join(' · ')}</p>{/if}
 	{@render children()}
 </aside>

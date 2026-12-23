@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
-import { expect, person, signIn, test, wait } from './session';
+import { animationFrames, expect, person, signIn, test, wait } from './session';
 import { EDGE } from './ports';
-import { READ_TIME, dockGroups, footer, shown, toolbar } from './panel';
+import { dockGroups, footer, shown, toolbar } from './panel';
 import { rail } from './rail';
 import type { DatasetSchema } from '../src/lib/api/datasets.api.ts';
 
@@ -46,9 +46,14 @@ test('a described dataset’s schema draws its role tables joined by what they n
 	await expect(fields.getByRole('listitem').first()).toHaveText(
 		/doc_id\s*Part of the key\s*Names documents\.doc_id.*string/,
 	);
-	await expect(shown(page, 'Schema')).toHaveText('6 tables · 32 rows');
-	await expect(footer(page, 'Schema')).toContainText('Described by its pipeline');
-	await expect(footer(page, 'Schema').getByText(READ_TIME)).toBeVisible();
+	await expect(shown(page, 'Schema')).toHaveText('32 rows');
+	const describedBy = footer(page, 'Schema').getByText('Described by its pipeline');
+	await expect(describedBy).toBeVisible();
+	// Given just the room its line takes, a footer gives up nothing of it.
+	await footer(page, 'Schema').evaluate((line) => (line.style.width = 'max-content'));
+	await animationFrames(page, 3);
+	await expect(describedBy).toBeVisible();
+	await footer(page, 'Schema').evaluate((line) => line.style.removeProperty('width'));
 
 	// The wire runs from the field that names to the field it names, and pointing at a card lights it.
 	const wire = panel(page).locator('[data-schema-wire="chunks.doc_id>documents.doc_id"]');
@@ -136,8 +141,7 @@ test('a dataset nothing describes opens on its schema beside its rows: one card,
 	await expect(page.locator('[data-slot="tooltip-content"]')).toContainText(
 		'1 row of the 5 it stores is deleted (20%): past a tenth, compaction rewrites the files without them.',
 	);
-	await expect(shown(page, 'Schema')).toHaveText('1 table · 4 rows');
-	await expect(footer(page, 'Schema')).toContainText('Suggested: not described');
+	await expect(shown(page, 'Schema')).toHaveText('This dataset is not described yet · 4 rows');
 	// The list says the same of the index, in words.
 	await toolbar(page, 'Schema').getByRole('button', { name: 'List', exact: true }).click();
 	await expect(list(page).getByRole('row', { name: /^note/ })).toContainText(
@@ -190,6 +194,48 @@ test('the tables nothing connects are listed under the diagram, those past the b
 	await expect(fields.getByRole('listitem')).toHaveCount(12);
 	await card(page, 'chunks').getByRole('button', { name: '4 more' }).click();
 	await expect(fields.getByRole('listitem')).toHaveCount(16);
+});
+
+test('that nothing describes a dataset is said while its schema is read, once it could not be, and beside an open row in a small window', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(503, SCHEMA_READ, 'the test has the schema fail to be read');
+	await signIn(context, person('Grace'));
+	const words = 'This dataset is not described yet';
+	let answer = (_status: number): void => {};
+	const answered = new Promise<number>((done) => (answer = done));
+	await page.route(
+		SCHEMA_READ,
+		async (route) => route.fulfill({ status: await answered, json: { detail: 'not now' } }),
+		{ times: 1 },
+	);
+	await page.goto(SURVEY);
+	await expect(panel(page)).toContainText('Reading the tables…');
+	await expect(shown(page, 'Schema')).toHaveText(words);
+	answer(503);
+	await expect(panel(page)).toContainText('The schema could not be read.');
+	await expect(shown(page, 'Schema')).toHaveText(words);
+	await panel(page).getByRole('button', { name: 'Try again' }).click();
+	await expect(shown(page, 'Schema')).toHaveText(`${words} · 4 rows`);
+
+	await page
+		.getByRole('region', { name: 'Rows' })
+		.getByRole('table')
+		.getByRole('row')
+		.nth(1)
+		.click();
+	await expect.poll(() => dockGroups(page)).toEqual([['Rows'], ['Schema'], ['Row']]);
+	const readable = () =>
+		shown(page, 'Schema').evaluate((said, count) => {
+			const range = document.createRange();
+			range.setStart(said.firstChild!, 0);
+			range.setEnd(said.firstChild!, count);
+			return said.getBoundingClientRect().right - range.getBoundingClientRect().right;
+		}, words.length);
+	await expect.poll(readable, 'the room left past the words').toBeGreaterThanOrEqual(0);
+	await expect(page.getByRole('region', { name: 'Status' })).not.toContainText(words);
 });
 
 test('a schema that is refused, is of a version gone or holds no table, and rows the viewer will not read, each say so in their place', async ({
@@ -303,9 +349,6 @@ test('a check runs when it is asked for, marks each column it found at fault, an
 	await expect(report.getByTestId('check-summary')).toHaveText(
 		'Faults in 2 of 3 keys and references, from part of the rows',
 	);
-	await expect(
-		page.getByRole('region', { name: 'Status' }).getByRole('button', { name: /^Last loaded:/ }),
-	).toHaveAccessibleName(/^Last loaded: Check of keys and references, /);
 	// It is made of the versions the page reads, and names a sample as one.
 	expect(new URL(asked[0]!).searchParams.getAll('at').length).toBe(6);
 	const reference = report.locator('[data-finding="doc_id → documents.doc_id"]');

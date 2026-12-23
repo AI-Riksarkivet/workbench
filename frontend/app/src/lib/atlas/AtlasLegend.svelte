@@ -86,14 +86,18 @@
 				pick: () => void onPickCategory(c.code),
 			}));
 		const rows = clusterRows.map((c): Entry => {
-			const name = clusterNames?.get(c.id) ?? { text: `#${c.id}`, number: null };
+			const own = `#${c.id}`;
+			const name = clusterNames?.get(c.id) ?? { text: own, number: null };
+			// By the name that is seen, and the number that tells it from another of that name.
+			const called =
+				name.text === own ? `cluster ${own}` : [name.text, name.number].filter(Boolean).join(' ');
 			return {
 				...c,
 				...name,
 				code: c.id,
 				faint: false,
-				select: `Select cluster #${c.id}, ${points(c.count)}`,
-				hide: `Hide cluster #${c.id} on the map`,
+				select: `Select ${called}, ${points(c.count)}`,
+				hide: `Hide ${called} on the map`,
 				pick: () => void onPickCluster(c.id),
 			};
 		});
@@ -145,7 +149,7 @@
 	<section
 		aria-label="Legend"
 		data-over-canvas
-		class="border-border bg-card/90 absolute top-3 right-3 flex max-h-[60%] w-60 max-w-[calc(100%-1.5rem)] flex-col rounded-lg border text-xs shadow-sm backdrop-blur"
+		class="over-canvas absolute top-1 right-1 flex max-h-[60%] w-60 max-w-[calc(100%-0.5rem)] flex-col text-xs"
 	>
 		<header class="flex h-8 shrink-0 items-center gap-2 px-2.5">
 			<span class="text-muted-foreground font-medium">{title}</span>
@@ -197,8 +201,7 @@
 									{ 'line-through': isHidden },
 								]}>{e.text}</span
 							>
-							{#if e.number}<span class="text-muted-foreground shrink-0 text-[0.65rem]"
-									>{e.number}</span
+							{#if e.number}<span class="text-muted-foreground shrink-0 text-xs">{e.number}</span
 								>{/if}
 						</span>
 						<!-- How many, over a bar of that share of the largest: the eye compares lengths down the column. -->

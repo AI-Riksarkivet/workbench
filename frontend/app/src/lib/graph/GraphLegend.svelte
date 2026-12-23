@@ -101,11 +101,10 @@
 	</button>
 {/snippet}
 
-<!-- What is measured is its room, less the box's padding and border. -->
 <div class="relative">
-	<div {@attach observeSize((width) => (room = width - 10))}></div>
+	<div {@attach observeSize((width) => (room = width))}></div>
 	<div
-		class="border-border bg-card/90 pointer-events-auto flex w-fit max-w-full flex-wrap items-center gap-0.5 rounded-lg border p-1 text-xs shadow-sm backdrop-blur"
+		class="over-canvas pointer-events-auto flex w-fit max-w-full flex-wrap items-center gap-0.5 text-xs"
 		role="group"
 		aria-label="Types shown"
 		data-over-canvas

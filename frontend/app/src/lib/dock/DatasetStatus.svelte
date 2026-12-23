@@ -1,17 +1,18 @@
 <script lang="ts">
 	/**
-	 * What a dataset's page says at its foot, in the shell's status bar (`#lib/shell/status-bar.svelte.ts`): whether the
-	 * dataset is described and by what, how many tables the page reads and that their versions are pinned (every panel
-	 * reads each table at the version the page opened at, `#lib/api/reading.ts`), and, when a table has moved on past it,
-	 * that a newer version exists, or, when a read met a version cleanup removed, that it is gone, with Refresh. Refresh reads the
-	 * dataset's facts again (each table at its latest version, `GET /api/datasets/{id}`), which remounts the dock on them
-	 * (`routes/datasets/[id]/+layout.svelte`), so every panel reads the newer versions together, as the reader left it
-	 * (`#lib/plain/plain.svelte.ts`, `#lib/dock/open-dataset.ts`); one that fails says why in the bar, and one that lands
-	 * moves the focus from the Refresh that went to the tables' segment. The newer versions are asked for by
+	 * What a dataset's page says at its foot, in the shell's status bar (`#lib/shell/status-bar.svelte.ts`): that nothing
+	 * describes the dataset, where nothing does and no Schema panel shown says so; how many tables the page reads and when
+	 * they were last written (every panel reads each table at the version the page opened at, `#lib/api/reading.ts`); and,
+	 * when a table has moved on past it, that a newer version exists, or, when a read met a version cleanup removed, that it
+	 * is gone, with Refresh. How long a load took is said by the panel it was for, where it was slow (`PanelFrame.svelte`).
+	 * Refresh reads the dataset's facts again (each table at its latest version, `GET /api/datasets/{id}`), which remounts
+	 * the dock on them (`routes/datasets/[id]/+layout.svelte`), so every panel reads the newer versions together, as the
+	 * reader left it (`#lib/plain/plain.svelte.ts`, `#lib/dock/open-dataset.ts`); one that fails says why in the bar, and
+	 * one that lands moves the focus from the Refresh that went to the tables' segment. The newer versions are asked for by
 	 * `NewerVersions` while the page is visible. A page read as of an older version (`./as-of.ts`) says so in their place,
 	 * with the way back to the latest, which is what Refresh does there: it is never told that a newer one exists, since
-	 * that is why it was opened. Renders nothing in place: its segments are the bar's, drawn by the shell
-	 * from the values handed over (`#lib/shell/shown.svelte.ts`).
+	 * that is why it was opened. Renders nothing in place: its segments are the bar's, drawn by the shell from the values
+	 * handed over (`#lib/shell/shown.svelte.ts`).
 	 */
 	import { tick } from 'svelte';
 	import { Button } from '@ui-kit/core/button';
@@ -24,12 +25,9 @@
 	import DescriptionStatus from '#lib/describe/DescriptionStatus.svelte';
 	import { readingOf } from '#lib/api/reading.ts';
 	import { versionGone, type GoneVersion } from '#lib/api/version-gone.svelte.ts';
-	import { NewerVersions, type LatestTables } from './newer-versions.svelte.ts';
+	import { dockRail } from './dock-rail.svelte.ts';
+	import { NewerVersions, type Checked, type LatestTables } from './newer-versions.svelte.ts';
 	import { pageRefresh } from './page-refresh.svelte.ts';
-	import { readLog } from '#lib/api/read-log.svelte.ts';
-	import { lastRead, listReads, type Listed } from '#lib/read-list/list.ts';
-	import { dockControl } from './dock-control.svelte.ts';
-	import { readTime } from './panel-footer.ts';
 	import { asOfText, goneText, newerTables, newerText, tablesText } from './status.ts';
 	import TablesAndVersions from './TablesAndVersions.svelte';
 
@@ -105,35 +103,30 @@
 	/** What the bar draws, as plain values. */
 	interface Said {
 		facts: DatasetFacts;
+		/** Whether the Schema panel says what describes the dataset; so it is until the page's panels are known. */
+		described: boolean;
 		latest: LatestTables | null;
 		/** A version the page reads at that cleanup removed, as a read of the page met it. */
 		gone: GoneVersion | null;
 		refreshing: boolean;
-		/** Whether the check of newer versions is in flight. */
+		/** Whether the check of newer versions is in flight, and what the last one came to. */
 		checking: boolean;
+		checked: Checked | null;
 		failure: string | null;
-		/** The last read that ended, once the page has stopped reading. */
-		read: Listed | null;
 	}
 
-	/** The last read, told once the reads around it have ended, so the bar does not flicker through a page's opening. */
-	let settled = $state.raw<Listed | null>(null);
-	$effect(() => {
-		const reads = readLog.reads.filter((r) => r.dataset === null || r.dataset === dataset);
-		if (reads.some((r) => r.state === 'running')) return;
-		const timer = setTimeout(() => (settled = lastRead(listReads(reads))), 250);
-		return () => clearTimeout(timer);
-	});
+	const shown = $derived(dockRail.current?.shown ?? []);
 
 	$effect(() =>
 		statusBar.show(owner, bar, {
 			facts,
+			described: shown.length === 0 || shown.includes('schema'),
 			latest: versions.latest,
 			gone: versionGone.of(dataset, readingOf(facts)),
 			refreshing: pageRefresh.refreshing,
 			checking: versions.checking,
+			checked: versions.checked,
 			failure,
-			read: settled,
 		} satisfies Said),
 	);
 </script>
@@ -144,6 +137,7 @@
 			facts={said.facts}
 			latest={said.latest}
 			checking={said.checking}
+			checked={said.checked}
 			oncheck={() => void versions.checkNow()}
 			onclose={close}
 		/>
@@ -151,7 +145,7 @@
 	{@const asOf = said.facts.as_of}
 	{@const newer = newerTables(said.facts.tables, said.latest ?? {})}
 	{@const count = tablesText(said.facts)}
-	<DescriptionStatus facts={said.facts} />
+	<DescriptionStatus facts={said.facts} told={said.described} />
 	<StatusSegment
 		detail={tableList}
 		wide
@@ -205,27 +199,5 @@
 				onclick={() => void refresh()}>{said.refreshing ? 'Refreshing…' : 'Refresh'}</Button
 			>
 		</StatusSegment>
-	{/if}
-	{#if said.read}
-		{@const last = said.read}
-		{@const took = readTime(last.ms ?? 0)}
-		{@const cut = last.cut.length > 0}
-		<!-- Shown to the eye alone as it changes: the bar's region is polite, and every read said aloud would talk over the
-		     reader. Its name says the whole when it is reached. -->
-		<span class="ml-auto flex h-full" aria-live="off">
-			<StatusSegment
-				tone={last.state === 'failed' ? 'destructive' : cut ? 'warning' : null}
-				segment="reads"
-				label="Last loaded: {last.door.name}, {last.state === 'failed' ? 'failed' : took}{cut
-					? ', cut by a bound'
-					: ''}. Open Load times"
-				onpress={() => dockControl.focus('reads')}
-			>
-				<span class="text-foreground">{last.door.name}</span>
-				<span class="tabular-nums"
-					>{last.state === 'failed' ? 'failed' : took}{cut ? ', cut' : ''}</span
-				>
-			</StatusSegment>
-		</span>
 	{/if}
 {/snippet}

@@ -33,8 +33,8 @@ function oklchToRgb(l: number, c: number, h: number): Rgb {
  * the grey of the points past the ranked hues (`other`), and the grey of the clustering's noise. One place, read by the
  * WebGPU scatter (which takes bytes, not CSS) and by the legend, so a swatch and its points cannot disagree.
  *
- * On the dark `--background` each is a graphic that must clear WCAG 2.2 1.4.11's 3:1, by the sRGB relative-luminance
- * formula (`atlas-colors.test.ts`): `other` 4.16:1, `noise` 3.81:1. None is decorative: a click on any point, a noise point included, opens its row, so each
+ * On the panel's dark ground (`--card`) each is a graphic that must clear WCAG 2.2 1.4.11's 3:1, by the sRGB
+ * relative-luminance formula (`atlas-colors.test.ts`). None is decorative: a click on any point, a noise point included, opens its row, so each
  * is drawn as solid as any other point (`NOISE_ALPHA`), and the noise is told apart by being grey, not by fading. Where
  * so many points share the view that they overlap, all are drawn fainter alike (`atlas-look.ts`).
  */
@@ -49,9 +49,9 @@ export const NOISE_ALPHA = 255;
 /**
  * The opacity, out of 255, the scatter draws a dimmed point at (one outside the search's hits, or outside the map's
  * selection) unless the reader moves the slider. Dimmed points are context, so they are drawn lighter than the rest,
- * but they stay points a reader can make out and click: at 112 the faintest hue lands at 1.5:1 on the dark
- * background and 1.26:1 on the light one (whose opaque hues reach 1.73:1 at the least), measured 2026-11-16 by the
- * sRGB relative-luminance formula. At the 8 it replaced they landed at 1.02:1, invisible.
+ * but they stay points a reader can make out and click: at 112 the faintest hue lands at 1.78:1 on the panel's dark
+ * ground (`--card`) and 1.68:1 on its light one, whose opaque hues reach 3.59:1 at the least (measured 2026-12-23 by the
+ * sRGB relative-luminance formula). At 8 they land at 1.03:1, invisible.
  */
 export const DIM_ALPHA = 112;
 

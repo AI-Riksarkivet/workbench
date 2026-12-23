@@ -45,11 +45,13 @@
 	import { Button } from '@ui-kit/core';
 	import * as Empty from '@ui-kit/core/empty';
 	import * as Collapsible from '@ui-kit/core/collapsible';
+	import { Spinner } from '@ui-kit/core/spinner';
 	import { panesFor, shownTab } from '#lib/explore/pane-capabilities.ts';
 	import DiarizationTimeline from '#lib/explore/components/diarization-timeline.svelte';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
-	import { mayPass, statusOf } from '#lib/failure.ts';
+	import { failureText, mayPass, refusesRequest, statusOf } from '#lib/failure.ts';
+	import SlowLoad from '#lib/dock/SlowLoad.svelte';
 	import VersionGoneNote from '#lib/dock/VersionGoneNote.svelte';
 	import ImageStage, {
 		type ImageStageContext,
@@ -183,6 +185,23 @@
 			(shownLink?.url === null && shownLink.gone === true),
 	);
 
+	/** Why a document's pages could not be listed: its one page shown then stands for all of them. */
+	const pagesFailure = $derived(
+		mediaKind === 'image' && !gone && !chunksRead?.current ? (chunksRead?.error ?? null) : null,
+	);
+	/** How long the slowest of the item's own reads took, once none is still out. */
+	const loadMs = $derived.by((): number | null => {
+		const reads = [chunksRead, turnsRead, docRead].filter((read) => read !== null);
+		return reads.some((read) => read.loading)
+			? null
+			: Math.max(...reads.map((read) => read.ms ?? 0), 0);
+	});
+	/** Whether the stage has not drawn the picture last asked for yet. */
+	let undrawn = $derived.by((): boolean => {
+		void [frame?.url, mediaSrc];
+		return true;
+	});
+
 	// A picture that did not load is that picture's, so a new one clears it. No WebGPU is said by the stage itself,
 	// which stays in the page beside its Try again, so a device that comes draws it.
 	let pictureFailure = $derived.by((): string | null => {
@@ -204,7 +223,6 @@
 		if (panes.speakers) void turnsRead?.refresh();
 	}
 
-	const reason = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 	// What the synced views could not read, in the reader's words: the parts feed the scrubber's segments and the
 	// transcript, the turns the Speakers tab. A read the dataset does not use is no failure of this item.
 	const viewsFailure = $derived.by((): { what: string; detail: string; status: number } | null => {
@@ -222,7 +240,7 @@
 		const statuses = failed.map((err) => statusOf(err) ?? 0);
 		return {
 			what: `This item's ${views} could not be loaded.`,
-			detail: failed.map(reason).join('; '),
+			detail: failed.map(failureText).join('; '),
 			// They are read again together, which is worth offering while either may pass.
 			status: statuses.find(mayPass) ?? statuses[0]!,
 		};
@@ -512,7 +530,9 @@
 		const t = view.time(h);
 		if (t) rows.push(['Time', `${fmtTime(t.start)} → ${fmtTime(t.end)}`]);
 		const dur = view.duration(h);
-		if (dur != null) rows.push(['Length', fmtTime(dur)]);
+		// One whose time runs from the start to the end says its length by it.
+		if (dur != null && !(t?.start === 0 && fmtTime(t.end) === fmtTime(dur)))
+			rows.push(['Length', fmtTime(dur)]);
 		for (const m of view.metadata(h)) rows.push([m.label, m.value]);
 		return rows;
 	});
@@ -633,6 +653,18 @@
 	</Button>
 {/snippet}
 
+{#snippet waiting(what: string)}
+	<!-- Once a second has gone by: a quick load has nothing to say. -->
+	<div class="late absolute top-2 left-2 z-10">
+		<Spinner
+			showLabel
+			size="sm"
+			label="Loading the {what}…"
+			class="over-canvas gap-1 px-2 py-1 text-xs"
+		/>
+	</div>
+{/snippet}
+
 {#snippet failure(what: string, detail: string, status = 0)}
 	<div class="flex h-full min-h-0 items-center justify-center overflow-auto">
 		<LoadFailure {what} {detail} {status} onretry={retryAll} />
@@ -663,7 +695,7 @@
 		{onkeydown}
 	>
 		<!-- One line: the title, and where in it the reader is, so the picture keeps the height. -->
-		<header class="border-border flex shrink-0 items-center gap-2 border-b py-0.5 pr-1 pl-3">
+		<header class="flex shrink-0 items-center gap-2 py-0.5 pr-1 pl-3">
 			<div class="flex min-w-0 flex-1 items-baseline gap-2">
 				<h2
 					class="min-w-0 truncate text-sm leading-5 font-medium"
@@ -672,7 +704,15 @@
 				>
 					{title}
 				</h2>
-				{#if position}
+				{#if pagesFailure !== null}
+					<p
+						class="text-destructive shrink-0 text-xs leading-4"
+						role="alert"
+						title={failureText(pagesFailure)}
+					>
+						The pages could not be listed
+					</p>
+				{:else if position}
 					<p
 						class="text-muted-foreground shrink-0 text-xs leading-4 whitespace-nowrap tabular-nums"
 						data-testid="viewer-position"
@@ -680,7 +720,16 @@
 						{position}
 					</p>
 				{/if}
+				<SlowLoad ms={loadMs} />
 			</div>
+			{#if pagesFailure !== null && !refusesRequest(statusOf(pagesFailure) ?? 0)}
+				<Button
+					variant="ghost"
+					size="xs"
+					title="List the pages again"
+					onclick={() => void chunksRead?.refresh()}>Try again</Button
+				>
+			{/if}
 			{#if pageCount > 1}
 				<nav class="flex shrink-0 items-center" aria-label="Pages">
 					<Button
@@ -726,23 +775,19 @@
 				<div class="media bg-muted/40 relative min-h-48 flex-1" data-testid="viewer-media">
 					{#if pictureFailure !== null}
 						{@render failure("This item's media could not be loaded.", pictureFailure)}
-					{:else if frame?.url}
-						<ImageStage
-							url={frame.url}
-							label={pictureLabel}
-							keyboard
-							fitPadding={12}
-							refusalNote="Pages are drawn with WebGPU. The metadata and the search work without it."
-							onerror={onStageError}
-						/>
 					{:else}
-						<div
-							class="flex h-full items-center justify-center"
-							role="status"
-							aria-label="Loading the image"
-						>
-							<div class="bg-muted aspect-[3/4] h-3/4 max-h-96 animate-pulse rounded-md"></div>
-						</div>
+						{#if frame?.url}
+							<ImageStage
+								url={frame.url}
+								label={pictureLabel}
+								keyboard
+								fitPadding={12}
+								refusalNote="Pages are drawn with WebGPU. The metadata and the search work without it."
+								bind:loading={undrawn}
+								onerror={onStageError}
+							/>
+						{/if}
+						{#if !frame?.url || undrawn}{@render waiting('page')}{/if}
 					{/if}
 				</div>
 			{:else if plays}
@@ -784,11 +829,13 @@
 									fitPadding={4}
 									reserveControls={false}
 									refusalNote="The video's frames are drawn with WebGPU. Its sound and transcript work without it."
+									bind:loading={undrawn}
 									onready={onVideoStage}
 									onerror={onStageError}
 								/>
 							{/key}
 						{/if}
+						{#if undrawn && mediaError === null}{@render waiting('video')}{/if}
 						{#if isFullscreen && shown === 'transcript'}
 							<div
 								class="bg-card/85 text-card-foreground absolute inset-x-0 bottom-4 mx-auto w-[min(92%,60rem)] rounded-xl px-6 py-3 shadow-lg backdrop-blur"
@@ -838,11 +885,11 @@
 
 			{#if plays && linkFailure === null && !gone}
 				{#if mediaError}
-					<div class="media-error border-border shrink-0 border-t">
+					<div class="media-error shrink-0">
 						{@render failure("This item's media could not be played.", mediaError)}
 					</div>
 				{/if}
-				<div class="strip-row border-border shrink-0 border-t px-2 pt-1">
+				<div class="strip-row shrink-0 px-2 pt-1">
 					<TimeStrip
 						bind:this={strip}
 						{duration}
@@ -899,7 +946,7 @@
 			{#if synced && !gone}
 				<section
 					class={[
-						'views border-border flex flex-col border-t',
+						'views border-border flex flex-col',
 						folded ? 'shrink-0' : ['min-h-32', mediaKind === 'video' ? 'flex-[2]' : 'flex-1'],
 					]}
 					aria-label="Synced views"
@@ -909,6 +956,7 @@
 						<Button
 							variant="ghost"
 							size="icon-xs"
+							class="aria-expanded:bg-transparent aria-expanded:hover:bg-muted"
 							aria-label={folded ? 'Show the synced views' : 'Fold the synced views away'}
 							aria-expanded={!folded}
 							title={folded
@@ -970,13 +1018,7 @@
 										{noun}
 									/>
 								</div>
-								<TranscriptView
-									{lines}
-									{currentTime}
-									onseek={seekTo}
-									{terms}
-									class="border-border flex-1 border-t"
-								/>
+								<TranscriptView {lines} {currentTime} onseek={seekTo} {terms} class="flex-1" />
 							{:else}
 								<p class="text-muted-foreground p-3 text-xs">No speaker turns for this {noun}.</p>
 							{/if}
@@ -998,7 +1040,7 @@
 		</div>
 
 		{#if metaRows.length && !isFullscreen}
-			<Collapsible.Root bind:open={showMeta} class="meta border-border shrink-0 border-t text-xs">
+			<Collapsible.Root bind:open={showMeta} class="meta shrink-0 text-xs">
 				<Collapsible.Trigger
 					class="text-muted-foreground hover:bg-muted/60 focus-visible:ring-ring/50 flex w-full items-center gap-1.5 px-3 py-1.5 transition-colors outline-none focus-visible:ring-3 focus-visible:ring-inset"
 				>
@@ -1006,12 +1048,11 @@
 						class={['size-3.5 transition-transform', showMeta && 'rotate-90']}
 						aria-hidden="true"
 					/>
-					<span class="font-medium">Metadata</span>
-					<span class="ml-auto text-[0.7rem]">{metaRows.length} fields</span>
+					Details
 				</Collapsible.Trigger>
 				<Collapsible.Content>
 					<dl
-						class="border-border grid max-h-40 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 overflow-y-auto border-t px-3 py-2"
+						class="grid max-h-40 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 overflow-y-auto px-3 pt-1 pb-2"
 					>
 						{#each metaRows as [label, value] (label)}
 							<dt class="text-muted-foreground">{label}</dt>
@@ -1025,6 +1066,14 @@
 {/if}
 
 <style>
+	.late {
+		animation: late 1ms 1s backwards;
+	}
+	@keyframes late {
+		from {
+			opacity: 0;
+		}
+	}
 	/* The body's parts are in reading order: the media, the strip and the transport, then the synced views. In a tall
 	   panel the body is no box of its own and they sit down the viewer's column in that order. */
 	.body {
@@ -1060,7 +1109,6 @@
 		.beside > .views {
 			grid-area: views;
 			min-height: 0;
-			border-top-width: 0;
 			border-left-width: 1px;
 		}
 		.body.beside.folded {

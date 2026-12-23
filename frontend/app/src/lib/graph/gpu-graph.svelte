@@ -55,6 +55,7 @@
 		EDGE,
 		edgeShares,
 		edgeWidths,
+		litShare,
 		lookOf,
 		namedAtRest,
 		NODE,
@@ -233,6 +234,7 @@
 	const shares = $derived(edgeShares(laid.edges, laid.x, laid.y));
 	const plain = $derived(namedAtRest(shares));
 
+	const litCount = $derived(look.edges.reduce((sum, as) => sum + (as === EDGE.lit ? 1 : 0), 0));
 	/** The edges in the order they are drawn: the lit ones last, so nothing at rest crosses them. */
 	const drawnEdges = $derived.by((): number[] => {
 		const all = Array.from(look.edges, (_, e) => e);
@@ -403,8 +405,8 @@
 			dimmed: DIMMED,
 			heads: headed() ? 1 : 0,
 			edge: colour('--muted-foreground', '#888888', EDGE_ALPHA),
-			lit: colour('--primary', '#6a7fd4'),
-			page: colour('--background', '#000000'),
+			lit: colour('--primary', '#6a7fd4', litShare(litCount)),
+			page: colour('--card', '#000000'),
 			ink: colour('--foreground', '#dddddd'),
 		});
 		const wrote = writeGraph(writing, {
@@ -423,7 +425,7 @@
 		const under = wrote.relations.length;
 
 		let calls = 0;
-		canvas.render(themeRgba('--background', '#000000'), (pass) => {
+		canvas.render(themeRgba('--card', '#000000'), (pass) => {
 			calls += graph.drawEdges(pass);
 			writing.draw(pass, 0, under);
 			calls += graph.drawNodes(pass);
@@ -453,7 +455,7 @@
 				boxes: wrote.names.map(({ x, y, width: w, height: h }) => [x - w / 2, y - h / 2, w, h]),
 				relations: wrote.relations,
 				dimmed: look.nodes.reduce((sum, v) => sum + (v === NODE.dimmed ? 1 : 0), 0),
-				lit: look.edges.reduce((sum, v) => sum + (v === EDGE.lit ? 1 : 0), 0),
+				lit: litCount,
 				zoom: camera.zoom.scale,
 				places: Array.from(at.x, (x, i) => [camera.left(x), camera.top(at.y[i]!)]),
 			},
@@ -898,7 +900,7 @@
 {/if}
 {#if gpuError}
 	<div
-		class="bg-background absolute inset-0 z-30 grid place-items-center p-6 text-center text-sm"
+		class="bg-card absolute inset-0 z-30 grid place-items-center p-6 text-center text-sm"
 		role="alert"
 	>
 		<div class="flex flex-col items-center gap-2">

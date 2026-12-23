@@ -14,8 +14,7 @@
  * columns. A dataset may have several views; the one marked default opens when the dataset is opened with
  * no link that says otherwise.
  *
- * Sign-out does not clear it, unlike the activity log (`activity.forget()`): a layout is a preference
- * of the person who signs in on this browser again, while the activity log records what they did.
+ * Sign-out does not clear it: a layout is a preference of the person who signs in on this browser again.
  *
  * Every access is guarded: where storage is refused (a private window, blocked site data, a full
  * quota) the document lives in memory for the page's life, and `persistent` says so.

@@ -74,8 +74,8 @@ describe('the sidebar on a page of its own', () => {
 		const nav = appSidebar(link, here('/datasets'), {
 			recents: {
 				datasets: [
-					{ id: 'lake~acme$maps', name: 'acme$maps' },
-					{ id: 'scans~', name: 'scans' },
+					{ id: 'lake~acme$maps', name: 'Maps' },
+					{ id: 'scans~', name: 'Scans' },
 				],
 				projects: [],
 			},
@@ -83,8 +83,9 @@ describe('the sidebar on a page of its own', () => {
 		expect(nav.rows).toBeNull();
 		expect(nav.switcher?.chosen).toBeNull();
 		expect(nav.switcher?.recents.map((p) => [p.name, p.detail, p.title, p.href])).toEqual([
-			['acme$maps', 'lake', 'lake~acme$maps', '/datasets/lake~acme%24maps?project=p1'],
-			['scans', 'scans', 'scans~', '/datasets/scans~?project=p1'],
+			['Maps', 'lake', 'lake~acme$maps', '/datasets/lake~acme%24maps?project=p1'],
+			// A source's root is called by its source, which is then not said beside it again.
+			['Scans', undefined, 'scans~', '/datasets/scans~?project=p1'],
 		]);
 		expect(nav.switcher?.all).toEqual({ title: 'All datasets', href: '/datasets?project=p1' });
 		expect(appSidebar(link, here('/elsewhere')).switcher).toBeNull();
@@ -98,10 +99,19 @@ describe('the sidebar inside a dataset', () => {
 
 	it('names the dataset in the switcher, its id the tooltip', () => {
 		expect(appSidebar(link, at, { dataset: dataset() }).switcher?.chosen).toEqual({
-			name: 'acme$letters',
+			name: 'Letters',
 			detail: 'lake',
 			title: 'lake~acme$letters',
 		});
+	});
+
+	it('tells the open dataset from another opened lately that has its name, by the namespace above each', () => {
+		const { switcher } = appSidebar(link, at, {
+			dataset: dataset(),
+			recents: { datasets: [{ id: 'lake~old$letters', name: 'Letters' }], projects: [] },
+		});
+		expect(switcher?.chosen).toMatchObject({ name: 'Letters', detail: 'Acme' });
+		expect(switcher?.recents).toMatchObject([{ name: 'Letters', detail: 'Old' }]);
 	});
 
 	it('lists its panels under what they are of, each one brought in front by its link and by a click, those in front marked quietly', () => {

@@ -234,6 +234,10 @@ export class CodeEditor {
 			Prec.highest(
 				EditorView.domEventHandlers({
 					keydown: (event, view) => pressed(event, names) && startCompletion(view),
+					// The library puts an open list away; one on its way would open over what is used next.
+					blur: (_event, view) => {
+						if (completionStatus(view.state) === 'pending') closeCompletion(view);
+					},
 				}),
 			),
 			// Before the list's own Enter, which would take what is written already and make no new line.

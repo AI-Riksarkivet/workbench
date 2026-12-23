@@ -37,7 +37,7 @@
 		{/each}
 	{:else}
 		{#each { length: 8 }, i (i)}
-			<div class="border-border flex gap-3 border-b px-3 py-3">
+			<div class="flex gap-3 px-3 py-2.5">
 				<Skeleton class="h-[60px] w-[88px] shrink-0 rounded-sm" />
 				<div class="flex flex-1 flex-col gap-2 pt-1">
 					<Skeleton class="h-3.5" style="width:{30 + ((i * 13) % 25)}%" />

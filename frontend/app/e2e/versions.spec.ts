@@ -13,13 +13,18 @@ const documents = (page: Page) =>
 	page.getByRole('list', { name: 'Documents' }).getByRole('listitem');
 const letter = (page: Page) => documents(page).filter({ hasText: 'A letter written since' });
 
-/** Have the letters' documents written once more, their fourth version, which holds a fourth letter. */
-async function writeOnce(page: Page, sub: string): Promise<void> {
+/** Have a dataset's documents written once more: the letters' fourth version, which holds a fourth letter. */
+async function writeOnce(
+	page: Page,
+	sub: string,
+	dataset = 'lake~acme$letters',
+	version = '4',
+): Promise<void> {
 	const wrote = new URLSearchParams({
 		sub,
-		dataset: 'lake~acme$letters',
+		dataset,
 		table: 'documents',
-		version: '4',
+		version,
 	});
 	await page.request.post(`${EDGE}/api/viewer/__write?${wrote}`);
 }
@@ -187,11 +192,14 @@ test('a check for newer versions asks nothing again about who may describe the d
 	page.on('request', (req) => {
 		if (/\/descriptors\/[^/]+$/.test(new URL(req.url()).pathname)) asked.push(req.url());
 	});
-	await page.goto(LETTERS);
-	await expect(documents(page)).toHaveCount(3);
-	await expect.poll(() => asked.length).toBe(1);
-	await writeOnce(page, who.sub);
+	// Not described, and no Schema panel beside its rows to say so: the bar does, and offers it to who may.
+	await page.goto('/datasets/lake~acme%24films');
+	await page.getByRole('button', { name: 'Close Schema' }).click();
+	await expect(bar(page).getByRole('button', { name: 'Describe', exact: true })).toBeVisible();
+	const before = asked.length;
+	expect(before).toBeGreaterThan(0);
+	await writeOnce(page, who.sub, 'lake~acme$films', '9');
 	await page.clock.runFor(6_000);
 	await expect(bar(page)).toContainText('newer version');
-	expect(asked).toHaveLength(1);
+	expect(asked).toHaveLength(before);
 });

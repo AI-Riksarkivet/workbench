@@ -94,9 +94,13 @@ const edgesOf = (graph: Graph, { parameters }: AskedQuery): Edge[] =>
 			: true,
 	);
 
+/** Whether a query returns what it names itself after `opens`: `RETURN a` or `RETURN a.name, r`, and not `RETURN a.name` or
+ *  `RETURN count(a)`. */
+const returns = (opens: string, { text }: AskedQuery): boolean =>
+	new RegExp(String.raw`${opens}(\w+):[^]*\bRETURN ([^]*, )?\1\b(?![.(])`).test(text);
+
 function cypherRows(graph: Graph, asked: AskedQuery): Answer {
-	// `RETURN a` or `RETURN a.name, r`, and not `RETURN a.name` or `RETURN count(a)`.
-	if (/[([](\w+):[^]*\bRETURN ([^]*, )?\1\b(?![.(])/.test(asked.text))
+	if (returns('[([]', asked))
 		return answered(
 			[
 				column('a.entity_id', 'text', 'nodes'),
@@ -130,13 +134,16 @@ function cypherRows(graph: Graph, asked: AskedQuery): Answer {
 	);
 }
 
-/** What the answer draws: the nodes its relationships join, and the two passages one that asks where they are found names. */
+/** What the answer draws: the nodes its relationships join, and the two passages one that asks where they are found names,
+ *  whose relationship is none between the nodes drawn. */
 export function askedDrawing(graph: Graph, asked: AskedQuery): Uint8Array {
 	const edges = edgesOf(graph, asked);
 	const named = new Set(edges.flatMap(({ source, target }) => [source, target]));
+	const found = asked.text.includes(':MENTIONS');
 	return drawnAnswer(
 		{ entities: graph.entities.filter(({ id }) => named.has(id)), edges },
-		asked.text.includes(':MENTIONS') ? ['Chunk:letter-001/1', 'Chunk:letter-002/2'] : [],
+		found || !returns(String.raw`\[`, asked),
+		found ? ['Chunk:letter-001/1', 'Chunk:letter-002/2'] : [],
 	);
 }
 

@@ -14,9 +14,14 @@ import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 import { graphExplorer } from '#lib/graph/graph-explorer.svelte.ts';
 import { graphGate } from '#lib/explore/pane-capabilities.ts';
 import { readDockLink, type DockLink } from './link.ts';
+import { counted } from './panel-footer.ts';
 
 type LinkedView = ThumbView &
-	Parameters<typeof graphGate>[0] & { id: string; hasMode(mode: SearchMode): boolean };
+	Parameters<typeof graphGate>[0] & {
+		id: string;
+		readonly keyFields: readonly string[];
+		hasMode(mode: SearchMode): boolean;
+	};
 
 /** What a stamped dataset's link says, with what of it the dataset cannot use left out and said. Pure. */
 export function linkFor(
@@ -24,9 +29,18 @@ export function linkFor(
 	params: Pick<URLSearchParams, 'get' | 'getAll' | 'has'>,
 ): DockLink {
 	const read = readDockLink(params);
+	const fields = view.keyFields.length;
+	const misnamed = read.row !== null && read.row.length !== fields;
 	// A node of the graph is one of the graph the description states: none is, where it states none or it is not built.
 	const graph = read.entity === null ? null : graphGate(view);
-	const link = graph === null ? read : { ...read, entity: null, entityProblem: graph };
+	const link: DockLink = {
+		...read,
+		...(misnamed && {
+			row: null,
+			rowProblem: `it names it by ${counted(read.row?.length ?? 0, 'value')}, where an item of this dataset is named by ${fields}`,
+		}),
+		...(graph !== null && { entity: null, entityProblem: graph }),
+	};
 	// Pictures on the map are for a dataset that declares them; a link asking for them elsewhere says it was not used.
 	const pictures = thumbSource(view);
 	const picturesProblem =

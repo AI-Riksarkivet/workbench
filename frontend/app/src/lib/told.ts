@@ -8,3 +8,11 @@ export function told(done: string, subject: string | number): string {
 		? `${done}: ${subject} item${subject === 1 ? '' : 's'}.`
 		: `${done}: ${subject}.`;
 }
+
+/** What a send of `sent` items to a project did, and nothing it did not: `already` of them were there. */
+export function toldSent(sent: number, already: number): string {
+	const items = `Sent ${sent} item${sent === 1 ? '' : 's'}`;
+	return already === 0
+		? `${items}.`
+		: `${items}: ${sent - already} new, ${already} already in the project.`;
+}

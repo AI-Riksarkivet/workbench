@@ -32,13 +32,14 @@
 	import { observeSize } from '#lib/element-size.ts';
 	import DownloadCsv from '#lib/dock/DownloadCsv.svelte';
 	import FitItem from '#lib/dock/FitItem.svelte';
+	import { FitState } from '#lib/dock/fit.svelte.ts';
 	import FitTip from '#lib/dock/FitTip.svelte';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
 	import PanelHelp from '#lib/dock/PanelHelp.svelte';
-	import type { FooterFields } from '#lib/dock/panel-footer.ts';
+	import { bothCuts, type FooterFields } from '#lib/dock/panel-footer.ts';
 	import type { DockViews } from '#lib/dock/views.svelte.ts';
 	import { download } from '#lib/csv.ts';
-	import { drawnWords } from '#lib/graph/graph-words.ts';
+	import { drawnWords, unshownCut } from '#lib/graph/graph-words.ts';
 	import { afterClosing } from '#lib/query/after-closing.ts';
 	import { drawnFooter, rowsFooter } from '#lib/query/answer-words.ts';
 	import { answers } from '#lib/query/drawing.svelte.ts';
@@ -66,6 +67,7 @@
 	};
 
 	const id = $props.id();
+	const fit = new FitState();
 	let editor = $state<ReturnType<typeof QueryEditor> | null>(null);
 	let values = $state<ReturnType<typeof Parameters> | null>(null);
 	let runButton = $state<HTMLElement | null>(null);
@@ -95,6 +97,10 @@
 
 	/** The value the reader was asked for as they ran a query that waits for it. */
 	let wanting = $state<string | null>(null);
+	/** That value while it is the one missing, and the id of what says so. */
+	const lacks = $derived(
+		wanting !== null && q.lacking?.name === wanting ? { name: wanting, says: `lacks-${id}` } : null,
+	);
 	/** Run what is written; where it waits for a value, that value's field takes the focus instead. */
 	function run(): void {
 		wanting = q.running === null ? (q.lacking?.name ?? null) : null;
@@ -174,8 +180,13 @@
 		if (!drawn) return { ...rowsFooter(page), ms: answered.ms, settling };
 		const { answer, steps, ms } = q.drawing;
 		if (answer === null) return { shown: null };
-		const shown = drawnWords(steps.shown.nodes.length, steps.relationships);
-		return { ...drawnFooter(answer, page, shown), ms: answered.ms + ms, settling };
+		const said = drawnFooter(
+			answer,
+			page,
+			drawnWords(steps.shown.nodes.length, steps.relationships),
+		);
+		const cut = bothCuts(said.cut, unshownCut(steps.unshown));
+		return { ...said, cut, ms: answered.ms + ms, settling };
 	});
 </script>
 
@@ -216,6 +227,13 @@
 	</GatedAction>
 {/snippet}
 
+{#snippet either()}
+	<div class="flex items-center gap-0.5" role="group" aria-label="Show the answer as">
+		{@render as(false, 'Table', 'The answer’s rows', null)}
+		{@render as(true, 'Graph', 'The graph the answer names', q.undrawable)}
+	</div>
+{/snippet}
+
 {#snippet modes()}
 	<FitItem id="query-examples" steps="icon:2">
 		<DropdownMenu.Root>
@@ -240,7 +258,7 @@
 						onSelect={() => examples.choose(() => editor?.write(text))}
 					>
 						{title}
-						{#if about}<span class="text-muted-foreground text-[11px]">{about}</span>{/if}
+						{#if about}<span class="text-muted-foreground">{about}</span>{/if}
 					</DropdownMenu.Item>
 				{/each}
 			</DropdownMenu.Content>
@@ -253,12 +271,7 @@
 		<PastQueries ontake={take} onrun={runAgain} />
 	</FitItem>
 	{#if q.language === 'cypher'}
-		<FitItem id="query-shown" steps="icon:1">
-			<div class="flex items-center gap-0.5" role="group" aria-label="Show the answer as">
-				{@render as(false, 'Table', 'The answer’s rows', null)}
-				{@render as(true, 'Graph', 'The graph the answer names', q.undrawable)}
-			</div>
-		</FitItem>
+		<FitItem id="query-shown" steps="icon:1,more:4">{@render either()}</FitItem>
 	{/if}
 	<FitItem id="query-names" steps="icon:1">
 		<FitTip tip={NAMES[q.language].all}>
@@ -300,6 +313,7 @@
 {/snippet}
 
 {#snippet more()}
+	{#if fit.stage('query-shown') >= 2}<div class="px-1 py-1">{@render either()}</div>{/if}
 	<DownloadCsv count={page?.rows.length ?? 0} file={csv} />
 	<PanelHelp
 		title="How to ask a query"
@@ -347,31 +361,38 @@
 {/snippet}
 
 {#snippet action()}
-	<Button variant="secondary" size="xs" onclick={() => q.drawing.showRows()}>
-		<List /><span data-fit-long>List its rows</span><span data-fit-short>Rows</span>
+	<Button
+		variant="ghost"
+		size="xs"
+		aria-label="List the answer’s rows"
+		onclick={() => q.drawing.showRows()}
+	>
+		<List /><span data-fit-long>List the answer’s rows</span><span data-fit-short>Rows</span>
 	</Button>
 {/snippet}
 
 <PanelFrame
+	{fit}
 	name="Query"
 	{scope}
 	{modes}
 	{more}
 	{footer}
 	controls={paged ? controls : undefined}
-	action={drawn && q.drawing.answer !== null ? action : undefined}
+	action={drawn && q.drawing.answer !== null && !q.drawing.rowsShown ? action : undefined}
 >
 	<div class="flex h-full min-h-0" {@attach observeSize((w) => (width = w))}>
 		<div class="flex min-w-0 flex-1 flex-col">
-			<div class="border-border shrink-0 border-b" {@attach runKey}>
+			<!-- What is written stands on a ground of its own, which tells it from the answer under it without a line. -->
+			<div class="shrink-0" {@attach runKey}>
 				<CodeBlock.Root
-					class="has-[.cm-content:focus-visible]:inset-ring-primary rounded-none has-[.cm-content:focus-visible]:inset-ring-2"
+					class="has-[.cm-content:focus-visible]:inset-ring-primary rounded-none has-[.cm-content:focus-visible]:inset-ring"
 				>
 					<QueryEditor bind:this={editor} {q} {refused} describedby="bounds-{id}" />
 					{#if q.waits.length > 0}
-						<Parameters bind:this={values} {q} refused={wanting} onrun={run} />
+						<Parameters bind:this={values} {q} refused={lacks} onrun={run} />
 					{/if}
-					<CodeBlock.Footer class="border-border h-10 border-t py-1.5">
+					<CodeBlock.Footer class="h-10 py-1.5">
 						<Button
 							bind:ref={runButton}
 							size="xs"
@@ -398,14 +419,20 @@
 						{:else}
 							<Kbd>{keyText(QUERY_KEYS.run)}</Kbd>
 						{/if}
+						{#if lacks !== null}
+							<!-- Beside Run, which it must not move: a press on Run gives a name typed whole, and so takes this away. -->
+							<span id={lacks.says} class="text-destructive-ink truncate" role="alert"
+								>Give ${lacks.name} a value first.</span
+							>
+						{/if}
 						<span id="bounds-{id}" class="ml-auto truncate"
-							>Read-only · {QUERY_SECONDS} s · {QUERY_ROWS.toLocaleString()} rows</span
+							>Read-only · at most {QUERY_SECONDS} s and {QUERY_ROWS.toLocaleString()} rows</span
 						>
 						<CodeBlock.CopyButton value={q.text} label="the query" />
 					</CodeBlock.Footer>
 				</CodeBlock.Root>
 			</div>
-			<div class="min-h-0 flex-1 overflow-auto">
+			<div class="cut-lines min-h-0 flex-1 overflow-auto">
 				<QueryAnswer {q} onplace={(at) => editor?.select(at)} />
 			</div>
 		</div>

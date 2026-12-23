@@ -10,6 +10,7 @@ import {
 	selectionListed,
 	sendLabel,
 	sendShort,
+	slowTime,
 } from './panel-footer.ts';
 
 describe("a panel footer's count", () => {
@@ -46,6 +47,10 @@ describe("a panel footer's time", () => {
 		[12_345, '12 s'],
 	])('%d ms reads %j', (ms, text) => {
 		expect(readTime(ms)).toBe(text);
+	});
+
+	it('is said only of a read that kept someone waiting', () => {
+		expect([null, 999, 1_000].map(slowTime)).toEqual([null, null, '1.0 s']);
 	});
 });
 

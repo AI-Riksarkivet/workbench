@@ -7,15 +7,14 @@
 	 *
 	 * The viewer answers the heaviest edges and the best-connected nodes in the shape the stamped graph lays
 	 * out, drawn by the same d3-force layout and WebGPU renderer (`#lib/graph/force-layout.ts`,
-	 * `#lib/graph/gpu-graph.svelte`). Picking a node opens its detail (its group, its degree, its
-	 * neighbours, each of which re-centres the selection) and lists the rows that name it in the Rows panel,
+	 * `#lib/graph/gpu-graph.svelte`). Picking a node opens its detail (its group, how much of the rows
+	 * or of their weight names it, its neighbours, each of which re-centres the selection) and lists the rows that name it in the Rows panel,
 	 * by the set-up's own columns (`plain.pickNode`). What the read left out is said in the panel's footer.
 	 */
 	import { untrack } from 'svelte';
 	import { observeSize } from '#lib/element-size.ts';
 	import { Settings2 } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
-	import { Chip } from '@ui-kit/core/chip';
 	import { Spinner } from '@ui-kit/core/spinner';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { derivedGraph, tableProfile } from '#lib/api/derived.api.ts';
@@ -31,7 +30,7 @@
 	import { typeCounts } from '#lib/graph/type-icons.ts';
 	import { plainSteps } from '#lib/plain/graph-steps.svelte.ts';
 	import GraphLegend from '#lib/graph/GraphLegend.svelte';
-	import { relationName, told } from '#lib/graph/graph-words.ts';
+	import { relationName, told, unshownCut } from '#lib/graph/graph-words.ts';
 	import NoTable from '#lib/plain/NoTable.svelte';
 	import SetupForm from '#lib/plain/SetupForm.svelte';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
@@ -165,6 +164,7 @@
 	const beside = $derived(maximized && panelSize.width >= 768);
 
 	function pick(id: string, name: string): void {
+		if (id !== chosen) steps.selecting(id);
 		plain.pickNode('graph', id, name);
 		if (dockControl.maximized !== 'graph') dockControl.reveal('results');
 	}
@@ -208,7 +208,7 @@
 		];
 		return {
 			shown: `${counted(drawn.nodes.length, 'node')} and ${counted(drawn.edges.length, 'edge')}`,
-			cut: bothCuts(notesCut(left), extentCut(d.extent)),
+			cut: bothCuts(bothCuts(notesCut(left), unshownCut(steps.unshown)), extentCut(d.extent)),
 			notes: [
 				...(d.mixed_types
 					? ['The from and to columns hold different kinds of value, so 1 and “1” are two nodes.']
@@ -234,10 +234,10 @@
 			'A node is a value of the from or to column; an edge, the rows that join two.',
 			'An edge’s width is its weight, by the column the set-up names, else how many rows join the two.',
 			'A node’s size is how many others it is joined to; the small ones underneath are joined to none.',
-			'Click a node to list in Rows the rows that name it, and a group in the legend to show it alone.',
+			`Click a node to list in Rows the rows whose ${setup?.source} or ${setup?.target} it is, and a group in the legend to show it alone.`,
 			'Double-click a node to add its neighbours around it, the heaviest first and at most 100; again takes them away.',
 			'Right-click a node for the rest: its neighbours alone, or the paths from it to another. A path’s nodes are numbered in order.',
-			'Back, beside the zoom, goes back a step on the drawing: nothing here changes the data. Every act has a key while the graph has the focus: the sheet below lists them.',
+			'Back, beside the zoom, shows what you had before: the nodes drawn, the one selected and its rows. Nothing here changes the data. Every act has a key while the graph has the focus: the sheet below lists them.',
 			'Drag a node to where you want it: those that relate to it alone come along. Drag beside one to move the whole graph, and scroll to zoom.',
 		]}
 	/>
@@ -349,26 +349,25 @@
 					{#if steps.paths}
 						<GraphPaths {steps} onfollow={follow} />
 					{:else if detail}
-						<GraphAside title={detail.node.name} onclose={() => plain.reset()}>
-							<div class="mt-1 flex flex-wrap gap-1">
-								{#if detail.node.name !== detail.node.id}
-									<Chip class="font-mono" label={detail.node.id} />
-								{/if}
-								{#if detail.node.type}<Chip label={detail.node.type} />{/if}
-								<Chip label={`${setup?.weight ? 'weight' : 'degree'} ${n(detail.node.mentions)}`} />
-							</div>
-							<GraphActs {steps} id={detail.node.id} />
-							<p class="text-muted-foreground mt-3 text-xs">
-								{beside ? 'Beside the graph are' : 'The Rows panel lists'} the rows whose
-								<span class="font-mono">{setup?.source}</span>
-								or
-								<span class="font-mono">{setup?.target}</span> is this node.
-							</p>
+						{@const { id, name, type, mentions } = detail.node}
+						<!-- Its value in the column, without the two characters before it that say the column's kind. -->
+						{@const key = id.slice(2)}
+						<GraphAside
+							title={name}
+							facts={[
+								...(name === key ? [] : [key]),
+								...(type === '' ? [] : [type]),
+								weighed(mentions),
+							]}
+							onclose={() => plain.reset()}
+						>
+							<GraphActs {steps} {id} />
 							<GraphNeighbours
 								heading="Linked"
 								neighbours={detail.neighbours}
 								more={detail.more}
 								onpick={(nb) => pick(nb.id, nb.name)}
+								onrows={(ids) => listRows(ids, `linked to ${name}`)}
 							/>
 						</GraphAside>
 					{/if}

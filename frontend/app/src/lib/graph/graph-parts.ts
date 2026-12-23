@@ -174,11 +174,14 @@ export function pathSteps({ nodes, edges }: GraphPart, route: readonly string[])
 			if (!((a === from && b === to) || (a === to && b === from))) continue;
 			if (best < 0 || edges.weight[e]! > edges.weight[best]!) best = e;
 		}
+		const forward = best < 0 || edges.source[best] === from;
+		const [here, there] = [name.get(from) ?? from, name.get(to) ?? to];
+		const ends = forward ? { from: here, to: there } : { from: there, to: here };
 		return {
-			from: name.get(from) ?? from,
-			to: name.get(to) ?? to,
-			...told(edges.type[best] ?? '', edges.description[best] ?? ''),
-			forward: best < 0 || edges.source[best] === from,
+			from: here,
+			to: there,
+			...told(edges.type[best] ?? '', edges.description[best] ?? '', ends),
+			forward,
 		};
 	});
 }

@@ -70,7 +70,7 @@
 							<span
 								class={[
 									'block truncate',
-									(column.kind === 'json' || column.kind === 'other') && 'font-mono text-[11px]',
+									(column.kind === 'json' || column.kind === 'other') && 'font-mono',
 									['json', 'other', 'vector', 'binary'].includes(column.kind) &&
 										'text-muted-foreground',
 								]}

@@ -62,9 +62,7 @@
 							<span class="min-w-0 py-1">
 								<span class="text-foreground block truncate font-medium">{name}</span>
 								{#if joins !== null}
-									<span class="text-muted-foreground block truncate text-[11px]" title={joins}
-										>{joins}</span
-									>
+									<span class="text-muted-foreground block truncate" title={joins}>{joins}</span>
 								{/if}
 							</span>
 							<span class="text-muted-foreground ml-auto shrink-0 pl-2 tabular-nums"
@@ -87,7 +85,7 @@
 										<KindIcon class="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
 										<span class="truncate">{column.name}</span>
 										<span
-											class="text-muted-foreground ml-auto max-w-[45%] shrink truncate pl-2 font-mono text-[11px]"
+											class="text-muted-foreground ml-auto max-w-[45%] shrink truncate pl-2 font-mono"
 											>{column.is_blob ? 'media' : column.arrow_type}</span
 										>
 									</button>

@@ -84,7 +84,7 @@
 			<ul class="flex flex-col gap-0.5">
 				{#each item.tables as { table, version } (`${table}@${version}`)}
 					<li class="[overflow-wrap:anywhere]">
-						<span class="font-mono text-[11px]">{table}</span>
+						<span class="font-mono text-xs">{table}</span>
 						<span class="text-muted-foreground">version {version}</span>
 					</li>
 				{/each}
@@ -95,7 +95,7 @@
 		</dd>
 	{/if}
 	<dt class="text-muted-foreground">Door</dt>
-	<dd class="font-mono text-[11px] [overflow-wrap:anywhere]">
+	<dd class="font-mono text-xs [overflow-wrap:anywhere]">
 		{read.method}
 		{door}
 		<span class="text-muted-foreground font-sans text-xs">of the {read.service} service</span>

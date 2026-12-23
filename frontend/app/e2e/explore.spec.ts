@@ -4,7 +4,7 @@ import { textContrast } from './contrast';
 import { serveRecording } from './recording';
 import { animationFrames, callsOf, expect, test, person, signIn } from './session';
 import { EDGE } from './ports';
-import { READ_TIME, dockGroups, footer, openMore, shown } from './panel';
+import { dockGroups, footer, openMore, shown } from './panel';
 import { versionAt } from './table-at';
 import { popOut } from './popout';
 import { png } from './png';
@@ -32,11 +32,8 @@ test('before a search the dataset’s documents are browsed, and one opens in th
 	await page.goto('/datasets/lake~acme%24letters');
 
 	const documents = page.getByRole('list', { name: 'Documents' });
-	// The Results panel's footer says what is listed and how long its read took; no line above the list counts it.
+	// The Results panel's footer says what is listed; no line above the list counts it.
 	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
-	await expect(
-		footer(page, 'Results').getByTitle('How long the read of what is shown took'),
-	).toHaveText(READ_TIME);
 	await expect(page.getByText(/^Browsing/)).toHaveCount(0);
 	await expect(documents.getByRole('listitem')).toHaveCount(3);
 	// Each row carries its preview and its metadata with the label that says what the value is.
@@ -161,15 +158,17 @@ test('the Row tab lists each value of a described hit’s row with its type and 
 	const params = new URL((await asked).url()).searchParams;
 	expect(params.getAll('key')).toEqual(['letter-001', '1']);
 	expect(params.getAll('at')).toContain(`chunks@${versionAt(3)}`);
-	await expect(shown(page, 'Row')).toHaveText('Page 2 of 2 in Player · Row id 1 · chunks v3');
+	await expect(shown(page, 'Row')).toHaveText('Page 2 of 2 in Player · chunks, row id 1');
+	// Each type in the short words the schema's cards have for it, the whole of it the tooltip.
 	await expect(row.getByRole('term')).toHaveText([
 		/doc_id\s*string/,
 		/chunk_id\s*int64/,
 		/title\s*string/,
 		/text\s*string/,
 		/transcriber\s*string/,
-		/embedding\s*fixed_size_list<item: float>\[8\]/,
+		/embedding\s*vector 8/,
 	]);
+	await expect(row.getByTitle('fixed_size_list<item: float>[8]')).toHaveText('vector 8');
 	const copied = (): Promise<string> => page.evaluate(() => navigator.clipboard.readText());
 	await row.getByRole('button', { name: 'Copy text', exact: true }).click();
 	await expect(row.getByRole('button', { name: 'Copied text', exact: true })).toBeVisible();
@@ -202,13 +201,13 @@ test('a page turned in the Player is the row Row shows, its footer saying so', a
 	await page.getByRole('tab', { name: /^Row/ }).click();
 	const row = page.getByRole('region', { name: 'Row', exact: true });
 	await expect(row).toContainText('The ships came into the harbour at dawn.');
-	await expect(shown(page, 'Row')).toHaveText('Page 1 of 2 in Player · Row id 0 · chunks v3');
+	await expect(shown(page, 'Row')).toHaveText('Page 1 of 2 in Player · chunks, row id 0');
 	// Another hit selected: Row follows it, from its own page.
 	await results(page)
 		.getByRole('button', { name: /Soundings along the harbour/ })
 		.click();
 	await expect(row).toContainText('Soundings along the harbour mouth.');
-	await expect(shown(page, 'Row')).toHaveText('Page 1 of 1 in Player · Row id 3 · chunks v3');
+	await expect(shown(page, 'Row')).toHaveText('Page 1 of 1 in Player · chunks, row id 3');
 });
 
 test('a dataset whose items have no media opens the inspector on Row, its Player saying there is no media, and Row on the selected row says so', async ({
@@ -232,7 +231,7 @@ test('a dataset whose items have no media opens the inspector on Row, its Player
 	await expect(page.getByRole('tab', { name: /^Row/ })).toHaveAttribute('aria-selected', 'true');
 	const row = page.getByRole('region', { name: 'Row', exact: true });
 	await expect(row).toContainText('Line 2: the harbour master writes of salt and grain.');
-	await expect(shown(page, 'Row')).toHaveText('Selected row · Row id 1 · memos v2');
+	await expect(shown(page, 'Row')).toHaveText('memos, row id 1');
 	await page.getByRole('tab', { name: /^Player/ }).click();
 	const player = page.getByRole('region', { name: 'Player' });
 	await expect(player.getByText('No media', { exact: true })).toBeVisible();
@@ -268,7 +267,7 @@ test('a value copied in a popped-out Row is on the clipboard, as the window hold
 	);
 });
 
-test('an arrangement a person stored opens as stored, its empty inspector saying nothing is selected, and a selection fills it where it stands', async ({
+test('an arrangement a person stored opens without its empty inspector, which the next item opened brings back as it stood, and Escape puts away', async ({
 	page,
 	context,
 }) => {
@@ -285,15 +284,44 @@ test('an arrangement a person stored opens as stored, its empty inspector saying
 
 	// Another visit, by the dataset's own address.
 	await page.goto('/datasets/lake~acme%24letters');
-	const player = page.getByRole('region', { name: 'Player' });
-	await expect(player).toContainText('Nothing selected');
-	expect(await dockGroups(page)).toEqual(arranged);
-	await page
+	const harvest = page
 		.getByRole('list', { name: 'Documents' })
-		.getByRole('button', { name: /A letter about the harvest/ })
-		.click();
+		.getByRole('button', { name: /A letter about the harvest/ });
+	await expect(harvest).toBeVisible();
+	expect(await dockGroups(page)).toEqual(UNARRANGED);
+	await harvest.click();
+	const player = page.getByRole('region', { name: 'Player' });
 	await expect(player.getByRole('heading', { name: 'A letter about the harvest' })).toBeVisible();
 	await expect.poll(() => dockGroups(page)).toEqual(arranged);
+
+	await page.keyboard.press('Escape');
+	await expect.poll(() => dockGroups(page)).toEqual(UNARRANGED);
+});
+
+test('an item stays open in the Player while something else is searched for, and until another is opened', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Ada'));
+	await page.goto('/datasets/lake~acme%24letters');
+	await searchFor(page, 'harbour');
+	await results(page)
+		.getByRole('button', { name: /The harbour master counted twelve/ })
+		.click();
+	const player = page.getByRole('region', { name: 'Player' });
+	await expect(player.getByText('Page 2 of 2')).toBeVisible();
+
+	await searchFor(page, 'harvest');
+	await expect(results(page).getByRole('button', { name: /The harvest was late/ })).toBeVisible();
+	await expect(results(page).getByRole('button', { name: /counted twelve/ })).toHaveCount(0);
+	await expect(player.getByRole('heading', { name: 'A letter from the harbour' })).toBeVisible();
+	await expect(player.getByText('Page 2 of 2')).toBeVisible();
+	await expect(page).toHaveURL(/q=harvest.*row=letter-001&row=1/);
+
+	await results(page)
+		.getByRole('button', { name: /The harvest was late/ })
+		.click();
+	await expect(player.getByRole('heading', { name: 'A letter about the harvest' })).toBeVisible();
 });
 
 test('a recording whose media and transcript both fail says so, and one Try again brings both back', async ({
@@ -430,6 +458,35 @@ test('the hits are a list, a grid or a table, and a still-image dataset offers n
 	await expect(table.getByRole('cell', { name: 'Maps' })).toBeVisible();
 });
 
+test('what a table says can be selected with the pointer, and only a press opens the row', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Grace'));
+	const letters = '/datasets/lake~acme%24letters?panel=results';
+	for (const [address, words, opens] of [
+		[letters, 'Maps', 'Player'],
+		[`${letters}&q=harbour`, 'Soundings along the harbour mouth.', 'Player'],
+		['/datasets/archive~field%24survey', 'salt in the harbour', 'Row'],
+	] as const) {
+		await page.goto(address);
+		if (opens === 'Player') await page.getByRole('button', { name: 'Table', exact: true }).click();
+		const cell = page.getByRole('table').getByRole('cell', { name: words });
+		// A hover waits for the table to stand still.
+		await cell.hover({ position: { x: 1, y: 12 } });
+		await page.mouse.down();
+		await cell.hover({ position: { x: (await cell.boundingBox())!.width - 1, y: 12 } });
+		await page.mouse.up();
+		await animationFrames(page, 2);
+		expect(await page.evaluate(() => getSelection()!.toString().trim())).toBe(words);
+		const opened = page.getByRole('region', { name: opens, exact: true });
+		await expect(opened).toHaveCount(0);
+		await page.evaluate(() => getSelection()!.removeAllRanges());
+		await cell.click();
+		await expect(opened).toBeVisible();
+	}
+});
+
 test('the results listed download as a CSV file as the table lists them, and nothing is asked for them', async ({
 	page,
 	context,
@@ -519,7 +576,7 @@ test('a topic link opens the page filtered to it, and the keyboard reaches the s
 	await expect(player.getByRole('heading', { name: 'A map of the harbour' })).toBeVisible();
 
 	await page.keyboard.press('Escape');
-	await expect(player.getByText('Nothing selected')).toBeVisible();
+	await expect(player).toHaveCount(0);
 	await page.keyboard.press('/');
 	await expect(page.getByRole('searchbox')).toBeFocused();
 
@@ -562,7 +619,7 @@ test('a failed search, a refused one, a dataset with nothing and a missing datas
 	// A search that finds nothing names another way of searching this dataset, which has words and no vectors.
 	await searchFor(page, 'xylograph');
 	await expect(page.locator('[data-dock-panel="results"]')).toContainText(
-		/No hits\s*Try a fuzzy match style under More, Settings\./,
+		/No results\s*Try a fuzzy match style under More, Settings\./,
 	);
 
 	// A filter with a mistake in it is refused however often it is asked.
@@ -579,7 +636,7 @@ test('a failed search, a refused one, a dataset with nothing and a missing datas
 	await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0);
 
 	await page.goto('/datasets/lake~acme%24notes');
-	await expect(page.getByText('This dataset declares no search')).toBeVisible();
+	await expect(page.getByText('Not searchable', { exact: true })).toBeVisible();
 	await expect(page.getByText('This dataset has no documents to browse.')).toBeVisible();
 	await expect(page.getByRole('searchbox')).toHaveCount(0);
 

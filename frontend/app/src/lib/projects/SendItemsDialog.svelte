@@ -5,8 +5,10 @@
 	import { Button } from '@ui-kit/core/button';
 	import { Dialog } from '@ui-kit/core/dialog';
 	import { Textarea } from '@ui-kit/core/textarea';
+	import { toast } from '@ui-kit/core/toast';
 
 	import { sendItems } from '#lib/api/projects.api.ts';
+	import { toldSent } from '#lib/told.ts';
 
 	let {
 		projectId,
@@ -39,6 +41,7 @@
 		if (result.ok) {
 			open = false;
 			keysText = '';
+			toast.success(toldSent(result.data.sent, result.data.already));
 			onsent();
 		} else {
 			error = result.detail;
@@ -48,10 +51,10 @@
 
 <Dialog.Root bind:open>
 	<Dialog.Content class="sm:max-w-md">
-		<Dialog.Title>Send items into this labeling task</Dialog.Title>
+		<Dialog.Title>Send items to this project</Dialog.Title>
 		<Dialog.Description>
-			One key per line (<span class="font-mono">doc/speech/chunk</span>) — from the corpus browser,
-			a search, or an atlas selection. Each becomes a claimable item.
+			One key a line, as a dataset names its items: the document, then the part of it. They are read
+			from the default dataset, and each becomes an item of the project.
 		</Dialog.Description>
 		<form
 			class="flex flex-col gap-3"
@@ -65,6 +68,7 @@
 				rows={6}
 				class="font-mono text-xs"
 				placeholder={KEYS_PLACEHOLDER}
+				aria-label="Keys of the items"
 			/>
 			{#if error}
 				<p class="text-destructive text-sm">{error}</p>

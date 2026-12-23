@@ -66,7 +66,7 @@ export function writeGraph(
 		measure: (words, px) => layer.measure(words, px),
 	});
 	const icons = iconsOf(graph);
-	const page = themeRgba('--background', '#000000');
+	const page = themeRgba('--card', '#000000');
 	const ink = themeRgba('--foreground', '#888888');
 	const quiet = themeRgba('--muted-foreground', '#888888');
 	layer.set(

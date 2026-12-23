@@ -37,10 +37,7 @@
 	});
 </script>
 
-<aside
-	class="border-border bg-card flex h-full w-full min-w-0 flex-col border-l"
-	data-testid="annotation-sidebar"
->
+<aside class="bg-card flex h-full w-full min-w-0 flex-col" data-testid="annotation-sidebar">
 	<!-- The list keeps the height the sidebar has left, never less than room for five entries: its own scroller holds
 	     that least height (`AnnotationList.svelte`), so the bulk actions and the filter above it, in every state, add to
 	     it rather than eat it, and the box holding them is never shorter than they are. What is

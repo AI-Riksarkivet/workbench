@@ -42,6 +42,9 @@ test('the panel opens on a query made of the dataset’s own tables, which Ctrl+
 	await expect(editor(page)).toHaveText(/^SELECT doc_id, count\(\*\) AS n\nFROM chunks\n/, {
 		useInnerText: true,
 	});
+	await expect(editor(page)).toHaveAccessibleDescription(
+		'Read-only · at most 15 s and 10,000 rows',
+	);
 
 	const asked = page.waitForRequest(DOOR);
 	await editor(page).press('Control+Enter');
@@ -100,7 +103,7 @@ test('a cut answer names its bound and is turned a page at a time by the keyboar
 	await expect(shown(page, 'Query')).toHaveText('101–200 of 10,000 rows');
 });
 
-test('a refused query says why while it is put right, shows the place in its text and selects it in the editor; another put in its place takes the refusal with it', async ({
+test('a refused query says why while it is put right, shows the place in its text and selects it in the editor; another put in its place takes the refusal with it, and one refused under another says whose it is', async ({
 	page,
 	context,
 	consoleGuard,
@@ -132,10 +135,24 @@ test('a refused query says why while it is put right, shows the place in its tex
 	await page.keyboard.type('title');
 	await expect(button(page, 'Go to it')).toHaveCount(0);
 	await expect(panel(page).getByRole('alert')).toContainText('No field named typo.');
-	await toolbar(page, 'Query').getByRole('button', { name: 'Examples' }).click();
-	await page.getByRole('menuitem', { name: 'chunks joined to documents' }).click();
-	await expect(editor(page)).toHaveText(/JOIN documents/);
+	const another = async (): Promise<void> => {
+		await toolbar(page, 'Query').getByRole('button', { name: 'Examples' }).click();
+		await page.getByRole('menuitem', { name: 'chunks joined to documents' }).click();
+		await expect(editor(page)).toHaveText(/JOIN documents/);
+	};
+	await another();
 	await expect(panel(page).getByRole('alert')).toHaveCount(0);
+
+	const held = Promise.withResolvers<void>();
+	await page.route(DOOR, async (route) => {
+		await held.promise;
+		await route.continue();
+	});
+	await run(page, 'SELECT typo\nFROM chunks');
+	await another();
+	held.resolve();
+	await expect(panel(page).getByRole('alert')).toContainText('No field named typo.');
+	await expect(panel(page)).toContainText(/No answer to\s*SELECT typo FROM chunks/);
 });
 
 test('a query larger than the viewer takes is not asked nor saved, and names the bound it is past; it is no run', async ({

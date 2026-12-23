@@ -17,18 +17,21 @@
 	import { Chart, Svg, Link } from 'layerchart';
 	import { Sankey } from 'layerchart/graph';
 	import { hierarchy as d3hierarchy } from 'd3-hierarchy';
-	import { scaleOrdinal } from 'd3-scale';
-	import { schemeTableau10 } from 'd3-scale-chromatic';
+	import { appearance } from '@ui-kit/core/appearance';
 	import type { TopicNode } from '@workbench/explorer-api';
+	import { topicColours } from './topic-colours.ts';
 
 	let {
 		data,
 		noiseLabel,
+		count,
 		onSelect,
 	}: {
 		/** The (already noise-pruned, drill-scoped) hierarchy to lay out. */
 		data: TopicNode;
 		noiseLabel: string;
+		/** A node's value in words, as the treemap says a cell's. */
+		count: (n: number) => string;
 		/** Open a topic's results (any non-noise node). */
 		onSelect: (name: string) => void;
 	} = $props();
@@ -50,8 +53,7 @@
 	const fmt = (n: number) => n.toLocaleString();
 	const sumLeaves = (d: TopicNode) => (d.children?.length ? 0 : (d.value ?? 0));
 
-	// Same sum + largest-first sort as the treemap, so the ordinal colour scale
-	// sees topics in the same order and the two views share hues.
+	// Same sum and largest-first sort as the treemap, so a topic has one rank, and so one hue, in both.
 	const graph = $derived.by(() => {
 		const root = d3hierarchy<TopicNode>(data)
 			.sum(sumLeaves)
@@ -75,17 +77,11 @@
 			target: indexOf.get(l.target)!,
 			value: l.target.value ?? 0,
 		}));
-		// Depth-1 names largest-first, noise excluded (it renders muted) — the
-		// treemap seeds its scale with the same ordered+filtered domain, so the
-		// two views can't drift apart and the noise toggle can't shift hues.
-		const topNames = (root.children ?? []).map((c) => c.data.name).filter((n) => n !== noiseLabel);
-		return { nodes, links, topNames };
+		return { nodes, links, topNames: (root.children ?? []).map((c) => c.data.name) };
 	});
 
-	const color = $derived(scaleOrdinal<string, string>(schemeTableau10).domain(graph.topNames));
-	function nodeFill(node: FlowNode): string {
-		return node.noise ? 'var(--color-muted)' : color(node.colorKey);
-	}
+	const colourOf = $derived(topicColours(graph.topNames, noiseLabel, appearance.dark));
+	const nodeFill = (node: FlowNode): string => colourOf(node.noise ? noiseLabel : node.colorKey);
 
 	const isInteractive = (node: FlowNode) => node.depth > 0 && !node.noise;
 	let hovered = $state<string | null>(null);
@@ -156,7 +152,7 @@
 									onmouseleave={() => (hovered = null)}
 								>
 									<title
-										>{node.name} — {fmt(node.value ?? 0)} chunks{interactive
+										>{node.name} — {count(node.value ?? 0)}{interactive
 											? ' (click to show results)'
 											: ''}</title
 									>
@@ -176,7 +172,7 @@
 											y={(node.y0 + node.y1) / 2}
 											dy="0.32em"
 											text-anchor={node.isBranch ? 'start' : 'end'}
-											class="fill-foreground pointer-events-none text-[0.7rem]"
+											class="fill-foreground pointer-events-none text-xs"
 										>
 											{node.name}
 											<tspan class="fill-muted-foreground tabular-nums">

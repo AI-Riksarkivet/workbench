@@ -122,11 +122,21 @@ test('the graph says what its columns hold before it is drawn, and a node lists 
 	);
 	const rows = page.getByRole('region', { name: 'Rows' });
 	await expect(rows.getByRole('status').last()).toHaveText('1–2 of 2 rows naming Kalmar');
-	await expect(page.getByRole('heading', { name: 'Kalmar' })).toBeVisible();
+	// Its detail says how much of the weight names it, and nothing of the key the viewer knows it by.
+	const detail = page.getByRole('complementary', { name: 'Kalmar' });
+	await expect(detail).toContainText('n 2');
+	await expect(detail.filter({ hasText: 's:Kalmar' })).toHaveCount(0);
 	const listed = (await callsOf(page, who)).filter((c) => c.path.endsWith('/graph/rows'));
 	expect(listed.at(-1)?.query).toBe(
 		`?shape=edges&source=src&target=dst&weight=n&key=s%3AKalmar&offset=0&limit=50&version=${encodeURIComponent(versionAt(3))}`,
 	);
+	// The rows of what it is linked to listed in turn, the node is open still, the reader where they were.
+	const others = detail.getByRole('button', { name: 'List their rows' });
+	await others.click();
+	await expect(shown(page, 'Rows')).toHaveText('1–4 of 4 rows of the graph selection');
+	await expect(toolbar(page, 'Rows')).toContainText('Graph: linked to Kalmar');
+	await expect(others).toBeFocused();
+	await expect(page).toHaveURL(/node=s%3AKalmar/);
 });
 
 test('a tree nests the rows by their path, and choosing a node lists the rows at or under it', async ({
@@ -382,7 +392,8 @@ test('a set-up graph joins two of its nodes by the shortest path between them, f
 	await expect(paths.getByRole('button', { name: /^Path 1: / })).toHaveText(
 		'Uppsala → relates to → Visby → relates to → Lübeck',
 	);
-	await expect(shown(page, 'Rows')).toHaveText('1–4 of 4 rows naming Uppsala to Lübeck');
+	await expect(shown(page, 'Rows')).toHaveText('1–4 of 4 rows of the graph selection');
+	await expect(toolbar(page, 'Rows')).toContainText('Graph: Uppsala to Lübeck');
 });
 
 test('the demo survey draws its suggested atlas, graph and tree, and a port no cargo leaves lists the rows that name it', async ({

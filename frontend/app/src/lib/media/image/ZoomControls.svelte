@@ -25,7 +25,7 @@
 
 <div
 	class={cn(
-		'border-border bg-card/90 text-card-foreground pointer-events-auto absolute right-2 bottom-2 z-10 flex items-center gap-0.5 rounded-lg border p-1 shadow-sm backdrop-blur',
+		'over-canvas pointer-events-auto absolute right-2 bottom-2 z-10 flex items-center gap-0.5',
 		className,
 	)}
 	role="toolbar"
@@ -56,7 +56,6 @@
 	>
 		<ZoomIn class="size-4" />
 	</Button>
-	<div class="bg-border mx-0.5 h-4 w-px" aria-hidden="true"></div>
 	<Button
 		variant="ghost"
 		size="icon-xs"

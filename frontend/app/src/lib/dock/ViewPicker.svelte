@@ -351,7 +351,7 @@
 						<span class="text-muted-foreground hidden shrink-0 text-xs xl:inline">· unsaved</span>
 					{/if}
 					{#if summary.tag !== null}
-						<span class="bg-accent text-muted-foreground shrink-0 rounded-xs px-1 text-[0.625rem]"
+						<span class="bg-accent text-muted-foreground shrink-0 rounded-xs px-1 text-xs"
 							>{summary.tag}</span
 						>
 					{/if}

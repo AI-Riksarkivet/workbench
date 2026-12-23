@@ -10,7 +10,7 @@
  */
 import { GraphDeclSchema } from '@workbench/explorer-api/descriptor';
 import * as v from 'valibot';
-import { command, query } from '#lib/reads.svelte.ts';
+import { query } from '#lib/reads.svelte.ts';
 import { readJSON, writeJSON, type ApiResult } from './client.ts';
 import { descriptorRevisionQuery, noteDescriptorRevision } from './descriptor-revision.ts';
 import { serviceUrl } from './services.ts';
@@ -229,32 +229,28 @@ export const descriptorStanding = query(v.string(), async (id) =>
 );
 
 /** Set the dataset's descriptor from the person's answers. A refused answer is a 422 whose `choice` names it. */
-export const setDescriptor = command(
-	({ dataset }: { dataset: string }) => `Describe ${dataset}`,
-	'unchecked',
-	async ({
-		dataset,
-		answers,
-	}: {
-		dataset: string;
-		answers: Answers;
-	}): Promise<ApiResult<RecordView>> => {
-		const result = await writeJSON(at(dataset), { answers }, RecordView, 'the annotator', {
-			method: 'PUT',
-		});
-		if (result.ok) noteDescriptorRevision(dataset, result.data.revision);
-		return result;
-	},
-);
+export async function setDescriptor({
+	dataset,
+	answers,
+}: {
+	dataset: string;
+	answers: Answers;
+}): Promise<ApiResult<RecordView>> {
+	const result = await writeJSON(at(dataset), { answers }, RecordView, 'the annotator', {
+		method: 'PUT',
+	});
+	if (result.ok) noteDescriptorRevision(dataset, result.data.revision);
+	return result;
+}
 
 /** Clear the descriptor a person set, after which the dataset is a plain table again. A save and a clear note the revision
  *  they answered, which every later read of the dataset names (`descriptor-revision.ts`). */
-export const clearDescriptor = command(
-	({ dataset }: { dataset: string }) => `Clear the description of ${dataset}`,
-	'unchecked',
-	async ({ dataset }: { dataset: string }): Promise<ApiResult<{ revision: number }>> => {
-		const result = await writeJSON(at(dataset), {}, Cleared, 'the annotator', { method: 'DELETE' });
-		if (result.ok) noteDescriptorRevision(dataset, result.data.revision);
-		return result;
-	},
-);
+export async function clearDescriptor({
+	dataset,
+}: {
+	dataset: string;
+}): Promise<ApiResult<{ revision: number }>> {
+	const result = await writeJSON(at(dataset), {}, Cleared, 'the annotator', { method: 'DELETE' });
+	if (result.ok) noteDescriptorRevision(dataset, result.data.revision);
+	return result;
+}

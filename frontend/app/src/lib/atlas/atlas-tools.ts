@@ -26,9 +26,9 @@ export interface AtlasMapState {
 	picturesOn: boolean;
 	/** Why the density under the points cannot be drawn; null where it can. */
 	density: string | null;
-	/** How many points are selected, and whether the selection's rows are being read. */
+	/** How many points are selected, and whether their rows are being read, are, or could not be. */
 	selectionCount: number;
-	tableLoading: boolean;
+	selectionRows: 'reading' | 'read' | 'failed';
 	/** The map is wide enough to hold its legend beside its points (`LEGEND_BESIDE_PX`): no Legend toggle is offered. */
 	legendBeside: boolean;
 	/** What the footer says of the map; null while it draws nothing. */

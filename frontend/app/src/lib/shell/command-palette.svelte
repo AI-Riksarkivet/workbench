@@ -11,7 +11,7 @@
 	import { Kbd } from '@ui-kit/core/kbd';
 	import { Button } from '@ui-kit/core/button';
 	import * as Command from '@ui-kit/core/command';
-	import { datasetName, datasetParts, readableName, toldApart } from '#lib/dataset-label.ts';
+	import { datasetName, toldApart } from '#lib/dataset-label.ts';
 	import { fetchDatasets } from '#lib/api/datasets.api.ts';
 	import { listProjects } from '#lib/api/projects.api.ts';
 	import type { IconComponent, PageNav, PageNavLeaf } from './nav-config.ts';
@@ -51,9 +51,9 @@
 	let term = $state('');
 	const asked = $derived(term.trim() !== '');
 
-	const datasetPlace = (id: string, name: string, apart?: string): Place => ({
+	const datasetPlace = (id: string, apart?: string): Place => ({
 		key: `dataset ${id}`,
-		name,
+		name: datasetName(id),
 		...(apart === undefined ? {} : { apart }),
 		detail: id,
 		href: link(`/datasets/${encodeURIComponent(id)}`),
@@ -67,31 +67,19 @@
 		icon: FolderKanban,
 	});
 
-	const latelyApart = $derived(
-		toldApart(
-			recents.datasets
-				.filter(({ id }) => datasetParts(id).namespace !== null)
-				.map(({ id }) => ({ id, tables: [] })),
-		),
-	);
+	const apart = (of: readonly { id: string }[]) =>
+		toldApart(of.map(({ id }) => ({ id, name: datasetName(id) })));
+	const latelyApart = $derived(apart(recents.datasets));
 	const lately = $derived([
-		...recents.datasets.map(({ id }) =>
-			datasetPlace(
-				id,
-				datasetParts(id).namespace === null ? datasetName(id) : readableName(id),
-				latelyApart.get(id),
-			),
-		),
+		...recents.datasets.map(({ id }) => datasetPlace(id, latelyApart.get(id))),
 		...recents.projects.map(({ id, name }) => projectPlace(id, name)),
 	]);
 
 	const datasetsRead = $derived(open ? fetchDatasets() : null);
 	const projectReads = $derived(open ? orgs.map((tenant) => listProjects({ tenant })) : []);
 	const listed = $derived((datasetsRead?.current?.sources ?? []).flatMap((s) => s.datasets));
-	const listedApart = $derived(toldApart(listed));
-	const datasets = $derived(
-		listed.map((d) => datasetPlace(d.id, readableName(d.id, d.tables), listedApart.get(d.id))),
-	);
+	const listedApart = $derived(apart(listed));
+	const datasets = $derived(listed.map(({ id }) => datasetPlace(id, listedApart.get(id))));
 	const projects = $derived(
 		projectReads.flatMap((read) =>
 			read.current?.ok

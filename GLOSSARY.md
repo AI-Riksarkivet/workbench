@@ -98,9 +98,9 @@ _Lives in_: `explore.mapSelection`; `POST /api/graph/rows`.
 _Avoid_: entity filter
 
 **Inspector**:
-The Player, Row and Similar panels as the tabs of one group, which opens on the right when something is selected and
-closes by its own button: the item's media, its row's values with their types, and the items nearest it (where the dataset
-declares vectors to compare by). A plain table's is Row alone.
+The Player, Row and Similar panels as the tabs of one group, which opens on the right when something is selected, closes
+by its own button and is put away while nothing is: the item's media, its row's values with their types, and the items
+nearest it (where the dataset declares vectors to compare by). A plain table's is Row alone.
 _Lives in_: `INSPECTOR` and `inspect` in `#lib/dock/layout.ts`.
 _Avoid_: details, preview, sidebar
 
@@ -117,9 +117,9 @@ descriptor is set and corrected. It is not the descriptor: it shows the tables a
 _Avoid_: description (what the panel reads and sets), mapping, metadata
 
 **Status bar**:
-The one line at the foot of a page that has something to say of where it stands: whether the dataset is described,
-its tables and their versions, whether a newer version exists, the last read; a project's state, whether live updates are connected,
-and on the labeling canvas its last outcome. A page with nothing to say has none.
+The one line at the foot of a page that has something to say of where it stands: that a dataset is not described yet, how
+many tables it has and when they were last written, whether a newer version exists; whether a project's live updates are
+connected, and on the labeling canvas its last outcome and the project's state. A page with nothing to say has none.
 _Avoid_: bottom bar, footer (a footer is a panel's)
 
 **As of**:
@@ -135,8 +135,8 @@ _Lives in_: `viewer.services.history`, `#lib/dock/TableHistory.svelte`.
 _Avoid_: log, changelog
 
 **Panel footer**:
-The last line of a panel: what it shows, what a bound or a sample left out, how long the read took, and the one action
-on what is listed or selected.
+The last line of a panel: what it shows, what a bound or a sample left out, how long it took to load where that was
+slow, and the one action on what is listed or selected.
 _Avoid_: status bar (that is the page's)
 
 **Load times**:
@@ -417,12 +417,6 @@ deployment's publish warehouse, ADR 0038), a new table each time, in keyed batch
 `docs/PUBLISHED-LABELS.md`.
 _Lives in_: `annotator.projects.lakehouse.PublishRunner`; the Publish tab; ADR 0013.
 _Avoid_: export (one of the targets), sync, promote
-
-**Activity log**:
-The bell: the signed-in person's own writes in this tab, each a success or a failure with its reason. It holds nothing of
-anyone else's.
-_Lives in_: `#lib/shell/activity-center.svelte`.
-_Avoid_: notifications, inbox
 
 ### Look
 

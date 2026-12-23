@@ -14,7 +14,7 @@
 	import FitItem from '#lib/dock/FitItem.svelte';
 	import FitTip from '#lib/dock/FitTip.svelte';
 	import { Button } from '@ui-kit/core';
-	import { Chip, ChipButton } from '@ui-kit/core/chip';
+	import { ChipButton } from '@ui-kit/core/chip';
 	import { Input } from '@ui-kit/core/input';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { graphStatus } from '#lib/api/graph.api.ts';
@@ -22,10 +22,9 @@
 	import GraphAside from '#lib/graph/GraphAside.svelte';
 	import GraphNeighbours from '#lib/graph/GraphNeighbours.svelte';
 	import GraphPaths from '#lib/graph/GraphPaths.svelte';
-	import GraphBreadcrumb from '#lib/graph/graph-breadcrumb.svelte';
 	import GraphView from '#lib/graph/GraphView.svelte';
 	import { drawnLabels } from '#lib/graph/graph-declared.ts';
-	import { drawnWords, told } from '#lib/graph/graph-words.ts';
+	import { drawnWords, told, unshownCut } from '#lib/graph/graph-words.ts';
 	import { typeColours, typeLook } from '#lib/graph/type-icons.ts';
 	import { graphExplorer as g } from '#lib/graph/graph-explorer.svelte.ts';
 	import { cssOf } from '#lib/gpu/categorical.ts';
@@ -37,7 +36,7 @@
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
 	import PanelHelp from '#lib/dock/PanelHelp.svelte';
-	import { counted, type FooterFields } from '#lib/dock/panel-footer.ts';
+	import { bothCuts, counted, type FooterFields } from '#lib/dock/panel-footer.ts';
 
 	// The dataset the graph's state is for (`graphExplorer.open`), not one a navigation is still loading.
 	const dataset = $derived(g.dataset ?? '');
@@ -60,6 +59,23 @@
 
 	/** The selection whose rows are listed, by its name: an entity, a path's two ends, an expansion's. */
 	const picked = $derived(explore.mapSelection?.of === 'graph' ? explore.mapSelection.what : null);
+	/** Whether those are the rows of the entity open, which its detail counts and names. */
+	const own = $derived(
+		g.listed !== null &&
+			g.listed.what === picked &&
+			g.listed.ids.length === 1 &&
+			g.listed.ids[0] === g.selectedId,
+	);
+
+	/** Whether the rows stand beside the maximized graph, as they last did while the next are read. The entity's own only
+	 *  where there are any: that it is found nowhere is said by its detail. */
+	let stood = false;
+	const listing = $derived.by((): boolean => {
+		if (!maximized || picked === null) stood = false;
+		else if (!explore.loadingHits)
+			stood = !own || explore.hits.length > 0 || explore.error !== null;
+		return stood;
+	});
 
 	/** The option the arrows have moved to; -1 is none. */
 	let highlighted = $state(-1);
@@ -83,7 +99,7 @@
 			event.preventDefault();
 			const match = g.matches[highlighted];
 			highlighted = -1;
-			if (match) g.pick(match.entity_id, match.name);
+			if (match) g.pickFound(match);
 		}
 	}
 
@@ -97,14 +113,19 @@
 	/** The entities the one open relates to, each in its type's look, with what the relationships between the two say. */
 	const related = $derived.by(() => {
 		const colourOf = typeColours(g.steps.types, appearance.dark);
-		return (g.detail?.neighbors ?? []).map((nb) => ({
-			id: nb.entity_id,
-			name: nb.name,
-			out: nb.direction === 'out',
-			...told(nb.relation, nb.description),
-			icon: typeLook(nb.entity_type).icon,
-			color: cssOf(colourOf(nb.entity_type)),
-		}));
+		const self = g.detail?.entity?.name ?? '';
+		return (g.detail?.neighbors ?? []).map((nb) => {
+			const out = nb.direction === 'out';
+			const [from, to] = out ? [self, nb.name] : [nb.name, self];
+			return {
+				id: nb.entity_id,
+				name: nb.name,
+				out,
+				...told(nb.relation, nb.description, { from, to }),
+				icon: typeLook(nb.entity_type).icon,
+				color: cssOf(colourOf(nb.entity_type)),
+			};
+		});
 	});
 
 	/** Whether a passage has a moment to show: a page corpus's have none. */
@@ -123,16 +144,16 @@
 	});
 
 	const HELP = [
-		`Each node is ${labels.length === 1 ? `a row of the dataset’s ${labels[0]} nodes` : `one of the dataset’s ${labels.join(', ')} nodes`}, and each edge a relationship between two, as the dataset’s description states its graph.`,
-		'A node’s size is how many entities it relates to here; its colour and icon are its type, named in the legend. Those that relate to none here are the small ones underneath.',
+		`Each dot is an entity${labels.length === 1 ? '' : ` of one of its types (${labels.join(', ')})`}, and each line a relationship between two, as the dataset’s description states its graph.`,
+		'An entity’s size is how many others it relates to here; its colour and icon are its type, named in the legend. Those that relate to none here are the small ones underneath.',
 		'An arrow runs from the entity a relationship starts at to the one it names, thicker where it stands for several. Point at an entity, or zoom in, to read what each one says.',
-		'Click a type in the legend to show it alone, and a node to list the rows it is found in.',
-		'Double-click a node to add its neighbours around it, the most related first and at most 100; again takes them away.',
-		'Right-click a node for the rest: its neighbours alone, or the paths from it to another. A path’s nodes are numbered in order.',
-		'Back, beside the zoom, goes back a step on the drawing: nothing here changes the data. Every act has a key while the graph has the focus: the sheet below lists them.',
-		'Search a node by its name, or pick one related to the node open, to centre the graph on it.',
-		'Drag a node to where you want it: those that relate to it alone come along. Drag beside one to move the whole graph, and scroll to zoom.',
-		'One name can be several nodes: read what each is found in to tell them apart.',
+		'Click a type in the legend to show it alone, and an entity to list the rows it is found in.',
+		'Double-click an entity to add its neighbours around it, the most related first and at most 100; again takes them away.',
+		'Right-click an entity for the rest: its neighbours alone, or the paths from it to another, which are numbered in order.',
+		'Back, beside the zoom, shows what you had before: the entities drawn, the one open and its rows. Nothing here changes the data. Every act has a key while the graph has the focus: the sheet below lists them.',
+		'Search an entity by its name, or pick one related to the one open, to centre the graph on it.',
+		'Drag an entity to where you want it: those that relate to it alone come along. Drag beside one to move the whole graph, and scroll to zoom.',
+		'One name can be several entities: read what each is found in to tell them apart.',
 		'Ask in Cypher, in More, opens the Query panel, for a question this one has no act for.',
 	];
 
@@ -149,7 +170,7 @@
 		if (!status.current?.built || g.steps.shown.nodes.length === 0) return { shown: null, cut };
 		return {
 			shown: drawnWords(g.steps.shown.nodes.length, g.steps.relationships),
-			cut,
+			cut: bothCuts(cut, unshownCut(g.steps.unshown)),
 			ms: g.readMs,
 		};
 	});
@@ -200,7 +221,7 @@
 								i === highlighted ? 'bg-muted' : 'hover:bg-muted',
 							]}
 							onpointerdown={(e) => e.preventDefault()}
-							onclick={() => g.pick(m.entity_id, m.name)}
+							onclick={() => g.pickFound(m)}
 						>
 							<span class="truncate">{m.name}</span>
 							<span class="text-muted-foreground shrink-0 text-xs"
@@ -259,15 +280,6 @@
 			<div class="relative flex min-w-0 flex-1 flex-col @2xl:flex-row">
 				<!-- The graph keeps a usable height however short the panel: below it, the panel scrolls. -->
 				<div class="flex min-h-72 min-w-0 flex-1 flex-col">
-					<!-- The trail is drawn once it leads somewhere: on the overview alone it would say only "Overview". -->
-					{#if g.trail.length > 0}
-						<div class="border-border bg-card/40 border-b p-3">
-							<GraphBreadcrumb
-								trail={g.trail}
-								onNavigate={(id) => (id ? g.selectEntity(id) : g.showOverview())}
-							/>
-						</div>
-					{/if}
 					<div class="relative min-h-0 flex-1">
 						{#if status.error && !status.current}
 							<div class="grid h-full place-items-center">
@@ -321,21 +333,27 @@
 					<GraphPaths steps={g.steps} onfollow={(index) => g.followPath(index)} />
 				{:else if g.detailOpen && g.detail?.entity}
 					{@const e = g.detail.entity}
-					<GraphAside title={e.name} onclose={() => (g.detailOpen = false)}>
-						<div class="mt-1 flex flex-wrap gap-1">
-							<Chip label={typeLook(e.entity_type).name} />
-							{#if located}<Chip label={counted(e.mention_count, 'mention')} />{/if}
-						</div>
-						{#if g.selectedId !== null}<GraphActs steps={g.steps} id={g.selectedId} />{/if}
+					<GraphAside
+						title={e.name}
+						facts={[
+							typeLook(e.entity_type).name,
+							...(located ? [counted(e.mention_count, 'mention')] : []),
+						]}
+						behind={g.loading}
+						onclose={() => (g.detailOpen = false)}
+					>
+						<GraphActs steps={g.steps} id={e.entity_id} />
 
 						<GraphNeighbours
 							heading="Related"
 							neighbours={related}
 							more={g.detail.more.neighbors}
 							onpick={({ id }) => void g.selectEntity(id)}
+							onrows={(ids) => g.listRows(ids, `related to ${e.name}`)}
 						/>
 
-						{#if g.detail.passages.length > 0}
+						<!-- Maximized, the rows beside are those passages'. -->
+						{#if g.detail.passages.length > 0 && !(listing && own)}
 							<h3 class="text-muted-foreground mt-4 mb-1 text-xs">
 								Passages ({(g.detail.passages.length + g.detail.more.passages).toLocaleString()})
 							</h3>
@@ -380,13 +398,13 @@
 				{/if}
 			</div>
 		</div>
-		{#if maximized && picked !== null}
+		{#if listing && picked !== null}
 			<!-- Maximized, the graph stands in for its page: the rows mentioning the entity, or a path's, playable in place. It
 			     takes the graph's height and scrolls, and never lends its own, as the detail beside it. -->
 			<div class="border-border w-96 max-w-[40%] shrink-0 [contain:size] border-l">
 				<SearchRowsPanel
 					title={picked}
-					empty="No row mentions it."
+					empty="No row mentions them."
 					onClose={() => explore.dismissMapSelection()}
 				/>
 			</div>

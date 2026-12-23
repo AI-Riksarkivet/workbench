@@ -3,7 +3,7 @@
  * asks for. Pure, over what the list and each dataset's summary answered; nothing here reads.
  */
 import type { DatasetSummary, OpenedSummary, SourceListing } from '#lib/api/datasets.api.ts';
-import { readableName } from '#lib/dataset-label.ts';
+import { datasetName } from '#lib/dataset-label.ts';
 
 export type Facts = NonNullable<OpenedSummary['facts']>;
 
@@ -98,12 +98,7 @@ export function shelves(
 	const found = (source: SourceListing, dataset: DatasetSummary): boolean => {
 		const facts = factsOf(dataset.id);
 		if (query.kind !== null && (facts === null || kindOf(facts) !== query.kind)) return false;
-		const said = [
-			readableName(dataset.id, dataset.tables),
-			dataset.id,
-			source.title,
-			...dataset.tables,
-		]
+		const said = [datasetName(dataset.id), dataset.id, source.title, ...dataset.tables]
 			.join(' ')
 			.toLowerCase();
 		return words.every((word) => said.includes(word));
@@ -113,8 +108,7 @@ export function shelves(
 		return facts === null ? -1 : rowsOf(facts);
 	};
 	const byName = (a: DatasetSummary, b: DatasetSummary): number =>
-		readableName(a.id, a.tables).localeCompare(readableName(b.id, b.tables)) ||
-		a.id.localeCompare(b.id);
+		datasetName(a.id).localeCompare(datasetName(b.id)) || a.id.localeCompare(b.id);
 	return sources
 		.filter((source) => query.source === null || source.name === query.source)
 		.map((source) => ({

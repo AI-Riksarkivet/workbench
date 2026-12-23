@@ -24,7 +24,7 @@
  * `SvelteMap`, which re-renders whoever asked.
  */
 import { SvelteMap } from 'svelte/reactivity';
-import { isPassing } from '../failure.ts';
+import { failureText, isPassing } from '../failure.ts';
 import { reading } from './reading.ts';
 import { isVersionGone } from './version-gone.svelte.ts';
 
@@ -235,7 +235,7 @@ export class MediaLinks {
 			);
 		} catch (err) {
 			answers = [];
-			failed = err instanceof Error ? err.message : String(err);
+			failed = failureText(err);
 			gone = isVersionGone(err);
 			if (!gone && isPassing(err)) this.#later(batch);
 		}

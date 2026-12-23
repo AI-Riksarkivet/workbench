@@ -49,16 +49,6 @@ describe('a field’s type as a card says it', () => {
 		['struct<a: int64, b: string>', {}, 'struct'],
 		['int64', {}, 'int64'],
 	])('%s', (arrow_type, extra, said) => {
-		expect(
-			typeText({
-				name: 'f',
-				arrow_type,
-				nullable: true,
-				vector_dim: null,
-				is_blob: false,
-				text: false,
-				...extra,
-			}),
-		).toBe(said);
+		expect(typeText({ arrow_type, vector_dim: null, is_blob: false, ...extra })).toBe(said);
 	});
 });

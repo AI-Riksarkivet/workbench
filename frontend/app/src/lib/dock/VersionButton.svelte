@@ -18,7 +18,7 @@
 
 <Popover.Root bind:open>
 	<Popover.Trigger
-		class="text-muted-foreground hover:text-foreground focus-visible:ring-ring shrink-0 cursor-pointer px-0.5 text-[11px] tabular-nums underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2"
+		class="text-muted-foreground hover:text-foreground focus-visible:ring-ring shrink-0 cursor-pointer px-0.5 text-xs tabular-nums underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2"
 		aria-label="Version {version} of {table}: its history"
 		title="History of {table}">v{version}</Popover.Trigger
 	>

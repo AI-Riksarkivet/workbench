@@ -33,6 +33,7 @@
 	import { SearchInput } from '@ui-kit/core/search-input';
 	import { Skeleton } from '@ui-kit/core/skeleton';
 	import { Switch } from '@ui-kit/core/switch';
+	import { isPlainClick } from '@ui-kit/core/utils';
 	import { cellValue } from '@workbench/explorer-api';
 	import { tableRows, type ColumnView, type PlainPage } from '#lib/api/datasets.api.ts';
 	import { aloneKey, nodeRows, type Extent, type NodeRows } from '#lib/api/derived.api.ts';
@@ -110,6 +111,8 @@
 	/** What a node's rows were decided over: a sample of a large table, or a read cut short. */
 	const isNodeRows = (read: PlainPage | NodeRows): read is NodeRows => 'extent' in read;
 	const nodeExtent = $derived<Extent | null>(page && isNodeRows(page) ? page.extent : null);
+	/** Whether they are the rows of several of the graph's nodes, called together what the graph called them. */
+	const several = $derived(node?.of === 'graph' && node.with !== undefined);
 	/** "under" a node: its rows and every row below it; "at" a tree's "(itself)" leaf: its rows alone. */
 	const nodeWord = $derived(
 		node?.of === 'graph' ? 'naming' : node && aloneKey(node.key) ? 'at' : 'at or under',
@@ -210,7 +213,9 @@
 			: plain.rows.near !== null
 				? 'nearest rows'
 				: node
-					? `rows ${nodeWord} ${node.name}`
+					? several
+						? 'rows of the graph selection'
+						: `rows ${nodeWord} ${node.name}`
 					: asked.length > 0
 						? 'matching rows'
 						: 'rows',
@@ -309,7 +314,8 @@
 					? 'Search the rows…'
 					: 'column' in panes.search
 						? `Search ${panes.search.column}…`
-						: 'No full-text index'}
+						: 'Not searchable'}
+				title={'why' in panes.search ? `Not searchable: ${panes.search.why}` : undefined}
 			/>
 			{#if 'why' in panes.search && columns.length > 0}
 				<span id="no-search" class="sr-only">Text search is not available: {panes.search.why}.</span
@@ -373,9 +379,13 @@
 	{:else if node}
 		<FitItem id="rows-chip" steps="truncate:5:72">
 			<FilterChip
-				label="{node.of === 'graph' ? 'Node' : nodeWord === 'at' ? 'At' : 'Under'} “{node.name}”"
-				title="The rows {nodeWord} {node.name}, as the {node.of} counted them"
-				clear="Clear the {node.of}’s node"
+				label={several
+					? `Graph: ${node.name}`
+					: `${node.of === 'graph' ? 'Node' : nodeWord === 'at' ? 'At' : 'Under'} “${node.name}”`}
+				title={several
+					? undefined
+					: `The rows ${nodeWord} ${node.name}, as the ${node.of} counted them`}
+				clear="Clear the {node.of}’s {several ? 'selection' : 'node'}"
 				onclear={clearSearch}
 			/>
 		</FitItem>
@@ -544,7 +554,7 @@
 		<span
 			class={[
 				'block truncate',
-				(column.kind === 'json' || column.kind === 'other') && 'font-mono text-[11px]',
+				(column.kind === 'json' || column.kind === 'other') && 'font-mono text-xs',
 				(column.kind === 'json' ||
 					column.kind === 'other' ||
 					column.kind === 'vector' ||
@@ -599,20 +609,20 @@
 >
 	<div class="flex h-full min-h-0 flex-col">
 		{#if plain.missing && table}
-			<p class="text-muted-foreground border-border border-b px-3 py-1.5 text-xs" role="status">
+			<p class="text-muted-foreground px-3 py-1.5 text-xs" role="status">
 				This dataset holds no table <span class="font-mono">{plain.missing}</span>: showing
 				<span class="font-mono">{table}</span>.
 			</p>
 		{/if}
 		{#if facts && Object.keys(facts.unreadable).length > 0}
-			<ul class="text-muted-foreground border-border border-b px-3 py-1.5 text-xs" role="status">
+			<ul class="text-muted-foreground px-3 py-1.5 text-xs" role="status">
 				{#each Object.entries(facts.unreadable) as [name, reason] (name)}
 					<li><span class="font-mono">{name}</span> could not be opened: {reason}</li>
 				{/each}
 			</ul>
 		{/if}
 		{#if gone.length > 0}
-			<p class="text-muted-foreground border-border border-b px-3 py-1.5 text-xs" role="status">
+			<p class="text-muted-foreground px-3 py-1.5 text-xs" role="status">
 				{#each [...new Set(gone.map((f) => f.column))] as name, i (name)}{i > 0 ? ', ' : ''}<span
 						class="text-foreground font-mono">{name}</span
 					>{/each}
@@ -621,7 +631,7 @@
 			</p>
 		{/if}
 
-		<div class="min-h-0 flex-1 overflow-auto">
+		<div class="cut-lines min-h-0 flex-1 overflow-auto">
 			{#if read?.error && !page}
 				{#if asked.length > 0}
 					<Empty.Root size="sm" class="h-full">
@@ -672,7 +682,9 @@
 								class={rowLook(isOpen)}
 								tabindex="0"
 								aria-selected={isOpen}
-								onclick={() => open(row.rowid)}
+								onclick={(e) => {
+									if (isPlainClick(e)) open(row.rowid);
+								}}
 								onkeydown={(e) => {
 									if (e.target !== e.currentTarget) return;
 									if (e.key === 'Enter' || e.key === ' ') {

@@ -8,8 +8,8 @@
 	import { ChevronRight } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import type { DatasetFacts } from '#lib/api/datasets.api.ts';
-	import { formatDateTime, formatMoment } from '#lib/dates.ts';
-	import type { LatestTables } from './newer-versions.svelte.ts';
+	import { formatDateTime, formatMoment, formatTime } from '#lib/dates.ts';
+	import type { Checked, LatestTables } from './newer-versions.svelte.ts';
 	import { isNewer, isRemade, UNMATCHED } from './status.ts';
 	import TableHistory from './TableHistory.svelte';
 
@@ -17,12 +17,15 @@
 		facts,
 		latest,
 		checking,
+		checked,
 		oncheck,
 		onclose,
 	}: {
 		facts: DatasetFacts;
 		latest: LatestTables | null;
 		checking: boolean;
+		/** What the last check came to. */
+		checked: Checked | null;
 		oncheck: () => void;
 		onclose: () => void;
 	} = $props();
@@ -33,6 +36,17 @@
 	/** The table whose history is open beside the list: at first the one the page is read as of. */
 	// svelte-ignore state_referenced_locally
 	let chosen = $state<string | null>(facts.as_of?.table ?? null);
+
+	/** What the last check came to, where the list does not show it by a newer version. */
+	const outcome = $derived.by((): string => {
+		if (checking || checked === null) return '';
+		if (checked.failed !== null) return `It could not be checked: ${checked.failed}`;
+		const newer = tables.some(([name, info]) => {
+			const now = latest?.[name];
+			return now !== undefined && isNewer(now, info);
+		});
+		return newer ? '' : `No newer version, checked ${formatTime(checked.at)}`;
+	});
 </script>
 
 <div class="flex max-h-[min(30rem,70vh)] min-h-0">
@@ -46,10 +60,8 @@
 			</p>
 		{:else}
 			<p>
-				Every panel of this page keeps reading each table at the version below, so what it shows
-				does not change while you work. When a table is written again, the bar says so and offers
-				Refresh, which brings every panel to the newest versions together. Checking for them moves
-				nothing.
+				What this page shows stays as it is while you work. When a table is written again, the line
+				at the foot of the page says so, and Refresh brings every panel to the newest version.
 			</p>
 		{/if}
 		<ul class="-mx-3 flex flex-col" aria-label="Tables and versions">
@@ -95,15 +107,20 @@
 			</div>
 		{/if}
 		{#if !asOf}
-			<!-- Unavailable while a check is in flight, never `disabled`, which would drop the focus out of the popover. -->
-			<Button
-				class="self-start aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
-				size="xs"
-				variant="secondary"
-				aria-disabled={checking}
-				onclick={oncheck}
-				>{checking ? 'Checking for newer versions…' : 'Check for newer versions'}</Button
-			>
+			<div class="flex items-center gap-2">
+				<!-- Unavailable while a check is in flight, never `disabled`, which would drop the focus out of the popover. -->
+				<Button
+					class="shrink-0 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+					size="xs"
+					variant="secondary"
+					aria-disabled={checking}
+					onclick={oncheck}
+					>{checking ? 'Checking for newer versions…' : 'Check for newer versions'}</Button
+				>
+				<span role="status" class={['min-w-0', checked?.failed != null && 'text-destructive']}
+					>{outcome}</span
+				>
+			</div>
 		{/if}
 	</div>
 	<div id="{id}-history" class="flex min-h-0" hidden={chosen === null}>

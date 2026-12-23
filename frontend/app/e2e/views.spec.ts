@@ -99,9 +99,9 @@ test('a saved link to a view lands on the dock with that panel in front, or with
 	await expect(page).toHaveURL(
 		/^[^?]*\/datasets\/lake~acme%24letters\?project=acme&table=chunks&[^#]*#notes$/,
 	);
-	await expect(page).toHaveTitle('lake~acme$letters · Datasets · workbench');
+	await expect(page).toHaveTitle('Letters · Datasets · workbench');
 	await expect(tab(page, 'Tree')).toHaveAttribute('aria-selected', 'true');
-	await expect(page.getByRole('button', { name: /^Collections — 4 chunks/ })).toBeVisible();
+	await expect(page.getByRole('button', { name: /^Collections — 4 rows/ })).toBeVisible();
 
 	await page.goto('/datasets/lake~acme%24notes/graph');
 	await expect(tab(page, 'Graph')).toHaveAttribute('aria-selected', 'true');
@@ -123,12 +123,12 @@ test('a maximized atlas refuses plainly without WebGPU and downloads no points',
 	// Nothing is chosen, so no part of the panel waits for it.
 	for (const pane of ['Player', 'Selection'])
 		await expect(page.getByRole('region', { name: pane })).toHaveCount(0);
-	const calls = await callsOf(page, who);
-	expect(calls.filter((call) => call.path.startsWith('/api/atlas/points'))).toEqual([]);
 	// Only the space the dataset declares is asked about.
-	const statuses = calls.filter((call) => call.path === '/api/atlas/status');
-	expect(statuses.length).toBeGreaterThan(0);
-	for (const call of statuses) expect(call.query).toContain('space=umap');
+	const asked = async (path: string) =>
+		(await callsOf(page, who)).filter((call) => call.path.startsWith(path));
+	await expect.poll(async () => (await asked('/api/atlas/status')).length).toBeGreaterThan(0);
+	for (const call of await asked('/api/atlas/status')) expect(call.query).toContain('space=umap');
+	expect(await asked('/api/atlas/points')).toEqual([]);
 });
 
 test('picking an entity lists the rows that mention it, by a link, a saved view and a shared one too, and its clip plays in the player', async ({
@@ -198,8 +198,8 @@ test('the tree drills into a branch, and a topic chosen lists its rows in the re
 	await signIn(context, person('Edsger'));
 	await page.goto('/datasets/lake~acme%24letters?panel=tree&project=acme&table=chunks');
 
-	await page.getByRole('button', { name: /^Collections — 4 chunks/ }).click();
-	await page.getByRole('button', { name: /^Letters — 3 chunks/ }).focus();
+	await page.getByRole('button', { name: /^Collections — 4 rows/ }).click();
+	await page.getByRole('button', { name: /^Letters — 3 rows/ }).focus();
 	await page.keyboard.press('Enter');
 
 	await expect(results(page).getByRole('listitem')).toHaveCount(3);
@@ -210,7 +210,7 @@ test('the tree drills into a branch, and a topic chosen lists its rows in the re
 	).toBeVisible();
 	await expect(page).toHaveURL(/topic=Letters/);
 	// The drill is kept while the topic is shown.
-	await expect(page.getByRole('button', { name: /^Letters — 3 chunks/ })).toBeVisible();
+	await expect(page.getByRole('button', { name: /^Letters — 3 rows/ })).toBeVisible();
 
 	await page.getByRole('button', { name: 'Clear the topic Letters' }).click();
 	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
@@ -265,9 +265,9 @@ test('a closed popout docks its panel back where it left, in front, and the stor
 /** The columns the dock holds with the inspector's Player alone on its right. */
 const THREE_COLUMNS = [['Results'], ['Atlas', 'Graph', 'Tree'], ['Player']];
 
-/** Open the inspector on nothing, by its Player's row in the sidebar, and close its other tabs. */
+/** Open a document, whose Player and what else the inspector holds stand beside the views, and close all but the Player. */
 async function openPlayerAlone(page: Page): Promise<void> {
-	await page.getByRole('link', { name: 'Player', exact: true }).click();
+	await page.getByRole('list', { name: 'Documents' }).getByRole('button').first().click();
 	await page.getByRole('button', { name: 'Close Row' }).click();
 	await page.getByRole('button', { name: 'Close Similar' }).click();
 }
@@ -345,12 +345,12 @@ test('a popped-out panel whose window’s stylesheets never answer is shown unst
 	// The context's clock, installed in every window it opens: the popout's wait is moved on, not waited out.
 	await context.clock.install();
 	await page.goto('/datasets/lake~acme%24letters?panel=tree');
-	await expect(page.getByRole('button', { name: /^Collections — 4 chunks/ })).toBeVisible();
+	await expect(page.getByRole('button', { name: /^Collections — 4 rows/ })).toBeVisible();
 	// The popout window's copies of the page's stylesheets: requests that are never answered.
 	await context.route(/\.css(\?.*)?$/, () => {});
 
 	const popout = await popOut(page, 'Tree');
-	const branch = popout.getByRole('button', { name: /^Collections — 4 chunks/ });
+	const branch = popout.getByRole('button', { name: /^Collections — 4 rows/ });
 	const unanswered = () =>
 		popout.evaluate(
 			() =>
@@ -377,10 +377,10 @@ test('a popped-out tree takes its window’s size when the window is resized', a
 	await signIn(context, person('Edsger'));
 	await emulateOpenerWithoutFrames(page);
 	await page.goto('/datasets/lake~acme%24letters?panel=tree');
-	await expect(page.getByRole('button', { name: /^Collections — 4 chunks/ })).toBeVisible();
+	await expect(page.getByRole('button', { name: /^Collections — 4 rows/ })).toBeVisible();
 
 	const popout = await popOut(page, 'Tree');
-	const branch = popout.getByRole('button', { name: /^Collections — 4 chunks/ });
+	const branch = popout.getByRole('button', { name: /^Collections — 4 rows/ });
 	await expect(branch).toBeVisible();
 	const map = branch.locator('xpath=ancestor::*[local-name()="svg"][1]');
 	const before = (await map.boundingBox())!;
@@ -514,7 +514,7 @@ test('another dataset’s graph is that dataset’s, and a late answer for the f
 	await gotoInPage(page, '/datasets/lake~acme%24maps?panel=graph');
 	// The second dataset's graph has loaded, on its own page, before its entities are searched.
 	await mapsOverview;
-	await expect(page).toHaveTitle(/^lake~acme\$maps /);
+	await expect(page).toHaveTitle(/^Maps /);
 
 	await page.getByRole('combobox', { name: 'Search entities' }).fill('the');
 	await expect(page.getByRole('option', { name: /The coast/ })).toBeVisible();
@@ -854,7 +854,7 @@ test('moving to another dataset and Back returns to the first dataset’s own vi
 	await expect(page.getByRole('complementary', { name: 'The coast' })).toBeVisible();
 	await page.goBack();
 
-	await expect(page).toHaveTitle(/^lake~acme\$letters /);
+	await expect(page).toHaveTitle(/^Letters /);
 	await expect(page).toHaveURL(first);
 	await expect(page.getByRole('searchbox', { name: /this dataset/ })).toHaveValue('harbour');
 	await expect(page.getByRole('region', { name: 'Player' }).getByText('Page 2 of 2')).toBeVisible();
@@ -910,9 +910,109 @@ test('a link’s row waits for the link’s search in the address, and a newer s
 	release();
 	await expect(page.getByRole('searchbox', { name: /this dataset/ })).toHaveValue('fleet');
 	await expect(page).not.toHaveURL(/row=/);
+	// The inspector it had opened for the row has nothing to show, and leaves the dock.
+	await expect(page.getByRole('region', { name: 'Player' })).toHaveCount(0);
+});
+
+test('a topic chosen in the maximized tree lists its rows over the one open there, which stands in the inspector once the tree is docked again', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Edsger'));
+	await page.goto('/datasets/lake~acme%24letters?max=tree');
+	const topic = (name: string): Locator =>
+		page.getByRole('button', { name: new RegExp(`^${name} — `) });
+	/** How much of the panel's width the tree has: all of it, until a topic's rows stand beside it. */
+	const share = async (): Promise<number> => {
+		const widths = await Promise.all(
+			[
+				page.locator('svg', { has: topic('Letters') }),
+				page.locator('[data-dock-panel="tree"]'),
+			].map((box) => box.evaluate((node) => node.getBoundingClientRect().width)),
+		);
+		return widths[0]! / widths[1]!;
+	};
+	await topic('Collections').click();
+	await expect(topic('Letters')).toBeVisible();
+	expect(await share()).toBeGreaterThan(0.95);
+	await topic('Letters').press('Enter');
+	const letters = page.getByRole('region', { name: 'Letters', exact: true });
+	await expect(letters).toBeVisible();
+	expect(await share()).toBeLessThan(0.75);
+	// The tree is the same one, the keyboard still on the topic chosen.
+	await expect(topic('Letters')).toBeFocused();
+	await letters.getByRole('button', { name: /The harbour master counted twelve/ }).click();
+	await expect(letters.getByRole('heading', { name: 'A letter from the harbour' })).toBeVisible();
+
+	await topic('Maps').click();
+	const maps = page.getByRole('region', { name: 'Maps', exact: true });
+	await expect(maps.getByRole('button', { name: /Soundings along the harbour/ })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'A letter from the harbour' })).toHaveCount(0);
+	await maps.getByRole('button', { name: 'Close the rows' }).click();
+	await expect(maps).toHaveCount(0);
+	expect(await share()).toBeGreaterThan(0.95);
+
+	await page.getByRole('button', { name: 'Restore' }).click();
+	const player = page.getByRole('region', { name: 'Player' });
+	await expect(player.getByRole('heading', { name: 'A letter from the harbour' })).toBeVisible();
+	await expect(player.getByText('Page 2 of 2')).toBeVisible();
+});
+
+test('a view saved with nothing selected is not one changed since for the item opened in it; one saved with an item open, beside the rest or maximized, is opened with nothing selected without its empty inspector, and the next item opens as that one stood', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Edsger'));
+	await page.goto('/datasets/lake~acme%24letters');
+	const views = THREE_COLUMNS.slice(0, 2);
+	const picker = pickerOf(page);
+	const first = page.getByRole('list', { name: 'Documents' }).getByRole('button').first();
+	await expect(first).toBeVisible();
+	await newView(page, 'Nothing open');
+	await first.click();
+	await tab(page, 'Row').click();
+	await expect(page.locator('[data-dock-panel="row"]')).toBeVisible();
+	await expect(picker).toHaveAccessibleName('View: Nothing open');
+
+	await page.goto('/datasets/lake~acme%24letters');
+	await openPlayerAlone(page);
+	await expect.poll(() => dockGroups(page)).toEqual(THREE_COLUMNS);
+	await newView(page, 'Beside the views');
+	await page.keyboard.press('Escape');
+	await expect.poll(() => dockGroups(page)).toEqual(views);
+	await expect(picker).toHaveAccessibleName('View: Beside the views');
+
+	await first.click();
+	await page.getByRole('button', { name: 'Maximize Player' }).click();
+	await newView(page, 'The item alone');
+	await expect(picker).toHaveAccessibleName('View: The item alone');
+
+	for (const name of ['Beside the views', 'The item alone']) {
+		await page.goto('/datasets/lake~acme%24letters');
+		await picker.click();
+		await page.getByRole('menuitemradio', { name: new RegExp(`^${name}`) }).click();
+		await expect(picker).toHaveAccessibleName(`View: ${name}`);
+		expect(await dockGroups(page)).toEqual(views);
+		await first.click();
+		const alone = page.getByRole('button', { name: 'Restore' });
+		if (name === 'The item alone') await expect(alone).toBeVisible();
+		else await expect.poll(() => dockGroups(page)).toEqual(THREE_COLUMNS);
+		await expect(picker).toHaveAccessibleName(`View: ${name}`);
+	}
+});
+
+test('a link whose row the dataset cannot hold says it was not opened, and opens no empty inspector for it', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Edsger'));
+	await page.goto('/datasets/lake~acme%24letters?q=harbour&row=letter-001&row=1&row=0');
 	await expect(
-		page.getByRole('region', { name: 'Player' }).getByText('Nothing selected'),
-	).toBeVisible();
+		page.getByRole('status').filter({ hasText: 'This link’s item was not opened' }),
+	).toContainText('it names it by 3 values, where an item of this dataset is named by 2');
+	await expect(results(page)).toBeVisible();
+	await expect.poll(() => dockGroups(page)).toEqual(THREE_COLUMNS.slice(0, 2));
+	await expect(page).not.toHaveURL(/row=/);
 });
 
 /** Move to `path` client-side, as a link inside the app would, without leaving the dataset's layout. */
@@ -977,16 +1077,38 @@ test('every panel’s toolbar draws its tools in one order, search or scope, fil
 	await toolbar(page, 'Graph').getByRole('button', { name: 'More', exact: true }).click();
 	await page.getByRole('button', { name: 'Help', exact: true }).click();
 	await expect(
-		page.getByText('A node’s size is how many entities it relates to here'),
+		page.getByText('An entity’s size is how many others it relates to here'),
 	).toBeVisible();
-	await expect(page.getByText('a node to list the rows it is found in.')).toBeVisible();
+	await expect(page.getByText('an entity to list the rows it is found in.')).toBeVisible();
 	await page.keyboard.press('Escape');
 	await page.goto('/datasets/lake~acme%24letters?panel=tree&table=chunks');
-	await page.getByRole('button', { name: /^Collections — 4 chunks/ }).click();
-	await page.getByRole('button', { name: /^Letters — 3 chunks/ }).focus();
+	await page.getByRole('button', { name: /^Collections — 4 rows/ }).click();
+	await page.getByRole('button', { name: /^Letters — 3 rows/ }).focus();
 	await page.keyboard.press('Enter');
 	await inOrder('Tree', ['Scope', 'Filters', 'View', 'More']);
-	await expect(shown(page, 'Tree')).toContainText('chunks');
+	await expect(shown(page, 'Tree')).toHaveText('4 rows');
+});
+
+test('a panel with no tab bar over it, maximized or in a window of its own, keeps its tools off its edge', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Barbara'));
+	/** How far under the panel's edge its first tool stands. */
+	const room = (on: Page): Promise<number> =>
+		toolbar(on, 'Tree').evaluate(
+			(tools) =>
+				tools.querySelector('button')!.getBoundingClientRect().top -
+				tools.closest('section')!.getBoundingClientRect().top,
+		);
+	await page.goto('/datasets/lake~acme%24letters?panel=tree&max=tree');
+	await expect(page.getByRole('button', { name: /^Collections — 4 rows/ })).toBeVisible();
+	expect(await room(page)).toBeGreaterThanOrEqual(6);
+
+	await page.getByRole('button', { name: 'Restore' }).click();
+	const popout = await popOut(page, 'Tree');
+	await expect(popout.getByRole('button', { name: /^Collections — 4 rows/ })).toBeVisible();
+	expect(await room(popout)).toBeGreaterThanOrEqual(6);
 });
 
 /** The layout this browser keeps for `dataset` (`#lib/dock/store.ts`) once its autosave has written it, as stored. */

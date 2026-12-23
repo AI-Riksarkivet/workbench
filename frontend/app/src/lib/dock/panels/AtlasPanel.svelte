@@ -26,6 +26,7 @@
 	import { DIM_ALPHA } from '#lib/atlas/atlas-colors.ts';
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
+	import { dockRail } from '#lib/dock/dock-rail.svelte.ts';
 	import { PANEL_ICONS } from '#lib/dock/panel-icons.ts';
 	import ColumnsMenu from '#lib/explore/components/columns-menu.svelte';
 	import HitTable from '#lib/explore/components/hit-table.svelte';
@@ -49,13 +50,6 @@
 		if (!explore.browsing && hits.length > 0) crossFilter.setFilteredFromHits(hits);
 		else crossFilter.clearFilter();
 	});
-
-	const active = (): Hit | null => explore.active;
-	/** A point opened from the map: docked, the inspector shows it. */
-	const setActive = (hit: Hit | null): void => {
-		explore.active = hit;
-		if (hit) dockControl.inspect();
-	};
 
 	/** The selection's rows the map read (its first thousand), and how many points it holds. */
 	let rows = $state.raw<Hit[]>([]);
@@ -98,15 +92,28 @@
 	/** Whether the pane beside the maximized map lists the open item's neighbours in place of playing it. */
 	let listsNear = $state(false);
 	const playing = $derived(explore.active !== null && explore.active !== closedPlayer);
-	const holds = $derived((mapState?.selectionCount ?? 0) > 0);
+	/** The rows of the selection last shown as the results. */
+	let handed = $state.raw<Hit[] | null>(null);
+	/** Whether Results lists this selection in view: it is sent from there then, never from both. */
+	const listed = $derived(
+		handed === rows &&
+			explore.mapSelection?.of === 'atlas' &&
+			(dockRail.current?.shown.includes('results') ?? false),
+	);
+	/** Whether there are rows of a selection to list, or to wait for: the map itself says why they could not be read. */
+	const holds = $derived(
+		mapState !== null && mapState.selectionCount > 0 && mapState.selectionRows !== 'failed',
+	);
 </script>
 
 {#snippet map()}
 	<AtlasMap
-		bind:active={active, setActive}
+		active={explore.active}
+		onopen={(hit) => explore.openItem(hit)}
 		centreOn={explore.centreOn}
 		onCentred={(seq) => explore.centred(seq)}
 		onSeedSearch={(rowids) => {
+			handed = rows;
 			void explore.showMapSelection(rowids, rowids.length);
 			dockControl.reveal('results');
 		}}
@@ -188,7 +195,7 @@
 			hits={rows}
 			active={explore.active}
 			visible={shown}
-			onselect={(hit) => (explore.active = hit)}
+			onselect={(hit) => explore.openItem(hit)}
 		/>
 	{:else}
 		<p class="text-muted-foreground p-3 text-xs" role="status">Reading the selection’s rows…</p>
@@ -207,7 +214,11 @@
 		from={{ dataset: view.id, version: view.rowTableVersion, mediaKind: view.mediaKind }}
 		origin="atlas"
 		empty="Lasso a region, or pick a cluster in the legend, to select the items to send."
-		busy={mapState?.tableLoading ? 'The selection’s rows are still being read.' : null}
+		busy={mapState?.selectionRows === 'reading'
+			? 'The selection’s rows are still being read.'
+			: mapState?.selectionRows === 'failed'
+				? 'The selection’s rows could not be read.'
+				: null}
 	/>
 {/snippet}
 
@@ -219,7 +230,7 @@
 	modes={mapState?.drawing ? modes : undefined}
 	more={mapState?.drawing ? more : undefined}
 	footer={mapState?.footer ?? undefined}
-	action={mapState?.drawing ? action : undefined}
+	action={mapState?.drawing && !listed ? action : undefined}
 >
 	{#if maximized}
 		<MapPanes

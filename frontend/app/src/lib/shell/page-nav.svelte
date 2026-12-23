@@ -40,10 +40,11 @@
 
 	const keyOf = (leaf: PageNavLeaf): string => leaf.key ?? leaf.title;
 
-	/** One of several rows that are open at once (a dataset's panels): the look of the row the reader is on, its icon in
-	 *  the accent, on a fainter tint and with no heavier name. */
-	const OPEN =
-		'bg-sidebar-accent/60 [&>svg:first-child]:text-primary hover:[&>svg:first-child]:text-primary';
+	/** Rows several of which are open at once (a dataset's panels): an open one has its icon in the accent and its name in
+	 *  the full ink, the rest are muted, with no tint to add to the page. */
+	const OPEN = '[&>svg:first-child]:text-primary hover:[&>svg:first-child]:text-primary';
+	const quietly = (leaf: PageNavLeaf): string =>
+		leaf.mark !== 'quiet' ? '' : leaf.match(pathname) ? OPEN : 'text-muted-foreground';
 
 	function held(leaf: PageNavLeaf, e: PointerEvent): void {
 		quiet = { key: keyOf(leaf), x: e.clientX, y: e.clientY };
@@ -87,7 +88,7 @@
 					...(icons ? {} : { delayDuration: REST_MS }),
 				}}
 				isActive={leaf.mark !== 'quiet' && leaf.match(pathname)}
-				class={leaf.mark === 'quiet' && leaf.match(pathname) ? OPEN : ''}
+				class={quietly(leaf)}
 			>
 				{#snippet child({ props })}
 					{#if leaf.unavailable}

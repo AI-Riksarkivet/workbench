@@ -4,7 +4,7 @@ import { closePanel, defaultLayout } from './layout.ts';
 import { MAX_LAYOUTS, openWorkbenchStore, viewsOf, type ViewSnapshot } from './store.ts';
 import type { LayoutConfig, SplitConfig } from 'horizon-layout';
 
-/** A `Storage` over a Map: the test environment has no DOM, as `activity.test.ts` does it. */
+/** A `Storage` over a Map: the test environment has no DOM. */
 function memoryStorage(initial: Record<string, string> = {}): Storage {
 	const kept = new Map(Object.entries(initial));
 	return {

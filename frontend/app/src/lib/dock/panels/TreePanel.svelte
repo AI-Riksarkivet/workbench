@@ -14,12 +14,12 @@
 	 * The dataset's topic hierarchy as a dock panel: a zoomable treemap or a flow (Sankey), read from the
 	 * viewer's topics door as the person (`#lib/api/topics.api.ts`). Choosing a topic is the dataset's
 	 * search for it (`explore`, `topic=`): the Results panel lists its rows, the Atlas lights them up, and a
-	 * row opens in the Player. Maximized, the panel stands in for the page it replaced and lists the topic's
-	 * rows beside the map, playable in place.
+	 * row opens in the Player. Maximized, the panel stands in for the page it replaced: the map alone until a topic is
+	 * chosen, then the topic's rows beside it, playable in place.
 	 */
 	import { observeSize } from '#lib/element-size.ts';
-	import { ResizableSplit } from '@ui-kit/core/resizable-split';
 	import { topicTree } from '#lib/api/topics.api.ts';
+	import MapPanes from '#lib/atlas/MapPanes.svelte';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import { explore } from '#lib/explore/explore.svelte.ts';
 	import ReadFailure from '#lib/dock/ReadFailure.svelte';
@@ -75,7 +75,7 @@
 		const level = treePath(hierarchy, kept.drill).at(-1) ?? hierarchy;
 		const { shown, hidden } = treeCount(level, noiseLabel, kept.showNoise);
 		return {
-			shown: `${counted(shown, 'chunk')}${hidden > 0 ? `, ${counted(hidden, 'noise chunk')} hidden` : ''}`,
+			shown: `${counted(shown, 'row')}${hidden > 0 ? `, ${counted(hidden, 'noise row')} hidden` : ''}`,
 			ms: read.ms,
 		};
 	});
@@ -105,10 +105,10 @@
 	<PanelHelp
 		title="How to read the tree"
 		items={[
-			'A cell’s area is how many chunks carry its topic.',
+			'A cell’s area is how many rows carry its topic.',
 			'Click a branch to go into it, and a step of the path above to come back up.',
-			'Click a topic with no branches under it, or Show results, to list its chunks in Results.',
-			'Noise is the chunks no topic took; it is hidden until Show noise.',
+			'Click a topic with no branches under it, or Show results, to list its rows in Results.',
+			'Noise is the rows no topic took; it is hidden until Show noise.',
 		]}
 	/>
 {/snippet}
@@ -171,40 +171,18 @@
 					bind:drill={kept.drill}
 				/>
 			{/snippet}
-			{#if !maximized}
-				<div class="h-full min-h-0">{@render map()}</div>
-			{:else if narrow}
-				<!-- The map stays mounted under the rows, so its drill and view survive a topic. -->
-				<div class="h-full min-h-0">{@render map()}</div>
-				{#if chosen}
-					<div class="absolute inset-0 z-10">
-						<SearchRowsPanel title={chosen} empty="No rows carry this topic." onClose={clear} />
-					</div>
-				{/if}
-			{:else}
-				<ResizableSplit
-					storageKey="workbench-tree-split"
-					initial={0.68}
-					minLeft={420}
-					minRight={300}
-				>
-					{#snippet left()}
-						{@render map()}
-					{/snippet}
-					{#snippet right()}
-						<div class="border-border h-full min-h-0 border-l">
-							{#if chosen}
-								<SearchRowsPanel title={chosen} empty="No rows carry this topic." onClose={clear} />
-							{:else}
-								<div
-									class="bg-card text-muted-foreground grid h-full place-items-center p-6 text-center text-xs"
-								>
-									Choose a topic to list its rows here.
-								</div>
-							{/if}
-						</div>
-					{/snippet}
-				</ResizableSplit>
+			{#snippet rows()}
+				<SearchRowsPanel title={chosen ?? ''} empty="No rows carry this topic." onClose={clear} />
+			{/snippet}
+			{@const listed = maximized && chosen !== null}
+			<MapPanes
+				{map}
+				storageKey="workbench-tree-pane"
+				beside={listed && !narrow ? { title: chosen ?? '', content: rows } : null}
+			/>
+			{#if listed && narrow}
+				<!-- No room beside the map: over it. -->
+				<div class="absolute inset-0 z-10">{@render rows()}</div>
 			{/if}
 		{/if}
 	</div>

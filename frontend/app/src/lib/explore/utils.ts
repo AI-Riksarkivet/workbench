@@ -51,6 +51,13 @@ export function makeHighlighter(terms: string[]): (text: string) => string {
 		);
 }
 
+/** What `caption` says that `title` has not: what follows the title where it begins with it, else the whole. */
+export function pastTitle(caption: string, title: string): string {
+	const rest = caption.slice(title.length);
+	if (title === '' || !caption.startsWith(title) || /^[\p{L}\p{N}]/u.test(rest)) return caption;
+	return rest.replace(/^[^\p{L}\p{N}]+/u, '');
+}
+
 /** What one item of a dataset is called, from its media kind: a recording, a video, else a document. */
 export function mediaNoun(kind: 'video' | 'audio' | 'image' | 'none'): string {
 	return kind === 'audio' ? 'recording' : kind === 'video' ? 'video' : 'document';

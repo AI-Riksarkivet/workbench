@@ -79,9 +79,10 @@ describe('examples', () => {
 		expect(made[0]?.text).toBe('SELECT letter, text\nFROM letters\nLIMIT 100');
 	});
 
-	it('lists a table alone by its columns that hold no media and no lists, and makes none of a table of media', () => {
+	it('lists a table alone by its columns that a query reads and that hold no lists, and makes none of a table of media', () => {
 		const alone = table('scans', 9, {
 			scan: 'blob',
+			'pa`id': 'int64',
 			v: 'fixed_size_list<item: float>[4]',
 			n: 'int64',
 		});

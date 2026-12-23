@@ -72,7 +72,8 @@ function markStage(el: HTMLElement, steps: readonly FitStep[], stage: number): v
 	el.toggleAttribute('data-fit-gone', f.gone);
 }
 
-/** A row's items at each stage, with whether each stage folds the item away, and the floor of each that truncates. */
+/** What a row takes besides its items, its padding included; its items at each stage, with whether each stage folds the item
+ *  away; and the floor of each that truncates. */
 type Measured = {
 	fixed: number;
 	items: (FitMeasure & { gone: boolean[] })[];
@@ -137,12 +138,6 @@ function measure(row: HTMLElement): Measured {
 	}
 }
 
-/** The room `row` gives its contents. */
-function room(row: HTMLElement): number {
-	const style = ownWindow(row).getComputedStyle(row);
-	return row.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-}
-
 /** The ids of `row`'s items in use: holding `focused`, or a trigger whose popup is open. */
 function inUse(row: HTMLElement, focused: Element | null): Set<string> {
 	const ids = new Set<string>();
@@ -176,7 +171,7 @@ export function fitRow(state: FitState): Attachment<HTMLElement> {
 					priorities: it.priorities.slice(0, until),
 				};
 			});
-			const stages = decide(room(row), measured.fixed, items);
+			const stages = decide(row.clientWidth, measured.fixed, items);
 			state.forget([...held].filter((id) => !stages.has(id)));
 			held = new Set(stages.keys());
 			state.settle(stages, measured.floors);

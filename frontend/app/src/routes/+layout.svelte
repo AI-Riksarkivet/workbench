@@ -14,7 +14,6 @@
 	import { perfEnabled } from '#lib/gpu/perf.ts';
 	import { auth, RENEW_MARGIN_SECONDS, renewSession } from '#lib/auth.svelte.ts';
 	import { sessionEnded } from '#lib/reauth.svelte.ts';
-	import { activity } from '#lib/activity.svelte.ts';
 	import { track } from '#lib/view-transition.svelte.ts';
 	import { appSidebar, PAGE_NAMES, railKind, type ProjectRows } from '#lib/nav.ts';
 	import { dockRail } from '#lib/dock/dock-rail.svelte.ts';
@@ -162,14 +161,6 @@
 	// The command palette (Ctrl+K), which goes to any dataset, project or screen from any page.
 	let paletteOpen = $state(false);
 
-	// The bell: the outcome of every write this app sent for the reader, kept in their browser.
-	const activityFeed = $derived({
-		entries: activity.entries,
-		unread: activity.unread,
-		onopen: () => activity.markRead(),
-		onclear: () => activity.clear(),
-	});
-
 	// The person's theme, light or dark, and accent: kept in this browser and already on the page before it painted
 	// (`/appearance-boot.js`, which the design system's Vite plugin builds with the same options); from here the store
 	// owns it, and follows the system when the mode is `system`.
@@ -206,7 +197,6 @@
 		rail={railKind(page.route.id)}
 		{pageNav}
 		pages={PAGE_NAMES}
-		activity={activityFeed}
 		{link}
 		onpalette={() => (paletteOpen = true)}
 	>

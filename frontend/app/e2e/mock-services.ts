@@ -2160,7 +2160,7 @@ serving({
 				id === PLAIN_ID
 					? asWritten(who.sub, id, PLAIN_FACTS.tables)
 					: id === FILMS_ID
-						? FILMS_TABLES
+						? asWritten(who.sub, id, FILMS_TABLES)
 						: isDataset(id)
 							? asWritten(who.sub, id, DATASETS[id].tables)
 							: recorded && 'json' in recorded
@@ -3045,7 +3045,7 @@ serving({
 			return arrow(rowsAnswer(mentioned, fault === 'sampled' ? cut : null));
 		}
 		if (url.pathname === '/api/graph/entity' && req.method === 'GET') {
-			const graph = graphOf(dataset, fault);
+			const graph = wholeOf(graphOf(dataset, fault));
 			const asked = url.searchParams.get('id') ?? '';
 			const found = nodeNamed(graph, asked);
 			ok(200);

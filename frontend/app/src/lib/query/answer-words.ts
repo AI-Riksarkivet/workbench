@@ -29,10 +29,6 @@ export function drawnFooter(answer: DrawnAnswer, page: QueryPage, drawn: string)
 	const nodes = answer.part.nodes.length;
 	const held = answer.named - answer.missing;
 	const passages = answer.passages.length + answer.more;
-	/** The query returns no relationship, so the drawing shows those it has not asked for too (`viewer.services.drawn_answer`). */
-	const every =
-		answer.part.edges.length > 0 &&
-		page.columns.every(({ graph }) => graph === null || graph.of === 'nodes');
 	const left = [
 		page.cut &&
 			`The query answers more than the ${page.total.toLocaleString()} rows drawn (${page.cut.bound}: ${page.cut.value})`,
@@ -46,9 +42,9 @@ export function drawnFooter(answer: DrawnAnswer, page: QueryPage, drawn: string)
 		shown: drawn,
 		cut: notesCut(left),
 		notes: [
-			...(every
+			...(answer.every && answer.part.edges.length > 0
 				? [
-						'Every relationship among these nodes is drawn. To draw only those the query matches, return them too, as in RETURN a, r, b.',
+						'Every relationship among these nodes is drawn, as the query returns none between them. To draw only those it matches, return them too, as in RETURN a, r, b.',
 					]
 				: []),
 			...(passages > 0

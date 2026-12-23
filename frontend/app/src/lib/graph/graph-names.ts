@@ -1,12 +1,18 @@
 /**
  * What a graph writes on its canvas at a camera, and where, the pure part (`./gpu-graph.svelte` draws it): the names of
  * its nodes, the hovered and the selected one's first, then the best connected ones', then their neighbours', then the
- * others' as far as they find room; and the relationships' names along their edges, always of a lit edge and of the
- * others once the reader has zoomed in. No name covers another, and only the first two kinds, by which the picture is
- * read, are ever written over one of the first or over a node that carries its type's icon.
+ * others' as far as they find room; and the relationships' names along their edges, a lit edge's and, once the reader has
+ * zoomed in, the others'. No name covers another, and only the first two kinds, by which the picture is read, are ever
+ * written over one of the first or over a node that carries its type's icon. A relationship's name lies under the nodes,
+ * so it stands only where none hides any of it.
  */
 import type { Box } from '#lib/gpu/over-canvas.ts';
-import { LabelPlacer, type LabelAsk, type LabelMark } from '#lib/gpu/text/placement.ts';
+import {
+	BORDER_ROOM,
+	LabelPlacer,
+	type LabelAsk,
+	type LabelMark,
+} from '#lib/gpu/text/placement.ts';
 
 /** The most node names, and the most relationship names, drawn at once. */
 export const NODE_NAMES = 160;
@@ -23,7 +29,7 @@ export const ICON_FROM = 15;
 export const EDGE_NAMES_FROM = 1.6;
 /** Where on its line a lit edge's name is tried after the middle, in shares of the way it can go to either side, and how
  *  far from both nodes it stays there, CSS px: clear of the arrowhead. */
-const SLIDES = [-0.5, 0.5, -1, 1];
+const SLIDES = [-0.25, 0.25, -0.5, 0.5, -0.75, 0.75, -1, 1];
 const SLID_CLEAR = 12;
 /** The longest a name is drawn, in characters. */
 const NAME_CHARS = 32;
@@ -74,7 +80,7 @@ export interface NamesAsked {
 	/** Whether a node may be named at all: not one the legend or a hover dims. */
 	open: (node: number) => boolean;
 	name: (node: number) => string;
-	/** The edges always named, and those named where there is room. */
+	/** The edges named anywhere along their line there is room, and those named at its middle. */
 	lit: readonly number[];
 	others: readonly number[];
 	relation: (edge: number) => string;
@@ -145,32 +151,32 @@ export function graphNames(
 }
 
 function placeEdges(on: GraphOnCanvas, asked: NamesAsked, placer: LabelPlacer): EdgeName[] {
-	const place = (edges: readonly number[], pinned: boolean, budget: number): EdgeName[] => {
+	const place = (edges: readonly number[], isLit: boolean, budget: number): EdgeName[] => {
 		const asks = edges.flatMap((edge): (Omit<EdgeName, 'x' | 'y'> & { ask: LabelAsk })[] => {
 			const text = shortName(asked.relation(edge));
 			if (text === '') return [];
 			const [a, b] = [on.edges[edge * 2]!, on.edges[edge * 2 + 1]!];
 			const [ax, ay, bx, by] = [on.x[a]!, on.y[a]!, on.x[b]!, on.y[b]!];
 			const length = Math.hypot(bx - ax, by - ay);
-			const { width, height } = asked.measure(text, EDGE_PX);
+			const { width } = asked.measure(text, EDGE_PX);
 			const [ra, rb] = [on.diameter[a]! / 2, on.diameter[b]! / 2];
 			// The arrowhead and a little line either side stay visible, or the name says nothing of what it names; a lit
 			// edge, whose line is told by its colour, is named down to its arrowhead.
-			if (length - ra - rb < width + (pinned ? 10 : 26)) return [];
+			if (length - ra - rb < width + (isLit ? 10 : 26)) return [];
 			const flip = bx < ax ? -1 : 1;
 			const turn = [((bx - ax) / length) * flip, ((by - ay) / length) * flip] as const;
 			// The middle of what is seen of the edge, between the two rims.
 			const middle = (ra + (length - rb)) / 2 / length;
 			const [x, y] = [ax + (bx - ax) * middle, ay + (by - ay) * middle];
-			const [c, s] = [Math.abs(turn[0]), Math.abs(turn[1])];
-			const box = { width: width * c + height * s, height: width * s + height * c };
 			// A lit edge is read by its name, so where something lies by its middle the name stands further along it.
 			const room = (length - ra - rb - width) / 2 - SLID_CLEAR;
 			const others =
-				pinned && room > 0
+				isLit && room > 0
 					? SLIDES.map((by) => [x + turn[0] * room * by, y + turn[1] * room * by] as const)
 					: [];
-			return [{ edge, text, turn, ask: { x, y, ...box, gap: 0, others, pinned } }];
+			// Its letters alone: a node over the room round them hides none of the name.
+			const letters = { width: width - 2 * BORDER_ROOM, height: EDGE_PX };
+			return [{ edge, text, turn, ask: { x, y, ...letters, turn, gap: 0, others } }];
 		});
 		return placer
 			.place(

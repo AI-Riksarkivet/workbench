@@ -75,7 +75,7 @@
 							<span class="min-w-0 flex-1">{titled(offer)}</span>
 							{#if offer.field.kind !== 'many' && offer.field.value !== null && !offer.on && offer.field.places[0]}
 								<!-- A role that takes one: picking it here takes it from the column that holds it. -->
-								<span class="text-muted-foreground truncate text-[11px]"
+								<span class="text-muted-foreground truncate text-xs"
 									>now {offer.field.places[0].column ?? offer.field.places[0].table}</span
 								>
 							{/if}

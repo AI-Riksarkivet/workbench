@@ -6,6 +6,7 @@
  * browser: the page leaving before the store has opened (opening waits on `crypto.subtle`), and the
  * stored layout changing under the page (another tab, or a reset of the whole document).
  */
+import type { LayoutConfig } from 'horizon-layout';
 import { LayoutAutosave } from './autosave.ts';
 import type { LayoutRead } from './layout.ts';
 import { viewsOf, type ViewSnapshot, type WorkbenchStore } from './store.ts';
@@ -24,6 +25,8 @@ export interface WorkbenchSession {
 export interface SessionHooks {
 	/** What is on screen, for the views' modified marker and a new view. */
 	snapshot: () => ViewSnapshot | null;
+	/** Whether the dock was arranged otherwise than a view holds it, for that marker (`./layout.ts`). */
+	rearranged: (saved: LayoutConfig, now: LayoutConfig) => boolean;
 	/**
 	 * The stored layout as it is now, after the page last read it: `unreadable` when a save found it
 	 * so or another tab broke it, readable again when a reset or another tab replaced it.
@@ -56,7 +59,12 @@ export async function startWorkbench(
 		hooks.onLayout({ status: 'unreadable', detail }, false),
 	);
 	const restored = autosave.restore();
-	const views = new DockViews(viewsOf(store, dataset), hooks.snapshot, hooks.shared ?? null);
+	const views = new DockViews(
+		viewsOf(store, dataset),
+		hooks.snapshot,
+		hooks.rearranged,
+		hooks.shared ?? null,
+	);
 	// Listed before the page starts, so it can open on the dataset's default view. The shared views are listed
 	// beside it: the dataset opens on no shared view by itself, so the page does not wait for them.
 	await views.refresh();

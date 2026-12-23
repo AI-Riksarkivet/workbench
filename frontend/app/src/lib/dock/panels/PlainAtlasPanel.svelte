@@ -418,7 +418,7 @@
 		<div
 			{@attach observeSize((w, h) => ([mapW, mapH] = [w, h]))}
 			data-map
-			class="bg-background @container relative h-full min-h-0"
+			class="@container relative h-full min-h-0"
 		>
 			{#if mapW > 0 && mapH > 0}
 				<GpuScatter
@@ -488,7 +488,7 @@
 					/>
 				{:else if numberRange}
 					<div
-						class="border-border bg-card/85 absolute top-3 right-3 flex flex-col gap-1 rounded-lg border p-2 text-xs shadow-sm backdrop-blur"
+						class="over-canvas absolute top-1 right-3 flex flex-col gap-1 p-1 text-xs"
 						aria-label="Colour scale"
 						data-over-canvas
 					>

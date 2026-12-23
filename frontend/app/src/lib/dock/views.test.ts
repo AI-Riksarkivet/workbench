@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LayoutConfig } from 'horizon-layout';
-import { defaultLayout } from './layout.ts';
+import { defaultLayout, rearranged, type LayoutFit } from './layout.ts';
 import { openWorkbenchStore, viewsOf, type ViewSnapshot } from './store.ts';
 import type { SharedView } from '#lib/api/views.api.ts';
 import type { SavedQuery } from '#lib/query/saved.ts';
@@ -24,6 +24,21 @@ function memoryStorage(initial: Record<string, string> = {}): Storage {
 const resultsOnly: LayoutConfig = { root: { tabs: ['results'], activeTabIndex: 0 } };
 
 const D = 'archive~field$survey';
+const FIT: LayoutFit = {
+	kind: 'image',
+	gates: {
+		results: null,
+		player: null,
+		row: null,
+		neighbours: null,
+		atlas: null,
+		graph: null,
+		tree: null,
+		query: null,
+		schema: null,
+		reads: null,
+	},
+};
 const ATLAS = { place: 'vector', vector: 'embedding', color: 'site' } as const;
 
 /** The views' state model over a store, with what is on screen in `live`. */
@@ -52,7 +67,12 @@ async function viewsOver(storage: Storage, dataset = D, door: SharedViewsDoor | 
 			placement: live.placement,
 		}),
 	};
-	const views = new DockViews(viewsOf(store, dataset), () => live.view(), door);
+	const views = new DockViews(
+		viewsOf(store, dataset),
+		() => live.view(),
+		(saved, now) => rearranged(saved, now, FIT.kind),
+		door,
+	);
 	await views.refresh();
 	return { views, live };
 }

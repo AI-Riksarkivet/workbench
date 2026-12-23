@@ -9,6 +9,10 @@
 	 * toolbar: the design system offers no roving focus, so each control is its own tab stop. A toolbar that would hold
 	 * More alone shows its entries in its place.
 	 *
+	 * It is quiet, so that what stands out is what the panel shows: no line but where the body is cut (`cut-lines`,
+	 * `app.css`), every edge on the one the tab's title stands on, the groups told apart by the space between them, and a
+	 * footer in the muted ink that says how long a read took only where it was slow, which leads to the page's Load times.
+	 *
 	 * Every line fits its width by measurement (`fit.ts`, `fit.svelte.ts`): what an item gives up, and when, is declared
 	 * by the item (`FitItem`), and the row gives up the least it must, restoring it when there is room. The footer's
 	 * fields are data, worded once (`panel-footer.ts`): the action takes its short words first, then the time goes, then
@@ -24,10 +28,11 @@
 	import { Ellipsis, Info } from '@lucide/svelte';
 	import { buttonVariants } from '@ui-kit/core/button';
 	import * as Popover from '@ui-kit/core/popover';
-	import { Separator } from '@ui-kit/core/separator';
 	import * as Tooltip from '@ui-kit/core/tooltip';
-	import { readTime, type FooterFields } from './panel-footer.ts';
+	import { slowTime, type FooterFields } from './panel-footer.ts';
 	import FitItem from './FitItem.svelte';
+	import FitTip from './FitTip.svelte';
+	import SlowLoad from './SlowLoad.svelte';
 	import { FitState, fitRow, provideFit } from './fit.svelte.ts';
 
 	let {
@@ -82,6 +87,7 @@
 		].filter((slot): slot is { key: string; label: string; snippet: Snippet } => !!slot.snippet),
 	);
 	const notes = $derived(footer?.notes ?? []);
+	const slow = $derived(slowTime(footer?.ms ?? null) !== null);
 	const said = $derived(
 		!!footer?.shown || !!footer?.cut || notes.length > 0 || !!action || !!controls,
 	);
@@ -120,21 +126,18 @@
 			<div
 				role="group"
 				aria-label="{name} tools"
-				class="border-border bg-card/40 flex shrink-0 flex-col gap-1 border-b px-2 py-1 text-xs"
+				class="tools flex shrink-0 flex-col gap-1 px-3 pb-1.5 text-xs"
 			>
 				{#if scope && scopeRow}
 					<div class="flex min-w-0 items-center" {@attach fitRow(fit)}>
 						{@render group('scope', scopeLabel, scope)}
 					</div>
 				{/if}
-				<div class="flex h-7 min-w-0 items-center gap-2" {@attach fitRow(fit)}>
+				<div class="flex h-7 min-w-0 items-center gap-3" {@attach fitRow(fit)}>
 					{#if scope && !scopeRow}
 						{@render group('scope', scopeLabel, scope)}
 					{/if}
-					{#each tools as slot, i (slot.key)}
-						{#if i > 0 || (scope && !scopeRow)}
-							<Separator orientation="vertical" class="data-[orientation=vertical]:h-4" />
-						{/if}
+					{#each tools as slot (slot.key)}
 						{@render group(slot.key, slot.label, slot.snippet)}
 					{/each}
 					{#if more && moreAlone}
@@ -144,9 +147,20 @@
 					{:else if more}
 						<div role="group" aria-label="More" class="ml-auto flex shrink-0 items-center">
 							<Popover.Root>
-								<Popover.Trigger class={buttonVariants({ variant: 'ghost', size: 'xs' })}>
-									<Ellipsis /> More
-								</Popover.Trigger>
+								<!-- Its mark says as much as its word, which is so among the first to go. -->
+								<FitItem id="more" steps="icon:1">
+									<FitTip tip="More of {name}">
+										{#snippet control(props)}
+											<Popover.Trigger
+												{...props}
+												class={buttonVariants({ variant: 'ghost', size: 'xs' })}
+												aria-label="More"
+											>
+												<Ellipsis /><span data-fit-word>More</span>
+											</Popover.Trigger>
+										{/snippet}
+									</FitTip>
+								</FitItem>
 								<!-- Opened, the menu itself takes the focus, and Tab reaches its entries: its first entry focused at
 								     once would open that entry's tooltip, a gated action's reason, unasked. -->
 								<Popover.Content
@@ -168,7 +182,7 @@
 			</div>
 		{/if}
 
-		<div class="relative min-h-0 flex-1 overflow-auto">
+		<div class="cut-lines min-h-0 flex-1 overflow-auto">
 			{@render children()}
 		</div>
 
@@ -176,7 +190,7 @@
 			<footer
 				role="group"
 				aria-label="{name} footer"
-				class="border-border bg-card/40 flex h-8 shrink-0 items-center gap-3 overflow-hidden border-t px-2 text-xs"
+				class="text-muted-foreground flex h-8 shrink-0 items-center gap-3 overflow-hidden px-3 text-xs"
 				{@attach fitRow(fit)}
 			>
 				<!-- The count: announced once it has settled (`aria-busy` while what it counts is arriving), cut last. -->
@@ -184,7 +198,7 @@
 					<span
 						role="status"
 						aria-busy={footer?.settling ? 'true' : 'false'}
-						class="text-foreground min-w-0 truncate tabular-nums"
+						class="min-w-0 truncate tabular-nums"
 						title={footer?.shown ?? undefined}>{footer?.shown ?? ''}</span
 					>
 				</FitItem>
@@ -206,7 +220,7 @@
 								<!-- What was left out, in a few words that fold to a mark; its whole account, and the notes that are
 								     not something left out, in the tooltip. -->
 								<Tooltip.Trigger
-									class="text-muted-foreground focus-visible:ring-ring/50 flex min-w-0 items-center gap-1 rounded-sm outline-none focus-visible:ring-2"
+									class="focus-visible:ring-ring/50 flex min-w-0 items-center gap-1 rounded-sm outline-none focus-visible:ring-2"
 									aria-label={cut ? cut.text : 'Note'}
 								>
 									<Info class="size-3.5 shrink-0" aria-hidden="true" />
@@ -222,13 +236,8 @@
 						</Tooltip.Provider>
 					</FitItem>
 				{/if}
-				{#if footer?.ms !== null && footer?.ms !== undefined}
-					<FitItem id="footer-time" steps="hide:2">
-						<span
-							class="text-muted-foreground tabular-nums"
-							title="How long the read of what is shown took">{readTime(footer.ms)}</span
-						>
-					</FitItem>
+				{#if slow}
+					<FitItem id="footer-time" steps="hide:2"><SlowLoad ms={footer?.ms ?? null} /></FitItem>
 				{/if}
 				{#if action}
 					<FitItem id="footer-action" steps="short:1" class="ml-auto">{@render action()}</FitItem>
@@ -239,6 +248,13 @@
 </BitsConfig>
 
 <style>
+	/* A tab bar over the panel keeps the tools off its edge; maximized, or in a window of its own, it has none. */
+	.tools {
+		padding-top: 0.5rem;
+	}
+	:global(.horizon-layout-tabgroup) .tools {
+		padding-top: 0;
+	}
 	/* What a fitted row's items give up (`FitItem`, `fit.ts`): an item gone is drawn elsewhere or not at all; an iconic
 	   one keeps its icon; a shortened one its short words. A short wording is drawn only where its item took the step. */
 	:global([data-fit-gone]) {
@@ -246,6 +262,11 @@
 	}
 	:global([data-fit-iconic] [data-fit-word]) {
 		display: none;
+	}
+	/* A tool whose icon stands alone is as wide as it is high, as one that never had a word is. */
+	.tools :global([data-fit-iconic] button:has(> [data-fit-word]:last-child)) {
+		aspect-ratio: 1;
+		padding-inline: 0;
 	}
 	:global([data-fit-shortened] [data-fit-long]) {
 		display: none;

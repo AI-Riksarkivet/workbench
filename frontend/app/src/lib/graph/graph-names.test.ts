@@ -57,6 +57,18 @@ describe('the names on a graph', () => {
 		expect(graphNames(past, { ...asked, others: [0] }).edges).toEqual([]);
 	});
 
+	it('leave a lit relationship unnamed where nodes too small for an icon lie all along its line, which would hide part of the name', () => {
+		const along = Array.from({ length: 11 }, (_, i) => 225 + i * 25);
+		const strewn = {
+			...on,
+			x: [500, 200, ...along],
+			y: Array(13).fill(300),
+			diameter: [20, 20, ...along.map(() => 10)],
+		};
+
+		expect(graphNames(strewn, { ...asked, ranked: [], lit: [0], others: [] }).edges).toEqual([]);
+	});
+
 	it('name the best connected nodes even where other nodes lie on every side of them', () => {
 		// A hub ringed by twelve nodes, closer than its name is wide.
 		const turns = Array.from({ length: 12 }, (_, i) => (i / 12) * 2 * Math.PI);

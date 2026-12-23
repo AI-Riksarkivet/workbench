@@ -19,9 +19,10 @@ export interface Word {
 	member: boolean;
 }
 
-const LETTER = String.raw`[\p{L}\p{N}_]`;
-/** Each language's lexemes. A string of Cypher takes either quote and no escape in it; one of SQL doubles its quote, or
- *  stands between dollars. One left open runs to the text's end. */
+const LETTER = String.raw`[\p{Alphabetic}\p{N}_]`;
+/** Each language's lexemes. A letter is what the engine takes for one (lance-csr 0.20.0): a vowel sign is, and an accent
+ *  that stands apart from its letter is not. A string of Cypher takes either quote and no escape in it; one of SQL doubles
+ *  its quote, or stands between dollars. One left open runs to the text's end. */
 const LEXEMES: Readonly<Record<Language, RegExp>> = {
 	sql: new RegExp(
 		[
@@ -29,7 +30,7 @@ const LEXEMES: Readonly<Record<Language, RegExp>> = {
 			String.raw`(?<string>'(?:[^']|'')*(?:'|$)|\$(?<tag>${LETTER}*)\$.*?(?:\$\k<tag>\$|$))`,
 			'(?<name>"(?:[^"]|"")*(?:"|$)|`(?:[^`]|``)*(?:`|$))',
 			String.raw`\$(?<parameter>${LETTER}+)`,
-			String.raw`(?<word>${LETTER}[\p{L}\p{N}_$]*)`,
+			String.raw`(?<word>${LETTER}(?:${LETTER}|\$)*)`,
 			String.raw`(?<mark>\S)`,
 		].join('|'),
 		'gsu',

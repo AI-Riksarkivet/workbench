@@ -66,6 +66,8 @@ export interface DockLink {
 	setupProblem?: string | null;
 	/** Why the node a link names was left out; never written. */
 	entityProblem?: string | null;
+	/** Why the row a link names was left out; never written. */
+	rowProblem?: string;
 }
 
 /** The parameters this module owns; every other one is left as it is. */
@@ -137,6 +139,7 @@ export function readDockLink(params: Pick<URLSearchParams, 'get' | 'getAll' | 'h
 /** What of `link` was not used and why, as the page says it; null where all of it was. */
 export function unusedOf(link: DockLink): string | null {
 	const said = [
+		link.rowProblem ? `This link’s item was not opened: ${link.rowProblem}.` : null,
 		link.setupProblem ? `This link’s set-up was not used: ${link.setupProblem}.` : null,
 		link.entityProblem
 			? `This link’s node of the graph was not selected: ${link.entityProblem}.`

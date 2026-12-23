@@ -27,6 +27,7 @@
 	import { STRIP_KEYS } from '../media-keys.ts';
 	import { pressed as isKey } from '#lib/shell/shortcuts.svelte.ts';
 	import { observeSize } from '#lib/element-size.ts';
+	import { textWidth } from '#lib/text-width.ts';
 	import { onMount, untrack, type Snippet } from 'svelte';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { Button } from '@ui-kit/core/button';
@@ -186,7 +187,7 @@
 	let host = $state<HTMLDivElement | null>(null);
 	let canvas = $state<HTMLCanvasElement | null>(null);
 	/** The width of the rows' names, beside the axis: the spans start at its right, so a name never covers one. */
-	const GUTTER = 68;
+	const GUTTER = 84;
 	let width = $state(0);
 	let renderer: StripRenderer | null = null;
 	/** Whether the renderer is set up on the device: false before, and from a loss of the device to its restore. */
@@ -869,11 +870,12 @@
 		return '';
 	});
 
-	/** The least width a block's count is written in words inside it; a narrower one carries the bare number, as short
-	 *  as it reads (`shortCount`), down to the width that number takes at the label's 10 pixels a line. */
-	const BLOCK_LABEL_PX = 72;
-	const shortWidth = (text: string): number => 6 * text.length + 4;
-	/** Each block wide enough to carry its count, where it is on the strip. */
+	/** Whether a block's label holds `text`, 12 pixels tall, with 2 pixels each side. No character of one is under 5
+	 *  pixels on average, so most that do not fit are not measured. */
+	const holds = (room: number, text: string): boolean =>
+		5 * text.length < room && textWidth(text, 12) + 4 <= room;
+	/** Each block wide enough to carry its count, in words ("184 segments") or, where they do not fit, as the number
+	 *  alone, as short as it reads (`shortCount`), where it is on the strip. */
 	const blockLabels = $derived.by(() => {
 		const out: {
 			key: string;
@@ -891,11 +893,13 @@
 			const right = Math.round(
 				Math.min(width, Math.max(pixelOf(block.end), pixelOf(block.start) + MIN_SPAN_PX)),
 			);
-			const short = shortCount(block.count);
-			if (right - left < shortWidth(short)) continue;
+			const text = [blockLabel(block, at.row), shortCount(block.count)].find((words) =>
+				holds(right - left, words),
+			);
+			if (text === undefined) continue;
 			out.push({
 				key: `${at.row.id}:${block.first}`,
-				text: right - left < BLOCK_LABEL_PX ? short : blockLabel(block, at.row),
+				text,
 				left,
 				width: right - left,
 				top: at.top,
@@ -993,7 +997,7 @@
 				class="absolute right-1 left-0 flex flex-col items-start gap-0.5 px-1"
 				style:top={`${RULER + waveLane + 2}px`}
 			>
-				<span class="text-muted-foreground truncate text-[10px] leading-4">Spectrogram</span>
+				<span class="text-muted-foreground truncate text-xs leading-4">Spectrogram</span>
 				{#if choice.shown}
 					<div class="flex items-center">
 						{#if plan}
@@ -1037,7 +1041,7 @@
 		{/if}
 		{#each rows as row (row.id)}
 			<span
-				class="text-muted-foreground absolute right-1 left-0 truncate px-1 text-[10px] leading-4"
+				class="text-muted-foreground absolute right-1 left-0 truncate px-1 text-xs leading-4"
 				style:top={`${(rowTops.get(row.id) ?? 0) + 2}px`}
 				title={row.label}
 			>
@@ -1097,7 +1101,7 @@
 				<!-- Kept inside the strip at its ends, and clear of the zoomed stretch's label at the top right. -->
 				{#if x > 14 && x < width - (zoomed ? 6 * shownClock.length + 30 : 14)}
 					<span
-						class="text-muted-foreground absolute top-0 -translate-x-1/2 text-[10px] tabular-nums"
+						class="text-muted-foreground absolute top-0 -translate-x-1/2 text-xs tabular-nums"
 						style:left={`${x}px`}>{formatClockTo(t, tickDecimals)}</span
 					>
 				{/if}
@@ -1142,7 +1146,7 @@
 		{:else if plan && tileReading}
 			<!-- The view shows a coarser level while the one it draws is decoded, which can take seconds. -->
 			<span
-				class="bg-background/80 text-muted-foreground pointer-events-none absolute right-1 rounded-xs px-1 text-[10px]"
+				class="bg-background/80 text-muted-foreground pointer-events-none absolute right-1 rounded-xs px-1 text-xs"
 				style:top={`${RULER + waveLane + 2}px`}
 				data-testid="spectrogram-reading"
 			>
@@ -1153,7 +1157,7 @@
 		{#each pitchMarks as mark, i (mark.label)}
 			<span
 				class={[
-					'bg-background/70 text-muted-foreground pointer-events-none absolute left-0.5 rounded-sm px-0.5 text-[9px] leading-3 tabular-nums',
+					'bg-background/70 text-muted-foreground pointer-events-none absolute left-0.5 rounded-sm px-0.5 text-xs leading-3 tabular-nums',
 					i === 0 ? '-translate-y-full' : i === pitchMarks.length - 1 ? '' : '-translate-y-1/2',
 				]}
 				style:top={`${mark.top}px`}
@@ -1166,7 +1170,7 @@
 		<!-- A block wide enough says how many spans it stands for; a press on it zooms to them. -->
 		{#each blockLabels as block (block.key)}
 			<span
-				class="text-foreground pointer-events-none absolute overflow-hidden text-center text-[10px] leading-4 whitespace-nowrap tabular-nums"
+				class="text-foreground pointer-events-none absolute overflow-hidden text-center text-xs leading-4 whitespace-nowrap tabular-nums"
 				style:left={`${block.left}px`}
 				style:width={`${block.width}px`}
 				style:top={`${block.top + 3}px`}
@@ -1179,7 +1183,7 @@
 		{@render overlay?.({ view: shown, width, top: (row) => rowTops.get(row) ?? 0 })}
 		{#if named}
 			<span
-				class="bg-popover text-popover-foreground border-border pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-xs border px-1.5 py-0.5 text-[11px] whitespace-nowrap tabular-nums shadow-sm"
+				class="bg-popover text-popover-foreground border-border pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-xs border px-1.5 py-0.5 text-xs whitespace-nowrap tabular-nums shadow-sm"
 				style:left={`${Math.min(width - 60, Math.max(60, named.x))}px`}
 				style:top={`${named.top}px`}
 				aria-hidden="true"
@@ -1190,7 +1194,7 @@
 		{/if}
 		{#if zoomed}
 			<span
-				class="bg-background/80 text-muted-foreground pointer-events-none absolute top-0 right-1 rounded-xs px-1 text-[10px] tabular-nums"
+				class="bg-background/80 text-muted-foreground pointer-events-none absolute top-0 right-1 rounded-xs px-1 text-xs tabular-nums"
 				data-testid="strip-zoom"
 			>
 				{shownClock}

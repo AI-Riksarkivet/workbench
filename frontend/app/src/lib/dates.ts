@@ -26,12 +26,3 @@ export function formatMoment(iso: string | number | Date): string {
 export function formatTime(iso: string | number | Date): string {
 	return new Date(iso).toLocaleTimeString(DATE_LOCALE, { timeStyle: 'short' });
 }
-
-/** A day named in words, for a heading over a day's entries: "Thursday 3 Dec". */
-export function formatDayHeading(iso: string | number | Date): string {
-	return new Date(iso).toLocaleDateString(DATE_LOCALE, {
-		weekday: 'long',
-		month: 'short',
-		day: 'numeric',
-	});
-}

@@ -177,11 +177,11 @@
 
 	{#if !reach.store}
 		<p class="text-muted-foreground text-xs" data-testid="export-unavailable">
-			This deployment has no object store to export to.
+			Exports are not set up here: the workbench was given nowhere to write files.
 		</p>
 	{:else if reach.grants.length === 0}
 		<p class="text-muted-foreground text-xs" data-testid="export-unavailable">
-			This deployment was granted no location to export to.
+			Exports are not set up here: the workbench was given no place in its file store to write to.
 		</p>
 	{:else if mayManage}
 		<form

@@ -105,7 +105,7 @@ async function findPaths(page: Page, from: string, to: string): Promise<void> {
 	await page.getByRole('option', { name: new RegExp(`^${to}\\b`) }).click();
 }
 
-test('a double click adds an entity’s neighbours in place, which the legend counts, and says how many more it has, another takes them away, and each step can be gone back from and forward to again', async ({
+test('a double click adds an entity’s neighbours in place, which the legend counts, the footer saying how many more it has, another takes them away, and each step can be gone back from and forward to again', async ({
 	page,
 	context,
 }) => {
@@ -117,11 +117,9 @@ test('a double click adds an entity’s neighbours in place, which the legend co
 	// The fleet, the fourth entity: three neighbours of its are not drawn, and an expansion here adds two at most.
 	const [x, y] = await placeOf(page, 3);
 	await page.mouse.dblclick(x, y);
-	const said = page.getByText(
-		'2 neighbours added around The fleet, the heaviest; 1 more not shown',
-	);
-	await expect(said).toBeVisible();
 	await expect(shown(page, 'Graph')).toHaveText('8 entities and 11 relationships');
+	const unshown = footer(page, 'Graph').getByRole('button', { name: '1 neighbour not shown' });
+	await expect(unshown).toBeVisible();
 	await expect.poll(async () => (await graphDrawn(page))?.nodes).toBe(8);
 	// The legend's counts are the footer's entities.
 	const legend = page.getByRole('group', { name: 'Types shown' });
@@ -135,9 +133,14 @@ test('a double click adds an entity’s neighbours in place, which the legend co
 	expect(over.flatMap((a, i) => over.slice(i + 1).filter((b) => meet(a, b)))).toEqual([]);
 	await back.press('Enter');
 	await expect(shown(page, 'Graph')).toHaveText('6 entities and 6 relationships');
+	await expect(unshown).toHaveCount(0);
+	// The first press of the double click was a step too: it selected the fleet.
+	const selected = 'The fleet was selected';
+	await steps.getByRole('button', { name: `Back: before ${selected}`, exact: true }).press('Enter');
 	await expect(steps.getByRole('button', { name: 'Back', exact: true })).toBeDisabled();
 	// The arrow pressed turned itself off: the graph has the focus, and its keys.
 	await expect(nodes(page)).toBeFocused();
+	await steps.getByRole('button', { name: `Forward: after ${selected}`, exact: true }).click();
 	await steps.getByRole('button', { name: `Forward: after ${did}`, exact: true }).click();
 	await expect(shown(page, 'Graph')).toHaveText('8 entities and 11 relationships');
 
@@ -146,7 +149,59 @@ test('a double click adds an entity’s neighbours in place, which the legend co
 	const [again, down] = await placeOf(page, 3);
 	await page.mouse.dblclick(again, down);
 	await expect(shown(page, 'Graph')).toHaveText('6 entities and 6 relationships');
-	await expect(said).toBeHidden();
+	await expect(unshown).toHaveCount(0);
+});
+
+test('back gives back the entity selected before, with its detail, its rows and its place in the address, and forward the later one', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Barbara'));
+	await open(page, 'panel=results&panel=graph');
+	const detail = (name: string): Locator => page.getByRole('complementary', { name, exact: true });
+	/** What stands beside the graph, what the results list, and what the address names. */
+	const stands = async (name: string, id: RegExp): Promise<void> => {
+		await expect(detail(name)).toBeVisible();
+		await expect(page.getByRole('complementary')).toHaveCount(1);
+		await expect(toolbar(page, 'Results')).toContainText(`Graph: ${name}`);
+		await expect(shown(page, 'Results')).toHaveText('1 row of the graph selection');
+		await expect(page).toHaveURL(id);
+	};
+	await page.mouse.click(...(await placeOf(page, 3)));
+	await stands('The fleet', /entity=Entity%3Aa000000000000004/);
+	await detail('The fleet').getByRole('button', { name: 'to The harbour', exact: true }).click();
+	await stands('The harbour', /entity=Entity%3Aa000000000000002/);
+
+	const steps = page.getByRole('group', { name: 'Steps on the graph' });
+	await steps.getByRole('button', { name: 'Back: before The harbour was selected' }).click();
+	await stands('The fleet', /entity=Entity%3Aa000000000000004/);
+	await steps.getByRole('button', { name: 'Back: before The fleet was selected' }).click();
+	await expect(page.getByRole('complementary')).toHaveCount(0);
+	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
+	await expect(page).not.toHaveURL(/entity=/);
+	await steps.getByRole('button', { name: 'Forward: after The fleet was selected' }).click();
+	await stands('The fleet', /entity=Entity%3Aa000000000000004/);
+});
+
+test('an item open in the Player stays open while entities are selected in the graph and their rows listed', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Barbara'));
+	await open(page, 'panel=results&panel=graph');
+	await page
+		.getByRole('list', { name: 'Documents' })
+		.getByRole('button', { name: /A map of the harbour/ })
+		.click();
+	const player = page.getByRole('region', { name: 'Player' });
+	const map = player.getByRole('heading', { name: 'A map of the harbour' });
+	await expect(map).toBeVisible();
+	await rests(page, 6);
+
+	await page.mouse.click(...(await placeOf(page, 3)));
+	await expect(shown(page, 'Results')).toHaveText('1 row of the graph selection');
+	await expect(map).toBeVisible();
+	await expect(player.getByText('Nothing selected')).toHaveCount(0);
 });
 
 test('the keyboard walks the graph node by node, expands one, shows its neighbours alone and the whole again, and goes back', async ({
@@ -659,7 +714,9 @@ test('a graph of many relationships draws an arrow only where an entity is point
 	await expect.poll(async () => (await graphDrawn(page))?.lit).toBe(12);
 	const { arrows, relations } = (await graphDrawn(page))!;
 	expect(arrows).toBe(12);
-	expect(new Set(relations)).toEqual(new Set(['holds', 'sailed to']));
+	// A line says what it is where it is long enough for the word, as some of them are.
+	expect(relations).not.toEqual([]);
+	expect(['holds', 'sailed to']).toEqual(expect.arrayContaining(relations));
 
 	const zoomIn = page.getByRole('button', { name: 'Zoom in' });
 	await zoomIn.click();
@@ -709,19 +766,48 @@ test('a legend of two lines covers no entity of a graph at its fit, and no name 
 	expect((await covered())?.names).toEqual([]);
 });
 
-test('the rows of what an expansion added are listed, lit in the atlas opened after them, and sent to a project', async ({
+test('Escape ends the picking of where paths lead, wherever the focus is, and only the next one closes the open item', async ({
 	page,
 	context,
 }) => {
 	await signIn(context, person('Barbara'));
 	await open(page, 'panel=results&panel=graph');
-	const [x, y] = await placeOf(page, 3);
-	await page.mouse.dblclick(x, y);
-	await page.getByRole('button', { name: 'List rows' }).click();
+	await page.getByRole('list', { name: 'Documents' }).getByRole('button').first().click();
+	const player = page.getByRole('tab', { name: /^Player/ });
+	await expect(player).toBeVisible();
+	const search = page.getByRole('combobox', { name: 'Search entities' });
+	await search.fill('The fleet');
+	await page.getByRole('option', { name: /^The fleet/ }).click();
+	await page.getByRole('button', { name: 'Paths from here…' }).click();
+	const picking = page.getByText('Paths from The fleet: pick where to');
+	await expect(picking).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(picking).toHaveCount(0);
+	await expect(player).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(player).toHaveCount(0);
+});
+
+test('the rows of what an entity relates to are listed from its detail, lit in the atlas opened after them, and sent to a project', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Barbara'));
+	await open(page, 'panel=results&panel=graph');
+	await page.mouse.click(...(await placeOf(page, 3)));
+	const detail = page.getByRole('complementary', { name: 'The fleet' });
+	const related = detail.getByRole('list', { name: 'Related' }).getByRole('listitem');
+	await expect(related).toHaveCount(4);
+	// Read on from the fleet's own name: "The fleet → came into The harbour".
+	await expect(related.filter({ hasText: 'The harbour' })).toHaveText(
+		/came into\s*The harbour\s*$/,
+	);
+	await detail.getByRole('button', { name: 'List their rows' }).click();
 	const results = page.getByRole('list', { name: 'Search results' });
-	await expect(results.getByRole('listitem')).toHaveCount(2);
-	await expect(shown(page, 'Results')).toHaveText('2 rows of the graph selection');
-	await footer(page, 'Results').getByRole('button', { name: 'Send 2 items to a project' }).click();
+	await expect(results.getByRole('listitem')).toHaveCount(4);
+	await expect(toolbar(page, 'Results')).toContainText('Graph: related to The fleet');
+	await expect(shown(page, 'Results')).toHaveText('4 rows of the graph selection');
+	await footer(page, 'Results').getByRole('button', { name: 'Send 4 items to a project' }).click();
 	const send = page.getByTestId('send-to-project');
 	await expect(send).toContainText('From the graph selection');
 	await page.keyboard.press('Escape');
@@ -731,8 +817,8 @@ test('the rows of what an expansion added are listed, lit in the atlas opened af
 	await toolbar(page, 'Atlas').getByRole('button', { name: 'Legend' }).click();
 	// The legend's counts are the points lit, as the footer says.
 	const legend = page.getByRole('region', { name: 'Legend' });
-	await expect(shown(page, 'Atlas')).toHaveText('60 points · 2 results lit');
-	await expect.poll(() => summed(legend)).toBe(2);
+	await expect(shown(page, 'Atlas')).toHaveText('60 points · 4 results lit');
+	await expect.poll(() => summed(legend)).toBe(4);
 	await toolbar(page, 'Results').getByRole('button', { name: 'Clear the graph selection' }).click();
 	await expect(shown(page, 'Atlas')).toHaveText('60 points');
 	await expect.poll(() => summed(legend)).toBe(60);
@@ -797,8 +883,8 @@ test('the keys of a graph are on the page’s one sheet, which ? opens with the 
 	const palette = page.getByRole('dialog', { name: 'Go to' });
 	const offered = (name: RegExp) => palette.getByRole('option', { name });
 	await page.keyboard.press('Control+k');
-	await expect(offered(/^Find the paths from the node selected/)).toContainText(
-		'no node of the graph is selected',
+	await expect(offered(/^Find the paths from the one selected/)).toContainText(
+		'nothing in the graph is selected',
 	);
 	await expect(offered(/^Go back a step on the graph/)).toHaveAttribute('aria-disabled', 'true');
 	await page.keyboard.press('Escape');

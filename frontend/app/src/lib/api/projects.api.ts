@@ -13,7 +13,7 @@
  * Not confirmed (`writeJSON`), and the page re-reads the project before anything is sent again.
  */
 import * as v from 'valibot';
-import { query, command, stored } from '#lib/reads.svelte.ts';
+import { query, stored } from '#lib/reads.svelte.ts';
 import {
 	answerEntry,
 	authorizedFetch,
@@ -350,270 +350,242 @@ async function sendRaw<T>(
 }
 
 /** Create a project (born `draft`) in an organisation; its creator owns it. */
-export const createProject = command(
-	(req: CreateProject) => `Create project ${req.title || req.slug}`,
-	'unchecked',
-	async (req: CreateProject): Promise<ApiResult<Project>> => {
-		const result = await send('POST', '/projects', req, ProjectSchema);
-		if (result.ok) {
-			void listProjects({ tenant: req.tenant }).refresh();
-			void listProjects({ tenant: req.tenant, can: 'can_send_items' }).refresh();
-		}
-		return result;
-	},
-);
+export async function createProject(req: CreateProject): Promise<ApiResult<Project>> {
+	const result = await send('POST', '/projects', req, ProjectSchema);
+	if (result.ok) {
+		void listProjects({ tenant: req.tenant }).refresh();
+		void listProjects({ tenant: req.tenant, can: 'can_send_items' }).refresh();
+	}
+	return result;
+}
 
 /** Fire a project transition (open, freeze, publish, archive). A publish lands where the deployment publishes. */
-export const fireProjectEvent = command(
-	(input: { projectId: string; event: string }) => `${input.event} project ${input.projectId}`,
-	'unchecked',
-	({ projectId, event }: { projectId: string; event: string }): Promise<ApiResult<Project>> =>
-		send('POST', `/projects/${enc(projectId)}/events`, { event }, ProjectSchema),
-);
+export function fireProjectEvent({
+	projectId,
+	event,
+}: {
+	projectId: string;
+	event: string;
+}): Promise<ApiResult<Project>> {
+	return send('POST', `/projects/${enc(projectId)}/events`, { event }, ProjectSchema);
+}
 
 /** Name a place the project's accepted labels may be exported to: refused outside the deployment's grant. */
-export const addExportTarget = command(
-	(input: { projectId: string; kind: ExportKind; location: string }) =>
-		`Add the ${input.kind} export target ${input.location}`,
-	'unchecked',
-	({
-		projectId,
-		kind,
-		location,
-	}: {
-		projectId: string;
-		kind: ExportKind;
-		location: string;
-	}): Promise<ApiResult<Project>> =>
-		send('POST', `/projects/${enc(projectId)}/export-targets`, { kind, location }, ProjectSchema),
-);
+export function addExportTarget({
+	projectId,
+	kind,
+	location,
+}: {
+	projectId: string;
+	kind: ExportKind;
+	location: string;
+}): Promise<ApiResult<Project>> {
+	return send(
+		'POST',
+		`/projects/${enc(projectId)}/export-targets`,
+		{ kind, location },
+		ProjectSchema,
+	);
+}
 
 /** Stop naming an export target; what was exported to it stays where it was written. */
-export const removeExportTarget = command(
-	(input: { projectId: string; targetId: string }) =>
-		`Remove an export target of ${input.projectId}`,
-	'unchecked',
-	({ projectId, targetId }: { projectId: string; targetId: string }): Promise<ApiResult<Project>> =>
-		sendRaw('DELETE', `/projects/${enc(projectId)}/export-targets/${enc(targetId)}`, ProjectSchema),
-);
+export function removeExportTarget({
+	projectId,
+	targetId,
+}: {
+	projectId: string;
+	targetId: string;
+}): Promise<ApiResult<Project>> {
+	return sendRaw(
+		'DELETE',
+		`/projects/${enc(projectId)}/export-targets/${enc(targetId)}`,
+		ProjectSchema,
+	);
+}
 
 /** Export the project's accepted labels to one of its targets; answers the rows written and where. */
-export const exportToTarget = command(
-	(input: { projectId: string; targetId: string }) => `Export ${input.projectId}`,
-	'unchecked',
-	({
-		projectId,
-		targetId,
-	}: {
-		projectId: string;
-		targetId: string;
-	}): Promise<ApiResult<ProjectExport>> =>
-		sendRaw(
-			'POST',
-			`/projects/${enc(projectId)}/export-targets/${enc(targetId)}/exports`,
-			ProjectExportSchema,
-		),
-);
+export function exportToTarget({
+	projectId,
+	targetId,
+}: {
+	projectId: string;
+	targetId: string;
+}): Promise<ApiResult<ProjectExport>> {
+	return sendRaw(
+		'POST',
+		`/projects/${enc(projectId)}/export-targets/${enc(targetId)}/exports`,
+		ProjectExportSchema,
+	);
+}
 
 /** Resume an export that failed or stopped, from where its table stands. */
-export const resumeExport = command(
-	(input: { projectId: string; exportId: string }) => `Resume an export of ${input.projectId}`,
-	'unchecked',
-	({
-		projectId,
-		exportId,
-	}: {
-		projectId: string;
-		exportId: string;
-	}): Promise<ApiResult<ProjectExport>> =>
-		sendRaw(
-			'POST',
-			`/projects/${enc(projectId)}/exports/${enc(exportId)}/resume`,
-			ProjectExportSchema,
-		),
-);
+export function resumeExport({
+	projectId,
+	exportId,
+}: {
+	projectId: string;
+	exportId: string;
+}): Promise<ApiResult<ProjectExport>> {
+	return sendRaw(
+		'POST',
+		`/projects/${enc(projectId)}/exports/${enc(exportId)}/resume`,
+		ProjectExportSchema,
+	);
+}
 
 /** Replace the project's whole ontology; refused once the project is past labeling. */
-export const updateProjectOntology = command(
-	(input: { projectId: string }) => `Edit the labeling task of ${input.projectId}`,
-	'unchecked',
-	async ({
-		projectId,
-		ontology,
-	}: {
-		projectId: string;
-		ontology: Ontology;
-	}): Promise<ApiResult<Project>> => {
-		const result = await send(
-			'PATCH',
-			`/projects/${enc(projectId)}/ontology`,
-			{ ontology },
-			ProjectSchema,
-		);
-		if (result.ok) void fetchProject({ projectId }).refresh();
-		return result;
-	},
-);
+export async function updateProjectOntology({
+	projectId,
+	ontology,
+}: {
+	projectId: string;
+	ontology: Ontology;
+}): Promise<ApiResult<Project>> {
+	const result = await send(
+		'PATCH',
+		`/projects/${enc(projectId)}/ontology`,
+		{ ontology },
+		ProjectSchema,
+	);
+	if (result.ok) void fetchProject({ projectId }).refresh();
+	return result;
+}
 
 /** Send items into the project; each becomes a claimable task (times the project's consensus). A send that names a
  *  sampling `proposal` has the annotator record which of its items sampling chose and which a person added. */
-export const sendItems = command(
-	(input: { projectId: string; items: SendItem[] }) =>
-		`Send ${input.items.length} item${input.items.length === 1 ? '' : 's'} to ${input.projectId}`,
-	'unchecked',
-	({
-		projectId,
-		items,
-		proposal,
-	}: {
-		projectId: string;
-		items: SendItem[];
-		proposal?: string;
-	}): Promise<ApiResult<SendReceipt>> =>
-		send(
-			'POST',
-			`/projects/${enc(projectId)}/items`,
-			{ items, ...(proposal ? { proposal } : {}) },
-			SendReceiptSchema,
-		),
-);
+export function sendItems({
+	projectId,
+	items,
+	proposal,
+}: {
+	projectId: string;
+	items: SendItem[];
+	proposal?: string;
+}): Promise<ApiResult<SendReceipt>> {
+	return send(
+		'POST',
+		`/projects/${enc(projectId)}/items`,
+		{ items, ...(proposal ? { proposal } : {}) },
+		SendReceiptSchema,
+	);
+}
 
 /** Name one accepted replica of a group canonical. */
-export const adjudicate = command(
-	(input: { groupId: string }) => `Pick the canonical replica of ${input.groupId}`,
-	'unchecked',
-	({
-		projectId,
-		groupId,
-		taskId,
-	}: {
-		projectId: string;
-		groupId: string;
-		taskId: string;
-	}): Promise<ApiResult<Project>> =>
-		send(
-			'PUT',
-			`/projects/${enc(projectId)}/adjudications/${enc(groupId)}`,
-			{ task_id: taskId },
-			ProjectSchema,
-		),
-);
+export function adjudicate({
+	projectId,
+	groupId,
+	taskId,
+}: {
+	projectId: string;
+	groupId: string;
+	taskId: string;
+}): Promise<ApiResult<Project>> {
+	return send(
+		'PUT',
+		`/projects/${enc(projectId)}/adjudications/${enc(groupId)}`,
+		{ task_id: taskId },
+		ProjectSchema,
+	);
+}
 
 /** Withdraw a group's pick. */
-export const clearAdjudication = command(
-	(input: { groupId: string }) => `Clear the pick of ${input.groupId}`,
-	'unchecked',
-	({ projectId, groupId }: { projectId: string; groupId: string }): Promise<ApiResult<Project>> =>
-		sendRaw('DELETE', `/projects/${enc(projectId)}/adjudications/${enc(groupId)}`, ProjectSchema),
-);
+export function clearAdjudication({
+	projectId,
+	groupId,
+}: {
+	projectId: string;
+	groupId: string;
+}): Promise<ApiResult<Project>> {
+	return sendRaw(
+		'DELETE',
+		`/projects/${enc(projectId)}/adjudications/${enc(groupId)}`,
+		ProjectSchema,
+	);
+}
 
 const DropReceiptSchema = v.object({ task_id: v.string(), removed: v.boolean() });
 
 /** Remove one item from the project (an item that can never be completed would wedge its publish). */
-export const dropTask = command(
-	(input: { taskId: string }) => `Remove item ${input.taskId}`,
-	'unchecked',
-	async ({
-		projectId,
-		taskId,
-	}: {
-		projectId: string;
-		taskId: string;
-	}): Promise<ApiResult<{ task_id: string; removed: boolean }>> => {
-		const result = await sendRaw(
-			'DELETE',
-			`/projects/${enc(projectId)}/tasks/${enc(taskId)}`,
-			DropReceiptSchema,
-		);
-		return result;
-	},
-);
+export async function dropTask({
+	projectId,
+	taskId,
+}: {
+	projectId: string;
+	taskId: string;
+}): Promise<ApiResult<{ task_id: string; removed: boolean }>> {
+	return sendRaw('DELETE', `/projects/${enc(projectId)}/tasks/${enc(taskId)}`, DropReceiptSchema);
+}
 
 /** Grant one role to one person; idempotent. */
-export const grantMember = command(
-	(input: { user: string; relation: string }) => `Grant ${input.relation} to ${input.user}`,
-	'unchecked',
-	async ({
-		projectId,
-		user,
-		relation,
-	}: {
-		projectId: string;
-		user: string;
-		relation: string;
-	}): Promise<ApiResult<MemberList>> => {
-		const result = await send(
-			'PUT',
-			`/projects/${enc(projectId)}/members`,
-			{ user, relation },
-			MemberListSchema,
-		);
-		if (result.ok) void fetchMembers({ projectId }).refresh();
-		return result;
-	},
-);
+export async function grantMember({
+	projectId,
+	user,
+	relation,
+}: {
+	projectId: string;
+	user: string;
+	relation: string;
+}): Promise<ApiResult<MemberList>> {
+	const result = await send(
+		'PUT',
+		`/projects/${enc(projectId)}/members`,
+		{ user, relation },
+		MemberListSchema,
+	);
+	if (result.ok) void fetchMembers({ projectId }).refresh();
+	return result;
+}
 
 /** Revoke one role from one person; the project's last owner or manager is refused. */
-export const revokeMember = command(
-	(input: { user: string; relation: string }) => `Revoke ${input.relation} from ${input.user}`,
-	'unchecked',
-	async ({
-		projectId,
-		user,
-		relation,
-	}: {
-		projectId: string;
-		user: string;
-		relation: string;
-	}): Promise<ApiResult<MemberList>> => {
-		const result = await sendRaw(
-			'DELETE',
-			`/projects/${enc(projectId)}/members?user=${enc(user)}&relation=${enc(relation)}`,
-			MemberListSchema,
-		);
-		if (result.ok) void fetchMembers({ projectId }).refresh();
-		return result;
-	},
-);
+export async function revokeMember({
+	projectId,
+	user,
+	relation,
+}: {
+	projectId: string;
+	user: string;
+	relation: string;
+}): Promise<ApiResult<MemberList>> {
+	const result = await sendRaw(
+		'DELETE',
+		`/projects/${enc(projectId)}/members?user=${enc(user)}&relation=${enc(relation)}`,
+		MemberListSchema,
+	);
+	if (result.ok) void fetchMembers({ projectId }).refresh();
+	return result;
+}
 
 /** Fire one task transition. The page that fired it reads its listing again (`onchanged`). */
-export const fireTaskEvent = command(
-	(input: { taskId: string; event: string }) => `${input.event} item ${input.taskId}`,
-	'unchecked',
-	({
-		taskId,
-		...body
-	}: {
-		taskId: string;
-		event: string;
-		assignee?: string;
-		message?: string;
-		shape_ids?: string[];
-		lease_seconds?: number;
-		/** A review decision on an item a judge flagged: whether the reviewer found the flag right. Sent only for a
-		 *  flagged item, and only where it differs from what the decision says (the annotator refuses it otherwise). */
-		judge_agreed?: boolean;
-	}): Promise<ApiResult<TaskDetail>> =>
-		send('POST', `/tasks/${enc(taskId)}/events`, body, TaskDetailSchema),
-);
+export function fireTaskEvent({
+	taskId,
+	...body
+}: {
+	taskId: string;
+	event: string;
+	assignee?: string;
+	message?: string;
+	shape_ids?: string[];
+	lease_seconds?: number;
+	/** A review decision on an item a judge flagged: whether the reviewer found the flag right. Sent only for a
+	 *  flagged item, and only where it differs from what the decision says (the annotator refuses it otherwise). */
+	judge_agreed?: boolean;
+}): Promise<ApiResult<TaskDetail>> {
+	return send('POST', `/tasks/${enc(taskId)}/events`, body, TaskDetailSchema);
+}
 
 /** Change a project's title, description, instructions, review and claim settings, consensus, judge or sampling; only
  *  the named ones. */
-export const updateProjectSettings = command(
-	(input: { projectId: string }) => `Change the settings of ${input.projectId}`,
-	'unchecked',
-	async ({
-		projectId,
-		settings,
-	}: {
-		projectId: string;
-		settings: ProjectSettings;
-	}): Promise<ApiResult<Project>> => {
-		const result = await send('PATCH', `/projects/${enc(projectId)}`, settings, ProjectSchema);
-		if (result.ok) void fetchProject({ projectId }).refresh();
-		return result;
-	},
-);
+export async function updateProjectSettings({
+	projectId,
+	settings,
+}: {
+	projectId: string;
+	settings: ProjectSettings;
+}): Promise<ApiResult<Project>> {
+	const result = await send('PATCH', `/projects/${enc(projectId)}`, settings, ProjectSchema);
+	if (result.ok) void fetchProject({ projectId }).refresh();
+	return result;
+}
 
 /** The settings a project's settings door takes; an absent key is left as it is. */
 export interface ProjectSettings {
@@ -634,12 +606,15 @@ export interface ProjectSettings {
 }
 
 /** Import annotations made elsewhere into a claimed task's draft, as an Arrow IPC stream, appended. */
-export const importAnnotations = command(
-	(input: { taskId: string }) => `Import annotations into ${input.taskId}`,
-	'unchecked',
-	({ taskId, bytes }: { taskId: string; bytes: ArrayBuffer }): Promise<ApiResult<DraftImport>> =>
-		sendRaw('POST', `/tasks/${enc(taskId)}/import`, DraftImportSchema, {
-			headers: { 'content-type': 'application/vnd.apache.arrow.stream' },
-			body: bytes,
-		}),
-);
+export function importAnnotations({
+	taskId,
+	bytes,
+}: {
+	taskId: string;
+	bytes: ArrayBuffer;
+}): Promise<ApiResult<DraftImport>> {
+	return sendRaw('POST', `/tasks/${enc(taskId)}/import`, DraftImportSchema, {
+		headers: { 'content-type': 'application/vnd.apache.arrow.stream' },
+		body: bytes,
+	});
+}

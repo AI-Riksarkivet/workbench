@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { itemNameParts, type NamingView } from './item-name.ts';
+import { WHOLE_DOCUMENT, itemNameParts, type NamingView } from './item-name.ts';
 
 /** A view read off plain fields: `title`, `caption`, a `start`/`end` stretch, the key fields given. */
-const view = (keyFields: string[] = ['doc_id']): NamingView => ({
+const view = (
+	keyFields: string[] = ['doc_id'],
+	mediaKind: NamingView['mediaKind'] = 'none',
+): NamingView => ({
+	mediaKind,
 	title: (row) => String(row.title ?? ''),
 	caption: (row) => (typeof row.caption === 'string' ? row.caption : null),
 	time: (row) =>
@@ -43,17 +47,16 @@ describe('itemNameParts', () => {
 		});
 	});
 
-	it('else the last key, counted from one, and nothing where the key says no place', () => {
+	it('else the last key, counted from one: a page of pictures, a part of anything else, and nothing where the key says no place', () => {
 		const keyed = view(['doc_id', 'chunk_id']);
-		expect(itemNameParts(keyed, { title: 'A letter', doc_id: 'l1', chunk_id: 0 })).toEqual({
-			title: 'A letter',
-			sep: ' · ',
-			place: 'part 1',
-		});
-		expect(itemNameParts(view(), { title: 'A letter', doc_id: 'l1' })).toEqual({
-			title: 'A letter',
-			sep: '',
-			place: '',
-		});
+		const row = { title: 'A letter', doc_id: 'l1', chunk_id: 0 };
+		expect(itemNameParts(keyed, row)).toEqual({ title: 'A letter', sep: ' · ', place: 'part 1' });
+		expect(itemNameParts(view(['doc_id', 'chunk_id'], 'image'), row).place).toBe('page 1');
+		for (const row of [
+			{ title: 'A letter', doc_id: 'l1' },
+			// The document opened as a whole, its other keys made up.
+			{ title: 'A letter', doc_id: 'l1', chunk_id: 0, [WHOLE_DOCUMENT]: true },
+		])
+			expect(itemNameParts(keyed, row)).toEqual({ title: 'A letter', sep: '', place: '' });
 	});
 });

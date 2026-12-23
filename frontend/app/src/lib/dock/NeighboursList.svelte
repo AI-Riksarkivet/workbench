@@ -24,7 +24,7 @@
 	import { shownItem } from '#lib/explore/shown-item.svelte.ts';
 	import { hitKey, rowKeysOf } from '#lib/explore/utils.ts';
 	import { statusOf } from '#lib/failure.ts';
-	import { itemName, itemNameParts } from '#lib/item-name.ts';
+	import { itemName, itemNameParts, WHOLE_DOCUMENT } from '#lib/item-name.ts';
 
 	const view = activeView();
 	const selected = shownItem(() => explore.active);
@@ -49,7 +49,11 @@
 			? documentRow({ dataset: view.id, docId: view.docId(of) })
 			: null,
 	);
-	const asked = $derived(of ? { ...docRead?.current, ...of } : null);
+	/** `hit` as it is compared: a document opened as a whole is compared by its first page, so it is named by it. One
+	 *  with a time keeps its own name: how long that part lasts is not known of the document alone. */
+	const compared = (hit: Hit): Hit =>
+		view.time(hit) === null ? { ...hit, [WHOLE_DOCUMENT]: false } : hit;
+	const asked = $derived(of ? compared({ ...docRead?.current, ...of }) : null);
 	const called = $derived(asked ? (nameless ? view.title(asked) : itemName(view, asked)) : '');
 	const refused = $derived(of ? neighbours.refused(of) : null);
 	/** The item the inspector is about, where the list is of another. */
@@ -95,7 +99,7 @@
 	)}
 {:else}
 	<div class="flex h-full min-h-0 flex-col" data-neighbours-of={hitKey(of)}>
-		<div class="border-border flex min-h-9 shrink-0 items-center gap-2 border-b px-3 py-1 text-xs">
+		<div class="flex min-h-9 shrink-0 items-center gap-2 px-3 py-1 text-xs">
 			<span class="text-muted-foreground shrink-0">Nearest to</span>
 			{#if other}
 				<Button
@@ -103,13 +107,13 @@
 					size="xs"
 					class="min-w-0 shrink px-0"
 					title="Open it again: {called}"
-					onclick={() => (explore.active = of)}>{@render named(asked, !nameless)}</Button
+					onclick={() => explore.openItem(of)}>{@render named(asked, !nameless)}</Button
 				>
 				<Button
 					variant="secondary"
 					size="xs"
 					class="ml-auto shrink-0"
-					title="List the items nearest {itemName(view, other)}"
+					title="List the items nearest {itemName(view, compared(other))}"
 					onclick={() => neighbours.ask(other)}
 					><PANEL_ICONS.neighbours /> Nearest to the open item</Button
 				>
@@ -119,7 +123,7 @@
 				>
 			{/if}
 		</div>
-		<div class="min-h-0 flex-1 overflow-auto">
+		<div class="cut-lines min-h-0 flex-1 overflow-auto">
 			{#if refused !== null}
 				{@render nothing('Not compared', refused)}
 			{:else if read?.error && !answer}
@@ -149,9 +153,9 @@
 							<button
 								type="button"
 								aria-pressed={active}
-								onclick={() => (explore.active = hit)}
+								onclick={() => explore.openItem(hit)}
 								class={[
-									'border-border focus-visible:ring-ring flex w-full items-center gap-3 border-b px-3 py-2 text-left transition-colors duration-(--duration-fast) outline-none focus-visible:ring-2 focus-visible:ring-inset',
+									'focus-visible:ring-ring flex w-full items-center gap-3 px-3 py-2 text-left transition-colors duration-(--duration-fast) outline-none focus-visible:ring-2 focus-visible:ring-inset',
 									active
 										? 'bg-secondary shadow-[inset_2px_0_0_0_var(--primary)]'
 										: 'hover:bg-accent',

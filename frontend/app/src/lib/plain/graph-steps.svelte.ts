@@ -30,3 +30,12 @@ export const plainSteps = new PlainSteps({
 	neighbours: (id, shown, limit) => derivedNeighbours(drawnFrom(), id, shown, limit),
 	paths: async (from, to) => await derivedPaths({ ...drawnFrom(), from, to }),
 });
+// What is selected is the node whose rows are listed.
+plainSteps.beside = () => {
+	const { node, rows } = plain;
+	return () => {
+		if (plain.node === node) return;
+		plain.node = node;
+		plain.rows = rows;
+	};
+};

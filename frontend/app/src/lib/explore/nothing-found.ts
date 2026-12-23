@@ -36,7 +36,7 @@ export function noHitsOf(
 		...(offers.narrowed ? ['removing a filter'] : []),
 	];
 	return {
-		title: 'No hits',
+		title: 'No results',
 		next:
 			ways.length === 0
 				? null

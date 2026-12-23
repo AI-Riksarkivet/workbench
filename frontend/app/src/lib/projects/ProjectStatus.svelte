@@ -1,9 +1,9 @@
 <script lang="ts">
 	/**
-	 * What a project's pages say at their foot, in the shell's status bar (`#lib/shell/status-bar.svelte.ts`): the
-	 * project's state, once read, and whether its live updates are connected (`#lib/shell/live-status.svelte`), and on a
-	 * task's labeling canvas, first, where its work stands (unsaved, saving, saved, autosave paused and why) and its last
-	 * outcome. Renders nothing in place: its segments are the bar's, drawn by the shell from the values handed over.
+	 * What a project's pages say at their foot, in the shell's status bar (`#lib/shell/status-bar.svelte.ts`): whether its
+	 * live updates are connected (`#lib/shell/live-status.svelte`), and on a task's labeling canvas, first, where its work
+	 * stands (unsaved, saving, saved, autosave paused and why) and its last outcome, and the project's state, once read,
+	 * which the project's own pages say in their header. Renders nothing in place: its segments are the bar's, drawn by the shell from the values handed over.
 	 */
 	import type { ProjectState } from '#lib/api/projects.types.ts';
 	import type { LiveStatus } from '#lib/api/live.svelte.ts';
@@ -16,12 +16,12 @@
 	import { PROJECT_STATE_STATUS } from './presentation.ts';
 
 	let {
-		project,
+		project = null,
 		live,
 		canvas = null,
 	}: {
-		/** The project's state, once read. */
-		project: ProjectState | null;
+		/** The project's state, once read, on a page that says it nowhere else. */
+		project?: ProjectState | null;
 		/** Null where the page holds no live feed. */
 		live: LiveStatus | null;
 		/** What the labeling canvas says, on its page (`CanvasShell`'s `onsaid`). */

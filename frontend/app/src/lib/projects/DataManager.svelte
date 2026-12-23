@@ -541,13 +541,39 @@
 		pageSize: query.size,
 	});
 
+	const stateCounts = $derived(listing?.state_counts ?? {});
+	/** Each state with how many items it holds under the other filters, in the strip that is also the filter by state. A
+	 *  state holding none is not offered, unless it is the one filtered by. */
+	const stateItems = $derived(
+		TASK_STATES.map((state) => ({
+			value: state,
+			label: STATE_LABELS[state],
+			count: stateCounts[state] ?? 0,
+			tone: STATE_TONES[state],
+		})).filter((item) => item.count > 0 || query.states.includes(item.value)),
+	);
+	/** Whether the project's items were seen to stand in more than one state, or in one: the filters may leave one state
+	 *  of several, which says nothing of the project. */
+	let mixed: boolean | null = null;
+	/** Every item in one state, in words; null while they stand in several, or a state is asked for. */
+	const alike = $derived.by((): string | null => {
+		if (stateItems.length > 1) mixed = true;
+		else if (listing && !filtering(query)) mixed = false;
+		const only = stateItems[0];
+		if (mixed !== false || !only || !listing || query.states.length > 0) return null;
+		const n = listing.total;
+		return `${n.toLocaleString()} ${n === 1 ? rows.slice(0, -1) + ',' : rows + ', all'} ${only.label.toLowerCase()}`;
+	});
+
 	// A column that would say the same on every row is left out, one that would say nothing among them: the suggestions
-	// when no item on the page has one, the sampling reason when the project samples nothing, who holds, submitted or
-	// reviewed an item while nobody has. One the table is sorted by stays, so its order can be read and changed.
+	// when no item on the page has one, the sampling reason when the project samples nothing, the state the line above
+	// says every item is in, who holds, submitted or reviewed an item while nobody has. One the table is sorted by stays,
+	// so its order can be read and changed.
 	const shortNames = $derived(datasetShortNames(listing?.datasets ?? []));
 	const columnVisibility = $derived({
 		label: tasks.some((t) => t.prediction.length > 0),
 		sampling: sampling !== 'off',
+		state: query.sort === 'state' || alike === null || tasks.some((t) => t.auto_acceptance),
 		assignee: query.sort === 'assignee' || tasks.some((t) => t.assignee),
 		submitted: query.sort === 'submitted' || tasks.some((t) => t.submitted_by),
 		reviewed: query.sort === 'reviewed' || tasks.some((t) => t.reviewed_by),
@@ -673,36 +699,13 @@
 		getCoreRowModel: getCoreRowModel(),
 	});
 
-	/** The filter choices: each state with what choosing it would leave, the people who worked here, the classes. */
-	const stateCounts = $derived(listing?.state_counts ?? {});
+	/** The filter choices: the people who worked here. */
 	const holders = $derived(contributors.filter((c) => c.open > 0 || c.submitted > 0));
 	const submitters = $derived(contributors.filter((c) => c.submitted > 0));
 	const reviewers = $derived(contributors.filter((c) => c.reviewed > 0));
 	const byName = (c: Contributor): { value: string; label: string } => ({
 		value: c.principal,
 		label: personName(c.principal, contributorPeople),
-	});
-	/** Each state with how many items it holds under the other filters, in the strip that is also the filter by state. A
-	 *  state holding none is not offered, unless it is the one filtered by. */
-	const stateItems = $derived(
-		TASK_STATES.map((state) => ({
-			value: state,
-			label: STATE_LABELS[state],
-			count: stateCounts[state] ?? 0,
-			tone: STATE_TONES[state],
-		})).filter((item) => item.count > 0 || query.states.includes(item.value)),
-	);
-	/** Whether the project's items were seen to stand in more than one state, or in one: the filters may leave one state
-	 *  of several, which says nothing of the project. */
-	let mixed: boolean | null = null;
-	/** Every item in one state, in words; null while they stand in several, or a state is asked for. */
-	const alike = $derived.by((): string | null => {
-		if (stateItems.length > 1) mixed = true;
-		else if (listing && !filtering(query)) mixed = false;
-		const only = stateItems[0];
-		if (mixed !== false || !only || !listing || query.states.length > 0) return null;
-		const n = listing.total;
-		return `${n.toLocaleString()} ${n === 1 ? rows.slice(0, -1) + ',' : rows + ', all'} ${only.label.toLowerCase()}`;
 	});
 	let peopleOpen = $state(false);
 	const DATE_LABELS: Record<(typeof DATE_FIELDS)[number], string> = {

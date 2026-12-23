@@ -1,14 +1,15 @@
 /**
  * The dataset's knowledge graph as the Graph panel explores it: the subgraph laid out (the overview, or one
- * entity's neighbourhood), the entity selected with its passages and neighbours, the trail of entities visited and
- * the entity search. A question the panel does not offer is asked in Cypher in the Query panel
- * (`#lib/query/query.svelte.ts`), whose answer is drawn as this graph is.
+ * entity's neighbourhood), the entity selected with its passages and neighbours, and the entity search. A question the
+ * panel does not offer is asked in Cypher in the Query panel (`#lib/query/query.svelte.ts`), whose answer is drawn as this
+ * graph is.
  *
  * A module and not the panel's state, because the dock remounts a panel it moves, maximizes or pops out
  * (`#lib/dock/Dock.svelte`'s panel rule): a maximized graph shows the entity it showed docked. `open` starts
  * another dataset afresh.
  *
- * The graph drawn and the steps made on it (a node expanded in place, a focus, paths, back) are `./graph-steps.svelte.ts`.
+ * The graph drawn and the steps made on it (a node expanded in place, a focus, paths, back) are `./graph-steps.svelte.ts`;
+ * a step back gives back the entity selected, its detail and the rows listed with the drawing (`#beside`).
  *
  * THE SELECTION IS SHARED, by one rule: the rows of an entity, or of several (those along a path, an expansion's or a
  * focus's), are the rows of the passages the graph says mention them (`/api/graph/rows`, through `explore`), so what
@@ -38,7 +39,7 @@ import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
 import { timedRead } from '#lib/reads.svelte.ts';
 import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 import { explore } from '#lib/explore/explore.svelte.ts';
-import { GraphSteps, NO_GRAPH, type GraphReads } from './graph-steps.svelte.ts';
+import { GraphSteps, NO_GRAPH, type GiveBack, type GraphReads } from './graph-steps.svelte.ts';
 import { labelTypes } from './graph-declared.ts';
 import { typesMet } from './type-icons.ts';
 
@@ -52,6 +53,12 @@ export const graphReads = (dataset: () => string): GraphReads => ({
 /** List the rows `ids` are mentioned in as the results, called `what`, which the Atlas lights and a project can be sent. */
 export function listRowsOf(dataset: string, ids: readonly string[], what: string): void {
 	void explore.showSelection({ of: 'graph', what }, () => graphRows(dataset, ids));
+}
+
+/** The rows listed for a graph: those its nodes `ids` are mentioned in, and what they are called. */
+export interface ListedNodes {
+	ids: readonly string[];
+	what: string;
 }
 
 class GraphExplorer {
@@ -74,11 +81,11 @@ class GraphExplorer {
 	/** Whether the selected entity's panel is open; closing it keeps the selection. */
 	detailOpen = $state(false);
 	selectedId = $state<string | null>(null);
-	/** The trail the breadcrumb shows; empty is the overview. */
-	trail = $state.raw<{ id: string; name: string }[]>([]);
 
 	/** The graph drawn, and the reader's steps on it: a node expanded, the graph narrowed to one, paths found, back. */
 	readonly steps = new GraphSteps(graphReads(() => this.dataset ?? ''));
+	/** The rows last listed from here. */
+	listed = $state.raw<ListedNodes | null>(null);
 
 	#loadSeq = 0;
 	#searchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -86,6 +93,32 @@ class GraphExplorer {
 	#lastLoad: () => Promise<void> = () => this.loadOverview();
 	/** The dataset whose first layout was asked for: it is asked once, and a failure waits for Try again. */
 	#attempted: string | null = null;
+
+	constructor() {
+		this.steps.beside = () => this.#beside();
+	}
+
+	/** The entity selected, its detail and the rows listed, held as they are now. Rows a search or another panel has listed
+	 *  since are listed no more only where those listed from here were others then. */
+	#beside(): GiveBack {
+		const { selectedId, detail, detailOpen, readMs } = this;
+		const listed = this.listed;
+		return () => {
+			// What is still being read is for what the reader leaves.
+			this.#loadSeq++;
+			this.loading = false;
+			this.failure = null;
+			this.unnamed = null;
+			this.readMs = readMs;
+			this.selectedId = selectedId;
+			this.detail = detail;
+			this.detailOpen = detailOpen;
+			if (listed !== this.listed) this.#list(listed);
+			// Left before its detail was read.
+			if (selectedId !== null && detail?.entity?.entity_id !== selectedId)
+				void this.selectEntity(selectedId, { list: false });
+		};
+	}
 
 	/**
 	 * Start `dataset` afresh, with `entity` selected when a link or a saved view names one. For the dataset already open,
@@ -96,8 +129,9 @@ class GraphExplorer {
 		if (this.dataset === dataset) {
 			if (entity === null || entity === this.selectedId) return false;
 			this.unnamed = null;
-			this.selectedId = entity;
 			if (this.#attempted === dataset) void this.selectEntity(entity, { list: false });
+			// Before it is read, for the address to name it all along.
+			this.selectedId = entity;
 			return true;
 		}
 		this.#attempted = null;
@@ -114,7 +148,7 @@ class GraphExplorer {
 		this.detail = null;
 		this.detailOpen = false;
 		this.selectedId = entity;
-		this.trail = [];
+		this.listed = null;
 		// The types the description states by their labels first, so each has one colour whichever node a link opens on.
 		this.steps.met.list = typesMet([], labelTypes(activeView().graph));
 		this.steps.open(NO_GRAPH);
@@ -150,15 +184,16 @@ class GraphExplorer {
 
 	/** The reader asked for the overview: the graph's selection goes with the graph it was made on. */
 	showOverview(): void {
-		if (explore.mapSelection?.of === 'graph') explore.dismissMapSelection();
-		void this.loadOverview();
+		const giveBack = this.#beside();
+		this.#list(null);
+		void this.loadOverview(giveBack);
 	}
 
-	async loadOverview(): Promise<void> {
+	async loadOverview(giveBack = this.#beside()): Promise<void> {
 		const dataset = this.dataset;
 		if (dataset === null) return;
 		const mine = ++this.#loadSeq;
-		this.#lastLoad = () => this.loadOverview();
+		this.#lastLoad = () => this.loadOverview(giveBack);
 		this.loading = true;
 		this.failure = null;
 		try {
@@ -170,8 +205,7 @@ class GraphExplorer {
 			this.selectedId = null;
 			this.detail = null;
 			this.detailOpen = false;
-			this.trail = [];
-			await this.#place(mine, sub, 'the overview was drawn');
+			await this.#place(mine, sub, 'the overview was drawn', giveBack);
 		} catch (err) {
 			if (mine === this.#loadSeq)
 				this.failure = { what: 'The graph could not be loaded.', error: err };
@@ -182,8 +216,9 @@ class GraphExplorer {
 
 	/**
 	 * Select an entity: its panel opens and (unless `list` is off, as when a link restores it, whose rows it has listed)
-	 * the results list the rows that mention it. One drawn already is selected where it is; another's neighbourhood is laid
-	 * out in the graph's place, as it is for one drawn when asked for (`around`).
+	 * the results list the rows that mention it. One drawn already is selected where it is, at once, its detail following;
+	 * another's neighbourhood is laid out in the graph's place, as it is for one drawn when asked for (`around`). Either is
+	 * a step.
 	 */
 	async selectEntity(
 		id: string,
@@ -194,6 +229,12 @@ class GraphExplorer {
 		const mine = ++this.#loadSeq;
 		this.#lastLoad = () => this.selectEntity(id, { list, around });
 		const inPlace = !around && this.steps.has(id);
+		const giveBack = this.#beside();
+		if (inPlace) {
+			if (id !== this.selectedId) this.steps.selecting(id);
+			this.selectedId = id;
+			if (list) this.listRows([id], this.steps.nameOf(id));
+		}
 		this.dropdownOpen = false;
 		this.loading = true;
 		this.failure = null;
@@ -220,32 +261,36 @@ class GraphExplorer {
 			this.selectedId = node;
 			this.detail = d;
 			this.detailOpen = true;
-			// Revisiting a crumb truncates the trail back to it; a new hop appends.
-			const back = this.trail.findIndex((c) => c.id === node);
-			this.trail = back >= 0 ? this.trail.slice(0, back + 1) : [...this.trail, { id: node, name }];
-			if (sub !== null) await this.#place(mine, sub.value, `the graph around ${name} was drawn`);
-			if (mine !== this.#loadSeq) return;
-			if (list) this.listRows([node], name);
+			if (sub === null) return;
+			await this.#place(mine, sub.value, `the graph around ${name} was drawn`, giveBack);
+			if (mine === this.#loadSeq && list) this.listRows([node], name);
 		} catch (err) {
-			if (mine === this.#loadSeq)
-				this.failure = { what: 'This entity could not be loaded.', error: err };
+			if (mine !== this.#loadSeq) return;
+			this.failure = { what: 'This entity could not be loaded.', error: err };
+			// The detail held is of the one selected before.
+			if (inPlace) this.detail = null;
 		} finally {
 			if (mine === this.#loadSeq) this.loading = false;
 		}
 	}
 
-	/** A node picked in the graph, or found by the search, which calls it `name`: where a path is waiting for its other end
-	 *  it is that, else it is selected. */
+	/** A node picked in the graph: where a path is waiting for its other end it is that, else it is selected. */
 	pick(id: string, name?: string): void {
 		if (this.steps.pathFrom === null) void this.selectEntity(id);
 		else void this.pathTo(id, name);
 	}
 
-	/** Find the paths to `id`, and list the rows along the first. */
-	async pathTo(id: string, name?: string): Promise<void> {
+	/** A node found by the search, which calls it `name`, is picked: the search has answered, and is empty again. */
+	pickFound({ entity_id, name }: GraphMatch): void {
+		clearTimeout(this.#searchTimer);
 		this.dropdownOpen = false;
 		this.searchQ = '';
 		this.matches = [];
+		this.pick(entity_id, name);
+	}
+
+	/** Find the paths to `id`, and list the rows along the first. */
+	async pathTo(id: string, name?: string): Promise<void> {
 		if (await this.steps.pathTo(id, name)) this.followPath(0);
 	}
 
@@ -257,10 +302,16 @@ class GraphExplorer {
 
 	/** List the rows `ids` are mentioned in, called `what`, and bring them in front of the reader. */
 	listRows(ids: readonly string[], what: string): void {
-		if (this.dataset === null) return;
-		listRowsOf(this.dataset, ids, what);
+		this.#list({ ids, what });
 		// A maximized graph lists the rows itself, as the page it stands in for did.
 		if (dockControl.maximized !== 'graph') dockControl.reveal('results');
+	}
+
+	/** List the rows of `listed`, or with null the graph's no more. */
+	#list(listed: ListedNodes | null): void {
+		this.listed = listed;
+		if (listed !== null) listRowsOf(this.dataset ?? '', listed.ids, listed.what);
+		else if (explore.mapSelection?.of === 'graph') explore.dismissMapSelection();
 	}
 
 	/** List the rows entity `id` is mentioned in, for a link or a saved view that names it by its id alone: its name is
@@ -268,13 +319,21 @@ class GraphExplorer {
 	listEntity(id: string): void {
 		const { dataset } = this;
 		if (dataset === null) return;
-		void explore.showSelection({ of: 'graph', what: 'an entity' }, async () => {
+		const listed: ListedNodes = $state({ ids: [id], what: 'an entity' });
+		this.listed = listed;
+		void explore.showSelection({ of: 'graph', what: listed.what }, async () => {
 			const [rows, { entity, why }] = await Promise.all([
 				graphRows(dataset, [id]),
 				graphEntity({ dataset, at: reading.at(dataset), entityId: id }),
 			]);
-			if (entity !== null) return { ...rows, what: entity.name };
+			if (entity !== null) {
+				// The node by its own id, which a link that gave its key alone does not.
+				listed.ids = [entity.entity_id];
+				listed.what = entity.name;
+				return { ...rows, what: listed.what };
+			}
 			if (this.dataset === dataset) this.#nameless(id, why);
+			if (this.listed === listed) this.listed = null;
 			return null;
 		});
 	}
@@ -304,8 +363,7 @@ class GraphExplorer {
 			(doc, i) => doc === passage.doc_id && (bodies[i] ?? '') === passage.text,
 		);
 		if (at >= 0) {
-			explore.active = hits.row(at);
-			dockControl.inspect();
+			explore.openItem(hits.row(at));
 			return;
 		}
 		const shown: Record<string, unknown> = {};
@@ -355,10 +413,11 @@ class GraphExplorer {
 		mine: number,
 		{ nodes, edges }: { nodes: GraphNodes; edges: GraphEdges },
 		did: string,
+		giveBack: GiveBack,
 	): Promise<void> {
 		await tick();
 		if (mine !== this.#loadSeq) return;
-		this.steps.lay({ nodes, edges }, did);
+		this.steps.lay({ nodes, edges }, did, giveBack);
 	}
 }
 

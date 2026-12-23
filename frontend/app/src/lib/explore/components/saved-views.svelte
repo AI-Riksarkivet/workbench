@@ -41,7 +41,7 @@
 		<Bookmark />
 		<span>Saved searches</span>
 		{#if views.length}
-			<Badge variant="secondary" class="px-1.5 py-0 text-[0.7rem]">{views.length}</Badge>
+			<Badge variant="secondary" class="px-1.5 py-0 text-xs">{views.length}</Badge>
 		{/if}
 	</Popover.Trigger>
 

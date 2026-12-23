@@ -423,7 +423,7 @@
 		meter?.begin();
 		s.resize(width, height, camera.ratio);
 
-		const page = themeRgba('--background', '#000000');
+		const page = themeRgba('--card', '#000000');
 		// Byte alphas → 0..1 here. A slider tick changes only filterAlpha and is
 		// picked up on the next draw — no vertex buffer re-upload.
 		uniforms.write({
@@ -590,7 +590,7 @@
 			name.length <= MAP_NAME_CHARS ? name : `${name.slice(0, MAP_NAME_CHARS - 1).trimEnd()}…`;
 		const ink = themeRgba('--foreground', '#dddddd');
 		const quiet = themeRgba('--muted-foreground', '#999999');
-		const halo = themeRgba('--background', '#000000', 0.85);
+		const halo = themeRgba('--card', '#000000', 0.85);
 		const placer = new LabelPlacer({ width, height });
 		for (const box of boxesOver(gpuCanvas)) placer.hold(box);
 		const list: Drawn[] = [];
@@ -1358,7 +1358,7 @@
 {#if !gpuError}<ZoomControls target={camera.zoom} keys={false} />{/if}
 {#if gpuError}
 	<div
-		class="bg-background absolute inset-0 z-30 grid place-items-center p-6 text-center text-sm"
+		class="bg-card absolute inset-0 z-30 grid place-items-center p-6 text-center text-sm"
 		role="alert"
 	>
 		<div class="flex flex-col items-center gap-2">

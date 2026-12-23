@@ -100,9 +100,10 @@ export const bothWays = ({ entities, edges }: Graph): Graph => ({
 });
 
 /** The dataset's whole graph: what its overview draws, and what is reached from there. */
-export const wholeOf = (overview: Graph): Graph =>
+export const wholeOf = <G extends Graph>(overview: G): G =>
 	overview.entities.some((e) => e.id === 'Entity:a000000000000004')
 		? {
+				...overview,
 				entities: [...overview.entities, ...BEYOND.entities],
 				edges: [...overview.edges, ...BEYOND.edges],
 			}
@@ -217,11 +218,16 @@ export function pathsAnswer(graph: Graph, from: string, to: string, stopped: boo
 	);
 }
 
-/** What an answer in Cypher draws: `graph`, and the passages it names, which no graph draws. */
-export const drawnAnswer = (graph: Graph, passages: readonly string[]): Uint8Array =>
+/** What an answer in Cypher draws: `graph`, with `every` relationship among its nodes or those alone the query returns, and
+ *  the passages it names, which no graph draws. */
+export const drawnAnswer = (
+	graph: Graph,
+	every: boolean,
+	passages: readonly string[],
+): Uint8Array =>
 	answered(
 		graph,
-		{ named: graph.entities.length, missing: 0 },
+		{ named: graph.entities.length, missing: 0, every },
 		part(
 			tableOf(
 				passages.map((id) => ({ id })),

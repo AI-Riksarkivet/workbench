@@ -67,6 +67,22 @@ index bb814cedbc7b8bf349d8666e1558daea077c6c53..8086b974bb163351a8314de17d49bf62
                  unsubEvents = this.#addEventListener();
              }
              return () => {
+diff --git a/dist/bits/utilities/portal/portal.svelte b/dist/bits/utilities/portal/portal.svelte
+index f8135ab7160f2a2baa476d27a7eff75e0843300a..95863b91daeb2c26da1e38f1b74cf5c82b50fe81 100644
+--- a/dist/bits/utilities/portal/portal.svelte
++++ b/dist/bits/utilities/portal/portal.svelte
+@@ -29,7 +29,10 @@
+ 			localTarget = to.current;
+ 		}
+ 
+-		if (DEV && !(localTarget instanceof Element)) {
++		// workbench patch: told by the node itself, not by this window's `Element`. A panel in a window of its own opens
++		// its menus there, and an element of another window is no instance of this one's class: a development build
++		// (`vite dev`) refused it and lost the whole page, where a production build never asks.
++		if (DEV && localTarget?.nodeType !== 1) {
+ 			const type = localTarget === null ? "null" : typeof localTarget;
+ 			throw new TypeError(
+ 				`Unknown portal target type: ${type}. Allowed types: string (query selector) or Element.`
 diff --git a/dist/bits/utilities/text-selection-layer/use-text-selection-layer.svelte.js b/dist/bits/utilities/text-selection-layer/use-text-selection-layer.svelte.js
 index f4ceb9f0dbafca1ecd980258f68bf434c67385b8..0eedd945ec98b882e949b4976ca4400c553a3943 100644
 --- a/dist/bits/utilities/text-selection-layer/use-text-selection-layer.svelte.js

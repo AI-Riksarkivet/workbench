@@ -634,7 +634,7 @@ def atlas_chunks(caller: CallerDep, state: StateDep, body: ChunkRowIds, dataset:
     if declared.search is None:
         raise NotFoundError("no row table declared for dataset")
     rowids = body.rowids[:1000]
-    asked(f"{len(rowids):,} row{'' if len(rowids) == 1 else 's'} picked on the map")
+    asked(f"{len(rowids):,} row{'' if len(rowids) == 1 else 's'} of a selection")
     if len(body.rowids) > len(rowids):
         cut("rows one selection reads", "1,000")
     ds = table_dataset(handle, declared.search.row_table)

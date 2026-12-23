@@ -428,7 +428,7 @@ test('a dataset page searches through Arrow and shows signed media', async ({ pa
 	const who = person('Margaret');
 	await signIn(context, who);
 	await page.goto('/datasets/lake~acme%24letters');
-	await expect(page).toHaveTitle('lake~acme$letters · Datasets · workbench');
+	await expect(page).toHaveTitle('Letters · Datasets · workbench');
 
 	await page.getByRole('searchbox').fill('harbour');
 	await page.getByRole('button', { name: 'Search', exact: true }).click();

@@ -83,10 +83,9 @@
 							<Icon class="text-primary size-3.5" aria-hidden="true" />
 							<span class="text-foreground">{table.name}</span>
 						</button>
-						{#snippet role()}
-							{roles.length === 0 ? 'No role' : roles.join(', ')}{table.roles.some(
-								(played) =>
-									played.suggested,
+						{#snippet role(none = '')}
+							{roles.join(', ') || none}{table.roles.some(
+								(played) => played.suggested,
 							)
 								? ', suggested'
 								: ''}
@@ -98,9 +97,13 @@
 								class={[
 									PICK,
 									placed(marked?.could ?? [], table.name, null) && 'border-primary border-dashed',
-								]}>{@render role()}<ChevronDown class="size-3" aria-hidden="true" /></UsePicker
+								]}
+								>{@render role('No role')}<ChevronDown
+									class="size-3"
+									aria-hidden="true"
+								/></UsePicker
 							>
-						{:else}
+						{:else if roles.length > 0}
 							<span class="text-muted-foreground">{@render role()}</span>
 						{/if}
 						<span class="text-muted-foreground tabular-nums"
@@ -142,7 +145,7 @@
 							>{field.name}</th
 						>
 						<Table.Cell
-							class="text-muted-foreground min-w-28 py-1.5 font-mono text-[11px] [overflow-wrap:anywhere] whitespace-normal"
+							class="text-muted-foreground min-w-28 py-1.5 font-mono text-xs [overflow-wrap:anywhere] whitespace-normal"
 							>{field.arrow_type}{#if !field.nullable}<span class="font-sans">, never null</span
 								>{/if}</Table.Cell
 						>

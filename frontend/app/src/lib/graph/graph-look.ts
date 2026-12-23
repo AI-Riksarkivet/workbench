@@ -10,6 +10,15 @@ export const NODE = { normal: 0, dimmed: 2, hovered: 4, selected: 8 } as const;
 /** An edge's look. */
 export const EDGE = { normal: 0, lit: 1, dimmed: 2 } as const;
 
+/** The most lit edges each drawn in the whole of its colour, and the least of it one keeps among more. */
+const LIT_WHOLE = 24;
+const LIT_LEAST = 0.4;
+
+/** How much of the accent each of `lit` edges keeps: a well connected node's run into one another, and would cover what
+ *  they lead to. */
+export const litShare = (lit: number): number =>
+	Math.max(LIT_LEAST, Math.min(1, Math.sqrt(LIT_WHOLE / Math.max(lit, 1))));
+
 /** Each node's neighbours and edges, as one pass over the edges packs them. */
 export class Adjacency {
 	readonly length: number;

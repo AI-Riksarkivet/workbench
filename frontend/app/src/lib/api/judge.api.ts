@@ -5,9 +5,8 @@
  * in the query. The annotator asks the judge in the caller's own request (the item's submitter, or someone who may
  * review it), so the app asks it when a submit lands and when a reviewer's list holds items no judge has read.
  *
- * A verdict decides nothing: the reviewer still accepts or sends back every item. The calls here are not a person's
- * writes, so none is recorded in their activity log. Every submit site calls `askJudgeAfterSubmit`
- * (`#lib/projects/judge.ts`) itself, so firing a transition never asks a judge unseen.
+ * A verdict decides nothing: the reviewer still accepts or sends back every item. Every submit site calls
+ * `askJudgeAfterSubmit` (`#lib/projects/judge.ts`) itself, so firing a transition never asks a judge unseen.
  */
 import { writeJSON, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';

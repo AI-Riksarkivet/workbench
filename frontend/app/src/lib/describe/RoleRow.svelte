@@ -103,7 +103,7 @@
 	>
 		<span
 			class={[
-				said !== '' && field.kind !== 'model' && field.kind !== 'graph' && 'font-mono text-[11px]',
+				said !== '' && field.kind !== 'model' && field.kind !== 'graph' && 'font-mono text-xs',
 				field.pending && 'border-muted-foreground border-b border-dashed',
 			]}>{said === '' ? empty : said}</span
 		>{#if field.pending}<span class="sr-only">, suggested</span>{/if}
@@ -114,7 +114,7 @@
 	data-role={field.path}
 	data-missing={missing || undefined}
 	data-suggested={field.pending || undefined}
-	class={['border-border border-b text-xs last:border-b-0', open && 'bg-muted/50']}
+	class={['text-xs', open && 'bg-muted/50']}
 	onpointerenter={() => onpoint(field.places)}
 	onpointerleave={() => onpoint(null)}
 	onfocusin={() => onpoint(field.places)}
@@ -125,7 +125,7 @@
 			<button
 				type="button"
 				id="{id}-head"
-				class="hover:bg-accent focus-visible:ring-ring flex min-w-0 flex-1 items-start gap-2 py-2 pr-2 pl-2 outline-none focus-visible:ring-2 focus-visible:ring-inset"
+				class="hover:bg-accent focus-visible:ring-ring flex min-w-0 flex-1 items-start gap-2 py-1.5 pr-2 pl-2 outline-none focus-visible:ring-2 focus-visible:ring-inset"
 				aria-expanded={open}
 				aria-controls="{id}-body"
 				onclick={() => onopen(!open)}
@@ -140,7 +140,7 @@
 				<Button
 					variant="ghost"
 					size="icon-xs"
-					class="mt-1 mr-1"
+					class="mt-0.5 mr-1"
 					aria-label="Confirm {field.title}"
 					title="Confirm the suggestion"
 					onclick={onconfirm}><Check /></Button
@@ -148,7 +148,7 @@
 			{/if}
 		</div>
 	{:else}
-		<div class={['flex items-start gap-2 py-2 pr-3', editing ? 'pl-7' : 'pl-3']}>
+		<div class={['flex items-start gap-2 py-1.5 pr-3', editing ? 'pl-7' : 'pl-3']}>
 			{@render line()}
 		</div>
 	{/if}
@@ -213,9 +213,7 @@
 											),
 										)}
 								/>
-								<span class="truncate font-mono text-[11px]" title={option.label}
-									>{option.label}</span
-								>
+								<span class="truncate font-mono text-xs" title={option.label}>{option.label}</span>
 							</label>
 							{#if field.labels && on}
 								<div class="w-32 shrink-0">

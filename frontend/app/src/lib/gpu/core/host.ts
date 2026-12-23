@@ -91,7 +91,7 @@ async function makeGpu(): Promise<Gpu | Refusal> {
 	} catch (error) {
 		// The browser has WebGPU and an adapter: what failed is this start of a device, which Try again may get past.
 		const why = error instanceof Error && error.message ? ` (${error.message})` : '';
-		return { reason: `The GPU device could not be started${why}` };
+		return { reason: `The browser could not start its graphics${why}` };
 	}
 }
 

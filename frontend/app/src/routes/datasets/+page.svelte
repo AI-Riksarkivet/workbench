@@ -25,7 +25,7 @@
 	import * as ToggleGroup from '@ui-kit/core/toggle-group';
 	import { datasetSummary, fetchDatasets, type SourceListing } from '#lib/api/datasets.api.ts';
 	import { listProjects } from '#lib/api/projects.api.ts';
-	import { datasetParts, toldApart } from '#lib/dataset-label.ts';
+	import { datasetParts, datasetName, toldApart } from '#lib/dataset-label.ts';
 	import { failureText, isPassing } from '#lib/failure.ts';
 	import DatasetCard from '#lib/gallery/DatasetCard.svelte';
 	import {
@@ -363,7 +363,7 @@
 
 			{#each shown as { source, datasets: held } (source.name)}
 				{@const why = cutOf(source)}
-				{@const apart = toldApart(source.datasets)}
+				{@const apart = toldApart(source.datasets.map(({ id }) => ({ id, name: datasetName(id) })))}
 				<section class="flex flex-col gap-3" aria-labelledby="source-{source.name}">
 					<header class="flex items-baseline gap-2.5">
 						<h2 id="source-{source.name}" class="text-base">{source.title || source.name}</h2>

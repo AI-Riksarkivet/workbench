@@ -2,8 +2,8 @@
  * Whether a dataset's tables have moved on past the versions the page reads them at: the dataset's latest versions,
  * asked as the reader (`GET /api/datasets/{id}/versions`, `datasetVersions`): once `FIRST_CHECK_MS` after the page
  * starts asking, then every `CHECK_MS` while the page is visible and again when the reader comes back to it, never
- * while the tab is hidden. One ask at a time; one that fails keeps what the last one answered, and the next is asked at
- * the next turn.
+ * while the tab is hidden. One ask at a time; one that fails keeps what the last one answered and says why (`checked`),
+ * and the next is asked at the next turn.
  *
  * A check is no read: the viewer answers `held` false, and no tables, for a dataset it does not hold open for the
  * reader (on the replica that answered, its sessions gone after minutes of only checks). A timed ask after the first
@@ -40,11 +40,19 @@ const RETURN_GAP_MS = 10_000;
 /** Each table at its latest version. */
 export type LatestTables = Record<string, TableAt>;
 
+/** What a check came to: when, and why it failed, where it did. */
+export interface Checked {
+	at: number;
+	failed: string | null;
+}
+
 export class NewerVersions {
 	/** The dataset's tables at their latest versions, as last answered; null until the first answer. */
 	latest = $state.raw<LatestTables | null>(null);
 	/** Whether a check is in flight. */
 	checking = $state(false);
+	/** What the last one came to; null until one has, and again once the page has moved. */
+	checked = $state.raw<Checked | null>(null);
 	#dataset: string;
 	#timer: ReturnType<typeof setTimeout> | null = null;
 	#askedAt = 0;
@@ -104,6 +112,7 @@ export class NewerVersions {
 	/** The page was read again at its tables' latest versions: what a check answered before is no news of it. */
 	moved(): void {
 		this.latest = null;
+		this.checked = null;
 	}
 
 	/** `returned`: asked on the reader's return to the page, which, as the first check does, reads the facts where the
@@ -117,19 +126,24 @@ export class NewerVersions {
 		this.#stop();
 		try {
 			const answer = await datasetVersions(this.#dataset);
-			if (!answer.ok) return;
+			if (!answer.ok) return this.#cameTo(answer.detail);
 			if (answer.data.held) {
 				this.latest = answer.data.tables;
-				return;
+				return this.#cameTo(null);
 			}
 			// The first check is the only thing that tells a page opened on an open the viewer held behind; where it is
 			// held no more it reads the facts at the latest once, as a return does. A later timed one reads nothing.
 			if (!returned && !first) return;
 			const facts = await factsNow(this.#dataset);
 			if (facts.ok) this.latest = facts.data.tables;
+			this.#cameTo(facts.ok ? null : facts.detail);
 		} finally {
 			this.checking = false;
 			this.#schedule();
 		}
+	}
+
+	#cameTo(failed: string | null): void {
+		this.checked = { at: Date.now(), failed };
 	}
 }

@@ -72,8 +72,9 @@ class PlainTable {
 	hidden = $state.raw<readonly string[]>([]);
 	widths = $state.raw<Readonly<Record<string, number>>>({});
 	wrap = $state(false);
-	/** The node whose rows the Rows panel lists, the set-up it was drawn from, and the name it is shown by. */
-	node = $state.raw<(NodePick & { name: string }) | null>(null);
+	/** The node whose rows the Rows panel lists, the set-up it was drawn from, and the name it is shown by; and, of several
+	 *  of the graph's nodes, the one whose detail stays open beside it (`open`). */
+	node = $state.raw<(NodePick & { name: string; open?: string }) | null>(null);
 
 	/** Show `facts`' dataset afresh: `table` (or its first), the first page, no row open, nothing set up; the same
 	 *  `keep`: the status bar's Refresh of the same dataset, which keeps what the reader had (`#keep`). */
@@ -213,16 +214,17 @@ class PlainTable {
 		this.editing = { ...this.editing, [panel]: open };
 	}
 
-	/** The node a link or a saved view names, for its rows to be listed again: none for a selection of several, which is
-	 *  the graph's steps' and not an address's. */
+	/** The node open in the graph or the tree, which a link or a saved view names for its rows to be listed again: with the
+	 *  rows of several listed, which no address names, the one whose detail stays open. */
 	get linked(): LinkedNode | null {
 		const { node } = this;
-		if (node === null || (node.of === 'graph' && node.with !== undefined)) return null;
-		return { of: node.of, id: node.key };
+		if (node === null) return null;
+		const id = node.of === 'graph' && node.with !== undefined ? node.open : node.key;
+		return id === undefined ? null : { of: node.of, id };
 	}
 
-	/** List the rows naming any of the graph's nodes `keys` in the Rows panel, called `name`: a path's, or those an
-	 *  expansion added. */
+	/** List the rows naming any of the graph's nodes `keys` in the Rows panel, called `name`: a path's, or those one node is
+	 *  linked to. The detail open stays open. */
 	pickNodes(keys: readonly string[], name: string): void {
 		const [key, ...rest] = keys.slice(0, MOST_KEYS);
 		const pick = key === undefined ? null : nodePick(this.setups, { of: 'graph', id: key });
@@ -231,7 +233,8 @@ class PlainTable {
 			keys.length > MOST_KEYS
 				? `the first ${MOST_KEYS} of the ${keys.length} nodes of ${name}`
 				: name;
-		this.node = { ...pick, with: rest, name: listed };
+		const open = this.linked?.of === 'graph' ? this.linked.id : undefined;
+		this.node = { ...pick, with: rest, name: listed, open };
 		this.rows = { ...FIRST_PAGE };
 	}
 

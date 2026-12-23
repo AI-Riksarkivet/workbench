@@ -2,9 +2,11 @@
 	/**
 	 * The rows of a maximized view's selection (a Tree's topic, a Graph's entities): what `explore` lists, the same the
 	 * Results panel lists when the view is docked, listed and playable
-	 * in place, as the page the maximized view stands in for listed them.
+	 * in place, as the page the maximized view stands in for listed them, until other rows are listed. One opened or closed
+	 * here is opened or closed in that page's inspector too, for when the view is docked again.
 	 */
 	import { ArrowLeft, X } from '@lucide/svelte';
+	import type { Hit } from '@workbench/explorer-api';
 	import HitList from '#lib/explore/components/hit-list.svelte';
 	import PlayerPane from '#lib/explore/components/player-pane.svelte';
 	import { explore } from '#lib/explore/explore.svelte.ts';
@@ -25,11 +27,13 @@
 
 	/** The rows the list shows, each built once from the answer's columns. */
 	const hits = $derived(explore.hits.objects());
-	const active = $derived(explore.active);
+	const active = $derived(explore.openHere);
+	/** Why not every row of the selection was looked for. */
+	const cut = $derived(explore.mapSelection?.cut ?? null);
 </script>
 
 <section class="bg-card flex h-full min-h-0 flex-col" aria-labelledby="rows-{id}">
-	<header class="border-border flex h-11 shrink-0 items-center gap-2 border-b px-3">
+	<header class="flex h-11 shrink-0 items-center gap-2 px-3">
 		{#if active}
 			<button
 				type="button"
@@ -44,9 +48,12 @@
 			{title}
 		</h2>
 		{#if !explore.loadingHits && !explore.error}
-			<span class="text-muted-foreground shrink-0 text-xs">
+			<span
+				class="text-muted-foreground shrink-0 text-xs"
+				title={cut === null ? undefined : `Not all were found: ${cut}.`}
+			>
 				· {hits.length}{explore.allLoaded ? '' : '+'}
-				{hits.length === 1 ? 'row' : 'rows'}
+				{hits.length === 1 ? 'row' : 'rows'}{cut === null ? '' : ', some may be missing'}
 			</span>
 		{/if}
 		<button
@@ -59,7 +66,7 @@
 		</button>
 	</header>
 
-	<div class="min-h-0 flex-1 overflow-y-auto">
+	<div class="cut-lines min-h-0 flex-1 overflow-y-auto">
 		{#if active}
 			<PlayerPane hit={active} />
 		{:else if explore.error && !explore.loadingHits}
@@ -74,7 +81,7 @@
 			<HitList
 				{hits}
 				{active}
-				onselect={(h) => (explore.active = h)}
+				onselect={(hit) => explore.openItem(hit)}
 				emptyMessage={explore.loadingHits ? 'Reading the rows…' : empty}
 			/>
 		{/if}

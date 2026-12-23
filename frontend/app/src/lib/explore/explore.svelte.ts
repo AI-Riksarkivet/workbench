@@ -17,7 +17,6 @@
  * newer rows.
  */
 import {
-	ApiError,
 	Rows,
 	activeView,
 	search,
@@ -26,6 +25,9 @@ import {
 	type SearchSpec,
 } from '@workbench/explorer-api';
 import { atlasRows } from '#lib/api/atlas.api.ts';
+import { dockControl } from '#lib/dock/dock-control.svelte.ts';
+import { failureText } from '#lib/failure.ts';
+import { WHOLE_DOCUMENT } from '#lib/item-name.ts';
 import { timed, timedRead } from '#lib/reads.svelte.ts';
 import { documentsPage, rowsPage, searchHits } from '#lib/api/explore.api.ts';
 import { rowKeysOf } from './utils.ts';
@@ -38,9 +40,6 @@ export const PER_PAGE = 24;
 export const MAP_ROWS_MAX = 1000;
 
 export type ResultsLayout = 'list' | 'grid' | 'table';
-
-const failureOf = (e: unknown): string =>
-	e instanceof ApiError ? e.detail : e instanceof Error ? e.message : 'unknown error';
 
 /** What the results list in place of a search ({@link Explore.mapSelection}). */
 interface Selection {
@@ -65,15 +64,23 @@ class Explore {
 	spec = $state<SearchSpec>({ q: '', n: 100, mode: 'fts' });
 	/** The search's hits (or the atlas selection's rows) as the answer's columns; a list builds the rows it shows. */
 	hits = $state.raw<Rows>(Rows.empty());
-	/** The item open in the player. */
 	#active = $state.raw<Hit | null>(null);
-	/** The row open in the player. Another row opened lets go of the atlas's request to centre on the one a link
-	 *  opened (`centreOn`): the camera then stays where the person is working. */
+	/** What was listed when it was opened. */
+	#openedFrom = $state.raw<Rows | null>(null);
+	/** The item open in the player. It stays open whatever is listed next (a newer search, a selection of the graph's), a
+	 *  recording playing on, until another is opened or the reader closes it. Another row opened lets go of the atlas's
+	 *  request to centre on the one a link opened (`centreOn`): the camera then stays where the person is working. */
 	get active(): Hit | null {
 		return this.#active;
 	}
+	/** The item open, while the rows it was opened from are the ones listed: where it stands in the list's own place (a
+	 *  maximized view's rows), it gives way to what is listed next. */
+	get openHere(): Hit | null {
+		return this.#openedFrom === this.hits ? this.#active : null;
+	}
 	set active(hit: Hit | null) {
 		this.#active = hit;
+		this.#openedFrom = this.hits;
 		const centring = this.centreOn;
 		if (hit !== null && centring !== null && activeView().rowKey(hit) !== centring.key)
 			this.centreOn = null;
@@ -170,7 +177,6 @@ class Explore {
 	 */
 	openLinked(keys: readonly string[], t: number | null): void {
 		const view = activeView();
-		if (keys.length !== view.keyFields.length) return;
 		const extra: Hit = { _score: 0, alignments: [] };
 		view.keyFields.forEach((field, i) => (extra[field] = keys[i]));
 		const doc = String(extra[view.docKeyField] ?? '');
@@ -183,13 +189,13 @@ class Explore {
 		}
 	}
 
-	/** The row a link named, once the search it waited for answered `hits`; null when none waits. */
-	#takeLinked(hits: Rows): Hit | null {
+	/** Open the row a link named, once the search it waited for has answered `hits`; what is open stays where none waits. */
+	#openWaiting(): void {
 		const linked = this.#linked;
-		if (linked === null) return null;
+		if (linked === null) return;
+		const at = rowKeysOf(this.hits).indexOf(linked.key);
+		this.active = at >= 0 ? this.hits.row(at) : linked.fallback;
 		this.#linked = null;
-		const at = rowKeysOf(hits).indexOf(linked.key);
-		return at >= 0 ? hits.row(at) : linked.fallback;
 	}
 
 	/** The browse page's documents, read for the current dataset. */
@@ -207,10 +213,21 @@ class Explore {
 			: rowsPage({ dataset: this.dataset, page: this.docsPage, perPage: PER_PAGE });
 	}
 
-	/** Open a browsed document in the player, from its start. */
+	/** Open `hit`, chosen in whatever lists or draws it: the inspector shows it, opened where it is closed. */
+	openItem(hit: Hit): void {
+		this.active = hit;
+		dockControl.inspect();
+	}
+
+	/** Open a browsed document from its start. */
 	openDocument(doc: Document): void {
 		const view = activeView();
-		this.active = this.playerRow(view.docId(doc), 0, view.duration(doc) ?? 0, doc);
+		this.openItem(
+			this.playerRow(view.docId(doc), 0, view.duration(doc) ?? 0, {
+				...doc,
+				[WHOLE_DOCUMENT]: true,
+			}),
+		);
 	}
 
 	/** A row the player can open: the doc key, the other key fields zeroed, and a time span. */
@@ -253,13 +270,13 @@ class Explore {
 			if (seq !== this.#seq) return;
 			this.hits = result;
 			this.hitsMs = ms;
-			this.active = this.#takeLinked(result);
+			this.#openWaiting();
 			if (result.length < requested) this.allLoaded = true;
 		} catch (e) {
 			if (seq !== this.#seq) return;
 			this.hits = Rows.empty();
-			this.active = this.#takeLinked(Rows.empty());
-			this.error = failureOf(e);
+			this.#openWaiting();
+			this.error = failureText(e);
 			this.failure = e;
 		} finally {
 			if (seq === this.#seq) this.loadingHits = false;
@@ -283,7 +300,7 @@ class Explore {
 		} catch (e) {
 			// The hits already shown stay; the header says the page could not be read.
 			if (seq === this.#seq) {
-				this.error = `More results could not be read: ${failureOf(e)}`;
+				this.error = `More results could not be read: ${failureText(e)}`;
 				this.failure = e;
 			}
 		} finally {
@@ -309,7 +326,6 @@ class Explore {
 		// The search's hits are not the selection's: nothing is listed, and nothing can be sent, until its rows answer.
 		this.hits = Rows.empty();
 		this.hitsMs = null;
-		this.active = null;
 		this.loadingHits = true;
 		this.error = null;
 		this.failure = null;
@@ -335,13 +351,13 @@ class Explore {
 				};
 			this.hits = rows;
 			this.hitsMs = ms;
-			this.active = this.#takeLinked(rows);
+			this.#openWaiting();
 			this.allLoaded = true;
 		} catch (e) {
 			if (seq !== this.#seq) return;
 			this.hits = Rows.empty();
-			this.active = this.#takeLinked(Rows.empty());
-			this.error = failureOf(e);
+			this.#openWaiting();
+			this.error = failureText(e);
 			this.failure = e;
 		} finally {
 			if (seq === this.#seq) this.loadingHits = false;

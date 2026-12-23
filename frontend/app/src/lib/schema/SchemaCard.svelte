@@ -81,7 +81,7 @@
 	class={[
 		'bg-card @container absolute flex flex-col overflow-hidden rounded-lg border transition-colors duration-(--duration-fast) [&>*]:transition-opacity [&>*]:duration-(--duration-fast)',
 		suggested && 'border-dashed',
-		on ? 'border-primary' : 'border-border-strong',
+		on ? 'border-primary' : 'border-border',
 		dimmed && '[&>*]:opacity-35',
 	]}
 	style:left="{plan.x}px"
@@ -93,10 +93,10 @@
 		class="border-border flex shrink-0 items-center gap-2 border-b pr-1 pl-2"
 		style:height="{PART.head}px"
 	>
-		<span
-			class="bg-secondary text-secondary-foreground hidden size-7 shrink-0 place-items-center rounded-sm @[10.5rem]:grid"
-			aria-hidden="true"><Icon class="size-3.5" /></span
-		>
+		<Icon
+			class="text-muted-foreground hidden size-5 shrink-0 stroke-[1.5] @[10.5rem]:block"
+			aria-hidden="true"
+		/>
 		<div class="min-w-0 flex-1 leading-tight">
 			<div class="flex items-center gap-1">
 				<h3
@@ -109,12 +109,10 @@
 				<VersionButton table={table.name} version={table.version} />
 				<OpenRows table={table.name} {opens} {onopen} />
 			</div>
-			<p class="text-muted-foreground flex items-center gap-2 pr-1 text-[11px]">
-				{#snippet role()}
+			<p class="text-muted-foreground flex items-center gap-2 pr-1 text-xs">
+				{#snippet role(none = '')}
 					<span class="min-w-0 flex-1 truncate text-left" title={roles.join(', ') || undefined}
-						>{roles.length === 0 ? 'No role' : roles.join(', ')}{suggested
-							? ', suggested'
-							: ''}</span
+						>{roles.join(', ') || none}{suggested ? ', suggested' : ''}</span
 					>
 				{/snippet}
 				{#if picking && picking.offers(table.name, null).length > 0}
@@ -128,9 +126,9 @@
 								: ['border-primary', !on && 'border-dashed'],
 						]}
 					>
-						{@render role()}<ChevronDown class="size-3 shrink-0" aria-hidden="true" />
+						{@render role('No role')}<ChevronDown class="size-3 shrink-0" aria-hidden="true" />
 					</UsePicker>
-				{:else}
+				{:else if roles.length > 0}
 					{@render role()}
 				{/if}
 				<span class="shrink-0 tabular-nums">{counted(table.row_count, 'row')}</span>
@@ -183,12 +181,12 @@
 				{#if said}
 					<!-- What the description uses it for, where the card is wide enough to say it. -->
 					<span
-						class="text-muted-foreground pointer-events-none relative hidden min-w-0 flex-1 truncate text-right text-[11px] @[17rem]:block"
+						class="text-muted-foreground pointer-events-none relative hidden min-w-0 flex-1 truncate text-right text-xs @[17rem]:block"
 						>{said}</span
 					>
 				{/if}
 				<span
-					class="text-muted-foreground relative ml-auto max-w-[55%] shrink-0 truncate pl-1 text-right font-mono text-[10px] @[17rem]:w-20"
+					class="text-muted-foreground relative ml-auto max-w-[55%] shrink-0 truncate pl-1 text-right font-mono text-xs @[17rem]:w-[5.5rem]"
 					title="{field.arrow_type}{field.nullable ? '' : ', never null'}">{typeText(field)}</span
 				>
 			</li>
@@ -209,7 +207,7 @@
 				</Button>
 			{/if}
 			{#if table.fields_cut > 0}
-				<span class="text-muted-foreground px-1 py-0.5 text-[11px]"
+				<span class="text-muted-foreground px-1 py-0.5 text-xs"
 					>{table.fields_cut.toLocaleString()} not read</span
 				>
 			{/if}
@@ -225,7 +223,7 @@
 			{#each table.indexes.slice(0, INDEX_LINES) as index (index.name)}
 				{@const behind = coverage(index)}
 				{@const total = index.indexed_rows + index.unindexed_rows}
-				<li class="flex items-center gap-1.5 px-2 text-[11px]" style:height="{PART.index}px">
+				<li class="flex items-center gap-1.5 px-2 text-xs" style:height="{PART.index}px">
 					<Zap class="text-muted-foreground size-3 shrink-0" aria-hidden="true" />
 					<span class="text-foreground shrink-0">{indexKind(index)}</span>
 					<span
@@ -252,7 +250,7 @@
 			{/each}
 			{#if more > 0}
 				<li
-					class="text-muted-foreground flex items-center px-2 text-[11px]"
+					class="text-muted-foreground flex items-center px-2 text-xs"
 					style:height="{PART.index}px"
 				>
 					{counted(more, 'more index', 'more indexes')}, in List
@@ -263,7 +261,7 @@
 
 	{#if stored}
 		<div
-			class="border-border flex shrink-0 items-center border-t px-2 text-[11px]"
+			class="border-border flex shrink-0 items-center border-t px-2 text-xs"
 			style:height="{PART.health}px"
 		>
 			<Tooltip.Root>

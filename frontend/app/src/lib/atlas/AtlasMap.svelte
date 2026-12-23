@@ -36,6 +36,9 @@
 	} from '@workbench/explorer-api';
 	import { untrack } from 'svelte';
 	import { atlasChunk, atlasManifest, atlasRows, atlasStatus } from '#lib/api/atlas.api.ts';
+	import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
+	import { failureText, refusesRequest, statusOf } from '#lib/failure.ts';
+	import { NOTE } from '#lib/gpu/over-canvas.ts';
 	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
 	import { itemName } from '#lib/item-name.ts';
 	import { clusterNames, groupPlaces, type GroupName, type MapName } from './atlas-names.ts';
@@ -89,6 +92,7 @@
 	} from './atlas-legend.ts';
 	// The canvas is this component's own WebGPU renderer; only the overlay CONTROLS
 	// use the shared design system, so the map chrome matches the rest of the estate.
+	import { Button } from '@ui-kit/core/button';
 	import type { SelectOption } from '@ui-kit/core/select';
 	import { Spinner } from '@ui-kit/core/spinner';
 	import { appearance } from '@ui-kit/core/appearance';
@@ -98,7 +102,8 @@
 	import { LEGEND_BESIDE_PX, type AtlasMapState, type AtlasTool } from './atlas-tools.ts';
 
 	let {
-		active = $bindable(null),
+		active = null,
+		onopen,
 		centreOn = null,
 		onCentred,
 		onSeedSearch,
@@ -109,7 +114,10 @@
 		legendOpen = $bindable(false),
 		onstate,
 	}: {
+		/** The item open, whose point is ringed and named. */
 		active?: Hit | null;
+		/** Told the item of a point pressed, once it is read. */
+		onopen: (hit: Hit) => void;
 		/** A row the map centres its camera on once its point is in (`key` as `hitKey` makes it), numbered so each
 		 *  request moves the camera once: the row a link opened. */
 		centreOn?: { key: string; seq: number } | null;
@@ -175,7 +183,18 @@
 	// Derived straight from the store — the selection is also cleared OUTSIDE this
 	// component (routes/+page, the workflow Atlas modal), so a manual copy desyncs.
 	const selectionCount = $derived(crossFilter.selectedIds.size);
-	let tableLoading = $state(false);
+	/** The rows of what is selected: being read, or why they could not be. */
+	let rowsReading = $state(false);
+	let rowsError = $state.raw<unknown>(null);
+	/** Numbers their reads, so an answer a later selection overtook is dropped. */
+	let rowsSeq = 0;
+	/** The point pressed whose item is being read, ringed at once, and why it could not be; null once it is open. */
+	let opening = $state.raw<{ point: number; error: unknown } | null>(null);
+	// Opened from elsewhere meanwhile, that is the item the reader is at.
+	$effect(() => {
+		void active;
+		opening = null;
+	});
 
 	// hover popover
 	let hoverIndex = $state<number | null>(null);
@@ -849,10 +868,15 @@
 		};
 	});
 
-	// The active hit's point (the one in the player or the table), ringed and named: resolved via the shared key→index map.
+	// The active hit's point (the one in the player or the table), ringed and named: resolved via the shared key→index map;
+	// or the point pressed, from the press on.
 	const activeMark = $derived.by(() => {
 		// The positions are read before the key is looked up: the index is added to in place as points arrive, so it is
 		// they that say it may hold the row now.
+		if (opening !== null) {
+			const pressed = markAt(opening.point);
+			return pressed && { ...pressed, name: '' };
+		}
 		if (!active || !x || !y) return null;
 		const i = crossFilter.keyToIndex.get(hitKey(active));
 		const mark = i === undefined ? null : markAt(i);
@@ -973,6 +997,9 @@
 	// Resolved by stable `_rowid` (one per point from /points) — the backend takes
 	// exactly these rows, so even a max-size selection lists in a few hundred ms.
 	async function loadTableForIndices(idx: number[]): Promise<void> {
+		const seq = ++rowsSeq;
+		rowsReading = false;
+		rowsError = null;
 		if (idx.length === 0) {
 			onSelectionHits?.(Rows.empty(), 0);
 			return;
@@ -993,18 +1020,18 @@
 			.slice(0, MAP_ROWS_MAX)
 			.map((i) => rowids[i])
 			.filter((r): r is number => r !== undefined);
-		tableLoading = true;
+		rowsReading = true;
+		let hits = Rows.empty();
+		let failed: unknown = null;
 		try {
-			const hits = await atlasRows(ids);
-			onSelectionHits?.(hits, idx.length);
+			hits = await atlasRows(ids);
 		} catch (e) {
-			console.error('atlas: failed to load selection', e);
-			// Report total 0 (matching the no-rowid guard above) — never a phantom
-			// "N chunks" header over an empty table.
-			onSelectionHits?.(Rows.empty(), 0);
-		} finally {
-			tableLoading = false;
+			failed = e;
 		}
+		if (seq !== rowsSeq) return;
+		rowsReading = false;
+		rowsError = failed;
+		onSelectionHits?.(hits, failed === null ? idx.length : 0);
 	}
 
 	// ── GpuScatter callbacks ──────────────────────────────────────────────────
@@ -1020,19 +1047,38 @@
 		hoverIndex = null;
 	}
 
-	// click a point → load full hit into the shared player
-	async function onScatterPick(on: Pointed): Promise<void> {
-		const i = pointOf(on);
-		if (i == null) return;
-		const rowid = pts?.rowid?.[i];
+	function onScatterPick(on: Pointed): void {
+		const point = pointOf(on);
+		if (point !== null) void openPoint(point);
+	}
+	/** Read the item of `point` and open it, unless another is opened first. */
+	async function openPoint(point: number): Promise<void> {
+		const rowid = pts?.rowid?.[point];
 		if (rowid === undefined) return;
+		const asked = { point, error: null };
+		opening = asked;
 		try {
 			const rows = await atlasRows([rowid]);
-			if (rows.length > 0) active = rows.row(0);
-		} catch {
-			/* keep previous */
+			if (opening !== asked) return;
+			opening = null;
+			if (rows.length > 0) onopen(rows.row(0));
+		} catch (error) {
+			if (opening === asked) opening = { point, error };
 		}
 	}
+	/** What the map could not read of what was last asked of it, and how to ask again. */
+	const refused = $derived.by((): { what: string; error: unknown; again: () => void } | null => {
+		if (opening !== null && opening.error !== null) {
+			const { point, error } = opening;
+			return { what: 'The item could not be opened.', error, again: () => void openPoint(point) };
+		}
+		if (rowsError === null) return null;
+		return {
+			what: 'The rows of the selection could not be read.',
+			error: rowsError,
+			again: () => void loadTableForIndices([...crossFilter.selectedIds]),
+		};
+	});
 
 	// lasso → FULL index selection (drives dimming) + capped table fetch
 	async function onScatterLasso(
@@ -1072,7 +1118,7 @@
 
 	export function clearSelection(): void {
 		crossFilter.clearSelection();
-		onSelectionHits?.(Rows.empty(), 0);
+		void loadTableForIndices([]);
 	}
 
 	export function seedSearch(): void {
@@ -1102,7 +1148,7 @@
 					? `The density is drawn from ${DENSITY_FROM} points; this map has ${total.toLocaleString()}.`
 					: null,
 			selectionCount,
-			tableLoading,
+			selectionRows: rowsReading ? 'reading' : rowsError === null ? 'read' : 'failed',
 			legendBeside,
 			footer: drawing
 				? {
@@ -1154,7 +1200,7 @@
 	<div
 		{@attach observeSize((w, h) => ([mapW, mapH] = [w, h]))}
 		data-map
-		class="bg-background @container relative h-full min-h-0"
+		class="@container relative h-full min-h-0"
 	>
 		{#if status?.error && !status.current}
 			<div class="grid h-full place-items-center">
@@ -1239,6 +1285,22 @@
 				names={clusterCalled}
 				rgb={hoveredMark?.rgb ?? null}
 			/>
+
+			{#if refused}
+				<div
+					class="pointer-events-none absolute top-2 right-2 left-2 z-10 flex"
+					class:right-64={legendBeside}
+				>
+					<div class={NOTE} data-over-canvas>
+						<span class="text-destructive min-w-0" role="alert"
+							>{refused.what} {failureText(refused.error)}</span
+						>
+						{#if !isVersionGone(refused.error) && !refusesRequest(statusOf(refused.error) ?? 0)}
+							<Button variant="ghost" size="xs" onclick={refused.again}>Try again</Button>
+						{/if}
+					</div>
+				</div>
+			{/if}
 
 			<!-- legend / distribution (clickable → select); behind the toolbar's Legend on a narrow map -->
 			<div class={legendOpen || legendBeside ? 'contents' : 'hidden'}>

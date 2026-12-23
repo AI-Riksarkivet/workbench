@@ -1,11 +1,13 @@
 /**
- * The steps a reader takes on a graph drawn: a node expanded in place and collapsed again, moved, the graph narrowed to a
- * node and its neighbours, the paths between two nodes found; each gone back from and forward to again. The knowledge graph
- * (`./graph-explorer.svelte.ts`) and a plain table's set-up graph (`PlainGraphPanel.svelte`) each hold one, and give it
- * the reads that grow theirs. Held in a module and not in a panel, which the dock mounts again when it moves it.
+ * The steps a reader takes on a graph drawn: a node selected, expanded in place and collapsed again, moved, the graph
+ * narrowed to a node and its neighbours, the paths between two nodes found; each gone back from and forward to again. The
+ * knowledge graph (`./graph-explorer.svelte.ts`), a plain table's set-up graph (`#lib/plain/graph-steps.svelte.ts`) and a
+ * query's answer (`#lib/query/drawing.svelte.ts`) each hold one, and give it the reads that grow theirs. Held in a module
+ * and not in a panel, which the dock mounts again when it moves it.
  *
  * Every step is one state of the view (`GraphState`), so going back goes to a whole one, a graph laid out afresh among
- * them. A node keeps the place it was first given, or the one the reader moved it to, for as long as the answer that
+ * them, with what its holder shows beside it as the reader left it (`beside`): what is selected, its detail and the rows
+ * listed. A node keeps the place it was first given, or the one the reader moved it to, for as long as the answer that
  * brought it is part of the graph, whatever is hidden and shown again meanwhile: nothing the reader knows moves by itself.
  * One packed apart, as it relates to nothing, stands beside those a step joins it to for as long as one does. Nothing is
  * written anywhere.
@@ -58,12 +60,31 @@ export interface GraphReads {
 	paths: (from: string, to: string) => Promise<FoundPaths>;
 }
 
-/** What the last act did, which the canvas says. */
+/** Why the last act drew nothing, which the canvas says. */
 export type GraphSaid =
-	| { kind: 'expanded'; id: string; added: readonly string[]; more: number }
 	| { kind: 'nothing'; id: string }
 	| { kind: 'full' }
 	| { kind: 'failed'; what: string; error: unknown };
+
+/** Gives back what stood beside a drawing when it was asked for. */
+export type GiveBack = () => void;
+
+/** A state of the view as the reader left it: the drawing, the path followed of those found, the type shown alone, and what
+ *  gives back the rest. */
+interface Left {
+	state: GraphState;
+	path: number;
+	isolated: string | null;
+	giveBack: GiveBack;
+}
+
+/** Whether two states draw the same: what was selected in between draws nothing. */
+const drawAlike = (a: GraphState, b: GraphState): boolean =>
+	a.base === b.base &&
+	a.expansions === b.expansions &&
+	a.only === b.only &&
+	a.paths === b.paths &&
+	a.moved === b.moved;
 
 /** The types of the nodes drawn of a dataset since it was opened, in the order they were met, which they take their colours
  *  in (`typeSlots`). */
@@ -76,8 +97,8 @@ export class GraphSteps {
 	/** Shared by every graph drawn of one dataset, so a type has one colour in all of them. */
 	readonly met: TypesMet;
 	#state = $state.raw<GraphState>(untouched(NO_GRAPH));
-	#past = $state.raw<readonly GraphState[]>([]);
-	#future = $state.raw<readonly GraphState[]>([]);
+	#past = $state.raw<readonly Left[]>([]);
+	#future = $state.raw<readonly Left[]>([]);
 	/** The graph as it is drawn, and where. */
 	shown = $state.raw<GraphPart>(NO_GRAPH);
 	laid = $state.raw<LaidOut>(layoutGraph(NO_GRAPH.nodes, NO_GRAPH.edges));
@@ -92,6 +113,8 @@ export class GraphSteps {
 	readonly #shapes = new WeakMap<GraphPart, number | undefined>();
 	/** How wide the canvas is for its height, as the panel drawing the graph measures it. */
 	measure: () => number | undefined = () => undefined;
+	/** What stands beside the drawing now, held by the graph's holder: what this answers gives it back. */
+	beside: () => GiveBack = () => () => {};
 
 	said = $state.raw<GraphSaid | null>(null);
 	/** The nodes being expanded now. */
@@ -138,7 +161,7 @@ export class GraphSteps {
 	}
 	/** What the step gone back from did, which `forward` goes to after; null where there is none. */
 	get ahead(): string | null {
-		return this.#future[0]?.did ?? null;
+		return this.#future[0]?.state.did ?? null;
 	}
 	/** Which of the paths found is followed. */
 	get followed(): number {
@@ -166,6 +189,13 @@ export class GraphSteps {
 	expansionOf(id: string): Expansion | null {
 		return this.#state.expansions.find((e) => e.of === id) ?? null;
 	}
+	/** The nodes expanded that have more neighbours than an expansion adds, and how many: narrowed to one node, the graph
+	 *  means to show that one's alone. */
+	get unshown(): readonly { name: string; more: number }[] {
+		return this.#state.expansions.flatMap(({ of, more }) =>
+			more > 0 && (this.only === null || of === this.only) ? [{ name: this.nameOf(of), more }] : [],
+		);
+	}
 	/** The nodes shown while the graph is narrowed to one. */
 	narrowed(): string[] {
 		return this.only === null ? [] : [...neighbourhood(this.shown, this.only)];
@@ -180,11 +210,19 @@ export class GraphSteps {
 	}
 
 	/** Lay another answer of the same graph out (the overview, an entity's own neighbourhood), a step like any other, which
-	 *  `did` says. */
-	lay(base: GraphPart, did: string): void {
+	 *  `did` says. `giveBack` gives back what stood beside the drawing when the answer was asked for. */
+	lay(base: GraphPart, did: string, giveBack = this.beside()): void {
 		if (this.base === NO_GRAPH) return this.open(base);
+		this.#step(untouched(base, did), giveBack);
 		this.isolated = null;
-		this.#step(untouched(base, did));
+	}
+
+	/** `id` is about to be selected where it stands: a step of its own, so that what was selected before it is gone back
+	 *  to. */
+	selecting(id: string): void {
+		this.#keep();
+		this.said = null;
+		this.#state = { ...this.#state, did: `${this.nameOf(id)} was selected` };
 	}
 
 	/** Expand `id` in place, or take away what expanding it added. */
@@ -216,7 +254,6 @@ export class GraphSteps {
 				only: this.only === id ? id : null,
 				did: `the neighbours of ${this.nameOf(id)} were added`,
 			});
-			this.said = { kind: 'expanded', id, added: part.nodes.id, more };
 		} catch (error) {
 			if (this.base === base && seq === this.#seq)
 				this.said = { kind: 'failed', what: 'The neighbours could not be read.', error };
@@ -327,15 +364,25 @@ export class GraphSteps {
 		const was = this.#past.at(-1);
 		if (was === undefined) return;
 		this.#past = this.#past.slice(0, -1);
-		this.#future = [this.#state, ...this.#future];
-		this.#draw(was);
+		this.#future = [this.#left(), ...this.#future];
+		this.#return(was);
 	}
 	forward(): void {
 		const [next, ...rest] = this.#future;
 		if (next === undefined) return;
-		this.#past = [...this.#past, this.#state];
+		this.#past = [...this.#past, this.#left()];
 		this.#future = rest;
-		this.#draw(next);
+		this.#return(next);
+	}
+	/** The view as it stands, for it to be gone back to. */
+	#left(giveBack = this.beside()): Left {
+		return { state: this.#state, path: this.followed, isolated: this.isolated, giveBack };
+	}
+	#return({ state, path, isolated, giveBack }: Left): void {
+		this.#draw(state);
+		if (state.paths !== null) this.follow(path);
+		this.isolated = isolated;
+		giveBack();
 	}
 
 	/** The reader asked for a fit: a graph no step has changed is laid out again where its canvas has taken another shape
@@ -348,18 +395,18 @@ export class GraphSteps {
 		return true;
 	}
 
-	/** Keep the state shown, to go back to. */
-	#keep(): void {
-		this.#past = [...this.#past, this.#state].slice(-KEPT_STEPS);
+	/** Keep the view as it stands, to go back to. */
+	#keep(giveBack = this.beside()): void {
+		this.#past = [...this.#past, this.#left(giveBack)].slice(-KEPT_STEPS);
 		this.#future = [];
 	}
 
 	/** Take a step to `next`. What it leaves of the graph no more is neither what it is narrowed to, nor has a place the
 	 *  reader gave it when it comes back. */
-	#step(next: GraphState): void {
+	#step(next: GraphState, giveBack = this.beside()): void {
 		const { only } = next;
 		const held = new Set(visible({ ...next, only: null }).nodes.id);
-		this.#keep();
+		this.#keep(giveBack);
 		this.#draw({
 			...next,
 			only: only !== null && held.has(only) ? only : null,
@@ -372,7 +419,8 @@ export class GraphSteps {
 		this.cancelPicking();
 		this.said = null;
 		if (next.paths !== this.paths) this.follow(0);
-		this.#show(next);
+		if (drawAlike(next, this.#state)) this.#state = next;
+		else this.#show(next);
 	}
 
 	#show(next: GraphState): void {

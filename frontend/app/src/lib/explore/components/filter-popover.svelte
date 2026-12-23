@@ -10,6 +10,7 @@
 	import { Filter, X, Eye, EyeOff, Plus } from '@lucide/svelte';
 	import { filterColumns } from '#lib/api/explore.api.ts';
 	import { clauseOf, narrowedBy, quoted } from '#lib/explore/column-filter.ts';
+	import { failureText } from '#lib/failure.ts';
 	import { valueInput } from '#lib/plain/filters.ts';
 
 	type Props = {
@@ -221,15 +222,20 @@
 					<Plus /> Add
 				</Button>
 			</div>
-			<span class="text-muted-foreground text-[0.7rem]">
+			<span class="text-muted-foreground text-xs">
 				{kind === 'timestamp'
 					? 'The time is in UTC, as the results show it.'
 					: 'Pick a column, an operator, a value, then Add — the search re-runs immediately.'}
 			</span>
 			{#if columnsState === 'error'}
-				<span class="text-destructive text-[0.7rem]">
-					Couldn't load columns — is the backend running?
-				</span>
+				<div class="flex items-center gap-2">
+					<p class="text-destructive min-w-0 flex-1 text-xs" role="alert">
+						The columns could not be read: {failureText(columnsRead.error)}
+					</p>
+					<Button variant="ghost" size="xs" onclick={() => void columnsRead.refresh()}
+						>Try again</Button
+					>
+				</div>
 			{/if}
 		</div>
 
@@ -241,7 +247,7 @@
 				class="text-muted-foreground hover:text-foreground flex w-full items-center justify-between text-xs"
 			>
 				<span>Manage columns ({visibleCols.length}/{columns.length} shown)</span>
-				<span class="text-[0.7rem]">{manageOpen ? 'Hide' : 'Show'}</span>
+				<span class="text-xs">{manageOpen ? 'Hide' : 'Show'}</span>
 			</button>
 			{#if manageOpen}
 				<div class="mt-1.5 flex flex-wrap gap-1">
@@ -260,11 +266,7 @@
 					{/each}
 					{#if columnsState === 'loading'}
 						<span class="text-muted-foreground text-xs">Loading columns…</span>
-					{:else if columnsState === 'error'}
-						<span class="text-destructive text-xs">
-							Couldn't load columns — is the backend running?
-						</span>
-					{:else if columns.length === 0}
+					{:else if columnsState === 'ready' && columns.length === 0}
 						<span class="text-muted-foreground text-xs">No filterable columns.</span>
 					{/if}
 				</div>
@@ -285,7 +287,7 @@
 				placeholder={wherePlaceholder}
 				class="mt-1.5 min-h-8 resize-y font-mono md:text-xs"
 			/>
-			<span class="text-muted-foreground text-[0.7rem]">
+			<span class="text-muted-foreground text-xs">
 				The builder above writes here. Edit directly for OR / parentheses / functions.
 			</span>
 		</details>

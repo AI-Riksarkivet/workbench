@@ -7,7 +7,15 @@
 	import { chunkFrameUrl } from '#lib/explore/media.ts';
 	import { activeView } from '@workbench/explorer-api/descriptor';
 	import { audioPreview } from '#lib/explore/audio-preview.svelte.ts';
-	import { fmtTime, queryTerms, makeHighlighter, cn, hitKey } from '#lib/explore/utils.ts';
+	import {
+		fmtTime,
+		queryTerms,
+		makeHighlighter,
+		cn,
+		hitKey,
+		pastTitle,
+	} from '#lib/explore/utils.ts';
+	import { itemNameParts } from '#lib/item-name.ts';
 	import { AudioLines, FileText, Film, Image as ImageIcon, Play, Pause } from '@lucide/svelte';
 
 	type Props = {
@@ -42,8 +50,13 @@
 	const docId = $derived(view.docId(hit));
 	const title = $derived(view.title(hit));
 	const body = $derived(view.body(hit));
-	const caption = $derived(view.caption(hit));
 	const time = $derived(view.time(hit));
+	/** What the item is called beside its title: its caption, past what the title says already, else which of its
+	 *  document's pages or parts it is. */
+	const caption = $derived(
+		pastTitle(view.caption(hit) ?? '', title) ||
+			(time === null ? itemNameParts(view, hit).place : ''),
+	);
 	// The chunk's frame beside the thumbnail, signed with the page's other media; none until it is, when it has none,
 	// or when the dataset declares no thumbnail, where the preview itself is the frame (`previewUrl`).
 	const frame = $derived(viewForHit(hit).hasThumbnail ? chunkFrameUrl(hit) : undefined);
@@ -112,7 +125,7 @@
 
 {#snippet captioned()}
 	<!-- Beside the facts on one line it gives way before they do: a fact is a word and a number, cut to nothing told. -->
-	{#if caption && caption !== title}
+	{#if caption}
 		<span
 			class="text-muted-foreground flex min-w-10 shrink-[99] items-center gap-1 text-xs"
 			title={caption}
@@ -147,7 +160,7 @@
 				{/if}
 				{#if time}
 					<span
-						class="absolute bottom-1.5 left-1.5 rounded-xs bg-black/70 px-1.5 py-0.5 text-[0.7rem] text-white tabular-nums"
+						class="absolute bottom-1.5 left-1.5 rounded-xs bg-black/70 px-1.5 py-0.5 text-xs text-white tabular-nums"
 					>
 						{fmtTime(time.start)}
 					</span>
@@ -175,7 +188,7 @@
 			{onclick}
 			aria-pressed={active}
 			class={cn(
-				'border-border flex w-full items-start gap-3 border-b px-3 py-3 text-left transition-colors duration-(--duration-fast)',
+				'flex w-full items-start gap-3 px-3 py-2.5 text-left transition-colors duration-(--duration-fast)',
 				'focus-visible:ring-ring outline-none focus-visible:ring-2 focus-visible:ring-inset',
 				active ? 'bg-secondary shadow-[inset_2px_0_0_0_var(--primary)]' : 'hover:bg-accent',
 			)}

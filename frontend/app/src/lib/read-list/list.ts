@@ -189,11 +189,6 @@ export function partsText(item: Listed): string | null {
 		.join(', ');
 }
 
-/** The read the status bar tells of: the latest that has ended, of those the page made for the reader. */
-export function lastRead(items: readonly Listed[]): Listed | null {
-	return items.find((item) => item.door.quiet !== true && item.state !== 'running') ?? null;
-}
-
 /** Where an answer came from, in a word or two beside its bytes. */
 export function fromText(item: Listed): string {
 	if (item.from === 'kept') return 'Kept answer';

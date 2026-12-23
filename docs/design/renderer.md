@@ -600,7 +600,10 @@ spokes).
 
 ### 2.11 Names, the graph and the atlas's map
 
-*As built (#149).* What these two canvases write and shade, and what each is bounded by.
+*As built (#149).* What these two canvases write and shade, and what each is bounded by. Both stand on their panel's own
+ground (`--card`) with no frame of their own, and what the page keeps over them (the legend, the zoom, a note) has one
+look, a see-through card with no edge (`over-canvas`, `app.css`). Only the card beside the pointer is opaque, with an
+edge and a shadow, as a popover is.
 
 **Names and icons** (`#lib/gpu/text`). A name is rasterised whole, once, by the browser's own 2-D canvas in the page's
 face at the canvas's pixel ratio (`text-atlas.ts`), so its shaping, its scripts and its sharpness are the page's and no
@@ -621,13 +624,14 @@ edges, their names, the nodes, their icons, their names.
 | What | Bound | When |
 |---|---|---|
 | node names | 160 | where they find room: a hovered or selected node's first, then the best connected ones', then its neighbours', which may stand over a small node, then the rest |
-| relationship names | 60 | a lit edge's always, further along it where something lies by its middle; the others from 1.6 times the fit, where the edge keeps half of its colour or more; only on an edge longer than its name, and never a type that says no more than that the two are related |
+| relationship names | 60 | a lit edge's, further along it where something lies by its middle and none where a node would hide part of it everywhere; the others from 1.6 times the fit, where the edge keeps half of its colour or more; only on an edge longer than its name, and never a type that says no more than that the two are related |
 | icons | 400 | in a node drawn at 15 CSS px or more |
 | arrowheads | one an edge | where the edge has two and a half arrowheads' length to show; at rest in a graph of more than 60 edges, only from 1.6 times the fit, since a crowd of them says nothing |
 
 A node's size is its degree, an edge's width its weight. An edge at rest between two nodes side by side keeps its colour
 whole, and a longer one less, the less the more of the picture the long ones would cover (`edgeShares`), so what stands
-together is read first and the lines from there to the rest after.
+together is read first and the lines from there to the rest after. Up to 24 lit edges keep the accent whole, and more of
+them less, down to two fifths of it (`litShare`), so the many of a well connected node do not cover what they join.
 
 *The layout* (`force-layout.ts`, on d3-force; settled before it is drawn) is one of groups: the nodes that relate to each
 other more than chance would have it (`graph-groups.ts`, Louvain's method) are drawn about a middle of their own and
@@ -658,7 +662,8 @@ grow out of, in some sixty ticks: 46 ms for 100 around one of 120 nodes, 313 ms 
 nothing until this step, which leaves the rows under the graph for a place by what it now relates to, and each new one
 eases from its node to its place. The camera stays, unless a node would lie outside the canvas; a graph narrowed to a
 node is fitted to the few left, and whole again it stands as the reader had it. A place once given is kept while its
-graph can be gone back to, so Back shows what was seen. Back and Forward stand beside the zoom once a step was taken,
+graph can be gone back to, so Back shows what was seen, and gives back what stood beside it: the node selected, its
+detail and the rows listed. Back and Forward stand beside the zoom once a step was taken,
 each saying the step it passes, and change no data. A graph grows to 2,000 nodes at most. A path followed is lit, its nodes
 numbered in order and the rest dimmed, and is brought into view whole. A canvas has no elements for a keyboard or a
 screen reader to reach, so over it lies a listbox of the nodes: the arrows go to the nearest node that way, the active

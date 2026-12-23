@@ -1,10 +1,10 @@
 <script lang="ts">
 	/**
-	 * A maximized map and what was chosen on it: the map alone until something is, then a pane beside it (the item a
-	 * point opened) and a pane under both (the rows of a selection), each with a close, and a divider whose place is kept.
-	 * The map is the same one throughout: a pane opening or closing only makes its canvas smaller or larger, so its
-	 * points, its camera and its selection stay (`@ui-kit/core`'s split always holds two panes, and taking the map in and
-	 * out of one would mount it afresh).
+	 * A maximized map (the atlas, the tree) and what was chosen on it: the map alone until something is, then a pane
+	 * beside it (the item a point opened, a topic's rows) and a pane under both (the rows of a selection), each with a
+	 * close, and a divider whose place is kept. The map is the same one throughout: a pane opening or closing only makes it
+	 * smaller or larger, so its points, its camera and its selection stay (`@ui-kit/core`'s split always holds two panes,
+	 * and taking the map in and out of one would mount it afresh).
 	 */
 	import { untrack, type Snippet } from 'svelte';
 	import { X } from '@lucide/svelte';
@@ -16,7 +16,8 @@
 		content: Snippet;
 		/** What stands in the pane's header beside its title. */
 		tools?: Snippet;
-		onclose: () => void;
+		/** Close the pane, from its header; none where the content has a header and a close of its own. */
+		onclose?: () => void;
 	}
 
 	let {
@@ -85,7 +86,8 @@
 	}
 </script>
 
-<!-- A divider looks and is found as the design system's split's is: a line and a grip in the control edge's colour. -->
+<!-- A divider looks and is found as the design system's split's is: a hairline, and a grip in the control edge's
+     colour. -->
 {#snippet divider(axis: Axis, label: string, area: string)}
 	<button
 		type="button"
@@ -101,13 +103,13 @@
 	>
 		<span
 			class={[
-				'bg-field-line group-hover:bg-foreground group-focus-visible:bg-primary-foreground pointer-events-none absolute transition-colors',
+				'bg-border group-hover:bg-foreground group-focus-visible:bg-primary-foreground pointer-events-none absolute transition-colors',
 				axis === 'x' ? 'inset-y-0 left-1/2 w-px' : 'inset-x-0 top-1/2 h-px',
 			]}
 		></span>
 		<span
 			class={[
-				'bg-field-line group-hover:bg-foreground group-focus-visible:bg-primary-foreground pointer-events-none relative transition-colors',
+				'bg-field-line group-hover:bg-foreground group-focus-visible:bg-primary-foreground pointer-events-none relative rounded-full transition-colors',
 				axis === 'x' ? 'h-6 w-1' : 'h-1 w-6',
 			]}
 		></span>
@@ -115,26 +117,30 @@
 {/snippet}
 
 {#snippet pane(name: string, { title, content, tools, onclose }: Pane)}
-	<section
-		class="bg-card flex min-h-0 min-w-0 flex-col"
-		style:grid-area={name}
-		aria-labelledby="{name}-{id}"
-	>
-		<header class="border-border flex h-9 shrink-0 items-center gap-2 border-b px-3 text-xs">
-			<h3 id="{name}-{id}" class="text-foreground font-medium">{title}</h3>
-			<div class="ml-auto flex items-center gap-1">
-				{@render tools?.()}
-				<Button
-					variant="ghost"
-					size="icon-xs"
-					aria-label="Close {title}"
-					title="Close"
-					onclick={onclose}><X /></Button
-				>
-			</div>
-		</header>
-		<div class="min-h-0 flex-1 overflow-auto">{@render content()}</div>
-	</section>
+	{#if onclose}
+		<section
+			class="bg-card flex min-h-0 min-w-0 flex-col"
+			style:grid-area={name}
+			aria-labelledby="{name}-{id}"
+		>
+			<header class="flex h-9 shrink-0 items-center gap-2 px-3 text-xs">
+				<h3 id="{name}-{id}" class="text-foreground font-medium">{title}</h3>
+				<div class="ml-auto flex items-center gap-1">
+					{@render tools?.()}
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						aria-label="Close {title}"
+						title="Close"
+						onclick={onclose}><X /></Button
+					>
+				</div>
+			</header>
+			<div class="cut-lines min-h-0 flex-1 overflow-auto">{@render content()}</div>
+		</section>
+	{:else}
+		<div class="min-h-0 min-w-0" style:grid-area={name}>{@render content()}</div>
+	{/if}
 {/snippet}
 
 <div

@@ -10,11 +10,11 @@
 	 *   • "Nested" — every level at once, children nested inside their parent
 	 *     (parent label in the top strip). See sub-structure without drilling.
 	 *   • "Flow" — a Sankey of the same hierarchy (<TopicSankey>): ribbon width
-	 *     = chunk count, every level as a column.
+	 *     = row count, every level as a column.
 	 *
 	 * Clicking a leaf (or "Show results") opens the topic's results via
 	 * `onShowResults` (the Tree panel lists them in the Results panel). The
-	 * noise bucket (unclustered chunks) is hidden by default — toggle "Show
+	 * noise bucket (unclustered rows) is hidden by default — toggle "Show
 	 * noise" to bring it back (shown muted). Topic names are the data's own;
 	 * the chrome is English.
 	 */
@@ -23,9 +23,9 @@
 	import { Chart, Svg } from 'layerchart';
 	import { Treemap } from 'layerchart/hierarchy';
 	import { hierarchy as d3hierarchy, type HierarchyRectangularNode } from 'd3-hierarchy';
-	import { scaleOrdinal } from 'd3-scale';
-	import { schemeTableau10 } from 'd3-scale-chromatic';
+	import { appearance } from '@ui-kit/core/appearance';
 	import type { TopicNode } from '@workbench/explorer-api';
+	import { topicColours } from './topic-colours.ts';
 	import TopicSankey from './topic-sankey.svelte';
 	import { pruneNoise, treePath } from './tree-view.ts';
 
@@ -38,13 +38,12 @@
 		view = 'drill',
 		showNoise = false,
 		drill = $bindable([]),
-		count = (n: number) => counted(n, 'chunk'),
+		count = (n: number) => counted(n, 'row'),
 	}: {
 		hierarchy: TopicNode;
 		noiseLabel: string;
-		/** Open a topic's results (the panel decides where: the Results panel, or beside the map). */
 		/** Open a node's results: its name, and the node itself (a set-up tree's carries the `id` its rows are
-		 *  filtered by). */
+		 *  filtered by). The panel decides where they are listed. */
 		onShowResults: (name: string, node: TopicNode) => void;
 		/** The layout shown: the panel's, which its toolbar sets (`TreeModes.svelte`). */
 		view?: 'drill' | 'nested' | 'flow';
@@ -52,7 +51,7 @@
 		/** The NAMES of the branches descended into below the root: the panel's, which a click on a branch extends and
 		 *  its toolbar's path (`TreeCrumbs.svelte`) shortens. */
 		drill?: string[];
-		/** A cell's value in words, its noun agreeing with it: "1 chunk", "4 rows". */
+		/** A cell's value in words, its noun agreeing with it: "1 row", "4 rows". */
 		count?: (n: number) => string;
 	} = $props();
 
@@ -91,25 +90,21 @@
 			: { paddingInner: 3, paddingOuter: 0, paddingTop: 0 },
 	);
 
-	/** Fresh scale per displayed level, seeded with a deterministic domain (the
-	 *  level's topics, largest-first — the render order). A component-lifetime
-	 *  ordinal scale accumulates its domain across drills, so hues depended on
-	 *  visit order and diverged from the Sankey's per-mount scale. */
-	// Noise is excluded from the domain (it renders muted, never a scheme hue),
-	// so toggling "Show noise" can't shift every real topic's colour by a slot.
-	// MUST stay identical to the Sankey's topNames filter.
-	const color = $derived(
-		scaleOrdinal<string, string>(schemeTableau10).domain(
-			(root.children ?? []).map((c) => c.data.name).filter((n) => n !== noiseLabel),
+	const colourOf = $derived(
+		topicColours(
+			(root.children ?? []).map((c) => c.data.name),
+			noiseLabel,
+			appearance.dark,
 		),
 	);
-	/** A node's hue = its broadest (depth-1) ancestor, so a topic + its
-	 *  sub-topics share a colour family across both views. */
-	function nodeFill(node: HierarchyRectangularNode<TopicNode>): string {
-		if (node.data.name === noiseLabel) return 'var(--color-muted)';
-		const top = node.ancestors().find((n) => n.depth === 1);
-		return color(top?.data.name ?? node.data.name);
+	/** A cell's hue is its broadest topic's: a topic and its sub-topics are one family in every view. */
+	function hueOf(node: HierarchyRectangularNode<TopicNode>): string {
+		if (node.data.name === noiseLabel) return colourOf(noiseLabel);
+		return colourOf(node.ancestors().find((n) => n.depth === 1)?.data.name ?? node.data.name);
 	}
+	/** How much of its hue a cell is washed with: its name is read on it in the page's own ink. A branch drawn round its
+	 *  own cells (the nested view) is fainter than they are, and what the pointer rests on is stronger. */
+	const WASH = { cell: 0.3, around: 0.12, hot: 0.45 } as const;
 
 	const isInteractive = (node: TopicNode) => node.name !== noiseLabel;
 
@@ -158,7 +153,7 @@
 		{@attach observeSize((w, h) => ([chartW, chartH] = [w, h]), 'content')}
 	>
 		{#if view === 'flow'}
-			<TopicSankey data={displayData} {noiseLabel} onSelect={showNamed} />
+			<TopicSankey data={displayData} {noiseLabel} {count} onSelect={showNamed} />
 		{:else}
 			<Chart data={root} width={chartW || undefined} height={chartH || undefined}>
 				<Svg>
@@ -215,12 +210,9 @@
 										y={node.y0}
 										width={w}
 										height={h}
-										rx={view === 'nested' ? 4 : 3}
-										fill={nodeFill(node)}
-										fill-opacity={isNoise ? 0.3 : header ? 0.4 : 1}
-										opacity={hot ? 1 : 0.92}
-										stroke="var(--color-background)"
-										stroke-width={hot ? 2 : 1}
+										rx={4}
+										fill={hueOf(node)}
+										fill-opacity={hot ? WASH.hot : header ? WASH.around : WASH.cell}
 									/>
 									{#if label && w > 44}
 										{#if header}
@@ -228,8 +220,7 @@
 												<text
 													x={node.x0 + 6}
 													y={node.y0 + 12}
-													class="pointer-events-none fill-white text-xs font-semibold"
-													style="paint-order: stroke; stroke: rgba(0,0,0,0.4); stroke-width: 2.5px;"
+													class="fill-foreground pointer-events-none text-xs font-medium"
 												>
 													{label}
 												</text>
@@ -237,20 +228,16 @@
 										{:else if h > 22}
 											<text
 												x={node.x0 + 7}
-												y={node.y0 + (view === 'nested' ? 13 : 17)}
-												class="pointer-events-none fill-white {view === 'nested'
-													? 'text-xs'
-													: 'text-[12px]'} font-semibold"
-												style="paint-order: stroke; stroke: rgba(0,0,0,0.35); stroke-width: 2.5px;"
+												y={node.y0 + (view === 'nested' ? 14 : 18)}
+												class="fill-foreground pointer-events-none text-xs font-medium"
 											>
 												{label}
 											</text>
-											{#if h > (view === 'nested' ? 28 : 38)}
+											{#if h > (view === 'nested' ? 30 : 40)}
 												<text
 													x={node.x0 + 7}
-													y={node.y0 + (view === 'nested' ? 26 : 33)}
-													class="pointer-events-none fill-white/85 text-[0.7rem] tabular-nums"
-													style="paint-order: stroke; stroke: rgba(0,0,0,0.3); stroke-width: 2px;"
+													y={node.y0 + (view === 'nested' ? 28 : 34)}
+													class="fill-foreground pointer-events-none text-xs tabular-nums"
 												>
 													{fmt(node.value ?? 0)}
 												</text>

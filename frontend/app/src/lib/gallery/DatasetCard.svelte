@@ -22,7 +22,7 @@
 	import type { IconComponent } from '#lib/shell/nav-config.ts';
 	import DatasetCover from './DatasetCover.svelte';
 	import DatasetNotes from './DatasetNotes.svelte';
-	import { readableName } from '#lib/dataset-label.ts';
+	import { datasetName } from '#lib/dataset-label.ts';
 	import { kindOf, rowsOf, type Facts, type Kind } from './gallery.ts';
 	import { viewsOf } from './views.ts';
 
@@ -81,7 +81,7 @@
 		if (document.activeElement === null || document.activeElement === document.body) link?.focus();
 	}
 
-	const name = $derived(readableName(dataset.id, dataset.tables));
+	const name = $derived(datasetName(dataset.id));
 	const kind = $derived(facts ? KIND[kindOf(facts)] : null);
 	const views = $derived(facts ? viewsOf(facts) : []);
 	const wrong = $derived(

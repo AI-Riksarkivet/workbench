@@ -236,3 +236,26 @@ export async function wait(page: Page, ms: number): Promise<void> {
 		await page.clock.setSystemTime(Date.now());
 	}
 }
+
+/** Have the read of `url` that `ask` makes take `ms` by the page's clock, which the test has installed. */
+export async function slowly(
+	page: Page,
+	url: RegExp,
+	ms: number,
+	ask: () => Promise<void>,
+): Promise<void> {
+	const held = Promise.withResolvers<void>();
+	await page.route(
+		url,
+		async (route) => {
+			await held.promise;
+			await route.continue();
+		},
+		{ times: 1 },
+	);
+	const asked = page.waitForRequest(url);
+	await ask();
+	await asked;
+	await wait(page, ms);
+	held.resolve();
+}

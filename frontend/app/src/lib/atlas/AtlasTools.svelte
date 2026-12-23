@@ -84,7 +84,7 @@
 	>
 		<FitTip
 			tip={mapState.pictures.role === 'frame'
-				? 'Draw each point as its chunk’s frame where there is room'
+				? 'Draw each point as its item’s frame where there is room'
 				: 'Draw each point as its document’s thumbnail where there is room'}
 			off={mapState.pictures.role === null}
 		>
@@ -191,7 +191,7 @@
 			{onclear}
 		/>
 	</FitItem>
-	{#if mapState.tableLoading}
+	{#if mapState.selectionRows === 'reading'}
 		<Spinner size="sm" label="Reading the points selected" class="shrink-0" />
 	{/if}
 	<FitItem id="atlas-seed" steps="icon:1,more:5">{@render seed()}</FitItem>

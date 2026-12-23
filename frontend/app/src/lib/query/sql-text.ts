@@ -31,8 +31,15 @@ export function quoted(name: string): string {
 		: `"${name.replaceAll('"', '""')}"`;
 }
 
-/** Whether a query may answer the column: one that holds media is read by none. */
-export const answerable = (column: QueryColumn): boolean => column.is_blob !== true;
+/** Why no query reads the column, in either language; null where one does. Lance reads none whose name holds a backtick
+ *  (pylance 15.0.0). */
+export function unread({ name, is_blob }: Pick<QueryColumn, 'name' | 'is_blob'>): string | null {
+	if (is_blob === true) return 'holds media, which a query does not read';
+	return name.includes('`') ? 'has a backtick in its name, which a query does not read' : null;
+}
+
+/** Whether a query may answer the column. */
+export const answerable = (column: QueryColumn): boolean => unread(column) === null;
 
 /** A query offered ready made. */
 export interface Example {

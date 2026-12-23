@@ -5,6 +5,10 @@
  */
 import { formatClock } from '#lib/media/time/timeline.ts';
 
+/** Set on a row that stands for its whole document, opened from its start: the keys after its document's are no part the
+ *  reader chose. */
+export const WHOLE_DOCUMENT = '_whole_document';
+
 /** The parts of a dataset's view the name is read through (`DatasetView`). */
 export interface NamingView {
 	title(row: Record<string, unknown>): string;
@@ -12,6 +16,8 @@ export interface NamingView {
 	caption(row: Record<string, unknown>): string | null;
 	/** The row's identity, the document's key first (`identity.key_fields`). */
 	readonly keyFields: readonly string[];
+	/** What its media is: an image dataset's items are pages. */
+	readonly mediaKind: 'video' | 'audio' | 'image' | 'none';
 }
 
 /**
@@ -19,13 +25,15 @@ export interface NamingView {
  * a narrow cell can cut the first and keep the second whole (two pages of one letter are told apart by the place alone).
  * The place is the stretch of the recording; else what the row's caption adds after the title (a page's own words for
  * where it is), or the whole caption where it does not start with the title; else its place in the document (its last
- * key, counted from one). `sep` is what joins them in the name (", ", " · "), empty where there is no place.
+ * key, counted from one: a page of pictures, a part of anything else). A document opened as a whole (`WHOLE_DOCUMENT`) is at no place in itself. `sep` is what joins
+ * them in the name (", ", " · "), empty where there is no place.
  */
 export function itemNameParts(
 	view: NamingView,
 	row: Record<string, unknown>,
 ): { title: string; sep: string; place: string } {
 	const title = view.title(row);
+	if (row[WHOLE_DOCUMENT] === true) return { title, sep: '', place: '' };
 	const time = view.time(row);
 	if (time)
 		return { title, sep: ', ', place: `${formatClock(time.start)}–${formatClock(time.end)}` };
@@ -36,7 +44,7 @@ export function itemNameParts(
 			: { title: caption, sep: '', place: '' };
 	const place = view.keyFields.length > 1 ? row[view.keyFields.at(-1) ?? ''] : undefined;
 	return typeof place === 'number' && Number.isInteger(place)
-		? { title, sep: ' · ', place: `part ${place + 1}` }
+		? { title, sep: ' · ', place: `${view.mediaKind === 'image' ? 'page' : 'part'} ${place + 1}` }
 		: { title, sep: '', place: '' };
 }
 

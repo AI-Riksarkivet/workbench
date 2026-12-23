@@ -2,8 +2,9 @@
 	/**
 	 * A node's name, given as the value of a query's `$name`: found by the graph's own search as it is typed, and written as
 	 * the graph holds it, which is what the query compares it with. The node open in the Graph panel is offered first, and
-	 * what is typed is offered as it is, for a name the search does not find. A name typed whole is given as its field is
-	 * left; anything else is offered when the box opens again.
+	 * what is typed is offered as it is, for a name the search does not find. A name typed whole is given as the box is left.
+	 * Any other left there is no value until it is taken, whatever the value was before, and is offered when the box opens
+	 * again; Escape clears it, and leaves the value.
 	 */
 	import * as Combobox from '@ui-kit/core/combobox';
 	import { graphMatches } from '#lib/api/graph.api.ts';
@@ -74,6 +75,12 @@
 		open = false;
 		term = left = '';
 	}
+	/** The box is left, which is before what was pressed outside it is done: Run then asks with a name typed whole, and for
+	 *  one where it is not. */
+	function leave({ currentTarget, relatedTarget }: FocusEvent): void {
+		if (typed === '' || (currentTarget as Node).contains(relatedTarget as Node | null)) return;
+		ongive(names.includes(typed) ? typed : '');
+	}
 	function closed(): void {
 		if (names.includes(typed)) return give(typed);
 		left = typed || left;
@@ -96,13 +103,10 @@
 		shouldFilter={false}
 		label="Search {node} by name"
 		noun={{ one: 'name', other: 'names' }}
+		onEscapeKeydown={() => (term = '')}
+		onfocusout={leave}
 	>
-		<!-- Given as the field is left too, which is before what was pressed outside is done: Run asks with the name. -->
-		<Combobox.Input
-			bind:value={term}
-			onblur={() => names.includes(typed) && ongive(typed)}
-			placeholder="Search {node} by name…"
-		/>
+		<Combobox.Input bind:value={term} placeholder="Search {node} by name…" />
 		{#if names.length === 0 && own === ''}
 			<Combobox.Empty
 				>{typed === '' ? 'Type two letters of its name.' : 'Searching…'}</Combobox.Empty

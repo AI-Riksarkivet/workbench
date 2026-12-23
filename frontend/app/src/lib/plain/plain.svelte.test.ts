@@ -14,6 +14,14 @@ describe('the rows of several nodes of a set-up graph', () => {
 		expect(plain.node).toHaveProperty('with.length', 99);
 	});
 
+	it('leave the node whose detail is open the one an address names', () => {
+		plain.pickNodes(nodes(2), 'Uppsala to Lübeck');
+		expect(plain.linked).toBeNull();
+		plain.pickNode('graph', 's:Kalmar', 'Kalmar');
+		plain.pickNodes(nodes(2), 'linked to Kalmar');
+		expect(plain.linked).toEqual({ of: 'graph', id: 's:Kalmar' });
+	});
+
 	it('are of the first past that, and say so', () => {
 		plain.pickNodes(nodes(131), 'Uppsala and its neighbours');
 		expect(plain.node).toMatchObject({

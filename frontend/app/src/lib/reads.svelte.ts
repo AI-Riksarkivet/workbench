@@ -1,11 +1,10 @@
 /**
- * The app's data layer: three browser-side builders for its data functions —
- * `query` (a cached, refreshable read), `query.live` (a cursor that advances) and `command` (a
- * write, recorded in the reader's activity log, `activity.svelte.ts`). Each `*.api.ts` module
- * declares its reads and writes with them, and every one reaches its service's door same-origin with
- * the signed-in person's DPoP-bound token (`#lib/api/client.ts`). A component holds a read as
- * `await read()`, `read().current`, `read().refresh()`, and a live cursor as `live().current` and
- * `live().error`.
+ * The app's data layer: the browser-side builders of its reads — `query` (a cached, refreshable read), `stored` (one
+ * whose answer lives in the page's store) and `query.live` (a cursor that advances). Each `*.api.ts` module declares
+ * its reads with them, a write being a plain function whose outcome is told on the page it was made on, and every one
+ * reaches its service's door same-origin with the signed-in person's DPoP-bound token (`#lib/api/client.ts`). A
+ * component holds a read as `await read()`, `read().current`, `read().refresh()`, and a live cursor as
+ * `live().current` and `live().error`.
  *
  * Semantics a caller relies on:
  *  - Calling a read with the same arguments returns the SAME instance, so a write's
@@ -38,13 +37,11 @@
  * context), so the store's eviction never drops what is on screen. Its instances live only while the store keeps their
  * entry or a view holds them: the store's budget bounds them, where `query`'s map of control answers is unbounded.
  */
-import { error, isHttpError } from '@sveltejs/kit';
-import type { ApiResult } from '#lib/api/client.ts';
+import { error } from '@sveltejs/kit';
 import { reading } from '#lib/api/reading.ts';
 import { store, type Entry } from '@workbench/explorer-api/store';
 import { untrack } from 'svelte';
 import { createSubscriber } from 'svelte/reactivity';
-import { activity, type ActivityOutcome } from './activity.svelte.ts';
 import { mayPass } from './failure.ts';
 
 /** A read settled this recently is reused by the next call instead of read again. */
@@ -458,60 +455,3 @@ query.live = function live<A extends unknown[], T>(
 			return instance;
 		});
 };
-
-/** What a write is called in the reader's activity log: a short phrase naming the action and its
- *  object ("Save annotation letter-001"), or a function of the caller's input that writes one. It takes
- *  the input as the caller passed it, before validation, so a write the schema refuses is named too. */
-type Label<In> = string | ((input: In) => string);
-
-/** What a thrown error says, for the log: a SvelteKit HTTP error (a schema refusal is `error(400, …)`)
- *  keeps its status. */
-function thrownFailure(err: unknown): ActivityOutcome {
-	if (isHttpError(err)) return { ok: false, status: err.status, detail: err.body.message };
-	return { ok: false, status: null, detail: err instanceof Error ? err.message : String(err) };
-}
-
-/** Every write answers the shared `ApiResult` union (`#lib/api/client.ts`), whose failure carries the
- *  door's status and detail. */
-type WriteResult = ApiResult<unknown>;
-
-/** Declare a write, named for the reader's activity log. With a schema, the argument is validated
- *  before the write runs. Every call records its outcome: a success, an `ApiResult` failure with its
- *  status and detail, or a thrown error, which is recorded and re-thrown. */
-export function command<T extends WriteResult>(
-	label: string,
-	run: () => Promise<T>,
-): () => Promise<T>;
-export function command<In, Out, T extends WriteResult>(
-	label: Label<In>,
-	schema: StandardSchema<In, Out>,
-	run: (input: Out) => Promise<T>,
-): (input: In) => Promise<T>;
-export function command<I, T extends WriteResult>(
-	label: Label<I>,
-	schema: 'unchecked',
-	run: (input: I) => Promise<T>,
-): (input: I) => Promise<T>;
-export function command(
-	label: Label<unknown>,
-	...declared:
-		| [() => Promise<WriteResult>]
-		| [StandardSchema<unknown, unknown> | 'unchecked', (input: unknown) => Promise<WriteResult>]
-): (input?: unknown) => Promise<WriteResult> {
-	const [schema, run] = declared.length === 1 ? (['unchecked', declared[0]] as const) : declared;
-	return async (input?: unknown) => {
-		const name = typeof label === 'string' ? label : label(input);
-		let value: WriteResult;
-		try {
-			value = await run(await validated(schema, input));
-		} catch (err) {
-			activity.record(name, thrownFailure(err));
-			throw err;
-		}
-		activity.record(
-			name,
-			value.ok ? { ok: true } : { ok: false, status: value.status, detail: value.detail },
-		);
-		return value;
-	};
-}

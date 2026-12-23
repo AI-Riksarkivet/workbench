@@ -23,7 +23,7 @@
 		type Standing,
 		type Suggestion,
 	} from '#lib/api/descriptors.api.ts';
-	import { formatDateTime } from '#lib/dates.ts';
+	import { formatMoment } from '#lib/dates.ts';
 	import { failureText } from '#lib/failure.ts';
 	import Subject from '#lib/identity/Subject.svelte';
 	import { describing } from './describe.svelte.ts';
@@ -59,7 +59,7 @@
 		form: DescribeForm | null;
 		/** Why the roles could not be read. */
 		failure: unknown;
-		/** What editing it is called here: "Describe", "Edit", "Override". */
+		/** What editing it is called here: "Describe", "Edit description". */
 		act: string;
 		onpoint: (places: readonly Place[] | null) => void;
 		/** A role was opened to be answered: its columns are brought into view. */
@@ -189,7 +189,7 @@
 					}
 				: {
 						title: 'Clear the description?',
-						text: 'Everyone then sees the dataset as a plain table, and its rows cannot be sent to a project until it is described again.',
+						text: 'Everyone then sees its tables as they are, and their rows cannot be sent to a project until it is described again.',
 						keep: 'Cancel',
 						go: 'Clear',
 					},
@@ -201,7 +201,7 @@
 		<p>
 			Set by {#if record}<span title={description.set_by ?? undefined}>{record.set_by}</span>{:else}<Subject
 					value={description.set_by}
-				/>{/if}{#if description.set_at}, {formatDateTime(description.set_at)}{/if}.
+				/>{/if}{#if description.set_at}, {formatMoment(description.set_at)}{/if}.
 		</p>
 	{:else if description.declared_by === 'stamp'}
 		<p>Given by the pipeline that wrote the tables, in the stamp it left on them.</p>
@@ -252,10 +252,10 @@
 	class="bg-card border-border flex h-full w-80 shrink-0 flex-col border-l @max-[44rem]:w-64 @max-[36rem]:w-full @max-[36rem]:border-l-0"
 	data-testid="description-pane"
 >
-	<header class="border-border flex flex-col gap-1.5 border-b px-3 py-2.5 text-xs">
+	<header class="flex flex-col gap-1.5 px-3 py-2.5 text-xs">
 		<div class="flex h-6 items-center gap-2">
 			<h3 class="text-foreground flex-1 text-sm">
-				{!editing ? 'Description' : act === 'Override' ? 'Override the pipeline' : act}
+				{editing ? act : 'Description'}
 			</h3>
 			{#if !editing}
 				<Button
@@ -271,6 +271,9 @@
 				<p>
 					Choose a role to see the columns that could play it, or press a column to say what it is.
 				</p>
+				{#if description.stamped}
+					<p>Yours is used in place of the pipeline’s, which stays and can be used again.</p>
+				{/if}
 			{:else}
 				{@render standingText()}
 				{#if standing && !standing.may_set}
@@ -297,7 +300,7 @@
 		</div>
 	</header>
 
-	<div class="min-h-0 flex-1 overflow-y-auto">
+	<div class="cut-lines min-h-0 flex-1 overflow-y-auto">
 		{#if failure && !form}
 			<p class="text-destructive p-3 text-xs" role="alert">
 				What the tables tell could not be read: {failureText(failure)}
@@ -309,12 +312,10 @@
 				<p class="p-3 text-xs" role="alert" data-testid="describe-blocked">{form.blocked}</p>
 			{/if}
 			{#each groups.groups as group (group.name)}
-				<h4
-					class="bg-muted text-muted-foreground border-border sticky top-0 z-10 border-b px-3 py-1.5 text-[11px]"
-				>
+				<h4 class="bg-card text-muted-foreground sticky top-0 z-10 px-3 pt-2.5 pb-1 text-xs">
 					{group.name}
 				</h4>
-				<ul aria-label={group.name} class="border-border border-b">
+				<ul aria-label={group.name}>
 					{#each group.fields as field (field.path)}
 						<RoleRow
 							{field}
@@ -340,7 +341,7 @@
 	</div>
 
 	{#if editing}
-		<footer class="border-border flex flex-col gap-2 border-t px-3 py-2.5 text-xs">
+		<footer class="flex flex-col gap-2 px-3 py-2.5 text-xs">
 			{#if describing.refusal && !onRow}
 				<p class="text-destructive leading-relaxed" role="alert" data-testid="describe-refused">
 					{describing.refusal.detail}

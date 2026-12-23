@@ -16,7 +16,7 @@ import { png } from './png';
 import { canvasReading, rebuildsOf } from './readings';
 import { asRecording, LATE_SOUND, refusePlay, serveFilm, serveLateSound } from './recording';
 import { coarseLevel, serveSpectrogram, type Plan, type TileAsks } from './spectrogram';
-import { expect, test, person, signIn, watchCsp } from './session';
+import { expect, test, person, signIn, slowly, watchCsp } from './session';
 
 // The dataset page's viewer, on the built app under its real CSP: a document's pages on the shared WebGPU image stage
 // (Chromium's software adapter, the `webgpu` project in `playwright.config.ts`), and a recording's transport and
@@ -174,6 +174,47 @@ test('a document’s pages are turned with the buttons and the keys, and each pa
 		headers: { 'content-type': 'image/png', 'cache-control': 'no-store' },
 	});
 	expect(await violations()).toEqual([]);
+});
+
+test('a document whose pages cannot be listed shows the page opened and says so, and lists them when asked again; what is slow to come says that it is awaited, and how long it took', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	const parts = /\/api\/viewer\/api\/doc-chunks\/letter-001\?/;
+	consoleGuard.allowRefusal(500, parts, 'the test has the letter’s pages not be listed');
+	await signIn(context, person('Ada'));
+	await page.clock.install();
+	await page.route(parts, (route) =>
+		route.fulfill({ status: 500, json: { detail: 'the table was not read' } }),
+	);
+	await page.goto('/datasets/lake~acme%24letters?row=letter-001&row=0');
+	const viewer = player(page);
+	const said = viewer.getByRole('alert');
+	await expect(said).toHaveText('The pages could not be listed');
+	await expect(said).toHaveAttribute('title', 'the table was not read');
+	const stage = viewer.getByTestId('image-stage');
+	await expect(stage).toHaveAttribute('data-fitted', /^[\d.]+x[\d.]+$/);
+
+	await page.unroute(parts);
+	await slowly(page, parts, 2_300, () => viewer.getByRole('button', { name: 'Try again' }).click());
+	await expect(viewer.getByTestId('viewer-position')).toHaveText('Page 1 of 2');
+	await expect(said).toHaveCount(0);
+	await expect(viewer.getByRole('button', { name: /^Took 2\.\d s$/ })).toBeVisible();
+
+	const held = Promise.withResolvers<void>();
+	await page.route(/\/api\/signed-media\/[\w-]+$/, async (route) => {
+		await held.promise;
+		await route.fallback();
+	});
+	await viewer.getByRole('button', { name: 'Next page' }).click();
+	const awaited = viewer.getByRole('status').filter({ hasText: 'Loading the page…' });
+	await expect(awaited.locator('..')).toHaveCSS('opacity', '1');
+	held.resolve();
+	await expect(awaited).toHaveCount(0);
+	await expect(
+		viewer.getByRole('img', { name: 'A letter from the harbour, page 2 of 2' }),
+	).toBeVisible();
 });
 
 test('a page is zoomed with its controls, the wheel and the keyboard, and fitted again', async ({

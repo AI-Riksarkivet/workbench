@@ -56,7 +56,7 @@
 </script>
 
 {#snippet problem(what: string, { detail }: Failure, again: (() => void) | null)}
-	<div class="border-border flex items-center gap-2 border-b px-3 py-1.5 text-xs" role="alert">
+	<div class="flex items-center gap-2 px-3 py-1.5 text-xs" role="alert">
 		<span class="text-destructive-ink shrink-0 font-medium">{what}.</span>
 		<span class="text-muted-foreground min-w-0 truncate" title={detail}>{detail}</span>
 		{#if again !== null}
@@ -65,6 +65,18 @@
 			</Button>
 		{/if}
 	</div>
+{/snippet}
+
+<!-- The query that what stands under this came of, once what is written is another. -->
+{#snippet earlier(word: string, asked: Asked)}
+	{#if q.edited}
+		<div class="text-muted-foreground flex min-w-0 shrink-0 items-center gap-2 px-3 py-1.5 text-xs">
+			<span class="shrink-0">{word}</span>
+			<code class="text-foreground min-w-0 truncate font-mono" title={asked.text}
+				>{inShort(asked)}</code
+			>
+		</div>
+	{/if}
 {/snippet}
 
 {#snippet note(Icon: typeof SearchX, title: string, about: string)}
@@ -85,22 +97,12 @@
 </p>
 {#if outcome?.is === 'answered'}
 	<div class="flex h-full min-h-0 flex-col">
-		{#if q.edited}
-			{@const asked = inShort(outcome.asked)}
-			<div
-				class="border-border text-muted-foreground flex min-w-0 shrink-0 items-center gap-2 border-b px-3 py-1.5 text-xs"
-			>
-				<span class="shrink-0">Answers</span>
-				<code class="text-foreground min-w-0 truncate font-mono" title={outcome.asked.text}
-					>{asked}</code
-				>
-			</div>
-		{/if}
+		{@render earlier('Answers', outcome.asked)}
 		{#if q.unturned !== null}{@render problem(headed(q.unturned), q.unturned, null)}{/if}
 		{#if q.drawable && drawing.failure !== null}
 			{@render problem('The answer could not be drawn', drawing.failure, () => void q.draw())}
 		{/if}
-		<div class="min-h-0 flex-1 overflow-auto">
+		<div class="cut-lines min-h-0 flex-1 overflow-auto">
 			{#if q.drawn && q.drawable}
 				{#if drawing.answer === null}
 					<div
@@ -163,6 +165,7 @@
 {:else if outcome?.is === 'failed' && outcome.failure.status === 410}
 	<VersionGoneNote />
 {:else if outcome?.is === 'failed'}
+	{@render earlier('No answer to', outcome.asked)}
 	<QueryFailure
 		text={outcome.asked.text}
 		failure={outcome.failure}

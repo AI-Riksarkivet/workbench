@@ -65,7 +65,9 @@
 				>{switcher.chosen?.name ?? switcher.placeholder}</span
 			>
 			{#if switcher.chosen?.detail}
-				<span class="text-muted-foreground shrink-0 group-data-[collapsible=icon]:hidden"
+				<!-- What the dataset is besides gives way before its name does. -->
+				<span
+					class="text-muted-foreground min-w-0 shrink-[4] truncate text-xs group-data-[collapsible=icon]:hidden"
 					>{switcher.chosen.detail}</span
 				>
 			{/if}

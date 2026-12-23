@@ -124,7 +124,7 @@
 		{#if first}
 			<span class="flex items-baseline gap-1.5" title={item.tables.map((t) => t.table).join('\n')}>
 				<span class="text-foreground truncate">{tableName(first.table)}</span>
-				<span class="text-muted-foreground shrink-0 font-mono text-[11px]">v{first.version}</span>
+				<span class="text-muted-foreground shrink-0 font-mono text-xs">v{first.version}</span>
 				{#if others > 0}<span class="text-muted-foreground shrink-0">+{others}</span>{/if}
 			</span>
 		{/if}

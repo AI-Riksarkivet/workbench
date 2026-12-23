@@ -47,11 +47,11 @@
 		label: String(n),
 	}));
 	const matchOptions: RadioOption[] = $derived([
-		{ value: 'loose', label: 'Loose', description: 'Words anywhere in the chunk; stem-aware.' },
+		{ value: 'loose', label: 'Loose', description: 'Its words anywhere in the text, in any form.' },
 		...(phrases
-			? [{ value: 'phrase', label: 'Phrase', description: 'Exact words, consecutive order.' }]
+			? [{ value: 'phrase', label: 'Phrase', description: 'Its exact words, in their order.' }]
 			: []),
-		{ value: 'fuzzy', label: 'Fuzzy', description: 'Allow up to 2 typos per word.' },
+		{ value: 'fuzzy', label: 'Fuzzy', description: 'As Loose, with up to 2 typos a word.' },
 	]);
 	// How the Scene kind searches the frame caption: by meaning (vector) or words (BM25).
 	const sceneOptions: RadioOption[] = [
@@ -162,7 +162,7 @@
 						step={5}
 						aria-label="Fusion balance"
 					/>
-					<div class="text-muted-foreground flex justify-between text-[0.7rem]">
+					<div class="text-muted-foreground flex justify-between text-xs">
 						<span>← keyword</span>
 						<span>vector →</span>
 					</div>

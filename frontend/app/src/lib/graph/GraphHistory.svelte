@@ -36,7 +36,7 @@
 
 {#if steps.behind !== null || steps.ahead !== null}
 	<div
-		class="border-border bg-card/90 text-card-foreground pointer-events-auto flex shrink-0 items-center gap-0.5 rounded-lg border p-1 shadow-sm backdrop-blur"
+		class="over-canvas pointer-events-auto flex shrink-0 items-center gap-0.5"
 		role="group"
 		aria-label="Steps on the graph"
 		data-over-canvas

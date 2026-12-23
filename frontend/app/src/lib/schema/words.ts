@@ -114,8 +114,10 @@ export function referencesOf(
 	});
 }
 
-/** A field's type as a card says it, short; the whole Arrow type is its tooltip and the list's. */
-export function typeText(field: SchemaField): string {
+/** A field's type as a card and the Row panel say it, short; the whole Arrow type is its tooltip and the list's. */
+export function typeText(
+	field: Pick<SchemaField, 'is_blob' | 'vector_dim' | 'arrow_type'>,
+): string {
 	if (field.is_blob) return 'blob';
 	if (field.vector_dim !== null) return `vector ${field.vector_dim}`;
 	const type = field.arrow_type;
@@ -200,18 +202,11 @@ export function connectionText(connection: SchemaConnection): string {
 	return `${side(connection.table, connection.columns)} names ${side(connection.references, connection.referenced_columns)}${connection.suggested ? ', suggested' : ''}`;
 }
 
-/** The description the roles come from, in the footer's words; a person's is worded where their name is read. */
-export function descriptionText(description: DatasetSchema['description']): string {
-	switch (description.declared_by) {
-		case 'file':
-			return 'Described by the deployment';
-		case 'stamp':
-			return 'Described by its pipeline';
-		case 'person':
-			return 'Described by';
-		case null:
-			return description.problem
-				? 'Suggested: its description could not be used'
-				: 'Suggested: not described';
-	}
-}
+/** Who described the dataset, in the footer's words; a person is named after them. */
+export const DESCRIBED_BY: Readonly<
+	Record<NonNullable<DatasetSchema['description']['declared_by']>, string>
+> = {
+	file: 'Described by the deployment',
+	stamp: 'Described by its pipeline',
+	person: 'Described by',
+};

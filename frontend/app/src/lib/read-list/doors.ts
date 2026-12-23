@@ -29,8 +29,6 @@ export interface Door {
 	each?: string;
 	/** What it answers, where the answer is made of no table's rows and so says nothing of itself. */
 	about?: string;
-	/** The page asks it on its own (a check for newer versions, links for pictures): never the status bar's last read. */
-	quiet?: true;
 }
 
 type Named = Omit<Door, 'name'> & { name: string | ((at: RegExpExecArray) => string) };
@@ -46,10 +44,7 @@ const DOORS: readonly (readonly [RegExp, Named])[] = [
 	[/^\/api\/rows$/, { name: 'Items', shownIn: 'Results' }],
 	[/^\/api\/documents$/, { name: 'Documents', shownIn: 'Results' }],
 	[/^\/api\/documents\/[^/]+$/, { name: 'Document', shownIn: 'Player' }],
-	[
-		/^\/api\/columns$/,
-		{ name: 'Columns to filter by', shownIn: 'Results', about: METADATA, quiet: true },
-	],
+	[/^\/api\/columns$/, { name: 'Columns to filter by', shownIn: 'Results', about: METADATA }],
 	[/^\/api\/row$/, { name: 'Row', shownIn: 'Row' }],
 	[/^\/api\/neighbours$/, { name: 'Similar items', shownIn: 'Similar' }],
 	[/^\/api\/atlas\/status$/, { name: 'Atlas status', shownIn: 'Atlas' }],
@@ -124,7 +119,6 @@ const DOORS: readonly (readonly [RegExp, Named])[] = [
 			name: 'Description',
 			shownIn: 'Page',
 			about: 'What each table and column is for',
-			quiet: true,
 		},
 	],
 	[
@@ -138,17 +132,13 @@ const DOORS: readonly (readonly [RegExp, Named])[] = [
 			name: 'Check for newer versions',
 			shownIn: 'Page',
 			about: 'The latest version of each table',
-			quiet: true,
 		},
 	],
-	[
-		/^\/api\/datasets$/,
-		{ name: 'Datasets', shownIn: 'Page', about: 'What each source holds', quiet: true },
-	],
+	[/^\/api\/datasets$/, { name: 'Datasets', shownIn: 'Page', about: 'What each source holds' }],
 	[/^\/api\/datasets\/[^/]+$/, { name: 'Tables and versions', shownIn: 'Page', about: METADATA }],
 	[
 		/^\/api\/datasets\/[^/]+\/summary$/,
-		{ name: 'Summary for its card', shownIn: 'Page', about: METADATA, quiet: true },
+		{ name: 'Summary for its card', shownIn: 'Page', about: METADATA },
 	],
 	[
 		/^\/api\/signed-media$/,
@@ -158,12 +148,11 @@ const DOORS: readonly (readonly [RegExp, Named])[] = [
 			family: 'media links',
 			each: 'request',
 			about: 'Short links the browser fetches pictures and sound by',
-			quiet: true,
 		},
 	],
 	[
 		/^\/api\/health$/,
-		{ name: 'Service status', shownIn: 'Page', about: 'Whether the services answer', quiet: true },
+		{ name: 'Service status', shownIn: 'Page', about: 'Whether the services answer' },
 	],
 ];
 

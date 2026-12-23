@@ -25,7 +25,7 @@
 </script>
 
 {#if listed.length > 0}
-	<section aria-labelledby="{id}-listed" class="border-border bg-card border-t px-4 py-3 text-xs">
+	<section aria-labelledby="{id}-listed" class="bg-card px-4 py-3 text-xs">
 		<h3 id="{id}-listed" class="text-foreground mb-1.5">Not connected</h3>
 		<ul class="flex flex-wrap gap-2">
 			{#each listed as table (table.name)}
@@ -49,10 +49,7 @@
 	</section>
 {/if}
 {#if unreadable.length > 0}
-	<section
-		aria-labelledby="{id}-unreadable"
-		class="border-border bg-card border-t px-4 py-3 text-xs"
-	>
+	<section aria-labelledby="{id}-unreadable" class="bg-card px-4 py-3 text-xs">
 		<h3 id="{id}-unreadable" class="text-foreground mb-1.5">Could not be read</h3>
 		<ul class="space-y-1">
 			{#each unreadable as [name, reason] (name)}
@@ -68,7 +65,7 @@
 	</section>
 {/if}
 {#if schema.tables_cut.length > 0}
-	<section aria-labelledby="{id}-cut" class="border-border bg-card border-t px-4 py-3 text-xs">
+	<section aria-labelledby="{id}-cut" class="bg-card px-4 py-3 text-xs">
 		<h3 id="{id}-cut" class="text-foreground mb-1.5">
 			{counted(schema.tables_cut.length, 'more table')}, named alone
 		</h3>

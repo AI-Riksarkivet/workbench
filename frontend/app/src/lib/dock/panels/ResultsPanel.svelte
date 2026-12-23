@@ -18,7 +18,6 @@
 	import RowPreview from '#lib/explore/components/row-preview.svelte';
 	import SendAction from '#lib/explore/components/send-action.svelte';
 	import { nothingListed } from '#lib/explore/pane-capabilities.ts';
-	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import { pageActions } from '#lib/shell/page-actions.svelte.ts';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
 	import { counted, range, selectionListed, type FooterFields } from '#lib/dock/panel-footer.ts';
@@ -42,6 +41,7 @@
 	import { activeView, Rows, type Document, type Hit } from '@workbench/explorer-api';
 	import { Button } from '@ui-kit/core';
 	import { Switch } from '@ui-kit/core/switch';
+	import { isPlainClick } from '@ui-kit/core/utils';
 	import FitItem from '#lib/dock/FitItem.svelte';
 	import FitTip from '#lib/dock/FitTip.svelte';
 	import { FitState } from '#lib/dock/fit.svelte.ts';
@@ -209,12 +209,12 @@
 			};
 		}
 		return {
-			shown: `${counted(hits.length, 'result')} in ${counted(docCount, 'document')}`,
+			shown: `${counted(hits.length, 'result')}${hits.length === 0 ? '' : ` in ${counted(docCount, 'document')}`}`,
 			cut:
 				hits.length > 0 && !explore.allLoaded
 					? {
-							text: `The first ${counted(hits.length, 'hit')}`,
-							detail: `The search answered as many hits as it asked for, so more may match: Show ${PAGE_STEP} more asks for more.`,
+							text: `The first ${counted(hits.length, 'result')}`,
+							detail: `The search answered as many results as it asked for, so more may match: Show ${PAGE_STEP} more asks for more.`,
 						}
 					: null,
 			ms: explore.hitsMs,
@@ -365,24 +365,22 @@
 		};
 	}
 
-	/** Open `hit`: the inspector shows it. */
-	function open(hit: Hit): void {
-		explore.active = hit;
-		dockControl.inspect();
-	}
-
-	/** Open a browsed document from its start: the inspector shows it. */
-	function openDocument(doc: Document): void {
-		explore.openDocument(doc);
-		dockControl.inspect();
-	}
+	const open = (hit: Hit): void => explore.openItem(hit);
+	const openDocument = (doc: Document): void => explore.openDocument(doc);
 </script>
 
 {#snippet scope()}
 	{#if searchable}
 		<SearchBar {dials} onsubmit={submit} />
 	{:else}
-		<p class="text-muted-foreground text-xs">This dataset declares no search.</p>
+		<FitItem id="results-unsearched" steps="truncate:6:48">
+			<p
+				class="text-muted-foreground truncate"
+				title="This dataset’s description names nothing to search"
+			>
+				Not searchable
+			</p>
+		</FitItem>
 	{/if}
 {/snippet}
 
@@ -613,7 +611,7 @@
 >
 	<div class="@container h-full min-h-0">
 		{#if explore.error && hits.length > 0}
-			<p class="text-destructive border-border border-b px-3 py-1.5 text-xs" role="alert">
+			<p class="text-destructive px-3 py-1.5 text-xs" role="alert">
 				{explore.error}
 			</p>
 		{/if}
@@ -659,8 +657,12 @@
 						{#each docs as doc (ds.docId(doc))}
 							{@const id = ds.docId(doc)}
 							<!-- The row's button is what the keyboard opens it by; a click anywhere on it is a convenience. -->
-							<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-							<tr class={rowLook(activeDocId === id)} onclick={() => openDocument(doc)}>
+							<tr
+								class={rowLook(activeDocId === id)}
+								onclick={(e) => {
+									if (isPlainClick(e)) openDocument(doc);
+								}}
+							>
 								{#each docCols as c (c.key)}
 									{#if c.key === 'thumbnail'}
 										<td class={[CELL, 'w-px']}>
@@ -699,7 +701,7 @@
 						{@const length = ds.duration(doc)}
 						{@const facts = ds.facts(doc, length !== null)}
 						{@const isOpen = activeDocId === ds.docId(doc)}
-						<li class="border-border border-b">
+						<li>
 							<button
 								type="button"
 								onclick={() => openDocument(doc)}

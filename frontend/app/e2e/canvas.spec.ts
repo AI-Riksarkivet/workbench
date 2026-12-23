@@ -7077,10 +7077,12 @@ test('a GPU device that fails to start leaves the canvas saying so beside Try ag
 	const refused = page.getByTestId('image-stage-refused');
 	// What happened, said as such: the browser has WebGPU, and this start of a device failed.
 	await expect(refused).toContainText(
-		'The GPU device could not be started (the GPU process is restarting)',
+		'The browser could not start its graphics (the GPU process is restarting)',
 	);
 	await expect(refused).not.toContainText('WebGPU is required');
-	await expect(page.getByRole('status').filter({ hasText: 'could not be started' })).toHaveCount(1);
+	await expect(
+		page.getByRole('status').filter({ hasText: 'could not start its graphics' }),
+	).toHaveCount(1);
 	const retry = refused.getByRole('button', { name: 'Try again' });
 	await expect(retry).toBeVisible();
 	// The stage's own refusal: the item is not said to have failed to load.

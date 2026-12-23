@@ -50,6 +50,7 @@ describe('what is said of an answer drawn', () => {
 			more: 0,
 			named: nodes,
 			missing: 0,
+			every: false,
 			cut: null,
 			...over,
 		}) as unknown as DrawnAnswer;
@@ -74,18 +75,14 @@ describe('what is said of an answer drawn', () => {
 		);
 	});
 
-	it('says that every relationship among its nodes is drawn where the query returns none, and not where it returns its own or none is drawn', () => {
-		const said = (of: string | null, edges: number) =>
-			drawnFooter(
-				answer(2, {}, edges),
-				page({ columns: [{ graph: { of: 'nodes' } }, { graph: of && { of } }] }),
-				'two',
-			).notes;
+	it('says that every relationship among its nodes is drawn where the viewer drew them all, and not where it drew the query’s own or there is none', () => {
+		const said = (every: boolean, edges: number) =>
+			drawnFooter(answer(2, { every }, edges), page(), 'two').notes;
 
-		expect(said(null, 3)).toEqual([
-			'Every relationship among these nodes is drawn. To draw only those the query matches, return them too, as in RETURN a, r, b.',
+		expect(said(true, 3)).toEqual([
+			'Every relationship among these nodes is drawn, as the query returns none between them. To draw only those it matches, return them too, as in RETURN a, r, b.',
 		]);
-		expect([said('source', 3), said('paths', 3), said(null, 0)]).toEqual([[], [], []]);
+		expect([said(false, 3), said(true, 0)]).toEqual([[], []]);
 	});
 
 	it('says that the passages an answer names are listed and not drawn', () => {

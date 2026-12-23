@@ -1116,7 +1116,7 @@
 	{@const editable =
 		track !== null && controller.canEditTime && !controller.lockedTracks.has(track.group)}
 	{@const out = track !== null && boxAt(track, controller.timeCursor) === null}
-	<span class="bg-border mx-1 h-4 w-px" aria-hidden="true"></span>
+	<span class="w-2" aria-hidden="true"></span>
 	<Button
 		variant="ghost"
 		size="icon-xs"

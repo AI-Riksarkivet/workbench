@@ -8,7 +8,8 @@
 	 * listed; where both are kept is `#lib/dock/store.ts`'s decision alone (this browser, per person). A dataset opened with no
 	 * link that says otherwise opens with its default view, else its last arrangement, else the default
 	 * that fits it (`defaultLayout`): its main panel and the views it can feed (`panelGates`). What is selected opens the
-	 * inspector, and so does a link that names a row.
+	 * inspector, and so does a link that names a row; while nothing is selected it is put away, where it stood kept for the
+	 * next selection (`putAway`), unless the reader opens it.
 	 *
 	 * THE ADDRESS IS THE VIEW (`#lib/dock/link.ts`): the search, the topic, the row opened, the graph's
 	 * entity, a plain table's set-ups and the node its rows are filtered to, the panels shown and the one
@@ -38,7 +39,7 @@
 	import { DATASET_KEYS } from '#lib/explore/dataset-keys.ts';
 	import { pressed, shortcuts } from '#lib/shell/shortcuts.svelte.ts';
 	import { onDestroy, onMount, tick, untrack, type ComponentProps } from 'svelte';
-	import type { LayoutConfig } from 'horizon-layout';
+	import type { Id, LayoutConfig } from 'horizon-layout';
 	import { navigating, page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { afterNavigate, goto } from '$app/navigation';
@@ -52,15 +53,19 @@
 	import {
 		bring,
 		defaultLayout,
-		homeOf,
 		inspect,
 		inspecting,
+		isInspector,
 		isPanelId,
 		maximizePanel,
 		panelGroups,
+		putAway,
+		rearranged,
 		shownPanels,
+		storedOf,
 		type Arranged,
 		type DatasetKind,
+		type PanelId,
 	} from '#lib/dock/layout.ts';
 	import { PANEL_ICONS } from '#lib/dock/panel-icons.ts';
 	import { followLink } from '#lib/dock/follow-link.ts';
@@ -82,6 +87,7 @@
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 	import { thumbSource } from '#lib/atlas/atlas-thumbs.ts';
 	import { titleOf } from '#lib/nav.ts';
+	import { datasetName } from '#lib/dataset-label.ts';
 	import { describing } from '#lib/describe/describe.svelte.ts';
 	import { descriptorStanding } from '#lib/api/descriptors.api.ts';
 	import { failureText } from '#lib/failure.ts';
@@ -158,21 +164,36 @@
 	});
 
 	/** `base` with the panels a link named brought in front, the inspector open where it named a row or a document, and the
-	 *  panel it maximized maximized. */
+	 *  panel it maximized maximized where it stands. */
 	function withLink(base: Arranged, link: DockLink = opened): Arranged {
 		let next = base;
-		for (const panel of link.panels) next = bring(next, panel, fit, { place });
-		if (!isPlain && (link.row !== null || link.doc !== null)) next = inspect(next, fit, place);
-		return link.max === null ? next : { ...next, layout: maximizePanel(next.layout, link.max) };
+		for (const panel of link.panels) next = bring(next, panel, fit);
+		if (!isPlain && (link.row !== null || link.doc !== null)) next = inspect(next, fit);
+		if (link.max === null) return next;
+		next = bring(next, link.max, fit);
+		return { ...next, layout: maximizePanel(next.layout, link.max) };
 	}
 
 	let layout = $state<LayoutConfig | null>(null);
-	/** The arrangement with every popped-out panel docked while any is out (`homeOf`): what is stored and saved as a
-	 *  view, since a popout window closes with its page. */
+	/** The arrangement with every popped-out panel docked while any is out, and where the inspector stood while it is out
+	 *  of the dock (`Arranged`): what is stored and saved as a view holds both (`storedOf`). */
 	let home = $state.raw<LayoutConfig | null>(null);
-	/** Where the inspector stood in this arrangement when it was closed (`Dock.svelte`); another arrangement, a view's or a
-	 *  fresh one, has none. */
-	let place = $state.raw<LayoutConfig | null>(null);
+	let place = $state.raw<Arranged['place']>(null);
+
+	/** Whether something is selected, or named by the link and still read: what the inspector shows. */
+	const selected = $derived(
+		isPlain ? plain.opened !== null : explore.active !== null || explore.linked !== null,
+	);
+
+	/** `config`, an arrangement of its own, as the dock opens it: with nothing selected, without the empty inspector. */
+	function openedAs(config: LayoutConfig): Arranged {
+		const at: Arranged = { layout: config, home: null, place: null };
+		return selected ? at : putAway(at);
+	}
+
+	function arrange(next: Arranged): void {
+		({ layout, home, place } = next);
+	}
 	let session = $state.raw<WorkbenchSession | null>(null);
 	/** Why the stored layout could not be read; while set, nothing is saved over it. */
 	let unreadable = $state<string | null>(null);
@@ -185,18 +206,19 @@
 	/** What applying a view did that the person should know: a shared view opened, a refusal, or what is gone. */
 	let viewNotice = $state<{ text: string; problem: boolean } | null>(null);
 
-	/** What a view holds of what is on screen now. */
+	/** What a view holds of what is on screen now. The header reads it for a moment after this page is gone
+	 *  (`#lib/shell/shown.svelte.ts`), so none of it is a derived of the page's. */
 	function snapshot(): ViewSnapshot | null {
 		if (layout === null) return null;
 		return {
-			layout: homeOf($state.snapshot(layout), home),
+			layout: storedOf({ layout: $state.snapshot(layout), home, place }),
 			table: isPlain ? plain.table : null,
 			setups: isPlain ? $state.snapshot(plain.setups) : {},
 			q: isPlain ? plain.rows.q : explore.mapSelection === null ? explore.spec.q || null : null,
 			node: isPlain ? plain.linked : null,
 			entity: isPlain ? null : graphExplorer.selectedId,
 			filters: isPlain ? $state.snapshot(plain.rows.filters) : [],
-			thumbs: picturesShown,
+			thumbs: canShowPictures && crossFilter.picturesOn(id),
 			placement: crossFilter.picturePlacement,
 		};
 	}
@@ -234,8 +256,10 @@
 		if (pressed(event, DATASET_KEYS.search)) {
 			event.preventDefault();
 			void focusDatasetSearch();
-		} else if (pressed(event, DATASET_KEYS.close) && explore.active) {
-			explore.active = null;
+		} else if (pressed(event, DATASET_KEYS.close)) {
+			if (isPlain ? plain.opened === null : explore.active === null) return;
+			if (isPlain) plain.opened = null;
+			else explore.active = null;
 		}
 	}
 
@@ -280,7 +304,7 @@
 			panelQuery: (panel) => {
 				if (layout === null || !isPanelId(panel))
 					return new URLSearchParams(location.search).toString();
-				const query = addressOf(bring({ layout, home }, panel, fit, { place }).layout);
+				const query = addressOf(bring({ layout, home, place }, panel, fit).layout, panel);
 				query.delete('view');
 				return query.toString();
 			},
@@ -310,20 +334,20 @@
 			id,
 			{
 				snapshot,
+				rearranged: (saved, now) => rearranged(saved, now, kind),
 				shared: sharedViewsOf(id),
 				onLayout: (read, wasRefused) => {
 					unreadable = read.status === 'unreadable' ? read.detail : null;
 					if (wasRefused && read.status === 'ok') {
-						last = JSON.stringify(read.layout);
-						layout = read.layout;
-						place = null;
+						arrange(openedAs(read.layout));
+						last = JSON.stringify(layout);
 					}
 				},
 				started: (started) => {
 					const read = started.restored;
 					unreadable = read.status === 'unreadable' ? read.detail : null;
 					const stored = read.status === 'ok' ? read.layout : firstLayout();
-					({ layout, home } = withLink({ layout: stored, home: null }));
+					arrange(withLink(openedAs(stored)));
 					session = started;
 					if (sharedOpening === null) applyDefault();
 					void sharedOpening?.then((result) => {
@@ -351,7 +375,7 @@
 		}
 		last = serialized;
 		views?.touch();
-		autosave.schedule(homeOf(snapshot, home));
+		autosave.schedule(storedOf({ layout: snapshot, home, place }));
 	});
 
 	/** Apply a saved view; one this app cannot show leaves what is on screen as it is, and says why. */
@@ -405,8 +429,7 @@
 			crossFilter.setPictures(id, held.thumbs && canShowPictures);
 			crossFilter.picturePlacement = held.placement;
 		}
-		layout = held.layout;
-		place = null;
+		arrange(openedAs(held.layout));
 		return [...missing, ...gone];
 	}
 
@@ -464,7 +487,7 @@
 		if (navigation.type !== 'link' && navigation.type !== 'popstate') return;
 		if (!to || navigation.from === null || to.pathname !== location.pathname) return;
 		const link = readDockLink(to.searchParams);
-		if (layout !== null) ({ layout, home } = withLink({ layout, home }, link));
+		if (layout !== null) arrange(withLink({ layout, home, place }, link));
 	});
 
 	// Another row opened than the one the task's link opened: the way back to the task goes.
@@ -498,8 +521,13 @@
 	});
 
 	/** The page's address for what is on screen with the dock showing `shown`: what the address effect writes, and
-	 *  what a panel's row in the sidebar links to (with that panel brought in front). */
-	function addressOf(shown: LayoutConfig): URLSearchParams {
+	 *  what a panel's row in the sidebar links to, with that panel brought in front (`asked`). An inspector is part of it
+	 *  while the address names what it shows, which no plain table's does, or where it is what was asked for. */
+	function addressOf(shown: LayoutConfig, asked: PanelId | null = null): URLSearchParams {
+		const named = (panel: Id | undefined): panel is PanelId =>
+			panel !== undefined &&
+			isPanelId(panel) &&
+			(!isInspector(panel) || panel === asked || (selected && !isPlain));
 		// A row is part of the view while something shows it: with the inspector closed, a link does not open it.
 		const showing = inspecting(shown);
 		const active = showing ? explore.active : null;
@@ -532,15 +560,12 @@
 			entity: isPlain ? null : graphExplorer.selectedId,
 			thumbs: picturesShown,
 			placement: crossFilter.picturePlacement,
-			panels: shownPanels(shown).filter(isPanelId),
-			max:
-				shown.maximizedView !== undefined && isPanelId(shown.maximizedView)
-					? shown.maximizedView
-					: null,
+			panels: shownPanels(shown).filter(named),
+			max: named(shown.maximizedView) ? shown.maximizedView : null,
 		});
 	}
 
-	/** Whether the reader may set this dataset's description, as the annotator answers it (the status bar's own read). */
+	/** Whether the reader may set this dataset's description, as the annotator answers it. */
 	const hasFacts = $derived(data.facts !== null);
 	const standing = $derived(hasFacts ? descriptorStanding(id) : null);
 	const undescribable = $derived(
@@ -580,8 +605,7 @@
 		autosave?.reset(fresh);
 		unreadable = null;
 		last = JSON.stringify(fresh);
-		layout = fresh;
-		place = null;
+		arrange({ layout: fresh, home: null, place: null });
 		void views?.refresh();
 	}
 </script>
@@ -615,12 +639,12 @@
 	{/if}
 {/snippet}
 
-<svelte:head><title>{titleOf(id, 'Datasets')}</title></svelte:head>
+<svelte:head><title>{titleOf(datasetName(id), 'Datasets')}</title></svelte:head>
 <!-- Leaving or reloading the page writes a save the debounce still holds. -->
 <svelte:window onpagehide={() => autosave?.flush()} onkeydown={onKeydown} />
 
 <!-- The page's heading names the dataset; the dock's panels head themselves one level under it. -->
-<h1 class="sr-only">{id}</h1>
+<h1 class="sr-only">{datasetName(id)}</h1>
 <div class="wrap">
 	<div class="dock">
 		{#if fromTask}
@@ -667,7 +691,16 @@
 			</p>
 		{/if}
 		{#if layout && views}
-			<Dock bind:layout bind:home bind:place dataset={id} {kind} {gates} savedViews={views} />
+			<Dock
+				bind:layout
+				bind:home
+				bind:place
+				{selected}
+				dataset={id}
+				{kind}
+				{gates}
+				savedViews={views}
+			/>
 		{/if}
 	</div>
 </div>

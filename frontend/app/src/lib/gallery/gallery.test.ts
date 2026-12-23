@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DatasetSummary, OpenedSummary, SourceListing } from '#lib/api/datasets.api.ts';
-import { readableName, toldApart } from '#lib/dataset-label.ts';
+import { datasetName, toldApart } from '#lib/dataset-label.ts';
 import { EVERYTHING, kindCounts, readGalleryQuery, shelves, writeGalleryQuery } from './gallery.ts';
 
 type Facts = NonNullable<OpenedSummary['facts']>;
@@ -60,22 +60,21 @@ const ids = (query: Partial<typeof EVERYTHING>) =>
 		s.datasets.map((d) => d.id),
 	]);
 
-describe('a dataset named for a person', () => {
+describe('a dataset’s one name', () => {
 	it.each([
-		['workbench-demo$demo$corpus', [], 'Corpus'],
-		['lake~acme$field_notes', ['notes'], 'Field notes'],
-		['lake~acme$1890-letters', [], '1890 letters'],
-		// A source's root has no name of its own: it is called by its tables.
-		['scans~', ['plates', 'maps'], 'maps, plates'],
-		['scans~', [], 'The root'],
-	])('%s holding %j reads %s', (id, tables, name) => {
-		expect(readableName(id, tables)).toBe(name);
+		['workbench-demo$demo$corpus', 'Corpus'],
+		['lake~acme$field_notes', 'Field notes'],
+		['lake~acme$1890-letters', '1890 letters'],
+		// A source's root is called by its source.
+		['scans~', 'Scans'],
+	])('%s reads %s', (id, name) => {
+		expect(datasetName(id)).toBe(name);
 	});
 });
 
 describe('datasets of one name', () => {
 	const apart = (...ids: string[]) =>
-		Object.fromEntries(toldApart(ids.map((id) => ({ id, tables: [] }))));
+		Object.fromEntries(toldApart(ids.map((id) => ({ id, name: datasetName(id) }))));
 
 	it('are told apart by the namespace above, and one of a name of its own says nothing more', () => {
 		expect(

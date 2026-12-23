@@ -11,7 +11,7 @@
  *   chooses, from the dataset's score column and embeddings alone (no model is asked at send); a send that names the
  *   proposal is recorded against it (`sendItems`).
  *
- * None of these changes an item, so none is recorded in the person's activity log.
+ * None of these changes an item.
  */
 import { readJSON, writeJSON, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';

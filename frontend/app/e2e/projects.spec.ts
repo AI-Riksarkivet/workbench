@@ -260,14 +260,8 @@ test('the items table shows each item’s picture, and leaves out a column and a
 		.toBeGreaterThan(0);
 
 	// Nobody has held, submitted or reviewed any of them; each was sent.
-	await expect(table.getByRole('columnheader')).toHaveText([
-		'',
-		'Item',
-		'State',
-		'Sent',
-		'Actions',
-	]);
-	// One state leaves nothing to filter by: it is said in words.
+	await expect(table.getByRole('columnheader')).toHaveText(['', 'Item', 'Sent', 'Actions']);
+	// One state leaves nothing to filter by and nothing to tell on a row: it is said in words.
 	await expect(page.getByTestId('queue-filter')).toContainText('1,050 items, all unassigned');
 	await expect(page.getByRole('group', { name: 'Filter by state' })).toHaveCount(0);
 });
@@ -973,7 +967,7 @@ test('a manager picks a granted location for an export target, and an export say
 	await page.reload();
 	await openScreen(page, 'Publish');
 	await expect(exports.getByTestId('export-unavailable')).toHaveText(
-		'This deployment has no object store to export to.',
+		'Exports are not set up here: the workbench was given nowhere to write files.',
 	);
 	await expect(exports.getByTestId('add-export-target')).toHaveCount(0);
 	await expect(exports.getByTestId('export-unsettled')).toHaveCount(0);
@@ -1022,6 +1016,25 @@ test('a viewer is offered no project to send to: the list is the projects the st
 	await expect(dialog.getByText('No project is taking items: create one below.')).toBeVisible();
 	await expect(dialog.getByTestId('send-project')).toBeDisabled();
 	await expect(dialog.getByRole('button', { name: /^Send / })).toBeDisabled();
+});
+
+test('items sent by their keys from the project’s own page are told, those it held already among them', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await page.goto('/projects/letters?project=letters');
+	const dialog = page.getByRole('dialog', { name: 'Send items to this project' });
+	const send = async (...keys: string[]): Promise<void> => {
+		await page.getByRole('button', { name: 'Send items…' }).click();
+		await dialog.getByRole('textbox', { name: 'Keys of the items' }).fill(keys.join('\n'));
+		await dialog.getByRole('button', { name: 'Send items' }).click();
+		await expect(dialog).toHaveCount(0);
+	};
+	await send('letter-007/0', 'letter-008/0');
+	await expect(outcome(page)).toContainText('Sent 2 items.');
+	await send('letter-008/0', 'letter-009/0');
+	await expect(outcome(page)).toContainText('Sent 2 items: 1 new, 1 already in the project.');
 });
 
 /** The search page's send dialog, opened over the rows `harbour` answers. */
@@ -1358,7 +1371,7 @@ test('what one person claims, labels and submits is on another’s Items, Label 
 	await theirs.close();
 });
 
-test('the status bar says the project’s state and that live updates are connected; with the stream stopped it says so and the page reads again when the reader comes back to the window, and by Refresh, until the stream is back', async ({
+test('the status bar says that live updates are connected; with the stream stopped it says so and the page reads again when the reader comes back to the window, and by Refresh, until the stream is back', async ({
 	consoleGuard,
 	page,
 	context,
@@ -1380,9 +1393,10 @@ test('the status bar says the project’s state and that live updates are connec
 	const reads = (n: number) => `Claimed ${n}`;
 	await expect(claimed).toHaveAccessibleName(reads(1));
 	const bar = page.getByRole('region', { name: 'Status' });
-	await expect(bar).toContainText('Project open for labeling');
 	await expect(bar).toContainText('Live updates connected');
-	// Said once, in the bar: the page above it carries no notice of its own.
+	// Said once, in the bar: the page above it carries no notice of its own, as the bar leaves the project's state to the
+	// page's header.
+	await expect(bar).not.toContainText('Project');
 	await expect(page.getByText(/Live updates/)).toHaveCount(1);
 
 	// The stream is cut on the way, and the annotator opens no other.
@@ -2082,6 +2096,8 @@ test('a label over a selection one item of which was released meanwhile labels t
 		'the test releases an item meanwhile, so its label is refused',
 	);
 	await as(context, 'Annotator');
+	// Told of the release, the grid would claim the item again before it labels it.
+	const tell = await untold(page, 'sorting');
 	await page.goto('/projects/sorting?tab=label');
 	await expect(cellOf(page, 'sorting-mine')).toBeVisible();
 	await cellOf(page, 'sorting-22').click();
@@ -2117,6 +2133,7 @@ test('a label over a selection one item of which was released meanwhile labels t
 	// A refusal longer than the cell's two lines is read whole on the cell in focus.
 	await cellOf(page, 'sorting-mine').focus();
 	expect(await refused.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+	await tell();
 	// The item moves on in the other tab (claimed again there): the refusal said of it no longer stands.
 	await other.goto('/projects/sorting?tab=label');
 	await other.locator('[data-testid="grid-cell"][data-task="sorting-mine"]').click();
@@ -2145,11 +2162,10 @@ test('the labelled items are submitted together, each answered, and the items ta
 
 	await expect(page.getByTestId('grid-notice')).toHaveText('Submitted for review: 4 items.');
 	await expect(grid(page).getByRole('gridcell')).toHaveCount(21);
-	// The item in focus (the third) left the list: the focus stays at its place, on the item now there, and the address
-	// names that one, so a person working by keyboard goes on where they were rather than from the top.
-	const third = grid(page).getByRole('gridcell').nth(2);
-	await expect(third).toHaveAttribute('tabindex', '0');
-	await expect(page).toHaveURL(new RegExp(`[?&]at=${await third.getAttribute('data-task')}`));
+	// The item in focus (the third) left the list with the two before it: the one that followed it has the focus, and the
+	// address names that one, so a person working by keyboard goes on where they were and passes nothing over.
+	await expect(cellOf(page, 'sorting-03')).toHaveAttribute('tabindex', '0');
+	await expect(page).toHaveURL(/[?&]at=sorting-03/);
 	await openScreen(page, 'Items');
 	await expect(stateFilter(page, 'in_review')).toHaveAccessibleName('In review 6');
 });
@@ -4146,12 +4162,12 @@ test('the send dialog proposes N items by the strategy, the person unticks one, 
 	// Each proposed item by its name, as the search's rows are named, its key the tooltip.
 	const proposed = dialog.getByTestId('send-proposed');
 	await expect(proposed).toHaveText([
-		/^\s*A letter from the harbour · part 2\s+Least sure · doubt 0\.83$/,
-		/^\s*A map of the harbour · part 1\s+Least sure · doubt 0\.62$/,
+		/^\s*A letter from the harbour · page 2\s+Least sure · doubt 0\.83$/,
+		/^\s*A map of the harbour · page 1\s+Least sure · doubt 0\.62$/,
 	]);
 	await expect(proposed.first().getByTitle('letter-001/1')).toBeVisible();
 	// The person unticks one, and asks for the items sampling did not choose too: the unticked one is still not sent.
-	await dialog.getByRole('checkbox', { name: 'Send A map of the harbour · part 1' }).click();
+	await dialog.getByRole('checkbox', { name: 'Send A map of the harbour · page 1' }).click();
 	await dialog.getByTestId('send-every-candidate').getByRole('switch').click();
 	const posted = page.waitForRequest((req) => req.url().endsWith('/projects/triage/items'));
 

@@ -7,8 +7,8 @@
  */
 import type { GraphDecl, GraphRelationshipsDecl } from '@workbench/explorer-api/descriptor';
 import type { Given, Language } from '#lib/api/query.api.ts';
-import { cypherName, unreadable } from './cypher-text.ts';
-import { answerable, quoted, type QueryColumn, type QueryTable } from './sql-text.ts';
+import { cypherName, pastDot } from './cypher-text.ts';
+import { quoted, unread, type QueryColumn, type QueryTable } from './sql-text.ts';
 import { isKeyword, wordsOf, type Word } from './words.ts';
 
 /** What a dataset's queries are asked of. */
@@ -52,7 +52,7 @@ export function nameables(language: Language, { tables, graph }: Askable): Namea
 			properties: columns.map((column) => ({
 				column,
 				written: quoted(column.name),
-				unread: answerable(column) ? null : 'holds media, which a query does not read',
+				unread: unread(column),
 			})),
 			called: null,
 		}));
@@ -62,9 +62,7 @@ export function nameables(language: Language, { tables, graph }: Askable): Namea
 		properties: (held.get(table)?.columns ?? []).map((column) => ({
 			column,
 			written: cypherName(column.name),
-			unread: answerable(column)
-				? (unreadable(column.name) ?? unshared(column))
-				: 'holds media, which a query does not read',
+			unread: unread(column) ?? pastDot(column.name) ?? unshared(column),
 		})),
 	});
 	const keys = (one: GraphRelationshipsDecl) => [one.source_key, one.target_key];
@@ -134,23 +132,36 @@ const CLAUSES: Readonly<Record<Language, ReadonlySet<string>>> = {
 	cypher: new Set('MATCH WHERE RETURN WITH UNWIND ORDER SKIP LIMIT UNION'.split(' ')),
 };
 
+/** Whether `words[i]` opens a clause: the `WITH` of `STARTS WITH` opens none, nor does the `EXCEPT` of `* EXCEPT (no)`. */
+function opens(words: readonly Word[], i: number, language: Language): boolean {
+	const keyword = words[i]!.text.toUpperCase();
+	const before = words[i - 1];
+	const half =
+		isKeyword(before, 'STARTS') ||
+		isKeyword(before, 'ENDS') ||
+		(keyword === 'EXCEPT' && isMark(before, '*'));
+	return isKeyword(words[i], keyword) && CLAUSES[language].has(keyword) && !half;
+}
+
 /** The clause in force after each word, by the word that opens it: none at first, and in a bracket of SQL's, which may
  *  hold a statement of its own. */
 export function clausesOf(words: readonly Word[], language: Language): string[] {
 	const outer: string[] = [];
 	let clause = '';
 	return words.map((word, i) => {
-		const keyword = word.text.toUpperCase();
-		// The `WITH` of `STARTS WITH` opens nothing.
-		const half = isKeyword(words[i - 1], 'STARTS') || isKeyword(words[i - 1], 'ENDS');
 		if (isMark(word, '([{')) {
 			outer.push(clause);
 			if (language === 'sql') clause = '';
 		} else if (isMark(word, ')]}')) clause = outer.pop() ?? clause;
-		else if (isKeyword(word, keyword) && CLAUSES[language].has(keyword) && !half) clause = keyword;
+		else if (opens(words, i, language)) clause = word.text.toUpperCase();
 		return clause;
 	});
 }
+
+/** Whether `words[i]` ends one part of a statement and puts another to it, each with names of its own. */
+export const endsPart = (words: readonly Word[], i: number, language: Language): boolean =>
+	['UNION', 'EXCEPT', 'INTERSECT'].some((keyword) => isKeyword(words[i], keyword)) &&
+	opens(words, i, language);
 
 /** The words that may follow a table and are no alias of it. */
 const AFTER_TABLE = new Set([
@@ -212,10 +223,35 @@ function patternAt(
 	};
 }
 
+/** What is at hand past a WITH whose list is `list`: the names it gives and no other, each what it was in `scope` where it is
+ *  given on whole, called the same or anew. */
+function givenOn(list: readonly Word[], scope: ReadonlyMap<string, Named>): Map<string, Named> {
+	const items: Word[][] = [[]];
+	list.forEach((word, i) => {
+		if (isMark(word, ',') && openIn(list.slice(0, i)).length === 0) items.push([]);
+		else if (!isKeyword(word, 'DISTINCT')) items.at(-1)!.push(word);
+	});
+	const given = new Map<string, Named>();
+	for (const item of items) {
+		const as = item.findIndex((word) => isKeyword(word, 'AS'));
+		const name = item[as + 1];
+		if (!isName(name)) continue;
+		const whole = as < 2 ? scope.get(folded(item[0]!, 'cypher')) : undefined;
+		given.set(folded(name, 'cypher'), { written: written(name, 'cypher'), of: whole?.of ?? [] });
+	}
+	return given;
+}
+
 function ofCypher(words: readonly Word[], held: readonly Nameable[]): Map<string, Named> {
-	const scope = new Map<string, Named>();
+	let scope = new Map<string, Named>();
 	const clauses = clausesOf(words, 'cypher');
+	/** Where what the clause in force says begins. */
+	let from = 0;
 	words.forEach((word, i) => {
+		if (opens(words, i, 'cypher') && openIn(words.slice(0, i)).length === 0) {
+			if (clauses[i - 1] === 'WITH') scope = givenOn(words.slice(from, i), scope);
+			from = i + 1;
+		}
 		const next = words[i + 1];
 		if (isKeyword(word, 'AS') && isName(next) && !scope.has(folded(next, 'cypher')))
 			scope.set(folded(next, 'cypher'), { written: written(next, 'cypher'), of: [] });
@@ -228,12 +264,37 @@ function ofCypher(words: readonly Word[], held: readonly Nameable[]): Map<string
 	return scope;
 }
 
-/** What each name a statement gives stands for, by the name as the language tells it from another. */
+/** Those of `words` that are of the part of the statement the caret stands in, past the first `at` of them. Away from it a
+ *  set operation ends the part, but for one in a bracket passed on the way; past a bracket the caret stands in, the part
+ *  around that goes on. */
+function partAt(words: readonly Word[], at: number, language: Language): Word[] {
+	const kept = (away: readonly number[], into: string, out: string): number[] => {
+		let inner = 0;
+		let ended = false;
+		return away.filter((i) => {
+			if (isMark(words[i], into)) inner += 1;
+			else if (isMark(words[i], out) && inner > 0) inner -= 1;
+			else if (isMark(words[i], out)) ended = false;
+			else if (inner === 0 && endsPart(words, i, language)) ended = true;
+			return !ended;
+		});
+	};
+	const places = [...words.keys()];
+	const before = kept(places.slice(0, at).toReversed(), ')]}', '([{').toReversed();
+	return [...before, ...kept(places.slice(at), '([{', ')]}')].map((i) => words[i]!);
+}
+
+/** The names at hand past the first `at` of a statement's `words`, each with what it stands for, by the name as the language
+ *  tells it from another. SQL names a table after the columns it asks of it; Cypher gives a name before it uses it. */
 export const scopeOf = (
 	words: readonly Word[],
+	at: number,
 	language: Language,
 	held: readonly Nameable[],
-): Map<string, Named> => (language === 'sql' ? ofSql(words, held) : ofCypher(words, held));
+): Map<string, Named> =>
+	language === 'sql'
+		? ofSql(partAt(words, at, language), held)
+		: ofCypher(partAt(words.slice(0, at), at, language), held);
 
 /** The brackets open where `words` end, the innermost last, each by its place among them. */
 export function openIn(words: readonly Word[]): number[] {
@@ -269,7 +330,7 @@ export function columnPut(
 	const lead = words.filter(({ end }) => end <= at);
 	const told = isMark(lead.at(-1), '{,') && isMark(lead[openIn(lead).at(-1) ?? -1], '{');
 	if (told || isMark(lead.at(-1), '.')) return column;
-	const [owner] = [...scopeOf(words, 'cypher', held).values()]
+	const [owner] = [...scopeOf(words, lead.length, 'cypher', held).values()]
 		.filter((named) => named.of.includes(of))
 		.sort((a, b) => a.of.length - b.of.length);
 	return owner === undefined ? column : `${owner.written}.${column}`;
@@ -292,11 +353,11 @@ const kindOf = ({ arrow_type }: QueryColumn): Given['type'] => {
  *  its case. One it says nothing of is text. */
 export function awaited(text: string, language: Language, held: readonly Nameable[]): Awaited[] {
 	const words = wordsOf(text, language).filter(({ kind }) => kind !== 'comment');
-	const scope = scopeOf(words, language, held);
 	/** The column that ends at `words[i]`, of what it may be of. */
 	const columnAt = (i: number): { of: Nameable; column: QueryColumn } | null => {
 		const word = words[i];
 		if (!isName(word)) return null;
+		const scope = scopeOf(words, i, language, held);
 		const owner = words[i - 2];
 		const named = [...scope.values()].flatMap(({ of }) => of);
 		const from = word.member && isName(owner) ? scope.get(folded(owner, language))?.of : named;
