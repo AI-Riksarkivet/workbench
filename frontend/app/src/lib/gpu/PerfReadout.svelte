@@ -90,6 +90,7 @@
 		onclick={copyFromChip}
 		onpointerdown={(e: PointerEvent) => e.stopPropagation()}
 		data-testid="perf-readout"
+		data-over-canvas
 		data-canvas={meter.name}
 		data-frames={reading?.frames ?? 0}
 		data-rebuilds={reading?.rebuilds ?? undefined}

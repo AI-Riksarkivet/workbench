@@ -28,7 +28,7 @@ const ROLE_ICONS: Readonly<Record<SchemaTable['roles'][number]['role'], IconComp
 	entities: Shapes,
 	relationships: Share2,
 	mentions: MessageSquareQuote,
-	clips: TextQuote,
+	passages: TextQuote,
 	scores: Gauge,
 	embeddings: Boxes,
 };

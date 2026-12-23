@@ -225,7 +225,7 @@ class Layout {
 			}
 			const { document, text, title, start, end } = passage;
 			const columns = { key: [key], document_key: [document], text: [text], title: [title] };
-			this.play(table, 'clips', { ...columns, start: [start], end: [end] }, label);
+			this.play(table, 'passages', { ...columns, start: [start], end: [end] }, label);
 			if (docKey) this.link(table, [document], documents, [docKey], 'document');
 		}
 		for (const r of relationships) {

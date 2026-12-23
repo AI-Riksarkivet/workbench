@@ -291,27 +291,37 @@ def get_entity(
 ) -> Response:
     """A node's row, the passages it is found in (at most 40, by document and start), its neighbours (at most 30 each way)
     and the nodes that share a passage with it (at most 12, the most shared first): four Arrow parts, ``entity`` (no row for
-    an id that names no one node, ``why`` on it saying so, and then no others), ``clips``, ``neighbors`` and ``cooccur``, ``built`` on the first."""
+    an id that names no one node, ``why`` on it saying so, and then no others), ``passages``, ``neighbors`` and ``cooccur``,
+    ``built`` on the first and ``more`` on each of the others, how many it leaves out."""
     engine = _resources(state, dataset_handle(state, dataset, caller, at=at), slots)
     if engine is None:
-        return _not_built("entity", "clips", "neighbors", "cooccur")
-    asked(f"the entity {entity_id}, its clips and neighbours")
+        return _not_built("entity", "passages", "neighbors", "cooccur")
+    asked(f"the entity {entity_id}, its passages and neighbours")
     key, unchanged = engine.door(if_none_match, "entity", entity_id)
     if unchanged is not None:
         return unchanged
     graph = engine.res.graph
     found = graph.numbers([entity_id])
     if found[0] < 0:
-        empty = [part(pa.table({}), name) for name in ("clips", "neighbors", "cooccur")]
+        empty = [part(pa.table({}), name) for name in ("passages", "neighbors", "cooccur")]
         nobody = _entities(graph.nodes(_NONE)).drop_columns(["videos"])
         return arrow_answer(part(nobody, "entity", built=True, why=graph.why_unnamed(entity_id)), *empty, headers=key.headers)
     node = int(found[0])
-    said = graph.passages_as_said(graph.passages_of(found), 40)
+    passages = graph.passages_of(found)
+    said = graph.passages_as_said(passages, 40)
+    neighbours, further = graph.related(node, 30)
+    beside, others = graph.beside_in_passages(node, 12)
+    parts = {
+        "passages": (said.drop_columns(["number"]).rename_columns(["passage_id", "doc_id", "title", "start", "end", "text"]), len(passages) - said.num_rows),
+        "neighbors": (neighbours.rename_columns(["entity_id", "name", "entity_type", "relation", "description", "direction"]), further),
+        "cooccur": (beside.rename_columns(["entity_id", "name", "shared"]), others),
+    }
+    for name, (rows, more) in parts.items():
+        if more > 0:
+            cut(f"{name} of an entity", f"{rows.num_rows:,} of {rows.num_rows + more:,}")
     return arrow_answer(
         part(_entities(graph.nodes(found)).drop_columns(["videos"]), "entity", built=True),
-        part(said.drop_columns(["number"]).rename_columns(["chunk_id", "doc_id", "title", "start", "end", "text"]), "clips"),
-        part(graph.related(node, 30).rename_columns(["entity_id", "name", "entity_type", "description", "direction"]), "neighbors"),
-        part(graph.beside_in_passages(node, 12).rename_columns(["entity_id", "name", "shared"]), "cooccur"),
+        *(part(rows, name, more=more) for name, (rows, more) in parts.items()),
         headers=key.headers,
     )
 
@@ -336,8 +346,8 @@ def get_subgraph(
 ) -> Response:
     """Nodes and edges for the force-layout view: two Arrow parts, ``nodes`` (``id``, ``name``, ``type``, ``mentions``,
     ``videos``) and ``edges`` (``source``, ``target``, ``description``, ``type``, ``weight``), ``built`` on the first. An
-    edge is a pair of nodes: the first relationship between them (:meth:`GraphStructure.edges`), its kind and what it
-    says, and how many relationships it stands for.
+    edge is every relationship from one node to another (:meth:`GraphStructure.edges`): the first of what they say and of
+    their kinds, and how many they are.
 
     No ``entity_id``: the overview, the ``limit`` nodes that relate most to each other (:meth:`GraphStructure.overview`)
     and every relationship among them. With one: that node and those it relates to; none for an id that names no node.
@@ -458,8 +468,8 @@ class RowsRequest(BaseModel):
 @router.post("/rows", dependencies=[READS_DATASET])
 def rows_of(caller: CallerDep, body: RowsRequest, state: StateDep, slots: DerivedSlotsDep, dataset: DatasetParam = None, at: AtParam = None) -> Response:
     """The dataset's own rows a selection of entities is found in (`viewer.services.graph_rows`), by their ``_rowid``, for
-    the panels to list, light and send: one Arrow IPC stream, by document and in the order the clips run, ``clips`` (how
-    many clips mention them) and ``cut`` (why not every one was looked for) in the metadata."""
+    the panels to list, light and send: one Arrow IPC stream, by document and in the order the passages run,
+    ``passages`` (how many they have) and ``cut`` (why not every one was looked for) in the metadata."""
     until = time.monotonic() + QUERY_SECONDS
     handle = dataset_handle(state, dataset, caller, at=at)
     engine = _resources(state, handle, slots)
@@ -468,8 +478,8 @@ def rows_of(caller: CallerDep, body: RowsRequest, state: StateDep, slots: Derive
         return arrow_answer(with_metadata(empty, built=False), headers=dict(UNKEPT))
     search = handle.declared.search
     if search is None:
-        why = "the dataset declares no rows a clip could be found in"
-        return arrow_answer(with_metadata(empty, built=True, clips=0, cut=why), headers=dict(UNKEPT))
+        why = "the dataset declares no rows a passage could be found in"
+        return arrow_answer(with_metadata(empty, built=True, passages=0, cut=why), headers=dict(UNKEPT))
     asked(f"the rows that mention {f'the entity {body.entity_ids[0]}' if len(body.entity_ids) == 1 else f'any of {len(body.entity_ids):,} entities'}")
     graph = engine.res.graph
     nodes = graph.numbers(body.entity_ids)
@@ -482,4 +492,4 @@ def rows_of(caller: CallerDep, body: RowsRequest, state: StateDep, slots: Derive
         seconds=QUERY_SECONDS,
     )
     rows = pa.table({"_rowid": pa.array(found.rowids, pa.int64())})
-    return arrow_answer(with_metadata(rows, built=True, clips=found.clips, **_short_of_all(found.left_out)), headers=dict(UNKEPT))
+    return arrow_answer(with_metadata(rows, built=True, passages=found.passages, **_short_of_all(found.left_out)), headers=dict(UNKEPT))

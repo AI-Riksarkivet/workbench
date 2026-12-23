@@ -22,7 +22,7 @@ import { labelLook, onPicture, unseen, type ClassLook } from './label-look.svelt
 import type { LabelDelta, LabelOp, LabelOutcome, Selection } from '@workbench/labeling/types';
 import { canonicalShapeType, engineToolsFor } from '@workbench/labeling/shape-types';
 import { PRODUCERS } from '@workbench/labeling/producers';
-import type { Zoomable } from '#lib/media/image/zoom.ts';
+import type { Zoomable } from '#lib/gpu/zoom.ts';
 import { rowSignature } from '@workbench/labeling/history';
 import { remapSpans } from './span-remap.ts';
 import { proposalFields } from './proposal-rows.ts';

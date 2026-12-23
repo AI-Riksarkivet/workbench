@@ -47,7 +47,7 @@
 	import { ImageView as View } from './ImageView.ts';
 	import { PictureStage as Picture, type PictureSize } from './picture.ts';
 	import ZoomControls from './ZoomControls.svelte';
-	import type { Zoomable } from './zoom.ts';
+	import type { Zoomable } from '#lib/gpu/zoom.ts';
 
 	let {
 		url = '',

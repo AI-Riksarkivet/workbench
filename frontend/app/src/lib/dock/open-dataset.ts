@@ -38,7 +38,8 @@ export function openDataset(opened: OpenedDataset): number {
 	const hold = reading.set(opened.id, versionsOf(opened.facts));
 	const refreshed = reading.refreshed(opened.id);
 	explore.open(opened.id);
-	if (opened.facts !== null) queryConsole.open(opened.facts);
+	if (opened.facts !== null)
+		queryConsole.open(opened.facts, opened.view?.defaultSearchTable?.row_table ?? null);
 	setActiveTable(opened.table);
 	if (opened.view !== null) setActiveView(opened.view);
 	else if (opened.facts !== null && !opened.facts.stamped)

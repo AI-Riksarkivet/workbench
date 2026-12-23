@@ -4,13 +4,8 @@
  * controls, the notes). The least that does it: nothing where the path is in view, else a move, and a zoom out only where
  * the path is wider or taller than the room there is.
  */
-
-/** The data at the canvas's middle, and the device pixels to a data unit. */
-export interface RouteCamera {
-	readonly x: number;
-	readonly y: number;
-	readonly scale: number;
-}
+import type { Camera } from '#lib/gpu/camera-ease.ts';
+import type { Box } from '#lib/gpu/over-canvas.ts';
 
 /** The canvas and what lies over it, CSS px from its top left. */
 export interface RouteView {
@@ -20,7 +15,7 @@ export interface RouteView {
 	ratio: number;
 	/** The least scale the camera goes out to. */
 	furthest: number;
-	overlays: readonly { left: number; top: number; width: number; height: number }[];
+	overlays: readonly Box[];
 }
 
 export interface RouteNode {
@@ -69,10 +64,10 @@ function moved({ at, before, after, from, to }: Axis, middle: number, scale: num
 
 /** The camera to go to from `camera` for `nodes` to be read whole; null where they are. */
 export function cameraOnRoute(
-	camera: RouteCamera,
+	camera: Camera,
 	nodes: readonly RouteNode[],
 	{ width, height, ratio, furthest, overlays }: RouteView,
-): RouteCamera | null {
+): Camera | null {
 	if (nodes.length === 0) return null;
 	const at = camera.scale / ratio;
 	const side = nodes.map((n) => Math.max(n.radius, n.name.width / 2));

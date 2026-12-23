@@ -98,10 +98,11 @@ def test_the_entities_that_relate_come_first_and_the_rest_fill_what_the_bound_le
     assert {node["name"] for node in past} == {"Ada", "Hamnen", "Tinget", "Alone"}
 
 
-def test_an_edge_names_its_type_and_how_many_relationships_it_stands_for(small: TestClient) -> None:
+def test_what_runs_from_one_entity_to_another_is_an_edge_and_what_runs_back_is_another(small: TestClient) -> None:
     _, edges = _overview(small, 10)
 
     assert edges == [
-        {"source": f"Entity:{_entity(1)}", "target": f"Entity:{_entity(2)}", "description": "Ada works at Hamnen.", "type": "WORKS_AT", "weight": 2.0},
+        {"source": f"Entity:{_entity(1)}", "target": f"Entity:{_entity(2)}", "description": "Ada works at Hamnen.", "type": "WORKS_AT", "weight": 1.0},
+        {"source": f"Entity:{_entity(2)}", "target": f"Entity:{_entity(1)}", "description": "Hamnen employs Ada.", "type": "EMPLOYS", "weight": 1.0},
         {"source": f"Entity:{_entity(2)}", "target": f"Entity:{_entity(3)}", "description": "", "type": "", "weight": 1.0},
     ]

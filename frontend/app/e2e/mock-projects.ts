@@ -1585,9 +1585,11 @@ const refuse = (sub: string, relation: string, obj: string): Response => {
  *  (`polygon`), on one unit's `/api/annotations/<unit>` another save landing on top of a save (`moved-after`), or on
  *  one unit's `/api/judge/<unit>` an item that left review while its judge was asked (`left-review`), or on
  *  `/api/atlas/points` a space past what the page reads whole, drawn from its sample first, or on `/api/graph/status`
- *  a graph built from part of its tables (`sampled`), or on one
- *  unit's `/api/annotations/<unit>` a task's work answered in a label format the page does not read (`other-format`), or
- *  on a dataset's `/api/datasets/<id>/descriptor` the viewer refusing that person the dataset (`refused`). */
+ *  a graph built from part of its tables (`sampled`), or on `/api/graph/subgraph`, `search`, `entity` and `paths` one of
+ *  many relationships (`crowded`), or on the first of them one with relationships that run back along another (`both-ways`),
+ *  or on one unit's `/api/annotations/<unit>` a task's work answered in a label format the page does not read
+ *  (`other-format`), or on a dataset's `/api/datasets/<id>/descriptor` the viewer refusing that person the dataset
+ *  (`refused`). */
 const FAULTS = [
 	'fail',
 	'unbuilt',
@@ -1602,6 +1604,7 @@ const FAULTS = [
 	'left-review',
 	'sampled',
 	'crowded',
+	'both-ways',
 	'stopped',
 	'other-format',
 	'refused',

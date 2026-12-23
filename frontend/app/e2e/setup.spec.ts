@@ -422,8 +422,8 @@ test('the demo survey draws its suggested atlas, graph and tree, and a port no c
 		'5 nodes and 8 edges',
 	);
 	await expect
-		.poll(() => drawnPixels(page, graph.locator('canvas').first()), {
-			message: "coloured pixels in the middle of the suggested graph's canvas",
+		.poll(() => drawnPixels(page, graph.locator('canvas').first(), { whole: true }), {
+			message: "coloured pixels over the whole suggested graph's canvas",
 		})
 		.toBeGreaterThan(50);
 	// A toolbar that would hold More alone holds its entries instead.

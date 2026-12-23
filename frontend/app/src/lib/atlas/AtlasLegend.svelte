@@ -144,6 +144,7 @@
 {#if entries.length > 0}
 	<section
 		aria-label="Legend"
+		data-over-canvas
 		class="border-border bg-card/90 absolute top-3 right-3 flex max-h-[60%] w-60 max-w-[calc(100%-1.5rem)] flex-col rounded-lg border text-xs shadow-sm backdrop-blur"
 	>
 		<header class="flex h-8 shrink-0 items-center gap-2 px-2.5">

@@ -18,8 +18,8 @@
 	 * points by their ETag, which spaces are built, and the rows of a selection or a clicked point by
 	 * their stable row id.
 	 */
-	import { frameIn, observeSize } from '#lib/element-size.ts';
-	import GpuScatter from './gpu-scatter.svelte';
+	import { observeSize } from '#lib/element-size.ts';
+	import GpuScatter, { type Pointed } from './gpu-scatter.svelte';
 	import type { NearMarks } from './atlas-spokes.pipeline.ts';
 	import { program as dotProgram } from './atlas-points.pipeline.ts';
 	import { compileAhead } from '#lib/gpu/core/pipelines.ts';
@@ -36,7 +36,6 @@
 	} from '@workbench/explorer-api';
 	import { untrack } from 'svelte';
 	import { atlasChunk, atlasManifest, atlasRows, atlasStatus } from '#lib/api/atlas.api.ts';
-	import { themeBackground } from '#lib/gpu/css-color.ts';
 	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
 	import { itemName } from '#lib/item-name.ts';
 	import { clusterNames, groupPlaces, type GroupName, type MapName } from './atlas-names.ts';
@@ -182,31 +181,7 @@
 	let hoverIndex = $state<number | null>(null);
 	/** How many points the picture under the cursor stands for (1 over a dot). */
 	let hoverStandsFor = $state(1);
-	let hoverX = $state(0);
-	let hoverY = $state(0);
-	let mapEl = $state<HTMLDivElement | null>(null);
-	let legendEl = $state<HTMLDivElement | null>(null);
-
-	/** The overlays drawn over the map (the legend), in css px from the map's top left: read when the pictures are laid
-	 *  out, so no picture is drawn under one. */
-	function obstacles(): { left: number; top: number; width: number; height: number }[] {
-		const origin = mapEl?.getBoundingClientRect();
-		if (!origin) return [];
-		const overlays = legendEl ? [...legendEl.children] : [];
-		return overlays.flatMap((el) => {
-			const box = el?.getBoundingClientRect();
-			return box && box.width > 0 && box.height > 0
-				? [
-						{
-							left: box.left - origin.left,
-							top: box.top - origin.top,
-							width: box.width,
-							height: box.height,
-						},
-					]
-				: [];
-		});
-	}
+	let hoverAt = $state.raw<Pointed['at']>({ x: 0, y: 0 });
 
 	// scatter size
 	let mapW = $state(0);
@@ -615,10 +590,6 @@
 		const [r, g, b] = themeRgba('--primary', '#6a7fd4');
 		return { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255) };
 	});
-	// The canvas clears to the page's own `--background`, read again when the theme changes.
-	// Read again whenever the theme, mode or accent changes, not only when light and dark swap.
-	const BG_COLOR = $derived((void appearance.resolved, themeBackground()));
-
 	/**
 	 * THEME-INDEPENDENT size ranking. `slotOf` maps clusterId → its dense rank
 	 * (0..distinct-1, or -1 for the small-cluster tail beyond MAX_DISTINCT).
@@ -1037,33 +1008,21 @@
 	}
 
 	// ── GpuScatter callbacks ──────────────────────────────────────────────────
+	const pointOf = ({ x, y, over, covered }: Pointed): number | null =>
+		over?.index ?? pickIndex(x, y, covered);
 	// hover → nearest index → tooltip (anchored at cursor)
-	function onScatterHover(
-		dataX: number,
-		dataY: number,
-		over: PictureHit | null,
-		covered: Covered,
-	): void {
-		const i = over?.index ?? pickIndex(dataX, dataY, covered);
-		hoverIndex = i;
-		hoverStandsFor = over?.count ?? 1;
-		if (i != null) {
-			hoverX = lastPointerX;
-			hoverY = lastPointerY;
-		}
+	function onScatterHover(on: Pointed): void {
+		hoverIndex = pointOf(on);
+		hoverStandsFor = on.over?.count ?? 1;
+		if (hoverIndex !== null) hoverAt = on.at;
 	}
 	function onScatterHoverEnd(): void {
 		hoverIndex = null;
 	}
 
 	// click a point → load full hit into the shared player
-	async function onScatterPick(
-		dataX: number,
-		dataY: number,
-		over: PictureHit | null,
-		covered: Covered,
-	): Promise<void> {
-		const i = over?.index ?? pickIndex(dataX, dataY, covered);
+	async function onScatterPick(on: Pointed): Promise<void> {
+		const i = pointOf(on);
 		if (i == null) return;
 		const rowid = pts?.rowid?.[i];
 		if (rowid === undefined) return;
@@ -1077,16 +1036,11 @@
 
 	// lasso → FULL index selection (drives dimming) + capped table fetch
 	async function onScatterLasso(
-		polyDataXY: number[],
-		pictured: { cells: { x: number; y: number }[]; side: number },
+		around: Pt[],
+		pictured: { cells: Pt[]; side: number },
 	): Promise<void> {
-		const poly: Pt[] = [];
-		for (let i = 0; i + 1 < polyDataXY.length; i += 2) {
-			poly.push({ x: polyDataXY[i]!, y: polyDataXY[i + 1]! });
-		}
-		if (poly.length < 3) return;
 		// The points inside the lasso, and every point a picture inside it stands for.
-		const inside = indicesInLasso(poly);
+		const inside = indicesInLasso(around);
 		const idx =
 			pictured.cells.length > 0 && x && y
 				? [...new Set([...inside, ...indicesInCells(x, y, pictured.cells, pictured.side)])].sort(
@@ -1129,32 +1083,6 @@
 			.filter((r): r is number => r !== undefined);
 		if (ids.length) onSeedSearch?.(ids);
 	}
-
-	// ── hover popover wiring ──────────────────────────────────────────────────
-	// Plain (non-reactive) cursor coords: read synchronously when a hover lands,
-	// never rendered directly — so a pointermove no longer triggers reactivity.
-	let lastPointerX = 0;
-	let lastPointerY = 0;
-	let cancelHoverFrame: (() => void) | null = null;
-	function flushHover(): void {
-		cancelHoverFrame = null;
-		if (hoverIndex != null) {
-			hoverX = lastPointerX;
-			hoverY = lastPointerY;
-		}
-	}
-	function trackPointer(e: PointerEvent): void {
-		const rect = mapEl?.getBoundingClientRect();
-		if (!rect) return;
-		lastPointerX = e.clientX - rect.left;
-		lastPointerY = e.clientY - rect.top;
-		if (hoverIndex != null && cancelHoverFrame === null) {
-			cancelHoverFrame = frameIn(mapEl, flushHover);
-		}
-	}
-	$effect(() => () => {
-		cancelHoverFrame?.();
-	});
 
 	const legendMode = $derived(crossFilter.colorBy);
 
@@ -1224,10 +1152,8 @@
 	</div>
 {:else}
 	<div
-		bind:this={mapEl}
 		{@attach observeSize((w, h) => ([mapW, mapH] = [w, h]))}
-		onpointermove={trackPointer}
-		role="presentation"
+		data-map
 		class="bg-background @container relative h-full min-h-0"
 	>
 		{#if status?.error && !status.current}
@@ -1278,7 +1204,6 @@
 					{pointSize}
 					width={mapW}
 					height={mapH}
-					background={BG_COLOR}
 					onHover={onScatterHover}
 					onHoverEnd={onScatterHoverEnd}
 					onPick={onScatterPick}
@@ -1300,7 +1225,6 @@
 					onView={(box) => (viewBox = box)}
 					{arrivals}
 					{spans}
-					{obstacles}
 				/>
 			{/if}
 
@@ -1308,8 +1232,8 @@
 				{pts}
 				index={hoverIndex}
 				standsFor={hoverStandsFor}
-				x={hoverX}
-				y={hoverY}
+				x={hoverAt.x}
+				y={hoverAt.y}
 				within={{ width: mapW, height: mapH }}
 				source={pictures}
 				names={clusterCalled}
@@ -1317,7 +1241,7 @@
 			/>
 
 			<!-- legend / distribution (clickable → select); behind the toolbar's Legend on a narrow map -->
-			<div bind:this={legendEl} class={legendOpen || legendBeside ? 'contents' : 'hidden'}>
+			<div class={legendOpen || legendBeside ? 'contents' : 'hidden'}>
 				<AtlasLegend
 					{legendMode}
 					{clusterRows}

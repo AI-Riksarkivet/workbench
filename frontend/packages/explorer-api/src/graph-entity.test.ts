@@ -18,8 +18,9 @@ function part(table: Table, name: string, meta: Record<string, string> = {}): Ui
 	return tableToIPC(table, 'stream');
 }
 
-/** The entity door's answer: its row where one is `found`, then three parts with no rows, `meta` on the row's part. */
-function answer(meta: Record<string, string>, found = true): typeof fetch {
+/** The entity door's answer: its row where one is `found`, then three parts with no rows, `meta` on the row's part and
+ *  `more` on each of the others. */
+function answer(meta: Record<string, string>, found = true, more = ['0', '0', '0']): typeof fetch {
 	const entity = new Table({
 		entity_id: vectorFromArray([ID], new Utf8()),
 		name: vectorFromArray(['The harbour master'], new Utf8()),
@@ -29,9 +30,9 @@ function answer(meta: Record<string, string>, found = true): typeof fetch {
 	const none = (): Table => new Table(new Schema([]));
 	const body = [
 		part(found ? entity : new Table(entity.schema), 'entity', { built: 'true', ...meta }),
-		part(none(), 'clips'),
-		part(none(), 'neighbors'),
-		part(none(), 'cooccur'),
+		...['passages', 'neighbors', 'cooccur'].map((name, i) =>
+			part(none(), name, { more: more[i]! }),
+		),
 	];
 	return (() =>
 		Promise.resolve(
@@ -66,5 +67,11 @@ describe('an entity', () => {
 			null,
 		]);
 		expect([nobody.entity, nobody.why]).toEqual([null, 'the graph holds no node “1”']);
+	});
+
+	it('says how many more of each part there are than it answers', async () => {
+		const { more } = await getGraphEntity(ID, answer({}, true, ['83', '0', '1204']));
+
+		expect(more).toEqual({ passages: 83, neighbors: 0, cooccur: 1204 });
 	});
 });

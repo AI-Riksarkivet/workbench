@@ -1,0 +1,29 @@
+import { expect, it } from 'vitest';
+import { noHitsOf, noRowsOf } from './nothing-found.ts';
+
+it.each([
+	[
+		'by words, with vectors and a filter',
+		{ mode: 'fts' },
+		{ meaning: true, narrowed: true },
+		'Try Vector, which matches by meaning, a fuzzy match style under More, Settings, or removing a filter.',
+	],
+	[
+		'by words, fuzzily, with nothing else to try',
+		{ mode: 'fts', fuzziness: 2 },
+		{ meaning: false, narrowed: false },
+		null,
+	],
+	['by meaning', { mode: 'semantic' }, { meaning: true, narrowed: true }, 'Try removing a filter.'],
+] as const)(
+	'a search %s names only the other ways this dataset offers',
+	(_, spec, offers, next) => {
+		expect(noHitsOf(spec, offers)).toEqual({ title: 'No hits', next });
+	},
+);
+
+it('a selection whose rows were not all looked for is not said to have none', () => {
+	expect(noRowsOf({ of: 'graph', cut: 'the dataset names no text of its rows' }).next).toBe(
+		'Not all were found: the dataset names no text of its rows.',
+	);
+});

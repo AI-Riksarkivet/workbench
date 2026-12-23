@@ -12,7 +12,7 @@
 	import { activeView } from '@workbench/explorer-api/descriptor';
 	import { atlasRows } from '#lib/api/atlas.api.ts';
 	import { mediaLinks } from '#lib/api/media.api.ts';
-	import { observeSize } from '#lib/element-size.ts';
+	import PointerCard from '#lib/gpu/PointerCard.svelte';
 	import { itemName } from '#lib/item-name.ts';
 	import { channelLabel } from './atlas-legend.ts';
 	import type { GroupName } from './atlas-names.ts';
@@ -48,9 +48,6 @@
 	} = $props();
 
 	const view = activeView();
-	const WIDTH = 256;
-	/** The card's distance from the pointer. */
-	const OFF = 18;
 	const SETTLE_MS = 150;
 
 	const cluster = $derived.by((): string | null => {
@@ -130,23 +127,10 @@
 			({ value }) => !(cluster ?? '').startsWith(value) && !(said?.title ?? '').startsWith(value),
 		),
 	);
-
-	let height = $state(0);
-	const left = $derived(
-		x + OFF + WIDTH + 8 <= within.width ? x + OFF : Math.max(8, x - OFF - WIDTH),
-	);
-	const top = $derived(Math.max(8, Math.min(y - height / 2, within.height - height - 8)));
 </script>
 
 {#if index !== null}
-	<div
-		data-testid="atlas-card"
-		class="border-border bg-popover text-popover-foreground pointer-events-none absolute z-20 flex flex-col overflow-hidden rounded-lg border text-xs shadow-md"
-		style:width="{WIDTH}px"
-		style:left="{left}px"
-		style:top="{top}px"
-		{@attach observeSize((_, h) => (height = h))}
-	>
+	<PointerCard {x} {y} {within} data-testid="atlas-card">
 		{#if pictured}
 			<div class="bg-muted h-32 w-full">
 				{#if picture !== null && picture.of === index}
@@ -188,5 +172,5 @@
 				</p>
 			{/if}
 		</div>
-	</div>
+	</PointerCard>
 {/if}

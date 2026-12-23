@@ -3,7 +3,7 @@
  * of quads written whole whenever what they say or where they stand changes, each sampled from the canvas's raster
  * texture (`text-atlas.ts`). Where a name may stand is `placement.ts`'s, by the canvas; this draws what it is given.
  */
-import { vertexBufferFor, writeBytes, type VertexBuffer } from '#lib/gpu/core/buffers.ts';
+import { vertexBufferWith, type VertexBuffer } from '#lib/gpu/core/buffers.ts';
 import { pipelinesOf } from '#lib/gpu/core/pipelines.ts';
 import { d, type RenderPipeline } from '#lib/gpu/core/shaders.ts';
 import type { RenderPass, SurfaceGpu } from '#lib/gpu/core/surface.ts';
@@ -106,10 +106,8 @@ export class TextLayer {
 		});
 		this.#count = n;
 		if (n === 0) return;
-		this.#instances = vertexBufferFor(textInstances, this.#instances, n, (schema) =>
-			this.#gpu.root.createBuffer(schema).$usage('vertex'),
-		);
-		writeBytes(this.#gpu.root, this.#instances, colours);
+		const { root } = this.#gpu;
+		this.#instances = vertexBufferWith(root, textInstances, this.#instances, n, colours);
 	}
 
 	/** Each one's raster; where the texture is full it is emptied once and the list's own are made again. */

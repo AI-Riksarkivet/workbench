@@ -9,6 +9,10 @@ export const GRAPH_KEYS = {
 		press: ['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'],
 		does: 'Go to the nearest node that way',
 	},
+	nudge: {
+		press: ['Alt+ArrowLeft', 'Alt+ArrowUp', 'Alt+ArrowRight', 'Alt+ArrowDown'],
+		does: 'Move it that way',
+	},
 	home: { press: ['Home'], does: 'Go to the best connected node' },
 	select: { press: ['Enter'], does: 'Select it, and list its rows' },
 	expand: { press: ['E'], does: 'Add its neighbours, or take them away again' },
@@ -17,5 +21,5 @@ export const GRAPH_KEYS = {
 	menu: { press: ['M', 'ContextMenu'], does: 'Open its menu' },
 	undo: { press: ['Mod+Z'], does: 'Undo a step on the graph' },
 	redo: { press: ['Mod+Shift+Z'], does: 'Do the undone step again' },
-	cancel: { press: ['Escape'], does: 'Stop picking where the paths lead' },
+	cancel: { press: ['Escape'], does: 'Stop picking where a node goes, or where its paths lead' },
 } as const satisfies Record<string, Shortcut>;

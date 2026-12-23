@@ -192,6 +192,21 @@ export async function pixelsIn(
 export const backingRatio = (canvas: Locator): Promise<number> =>
 	canvas.evaluate((c: HTMLCanvasElement) => c.width / c.getBoundingClientRect().width);
 
+/** How many pixels wider and taller `canvas`'s drawing buffer is than the screen's own pixels its window lays it out on:
+ *  none, or the browser stretches it onto them. */
+export const offTheScreensPixels = (canvas: Locator): Promise<[number, number]> =>
+	canvas.evaluate(
+		(c: HTMLCanvasElement) =>
+			new Promise<[number, number]>((resolve) => {
+				const observer = new c.ownerDocument.defaultView!.ResizeObserver(([entry]) => {
+					observer.disconnect();
+					const box = entry!.devicePixelContentBoxSize[0]!;
+					resolve([c.width - box.inlineSize, c.height - box.blockSize]);
+				});
+				observer.observe(c, { box: 'device-pixel-content-box' });
+			}),
+	);
+
 /**
  * Set the device pixel ratio `page`'s window reports, at its size now (DevTools' `Emulation.setDeviceMetricsOverride`).
  * The window is told nothing (no media query or resize says it changed), so this stands for the ratio a window opened

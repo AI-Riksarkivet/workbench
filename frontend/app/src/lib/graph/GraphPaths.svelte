@@ -4,15 +4,14 @@
 	 * numbered in order and the rest dimmed, and its rows are listed. It says how many there are of which these are the most
 	 * related, that none was found within the bound, or why the search stopped.
 	 */
-	import { X } from '@lucide/svelte';
-	import { Button } from '@ui-kit/core/button';
 	import { counted } from '#lib/dock/panel-footer.ts';
+	import GraphAside from './GraphAside.svelte';
 	import { pathSentence, pathSteps } from './graph-parts.ts';
 	import type { GraphSteps } from './graph-steps.svelte.ts';
+	import Sayings from './Sayings.svelte';
 
 	let { steps, onfollow }: { steps: GraphSteps; onfollow: (index: number) => void } = $props();
 
-	const id = $props.id();
 	const paths = $derived(steps.paths);
 	const listed = $derived(
 		paths?.routes.map((route) => {
@@ -23,22 +22,11 @@
 </script>
 
 {#if paths}
-	<aside
-		aria-labelledby="{id}-heading"
-		class="border-border bg-card max-h-[45%] w-full shrink-0 overflow-auto border-t p-3 @2xl:max-h-none @2xl:[contain:size] @2xl:w-80 @2xl:border-t-0 @2xl:border-l"
+	<GraphAside
+		title="{steps.nameOf(paths.from)} to {steps.nameOf(paths.to)}"
+		closes="the paths"
+		onclose={() => steps.closePaths()}
 	>
-		<div class="flex items-start justify-between gap-2">
-			<h2 id="{id}-heading" class="text-foreground text-sm break-words">
-				{steps.nameOf(paths.from)} to {steps.nameOf(paths.to)}
-			</h2>
-			<Button
-				variant="ghost"
-				size="icon-xs"
-				aria-label="Close the paths"
-				title="Close"
-				onclick={() => steps.closePaths()}><X /></Button
-			>
-		</div>
 		<p class="text-muted-foreground mt-1 text-xs" role="status">
 			{#if paths.cut !== null}
 				Not found in time: {paths.cut}.
@@ -75,7 +63,7 @@
 								><span class="text-foreground">{step.to}</span>
 							{/each}
 						</button>
-						{#if followed && taken.some((step) => step.said !== '')}
+						{#if followed && taken.some((step) => step.said.length > 0)}
 							<!-- What each step's relationship says, where its description does: often all that tells them apart. -->
 							<ol
 								class="border-border my-2 ml-2 flex flex-col gap-2 border-l pl-3"
@@ -88,7 +76,7 @@
 												? step.to
 												: step.from}</span
 										>
-										{#if step.said !== ''}<p class="text-foreground">{step.said}</p>{/if}
+										<Sayings said={step.said} most={3} class="text-foreground break-words" />
 									</li>
 								{/each}
 							</ol>
@@ -97,5 +85,5 @@
 				{/each}
 			</ol>
 		{/if}
-	</aside>
+	</GraphAside>
 {/if}

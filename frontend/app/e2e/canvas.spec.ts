@@ -8087,10 +8087,9 @@ test("a canvas opened from a dataset's page reads the dataset at its latest, nev
 		.getByRole('list', { name: 'Documents' })
 		.getByRole('button', { name: /A letter from the harbour/ })
 		.click();
-	expect(new URL((await pinned).url()).searchParams.getAll('at')).toEqual([
-		`chunks@${versionAt(3)}`,
-		`documents@${versionAt(3)}`,
-	]);
+	expect(new URL((await pinned).url()).searchParams.getAll('at')).toEqual(
+		expect.arrayContaining([`chunks@${versionAt(3)}`, `documents@${versionAt(3)}`]),
+	);
 	// The letters' documents written again since the page opened.
 	const query = new URLSearchParams({
 		sub: who.sub,

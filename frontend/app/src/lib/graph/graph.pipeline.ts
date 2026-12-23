@@ -2,8 +2,9 @@
  * The knowledge graph's two pipelines (`gpu-graph.svelte`), edges drawn first, beneath the nodes, both reading one
  * uniform: the edges as instanced ribbons with an arrowhead at their second node (`graph-edges.*.wgsl`), the nodes as
  * instanced discs, ringed while hovered or selected (`graph-nodes.*.wgsl`), through one helper to clip space
- * (`graph-clip.wgsl`) and the app's one coverage (`#lib/gpu/draw/shapes-coverage.wgsl`). The names and icons over them
- * are the shared text pipeline's (`#lib/gpu/text`).
+ * (`graph-clip.wgsl`), the app's one coverage (`#lib/gpu/draw/shapes-coverage.wgsl`) and how bright a pixel partly
+ * covered is drawn over the page (`page-light.wgsl` beside it). The names and icons over them are the shared text
+ * pipeline's (`#lib/gpu/text`).
  */
 import type { Program } from '#lib/gpu/core/pipelines.ts';
 import {
@@ -30,6 +31,8 @@ export const GraphUniforms = d.struct({
 	grow: d.f32,
 	/** The share of its colour a dimmed node or edge keeps. */
 	dimmed: d.f32,
+	/** 1 where an edge at rest carries its arrowhead, 0 where only a lit one does. */
+	heads: d.f32,
 	/** The theme's colours: an edge, a lit edge and the selection's ring, the page, and the hovered node's ring. */
 	edge: d.vec4f,
 	lit: d.vec4f,
@@ -37,8 +40,8 @@ export const GraphUniforms = d.struct({
 	ink: d.vec4f,
 });
 
-/** An edge: its two ends in data coords (ax, ay, bx, by), then its nodes' diameters and its own width, CSS px (the last
- *  number unused). */
+/** An edge: its two ends in data coords (ax, ay, bx, by), then its nodes' diameters and its own width, CSS px, and how
+ *  much of the colour of an edge at rest it keeps (`edgeShares`). */
 const Edge = d.struct({ seg: d.vec4f, shape: d.vec4f });
 export const edgeLayout = vertexLayout(d.arrayOf(Edge), 'instance');
 /** The numbers of one edge. */
@@ -69,10 +72,12 @@ export const program: Program<{ edgePipeline: RenderPipeline; nodePipeline: Rend
 			[d.f32],
 			d.f32,
 		)(wgsl('gpu/draw/shapes-coverage')).$uses(bound(graphLayout));
+		const lightOf = wgslFn([d.f32, d.vec3f, d.vec3f], d.f32)(wgsl('gpu/draw/page-light'));
 		const flat = {
 			size: d.interpolate('flat', d.vec2f),
 			kind: d.interpolate('flat', d.u32),
 			look: d.interpolate('flat', d.u32),
+			share: d.interpolate('flat', d.f32),
 		};
 		const vsEdge = vertexFn({
 			in: { vi: d.builtin.vertexIndex, seg: d.vec4f, shape: d.vec4f, look: d.vec4u },
@@ -80,7 +85,7 @@ export const program: Program<{ edgePipeline: RenderPipeline; nodePipeline: Rend
 		})(wgsl('graph/graph-edges.vertex')).$uses(bound(graphLayout, { toClip }));
 		const fsEdge = fragmentFn({ in: { local: d.vec2f, ...flat }, out: d.vec4f })(
 			wgsl('graph/graph-edges.fragment'),
-		).$uses(bound(graphLayout, { coverage }));
+		).$uses(bound(graphLayout, { coverage, lightOf }));
 		const disc = {
 			rgb: d.vec3f,
 			local: d.vec2f,
@@ -98,7 +103,7 @@ export const program: Program<{ edgePipeline: RenderPipeline; nodePipeline: Rend
 			out: { pos: d.builtin.position, ...disc },
 		})(wgsl('graph/graph-nodes.vertex')).$uses(bound(graphLayout, { toClip }));
 		const fsNode = fragmentFn({ in: disc, out: d.vec4f })(wgsl('graph/graph-nodes.fragment')).$uses(
-			bound(graphLayout, { coverage }),
+			bound(graphLayout, { coverage, lightOf }),
 		);
 
 		const edgePipeline = root

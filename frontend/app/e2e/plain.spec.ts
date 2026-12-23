@@ -466,6 +466,12 @@ test('a writer states a dataset’s graph, its node types and what relates them,
 	});
 	await expect(dialog).toBeHidden();
 	await expect(page.getByRole('article', { name: 'documents', exact: true })).toContainText('Film');
+
+	// Read again, the graph is among the roles with what it states, though nothing in the tables suggested one.
+	await (await description(page)).getByRole('button', { name: 'Show in Schema' }).click();
+	await expect(
+		role(page.getByRole('region', { name: 'Description', exact: true }), 'graph'),
+	).toHaveText(/^\s*Knowledge graph\s*Film, Line; SHOWS\s*$/);
 });
 
 test('a description naming a table that no longer exists is offered to be described again or cleared', async ({

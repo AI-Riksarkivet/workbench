@@ -1,9 +1,11 @@
 /**
  * What a graph writes on its canvas at a camera, and where, the pure part (`./gpu-graph.svelte` draws it): the names of
- * its nodes, the hovered and the selected one's first, then their neighbours', then the best connected ones', then the
- * others' as far as they find room; and the relationships' names along their edges, always of a lit edge and of the others once the reader
- * has zoomed in. No name covers another.
+ * its nodes, the hovered and the selected one's first, then the best connected ones', then their neighbours', then the
+ * others' as far as they find room; and the relationships' names along their edges, always of a lit edge and of the
+ * others once the reader has zoomed in. No name covers another, and only the first two kinds, by which the picture is
+ * read, are ever written over one of the first or over a node that carries its type's icon.
  */
+import type { Box } from '#lib/gpu/over-canvas.ts';
 import { LabelPlacer, type LabelAsk, type LabelMark } from '#lib/gpu/text/placement.ts';
 
 /** The most node names, and the most relationship names, drawn at once. */
@@ -15,9 +17,15 @@ const HUBS = 6;
 /** The text sizes, CSS px. */
 export const NAME_PX = 12;
 export const EDGE_PX = 10.5;
+/** The smallest node that carries its type's icon, CSS px across. */
+export const ICON_FROM = 15;
 /** The zoom, in fits, from which an edge that is not lit carries its name. */
 export const EDGE_NAMES_FROM = 1.6;
-/** The longest a node's name is drawn, in characters. */
+/** Where on its line a lit edge's name is tried after the middle, in shares of the way it can go to either side, and how
+ *  far from both nodes it stays there, CSS px: clear of the arrowhead. */
+const SLIDES = [-0.5, 0.5, -1, 1];
+const SLID_CLEAR = 12;
+/** The longest a name is drawn, in characters. */
 const NAME_CHARS = 32;
 
 /** A name as it is drawn. */
@@ -35,12 +43,14 @@ export interface GraphOnCanvas {
 	/** Each edge's two nodes. */
 	edges: ArrayLike<number>;
 	/** What the page lays over the canvas (the legend, the zoom controls): no name stands behind one. */
-	overlays?: readonly { left: number; top: number; width: number; height: number }[];
+	overlays?: readonly Box[];
 }
 
 export interface NodeName {
 	node: number;
 	text: string;
+	/** Whether the picture is read by it: one always named, or one of the best connected. */
+	leads: boolean;
 	/** The name's middle. */
 	x: number;
 	y: number;
@@ -57,6 +67,8 @@ export interface EdgeName extends Pick<NodeName, 'text' | 'x' | 'y'> {
 export interface NamesAsked {
 	/** The nodes always named, the first the most. */
 	named: readonly number[];
+	/** Their neighbours, named over a smaller node where they find no better side. */
+	beside: readonly number[];
 	/** The nodes named where there is room, best first. */
 	ranked: readonly number[];
 	/** Whether a node may be named at all: not one the legend or a hover dims. */
@@ -81,7 +93,7 @@ export function graphNames(
 	}));
 	const placer = new LabelPlacer(on, marks);
 	for (const overlay of on.overlays ?? []) placer.hold(overlay);
-	const head = new Set(asked.named);
+	const head = new Set([...asked.named, ...asked.beside]);
 	const askOf = (node: number, pinned: boolean): { node: number; text: string; ask: LabelAsk } => {
 		const text = shortName(asked.name(node));
 		return {
@@ -113,24 +125,29 @@ export function graphNames(
 			.map((p) => ({
 				node: asks[p.ask]!.node,
 				text: asks[p.ask]!.text,
+				leads: pinned,
 				x: p.left + p.width / 2,
 				y: p.top + p.height / 2,
 				width: p.width,
 				height: p.height,
 			}));
 	};
-	const first = place(asked.named, true, NODE_NAMES);
-	const edges = placeEdges(on, asked, placer);
 	const open = asked.ranked.filter((i) => !head.has(i) && asked.open(i));
-	const hubs = place(open.slice(0, HUBS), true, HUBS);
-	const rest = place(open.slice(HUBS), false, NODE_NAMES - first.length - hubs.length);
-	return { nodes: [...first, ...hubs, ...rest], edges };
+	const led = [...place(asked.named, true, NODE_NAMES), ...place(open.slice(0, HUBS), true, HUBS)];
+	marks.forEach(({ x, y, radius }, i) => {
+		if (radius * 2 >= ICON_FROM || asked.named.includes(i))
+			placer.hold({ left: x - radius, top: y - radius, width: radius * 2, height: radius * 2 });
+	});
+	const beside = place(asked.beside, true, NODE_NAMES - led.length);
+	const edges = placeEdges(on, asked, placer);
+	const rest = place(open.slice(HUBS), false, NODE_NAMES - led.length - beside.length);
+	return { nodes: [...led, ...beside, ...rest], edges };
 }
 
 function placeEdges(on: GraphOnCanvas, asked: NamesAsked, placer: LabelPlacer): EdgeName[] {
 	const place = (edges: readonly number[], pinned: boolean, budget: number): EdgeName[] => {
-		const asks = edges.flatMap((edge): (EdgeName & { ask: LabelAsk })[] => {
-			const text = asked.relation(edge);
+		const asks = edges.flatMap((edge): (Omit<EdgeName, 'x' | 'y'> & { ask: LabelAsk })[] => {
+			const text = shortName(asked.relation(edge));
 			if (text === '') return [];
 			const [a, b] = [on.edges[edge * 2]!, on.edges[edge * 2 + 1]!];
 			const [ax, ay, bx, by] = [on.x[a]!, on.y[a]!, on.x[b]!, on.y[b]!];
@@ -147,16 +164,22 @@ function placeEdges(on: GraphOnCanvas, asked: NamesAsked, placer: LabelPlacer): 
 			const [x, y] = [ax + (bx - ax) * middle, ay + (by - ay) * middle];
 			const [c, s] = [Math.abs(turn[0]), Math.abs(turn[1])];
 			const box = { width: width * c + height * s, height: width * s + height * c };
-			return [{ edge, text, x, y, turn, ask: { x, y, ...box, gap: 0, pinned } }];
+			// A lit edge is read by its name, so where something lies by its middle the name stands further along it.
+			const room = (length - ra - rb - width) / 2 - SLID_CLEAR;
+			const others =
+				pinned && room > 0
+					? SLIDES.map((by) => [x + turn[0] * room * by, y + turn[1] * room * by] as const)
+					: [];
+			return [{ edge, text, turn, ask: { x, y, ...box, gap: 0, others, pinned } }];
 		});
 		return placer
 			.place(
 				asks.map((a) => a.ask),
 				{ sides: ['centre'], budget },
 			)
-			.map(({ ask }) => {
-				const { edge, text, x, y, turn } = asks[ask]!;
-				return { edge, text, x, y, turn };
+			.map(({ ask, left, top, width, height }) => {
+				const { edge, text, turn } = asks[ask]!;
+				return { edge, text, x: left + width / 2, y: top + height / 2, turn };
 			});
 	};
 	const lit = place(asked.lit, true, EDGE_NAMES);

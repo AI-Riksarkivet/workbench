@@ -221,7 +221,7 @@
 										true,
 									)}
 									{@render pick(
-										'Kind',
+										'Type',
 										node.label,
 										node.type,
 										texts,
@@ -339,7 +339,7 @@
 									unkeyed(r.target),
 								)}
 								{@render pick(
-									'Kind',
+									'Type',
 									r.type,
 									r.kind,
 									texts,

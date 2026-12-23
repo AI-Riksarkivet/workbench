@@ -4,7 +4,7 @@
 	import { Maximize, ZoomIn, ZoomOut } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { cn } from '@ui-kit/core/utils';
-	import type { Zoomable } from './zoom.ts';
+	import type { Zoomable } from '#lib/gpu/zoom.ts';
 
 	let {
 		target,

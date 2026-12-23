@@ -2,7 +2,7 @@
 
 Driven through the real viewer app over HTTP on the demo page corpus (`scripts/seed_demo_corpus.py`), written by the
 seed's own writer into a directory catalog standing in for a lakehouse, its entities joined by one whose id carries a
-quote: an entity's clips, neighbours and co-occurrences are the rows the corpus holds; the Cypher console answers a
+quote: an entity's passages, neighbours and co-occurrences are the rows the corpus holds; the Cypher console answers a
 write, a syntax error and a query past its deadline with its ``error`` and no rows; an entity whose queries pass their
 deadline answers what it holds and says it stopped; and an id outside the writer's contract names no entity.
 """
@@ -60,14 +60,14 @@ def _entity(client: TestClient, entity_id: str) -> tuple[dict[str, list[dict[str
     return {name: table.to_pylist() for name, table in parts.items()}, parts, dict(response.headers)
 
 
-def test_an_entity_answers_the_clips_neighbours_and_cooccurrences_the_corpus_holds(client: TestClient) -> None:
+def test_an_entity_answers_the_passages_neighbours_and_cooccurrences_the_corpus_holds(client: TestClient) -> None:
     rows, _, headers = _entity(client, f"Entity:{PROTOKOLL}")
 
     assert rows == {
         "entity": [{"entity_id": f"Entity:{PROTOKOLL}", "name": "Protokoll", "entity_type": "CONCEPT", "mention_count": 3}],
-        "clips": [
+        "passages": [
             {
-                "chunk_id": "Chunk:a7419c0b2d5e8f31:0",
+                "passage_id": "Chunk:a7419c0b2d5e8f31:0",
                 "doc_id": "a7419c0b2d5e8f31",
                 "title": "Sjöfartshandlingar 1701",
                 "start": 0.0,
@@ -75,7 +75,7 @@ def test_an_entity_answers_the_clips_neighbours_and_cooccurrences_the_corpus_hol
                 "text": "Protokoll rörande sjöfart och tullens uppbörd i hamnen under sommaren.",
             },
             {
-                "chunk_id": "Chunk:b2c8e5417d90a6f4:1",
+                "passage_id": "Chunk:b2c8e5417d90a6f4:1",
                 "doc_id": "b2c8e5417d90a6f4",
                 "title": "Domboksregister 1688",
                 "start": 0.0,
@@ -83,7 +83,7 @@ def test_an_entity_answers_the_clips_neighbours_and_cooccurrences_the_corpus_hol
                 "text": "Protokoll från tinget: nämnden avkunnade dom i tvist om fiskevatten.",
             },
             {
-                "chunk_id": "Chunk:fe00cd746463ad2c:0",
+                "passage_id": "Chunk:fe00cd746463ad2c:0",
                 "doc_id": "fe00cd746463ad2c",
                 "title": "Landskapshandlingar 1663",
                 "start": 0.0,
@@ -92,8 +92,22 @@ def test_an_entity_answers_the_clips_neighbours_and_cooccurrences_the_corpus_hol
             },
         ],
         "neighbors": [
-            {"entity_id": "Entity:6ecf940b79c8c44a", "name": "Sjöfart", "entity_type": "CONCEPT", "description": "records", "direction": "out"},
-            {"entity_id": "Entity:2c502610f5160dd8", "name": "Arkivet", "entity_type": "ORG", "description": "keeps", "direction": "in"},
+            {
+                "entity_id": "Entity:6ecf940b79c8c44a",
+                "name": "Sjöfart",
+                "entity_type": "CONCEPT",
+                "relation": "RELATIONSHIP",
+                "description": "records",
+                "direction": "out",
+            },
+            {
+                "entity_id": "Entity:2c502610f5160dd8",
+                "name": "Arkivet",
+                "entity_type": "ORG",
+                "relation": "RELATIONSHIP",
+                "description": "keeps",
+                "direction": "in",
+            },
         ],
         # Each shares one page with it: ties are listed by id.
         "cooccur": [
@@ -142,4 +156,4 @@ def test_an_id_that_would_end_a_quoted_literal_names_the_one_entity_that_holds_i
     none, _, _ = _entity(client, f"Entity:{QUOTED}'")
 
     assert [e["name"] for e in held["entity"]] == ["Citat"]
-    assert none == {"entity": [], "clips": [], "neighbors": [], "cooccur": []}
+    assert none == {"entity": [], "passages": [], "neighbors": [], "cooccur": []}

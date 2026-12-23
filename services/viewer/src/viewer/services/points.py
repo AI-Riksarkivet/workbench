@@ -5,8 +5,8 @@ per-point keys from ``declared.identity``, the categorical colour channels from
 ``declared.search.filterable`` (those that exist on the space's table), and the
 per-doc labels (``docFiles`` metadata) from the first ``declared.display.title``
 field present on the table. Pure data path (no HTTP): a chunk's rows of the
-projected columns encoded as one Apache Arrow IPC stream (float16 coords + int keys
-+ a few ``DICTIONARY<int32, utf8>`` colour columns, each dictionary the chunk's own),
+projected columns encoded as one Apache Arrow IPC stream (float16 coords, the keys
+and a few ``DICTIONARY<int32, utf8>`` colour columns, each dictionary the chunk's own),
 with what the manifest lists of it (:class:`PointsChunk`). :mod:`viewer.api.v1.endpoints.atlas`
 wires this to the ``/api/atlas`` routes and keeps each chunk by its id.
 """
@@ -162,8 +162,8 @@ def points_plan(declared: Declared, space: AtlasSpace, schema: pa.Schema) -> Poi
 def encode_points(plan: PointsPlan, schema: pa.Schema, read: pa.Table, *, carried: Mapping[str, pa.Array] | None = None, **metadata: str) -> PointsChunk:
     """Rows (``read``: the plan's columns and ``_rowid``) as the points the map draws: those with a position, float16
     coordinates (about 3 significant digits, sub-pixel on a 2,000 px scatter, half the bytes on the wire and in the GPU's
-    vertex buffer), integer keys, the stable ``_rowid`` as ``rowid``, and the doc key and each channel as
-    ``DICTIONARY<int32, utf8>`` of the chunk's own values, with ``docFiles`` in the metadata aligned with the ``doc``
+    vertex buffer), the stable ``_rowid`` as ``rowid``, a key of integers as int32, and the doc key, a key of texts and
+    each channel as ``DICTIONARY<int32, utf8>`` of the chunk's own values, with ``docFiles`` in the metadata aligned with the ``doc``
     dictionary. ``carried`` columns (one value per row of ``read``) travel beside them, kept for the same points.
 
     The metadata says the box the points lie in as drawn (``min_x``, ``min_y``, ``max_x``, ``max_y``: the float16 values'

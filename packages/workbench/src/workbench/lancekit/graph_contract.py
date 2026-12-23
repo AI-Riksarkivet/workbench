@@ -1,9 +1,9 @@
 """The published stamp's knowledge graph, read into a graph binding: the one place its tables' names are known.
 
 A pipeline outside this repository writes a knowledge graph as four tables of one prefix (``kg_entities``, ``kg_chunks``,
-``kg_mentions``, ``kg_relationships``) and stamps its dataset ``capabilities.graph = "<prefix>entities"``, with the column a
-clip is titled by in ``graph_presets.clip_title_column``. A stamp is written on tables the workbench may never rewrite, so
-that form is read for as long as it is published. It is read once, where a dataset's description is loaded
+``kg_mentions``, ``kg_relationships``) and stamps its dataset ``capabilities.graph = "<prefix>entities"``, with the column
+its passages are titled by in ``graph_presets.clip_title_column``. A stamp is written on tables the workbench may never
+rewrite, so that form is read for as long as it is published. It is read once, where a dataset's description is loaded
 (`workbench.lancekit.registry`), into the binding a description may also state outright (`GraphBinding`), and everything
 past that point reads the binding alone. A stamp that states both means the binding.
 """
@@ -27,11 +27,11 @@ CHUNKS: Final = "chunks"
 MENTIONS: Final = "mentions"
 RELATIONSHIPS: Final = "relationships"
 
-#: The capability that names the entities table, and the extra field that names a clip's title.
+#: The capability that names the entities table, and the extra field that names a passage's title.
 _CAPABILITY: Final = "graph"
 _PRESETS: Final = "graph_presets"
 _CLIP_TITLE: Final = "clip_title_column"
-#: The path a person's answers named the clips' title by, beside the entities table.
+#: The path a person's answers named the passages' title by, beside the entities table.
 _CLIP_TITLE_ANSWER: Final = "graph.clip_title"
 
 #: The columns each of the four tables is written with, and what each holds.
@@ -46,7 +46,7 @@ SHAPES: Final[dict[str, dict[str, ValueKind]]] = {
 def contract_graph(entities: str, tables: Mapping[str, TableInfo], clip_title: str | None = None) -> GraphBinding | None:
     """The graph the contract names by its ``entities`` table, or ``None`` for a table not named as one. Its keys and
     endpoints are stated whatever the tables hold, so one they lack is refused by name; what a writer may leave out (a
-    relationship's kind, the clips' title) is stated only where its table holds it."""
+    relationship's kind, the passages' title) is stated only where its table holds it."""
     prefix = entities.removesuffix(ENTITIES)
     if prefix == entities:
         return None

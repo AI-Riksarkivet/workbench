@@ -559,6 +559,11 @@ test('a failed search, a refused one, a dataset with nothing and a missing datas
 		'Search failed: the search index could not be read',
 	);
 	await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+	// A search that finds nothing names another way of searching this dataset, which has words and no vectors.
+	await searchFor(page, 'xylograph');
+	await expect(page.locator('[data-dock-panel="results"]')).toContainText(
+		/No hits\s*Try a fuzzy match style under More, Settings\./,
+	);
 
 	// A filter with a mistake in it is refused however often it is asked.
 	await searchFor(page, 'harbour');

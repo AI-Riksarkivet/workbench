@@ -9,7 +9,7 @@ interface Kept {
 	id: string;
 	panel: HTMLElement;
 	scrolled: { path: number[]; top: number; left: number }[];
-	focus: number[] | null;
+	focus: { path: number[]; seen: boolean } | null;
 }
 
 const PANEL = '[data-dock-panel]';
@@ -36,7 +36,10 @@ export function keepPlaces(frame: HTMLElement): () => void {
 			scrolled: [panel, ...panel.querySelectorAll('*')]
 				.filter((el) => el.scrollTop !== 0 || el.scrollLeft !== 0)
 				.map((el) => ({ path: pathOf(panel, el), top: el.scrollTop, left: el.scrollLeft })),
-			focus: focused !== null && panel.contains(focused) ? pathOf(panel, focused) : null,
+			focus:
+				focused !== null && panel.contains(focused)
+					? { path: pathOf(panel, focused), seen: focused.matches(':focus-visible') }
+					: null,
 		};
 	});
 	return () => {
@@ -45,9 +48,9 @@ export function keepPlaces(frame: HTMLElement): () => void {
 			const again = frame.querySelector<HTMLElement>(`[data-dock-panel="${id}"]`);
 			if (again === null) continue;
 			for (const { path, top, left } of scrolled) at(again, path)?.scrollTo({ top, left });
-			const focused = focus === null ? undefined : at(again, focus);
-			if (focused instanceof HTMLElement) {
-				focused.focus({ preventScroll: true });
+			const focused = focus === null ? undefined : at(again, focus.path);
+			if (focus !== null && focused instanceof HTMLElement) {
+				focused.focus({ preventScroll: true, focusVisible: focus.seen });
 				// The panel is narrower or wider than it was, so its lines may have wrapped anew.
 				focused.scrollIntoView({ block: 'nearest' });
 			}

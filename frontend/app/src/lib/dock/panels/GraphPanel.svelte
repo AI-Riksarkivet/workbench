@@ -2,7 +2,7 @@
 	/**
 	 * The dataset's knowledge graph as a dock panel: an entity search, Cypher presets and a console drive a
 	 * result area with three views, the graph (a d3-force layout drawn by the WebGPU `<GpuGraph>`), a table
-	 * and JSON. Picking a node opens its panel: properties, the clips that mention it (each opens in the
+	 * and JSON. Picking a node opens its panel: properties, the passages that mention it (each opens in the
 	 * Player panel at that moment) and the related and co-occurring entities. The graph grows and narrows by the reader's steps
 	 * (`#lib/graph/GraphCanvas.svelte`): a node expanded in place, a node's neighbours alone, the paths between two.
 	 * Picking an entity also lists the rows that mention it in the Results panel, which the Atlas lights up
@@ -14,29 +14,32 @@
 	 */
 	import { observeSize } from '#lib/element-size.ts';
 	import { untrack } from 'svelte';
-	import { Braces, House, Network, Table as TableIcon, X } from '@lucide/svelte';
+	import { Braces, House, Network, Table as TableIcon } from '@lucide/svelte';
 	import FitItem from '#lib/dock/FitItem.svelte';
 	import FitTip from '#lib/dock/FitTip.svelte';
 	import { FitState } from '#lib/dock/fit.svelte.ts';
 	import { Button } from '@ui-kit/core';
+	import { Chip, ChipButton } from '@ui-kit/core/chip';
 	import { Input } from '@ui-kit/core/input';
 	import { Select, type SelectOption } from '@ui-kit/core/select';
 	import { Textarea } from '@ui-kit/core/textarea';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { graphStatus } from '#lib/api/graph.api.ts';
+	import { shapeOf } from '#lib/graph/force-layout.ts';
 	import GraphActs from '#lib/graph/GraphActs.svelte';
+	import GraphAside from '#lib/graph/GraphAside.svelte';
 	import GraphCanvas from '#lib/graph/GraphCanvas.svelte';
 	import GraphHistory from '#lib/graph/GraphHistory.svelte';
+	import GraphNeighbours from '#lib/graph/GraphNeighbours.svelte';
 	import GraphPaths from '#lib/graph/GraphPaths.svelte';
 	import GraphLegend from '#lib/graph/GraphLegend.svelte';
 	import GraphBreadcrumb from '#lib/graph/graph-breadcrumb.svelte';
-	import { relationName } from '#lib/graph/graph-look.ts';
 	import { drawnLabels, questionsOf } from '#lib/graph/graph-questions.ts';
+	import { relationName, told } from '#lib/graph/graph-words.ts';
 	import { typeCounts, typeLook, typeSlots } from '#lib/graph/type-icons.ts';
 	import { graphExplorer as g } from '#lib/graph/graph-explorer.svelte.ts';
 	import { ATLAS_PALETTE } from '#lib/atlas/atlas-colors.ts';
 	import { CATEGORICAL, hexToRgb, type Rgb } from '#lib/gpu/categorical.ts';
-	import { themeBackground } from '#lib/gpu/css-color.ts';
 	import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
 	import { activeView } from '@workbench/explorer-api/descriptor';
 	import ReadFailure from '#lib/dock/ReadFailure.svelte';
@@ -53,8 +56,6 @@
 	/** How far the toolbar gave way: the More menu draws the views it folded. */
 	const fit = new FitState();
 
-	/** The canvas clears to the page's own `--background`, read again when the theme changes. */
-	const canvasBackground = $derived((void appearance.resolved, themeBackground()));
 	const slots = $derived(typeSlots(g.steps.types));
 	/** A type's colour: its own slot of the categorical order, or the grey of a type past them. */
 	const colourOf = (type: string): Rgb => {
@@ -70,7 +71,7 @@
 	const graph = activeView().graph;
 	const labels = drawnLabels(graph);
 	const QUESTIONS = questionsOf(graph);
-	/** Whether its nodes are found in passages of the documents, which are what a node's clips and mentions are. */
+	/** Whether its nodes are found in passages of the documents, which are what a node's mentions are. */
 	const located = graph?.nodes.some((node) => node.passage !== null) ?? false;
 	const PRESETS: SelectOption[] = QUESTIONS.map(({ label, query }) => ({ label, value: query }));
 
@@ -141,7 +142,11 @@
 	const weights = $derived(
 		Float64Array.from(g.steps.laid.edgeRow, (e) => g.steps.shown.edges.weight[e] ?? 1),
 	);
-	const legend = $derived(
+	/** An edge weighs as many relationships as run from its one entity to its other. */
+	const weighed = (weight: number): string =>
+		weight > 1 ? `${counted(weight, 'relationship')} between them` : '';
+	const relationships = $derived(weights.reduce((sum, weight) => sum + weight, 0));
+	const types = $derived(
 		typeCounts(g.steps.shown.nodes.type).map(([type, count]) => {
 			const { r, g: green, b } = colourOf(type);
 			const { name, icon } = typeLook(type);
@@ -154,14 +159,11 @@
 			: Uint8Array.from(g.steps.shown.nodes.type, (type) => (type === g.isolated ? 1 : 0)),
 	);
 
-	// What a graph is laid out for: the canvas's own shape, less the foot its legend and controls stand on, read when it is
-	// asked so a detail just opened beside it counts.
+	// What a graph is laid out for: the canvas's own shape, read when it is asked so a detail just opened beside it counts.
 	let canvasBox = $state<HTMLElement | null>(null);
 	$effect(() => {
 		g.steps.measure = () =>
-			canvasBox && canvasBox.clientHeight > 0
-				? canvasBox.clientWidth / Math.max(1, canvasBox.clientHeight - 44)
-				: undefined;
+			canvasBox ? shapeOf(canvasBox.clientWidth, canvasBox.clientHeight) : undefined;
 	});
 
 	let gw = $state(0);
@@ -171,9 +173,23 @@
 	let gpuReason = $state<string | null | undefined>(undefined);
 	void gpuUnsupportedReason().then((reason) => (gpuReason = reason));
 
-	/** Whether a clip has a moment to show: a page corpus's clips have none. */
+	/** The entities the one open relates to, each in its type's look, with what the relationships between the two say. */
+	const related = $derived(
+		(g.detail?.neighbors ?? []).map((nb) => {
+			const { r, g: green, b } = colourOf(nb.entity_type);
+			return {
+				id: nb.entity_id,
+				name: nb.name,
+				out: nb.direction === 'out',
+				...told(nb.relation, nb.description),
+				icon: typeLook(nb.entity_type).icon,
+				color: `rgb(${r} ${green} ${b})`,
+			};
+		}),
+	);
+
+	/** Whether a passage has a moment to show: a page corpus's have none. */
 	const timed = activeView().hasTime;
-	const passages = timed ? 'Clips' : 'Passages';
 
 	const fmtTime = (s: number): string => {
 		const m = Math.floor(s / 60);
@@ -211,7 +227,7 @@
 		'Right-click a node for the rest: its neighbours alone, or the paths from it to another. A path’s nodes are numbered in order.',
 		'Undo takes back a step on the graph, and every act has a key while the graph has the focus: the sheet below lists them.',
 		'Search a node by its name, or pick one related to the node open, to centre the graph on it.',
-		'Drag to pan, scroll to zoom.',
+		'Drag a node to where you want it: those that relate to it alone come along. Drag beside one to move the whole graph, and scroll to zoom.',
 		'One name can be several nodes: read what each is found in to tell them apart.',
 		'Cypher presets and the console answer precise questions, in the Table and JSON views.',
 	];
@@ -233,7 +249,7 @@
 		}
 		if (!status.current?.built || g.steps.shown.nodes.length === 0) return { shown: null, cut };
 		return {
-			shown: `${counted(g.steps.shown.nodes.length, 'entity', 'entities')} and ${counted(g.steps.laid.edges.length / 2, 'relationship')}`,
+			shown: `${counted(g.steps.shown.nodes.length, 'entity', 'entities')} and ${counted(relationships, 'relationship')}`,
 			cut,
 			ms: g.readMs,
 		};
@@ -351,6 +367,13 @@
 	<FitItem id="graph-views" steps="icon:1,more:4">{@render views()}</FitItem>
 {/snippet}
 
+<!-- That a list of the entity's detail is not all there is. -->
+{#snippet andMore(more: number)}
+	{#if more > 0}<p class="text-muted-foreground mt-1 text-xs">
+			and {more.toLocaleString()} more
+		</p>{/if}
+{/snippet}
+
 {#snippet more()}
 	{#if fit.stage('graph-views') >= 2}<div class="px-1 py-1">{@render views()}</div>{/if}
 	<Select
@@ -373,7 +396,7 @@
 {/snippet}
 
 <PanelFrame {fit} name="Graph" {scope} {modes} {more} {footer}>
-	<div class="flex min-h-full">
+	<div class="flex h-full">
 		<!-- The container a width query measures (the panel's own width, not the window's); the row inside it
 	     lays the entity's detail below the graph when narrow and beside it when wide. -->
 		<div class="@container flex min-w-0 flex-1">
@@ -466,16 +489,24 @@
 											{icons}
 											{relations}
 											{weights}
+											{weighed}
 											{nodeRgb}
 											{shown}
 											width={gw}
 											height={gh}
-											background={canvasBackground}
 											selected={g.selectedId}
 											onselect={(id) => g.pick(id)}
 											onaround={(id) => void g.selectEntity(id, { around: true })}
 											onrows={(ids, what) => g.listRows(ids, what)}
-										/>
+										>
+											{#snippet legend()}
+												<GraphLegend
+													entries={types}
+													isolated={g.isolated}
+													onisolate={(type) => (g.isolated = type)}
+												/>
+											{/snippet}
+										</GraphCanvas>
 									{:else}
 										<div
 											class="text-muted-foreground grid h-full place-items-center text-sm"
@@ -483,13 +514,6 @@
 										>
 											{g.loading || gpuReason === undefined ? 'Reading the graph…' : 'No entities.'}
 										</div>
-									{/if}
-									{#if gpuReason === null && g.steps.shown.nodes.length > 0}
-										<GraphLegend
-											entries={legend}
-											isolated={g.isolated}
-											onisolate={(type) => (g.isolated = type)}
-										/>
 									{/if}
 								</div>
 							{:else if g.view === 'table'}
@@ -568,99 +592,62 @@
 					<GraphPaths steps={g.steps} onfollow={(index) => g.followPath(index)} />
 				{:else if g.detailOpen && g.detail?.entity}
 					{@const e = g.detail.entity}
-					<!-- Beside the graph it takes the graph's height and scrolls, and never lends its own: a long list of
-					     neighbours made the canvas taller than the panel, its legend and controls below the fold. -->
-					<aside
-						aria-labelledby="graph-entity-heading"
-						class="border-border bg-card max-h-[45%] w-full shrink-0 overflow-auto border-t p-3 @2xl:max-h-none @2xl:[contain:size] @2xl:w-80 @2xl:border-t-0 @2xl:border-l"
-					>
-						<div class="flex items-start justify-between gap-2">
-							<h2 id="graph-entity-heading" class="text-foreground text-sm break-words">
-								{e.name}
-							</h2>
-							<Button
-								variant="ghost"
-								size="icon-xs"
-								aria-label="Close {e.name}"
-								title="Close"
-								onclick={() => (g.detailOpen = false)}
-							>
-								<X />
-							</Button>
-						</div>
-						<div class="text-muted-foreground mt-1 flex flex-wrap gap-1 text-xs">
-							<span class="bg-secondary rounded-full px-2 py-0.5"
-								>{typeLook(e.entity_type).name}</span
-							>
-							{#if located}<span class="bg-secondary rounded-full px-2 py-0.5"
-									>{counted(e.mention_count, 'mention')}</span
-								>{/if}
+					<GraphAside title={e.name} onclose={() => (g.detailOpen = false)}>
+						<div class="mt-1 flex flex-wrap gap-1">
+							<Chip label={typeLook(e.entity_type).name} />
+							{#if located}<Chip label={counted(e.mention_count, 'mention')} />{/if}
 						</div>
 						{#if g.selectedId !== null}<GraphActs steps={g.steps} id={g.selectedId} />{/if}
 
-						{#if g.detail.clips.length > 0}
+						<GraphNeighbours
+							heading="Related"
+							neighbours={related}
+							more={g.detail.more.neighbors}
+							onpick={({ id }) => void g.selectEntity(id)}
+						/>
+
+						{#if g.detail.passages.length > 0}
 							<h3 class="text-muted-foreground mt-4 mb-1 text-xs">
-								{passages} ({g.detail.clips.length})
+								Passages ({(g.detail.passages.length + g.detail.more.passages).toLocaleString()})
 							</h3>
 							<ul class="flex flex-col gap-1">
-								{#each g.detail.clips as c (c.chunk_id)}
+								{#each g.detail.passages as passage (passage.passage_id)}
 									<li>
 										<button
 											type="button"
 											class="hover:bg-muted/60 focus-visible:ring-ring/50 w-full rounded-md p-1.5 text-left outline-none focus-visible:ring-3"
-											onclick={() => g.playClip(c)}
+											onclick={() => g.openPassage(passage)}
 											title="Open in the player"
 										>
 											<span class="text-foreground flex items-center gap-1 text-xs">
-												{#if timed && c.start !== null}<span class="text-primary font-mono"
-														>{fmtTime(c.start)}</span
+												{#if timed && passage.start !== null}<span class="text-primary font-mono"
+														>{fmtTime(passage.start)}</span
 													>{/if}
-												<span class="text-muted-foreground truncate">{c.title}</span>
+												<span class="text-muted-foreground truncate">{passage.title}</span>
 											</span>
-											{#if c.text}<span
+											{#if passage.text}<span
 													class="text-muted-foreground mt-0.5 line-clamp-2 block text-xs"
 												>
-													{c.text}
+													{passage.text}
 												</span>{/if}
 										</button>
 									</li>
 								{/each}
 							</ul>
-						{/if}
-
-						{#if g.detail.neighbors.length > 0}
-							<h3 class="text-muted-foreground mt-4 mb-1 text-xs">Related</h3>
-							<div class="flex flex-wrap gap-1">
-								{#each g.detail.neighbors as nb (nb.entity_id + nb.direction)}
-									<button
-										type="button"
-										class="border-border bg-secondary text-secondary-foreground hover:bg-muted/60 focus-visible:ring-ring/50 rounded-full border px-2 py-0.5 text-xs transition-colors outline-none focus-visible:ring-3"
-										title={nb.description || nb.name}
-										onclick={() => g.selectEntity(nb.entity_id)}
-									>
-										<span aria-hidden="true">{nb.direction === 'out' ? '→ ' : '← '}</span><span
-											class="sr-only">{nb.direction === 'out' ? 'to ' : 'from '}</span
-										>{nb.name}
-									</button>
-								{/each}
-							</div>
+							{@render andMore(g.detail.more.passages)}
 						{/if}
 
 						{#if g.detail.cooccur.length > 0}
 							<h3 class="text-muted-foreground mt-4 mb-1 text-xs">Co-occurs with</h3>
 							<div class="flex flex-wrap gap-1">
 								{#each g.detail.cooccur as co (co.entity_id)}
-									<button
-										type="button"
-										class="border-border bg-secondary text-secondary-foreground hover:bg-muted/60 focus-visible:ring-ring/50 rounded-full border px-2 py-0.5 text-xs transition-colors outline-none focus-visible:ring-3"
-										onclick={() => g.selectEntity(co.entity_id)}
-									>
-										{co.name} <span class="text-muted-foreground">·{co.shared}</span>
-									</button>
+									{@const label = `${co.name} · ${co.shared}`}
+									<ChipButton {label} title={label} onclick={() => g.selectEntity(co.entity_id)} />
 								{/each}
 							</div>
+							{@render andMore(g.detail.more.cooccur)}
 						{/if}
-					</aside>
+					</GraphAside>
 				{/if}
 			</div>
 		</div>

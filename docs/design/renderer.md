@@ -201,7 +201,8 @@ hand-written `GPUVertexBufferLayout`s, which I estimate at about 300 more lines 
 ```
 #lib/gpu/core/      host.ts      one adapter + device, limits, loss and restore, timestamp queries
                     surface.ts   a canvas on the device: context, size, view uniform, frame scheduler, one pass;
-                                 it follows its own window's device pixel ratio and takes its frames from that window
+                                 it follows its own window's device pixel ratio, holds the screen pixels the window lays
+                                 it out on (`device-pixel-content-box`) and takes its frames from that window
                     frame.ts     the phases every frame is timed in (§6)
                     buffers.ts   growable buffers, dirty-range writes
 #lib/gpu/draw/      quads.ts     SDF quads from a storage buffer: rect, rotated rect, circle, diamond, handle, tick
@@ -210,6 +211,9 @@ hand-written `GPUVertexBufferLayout`s, which I estimate at about 300 more lines 
                     masks.ts     R8 atlas pages, one draw
                     image.ts     mipmapped or tiled picture, external (video) variant, colour adjustments
                     draft.ts     the immediate-mode builder tools and editors draw previews with
+                    page-light.wgsl  the opacity that gives a pixel the light of what it holds (§2.10)
+#lib/gpu/           map-camera.svelte.ts  map-pointer.svelte.ts  over-canvas.ts
+                                 a flat map's camera and pointer, and what the page lays over it (the atlas, the graph)
 #lib/gpu/labels/    columns.ts   Arrow table -> typed columns, codes, kind partition
                     style.ts     the row style table
                     scene.ts     base batch + delta batch + preview; what an edit touches
@@ -586,6 +590,14 @@ no evidence either way (it has no fills); R5's pixel tests are the evidence. If 
 alpha, 4x MSAA on the pass is one field (WebGPU allows 1 or 4 samples) at 4× the colour target memory. Start without it:
 MSAA combined with coverage alpha is where Rerun's worst workaround lives.
 
+**Exactly the screen's pixels, and their light** (2026-12-22). A canvas holds as many pixels as its window lays it out
+on, whatever the window's scale (`device-pixel-content-box`, `core/surface.ts`): one drawn with fewer, or with one more
+or less (a panel's width at a scale of 1.25 is rarely whole), is stretched by the browser, and every line in it goes
+soft. A line's edge is then drawn by the light its pixels should give and not by the number the screen is sent, which
+is no measure of light: on a dark page a pixel half covered by a bright line would be a quarter as bright as a whole
+one, and a thin line at a slant a row of beads (`draw/page-light.wgsl`, the graph's lines and nodes and the atlas's
+spokes).
+
 ### 2.11 Names, the graph and the atlas's map
 
 *As built (#149).* What these two canvases write and shade, and what each is bounded by.
@@ -600,34 +612,58 @@ canvas, whatever the dataset), emptied and filled again with what is drawn when 
 Where names stand is worked out on the CPU for each camera (`placement.ts`): asked for in the order they matter, each
 takes the first side of its mark free of the names before it and of every mark, and one that finds none is not drawn,
 so no name covers another; a pinned one (the hovered and the selected node's, and their neighbours') may cover a mark.
-What the page lays over a canvas (its legend, its zoom controls) is held against every name, the pinned ones too.
+What the page lays over a canvas (its legend, its zoom controls: whatever carries `data-over-canvas`,
+`#lib/gpu/over-canvas.ts`) is held against every name, the pinned ones too.
 
-**The graph** (`#lib/graph`). One pass: the edges, their names, the nodes, their icons, their names.
+**The graph** (`#lib/graph`: `graph-layer.ts` draws it, `graph-writing.ts` says what is written where). One pass: the
+edges, their names, the nodes, their icons, their names.
 
 | What | Bound | When |
 |---|---|---|
-| node names | 160 | where they find room, the best connected first; a hovered or selected node's and its neighbours' before any |
-| relationship names | 60 | a lit edge's always, the others from 1.6 times the fit; only on an edge longer than its name |
+| node names | 160 | where they find room: a hovered or selected node's first, then the best connected ones', then its neighbours', which may stand over a small node, then the rest |
+| relationship names | 60 | a lit edge's always, further along it where something lies by its middle; the others from 1.6 times the fit, where the edge keeps half of its colour or more; only on an edge longer than its name, and never a type that says no more than that the two are related |
 | icons | 400 | in a node drawn at 15 CSS px or more |
-| arrowheads | one an edge | where the edge has two and a half arrowheads' length to show |
+| arrowheads | one an edge | where the edge has two and a half arrowheads' length to show; at rest in a graph of more than 60 edges, only from 1.6 times the fit, since a crowd of them says nothing |
 
-A node's size is its degree, an edge's width its weight. Only connected nodes are simulated; the others are packed in a
-block of small marks under them. The layout takes the shape of the canvas it opens in: the forces draw it together more
-across the short side, and what is left is spread along the long one, only ever apart. A canvas that changes shape
-afterwards keeps the layout, since nodes that move lose the reader, until they ask for a fit. The types' colours are one order of seven hues checked for contrast and colour-blind
-readers (`#lib/gpu/categorical.ts`), which the atlas's clusters share, and a type always carries its icon too. A dimmed
-node is mixed toward the page rather than faded, so no edge shows through it.
+A node's size is its degree, an edge's width its weight. An edge at rest between two nodes side by side keeps its colour
+whole, and a longer one less, the less the more of the picture the long ones would cover (`edgeShares`), so what stands
+together is read first and the lines from there to the rest after.
 
-**The steps on a graph** (`graph-steps.svelte.ts`, `GraphCanvas.svelte`). A node expanded brings its neighbours in place:
-those drawn already stay exactly where they are (`layoutAround` lays out the new ones alone, about the nodes they grow
-out of, in some sixty ticks: 46 ms for 100 around one of 120 nodes, 313 ms among 1,900), and each new one eases from its
-node to its place. The camera stays, unless a node would lie outside the canvas. A place once given is kept while its
-graph can be gone back to, so undo shows what was seen. A graph grows to 2,000 nodes at most. A path followed is lit, its
-nodes numbered in order and the rest dimmed, and is brought into view whole. A canvas has no elements for a keyboard or a
+*The layout* (`force-layout.ts`, on d3-force; settled before it is drawn) is one of groups: the nodes that relate to each
+other more than chance would have it (`graph-groups.ts`, Louvain's method) are drawn about a middle of their own and
+apart from the rest, the more so the more loops the graph has, since a chain or a tree shows its shape as it is. The
+forces only mend what is near, so they start from places where every two nodes are as far apart as the links between
+them. Only connected nodes are simulated; the others are packed in a block of small marks under them. It takes the
+shape of the canvas it opens in: the forces draw it together more across the short side, and what is left is spread
+along the long one, only ever apart. A canvas that changes shape afterwards keeps the layout, since nodes that move lose
+the reader, until they ask for a fit. Measured 2026-12-22 by the share of each node's five nearest that are of its own
+group, and by the crossings: the demo's 120 nodes and 245 edges docked, 37 → 100 % and 948 → 1,178; 120 of a corpus of
+films, 77 → 92 % and 24 → 29; 300 of it, 61 → 92 % and 223 → 80. Dagre and ELK's layered, stress and force layouts
+crossed 1.4 to 3.3 times as often as the one before on the first, and grouped less. To lay out 120 nodes takes 38 ms,
+and 1,500 nodes with 3,000 edges one second.
+
+A node dragged stays where it is put, and those that relate to it alone, in the whole graph, go with it; Alt and an arrow
+move the one the keyboard is on, and its menu offers the same. Its place is kept with the graph it was given in, and
+nothing is written. Two nodes that relate both ways have an edge for each way, on one line, and pull at each other once.
+A line the pointer rests on for 120 ms is lit, its two ends named, and what the relationships say each way stands in a
+card (`#lib/gpu/PointerCard.svelte`, the atlas's too) beside the line, never over it, wherever along it the pointer goes
+(`#lib/gpu/pointer-card.ts`); the detail of the node selected says the same of each of its neighbours, which is where a
+keyboard and a screen reader find it. The types' colours are one order of seven hues
+checked for contrast and colour-blind readers (`#lib/gpu/categorical.ts`), which the atlas's clusters share, and a type
+always carries its icon too. A dimmed node is mixed toward the page rather than faded, so no edge shows through it.
+
+**The steps on a graph** (`graph-steps.svelte.ts`, `GraphCanvas.svelte`). A node expanded brings its neighbours in
+place: those drawn already stay exactly where they are (`layoutAround` lays out the new ones alone, about the nodes they
+grow out of, in some sixty ticks: 46 ms for 100 around one of 120 nodes, 313 ms among 1,900), and each new one eases
+from its node to its place. The camera stays, unless a node would lie outside the canvas; a graph narrowed to a node is
+fitted to the few left, and whole again it stands as the reader had it. A place once given is kept while its graph can
+be gone back to, so undo shows what was seen. A graph grows to 2,000 nodes at most. A path followed is lit, its nodes
+numbered in order and the rest dimmed, and is brought into view whole. A canvas has no elements for a keyboard or a
 screen reader to reach, so over it lies a listbox of the nodes: the arrows go to the nearest node that way, the active
 option says the node, its type and how many it is joined to, and every act has a key and a place in the node's menu.
 Nothing is drawn while nothing changes, and an expansion costs a pan no more than the graph alone (the demo's 120 nodes
-and 245 edges, 2026-12-22, an NVIDIA GB10: main thread about 1.2 ms a frame at the median, GPU 0.02 ms, with it and without).
+and 245 edges, 2026-12-22, an NVIDIA GB10: main thread about 1.2 ms a frame at the median, GPU 0.02 ms, with it and
+without).
 
 **The atlas** (`#lib/atlas`). A point's size and opacity follow how many share the view (`atlas-look.ts`): 11 CSS px and
 whole for a few, 1.8 px and faint at a million, so a crowd reads darker than a scattering. The **density** under them
@@ -645,18 +681,23 @@ While an item's neighbours are listed (`crossFilter.near`) each is ringed and jo
 a half (`atlas-spokes.*`, one instance each, at most 100, under the points), the nearer the stronger, and every other
 point is dimmed to about a third of what a filter leaves, so the few joined are read against the map.
 
-**The camera** eases to a fit, a zoom step and a node or point brought into view in 220 ms (`#lib/gpu/camera-ease.ts`),
-at once under reduced motion; any gesture takes it over. A picked node's neighbourhood is laid out with that node under
-the pointer and eases from there. A canvas resized, by a pane opening beside it or a divider dragged, draws every point
-where it was and then eases to its new fit; a camera the reader moved stays, and only a point just picked that the new
-edge would hide is brought to the middle. Both canvases carry the image stage's zoom controls, their percent of the fit.
+**The camera** and the pointer are one for both canvases (`#lib/gpu/map-camera.svelte.ts`, `map-pointer.svelte.ts`). It
+eases to a fit, a zoom step and a node or point brought into view in 220 ms (`#lib/gpu/camera-ease.ts`), at once under
+reduced motion; any gesture takes it over, and a press is a drag only once it has gone 4 px. A picked node's
+neighbourhood is laid out with that node under the pointer and eases from there. A canvas resized, by a pane opening
+beside it or a divider dragged, draws every point where it was and then eases to its new fit; a camera the reader moved
+stays, and only what is picked, or the keys are on, is brought to the middle where the new edge would hide it. The
+pointer is remembered in its window, not on the canvas: a canvas that moves under a pointer at rest, or draws something
+else there, says what lies under it now. Both canvases carry the image
+stage's zoom controls, their percent of the fit.
 
 **What a frame costs** (2026-12-22, an NVIDIA GB10, 1600 × 1000 at a ratio of 1, `perf/gestures.ts`'s pan and zoom,
 median, before → after). The atlas at 1,000,000 points: GPU 0.92 → 0.84 ms (the points are smaller, the density one
 quad), the app's own work before the draw 0.1 → 0.4 ms (its names). The graph's overview, 120 nodes and 245 edges with
 65 names and 120 icons: GPU 0.02 → 0.02 ms, the app's own work 0.1 → 1.0 ms, 8.8 KB written a frame. The first frame to
-write a graph's names rasters them, 12 ms. The readout states each canvas's names, icons and memory beside their
-budgets.
+write a graph's names rasters them, 12 ms. On a screen of scale 2, four times the pixels, the graph takes the GPU 0.07 ms
+and the atlas's million points 1.13, and the main thread what it takes at 1. The readout states each canvas's names, icons
+and memory beside their budgets.
 
 ## 3. Image
 

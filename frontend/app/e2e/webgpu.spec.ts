@@ -6,6 +6,7 @@ import {
 	drawnSpanClearOf,
 	emulatePixelRatio,
 	moveToScreenOfRatio,
+	offTheScreensPixels,
 	pixelAt,
 	removeScreens,
 } from './canvas-pixels';
@@ -364,20 +365,15 @@ test('the atlas, the graph, the time strip and the picture draw at their window�
 			.not.toBeNull();
 		const dot = (await dotWidth(page, atlas))!;
 
-		// Moved to a monitor of twice the scale: every canvas draws at it (the atlas and the graph at their cap of 1.5), at
-		// the same CSS size, and the atlas's points span what they spanned.
+		// Moved to a monitor of twice the scale: every canvas draws at it, at the same CSS size, and the atlas's points span
+		// what they spanned.
 		screens.push(await moveToScreenOfRatio(page, 2, size));
 		await expect.poll(() => page.evaluate(() => window.devicePixelRatio)).toBe(2);
-		await expect
-			.poll(() => backingRatio(atlas), { message: 'the atlas at 1.5' })
-			.toBeCloseTo(1.5, 2);
-		await expect
-			.poll(() => backingRatio(graph), { message: 'the graph at 1.5' })
-			.toBeCloseTo(1.5, 2);
-		await expect
-			.poll(() => backingRatio(stripCanvas), { message: 'the time strip at 2' })
-			.toBeCloseTo(2, 2);
-		await expect.poll(() => backingRatio(stage), { message: 'the picture at 2' }).toBeCloseTo(2, 2);
+		const canvases = { atlas, graph, 'time strip': stripCanvas, picture: stage };
+		for (const [name, canvas] of Object.entries(canvases))
+			await expect
+				.poll(() => backingRatio(canvas), { message: `the ${name} at 2` })
+				.toBeCloseTo(2, 2);
 		// The window arrives at its old size in device pixels, half as wide here, and is then given its own again.
 		await expect
 			.poll(() => atlas.boundingBox(), { message: 'the atlas at the size it had' })
@@ -392,6 +388,21 @@ test('the atlas, the graph, the time strip and the picture draw at their window�
 				message: `how far a dot's CSS width moved from its ${dot} px at a ratio of 1`,
 			})
 			.toBeLessThanOrEqual(1);
+
+		// At a scale between whole ones a canvas seldom begins and ends on the screen's own pixels, and the window lays it out
+		// on whole ones: it holds exactly those, or the browser stretches it and every line and name in it is soft.
+		screens.push(await moveToScreenOfRatio(page, 1.25, size));
+		await expect.poll(() => page.evaluate(() => window.devicePixelRatio)).toBe(1.25);
+		for (const [name, canvas] of Object.entries(canvases)) {
+			await expect
+				.poll(() => backingRatio(canvas), { message: `the ${name} at 1.25` })
+				.toBeCloseTo(1.25, 2);
+			await expect
+				.poll(() => offTheScreensPixels(canvas), {
+					message: `how far off the screen's pixels the ${name} is`,
+				})
+				.toEqual([0, 0]);
+		}
 	} finally {
 		await removeScreens(page, screens);
 		await own.close();
@@ -1308,6 +1319,102 @@ test('a maximized atlas fills its panel until a point or a selection opens a pan
 	expect((await atlasStats(page))!.camera.scale).toBeCloseTo(scale, 6);
 });
 
+test('an atlas on its way to the item a link opened goes on to it when its panel changes size meanwhile', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Grace'));
+	await page.clock.install();
+	let release = () => {};
+	const held = new Promise<void>((done) => (release = done));
+	await page.route('**/api/atlas/points/**', async (route) => {
+		await held;
+		await route.continue();
+	});
+	await page.goto(
+		'/datasets/lake~acme%24letters?panel=results&panel=atlas&row=letter-001&row=1&t=3',
+	);
+	const canvas = page.getByTestId('atlas-canvas');
+	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	await expect(page.getByRole('region', { name: 'Player' })).toBeVisible();
+	await expect.poll(async () => (await atlasStats(page))?.pointsDrawn).toBe(0);
+	const { camera: fitted } = (await atlasStats(page))!;
+
+	// The item's point arrives with the page's clock stopped, which then runs until the map has left for it.
+	await page.clock.pauseAt(Date.now() + 1000);
+	release();
+	const gone = async () => {
+		const { x, y } = (await atlasStats(page))!.camera;
+		return Math.hypot(x - fitted.x, y - fitted.y) * fitted.scale;
+	};
+	await expect(async () => {
+		await page.clock.runFor(20);
+		expect(await gone()).toBeGreaterThan(5);
+	}).toPass();
+	const { width } = (await canvas.boundingBox())!;
+	await page.setViewportSize({ width: 1000, height: 720 });
+	await expect.poll(async () => (await canvas.boundingBox())!.width).toBeLessThan(width - 32);
+	await page.clock.resume();
+	await expect
+		.poll(async () => {
+			const [box, { marker }] = [(await canvas.boundingBox())!, (await atlasStats(page))!];
+			if (!marker) return Infinity;
+			return Math.hypot(marker[0] - box.width / 2, marker[1] - box.height / 2);
+		})
+		.toBeLessThan(1.5);
+});
+
+test('the atlas of a plain table writes no name behind its legend, and a point’s card stays on the map', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Ada'));
+	await page.goto('/datasets/archive~field%24survey?av=embedding&ac=site&al=note&max=atlas');
+	const canvas = page.getByTestId('atlas-canvas');
+	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	const names = async () => (await atlasStats(page))?.names;
+	await expect.poll(names).toContain('Uppsala');
+	const map = (await canvas.boundingBox())!;
+	/** Drag the map until the row of Uppsala, alone in its place, is drawn at (x, y) on the page. */
+	const bring = async (x: number, y: number): Promise<void> => {
+		const uppsala = async () => {
+			const { camera } = (await atlasStats(page))!;
+			return [
+				map.x + map.width / 2 + (0.9 - camera.x) * camera.scale,
+				map.y + map.height / 2 + (0.2 - camera.y) * camera.scale,
+			] as const;
+		};
+		const [left, top] = await uppsala();
+		// From a corner the legend does not lie over.
+		const [acrossFrom, downFrom] = [map.x + 40, map.y + map.height - 40];
+		await page.mouse.move(acrossFrom, downFrom);
+		await page.keyboard.down('Shift');
+		await page.mouse.down();
+		await page.mouse.move(acrossFrom + x - left, downFrom + y - top, { steps: 6 });
+		await page.mouse.up();
+		await page.keyboard.up('Shift');
+		await expect
+			.poll(async () => {
+				const [left, top] = await uppsala();
+				return Math.hypot(left - x, top - y);
+			})
+			.toBeLessThan(2);
+	};
+
+	const legend = (await page.getByRole('region', { name: 'Legend' }).boundingBox())!;
+	await bring(legend.x + legend.width / 2, legend.y + legend.height / 2);
+	await expect.poll(names).not.toContain('Uppsala');
+
+	await bring(map.x + map.width - 30, map.y + map.height - 80);
+	await expect.poll(names).toContain('Uppsala');
+	await page.mouse.move(map.x + map.width - 31, map.y + map.height - 80);
+	const card = page.getByTestId('atlas-card');
+	await expect(card).toContainText('letters from the governor');
+	const on = (await card.boundingBox())!;
+	expect(on.x + on.width).toBeLessThanOrEqual(map.x + map.width);
+	expect(on.y + on.height).toBeLessThanOrEqual(map.y + map.height);
+});
+
 test('while an item’s neighbours are listed the atlas rings them, joins them to it and dims every other point, and is as it was once the tab is left', async ({
 	page,
 	context,
@@ -1359,7 +1466,7 @@ test('the graph writes its entities’ names, draws their icons and an arrow a r
 }) => {
 	await signIn(context, person('Barbara'));
 	await page.goto('/datasets/lake~acme%24letters?max=graph');
-	await expect(shown(page, 'Graph')).toHaveText('6 entities and 4 relationships');
+	await expect(shown(page, 'Graph')).toHaveText('6 entities and 6 relationships');
 	await expect
 		.poll(async () => (await graphDrawn(page))?.names.toSorted())
 		.toEqual(['Soundings', 'The fleet', 'The harbour', 'The harbour master', 'The harvest']);
@@ -1370,9 +1477,10 @@ test('the graph writes its entities’ names, draws their icons and an arrow a r
 	await zoom.getByRole('button', { name: 'Zoom in' }).click();
 	await expect(zoom.getByTestId('zoom-level')).toHaveText('150%');
 	await zoom.getByRole('button', { name: 'Zoom in' }).click();
+	// The fourth, to the harvest, runs out of view at the top.
 	await expect
 		.poll(async () => (await graphDrawn(page))?.relations.toSorted())
-		.toEqual(['came into', 'counted by', 'taken along', 'works at']);
+		.toEqual(['came into', 'taken along', 'works at']);
 	await zoom.getByRole('button', { name: 'Fit to view' }).click();
 	await expect.poll(async () => (await graphDrawn(page))?.relations).toEqual([]);
 	await expect(zoom.getByTestId('zoom-level')).toHaveText('100%');
@@ -1402,14 +1510,20 @@ test('pointing at an entity lights its neighbours and dims the rest, and a selec
 	await page.mouse.click(box.x + x, box.y + y);
 	await expect(page.getByRole('complementary', { name: 'The fleet' })).toBeVisible();
 	await page.mouse.move(box.x + 2, box.y + 2);
+	// Selected where it is: nothing is laid out again, and its own name comes first, its neighbour's drawn too.
 	await expect
 		.poll(async () => {
 			const drawn = await graphDrawn(page);
-			return drawn && { nodes: drawn.nodes, names: drawn.names, dimmed: drawn.dimmed };
+			return (
+				drawn && {
+					nodes: drawn.nodes,
+					dimmed: drawn.dimmed,
+					first: drawn.names[0],
+					neighbour: drawn.names.includes('The harbour'),
+				}
+			);
 		})
-		.toMatchObject({ nodes: 6, dimmed: 0 });
-	// Selected where it is: nothing is laid out again, and its own names come first.
-	expect((await graphDrawn(page))!.names.slice(0, 2)).toEqual(['The fleet', 'The harbour']);
+		.toEqual({ nodes: 6, dimmed: 0, first: 'The fleet', neighbour: true });
 });
 
 test('the graph’s legend counts the types it draws, and pressing one shows it alone until it is pressed again', async ({
@@ -1426,7 +1540,7 @@ test('the graph’s legend counts the types it draws, and pressing one shows it 
 		/^\s*Organisation\s*1$/,
 		/^\s*Person\s*1$/,
 	]);
-	await expect(shown(page, 'Graph')).toHaveText('6 entities and 4 relationships');
+	await expect(shown(page, 'Graph')).toHaveText('6 entities and 6 relationships');
 	await expect.poll(async () => (await graphDrawn(page))?.dimmed).toBe(0);
 
 	const events = legend.getByRole('button', { name: 'Show only Event, 2' });
@@ -1744,7 +1858,8 @@ test('the atlas, the graph and a recording’s time strip draw on one device, wh
 	expect(await created()).toBe(1);
 
 	// Popped out into a window of its own it draws there, on the page's device, and closing the window brings it back
-	// to the dock, where it draws again.
+	// to the dock, where it draws again. Playwright never answers a popup's own stylesheets while a route is set.
+	await page.unrouteAll();
 	const opened = page.waitForEvent('popup');
 	await page.getByRole('button', { name: 'Pop out Graph' }).click();
 	const window = await opened;

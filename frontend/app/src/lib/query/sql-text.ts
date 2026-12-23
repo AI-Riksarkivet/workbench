@@ -46,39 +46,44 @@ const isKey = (column: QueryColumn): boolean =>
 	answerable(column) && /^(large_)?string$|^string_view$|^u?int\d+$/.test(column.arrow_type);
 
 /**
- * The first column two tables both have, of one type, and the table it is most likely the key of: the one named after it
- * (`doc_id`, `documents`), else the smallest. A key both tables repeat would pair their rows many times over.
+ * The first column `of` has in common with another of `tables`, of one type, and the table it is most likely the key of:
+ * the one named after it (`doc_id`, `documents`), else the smallest. A key both tables repeat would pair their rows many
+ * times over.
  */
 function sharedKey(
+	of: QueryTable,
 	tables: readonly QueryTable[],
-): { of: QueryTable; to: QueryTable; key: QueryColumn } | null {
-	for (const of of tables)
-		for (const key of of.columns.filter(isKey)) {
-			const stem = key.name.replace(/_?id$/i, '').toLowerCase();
-			const named = (table: QueryTable): number =>
-				stem !== '' && table.name.toLowerCase().startsWith(stem) ? 0 : 1;
-			const [to] = tables
-				.filter(
-					(table) =>
-						table !== of &&
-						table.row_count <= of.row_count &&
-						table.columns.some((c) => c.name === key.name && c.arrow_type === key.arrow_type),
-				)
-				.sort((a, b) => named(a) - named(b) || a.row_count - b.row_count);
-			if (to !== undefined) return { of, to, key };
-		}
+): { to: QueryTable; key: QueryColumn } | null {
+	for (const key of of.columns.filter(isKey)) {
+		const stem = key.name.replace(/_?id$/i, '').toLowerCase();
+		const named = (table: QueryTable): number =>
+			stem !== '' && table.name.toLowerCase().startsWith(stem) ? 0 : 1;
+		const [to] = tables
+			.filter(
+				(table) =>
+					table !== of &&
+					table.row_count <= of.row_count &&
+					table.columns.some((c) => c.name === key.name && c.arrow_type === key.arrow_type),
+			)
+			.sort((a, b) => named(a) - named(b) || a.row_count - b.row_count);
+		if (to !== undefined) return { to, key };
+	}
 	return null;
 }
 
 /**
  * Statements made of `tables`' own names, each of which runs as it stands: the first is what the editor starts with.
- * The largest table is what the rest are about. Rows are counted by a column another table names too, where there is one,
- * and the two joined on it; a table alone is listed, and counted.
+ * They are about the table of the dataset's items, `items`, where its description names one, else about the largest.
+ * Rows are counted by a column another table names too, where there is one, and the two joined on it; a table alone is
+ * listed, and counted.
  */
-export function examples(tables: readonly QueryTable[]): Example[] {
+export function examples(tables: readonly QueryTable[], items: string | null): Example[] {
+	const others = (table: QueryTable): number => (table.name === items ? 0 : 1);
 	const sorted = tables
 		.filter((table) => table.columns.some(answerable))
-		.sort((a, b) => b.row_count - a.row_count || (a.name < b.name ? -1 : 1));
+		.sort(
+			(a, b) => others(a) - others(b) || b.row_count - a.row_count || (a.name < b.name ? -1 : 1),
+		);
 	const main = sorted[0];
 	if (main === undefined) return [];
 	const from = quoted(main.name);
@@ -87,20 +92,20 @@ export function examples(tables: readonly QueryTable[]): Example[] {
 		.slice(0, SHOWN_COLUMNS)
 		.map((c) => quoted(c.name));
 	const out: Example[] = [];
-	const shared = sharedKey(sorted);
+	const shared = sharedKey(main, sorted);
 	if (shared !== null) {
-		const { of, to, key } = shared;
+		const { to, key } = shared;
 		const by = quoted(key.name);
 		out.push({
-			title: `How many rows of ${of.name} each ${key.name} has`,
-			sql: `SELECT ${by}, count(*) AS n\nFROM ${quoted(of.name)}\nGROUP BY ${by}\nORDER BY n DESC, ${by}`,
+			title: `How many rows of ${main.name} each ${key.name} has`,
+			sql: `SELECT ${by}, count(*) AS n\nFROM ${from}\nGROUP BY ${by}\nORDER BY n DESC, ${by}`,
 		});
 		const told = to.columns.find((c) => c.name !== key.name && /string/.test(c.arrow_type));
 		const beside = told !== undefined && answerable(told) ? `b.${quoted(told.name)}` : null;
 		const each = [`b.${by}`, ...(beside === null ? [] : [beside])].join(', ');
 		out.push({
-			title: `${of.name} joined to ${to.name}`,
-			sql: `SELECT ${each}, count(*) AS n\nFROM ${quoted(of.name)} AS a\nJOIN ${quoted(to.name)} AS b ON a.${by} = b.${by}\nGROUP BY ${each}\nORDER BY n DESC, b.${by}`,
+			title: `${main.name} joined to ${to.name}`,
+			sql: `SELECT ${each}, count(*) AS n\nFROM ${from} AS a\nJOIN ${quoted(to.name)} AS b ON a.${by} = b.${by}\nGROUP BY ${each}\nORDER BY n DESC, b.${by}`,
 		});
 	}
 	out.push({

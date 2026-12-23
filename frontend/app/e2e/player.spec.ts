@@ -1745,7 +1745,8 @@ test('a zoom into a long recording says the finer detail is being read until it 
 	await strip.focus();
 	for (let i = 0; i < 30; i += 1) await page.keyboard.press('+');
 	await expect(reading).toHaveText('Reading finer detail…');
-	expect(held.length).toBeGreaterThan(0);
+	// It is said when the tile is wanted, a moment before its request reaches the route.
+	await expect.poll(() => held.length).toBeGreaterThan(0);
 	hold = false;
 	for (const done of held.splice(0)) done();
 	await expect(reading).toHaveCount(0, { timeout: 15_000 });

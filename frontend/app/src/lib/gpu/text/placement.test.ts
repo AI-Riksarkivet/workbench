@@ -55,6 +55,27 @@ describe('names laid out on a canvas', () => {
 		expect(place([ask(500, 300, { pinned: true })])).toHaveLength(1);
 	});
 
+	it('draws a pinned name no side is clear for where it covers the fewest marks', () => {
+		const small = { radius: 6 };
+		const marks = [
+			{ x: 480, y: 318, ...small },
+			{ x: 520, y: 318, ...small },
+			{ x: 540, y: 300, ...small },
+			{ x: 575, y: 300, ...small },
+			{ x: 440, y: 300, ...small },
+			{ x: 470, y: 300, ...small },
+			// Above, one mark, wide enough to lie in several buckets.
+			{ x: 512, y: 250, radius: 30 },
+		];
+
+		const [name] = new LabelPlacer(VIEW, marks).place([ask(500, 300, { pinned: true })], {
+			sides: ['below', 'right', 'left', 'above'],
+			budget: 1,
+		});
+
+		expect(name).toMatchObject({ left: 460, top: 274 });
+	});
+
 	it('places a later call’s names clear of the ones an earlier call placed', () => {
 		const placer = new LabelPlacer(VIEW);
 		const first = placer.place([ask(500, 300)], { sides: ['below'], budget: 5 });

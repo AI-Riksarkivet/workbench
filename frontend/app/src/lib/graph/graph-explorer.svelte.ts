@@ -1,6 +1,6 @@
 /**
  * The dataset's knowledge graph as the Graph panel explores it: the subgraph laid out (the overview, or one
- * entity's neighbourhood), the entity selected with its clips and neighbours, the trail of entities visited,
+ * entity's neighbourhood), the entity selected with its passages and neighbours, the trail of entities visited,
  * the entity search and the Cypher console.
  *
  * A module and not the panel's state, because the dock remounts a panel it moves, maximizes or pops out
@@ -10,10 +10,10 @@
  * The graph drawn and the steps made on it (a node expanded in place, a focus, paths, undo) are `./graph-steps.svelte.ts`.
  *
  * THE SELECTION IS SHARED, by one rule: the rows of an entity, or of several (those along a path, an expansion's or a
- * focus's), are the rows of the clips the graph says mention them (`/api/graph/rows`, through `explore`), so what the
- * Results panel lists, the Atlas lights up and a project is sent are the clips the entity's own panel counts. A search for
- * an entity's name is another question, whose answer differs where a text spells the name otherwise.
- * A clip opens in the Player panel. Reads go through `#lib/api/graph.api.ts`, as the person; only the latest
+ * focus's), are the rows of the passages the graph says mention them (`/api/graph/rows`, through `explore`), so what
+ * the Results panel lists, the Atlas lights up and a project is sent are the passages the entity's own panel counts. A
+ * search for an entity's name is another question, whose answer differs where a text spells the name otherwise.
+ * A passage opens in the Player panel. Reads go through `#lib/api/graph.api.ts`, as the person; only the latest
  * load writes the state, so an answer for an entity the reader has left is dropped.
  */
 import { tick } from 'svelte';
@@ -304,8 +304,8 @@ class GraphExplorer {
 		if (this.selectedId === id) this.selectedId = null;
 	}
 
-	/** Open a clip in the inspector, at the moment it mentions the entity, titled and worded as the clip is. */
-	playClip(clip: {
+	/** Open a passage in the inspector, at the moment it mentions the entity, titled and worded as the passage is. */
+	openPassage(passage: {
 		doc_id: string;
 		start: number | null;
 		end: number | null;
@@ -313,13 +313,15 @@ class GraphExplorer {
 		text: string;
 	}): void {
 		const view = activeView();
-		// The row the results already hold for this clip (the entity's rows are listed) is opened as it
-		// is: a page corpus's clip names its document, not which of its pages, and the hit names both.
+		// The row the results already hold for this passage (the entity's rows are listed) is opened as it
+		// is: a page corpus's passage names its document, not which of its pages, and the hit names both.
 		// Read from the hits' columns: the document key and the body.
 		const hits = explore.hits;
 		const docs = hits.texts(view.docKeyField);
 		const bodies = view.bodyField ? hits.texts(view.bodyField) : [];
-		const at = docs.findIndex((doc, i) => doc === clip.doc_id && (bodies[i] ?? '') === clip.text);
+		const at = docs.findIndex(
+			(doc, i) => doc === passage.doc_id && (bodies[i] ?? '') === passage.text,
+		);
 		if (at >= 0) {
 			explore.active = hits.row(at);
 			dockControl.inspect();
@@ -327,9 +329,9 @@ class GraphExplorer {
 		}
 		const shown: Record<string, unknown> = {};
 		const titleField = view.titleFields[0];
-		if (titleField) shown[titleField] = clip.title;
-		if (view.bodyField) shown[view.bodyField] = clip.text;
-		explore.active = explore.playerRow(clip.doc_id, clip.start ?? 0, clip.end ?? 0, {
+		if (titleField) shown[titleField] = passage.title;
+		if (view.bodyField) shown[view.bodyField] = passage.text;
+		explore.active = explore.playerRow(passage.doc_id, passage.start ?? 0, passage.end ?? 0, {
 			...shown,
 			_score: 0,
 			alignments: [],

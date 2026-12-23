@@ -564,7 +564,7 @@ const SCHEMA_ROLES = [
 	'entities',
 	'relationships',
 	'mentions',
-	'clips',
+	'passages',
 	'scores',
 	'embeddings',
 ] as const;

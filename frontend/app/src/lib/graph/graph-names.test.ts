@@ -12,6 +12,7 @@ const on: GraphOnCanvas = {
 };
 const asked: NamesAsked = {
 	named: [],
+	beside: [],
 	ranked: [0, 1, 2],
 	open: () => true,
 	name: (i) => ['Ada', 'Hamnen', 'Far away'][i]!,
@@ -44,6 +45,18 @@ describe('the names on a graph', () => {
 		expect(graphNames(near, { ...asked, lit: [0], others: [] }).edges).toEqual([]);
 	});
 
+	it('write a lit relationship’s name beside the node its line’s middle passes, still on the line, and an unlit one’s not', () => {
+		// The third node, with its type's icon, stands on the middle of the line between the first two.
+		const past = { ...on, x: [500, 200, 350] };
+		const [name] = graphNames(past, { ...asked, lit: [0], others: [] }).edges;
+
+		expect(name).toMatchObject({ edge: 0, y: 300 });
+		expect(Math.abs(name!.x - 350)).toBeGreaterThan(30);
+		expect(name!.x).toBeGreaterThan(240);
+		expect(name!.x).toBeLessThan(460);
+		expect(graphNames(past, { ...asked, others: [0] }).edges).toEqual([]);
+	});
+
 	it('name the best connected nodes even where other nodes lie on every side of them', () => {
 		// A hub ringed by twelve nodes, closer than its name is wide.
 		const turns = Array.from({ length: 12 }, (_, i) => (i / 12) * 2 * Math.PI);
@@ -57,6 +70,30 @@ describe('the names on a graph', () => {
 		const name = (i: number): string => (i === 0 ? 'The hub of all of them' : '');
 
 		expect(graphNames(crowd, { ...asked, ranked: [0], name }).nodes).toHaveLength(1);
+	});
+
+	it('write a neighbour’s name over a small node where it finds no clear side, never over the selection or a node that carries its icon', () => {
+		// Harbour has a node close by on each side: at its right the selection, the others small unless given a size.
+		const named = (
+			size: Partial<Record<'right' | 'below' | 'above' | 'left', number>>,
+		): string[] => {
+			const { right = 10, below = 10, above = 10, left = 10 } = size;
+			const crowd: GraphOnCanvas = {
+				...on,
+				x: [430, 400, 400, 400, 370],
+				y: [300, 300, 318, 282, 300],
+				diameter: [right, 10, below, above, left],
+				edges: [],
+			};
+			const name = (i: number): string => (i === 1 ? 'Harbour' : '');
+			return graphNames(crowd, { ...asked, ranked: [], named: [0], beside: [1], name })
+				.nodes.filter((n) => n.node === 1)
+				.map((n) => (n.x < 400 ? 'left' : n.x > 400 ? 'right' : n.y < 300 ? 'above' : 'below'));
+		};
+
+		expect(named({})).toEqual(['below']);
+		expect(named({ below: 16, above: 16 })).toEqual(['left']);
+		expect(named({ below: 16, above: 16, left: 16 })).toEqual([]);
 	});
 
 	it('keep clear of what is laid over the canvas, the selection’s too', () => {

@@ -12,7 +12,7 @@ export type Edge = {
 	type: string;
 	weight: number;
 };
-type Graph = { entities: readonly Entity[]; edges: readonly Edge[] };
+export type Graph = { entities: readonly Entity[]; edges: readonly Edge[] };
 
 /** Neighbours an expansion adds at most: the viewer's 100, small enough here for one node to have more. */
 const EXPANSION = 2;
@@ -45,6 +45,59 @@ const BEYOND: Graph = {
 		weight: 3 - i,
 	})),
 };
+
+/** A graph of many relationships: eight harbours, each holding nine others of its own, every third of which has sailed to
+ *  another harbour, across the picture; and of more types than the two lines of a legend hold. */
+export const CROWD: Graph = (() => {
+	const types = [
+		'PERSON',
+		'WORK',
+		'ORG',
+		'GEO',
+		'VESSEL',
+		'EVENT',
+		'CONCEPT',
+		'OTHER',
+		...Array.from({ length: 16 }, (_, i) => `CARGO_${i + 1}`),
+	];
+	const id = (harbour: number, i: number): string => `Entity:${harbour % 8}-${i}`;
+	const every = Array.from({ length: 80 }, (_, n) => [Math.floor(n / 10), n % 10] as const);
+	const joins = (source: string, target: string, type: string): Edge => ({
+		source,
+		target,
+		description: '',
+		type,
+		weight: 1,
+	});
+	return {
+		entities: every.map(([harbour, i]) => ({
+			id: id(harbour, i),
+			name: i === 0 ? `Harbour ${harbour}` : `Holding ${harbour}.${i}`,
+			type: types[(harbour * 3 + i) % types.length]!,
+			mentions: 1,
+			videos: 1,
+		})),
+		edges: every.flatMap(([harbour, i]) => [
+			...(i > 0 ? [joins(id(harbour, 0), id(harbour, i), 'HOLDS')] : []),
+			...(i > 0 && i % 3 === 0 ? [joins(id(harbour, i), id(harbour + i / 3, 0), 'SAILED_TO')] : []),
+		]),
+	};
+})();
+
+/** `graph` with relationships that run back along its first edge: of two kinds, which say four things. */
+export const bothWays = ({ entities, edges }: Graph): Graph => ({
+	entities,
+	edges: [
+		...edges,
+		{
+			source: edges[0]!.target,
+			target: edges[0]!.source,
+			description: 'since 1899\nin kind\nlate\nby the year',
+			type: 'PAYS\nHOUSES',
+			weight: 4,
+		},
+	],
+});
 
 /** The dataset's whole graph: what its overview draws, and what is reached from there. */
 export const wholeOf = (overview: Graph): Graph =>
@@ -164,18 +217,18 @@ export function pathsAnswer(graph: Graph, from: string, to: string, stopped: boo
 	);
 }
 
-/** The rows the entities `ids` are mentioned in: one each here, the row its id's last digit numbers; `cut` says why some
+/** The rows the entities `ids` are mentioned in, each once: here the row its id's last digit numbers; `cut` says why some
  *  may be missing. */
 export const rowsAnswer = (ids: readonly string[], cut: string | null): Uint8Array =>
 	answerBytes(
 		tableOf(
-			ids.map((id) => ({ _rowid: BigInt(id.slice(-1)) })),
+			[...new Set(ids.map((id) => id.slice(-1)))].map((row) => ({ _rowid: BigInt(row) })),
 			{
 				columns: ['_rowid'],
 				types: { _rowid: new Int64() },
 				metadata: {
 					built: 'true',
-					clips: String(ids.length),
+					passages: String(ids.length),
 					...(cut === null ? {} : { cut }),
 				},
 			},

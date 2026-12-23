@@ -9,7 +9,7 @@
  * is `atlas-pictures.pipeline.ts`, the device's own (`#lib/gpu/core/pipelines.ts`), which this layer fills with its
  * resources through a bind group of its own.
  */
-import { vertexBufferFor, writeBytes, type VertexBuffer } from '#lib/gpu/core/buffers.ts';
+import { vertexBufferWith, type VertexBuffer } from '#lib/gpu/core/buffers.ts';
 import { pipelinesOf } from '#lib/gpu/core/pipelines.ts';
 import { d, type RenderPipeline, type Root, type Uniform } from '#lib/gpu/core/shaders.ts';
 import type { RenderPass, SurfaceGpu } from '#lib/gpu/core/surface.ts';
@@ -108,9 +108,6 @@ export class ThumbLayer {
 	setInstances(list: readonly DrawnThumb[]): void {
 		const n = Math.min(list.length, TILE_CAP);
 		this.#count = n;
-		this.#instances = vertexBufferFor(thumbLayout, this.#instances, TILE_CAP, (schema) =>
-			this.#root.createBuffer(schema).$usage('vertex'),
-		);
 		if (n === 0) return;
 		const bytes = new ArrayBuffer(n * STRIDE);
 		const f32 = new Float32Array(bytes);
@@ -134,7 +131,7 @@ export class ThumbLayer {
 			u8[o + 2] = t.rgb[2];
 			u8[o + 3] = 255;
 		}
-		writeBytes(this.#root, this.#instances, u8);
+		this.#instances = vertexBufferWith(this.#root, thumbLayout, this.#instances, TILE_CAP, u8);
 	}
 
 	get count(): number {

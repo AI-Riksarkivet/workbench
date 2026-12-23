@@ -77,12 +77,15 @@ import { lakehouseCallsOf, readAsPerson } from './mock-lakehouse';
 import { SHAPES, shapeOf } from './providers';
 import { annotationsDoor, assistDoor } from './mock-annotations';
 import {
+	bothWays,
+	CROWD,
 	neighboursAnswer,
 	pathsAnswer,
 	rowsAnswer,
 	wholeOf,
 	type Edge,
 	type Entity,
+	type Graph,
 } from './mock-graph';
 import { viewsDoor } from './mock-views';
 import { integrityOf, schemaAnswer, type SchemaOf } from './mock-schema';
@@ -1464,8 +1467,8 @@ const ENTITIES: Entity[] = [
 	{ id: 'Entity:a000000000000003', name: 'The harvest', type: 'EVENT', mentions: 1, videos: 1 },
 	{ id: 'Entity:a000000000000004', name: 'The fleet', type: 'ORG', mentions: 2, videos: 1 },
 	{ id: 'Entity:a000000000000005', name: 'Soundings', type: 'CONCEPT', mentions: 1, videos: 1 },
-	// Related to nothing.
-	{ id: 'Entity:a000000000000006', name: 'Winter', type: 'EVENT', mentions: 1, videos: 1 },
+	// Related to nothing, and mentioned in no row.
+	{ id: 'Entity:a000000000000006', name: 'Winter', type: 'EVENT', mentions: 0, videos: 0 },
 ];
 const EDGES: Edge[] = [
 	{
@@ -1513,16 +1516,18 @@ const MAP_EDGES: Edge[] = [
 ];
 
 /** The node an id names: its own, or its key alone where one node holds it, as links written before node types did. */
-const nodeNamed = ({ entities }: { entities: Entity[] }, id: string): Entity | undefined => {
+const nodeNamed = ({ entities }: Pick<Graph, 'entities'>, id: string): Entity | undefined => {
 	const held = entities.filter((e) => e.id === id || e.id.slice(e.id.indexOf(':') + 1) === id);
 	return held.length === 1 ? held[0] : undefined;
 };
 
-/** A dataset's knowledge graph. */
-const graphOf = (dataset: string | null): { entities: Entity[]; edges: Edge[]; passages: string } =>
-	dataset === 'lake~acme$maps'
-		? { entities: MAP_ENTITIES, edges: MAP_EDGES, passages: 'Sheet' }
-		: { entities: ENTITIES, edges: EDGES, passages: 'Chunk' };
+/** A dataset's knowledge graph, and the crowd's from a door told so. */
+const graphOf = (dataset: string | null, fault?: string | null): Graph & { passages: string } =>
+	fault === CROWDED
+		? { ...CROWD, passages: 'Chunk' }
+		: dataset === 'lake~acme$maps'
+			? { entities: MAP_ENTITIES, edges: MAP_EDGES, passages: 'Sheet' }
+			: { entities: ENTITIES, edges: EDGES, passages: 'Chunk' };
 
 const TOPICS = {
 	name: 'All topics',
@@ -2989,7 +2994,8 @@ serving({
 		}
 		if (url.pathname === '/api/graph/subgraph' && req.method === 'GET') {
 			ok(200);
-			const graph = graphOf(dataset);
+			const held = graphOf(dataset, fault);
+			const graph = fault === 'both-ways' ? bothWays(held) : held;
 			const center = nodeNamed(graph, url.searchParams.get('entity_id') ?? '')?.id;
 			const edges = center
 				? graph.edges.filter((e) => e.source === center || e.target === center)
@@ -3028,22 +3034,26 @@ serving({
 		if (url.pathname === '/api/graph/paths' && req.method === 'GET') {
 			ok(200);
 			const [from, to] = [url.searchParams.get('from') ?? '', url.searchParams.get('to') ?? ''];
-			return arrow(pathsAnswer(wholeOf(graphOf(dataset)), from, to, fault === 'stopped'));
+			return arrow(pathsAnswer(wholeOf(graphOf(dataset, fault)), from, to, fault === 'stopped'));
 		}
 		if (url.pathname === '/api/graph/rows' && req.method === 'POST') {
 			const { entity_ids } = (await req.json()) as { entity_ids: string[] };
 			ok(200);
-			const cut = 'no row of the dataset holds the words of 2 of the 4 clips';
-			return arrow(rowsAnswer(entity_ids, fault === 'sampled' ? cut : null));
+			const cut = 'no row of the dataset holds the words of 2 of the 4 passages';
+			const graph = wholeOf(graphOf(dataset));
+			const mentioned = entity_ids.filter((id) => nodeNamed(graph, id)?.mentions !== 0);
+			return arrow(rowsAnswer(mentioned, fault === 'sampled' ? cut : null));
 		}
 		if (url.pathname === '/api/graph/entity' && req.method === 'GET') {
-			const graph = graphOf(dataset);
+			const graph = graphOf(dataset, fault);
 			const asked = url.searchParams.get('id') ?? '';
 			const found = nodeNamed(graph, asked);
 			ok(200);
 			const linked = graph.edges.filter((e) => e.source === found?.id || e.target === found?.id);
 			const built = { built: 'true' };
 			const why = { why: `the graph holds no node “${asked}”` };
+			// How many more of each list there are; the crowd's are more than an answer holds.
+			const more = (n: number) => ({ ...built, more: String(fault === CROWDED ? n : 0) });
 			// Four parts, as the viewer's entity door answers them; an unknown id has no entity row, and says why.
 			return arrow(
 				answerBytes(
@@ -3076,7 +3086,7 @@ serving({
 						tableOf(
 							found
 								? CHUNKS.slice(0, 2).map(({ doc, chunk_id }) => ({
-										chunk_id: `${graph.passages}:${doc.doc_id}/${chunk_id}`,
+										passage_id: `${graph.passages}:${doc.doc_id}/${chunk_id}`,
 										doc_id: doc.doc_id,
 										title: doc.title,
 										start: 12 + chunk_id * 30,
@@ -3085,19 +3095,19 @@ serving({
 									}))
 								: [],
 							{
-								columns: ['chunk_id', 'doc_id', 'title', 'start', 'end', 'text'],
+								columns: ['passage_id', 'doc_id', 'title', 'start', 'end', 'text'],
 								types: {
-									chunk_id: new Utf8(),
+									passage_id: new Utf8(),
 									doc_id: new Utf8(),
 									title: new Utf8(),
 									start: new Float64(),
 									end: new Float64(),
 									text: new Utf8(),
 								},
-								metadata: built,
+								metadata: more(38),
 							},
 						),
-						'clips',
+						'passages',
 					),
 					named(
 						tableOf(
@@ -3109,19 +3119,28 @@ serving({
 									name: other?.name ?? '',
 									entity_type: other?.type ?? 'OTHER',
 									direction: out ? 'out' : 'in',
+									relation: e.type,
 									description: e.description,
 								};
 							}),
 							{
-								columns: ['entity_id', 'name', 'entity_type', 'direction', 'description'],
+								columns: [
+									'entity_id',
+									'name',
+									'entity_type',
+									'direction',
+									'relation',
+									'description',
+								],
 								types: {
 									entity_id: new Utf8(),
 									name: new Utf8(),
 									entity_type: CLOSED_TEXT(),
 									direction: CLOSED_TEXT(),
+									relation: new Utf8(),
 									description: new Utf8(),
 								},
-								metadata: built,
+								metadata: more(7),
 							},
 						),
 						'neighbors',
@@ -3130,7 +3149,7 @@ serving({
 						tableOf([], {
 							columns: ['entity_id', 'name', 'shared'],
 							types: { entity_id: new Utf8(), name: new Utf8(), shared: new Int64() },
-							metadata: built,
+							metadata: more(0),
 						}),
 						'cooccur',
 					),
@@ -3143,7 +3162,7 @@ serving({
 			return arrow(
 				answerBytes(
 					tableOf(
-						graphOf(dataset)
+						graphOf(dataset, fault)
 							.entities.filter((e) => e.name.toLowerCase().includes(q))
 							.map((e) => ({
 								entity_id: e.id,

@@ -26,10 +26,13 @@ describe('quoted', () => {
 
 describe('examples', () => {
 	it('starts by counting the rows of the largest table by the column another names, and joins the two', () => {
-		const made = examples([
-			table('documents', 4, { doc_id: 'string', scan: 'blob', title: 'string' }),
-			table('Pages', 100, { page_id: 'string', doc_id: 'string', n: 'int64' }),
-		]);
+		const made = examples(
+			[
+				table('documents', 4, { doc_id: 'string', scan: 'blob', title: 'string' }),
+				table('Pages', 100, { page_id: 'string', doc_id: 'string', n: 'int64' }),
+			],
+			null,
+		);
 
 		expect(made.map((example) => example.sql)).toEqual([
 			'SELECT doc_id, count(*) AS n\nFROM "Pages"\nGROUP BY doc_id\nORDER BY n DESC, doc_id',
@@ -41,7 +44,10 @@ describe('examples', () => {
 
 	it('joins to the table the shared column is named after, else to the smallest, never the one that repeats it most', () => {
 		const joined = (names: [string, number][]) =>
-			examples(names.map(([name, rows]) => table(name, rows, { doc_id: 'string' })))[1]?.title;
+			examples(
+				names.map(([name, rows]) => table(name, rows, { doc_id: 'string' })),
+				null,
+			)[1]?.title;
 
 		expect(
 			joined([
@@ -60,6 +66,19 @@ describe('examples', () => {
 		).toBe('turns joined to samples');
 	});
 
+	it('starts with the rows of the dataset’s items where they name no other table, whatever two others share', () => {
+		const made = examples(
+			[
+				table('letters', 10, { letter: 'string', text: 'string' }),
+				table('voyages', 900, { no: 'int64', went: 'string' }),
+				table('people', 30, { no: 'int64', name: 'string' }),
+			],
+			'letters',
+		);
+
+		expect(made[0]?.sql).toBe('SELECT letter, text\nFROM letters\nLIMIT 100');
+	});
+
 	it('lists a table alone by its columns that hold no media and no lists, and makes none of a table of media', () => {
 		const alone = table('scans', 9, {
 			scan: 'blob',
@@ -67,8 +86,8 @@ describe('examples', () => {
 			n: 'int64',
 		});
 
-		expect(examples([alone])[0]?.sql).toBe('SELECT n\nFROM scans\nLIMIT 100');
-		expect(examples([table('media', 9, { scan: 'blob' })])).toEqual([]);
+		expect(examples([alone], null)[0]?.sql).toBe('SELECT n\nFROM scans\nLIMIT 100');
+		expect(examples([table('media', 9, { scan: 'blob' })], null)).toEqual([]);
 	});
 });
 

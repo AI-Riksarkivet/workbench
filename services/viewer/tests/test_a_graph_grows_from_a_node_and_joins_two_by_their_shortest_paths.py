@@ -48,7 +48,7 @@ EDGES: list[tuple[str, str, str]] = [
     *[(f"s{i}", f"s{i + 1}", "THEN") for i in range(7)],
     *[(end, f"m{i:02}", "VIA") for i in range(30) for end in ("p", "q")],
 ]
-#: The entity the most clips mention, the first page's among them.
+#: The entity the most passages mention, the first page's among them.
 FIRST_MENTIONED = "MATCH (e:Entity)-[:MENTIONS]->(c:Chunk) WHERE c.text = 'what the page said before' RETURN e.entity_id AS id ORDER BY id LIMIT 1"
 NAMES = sorted({name for source, target, _ in EDGES for name in (source, target)})
 
@@ -78,11 +78,11 @@ def viewer(tmp_path_factory: pytest.TempPathFactory) -> Iterator[TestClient]:
     tables = {**corpus.tables, "kg_entities": entities, "kg_relationships": relationships}
     seed_dataset(client, connection, ["wh", "pages"], corpus.model_copy(update={"tables": tables}))
     seed_dataset(client, connection, ["wh", "own"], corpus)
-    # The corpus read again since its graph was made: one of the clips the graph holds is no page's words any more.
-    clips = corpus.tables["kg_chunks"]
-    (first, *others), said = clips.column("text").to_pylist(), clips.schema.field("text")
+    # The corpus read again since its graph was made: one of the passages the graph holds is no page's words any more.
+    passages = corpus.tables["kg_chunks"]
+    (first, *others), said = passages.column("text").to_pylist(), passages.schema.field("text")
     texts = pa.array(["what the page said before" if text == first else text for text in (first, *others)], said.type)
-    stale = clips.set_column(clips.schema.get_field_index("text"), said, texts)
+    stale = passages.set_column(passages.schema.get_field_index("text"), said, texts)
     seed_dataset(client, connection, ["wh", "stale"], corpus.model_copy(update={"tables": {**corpus.tables, "kg_chunks": stale}}))
     links = pa.table({"src": [s for s, _, _ in EDGES], "dst": [t for _, t, _ in EDGES], "rel": [r for _, _, r in EDGES]})
     write_table(root, ["wh", "links", "links"], links)
@@ -234,19 +234,19 @@ def test_the_rows_a_selection_of_entities_is_mentioned_in_are_the_datasets_own_e
 
     assert set(found) == {"Protokoll", "Hamnen"}
     # Every page either is mentioned on, one that mentions both once.
-    clips = {(c["doc_id"], c["text"]) for entity in found.values() for c in _clips(viewer, own, entity)}
-    assert {(r["doc_id"], r["text"]) for r in rows} == clips
-    assert (len(rows), meta(answer, "clips"), _cut(answer)) == (len(clips), len(clips), None)
+    passages = {(p["doc_id"], p["text"]) for entity in found.values() for p in _passages(viewer, own, entity)}
+    assert {(r["doc_id"], r["text"]) for r in rows} == passages
+    assert (len(rows), meta(answer, "passages"), _cut(answer)) == (len(passages), len(passages), None)
 
 
-def test_a_clip_no_row_says_is_said_to_be_missing(viewer: TestClient) -> None:
+def test_a_passage_no_row_says_is_said_to_be_missing(viewer: TestClient) -> None:
     stale = lake("wh$stale")
     first = read_table(viewer.post("/api/graph/cypher", params={"dataset": stale}, json={"query": FIRST_MENTIONED})).column("id")[0].as_py()
     answer = read_table(viewer.post("/api/graph/rows", params={"dataset": stale}, json={"entity_ids": [first]}))
 
-    clips = int(meta(answer, "clips"))
-    assert answer.num_rows == clips - 1
-    assert _cut(answer) == f"no row of the dataset holds the words of 1 of the {clips} clips"
+    passages = int(meta(answer, "passages"))
+    assert answer.num_rows == passages - 1
+    assert _cut(answer) == f"no row of the dataset holds the words of 1 of the {passages} passages"
 
 
 def test_a_step_says_what_it_asked_of_which_tables_and_the_bound_that_cut_it(graph: Graph, viewer: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -260,14 +260,14 @@ def test_a_step_says_what_it_asked_of_which_tables_and_the_bound_that_cut_it(gra
     assert joined["cut"] == [{"bound": "paths an answer lists", "value": "25 of 30"}]
 
 
-def test_a_clip_is_the_row_that_starts_when_it_does_or_holds_the_words_it_was_cut_from() -> None:
+def test_a_passage_is_the_row_that_starts_when_it_does_or_holds_the_words_it_was_cut_from() -> None:
     said, cut = "Tack.", "x" * graph_rows._Said.CUT_CHARS
-    clips = list(enumerate([{"doc_id": 1, "text": said, "start": 11.219093}, {"doc_id": 1, "text": cut, "start": 30.0}]))
-    timed, still = graph_rows._Said(clips, timed=True), graph_rows._Said(clips, timed=False)
+    passages = list(enumerate([{"doc_id": 1, "text": said, "start": 11.219093}, {"doc_id": 1, "text": cut, "start": 30.0}]))
+    timed, still = graph_rows._Said(passages, timed=True), graph_rows._Said(passages, timed=False)
 
     # Said twice in one recording, it is the time it was said at; longer there than the graph kept, it is still the one.
     assert (timed.said_by("1", said, 11.219094), timed.said_by("1", said, 90.0), timed.said_by(1, f"{cut} and more", 30.0)) == ([0], [], [1])
-    # With no time to tell by, the whole words, or a long clip's as the start of them; of its own document alone.
+    # With no time to tell by, the whole words, or a long passage's as the start of them; of its own document alone.
     assert (still.said_by(1, said, None), still.said_by(1, "Tack. Då går vi.", None), still.said_by(1, f"{cut} and more", None)) == ([0], [], [1])
     assert still.said_by(2, said, None) == []
 
@@ -280,5 +280,5 @@ def _matches(viewer: TestClient, dataset: str, q: str) -> list[dict[str, Any]]:
     return read_table(viewer.get("/api/graph/search", params={"dataset": dataset, "q": q})).to_pylist()
 
 
-def _clips(viewer: TestClient, dataset: str, entity: str) -> list[dict[str, Any]]:
-    return read_parts(viewer.get("/api/graph/entity", params={"dataset": dataset, "id": entity}))["clips"].to_pylist()
+def _passages(viewer: TestClient, dataset: str, entity: str) -> list[dict[str, Any]]:
+    return read_parts(viewer.get("/api/graph/entity", params={"dataset": dataset, "id": entity}))["passages"].to_pylist()

@@ -559,7 +559,7 @@ def pages_dataset() -> DemoDataset:
             # which its chunks, mentions and relationships tables are found by name: the form a pipeline outside this
             # repository stamps, which `workbench.lancekit.graph_contract` reads.
             "capabilities": {"frames": "chunks.image", "topics": "topics.hierarchy", "graph": "kg_entities"},
-            # The column of the graph's chunks a clip is titled by.
+            # The column of the graph's chunks a passage is titled by.
             "graph_presets": {"clip_title_column": "title"},
             "sampling": PAGE_SAMPLING,
         }

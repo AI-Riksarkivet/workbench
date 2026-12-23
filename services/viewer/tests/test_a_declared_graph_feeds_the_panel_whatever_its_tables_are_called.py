@@ -29,7 +29,7 @@ from viewer.main import create_viewer_app
 TABLES = {
     "people": pa.table({"no": [1, 2, 3], "full name": ["Ada", "Bo", "Cid"], "it's": ["CAPTAIN", "SAILOR", None], "serves": [None, 1, 1]}),
     "places": pa.table({"no": [1, 2], "called": ["Hamnen", "Tinget"]}),
-    "voyages": pa.table({"who": [1, 1, 2, 9], "to where": [1, 1, 2, 1], "went": ["well", "badly", "", "nowhere"]}),
+    "voyages": pa.table({"who": [1, 1, 1, 2, 9], "to where": [1, 1, 1, 2, 1], "went": ["well", "", "badly", "", "nowhere"]}),
     "letters": pa.table(
         {"volume": ["v1", "v1", "v2"], "letter": ["a", "b", "c"], "text": ["Ada sails.", "Ada and Bo.", "Nobody."], "x": [0.0, 1.0, 2.0], "y": [0.0, 1.0, 2.0]}
     ),
@@ -91,7 +91,7 @@ def _letters(client: TestClient, *ids: str) -> tuple[list[str], int, str | None]
     answer = read_table(client.post("/api/graph/rows", params={"dataset": DATASET}, json={"entity_ids": list(ids)}))
     rows = read_table(client.post("/api/atlas/chunks", params={"dataset": DATASET}, json={"rowids": answer.column("_rowid").to_pylist()}))
     cut = (answer.schema.metadata or {}).get(b"cut")
-    return rows.column("letter").to_pylist(), meta(answer, "clips"), None if cut is None else cut.decode()
+    return rows.column("letter").to_pylist(), meta(answer, "passages"), None if cut is None else cut.decode()
 
 
 def test_every_node_type_is_drawn_and_two_with_the_same_key_are_two_nodes(make: Callable[..., TestClient]) -> None:
@@ -108,27 +108,59 @@ def test_every_node_type_is_drawn_and_two_with_the_same_key_are_two_nodes(make: 
         ("Person:3", "Cid", "OTHER", 0, 0),
     ]
     assert sorted((e["source"], e["target"], e["type"], e["description"], e["weight"]) for e in drawn["edges"]) == [
-        ("Person:1", "Ort:1", "SAILED_TO", "well", 2.0),
+        ("Person:1", "Ort:1", "SAILED_TO", "well\nbadly", 3.0),
         ("Person:2", "Ort:2", "SAILED_TO", "", 1.0),
         ("Person:2", "Person:1", "SERVES", "", 1.0),
         ("Person:3", "Person:1", "SERVES", "", 1.0),
     ]
     # A voyage by a person nobody holds is one of the relationships, and joins nothing.
-    assert _ask(client, "status").json() == {"built": True, "entities": 5, "relations": 7, "mentions": 3, "videos": 2, "cut": None}
+    assert _ask(client, "status").json() == {"built": True, "entities": 5, "relations": 8, "mentions": 3, "videos": 2, "cut": None}
+
+
+def test_a_node_of_many_says_how_many_of_each_it_leaves_out(make: Callable[..., TestClient]) -> None:
+    many = range(1, 51)
+    tables = {
+        # Each of the others serves the first, and is named in one letter with it, of the fifty it is named in.
+        "people": pa.table({"no": many, "full name": [f"P{n}" for n in many], "it's": ["SAILOR"] * 50, "serves": [None, *[1] * 49]}),
+        "letters": pa.table({"volume": [f"v{n}" for n in many], "letter": [f"l{n:02}" for n in many], "text": ["…"] * 50, "x": [0.0] * 50, "y": [0.0] * 50}),
+        "named in": pa.table({"person": [*[1] * 50, *range(2, 51)], "in": [*[f"l{n:02}" for n in many], *["l01"] * 49]}),
+    }
+
+    parts = read_parts(_ask(make(tables=tables), "entity", id="Person:1"))
+
+    # Its thirty neighbours each way, one of them the place it sailed to.
+    assert {name: (rows.num_rows, meta(rows, "more")) for name, rows in parts.items() if name != "entity"} == {
+        "passages": (40, 10),
+        "neighbors": (31, 19),
+        "cooccur": (12, 37),
+    }
+
+
+def test_of_what_many_relationships_between_two_nodes_say_the_first_few_are_answered(make: Callable[..., TestClient]) -> None:
+    said = [f"voyage {n}" for n in range(20)]
+    client = make(tables={"voyages": pa.table({"who": [1] * 20, "to where": [1] * 20, "went": said})})
+
+    (edge,) = (e for e in _rows(_ask(client, "subgraph"))["edges"] if e["target"] == "Ort:1")
+    (neighbour,) = (n for n in _rows(_ask(client, "entity", id="Person:1"))["neighbors"] if n["entity_id"] == "Ort:1")
+
+    # One more than a line's card shows, and than a node's detail does, by which each can say there are more.
+    assert (edge["description"].splitlines(), edge["weight"]) == (said[:4], 20.0)
+    assert neighbour["description"].splitlines() == said[:11]
 
 
 def test_a_node_answers_its_passages_neighbours_of_every_type_and_who_shares_a_passage(make: Callable[..., TestClient]) -> None:
     person = _rows(_ask(make(), "entity", id="Person:1"))
 
     assert person["entity"] == [{"entity_id": "Person:1", "name": "Ada", "entity_type": "CAPTAIN", "mention_count": 2}]
-    assert person["clips"] == [
-        {"chunk_id": "Letter:a", "doc_id": "v1", "title": "v1", "start": None, "end": None, "text": "Ada sails."},
-        {"chunk_id": "Letter:b", "doc_id": "v1", "title": "v1", "start": None, "end": None, "text": "Ada and Bo."},
+    assert person["passages"] == [
+        {"passage_id": "Letter:a", "doc_id": "v1", "title": "v1", "start": None, "end": None, "text": "Ada sails."},
+        {"passage_id": "Letter:b", "doc_id": "v1", "title": "v1", "start": None, "end": None, "text": "Ada and Bo."},
     ]
-    assert [(n["entity_id"], n["direction"], n["description"]) for n in person["neighbors"]] == [
-        ("Ort:1", "out", "well; badly"),
-        ("Person:2", "in", "SERVES"),
-        ("Person:3", "in", "SERVES"),
+    # The kinds of the relationships between the two and what those that say anything say, each once and on a line of its own.
+    assert [(n["entity_id"], n["direction"], n["relation"], n["description"]) for n in person["neighbors"]] == [
+        ("Ort:1", "out", "SAILED_TO", "well\nbadly"),
+        ("Person:2", "in", "SERVES", ""),
+        ("Person:3", "in", "SERVES", ""),
     ]
     assert person["cooccur"] == [{"entity_id": "Person:2", "name": "Bo", "shared": 1}]
 
@@ -171,7 +203,7 @@ def test_a_graph_without_passages_answers_its_nodes_and_finds_them_in_no_row(mak
 
     person = _rows(_ask(client, "entity", id="Person:1"))
 
-    assert ([e["name"] for e in person["entity"]], person["clips"], person["cooccur"]) == (["Ada"], [], [])
+    assert ([e["name"] for e in person["entity"]], person["passages"], person["cooccur"]) == (["Ada"], [], [])
     assert _letters(client, "Person:1") == ([], 0, None)
 
 
@@ -192,7 +224,7 @@ def test_two_passages_with_one_key_are_two_passages(make: Callable[..., TestClie
 
     person = _rows(_ask(make(graph, tables=SAID), "entity", id="Person:1"))
 
-    assert [clip["chunk_id"] for clip in person["clips"]] == ["Line:1", "Line:2", "Note:1", "Note:2"]
+    assert [passage["passage_id"] for passage in person["passages"]] == ["Line:1", "Line:2", "Note:1", "Note:2"]
 
 
 @pytest.mark.parametrize(
@@ -209,9 +241,9 @@ def test_a_passage_is_found_among_the_items_however_its_table_keeps_their_docume
     tables = {**SAID, "letters": TABLES["letters"].set_column(0, "volume", [volumes]), "said": SAID["said"].set_column(1, "of", [documents])}
     client = make({"nodes": [GRAPH["nodes"][0], _said("Line")], "relationships": [_said_of("Line")]}, tables=tables)
 
-    clips = _rows(_ask(client, "entity", id="Person:1"))["clips"]
+    passages = _rows(_ask(client, "entity", id="Person:1"))["passages"]
 
-    assert [(str(clip["doc_id"]), clip["text"]) for clip in clips] == [("1", "Ada sails."), ("1", "Ada and Bo.")]
+    assert [(str(passage["doc_id"]), passage["text"]) for passage in passages] == [("1", "Ada sails."), ("1", "Ada and Bo.")]
     assert _letters(client, "Person:1") == (["a", "b"], 2, None)
 
 
@@ -219,7 +251,7 @@ def test_passages_of_items_that_name_no_document_are_said_to_be_found_nowhere(ma
     graph = {"nodes": [GRAPH["nodes"][0], _said("Line")], "relationships": [_said_of("Line")]}
     client = make(graph, tables={**SAID, "letters": TABLES["letters"].drop_columns(["volume"])}, more={"identity": {"key_fields": ["letter"]}})
 
-    assert _letters(client, "Person:1") == ([], 2, "the dataset's rows name no document a clip could be looked for in")
+    assert _letters(client, "Person:1") == ([], 2, "the dataset's rows name no document a passage could be looked for in")
 
 
 def test_one_relationship_between_several_pairs_is_read_from_each_pairs_own_table(make: Callable[..., TestClient]) -> None:
@@ -243,6 +275,7 @@ def test_the_console_reads_each_type_by_its_name(make: Callable[..., TestClient]
     answer = read_table(make().post("/api/graph/cypher", params={"dataset": DATASET}, json={"query": query}))
 
     assert answer.to_pylist() == [
+        {"who": "Ada", "place": "Hamnen", "went": ""},
         {"who": "Ada", "place": "Hamnen", "went": "badly"},
         {"who": "Ada", "place": "Hamnen", "went": "well"},
         {"who": "Bo", "place": "Tinget", "went": ""},
@@ -316,7 +349,7 @@ def test_the_schema_names_each_table_by_what_it_is_in_the_graph_and_how_they_con
         ("people", "relationships", "SERVES"),
         ("places", "entities", "Ort"),
         ("voyages", "relationships", "SAILED_TO"),
-        ("letters", "clips", "Letter"),
+        ("letters", "passages", "Letter"),
         ("named in", "mentions", "NAMED_IN"),
     }
     assert {(c["table"], *c["columns"], c["references"], *c["referenced_columns"]) for c in schema["connections"] if c["link"] == "graph"} == {

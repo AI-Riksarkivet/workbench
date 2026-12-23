@@ -42,6 +42,8 @@ class QueryConsole {
 	#asking: AbortController | null = null;
 
 	tables = $state.raw<readonly QueryTable[]>([]);
+	/** The table of the dataset's items, where its description names one: what the examples are about. */
+	#items = $state.raw<string | null>(null);
 	text = $state('');
 	/** Whether the tables are listed beside the editor. */
 	listing = $state(true);
@@ -52,8 +54,9 @@ class QueryConsole {
 	/** The answer shown was of older versions of the tables, and went with the Refresh that moved the page on. */
 	outdated = $state(false);
 
-	/** The page reads `facts`' dataset, at the versions they name. */
-	open(facts: DatasetFacts): void {
+	/** The page reads `facts`' dataset, at the versions they name, `items` the table its description says its items are. */
+	open(facts: DatasetFacts, items: string | null): void {
+		this.#items = items;
 		const versions = versionsOf(facts);
 		const same = facts.id === this.#dataset;
 		if (same && versions.join() === this.#versions.join()) return;
@@ -73,7 +76,7 @@ class QueryConsole {
 	}
 
 	get examples(): Example[] {
-		return examples(this.tables);
+		return examples(this.tables, this.#items);
 	}
 
 	/** Stop waiting for the statement asked, which has the viewer end it. */

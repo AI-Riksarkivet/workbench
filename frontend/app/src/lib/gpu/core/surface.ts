@@ -14,7 +14,7 @@ import {
 	type TgpuRoot,
 	type TgpuUniform,
 } from 'typegpu';
-import { ownWindow } from '#lib/element-size.ts';
+import { ownWindow, resizeObserverIn } from '#lib/element-size.ts';
 import type { FrameMeter } from '../frame.ts';
 import { acquireGpu, deterministicCoverage, host, retryGpu, type Gpu } from './host.ts';
 import { View } from './view.ts';
@@ -30,10 +30,6 @@ export interface SurfaceGpu {
 	readonly view: TgpuUniform<typeof View>;
 }
 
-/** The most device pixels to a CSS pixel a canvas of many small marks draws at (the atlas, the graph): past it the
- *  marks are no sharper to the eye, and the GPU pays for every pixel. */
-export const MAX_CANVAS_RATIO = 1.5;
-
 export interface SurfaceOptions {
 	/** Set up everything the canvas draws with on `gpu` and draw: at open, and on the device made after a loss. */
 	ready(gpu: SurfaceGpu): void;
@@ -45,10 +41,7 @@ export interface SurfaceOptions {
 	draw(): void;
 	/** The canvas's performance meter while the readout is on (`perf.ts`); null adds nothing. */
 	meter: FrameMeter | null;
-	/** The most `Surface.ratio` is (`MAX_CANVAS_RATIO` for a canvas of many marks); the window's own ratio when unset. */
-	maxRatio?: number;
-	/** `Surface.ratio` changed (the canvas's window's ratio, at most `maxRatio`): what was made for the old one is made
-	 *  again. A frame is asked for after it. */
+	/** `Surface.ratio` changed: what was made for the old one is made again. A frame is asked for after it. */
 	ratioChanged?(ratio: number): void;
 }
 
@@ -110,10 +103,13 @@ export class Surface {
 	#frame = 0;
 	/** The size last written into the view: CSS pixels, then device pixels. */
 	#size = [0, 0, 0, 0];
-	/** The window the canvas is in, and its device pixel ratio as last read (uncapped). */
+	/** The window the canvas is in, and its device pixel ratio as last read. */
 	readonly #window: Window;
 	#ratio: number;
 	#unwatchRatio: () => void = () => {};
+	/** The screen's own pixels the window last laid the canvas out on, across and down. */
+	#laid: readonly [number, number] = [0, 0];
+	readonly #unwatchLaid: () => void;
 
 	private constructor(canvas: HTMLCanvasElement, options: SurfaceOptions) {
 		this.#canvas = canvas;
@@ -121,6 +117,7 @@ export class Surface {
 		this.#window = ownWindow(canvas);
 		this.#ratio = this.#window.devicePixelRatio || 1;
 		this.#watchRatio();
+		this.#unwatchLaid = this.#watchLaid();
 		this.#unhost = host({
 			lost: () => this.#lost(),
 			ready: (gpu) => this.#ready(gpu),
@@ -142,11 +139,11 @@ export class Surface {
 
 	/**
 	 * The device pixel ratio of the window the canvas is in: its own, never the page's (a panel popped out into a window
-	 * on a monitor of another scale), followed as it changes (that window moved to another monitor, or zoomed); at most
-	 * the surface's `maxRatio`.
+	 * on a monitor of another scale), followed as it changes (that window moved to another monitor, or zoomed). Never less:
+	 * a picture of fewer pixels is stretched by the browser, its lines and names soft beside the page's own.
 	 */
 	get ratio(): number {
-		return Math.min(this.#ratio, this.#options.maxRatio ?? Infinity);
+		return this.#ratio;
 	}
 
 	/** Follow the window's ratio: a media query for the ratio it has now, which matches no more once it changes, asked
@@ -156,15 +153,34 @@ export class Surface {
 		const changed = (): void => {
 			query.removeEventListener('change', changed);
 			if (this.#closed) return;
-			const was = this.ratio;
+			const was = this.#ratio;
 			this.#ratio = this.#window.devicePixelRatio || 1;
 			this.#watchRatio();
-			if (this.ratio === was) return;
-			this.#options.ratioChanged?.(this.ratio);
+			if (this.#ratio === was) return;
+			this.#options.ratioChanged?.(this.#ratio);
 			this.requestFrame();
 		};
 		query.addEventListener('change', changed);
 		this.#unwatchRatio = () => query.removeEventListener('change', changed);
+	}
+
+	/**
+	 * Follow the pixels the window lays the canvas out on. A box that begins or ends between two of the screen's pixels
+	 * is put on whole ones, which at a ratio such as 1.25 are often one more or one fewer than its size times the ratio;
+	 * a drawing buffer of any other size is stretched onto them, and every line and name in it is soft.
+	 */
+	#watchLaid(): () => void {
+		const canvas = this.#canvas;
+		const observer = resizeObserverIn(canvas, ([entry]) => {
+			const box = entry?.devicePixelContentBoxSize[0];
+			if (!box) return;
+			this.#laid = [box.inlineSize, box.blockSize];
+			// Further off, the canvas is being resized, and its own frame is on its way.
+			const off = [box.inlineSize - canvas.width, box.blockSize - canvas.height].map(Math.abs);
+			if (Math.max(...off) === 1) this.requestFrame();
+		});
+		observer.observe(canvas, { box: 'device-pixel-content-box' });
+		return () => observer.disconnect();
 	}
 
 	/** The device, root, format and view while the surface is set up; null before, after a loss and once closed. */
@@ -225,12 +241,15 @@ export class Surface {
 		void retryGpu();
 	}
 
-	/** Size the canvas's drawing buffer to `width` x `height` CSS pixels at `dpr`, and write the view when it changed. */
+	/** Size the canvas's drawing buffer to `width` x `height` CSS pixels at `dpr`, on the screen's own pixels once the
+	 *  window has laid that size out, and write the view when it changed. */
 	resize(width: number, height: number, dpr: number): void {
 		const gpu = this.#gpu;
 		if (!gpu) return;
-		const w = Math.max(1, Math.round(width * dpr));
-		const h = Math.max(1, Math.round(height * dpr));
+		const [w, h] = [width * dpr, height * dpr].map((size, i) => {
+			const laid = this.#laid[i]!;
+			return Math.max(1, Math.abs(laid - size) < 1 ? laid : Math.round(size));
+		}) as [number, number];
 		const canvas = this.#canvas;
 		if (canvas.width !== w) canvas.width = w;
 		if (canvas.height !== h) canvas.height = h;
@@ -280,6 +299,7 @@ export class Surface {
 		if (this.#closed) return;
 		this.#closed = true;
 		this.#unwatchRatio();
+		this.#unwatchLaid();
 		this.#cancelFrame();
 		this.#unhost();
 		open.delete(this);

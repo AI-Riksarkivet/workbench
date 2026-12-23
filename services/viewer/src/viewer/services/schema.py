@@ -11,7 +11,7 @@ fragment bitmaps against the fragments' row and deletion counts), the fragments 
 The roles and connections are those of the description that applies (the deployment's file, the pipeline's stamp, or a
 person's record, by `workbench.lancekit.registry.applying`): which table holds the documents and which the items, which column of each
 plays what, and which columns of one table name rows of another (a row's document key, a role table's key of an item,
-a graph's entity and clip ids, as the capabilities' contracts name them, `workbench.lancekit.capability_tables`). A
+the keys of a graph's nodes, as the capabilities' contracts name them, `workbench.lancekit.capability_tables`). A
 dataset with no description it can use answers the suggestion's (`workbench.lancekit.suggestion.suggest`), each marked
 suggested, and only where exactly one candidate fits: what a person is asked to pick is no claim. The suggestion is
 made here with no sample: its tables and connections follow from names, types and indexes alone (a sample only says
@@ -69,8 +69,8 @@ class Role(StrEnum):
     ENTITIES = "entities"
     RELATIONSHIPS = "relationships"
     MENTIONS = "mentions"
-    #: The knowledge graph's chunks, the clips an entity is mentioned in.
-    CLIPS = "clips"
+    #: The knowledge graph's passages: the parts of the documents its nodes are found in.
+    PASSAGES = "passages"
     SCORES = "scores"
     EMBEDDINGS = "embeddings"
 
@@ -94,7 +94,7 @@ class Link(StrEnum):
     DOCUMENT = "document"
     #: A role table's row names an item by the items' key.
     ITEM = "item"
-    #: A graph table names an entity or a clip by its id.
+    #: A graph's table names a node by its key.
     GRAPH = "graph"
 
 
@@ -226,7 +226,7 @@ class _Layout:
                 self.play(node.table, Role.ENTITIES, {"key": [node.key], "name": [node.name], "type": [node.type]}, node.label)
                 continue
             columns = {"key": [node.key], "document_key": [says.document], "text": [says.text], "title": [says.title]}
-            self.play(node.table, Role.CLIPS, {**columns, "start": [says.start], "end": [says.end]}, node.label)
+            self.play(node.table, Role.PASSAGES, {**columns, "start": [says.start], "end": [says.end]}, node.label)
             if doc_key is not None:
                 self.link(node.table, [says.document], documents, [doc_key], Link.DOCUMENT)
         for relationship in graph.relationships:
@@ -413,7 +413,7 @@ def _laid_out(descriptor: DatasetDescriptor) -> _Layout:
 
 #: The roles whose key names one row of their table and no other: a table that names an item by the items' key (its
 #: vectors, its frames) may hold several rows of one.
-_KEYED: Final = frozenset({Role.DOCUMENTS, Role.ITEMS, Role.ENTITIES, Role.CLIPS})
+_KEYED: Final = frozenset({Role.DOCUMENTS, Role.ITEMS, Role.ENTITIES, Role.PASSAGES})
 
 
 def keys_and_references(descriptor: DatasetDescriptor) -> tuple[list[tuple[str, list[str]]], list[Connection]]:

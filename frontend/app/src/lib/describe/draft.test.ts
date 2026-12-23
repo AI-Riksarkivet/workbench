@@ -170,7 +170,7 @@ describe('the schema as a description being filled in would have it', () => {
 			{ role: 'mentions', name: 'WROTE_IN' },
 		]);
 		// Two relationships read from the same columns are one wire.
-		expect(roles['lines']).toMatchObject([{ role: 'clips', columns: { text: ['text'] } }]);
+		expect(roles['lines']).toMatchObject([{ role: 'passages', columns: { text: ['text'] } }]);
 		expect(links).toEqual(GRAPH_LINKS);
 	});
 

@@ -59,6 +59,8 @@
 	import { EXAMPLES, SearchDials } from '#lib/explore/search-dials.svelte.ts';
 	import ColumnsMenu from '#lib/explore/components/columns-menu.svelte';
 	import { explore, PAGE_STEP, PER_PAGE } from '#lib/explore/explore.svelte.ts';
+	import { noHitsOf, noRowsOf } from '#lib/explore/nothing-found.ts';
+	import { serviceHealth } from '#lib/explore/service-health.svelte.ts';
 	import {
 		loadCols,
 		loadTablePrefs,
@@ -219,6 +221,16 @@
 		};
 	});
 
+	/** What is said where nothing is listed. */
+	const nothing = $derived(
+		explore.mapSelection
+			? noRowsOf(explore.mapSelection)
+			: noHitsOf(explore.spec, {
+					meaning: ds.hasMode('semantic') && serviceHealth.canEmbed,
+					narrowed: filterPills(explore.spec, ds).length > 0,
+				}),
+	);
+
 	// ── Table preferences, kept in this browser ──
 	const META_KEYS = ds.metadataFields.map((m) => fieldColumnKey(m.field));
 	const TABLE_COL_KEYS = hitColumns(ds).map((c) => c.key);
@@ -370,9 +382,7 @@
 	{#if searchable}
 		<SearchBar {dials} onsubmit={submit} />
 	{:else}
-		<p class="text-muted-foreground text-xs">
-			This dataset declares no search; its documents are listed below.
-		</p>
+		<p class="text-muted-foreground text-xs">This dataset declares no search.</p>
 	{/if}
 {/snippet}
 
@@ -732,10 +742,8 @@
 			<Empty.Root size="sm" class="h-full">
 				<Empty.Header>
 					<Empty.Media variant="icon"><SearchX /></Empty.Media>
-					<Empty.Title>No hits</Empty.Title>
-					<Empty.Description>
-						Try matching by meaning (Semantic), or a fuzzy style under More, Settings.
-					</Empty.Description>
+					<Empty.Title>{nothing.title}</Empty.Title>
+					{#if nothing.next}<Empty.Description>{nothing.next}</Empty.Description>{/if}
 				</Empty.Header>
 			</Empty.Root>
 		{:else if explore.layout === 'grid'}

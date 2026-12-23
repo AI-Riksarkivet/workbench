@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FoundPaths, GraphPart } from '#lib/api/graph.api.ts';
 import {
+	between,
 	pathSentence,
 	pathSteps,
 	towards,
@@ -114,13 +115,23 @@ describe('an expansion taken away', () => {
 	});
 });
 
+describe('the edges between two nodes', () => {
+	it('are those that run as the one asked of does, then those that run back', () => {
+		const edges = Uint32Array.from([0, 1, 1, 0, 0, 2, 0, 1]);
+
+		expect(between(edges, 0)).toEqual([[0, 3], [1]]);
+		expect(between(edges, 1)).toEqual([[1], [0, 3]]);
+		expect(between(edges, 2)).toEqual([[2], []]);
+	});
+});
+
 describe('a path in words', () => {
 	it('says each step the way its relationship runs, by the one that joins the two most', () => {
 		const part = partOf(
 			['a', 'b', 'c'],
 			[
 				['a', 'b', 'MET', 1],
-				['a', 'b', 'WORKS_FOR', 4, 'A has worked for B since spring.'],
+				['a', 'b', 'WORKS_FOR', 4, 'A has worked for B since spring.<SEP>B pays A.'],
 				['c', 'b', '', 1],
 			],
 		);
@@ -131,10 +142,10 @@ describe('a path in words', () => {
 				from: 'A',
 				to: 'B',
 				relation: 'works for',
-				said: 'A has worked for B since spring.',
+				said: ['A has worked for B since spring.', 'B pays A.'],
 				forward: true,
 			},
-			{ from: 'B', to: 'C', relation: '', said: '', forward: false },
+			{ from: 'B', to: 'C', relation: '', said: [], forward: false },
 		]);
 		expect(pathSentence(steps)).toBe('A works for B; C relates to B');
 	});

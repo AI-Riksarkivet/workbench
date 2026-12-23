@@ -11,6 +11,7 @@ import type {
 	GraphNodesDecl,
 	GraphRelationshipsDecl,
 } from '@workbench/explorer-api/descriptor';
+import { relationName } from './graph-words.ts';
 
 /** A plain question, what it shows, and its Cypher. */
 export interface Question {
@@ -44,9 +45,6 @@ const readable = (column: string | null): column is string =>
 /** The column a node is called by, or null where no query can read it. */
 const called = (of: GraphNodesDecl): string | null =>
 	[of.name, of.key].find((column) => readable(column)) ?? null;
-/** A node type or a relationship in a sentence: `SAILED_TO` is "sailed to". */
-const words = (name: string): string => name.replaceAll('_', ' ').toLowerCase();
-
 /** The relationship of `graph` between two node types, each by its declaration; none where one of them cannot be read. */
 interface Joined {
 	of: GraphRelationshipsDecl;
@@ -94,9 +92,12 @@ function foundIn({ of, from, to }: Joined): Question[] {
 function related({ of, from, to }: Joined): Question {
 	const said = [of.kind, of.description].filter(readable).map((column) => property('r', column));
 	const answers = [property('a', called(from)!), ...said, property('b', called(to)!)].join(', ');
+	// `SAILED_TO` is "sailed to"; a type that says only that two are related is not a word for how.
+	const kind = relationName(of.type, '');
+	const ends = from === to ? from.label : `${from.label} and ${to.label}`;
 	return {
-		label: `${from.label} ${words(of.type)} ${to.label}`,
-		desc: `Each “${words(of.type)}” relationship${said.length > 0 ? ', with what it says' : ''}.`,
+		label: kind ? `${from.label} ${kind} ${to.label}` : `How are ${ends} nodes related?`,
+		desc: `Each ${kind ? `“${kind}” ` : ''}relationship${said.length > 0 ? ', with what it says' : ''}.`,
 		query: `MATCH ${node('a', from)}-[r:${cypherName(of.type)}]->${node('b', to)}\nRETURN ${answers} LIMIT 25`,
 	};
 }

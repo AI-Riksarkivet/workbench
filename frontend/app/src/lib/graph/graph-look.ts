@@ -3,6 +3,7 @@
  * lights its neighbours and dims the rest, the selection is marked and its edges lit, and a type isolated in the legend
  * dims the others. The bytes are what the shaders read (`graph-nodes.*.wgsl`, `graph-edges.*.wgsl`).
  */
+import { between } from './graph-parts.ts';
 
 /** A node's look: the low bits its state, the rest the ring it carries. */
 export const NODE = { normal: 0, dimmed: 2, hovered: 4, selected: 8 } as const;
@@ -55,19 +56,24 @@ export interface Focus {
 	along?: readonly number[] | null;
 	/** The node the keyboard is on: as the pointer's, but on a path followed, which it moves over and leaves lit. */
 	cursor?: number | null;
+	/** The edge the pointer rests on: lit with every other between its two ends, those named, and nothing else changed. */
+	edge?: number | null;
 }
 
 export interface Look {
 	nodes: Uint8Array;
 	edges: Uint8Array;
-	/** The nodes always named, the first the most: the hovered one, the selected one, then their neighbours. */
+	/** The nodes always named, the first the most: the hovered one, the selected one and the two an edge pointed at joins,
+	 *  or a path's in order. */
 	named: number[];
+	/** The other nodes the hovered and the selected one relate to, named next. */
+	beside: number[];
 }
 
 /** How the graph is drawn with `focus`. */
 export function lookOf(
 	adjacency: Adjacency,
-	{ shown, hover: pointed, selected, along = null, cursor = null }: Focus,
+	{ shown, hover: pointed, selected, along = null, cursor = null, edge = null }: Focus,
 ): Look {
 	const nodes = new Uint8Array(adjacency.length);
 	const edges = new Uint8Array(adjacency.edges.length / 2);
@@ -90,9 +96,18 @@ export function lookOf(
 	}
 	const heads = [hover, selected].filter((i) => i !== null);
 	const beside = heads.flatMap((i) => adjacency.neighbours(i)).filter(reaches);
+	const read = edge !== null && edges[edge] !== EDGE.dimmed;
+	if (read) for (const e of between(adjacency.edges, edge).flat()) edges[e] = EDGE.lit;
+	const ends = read ? adjacency.edges.subarray(edge * 2, edge * 2 + 2) : [];
 	if (selected !== null) nodes[selected] = NODE.selected;
 	if (hover !== null) nodes[hover]! = NODE.hovered | (hover === selected ? NODE.selected : 0);
-	return { nodes, edges, named: [...new Set([...heads, ...beside])] };
+	const named = new Set([...heads, ...ends]);
+	return {
+		nodes,
+		edges,
+		named: [...named],
+		beside: [...new Set(beside)].filter((i) => !named.has(i)),
+	};
 }
 
 /** How a path is followed: its nodes whole and named in order, the edges from each to the next lit, the rest dimmed. */
@@ -112,17 +127,59 @@ function pathLook(
 			if ((a === node ? b : a) === along[i + 1]) edges[e] = EDGE.lit;
 		}
 	});
-	if (cursor === null) return { nodes, edges, named: [...along] };
+	if (cursor === null) return { nodes, edges, named: [...along], beside: [] };
 	nodes[cursor] = NODE.hovered | (nodes[cursor] === NODE.selected ? NODE.selected : 0);
-	return { nodes, edges, named: [...new Set([...along, cursor])] };
+	return { nodes, edges, named: [...new Set([...along, cursor])], beside: [] };
 }
 
-/** The longest description that is drawn as a relationship's name: past it, it is a sentence about the two. */
-const NAME_CHARS = 24;
+/** An edge's width, CSS px, from the lightest to the heaviest of the graph's. */
+const THIN = 1.2;
+const THICK = 4;
 
-/** What a relationship is called on the canvas: its type as words, else its description where that is a name's length,
- *  else nothing. */
-export function relationName(type: string, description: string): string {
-	if (type !== '') return type.replaceAll('_', ' ').toLocaleLowerCase();
-	return description.length <= NAME_CHARS ? description : '';
+/** The width of each of `count` edges by its weight among the graph's: all alike where the weights are. */
+export function edgeWidths(count: number, weights: ArrayLike<number>): Float32Array {
+	const of = Float32Array.from({ length: count }, (_, e) => weights[e] ?? 0);
+	const least = of.reduce((a, b) => Math.min(a, b), Infinity);
+	const span = of.reduce((a, b) => Math.max(a, b), -Infinity) - least;
+	return of.map((w) => (span > 0 ? THIN + (THICK - THIN) * Math.sqrt((w - least) / span) : THIN));
 }
+
+/** How long an edge between two nodes side by side is at most, data units: about twice what the layout gives a link. */
+const BESIDE = 170;
+/** The least of itself a long edge keeps, where one or two cross the picture and where they would cover it. */
+const FEW_KEEP = 0.64;
+const MANY_KEEP = 0.2;
+/** How many times over they would span the picture, end to end, before they give way further. */
+const SPANS = 10;
+
+/**
+ * How much of a resting edge's opacity each of `edges` keeps, its nodes at `x` and `y`: all of it between two nodes side
+ * by side, and less the longer it is, so the eye meets what stands together before the lines from there to the rest. The more
+ * of the picture the long ones would cover the less each keeps, which leaves the few of an open graph easy to follow.
+ */
+export function edgeShares(
+	edges: Uint32Array,
+	x: Float32Array,
+	y: Float32Array,
+): Float32Array<ArrayBuffer> {
+	const length = Float32Array.from({ length: edges.length / 2 }, (_, e) => {
+		const [a, b] = [edges[e * 2]!, edges[e * 2 + 1]!];
+		return Math.hypot(x[a]! - x[b]!, y[a]! - y[b]!);
+	});
+	const span = (at: Float32Array): number =>
+		at.reduce((most, v) => Math.max(most, v), -Infinity) -
+		at.reduce((least, v) => Math.min(least, v), Infinity);
+	const long = length.reduce((sum, by) => sum + (by > BESIDE ? by : 0), 0);
+	const spans = long / Math.sqrt(Math.max(1, span(x) * span(y)));
+	const least = Math.max(MANY_KEEP, Math.min(FEW_KEEP, (FEW_KEEP * SPANS) / Math.max(1, spans)));
+	return length.map((by) => (by <= BESIDE ? 1 : Math.max(least, (BESIDE / by) ** 1.5)));
+}
+
+/** The least of its opacity a resting edge keeps to be named: words along a line the eye passes over are only noise. */
+const NAMED_FROM = 0.5;
+
+/** The edges plain enough to be named at rest, the plainest first, of the opacity each keeps (`edgeShares`). */
+export const namedAtRest = (shares: Float32Array): number[] =>
+	Array.from(shares, (_, e) => e)
+		.filter((e) => shares[e]! >= NAMED_FROM)
+		.sort((a, b) => shares[b]! - shares[a]! || a - b);

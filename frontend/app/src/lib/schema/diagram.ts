@@ -4,10 +4,10 @@
  *
  * Tables stand in columns by what they reference: the documents first, then what names a document (the items, a
  * recording's turns), then what names an item, and last a role table nothing connects. A knowledge graph's four tables
- * are a group of their own under the rest, on the same columns: its clips under the documents they name, its mentions
- * and relationships between the clips and the entities both name. So every reference but a rare one runs between two
- * columns side by side, its wire turning in the gutter between them, where no card is; one between columns further
- * apart goes over the cards of its group.
+ * are a group of their own under the rest, on the same columns: its passages under the documents they name, its
+ * mentions and relationships between the passages and the entities both name. So every reference but a rare one runs
+ * between two columns side by side, its wire turning in the gutter between them, where no card is; one between columns
+ * further apart goes over the cards of its group.
  *
  * Every height is a constant the card draws itself to (`SchemaCard.svelte`), so a wire meets the row of its field with
  * nothing measured. A table with neither a role nor a connection is listed and not drawn, except where the dataset
@@ -85,7 +85,7 @@ const GRAPH_ROLES: ReadonlySet<string> = new Set([
 	'entities',
 	'relationships',
 	'mentions',
-	'clips',
+	'passages',
 ]);
 
 /** A knowledge graph's table, unless it is the dataset's documents or items too. */
@@ -146,7 +146,7 @@ function columnsOf(
 	};
 	for (const table of main) columns.set(table.name, columnOf(table.name));
 	for (const table of drawn.filter(inGraph))
-		columns.set(table.name, plays(table, 'clips') ? 0 : plays(table, 'entities') ? 2 : 1);
+		columns.set(table.name, plays(table, 'passages') ? 0 : plays(table, 'entities') ? 2 : 1);
 	const used = [...new Set(columns.values())].sort((a, b) => a - b);
 	return new Map([...columns].map(([name, column]) => [name, used.indexOf(column)]));
 }

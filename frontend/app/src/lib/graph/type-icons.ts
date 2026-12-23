@@ -1,7 +1,8 @@
 /**
- * The icons a graph's node types are drawn with, a fixed set picked by a type's name: Lucide's shapes (ISC licence, https://lucide.dev), as path data on its 24-unit grid, since the canvas rasterises them
- * into its text atlas (`#lib/gpu/text/text-atlas.ts`) and Lucide's components hand no geometry out. The legend draws
- * the same paths (`TypeIcon.svelte`), so the two cannot disagree. Every shape is a stroke of 2 units, round at its ends.
+ * The icons a graph's node types are drawn with, a fixed set picked by a type's name: Lucide's shapes (ISC licence,
+ * https://lucide.dev), as path data on its 24-unit grid, since the canvas rasterises them into its text atlas
+ * (`#lib/gpu/text/text-atlas.ts`) and Lucide's components hand no geometry out. The legend draws the same paths
+ * (`TypeIcon.svelte`), so the two cannot disagree. Every shape is a stroke of 2 units, round at its ends.
  */
 const circle = (cx: number, cy: number, r: number): string =>
 	`M${cx - r} ${cy}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;

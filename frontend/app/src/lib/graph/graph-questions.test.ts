@@ -67,6 +67,25 @@ describe('the questions a graph’s console offers', () => {
 		]);
 	});
 
+	it('ask how nodes are related where the relationship’s own name says no more than that they are', () => {
+		const [person, place] = HARBOUR.nodes;
+		const [sailed] = HARBOUR.relationships;
+		const related = { ...sailed!, type: 'RELATED_TO' };
+		const graph = {
+			nodes: [person!, place!],
+			relationships: [related, { ...related, target: 'Person', description: null }],
+		};
+
+		expect(
+			questionsOf(graph)
+				.slice(0, 2)
+				.map(({ label, desc }) => [label, desc]),
+		).toEqual([
+			['How are Person and Ort nodes related?', 'Each relationship, with what it says.'],
+			['How are Person nodes related?', 'Each relationship.'],
+		]);
+	});
+
 	it('are none where no graph is described', () => {
 		expect([questionsOf(null), drawnLabels(null), labelTypes(null)]).toEqual([[], [], []]);
 	});

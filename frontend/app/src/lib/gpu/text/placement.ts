@@ -15,8 +15,10 @@ export interface LabelAsk {
 	width: number;
 	height: number;
 	gap: number;
-	/** Drawn over a mark or cut by the canvas's edge where it finds no better side (the selection's, the hovered one's and their neighbours'), never
-	 *  over another name. */
+	/** Other places its middle may stand, tried in this order after its own. */
+	others?: readonly (readonly [x: number, y: number])[];
+	/** Drawn over a mark or cut by the canvas's edge where it finds no better side (the selection's, the hovered one's
+	 *  and their neighbours'), never over another name. */
 	pinned?: boolean;
 }
 
@@ -54,6 +56,9 @@ const BUCKET = 64;
 /** The space kept between two names. */
 const APART = 3;
 
+const overlap = (a: Box, b: Box): boolean =>
+	a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
 /** Boxes by the buckets they lie in, so a name is held against its neighbourhood alone. */
 class Boxes {
 	readonly #buckets = new Map<string, Box[]>();
@@ -76,10 +81,18 @@ class Boxes {
 
 	hits(box: Box): boolean {
 		return this.#each(box, (key) =>
-			(this.#buckets.get(key) ?? []).some(
-				(o) => box.left < o.right && o.left < box.right && box.top < o.bottom && o.top < box.bottom,
-			),
+			(this.#buckets.get(key) ?? []).some((other) => overlap(box, other)),
 		);
+	}
+
+	/** How many of the boxes `box` covers any of. */
+	count(box: Box): number {
+		const found = new Set<Box>();
+		this.#each(box, (key) => {
+			for (const other of this.#buckets.get(key) ?? []) if (overlap(box, other)) found.add(other);
+			return false;
+		});
+		return found.size;
 	}
 }
 
@@ -130,17 +143,26 @@ export class LabelPlacer {
 		);
 	}
 
+	/** Where a pinned name goes when no side is clear: on one the canvas's edge leaves whole before one it cuts, and of
+	 *  those the first that covers the fewest marks. */
+	#leastOver(open: readonly Box[]): Box | undefined {
+		const whole = open.filter((b) => this.#whole(b));
+		const from = whole.length > 0 ? whole : open;
+		const covered = from.map((b) => this.#marks.count(b));
+		return from[covered.indexOf(Math.min(...covered))];
+	}
+
 	/** The names of `asks` that are drawn, and where: at most `budget`, in the order asked. */
 	place(asks: readonly LabelAsk[], { sides, budget }: PlaceOptions): PlacedLabel[] {
 		const placed: PlacedLabel[] = [];
 		for (const [index, ask] of asks.entries()) {
 			if (placed.length >= budget) break;
-			const open = sides
-				.map((side) => boxOn(ask, side))
+			const open = [ask, ...(ask.others ?? []).map(([x, y]) => ({ ...ask, x, y }))]
+				.flatMap((at) => sides.map((side) => boxOn(at, side)))
 				.filter((b) => this.#inView(b) && !this.#names.hits(b));
 			const box =
 				open.find((b) => this.#whole(b) && !this.#marks.hits(b)) ??
-				(ask.pinned ? (open.find((b) => this.#whole(b)) ?? open[0]) : undefined);
+				(ask.pinned ? this.#leastOver(open) : undefined);
 			if (!box) continue;
 			this.#names.add({
 				left: box.left - APART,

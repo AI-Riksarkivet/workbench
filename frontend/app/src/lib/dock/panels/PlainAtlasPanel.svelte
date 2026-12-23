@@ -33,7 +33,7 @@
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 	import MapPanes from '#lib/atlas/MapPanes.svelte';
 	import AtlasLegend from '#lib/atlas/AtlasLegend.svelte';
-	import GpuScatter from '#lib/atlas/gpu-scatter.svelte';
+	import GpuScatter, { type Pointed } from '#lib/atlas/gpu-scatter.svelte';
 	import {
 		buildHuePalette,
 		DIM_ALPHA,
@@ -47,7 +47,7 @@
 	import { LEGEND_BESIDE_PX } from '#lib/atlas/atlas-tools.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
-	import { themeBackground } from '#lib/gpu/css-color.ts';
+	import PointerCard from '#lib/gpu/PointerCard.svelte';
 	import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
 	import NoTable from '#lib/plain/NoTable.svelte';
 	import SetupForm from '#lib/plain/SetupForm.svelte';
@@ -112,9 +112,7 @@
 	const selected = $derived(kept.key === key ? new Set(kept.selected) : new Set<number>());
 	const hidden = $derived(kept.key === key ? new Set(kept.hidden) : new Set<number>());
 
-	// The page's mode and its background, read again whenever the theme, mode or accent changes.
 	const isDark = $derived(appearance.dark);
-	const background = $derived((void appearance.resolved, themeBackground()));
 
 	const grid = $derived(pts ? buildGrid(pts.x, pts.y) : null);
 	const fitBounds = $derived.by(() => {
@@ -206,8 +204,7 @@
 	let mapW = $state(0);
 	const legendBeside = $derived(mapW >= LEGEND_BESIDE_PX);
 	let mapH = $state(0);
-	let hover = $state<{ index: number; x: number; y: number } | null>(null);
-	let pointer = { x: 0, y: 0 };
+	let hover = $state.raw<{ index: number; at: Pointed['at'] } | null>(null);
 	const opened = $derived(plain.opened);
 	// What the maximized map's panes show, until the reader closes one: the row open, and the rows selected.
 	let closedRow = $state.raw<typeof plain.opened>(null);
@@ -247,15 +244,15 @@
 		kept.selected = indices;
 	}
 
-	function onHover(dataX: number, dataY: number): void {
-		if (!grid || !pts) return;
-		const i = nearestIndex(grid, pts.x, pts.y, dataX, dataY);
-		hover = i === null ? null : { index: i, x: pointer.x, y: pointer.y };
+	const pointOf = ({ x, y }: Pointed): number | null =>
+		grid && pts ? nearestIndex(grid, pts.x, pts.y, x, y) : null;
+	function onHover(on: Pointed): void {
+		const index = pointOf(on);
+		hover = index === null ? null : { index, at: on.at };
 	}
 
-	function onPick(dataX: number, dataY: number): void {
-		if (!grid || !pts) return;
-		const i = nearestIndex(grid, pts.x, pts.y, dataX, dataY);
+	function onPick(on: Pointed): void {
+		const i = pointOf(on);
 		if (i !== null) openPoint(i);
 	}
 
@@ -272,11 +269,8 @@
 		dockControl.inspect();
 	}
 
-	function onLasso(poly: number[]): void {
-		if (!pts) return;
-		const points: Pt[] = [];
-		for (let i = 0; i + 1 < poly.length; i += 2) points.push({ x: poly[i]!, y: poly[i + 1]! });
-		if (points.length >= 3) select(indicesInPolygon(pts.x, pts.y, points));
+	function onLasso(around: Pt[]): void {
+		if (pts) select(indicesInPolygon(pts.x, pts.y, around));
 	}
 
 	function pickCategory(code: number): void {
@@ -423,11 +417,7 @@
 	{#if pts && baseRgb && pointState}
 		<div
 			{@attach observeSize((w, h) => ([mapW, mapH] = [w, h]))}
-			onpointermove={(e) => {
-				const rect = e.currentTarget.getBoundingClientRect();
-				pointer = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-			}}
-			role="presentation"
+			data-map
 			class="bg-background @container relative h-full min-h-0"
 		>
 			{#if mapW > 0 && mapH > 0}
@@ -442,7 +432,6 @@
 					pointSize={0}
 					width={mapW}
 					height={mapH}
-					{background}
 					{onHover}
 					onHoverEnd={() => (hover = null)}
 					{onPick}
@@ -464,16 +453,20 @@
 			{/if}
 
 			{#if hover}
-				<div
-					class="border-border bg-popover text-popover-foreground pointer-events-none absolute z-30 max-w-xs rounded-lg border px-2 py-1 text-xs shadow-md"
-					style:left="{hover.x + 12}px"
-					style:top="{hover.y + 12}px"
+				{@const { index, at } = hover}
+				<PointerCard
+					x={at.x}
+					y={at.y}
+					within={{ width: mapW, height: mapH }}
+					data-testid="atlas-card"
 				>
-					<span class="font-medium">{label(hover.index) ?? `row ${pts.rowid[hover.index]}`}</span>
-					{#if colourOf(hover.index) !== null}
-						<span class="text-muted-foreground"> · {setup?.color} {colourOf(hover.index)}</span>
-					{/if}
-				</div>
+					<p class="p-2.5 break-words">
+						<span class="text-sm">{label(index) ?? `row ${pts.rowid[index]}`}</span>
+						{#if colourOf(index) !== null}
+							<span class="text-muted-foreground"> · {setup?.color} {colourOf(index)}</span>
+						{/if}
+					</p>
+				</PointerCard>
 			{/if}
 
 			<div class={legendOpen || legendBeside ? 'contents' : 'hidden'}>
@@ -497,6 +490,7 @@
 					<div
 						class="border-border bg-card/85 absolute top-3 right-3 flex flex-col gap-1 rounded-lg border p-2 text-xs shadow-sm backdrop-blur"
 						aria-label="Colour scale"
+						data-over-canvas
 					>
 						<span class="text-muted-foreground font-medium">{setup?.color}</span>
 						<span

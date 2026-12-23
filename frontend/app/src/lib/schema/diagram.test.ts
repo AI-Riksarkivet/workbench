@@ -55,7 +55,7 @@ const CORPUS = {
 	tables: [
 		table('chunks', 'items', ['doc_id', ...many(16)]),
 		table('documents', 'documents', ['doc_id', ...many(6)]),
-		table('kg_chunks', 'clips', ['chunk_id', 'doc_id', ...many(4)]),
+		table('kg_chunks', 'passages', ['chunk_id', 'doc_id', ...many(4)]),
 		table('kg_entities', 'entities', ['entity_id', ...many(3)]),
 		table('kg_mentions', 'mentions', ['source_entity_id', 'target_chunk_id']),
 		table('kg_relationships', 'relationships', ['source_entity_id', 'target_entity_id', 'about']),

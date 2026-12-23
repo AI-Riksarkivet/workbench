@@ -21,17 +21,25 @@ export function writeBytes(
 export type VertexBuffer<L> =
 	L extends TgpuVertexLayout<infer T> ? TgpuBuffer<T> & VertexFlag : never;
 
-/** A vertex buffer of `layout` holding `count` elements: `current` while it is large enough, else one `create` makes
- *  (and `current` destroyed). A buffer only grows, so a recolour or a reposition writes into the one it has. */
-export function vertexBufferFor<T extends d.WgslArray | d.Disarray>(
+/** `data` in a vertex buffer of `layout` with room for `count` elements: `current` while it is large enough, else a new
+ *  one (and `current` destroyed). A buffer only grows, so a recolour or a reposition writes into the one it has. */
+export function vertexBufferWith<T extends d.WgslArray | d.Disarray>(
+	root: TgpuRoot,
 	layout: TgpuVertexLayout<T>,
 	current: (TgpuBuffer<T> & VertexFlag) | null,
 	count: number,
-	create: (schema: T) => TgpuBuffer<T> & VertexFlag,
+	data: ArrayBufferView,
 ): TgpuBuffer<T> & VertexFlag {
 	// A GPU buffer is never empty: an empty one holds one element.
 	const schema = layout.schemaForCount(Math.max(1, count));
-	if (current && d.sizeOf(current.dataType) >= d.sizeOf(schema)) return current;
-	current?.destroy();
-	return create(schema);
+	const fits = current !== null && d.sizeOf(current.dataType) >= d.sizeOf(schema);
+	if (!fits) current?.destroy();
+	const buffer = fits ? current : vertexBuffer(root, schema);
+	if (data.byteLength > 0) writeBytes(root, buffer, data);
+	return buffer;
 }
+
+/** A buffer of a vertex layout's own `schema`. TypeGPU's types say which schemas a vertex stage reads only of one named
+ *  outright, never of a type parameter, so it is stated here: every layout's is. */
+const vertexBuffer = <T extends d.WgslArray | d.Disarray>(root: TgpuRoot, schema: T) =>
+	root.createBuffer<d.AnyData>(schema).$usage('vertex') as TgpuBuffer<T> & VertexFlag;

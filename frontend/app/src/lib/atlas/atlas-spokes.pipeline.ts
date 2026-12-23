@@ -43,6 +43,7 @@ export const program: Program<RenderPipeline> = {
 			[d.f32],
 			d.f32,
 		)(wgsl('gpu/draw/shapes-coverage')).$uses(bound(markLayout));
+		const lightOf = wgslFn([d.f32, d.vec3f, d.vec3f], d.f32)(wgsl('gpu/draw/page-light'));
 		const drawn = {
 			off: d.f32,
 			reach: d.interpolate('flat', d.f32),
@@ -57,7 +58,7 @@ export const program: Program<RenderPipeline> = {
 				})(wgsl('atlas/atlas-spokes.vertex')).$uses(bound(markLayout)),
 				fragment: fragmentFn({ in: drawn, out: d.vec4f })(
 					wgsl('atlas/atlas-spokes.fragment'),
-				).$uses(bound(markLayout, { coverage })),
+				).$uses(bound(markLayout, { coverage, lightOf })),
 				targets: premultipliedTarget(format),
 				primitive: { topology: 'triangle-list' },
 			})

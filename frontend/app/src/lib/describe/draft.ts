@@ -129,7 +129,7 @@ export function drafted(schema: DatasetSchema, form: DescribeForm): DatasetSchem
 	for (const { table, label, key, name, type, passage } of nodes)
 		play(
 			table,
-			passage === null ? 'entities' : 'clips',
+			passage === null ? 'entities' : 'passages',
 			passage === null
 				? { key: named(key), name: named(name), type: named(type) }
 				: {

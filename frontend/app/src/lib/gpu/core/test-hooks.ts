@@ -60,6 +60,8 @@ export interface GraphDrawn {
 	lit: number;
 	/** The camera's zoom, in fits. */
 	zoom: number;
+	/** Whether nothing was on its way anywhere, the camera or a node. */
+	still: boolean;
 	/** Each node's middle, CSS px from the canvas's top left. */
 	places: number[][];
 }

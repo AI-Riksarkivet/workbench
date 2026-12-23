@@ -3,7 +3,7 @@
 `scripts/seed_demo_corpus.py` is what a person runs before they open the app (`make local`), so what it writes is held
 to what the viewer serves: seeded into a directory catalog under ``tmp_path`` and read back through the viewer app over
 HTTP (beside the `derive` its waveforms are decoded by, `tests.derive_service`), the three datasets list, the page corpus signs and serves its frame, its cover and its thumbnail and answers its
-topic tree and its synthetic knowledge graph, built from every row (an entity's clips and neighbours), an item's row by its key with the details only its
+topic tree and its synthetic knowledge graph, built from every row (an entity's passages and neighbours), an item's row by its key with the details only its
 document's table holds, the recordings serve their speech, their timed
 segments with word alignments, their speaker turns and their waveform, and the films serve their WebM, their timed shots
 and the waveform of their sound; a page's picture answers that it holds no sound. The demo's plain tables answer the set-ups the app's browser suite draws
@@ -131,7 +131,7 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(
     assert [t["name"] for t in topics["hierarchy"]["children"]] == ["Förvaltning", "Rättskipning", "Sjöfart"]
     # The synthetic graph, built from every row within the viewer's bounds.
     assert graph == {"built": True, "entities": 3000, "relations": 4968, "mentions": 7901, "videos": 4, "cut": None}
-    assert [(c["doc_id"], c["title"]) for c in entity["clips"]] == [
+    assert [(c["doc_id"], c["title"]) for c in entity["passages"]] == [
         ("b2c8e5417d90a6f4", "Domboksregister 1688"),
         ("fe00cd746463ad2c", "Landskapshandlingar 1663"),
     ]

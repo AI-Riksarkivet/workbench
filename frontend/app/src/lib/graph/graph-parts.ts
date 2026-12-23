@@ -5,12 +5,15 @@
  */
 import type { GraphEdges, GraphNodes } from '@workbench/explorer-api';
 import type { FoundPaths, GraphPart, Grown } from '#lib/api/graph.api.ts';
-import { relationName } from './graph-look.ts';
+import { told, type Told } from './graph-words.ts';
 
 /** What expanding a node added. */
 export interface Expansion extends Grown {
 	of: string;
 }
+
+/** Where a node stands, in the layout's units. */
+export type Place = readonly [x: number, y: number];
 
 /** What the reader made of a graph: one state of the view, which undo goes back to whole. */
 export interface GraphState {
@@ -19,7 +22,18 @@ export interface GraphState {
 	/** The node shown with its neighbours alone. */
 	only: string | null;
 	paths: FoundPaths | null;
+	/** Where the nodes the reader moved stand, by their ids; every other is where the layout put it. */
+	moved: ReadonlyMap<string, Place>;
 }
+
+/** The state a graph is opened in, or one read in another's place. */
+export const untouched = (base: GraphPart): GraphState => ({
+	base,
+	expansions: [],
+	only: null,
+	paths: null,
+	moved: new Map(),
+});
 
 /** An edge's identity among several answers: its two ends and what it is called, which every answer has alike. */
 const edgeKey = (edges: GraphEdges, e: number): string =>
@@ -73,7 +87,7 @@ export function neighbourhood({ edges }: GraphPart, id: string): Set<string> {
 }
 
 /** What is drawn of `state`. */
-export function visible({ base, expansions, only, paths }: GraphState): GraphPart {
+export function visible({ base, expansions, only, paths }: Omit<GraphState, 'moved'>): GraphPart {
 	if (expansions.length === 0 && only === null && paths === null) return base;
 	const all = joined(
 		[base, ...expansions.map((e) => e.part), ...(paths ? [paths.part] : [])],
@@ -99,13 +113,40 @@ export function withoutExpansion(
 	}
 }
 
+/** The nodes of `part` that relate to `id` and to no other, which go where it goes; none of one that itself relates to one
+ *  alone, so two joined to each other can be parted. */
+export function hanging({ edges }: GraphPart, id: string): string[] {
+	const near = new Map<string, Set<string>>();
+	const join = (one: string, other: string): void => {
+		near.set(one, (near.get(one) ?? new Set()).add(other));
+	};
+	for (let e = 0; e < edges.length; e++) {
+		const [a, b] = [edges.source[e]!, edges.target[e]!];
+		if (a === b) continue;
+		join(a, b);
+		join(b, a);
+	}
+	const beside = [...(near.get(id) ?? [])];
+	return beside.length < 2 ? [] : beside.filter((other) => near.get(other)!.size === 1);
+}
+
+/** Every edge between the two nodes that `edge` of `edges` (index pairs) joins: those that run as it does, then those that
+ *  run back. */
+export function between(edges: Uint32Array, edge: number): [there: number[], back: number[]] {
+	const [from, to] = [edges[edge * 2], edges[edge * 2 + 1]];
+	const [there, back]: [number[], number[]] = [[], []];
+	for (let e = 0; e < edges.length / 2; e++) {
+		const [a, b] = [edges[e * 2], edges[e * 2 + 1]];
+		if (a === from && b === to) there.push(e);
+		else if (a === to && b === from) back.push(e);
+	}
+	return [there, back];
+}
+
 /** One step of a path: what joins a node to the next, and whether it runs that way (or back). */
-export interface PathStep {
+export interface PathStep extends Told {
 	from: string;
 	to: string;
-	relation: string;
-	/** What the relationship says of the two, where its description says more than its name. */
-	said: string;
 	forward: boolean;
 }
 
@@ -120,12 +161,10 @@ export function pathSteps({ nodes, edges }: GraphPart, route: readonly string[])
 			if (!((a === from && b === to) || (a === to && b === from))) continue;
 			if (best < 0 || edges.weight[e]! > edges.weight[best]!) best = e;
 		}
-		const relation = best < 0 ? '' : relationName(edges.type[best]!, edges.description[best]!);
 		return {
 			from: name.get(from) ?? from,
 			to: name.get(to) ?? to,
-			relation,
-			said: best < 0 || edges.description[best] === relation ? '' : edges.description[best]!,
+			...told(edges.type[best] ?? '', edges.description[best] ?? ''),
 			forward: best < 0 || edges.source[best] === from,
 		};
 	});

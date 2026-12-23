@@ -18,9 +18,10 @@ export function grouped(
 	fields: readonly Field[],
 	editing = false,
 ): { groups: RoleGroup[]; absent: Field[] } {
-	// A graph is stated in a person's own words, so it can be where nothing in the tables suggests one.
-	const settable = (field: Field): boolean => editing && field.kind === 'graph';
-	const held = fields.filter((field) => field.state !== 'absent' || settable(field));
+	// A graph is stated in a person's own words, so it can be stated, and stand, where nothing in the tables suggests one.
+	const own = (field: Field): boolean =>
+		field.kind === 'graph' && (editing || field.value !== null);
+	const held = fields.filter((field) => field.state !== 'absent' || own(field));
 	return {
 		groups: GROUPS.map(([name, paths]) => ({
 			name,

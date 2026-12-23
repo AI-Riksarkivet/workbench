@@ -56,19 +56,21 @@ const VIEW = new DatasetView(
 );
 setActiveView(VIEW);
 
-/** Points of doc `doc` with the chunk ids, row ids and collections given (a sample's with their `offset`). */
+/** Points of doc `doc` with the chunk ids, row ids and collections given (a sample's with their `offset`), a text id
+ *  written as the viewer writes a text key: a dictionary of the chunk's own values. */
 function part(
 	doc: string,
-	ids: number[],
+	ids: readonly (number | string)[],
 	collections: string[],
 	rowids: number[],
 	offsets?: number[],
 ): Uint8Array {
 	const n = ids.length;
+	const texts = typeof ids[0] === 'string';
 	const table = new Table({
-		x: vectorFromArray(ids, new Float16()),
-		y: vectorFromArray(ids, new Float16()),
-		chunk_id: vectorFromArray(ids, new Int32()),
+		x: vectorFromArray(rowids, new Float16()),
+		y: vectorFromArray(rowids, new Float16()),
+		chunk_id: vectorFromArray(ids, texts ? new Dictionary(new Utf8(), new Int32()) : new Int32()),
 		rowid: vectorFromArray(rowids.map(BigInt), new Int64()),
 		doc: vectorFromArray(new Array<string>(n).fill(doc), new Dictionary(new Utf8(), new Int32())),
 		cluster: vectorFromArray(new Array<number>(n).fill(0), new Int32()),
@@ -96,18 +98,22 @@ const ref = (id: string, start: number) => ({
 	time: null,
 });
 
-/** The points of one assembly of a sampled space's two chunks, held in its detail slots in the `order` they arrive. */
-function assembled(order: string[]): {
+/** The points of one assembly of a sampled space's two chunks, each chunk's three keyed by `ids`, held in its detail
+ *  slots in the `order` they arrive. */
+function assembled(
+	order: string[],
+	ids: readonly (number | string)[] = [0, 1, 2],
+): {
 	assembly: AtlasAssembly;
 	points: AtlasPoints;
 	keys: KeyIndex;
 } {
 	const chunks = { a: ref('a', 0), b: ref('b', 3) } as const;
 	const bytes = {
-		a: part('a', [0, 1, 2], ['Letters', 'Letters', 'Maps'], [0, 1, 2]),
-		b: part('b', [0, 1, 2], ['Maps', 'Deeds', 'Deeds'], [3, 4, 5]),
+		a: part('a', ids, ['Letters', 'Letters', 'Maps'], [0, 1, 2]),
+		b: part('b', ids, ['Maps', 'Deeds', 'Deeds'], [3, 4, 5]),
 	} as const;
-	const sample = part('b', [2], ['Deeds'], [5], [5]);
+	const sample = part('b', ids.slice(2), ['Deeds'], [5], [5]);
 	const manifest: AtlasManifest = {
 		count: 6,
 		chunks: [chunks.a, chunks.b],
@@ -150,6 +156,13 @@ it('hides the same category and selects the same rows in two assemblies whose ch
 	]);
 	expect([...crossFilter.selectedIds]).not.toEqual(picked);
 	expect([...crossFilter.selectedIds].map((i) => second.points.rowid![i]).sort()).toEqual([1, 5]);
+});
+
+it('finds each item’s point by its key where the keys are texts', () => {
+	const { keys } = assembled(['a', 'b'], ['i', 'ii', 'iii']);
+	expect(['a|i', 'a|ii', 'a|iii', 'b|i', 'b|ii', 'b|iii'].map((key) => keys.get(key))).toEqual([
+		1, 2, 3, 4, 5, 6,
+	]);
 });
 
 it('drops a range let go unkeyed, keeps the keys outside it, and does not overwrite a key with a restored one', () => {

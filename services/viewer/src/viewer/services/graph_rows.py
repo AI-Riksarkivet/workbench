@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
 
 #: The most items and passages a selection's rows are looked for by: as many rows as the atlas's door answers of one selection.
-MOST_CLIPS: Final = 1_000
+MOST_LOOKED_FOR: Final = 1_000
 #: How far apart, in seconds, a passage's start and a row's may lie and be one moment: what a float32 column rounds.
 _SAME_MOMENT: Final = 0.01
 
@@ -37,7 +37,7 @@ class FoundRows(BaseModel):
     """The rows found, in the order their nodes' passages run, how many passages the nodes have, and why not all were."""
 
     rowids: list[int] = Field(default_factory=list)
-    clips: int = 0
+    passages: int = 0
     left_out: str | None = None
 
 
@@ -88,17 +88,17 @@ def rows_of(
     graph: GraphStructure, nodes: np.ndarray, declared: Declared, items: lance.LanceDataset, *, passed: Callable[[], bool], seconds: float
 ) -> FoundRows:
     """The rows of ``items``, the table ``declared``'s first search lists, the drawn ``nodes`` are found in, at most
-    :data:`MOST_CLIPS` of their own rows and passages looked for, their documents' rows read until ``passed`` says the
+    :data:`MOST_LOOKED_FOR` of their own rows and passages looked for, their documents' rows read until ``passed`` says the
     ``seconds`` a door may take are over."""
     assert declared.search is not None, "a dataset with items has a search over them"
     table = declared.search.row_table
-    own = _keyed((t for t in graph.drawn if t.of.table == table), nodes)[:MOST_CLIPS]
+    own = _keyed((t for t in graph.drawn if t.of.table == table), nodes)[:MOST_LOOKED_FOR]
     named = graph.passages_of(nodes)
-    said = graph.passages_as_said(named, MOST_CLIPS - len(own))
+    said = graph.passages_as_said(named, MOST_LOOKED_FOR - len(own))
     left_out: list[str] = []
     if len(named) > said.num_rows:
-        left_out.append(f"the first {said.num_rows:,} of {len(named):,} clips are looked for")
-        cut("clips a selection is looked for by", f"{said.num_rows:,} of {len(named):,}")
+        left_out.append(f"the first {said.num_rows:,} of {len(named):,} passages are looked for")
+        cut("passages a selection is looked for by", f"{said.num_rows:,} of {len(named):,}")
     #: Each row found, by where the first node or passage it is stands.
     found: dict[int, int] = {}
     place_of = {number: len(own) + i for i, number in enumerate(said.column("number").to_pylist())}
@@ -117,9 +117,9 @@ def rows_of(
     spoken = [(place_of[passage["number"]], passage) for passage in said.to_pylist() if passage["number"] not in keyed]
     words, key = declared.display.body, declared.identity.doc_key
     if spoken and (words is None or words not in items.schema.names):
-        left_out.append("the dataset names no text of its rows a clip could be found by")
+        left_out.append("the dataset names no text of its rows a passage could be found by")
     elif spoken and key not in items.schema.names:
-        left_out.append("the dataset's rows name no document a clip could be looked for in")
+        left_out.append("the dataset's rows name no document a passage could be looked for in")
     elif spoken:
         time_column = declared.time.start if declared.time is not None and declared.time.start in items.schema.names else None
         wanted = _Said(spoken, timed=time_column is not None)
@@ -138,9 +138,9 @@ def rows_of(
                 break
         else:
             if unsaid := len(spoken) - len(matched):
-                left_out.append(f"no row of the dataset holds the words of {unsaid:,} of the {said.num_rows:,} clips")
+                left_out.append(f"no row of the dataset holds the words of {unsaid:,} of the {said.num_rows:,} passages")
     ordered: list[int] = sorted(found, key=lambda rowid: (found[rowid], rowid))
-    return FoundRows(rowids=ordered, clips=len(named), left_out="; ".join(left_out) or None)
+    return FoundRows(rowids=ordered, passages=len(named), left_out="; ".join(left_out) or None)
 
 
-__all__ = ["MOST_CLIPS", "FoundRows", "rows_of"]
+__all__ = ["MOST_LOOKED_FOR", "FoundRows", "rows_of"]

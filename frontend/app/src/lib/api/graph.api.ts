@@ -1,7 +1,7 @@
 /**
  * The knowledge graph, read from the viewer's graph doors as the person (`/api/graph/*`): whether the
  * dataset's graph is built, a subgraph (the overview, or one entity's neighbourhood), one entity with its
- * clips and neighbours, and the entities whose names match a few letters.
+ * passages and neighbours, and the entities whose names match a few letters.
  *
  * The Cypher console is not a read: it runs what the person wrote, and pressing Run again must run it
  * again, so it is a call (`runCypher`) and never cached. It changes nothing, so it is no write either,
@@ -154,7 +154,7 @@ export const graphPaths = stored(
 );
 
 /** The dataset's rows a selection of entities is mentioned in, by their row ids (`POST /api/graph/rows`), and how many
- *  clips of the graph mention them. */
+ *  passages of the graph mention them. */
 export async function graphRows(
 	dataset: string,
 	entityIds: readonly string[],

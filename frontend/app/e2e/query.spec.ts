@@ -9,8 +9,7 @@ import { BIG, FOREVER, NONE } from './mock-query';
 // Read-only SQL over the open dataset's tables, as a panel of its dock (`#lib/dock/panels/QueryPanel.svelte`). The stand-in
 // viewer runs no SQL (`mock-query.ts`); what the door answers and refuses is the viewer's own suite's.
 
-// Documents and their chunks and no other table, so the tables' list stands unfolded and the first query is about the
-// chunks, as of any dataset it is about the largest table.
+// Documents and their chunks and no other table, so the tables' list stands unfolded.
 const REELS = '/datasets/lake~acme%24reels';
 const DOOR = /\/api\/datasets\/[^/]+\/query/;
 
@@ -140,6 +139,15 @@ test('a running query shows how long it has run, and Cancel ends its request; on
 	await run(page, NONE);
 	await expect(panel(page)).toContainText('No row answers this query');
 	await expect(shown(page, 'Query')).toHaveText('0 rows');
+});
+
+test('a described dataset’s first query is about its items, however many rows another table has', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Ada'));
+	await page.goto('/datasets/lake~acme%24maps?panel=query');
+	await expect(editor(page)).toHaveValue(/^SELECT doc_id, count\(\*\) AS n\nFROM chunks\n/);
 });
 
 test('names pressed in the tables’ list and examples chosen are written into the query, which the editor’s own undo takes back', async ({

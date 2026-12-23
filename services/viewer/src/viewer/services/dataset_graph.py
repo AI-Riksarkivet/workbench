@@ -59,6 +59,11 @@ UNTYPED: Final = "OTHER"
 _GENERIC_TYPES: Final = ("CONCEPT", UNTYPED)
 #: The fewest nodes one round of an overview's growth adds (:meth:`GraphStructure.overview`): the first around its start.
 _OVERVIEW_ROUND: Final = 8
+#: The most lines an edge tells of its relationships, and a neighbour in a node's detail: one more than the app shows of
+#: each, by which it says there are more. Measured 2026-12-23, the overview of 120 nodes that 300,000 relationships join,
+#: each with a sentence of its own: 18 MB with every one of them.
+_EDGE_LINES: Final = 4
+_NEIGHBOUR_LINES: Final = 11
 
 _INT32: Final = pa.int32()
 #: The passages of a graph that has none (:meth:`GraphStructure.passages_as_said`).
@@ -268,8 +273,9 @@ class GraphStructure(BaseModel):
 
     def edges(self, kept: np.ndarray, *, touching: np.ndarray | None = None) -> pa.Table:
         """The edges between the nodes ``kept`` (with an end in ``touching``, where given), as every graph answer has them:
-        ``source``, ``target``, ``description``, ``type`` and ``weight``, two related nodes once, by the first relationship
-        between them in the order the relationships are declared and written, with how many it stands for."""
+        ``source``, ``target``, ``description``, ``type`` and ``weight``. An edge is every relationship from one node to
+        another, and those that run back are another edge: the first of what they say and of their kinds, and how many they
+        are, in the order the first of each edge is declared and written."""
         source, target = self._ends("source"), self._ends("target")
         chosen = np.zeros(self.size + 1, dtype=bool)
         chosen[kept] = True
@@ -280,11 +286,11 @@ class GraphStructure(BaseModel):
             touched[touching] = True
             among &= touched[source] | touched[target]
         rows = np.flatnonzero(among)
-        low, high = np.minimum(source[rows], target[rows]).astype(np.int64), np.maximum(source[rows], target[rows]).astype(np.int64)
-        _, first, weight = np.unique(low * self.size + high, return_index=True, return_counts=True)
+        ends = source[rows].astype(np.int64) * self.size + target[rows]
+        _, first, at, weight = np.unique(ends, return_index=True, return_inverse=True, return_counts=True)
         order = np.argsort(first)
         picked = rows[first[order]]
-        kinds, said = self.told_by(picked)
+        kinds, said = self.told_by(rows, at, order, _EDGE_LINES)
         return pa.table(
             {
                 "source": self.nodes(source[picked]).column("id"),
@@ -295,45 +301,46 @@ class GraphStructure(BaseModel):
             }
         )
 
-    def told_by(self, rows: np.ndarray) -> tuple[pa.Array, pa.Array]:
-        """The kind of each relationship ``rows`` name (what its row says, else its type) and what it says, each empty where
-        its row holds none."""
+    def told_by(self, rows: np.ndarray, at: np.ndarray, order: np.ndarray, most: int) -> tuple[pa.Array, pa.Array]:
+        """The kinds of the relationships ``rows`` name (what a row says, else its type) and what they say, told together at
+        the place ``at`` gives each, for the places in ``order``: a line each, the same words once, the first ``most``."""
         kinds, said = np.full(len(rows), "", dtype=object), np.full(len(rows), "", dtype=object)
         for table in self.told:
             here = np.flatnonzero((rows >= table.first) & (rows < table.first + table.rows.num_rows))
             own = table.rows.take(pa.array(rows[here] - table.first, pa.int64()))
             for into, name, otherwise in ((kinds, table.of.kind, table.of.type), (said, table.of.description, "")):
                 into[here] = pc.fill_null(own.column(name).cast(pa.string()), "").to_pylist() if name else otherwise
-        return pa.array(kinds, pa.string()), pa.array(said, pa.string())
+        kind_lines, said_lines = _lines(at, kinds, most), _lines(at, said, most)
+        return pa.array([kind_lines[i] for i in order], pa.string()), pa.array([said_lines[i] for i in order], pa.string())
 
-    def related(self, node: int, most: int) -> pa.Table:
-        """``node``'s neighbours, out and in, each once a ``direction`` however many relationships join the two that way,
-        with what those say (their kinds, where they say nothing), by name, at most ``most`` a direction."""
+    def related(self, node: int, most: int) -> tuple[pa.Table, int]:
+        """``node``'s neighbours, out and in, each once a ``direction`` however many relationships join the two that way, by
+        name, at most ``most`` a direction: with the first kinds of those relationships (``relation``) and the first of what
+        they say (``description``). And how many more neighbours there are."""
         source, target = self._ends("source"), self._ends("target")
         parts: list[pa.Table] = []
+        more = 0
         for direction, own, other in (("out", source, target), ("in", target, source)):
             rows = np.flatnonzero((own == node) & (other >= 0) & (other != node))
             near, at = np.unique(other[rows], return_inverse=True)
             nodes = self.nodes(near)
             order = np.array(compute("sort_indices", nodes, options=pc.SortOptions([("name", "ascending"), ("id", "ascending")])))[:most]
-            kinds, said = (column.to_pylist() for column in self.told_by(rows))
-            words: list[dict[str, None]] = [{} for _ in near]
-            for place, kind, text in zip(at, kinds, said, strict=True):
-                words[place][text or kind] = None
-            told = pa.array(["; ".join(w for w in words[i] if w) for i in order], pa.string())
-            answered = nodes.take(pa.array(order, pa.int64())).select(["id", "name", "type"]).append_column("description", told)
+            more += len(near) - len(order)
+            answered = nodes.take(pa.array(order, pa.int64())).select(["id", "name", "type"])
+            for name, words in zip(("relation", "description"), self.told_by(rows, at, order, _NEIGHBOUR_LINES), strict=True):
+                answered = answered.append_column(name, words)
             parts.append(answered.append_column("direction", pa.array([direction] * len(order), pa.string()).cast(CLOSED_TEXT)))
-        return pa.concat_tables(parts).combine_chunks().unify_dictionaries()
+        return pa.concat_tables(parts).combine_chunks().unify_dictionaries(), more
 
-    def beside_in_passages(self, node: int, most: int) -> pa.Table:
-        """The nodes a passage of ``node``'s is also related to, with how many they share, the most first: ``id``, ``name``,
-        ``shared``."""
+    def beside_in_passages(self, node: int, most: int) -> tuple[pa.Table, int]:
+        """The nodes a passage of ``node``'s is also related to, with how many they share, the most first, at most ``most``:
+        ``id``, ``name``, ``shared``. And how many more there are."""
         nodes, passages = self.located.column("node").to_numpy(), self.located.column("passage").to_numpy()
         shared = np.isin(passages, passages[nodes == node]) & (nodes != node)
         pairs = np.unique(np.stack([nodes[shared], passages[shared]]), axis=1)
         near, count = np.unique(pairs[0], return_counts=True)
         found = self.nodes(near).select(["id", "name"]).append_column("shared", pa.array(count, pa.int64()))
-        return found.sort_by([("shared", "descending"), ("id", "ascending")]).slice(0, most)
+        return found.sort_by([("shared", "descending"), ("id", "ascending")]).slice(0, most), max(0, len(near) - most)
 
     def passages_of(self, nodes: np.ndarray) -> np.ndarray:
         """The passages any of ``nodes`` is related to, each once."""
@@ -371,6 +378,16 @@ class GraphStructure(BaseModel):
 
         found = _described(self.passages, numbers, described)
         return found.sort_by([("doc_id", "ascending"), ("start", "ascending"), ("id", "ascending")]).slice(0, most)
+
+
+def _lines(at: np.ndarray, words: np.ndarray, most: int) -> list[str]:
+    """The first ``most`` distinct ``words`` given to each place from 0 on, a line each and the empty ones left out; ``at``
+    says where each word goes."""
+    held: list[dict[str, None]] = [{} for _ in range(at.max(initial=-1) + 1)]
+    for place, word in zip(at, words, strict=True):
+        if word and len(held[place]) < most:
+            held[place][word] = None
+    return ["\n".join(place) for place in held]
 
 
 def _described(tables: Sequence[NodeTable], numbers: np.ndarray, describe: Callable[[NodeTable, np.ndarray], pa.Table]) -> pa.Table:

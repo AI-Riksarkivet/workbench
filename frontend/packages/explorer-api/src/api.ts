@@ -8,7 +8,7 @@
  * `$lib/descriptor`), which every renderer reads instead of hardcoding fields.
  */
 
-import { Table, type Vector } from 'apache-arrow';
+import { DataType, Table, type Vector } from 'apache-arrow';
 import * as v from 'valibot';
 
 import { cellValue, Rows } from './arrow';
@@ -590,6 +590,9 @@ export interface DictColumn {
 	labels: string[];
 }
 
+/** One value a point of an identity key field: all numbers, or all texts. */
+export type KeyColumn = (number | string)[];
+
 /** Decoded point arrays for a space. Identity keys beyond the doc key and the
  *  categorical colour channels are keyed by name (descriptor-driven), so no
  *  corpus column appears in the type. */
@@ -610,8 +613,9 @@ export interface AtlasPoints {
 	docFiles?: string[];
 	rowid?: number[];
 	cluster?: Int32Array;
-	/** Non-doc identity key columns (e.g. the 2nd/3rd key field) by field name. */
-	keys: Record<string, number[]>;
+	/** Non-doc identity key columns (e.g. the 2nd/3rd key field) by field name, as the table holds them: a column of
+	 *  numbers, or one of texts. */
+	keys: Record<string, KeyColumn>;
 	/** Categorical colour channels (language/topic/…) by channel name. */
 	channels: Record<string, DictColumn>;
 	/** One byte a point, set where its chunk has arrived; absent where every point is (one chunk decoded alone). A point
@@ -672,6 +676,18 @@ function numberColumn(vec: Vector | null): number[] {
 	return out;
 }
 
+/** A key field's values. The viewer sends a key that is no number as a dictionary of its texts. */
+function keyColumn(vec: Vector): KeyColumn {
+	if (!DataType.isDictionary(vec.type)) return numberColumn(vec);
+	const { codes, labels } = dictColumn(vec)!;
+	return Array.from(codes, (code) => labels[code] ?? '');
+}
+
+/** What a key column holds of a point that has not arrived: of the kind it holds of those that have, which `values`
+ *  shows, so a column of numbers stays one of numbers. */
+const noKey = (values: KeyColumn): number | string =>
+	typeof values[0] === 'string' ? '' : Number.NaN;
+
 function decodeAtlasPoints(
 	table: Rows['table'],
 	view: ReturnType<typeof activeView>,
@@ -690,11 +706,11 @@ function decodeAtlasPoints(
 	const yBits = u16Column(table.getChild('y'));
 
 	// Non-doc identity key columns, by field name.
-	const keys: Record<string, number[]> = {};
+	const keys: Record<string, KeyColumn> = {};
 	for (const field of view.keyFields) {
 		if (field === view.docKeyField) continue;
 		const col = table.getChild(field);
-		if (col) keys[field] = numberColumn(col);
+		if (col) keys[field] = keyColumn(col);
 	}
 
 	// Declared categorical channels, by channel name.
@@ -898,9 +914,6 @@ export class AtlasAssembly {
 			}
 			n = at;
 		}
-		const keys: Record<string, number[]> = {};
-		for (const field of view.keyFields)
-			if (field !== view.docKeyField) keys[field] = new Array<number>(n).fill(Number.NaN);
 		const channels: Record<string, DictColumn> = {};
 		for (const name of view.atlasChannels(space)) {
 			channels[name] = { codes: new Int32Array(n).fill(-1), labels: [] };
@@ -918,7 +931,8 @@ export class AtlasAssembly {
 			docFiles: [],
 			rowid: new Array<number>(n).fill(Number.NaN),
 			cluster: new Int32Array(n).fill(-1),
-			keys,
+			// Made by the first chunk written, which tells whether a field's keys are numbers or texts.
+			keys: {},
 			channels,
 			loaded: new Uint8Array(n),
 			...(this.sampled ? { sample: this.#sampleCount } : {}),
@@ -927,13 +941,14 @@ export class AtlasAssembly {
 		if (sampleTable) this.#addSample(sampleTable);
 	}
 
-	/** The bytes its arrays hold (counted with the manifest's entry). */
+	/** The bytes its arrays hold (counted with the manifest's entry), a text key's own characters apart. */
 	get bytes(): number {
 		const p = this.#points;
 		const n = p.count;
+		const keyed = this.#view.keyFields.filter((field) => field !== this.#view.docKeyField);
 		return (
 			n * (4 + 4 + 2 + 2 + 4 + 8 + 4 + 1) +
-			Object.keys(p.keys).length * n * 8 +
+			keyed.length * n * 8 +
 			Object.keys(p.channels).length * n * 4
 		);
 	}
@@ -1073,7 +1088,7 @@ export class AtlasAssembly {
 		p.doc.fill(-1, from, to);
 		p.rowid!.fill(Number.NaN, from, to);
 		p.cluster!.fill(-1, from, to);
-		for (const column of Object.values(p.keys)) column.fill(Number.NaN, from, to);
+		for (const column of Object.values(p.keys)) column.fill(noKey(column), from, to);
 		for (const column of Object.values(p.channels)) column.codes.fill(-1, from, to);
 		const hidden = this.#sampleOf.get(id) ?? new Uint32Array();
 		const kept = this.#hiddenCodes.get(id);
@@ -1186,7 +1201,7 @@ export class AtlasAssembly {
 			p.cluster!.set(part.cluster, at);
 		}
 		for (const [field, values] of Object.entries(part.keys)) {
-			const into = (p.keys[field] ??= new Array<number>(p.count).fill(Number.NaN));
+			const into = (p.keys[field] ??= new Array<number | string>(p.count).fill(noKey(values)));
 			for (let i = 0; i < part.count; i++) into[at + i] = values[i]!;
 		}
 		for (const [name, column] of Object.entries(part.channels)) {
@@ -1369,8 +1384,8 @@ export interface GraphEntity {
 
 /** A passage a node is found in: its document, its words and a title, and the seconds it runs from and to where the
  *  dataset's passages are timed. */
-export interface GraphClip {
-	chunk_id: string;
+export interface GraphPassage {
+	passage_id: string;
 	doc_id: string;
 	title: string;
 	start: number | null;
@@ -1383,6 +1398,8 @@ export interface GraphNeighbor {
 	name: string;
 	entity_type: string;
 	direction: 'out' | 'in';
+	/** The kinds of the relationships between the two, and what those say, a line each. */
+	relation: string;
 	description: string;
 }
 
@@ -1395,9 +1412,11 @@ export interface GraphCooccur {
 export interface GraphEntityResponse {
 	built: boolean;
 	entity: GraphEntity | null;
-	clips: GraphClip[];
+	passages: GraphPassage[];
 	neighbors: GraphNeighbor[];
 	cooccur: GraphCooccur[];
+	/** How many more of each the graph holds than are listed here. */
+	more: { passages: number; neighbors: number; cooccur: number };
 	/** Why the id names no one node of the graph, as the viewer says it; null where it names one. */
 	why: string | null;
 }
@@ -1423,9 +1442,10 @@ export async function getGraphEntity(
 function graphEntityOf(parts: Entry): GraphEntityResponse {
 	const door = '/api/graph/entity';
 	const entity = partOf(parts, 'entity', door);
-	const clips = partOf(parts, 'clips', door);
+	const passages = partOf(parts, 'passages', door);
 	const neighbors = partOf(parts, 'neighbors', door);
 	const cooccur = partOf(parts, 'cooccur', door);
+	const moreOf = (rows: Rows): number => Number(rows.meta('more') ?? 0);
 	return {
 		built: builtOf(parts),
 		entity:
@@ -1437,19 +1457,20 @@ function graphEntityOf(parts: Entry): GraphEntityResponse {
 						entity_type: text(entity, 'entity_type', 0),
 						mention_count: count(entity, 'mention_count', 0),
 					},
-		clips: listed(clips, (i) => ({
-			chunk_id: text(clips, 'chunk_id', i),
-			doc_id: text(clips, 'doc_id', i),
-			title: text(clips, 'title', i),
-			start: seconds(clips, 'start', i),
-			end: seconds(clips, 'end', i),
-			text: text(clips, 'text', i),
+		passages: listed(passages, (i) => ({
+			passage_id: text(passages, 'passage_id', i),
+			doc_id: text(passages, 'doc_id', i),
+			title: text(passages, 'title', i),
+			start: seconds(passages, 'start', i),
+			end: seconds(passages, 'end', i),
+			text: text(passages, 'text', i),
 		})),
 		neighbors: listed(neighbors, (i) => ({
 			entity_id: text(neighbors, 'entity_id', i),
 			name: text(neighbors, 'name', i),
 			entity_type: text(neighbors, 'entity_type', i),
 			direction: text(neighbors, 'direction', i) === 'in' ? 'in' : 'out',
+			relation: text(neighbors, 'relation', i),
 			description: text(neighbors, 'description', i),
 		})),
 		cooccur: listed(cooccur, (i) => ({
@@ -1457,6 +1478,11 @@ function graphEntityOf(parts: Entry): GraphEntityResponse {
 			name: text(cooccur, 'name', i),
 			shared: count(cooccur, 'shared', i),
 		})),
+		more: {
+			passages: moreOf(passages),
+			neighbors: moreOf(neighbors),
+			cooccur: moreOf(cooccur),
+		},
 		why: entity.meta('why'),
 	};
 }

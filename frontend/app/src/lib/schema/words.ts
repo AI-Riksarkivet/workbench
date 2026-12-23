@@ -24,13 +24,13 @@ const ROLE_WORDS: Readonly<Record<Role, string>> = {
 	entities: 'Entities',
 	relationships: 'Relationships',
 	mentions: 'Mentions',
-	clips: 'Clips',
+	passages: 'Passages',
 	scores: 'Scores',
 	embeddings: 'Embeddings',
 };
 
 /** The roles a table plays in a graph, which holds several of each: they are told apart by what the graph calls them. */
-const IN_GRAPH: ReadonlySet<Role> = new Set(['entities', 'relationships', 'mentions', 'clips']);
+const IN_GRAPH: ReadonlySet<Role> = new Set(['entities', 'relationships', 'mentions', 'passages']);
 
 /** A table's roles, each once, the first the one it is known by: a graph's by its name too ("Entities: Person"), where
  *  that says more than the role does (a graph may call its entities `Entity`). */

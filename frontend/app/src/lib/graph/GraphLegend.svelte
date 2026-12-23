@@ -101,8 +101,8 @@
 	</button>
 {/snippet}
 
-<!-- Clear of the zoom controls in the other corner; what is measured is its room, less the box's padding and border. -->
-<div class="pointer-events-none absolute right-50 bottom-2 left-2 z-10">
+<!-- What is measured is its room, less the box's padding and border. -->
+<div class="relative">
 	<div {@attach observeSize((width) => (room = width - 10))}></div>
 	<div
 		class="border-border bg-card/90 pointer-events-auto flex w-fit max-w-full flex-wrap items-center gap-0.5 rounded-lg border p-1 text-xs shadow-sm backdrop-blur"

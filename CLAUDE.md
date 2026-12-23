@@ -356,7 +356,7 @@ Assign yourself the row you take (`gh issue edit <n> --add-assignee @me`).
   surfaces on the app's ONE device (`#lib/gpu/core`: `host.ts` makes it when the first canvas opens and keeps it for the tab, on a loss sets every
   surface up again on a new one, and when none comes, or one fails to start, each canvas offers Try again, which sets every waiting surface up on
   the one that comes; `surface.ts` is a canvas on it with its own size, view and frame scheduler, which follows its own
-  window's device pixel ratio, at most `MAX_CANVAS_RATIO` for the atlas and the graph, and takes its frames from that
+  window's device pixel ratio, holds exactly the screen's pixels that window lays it out on, and takes its frames from that
   window, so a popped-out panel's canvas draws at its window's scale and when that window renders). The browser suite draws
   with the deterministic-coverage switch on (`e2e/session.ts`), which every surface's view carries.
 - **A row lands as one reviewed commit on `main`** (coherent rows together; `docs/agents/issue-tracker.md`). Two
@@ -638,7 +638,7 @@ Two language-pure planes, as in rask; never blur them.
     (`#lib/describe/GraphEditor.svelte`, `graph-form.ts`), the tables' suggestion filled in where one is, and the graph's
     examples, its console's and its legend are worded from it (`#lib/graph/graph-questions.ts`). The panels share one selection (`explore`, the atlas's `crossFilter`, `#lib/graph/graph-explorer.svelte.ts`):
     a topic chosen in the tree is the search's `topic=`, an entity picked in the graph, or several (a path's, an expansion's), lists the
-    rows of the clips the graph says mention it (`POST /api/graph/rows`, never a search for its name; a link naming an entity
+    rows of the passages the graph says mention it (`POST /api/graph/rows`, never a search for its name; a link naming an entity
     and no search lists them too), and the Atlas lights up the results. With "Show pictures" on (`thumbs=1` in the address and in a saved view), the atlas
     draws a point as its own item's picture once the camera is close enough: a chunk's own frame where the dataset
     declares frames, a document's thumbnail where a point is a document (`#lib/atlas/atlas-thumbs.ts`), one picture per
@@ -654,11 +654,11 @@ Two language-pure planes, as in rask; never blur them.
     panel in front. The atlas and the graph draw with WebGPU only (`#lib/gpu`, on TypeGPU), surfaces on the app's one device whose
     canvas and buffers a panel's unmount releases; a browser without it gets their plain refusal and fetches no points.
     Both write their names on the GPU (`#lib/gpu/text`, `docs/design/renderer.md` §2.11: a name rasterised whole by the
-    browser, none drawn over another), ease their camera (`#lib/gpu/camera-ease.ts`, none under reduced motion), take
+    browser, none drawn over another), hold one camera and one pointer (`#lib/gpu/map-camera.svelte.ts`, eased, at once under reduced motion; `map-pointer.svelte.ts`), take
     their kinds' colours from one checked order (`#lib/gpu/categorical.ts`) and carry the image stage's zoom controls
     (`ZoomControls.svelte`). The graph draws a node by its degree with its type's icon and colour (`#lib/graph/type-icons.ts`: a colour each as it is met, those the description states by their labels first, a known type its own where it is free, none changing while the dataset is open, grey past the seven), an
-    edge by its weight with an arrowhead and, once zoomed in, its type; a hovered node lights its neighbours and dims the
-    rest, the legend (`GraphLegend.svelte`) counts the types present on two whole lines at most, those past them one entry with their count, so its counts sum to the footer's, and shows one alone, and the nodes that relate to
+    edge by its weight, fainter the longer it is, with an arrowhead (a crowd's once zoomed in) and, once zoomed in, its type; what relates most to each other stands together (`graph-groups.ts`); a hovered node lights its neighbours and dims the
+    rest, an edge the pointer rests on is read in a card, a node dragged stays where it is put, the legend (`GraphLegend.svelte`) counts the types present on two whole lines at most, those past them one entry with their count, so its counts sum to the footer's, and shows one alone, and the nodes that relate to
     nothing are packed under the connected ones (`force-layout.ts`); it is laid out for the shape of the canvas it opens
     in, and again when the reader asks for a fit once that has changed. The viewer's overview picks the entities that relate
     to each other. The atlas sizes and fades its points by how many share the view, names its regions

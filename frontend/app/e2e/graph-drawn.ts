@@ -12,6 +12,8 @@ export type GraphDrawn = {
 	dimmed: number;
 	lit: number;
 	zoom: number;
+	/** Whether nothing was on its way anywhere, the camera or a node. */
+	still: boolean;
 	places: [number, number][];
 };
 export const graphDrawn = (page: Page): Promise<GraphDrawn | null> =>
