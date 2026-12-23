@@ -1283,7 +1283,7 @@ line, the telemetry nor the audit trail has it.
 
 **In the page.** The fetch seam (`#lib/api/client.ts`) tells the tab's list (`#lib/api/read-log.svelte.ts`) of each read
 of the two services as it is sent, answered, refused or given up: the last 500, in memory, emptied by a sign-out and by a
-reload. The Reads panel lists the open dataset's, a gesture's reads (an atlas's manifest, sample and chunks sent within a
+reload. The Load times panel lists the open dataset's, a gesture's reads (an atlas's manifest, sample and chunks sent within a
 second of each other) as one line whose bytes are known only where every part's are, and the status bar names the last.
 Not listed: the annotator's doors, and media the browser fetches through a signed link.
 

@@ -9,7 +9,7 @@
 	import PageNav from './page-nav.svelte';
 
 	// The halves of the product. With the sidebar open they are two rows side by side; as icons, one button, a stack with
-	// the half the reader is in on top and the other's edge behind it, so the icons under it are the open object's alone.
+	// the half the reader is in on top and the other a card behind it, so the icons under it are the open object's alone.
 	// Pressed, it offers each half by its icon, its name and what is done there; the one chosen is then the one on top.
 	// Each is a link, so a modifier or the middle button opens it in a tab of its own.
 	let {
@@ -80,20 +80,20 @@
 						<DropdownMenu.Trigger
 							{...props}
 							aria-label={named}
-							class="group/switch ring-sidebar-ring relative block w-8 rounded-md pt-1 outline-hidden focus-visible:ring-2"
+							class="group/switch ring-sidebar-ring relative block w-8 rounded-md pt-1.5 outline-hidden focus-visible:ring-2"
 						>
 							<span
 								aria-hidden="true"
-								class="bg-sidebar-foreground/25 group-hover/switch:bg-sidebar-foreground/50 group-aria-expanded/switch:bg-sidebar-foreground/50 absolute inset-x-1 top-0 h-[3px] rounded-full transition-colors"
+								class="bg-control-hover group-hover/switch:bg-muted-foreground/50 group-aria-expanded/switch:bg-muted-foreground/50 absolute inset-x-1 top-0 h-6 rounded-md transition-colors"
 							></span>
 							<span
 								aria-hidden="true"
 								class={[
-									'bg-sidebar-accent text-sidebar-accent-foreground grid size-8 place-items-center rounded-md',
-									here && 'active-mark',
+									'bg-sidebar-accent ring-sidebar relative grid size-8 place-items-center rounded-md ring-2',
+									here ? 'text-primary' : 'text-muted-foreground',
 								]}
 							>
-								{#if top}<top.icon class="size-4" />{/if}
+								{#if top}<top.icon class="size-5 stroke-[1.5]" />{/if}
 							</span>
 						</DropdownMenu.Trigger>
 					{/snippet}

@@ -37,6 +37,10 @@ export const railState = (page: Page): Locator => page.locator('[data-slot="side
 export const toggleRail = (page: Page): Promise<void> =>
 	page.getByRole('main').getByRole('button', { name: 'Toggle Sidebar' }).click();
 
+/** The row of one of the open dataset's panels, by the panel's name. */
+export const panelRow = (page: Page, panel: string): Locator =>
+	rail(page).getByRole('link', { name: panel, exact: true });
+
 /**
  * Open one of the project's screens (`Items`, `Browse`, …) from its row in the rail, as a reader does: open or as
  * icons, the row is a link named for its screen. The rows are the project's once its read answered, so they are waited

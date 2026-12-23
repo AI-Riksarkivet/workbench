@@ -1,5 +1,5 @@
 /**
- * How near a neighbour is, as the Neighbours tab draws and says it. Each neighbour carries the distance Lance answered,
+ * How near a neighbour is, as the Similar tab draws and says it. Each neighbour carries the distance Lance answered,
  * whose scale is its metric's (`viewer.services.neighbours`): cosine runs from 0 to 2, so a bar means the same in every
  * list; a squared Euclidean distance and a dot product have no far end, so there a bar only compares the neighbours
  * listed, and the words say so.
@@ -37,12 +37,12 @@ const SCALES: Readonly<Record<string, { name: string; means: string }>> = {
 	l2: {
 		name: 'Squared Euclidean distance',
 		means:
-			'0 is the same vector, and there is no far end. A bar compares the neighbours listed here only: the farthest is empty.',
+			'0 is the same vector, and there is no far end. A bar compares the items listed here only: the farthest is empty.',
 	},
 	dot: {
 		name: '1 less the dot product',
 		means:
-			'The smaller the nearer, and it may fall below 0. A bar compares the neighbours listed here only: the nearest is full, the farthest empty.',
+			'The smaller the nearer, and it may fall below 0. A bar compares the items listed here only: the nearest is full, the farthest empty.',
 	},
 };
 
@@ -52,7 +52,7 @@ export function scaleOf(metric: string | null): { name: string; means: string } 
 		SCALES[metric ?? ''] ?? {
 			name: `Distance (${metric ?? 'unnamed'})`,
 			means:
-				'The smaller the nearer. A bar compares the neighbours listed here only: the nearest is full, the farthest empty.',
+				'The smaller the nearer. A bar compares the items listed here only: the nearest is full, the farthest empty.',
 		}
 	);
 }

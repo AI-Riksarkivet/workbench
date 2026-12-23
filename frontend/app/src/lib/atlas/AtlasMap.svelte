@@ -1116,7 +1116,7 @@
 								: ''
 						}${
 							nearMarks !== null
-								? ` · ${nearMarks.marks.length} of ${counted(crossFilter.near?.keys.length ?? 0, 'neighbour')} lit`
+								? ` · ${nearMarks.marks.length} of ${counted(crossFilter.near?.keys.length ?? 0, 'similar item')} lit`
 								: ''
 						}`,
 						cut: bothCuts(

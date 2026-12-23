@@ -59,7 +59,7 @@ test('? lists the dataset page’s shortcuts, and is a letter like any other whi
 	await expect(sheet(page)).toBeVisible();
 });
 
-test('the palette does what the open page offers, one it cannot do now saying why', async ({
+test('the palette does what the open page offers, one it cannot do now saying why, and finds a panel by what it is for', async ({
 	page,
 	context,
 }) => {
@@ -83,7 +83,10 @@ test('the palette does what the open page offers, one it cannot do now saying wh
 	const downloaded = page.waitForEvent('download');
 	await page.keyboard.press('Control+k');
 	await expect(palette.getByRole('combobox')).toBeFocused();
-	await page.keyboard.type('csv');
+	// A panel is found by what it is for.
+	await page.keyboard.type('how long');
+	await expect(chosen).toHaveText(/^\s*Load times\s*What was loaded to show this/);
+	await palette.getByRole('combobox').fill('csv');
 	await expect(chosen).toContainText('Download CSV');
 	await page.keyboard.press('Enter');
 	expect((await downloaded).suggestedFilename()).toMatch(/\.csv$/);

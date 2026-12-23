@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * The inspector's Neighbours tab: the items nearest the one selected, by the vectors the dataset declares
+	 * The inspector's Similar tab: the items nearest the one selected, by the vectors the dataset declares
 	 * (`#lib/dock/NeighboursList.svelte`). Its footer counts them, says how they were compared and how long that took, and
 	 * sends the ones listed to a project.
 	 */
@@ -37,7 +37,7 @@
 
 {#snippet more()}
 	<PanelHelp
-		title="How to read the neighbours"
+		title="How to read the similar items"
 		items={[
 			'The items whose stored vectors are nearest the selected item’s, nearest first.',
 			`Each shows its distance and a bar, fuller the nearer. ${scale.name}: ${scale.means}`,
@@ -58,13 +58,13 @@
 		total={listed.length}
 		from={{ dataset: view.id, version: view.rowTableVersion, mediaKind: view.mediaKind }}
 		origin="neighbours"
-		empty="Select an item with neighbours, then send what is listed to a project."
+		empty="Select an item that others are like, then send what is listed to a project."
 		busy={read && !answer && !read.error ? 'The nearest items are still being found.' : null}
 	/>
 {/snippet}
 
 <PanelFrame
-	name="Neighbours"
+	name="Similar"
 	{more}
 	footer={read
 		? {

@@ -4,8 +4,8 @@
 	 * Results panel through `explore`. The search's hits light up on the map and the rest dims; a point
 	 * clicked opens in the inspector; a lasso or a legend pick can be shown as the results.
 	 *
-	 * Maximized, the map fills the panel (`#lib/atlas/MapPanes.svelte`): a point opened plays in a pane beside it, which lists its neighbours
-	 * in the Player's place when asked (`#lib/dock/NeighboursList.svelte`), and
+	 * Maximized, the map fills the panel (`#lib/atlas/MapPanes.svelte`): a point opened plays in a pane beside it, which
+	 * lists the items most like it in the Player's place when asked (`#lib/dock/NeighboursList.svelte`), and
 	 * a selection (a lasso, or a legend's cluster or category) lists its rows in one under it, each with a close. Docked
 	 * or maximized, what the map has selected is sent to a project whole from the panel's footer, which says how many it
 	 * sends. A row a link opened (`row=`, `explore.openLinked`) is centred on once, when its point arrives
@@ -15,7 +15,7 @@
 	import type { Hit } from '@workbench/explorer-api';
 	import { activeView } from '@workbench/explorer-api/descriptor';
 	import { Button } from '@ui-kit/core/button';
-	import { Radar, Rows3 } from '@lucide/svelte';
+	import { Rows3 } from '@lucide/svelte';
 	import { GatedAction } from '@ui-kit/core/gated-action';
 	import NeighboursList from '#lib/dock/NeighboursList.svelte';
 	import FitItem from '#lib/dock/FitItem.svelte';
@@ -26,6 +26,7 @@
 	import { DIM_ALPHA } from '#lib/atlas/atlas-colors.ts';
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
+	import { PANEL_ICONS } from '#lib/dock/panel-icons.ts';
 	import ColumnsMenu from '#lib/explore/components/columns-menu.svelte';
 	import HitTable from '#lib/explore/components/hit-table.svelte';
 	import { fieldColumnKey, hitColumns } from '#lib/explore/columns.ts';
@@ -165,14 +166,14 @@
 {#snippet besideTools()}
 	<GatedAction
 		allowed={view.comparesItems}
-		action="Neighbours"
+		action="Similar"
 		reason="This dataset declares no vectors to compare its items by"
 	>
 		<Button
 			variant={listsNear ? 'secondary' : 'ghost'}
 			size="xs"
 			aria-pressed={listsNear}
-			onclick={() => (listsNear = !listsNear)}><Radar /> Neighbours</Button
+			onclick={() => (listsNear = !listsNear)}><PANEL_ICONS.neighbours /> Similar</Button
 		>
 	</GatedAction>
 {/snippet}

@@ -330,7 +330,7 @@
 							<Kbd>{keyText(QUERY_KEYS.run)}</Kbd>
 						{/if}
 						<span id="bounds-{id}" class="ml-auto truncate"
-							>Reads only · {QUERY_SECONDS} s · {QUERY_ROWS.toLocaleString()} rows</span
+							>Read-only · {QUERY_SECONDS} s · {QUERY_ROWS.toLocaleString()} rows</span
 						>
 					</CodeBlock.Footer>
 				</CodeBlock.Root>

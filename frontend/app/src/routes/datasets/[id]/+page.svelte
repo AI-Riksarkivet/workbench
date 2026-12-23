@@ -1,11 +1,11 @@
 <script lang="ts">
 	/**
-	 * One dataset: a dock of the workbench's panels over it (Results, Player, Row, Neighbours, Atlas, Graph, Tree, Schema, Reads), which the
-	 * sidebar lists (`dockRail`); its saved views are the picker the header shows beside its name (`ViewPicker`, through
+	 * One dataset: a dock of the workbench's panels over it (`PANELS`), which the sidebar lists under what they are of
+	 * (`dockRail`); its saved views are the picker the header shows beside its name (`ViewPicker`, through
 	 * `headerPart`), which says what an act on a view did; what kept one from happening, and what a view or a link
-	 * could not bring back, is said in the page's notice lines. The arrangement is the dataset's: restored once, autosaved after every change,
-	 * and can be saved as a named view with a plain table's set-ups and the rows it listed; where both are
-	 * kept is `#lib/dock/store.ts`'s decision alone (this browser, per person). A dataset opened with no
+	 * could not bring back, is said in the page's notice lines. The arrangement is the dataset's: restored once,
+	 * autosaved after every change, and can be saved as a named view with a plain table's set-ups and the rows it
+	 * listed; where both are kept is `#lib/dock/store.ts`'s decision alone (this browser, per person). A dataset opened with no
 	 * link that says otherwise opens with its default view, else its last arrangement, else the default
 	 * that fits it (`defaultLayout`): its main panel and the views it can feed (`panelGates`). What is selected opens the
 	 * inspector, and so does a link that names a row.
@@ -50,7 +50,6 @@
 	import { headerPart } from '#lib/shell/header-part.svelte.ts';
 	import { dockRail } from '#lib/dock/dock-rail.svelte.ts';
 	import {
-		PANELS,
 		bring,
 		defaultLayout,
 		homeOf,
@@ -58,8 +57,7 @@
 		inspecting,
 		isPanelId,
 		maximizePanel,
-		panelAbout,
-		panelTitle,
+		panelGroups,
 		shownPanels,
 		type Arranged,
 		type DatasetKind,
@@ -265,13 +263,14 @@
 	onMount(() =>
 		dockRail.attach({
 			dataset: id,
-			get panels() {
-				return PANELS.map((panel) => ({
-					id: panel.id,
-					title: panelTitle(panel.id, isPlain),
-					about: panelAbout(panel.id, isPlain),
-					icon: PANEL_ICONS[panel.id],
-					unavailable: gates[panel.id],
+			get groups() {
+				return panelGroups(isPlain).map(({ title, panels }) => ({
+					title,
+					panels: panels.map((panel) => ({
+						...panel,
+						icon: PANEL_ICONS[panel.id],
+						unavailable: gates[panel.id],
+					})),
 				}));
 			},
 			get shown() {

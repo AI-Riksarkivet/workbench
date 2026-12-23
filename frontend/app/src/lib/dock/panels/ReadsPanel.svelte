@@ -9,10 +9,10 @@
 
 <script lang="ts">
 	/**
-	 * What this tab asked of the open dataset's tables, newest first, and what each read cost (the glossary's Reads): the
-	 * door in words, what was asked, its tables and versions, rows, bytes and time, and the bound that cut it, as the
-	 * service said of each answer (`#lib/api/read-log.svelte.ts`). The reads of one gesture are one line; a line unfolds to
-	 * the whole. The list is this tab's alone: a reload starts it again.
+	 * What this tab asked of the open dataset's tables, newest first, and what each read cost (the glossary's Load
+	 * times): the door in words, what was asked, its tables and versions, rows, bytes and time, and the bound that cut
+	 * it, as the service said of each answer (`#lib/api/read-log.svelte.ts`). The reads of one gesture are one line; a
+	 * line unfolds to the whole. The list is this tab's alone: a reload starts it again.
 	 */
 	import { ChevronDown, ClipboardCopy, FileStack, ListFilter, ListX } from '@lucide/svelte';
 	import { Button, buttonVariants } from '@ui-kit/core/button';
@@ -104,8 +104,7 @@
 				<ChevronDown />
 			</DropdownMenu.Trigger>
 			<DropdownMenu.Content align="start" class="w-52">
-				<DropdownMenu.Label class="text-muted-foreground text-xs">Reads made for</DropdownMenu.Label
-				>
+				<DropdownMenu.Label class="text-muted-foreground text-xs">Loaded for</DropdownMenu.Label>
 				<DropdownMenu.RadioGroup
 					value={place ?? EVERYWHERE}
 					onValueChange={(value: string) =>
@@ -162,7 +161,7 @@
 {/snippet}
 
 <PanelFrame
-	name="Reads"
+	name="Load times"
 	filters={places.length > 0 ? filters : undefined}
 	modes={items.length > 0 ? modes : undefined}
 	{more}
@@ -173,7 +172,7 @@
 			<Empty.Root size="sm">
 				<Empty.Header>
 					<Empty.Media variant="icon"><FileStack /></Empty.Media>
-					<Empty.Title>Nothing read yet</Empty.Title>
+					<Empty.Title>Nothing loaded yet</Empty.Title>
 					<Empty.Description
 						>What this page asks of the dataset is listed here as it is asked.</Empty.Description
 					>
@@ -182,7 +181,7 @@
 		</div>
 	{:else}
 		<!-- The element itself and not `Table.Root`, whose own scroll container its heading could not stick through. -->
-		<table class="w-full text-xs" aria-label="Reads of this page">
+		<table class="w-full text-xs" aria-label="What this page loaded">
 			<Table.Header class="bg-card sticky top-0 z-10">
 				<Table.Row class="hover:bg-transparent">
 					<Table.Head class="h-8 pl-9 text-xs">Asked for</Table.Head>

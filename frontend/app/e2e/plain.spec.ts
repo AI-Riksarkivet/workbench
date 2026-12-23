@@ -297,11 +297,9 @@ test('what a plain table cannot do is disabled with its reason', async ({ page, 
 	// The dock opens the rows and the schema; every view its columns could feed is offered to set up.
 	await expect(page.getByRole('tab')).toHaveCount(2);
 	await page.getByRole('button', { name: 'Open a panel' }).first().click();
-	for (const view of ['Atlas', 'Graph', 'Tree']) {
-		await expect(page.getByRole('menuitem', { name: new RegExp(`^${view}`) })).toHaveText(
-			`${view} Set up…`,
-		);
-	}
+	const views = page.getByRole('menu').getByRole('group', { name: 'All rows' });
+	for (const view of ['Atlas', 'Graph', 'Tree'])
+		await expect(views.getByRole('menuitem', { name: view })).toContainText('Set up…');
 	await expect(page.getByRole('menuitem', { name: 'Player' })).toHaveAccessibleDescription(
 		'nothing describes this table’s media to a player, and Row shows a row’s own pictures and sound',
 	);

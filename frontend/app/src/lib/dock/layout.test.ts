@@ -19,6 +19,7 @@ import {
 	inspect,
 	maximizePanel,
 	openPanel,
+	panelGroups,
 	popOut,
 	readStoredLayout,
 	revealPanel,
@@ -29,7 +30,7 @@ import {
 
 const registry: ReadonlyMap<Id, true> = new Map(PANELS.map((p) => [p.id, true] as const));
 
-/** Every panel but Neighbours, which few datasets can feed. */
+/** Every panel but Similar, which few datasets can feed. */
 const OPEN: PanelGates = {
 	results: null,
 	player: null,
@@ -92,8 +93,12 @@ const STACKED: LayoutConfig = {
 };
 
 describe('the panel registry and the default layout', () => {
-	it('names each panel once, and every default is one the library accepts', () => {
+	it('names each panel once, lists each under one heading, and every default is one the library accepts', () => {
 		expect(new Set(PANELS.map((p) => p.id)).size).toBe(PANELS.length);
+		for (const plain of [false, true])
+			expect(panelGroups(plain).flatMap(({ panels }) => panels.map(({ id }) => id))).toEqual(
+				PANELS.map((p) => p.id),
+			);
 		// A split under its minimum pane ratio renders no dock.
 		for (const fit of Object.values(fits)) {
 			expect(() => validateConfig(defaultLayout(fit), registry)).not.toThrow();
@@ -143,7 +148,7 @@ describe('the inspector', () => {
 		},
 	);
 
-	it('tabs Neighbours behind Player and Row where the items can be compared, and one closed comes back beside them', () => {
+	it('tabs Similar behind Player and Row where the items can be compared, and one closed comes back beside them', () => {
 		const fit: LayoutFit = { kind: 'image', gates: { ...OPEN, neighbours: null } };
 		const { layout } = inspect(docked(defaultLayout(fit)), fit);
 		expect(tabsOfGroup(layout, 'player')).toEqual(['player', 'row', 'neighbours']);
@@ -263,9 +268,9 @@ describe('bringing a panel in front', () => {
 
 		const closed = closePanel(base, 'graph');
 		expect(closedPanels(closed)).toEqual([
+			'graph',
 			'row',
 			'neighbours',
-			'graph',
 			'query',
 			'schema',
 			'reads',

@@ -1,13 +1,13 @@
 import {
 	BookOpen,
 	ClipboardCheck,
+	Compass,
 	Database,
 	FolderKanban,
 	PencilLine,
 	Rows3,
 	Settings,
 	Tags,
-	Telescope,
 	Upload,
 } from '@lucide/svelte';
 import type {
@@ -15,6 +15,7 @@ import type {
 	PageNav,
 	PageNavLeaf,
 	PageNavPlace,
+	PageNavRows,
 	PageNavSwitcher,
 } from '#lib/shell/nav-config.ts';
 import type { Recent } from '#lib/shell/recents.ts';
@@ -26,8 +27,9 @@ import { ANNOTATE, ANNOTATE_ABOUT, EXPLORE, EXPLORE_ABOUT } from './nav-names.ts
  * The app's one navigation: places a reader can go, and nothing else, on three levels. At the top the two halves of
  * the product, named for what the reader does there (`./nav-names.ts`); under them the switcher of the object that
  * half is about, a dataset or a project, naming the open one and offering those opened lately in this browser; under
- * it that object's panels (a dataset's) or screens (a project's), each with its own icon. The pages the halves open
- * keep the names of what they list, which the breadcrumb, the `h1` and the `<title>` say (`PAGE_NAMES`).
+ * it that object's panels (a dataset's, under what they are of) or screens (a project's), each with its own icon. The
+ * pages the halves open keep the names of what they list, which the breadcrumb, the `h1` and the `<title>` say
+ * (`PAGE_NAMES`).
  *
  * Pure: what it is built from is the address, what the open page told it (`DatasetRows`, `ProjectRows`) and the
  * places remembered (`#lib/shell/recents.ts`), so every branch is testable without a browser.
@@ -56,14 +58,17 @@ export interface Here {
 /** What the open dataset page tells the sidebar (`#lib/dock/dock-rail.svelte.ts`). */
 export interface DatasetRows {
 	dataset: string;
-	/** Every panel the dock offers, in its menu's order, with what it is for, its icon and why the dataset cannot feed it
-	 *  (`panelGates`). */
-	panels: readonly {
-		id: string;
+	/** Every panel the dock offers, under its menu's headings (`panelGroups`), with what it is for, its icon and why the
+	 *  dataset cannot feed it (`panelGates`). */
+	groups: readonly {
 		title: string;
-		about: string;
-		icon: IconComponent;
-		unavailable: string | null;
+		panels: readonly {
+			id: string;
+			title: string;
+			about: string;
+			icon: IconComponent;
+			unavailable: string | null;
+		}[];
 	}[];
 	/** The panels in front now: each tab group's active tab (`shownPanels`), so several are marked at once, each by
 	 *  the quiet mark of one of several things current, never the fill of where the reader is. */
@@ -130,29 +135,35 @@ const datasetPath = (id: string): string => `${DATASETS.path}/${encodeURICompone
 const projectPath = (id: string): string => `${PROJECTS.path}/${encodeURIComponent(id)}`;
 
 /** The dataset's panels: each brings its panel in front, and one the dataset cannot feed is disabled with why. */
-function panelRows(link: (path: string) => string, rows: DatasetRows): PageNavLeaf[] {
+function panelRows(link: (path: string) => string, rows: DatasetRows): PageNavRows {
 	const path = datasetPath(rows.dataset);
-	return rows.panels.map((panel): PageNavLeaf => ({
-		title: panel.title,
-		about: panel.about,
-		key: `panel:${panel.id}`,
-		href: link(`${path}?${rows.panelQuery(panel.id)}`),
-		onselect: () => rows.reveal(panel.id),
-		// In front: the active tab of its group, so several are at once (`shown`).
-		match: () => rows.shown.includes(panel.id),
-		current: 'true',
-		mark: 'quiet',
-		icon: panel.icon,
-		...(panel.unavailable === null ? {} : { unavailable: panel.unavailable }),
-	}));
+	return {
+		label: 'Panels',
+		groups: rows.groups.map(({ title, panels }) => ({
+			label: title,
+			items: panels.map((panel): PageNavLeaf => ({
+				title: panel.title,
+				about: panel.about,
+				key: `panel:${panel.id}`,
+				href: link(`${path}?${rows.panelQuery(panel.id)}`),
+				onselect: () => rows.reveal(panel.id),
+				// In front: the active tab of its group, so several are at once (`shown`).
+				match: () => rows.shown.includes(panel.id),
+				current: 'true',
+				mark: 'quiet',
+				icon: panel.icon,
+				...(panel.unavailable === null ? {} : { unavailable: panel.unavailable }),
+			})),
+		})),
+	};
 }
 
 /** The project's screens, as its page offers them; one the reader may not use is disabled with the page's reason. */
-function screenRows(link: (path: string) => string, here: Here, rows: ProjectRows): PageNavLeaf[] {
+function screenRows(link: (path: string) => string, here: Here, rows: ProjectRows): PageNavRows {
 	const path = projectPath(rows.project);
 	const onPage = norm(here.pathname) === path;
 	const tab = PROJECT_SCREENS.find((s) => s.id === here.search.get('tab'))?.id ?? 'items';
-	return PROJECT_SCREENS.map((screen): PageNavLeaf => {
+	const items = PROJECT_SCREENS.map((screen): PageNavLeaf => {
 		const refused = screen.id === 'review' ? reviewRefusal(rows.permissions) : null;
 		return {
 			title: screen.title,
@@ -166,6 +177,7 @@ function screenRows(link: (path: string) => string, here: Here, rows: ProjectRow
 			...(refused === null ? {} : { unavailable: refused }),
 		};
 	});
+	return { label: 'Screens', groups: [{ label: 'Screens', items }] };
 }
 
 /** A dataset as the switcher names it: the name it was shown by, its source beside it, its id the tooltip. */
@@ -266,7 +278,7 @@ export function appSidebar(
 	const halves = {
 		label: `${EXPLORE} or ${ANNOTATE}`,
 		items: [
-			half(link, here, EXPLORE, EXPLORE_ABOUT, DATASETS.path, Telescope),
+			half(link, here, EXPLORE, EXPLORE_ABOUT, DATASETS.path, Compass),
 			half(link, here, ANNOTATE, ANNOTATE_ABOUT, PROJECTS.path, PencilLine),
 		],
 	};
@@ -274,13 +286,13 @@ export function appSidebar(
 		return {
 			halves,
 			switcher: datasetSwitcher(link, here, recents.datasets),
-			rows: dataset ? { label: 'Panels', items: panelRows(link, dataset) } : null,
+			rows: dataset ? panelRows(link, dataset) : null,
 		};
 	if (seg(PROJECTS.path)(here.pathname))
 		return {
 			halves,
 			switcher: projectSwitcher(link, here, project, recents.projects),
-			rows: project ? { label: 'Screens', items: screenRows(link, here, project) } : null,
+			rows: project ? screenRows(link, here, project) : null,
 		};
 	return { halves, switcher: null, rows: null };
 }

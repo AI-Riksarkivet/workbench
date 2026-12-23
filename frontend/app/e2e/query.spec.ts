@@ -64,7 +64,7 @@ test('the panel opens on a query made of the dataset’s own tables, which Ctrl+
 	);
 	await page.keyboard.press('Escape');
 
-	await rail(page).getByRole('link', { name: 'Reads', exact: true }).click();
+	await rail(page).getByRole('link', { name: 'Load times', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'What SQL query read' })).toBeVisible();
 });
 

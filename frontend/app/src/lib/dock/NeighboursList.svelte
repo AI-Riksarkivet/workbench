@@ -2,7 +2,7 @@
 	/**
 	 * The items nearest one item, nearest first: each its small picture, its name, and how near it is, a bar beside the
 	 * distance Lance answered (`nearness.ts` says what the bar means for each distance). Drawn by the inspector's
-	 * Neighbours tab and by a maximized Atlas's pane, one place each in front at a time.
+	 * Similar tab and by a maximized Atlas's pane, one place each in front at a time.
 	 *
 	 * Mounted, it asks: of the item the inspector is about, and again when that changes to one the list does not hold
 	 * (`neighbours.svelte.ts`). While it lists any, the Atlas joins them to their item (`crossFilter.near`); gone, the
@@ -11,9 +11,9 @@
 	 */
 	import type { Hit } from '@workbench/explorer-api';
 	import { activeView } from '@workbench/explorer-api/descriptor';
-	import { Radar } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import * as Empty from '@ui-kit/core/empty';
+	import { PANEL_ICONS } from '#lib/dock/panel-icons.ts';
 	import ReadFailure from '#lib/dock/ReadFailure.svelte';
 	import { documentRow } from '#lib/api/explore.api.ts';
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
@@ -75,7 +75,7 @@
 {#snippet nothing(title: string, detail: string)}
 	<Empty.Root size="sm" class="h-full">
 		<Empty.Header>
-			<Empty.Media variant="icon"><Radar /></Empty.Media>
+			<Empty.Media variant="icon"><PANEL_ICONS.neighbours /></Empty.Media>
 			<Empty.Title>{title}</Empty.Title>
 			<Empty.Description>{detail}</Empty.Description>
 		</Empty.Header>
@@ -110,7 +110,8 @@
 					size="xs"
 					class="ml-auto shrink-0"
 					title="List the items nearest {itemName(view, other)}"
-					onclick={() => neighbours.ask(other)}><Radar /> Nearest to the open item</Button
+					onclick={() => neighbours.ask(other)}
+					><PANEL_ICONS.neighbours /> Nearest to the open item</Button
 				>
 			{:else}
 				<span class="text-foreground flex min-w-0 font-medium" title={called}
@@ -137,7 +138,7 @@
 			{:else if !answer}
 				<p class="text-muted-foreground p-3 text-sm" role="status">Finding the nearest items…</p>
 			{:else if answer.compared.why !== null}
-				{@render nothing('No neighbours', `${answer.compared.why}.`)}
+				{@render nothing('Nothing to compare', `${answer.compared.why}.`)}
 			{:else}
 				<ol aria-label="Nearest items, nearest first">
 					{#each listed as hit (hitKey(hit))}

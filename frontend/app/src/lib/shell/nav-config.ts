@@ -47,7 +47,7 @@ export type PageNavLeaf = {
 	key?: string;
 	/** The row's own icon: no two rows of one list share one, since the icons are all the rail shows collapsed. */
 	icon: IconComponent;
-	/** What it is for, in a few words: said under its name in the row's tooltip and where the halves are offered. */
+	/** What it is for, in a few words: said in the row's tooltip, in the command palette and where the halves are offered. */
 	about?: string;
 	/** WHY this row cannot be opened by the current identity — one plain sentence, or absent when it can.
 	 *
@@ -107,8 +107,14 @@ export type PageNav = {
 	/** The halves of the product, under their list's name. */
 	halves: { label: string; items: PageNavLeaf[] };
 	switcher: PageNavSwitcher | null;
-	/** The open object's rows, under their list's name (`Panels`, `Screens`). */
-	rows: { label: string; items: PageNavLeaf[] } | null;
+	rows: PageNavRows | null;
+};
+
+/** The open object's rows: what they are together (`Panels`, `Screens`), and the lists they stand in, each under its
+ *  heading. */
+export type PageNavRows = {
+	label: string;
+	groups: readonly { label: string; items: PageNavLeaf[] }[];
 };
 
 /** The navbar profile identity — populated from the OIDC session. */

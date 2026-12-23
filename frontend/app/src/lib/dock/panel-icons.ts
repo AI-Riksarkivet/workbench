@@ -3,29 +3,29 @@
  * panels share one. A plain table's Rows is the Results panel under its own name, and keeps its icon.
  */
 import {
-	Gauge,
+	Blend,
+	ChartScatter,
 	LayoutList,
 	ListTree,
-	Map as MapIcon,
-	MonitorPlay,
-	Radar,
+	RectangleEllipsis,
+	SquarePlay,
 	SquareTerminal,
-	TableProperties,
+	Table2,
+	Timer,
 	Waypoints,
-	Workflow,
 } from '@lucide/svelte';
 import type { IconComponent } from '#lib/shell/nav-config.ts';
 import type { PanelId } from './layout.ts';
 
 export const PANEL_ICONS: Readonly<Record<PanelId, IconComponent>> = {
 	results: LayoutList,
-	player: MonitorPlay,
-	row: TableProperties,
-	neighbours: Radar,
-	atlas: MapIcon,
+	atlas: ChartScatter,
 	graph: Waypoints,
 	tree: ListTree,
+	player: SquarePlay,
+	row: RectangleEllipsis,
+	neighbours: Blend,
 	query: SquareTerminal,
-	schema: Workflow,
-	reads: Gauge,
+	schema: Table2,
+	reads: Timer,
 };

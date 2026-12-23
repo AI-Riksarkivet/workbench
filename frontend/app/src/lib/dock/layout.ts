@@ -17,87 +17,100 @@ import {
 } from 'horizon-layout';
 import type { DockPanel, PanelGates } from '#lib/explore/pane-capabilities.ts';
 
-/** Every panel the workbench can show, in the order the panel picker lists them, and what each is for (`about`), as
- *  the sidebar says it. */
+/** What a panel is of, by which the sidebar and the dock's menu group them, and how each group is headed: every item of
+ *  the dataset, the one selected, or the tables they are read from. A plain table's items are its rows. */
+const GROUPS = [
+	{ of: 'all', title: 'All items', ofRows: 'All rows' },
+	{ of: 'selected', title: 'Selected item', ofRows: 'Selected row' },
+	{ of: 'tables', title: 'Tables', ofRows: 'Tables' },
+] as const;
+
+/** Every panel the workbench can show, in the order it is listed in, and what each is for (`about`), which is said
+ *  wherever it is offered. */
 export const PANELS = [
-	{
-		id: 'results',
-		title: 'Results',
-		about: 'Search the items and list them',
-		keywords: ['search', 'results', 'hits', 'thumbnails'],
-	},
-	{
-		id: 'player',
-		title: 'Player',
-		about: 'See or play the item selected',
-		keywords: ['player', 'media', 'image', 'video', 'audio', 'transcript', 'speakers'],
-	},
-	{
-		id: 'row',
-		title: 'Row',
-		about: 'Every column of the item selected',
-		keywords: ['row', 'values', 'fields', 'columns', 'types', 'copy'],
-	},
-	{
-		id: 'neighbours',
-		title: 'Neighbours',
-		about: 'The items most like the one selected',
-		keywords: ['neighbours', 'nearest', 'similar', 'like', 'vectors', 'distance'],
-	},
+	{ id: 'results', of: 'all', title: 'Results', about: 'Search the items and list them' },
 	{
 		id: 'atlas',
+		of: 'all',
 		title: 'Atlas',
 		about: 'Every item as a point, similar ones close together',
-		keywords: ['atlas', 'map', 'projection', 'embedding'],
 	},
 	{
 		id: 'graph',
+		of: 'all',
 		title: 'Graph',
-		about: 'What relates to what',
-		keywords: ['graph', 'knowledge', 'entities', 'cypher'],
+		about: 'People, places and things, and how they relate',
 	},
+	{ id: 'tree', of: 'all', title: 'Tree', about: 'The topics, from broad to narrow' },
+	{ id: 'player', of: 'selected', title: 'Player', about: 'See or play the item selected' },
+	{ id: 'row', of: 'selected', title: 'Row', about: 'All columns and values of the item selected' },
 	{
-		id: 'tree',
-		title: 'Tree',
-		about: 'What lies under what, from broad to narrow',
-		keywords: ['tree', 'topics', 'treemap', 'hierarchy'],
+		id: 'neighbours',
+		of: 'selected',
+		title: 'Similar',
+		about: 'The items most like the one selected',
 	},
 	{
 		id: 'query',
+		of: 'tables',
 		title: 'Query',
 		about: 'Ask the tables a question in SQL',
-		keywords: ['query', 'sql', 'ask', 'count', 'group', 'join', 'select'],
 	},
 	{
 		id: 'schema',
+		of: 'tables',
 		title: 'Schema',
 		about: 'The tables, their columns and how they join',
-		keywords: ['schema', 'tables', 'columns', 'indexes', 'keys'],
 	},
 	{
 		id: 'reads',
-		title: 'Reads',
-		about: 'What was read to show this, and how long it took',
-		keywords: ['reads', 'requests', 'time', 'bytes', 'slow', 'bound'],
+		of: 'tables',
+		title: 'Load times',
+		about: 'What was loaded to show this, and how long it took',
 	},
 ] as const satisfies readonly {
 	id: DockPanel;
+	of: (typeof GROUPS)[number]['of'];
 	title: string;
 	about: string;
-	keywords: readonly string[];
 }[];
 
 export type PanelId = (typeof PANELS)[number]['id'];
 
-/** A panel's name as the dock's tabs, its menu and the sidebar say it: a plain table's results are its rows. */
-export const panelTitle = (id: string, plain: boolean): string =>
-	plain && id === 'results' ? 'Rows' : (PANELS.find((p) => p.id === id)?.title ?? id);
+/** What a plain table's panels are called and are for, where that is not what a described dataset's are: its rows are
+ *  searched only where it has an index for that, and its graph and its tree are made of columns the reader picks. */
+const OF_ROWS: Readonly<Partial<Record<PanelId, { title?: string; about: string }>>> = {
+	results: { title: 'Rows', about: 'List the table’s rows, sorted and narrowed' },
+	atlas: { about: 'Every row as a point, similar ones close together' },
+	graph: { about: 'What relates to what, by two columns' },
+	tree: { about: 'What lies under what, from broad to narrow' },
+	row: { about: 'All columns and values of the row selected' },
+	query: { about: 'Ask the tables in SQL' },
+};
 
-/** What a panel is for, as the sidebar says it: a plain table's rows are searched only where it has an index for that. */
-export const panelAbout = (id: PanelId, plain: boolean): string =>
-	plain && id === 'results'
-		? 'List the table’s rows, sorted and narrowed'
-		: PANELS.find((p) => p.id === id)!.about;
+/** A panel's name as the dock's tabs, its menu and the sidebar say it. */
+export const panelTitle = (id: string, plain: boolean): string => {
+	const panel = PANELS.find((p) => p.id === id);
+	if (panel === undefined) return id;
+	return (plain ? OF_ROWS[panel.id]?.title : undefined) ?? panel.title;
+};
+
+/** Panels of one kind, under their heading. */
+export interface PanelGroup {
+	title: string;
+	panels: { id: PanelId; title: string; about: string }[];
+}
+
+/** Every panel, under the headings the sidebar and the dock's menu list them by. */
+export const panelGroups = (plain: boolean): PanelGroup[] =>
+	GROUPS.map(({ of, title, ofRows }) => ({
+		title: plain ? ofRows : title,
+		panels: PANELS.filter((panel) => panel.of === of).map(({ id, about }) => ({
+			id,
+			title: panelTitle(id, plain),
+			about: (plain ? OF_ROWS[id]?.about : undefined) ?? about,
+		})),
+	}));
 
 const PANEL_IDS: ReadonlySet<string> = new Set(PANELS.map((p) => p.id));
 
@@ -616,8 +629,8 @@ export function dockBack(layout: LayoutConfig, home: LayoutConfig | null, id: Id
 }
 
 /*
- * The inspector: the Player, Row and Neighbours panels as the tabs of one group, those the dataset can feed (a described
- * one with no vectors has no Neighbours; a plain table's is Row alone: nothing describes
+ * The inspector: the Player, Row and Similar panels as the tabs of one group, those the dataset can feed (a described
+ * one with no vectors has no Similar; a plain table's is Row alone: nothing describes
  * its media to a player, and Row previews a cell's picture or sound). It opens on the right when something is selected
  * and closes as one; closed, it opens again where it stood, by the rule a popped-out panel comes back by.
  */

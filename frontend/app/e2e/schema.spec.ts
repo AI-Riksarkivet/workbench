@@ -304,8 +304,8 @@ test('a check runs when it is asked for, marks each column it found at fault, an
 		'Faults in 2 of 3 keys and references, from part of the rows',
 	);
 	await expect(
-		page.getByRole('region', { name: 'Status' }).getByRole('button', { name: /^Last read:/ }),
-	).toHaveAccessibleName(/^Last read: Check of keys and references, /);
+		page.getByRole('region', { name: 'Status' }).getByRole('button', { name: /^Last loaded:/ }),
+	).toHaveAccessibleName(/^Last loaded: Check of keys and references, /);
 	// It is made of the versions the page reads, and names a sample as one.
 	expect(new URL(asked[0]!).searchParams.getAll('at').length).toBe(6);
 	const reference = report.locator('[data-finding="doc_id → documents.doc_id"]');

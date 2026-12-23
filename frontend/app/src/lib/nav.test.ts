@@ -23,15 +23,25 @@ const here = (address: string, at: Partial<Pick<Here, 'dataset' | 'project'>> = 
 
 const dataset = (over: Partial<DatasetRows> = {}): DatasetRows => ({
 	dataset: 'lake~acme$letters',
-	panels: [
-		{ id: 'results', title: 'Results', about: 'a list', icon: LayoutList, unavailable: null },
-		{ id: 'atlas', title: 'Atlas', about: 'a map', icon: MapIcon, unavailable: null },
+	groups: [
 		{
-			id: 'tree',
-			title: 'Tree',
-			about: 'a tree',
-			icon: ListTree,
-			unavailable: 'this dataset declares no topic tree',
+			title: 'All items',
+			panels: [
+				{ id: 'results', title: 'Results', about: 'a list', icon: LayoutList, unavailable: null },
+				{ id: 'atlas', title: 'Atlas', about: 'a map', icon: MapIcon, unavailable: null },
+			],
+		},
+		{
+			title: 'Selected item',
+			panels: [
+				{
+					id: 'tree',
+					title: 'Tree',
+					about: 'a tree',
+					icon: ListTree,
+					unavailable: 'this dataset declares no topic tree',
+				},
+			],
 		},
 	],
 	shown: ['results'],
@@ -40,7 +50,8 @@ const dataset = (over: Partial<DatasetRows> = {}): DatasetRows => ({
 	...over,
 });
 
-const rows = (nav: ReturnType<typeof appSidebar>): PageNavLeaf[] => nav.rows?.items ?? [];
+const rows = (nav: ReturnType<typeof appSidebar>): PageNavLeaf[] =>
+	nav.rows?.groups.flatMap(({ items }) => items) ?? [];
 const row = (nav: ReturnType<typeof appSidebar>, key: string): PageNavLeaf => {
 	const found = rows(nav).find((leaf) => leaf.key === key);
 	if (!found) throw new Error(`no row ${key}`);
@@ -93,10 +104,16 @@ describe('the sidebar inside a dataset', () => {
 		});
 	});
 
-	it('lists its panels, each one brought in front by its link and by a click, those in front marked quietly', () => {
+	it('lists its panels under what they are of, each one brought in front by its link and by a click, those in front marked quietly', () => {
 		const rails = dataset();
 		const nav = appSidebar(link, at, { dataset: rails });
 		expect(nav.rows?.label).toBe('Panels');
+		expect(
+			nav.rows?.groups.map(({ label, items }) => [label, items.map(({ title }) => title)]),
+		).toEqual([
+			['All items', ['Results', 'Atlas']],
+			['Selected item', ['Tree']],
+		]);
 		const atlas = row(nav, 'panel:atlas');
 		// The address the page writes with the panel in front.
 		expect(atlas.href).toBe(

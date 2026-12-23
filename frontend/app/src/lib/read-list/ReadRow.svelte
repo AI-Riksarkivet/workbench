@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
-	 * One read of the Reads panel's list: what was asked, its tables and versions, its rows and bytes, and its time as a bar
-	 * against the slowest listed, the service's own share of it in full colour. It unfolds to the whole of what is known.
+	 * One read of the Load times panel's list: what was asked, its tables and versions, its rows and bytes, and its time
+	 * as a bar against the slowest listed, the service's own share of it in full colour. It unfolds to the whole of what
+	 * is known.
 	 */
 	import { ChevronRight, FileStack } from '@lucide/svelte';
 	import { Spinner } from '@ui-kit/core/spinner';
@@ -38,7 +39,7 @@
 		Rows: PANEL_ICONS.results,
 		Player: PANEL_ICONS.player,
 		Row: PANEL_ICONS.row,
-		Neighbours: PANEL_ICONS.neighbours,
+		Similar: PANEL_ICONS.neighbours,
 		Atlas: PANEL_ICONS.atlas,
 		Graph: PANEL_ICONS.graph,
 		Tree: PANEL_ICONS.tree,

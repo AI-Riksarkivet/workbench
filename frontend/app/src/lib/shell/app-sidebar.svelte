@@ -23,14 +23,14 @@
 				{/if}
 			</Sidebar.Header>
 			<Sidebar.Content>
-				{#if pageNav.rows}
+				{#each pageNav.rows?.groups ?? [] as { label, items } (label)}
 					<Sidebar.Group>
-						<Sidebar.GroupLabel>{pageNav.rows.label}</Sidebar.GroupLabel>
+						<Sidebar.GroupLabel>{label}</Sidebar.GroupLabel>
 						<Sidebar.GroupContent>
-							<PageNav {pathname} items={pageNav.rows.items} label={pageNav.rows.label} />
+							<PageNav {pathname} {items} {label} />
 						</Sidebar.GroupContent>
 					</Sidebar.Group>
-				{/if}
+				{/each}
 			</Sidebar.Content>
 		{/if}
 	</nav>

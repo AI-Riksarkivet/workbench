@@ -15,7 +15,7 @@
 	 * of the dataset. On a plain table its toolbar finds the rows most like it, where a vector column carries a vector
 	 * index. With no row open it has neither.
 	 */
-	import { Sparkles, TableProperties } from '@lucide/svelte';
+	import { Sparkles } from '@lucide/svelte';
 	import { activeTable } from '@workbench/explorer-api/descriptor';
 	import { Button } from '@ui-kit/core/button';
 	import { CopyButton } from '@ui-kit/core/copy-button';
@@ -23,6 +23,7 @@
 	import { GatedAction } from '@ui-kit/core/gated-action';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
 	import PanelHelp from '#lib/dock/PanelHelp.svelte';
+	import { PANEL_ICONS } from '#lib/dock/panel-icons.ts';
 	import VersionGoneNote from '#lib/dock/VersionGoneNote.svelte';
 	import SendAction from '#lib/explore/components/send-action.svelte';
 	import { mediaLinks } from '#lib/api/media.api.ts';
@@ -185,7 +186,7 @@
 	{#if !read}
 		<Empty.Root size="sm" class="h-full">
 			<Empty.Header>
-				<Empty.Media variant="icon"><TableProperties /></Empty.Media>
+				<Empty.Media variant="icon"><PANEL_ICONS.row /></Empty.Media>
 				<Empty.Title>Nothing selected</Empty.Title>
 				<Empty.Description>
 					{plain

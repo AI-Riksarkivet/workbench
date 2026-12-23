@@ -216,9 +216,9 @@
 			<StatusSegment
 				tone={last.state === 'failed' ? 'destructive' : cut ? 'warning' : null}
 				segment="reads"
-				label="Last read: {last.door.name}, {last.state === 'failed' ? 'failed' : took}{cut
+				label="Last loaded: {last.door.name}, {last.state === 'failed' ? 'failed' : took}{cut
 					? ', cut by a bound'
-					: ''}. Open the Reads panel"
+					: ''}. Open Load times"
 				onpress={() => dockControl.focus('reads')}
 			>
 				<span class="text-foreground">{last.door.name}</span>

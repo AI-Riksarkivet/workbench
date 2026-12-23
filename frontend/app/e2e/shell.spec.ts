@@ -4,6 +4,7 @@ import {
 	ANNOTATE,
 	EXPLORE,
 	offered,
+	panelRow,
 	rail,
 	railRow,
 	railState,
@@ -94,31 +95,27 @@ test('a dataset’s sidebar is the switch, the dataset switcher and the panels, 
 	const switcher = rail(page).getByRole('combobox', { name: 'Dataset' });
 	await expect(switcher).toHaveText(/^\s*acme\$letters\s*lake\s*$/);
 	await expect(switcher).toHaveAttribute('title', 'lake~acme$letters');
-	// The panels, each drawn with its icon.
-	const panels = rail(page).getByRole('list', { name: 'Panels' });
-	await expect(panels.getByRole('link')).toHaveText([
-		'Results',
-		'Player',
-		'Row',
-		'Neighbours',
-		'Atlas',
-		'Graph',
-		'Tree',
-		'Query',
-		'Schema',
-		'Reads',
-	]);
-	await expect(panels.getByRole('link').locator('svg')).toHaveCount(10);
+	// The panels under what they are of, each drawn with its icon.
+	for (const [heading, names] of [
+		['All items', ['Results', 'Atlas', 'Graph', 'Tree']],
+		['Selected item', ['Player', 'Row', 'Similar']],
+		['Tables', ['Query', 'Schema', 'Load times']],
+	] as const) {
+		await expect(rail(page).getByText(heading, { exact: true })).toBeVisible();
+		const links = rail(page).getByRole('list', { name: heading }).getByRole('link');
+		await expect(links).toHaveText([...names]);
+		await expect(links.locator('svg')).toHaveCount(names.length);
+	}
 
 	// A panel's row brings it in front with the focus, as the dock's own menu does, and the address carries it; a row
 	// whose panel is already in front moves the focus to it.
-	const tree = panels.getByRole('link', { name: 'Tree', exact: true });
+	const tree = panelRow(page, 'Tree');
 	await tree.click();
 	await expect(page.getByRole('tab', { name: /^Tree/ })).toHaveAttribute('aria-selected', 'true');
 	await expect(page).toHaveURL(/panel=tree/);
 	await expect(tree).toHaveAttribute('aria-current', 'true');
 	await focusedIn(page, 'Tree');
-	await panels.getByRole('link', { name: 'Results', exact: true }).click();
+	await panelRow(page, 'Results').click();
 	await focusedIn(page, 'Results');
 
 	// No action, no saved view and no description is in the sidebar.
@@ -154,9 +151,8 @@ test('a panel opened among more tabs than its group has room for shows its tab',
 	// With an item open the inspector stands beside the group the views share, which leaves it a third of the window.
 	await page.getByRole('list', { name: 'Documents' }).getByRole('button').first().click();
 	await expect(page.getByRole('tab', { name: 'Player', exact: true })).toBeVisible();
-	const panels = rail(page).getByRole('list', { name: 'Panels' });
-	for (const name of ['Query', 'Schema', 'Reads']) {
-		await panels.getByRole('link', { name, exact: true }).click();
+	for (const name of ['Query', 'Schema', 'Load times']) {
+		await panelRow(page, name).click();
 		await expect(page.getByRole('tab', { name, exact: true })).toBeInViewport({ ratio: 0.95 });
 	}
 	// A dock made narrower, by the sidebar slid open beside it, goes on showing it.
@@ -171,7 +167,7 @@ test('a panel opened among more tabs than its group has room for shows its tab',
 				.map((a) => a.finished),
 		),
 	);
-	await expect(page.getByRole('tab', { name: 'Reads', exact: true })).toBeInViewport({
+	await expect(page.getByRole('tab', { name: 'Load times', exact: true })).toBeInViewport({
 		ratio: 0.95,
 	});
 });
@@ -311,14 +307,14 @@ test('a dataset’s panels are named where the window has the room and are icons
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await page.goto(LETTERS);
 	await expect(railState(page)).toHaveAttribute('data-state', 'expanded');
-	const reads = rail(page).getByRole('link', { name: 'Reads', exact: true });
-	const why = 'What was read to show this, and how long it took';
-	await reads.hover();
+	const loads = panelRow(page, 'Load times');
+	const why = 'What was loaded to show this, and how long it took';
+	await loads.hover();
 	await expect(tooltip(page, why)).toHaveText(why);
 	// What a row is for lies over the panel beside it, whose control under it a press still reaches.
 	const filters = toolbar(page, 'Results').getByRole('button', { name: 'Filters', exact: true });
 	const control = (await filters.boundingBox())!;
-	await rail(page).getByRole('link', { name: 'Results', exact: true }).hover();
+	await panelRow(page, 'Results').hover();
 	const said = tooltip(page, 'Search the items and list them');
 	await expect(said).toBeVisible();
 	const over = (await said.boundingBox())!;
@@ -327,17 +323,18 @@ test('a dataset’s panels are named where the window has the room and are icons
 	expect(Math.abs(over.y + over.height / 2 - middle)).toBeLessThan(over.height / 2);
 	await page.mouse.click(control.x + control.width / 2, middle);
 	await expect(filters).toHaveAttribute('aria-expanded', 'true');
-	// A plain table's rows are not searched, and its row does not say so.
+	// A plain table's items are its rows, which are not searched.
 	await page.goto('/datasets/archive~field%24survey');
-	await rail(page).getByRole('link', { name: 'Rows', exact: true }).hover();
+	await expect(rail(page).getByRole('list', { name: 'All rows' })).toBeVisible();
+	await panelRow(page, 'Rows').hover();
 	await expect(tooltip(page, 'List the table’s rows, sorted and narrowed')).toBeVisible();
 	await page.goto(LETTERS);
 
 	await page.setViewportSize({ width: 1280, height: 720 });
 	await expect(railState(page)).toHaveAttribute('data-state', 'collapsed');
 	await page.mouse.move(800, 500);
-	await reads.hover();
-	await expect(tooltip(page, why)).toContainText('Reads');
+	await loads.hover();
+	await expect(tooltip(page, why)).toContainText('Load times');
 
 	// The reader's own choice stands at any width.
 	await toggleRail(page);
@@ -363,8 +360,7 @@ test('the sidebar as icons is the switch, the switcher and the panels, each name
 	await expect(railState(page)).toHaveAttribute('data-state', 'collapsed');
 
 	// As icons, every row keeps its name; a panel the dataset cannot feed says why on a hover.
-	const panels = rail(page).getByRole('list', { name: 'Panels' });
-	const graph = panels.locator('[aria-disabled="true"]', { hasText: 'Graph' });
+	const graph = rail(page).locator('[aria-disabled="true"]', { hasText: 'Graph' });
 	await graph.hover();
 	await expect(tooltip(page, 'Graph')).toContainText(
 		'Not available: this dataset declares no knowledge graph',

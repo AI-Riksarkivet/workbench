@@ -3,7 +3,7 @@
 	 * The dataset page's dock: `horizon-layout` over the workbench's panels, with the controls the library
 	 * leaves to its host — close a tab, open a closed panel, maximize and restore, pop out.
 	 *
-	 * The inspector (the Player, Row and Neighbours panels, `layout.ts`) opens on the right when something is selected
+	 * The inspector (the Player, Row and Similar panels, `layout.ts`) opens on the right when something is selected
 	 * (`dockControl.inspect`) and has a close button of its own in its group's controls; closed, it is opened again where it
 	 * stood. Opening or closing it leaves the reader where they were in every other panel (`panel-place.ts`).
 	 *
@@ -57,7 +57,6 @@
 	import UnavailablePanel from './panels/UnavailablePanel.svelte';
 	import {
 		INSPECTOR,
-		PANELS,
 		bring,
 		closePanels,
 		closedPanels,
@@ -65,6 +64,7 @@
 		inspect,
 		isPanelId,
 		maximizePanel,
+		panelGroups,
 		panelTitle,
 		popOut,
 		shownPanels,
@@ -72,12 +72,14 @@
 		type DatasetKind,
 		type PanelId,
 	} from './layout.ts';
+	import { PANEL_ICONS } from './panel-icons.ts';
 	import { keepPlaces } from './panel-place.ts';
 
 	/**
-	 * `dataset`: its id, which its schema is read by and its reads are listed of. `kind`: what the dataset holds, which the inspector's tabs and width are fitted to. `plain`: it carries no workbench
-	 * descriptor, so its results are the plain table's rows (`#lib/plain/plain.svelte.ts`), and its Atlas, Graph and Tree are the
-	 * person's to set up from the table's columns: the menu offers one not yet set up as "Set up…".
+	 * `dataset`: its id, which its schema is read by and its reads are listed of. `kind`: what the dataset holds, which
+	 * the inspector's tabs and width are fitted to. `plain`: it carries no workbench descriptor, so its results are the
+	 * plain table's rows (`#lib/plain/plain.svelte.ts`), and its Atlas, Graph and Tree are the person's to set up from
+	 * the table's columns: the menu offers one not yet set up as "Set up…".
 	 * `gates`: which panels the dataset can feed (`pane-capabilities`); one it cannot is listed in the menu
 	 * disabled with its reason, and shows that reason inside where a saved view or a link opened it.
 	 * `home`: while any panel is popped out, the arrangement with every one of them docked (`layout.ts`), which their
@@ -360,43 +362,61 @@
 				</Button>
 			{/snippet}
 		</DropdownMenu.Trigger>
-		<DropdownMenu.Content class="w-64" align="end">
-			<DropdownMenu.Label class="text-muted-foreground text-xs">Open a panel</DropdownMenu.Label>
-			{#each PANELS as panel (panel.id)}
-				{@const why = gates[panel.id]}
-				{@const open = !closed.includes(panel.id)}
-				{#if why === null}
-					<DropdownMenu.Item onSelect={() => (chosen = () => reveal(panel.id, beside))}>
-						<span class="flex-1">{titleOf(panel.id)}</span>
-						{#if needsSetup(panel.id)}
-							<span class="text-muted-foreground text-xs">Set up…</span>
-						{:else if open}
-							<span class="text-muted-foreground flex items-center gap-1 text-xs"
-								><Check class="size-3" />{shown.has(panel.id) ? 'shown' : 'open'}</span
-							>
-						{/if}
-					</DropdownMenu.Item>
-				{:else}
-					<!-- One menu item, reached by the arrows like the rest, that does nothing when chosen: its name
-					     is the panel's, its description the reason, shown under the name and announced once. Its own
-					     element (`child`), so `aria-disabled` is set after the menu's props rather than under them. -->
-					<DropdownMenu.Item closeOnSelect={false} onSelect={(event) => event.preventDefault()}>
-						{#snippet child({ props })}
-							<div
-								{...props}
-								aria-label={titleOf(panel.id)}
-								aria-disabled="true"
-								aria-describedby="why-{menuId}-{panel.id}"
-								class="data-[highlighted]:bg-accent flex w-full cursor-not-allowed flex-col items-start rounded-sm px-2 py-1.5 text-sm outline-none select-none"
-							>
-								<span class="text-muted-foreground">{titleOf(panel.id)}</span>
-								<span class="text-foreground text-xs leading-snug"
-									>Not available: <span id="why-{menuId}-{panel.id}">{why}</span></span
+		<DropdownMenu.Content class="w-88" align="end">
+			{#each panelGroups(plain) as { title, panels } (title)}
+				<DropdownMenu.Group aria-label={title}>
+					<DropdownMenu.Label>{title}</DropdownMenu.Label>
+					{#each panels as panel (panel.id)}
+						{@const why = gates[panel.id]}
+						{@const Icon = PANEL_ICONS[panel.id]}
+						<!-- Named for the panel alone, and described by how it stands and what it is for, or by why the dataset cannot
+						     feed it: such a one is reached by the arrows like the rest and does nothing when chosen. Its own element
+						     (`child`), so `aria-disabled` is set after the menu's props and not under them. -->
+						<DropdownMenu.Item
+							class={['items-start', why !== null && 'cursor-not-allowed']}
+							closeOnSelect={why === null}
+							onSelect={(event) => {
+								if (why === null) chosen = () => reveal(panel.id, beside);
+								else event.preventDefault();
+							}}
+						>
+							{#snippet child({ props })}
+								<div
+									{...props}
+									aria-label={panel.title}
+									aria-disabled={why === null ? undefined : 'true'}
+									aria-describedby="{why === null
+										? `how-${menuId}-${panel.id} `
+										: ''}why-{menuId}-{panel.id}"
 								>
-							</div>
-						{/snippet}
-					</DropdownMenu.Item>
-				{/if}
+									<Icon class="text-muted-foreground mt-0.5" />
+									<span class="min-w-0 flex-1">
+										<span class="flex items-center gap-2">
+											<span class={[why !== null && 'text-muted-foreground']}>{panel.title}</span>
+											<span
+												id="how-{menuId}-{panel.id}"
+												class="text-muted-foreground ms-auto flex items-center gap-1 text-xs"
+											>
+												{#if why !== null}
+													Not available
+												{:else if needsSetup(panel.id)}
+													Set up…
+												{:else if !closed.includes(panel.id)}
+													<Check class="size-3!" />{shown.has(panel.id) ? 'shown' : 'open'}
+												{/if}
+											</span>
+										</span>
+										<span
+											id="why-{menuId}-{panel.id}"
+											class="text-muted-foreground block text-xs first-letter:uppercase"
+											>{why ?? panel.about}</span
+										>
+									</span>
+								</div>
+							{/snippet}
+						</DropdownMenu.Item>
+					{/each}
+				</DropdownMenu.Group>
 			{/each}
 		</DropdownMenu.Content>
 	</DropdownMenu.Root>

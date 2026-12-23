@@ -72,9 +72,11 @@ _Lives in_: `#lib/dock`; ADR 0008.
 _Avoid_: workspace, layout manager, dockview
 
 **Panel**:
-One view inside the dock: Results (Rows on a plain table), Player, Row, Atlas, Graph, Tree, Query, Schema,
-Reads. A panel the dataset cannot feed is offered disabled with its reason.
-_Lives in_: `#lib/dock/panels`; `panelGates` in `#lib/explore/pane-capabilities.ts`.
+One view inside the dock, of one of three things: every item of the dataset (Results, called Rows on a plain table,
+Atlas, Graph, Tree), the item selected (Player, Row, Similar), or the tables behind them (Query, Schema, Load times).
+The sidebar and the dock's menu list them under those headings, each said to be for something. A panel the dataset cannot
+feed is offered disabled with its reason.
+_Lives in_: `PANELS` in `#lib/dock/layout.ts`, `#lib/dock/panels`; `panelGates` in `#lib/explore/pane-capabilities.ts`.
 _Avoid_: pane, widget, tab (a tab is a panel's handle)
 
 **Expansion**:
@@ -96,17 +98,17 @@ _Lives in_: `explore.mapSelection`; `POST /api/graph/rows`.
 _Avoid_: entity filter
 
 **Inspector**:
-The Player, Row and Neighbours panels as the tabs of one group, which opens on the right when something is selected and
+The Player, Row and Similar panels as the tabs of one group, which opens on the right when something is selected and
 closes by its own button: the item's media, its row's values with their types, and the items nearest it (where the dataset
 declares vectors to compare by). A plain table's is Row alone.
 _Lives in_: `INSPECTOR` and `inspect` in `#lib/dock/layout.ts`.
 _Avoid_: details, preview, sidebar
 
-**Neighbours**:
-The items of a dataset nearest one of its items, nearest first, by the item's own stored vector; each with the distance
-Lance answers, said with what it measures. The list stays on the item it was asked of when one of them is opened.
+**Similar**:
+The items of a dataset most like one of its items, most like first, by the item's own stored vector; each with the
+distance Lance answers, said with what it measures. The list stays on the item it was asked of when one of them is opened.
 _Lives in_: `viewer.services.neighbours`, `#lib/dock/NeighboursList.svelte`.
-_Avoid_: similar items, recommendations
+_Avoid_: neighbours (what a graph's node is related to), recommendations
 
 **Schema**:
 The panel that shows what a dataset is made of: each table with its columns and their types, its row count and
@@ -137,12 +139,12 @@ The last line of a panel: what it shows, what a bound or a sample left out, how 
 on what is listed or selected.
 _Avoid_: status bar (that is the page's)
 
-**Reads**:
+**Load times**:
 The panel that lists each read the page made, the latest first: the door in words, what was asked, the tables and their
 versions, the rows and bytes, the time, where the answer came from, and the bound that cut it. The reads of one gesture
 are one line. It is the person's own view of this tab, kept nowhere else, and starts again on a reload.
 _Lives in_: `#lib/dock/panels/ReadsPanel.svelte`; `#lib/api/read-log.svelte.ts`; `workbench.lancekit.read_summary`.
-_Avoid_: log, console, history (history is the queries a person ran)
+_Avoid_: reads (what it lists), log, console, history (history is the queries a person ran)
 
 **Query**:
 A question a person writes in read-only SQL over the open dataset's tables, and the panel it is written in: the statement,

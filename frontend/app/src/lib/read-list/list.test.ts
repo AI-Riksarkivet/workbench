@@ -3,7 +3,7 @@ import type { LoggedRead } from '#lib/api/read-log.svelte.ts';
 import type { ReadSummary } from '#lib/api/read-summary.ts';
 import { bytesText, lastRead, listReads, readsAsText } from './list.ts';
 
-// The reads of a tab as the Reads panel lists them. What each says of itself is the service's
+// The reads of a tab as the Load times panel lists them. What each says of itself is the service's
 // (`workbench.lancekit.read_summary`); here is what the page makes of several: one line for a gesture, and a sum only
 // where every part is known.
 

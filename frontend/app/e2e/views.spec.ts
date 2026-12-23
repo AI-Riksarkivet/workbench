@@ -52,20 +52,29 @@ test('the dock is the one way to every view: its menu opens a panel, and lists o
 	// A pointer on it opens nothing: the reason is what it gives.
 	await graph.click({ force: true });
 	await expect(page.getByRole('tab')).toHaveCount(1);
-	// The keyboard reaches it like any item, its name the panel's alone, and one Escape closes the menu. What was
-	// read ends the menu; sending to a project is no item of it (a panel's footer sends).
-	await page.keyboard.press('End');
-	await expect(page.getByRole('menuitem').last()).toHaveAccessibleName('Reads');
+	// Each stands under what it is of, its name the panel's alone, and says what it is for; what was loaded ends the
+	// menu, and sending to a project is no item of it (a panel's footer sends).
+	const under = (heading: string) =>
+		page.getByRole('menu').getByRole('group', { name: heading }).getByRole('menuitem');
+	await expect(under('All items').first()).toHaveAccessibleName('Results');
+	await expect(under('Selected item').last()).toHaveAccessibleName('Similar');
+	const loads = under('Tables').last();
+	await expect(loads).toHaveAccessibleName('Load times');
+	await expect(loads).toHaveAccessibleDescription(
+		'What was loaded to show this, and how long it took',
+	);
 	await expect(page.getByRole('menuitem', { name: /Send/ })).toHaveCount(0);
-	await expect(page.getByRole('menuitem', { name: 'Reads', exact: true })).toBeFocused();
-	await page.keyboard.press('ArrowUp');
-	await expect(page.getByRole('menuitem', { name: 'Schema', exact: true })).toBeFocused();
-	await page.keyboard.press('ArrowUp');
-	await expect(page.getByRole('menuitem', { name: 'Query', exact: true })).toBeFocused();
-	await page.keyboard.press('ArrowUp');
-	const tree = page.getByRole('menuitem', { name: 'Tree', exact: true });
-	await expect(tree).toBeFocused();
-	await expect(tree).toHaveAttribute('aria-disabled', 'true');
+	// The keyboard reaches one that cannot be opened like any other, and one Escape closes the menu.
+	await page.keyboard.press('End');
+	await expect(loads).toBeFocused();
+	for (const name of ['Schema', 'Query', 'Similar']) {
+		await page.keyboard.press('ArrowUp');
+		await expect(page.getByRole('menuitem', { name, exact: true })).toBeFocused();
+	}
+	await expect(page.getByRole('menuitem', { name: 'Similar', exact: true })).toHaveAttribute(
+		'aria-disabled',
+		'true',
+	);
 	await page.keyboard.press('Escape');
 	await expect(page.getByRole('menu')).toHaveCount(0);
 
@@ -275,7 +284,7 @@ const THREE_COLUMNS = [['Results'], ['Atlas', 'Graph', 'Tree'], ['Player']];
 async function openPlayerAlone(page: Page): Promise<void> {
 	await page.getByRole('link', { name: 'Player', exact: true }).click();
 	await page.getByRole('button', { name: 'Close Row' }).click();
-	await page.getByRole('button', { name: 'Close Neighbours' }).click();
+	await page.getByRole('button', { name: 'Close Similar' }).click();
 }
 
 test('a panel alone in its group, popped out and closed, is its own column again where it stood', async ({

@@ -1,5 +1,5 @@
 /**
- * The item the Neighbours tab lists the nearest of, and the read of them. Held here and not in the panel, which the dock
+ * The item the Similar tab lists the nearest of, and the read of them. Held here and not in the panel, which the dock
  * mounts again whenever it moves (the dock's panel rule).
  *
  * The tab asks only while it is in front (its panel is mounted), and of the item the inspector is about. An item that is

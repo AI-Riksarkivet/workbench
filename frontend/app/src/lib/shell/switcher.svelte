@@ -54,11 +54,11 @@
 		{...props}
 		aria-label={switcher.label}
 		title={iconOnly ? undefined : (switcher.chosen?.title ?? undefined)}
-		class="group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:[&>svg]:hidden"
+		class="ps-[5px] group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:[&>svg]:hidden"
 	>
 		<span class="flex min-w-0 items-center gap-2">
 			<switcher.icon
-				class="text-muted-foreground group-data-[collapsible=icon]:text-sidebar-foreground size-4 shrink-0"
+				class="text-muted-foreground size-5! shrink-0 stroke-[1.5]"
 				aria-hidden="true"
 			/>
 			<span class="truncate group-data-[collapsible=icon]:hidden"

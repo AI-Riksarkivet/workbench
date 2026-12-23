@@ -234,7 +234,7 @@
 		atlas: 'the atlas selection',
 		graph: 'the graph selection',
 		rows: 'the rows listed',
-		neighbours: 'the neighbours listed',
+		neighbours: 'the similar items listed',
 		search: 'the search results',
 	};
 </script>

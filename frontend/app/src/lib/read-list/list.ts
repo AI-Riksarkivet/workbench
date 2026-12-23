@@ -1,6 +1,6 @@
 /**
- * The tab's reads as the Reads panel lists them: newest first, the reads one gesture made together (a map's chunks) as
- * one, each worded for a person. Pure: what it is given is `#lib/api/read-log.svelte.ts`'s.
+ * The tab's reads as the Load times panel lists them: newest first, the reads one gesture made together (a map's
+ * chunks) as one, each worded for a person. Pure: what it is given is `#lib/api/read-log.svelte.ts`'s.
  */
 import type { AnsweredFrom, LoggedRead, ReadState } from '#lib/api/read-log.svelte.ts';
 import { doorOf, type Door, type ShownIn } from './doors.ts';

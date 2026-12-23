@@ -56,7 +56,7 @@ test('before a search the dataset’s documents are browsed, and one opens in th
 
 /** The dock's groups on a dataset never arranged: its results, and its views beside them. */
 const UNARRANGED = [['Results'], ['Atlas', 'Graph', 'Tree']];
-const INSPECTED = [...UNARRANGED, ['Player', 'Row', 'Neighbours']];
+const INSPECTED = [...UNARRANGED, ['Player', 'Row', 'Similar']];
 
 test('a hit opens the inspector on the right with Player in front, the focus left on the hit; the tab the reader chose stays, and closed it opens again on the next selection', async ({
 	page,
@@ -97,7 +97,7 @@ test('a hit opens the inspector on the right with Player in front, the focus lef
 	await expect(row).toContainText('Soundings along the harbour mouth.');
 });
 
-test('the Neighbours tab asks for the items nearest the one selected only once it is in front, opens one in the inspector and stays on the item it was asked of until the reader asks of the new one', async ({
+test('the Similar tab asks for the items nearest the one selected only once it is in front, opens one in the inspector and stays on the item it was asked of until the reader asks of the new one', async ({
 	page,
 	context,
 }) => {
@@ -116,16 +116,16 @@ test('the Neighbours tab asks for the items nearest the one selected only once i
 	await expect(page.getByTestId('viewer-title')).toHaveText('A letter from the harbour');
 	expect(asked).toEqual([]);
 
-	await page.getByRole('tab', { name: /^Neighbours/ }).click();
-	const panel = page.getByRole('region', { name: 'Neighbours', exact: true });
+	await page.getByRole('tab', { name: /^Similar/ }).click();
+	const panel = page.getByRole('region', { name: 'Similar', exact: true });
 	const listed = panel.getByRole('list', { name: 'Nearest items, nearest first' });
 	await expect(listed.getByRole('button')).toHaveText([
 		/A letter from the harbour · page 2.*counted twelve.*Cosine distance 0\.250/s,
 		/A letter about the harvest · page 1.*late this year.*Cosine distance 0\.500/s,
 	]);
-	await expect(shown(page, 'Neighbours')).toHaveText('2 nearest · cosine distance');
+	await expect(shown(page, 'Similar')).toHaveText('2 nearest · cosine distance');
 	await expect(
-		footer(page, 'Neighbours').getByRole('button', { name: 'Send 2 items to a project' }),
+		footer(page, 'Similar').getByRole('button', { name: 'Send 2 items to a project' }),
 	).toBeEnabled();
 	expect(asked).toEqual([['letter-001', '0']]);
 
@@ -279,7 +279,7 @@ test('an arrangement a person stored opens as stored, its empty inspector saying
 		.getByRole('button', { name: /A map of the harbour/ })
 		.click();
 	await page.getByRole('button', { name: 'Close Row' }).click();
-	await page.getByRole('button', { name: 'Close Neighbours' }).click();
+	await page.getByRole('button', { name: 'Close Similar' }).click();
 	const arranged = [...UNARRANGED, ['Player']];
 	await expect.poll(() => dockGroups(page)).toEqual(arranged);
 

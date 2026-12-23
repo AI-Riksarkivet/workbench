@@ -1,7 +1,7 @@
 /**
  * The item the inspector is about: the hit selected (`explore.active`), or, where the Player turns a still-image
  * document's pages, the page it shows. A document's pages are rows of its row table (`/api/doc-chunks` reads them
- * there), so a page turned there is the row Row reads and the item Neighbours asks of. Called while a component is set
+ * there), so a page turned there is the row Row reads and the item Similar asks of. Called while a component is set
  * up; what it answers is reactive.
  */
 import type { Hit } from '@workbench/explorer-api';

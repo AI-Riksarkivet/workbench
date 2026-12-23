@@ -1,19 +1,19 @@
 /**
- * The doors of the viewer and search in words, as the Reads panel and the status bar name a read: what was asked for, on
- * which table where the path names one, and the panel that shows it. Read off the path the page sent, so a read is named
- * from the moment it is sent. A door this list does not know is named by its path.
+ * The doors of the viewer and search in words, as the Load times panel and the status bar name a read: what was asked
+ * for, on which table where the path names one, and the panel that shows it. Read off the path the page sent, so a read
+ * is named from the moment it is sent. A door this list does not know is named by its path.
  */
 
-/** Where in the app a read's answer is shown: what the Reads panel narrows by. */
+/** Where in the app a read's answer is shown: what the Load times panel narrows by. */
 export const SHOWN_IN = [
 	'Results',
 	'Rows',
-	'Player',
-	'Row',
-	'Neighbours',
 	'Atlas',
 	'Graph',
 	'Tree',
+	'Player',
+	'Row',
+	'Similar',
 	'Query',
 	'Schema',
 	'Page',
@@ -51,7 +51,7 @@ const DOORS: readonly (readonly [RegExp, Named])[] = [
 		{ name: 'Columns to filter by', shownIn: 'Results', about: METADATA, quiet: true },
 	],
 	[/^\/api\/row$/, { name: 'Row', shownIn: 'Row' }],
-	[/^\/api\/neighbours$/, { name: 'Neighbours', shownIn: 'Neighbours' }],
+	[/^\/api\/neighbours$/, { name: 'Similar items', shownIn: 'Similar' }],
 	[/^\/api\/atlas\/status$/, { name: 'Atlas status', shownIn: 'Atlas' }],
 	[/^\/api\/atlas\/points$/, { name: 'Atlas points', shownIn: 'Atlas', family: 'atlas points' }],
 	[

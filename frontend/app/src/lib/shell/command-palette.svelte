@@ -107,7 +107,9 @@
 	]);
 	const rows = $derived(
 		matching(
-			(pageNav.rows?.items ?? []).map((leaf) => ({ name: leaf.title, leaf })),
+			(pageNav.rows?.groups ?? [])
+				.flatMap(({ items }) => items)
+				.map((leaf) => ({ name: leaf.title, detail: leaf.about ?? '', leaf })),
 			term,
 		).map((row) => row.leaf),
 	);
@@ -192,6 +194,12 @@
 
 <svelte:window onkeydowncapture={onkeydown} />
 
+{#snippet row({ icon: Icon, title, about, unavailable }: PageNavLeaf)}
+	<Icon class="text-muted-foreground size-4" aria-hidden="true" />
+	<span class="shrink-0">{title}</span>
+	<span class="text-muted-foreground ms-auto truncate text-xs">{unavailable ?? about}</span>
+{/snippet}
+
 {#snippet place({ key, name, apart, detail, href, icon: Icon }: Place)}
 	<Command.LinkItem value={key} {href} onSelect={close}>
 		<Icon class="text-muted-foreground size-4" aria-hidden="true" />
@@ -232,18 +240,11 @@
 							disabled={leaf.unavailable !== undefined}
 							onSelect={() => pick(leaf)}
 						>
-							<leaf.icon class="text-muted-foreground size-4" aria-hidden="true" />
-							{leaf.title}
-							{#if leaf.unavailable !== undefined}
-								<span class="text-muted-foreground ms-auto truncate text-xs"
-									>{leaf.unavailable}</span
-								>
-							{/if}
+							{@render row(leaf)}
 						</Command.Item>
 					{:else}
 						<Command.LinkItem value={leaf.key ?? leaf.title} href={leaf.href} onSelect={close}>
-							<leaf.icon class="text-muted-foreground size-4" aria-hidden="true" />
-							{leaf.title}
+							{@render row(leaf)}
 						</Command.LinkItem>
 					{/if}
 				{/each}
