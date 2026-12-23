@@ -1038,7 +1038,9 @@ test('a three-hour recording’s strip at 2 h 59 min is the same picture after a
 		end: 10_730 + i * 0.5,
 	}));
 	const { strip, element } = await openLongRecording(page, turns);
+	// Every zoom below is about the playhead, so the strip has it before the first of them.
 	await element.evaluate((el: HTMLMediaElement) => (el.currentTime = 10_740));
+	await expect(player(page).getByTestId('clock')).toContainText('2:59:00');
 	const box = await strip.boundingBox();
 	if (!box) throw new Error('the strip is not laid out');
 	// Everything under the ruler: the waveform, the spectrogram, the speakers and the segments, with the playhead across
@@ -1131,6 +1133,9 @@ test('a three-hour recording’s strip at 2 h 59 min is the same picture after a
 	const zooms = [6, 4, 6, 3, 40];
 	for (const [level, steps] of zooms.entries()) {
 		for (let i = 0; i < steps; i += 1) await page.keyboard.press('+');
+		// The playhead is by the recording's end, so by the strip's: once the view may go that far on, it leaves 100
+		// pixels past it, and 37 pixels take no turn to the edge, where a block's count stands on what is left of it.
+		if (level === 1) await scroll(100);
 		await page.mouse.move(box.x + box.width / 2, box.y + 6);
 		const [from, to] = await shownView(strip);
 		expect(from < 10_740 && 10_740 <= to).toBe(true);
@@ -1173,14 +1178,14 @@ test('a three-hour recording’s strip at 2 h 59 min is the same picture after a
 			.poll(async () => differing(first, await pixelsIn(page, lanes), 37), {
 				message: `zoom level ${level}: the lanes scrolled 37 pixels earlier, against the picture moved right`,
 			})
-			.toMatchObject({ differing: 0 });
+			.toMatchObject({ differing: 0, first: null });
 		// Scrolled back, the same view is the same picture: no edge moved between two draws of it.
 		await scroll(37);
 		await expect
 			.poll(async () => differing(first, await pixelsIn(page, lanes), 0), {
 				message: `zoom level ${level}: the lanes scrolled back, against the picture before the scroll`,
 			})
-			.toMatchObject({ differing: 0 });
+			.toMatchObject({ differing: 0, first: null });
 	}
 	// The zoom stopped where a sample (a 3,000th of a second) is 24 pixels wide, however often it was asked, and says
 	// it is the closest.

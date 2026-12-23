@@ -359,6 +359,7 @@ export async function watchPlaying(page: Page, ms: number) {
 			start: number | null;
 			length: number | null;
 			element: number;
+			ended: boolean;
 			from: number;
 			rate: number;
 			latency: number;
@@ -390,6 +391,7 @@ export async function watchPlaying(page: Page, ms: number) {
 					start: film.shown?.seconds ?? null,
 					length: film.shown ? film.shown.duration / film.resolution : null,
 					element: audio.currentTime,
+					ended: audio.ended,
 					from,
 					rate: audio.playbackRate,
 					latency: film.latency,
@@ -414,11 +416,11 @@ export const steady = (seen: Seen): Seen => seen.filter((s) => s.wall >= 500);
 
 /** The animation frames from the first the clock spoke for in this play: before it (an animation frame can come between
  *  the press and the page's effect that starts playing, and its first tick) what the page says is the last play's, and
- *  the clock, stopped, says no moment. From then on it says one at every frame. */
+ *  the clock, stopped, says no moment. From then on it says one at every frame, until the film ends, which stops it. */
 function ticked(seen: Seen): Seen {
 	const play = Math.max(...seen.map((s) => s.plays));
 	const first = seen.findIndex((s) => s.plays === play && s.told !== null && s.said !== null);
-	return first === -1 ? [] : seen.slice(first);
+	return first === -1 ? [] : seen.slice(first).filter((s) => !s.ended);
 }
 
 /** The animation frames at which the frame the clock named was decoded by then and the frame drawn is not it, or starts

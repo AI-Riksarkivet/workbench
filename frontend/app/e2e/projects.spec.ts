@@ -2694,6 +2694,17 @@ const changeWorkElsewhere = (page: Page, who: MockIdentity, task: string, change
 	page.request.post(
 		`${EDGE}/api/viewer/__work?${new URLSearchParams({ sub: who.sub, task, change })}`,
 	);
+/** Tell the page of no change in ``project``: its live stream is held unanswered until the function this answers is
+ *  called, which a test does once it has read what it asserts, since the suite's teardown waits for a held route. */
+async function untold(page: Page, project: string): Promise<() => Promise<void>> {
+	const held: Route[] = [];
+	await page.route(`**/api/annotator/projects/${project}/live`, (route) => {
+		held.push(route);
+	});
+	return async () => {
+		await Promise.all(held.map((route) => route.fallback()));
+	};
+}
 /** Every save to ``unit``'s work answered as one built on a revision the work has moved from. */
 const refuseSaves = (page: Page, unit: string) =>
 	page.route(new RegExp(`/api/annotator/api/annotations/${unit}\\?`), (route) =>
@@ -2759,6 +2770,8 @@ test('a label or a keep that finds what it asked already so gives back the claim
 	);
 	const who = await as(context, 'Annotator');
 	const fired = taskEvents(page);
+	// Told of its own claims, the grid would read its list again at a moment of its own.
+	const tell = await untold(page, 'sorting');
 	await page.goto('/projects/sorting?tab=label');
 	await expect(cellOf(page, 'sorting-00').getByText('Unassigned', { exact: true })).toBeVisible();
 	await expect(cellOf(page, 'sorting-21').getByTestId('grid-cell-proposals')).toBeVisible();
@@ -2787,6 +2800,7 @@ test('a label or a keep that finds what it asked already so gives back the claim
 		['sorting-21', 'claim'],
 		['sorting-21', 'release'],
 	]);
+	await tell();
 });
 
 test('a redo that claims again and whose undo is then refused gives the claim back, and says so', async ({
@@ -3198,13 +3212,8 @@ test('an item taken meanwhile, or whose work moved since it was read, is refused
 	);
 	await as(context, 'Annotator');
 	const asked = assistAsks(page);
-	// The reader's page is told of no change: its live stream is held unanswered, as for an ask that races the change,
-	// and let through to the annotator once the test has read what it asserts: a route is settled before the test ends,
-	// which the suite's teardown waits for.
-	const live: Route[] = [];
-	await page.route('**/api/annotator/projects/sorting/live', (route) => {
-		live.push(route);
-	});
+	// As for an ask that races the change.
+	const tell = await untold(page, 'sorting');
 	await page.goto('/projects/sorting?tab=label');
 	await cellOf(page, 'sorting-00').click();
 	await cellOf(page, 'sorting-01').click({ modifiers: ['Control'] });
@@ -3240,7 +3249,7 @@ test('an item taken meanwhile, or whose work moved since it was read, is refused
 	await expect(cellOf(page, 'sorting-00').getByTestId('grid-cell-assisted')).toHaveText(
 		'stand-in-tagger stand-in.1 proposed letter 0.60',
 	);
-	await Promise.all(live.map((route) => route.fallback()));
+	await tell();
 });
 
 test('leaving the page while a model is asked gives up the asks in flight and claims nothing more', async ({
