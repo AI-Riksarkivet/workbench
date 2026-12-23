@@ -52,6 +52,8 @@ export interface GraphDrawn {
 	arrows: number;
 	icons: number;
 	names: string[];
+	/** Where each of `names` is written: left, top, width and height, CSS px from the canvas's top left. */
+	boxes: number[][];
 	relations: string[];
 	/** Nodes dimmed, and edges lit. */
 	dimmed: number;

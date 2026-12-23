@@ -72,6 +72,22 @@ describe('names laid out on a canvas', () => {
 		expect(place(ask(20, 300, { pinned: true }))).toHaveLength(1);
 	});
 
+	it('draws a pinned name on a side the canvas’s edge leaves whole, before one it cuts', () => {
+		// Every side of a mark in the corner is held by another mark: over which of them is what is chosen.
+		const marks = [
+			{ x: 20, y: 322, radius: 8 },
+			{ x: 60, y: 300, radius: 8 },
+		];
+		const pinned = ask(20, 300, { pinned: true });
+
+		const [name] = new LabelPlacer(VIEW, marks).place([pinned], {
+			sides: ['below', 'right', 'left'],
+			budget: 1,
+		});
+
+		expect(name).toMatchObject({ left: 30, top: 292 });
+	});
+
 	it('draws no more than its budget, and spends none of it on names outside the view', () => {
 		const inside = Array.from({ length: 12 }, (_, i) =>
 			ask(60 + (i % 6) * 150, 100 + 200 * (i % 2)),

@@ -21,13 +21,25 @@ const MOST_STEPS = 6;
 /** What the overview leaves out: three ships' neighbours of the fleet, one of them joined to the harbour as well. */
 const BEYOND: Graph = {
 	entities: [
-		{ id: 'a000000000000007', name: 'The pilot', type: 'PERSON', mentions: 3, videos: 1 },
-		{ id: 'a000000000000008', name: 'The customs house', type: 'ORG', mentions: 2, videos: 1 },
-		{ id: 'a000000000000009', name: 'The tide tables', type: 'WORK', mentions: 1, videos: 1 },
+		{ id: 'Entity:a000000000000007', name: 'The pilot', type: 'PERSON', mentions: 3, videos: 1 },
+		{
+			id: 'Entity:a000000000000008',
+			name: 'The customs house',
+			type: 'ORG',
+			mentions: 2,
+			videos: 1,
+		},
+		{
+			id: 'Entity:a000000000000009',
+			name: 'The tide tables',
+			type: 'WORK',
+			mentions: 1,
+			videos: 1,
+		},
 	],
 	edges: ['7', '8', '9'].map((n, i) => ({
-		source: 'a000000000000004',
-		target: `a00000000000000${n}`,
+		source: 'Entity:a000000000000004',
+		target: `Entity:a00000000000000${n}`,
 		description: 'answers to',
 		type: 'ANSWERS_TO',
 		weight: 3 - i,
@@ -36,7 +48,7 @@ const BEYOND: Graph = {
 
 /** The dataset's whole graph: what its overview draws, and what is reached from there. */
 export const wholeOf = (overview: Graph): Graph =>
-	overview.entities.some((e) => e.id === 'a000000000000004')
+	overview.entities.some((e) => e.id === 'Entity:a000000000000004')
 		? {
 				entities: [...overview.entities, ...BEYOND.entities],
 				edges: [...overview.edges, ...BEYOND.edges],

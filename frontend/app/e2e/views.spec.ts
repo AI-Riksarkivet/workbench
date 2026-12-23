@@ -155,12 +155,13 @@ test('picking an entity lists the rows that mention it, by a link and a saved vi
 	};
 	await mentions();
 	await expect(page.getByRole('searchbox', { name: /this dataset/ })).toHaveValue('');
-	await expect(page).toHaveURL(/\?entity=a000000000000001&/);
+	await expect(page).toHaveURL(/\?entity=Entity%3Aa000000000000001&/);
 	await newView(page, 'The master');
 	// A link that names it lists them again; one that names a search beside it lists the search.
 	await page.reload();
 	await expect(panel).toBeVisible();
 	await mentions();
+	// A link written before a graph had node types names its node by its key alone.
 	await page.goto('/datasets/lake~acme%24letters?q=fleet&entity=a000000000000001');
 	await expect(page.getByRole('searchbox', { name: /this dataset/ })).toHaveValue('fleet');
 	await expect(shown(page, 'Results')).toContainText('result');
@@ -186,7 +187,7 @@ test('the Cypher console answers in the table, and a query it cannot run says wh
 	await openMore(page, 'Graph');
 	await page.getByRole('button', { name: 'Cypher', exact: true }).click();
 	await page.keyboard.press('Escape');
-	await page.getByRole('button', { name: /Who are the people\?/ }).click();
+	await page.getByRole('button', { name: /^What kinds of Entity are there/ }).click();
 	const table = page.getByRole('table');
 	await expect(table.getByRole('row')).toHaveCount(7);
 	await expect(table).toContainText('The harbour master');
@@ -507,13 +508,10 @@ test('another dataset’s graph is that dataset’s, and a late answer for the f
 	await page.goto('/datasets/lake~acme%24letters?panel=graph');
 	await page.getByRole('combobox', { name: 'Search entities' }).fill('harbour');
 	// The entity answers 2.5 s late; the reader moves to another dataset before it does.
-	await fault(page, who, '/api/graph/entity/a000000000000001', 'slow');
-	const late = page.waitForResponse(
-		(res) => res.url().includes('/api/graph/entity/a000000000000001'),
-		{
-			timeout: 10_000,
-		},
-	);
+	await fault(page, who, '/api/graph/entity', 'slow');
+	const late = page.waitForResponse((res) => res.url().includes('/api/graph/entity?id=Entity'), {
+		timeout: 10_000,
+	});
 	await page.getByRole('option', { name: /The harbour master/ }).click();
 	const mapsOverview = page.waitForResponse(
 		(res) =>
@@ -870,7 +868,7 @@ test('moving to another dataset and Back returns to the first dataset’s own vi
 	await expect(page).toHaveURL(/q=harbour.*row=letter-001&row=1/);
 	const first = page.url();
 
-	await gotoInPage(page, '/datasets/lake~acme%24maps?panel=graph&entity=b000000000000001');
+	await gotoInPage(page, '/datasets/lake~acme%24maps?panel=graph&entity=Place%3A1');
 	await expect(page.getByRole('complementary', { name: 'The coast' })).toBeVisible();
 	await page.goBack();
 
@@ -892,7 +890,17 @@ test('a link to the dataset already open brings in front what it names: an entit
 	await expect(page.getByRole('heading', { name: 'Tree', exact: true, level: 2 })).toBeAttached();
 	await page.getByRole('button', { name: 'Restore' }).click();
 	await page.getByRole('tab', { name: /^Graph/ }).click();
-	await expect(page.getByRole('complementary', { name: 'The fleet' })).toBeVisible();
+	const fleet = page.getByRole('complementary', { name: 'The fleet' });
+	await expect(fleet).toBeVisible();
+
+	// What it cannot use of such a link is said, as it is of the link a page opens by, and changes nothing.
+	await gotoInPage(page, `/datasets/lake~acme%24letters?entity=${'n'.repeat(1025)}`);
+	await expect(
+		page.getByText(
+			'This link’s node of the graph was not selected: its id is longer than 1024 characters.',
+		),
+	).toBeVisible();
+	await expect(fleet).toBeVisible();
 });
 
 test('a link’s row waits for the link’s search in the address, and a newer search drops it', async ({
@@ -989,7 +997,7 @@ test('every panel’s toolbar draws its tools in one order, search or scope, fil
 	await expect(
 		page.getByText('A node’s size is how many entities it relates to here'),
 	).toBeVisible();
-	await expect(page.getByText('a node to list the clips that mention it.')).toBeVisible();
+	await expect(page.getByText('a node to list the rows it is found in.')).toBeVisible();
 	await page.keyboard.press('Escape');
 	await page.goto('/datasets/lake~acme%24letters?panel=tree&table=chunks');
 	await page.getByRole('button', { name: /^Collections — 4 chunks/ }).click();

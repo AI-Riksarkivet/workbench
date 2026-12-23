@@ -624,6 +624,7 @@
 				<DescriptionPane
 					{dataset}
 					description={schema.description}
+					tables={schema.tables}
 					{suggestion}
 					{standing}
 					{form}

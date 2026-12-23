@@ -53,7 +53,38 @@ const SUGGESTION = v.parse(SuggestionSchema, {
 	frames: ABSENT,
 	diarization: ABSENT,
 	topics: ABSENT,
-	graph: suggested({ entities: 'kg_entities', clip_title: ABSENT }),
+	graph: suggested({
+		nodes: [
+			{ label: 'Person', table: 'people', key: 'no', name: 'called' },
+			{ label: 'Line', table: 'lines', key: 'id', passage: { document: 'doc_id', text: 'text' } },
+		],
+		relationships: [
+			{
+				type: 'NAMED_IN',
+				table: 'naming',
+				source: 'Person',
+				target: 'Line',
+				source_key: 'who',
+				target_key: 'line',
+			},
+			{
+				type: 'SERVES',
+				table: 'people',
+				source: 'Person',
+				target: 'Person',
+				source_key: 'no',
+				target_key: 'serves',
+			},
+			{
+				type: 'WROTE_IN',
+				table: 'naming',
+				source: 'Person',
+				target: 'Line',
+				source_key: 'who',
+				target_key: 'line',
+			},
+		],
+	}),
 	vectors: [],
 	embeddings: ABSENT,
 	scores: ABSENT,
@@ -81,11 +112,11 @@ const table = (name: string, ...fields: string[]): SchemaTable => ({
 	indexes_cut: 0,
 	roles: [{ role: 'items', name: 'as it is described now', columns: {}, suggested: false }],
 });
-const graph = {
-	table: 'kg_mentions',
-	columns: ['source_entity_id'],
-	references: 'kg_entities',
-	referenced_columns: ['entity_id'],
+const replaced = {
+	table: 'naming',
+	columns: ['line'],
+	references: 'chunks',
+	referenced_columns: ['id'],
 	link: 'graph' as const,
 	suggested: true,
 };
@@ -94,11 +125,13 @@ const SCHEMA = {
 		table('documents', 'doc_id', 'media'),
 		table('chunks', 'id', 'doc_id', 'text'),
 		table('lines', 'id', 'text'),
-		table('kg_entities', 'entity_id'),
-		table('kg_mentions', 'source_entity_id'),
+		table('people', 'no', 'called', 'serves'),
+		table('naming', 'who', 'line'),
 	],
-	connections: [graph],
+	connections: [replaced],
 } as unknown as DatasetSchema;
+
+const GRAPH_LINKS = ['naming.who>people.no', 'naming.line>lines.id'];
 
 describe('the schema as a description being filled in would have it', () => {
 	const of = (answers: Record<string, never> | ReturnType<typeof answer>) => {
@@ -118,8 +151,27 @@ describe('the schema as a description being filled in would have it', () => {
 			{ role: 'documents', name: null, columns: { media: ['media'] }, suggested: true },
 		]);
 		expect(roles['chunks']).toEqual([]);
-		expect(roles['kg_mentions']).toMatchObject([{ role: 'mentions' }]);
-		expect(links).toEqual(['kg_mentions.source_entity_id>kg_entities.entity_id']);
+		expect(roles['people']).toEqual([
+			{
+				role: 'entities',
+				name: 'Person',
+				columns: { key: ['no'], name: ['called'] },
+				suggested: true,
+			},
+			{
+				role: 'relationships',
+				name: 'SERVES',
+				columns: { source: ['no'], target: ['serves'] },
+				suggested: true,
+			},
+		]);
+		expect(roles['naming']).toMatchObject([
+			{ role: 'mentions', name: 'NAMED_IN' },
+			{ role: 'mentions', name: 'WROTE_IN' },
+		]);
+		// Two relationships read from the same columns are one wire.
+		expect(roles['lines']).toMatchObject([{ role: 'clips', columns: { text: ['text'] } }]);
+		expect(links).toEqual(GRAPH_LINKS);
 	});
 
 	it('follows an answer: its table is the items, not suggested any more, joined to the documents by the key both hold', () => {
@@ -136,9 +188,7 @@ describe('the schema as a description being filled in would have it', () => {
 		]);
 		expect(chunks.links).toContain('chunks.doc_id>documents.doc_id');
 		// A table without the key is the items all the same, joined to nothing.
-		expect(of(answer({}, 'search', 'lines')).links).toEqual([
-			'kg_mentions.source_entity_id>kg_entities.entity_id',
-		]);
-		expect(of(answer({}, 'graph', null))).toMatchObject({ links: [], roles: { kg_entities: [] } });
+		expect(of(answer({}, 'search', 'lines')).links).toEqual(GRAPH_LINKS);
+		expect(of(answer({}, 'graph', null))).toMatchObject({ links: [], roles: { people: [] } });
 	});
 });

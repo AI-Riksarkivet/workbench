@@ -556,7 +556,8 @@ def pages_dataset() -> DemoDataset:
             ],
             # Declared, not probed: the frames capability is what gives the annotator and the player each page's image;
             # `topics` names the topic tree's table and column, `graph` the knowledge graph's entities table, beside
-            # which its chunks, mentions and relationships tables are found by name.
+            # which its chunks, mentions and relationships tables are found by name: the form a pipeline outside this
+            # repository stamps, which `workbench.lancekit.graph_contract` reads.
             "capabilities": {"frames": "chunks.image", "topics": "topics.hierarchy", "graph": "kg_entities"},
             # The column of the graph's chunks a clip is titled by.
             "graph_presets": {"clip_title_column": "title"},
@@ -693,8 +694,9 @@ def _kg_chunk(document: Mapping[str, Any], page_no: int) -> dict[str, Any]:
 
 
 def _graph() -> dict[str, pa.Table]:
-    """The page corpus's knowledge graph, as the viewer's graph doors read it: ``kg_entities``, ``kg_chunks`` (one per page,
-    a page having no time span), ``kg_mentions`` (entity → chunk) and ``kg_relationships`` (entity → entity)."""
+    """The page corpus's knowledge graph, as the tables a pipeline's stamp names by one prefix
+    (:mod:`workbench.lancekit.graph_contract`): ``kg_entities``, ``kg_chunks`` (one per page, a page having no time span),
+    ``kg_mentions`` (entity → chunk) and ``kg_relationships`` (entity → entity)."""
     chunks = [_kg_chunk(document, p) for document in DOCUMENTS for p in range(len(document["pages"]))]
     entities = [{"entity_id": _entity_id(name), "name": name, "entity_type": kind, "mention_count": len(pages)} for name, kind, pages in ENTITIES]
     mentions = [{"source_entity_id": _entity_id(name), "target_chunk_id": chunk_id(d, p)} for name, _, pages in ENTITIES for d, p in pages]

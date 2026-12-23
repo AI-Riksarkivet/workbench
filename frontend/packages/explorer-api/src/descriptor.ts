@@ -114,6 +114,52 @@ const AtlasSpaceSchema = v.object({
 export type SearchDecl = v.InferOutput<typeof SearchSchema>;
 export type AtlasSpaceDecl = v.InferOutput<typeof AtlasSpaceSchema>;
 
+const column = v.optional(v.nullable(v.string()), null);
+
+/** One node type of the dataset's graph: a table whose rows are its nodes, and the columns they are read by. */
+const GraphNodesSchema = v.object({
+	label: v.string(),
+	table: v.string(),
+	key: v.string(),
+	name: column,
+	type: column,
+	rank: column,
+	/** Its nodes are passages of the documents, which locate the others and are not drawn. */
+	passage: v.optional(
+		v.nullable(
+			v.object({
+				document: v.string(),
+				text: v.string(),
+				start: column,
+				end: column,
+				title: column,
+			}),
+		),
+		null,
+	),
+});
+
+/** One relationship type between two node types: a table naming a node of each by its key. */
+const GraphRelationshipsSchema = v.object({
+	type: v.string(),
+	table: v.string(),
+	source: v.string(),
+	target: v.string(),
+	source_key: v.string(),
+	target_key: v.string(),
+	kind: column,
+	description: column,
+});
+
+/** The graph a dataset's description states (`workbench.lancekit.descriptor.GraphBinding`). */
+export const GraphDeclSchema = v.object({
+	nodes: v.array(GraphNodesSchema),
+	relationships: v.optional(v.array(GraphRelationshipsSchema), []),
+});
+export type GraphNodesDecl = v.InferOutput<typeof GraphNodesSchema>;
+export type GraphRelationshipsDecl = v.InferOutput<typeof GraphRelationshipsSchema>;
+export type GraphDecl = v.InferOutput<typeof GraphDeclSchema>;
+
 const DeclaredSchema = v.looseObject({
 	identity: IdentitySchema,
 	document: v.optional(v.nullable(DocumentBindingSchema), null),
@@ -127,6 +173,7 @@ const DeclaredSchema = v.looseObject({
 	searches: v.optional(v.array(SearchSchema), []),
 	atlas: v.optional(v.array(AtlasSpaceSchema), []),
 	capabilities: v.optional(v.record(v.string(), v.string()), {}),
+	graph: v.optional(v.nullable(GraphDeclSchema), null),
 	/** The embeddings its rows are told apart in, read as what an item is compared by where no search declares any. */
 	sampling: v.optional(
 		v.nullable(v.looseObject({ embeddings: v.optional(v.nullable(v.looseObject({})), null) })),
@@ -137,9 +184,18 @@ const DeclaredSchema = v.looseObject({
 export const DatasetDescriptorSchema = v.object({
 	id: v.string(),
 	tables: v.record(v.string(), TableInfoSchema),
+	/** The tables the catalog lists that could not be opened as the reader, each with why. */
+	unreadable: v.optional(v.record(v.string(), v.string()), {}),
 	declared: DeclaredSchema,
 });
 export type DatasetDescriptor = v.InferOutput<typeof DatasetDescriptorSchema>;
+
+/** A table a role names that the reader's read of the dataset does not hold: why the catalog refused it, or null where it
+ *  lists none of that name. */
+export interface AbsentTable {
+	table: string;
+	reason: string | null;
+}
 
 export const DatasetSummarySchema = v.object({
 	id: v.string(),
@@ -514,6 +570,25 @@ export class DatasetView {
 	// ── capabilities ──────────────────────────────────────────────────
 	hasCapability(name: string): boolean {
 		return name in this.declared.capabilities;
+	}
+
+	/** The graph the dataset's description states, or null where it states none. */
+	get graph(): GraphDecl | null {
+		return this.declared.graph;
+	}
+
+	/** The tables its graph is read from that the reader has not opened, each with why where the catalog says so, else one
+	 *  the dataset does not hold: while there is one the graph is not built. */
+	get absentGraphTables(): AbsentTable[] {
+		const { tables, unreadable } = this.descriptor;
+		const { nodes, relationships } = this.declared.graph ?? { nodes: [], relationships: [] };
+		const named = new Set([...nodes, ...relationships].map(({ table }) => table));
+		return [...named]
+			.filter((table) => !Object.hasOwn(tables, table))
+			.map((table) => ({
+				table,
+				reason: Object.hasOwn(unreadable, table) ? (unreadable[table] ?? null) : null,
+			}));
 	}
 
 	/**

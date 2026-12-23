@@ -25,6 +25,7 @@ from viewer.core.config import ViewerSettings, get_viewer_settings
 from viewer.main import create_viewer_app
 from workbench.lancekit.declaring import declare, differing
 from workbench.lancekit.descriptor import Declared, validate_descriptor
+from workbench.lancekit.graph_contract import read_in
 from workbench.lancekit.introspect import TableInfo
 from workbench.lancekit.suggestion import Answers, AnswerValue, ChoiceState, DescriptorSuggestion
 
@@ -99,8 +100,7 @@ def _stamp_answers(stamp: Declared, tables: dict[str, TableInfo]) -> dict[str, A
         "frames": caps.get("frames"),
         "diarization": caps.get("diarization"),
         "topics": caps.get("topics"),
-        "graph": caps.get("graph"),
-        "graph.clip_title": (stamp.model_extra or {}).get("graph_presets", {}).get("clip_title_column"),
+        "graph": stamp.graph,
     }
     sampling = stamp.sampling
     embeddings = sampling.embeddings if sampling else None
@@ -116,7 +116,7 @@ def _stamp_answers(stamp: Declared, tables: dict[str, TableInfo]) -> dict[str, A
 def _asked_answers(suggestion: DescriptorSuggestion, want: dict[str, AnswerValue]) -> tuple[Answers, list[str]]:
     """The stamp's answers to the choices the suggestion asks, and to those alone, and the choices the stamp answers that
     the suggestion leaves absent (which the form shows as "Nothing fits", whatever a default makes of it): each option a
-    choice takes (the document, the row table, the score column, the graph) is followed to the choices it brings."""
+    choice takes (the document, the row table, the score column) is followed to the choices it brings."""
     answers: Answers = {}
     unoffered: list[str] = []
 
@@ -136,11 +136,8 @@ def _asked_answers(suggestion: DescriptorSuggestion, want: dict[str, AnswerValue
     assert search is not None, "the row table is a choice every description makes"
     for role in ("fts", "filterable", "key_fields", "doc_key", "time", "body", "caption", "title", "metadata", "alignments"):
         ask(f"search.{role}", getattr(search, role))
-    for role in ("frames", "diarization", "topics", "embeddings"):
+    for role in ("frames", "diarization", "topics", "embeddings", "graph"):
         ask(role, getattr(suggestion, role))
-    graph = ask("graph", suggestion.graph, lambda g: g.entities)
-    if graph is not None:
-        ask("graph.clip_title", graph.clip_title)
     for vector in suggestion.vectors:
         ask(f"vectors.{vector.table}.{vector.column}.model", vector.model)
     score = ask("scores", suggestion.scores, lambda s: f"{s.table}.{s.column}")
@@ -167,7 +164,7 @@ def test_a_person_answering_what_is_asked_as_the_stamp_does_describes_a_demo_dat
     response = client.get(f"/api/datasets/{dataset}/descriptor/suggestion")
     assert response.status_code == 200, response.text
     suggestion = DescriptorSuggestion.model_validate(response.json())
-    stamp = demo[name].declared
+    stamp = read_in(demo[name].declared, tables)
 
     answers, unoffered = _asked_answers(suggestion, _stamp_answers(stamp, tables))
     described = declare(suggestion, answers)

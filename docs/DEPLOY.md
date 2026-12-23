@@ -568,8 +568,10 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
   lance-namespace catalog, a bare table, a lakehouse read as the workbench), whose data it only reads, an administrator
   of an organisation the source's `readers.orgs` names may (owner, 2026-11-30): where two organisations read one source,
   an admin of either sets the description both read. On a lakehouse's directory stand-in, which runs only with sign-in
-  off, the one local person may. Whoever set a description may always clear it (`DELETE /descriptors/<dataset>`), while they may read the dataset at all, even once they may write none of its tables and others read the dataset by it (owner, 2026-11-30). A
-  description naming a table that no longer exists applies to nobody; where the workbench itself can establish that
+  off, the one local person may. Whoever set a description may always clear it (`DELETE /descriptors/<dataset>`), while they may read the dataset at all, even once they may write none of its tables and others read the dataset by it (owner, 2026-11-30). A table only the
+  description's graph is read from costs, where it is gone or a reader may not open it, the graph alone; who may change
+  the description is then still who may write every table it names. A
+  description naming any other table that no longer exists applies to nobody; where the workbench itself can establish that
   the table is gone (a source it reads as itself or as nobody: its own listing, read to its end, lacks the table), whoever may write the
   tables it names that remain may clear it or describe the dataset again. On a lakehouse read as the person it cannot:
   the lakehouse answers a table the asker may not see exactly as one that is not there, to the workbench's own

@@ -80,8 +80,8 @@ def row(
     """The row ``key`` names, in full: one Arrow IPC stream of one row as the plain table's row door answers it, every
     column with its Arrow type and its cell bounded as there (`viewer.services.plain_rows.read_row`), the table it is of
     named in the metadata's ``page``. It is the declared search's row by its whole key; where that table holds none, the
-    document's by the doc key, which is what an item opened as a whole document (a gallery's, a dataset of documents
-    alone) names. Tagged by the tables read (`workbench.lancekit.answers`).
+    document's by the doc key, where the key holds it, which is what an item opened as a whole document (a gallery's, a
+    dataset of documents alone) names. Tagged by the tables read (`workbench.lancekit.answers`).
 
     404 for a search the dataset does not declare, and where neither table holds a row by the key; 422 for a key of
     another shape than the descriptor's.
@@ -98,7 +98,8 @@ def row(
     opened, answer = keyed_reads(handle, named, "row-by-key", table, *key)
 
     asked(f"the row {' / '.join(key)}")
-    wanted = [(documents, eq(declared.identity.doc_key, doc_of_key(declared, key)))] if documents is not None else []
+    doc = doc_of_key(declared, key)
+    wanted = [(documents, eq(declared.identity.doc_key, doc))] if documents is not None and doc is not None else []
     if search is not None:
         wanted.insert(0, (search.row_table, row_key_filter(declared, opened[search.row_table].schema, key)))
 

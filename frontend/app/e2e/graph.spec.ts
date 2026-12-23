@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { graphDrawn } from './graph-drawn';
-import { footer, shown, toolbar } from './panel';
+import { footer, openMore, shown, toolbar } from './panel';
 import { EDGE } from './ports';
 import { expect, person, signIn, test } from './session';
 import type { MockIdentity } from './mock-oidc';
@@ -264,6 +264,54 @@ test('the paths between two entities are listed in words, one is followed over t
 	await expect.poll(async () => (await graphDrawn(page))?.dimmed).toBe(0);
 });
 
+test('a path chosen in the list is brought into view whole, its names clear of the legend and the zoom controls, from wherever the reader had zoomed', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Barbara'));
+	await open(page, 'panel=results&panel=graph');
+	const canvas = page.getByTestId('graph-canvas');
+	const over = page.locator('[data-over-canvas]');
+	await findPaths(page, 'The harvest', 'The fleet');
+	const paths = page.getByRole('complementary', { name: 'The harvest to The fleet' });
+	await expect(paths).toBeVisible();
+
+	/** The numbered names that are cut by the canvas's edge or lie behind what is over it, and how many there are. */
+	const badlyNamed = async () => {
+		const [drawn, on, laid] = [
+			await graphDrawn(page),
+			await canvas.boundingBox(),
+			await Promise.all((await over.all()).map((o) => o.boundingBox())),
+		];
+		if (!drawn || !on) return null;
+		const path = drawn.names.flatMap((name, i) => (/^\d\. /.test(name) ? [i] : []));
+		const bad = path.filter((i) => {
+			const [left, top, wide, tall] = drawn.boxes[i]!;
+			if (left < 0 || top < 0 || left + wide > on.width || top + tall > on.height) return true;
+			return laid.some(
+				(o) =>
+					o !== null &&
+					left < o.x - on.x + o.width &&
+					left + wide > o.x - on.x &&
+					top < o.y - on.y + o.height &&
+					top + tall > o.y - on.y,
+			);
+		});
+		return { named: path.length, bad: bad.map((i) => drawn.names[i]) };
+	};
+	await expect.poll(badlyNamed).toEqual({ named: 4, bad: [] });
+
+	// Zoomed in towards its left, most of the path lies past the canvas's right edge.
+	const { width, height } = (await canvas.boundingBox())!;
+	await canvas.hover({ position: { x: width * 0.1, y: height / 2 } });
+	await page.mouse.wheel(0, -1200);
+	await expect.poll(async () => (await graphDrawn(page))?.zoom).toBeGreaterThan(2);
+	await expect.poll(async () => (await badlyNamed())?.named).toBeLessThan(4);
+	// The path followed is chosen again: nothing else of the graph changes.
+	await paths.getByRole('button', { name: /^Path 1: / }).click();
+	await expect.poll(badlyNamed).toEqual({ named: 4, bad: [] });
+});
+
 test('two entities nothing joins say there is no path within the bound, and a search its deadline stopped says that', async ({
 	page,
 	context,
@@ -282,4 +330,65 @@ test('two entities nothing joins say there is no path within the bound, and a se
 	await expect(said('Soundings to The fleet')).toHaveText(
 		'Not found in time: the search stopped at its limit of 10 s.',
 	);
+});
+
+test('a graph of tables called anything draws its own node types, and a node’s rows are listed and lit in the atlas', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Barbara'));
+	await page.goto('/datasets/lake~acme%24maps?panel=results&panel=graph');
+	await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-ready', 'true');
+	// Two node types, each with a node numbered 1, are two nodes, called in the legend as the description calls them.
+	await expect(shown(page, 'Graph')).toHaveText('2 entities and 1 relationship');
+	const legend = page.getByRole('group', { name: 'Types shown' });
+	await expect(legend.getByRole('button')).toHaveText([/Building\s*1$/, /Place\s*1$/]);
+
+	await openMore(page, 'Graph');
+	await page.getByRole('button', { name: 'Cypher', exact: true }).click();
+	await page.keyboard.press('Escape');
+	const questions = page.getByRole('complementary', { name: 'Example questions' });
+	await expect(questions).toContainText('MATCH (a:Building)-[r:STANDS_ON]->(b:Place)');
+	await expect(questions).not.toContainText('Entity');
+
+	const search = page.getByRole('combobox', { name: 'Search entities' });
+	await search.fill('coast');
+	await page.getByRole('option', { name: /^The coast/ }).click();
+	await expect(page.getByRole('complementary', { name: 'The coast' })).toBeVisible();
+	await expect(page).toHaveURL(/entity=Place%3A1&/);
+	await expect(shown(page, 'Results')).toHaveText('1 row of the graph selection');
+	await page.getByRole('tab', { name: /^Atlas/ }).click();
+	await expect(shown(page, 'Atlas')).toHaveText('24 points · 1 result lit');
+});
+
+test('a link naming no node of the graph draws its overview, and says why', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Barbara'));
+	// Both node types number a node 1, so the key alone, which links once carried, names neither.
+	await page.goto('/datasets/lake~acme%24maps?panel=graph&entity=1');
+	const why = page.getByRole('status').filter({ hasText: 'The graph’s node was not selected' });
+	await expect(why).toContainText('“1”');
+	await expect(shown(page, 'Graph')).toHaveText('2 entities and 1 relationship');
+	await expect(page).not.toHaveURL(/entity=/);
+	await why.getByRole('button', { name: 'Dismiss' }).click();
+	await expect(why).toHaveCount(0);
+
+	// With the Graph not open it is said the same, and the results are the dataset's, no selection of none.
+	await page.goto('/datasets/lake~acme%24maps?max=results&entity=1');
+	await expect(why).toContainText('“1”');
+	await expect(
+		toolbar(page, 'Results').getByRole('button', { name: 'Clear the graph selection' }),
+	).toHaveCount(0);
+	await expect(shown(page, 'Results')).not.toContainText('selection');
+	await expect(page).not.toHaveURL(/entity=/);
+
+	// A dataset with no graph has no such node either.
+	await page.goto('/datasets/lake~acme%24reels?entity=Place%3A1');
+	await expect(
+		page.getByText(
+			'This link’s node of the graph was not selected: this dataset declares no knowledge graph.',
+		),
+	).toBeVisible();
 });

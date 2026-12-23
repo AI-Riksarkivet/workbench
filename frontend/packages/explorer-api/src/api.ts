@@ -1268,12 +1268,6 @@ export async function getTopics(fetcher: Fetcher = apiFetch): Promise<TopicsResp
 }
 
 // ── Knowledge graph (Graph page, capability-gated) ──────────────────────────
-const ENTITY_ID_RE = /^[0-9a-f]{16}$/;
-
-export function isEntityId(id: string): boolean {
-	return ENTITY_ID_RE.test(id);
-}
-
 export const GraphStatusSchema = v.object({
 	built: v.boolean(),
 	entities: v.pipe(v.number(), v.integer()),
@@ -1340,6 +1334,10 @@ export interface GraphSearchResponse {
 
 const text = (rows: Rows, name: string, i: number): string => String(rows.value(name, i) ?? '');
 const count = (rows: Rows, name: string, i: number): number => Number(rows.value(name, i) ?? 0);
+const seconds = (rows: Rows, name: string, i: number): number | null => {
+	const at = rows.value(name, i);
+	return at === null || at === undefined ? null : Number(at);
+};
 
 export async function searchGraphEntities(
 	q: string,
@@ -1369,14 +1367,14 @@ export interface GraphEntity {
 	mention_count: number;
 }
 
-/** A clip carries its doc id + time span + body text plus a display title; the title's source column is the
- *  dataset's (graph_presets.clip_title_column). */
+/** A passage a node is found in: its document, its words and a title, and the seconds it runs from and to where the
+ *  dataset's passages are timed. */
 export interface GraphClip {
 	chunk_id: string;
 	doc_id: string;
 	title: string;
-	start: number;
-	end: number;
+	start: number | null;
+	end: number | null;
 	text: string;
 }
 
@@ -1400,8 +1398,8 @@ export interface GraphEntityResponse {
 	clips: GraphClip[];
 	neighbors: GraphNeighbor[];
 	cooccur: GraphCooccur[];
-	/** Why the lists stop short (the graph's queries passed their deadline, and the parts after it are empty), or null. */
-	cut: string | null;
+	/** Why the id names no one node of the graph, as the viewer says it; null where it names one. */
+	why: string | null;
 }
 
 /** Each row of `rows` as `make` builds it: the entity panel lists them as DOM. */
@@ -1412,8 +1410,10 @@ export async function getGraphEntity(
 	entityId: string,
 	fetcher: Fetcher = apiFetch,
 ): Promise<GraphEntityResponse> {
-	if (!isEntityId(entityId)) throw new ApiError(400, `invalid entity id: ${entityId}`);
-	const url = apiUrl(`/api/graph/entity/${encodeURIComponent(entityId)}${datasetSuffix()}`);
+	const params = new URLSearchParams({ id: entityId });
+	const ds = activeView().datasetParam();
+	if (ds) params.set('dataset', ds);
+	const url = apiUrl(`/api/graph/entity?${params}`);
 	return (await answerOf('graph-entity', await fetcher(url), url)).derive(
 		'graph-entity',
 		graphEntityOf,
@@ -1441,8 +1441,8 @@ function graphEntityOf(parts: Entry): GraphEntityResponse {
 			chunk_id: text(clips, 'chunk_id', i),
 			doc_id: text(clips, 'doc_id', i),
 			title: text(clips, 'title', i),
-			start: count(clips, 'start', i),
-			end: count(clips, 'end', i),
+			start: seconds(clips, 'start', i),
+			end: seconds(clips, 'end', i),
 			text: text(clips, 'text', i),
 		})),
 		neighbors: listed(neighbors, (i) => ({
@@ -1457,7 +1457,7 @@ function graphEntityOf(parts: Entry): GraphEntityResponse {
 			name: text(cooccur, 'name', i),
 			shared: count(cooccur, 'shared', i),
 		})),
-		cut: entity.meta('cut'),
+		why: entity.meta('why'),
 	};
 }
 
@@ -1526,10 +1526,7 @@ export async function getGraphSubgraph(
 	fetcher: Fetcher = apiFetch,
 ): Promise<GraphSubgraphResponse> {
 	const params = new URLSearchParams({ limit: String(limit) });
-	if (entityId !== undefined) {
-		if (!isEntityId(entityId)) throw new ApiError(400, `invalid entity id: ${entityId}`);
-		params.set('entity_id', entityId);
-	}
+	if (entityId !== undefined) params.set('entity_id', entityId);
 	const ds = activeView().datasetParam();
 	if (ds) params.set('dataset', ds);
 	const door = '/api/graph/subgraph';

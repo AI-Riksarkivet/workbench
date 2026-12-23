@@ -19,10 +19,13 @@
 		type Field,
 		type Place,
 	} from './form.ts';
+	import GraphEditor from './GraphEditor.svelte';
+	import { graphText, type FormTable } from './graph-form.ts';
 	import { purposeOf } from './roles.ts';
 
 	let {
 		field,
+		tables,
 		editing,
 		open,
 		missing,
@@ -33,6 +36,8 @@
 		onconfirm,
 	}: {
 		field: Field;
+		/** The dataset's tables the reader may name, with their columns. */
+		tables: readonly FormTable[];
 		editing: boolean;
 		open: boolean;
 		/** It is asked, and unanswered. */
@@ -57,6 +62,8 @@
 				return field.text;
 			case 'model':
 				return field.value.trim();
+			case 'graph':
+				return field.value === null ? '' : graphText(field.value);
 			case 'many':
 				return field.value.join(', ');
 			case 'one':
@@ -96,7 +103,7 @@
 	>
 		<span
 			class={[
-				said !== '' && field.kind !== 'model' && 'font-mono text-[11px]',
+				said !== '' && field.kind !== 'model' && field.kind !== 'graph' && 'font-mono text-[11px]',
 				field.pending && 'border-muted-foreground border-b border-dashed',
 			]}>{said === '' ? empty : said}</span
 		>{#if field.pending}<span class="sr-only">, suggested</span>{/if}
@@ -231,6 +238,8 @@
 						</div>
 					{/each}
 				</div>
+			{:else if field.kind === 'graph'}
+				<GraphEditor graph={field.value} offered={field.options} {tables} {onanswer} />
 			{:else if field.kind === 'model'}
 				{#if field.note}<p id="{id}-note" data-testid="model-note">{field.note}</p>{/if}
 				<Input

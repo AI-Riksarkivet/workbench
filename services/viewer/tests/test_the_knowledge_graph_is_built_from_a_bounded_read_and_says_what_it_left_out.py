@@ -25,10 +25,9 @@ from lance_csr import CypherEngine, GraphConfig
 from scripts.seed_demo_corpus import DEFAULT_WAREHOUSE, PAGES, pages_dataset, seed_dataset
 from tests.arrow_answer import read_parts, read_table
 from tests.media_catalog import lake, lakehouse_dir
-from viewer.api.v1.endpoints import graph
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
-from viewer.services import derived_views
+from viewer.services import dataset_graph, derived_views
 
 
 DATASET = lake(f"{DEFAULT_WAREHOUSE}${PAGES}")
@@ -77,11 +76,11 @@ def test_a_graph_within_the_bound_is_built_from_every_row_and_says_nothing_was_l
 def test_a_graph_past_the_row_cap_is_built_from_an_even_sample_and_its_doors_answer_from_it(
     make_client: Callable[..., TestClient], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(graph, "STRUCTURE_ROWS", 4)
+    monkeypatch.setattr(dataset_graph, "STRUCTURE_ROWS", 4)
     client = make_client()
 
     status = _status(client)
-    entity = client.get(f"/api/graph/entity/{ARKIVET}", params={"dataset": DATASET})
+    entity = client.get("/api/graph/entity", params={"dataset": DATASET, "id": f"Entity:{ARKIVET}"})
     found = client.get("/api/graph/search", params={"dataset": DATASET, "q": "ark"})
 
     assert status == {
@@ -90,11 +89,11 @@ def test_a_graph_past_the_row_cap_is_built_from_an_even_sample_and_its_doors_ans
         "relations": 4,
         "mentions": 4,
         "videos": 3,
-        "cut": "entities 4 of 10 rows, relationships 4 of 9 rows, mentions 4 of 14 rows, chunks 4 of 10 rows read; "
+        "cut": "kg_entities 4 of 10 rows, kg_relationships 4 of 9 rows, kg_mentions 4 of 14 rows, kg_chunks 4 of 10 rows read; "
         "a table is read as an even sample of at most 4 rows",
     }
     assert (entity.status_code, read_parts(entity)["entity"].column("name").to_pylist()) == (200, ["Arkivet"])
-    assert (found.status_code, read_table(found).column("entity_id").to_pylist()) == (200, [ARKIVET])
+    assert (found.status_code, read_table(found).column("entity_id").to_pylist()) == (200, [f"Entity:{ARKIVET}"])
 
 
 def test_the_four_tables_share_one_byte_budget_and_no_read_holds_past_it(make_client: Callable[..., TestClient], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -108,12 +107,12 @@ def test_the_four_tables_share_one_byte_budget_and_no_read_holds_past_it(make_cl
         "relations": 0,
         "mentions": 0,
         "videos": 0,
-        "cut": "entities 0 of 10 rows, relationships 0 of 9 rows, mentions 0 of 14 rows, chunks 0 of 10 rows read; the read stopped at 1 byte of values",
+        "cut": "kg_entities 0 of 10 rows, kg_relationships 0 of 9 rows, kg_mentions 0 of 14 rows, kg_chunks 0 of 10 rows read; the read stopped at 1 byte of values",
     }
 
 
 def test_a_cold_graph_with_every_build_slot_taken_is_refused_with_retry_after(make_client: Callable[..., TestClient], monkeypatch: pytest.MonkeyPatch) -> None:
-    real = graph.CypherEngine
+    real = dataset_graph.CypherEngine
     started, release = threading.Event(), threading.Event()
 
     def held(config: GraphConfig, tables: dict[str, pa.Table]) -> CypherEngine:
@@ -121,7 +120,7 @@ def test_a_cold_graph_with_every_build_slot_taken_is_refused_with_retry_after(ma
         release.wait(10)
         return real(config, tables)
 
-    monkeypatch.setattr(graph, "CypherEngine", held)
+    monkeypatch.setattr(dataset_graph, "CypherEngine", held)
     client = make_client(VIEWER_DERIVED_BUILDS=1)
     first: list[int] = []
     building = threading.Thread(target=lambda: first.append(client.get("/api/graph/status", params={"dataset": DATASET}).status_code))
@@ -141,7 +140,7 @@ def test_a_door_answered_from_a_thinned_build_is_tagged_apart_from_one_built_fro
 ) -> None:
     params = {"dataset": DATASET, "q": "ark"}
     whole = make_client().get("/api/graph/search", params=params).headers["etag"]
-    monkeypatch.setattr(graph, "STRUCTURE_ROWS", 4)
+    monkeypatch.setattr(dataset_graph, "STRUCTURE_ROWS", 4)
 
     thinned = make_client().get("/api/graph/search", params=params, headers={"if-none-match": whole})
 
@@ -184,5 +183,5 @@ def test_a_deadline_passed_after_the_entities_were_read_cuts_the_later_tables_an
         "relations": 0,
         "mentions": 0,
         "videos": 0,
-        "cut": "relationships 0 of 9 rows, mentions 0 of 14 rows, chunks 0 of 10 rows read; the read stopped after 10 s",
+        "cut": "kg_relationships 0 of 9 rows, kg_mentions 0 of 14 rows, kg_chunks 0 of 10 rows read; the read stopped after 10 s",
     }

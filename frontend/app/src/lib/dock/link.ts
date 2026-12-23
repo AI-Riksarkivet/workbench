@@ -7,7 +7,7 @@
  * - `q`, `mode`, `topic`: the search (a topic is the tree's selection);
  * - `row`, once per key field in the descriptor's order (the opened row's key), and `t` (the moment of a
  *   recording it opened at); `doc` with `t` names a moment of a document alone;
- * - `entity`: the knowledge graph's selected entity, whose rows are listed where the link names no search and no topic;
+ * - `entity`: the id of the knowledge graph's selected node, whose rows are listed where the link names no search and no topic;
  * - `thumbs`: `1` while the atlas draws its points as their pictures (`crossFilter.picturesOn`), and beside it
  *   `at`: `points` while those pictures are drawn at their points rather than on the grid, absent (and any other
  *   value read) for the grid (`crossFilter.picturePlacement`);
@@ -64,6 +64,8 @@ export interface DockLink {
 	filters: readonly RowFilter[];
 	/** Why a link's set-up or its filters were left out; never written. */
 	setupProblem?: string | null;
+	/** Why the node a link names was left out; never written. */
+	entityProblem?: string | null;
 }
 
 /** The parameters this module owns; every other one is left as it is. */
@@ -85,11 +87,18 @@ const OWNED = [
 	...SETUP_PARAMS,
 ] as const;
 
-/** An entity id as the graph doors take it: 16 lowercase hex characters. */
-const ENTITY_ID = /^[0-9a-f]{16}$/;
-/** `value` where it is an entity's id, else none. */
+/** The longest id of a node the graph's doors take. */
+const MAX_ENTITY = 1024;
+/** `value` where it could be a graph node's id, else none. An id is a node type and a key of it (`Person:7`), or a key
+ *  alone, as links written before a graph had node types carry it: which node it names, or why none, is the viewer's to
+ *  answer. */
 export const readEntity = (value: unknown): string | null =>
-	typeof value === 'string' && ENTITY_ID.test(value) ? value : null;
+	typeof value === 'string' && value !== '' && value.length <= MAX_ENTITY ? value : null;
+/** Why a link's or a view's `value` is no graph node's id, null where it names none or one. */
+export const entityProblem = (value: unknown): string | null =>
+	value === null || value === undefined || value === '' || readEntity(value) !== null
+		? null
+		: `its id is ${typeof value === 'string' ? `longer than ${MAX_ENTITY} characters` : 'not one this workbench can read'}`;
 
 const text = (value: string | null): string | null => (value ? value : null);
 
@@ -120,8 +129,20 @@ export function readDockLink(params: Pick<URLSearchParams, 'get' | 'getAll' | 'h
 				? { of: nodeOf, id: node }
 				: null,
 		filters: where.filters,
+		entityProblem: entityProblem(params.get('entity')),
 		setupProblem: [problem, where.problem].filter((p) => p !== null).join('; and ') || null,
 	};
+}
+
+/** What of `link` was not used and why, as the page says it; null where all of it was. */
+export function unusedOf(link: DockLink): string | null {
+	const said = [
+		link.setupProblem ? `This link’s set-up was not used: ${link.setupProblem}.` : null,
+		link.entityProblem
+			? `This link’s node of the graph was not selected: ${link.entityProblem}.`
+			: null,
+	].filter((why) => why !== null);
+	return said.length > 0 ? said.join(' ') : null;
 }
 
 /** `params` with this module's parameters replaced by `link`'s; the page's own are kept, in their order. */

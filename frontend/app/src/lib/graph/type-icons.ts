@@ -1,6 +1,5 @@
 /**
- * The icons a graph's entity types are drawn with, a fixed set until a dataset's descriptor states its own (#123):
- * Lucide's shapes (ISC licence, https://lucide.dev), as path data on its 24-unit grid, since the canvas rasterises them
+ * The icons a graph's node types are drawn with, a fixed set picked by a type's name: Lucide's shapes (ISC licence, https://lucide.dev), as path data on its 24-unit grid, since the canvas rasterises them
  * into its text atlas (`#lib/gpu/text/text-atlas.ts`) and Lucide's components hand no geometry out. The legend draws
  * the same paths (`TypeIcon.svelte`), so the two cannot disagree. Every shape is a stroke of 2 units, round at its ends.
  */
@@ -63,15 +62,47 @@ const TYPES: Readonly<Record<string, { name: string; icon: TypeIconName; slot: n
 	EVENT: { name: 'Event', icon: 'event', slot: 6 },
 };
 
-/** A type's name, icon and colour slot; one the set does not know keeps its own label and is drawn as `other`, in grey
- *  (a null slot). */
-export function typeLook(type: string): { name: string; icon: TypeIconName; slot: number | null } {
+/** The types of the nodes `drawn`, each with how many are of it, the most first. */
+export function typeCounts(drawn: readonly string[]): [type: string, count: number][] {
+	const counts = new Map<string, number>();
+	for (const type of drawn) counts.set(type, (counts.get(type) ?? 0) + 1);
+	return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+}
+
+/** `met`, and after them the types of `drawn` that are not among them, those the set knows before the rest and the most
+ *  frequent first: the order types take their colours in (`typeSlots`), so one keeps its own as others are drawn. */
+export function typesMet(met: readonly string[], drawn: readonly string[]): readonly string[] {
+	const held = new Set(met);
+	const more = typeCounts(drawn).flatMap(([type]) => (held.has(type) ? [] : [type]));
+	if (more.length === 0) return met;
+	const known = (type: string): boolean => type.toUpperCase() in TYPES;
+	return [...met, ...more.filter(known), ...more.filter((type) => !known(type))];
+}
+
+/** The slot of the categorical order each of `met` is drawn in, given out in their order: a type the set knows its own
+ *  where that is free, any other the last one free, so it meets the set's own least. One past the slots there are has
+ *  none, and is drawn grey. */
+export function typeSlots(met: readonly string[]): ReadonlyMap<string, number> {
+	const free = Object.values(TYPES).map(({ slot }) => slot);
+	const slots = new Map<string, number>();
+	for (const type of met) {
+		const own = free.indexOf(TYPES[type.toUpperCase()]?.slot ?? -1);
+		const [slot] = free.splice(own, 1);
+		if (slot === undefined) break;
+		slots.set(type, slot);
+	}
+	return slots;
+}
+
+/** What a type is called, and its icon: one the set does not know as `other`, by its own words, which one written in
+ *  capitals (`SPICE_TRADE`) is read as and any other holds as its writer wrote them (`ShipCrews`). */
+export function typeLook(type: string): { name: string; icon: TypeIconName } {
 	const known = TYPES[type.toUpperCase()];
 	if (known) return known;
-	const words = type.replaceAll('_', ' ').toLocaleLowerCase();
+	const spaced = type.replaceAll('_', ' ');
+	const words = spaced === spaced.toUpperCase() ? spaced.toLowerCase() : spaced;
 	return {
 		name: words === '' ? 'Untyped' : words.charAt(0).toUpperCase() + words.slice(1),
 		icon: 'other',
-		slot: null,
 	};
 }

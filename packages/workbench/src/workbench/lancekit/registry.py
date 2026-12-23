@@ -37,7 +37,7 @@ import threading
 import time
 import weakref
 from collections import OrderedDict
-from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+from collections.abc import Callable, Container, Generator, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
@@ -63,7 +63,8 @@ from workbench.lancekit import read_summary
 from workbench.lancekit.absence import reads_as_absent
 from workbench.lancekit.catalog import CALL_THREADS, CALL_TIMEOUT_S, bounded, translate_catalog_errors
 from workbench.lancekit.confined import OutsideDeclaredBase, OutsideDeclaredLocations
-from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY, DatasetDescriptor, Declared, DeclaredBy, validate_descriptor
+from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY, DatasetDescriptor, Declared, DeclaredBy, stamp_digest, validate_descriptor
+from workbench.lancekit.graph_contract import answers_in, read_in
 from workbench.lancekit.introspect import TableAt, TableInfo, dataset_info
 from workbench.lancekit.read_at import MOST_TABLES, ReadAt, VersionGoneError, checkout, require_version, version_failure
 from workbench.lancekit.sessions import CallerSessions, SessionPool
@@ -78,6 +79,7 @@ from workbench.sources import (
     annotatable,
     connect_as,
     connect_source,
+    lists_alike,
     qualify,
     require_admitted,
     require_bases_declared,
@@ -1211,25 +1213,49 @@ def check_tables(
     return TablesCheck.SAME
 
 
+def shown_to(
+    declared: Declared,
+    source: RaskSource | NamespaceSource | TablesSource,
+    *,
+    opened: Container[str],
+    unreadable: Container[str],
+    stamp: Declared | None,
+) -> Declared:
+    """What a person's record declares, as a caller whose read of the dataset opened ``opened`` may be shown it: without its
+    graph where that is read from a table they did not open and may not know of. A table their own listing names
+    (``unreadable``) or the pipeline's ``stamp`` does, which is on a table they read, they know of; so they do any where
+    the source lists to every caller alike (:func:`workbench.sources.lists_alike`)."""
+    if declared.graph is None or lists_alike(source):
+        return declared
+    stamped = stamp.tables_named() if stamp is not None else ()
+    unknown = [name for name in declared.graph.absent(opened) if name not in unreadable and name not in stamped]
+    return declared.model_copy(update={"graph": None}) if unknown else declared
+
+
 def _person_descriptor(
     record: PersonDescriptor,
     client: LanceNamespace,
     source: RaskSource | NamespaceSource | TablesSource,
     namespace: list[str],
     tables: dict[str, TableInfo],
+    unreadable: Container[str],
+    stamp: Declared | None,
 ) -> tuple[Declared | None, str | None]:
-    """The roles a person's record declares, when it applies to the tables this caller opened, with why it does not
-    where that says nothing they could not see.
+    """The roles a person's record declares, when it applies to the tables this caller opened, with why it does not, or
+    applies without its graph, where that says nothing they could not see. A table only its graph is read from costs the
+    graph alone: one they did not open leaves it not built (:func:`shown_to`), one made again since leaves it out.
 
     Raises:
         ServiceUnavailableError: The catalog did not answer whether a table it names is still the one it was.
     """
-    named = record.declared.tables_named()
-    if not named <= tables.keys():
+    declared = read_in(record.declared, tables)
+    required = declared.tables_required()
+    if not required <= tables.keys():
         # A table it names that this caller did not open: refused them, hidden from their listing, or gone, which their
         # own listing cannot tell apart. They are shown a plain table, and nothing of the record.
         return None, None
-    for name in sorted(named):
+    left_out: str | None = None
+    for name in sorted(declared.tables_named() & tables.keys()):
         recorded = record.tables.get(name)
         try:
             identity = table_identity(client, source, [*namespace, name])
@@ -1238,10 +1264,14 @@ def _person_descriptor(
         except DomainError:
             return None, None
         if recorded is not None and identity != recorded:
-            return None, f"the descriptor a person set names {name!r}, which was made again since it was set, so it no longer applies"
-    if problems := validate_descriptor(record.declared, tables):
+            if name in required:
+                return None, f"the descriptor a person set names {name!r}, which was made again since it was set, so it no longer applies"
+            left_out = left_out or f"its graph names {name!r}, which was made again since it was set, so it is left out"
+    if left_out is not None:
+        declared = declared.model_copy(update={"graph": None})
+    if problems := validate_descriptor(declared, tables):
         return None, "the descriptor a person set names what the dataset lacks: " + "; ".join(problems)
-    return record.declared, None
+    return shown_to(declared, source, opened=tables, unreadable=unreadable, stamp=stamp), left_out
 
 
 def _records_unreachable(dataset_id: str) -> ServiceUnavailableError:
@@ -1270,9 +1300,11 @@ def _judged(
         return None, None, False
     if transient:
         return None, "a table could not be read right now, so its descriptor is not used until it can be", False
-    if needed := sorted(declared.tables_named() & refused):
+    # One only the graph is read from leaves the graph not built, as one the dataset does not hold does.
+    required = declared.tables_required()
+    if needed := sorted(required & refused):
         return None, f"its descriptor names {', '.join(needed)}, which {LISTED_NOT_YOURS}", True
-    if needed := sorted(declared.tables_named() & outside.keys()):
+    if needed := sorted(required & outside.keys()):
         return None, "; ".join(outside[name] for name in needed), False
     if problems := validate_descriptor(declared, tables):
         return None, "its descriptor names what the dataset lacks: " + "; ".join(problems), False
@@ -1324,7 +1356,8 @@ def load_dataset_descriptor(
     has the identity it had when the record was set, else from the ``lance_media.descriptor`` schema-metadata stamp on the
     first table (by name) that carries one (its writer's), the order :func:`applying` decides. A dataset with none, or
     whose roles name a table or column it lacks, is served with no declared roles (a plain table, the reason kept in
-    ``problem``): nothing is guessed. A
+    ``problem``): nothing is guessed. A table only its graph is read from costs, where this caller did not open it, the
+    graph alone. A
     table ListTables names that cannot be opened is kept out of ``tables`` and named in ``unreadable`` with why: absent,
     refused, or (any other failure) unreadable right now, which is not absence, so the dataset is then not cached
     (``transient``) and its declared roles are not judged against the tables it has.
@@ -1381,6 +1414,9 @@ def load_dataset_descriptor(
     refused = {name for name, reason in unreadable.items() if reason == LISTED_NOT_YOURS}
     # The deployment's file is the last word where there is one; else the stamp is judged here and a person's record next.
     written = given if given is not None else stamped
+    digest = stamp_digest(stamped) if given is None else None
+    if written is not None:
+        written = read_in(written, tables)
     usable, why, callers_answer = _judged(written, tables, refused, outside, transient=transient)
     problem = why if written is not None else problem
     if written is None and problem is None and outside:
@@ -1405,7 +1441,7 @@ def load_dataset_descriptor(
         if record is not None:
             record_revision = record.revision
             try:
-                person, person_problem = _person_descriptor(record, client, source, namespace, tables)
+                person, person_problem = _person_descriptor(record, client, source, namespace, tables, unreadable, stamp)
             except ServiceUnavailableError as exc:
                 if not outage_reads_plain:
                     raise
@@ -1437,8 +1473,10 @@ def load_dataset_descriptor(
         record_revision=record_revision,
         listing_truncated=listed.truncated,
         stamp=stamp,
-        person_answers=applied.answers if applied else None,
-        person_tables=applied.tables if applied else {},
+        stamp_digest=digest if stamp is not None else None,
+        person_answers=answers_in(applied.answers, declared) if applied and declared else None,
+        # What is checked again while it is held: the tables this caller opened, of the roles they are shown.
+        person_tables={name: held for name, held in applied.tables.items() if name in declared.tables_named() & tables.keys()} if applied and declared else {},
         person_set_by=applied.set_by if applied else None,
         person_set_at=applied.set_at if applied else None,
         person_stamp=applied.stamp if applied else None,

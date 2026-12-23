@@ -441,7 +441,6 @@ const CHOICES = new Set([
 	'diarization',
 	'topics',
 	'graph',
-	'graph.clip_title',
 	'embeddings',
 	'scores',
 	'scores.model',
@@ -529,6 +528,7 @@ function declare(answers: Record<string, unknown>): Response | Json {
 		atlas: FILMS_ATLAS,
 		search: { row_table: option.row_table, fts: (option.fts as Json).value },
 		capabilities: {},
+		graph: answers.graph ?? null,
 	};
 }
 

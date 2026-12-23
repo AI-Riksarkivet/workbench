@@ -26,9 +26,21 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
-from workbench.lancekit import capability_tables
+from workbench.lancekit import capability_tables, graph_contract
 from workbench.lancekit.capability_tables import ValueKind
-from workbench.lancekit.descriptor import Declared, DeclaredBy, FtsBinding, MediaKind, MetadataField, TimeBaseColumns, TimeBinding
+from workbench.lancekit.descriptor import (
+    Declared,
+    DeclaredBy,
+    FtsBinding,
+    GraphBinding,
+    GraphNodes,
+    GraphPassage,
+    GraphRelationships,
+    MediaKind,
+    MetadataField,
+    TimeBaseColumns,
+    TimeBinding,
+)
 from workbench.lancekit.introspect import ColumnInfo, TableInfo
 from workbench.lancekit.keys import FRAME_INDEX_COLUMN
 
@@ -113,10 +125,10 @@ class Reason(StrEnum):
     TURN_COLUMNS = "turn-columns"
     #: A JSON column beside a topic tree's layer and chunk counts.
     TOPIC_TREE_COLUMNS = "topic-tree-columns"
-    #: An entities, chunks, mentions and relationships table of one prefix, each with the columns the graph reads.
+    #: An entities, chunks, mentions and relationships table of one prefix, each with the columns a published graph has.
     GRAPH_TABLES = "graph-tables"
-    #: The graph's chunk table's text columns beside the ones the graph reads itself.
-    GRAPH_CHUNK_COLUMNS = "graph-chunk-columns"
+    #: Tables with a key of their own, and columns of others named after them that could name their rows.
+    KEYS_NAMED = "keys-named"
     #: LanceDB's ``embedding_functions`` key names the column a vector embeds.
     EMBEDDING_FUNCTIONS_HINT = "embedding-functions-hint"
     VECTOR_COLUMNS = "vector-columns"
@@ -227,14 +239,6 @@ class AtlasOption(BaseModel):
     cluster: str
 
 
-class GraphOption(BaseModel):
-    """A knowledge graph's tables, named by its entities table as the ``graph`` capability names them, and the column of
-    its chunks table a clip is titled by."""
-
-    entities: str
-    clip_title: Choice[str]
-
-
 class VectorFacts(BaseModel):
     """A vector column: what Lance states of it, and what only its writer or a person knows."""
 
@@ -258,9 +262,9 @@ class ScoreOption(BaseModel):
 
 
 #: A person's answer to one choice: a column or a candidate's key, a list of columns, the metadata fields with their
-#: labels, or null to leave a suggested role out. :data:`Answers` keys each by its choice's path
+#: labels, the graph as they state it, or null to leave a suggested role out. :data:`Answers` keys each by its choice's path
 #: (`workbench.lancekit.declaring`).
-type AnswerValue = str | list[str] | list[MetadataField] | None
+type AnswerValue = str | list[str] | list[MetadataField] | GraphBinding | None
 type Answers = dict[str, AnswerValue]
 
 
@@ -280,8 +284,8 @@ class DescriptorSuggestion(BaseModel):
     diarization: Choice[str]
     #: The topic tree, as the ``topics`` capability names it (``<table>.<hierarchy column>``).
     topics: Choice[str]
-    #: The knowledge graph, as the ``graph`` capability names it (its entities table).
-    graph: Choice[GraphOption]
+    #: The tables a graph is drawn from. A person may state one no candidate is.
+    graph: Choice[GraphBinding]
     vectors: list[VectorFacts]
     #: The vectors rows are compared in for sampling, as ``<table>.<column>``.
     embeddings: Choice[str]
@@ -658,20 +662,121 @@ def _topics(tables: Mapping[str, TableInfo]) -> Choice[str]:
     return pick(found, Reason.TOPIC_TREE_COLUMNS)
 
 
-def _graphs(tables: Mapping[str, TableInfo]) -> Choice[GraphOption]:
-    """A knowledge graph: each of its four tables, named by one prefix, holding the columns the graph reads; a clip is
-    titled by one of its chunk table's other text columns, which a person picks."""
-    found: list[GraphOption] = []
-    read = set(capability_tables.GRAPH_TABLES[capability_tables.GRAPH_CHUNKS_SUFFIX])
-    for name in sorted(tables):
-        prefix = name.removesuffix(capability_tables.GRAPH_ENTITIES_SUFFIX)
-        if prefix == name or not all(_shaped(tables.get(f"{prefix}{suffix}"), columns) for suffix, columns in capability_tables.GRAPH_TABLES.items()):
-            continue
-        chunks = tables[f"{prefix}{capability_tables.GRAPH_CHUNKS_SUFFIX}"]
-        titles = [c.name for c in chunks.columns if c.text and c.name not in read]
-        # Which of them names a clip no table says, as with a row's title: asked, even where one column is left.
-        found.append(GraphOption(entities=name, clip_title=_asked(titles, Reason.GRAPH_CHUNK_COLUMNS) if titles else pick([], Reason.GRAPH_CHUNK_COLUMNS)))
-    return pick(found, Reason.GRAPH_TABLES)
+def _graphs(tables: Mapping[str, TableInfo]) -> Choice[GraphBinding]:
+    """A dataset's graph: the published contract's, where its four tables are there with the columns they are written with;
+    else the one its tables' own names tell (:func:`_named_graph`), which a person is asked to confirm."""
+    published = [
+        graph
+        for name in sorted(tables)
+        if (prefix := name.removesuffix(graph_contract.ENTITIES)) != name
+        and all(_shaped(tables.get(f"{prefix}{suffix}"), columns) for suffix, columns in graph_contract.SHAPES.items())
+        and (graph := graph_contract.contract_graph(name, tables, _one_named(tables[f"{prefix}{graph_contract.CHUNKS}"], _CALLED))) is not None
+    ]
+    if published:
+        return pick(published, Reason.GRAPH_TABLES)
+    named = _named_graph(tables)
+    return Choice(state=ChoiceState.ABSENT) if named is None else _asked([named], Reason.KEYS_NAMED)
+
+
+def _own_key(info: TableInfo) -> str | None:
+    """The one column that names a row of the table: the key Lance states, else its one column named as an id, else ``id``."""
+    if info.primary_key:
+        return info.primary_key[0] if len(info.primary_key) == 1 else None
+    named = _identifiers(info)
+    return named[0] if len(named) == 1 else next((c for c in named if c.lower() == "id"), None)
+
+
+def _named_graph(tables: Mapping[str, TableInfo]) -> GraphBinding | None:
+    """The graph the tables' names tell: a table whose key names one row is a node type, and a column of any table that is
+    named after a node table, or as an end of a relationship (``source_id``, ``to_id``), and holds what its key holds, is
+    one end. A table with two such columns relates the two; two tables named alike as the end's leave it out."""
+    keyed: dict[str, tuple[str, ColumnInfo]] = {}
+    for name, info in sorted(tables.items()):
+        column = info.column(own) if (own := _own_key(info)) is not None else None
+        if column is not None and _is_kind(column, "key") and name not in _frame_tables(tables):
+            keyed[name] = (column.name, column)
+
+    def kind(column: ColumnInfo) -> str:
+        return "text" if column.text else column.arrow_type
+
+    def names(column: ColumnInfo, table: str) -> str | None:
+        """The node table the values of ``table``'s ``column`` name rows of."""
+        end = _END.match(column.name.lower())
+        stem = (end["stem"] if end else column.name.lower()).strip("_").removesuffix("_id").removesuffix("id").strip("_")
+        alike = [t for t, (_, key) in keyed.items() if kind(key) == kind(column) and stem and _points_at(stem, t)]
+        if not alike and end is not None and not stem:
+            alike = [t for t, (_, key) in keyed.items() if t != table and kind(key) == kind(column)]
+        return alike[0] if len(alike) == 1 else None
+
+    ends = {
+        name: [
+            (c.name, node)
+            for c in info.columns
+            if _is_kind(c, "key") and (name not in keyed or c.name != keyed[name][0]) and (_IDENTIFIER.search(c.name.lower()) or _END.match(c.name.lower()))
+            if (node := names(c, name)) is not None
+        ]
+        for name, info in sorted(tables.items())
+    }
+    pairs = [(name, found) for name, found in ends.items() if len(found) == 2 and any(node != name for _, node in found)]
+    if not pairs:
+        return None
+    related = dict.fromkeys(node for _, found in pairs for _, node in found)
+    labels = {table: _label(table) for table in related}
+    if len({label.lower() for label in labels.values()}) < len(labels):
+        return None
+    return GraphBinding(
+        nodes=[_named_nodes(labels[table], tables[table], keyed[table][0]) for table in related],
+        relationships=[
+            GraphRelationships(
+                type=_word(name).upper(),
+                table=name,
+                source=labels[source],
+                target=labels[target],
+                source_key=source_key,
+                target_key=target_key,
+                kind=_one_named(tables[name], _KIND),
+            )
+            for name, ((source_key, source), (target_key, target)) in pairs
+        ],
+    )
+
+
+#: A column named as one end of a relationship, alone or before what it names (``source``, ``from_id``, ``src_person_id``).
+_END = re.compile(r"^(?P<word>source|src|from|target|tgt|to|dst|dest)(?P<stem>(_.*)?)$")
+_KIND = re.compile(r"(^|_)(type|kind|relation|category)$")
+_CALLED = re.compile(r"(^|_)(name|title|label)$")
+
+
+def _word(name: str) -> str:
+    """``name`` as a graph's names are written (`workbench.lancekit.descriptor.GRAPH_NAME`)."""
+    word = re.sub(r"\W", "_", name)[:64]
+    return word if word and not word[0].isdigit() else f"_{word[:63]}"
+
+
+def _label(table: str) -> str:
+    """What a row of ``table`` is called: ``people_groups`` holds a ``PeopleGroup``."""
+    words = [w for w in _word(table).split("_") if w]
+    called = "".join(w[:1].upper() + w[1:] for w in words)
+    return _word(called.removesuffix("s") or table)
+
+
+def _one_named(info: TableInfo, named: re.Pattern[str]) -> str | None:
+    """The one text column named as ``named`` says, if one alone is."""
+    found = [c.name for c in info.columns if c.text and named.search(c.name.lower())]
+    return found[0] if len(found) == 1 else None
+
+
+def _named_nodes(label: str, info: TableInfo, key: str) -> GraphNodes:
+    """A node type over ``info``: a passage where its rows are parts of a document that say something (a document's key
+    beside a full-text column), else drawn, called by the one column named as a name."""
+    texts, documents = _full_text_columns(info), [c for c in _identifiers(info) if c != key]
+    if len(texts) == 1 and len(documents) == 1:
+        span = _spans(info).value
+        passage = GraphPassage(
+            document=documents[0], text=texts[0], start=span.start if span else None, end=span.end if span else None, title=_one_named(info, _CALLED)
+        )
+        return GraphNodes(label=label, table=info.name, key=key, passage=passage)
+    return GraphNodes(label=label, table=info.name, key=key, name=_one_named(info, _CALLED), type=_one_named(info, _KIND))
 
 
 def _vector_facts(tables: Mapping[str, TableInfo]) -> list[VectorFacts]:
@@ -747,13 +852,6 @@ def _given_list[T](values: Sequence[T]) -> ListChoice[T]:
     return _stated_list(values, Reason.DESCRIPTOR, stated_by=Origin.DESCRIPTOR)
 
 
-def _clip_title(declared: Declared) -> str | None:
-    """The graph's clip title column, from the descriptor's ``graph_presets``."""
-    presets = (declared.model_extra or {}).get("graph_presets")
-    column = presets.get("clip_title_column") if isinstance(presets, dict) else None
-    return column if isinstance(column, str) else None
-
-
 def from_declared(dataset: str, declared: Declared, tables: Mapping[str, TableInfo], declared_by: DeclaredBy) -> DescriptorSuggestion:
     """A dataset that carries a descriptor, answered from it: every role stated by the descriptor, shown and never asked.
     What Lance states of a vector is read from the tables, and its model is the descriptor's where it names one. A title
@@ -774,7 +872,6 @@ def from_declared(dataset: str, declared: Declared, tables: Mapping[str, TableIn
     embeddings = sampling.embeddings if sampling else None
     capabilities = declared.capabilities
     alignments = capabilities.get("alignments")
-    graph = capabilities.get("graph")
 
     def held_by(table: str | None) -> tuple[ListChoice[str], ListChoice[MetadataField]]:
         info = tables.get(table) if table else None
@@ -826,7 +923,7 @@ def from_declared(dataset: str, declared: Declared, tables: Mapping[str, TableIn
         frames=_given(capabilities.get("frames")),
         diarization=_given(capabilities.get("diarization")),
         topics=_given(capabilities.get("topics")),
-        graph=_given(None if graph is None else GraphOption(entities=graph, clip_title=_given(_clip_title(declared)))),
+        graph=_given(declared.graph),
         vectors=vectors,
         embeddings=_given(None if embeddings is None else f"{embeddings.table}.{embeddings.column}"),
         scores=_given(None if scores is None else ScoreOption(table=scores.table, column=scores.column, model=_given(scores.model))),
@@ -939,11 +1036,6 @@ def from_stamp(dataset: str, stamp: Declared, tables: Mapping[str, TableInfo], s
         models[(embeddings.table, embeddings.column)] = embeddings.model
     unnamed: Choice[str] = _asked([], Reason.ONLY_A_PERSON_KNOWS)
     named = {key: _filled(model, unnamed) for key, model in models.items()}
-    entities = capabilities.get("graph")
-    graph: GraphOption | None = None
-    if entities is not None:
-        own_graph = next((g for g in (*offered.graph.candidates, offered.graph.value) if g is not None and g.entities == entities), None)
-        graph = GraphOption(entities=entities, clip_title=_filled(_clip_title(stamp), own_graph.clip_title if own_graph else Choice(state=ChoiceState.ABSENT)))
     return DescriptorSuggestion(
         dataset=dataset,
         declared_by=DeclaredBy.STAMP,
@@ -953,7 +1045,7 @@ def from_stamp(dataset: str, stamp: Declared, tables: Mapping[str, TableInfo], s
         frames=_filled(capabilities.get("frames"), offered.frames),
         diarization=_filled(capabilities.get("diarization"), offered.diarization),
         topics=_filled(capabilities.get("topics"), offered.topics),
-        graph=_swapped(graph, offered.graph, lambda a, b: a.entities == b.entities),
+        graph=_swapped(stamp.graph, offered.graph, lambda a, b: a.tables() == b.tables()),
         vectors=[v.model_copy(update={"model": named.get((v.table, v.column), v.model)}) for v in offered.vectors],
         embeddings=_filled(None if embeddings is None else f"{embeddings.table}.{embeddings.column}", offered.embeddings),
         scores=_swapped(

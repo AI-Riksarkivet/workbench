@@ -172,8 +172,13 @@ function descriptor(extra: Record<string, unknown> = {}): unknown {
 	};
 }
 
-const stamped = (extra: Record<string, unknown> = {}): DatasetView =>
-	new DatasetView(v.parse(DatasetDescriptorSchema, descriptor(extra)));
+const stamped = (
+	extra: Record<string, unknown> = {},
+	unreadable: Record<string, string> = {},
+): DatasetView =>
+	new DatasetView(
+		v.parse(DatasetDescriptorSchema, { ...(descriptor(extra) as object), unreadable }),
+	);
 
 const ATLAS_SPACE = {
 	name: 'text',
@@ -182,6 +187,16 @@ const ATLAS_SPACE = {
 	cluster: 'atlas_cluster',
 	table: 'items',
 	channels: [],
+};
+
+/** A graph over the one table every dataset here holds, and a relationship over one none does. */
+const GRAPH = { nodes: [{ label: 'Item', table: 'items', key: 'id' }], relationships: [] };
+const VOYAGES = {
+	type: 'SAILED_TO',
+	source: 'Item',
+	target: 'Item',
+	source_key: 'a',
+	target_key: 'b',
 };
 
 type ViewPanel = 'atlas' | 'graph' | 'tree';
@@ -209,7 +224,7 @@ describe('the view panels follow what the dataset declares', () => {
 
 	it('opens each view by its own declaration, and a capability for something else opens none', () => {
 		expect(openable(panelGates(stamped({ atlas: [ATLAS_SPACE] })))).toEqual(['atlas']);
-		expect(openable(panelGates(stamped({ capabilities: { graph: 'kg' } })))).toEqual(['graph']);
+		expect(openable(panelGates(stamped({ graph: GRAPH })))).toEqual(['graph']);
 		expect(openable(panelGates(stamped({ capabilities: { topics: 'topics.tree' } })))).toEqual([
 			'tree',
 		]);
@@ -228,7 +243,25 @@ describe('the view panels follow what the dataset declares', () => {
 		expect(why(closed, 'graph')).toMatch(/dataset declares no knowledge graph/);
 		expect(why(closed, 'tree')).toMatch(/topic/);
 		expect(why(closed, 'atlas')).toMatch(/atlas/);
-		expect(why(panelGates(stamped({ capabilities: { graph: 'kg' } })), 'graph')).toBeNull();
+		expect(why(panelGates(stamped({ graph: GRAPH })), 'graph')).toBeNull();
+		for (const table of ['voyages', 'constructor']) {
+			const absent = stamped({ graph: { ...GRAPH, relationships: [{ ...VOYAGES, table }] } });
+			expect(why(panelGates(absent), 'graph')).toBe(
+				`its knowledge graph is read from ${table}, which this dataset does not hold`,
+			);
+		}
+	});
+
+	it('a table of the graph the reader is refused is not one the dataset lacks: it is named with the refusal', () => {
+		const relationships = ['voyages', 'crews', 'ports'].map((table, i) => ({
+			...VOYAGES,
+			type: `T${i}`,
+			table,
+		}));
+		const refused = { crews: 'the catalog lists it, but does not let you read its rows' };
+		expect(why(panelGates(stamped({ graph: { ...GRAPH, relationships } }, refused)), 'graph')).toBe(
+			`its knowledge graph is read from voyages, ports, which this dataset does not hold; and from crews: ${refused.crews}`,
+		);
 	});
 
 	it('while the descriptor is read, every view is closed as loading', () => {
@@ -257,7 +290,7 @@ describe('the atlas follows the table in view', () => {
 	});
 
 	it('leaves the graph and the tree to the dataset: capabilities are declared once per dataset', () => {
-		const declared = stamped({ capabilities: { topics: 'topics.tree', graph: 'kg' } });
+		const declared = stamped({ capabilities: { topics: 'topics.tree' }, graph: GRAPH });
 		expect(openable(panelGates(declared, { rowTable: 'pages' }))).toEqual(['graph', 'tree']);
 	});
 });
@@ -322,6 +355,6 @@ describe('whether a dataset’s items have media', () => {
 		expect(itemsHaveMedia(declares('audio'))).toBe(true);
 		expect(itemsHaveMedia(declares('none'))).toBe(false);
 		expect(itemsHaveMedia(declares('none', ['frames']))).toBe(true);
-		expect(itemsHaveMedia(declares('none', ['graph']))).toBe(false);
+		expect(itemsHaveMedia(declares('none', ['diarization']))).toBe(false);
 	});
 });

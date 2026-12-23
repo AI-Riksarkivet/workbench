@@ -40,6 +40,8 @@ import { timed, timedRead } from '#lib/reads.svelte.ts';
 import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 import { explore } from '#lib/explore/explore.svelte.ts';
 import { GraphSteps, NO_GRAPH } from './graph-steps.svelte.ts';
+import { labelTypes } from './graph-questions.ts';
+import { typesMet } from './type-icons.ts';
 
 export type GraphView = 'graph' | 'table' | 'json';
 
@@ -50,6 +52,8 @@ class GraphExplorer {
 	loading = $state(false);
 	/** Why the last subgraph or entity could not be read. */
 	failure = $state.raw<{ what: string; error: unknown } | null>(null);
+	/** Why the node a link or a saved view names is not the one shown, until the reader dismisses it or picks another. */
+	unnamed = $state<string | null>(null);
 
 	searchQ = $state('');
 	matches = $state.raw<GraphMatch[]>([]);
@@ -97,6 +101,7 @@ class GraphExplorer {
 	open(dataset: string, entity: string | null = null): boolean {
 		if (this.dataset === dataset) {
 			if (entity === null || entity === this.selectedId) return false;
+			this.unnamed = null;
 			this.selectedId = entity;
 			if (this.#attempted === dataset) void this.selectEntity(entity, { list: false });
 			return true;
@@ -109,6 +114,7 @@ class GraphExplorer {
 		this.view = 'graph';
 		this.loading = false;
 		this.failure = null;
+		this.unnamed = null;
 		this.searchQ = '';
 		this.matches = [];
 		this.dropdownOpen = false;
@@ -122,7 +128,8 @@ class GraphExplorer {
 		this.detailOpen = false;
 		this.selectedId = entity;
 		this.trail = [];
-		this.steps.open(NO_GRAPH);
+		// The types the description states by their labels first, so each has one colour whichever node a link opens on.
+		this.steps.open(NO_GRAPH, typesMet([], labelTypes(activeView().graph)));
 		this.isolated = null;
 		return entity !== null;
 	}
@@ -146,7 +153,7 @@ class GraphExplorer {
 	readAgain(dataset: string): void {
 		if (this.dataset !== dataset || this.#attempted !== dataset) return;
 		this.#attempted = null;
-		this.steps.open(NO_GRAPH);
+		this.steps.open(NO_GRAPH, this.steps.types);
 	}
 
 	/** The person's Try again: the read that failed is asked once more. */
@@ -215,16 +222,24 @@ class GraphExplorer {
 			// What the footer times is the graph drawn, which an entity selected where it is does not read again.
 			if (sub !== null)
 				this.readMs = sub.ms === null || entityMs === null ? null : Math.max(sub.ms, entityMs);
-			this.selectedId = id;
+			// A link may name no node of this graph, or one by a key two node types hold: the overview stands, and why is said.
+			if (d.entity === null) {
+				this.#nameless(id, d.why);
+				await this.loadOverview();
+				return;
+			}
+			// The node by its own id, which a link that gave its key alone does not.
+			const { entity_id: node, name } = d.entity;
+			this.unnamed = null;
+			this.selectedId = node;
 			this.detail = d;
 			this.detailOpen = true;
 			// Revisiting a crumb truncates the trail back to it; a new hop appends.
-			const back = this.trail.findIndex((c) => c.id === id);
-			const label = d.entity?.name ?? id;
-			this.trail = back >= 0 ? this.trail.slice(0, back + 1) : [...this.trail, { id, name: label }];
+			const back = this.trail.findIndex((c) => c.id === node);
+			this.trail = back >= 0 ? this.trail.slice(0, back + 1) : [...this.trail, { id: node, name }];
 			if (sub !== null) await this.#place(mine, sub.value);
 			if (mine !== this.#loadSeq) return;
-			if (list && d.entity) this.listRows([id], d.entity.name);
+			if (list) this.listRows([node], name);
 		} catch (err) {
 			if (mine === this.#loadSeq)
 				this.failure = { what: 'This entity could not be loaded.', error: err };
@@ -252,7 +267,7 @@ class GraphExplorer {
 	/** Follow one of the paths found: it is lit, and the rows its entities are mentioned in are the panels' selection. */
 	followPath(index: number): void {
 		const { steps } = this;
-		steps.followed = index;
+		steps.follow(index);
 		const route = steps.route;
 		if (route === null) return;
 		this.listRows(route, `${steps.nameOf(route[0]!)} to ${steps.nameOf(route.at(-1)!)}`);
@@ -273,19 +288,27 @@ class GraphExplorer {
 		const { dataset } = this;
 		if (dataset === null) return;
 		void explore.showSelection({ of: 'graph', what: 'an entity' }, async () => {
-			const [rows, { entity }] = await Promise.all([
+			const [rows, { entity, why }] = await Promise.all([
 				graphRows(dataset, [id]),
 				graphEntity({ dataset, at: reading.at(dataset), entityId: id }),
 			]);
-			return { ...rows, what: entity?.name ?? 'an entity the graph does not hold' };
+			if (entity !== null) return { ...rows, what: entity.name };
+			if (this.dataset === dataset) this.#nameless(id, why);
+			return null;
 		});
+	}
+
+	/** `id`, which a link or a view named, is no one node of the graph: nothing is selected by it, and why is said. */
+	#nameless(id: string, why: string | null | undefined): void {
+		this.unnamed = why ?? `the graph holds no node “${id}”`;
+		if (this.selectedId === id) this.selectedId = null;
 	}
 
 	/** Open a clip in the inspector, at the moment it mentions the entity, titled and worded as the clip is. */
 	playClip(clip: {
 		doc_id: string;
-		start: number;
-		end: number;
+		start: number | null;
+		end: number | null;
 		title: string;
 		text: string;
 	}): void {
@@ -306,7 +329,7 @@ class GraphExplorer {
 		const titleField = view.titleFields[0];
 		if (titleField) shown[titleField] = clip.title;
 		if (view.bodyField) shown[view.bodyField] = clip.text;
-		explore.active = explore.playerRow(clip.doc_id, clip.start, clip.end, {
+		explore.active = explore.playerRow(clip.doc_id, clip.start ?? 0, clip.end ?? 0, {
 			...shown,
 			_score: 0,
 			alignments: [],

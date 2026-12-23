@@ -71,7 +71,7 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(
         graph = client.get("/api/graph/status", params={"dataset": pages}).json()
         [archive] = read_table(client.get("/api/graph/search", params={"dataset": pages, "q": "arkivet"})).to_pylist()
         entity = {
-            name: part.to_pylist() for name, part in read_parts(client.get(f"/api/graph/entity/{archive['entity_id']}", params={"dataset": pages})).items()
+            name: part.to_pylist() for name, part in read_parts(client.get("/api/graph/entity", params={"dataset": pages, "id": archive["entity_id"]})).items()
         }
         paragraphs = [read_table(client.get("/api/rows", params={"dataset": letters, "page": page, "per_page": 2})) for page in (1, 2)]
         no_documents = read_table(client.get("/api/documents", params={"dataset": letters}))

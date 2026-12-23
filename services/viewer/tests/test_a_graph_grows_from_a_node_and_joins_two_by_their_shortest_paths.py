@@ -26,7 +26,7 @@ from tests.media_catalog import lake, lakehouse_dir, write_table
 from viewer.api.v1.endpoints import graph as graph_doors
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
-from viewer.services import derived_views, graph_paths
+from viewer.services import derived_views, graph_paths, graph_rows
 
 
 DATASET = lake("wh$pages")
@@ -95,7 +95,7 @@ class Graph:
 
     def __init__(self, viewer: TestClient, *, stamped: bool) -> None:
         self.viewer, self.stamped = viewer, stamped
-        self.key: Callable[[str], str] = _id if stamped else lambda name: f"s:{name}"
+        self.key: Callable[[str], str] = (lambda name: f"Entity:{_id(name)}") if stamped else lambda name: f"s:{name}"
         self.setup = {"shape": "edges", "source": "src", "target": "dst", "relation": "rel"}
         self.base = f"/api/datasets/{PLAIN}/tables/links/graph"
 
@@ -190,7 +190,7 @@ def test_a_path_is_between_two_nodes(graph: Graph) -> None:
 
 
 def test_a_neighbour_related_twice_the_same_way_is_named_once(viewer: TestClient) -> None:
-    entity = read_parts(viewer.get(f"/api/graph/entity/{_id('n050')}", params={"dataset": DATASET}))
+    entity = read_parts(viewer.get("/api/graph/entity", params={"dataset": DATASET, "id": f"Entity:{_id('n050')}"}))
 
     assert [(n["name"], n["direction"]) for n in entity["neighbors"].to_pylist()] == [("hub", "out"), ("n110", "out"), ("hub", "in")]
 
@@ -261,9 +261,9 @@ def test_a_step_says_what_it_asked_of_which_tables_and_the_bound_that_cut_it(gra
 
 
 def test_a_clip_is_the_row_that_starts_when_it_does_or_holds_the_words_it_was_cut_from() -> None:
-    said, cut = "Tack.", "x" * graph_doors._Clips.CUT_CHARS
-    clips = [{"doc": 1, "text": said, "start": 11.219093}, {"doc": 1, "text": cut, "start": 30.0}]
-    timed, still = graph_doors._Clips(clips, timed=True), graph_doors._Clips(clips, timed=False)
+    said, cut = "Tack.", "x" * graph_rows._Said.CUT_CHARS
+    clips = list(enumerate([{"doc_id": 1, "text": said, "start": 11.219093}, {"doc_id": 1, "text": cut, "start": 30.0}]))
+    timed, still = graph_rows._Said(clips, timed=True), graph_rows._Said(clips, timed=False)
 
     # Said twice in one recording, it is the time it was said at; longer there than the graph kept, it is still the one.
     assert (timed.said_by("1", said, 11.219094), timed.said_by("1", said, 90.0), timed.said_by(1, f"{cut} and more", 30.0)) == ([0], [], [1])
@@ -281,4 +281,4 @@ def _matches(viewer: TestClient, dataset: str, q: str) -> list[dict[str, Any]]:
 
 
 def _clips(viewer: TestClient, dataset: str, entity: str) -> list[dict[str, Any]]:
-    return read_parts(viewer.get(f"/api/graph/entity/{entity}", params={"dataset": dataset}))["clips"].to_pylist()
+    return read_parts(viewer.get("/api/graph/entity", params={"dataset": dataset, "id": entity}))["clips"].to_pylist()

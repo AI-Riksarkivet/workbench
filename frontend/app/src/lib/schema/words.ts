@@ -29,9 +29,19 @@ const ROLE_WORDS: Readonly<Record<Role, string>> = {
 	embeddings: 'Embeddings',
 };
 
-/** A table's roles, each once, the first the one it is known by. */
+/** The roles a table plays in a graph, which holds several of each: they are told apart by what the graph calls them. */
+const IN_GRAPH: ReadonlySet<Role> = new Set(['entities', 'relationships', 'mentions', 'clips']);
+
+/** A table's roles, each once, the first the one it is known by: a graph's by its name too ("Entities: Person"), where
+ *  that says more than the role does (a graph may call its entities `Entity`). */
 export const rolesOf = (table: SchemaTable): string[] => [
-	...new Set(table.roles.map((played) => ROLE_WORDS[played.role])),
+	...new Set(
+		table.roles.map(({ role, name }) => {
+			const word = ROLE_WORDS[role];
+			const alike = name?.toLowerCase().slice(0, 5) === word.toLowerCase().slice(0, 5);
+			return IN_GRAPH.has(role) && name !== null && !alike ? `${word}: ${name}` : word;
+		}),
+	),
 ];
 
 /** What a field is for in a role, by the word the viewer names its part with. */
@@ -67,10 +77,8 @@ const USE_WORDS: Readonly<Record<string, string>> = {
 	name: 'Name',
 	type: 'Type',
 	text: 'Text',
-	entity: 'Names an entity',
-	clip: 'Names a clip',
-	source: 'From an entity',
-	target: 'To an entity',
+	source: 'Relates from',
+	target: 'Relates to',
 	score: 'Score',
 };
 

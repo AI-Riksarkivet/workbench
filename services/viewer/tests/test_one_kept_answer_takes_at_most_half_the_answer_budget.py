@@ -25,10 +25,9 @@ from lance_csr import CypherEngine, GraphConfig
 from scripts.seed_demo_corpus import DEFAULT_WAREHOUSE, PAGES, add_synthetic_graph, pages_dataset, seed_dataset
 from tests.media_catalog import lake, lakehouse_dir
 from viewer.api.v1.endpoints import derived_views as derived_views_doors
-from viewer.api.v1.endpoints import graph
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
-from viewer.services import derived_views
+from viewer.services import dataset_graph, derived_views
 from viewer.services.derived_views import Budget, TableProfile
 from viewer.services.plain_rows import ROW_ID, ColumnView
 
@@ -53,7 +52,7 @@ def catalog(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def builds(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
     """How many times the graph's engine was made and a table's profile read, in this test."""
     counted = {"engine": 0, "profile": 0}
-    engine, profile = graph.CypherEngine, derived_views_doors.profile_table
+    engine, profile = dataset_graph.CypherEngine, derived_views_doors.profile_table
 
     def made(config: GraphConfig, tables: dict[str, pa.Table]) -> CypherEngine:
         counted["engine"] += 1
@@ -63,7 +62,7 @@ def builds(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
         counted["profile"] += 1
         return profile(ds, columns, table_name, within=within)
 
-    monkeypatch.setattr(graph, "CypherEngine", made)
+    monkeypatch.setattr(dataset_graph, "CypherEngine", made)
     monkeypatch.setattr(derived_views_doors, "profile_table", profiled)
     return counted
 
@@ -125,7 +124,7 @@ def test_a_viewer_that_keeps_no_answers_refuses_the_graph_and_says_why(make_clie
     assert [(a.status_code, a.json()["detail"]) for a in answers] == [
         (
             503,
-            "this viewer keeps no answers (WORKBENCH_ANSWER_BYTES is 0), and a knowledge graph is answered only from its kept "
+            "this viewer keeps no answers (WORKBENCH_ANSWER_BYTES is 0), and a dataset's graph is answered only from its kept "
             "engine: give the viewer an answer budget (the chart's media.viewer.answerBytes)",
         )
     ] * 2

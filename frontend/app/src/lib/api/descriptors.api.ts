@@ -8,6 +8,7 @@
  * makes the suggestion again from the tables and builds the descriptor itself (`workbench.lancekit.declaring`): the
  * browser sends answers, never a descriptor.
  */
+import { GraphDeclSchema } from '@workbench/explorer-api/descriptor';
 import * as v from 'valibot';
 import { command, query } from '#lib/reads.svelte.ts';
 import { readJSON, writeJSON, type ApiResult } from './client.ts';
@@ -46,7 +47,7 @@ export const REASONS = [
 	'turn-columns',
 	'topic-tree-columns',
 	'graph-tables',
-	'graph-chunk-columns',
+	'keys-named',
 	'embedding-functions-hint',
 	'vector-columns',
 	'score-column-name',
@@ -137,10 +138,6 @@ const VectorFacts = v.object({
 });
 export type VectorFacts = v.InferOutput<typeof VectorFacts>;
 
-/** A knowledge graph, by its entities table, and the column of its chunks a clip is titled by. */
-const GraphOption = v.object({ entities: v.string(), clip_title: choice(v.string()) });
-export type GraphOption = v.InferOutput<typeof GraphOption>;
-
 const AtlasOption = v.object({
 	name: v.string(),
 	table: v.string(),
@@ -150,8 +147,14 @@ const AtlasOption = v.object({
 });
 
 /** A person's answer to one choice: a column or a candidate's key, a list of columns, the metadata fields with their
- *  labels, or null to leave an optional role out. */
-const AnswerValue = v.union([v.string(), v.array(v.string()), v.array(MetadataField), v.null()]);
+ *  labels, the graph as its node types and relationships, or null to leave an optional role out. */
+const AnswerValue = v.union([
+	v.string(),
+	v.array(v.string()),
+	v.array(MetadataField),
+	GraphDeclSchema,
+	v.null(),
+]);
 export type AnswerValue = v.InferOutput<typeof AnswerValue>;
 const Answers = v.record(v.string(), AnswerValue);
 export type Answers = v.InferOutput<typeof Answers>;
@@ -168,7 +171,7 @@ export const SuggestionSchema = v.object({
 	frames: choice(v.string()),
 	diarization: choice(v.string()),
 	topics: choice(v.string()),
-	graph: choice(GraphOption),
+	graph: choice(GraphDeclSchema),
 	vectors: v.array(VectorFacts),
 	embeddings: choice(v.string()),
 	scores: choice(ScoreOption),

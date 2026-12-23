@@ -3,22 +3,25 @@
 Driven through the real viewer app over HTTP on the demo page corpus (`scripts/seed_demo_corpus.py`'s ``pages``), real
 Lance tables whose key is a text and two integers: the row the key names is the very answer the plain door gives for its
 row id (every column with its Arrow type, its cells bounded alike, its picture named by its bytes); a key that names no
-row but a document names that document's; and a key that cannot name a row is refused, each for its own reason.
+row but a document names that document's; a key no part of which is the document names its row as well; and a key that
+cannot name a row is refused, each for its own reason.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import lance_namespace
 import lancedb
+import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
 
 from scripts.seed_demo_corpus import DOCUMENTS, pages_dataset, seed_dataset
 from tests.arrow_answer import decoded, meta, read_table
-from tests.media_catalog import lake, lakehouse_dir
+from tests.media_catalog import lake, lakehouse_dir, write_table
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
 
@@ -59,6 +62,18 @@ def test_a_key_that_names_no_row_but_a_document_answers_the_documents_row(client
     row = read_table(_row(client, [DOC, "999", "0"]))
 
     assert (meta(row, "page")["table"], row.column("title").to_pylist()) == ("documents", [DOCUMENTS[0]["title"]])
+
+
+def test_a_key_that_names_no_document_names_its_row(tmp_path: Path) -> None:
+    letters = pa.table({"volume": ["v1", "v1"], "letter": ["a", "b"], "text": ["Ada sails.", "Ada and Bo."]})
+    described = {"identity": {"key_fields": ["letter"], "doc_key": "volume"}, "search": {"row_table": "letters"}}
+    write_table(tmp_path, ["wh", "letters", "letters"], letters, descriptor=described)
+
+    with TestClient(create_viewer_app(ViewerSettings.model_validate(lakehouse_dir(tmp_path)))) as client:
+        row = client.get("/api/row", params={"dataset": lake("wh$letters"), "key": "b"})
+
+    assert row.status_code == 200, row.text
+    assert read_table(row).column("text").to_pylist() == ["Ada and Bo."]
 
 
 @pytest.mark.parametrize(

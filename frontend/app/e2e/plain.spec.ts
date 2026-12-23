@@ -397,6 +397,77 @@ test('a candidate naming a table the reader may not write is shown unavailable, 
 	await expect(await description(page)).toContainText('Described by Partial');
 });
 
+test('a writer states a dataset’s graph, its node types and what relates them, and the schema draws it', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Olga'));
+	await page.goto(FILMS);
+	const dialog = await describeFrom(page);
+	await answerFilms(dialog);
+	const save = dialog.getByRole('button', { name: 'Save description' });
+	await expect(save).toBeEnabled();
+
+	const graph = await openRole(dialog, 'graph');
+	/** Pick `option` in the select called `name`. */
+	const pick = async (name: string, option: string): Promise<void> => {
+		await graph.getByRole('combobox', { name: new RegExp(`^${name}`) }).click();
+		await page.getByRole('option', { name: option, exact: true }).click();
+	};
+	await graph.getByRole('button', { name: 'State a graph' }).click();
+	const called = graph.getByRole('textbox', { name: 'What the node type is called' });
+	await pick('Table of', 'documents');
+	await called.fill('Film');
+	await expect(graph.getByRole('combobox', { name: /^Key of Film/ })).toContainText('doc_id');
+	await graph.getByRole('button', { name: 'Add a relationship' }).click();
+	// What of it is still to be said is named at the foot, and the save waits for it.
+	await expect(save).toBeDisabled();
+	await expect(dialog).toContainText('RELATES_TO: the column naming its Film');
+	await graph.getByRole('textbox', { name: 'What the relationship is called' }).fill('SHOWS');
+	await pick('Table of SHOWS', 'chunks');
+	await graph.getByRole('combobox', { name: /^From key of SHOWS/ }).click();
+	// An end is a column of the key's own type: a chunk's number names no film.
+	await expect(page.getByRole('option', { name: 'chunk_id' })).toHaveCount(0);
+	await page.getByRole('option', { name: 'doc_id', exact: true }).click();
+	await pick('To key of SHOWS', 'namn');
+
+	// A second one, said to be passages before its table is chosen, stays so over the table.
+	await graph.getByRole('button', { name: 'Add a node type' }).click();
+	const passages = graph.getByRole('checkbox', { name: /^Passages the others are found in/ });
+	await passages.click();
+	await pick('Table of', 'chunks');
+	await expect(passages).toBeChecked();
+	await pick('Key of', 'chunk_id');
+	await pick('Document of', 'doc_id');
+	await pick('Text of', 'text');
+	// Its name, typed through the first one's, takes nothing of it, and what it is called meanwhile is said.
+	await called.fill('Film');
+	await expect(graph).toContainText('Another node type is called Film: this one is still called');
+	await expect(called).toHaveAttribute('aria-invalid', 'true');
+	await called.fill('Line');
+	await expect(graph).not.toContainText('Another node type is called');
+
+	const sent = page.waitForRequest((request) => request.method() === 'PUT');
+	await save.click();
+	const { answers } = (await sent).postDataJSON() as { answers: { graph: unknown } };
+	expect(answers.graph).toMatchObject({
+		nodes: [
+			{ label: 'Film', table: 'documents', key: 'doc_id', passage: null },
+			{
+				label: 'Line',
+				table: 'chunks',
+				key: 'chunk_id',
+				passage: { document: 'doc_id', text: 'text' },
+			},
+		],
+		relationships: [
+			{ type: 'SHOWS', source: 'Film', target: 'Film', source_key: 'doc_id', target_key: 'namn' },
+		],
+	});
+	await expect(dialog).toBeHidden();
+	await expect(page.getByRole('article', { name: 'documents', exact: true })).toContainText('Film');
+});
+
 test('a description naming a table that no longer exists is offered to be described again or cleared', async ({
 	page,
 	context,
@@ -839,7 +910,7 @@ test('the status bar says whether a dataset is described and what it holds, and 
 	// Described: by its pipeline; its panels read each table at the version the page opened at, as a plain table's do.
 	await page.goto('/datasets/lake~acme%24letters');
 	await expect(bar).toContainText('Described by its pipeline');
-	await expect(bar).toContainText('2 tables, versions pinned');
+	await expect(bar).toContainText('6 tables, versions pinned');
 
 	// Plain, in a read-only source: nothing describes it, and every read names the version the page opened at.
 	await page.goto('/datasets/archive~field%24survey');
@@ -1173,6 +1244,11 @@ test('Refresh on a described dataset brings the graph to the newer versions', as
 	await expect.poll(subgraphs).toBe(2);
 });
 
+/** The letters' graph's tables, as a page that opened at their first version names them. */
+const GRAPH_AT = ['chunks', 'entities', 'mentions', 'relationships'].map(
+	(table) => `kg_${table}@${versionAt(1)}`,
+);
+
 test('a described dataset written again changes no panel until Refresh, and every read names the versions the page opened at', async ({
 	page,
 	context,
@@ -1194,6 +1270,7 @@ test('a described dataset written again changes no panel until Refresh, and ever
 	expect(new URL((await asked).url()).searchParams.getAll('at')).toEqual([
 		`chunks@${versionAt(3)}`,
 		`documents@${versionAt(3)}`,
+		...GRAPH_AT,
 	]);
 	await page.getByRole('searchbox').fill('');
 	await page.getByRole('button', { name: 'Search', exact: true }).click();
@@ -1220,6 +1297,7 @@ test('a described dataset written again changes no panel until Refresh, and ever
 	expect(new URL((await moved).url()).searchParams.getAll('at')).toEqual([
 		`chunks@${versionAt(3)}`,
 		`documents@${versionAt(4)}`,
+		...GRAPH_AT,
 	]);
 	await expect(shown(page, 'Results')).toHaveText('1–4 of 4 documents');
 	await expect(bar).not.toContainText('newer version');
@@ -1304,7 +1382,7 @@ test('a version gone met on one dataset is said of that dataset alone, not of an
 	await signIn(context, who);
 	await page.goto('/datasets/lake~acme%24maps');
 	const bar = statusBar(page);
-	await expect(bar).toContainText('2 tables, versions pinned');
+	await expect(bar).toContainText('5 tables, versions pinned');
 	await write(page, who, 'lake~acme$maps', 'chunks', 3);
 	await cleanUp(page, who, 'lake~acme$maps', 'chunks', 3);
 	await page.getByRole('searchbox').fill('harbour');
@@ -1412,6 +1490,7 @@ test('a table made again under its name is said so, though it counts fewer versi
 	expect(new URL((await moved).url()).searchParams.getAll('at')).toEqual([
 		`chunks@${versionAt(1, 1)}`,
 		`documents@${versionAt(3)}`,
+		...GRAPH_AT,
 	]);
 	await expect(bar).not.toContainText('made again');
 	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');

@@ -202,7 +202,9 @@ class DatasetFacts(BaseModel):
 
 def _capabilities(descriptor: DatasetDescriptor) -> list[str]:
     declared = descriptor.declared
-    return [] if declared is None else [name for name in declared.capabilities if descriptor.capability_available(name)]
+    if declared is None:
+        return []
+    return [*(name for name in declared.capabilities if descriptor.capability_available(name)), *(["graph"] if descriptor.graph_available() else [])]
 
 
 def _shown(descriptor: DatasetDescriptor) -> ListedShown | None:

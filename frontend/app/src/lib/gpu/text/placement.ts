@@ -140,7 +140,7 @@ export class LabelPlacer {
 				.filter((b) => this.#inView(b) && !this.#names.hits(b));
 			const box =
 				open.find((b) => this.#whole(b) && !this.#marks.hits(b)) ??
-				(ask.pinned ? open[0] : undefined);
+				(ask.pinned ? (open.find((b) => this.#whole(b)) ?? open[0]) : undefined);
 			if (!box) continue;
 			this.#names.add({
 				left: box.left - APART,

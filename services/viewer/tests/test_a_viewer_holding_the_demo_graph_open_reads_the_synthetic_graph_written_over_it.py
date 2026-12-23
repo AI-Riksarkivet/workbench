@@ -35,7 +35,7 @@ def test_a_viewer_holding_the_small_graph_open_answers_the_synthetic_one_once_th
 
         def read() -> tuple[int, dict[str, object], int, int]:
             status = viewer.get("/api/graph/status", params={"dataset": DATASET})
-            entity = viewer.get(f"/api/graph/entity/{ARKIVET}", params={"dataset": DATASET})
+            entity = viewer.get("/api/graph/entity", params={"dataset": DATASET, "id": f"Entity:{ARKIVET}"})
             neighbours = read_parts(entity)["neighbors"].num_rows if entity.status_code == 200 else -1
             return status.status_code, status.json() if status.status_code == 200 else {}, entity.status_code, neighbours
 

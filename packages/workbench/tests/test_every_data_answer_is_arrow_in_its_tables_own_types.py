@@ -280,8 +280,11 @@ DOORS: dict[str, tuple[Ask, tuple[str, list[str], tuple[str, ...]], dict[str, st
     "graph-search": (lambda c: c.get("/api/graph/search", params={"dataset": PAGES, "q": "arkivet"}), ("lake", ["demo", "corpus"], ("kg_entities",)), {}),
     "graph-entity": (
         lambda c: c.get(
-            f"/api/graph/entity/{read_tables(c.get('/api/graph/search', params={'dataset': PAGES, 'q': 'arkivet'}))[0].column('entity_id')[0].as_py()}",
-            params={"dataset": PAGES},
+            "/api/graph/entity",
+            params={
+                "dataset": PAGES,
+                "id": read_tables(c.get("/api/graph/search", params={"dataset": PAGES, "q": "arkivet"}))[0].column("entity_id")[0].as_py(),
+            },
         ),
         ("lake", ["demo", "corpus"], ("kg_entities", "kg_chunks")),
         {"start": "start_s", "end": "end_s"},

@@ -50,8 +50,9 @@ def chunk_key_filter(declared: Declared, doc_id: str, rest: Sequence[int]) -> st
     return and_(*clauses)
 
 
-def doc_of_key(declared: Declared, key: Sequence[str]) -> str:
-    """The doc key of a row's ``key`` (a value per identity key field, in the descriptor's order), validated.
+def doc_of_key(declared: Declared, key: Sequence[str]) -> str | None:
+    """The doc key of a row's ``key`` (a value per identity key field, in the descriptor's order), validated; ``None`` where
+    the doc key is no part of it, a row being named without its document.
 
     Raises:
         UnprocessableError: Another number of values than the key has fields.
@@ -60,7 +61,8 @@ def doc_of_key(declared: Declared, key: Sequence[str]) -> str:
     fields = declared.identity.key_fields
     if len(key) != len(fields):
         raise UnprocessableError(f"a row's key here is {', '.join(fields)}: {len(fields)} values, not {len(key)}")
-    return validate_doc_key(declared, key[fields.index(declared.identity.doc_key)])
+    doc = dict(zip(fields, key, strict=True)).get(declared.identity.doc_key)
+    return None if doc is None else validate_doc_key(declared, doc)
 
 
 def row_key_filter(declared: Declared, schema: pa.Schema, key: Sequence[str], *, held_only: bool = False) -> str:

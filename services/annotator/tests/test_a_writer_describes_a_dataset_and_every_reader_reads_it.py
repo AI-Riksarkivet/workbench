@@ -35,6 +35,7 @@ from lance_namespace import (
     ListTablesResponse,
     TableNotFoundError,
 )
+from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool, PoolTimeout
 from pydantic import SecretStr
 
@@ -62,6 +63,7 @@ from workbench.governed.oidc import IDToken
 from workbench.governed.principal import Principal
 from workbench.lancekit import registry
 from workbench.lancekit.confined import as_request
+from workbench.lancekit.descriptor import GraphBinding
 from workbench.lancekit.introspect import TableAt
 from workbench.media.lifespan import make_media_state
 from workbench.media.state import AppState
@@ -466,6 +468,20 @@ def test_the_migration_refuses_a_reader_that_does_not_exist_and_grants_it_the_de
     assert read == (0,)
 
 
+#: Which film cites which, a table a graph of the films may be read from.
+CITATIONS = pa.table({"doc_id": ["d1"], "cited": ["d2"]})
+
+
+def _films_graph(relationships: str, *, names: str = "doc_id") -> dict[str, Any]:
+    ends = {"source": "Film", "target": "Film", "source_key": "doc_id", "target_key": names}
+    return {"nodes": [{"label": "Film", "table": "documents", "key": "doc_id"}], "relationships": [{"type": "CITES", "table": relationships, **ends}]}
+
+
+def _stated(graph: dict[str, Any]) -> dict[str, Any]:
+    """``graph`` as the viewer serves it: what it leaves out said to be none."""
+    return GraphBinding.model_validate(graph).model_dump()
+
+
 @pytest.mark.parametrize(
     ("dataset", "answers", "status", "detail"),
     [
@@ -492,6 +508,17 @@ def test_the_migration_refuses_a_reader_that_does_not_exist_and_grants_it_the_de
             "search.title: name what an item is called: namn, doc_topic could be its title",
             id="no-title",
         ),
+        pytest.param(
+            FILMS, {**ANSWERS, "graph": _films_graph("voyages")}, 422, "graph: names voyages, which the dataset does not hold", id="absent-graph-table"
+        ),
+        pytest.param(
+            FILMS,
+            {**ANSWERS, "graph": _films_graph("chunks", names="chunk_id")},
+            422,
+            "graph: the tables do not hold what it names: chunks.chunk_id is int32, not text as documents.doc_id, the key of 'Film' it names",
+            id="graph-end-of-another-type",
+        ),
+        pytest.param(FILMS, {**ANSWERS, "graph": "kg_entities"}, 422, "graph: states its node types and the relationships between them", id="no-graph"),
         # A table no text column of which could name an item is described with no title.
         pytest.param(COUNTS, {"search": "items", "search.key_fields": ["item_id"]}, 200, None, id="no-title-could-be"),
     ],
@@ -535,6 +562,39 @@ def test_a_persons_description_overrides_a_stamp_for_every_reader_until_it_is_cl
     assert described["overrides"] == {"differs": ["search.title"], "changed": False}
     assert (cleared.status_code, _declared(people), _described(people)["declared_by"]) == (200, stamped, "stamp")
     assert {table: TableAt.of(_reel(tmp_path, table)) for table in versions} == versions
+
+
+def test_a_record_naming_its_graph_by_the_published_contract_reads_as_the_graph_it_is(people: _People, state_database: StateDatabase, tmp_path: Path) -> None:
+    """A person's record kept from when a graph was picked by its entities table: every reader reads the graph, and the
+    form is given it as an answer it can send again."""
+    kg = {
+        "kg_entities": {"entity_id": ["e"], "name": ["Ada"], "entity_type": ["PERSON"], "mention_count": [1]},
+        "kg_chunks": {"chunk_id": ["c"], "doc_id": ["d1"], "start_s": [0.0], "end_s": [1.0], "text": ["t"], "title": ["T"]},
+        "kg_mentions": {"source_entity_id": ["e"], "target_chunk_id": ["c"]},
+        "kg_relationships": {"source_entity_id": ["e"], "target_entity_id": ["e"], "description": ["d"]},
+    }
+    for name, columns in kg.items():
+        write_table(tmp_path / "archive", ["acme", "films", name], pa.table(columns))
+    assert people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": ANSWERS}).status_code == 200
+    stated = _declared(people, FILMS)["graph"]
+    with state_database.connect() as conn:
+        (document,) = conn.execute("SELECT document FROM descriptors").fetchone() or ({},)
+        assert isinstance(document, dict)
+        declared = {name: role for name, role in document["declared"].items() if name != "graph"}
+        document["declared"] = {
+            **declared,
+            "capabilities": {**declared["capabilities"], "graph": "kg_entities"},
+            "graph_presets": {"clip_title_column": "title"},
+        }
+        document["answers"] |= {"graph": "kg_entities", "graph.clip_title": "title"}
+        conn.execute("UPDATE descriptors SET document = %s", [Jsonb(document)])
+    people.viewer.app.state.resources.registry.forget(FILMS)
+
+    standing = people.as_("olga").get(f"/descriptors/{FILMS}").json()["record"]["answers"]
+
+    assert [node["label"] for node in stated["nodes"]] == ["Entity", "Chunk"]
+    assert (_declared(people, FILMS)["graph"], standing) == (stated, {**ANSWERS, "graph": stated})
+    assert people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": standing}).status_code == 200
 
 
 def test_every_read_that_names_a_saved_revision_waits_for_the_check_the_first_one_started(people: _People, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -713,6 +773,54 @@ def test_a_record_naming_a_dropped_table_is_dead_and_who_may_write_the_rest_clea
     assert (olga["record"]["dead"], olga["may_set"], olga["may_clear"]) == (True, True, True)
     assert alice == (200, {**alice_before[1], "writable": {"chunks": False, "documents": False}})
     assert (again.status_code, after) == (200, True), again.text
+
+
+def test_a_dropped_table_of_a_records_graph_costs_the_graph_alone_and_who_may_write_the_rest_states_it_anew(
+    people: _People, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The archive's listing says the table olga's graph is read from is gone: every reader goes on reading the dataset by
+    her description, whose graph names the table it cannot be drawn without, and she may save it again without it."""
+    monkeypatch.setattr(registry, "RECORD_RECHECK_S", 0.0)
+    write_table(tmp_path / "archive", ["acme", "films", "citations"], CITATIONS)
+    graph = _films_graph("citations", names="cited")
+    saved = people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": {**ANSWERS, "graph": graph}})
+    before = people.media(FILMS)
+    namespace_client(tmp_path / "archive").drop_table(DropTableRequest(id=["acme", "films", "citations"]))
+
+    after = people.media(FILMS)
+    assert (saved.status_code, after["declared_by"], after["problem"]) == (200, "person", None), saved.text
+    declared = _declared(people, FILMS)
+    standing = people.as_("olga").get(f"/descriptors/{FILMS}").json()
+    alice = _standing(people.as_("alice"), FILMS)[1]
+    same = people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": {**ANSWERS, "graph": graph}})
+    without = people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": {**ANSWERS, "graph": None}})
+
+    assert (before["capabilities"], after["capabilities"], declared["graph"]) == (["frames", "graph"], ["frames"], _stated(graph))
+    assert (standing["record"]["dead"], standing["may_set"], standing["may_clear"]) == (False, True, True)
+    assert (alice["record"], alice["may_set"]) == ("Olga Ek", False)
+    assert (same.status_code, same.json()["detail"]) == (422, "graph: names citations, which the dataset does not hold")
+    assert (without.status_code, _declared(people, FILMS)["graph"]) == (200, None), without.text
+
+
+def test_a_table_of_a_records_graph_refused_a_reader_or_made_again_costs_them_the_graph_alone(people: _People, tmp_path: Path) -> None:
+    """The lake lists the reader the table olga's graph is read from and refuses them its rows, which their page then names;
+    then the table is made again, another one under its name, which the description says."""
+    write_table(tmp_path / "lake", ["acme", "films", "citations"], CITATIONS)
+    answers = {**ANSWERS, "graph": _films_graph("citations", names="cited")}
+    assert people.as_("olga").put(f"/descriptors/{LAKE_FILMS}", json={"answers": answers}).status_code == 200
+    reopened = people.viewer.app.state.resources.registry.forget
+    people.reader_lake.refused = {"citations"}
+    refused = people.media(LAKE_FILMS)
+    assert (refused["declared_by"], refused["capabilities"], refused["unreadable"]) == ("person", ["frames"], {"citations": registry.LISTED_NOT_YOURS})
+    stated = _declared(people, LAKE_FILMS)["graph"]
+    people.reader_lake.refused = set()
+    people.lake.uuids["citations"] = "citations-2"
+    reopened(LAKE_FILMS)
+    remade = _described(people, LAKE_FILMS)
+    assert (remade["declared_by"], remade["problem"]) == ("person", "its graph names 'citations', which was made again since it was set, so it is left out")
+    declared = _declared(people, LAKE_FILMS)
+
+    assert (stated, declared["graph"], declared["display"]["title"]) == (_stated(answers["graph"]), None, ["namn"])
 
 
 def test_its_setter_clears_a_record_whatever_its_tables_and_no_one_else_a_record_they_cannot_see(people: _People) -> None:

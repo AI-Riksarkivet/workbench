@@ -102,6 +102,6 @@ def test_an_edge_names_its_type_and_how_many_relationships_it_stands_for(small: 
     _, edges = _overview(small, 10)
 
     assert edges == [
-        {"source": _entity(1), "target": _entity(2), "description": "Ada works at Hamnen.", "type": "WORKS_AT", "weight": 2.0},
-        {"source": _entity(2), "target": _entity(3), "description": "", "type": "", "weight": 1.0},
+        {"source": f"Entity:{_entity(1)}", "target": f"Entity:{_entity(2)}", "description": "Ada works at Hamnen.", "type": "WORKS_AT", "weight": 2.0},
+        {"source": f"Entity:{_entity(2)}", "target": f"Entity:{_entity(3)}", "description": "", "type": "", "weight": 1.0},
     ]

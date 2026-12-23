@@ -46,7 +46,7 @@ test('a described dataset’s schema draws its role tables joined by what they n
 	await expect(fields.getByRole('listitem').first()).toHaveText(
 		/doc_id\s*Part of the key\s*Names documents\.doc_id.*string/,
 	);
-	await expect(shown(page, 'Schema')).toHaveText('2 tables · 7 rows');
+	await expect(shown(page, 'Schema')).toHaveText('6 tables · 32 rows');
 	await expect(footer(page, 'Schema')).toContainText('Described by its pipeline');
 	await expect(footer(page, 'Schema').getByText(READ_TIME)).toBeVisible();
 
@@ -89,8 +89,8 @@ test('the list carries the same facts and is read, folded and opened with the ke
 
 	await expect(mode).toHaveAttribute('aria-pressed', 'true');
 	const rows = list(page).getByRole('row');
-	// Its heading, and each of the two tables' heading and four fields.
-	await expect(rows).toHaveCount(11);
+	// Its heading, and each table's heading and its fields: four of each of the letters' two, 12 of their graph's four.
+	await expect(rows).toHaveCount(27);
 	await expect(rows.nth(1)).toContainText(/chunks\s*Items, Atlas points\s*4 rows · v3 · 4 fields/);
 	await expect(rows.nth(2).getByRole('cell')).toHaveText([
 		'string',
@@ -103,7 +103,7 @@ test('the list carries the same facts and is read, folded and opened with the ke
 	await fold.focus();
 	await page.keyboard.press('Enter');
 	await expect(fold).toHaveAttribute('aria-expanded', 'false');
-	await expect(rows).toHaveCount(7);
+	await expect(rows).toHaveCount(23);
 	await page.keyboard.press('Tab');
 	await page.keyboard.press('Tab');
 	await page.keyboard.press('Tab');
@@ -112,7 +112,7 @@ test('the list carries the same facts and is read, folded and opened with the ke
 	await expect(panel(page).getByRole('table', { name: 'Rows of documents' })).toBeVisible();
 	// The way back is the toolbar's, and the list is as it was left.
 	await toolbar(page, 'Schema').getByRole('button', { name: 'Schema' }).press('Enter');
-	await expect(rows).toHaveCount(7);
+	await expect(rows).toHaveCount(23);
 });
 
 test('a dataset nothing describes opens on its schema beside its rows: one card, suggested, with what its index and its files leave behind', async ({
@@ -176,7 +176,7 @@ test('the tables nothing connects are listed under the diagram, those past the b
 	});
 	await page.goto(`${LETTERS}?panel=schema&max=schema`);
 
-	await expect(panel(page).getByRole('article')).toHaveCount(2);
+	await expect(panel(page).getByRole('article')).toHaveCount(6);
 	const rest = panel(page).getByRole('region', { name: 'Not connected' });
 	await expect(rest.getByRole('listitem')).toHaveText(/ledger\s*4 rows · 16 fields/);
 	await expect(panel(page).getByRole('region', { name: /2 more tables/ })).toContainText(
@@ -254,12 +254,17 @@ test('a stamped dataset’s description is read beside its tables, each role lit
 			set_by: 'dex~someone',
 			set_at: '2026-12-01T09:00:00Z',
 			overrides: { differs: ['search.body', 'atlas'], changed: true },
+			problem:
+				'its graph names ‘voyages’, which was made again since it was set, so it is left out',
 		};
 	});
 	await page.goto(`${LETTERS}?panel=schema`);
 	await toolbar(page, 'Schema').getByRole('button', { name: 'Description', exact: true }).click();
 
 	const pane = page.getByRole('region', { name: 'Description', exact: true });
+	await expect(pane).toContainText(
+		'But its graph names ‘voyages’, which was made again since it was set, so it is left out.',
+	);
 	await expect(pane.getByTestId('overrides')).toHaveText(
 		'It stands over the pipeline’s stamp, and differs in Body text and the atlas.',
 	);
@@ -302,7 +307,7 @@ test('a check runs when it is asked for, marks each column it found at fault, an
 		page.getByRole('region', { name: 'Status' }).getByRole('button', { name: /^Last read:/ }),
 	).toHaveAccessibleName(/^Last read: Check of keys and references, /);
 	// It is made of the versions the page reads, and names a sample as one.
-	expect(new URL(asked[0]!).searchParams.getAll('at').length).toBe(2);
+	expect(new URL(asked[0]!).searchParams.getAll('at').length).toBe(6);
 	const reference = report.locator('[data-finding="doc_id → documents.doc_id"]');
 	await expect(reference).toContainText('6 rows name 1 value that is not in documents');
 	await expect(reference).toContainText('Counted in a sample: 13,369,344 of 40,000,000 rows');

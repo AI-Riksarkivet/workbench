@@ -7,6 +7,7 @@ export type GraphDrawn = {
 	arrows: number;
 	icons: number;
 	names: string[];
+	boxes: [number, number, number, number][];
 	relations: string[];
 	dimmed: number;
 	lit: number;

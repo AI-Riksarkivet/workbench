@@ -18,16 +18,19 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from collections.abc import Callable, Container
 from datetime import datetime
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Annotated, Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
-from workbench.lancekit.introspect import TableInfo
+from workbench.lancekit.introspect import ColumnInfo, TableInfo
 
 
 logger = logging.getLogger(__name__)
+
+_INTEGER_TYPES: Final = frozenset({"int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64"})
 
 DESCRIPTOR_METADATA_KEY = b"lance_media.descriptor"
 
@@ -194,6 +197,92 @@ class AtlasSpace(BaseModel):
     channels: list[AtlasChannel] = Field(default_factory=list)
 
 
+#: What a node type or a relationship type is called: a word, so it is written in Cypher as it stands and a node's id
+#: (``<label>:<key>``) splits at its first colon. Letters of any alphabet, digits and underscores, no digit first.
+GRAPH_NAME: Final = r"^[^\W\d]\w{0,63}$"
+type GraphName = Annotated[str, Field(pattern=GRAPH_NAME)]
+
+
+class GraphPassage(BaseModel):
+    """What a node type that is not drawn says: the part of a document the drawn nodes related to it are found in, by its
+    table's columns. ``start`` and ``end`` are seconds into a recording or a film."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document: str
+    text: str
+    start: str | None = None
+    end: str | None = None
+    title: str | None = None
+
+
+class GraphNodes(BaseModel):
+    """One node type of a dataset's graph: a table whose rows are its nodes, and the column that identifies each."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: GraphName
+    table: str
+    key: str
+    #: The columns a node is called by, told apart and coloured by, and ranked by (how much it is mentioned): its key, its
+    #: label and how many passages it is related to where none is named.
+    name: str | None = None
+    type: str | None = None
+    rank: str | None = None
+    #: The nodes are passages of the dataset's documents, which locate the others and are not drawn.
+    passage: GraphPassage | None = None
+
+
+class GraphRelationships(BaseModel):
+    """One relationship type between two node types: a table whose rows each name a node of ``source`` by ``source_key``
+    and one of ``target`` by ``target_key``. A node table may hold its own (a paper's row naming the paper it cites)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: GraphName
+    table: str
+    source: GraphName
+    target: GraphName
+    source_key: str
+    target_key: str
+    #: The columns that say what kind a relationship is, in place of its type, and what it says.
+    kind: str | None = None
+    description: str | None = None
+
+
+class GraphBinding(BaseModel):
+    """A dataset's graph: its node types and the relationships between them, in the shape lance-csr's ``GraphConfig``
+    takes (a node table is a label and a key; a relationship table a type, two node tables and two columns).
+
+    A graph one of whose tables the dataset does not hold is not built, and says which (:meth:`absent`); one whose tables
+    lack a column it names, or whose relationships could never meet a node, is refused by :func:`validate_descriptor`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    nodes: Annotated[list[GraphNodes], Field(min_length=1, max_length=16)]
+    relationships: Annotated[list[GraphRelationships], Field(max_length=64)] = Field(default_factory=list)
+
+    def tables(self) -> list[str]:
+        """Every table it is read from, once each, as declared."""
+        return list(dict.fromkeys([*(n.table for n in self.nodes), *(r.table for r in self.relationships)]))
+
+    def absent(self, held: Container[str]) -> list[str]:
+        """The tables it names that are not among ``held``."""
+        return [table for table in self.tables() if table not in held]
+
+    def columns(self) -> dict[str, dict[str, None]]:
+        """The columns it reads of each table, by table, in the order it names them."""
+        named: dict[str, dict[str, None]] = {table: {} for table in self.tables()}
+        for node in self.nodes:
+            passage = node.passage
+            of_passage = (passage.document, passage.text, passage.start, passage.end, passage.title) if passage else ()
+            named[node.table] |= dict.fromkeys(c for c in (node.key, node.name, node.type, node.rank, *of_passage) if c is not None)
+        for relationship in self.relationships:
+            r = relationship
+            named[r.table] |= dict.fromkeys(c for c in (r.source_key, r.target_key, r.kind, r.description) if c is not None)
+        return named
+
+
 class Declared(BaseModel):
     """The declared half of a descriptor. ``extra`` kept for forward compat."""
 
@@ -208,6 +297,8 @@ class Declared(BaseModel):
     atlas: list[AtlasSpace] = Field(default_factory=list)
     #: What the corpus holds for sampling (a score column, embeddings), if anything.
     sampling: SamplingBinding | None = None
+    #: The tables its graph is drawn from, if it has one.
+    graph: GraphBinding | None = None
 
     @property
     def embeddings(self) -> EmbeddingBinding | None:
@@ -266,9 +357,10 @@ class Declared(BaseModel):
             return self.search
         return next((s for s in self.searches if s.name == name), None)
 
-    def tables_named(self) -> set[str]:
-        """Every table a declared role reads: each search's row, full-text and vector tables, the document table, each
-        atlas space's table, the sampling bindings' tables, and the table each capability names (`<table>.<column>`)."""
+    def tables_required(self) -> set[str]:
+        """Every table a declared role but the graph reads: each search's row, full-text and vector tables, the document
+        table, each atlas space's table, the sampling bindings' tables, and the table each capability names
+        (`<table>.<column>`). A description applies only where every one of them can be read."""
         named = {table for search in self.searches for table in (search.row_table, search.fts.table if search.fts else None) if table}
         named |= {binding.table for search in self.searches for binding in search.vectors.values()}
         named |= {space.table for space in self.atlas}
@@ -278,6 +370,11 @@ class Declared(BaseModel):
         if self.sampling is not None:
             named |= {binding.table for binding in (self.sampling.scores, self.sampling.embeddings) if binding is not None}
         return named
+
+    def tables_named(self) -> set[str]:
+        """Every table a declared role reads, the graph's among them: one only the graph reads costs, where it cannot be
+        read, the graph alone (:meth:`GraphBinding.absent`)."""
+        return self.tables_required() | set(self.graph.tables() if self.graph is not None else ())
 
 
 class DatasetDescriptor(BaseModel):
@@ -316,12 +413,19 @@ class DatasetDescriptor(BaseModel):
     person_set_at: datetime | None = Field(default=None, exclude=True)
     #: The digest of the stamp their record overrode when it was set (:func:`stamp_digest`), or ``None`` where none stood.
     person_stamp: str | None = Field(default=None, exclude=True)
-    #: Why the record a person set does not apply, where that tells the caller nothing they could not see.
+    #: Why the record a person set does not apply, or applies without its graph, where that tells the caller nothing they
+    #: could not see.
     person_problem: str | None = Field(default=None, exclude=True)
     #: The descriptions people set could not be read: one that stands on this dataset may not be the one applied.
     person_unchecked: bool = Field(default=False, exclude=True)
+    #: The digest of the stamp its writer left (:func:`stamp_digest`), where ``stamp`` holds one.
+    stamp_digest: str | None = Field(default=None, exclude=True)
     #: The stamp its writer left, where it is one the tables hold, whether it applies or a person's record overrides it.
     stamp: Declared | None = Field(default=None, exclude=True)
+
+    def graph_available(self) -> bool:
+        """Whether it declares a graph every table of which the dataset holds."""
+        return self.declared is not None and self.declared.graph is not None and not self.declared.graph.absent(self.tables)
 
     def capability_available(self, name: str) -> bool:
         if self.declared is None:
@@ -337,8 +441,104 @@ class DatasetDescriptor(BaseModel):
 
 
 def stamp_digest(stamp: Declared | None) -> str | None:
-    """What tells one stamp from another: a digest of what it declares, whatever else its table's versions wrote."""
-    return None if stamp is None else hashlib.sha256(json.dumps(stamp.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
+    """What tells one stamp from another: a digest of what it declares as its writer left it, before the graph it names by
+    the published contract is read into a binding (`workbench.lancekit.graph_contract`), whatever else its table's
+    versions wrote."""
+    if stamp is None:
+        return None
+    declares = stamp.model_dump(mode="json")
+    if stamp.graph is None:
+        # A role a stamp does not give is no part of what it says: naming it would tell every stamp written before the
+        # role existed from the one a person's record was set over.
+        del declares["graph"]
+    return hashlib.sha256(json.dumps(declares, sort_keys=True).encode()).hexdigest()
+
+
+def _text_or_type(column: ColumnInfo) -> str:
+    """What a key column holds, for two of them to be compared: text, however Arrow lays it out, or its integer type."""
+    return "text" if column.text else column.arrow_type
+
+
+def _is_key(column: ColumnInfo) -> bool:
+    return column.text or column.arrow_type in _INTEGER_TYPES
+
+
+def _is_text(column: ColumnInfo) -> bool:
+    return column.text
+
+
+def _is_whole(column: ColumnInfo) -> bool:
+    return column.arrow_type in _INTEGER_TYPES
+
+
+def _is_number(column: ColumnInfo) -> bool:
+    return column.arrow_type in _INTEGER_TYPES or column.arrow_type in ("float", "double", "halffloat")
+
+
+def _graph_problems(graph: GraphBinding, tables: dict[str, TableInfo]) -> list[str]:
+    """What of ``graph`` the tables the dataset holds contradict; a table it does not hold leaves the graph not built
+    (:meth:`GraphBinding.absent`), and contradicts nothing."""
+    problems = [
+        f"graph: {table}.{column} missing"
+        for table, columns in graph.columns().items()
+        if (info := tables.get(table)) is not None
+        for column in columns
+        if info.column(column) is None
+    ]
+    held: list[tuple[str, str | None, str, Callable[[ColumnInfo], bool], str]] = []
+    for node in graph.nodes:
+        of, says = f"of {node.label!r}", node.passage
+        held += [
+            (node.table, node.key, f"the key {of}", _is_key, "text or a whole number"),
+            (node.table, node.name, f"the name {of}", _is_key, "text or a whole number"),
+            (node.table, node.type, f"the type {of}", _is_text, "text"),
+            (node.table, node.rank, f"the rank {of}", _is_whole, "a whole number"),
+        ]
+        if says is not None:
+            held += [
+                (node.table, says.document, f"the document {of}", _is_key, "text or a whole number"),
+                (node.table, says.text, f"the text {of}", _is_text, "text"),
+                (node.table, says.start, f"the start {of}", _is_number, "a number"),
+                (node.table, says.end, f"the end {of}", _is_number, "a number"),
+                (node.table, says.title, f"the title {of}", _is_text, "text"),
+            ]
+    for relationship in graph.relationships:
+        of = f"of {relationship.type!r}"
+        held += [
+            (relationship.table, relationship.kind, f"the kind {of}", _is_text, "text"),
+            (relationship.table, relationship.description, f"the description {of}", _is_text, "text"),
+        ]
+    problems += [
+        f"graph: {table}.{name}, {what}, is {column.arrow_type}, not {must}"
+        for table, name, what, holds, must in held
+        if name is not None and (info := tables.get(table)) is not None and (column := info.column(name)) is not None and not holds(column)
+    ]
+    keys: dict[str, tuple[GraphNodes, str | None]] = {}
+    for node in graph.nodes:
+        # The engine compares labels, and relationship types, without their case.
+        if node.label.lower() in {label.lower() for label in keys}:
+            problems.append(f"graph: node type {node.label!r} is declared twice")
+        info = tables.get(node.table)
+        key = info.column(node.key) if info else None
+        keys[node.label] = (node, _text_or_type(key) if key else None)
+    if all(node.passage is not None for node in graph.nodes):
+        problems.append("graph: every node type is a passage, so nothing of it is drawn")
+    joins: set[tuple[str, str, str]] = set()
+    for relationship in graph.relationships:
+        r = relationship
+        if (join := (r.type.lower(), r.source.lower(), r.target.lower())) in joins:
+            problems.append(f"graph: relationship {r.type!r} from {r.source!r} to {r.target!r} is declared twice")
+        joins.add(join)
+        for label, column in ((r.source, r.source_key), (r.target, r.target_key)):
+            if label not in keys:
+                problems.append(f"graph: relationship {r.type!r} names the node type {label!r}, which the graph does not declare")
+                continue
+            node, key_type = keys[label]
+            info = tables.get(r.table)
+            end = info.column(column) if info else None
+            if end is not None and key_type is not None and _text_or_type(end) != key_type:
+                problems.append(f"graph: {r.table}.{column} is {_text_or_type(end)}, not {key_type} as {node.table}.{node.key}, the key of {label!r} it names")
+    return problems
 
 
 def validate_descriptor(declared: Declared, tables: dict[str, TableInfo]) -> list[str]:
@@ -430,5 +630,8 @@ def validate_descriptor(declared: Declared, tables: dict[str, TableInfo]) -> lis
         for col in (space.x, space.y, space.cluster):
             if info is None or info.column(col) is None:
                 problems.append(f"atlas space {space.name!r}: column {col!r} missing from {space.table!r}")
+
+    if declared.graph is not None:
+        problems += _graph_problems(declared.graph, tables)
 
     return problems

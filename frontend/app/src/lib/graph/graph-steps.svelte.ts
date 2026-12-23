@@ -18,6 +18,7 @@ import {
 	type Expansion,
 	type GraphState,
 } from './graph-parts.ts';
+import { typesMet } from './type-icons.ts';
 
 export const NO_GRAPH: GraphPart = {
 	nodes: graphNodesOf(Rows.empty()),
@@ -60,6 +61,9 @@ export class GraphSteps {
 	shown = $state.raw<GraphPart>(NO_GRAPH);
 	laid = $state.raw<LaidOut>(layoutGraph(NO_GRAPH.nodes, NO_GRAPH.edges));
 	fitBounds = $state.raw(fitOf(new Float32Array(0), new Float32Array(0)));
+	/** The types of the nodes drawn since its dataset was opened, in the order they were met, which they take their colours
+	 *  in (`typeSlots`). */
+	types = $state.raw<readonly string[]>([]);
 	/** Where every node of each graph was put, for as long as it can be gone back to. */
 	readonly #places = new WeakMap<GraphPart, Map<string, readonly [number, number]>>();
 	#laidFor: number | undefined;
@@ -73,8 +77,9 @@ export class GraphSteps {
 	pathFrom = $state<string | null>(null);
 	/** The second one, while the paths are searched. */
 	searching = $state<string | null>(null);
-	/** Which of the paths found is followed. */
-	followed = $state(0);
+	/** The path followed, of those found: another object each time one is chosen, so that the one followed, chosen again,
+	 *  is brought into view again. */
+	#following = $state.raw({ path: 0 });
 	/** Numbers the reads, so one the reader has moved on from changes nothing. */
 	#seq = 0;
 
@@ -97,9 +102,17 @@ export class GraphSteps {
 	get canRedo(): boolean {
 		return this.#future.length > 0;
 	}
-	/** The route followed, by its nodes. */
+	/** Which of the paths found is followed. */
+	get followed(): number {
+		return this.#following.path;
+	}
+	/** The route followed, by its nodes: a list of its own each time one is chosen. */
 	get route(): readonly string[] | null {
-		return this.#state.paths?.routes[this.followed] ?? null;
+		return this.#state.paths?.routes[this.#following.path]?.slice() ?? null;
+	}
+	/** Follow another of the paths found, or the same one again. */
+	follow(path: number): void {
+		this.#following = { path };
 	}
 
 	has(id: string): boolean {
@@ -118,16 +131,18 @@ export class GraphSteps {
 		return this.only === null ? [] : [...neighbourhood(this.shown, this.only)];
 	}
 
-	/** Start afresh on `base`: another dataset, or the same one read again. */
-	open(base: GraphPart): void {
+	/** Start afresh on `base`: another dataset, or the same one read again. `types` are those that come before the ones it
+	 *  draws. */
+	open(base: GraphPart, types: readonly string[] = []): void {
 		this.#past = [];
 		this.#future = [];
+		this.types = types;
 		this.#draw({ base, expansions: [], only: null, paths: null });
 	}
 
 	/** Lay another answer of the same graph out (the overview, an entity's own neighbourhood), a step like any other. */
 	lay(base: GraphPart): void {
-		if (this.base === NO_GRAPH) return this.open(base);
+		if (this.base === NO_GRAPH) return this.open(base, this.types);
 		this.#step({ base, expansions: [], only: null, paths: null });
 	}
 
@@ -258,9 +273,10 @@ export class GraphSteps {
 		this.said = null;
 		this.pathFrom = null;
 		this.searching = null;
-		if (next.paths !== this.paths) this.followed = 0;
+		if (next.paths !== this.paths) this.follow(0);
 		this.#state = next;
 		this.shown = visible(next);
+		this.types = typesMet(this.types, this.shown.nodes.type);
 		let places = this.#places.get(next.base);
 		if (places === undefined) {
 			this.#laidFor = this.measure();

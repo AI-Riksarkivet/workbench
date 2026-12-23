@@ -3,7 +3,7 @@ import * as v from 'valibot';
 import { describe, expect, it } from 'vitest';
 import { SETUP_PARAMS, Setups } from '#lib/plain/setup.ts';
 import { PANELS } from './layout.ts';
-import { readDockLink, writeDockLink, type DockLink } from './link.ts';
+import { readDockLink, unusedOf, writeDockLink, type DockLink } from './link.ts';
 
 /** The gate's inputs are the same on every run. */
 const RUNS = { seed: 20_261_220, numRuns: 300 };
@@ -67,7 +67,7 @@ const views: fc.Arbitrary<DockLink> = fc
 			fc.integer({ min: 0, max: 1_000_000_000 }).map((cents) => cents / 100),
 			{ nil: null },
 		),
-		entity: fc.option(fc.stringMatching(/^[0-9a-f]{16}$/), { nil: null }),
+		entity: fc.option(fc.string({ unit: 'binary', minLength: 1, maxLength: 40 }), { nil: null }),
 		thumbs: fc.boolean(),
 		placement: fc.constantFrom('grid' as const, 'points' as const),
 		panels: fc.uniqueArray(fc.constantFrom(...IDS)),
@@ -92,6 +92,7 @@ const views: fc.Arbitrary<DockLink> = fc
 			{ maxLength: 3 },
 		),
 		setupProblem: fc.constant(null),
+		entityProblem: fc.constant(null),
 	})
 	.map((view) => ({
 		...view,
@@ -154,6 +155,7 @@ const EMPTY: DockLink = {
 	thumbs: false,
 	placement: 'grid',
 	setupProblem: null,
+	entityProblem: null,
 };
 
 describe('a dataset page’s link', () => {
@@ -165,7 +167,7 @@ describe('a dataset page’s link', () => {
 			row: ['letter/001', '2'],
 			doc: null,
 			t: 12.5,
-			entity: 'a000000000000001',
+			entity: 'Skeppare: å/1',
 			panels: ['results', 'graph'],
 			max: 'graph',
 			setups: {
@@ -181,6 +183,7 @@ describe('a dataset page’s link', () => {
 			thumbs: true,
 			placement: 'points',
 			setupProblem: null,
+			entityProblem: null,
 		};
 		const written = writeDockLink(new URLSearchParams('project=acme&q=old&table=chunks'), link);
 		expect([...written.keys()].slice(0, 2)).toEqual(['project', 'table']);
@@ -222,11 +225,22 @@ describe('a dataset page’s link', () => {
 		]);
 	});
 
-	it('drops what it cannot use: an unknown panel, a malformed entity, a bad time', () => {
+	it('drops what it cannot use: an unknown panel, a bad time', () => {
 		const link = readDockLink(
-			new URLSearchParams('panel=atlas&panel=nope&panel=atlas&max=nope&entity=DROP&t=soon'),
+			new URLSearchParams('panel=atlas&panel=nope&panel=atlas&max=nope&t=soon'),
 		);
 		expect(link).toEqual({ ...EMPTY, panels: ['atlas'] });
+	});
+
+	it('reads the node of a graph a link names by its key alone, as links did, and says why one no graph could hold is not used', () => {
+		const old = readDockLink(new URLSearchParams('entity=a000000000000001'));
+		expect([old.entity, unusedOf(old)]).toEqual(['a000000000000001', null]);
+
+		const long = readDockLink(new URLSearchParams({ entity: 'e'.repeat(1025) }));
+		expect([long.entity, unusedOf(long)]).toEqual([
+			null,
+			'This link’s node of the graph was not selected: its id is longer than 1024 characters.',
+		]);
 	});
 
 	it('reads every view back from the address it wrote', async () => {
@@ -249,7 +263,8 @@ describe('a dataset page’s link', () => {
 						IDS.includes(id),
 					),
 				).toBe(true);
-				expect(link.entity ?? '0000000000000000').toMatch(/^[0-9a-f]{16}$/);
+				if ((params.get('entity') ?? '') !== '' && link.entity === null)
+					expect(link.entityProblem).toEqual(expect.any(String));
 				expect(link.t ?? 0).toBeGreaterThanOrEqual(0);
 				expect(Number.isFinite(link.t ?? 0)).toBe(true);
 				expect([link.q, link.mode, link.topic, link.doc].every((value) => value !== '')).toBe(true);

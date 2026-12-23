@@ -30,7 +30,7 @@ import { readPlacement } from '#lib/atlas/atlas-thumbs.ts';
 import { parseFilters } from '#lib/plain/filters.ts';
 import { parseSetups } from '#lib/plain/setup.ts';
 import { readStoredLayout } from './layout.ts';
-import { readEntity } from './link.ts';
+import { entityProblem, readEntity } from './link.ts';
 import type { StoredView, ViewSnapshot, ViewsStore } from './store.ts';
 
 /** One dataset's shared views (ADR 0022): kept by a service, listed only to their owner, opened by their link. */
@@ -73,6 +73,12 @@ function readView(view: StoredView): ViewRead {
 		return {
 			status: 'unreadable',
 			detail: 'the node it listed is not one this workbench can read',
+		};
+	const entity = entityProblem(view.entity);
+	if (entity !== null)
+		return {
+			status: 'unreadable',
+			detail: `the graph’s node it showed cannot be read: ${entity}`,
 		};
 	// A view saved before rows were filtered holds none.
 	const filters = parseFilters(view.filters ?? []);

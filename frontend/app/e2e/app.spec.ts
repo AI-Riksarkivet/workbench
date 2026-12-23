@@ -161,7 +161,7 @@ test('the datasets are a gallery: each named, counted and linked, a picture data
 	await expect(list.getByRole('link')).toHaveCount(9);
 	const letters = list.getByRole('link', { name: /acme\$letters/ });
 	await expect(letters).toHaveAccessibleName(
-		/^Letters lake~acme\$letters Pictures · 2 tables · 7 rows/,
+		/^Letters lake~acme\$letters Pictures · 6 tables · 32 rows/,
 	);
 	await expect(letters.getByRole('img', { name: 'Atlas' })).toBeVisible();
 	await expect(letters).toHaveAttribute('href', '/datasets/lake~acme%24letters?project=acme');

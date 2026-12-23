@@ -55,7 +55,16 @@ export function openDataset(opened: OpenedDataset): number {
 
 /** What a plain table's link says, with what a table with no descriptor cannot use left out and said. Pure. */
 export function plainLinkFor(params: Pick<URLSearchParams, 'get' | 'getAll' | 'has'>): DockLink {
-	const read = readDockLink(params);
+	const link = readDockLink(params);
+	// A node of the graph is one of a graph a description states.
+	const read =
+		link.entity === null
+			? link
+			: {
+					...link,
+					entity: null,
+					entityProblem: 'this dataset has no description, so it declares no knowledge graph',
+				};
 	// A table with no descriptor has no pictures on its map: a link asking for them says it was not used.
 	return read.thumbs
 		? {

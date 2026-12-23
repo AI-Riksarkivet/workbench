@@ -68,7 +68,7 @@
 	import { followLink } from '#lib/dock/follow-link.ts';
 	import { followDatasetLink } from '#lib/dock/open-dataset.ts';
 	import { reading } from '#lib/api/reading.ts';
-	import { readDockLink, writeDockLink, type DockLink } from '#lib/dock/link.ts';
+	import { readDockLink, unusedOf, writeDockLink, type DockLink } from '#lib/dock/link.ts';
 	import { startWorkbench, type WorkbenchSession } from '#lib/dock/session.ts';
 	import { openWorkbenchStore, type ViewSnapshot } from '#lib/dock/store.ts';
 	import { fitView } from '#lib/dock/view-fit.ts';
@@ -78,7 +78,7 @@
 	import { sharedViewsOf } from '#lib/dock/shared-views.ts';
 	import { plain } from '#lib/plain/plain.svelte.ts';
 	import { explore } from '#lib/explore/explore.svelte.ts';
-	import { itemsHaveMedia, panelGates } from '#lib/explore/pane-capabilities.ts';
+	import { graphGate, itemsHaveMedia, panelGates } from '#lib/explore/pane-capabilities.ts';
 	import { serviceHealth } from '#lib/explore/service-health.svelte.ts';
 	import { graphExplorer } from '#lib/graph/graph-explorer.svelte.ts';
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
@@ -144,6 +144,8 @@
 		followDatasetLink(data, data.link);
 		return data.link;
 	});
+	/** What the link last followed carried that was not used, and why. */
+	let linkProblem = $state<string | null>(unusedOf(opened));
 	/** The link last followed. A link to this same dataset runs the load again without remounting the page: the new link
 	 *  is followed as it lands, after the layout opened what its load read again (`DatasetScope`). */
 	// svelte-ignore state_referenced_locally
@@ -152,6 +154,7 @@
 		const link = data.link;
 		if (link === followed) return;
 		followed = link;
+		linkProblem = unusedOf(link);
 		untrack(() => followDatasetLink(data, link));
 	});
 
@@ -176,9 +179,6 @@
 	let unreadable = $state<string | null>(null);
 	/** The layout as last restored or saved, so the restored value is not written back. */
 	let last: string | null = null;
-	/** Why the link this page opened on carried a set-up that was not used. */
-	// svelte-ignore state_referenced_locally
-	let linkProblem = $state<string | null>(data.link.setupProblem ?? null);
 	/** The shared view this page's link names, read once as the page opens. */
 	const sharedId = untrack(() => page.url.searchParams.get('view'));
 	/** Whether that shared view was applied, after which its parameter leaves the address. */
@@ -396,6 +396,7 @@
 		const { view: held, missing } = isPlain
 			? fitView(saved, heldTables(), plain.facts?.unreadable ?? {})
 			: { view: saved, missing: [] };
+		let gone: string[] = [];
 		if (isPlain) {
 			// A table that is gone takes its set-ups, node and search with it: the table in view keeps its own.
 			if (saved.table === null || held.table !== null) {
@@ -404,8 +405,11 @@
 				if (held.q || (held.node === null && plain.rows.q)) plain.search(held.q ?? '');
 			}
 		} else {
-			if (held.entity !== null) graphExplorer.open(id, held.entity);
-			if (held.q === null && held.entity !== null) graphExplorer.listEntity(held.entity);
+			const noGraph = held.entity !== null && view !== null ? graphGate(view) : null;
+			const entity = noGraph === null ? held.entity : null;
+			if (noGraph !== null) gone = [`The graph’s node ${held.entity} is not selected: ${noGraph}.`];
+			if (entity !== null) graphExplorer.open(id, entity);
+			if (held.q === null && entity !== null) graphExplorer.listEntity(entity);
 			else if (held.q && (held.q !== explore.spec.q || explore.mapSelection !== null))
 				explore.apply({ ...explore.spec, q: held.q });
 		}
@@ -415,7 +419,7 @@
 		}
 		layout = held.layout;
 		place = null;
-		return missing;
+		return [...missing, ...gone];
 	}
 
 	/** The dataset's default view, where it has one and the link names nothing else to show. */
@@ -657,12 +661,21 @@
 			</p>
 		{:else if linkProblem}
 			<p class="note problem" role="status">
-				<span>This link's set-up was not used: {linkProblem}.</span>
+				<span>{linkProblem}</span>
 				<Button variant="ghost" size="xs" onclick={() => (linkProblem = null)}>Dismiss</Button>
 			</p>
 		{:else if store && !store.persistent}
 			<p class="note" role="status">
 				This browser keeps no storage for this site: the layout and views last until the tab closes.
+			</p>
+		{/if}
+		{#if graphExplorer.unnamed !== null}
+			<!-- A link's or a view's, found out once the graph answered, whichever panels are shown. -->
+			<p class="note problem" role="status">
+				<span>The graph’s node was not selected: {graphExplorer.unnamed}.</span>
+				<Button variant="ghost" size="xs" onclick={() => (graphExplorer.unnamed = null)}
+					>Dismiss</Button
+				>
 			</p>
 		{/if}
 		{#if layout}

@@ -220,3 +220,22 @@ def test_a_table_the_catalog_lists_but_refuses_is_named_with_why_the_rest_opens_
     # The open, then the one describe that asks for the vend and learns it is refused; the readable table is not asked.
     assert (still, asked_again) == (["documents"], ["chunks", "chunks"])
     assert (sorted(granted.tables), granted.unreadable, granted.declared is not None) == (["chunks", "documents"], {}, True)
+
+
+def test_a_table_only_the_stamps_graph_is_read_from_costs_the_graph_alone_when_it_is_refused(tmp_path: Path) -> None:
+    """Search and the rest still read by the stamp: the graph is not available, and names the table the caller is refused."""
+    ends = {"source": "Document", "target": "Document", "source_key": "doc_id", "target_key": "cited"}
+    graph = {"nodes": [{"label": "Document", "table": "documents", "key": "doc_id"}], "relationships": [{"type": "CITES", "table": "cites", **ends}]}
+    write_table(tmp_path, ["wh", "ns", "chunks"], pa.table({"doc_id": ["a"]}))
+    write_table(tmp_path, ["wh", "ns", "cites"], pa.table({"doc_id": ["a"], "cited": ["a"]}))
+    write_table(tmp_path, ["wh", "ns", "documents"], pa.table({"doc_id": ["a"]}), descriptor={**_DESCRIPTOR, "graph": graph})
+    catalog = RefusingCatalog(tmp_path)
+    datasets = _OnCatalog(MediaSettings.model_validate({**lakehouse_dir(str(tmp_path))}), catalog, _Clock())
+    whole = datasets.get("lake~wh$ns", ANONYMOUS_CALLER).descriptor
+    catalog.refused = {"cites"}
+    datasets.forget("lake~wh$ns")
+
+    refused = datasets.get("lake~wh$ns", ANONYMOUS_CALLER).descriptor
+
+    assert (whole.graph_available(), refused.graph_available()) == (True, False)
+    assert (refused.declared, refused.problem, refused.unreadable) == (whole.declared, None, {"cites": registry.LISTED_NOT_YOURS})

@@ -14,14 +14,19 @@ export interface RoleGroup {
 }
 
 /** `fields` in their groups, those nothing in the tables fits apart: they are named once, in one line. */
-export function grouped(fields: readonly Field[]): { groups: RoleGroup[]; absent: Field[] } {
-	const held = fields.filter((field) => field.state !== 'absent');
+export function grouped(
+	fields: readonly Field[],
+	editing = false,
+): { groups: RoleGroup[]; absent: Field[] } {
+	// A graph is stated in a person's own words, so it can be where nothing in the tables suggests one.
+	const settable = (field: Field): boolean => editing && field.kind === 'graph';
+	const held = fields.filter((field) => field.state !== 'absent' || settable(field));
 	return {
 		groups: GROUPS.map(([name, paths]) => ({
 			name,
 			fields: held.filter((field) => paths.test(field.path)),
 		})).filter((group) => group.fields.length > 0),
-		absent: fields.filter((field) => field.state === 'absent'),
+		absent: fields.filter((field) => !held.includes(field)),
 	};
 }
 
@@ -45,7 +50,8 @@ const PURPOSE: Readonly<Record<string, string>> = {
 	frames: 'A picture for each row.',
 	diarization: 'Who speaks when.',
 	topics: 'The tree of topics the Tree panel draws.',
-	graph: 'The entities and relationships the Graph panel draws.',
+	graph:
+		'The tables whose rows are the nodes the Graph panel draws, and those that say how they relate.',
 	embeddings: 'The vectors a project compares items by, to pick the least alike.',
 	scores: 'How sure a model was of each row, so a project can ask about the least sure first.',
 };

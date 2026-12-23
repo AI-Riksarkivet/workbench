@@ -399,9 +399,9 @@ test('a diarized 85-minute video in the inspector draws its picture three quarte
 }) => {
 	await page.setViewportSize({ width: 1600, height: 1000 });
 	await signIn(context, person('Ada'));
-	// A knowledge graph declared too, so the dock opens as it does for such a dataset: the player right of the views. The
-	// media is a real film whose header says 85 minutes, as long as the owner's recordings.
-	await asRecording(page, 'video', {}, 30, { diarization: 'turns', graph: 'graph' });
+	// The letters declare a knowledge graph too, so the dock opens as it does for such a dataset: the player right of the
+	// views. The media is a real film whose header says 85 minutes, as long as the owner's recordings.
+	await asRecording(page, 'video', {}, 30, { diarization: 'turns' });
 	await serveFilm(page, 85 * 60);
 	const turns = [
 		{ turn_id: 0n, speaker_label: 'Speaker A', start: 0, end: 2.5 },

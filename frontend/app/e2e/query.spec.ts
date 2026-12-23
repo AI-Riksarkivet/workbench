@@ -9,7 +9,9 @@ import { BIG, FOREVER, NONE } from './mock-query';
 // Read-only SQL over the open dataset's tables, as a panel of its dock (`#lib/dock/panels/QueryPanel.svelte`). The stand-in
 // viewer runs no SQL (`mock-query.ts`); what the door answers and refuses is the viewer's own suite's.
 
-const LETTERS = '/datasets/lake~acme%24letters';
+// Documents and their chunks and no other table, so the tables' list stands unfolded and the first query is about the
+// chunks, as of any dataset it is about the largest table.
+const REELS = '/datasets/lake~acme%24reels';
 const DOOR = /\/api\/datasets\/[^/]+\/query/;
 
 const panel = (page: Page): Locator => page.locator('[data-dock-panel="query"]');
@@ -20,7 +22,7 @@ const button = (page: Page, name: string): Locator =>
 	panel(page).getByRole('button', { name, exact: true });
 
 async function openAlone(page: Page): Promise<void> {
-	await page.goto(`${LETTERS}?panel=query`);
+	await page.goto(`${REELS}?panel=query`);
 	await page.getByRole('button', { name: 'Maximize Query' }).click();
 }
 
@@ -34,7 +36,7 @@ test('the panel opens on a query made of the dataset’s own tables, which Ctrl+
 	context,
 }) => {
 	await signIn(context, person('Ada'));
-	await page.goto(LETTERS);
+	await page.goto(REELS);
 	await rail(page).getByRole('link', { name: 'Query', exact: true }).click();
 	await expect(panel(page)).toBeFocused();
 	await expect(editor(page)).toHaveValue(/^SELECT doc_id, count\(\*\) AS n\nFROM chunks\n/);
@@ -43,7 +45,7 @@ test('the panel opens on a query made of the dataset’s own tables, which Ctrl+
 	await editor(page).press('Control+Enter');
 	const request = await asked;
 	expect(new URL(request.url()).searchParams.getAll('at')).toContainEqual(
-		expect.stringMatching(/^chunks@3@/),
+		expect.stringMatching(/^chunks@2@/),
 	);
 	await expect(answer(page).getByRole('columnheader')).toHaveText([/^Row$/, /doc_id/, /^\s*n$/]);
 	await expect(answer(page).getByRole('row').nth(1)).toHaveText(/1\s*letter-001\s*12/);
@@ -170,7 +172,7 @@ test('the query and its answer stay as the panel is popped out, where it runs as
 	context,
 }) => {
 	await signIn(context, person('Ada'));
-	await page.goto(`${LETTERS}?panel=query`);
+	await page.goto(`${REELS}?panel=query`);
 	await run(page, 'SELECT doc_id, n FROM chunks');
 	await expect(shown(page, 'Query')).toHaveText('1–3 of 3 rows');
 

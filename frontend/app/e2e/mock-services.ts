@@ -403,6 +403,76 @@ const MEMOS = Array.from({ length: 30 }, (_, i) => ({
 	text: `Line ${(i % 10) + 1}: the harbour master writes of salt and grain.`,
 }));
 
+/** The letters' graph, as the viewer reads one its pipeline stamped by the published contract. */
+const LETTERS_GRAPH = {
+	nodes: [
+		{
+			label: 'Entity',
+			table: 'kg_entities',
+			key: 'entity_id',
+			name: 'name',
+			type: 'entity_type',
+			passage: null,
+		},
+		{
+			label: 'Chunk',
+			table: 'kg_chunks',
+			key: 'chunk_id',
+			passage: { document: 'doc_id', text: 'text', title: 'title' },
+		},
+	],
+	relationships: [
+		{
+			type: 'MENTIONS',
+			table: 'kg_mentions',
+			source: 'Entity',
+			target: 'Chunk',
+			source_key: 'source_entity_id',
+			target_key: 'target_chunk_id',
+		},
+		{
+			type: 'RELATIONSHIP',
+			table: 'kg_relationships',
+			source: 'Entity',
+			target: 'Entity',
+			source_key: 'source_entity_id',
+			target_key: 'target_entity_id',
+			description: 'description',
+		},
+	],
+};
+/** The maps' graph: two node types, each numbered from 1, found in the rows of the maps themselves. */
+const MAPS_GRAPH = {
+	nodes: [
+		{ label: 'Place', table: 'places', key: 'no', name: 'called', passage: null },
+		{ label: 'Building', table: 'buildings', key: 'no', name: 'called', passage: null },
+		{
+			label: 'Sheet',
+			table: 'chunks',
+			key: 'chunk_id',
+			passage: { document: 'doc_id', text: 'text', title: 'title' },
+		},
+	],
+	relationships: [
+		{
+			type: 'STANDS_ON',
+			table: 'buildings',
+			source: 'Building',
+			target: 'Place',
+			source_key: 'no',
+			target_key: 'stands_on',
+		},
+		{
+			type: 'DRAWN_ON',
+			table: 'drawn_on',
+			source: 'Place',
+			target: 'Sheet',
+			source_key: 'place',
+			target_key: 'sheet',
+		},
+	],
+};
+
 /** The lakehouse's datasets: the letters (documents, chunks, thumbnails and an atlas), the maps, the notes (none of
  *  them), and the memos (a corpus of texts). */
 const DATASETS = {
@@ -410,6 +480,14 @@ const DATASETS = {
 		tables: {
 			documents: table('documents', DOCS.length, 3, ['doc_id', 'title', 'collection', 'mime']),
 			chunks: table('chunks', CHUNK_ROWS, 3, ['doc_id', 'chunk_id', 'title', 'text']),
+			kg_entities: table('kg_entities', 6, 1, ['entity_id', 'name', 'entity_type']),
+			kg_chunks: table('kg_chunks', 4, 1, ['chunk_id', 'doc_id', 'text', 'title']),
+			kg_mentions: table('kg_mentions', 11, 1, ['source_entity_id', 'target_chunk_id']),
+			kg_relationships: table('kg_relationships', 4, 1, [
+				'source_entity_id',
+				'target_entity_id',
+				'description',
+			]),
 		},
 		capabilities: ['search', 'atlas'],
 		declared: {
@@ -424,7 +502,8 @@ const DATASETS = {
 			atlas: [{ name: 'umap', x: 'x', y: 'y', cluster: 'topic', table: 'chunks' }],
 			search: { row_table: 'chunks', fts: { table: 'chunks', column: 'text' } },
 			sampling: { embeddings: { table: 'chunks', column: 'embedding', model: 'mock-embedder' } },
-			capabilities: { graph: 'kg', topics: 'topics.tree' },
+			capabilities: { topics: 'topics.tree' },
+			graph: LETTERS_GRAPH,
 		},
 	},
 	// A second dataset with an atlas and a graph of its own, so moving between two datasets shows each
@@ -439,6 +518,9 @@ const DATASETS = {
 					{ name: 'text_idx', index_type: 'Inverted', columns: ['text'], positions: false },
 				],
 			},
+			places: table('places', 1, 1, ['no', 'called']),
+			buildings: table('buildings', 1, 1, ['no', 'called', 'stands_on']),
+			drawn_on: table('drawn_on', 3, 1, ['place', 'sheet']),
 		},
 		capabilities: ['search', 'atlas'],
 		declared: {
@@ -447,7 +529,7 @@ const DATASETS = {
 			display: { title: ['title'], body: 'text', metadata: [] },
 			atlas: [{ name: 'umap', x: 'x', y: 'y', cluster: 'topic', table: 'chunks' }],
 			search: { row_table: 'chunks', fts: { table: 'chunks', column: 'text' } },
-			capabilities: { graph: 'kg' },
+			graph: MAPS_GRAPH,
 		},
 	},
 	// A film corpus whose points are chunks with a frame each (`frames`), in two groups far apart, so a camera
@@ -1371,39 +1453,45 @@ function pointsStream(points: Point[], first = 0, sampled?: number[], rows?: num
 // ── the knowledge graph and the topics ──────────────────────────────────────────────────────────
 
 const ENTITIES: Entity[] = [
-	{ id: 'a000000000000001', name: 'The harbour master', type: 'PERSON', mentions: 3, videos: 2 },
-	{ id: 'a000000000000002', name: 'The harbour', type: 'GEO', mentions: 4, videos: 2 },
-	{ id: 'a000000000000003', name: 'The harvest', type: 'EVENT', mentions: 1, videos: 1 },
-	{ id: 'a000000000000004', name: 'The fleet', type: 'ORG', mentions: 2, videos: 1 },
-	{ id: 'a000000000000005', name: 'Soundings', type: 'CONCEPT', mentions: 1, videos: 1 },
+	{
+		id: 'Entity:a000000000000001',
+		name: 'The harbour master',
+		type: 'PERSON',
+		mentions: 3,
+		videos: 2,
+	},
+	{ id: 'Entity:a000000000000002', name: 'The harbour', type: 'GEO', mentions: 4, videos: 2 },
+	{ id: 'Entity:a000000000000003', name: 'The harvest', type: 'EVENT', mentions: 1, videos: 1 },
+	{ id: 'Entity:a000000000000004', name: 'The fleet', type: 'ORG', mentions: 2, videos: 1 },
+	{ id: 'Entity:a000000000000005', name: 'Soundings', type: 'CONCEPT', mentions: 1, videos: 1 },
 	// Related to nothing.
-	{ id: 'a000000000000006', name: 'Winter', type: 'EVENT', mentions: 1, videos: 1 },
+	{ id: 'Entity:a000000000000006', name: 'Winter', type: 'EVENT', mentions: 1, videos: 1 },
 ];
 const EDGES: Edge[] = [
 	{
-		source: 'a000000000000001',
-		target: 'a000000000000002',
+		source: 'Entity:a000000000000001',
+		target: 'Entity:a000000000000002',
 		description: 'works at',
 		type: 'WORKS_AT',
 		weight: 3,
 	},
 	{
-		source: 'a000000000000004',
-		target: 'a000000000000002',
+		source: 'Entity:a000000000000004',
+		target: 'Entity:a000000000000002',
 		description: 'came into',
 		type: 'CAME_INTO',
 		weight: 1,
 	},
 	{
-		source: 'a000000000000005',
-		target: 'a000000000000002',
+		source: 'Entity:a000000000000005',
+		target: 'Entity:a000000000000002',
 		description: 'taken along',
 		type: 'TAKEN_ALONG',
 		weight: 1,
 	},
 	{
-		source: 'a000000000000003',
-		target: 'a000000000000001',
+		source: 'Entity:a000000000000003',
+		target: 'Entity:a000000000000001',
 		description: 'counted by',
 		type: 'COUNTED_BY',
 		weight: 1,
@@ -1411,24 +1499,30 @@ const EDGES: Edge[] = [
 ];
 
 const MAP_ENTITIES: Entity[] = [
-	{ id: 'b000000000000001', name: 'The coast', type: 'GEO', mentions: 2, videos: 1 },
-	{ id: 'b000000000000002', name: 'The lighthouse', type: 'WORK', mentions: 1, videos: 1 },
+	{ id: 'Place:1', name: 'The coast', type: 'Place', mentions: 2, videos: 1 },
+	{ id: 'Building:1', name: 'The lighthouse', type: 'Building', mentions: 1, videos: 1 },
 ];
 const MAP_EDGES: Edge[] = [
 	{
-		source: 'b000000000000002',
-		target: 'b000000000000001',
+		source: 'Building:1',
+		target: 'Place:1',
 		description: 'stands on',
-		type: '',
+		type: 'STANDS_ON',
 		weight: 1,
 	},
 ];
 
+/** The node an id names: its own, or its key alone where one node holds it, as links written before node types did. */
+const nodeNamed = ({ entities }: { entities: Entity[] }, id: string): Entity | undefined => {
+	const held = entities.filter((e) => e.id === id || e.id.slice(e.id.indexOf(':') + 1) === id);
+	return held.length === 1 ? held[0] : undefined;
+};
+
 /** A dataset's knowledge graph. */
-const graphOf = (dataset: string | null): { entities: Entity[]; edges: Edge[] } =>
+const graphOf = (dataset: string | null): { entities: Entity[]; edges: Edge[]; passages: string } =>
 	dataset === 'lake~acme$maps'
-		? { entities: MAP_ENTITIES, edges: MAP_EDGES }
-		: { entities: ENTITIES, edges: EDGES };
+		? { entities: MAP_ENTITIES, edges: MAP_EDGES, passages: 'Sheet' }
+		: { entities: ENTITIES, edges: EDGES, passages: 'Chunk' };
 
 const TOPICS = {
 	name: 'All topics',
@@ -2896,7 +2990,7 @@ serving({
 		if (url.pathname === '/api/graph/subgraph' && req.method === 'GET') {
 			ok(200);
 			const graph = graphOf(dataset);
-			const center = url.searchParams.get('entity_id');
+			const center = nodeNamed(graph, url.searchParams.get('entity_id') ?? '')?.id;
 			const edges = center
 				? graph.edges.filter((e) => e.source === center || e.target === center)
 				: graph.edges;
@@ -2942,14 +3036,15 @@ serving({
 			const cut = 'no row of the dataset holds the words of 2 of the 4 clips';
 			return arrow(rowsAnswer(entity_ids, fault === 'sampled' ? cut : null));
 		}
-		const entity = /^\/api\/graph\/entity\/([0-9a-f]{16})$/.exec(url.pathname);
-		if (entity && req.method === 'GET') {
+		if (url.pathname === '/api/graph/entity' && req.method === 'GET') {
 			const graph = graphOf(dataset);
-			const found = graph.entities.find((e) => e.id === entity[1]);
+			const asked = url.searchParams.get('id') ?? '';
+			const found = nodeNamed(graph, asked);
 			ok(200);
 			const linked = graph.edges.filter((e) => e.source === found?.id || e.target === found?.id);
 			const built = { built: 'true' };
-			// Four parts, as the viewer's entity door answers them; an unknown id has no entity row.
+			const why = { why: `the graph holds no node “${asked}”` };
+			// Four parts, as the viewer's entity door answers them; an unknown id has no entity row, and says why.
 			return arrow(
 				answerBytes(
 					named(
@@ -2972,7 +3067,7 @@ serving({
 									entity_type: CLOSED_TEXT(),
 									mention_count: new Int64(),
 								},
-								metadata: built,
+								metadata: found ? built : { ...built, ...why },
 							},
 						),
 						'entity',
@@ -2981,7 +3076,7 @@ serving({
 						tableOf(
 							found
 								? CHUNKS.slice(0, 2).map(({ doc, chunk_id }) => ({
-										chunk_id: `${doc.doc_id}/${chunk_id}`,
+										chunk_id: `${graph.passages}:${doc.doc_id}/${chunk_id}`,
 										doc_id: doc.doc_id,
 										title: doc.title,
 										start: 12 + chunk_id * 30,

@@ -140,8 +140,8 @@ export function itemsHaveMedia(view: MediaCapabilities): boolean {
  *
  * The reasons are phrased about the dataset ("declares no knowledge graph") rather than the product: an
  * absent entry reads as a feature the workbench lacks, a disabled one says what to declare. The gates read
- * the names the viewer itself reads: `graph` is the capability its graph door looks up, `topics` the one its
- * topics door looks up, and the atlas gates on the declared spaces its atlas door draws.
+ * what the viewer itself reads: the graph the description states and the tables it is read from, `topics` the capability
+ * its topics door looks up, and the atlas gates on the declared spaces its atlas door draws.
  */
 export type DockPanel =
 	| 'results'
@@ -162,6 +162,10 @@ export type PanelGates = Readonly<Record<DockPanel, string | null>>;
 export interface PanelCapabilities {
 	hasCapability(name: string): boolean;
 	atlasSpaces: readonly { table: string }[];
+	/** The graph its description states, null for none, and the tables of it the reader has not opened, each with why
+	 *  where the catalog refused it, null where the dataset holds none of that name. */
+	graph: object | null;
+	absentGraphTables: readonly { table: string; reason: string | null }[];
 	comparesItems: boolean;
 }
 
@@ -242,6 +246,20 @@ export function plainGates(
 	};
 }
 
+/** Why a described dataset has no graph to draw, or null where it has one. */
+export function graphGate(
+	view: Pick<PanelCapabilities, 'graph' | 'absentGraphTables'>,
+): string | null {
+	if (view.graph === null) return 'this dataset declares no knowledge graph';
+	const absent = view.absentGraphTables;
+	const lacking = absent.filter(({ reason }) => reason === null).map(({ table }) => table);
+	const from = [
+		...(lacking.length > 0 ? [`${lacking.join(', ')}, which this dataset does not hold`] : []),
+		...absent.flatMap(({ table, reason }) => (reason === null ? [] : [`${table}: ${reason}`])),
+	];
+	return from.length === 0 ? null : `its knowledge graph is read from ${from.join('; and from ')}`;
+}
+
 /**
  * `view` is the stamped dataset's view, or null while its descriptor is read; `plain` is a dataset shown
  * as a plain table (no descriptor), whose views are the person's to set up from `columns`, the table in
@@ -314,7 +332,7 @@ export function panelGates(
 			: view.atlasSpaces.length === 0
 				? 'this dataset declares no atlas projection'
 				: 'this dataset declares no atlas projection for the table in view',
-		graph: view.hasCapability('graph') ? null : 'this dataset declares no knowledge graph',
+		graph: graphGate(view),
 		// The schema, not whether the hierarchy has been computed: a declared tree that is not built yet
 		// opens, and its panel says none has been written.
 		tree: view.hasCapability('topics') ? null : 'this dataset declares no topic hierarchy',

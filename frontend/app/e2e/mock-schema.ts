@@ -70,6 +70,7 @@ type Declared = {
 		filterable?: readonly string[];
 	}[];
 	capabilities?: Record<string, string>;
+	graph?: Graph | null;
 };
 
 /** A choice of the suggestion door's answer (`workbench.lancekit.suggestion.Choice`). */
@@ -83,6 +84,34 @@ interface Played {
 	name: string | null;
 	columns: Record<string, string[]>;
 	suggested: boolean;
+}
+
+/** The graph a description states (`workbench.lancekit.descriptor.GraphBinding`). */
+type Column = string | null | undefined;
+interface Graph {
+	nodes: {
+		label: string;
+		table: string;
+		key: string;
+		name?: Column;
+		type?: Column;
+		passage?: {
+			document: string;
+			text: string;
+			title?: Column;
+			start?: Column;
+			end?: Column;
+		} | null;
+	}[];
+	relationships: {
+		type: string;
+		table: string;
+		source: string;
+		target: string;
+		source_key: string;
+		target_key: string;
+		kind?: Column;
+	}[];
 }
 
 interface Connection {
@@ -170,8 +199,10 @@ class Layout {
 			link,
 			suggested: this.suggested,
 		};
-		if (!this.connections.some((c) => JSON.stringify(c) === JSON.stringify(found)))
-			this.connections.push(found);
+		// One a pair, whatever roles say it.
+		const pair = (c: Connection): string =>
+			JSON.stringify([c.table, c.columns, c.references, c.referenced_columns]);
+		if (!this.connections.some((c) => pair(c) === pair(found))) this.connections.push(found);
 	}
 
 	keyed(
@@ -186,27 +217,25 @@ class Layout {
 		this.link(table, key, items, key, 'item');
 	}
 
-	graph(entities: string, documents: string | null, docKey: string | null): void {
-		const prefix = entities.endsWith('entities') ? entities.slice(0, -'entities'.length) : entities;
-		const [clips, mentions, relationships] = ['chunks', 'mentions', 'relationships'].map(
-			(suffix) => `${prefix}${suffix}`,
-		);
-		this.play(entities, 'entities', {
-			key: ['entity_id'],
-			name: ['name'],
-			type: ['entity_type'],
-		});
-		this.play(clips, 'clips', { key: ['chunk_id'], document_key: ['doc_id'], text: ['text'] });
-		this.play(mentions, 'mentions', { entity: ['source_entity_id'], clip: ['target_chunk_id'] });
-		this.play(relationships, 'relationships', {
-			source: ['source_entity_id'],
-			target: ['target_entity_id'],
-		});
-		this.link(relationships, ['source_entity_id'], entities, ['entity_id'], 'graph');
-		this.link(relationships, ['target_entity_id'], entities, ['entity_id'], 'graph');
-		this.link(mentions, ['source_entity_id'], entities, ['entity_id'], 'graph');
-		this.link(mentions, ['target_chunk_id'], clips, ['chunk_id'], 'graph');
-		if (docKey) this.link(clips, ['doc_id'], documents, [docKey], 'document');
+	graph({ nodes, relationships }: Graph, documents: string | null, docKey: string | null): void {
+		for (const { table, label, key, name, type, passage } of nodes) {
+			if (!passage) {
+				this.play(table, 'entities', { key: [key], name: [name], type: [type] }, label);
+				continue;
+			}
+			const { document, text, title, start, end } = passage;
+			const columns = { key: [key], document_key: [document], text: [text], title: [title] };
+			this.play(table, 'clips', { ...columns, start: [start], end: [end] }, label);
+			if (docKey) this.link(table, [document], documents, [docKey], 'document');
+		}
+		for (const r of relationships) {
+			const [from, to] = [r.source, r.target].map((l) => nodes.find((n) => n.label === l));
+			const located = Boolean(from?.passage) !== Boolean(to?.passage);
+			const ends = { source: [r.source_key], target: [r.target_key], type: [r.kind] };
+			this.play(r.table, located ? 'mentions' : 'relationships', ends, r.type);
+			if (from) this.link(r.table, [r.source_key], from.table, [from.key], 'graph');
+			if (to) this.link(r.table, [r.target_key], to.table, [to.key], 'graph');
+		}
 	}
 }
 
@@ -270,7 +299,7 @@ function declaredLayout(declared: Declared, layout: Layout): void {
 		const [table, column] = split(capabilities.topics);
 		layout.play(table, 'topics', { hierarchy: [column], layers: ['layers'], count: ['n_chunks'] });
 	}
-	if (capabilities.graph) layout.graph(capabilities.graph, documents, document ? docKey : null);
+	if (declared.graph) layout.graph(declared.graph, documents, document ? docKey : null);
 }
 
 /** A choice's value where one candidate fits it or a table states it. */
@@ -326,6 +355,8 @@ function suggestedLayout(suggestion: Json, layout: Layout): void {
 		const [table, column] = split(embeddings);
 		layout.keyed(table, 'embeddings', { vector: [column] }, key, items);
 	}
+	const graph = one(suggestion.graph) as Graph | null;
+	if (graph) layout.graph(graph, documents, docKey);
 }
 
 /** The one rule the real suggestion fills a plain dataset's items by, where the mock answers no suggestion of it: the

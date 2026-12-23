@@ -89,8 +89,11 @@ export async function groupsAsDrawn(page: Page, panel: string): Promise<string[]
 	return boxes.sort((a, b) => (Math.abs(a.y - b.y) > 4 ? a.y - b.y : a.x - b.x)).map((g) => g.name);
 }
 
-/** Every group's tabs, the groups as the dock lays them out: left to right, then top to bottom. */
-export function dockGroups(page: Page): Promise<string[][]> {
+/** Every group's tabs, the groups as the dock lays them out: left to right, then top to bottom. Read once a dock is
+ *  drawn: a page just loaded holds no tokens and leaves for the issuer and back first, and a reading made meanwhile is
+ *  lost with the document it was made in ("Execution context was destroyed"). */
+export async function dockGroups(page: Page): Promise<string[][]> {
+	await page.locator('[role="tablist"]').first().waitFor({ state: 'attached' });
 	return page.evaluate(() =>
 		[...document.querySelectorAll('[role="tablist"]')]
 			.map((list) => ({

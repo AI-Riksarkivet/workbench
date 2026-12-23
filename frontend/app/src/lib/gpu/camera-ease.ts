@@ -69,10 +69,16 @@ export function eased(node: Node, step: (t: number) => void): () => void {
 /** Eases one canvas's camera: `go` starts, a later `go` or `stop` ends the one before it. */
 export class CameraEase {
 	#frame: (() => void) | null = null;
+	#to: Camera | null = null;
 
 	/** Whether the camera is on its way. */
 	get running(): boolean {
 		return this.#frame !== null;
+	}
+
+	/** Where the camera is on its way to; null at rest. */
+	get target(): Camera | null {
+		return this.#frame === null ? null : this.#to;
 	}
 
 	/** Take the camera from `from` to `to`, telling `set` each step, the last exactly `to`; at once where `node`'s
@@ -81,6 +87,7 @@ export class CameraEase {
 		this.stop();
 		const view = ownWindow(node);
 		if (view.matchMedia('(prefers-reduced-motion: reduce)').matches) return set(to);
+		this.#to = to;
 		const started = view.performance.now();
 		const step = (): void => {
 			const t = (view.performance.now() - started) / EASE_MS;

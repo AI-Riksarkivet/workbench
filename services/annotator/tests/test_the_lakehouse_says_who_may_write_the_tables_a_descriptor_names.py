@@ -16,6 +16,7 @@ from pathlib import Path
 import httpx
 import lance
 import lance.namespace
+import pyarrow as pa
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -29,6 +30,7 @@ from annotator.api.v1.endpoints.descriptors import require_write
 from annotator.core.config import AnnotatorSettings, get_annotator_settings
 from annotator.state.store import AnnotatorStore
 from tests.films import write_films
+from tests.media_catalog import write_table
 from tests.postgres import StateDatabase
 from tests.rask_doors import lakehouse_router
 from workbench.exceptions import ForbiddenError, ServiceUnavailableError, register_handlers
@@ -38,7 +40,9 @@ from workbench.governed.principal import Principal
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit import registry
 from workbench.lancekit.confined import as_request
-from workbench.media.state import AppState
+from workbench.lancekit.descriptor import DeclaredBy, GraphBinding
+from workbench.media.state import AppState, dataset_handle
+from workbench.media.suggestions import descriptor_suggestion
 from workbench.sources import RaskSource
 
 
@@ -122,6 +126,10 @@ class _Door:
 
     def __init__(self, client: TestClient, who: list[LakehouseCaller], views: dict[str, _Hiding]) -> None:
         self.client, self._who, self.views = client, who, views
+
+    @property
+    def is_rex(self) -> bool:
+        return self._who[0].subject == "dex~rex"
 
     def as_(self, subject: str) -> TestClient:
         self._who[0] = LakehouseCaller(subject=subject, token=lambda: f"{subject}-own-token", admitted=frozenset({"lake"}))
@@ -225,6 +233,44 @@ def test_a_record_naming_a_table_hidden_from_a_caller_is_none_of_theirs_and_its_
     assert [(r.status_code, r.content) for r in rex_after] == [(r.status_code, r.content) for r in rex_before]
     assert (rex_put.status_code, still) == (409, set_.json()["revision"])
     assert cleared.status_code == 200, cleared.text
+
+
+def test_a_record_whose_graph_alone_names_a_table_hidden_from_a_reader_is_theirs_without_its_graph(lakehouse_door: _Door, tmp_path: Path) -> None:
+    """The lakehouse does not list rex the table olga's graph is read from. He reads the dataset by her description, with no
+    graph, and no answer of the workbench's names that table; he may write every table he sees, and still neither changes
+    nor clears what names one he does not. Once it is hidden from olga too, she may clear her own and change it no more."""
+    dataset = "lake~acme$films"
+    answers = {"search": "chunks", "search.key_fields": ["doc_id", "chunk_id"], "search.title": ["namn"], "scores": None}
+    ends = {"source": "Film", "target": "Film", "source_key": "doc_id", "target_key": "cited"}
+    graph = {"nodes": [{"label": "Film", "table": "documents", "key": "doc_id"}], "relationships": [{"type": "CITES", "table": "citations", **ends}]}
+    write_table(tmp_path, ["acme", "films", "citations"], pa.table({"doc_id": ["d1"], "cited": ["d2"]}))
+    rex = LakehouseCaller(subject="dex~rex", token=lambda: "rexs-own-token", admitted=frozenset({"lake"}))
+    lakehouse_door.views[rex.subject].hidden = {"citations"}
+    with lakehouse_router(assert_all_called=False) as lakehouse:
+        lakehouse.post(DOOR, params={"delimiter": "$"}).mock(side_effect=_lets_write(lambda _, table: table != "citations" or not lakehouse_door.is_rex))
+        set_ = lakehouse_door.as_(PERSON.subject).put(f"/descriptors/{dataset}", json={"answers": {**answers, "graph": graph}})
+        door = lakehouse_door.as_(rex.subject)
+        standing = door.get(f"/descriptors/{dataset}")
+        changed = door.put(f"/descriptors/{dataset}", json={"answers": answers})
+        cleared = door.delete(f"/descriptors/{dataset}")
+        read = dataset_handle(lakehouse_door.client.app.state.resources, dataset, rex)
+        lakehouse_door.views[PERSON.subject].hidden = {"citations"}
+        olga = lakehouse_door.as_(PERSON.subject)
+        hers, clears = olga.get(f"/descriptors/{dataset}").json(), olga.delete(f"/descriptors/{dataset}")
+
+    assert set_.status_code == 200, set_.text
+    may_not = "only someone who may read and write every table it names may change it"
+    told = standing.json()
+    assert told["record"] is not None, "her record is none of his"
+    assert (told["record"]["answers"], told["may_set"], told["refusal"], told["may_clear"]) == (answers, False, may_not, False)
+    assert (changed.status_code, cleared.status_code, cleared.json()["detail"]) == (409, 403, may_not)
+    declared = read.descriptor.declared
+    assert declared is not None
+    assert (read.descriptor.declared_by, declared.display.title, declared.graph) == (DeclaredBy.PERSON, ["namn"], None)
+    said = [standing.text, changed.text, cleared.text, read.descriptor.model_dump_json(), descriptor_suggestion(read).model_dump_json()]
+    assert [text for text in said if "citations" in text or "CITES" in text] == []
+    whole = GraphBinding.model_validate(graph).model_dump()
+    assert (hers["record"]["answers"]["graph"], hers["may_set"], hers["may_clear"], clears.status_code) == (whole, False, True, 200)
 
 
 def test_a_reader_who_may_write_nothing_is_answered_alike_whether_or_not_a_record_hidden_from_them_stands(lakehouse_door: _Door) -> None:

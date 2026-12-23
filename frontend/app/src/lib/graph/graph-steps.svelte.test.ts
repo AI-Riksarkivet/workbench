@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { FoundPaths, GraphPart, Grown } from '#lib/api/graph.api.ts';
-import { GraphSteps, type GraphReads } from './graph-steps.svelte.ts';
+import { GraphSteps, NO_GRAPH, type GraphReads } from './graph-steps.svelte.ts';
 
 const partOf = (
 	ids: readonly string[],
@@ -130,5 +130,23 @@ describe('the steps on a graph drawn', () => {
 		expect(steps.has('z')).toBe(false);
 		steps.undo();
 		expect(steps.route).toEqual(['a', 'z']);
+	});
+
+	it('hold the types of the nodes in the order they were met, whatever is drawn after', async () => {
+		const typed = (part: GraphPart, type: string[]): GraphPart => ({
+			...part,
+			nodes: { ...part.nodes, type },
+		});
+		const steps = opened({
+			neighbours: async () => ({ ...grown, part: typed(grown.part, ['Lots', 'Bark']) }),
+		});
+		// Those the description states come first, though none is drawn, and stay as the first graph is laid out.
+		steps.open(NO_GRAPH, ['Skepp']);
+		steps.lay(typed(base, ['Ort', 'Styrman', 'Styrman']));
+		await steps.toggle('c');
+		steps.undo();
+		steps.lay(typed(partOf(['x', 'y'], []), ['Ahl', 'Bark']));
+
+		expect(steps.types).toEqual(['Skepp', 'Styrman', 'Ort', 'Bark', 'Lots', 'Ahl']);
 	});
 });

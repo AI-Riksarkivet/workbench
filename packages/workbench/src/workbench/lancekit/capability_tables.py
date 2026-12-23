@@ -30,35 +30,6 @@ TOPIC_CHUNKS: Final = "n_chunks"
 TOPIC_HIERARCHY: Final = "hierarchy"
 TOPIC_COLUMNS: Final[dict[str, ValueKind]] = {TOPIC_LAYERS: "integer", TOPIC_CHUNKS: "integer"}
 
-#: The ``graph`` capability names a knowledge graph's entities table, ``<prefix>entities``; its chunks, mentions and
-#: relationships are the tables of the same prefix.
-GRAPH_ENTITIES_SUFFIX: Final = "entities"
-GRAPH_CHUNKS_SUFFIX: Final = "chunks"
-GRAPH_MENTIONS_SUFFIX: Final = "mentions"
-GRAPH_RELATIONSHIPS_SUFFIX: Final = "relationships"
-ENTITY_ID: Final = "entity_id"
-ENTITY_NAME: Final = "name"
-ENTITY_TYPE: Final = "entity_type"
-ENTITY_MENTIONS: Final = "mention_count"
-CHUNK_ID: Final = "chunk_id"
-CHUNK_DOC: Final = "doc_id"
-CHUNK_START: Final = "start_s"
-CHUNK_END: Final = "end_s"
-CHUNK_TEXT: Final = "text"
-MENTION_SOURCE: Final = "source_entity_id"
-MENTION_TARGET: Final = "target_chunk_id"
-RELATIONSHIP_SOURCE: Final = "source_entity_id"
-RELATIONSHIP_TARGET: Final = "target_entity_id"
-RELATIONSHIP_DESCRIPTION: Final = "description"
-#: A relationship's kind (``WORKS_AT``), read where the relationships table holds it; no writer must.
-RELATIONSHIP_TYPE: Final = "relationship_type"
-GRAPH_TABLES: Final[dict[str, dict[str, ValueKind]]] = {
-    GRAPH_ENTITIES_SUFFIX: {ENTITY_ID: "text", ENTITY_NAME: "text", ENTITY_TYPE: "text", ENTITY_MENTIONS: "integer"},
-    GRAPH_CHUNKS_SUFFIX: {CHUNK_ID: "text", CHUNK_DOC: "key", CHUNK_START: "number", CHUNK_END: "number", CHUNK_TEXT: "text"},
-    GRAPH_MENTIONS_SUFFIX: {MENTION_SOURCE: "text", MENTION_TARGET: "text"},
-    GRAPH_RELATIONSHIPS_SUFFIX: {RELATIONSHIP_SOURCE: "text", RELATIONSHIP_TARGET: "text", RELATIONSHIP_DESCRIPTION: "text"},
-}
-
 #: The one search filter that names no column: a topic's name, matched against every topic layer of the row table
 #: (``topic_l0`` … ``topic_lN``, broadest first).
 TOPIC_FILTER: Final = "topic"

@@ -100,7 +100,7 @@ class Explore {
 	 *  (`what` names it: an entity, a path's two ends, an expansion's), by how many rows its entities are mentioned in. The rows
 	 *  listed are its first {@link MAP_ROWS_MAX}, the most the viewer answers for one selection. */
 	mapSelection = $state<Selection | null>(null);
-	#select: () => Promise<Selected> = async () => ({ rowids: [], cut: null });
+	#select: () => Promise<Selected | null> = async () => ({ rowids: [], cut: null });
 	/** The row a link opened, opened again once the search the link names has answered (`seq`, the search
 	 *  it waits for): the search's own hit for it where it is among them (with its text and score), else
 	 *  `fallback`, built from its key. Any later search or browse supersedes it. */
@@ -297,10 +297,11 @@ class Explore {
 		return this.showSelection({ of: 'atlas', points }, async () => ({ rowids, cut: null }));
 	}
 
-	/** Show a selection's rows as the results: `select` answers their row ids, asked again when the reader tries again. */
+	/** Show a selection's rows as the results: `select` answers their row ids, asked again when the reader tries again; or
+	 *  null where there is no such thing to select, and what was shown before is shown again. */
 	async showSelection(
 		selection: { of: 'atlas'; points: number } | { of: 'graph'; what: string },
-		select: () => Promise<Selected>,
+		select: () => Promise<Selected | null>,
 	): Promise<void> {
 		const seq = this.#next();
 		this.mapSelection = { points: 0, what: '', cut: null, ...selection };
@@ -313,13 +314,18 @@ class Explore {
 		this.error = null;
 		this.failure = null;
 		try {
-			let found: Selected = { rowids: [], cut: null };
-			const { value: rows, ms } = await timed(async () => {
-				found = await select();
-				const { rowids } = found;
-				return rowids.length === 0 ? Rows.empty() : atlasRows(rowids.slice(0, MAP_ROWS_MAX));
+			const {
+				value: { found, rows },
+				ms,
+			} = await timed(async () => {
+				const found = await select();
+				const rowids = found?.rowids ?? [];
+				const rows =
+					rowids.length === 0 ? Rows.empty() : await atlasRows(rowids.slice(0, MAP_ROWS_MAX));
+				return { found, rows };
 			});
 			if (seq !== this.#seq) return;
+			if (found === null) return this.dismissMapSelection();
 			if (selection.of === 'graph')
 				this.mapSelection = {
 					points: found.rowids.length,

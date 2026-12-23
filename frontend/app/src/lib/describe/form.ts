@@ -6,7 +6,7 @@
  *
  * The answers are kept as the annotator's door reads them (`workbench.lancekit.declaring`): keyed by the choice's path,
  * a path left out keeps what the suggestion filled in, and null leaves an optional role out. Choosing another document
- * table, row table, score column or graph swaps in that candidate's own dependent roles, so the answers given to the
+ * table, row table or score column swaps in that candidate's own dependent roles, so the answers given to the
  * roles of the one left behind are dropped (the door refuses an answer to a role of an option nobody chose). What is
  * required is what the door refuses without: the row table, its key, the model behind a chosen score column or the
  * vectors rows are compared by, and a title (the row's or the document's) where a column could be one. What else the
@@ -25,13 +25,14 @@ import type {
 	AnswerValue,
 	ChoiceState,
 	DocumentOption,
-	GraphOption,
 	MetadataField,
 	Reason,
 	ScoreOption,
 	SearchOption,
 	Suggestion,
 } from '#lib/api/descriptors.api.ts';
+import type { GraphDecl } from '@workbench/explorer-api/descriptor';
+import { unfinished } from './graph-form.ts';
 
 /** Each rule a suggestion names, as the sentence the form shows beside the choice it gave. */
 const REASON_TEXT: Readonly<Record<Reason, string>> = {
@@ -67,8 +68,8 @@ const REASON_TEXT: Readonly<Record<Reason, string>> = {
 	'topic-tree-columns': 'A JSON column beside a topic tree’s layer and chunk counts.',
 	'graph-tables':
 		'An entities, chunks, mentions and relationships table of one prefix, each with the columns the graph reads.',
-	'graph-chunk-columns':
-		'The graph’s chunk table’s own text columns, beside the ones the graph reads: no table says which one names a clip.',
+	'keys-named':
+		'Tables with a key of their own, and columns of other tables named after those keys. Whether they make a graph is yours to say.',
 	'embedding-functions-hint': 'LanceDB’s embedding functions name it.',
 	'vector-columns': 'The vector columns.',
 	'only-a-person-knows': 'No table says which model made it: only you or its writer know.',
@@ -155,6 +156,15 @@ export type Field =
 			required: boolean;
 			/** Why a required model is asked for, while it is not named. */
 			note: string | null;
+	  })
+	| (Base & {
+			kind: 'graph';
+			/** The graph as stated or filled in, or null for none. */
+			value: GraphDecl | null;
+			/** What the tables suggest, to start from. */
+			options: GraphDecl[];
+			/** The value the suggestion filled in names a table the reader may not write: the save leaves it out. */
+			forcedOut: boolean;
 	  })
 	| (Base & { kind: 'fact'; text: string; by: 'lance' | 'descriptor' | null });
 
@@ -258,12 +268,6 @@ const searchKey: Keyed<SearchOption> = {
 	table: (s) => s.row_table,
 	places: (s) => [{ table: s.row_table, column: null }],
 };
-const graphKey: Keyed<GraphOption> = {
-	key: (g) => g.entities,
-	label: (g) => g.entities,
-	table: (g) => g.entities,
-	places: (g) => [{ table: g.entities, column: null }],
-};
 const scoreKey: Keyed<ScoreOption> = {
 	key: (s) => `${s.table}.${s.column}`,
 	label: (s) => `${s.table}.${s.column}`,
@@ -366,6 +370,43 @@ const fieldName = (value: string | MetadataField): string =>
 
 /** Whether a field's columns are shown with a label each: the details beside a row or a document. */
 const labelled = (path: string): boolean => path.endsWith('.metadata');
+
+/** The tables a graph is read from, each once. */
+const graphTables = ({ nodes, relationships }: GraphDecl): string[] => [
+	...new Set([...nodes, ...relationships].map(({ table }) => table)),
+];
+
+/** The graph as a field: stated whole, for the tables suggest one at most and never all there is to say of it, so it can
+ *  be stated where they suggest none. */
+function graphField(choice: AnyChoice<GraphDecl>, answers: Answers, writable: Writable): Field {
+	const path = 'graph';
+	const may = (graph: GraphDecl): boolean =>
+		graphTables(graph).every((table) => mayWrite(writable, table));
+	const answered = answers[path];
+	const forcedOut = !(path in answers) && choice.value !== null && !may(choice.value);
+	const value =
+		path in answers
+			? typeof answered === 'object' && answered !== null && !Array.isArray(answered)
+				? answered
+				: null
+			: forcedOut
+				? null
+				: choice.value;
+	return {
+		path,
+		title: 'Knowledge graph',
+		state: choice.state,
+		kind: 'graph',
+		value,
+		options: [...(choice.value === null ? [] : [choice.value]), ...choice.candidates]
+			.filter(may)
+			.filter((g, i, all) => all.findIndex((o) => JSON.stringify(o) === JSON.stringify(g)) === i),
+		forcedOut,
+		places: value === null ? [] : graphTables(value).map((table) => ({ table, column: null })),
+		pending: pendingAt(path, choice, answers) && !forcedOut,
+		reason: reasonOf(choice.reason),
+	};
+}
 
 /** A choice of columns as a field: read-only where stated or absent, else ticked among its candidates. */
 function many(
@@ -552,20 +593,8 @@ function fields(suggestion: Suggestion, answers: Answers, writable: Writable): F
 		one('frames', 'Frames', suggestion.frames, columnKey, answers, writable),
 		one('diarization', 'Speaker turns', suggestion.diarization, tableKey, answers, writable),
 		one('topics', 'Topic tree', suggestion.topics, columnKey, answers, writable),
-		one('graph', 'Knowledge graph', suggestion.graph, graphKey, answers, writable),
+		graphField(suggestion.graph, answers, writable),
 	);
-	const graph = chosen('graph', suggestion.graph, graphKey, answers, writable);
-	if (graph !== null)
-		out.push(
-			one(
-				'graph.clip_title',
-				'A clip’s title in the graph',
-				graph.clip_title,
-				inTable(`${graph.entities.replace(/entities$/, '')}chunks`),
-				answers,
-				writable,
-			),
-		);
 	const embeddings = chosen('embeddings', suggestion.embeddings, columnKey, answers, writable);
 	out.push(
 		one('embeddings', 'Compared vectors', suggestion.embeddings, columnKey, answers, writable),
@@ -627,7 +656,8 @@ const EMBEDDINGS_NEED_A_MODEL =
 function lacking(field: Field): boolean {
 	// The row table is the one role a descriptor cannot do without: nothing in the tables fitting it cannot be saved.
 	if (field.kind === 'fact') return field.path === 'search' && field.state === 'absent';
-	if (!field.required) return false;
+	// What of a graph is still to be said is named part by part (`unfinished`).
+	if (field.kind === 'graph' || !field.required) return false;
 	if (field.kind === 'one') return field.value === null || field.value === LEAVE_OUT;
 	if (field.kind === 'many') return field.value.length === 0;
 	return field.value.trim() === '';
@@ -670,6 +700,11 @@ export function describeForm(
 		missing: [
 			...all.filter(lacking).map(({ path, title }) => ({ path, title })),
 			...(title === null ? [] : [title]),
+			...all.flatMap((f) =>
+				f.kind === 'graph' && f.value !== null
+					? unfinished(f.value).map((what) => ({ path: f.path, title: what }))
+					: [],
+			),
 		],
 		blocked,
 	};
@@ -682,7 +717,7 @@ function chosenKind(document: DocumentOption, answers: Answers): string | null {
 }
 
 /** The choices whose answer swaps in another candidate's dependent roles. */
-const SWAPS = ['document', 'search', 'scores', 'graph'];
+const SWAPS = ['document', 'search', 'scores'];
 
 /** The answers with `path` answered `value`; choosing another candidate drops what its dependent roles were answered. */
 export function answer(answers: Answers, path: string, value: AnswerValue): Answers {
@@ -732,7 +767,9 @@ export function requestBody(
 	const open = new Set(all.filter((f) => f.kind !== 'fact').map((f) => f.path));
 	const body: Answers = {};
 	// What names a table the reader may not write is left out on the wire, as the form shows it.
-	for (const f of all) if (f.kind === 'one' && f.forcedOut && !f.required) body[f.path] = null;
+	for (const f of all)
+		if ((f.kind === 'one' && f.forcedOut && !f.required) || (f.kind === 'graph' && f.forcedOut))
+			body[f.path] = null;
 	for (const a of suggestion.atlas)
 		if (!mayWrite(writable, a.table)) body[`atlas.${a.name}`] = null;
 	for (const [path, value] of Object.entries(answers)) {
@@ -774,6 +811,7 @@ export function offersAt(form: DescribeForm, table: string, column: string | nul
 /** The answers with `field`'s suggestion confirmed: what it filled in, now the person's own answer. */
 export function confirmed(answers: Answers, field: Field): Answers {
 	if (field.kind === 'many') return answer(answers, field.path, columnsAnswer(field, field.value));
+	if (field.kind === 'graph') return answer(answers, field.path, field.value);
 	if (field.kind !== 'one' || field.value === null) return answers;
 	return answer(answers, field.path, optionAnswer(field, field.value));
 }

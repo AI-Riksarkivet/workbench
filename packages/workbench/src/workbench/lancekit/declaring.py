@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from http import HTTPStatus
-from typing import Any, Final
+from typing import Final
 
 from pydantic import TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
@@ -33,6 +33,7 @@ from workbench.lancekit.descriptor import (
     Display,
     DocumentBinding,
     EmbeddingBinding,
+    GraphBinding,
     Identity,
     MetadataField,
     SamplingBinding,
@@ -48,7 +49,7 @@ from workbench.lancekit.suggestion import Answers, AnswerValue, Choice, ChoiceSt
 #: atlas (``atlas.<name>``, which only null answers: it leaves that atlas out, as a person who may not write its table must). A
 #: document is answered by ``<table>.<blob column>``, the row table by its name, the full-text index by its column, a span
 #: by ``[start, end]``, the frames, the topic tree, the embeddings and a score column by ``<table>.<column>``, the speaker
-#: turns by their table, the graph by its entities table, and the alignments and the graph's clip title by their column.
+#: turns by their table, the alignments by their column, and the graph by what it is: its node types and relationships.
 CHOICES: Final = frozenset(
     {
         "document",
@@ -74,7 +75,6 @@ CHOICES: Final = frozenset(
         "diarization",
         "topics",
         "graph",
-        "graph.clip_title",
         "embeddings",
         "scores",
         "scores.model",
@@ -155,6 +155,18 @@ def _model(path: str, choice: Choice[str], answers: Answers) -> str | None:
     return answer.strip() if isinstance(answer, str) else None
 
 
+def _graph(choice: Choice[GraphBinding], answers: Answers) -> GraphBinding | None:
+    """The graph: the person's own words, as the tables offer candidates and never all there is to say of them.
+    `workbench.lancekit.descriptor.validate_descriptor` judges what it names."""
+    if "graph" not in answers:
+        return choice.value
+    _unanswerable("graph", choice)
+    answer = answers["graph"]
+    if answer is not None and not isinstance(answer, GraphBinding):
+        raise AnswerRefused("graph", "states its node types and the relationships between them")
+    return answer
+
+
 def _joined[T](first: list[T], then: list[T], key: Callable[[T], str]) -> list[T]:
     """``first`` and then what ``then`` adds to it, each key once."""
     seen: set[str] = set()
@@ -197,20 +209,14 @@ def _require_title(row_title: ListChoice[str], document_title: ListChoice[str] |
 
 
 #: The capabilities a choice names; any other a stamp declares is kept as it is.
-_CAPABILITIES: Final = frozenset({"frames", "alignments", "diarization", "topics", "graph"})
-
-
-def _presets(declared: Declared) -> dict[str, Any]:
-    """The graph's presets, which ride beside the typed roles: the column a clip is titled by among them."""
-    presets = (declared.model_extra or {}).get("graph_presets")
-    return dict(presets) if isinstance(presets, dict) else {}
+_CAPABILITIES: Final = frozenset({"frames", "alignments", "diarization", "topics"})
 
 
 def _kept_of(base: Declared, declared: Declared) -> Declared:
     """``declared`` with what ``base``, the stamp it overrides, declares and no choice covers: the pattern of a document
     key kept; the default search's name, and, while its table is still the items, its vector bindings and reranking; the
-    further searches; an atlas's colour channels; a capability the workbench offers no choice of; the graph's other
-    presets while the graph is the same; and whatever else its writer put beside the roles."""
+    further searches; an atlas's colour channels; a capability the workbench offers no choice of; and whatever else its
+    writer put beside the roles."""
     identity = declared.identity
     if identity.doc_key == base.identity.doc_key:
         identity = identity.model_copy(update={"doc_key_pattern": base.identity.doc_key_pattern})
@@ -222,14 +228,9 @@ def _kept_of(base: Declared, declared: Declared) -> Declared:
     elif default is not None:
         first = first.model_copy(update={"name": default.name})
     channels = {a.name: a.channels for a in base.atlas}
-    extra = {name: value for name, value in (base.model_extra or {}).items() if name != "graph_presets"}
-    presets = _presets(declared)
-    if declared.capabilities.get("graph") and declared.capabilities.get("graph") == base.capabilities.get("graph"):
-        presets = {**{k: v for k, v in _presets(base).items() if k != "clip_title_column"}, **presets}
     return declared.model_copy(
         update={
-            **extra,
-            **({"graph_presets": presets} if presets else {}),
+            **(base.model_extra or {}),
             "identity": identity,
             "searches": [first, *(s for s in base.searches[1:] if s is not same)],
             "atlas": [a.model_copy(update={"channels": channels.get(a.name, [])}) for a in declared.atlas],
@@ -267,8 +268,7 @@ def _roles(declared: Declared) -> dict[str, object]:
         "frames": capabilities.get("frames"),
         "diarization": capabilities.get("diarization"),
         "topics": capabilities.get("topics"),
-        "graph": capabilities.get("graph"),
-        "graph.clip_title": _presets(declared).get("clip_title_column"),
+        "graph": declared.graph,
         "atlas": declared.atlas,
         "embeddings": None if embeddings is None else (embeddings.table, embeddings.column),
         "embeddings.model": embeddings and embeddings.model,
@@ -279,10 +279,10 @@ def _roles(declared: Declared) -> dict[str, object]:
 
 def differing(one: Declared, other: Declared) -> list[str]:
     """The roles ``one`` and ``other`` give differently, by their paths. A role that brings others of its own (another
-    document table, another graph) is named alone: what hangs from it differs with it."""
+    document table) is named alone: what hangs from it differs with it."""
     a, b = _roles(one), _roles(other)
     paths = [path for path in a if a[path] != b[path]]
-    swapped = {path for path in paths if path in {"document", "graph", "embeddings", "scores"}}
+    swapped = {path for path in paths if path in {"document", "embeddings", "scores"}}
     return [path for path in paths if path.partition(".")[0] not in swapped or path in swapped]
 
 
@@ -348,17 +348,12 @@ def declare(suggestion: DescriptorSuggestion, answers: Answers, base: Declared |
         if embeddings is None
         else EmbeddingBinding(table=embeddings.partition(".")[0], column=embeddings.partition(".")[2], model=embedding_model),
     )
-    graph = _one("graph", suggestion.graph, answers, lambda g: g.entities)
-    if graph is None:
-        _left_out(answers, "graph", "no knowledge graph is chosen")
-    clip_title = _one("graph.clip_title", graph.clip_title, answers, str) if graph is not None else None
     alignments = _one("search.alignments", search.alignments, answers, str)
     capabilities = {
         "frames": _one("frames", suggestion.frames, answers, str),
         "alignments": None if alignments is None else f"{search.row_table}.{alignments}",
         "diarization": _one("diarization", suggestion.diarization, answers, str),
         "topics": _one("topics", suggestion.topics, answers, str),
-        "graph": None if graph is None else graph.entities,
     }
     title = _joined(_columns("search.title", search.title, answers), document_title, str)
     if not title:
@@ -377,8 +372,6 @@ def declare(suggestion: DescriptorSuggestion, answers: Answers, base: Declared |
         atlas=[AtlasSpace(name=a.name, table=a.table, x=a.x, y=a.y, cluster=a.cluster) for path, a in atlases.items() if path not in answers],
         sampling=sampling if sampling.scores or sampling.embeddings else None,
         capabilities={name: target for name, target in capabilities.items() if target},
+        graph=_graph(suggestion.graph, answers),
     )
-    # The column a graph's clip is titled by is read from the descriptor's `graph_presets`, beside its typed roles.
-    if clip_title:
-        declared = declared.model_copy(update={"graph_presets": {"clip_title_column": clip_title}})
     return declared if base is None else _kept_of(base, declared)

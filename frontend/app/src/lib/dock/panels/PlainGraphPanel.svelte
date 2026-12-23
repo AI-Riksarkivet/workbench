@@ -26,6 +26,7 @@
 	import GraphCanvas from '#lib/graph/GraphCanvas.svelte';
 	import GraphHistory from '#lib/graph/GraphHistory.svelte';
 	import GraphPaths from '#lib/graph/GraphPaths.svelte';
+	import { typeCounts } from '#lib/graph/type-icons.ts';
 	import { plainSteps } from '#lib/plain/graph-steps.svelte.ts';
 	import GraphLegend from '#lib/graph/GraphLegend.svelte';
 	import { relationName } from '#lib/graph/graph-look.ts';
@@ -96,9 +97,7 @@
 	/** The groups, most common first, each with its hue. */
 	const groups = $derived.by(() => {
 		if (!graph) return [];
-		const counts: Record<string, number> = {};
-		for (const type of drawn.nodes.type) counts[type] = (counts[type] ?? 0) + 1;
-		const ranked = Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+		const ranked = typeCounts(drawn.nodes.type);
 		const palette = buildHuePalette(Math.max(1, ranked.length), appearance.dark);
 		return ranked.map(([name, count], i) => ({ name, count, rgb: palette[i]! }));
 	});
@@ -185,7 +184,7 @@
 	}
 
 	function follow(index: number): void {
-		steps.followed = index;
+		steps.follow(index);
 		const { route } = steps;
 		if (route) listRows(route, `${steps.nameOf(route[0]!)} to ${steps.nameOf(route.at(-1)!)}`);
 	}

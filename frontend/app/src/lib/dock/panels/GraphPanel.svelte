@@ -31,7 +31,8 @@
 	import GraphLegend from '#lib/graph/GraphLegend.svelte';
 	import GraphBreadcrumb from '#lib/graph/graph-breadcrumb.svelte';
 	import { relationName } from '#lib/graph/graph-look.ts';
-	import { typeLook } from '#lib/graph/type-icons.ts';
+	import { drawnLabels, questionsOf } from '#lib/graph/graph-questions.ts';
+	import { typeCounts, typeLook, typeSlots } from '#lib/graph/type-icons.ts';
 	import { graphExplorer as g } from '#lib/graph/graph-explorer.svelte.ts';
 	import { ATLAS_PALETTE } from '#lib/atlas/atlas-colors.ts';
 	import { CATEGORICAL, hexToRgb, type Rgb } from '#lib/gpu/categorical.ts';
@@ -54,74 +55,24 @@
 
 	/** The canvas clears to the page's own `--background`, read again when the theme changes. */
 	const canvasBackground = $derived((void appearance.resolved, themeBackground()));
-	/** A type's colour: its own slot of the categorical order, or the grey of a type the set does not know. */
+	const slots = $derived(typeSlots(g.steps.types));
+	/** A type's colour: its own slot of the categorical order, or the grey of a type past them. */
 	const colourOf = (type: string): Rgb => {
 		const mode = appearance.dark ? 'dark' : 'light';
-		const { slot } = typeLook(type);
+		const slot = slots.get(type);
 		return (
-			(slot === null ? undefined : CATEGORICAL[mode][slot]) ?? hexToRgb(ATLAS_PALETTE[mode].other)
+			(slot === undefined ? undefined : CATEGORICAL[mode][slot]) ??
+			hexToRgb(ATLAS_PALETTE[mode].other)
 		);
 	};
 
-	const PRESETS: SelectOption[] = [
-		{
-			value: 'MATCH (a:Entity)-[:MENTIONS]->(c:Chunk)\nRETURN a.name, c.doc_id, c.start_s LIMIT 25',
-			label: 'Entity → its clips',
-		},
-		{
-			value:
-				'MATCH (a:Entity)-[:MENTIONS]->(c:Chunk)<-[:MENTIONS]-(b:Entity)\nWHERE a.entity_id < b.entity_id\nRETURN a.name, b.name, count(c.chunk_id) AS shared ORDER BY shared DESC LIMIT 15',
-			label: 'Co-occurrence (shared clips)',
-		},
-		{
-			value: 'MATCH (a:Entity)-[:RELATIONSHIP]->(b:Entity)\nRETURN a.name, b.name LIMIT 25',
-			label: 'Relationship neighbourhood',
-		},
-		{
-			value:
-				'MATCH (a:Entity)\nRETURN a.name, a.entity_type, a.mention_count ORDER BY a.mention_count DESC LIMIT 20',
-			label: 'Top entities by mentions',
-		},
-		{
-			value:
-				'MATCH (a:Entity)\nRETURN a.entity_type, count(a.entity_id) AS n ORDER BY n DESC LIMIT 10',
-			label: 'Entity-type breakdown',
-		},
-	];
-
-	/** A plain question, what it shows, and its Cypher; one click fills the console and runs it. */
-	const HELP_EXAMPLES = [
-		{
-			label: 'Who are the people?',
-			desc: 'Named individuals, ranked by how many clips mention them.',
-			query:
-				"MATCH (a:Entity) WHERE a.entity_type = 'PERSON' RETURN a.name, a.mention_count ORDER BY a.mention_count DESC LIMIT 20",
-		},
-		{
-			label: 'What are the topics?',
-			desc: 'The most-discussed concepts across the dataset.',
-			query:
-				"MATCH (a:Entity) WHERE a.entity_type = 'CONCEPT' RETURN a.name, a.mention_count ORDER BY a.mention_count DESC LIMIT 20",
-		},
-		{
-			label: 'Central entities',
-			desc: 'Entities with the most connections.',
-			query:
-				'MATCH (a:Entity)-[:RELATIONSHIP]->(b:Entity) RETURN a.name, a.entity_type, count(b.entity_id) AS connections ORDER BY connections DESC LIMIT 15',
-		},
-		{
-			label: 'Strongest links',
-			desc: 'Relationships between the most-mentioned entities, with their description.',
-			query:
-				'MATCH (a:Entity)-[r:RELATIONSHIP]->(b:Entity) RETURN a.name, b.name, r.description, a.mention_count + b.mention_count AS mentions ORDER BY mentions DESC LIMIT 15',
-		},
-		{
-			label: 'Search by word',
-			desc: 'Entities whose name contains a word: edit the word in the query.',
-			query:
-				"MATCH (a:Entity) WHERE toLower(a.name) CONTAINS 'word' RETURN a.name, a.entity_type, a.mention_count ORDER BY a.mention_count DESC LIMIT 20",
-		},
-	];
+	/** The graph the dataset's description states: what it is called by here, and what may be asked of it. */
+	const graph = activeView().graph;
+	const labels = drawnLabels(graph);
+	const QUESTIONS = questionsOf(graph);
+	/** Whether its nodes are found in passages of the documents, which are what a node's clips and mentions are. */
+	const located = graph?.nodes.some((node) => node.passage !== null) ?? false;
+	const PRESETS: SelectOption[] = QUESTIONS.map(({ label, query }) => ({ label, value: query }));
 
 	let presetValue = $state('');
 
@@ -190,17 +141,13 @@
 	const weights = $derived(
 		Float64Array.from(g.steps.laid.edgeRow, (e) => g.steps.shown.edges.weight[e] ?? 1),
 	);
-	const legend = $derived.by(() => {
-		const counts: Record<string, number> = {};
-		for (const type of g.steps.shown.nodes.type) counts[type] = (counts[type] ?? 0) + 1;
-		return Object.entries(counts)
-			.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-			.map(([type, count]) => {
-				const { r, g: green, b } = colourOf(type);
-				const { name, icon } = typeLook(type);
-				return { type, name, icon, count, color: `rgb(${r} ${green} ${b})` };
-			});
-	});
+	const legend = $derived(
+		typeCounts(g.steps.shown.nodes.type).map(([type, count]) => {
+			const { r, g: green, b } = colourOf(type);
+			const { name, icon } = typeLook(type);
+			return { type, name, icon, count, color: `rgb(${r} ${green} ${b})` };
+		}),
+	);
 	const shown = $derived(
 		g.isolated === null
 			? null
@@ -226,6 +173,7 @@
 
 	/** Whether a clip has a moment to show: a page corpus's clips have none. */
 	const timed = activeView().hasTime;
+	const passages = timed ? 'Clips' : 'Passages';
 
 	const fmtTime = (s: number): string => {
 		const m = Math.floor(s / 60);
@@ -255,16 +203,16 @@
 		{ value: 'json', label: 'JSON', title: 'The console’s answer as JSON', Icon: Braces },
 	] as const;
 	const HELP = [
-		'Each node is an entity (a person, an organisation, a place, an event) and each edge a relationship read from the dataset’s text.',
+		`Each node is ${labels.length === 1 ? `a row of the dataset’s ${labels[0]} nodes` : `one of the dataset’s ${labels.join(', ')} nodes`}, and each edge a relationship between two, as the dataset’s description states its graph.`,
 		'A node’s size is how many entities it relates to here; its colour and icon are its type, named in the legend. Those that relate to none here are the small ones underneath.',
 		'An arrow runs from the entity a relationship starts at to the one it names, thicker where it stands for several. Point at an entity, or zoom in, to read what each one says.',
-		'Click a type in the legend to show it alone, and a node to list the clips that mention it.',
+		'Click a type in the legend to show it alone, and a node to list the rows it is found in.',
 		'Double-click a node to add its neighbours around it, the most related first and at most 100; again takes them away.',
 		'Right-click a node for the rest: its neighbours alone, or the paths from it to another. A path’s nodes are numbered in order.',
 		'Undo takes back a step on the graph, and every act has a key while the graph has the focus: the sheet below lists them.',
-		'Search an entity, or pick one related to the node open, to centre the graph on it.',
+		'Search a node by its name, or pick one related to the node open, to centre the graph on it.',
 		'Drag to pan, scroll to zoom.',
-		'One name can be several entities: they are linked by name only, so read each clip to tell them apart.',
+		'One name can be several nodes: read what each is found in to tell them apart.',
 		'Cypher presets and the console answer precise questions, in the Table and JSON views.',
 	];
 
@@ -341,7 +289,7 @@
 						>
 							<span class="truncate">{m.name}</span>
 							<span class="text-muted-foreground shrink-0 text-xs"
-								>{typeLook(m.entity_type).name} · {m.mention_count}×</span
+								>{typeLook(m.entity_type).name}{#if located}&nbsp;· {m.mention_count}×{/if}</span
 							>
 						</li>
 					{:else}
@@ -448,7 +396,7 @@
 									<Textarea
 										aria-label="Cypher query"
 										class="h-20 flex-1 font-mono md:text-xs"
-										placeholder="MATCH (a:Entity)-[:RELATIONSHIP]->(b:Entity) RETURN a.name, b.name LIMIT 25"
+										placeholder={QUESTIONS[0]?.query}
 										bind:value={g.cypherText}
 									/>
 									<Button size="sm" disabled={g.cypherRunning} onclick={() => void g.runQuery()}>
@@ -595,7 +543,7 @@
 									<p class="text-foreground text-sm font-medium">Example questions</p>
 									<p class="text-muted-foreground text-xs">Pick one to run it.</p>
 								</div>
-								{#each HELP_EXAMPLES as ex (ex.label)}
+								{#each QUESTIONS as ex (ex.label)}
 									<button
 										type="button"
 										class="border-border bg-background hover:border-primary/50 hover:bg-muted/60 focus-visible:ring-ring/50 block w-full space-y-1 rounded-lg border p-2.5 text-left transition-colors outline-none focus-visible:ring-3"
@@ -644,20 +592,15 @@
 							<span class="bg-secondary rounded-full px-2 py-0.5"
 								>{typeLook(e.entity_type).name}</span
 							>
-							<span class="bg-secondary rounded-full px-2 py-0.5"
-								>{e.mention_count} {e.mention_count === 1 ? 'mention' : 'mentions'}</span
-							>
+							{#if located}<span class="bg-secondary rounded-full px-2 py-0.5"
+									>{counted(e.mention_count, 'mention')}</span
+								>{/if}
 						</div>
 						{#if g.selectedId !== null}<GraphActs steps={g.steps} id={g.selectedId} />{/if}
-						{#if g.detail.cut}
-							<p class="text-muted-foreground mt-2 text-xs" role="status">
-								Not all listed: {g.detail.cut}.
-							</p>
-						{/if}
 
 						{#if g.detail.clips.length > 0}
 							<h3 class="text-muted-foreground mt-4 mb-1 text-xs">
-								Clips ({g.detail.clips.length})
+								{passages} ({g.detail.clips.length})
 							</h3>
 							<ul class="flex flex-col gap-1">
 								{#each g.detail.clips as c (c.chunk_id)}
@@ -669,7 +612,8 @@
 											title="Open in the player"
 										>
 											<span class="text-foreground flex items-center gap-1 text-xs">
-												{#if timed}<span class="text-primary font-mono">{fmtTime(c.start)}</span
+												{#if timed && c.start !== null}<span class="text-primary font-mono"
+														>{fmtTime(c.start)}</span
 													>{/if}
 												<span class="text-muted-foreground truncate">{c.title}</span>
 											</span>

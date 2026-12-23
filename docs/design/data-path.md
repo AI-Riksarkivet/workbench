@@ -126,9 +126,10 @@ a new table version refetches only the chunks of the fragments it changed (§8).
 
 ### 1.5 Graph and tree
 
-1. Viewer: the knowledge graph reads its four tables, every column, through `ds.take` over an evenly spaced sample past
-   `STRUCTURE_ROWS` rows each, the four within one deadline and one bound of values together (`graph.read_bound`, §6), in one of the
-   derived build slots, into an in-memory Cypher engine (`viewer/api/v1/endpoints/graph.py`), its status saying what
+1. Viewer: the knowledge graph reads the tables its description names (`graph`: node types and relationships,
+   `workbench.lancekit.descriptor.GraphBinding`), through `ds.take` over an evenly spaced sample past
+   `STRUCTURE_ROWS` rows each, all within one deadline and one bound of values together (`dataset_graph.read_bound`, §6), in one of the
+   derived build slots, into an integer-numbered structure and an in-memory Cypher engine (`viewer/services/dataset_graph.py`), its status saying what
    the read left out (`cut`), and answered `{nodes, edges}` as JSON; a plain table's graph and tree are `ds.take` over an
    evenly spaced sample, then `to_pylist`, then strict JSON (`viewer/services/derived_views.py`).
 2. Browser: JSON → per-node JS objects for d3-force → `Float32Array` x, y, size and a `Uint32Array` of edge pairs
@@ -380,13 +381,13 @@ Common rules:
 | `GET /api/pages` | one stream: `id`, `source_uri`, `stage` with the table's types, `size` (`int64`), `has_payload` (`bool`, null where unknowable); `dataset` in the metadata |
 | `GET /api/diarization/{doc}` | one stream of the document's turns ordered by start, the turns table's own columns (`turn_id`, `speaker_label`, `start`, `end`); `built` and `doc_id` in the metadata; no columns where none is built |
 | `GET /api/datasets/{id}/documents/{doc}/peaks` | one row: `duration`, `decoded`, `floor_db` (`float64`), `sample_rate` (`int32`) and `samples_per_bucket` (`int64`), the stream's samples a second and the samples one bucket spans, counted from 0 on the media's own clock (both 0 with no sound; the bucket is the fewest whole samples that keep the recording, and a second more than its header says, within 360,000 buckets, never under a millisecond's, so an hour has just under 100 buckets a second and anything under six minutes 1,000), `audio` (`bool`), `cut` (dictionary, null when whole), `levels` (`binary`, three bytes a bucket) |
-| `GET /api/graph/subgraph` | two parts, `nodes` (`id`, `name`, `type`, `mentions`, `videos`) and `edges` (`source`, `target`, `description`, `type`, the relationships table's `relationship_type` or empty, and `weight`, `float64`, how many relationships between the two the edge stands for), the entity and relationship tables' types; `built` in the metadata. With no entity, the overview: the entities that relate most to each other, grown from the best connected one, and those that relate to nothing only where the bound leaves room |
+| `GET /api/graph/subgraph` | two parts, `nodes` (`id`, `<label>:<key>` as the description calls the node type; `name`, its key where none is stored; `type`, what the node type's `type` column says, else its label; `mentions`, how many relationships it has to passages, or what its `rank` column says; `videos`, the documents those passages are of) and `edges` (`source`, `target`, `description`, `type`, what the relationship's `kind` column says, else its type, and `weight`, `float64`, how many relationships between the two the edge stands for); `built` in the metadata. A passage (a node type that is a part of a document) is not drawn. With no entity, the overview: the entities that relate most to each other, grown from the best connected one, and those that relate to nothing only where the bound leaves room |
 | `GET /api/graph/search` | one stream of matches (`entity_id`, `name`, `entity_type`, `mention_count`, `videos`); `built` |
-| `GET /api/graph/entity/{id}` | four parts: `entity` (the entities table's row; none for an unknown id), `clips` (`chunk_id`, `doc_id`, `title`, `start`, `end`, `text`), `neighbors` (`entity_id`, `name`, `entity_type`, `description`, `direction`) and `cooccur` (`entity_id`, `name`, `shared`), each as the Cypher engine answered over the tables within one deadline (`QUERY_SECONDS`); `built`, and `cut` on `entity` when the deadline stopped them, the parts it did not reach answered with no rows and the answer not tagged |
+| `GET /api/graph/entity` (`id`) | four parts: `entity` (the node's row; none for an id that names none), `clips` (its passages: `chunk_id`, an id as a node's, `doc_id`, `title`, `start`, `end`, null where a passage has no time, `text`), `neighbors` (`entity_id`, `name`, `entity_type`, `description`, `direction`) and `cooccur` (`entity_id`, `name`, `shared`); `built`, and on `entity`, where the id names no node, `why`. An id is the node's own, or its key alone where one drawn node type holds it, which is what a link written before a graph had node types carries; the answer names the node's own |
 | `POST /api/graph/cypher` | one stream, the engine's answer as it is; `built` and `error` in the metadata (an invalid query, a write, a query past its deadline: no columns) |
 | `POST /api/graph/neighbours` | an entity (`entity_id`) and those drawn (`shown`, at most 5,000): two parts as the subgraph's, `nodes` (its neighbours not drawn, at most 100, those with the most relationships to it first, then the most mentioned) and `edges` (theirs to it, to each other and to those drawn); `more` on `nodes`, how many further neighbours it has. Never kept |
 | `GET /api/graph/paths` (`from`, `to`) | three parts, `nodes` and `edges` (the entities on the paths and every relationship among them, as the subgraph's) and `paths` (`path`, `step`, `int32`; `id`), at most 25, the most related first; on `nodes`, `steps` (null: none within `most_steps`, 6), `total` (how many there are in all) and, only where it stopped short, `cut` (a text: why the search stopped, the answer then neither kept nor tagged). § Paths below |
-| `POST /api/graph/rows` | the entities of a selection (`entity_ids`): one stream, `_rowid`, the dataset's rows the clips that mention any of them are, at most 1,000 clips looked for; `clips` and `cut` in the metadata. A clip names its document and holds its words but no key of its row, so it is the row of its document that starts when it does and holds its words (the graph may keep only their start), or in a dataset with no time the one that says the same; `cut`, a text there only where something was left out, says how many clips no row says. Never kept |
+| `POST /api/graph/rows` | the entities of a selection (`entity_ids`): one stream, `_rowid`, the dataset's rows the passages related to any of them are, at most 1,000 passages looked for; `clips` and `cut` in the metadata. A passage whose table is the items' own is its own row. Any other names its document and holds its words but no key of its row, so it is the row of its document that starts when it does and holds its words (the graph may keep only their start), or in a dataset with no time the one that says the same; `cut`, a text there only where something was left out, says how many clips no row says. Never kept |
 | `GET /api/datasets/{id}/tables/{t}/graph` | two parts, `nodes` (`id`, `name`, `type`, `mentions`, `rows`, `first`, `labelled_by`) and `edges` (`source`, `target`, `description`, and `weight`, `float64`, what the edge was ranked by); `diagnostics` (JSON) on `nodes` |
 | `POST /api/datasets/{id}/tables/{t}/graph/neighbours`, `GET …/graph/paths` (`start`, `end`) | the same two of a set-up graph, its nodes and edges as that graph's own, found in the read it is drawn from (not in the nodes and edges it was cut to); the read's `extent` on `nodes` |
 
@@ -446,47 +447,46 @@ half 32):
   thousands of wide columns can answer a page past the half; such a page is served and not kept, which is the rule,
   not a failure.
 
-The knowledge graph's engine is answered only kept: every graph door answers from it, so a viewer that keeps no
-answers (`WORKBENCH_ANSWER_BYTES` 0) refuses the graph's doors with 503 naming the setting, rather than building the
-engine for every door in a build slot.
+The knowledge graph is answered only kept: every graph door answers from it, so a viewer that keeps no
+answers (`WORKBENCH_ANSWER_BYTES` 0) refuses the graph's doors with 503 naming the setting, rather than building it for
+every door in a build slot.
 
-The knowledge graph's engine is counted as every buffer the four tables it is built over and the node and edge tables
-derived from them reference, each once (`answers.held_bytes`: the derived tables select the four's columns and copy
-only each entity's count of documents), at 5/4 (`graph.RESIDENT_PER_HELD`). Measured 2026-12-20 on pylance 15.0.0,
-pyarrow 25.0.0 and lance-csr 0.20.0 (aarch64, the media image's allocator settings), the process's resident memory with
-the engine kept less with it dropped, each build after a first: 400,000 entities, 600,000 relationships, 1,500,000
-mentions and 400,000 chunks read to 96 MiB held 86.4 MiB of buffers and +100.7 MiB resident (1.17, three runs);
-1,000,000 entities with long names and 1,000,000 relationships with long descriptions, 95.8 MiB and +97 to +113 MiB
-(1.01 to 1.18). The engine itself added nothing measurable over its tables, and what 20 entities' queries left
-resident (+25 MiB) stayed after the engine was dropped, the process's and not the engine's. Counted each table apart,
-the second shape measured 183.8 MiB, nearly the viewer's whole budget.
+It is two things over the same tables as read (`viewer.services.dataset_graph`): the console's engine, which copies
+nothing, and the structure every other door answers from, the drawn nodes and the passages numbered from 0 and each
+relationship the two `int32` numbers it joins. So no door but the console runs a query, and no name of a table, a column
+or a label, nor anything a person sent, is written into one; the console's query is the person's own text, which the
+engine refuses to write by. The two are counted as every buffer the tables and the structure reference, each once
+(`answers.held_bytes`), at 5/4 (`dataset_graph.RESIDENT_PER_HELD`).
 
-The four are read as every derived read is (`derived_views.read_spread`): at most `STRUCTURE_ROWS` (1,000,000)
-rows of each, evenly spaced past it, the four within one `DEADLINE_SECONDS` and one byte bound of values together,
-`graph.read_bound`: three quarters (`READ_OF_KEPT`) of the most one kept answer takes, never past `READ_BYTES`
+The tables are read as every derived read is (`derived_views.read_spread`): at most `STRUCTURE_ROWS` (1,000,000)
+rows of each, evenly spaced past it, all within one `DEADLINE_SECONDS` and one byte bound of values together,
+`dataset_graph.read_bound`: three quarters (`READ_OF_KEPT`) of the most one kept answer takes, never past `READ_BYTES`
 (96 MiB), so 72 MiB on the viewer's 192 MiB. A read holds its bound: of the chunk that would pass it, the read keeps
 the longest start that fits, found by what those rows themselves hold (a bisection over the chunk's slices), copied, and
-the rest of that chunk is freed; so what the read counts (every value, each row's id included, which the engine drops)
-is at most the bound whatever its rows' widths, and the same rows for a table version and a bound. The engine then references the read less the row ids,
-plus 8 bytes an entity, and a dictionary once however many chunks read it: measured 2026-12-20 on the demo corpus's
-synthetic graph at budgets from 64 KiB to 4 MiB, the engine referenced at most 1.008 of what its read counted, counted
-at most 0.945 of the half, and was kept at each; 1.00 at 96 MiB. So a graph read to its bound is kept. Measured the same day on the two shapes above read to the viewer's 72 MiB: counted 83 and 90 MiB of the 96 the
-half holds, and +69 to +70 and +62 to +64 MiB resident with the engine kept, against it dropped. Should a graph be
-counted past the half all the same (none was, at any budget measured; a budget under 64 KiB was not measured), it is
-served, a warning logged, and built again at its next door: nothing tells the person. The four are read in the order entities, relationships, mentions, chunks (what the graph draws before
-what an entity's panel lists), each table's read handed what the reads before it hold; a deadline passed before any row is read is a 503,
-and a graph built from less than every row says which tables were read in part, how many rows, and why, in its
-status's `cut`. A cold build takes one of the viewer's derived build slots (503 with Retry-After when none is free),
-whose 352 MiB it fits: measured 2026-12-20 on pylance 15.0.0, pyarrow 25.0.0 and lance-csr 0.20.0 (aarch64, the
-default allocator) on four tables past the bound together (230 MiB of values: 400,000
-entities, 600,000 relationships, 1,500,000 mentions, 400,000 chunks of 200 characters), the build read 96 MiB and
-stopped in the mentions, and the process stood +163 MiB at its peak and after it (the read, the node and edge tables
-derived from it, which share most of its buffers, each mention's document alone copied, and the engine). Measured 2026-12-19 on pylance 15.0.0, pyarrow 25.0.0 and lance-csr 0.20.0 (aarch64, the media image's allocator
-settings), over four 2,000,000-row tables read from Lance with `to_table()` (442 MiB of buffers, text ids as the graph's
-are): `CypherEngine(config, tables)` copies nothing (resident memory +31 to +32 MiB at the build in three runs, the
-Arrow pool +1 MiB; the tables' buffers stay alive while the engine does, and are freed with it), and the entity door's
-four queries for 20 entities in a row left the process +82 to +126 MiB above where it stood before the build (which,
-measured again 2026-12-20 above, stays when the engine is dropped).
+the rest of that chunk is freed; so what the read counts is at most the bound whatever its rows' widths, and the same
+rows for a table version and a bound. It counts each row's id, 8 bytes, which is dropped once read, and what the
+structure adds is at most 8 bytes a row (a relationship's two numbers, a node's two counts); a table that is several of
+the graph's node types and relationships has its id counted once for each. So a graph read to its bound is kept. The
+tables are read in the order the graph is used: the drawn node types, the relationships between them, then what a node's
+panel lists, the relationships to passages and the passages; each read is handed what those before it hold. A deadline
+passed before any row is read is a 503, and a graph built from less than every row says which tables were read in part,
+how many rows, and why, in its status's `cut`. Should one be counted past the half all the same, it is served, a warning
+logged, and built again at its next door.
+
+Measured 2026-12-22 on pylance 15.0.0, pyarrow 25.0.0 and lance-csr 0.20.0 (aarch64, the media image's allocator
+settings), the process's resident memory with the graph kept less with it dropped, four builds each, on two graphs: text
+keys, 400,000 entities, 600,000 relationships, 1,500,000 mentions and 400,000 chunks of 200 characters; and integer keys, the most the
+structure can add to a read, 1,000,000 nodes whose own table is also three of the four relationships, 1,000,000 rows in the fourth.
+
+| Read to | Keys | Referenced | Counted, of the half | Resident, kept less dropped | A cold build's peak |
+| --- | --- | --- | --- | --- | --- |
+| 72 MiB (the viewer's) | text | 71.7 MiB | 89.7 of 96 MiB | +84 to +86 MiB (at most 1.20) | +162 to +199 MiB |
+| 72 MiB | integers | 72.0 MiB | 90.0 of 96 MiB | +80 to +82 MiB (1.14) | +177 to +237 MiB |
+| 96 MiB | text | 91.4 MiB | 114.2 of 128 MiB | +101 to +103 MiB (1.13) | +187 to +233 MiB |
+| 96 MiB (whole) | integers | 83.9 MiB | 104.9 of 128 MiB | +95 to +99 MiB (1.18) | +193 to +282 MiB |
+
+A cold build takes one of the viewer's derived build slots (503 with Retry-After when none is free), whose 352 MiB it
+fits. Its structure took 0.2 to 0.5 s on text keys and 1.0 to 2.4 s on the integers, on a machine busy with other work.
 
 **The key** is `AnswerKey(dataset, reads, request, revision)`:
 

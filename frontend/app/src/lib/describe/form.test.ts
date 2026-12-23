@@ -6,6 +6,7 @@ import {
 	NO_TIME_BASE,
 	answer,
 	columnsAnswer,
+	confirmed,
 	describeForm,
 	labelAnswer,
 	offersAt,
@@ -41,6 +42,11 @@ const asked = <T>(reason: string, ...candidates: T[]) => ({
 const model = asked<string>('only-a-person-knows');
 
 // Read through the door's own schema, so the fixture is a body the viewer could answer.
+const PEOPLE = {
+	nodes: [{ label: 'Person', table: 'people', key: 'no', name: 'full name' }],
+	relationships: [],
+};
+
 const FILMS = v.parse(SuggestionSchema, {
 	dataset: 'lake~acme$films',
 	declared_by: null,
@@ -98,10 +104,7 @@ const FILMS = v.parse(SuggestionSchema, {
 	frames: suggested('chunk_frames.frame_blob', 'frame-index-column'),
 	diarization: ABSENT,
 	topics: ABSENT,
-	graph: suggested(
-		{ entities: 'kg_entities', clip_title: asked('graph-chunk-columns', 'namn') },
-		'graph-tables',
-	),
+	graph: suggested(PEOPLE, 'graph-tables'),
 	vectors: [
 		{
 			table: 'chunks',
@@ -129,7 +132,6 @@ describe('the describe form', () => {
 			'document.title',
 			'document.metadata',
 			'search',
-			'graph.clip_title',
 			'embeddings',
 			'vectors.chunks.text_embedding.model',
 			'scores',
@@ -350,5 +352,46 @@ describe('the describe form', () => {
 		expect(labelAnswer(metadata, 'doc_topic', ' ')).toEqual([
 			{ field: 'doc_topic', label: 'doc_topic' },
 		]);
+	});
+
+	it('states a graph whole, from the suggestion or where none is, and names what of it is still to be said', () => {
+		const ready = {
+			search: 'chunks',
+			'search.key_fields': ['doc_id', 'chunk_id'],
+			'search.title': ['namn'],
+		};
+		const graphOf = (form: ReturnType<typeof describeForm>) =>
+			form.fields.find((f) => f.path === 'graph')!;
+		const filled = graphOf(describeForm(FILMS, ready));
+		expect(filled).toMatchObject({
+			kind: 'graph',
+			value: { nodes: [{ label: 'Person' }] },
+			places: [{ table: 'people', column: null }],
+			pending: true,
+		});
+		const kept = confirmed(ready, filled);
+		expect(graphOf(describeForm(FILMS, kept)).pending).toBe(false);
+		expect(requestBody(FILMS, kept).answers['graph']).toEqual(FILMS.graph.value);
+
+		const nothing = { ...FILMS, graph: ABSENT } as typeof FILMS;
+		expect(graphOf(describeForm(nothing, ready))).toMatchObject({ value: null, options: [] });
+		const relationship = { type: 'KNOWS', table: 'met', source: 'Person', target: 'Person' };
+		const begun = answer(ready, 'graph', {
+			nodes: FILMS.graph.value!.nodes,
+			relationships: [
+				{ ...relationship, source_key: 'a', target_key: '', kind: null, description: null },
+			],
+		});
+		expect(describeForm(nothing, begun).missing).toEqual([
+			{ path: 'graph', title: 'KNOWS: the column naming its Person at the other end' },
+		]);
+
+		// One table of it the reader may not write leaves the whole of it out, on the wire too.
+		const writable = { chunks: true, documents: true, chunk_frames: true };
+		expect(graphOf(describeForm(FILMS, ready, writable))).toMatchObject({
+			value: null,
+			options: [],
+		});
+		expect(requestBody(FILMS, ready, writable).answers['graph']).toBeNull();
 	});
 });

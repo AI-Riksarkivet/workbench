@@ -57,7 +57,9 @@
 		graphNames,
 		NAME_PX,
 		NODE_NAMES,
+		shortName,
 	} from './graph-names.ts';
+	import { cameraOnRoute } from './route-camera.ts';
 	import {
 		colourLayout,
 		EDGE_FLOATS,
@@ -405,6 +407,23 @@
 		};
 	}
 
+	/** `camera`, or the nearest to it that shows the path followed whole, no further out than a graph fitted at `fitted`
+	 *  can be zoomed. */
+	function withRoute(camera: Camera, fitted = fitScale): Camera {
+		const layer = text;
+		if (along === null || !layer || along.some((i) => laid.x[i] === undefined)) return camera;
+		const grow = growthAt(camera.scale);
+		const route = along.map((i) => ({
+			x: laid.x[i]!,
+			y: laid.y[i]!,
+			radius: (laid.size[i]! * grow) / 2,
+			name: layer.measure(shortName(names[i] ?? ''), NAME_PX),
+		}));
+		const furthest = fitted / ZOOM_OUT;
+		const view = { width, height, ratio: dpr, furthest, overlays: overlays() };
+		return cameraOnRoute(camera, route, view) ?? camera;
+	}
+
 	function setCamera(camera: Camera): void {
 		center = [camera.x, camera.y];
 		scale = camera.scale;
@@ -412,8 +431,9 @@
 
 	/** Fit at once, or eased from where the camera is (or from `from`). */
 	function fit(eased = false, from: Camera = { x: center[0], y: center[1], scale }): void {
-		const to = fitCamera();
-		fitScale = to.scale;
+		const whole = fitCamera();
+		fitScale = whole.scale;
+		const to = withRoute(whole);
 		fitted = true;
 		if (eased && gpuCanvas) ease.go(gpuCanvas, from, to, setCamera);
 		else {
@@ -424,7 +444,8 @@
 
 	/** Whether the camera shows what a fit would. */
 	function atFit(): boolean {
-		const to = fitCamera();
+		const whole = fitCamera();
+		const to = withRoute(whole, whole.scale);
 		const off = Math.max(Math.abs(to.x - center[0]), Math.abs(to.y - center[1])) * scale;
 		return off < dpr && Math.abs(to.scale / scale - 1) < 1e-3;
 	}
@@ -438,11 +459,11 @@
 	}
 
 	const ZOOM_STEP = 1.5;
-	/** The room kept around a path brought into view, for its nodes' names, CSS px. */
-	const ROUTE_MARGIN = 64;
-	/** How far in and out of the fit the camera goes. */
+	/** How far out of the fit, and into it, the camera goes. */
+	const ZOOM_OUT = 8;
+	const ZOOM_IN = 40;
 	const clampScale = (next: number): number =>
-		Math.max(fitScale / 8, Math.min(fitScale * 40, next));
+		Math.max(fitScale / ZOOM_OUT, Math.min(fitScale * ZOOM_IN, next));
 	const zoom = {
 		get scale() {
 			return scale / fitScale;
@@ -461,14 +482,21 @@
 
 	/** How much larger than their own size nodes are drawn: they grow with the zoom, but slower than the space between
 	 *  them, so a closer look spreads them apart. */
-	const growth = (): number => Math.min(1.9, Math.max(0.5, Math.sqrt(scale / dpr)));
+	const growthAt = (at: number): number => Math.min(1.9, Math.max(0.5, Math.sqrt(at / dpr)));
+	const growth = (): number => growthAt(scale);
 
 	/** What is written on the graph with this camera, handed to the text layer in the order it is drawn; how many of it
 	 *  each kind is. */
 	function write(
 		layer: TextLayer,
 		grow: number,
-	): { relations: number; icons: number; names: string[]; written: string[] } {
+	): {
+		relations: number;
+		icons: number;
+		names: string[];
+		boxes: number[][];
+		written: string[];
+	} {
 		const n = nodeCount;
 		const x = new Float32Array(n);
 		const y = new Float32Array(n);
@@ -546,6 +574,7 @@
 			relations: edgeNames.length,
 			icons: drawnIcons.length,
 			names: nodeNames.map((name) => name.text),
+			boxes: nodeNames.map(({ x, y, width: w, height: h }) => [x - w / 2, y - h / 2, w, h]),
 			written: edgeNames.map((e) => e.text),
 		};
 	}
@@ -653,6 +682,7 @@
 			arrows: arrowsAt(grow),
 			icons: wrote.icons,
 			names: wrote.names,
+			boxes: wrote.boxes,
 			relations: wrote.written,
 			dimmed: look.nodes.reduce((sum, v) => sum + (v === NODE.dimmed ? 1 : 0), 0),
 			lit: look.edges.reduce((sum, v) => sum + (v === EDGE.lit ? 1 : 0), 0),
@@ -833,37 +863,19 @@
 		});
 	});
 
-	// A path followed is seen whole: one that leaves the canvas (chosen in the list, or the canvas narrowed by the list
-	// opening) is brought to its middle, no closer than the reader was.
+	// A path followed is read whole (`./route-camera.ts`): chosen in the list, the one followed already too, or the canvas
+	// made another size by the list opening, it is brought into view with its names from wherever the camera is, or is on
+	// its way to.
 	$effect(() => {
 		void width;
 		void height;
 		if (!ready || along === null || along.some((i) => laid.x[i] === undefined)) return;
-		const route = along;
 		untrack(() => {
-			if (!gpuCanvas || fitted) return;
-			const [xs, ys] = [route.map((i) => laid.x[i]!), route.map((i) => laid.y[i]!)];
-			const [left, right] = [Math.min(...xs), Math.max(...xs)];
-			const [top, bottom] = [Math.min(...ys), Math.max(...ys)];
-			const reach = (edge: number, middle: number, half: number): boolean =>
-				(Math.abs(edge - middle) * scale) / dpr <= half - ROUTE_MARGIN;
-			if (
-				[left, right].every((x) => reach(x, center[0], width / 2)) &&
-				[top, bottom].every((y) => reach(y, center[1], height / 2))
-			)
-				return;
-			const room = (span: number, size: number): number =>
-				(Math.max(1, size - 2 * ROUTE_MARGIN) * dpr) / (span || 1);
-			ease.go(
-				gpuCanvas,
-				{ x: center[0], y: center[1], scale },
-				{
-					x: (left + right) / 2,
-					y: (top + bottom) / 2,
-					scale: Math.min(scale, room(right - left, width), room(bottom - top, height)),
-				},
-				setCamera,
-			);
+			if (!gpuCanvas) return;
+			const from = { x: center[0], y: center[1], scale };
+			const heading = ease.target ?? from;
+			const to = withRoute(heading);
+			if (to !== heading) ease.go(gpuCanvas, from, to, setCamera);
 		});
 	});
 

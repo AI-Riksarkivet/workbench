@@ -82,6 +82,13 @@ The neighbours of a graph's node added to the graph drawn, in place, by expandin
 _Lives in_: `#lib/graph/graph-steps.svelte.ts`; `POST /api/graph/neighbours`.
 _Avoid_: drill-down, subgraph
 
+**Graph (of a dataset)**:
+What a dataset's description says its knowledge graph is: node types, each a table with a key, and relationships, each a
+table naming two of them. A node type that is a part of a document is a passage: it says where the others are found and is
+not drawn.
+_Lives in_: the descriptor's `graph`, `workbench.lancekit.descriptor.GraphBinding`; `#lib/describe/GraphEditor.svelte`.
+_Avoid_: graph config, clip, chunk (a passage)
+
 **Graph selection**:
 The rows one or several of a graph's nodes are mentioned in (an entity picked, what an expansion added, a node and its
 neighbours, a path followed), listed as the results in place of a search, lit in the Atlas and sent to a project like any others.

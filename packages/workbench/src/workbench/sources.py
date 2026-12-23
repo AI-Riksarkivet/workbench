@@ -373,6 +373,14 @@ def workbench_decides(source: RaskSource | NamespaceSource | TablesSource) -> bo
     return True
 
 
+def lists_alike(source: RaskSource | NamespaceSource | TablesSource) -> bool:
+    """Whether ``source`` lists to every caller what it lists to the workbench, so a table its listing leaves out is one it
+    does not hold: every source but a lakehouse read as the person, which lists each caller only what they may describe and
+    answers a table its reader may not see as one that is not there (rask's route guard, `refused_read_as_absent`, to any
+    identity, the workbench's own among them)."""
+    return not (isinstance(source, RaskSource) and source.identity is SourceIdentity.PERSON)
+
+
 def require_admitted(source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller) -> None:
     """Refuse (403) a read of ``source`` the workbench decides for (:func:`workbench_decides`) by a caller its store did not
     admit (``caller.admitted``, from `workbench.media.source_gate.admit`). Every read of a source resolves it here first,

@@ -32,7 +32,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 
 from workbench.lancekit import capability_tables as contract
 from workbench.lancekit.declaring import differing
-from workbench.lancekit.descriptor import DatasetDescriptor, Declared, DeclaredBy, stamp_digest
+from workbench.lancekit.descriptor import DatasetDescriptor, Declared, DeclaredBy, GraphBinding
 from workbench.lancekit.introspect import ColumnInfo, IndexInfo, TableInfo
 from workbench.lancekit.keys import FRAME_INDEX_COLUMN
 from workbench.lancekit.read_at import MOST_TABLES
@@ -203,9 +203,12 @@ class _Layout:
             return
         if not (self.holds(table, columns) and self.holds(references, referenced)):
             return
-        found = Connection(table=table, columns=columns, references=references, referenced_columns=referenced, link=link, suggested=self.suggested)
-        if found not in self.connections:
-            self.connections.append(found)
+        # One connection a pair, by the first role that says it: a graph may join items to documents by the column that names
+        # an item's document already.
+        if not any((c.table, c.columns, c.references, c.referenced_columns) == (table, columns, references, referenced) for c in self.connections):
+            self.connections.append(
+                Connection(table=table, columns=columns, references=references, referenced_columns=referenced, link=link, suggested=self.suggested)
+            )
 
     def keyed(
         self, table: str | None, role: Role, columns: Mapping[str, Iterable[str | None]], key: list[str], items: str | None, name: str | None = None
@@ -214,22 +217,25 @@ class _Layout:
         self.play(table, role, {**columns, "key": key}, name)
         self.link(table, key, items, key, Link.ITEM)
 
-    def graph(self, entities: str, documents: str | None, doc_key: str | None) -> None:
-        """A knowledge graph's four tables, named by its entities table's prefix, and how they name each other."""
-        prefix = entities.removesuffix(contract.GRAPH_ENTITIES_SUFFIX)
-        clips = f"{prefix}{contract.GRAPH_CHUNKS_SUFFIX}"
-        mentions = f"{prefix}{contract.GRAPH_MENTIONS_SUFFIX}"
-        relationships = f"{prefix}{contract.GRAPH_RELATIONSHIPS_SUFFIX}"
-        self.play(entities, Role.ENTITIES, {"key": [contract.ENTITY_ID], "name": [contract.ENTITY_NAME], "type": [contract.ENTITY_TYPE]})
-        self.play(clips, Role.CLIPS, {"key": [contract.CHUNK_ID], "document_key": [contract.CHUNK_DOC], "text": [contract.CHUNK_TEXT]})
-        self.play(mentions, Role.MENTIONS, {"entity": [contract.MENTION_SOURCE], "clip": [contract.MENTION_TARGET]})
-        self.play(relationships, Role.RELATIONSHIPS, {"source": [contract.RELATIONSHIP_SOURCE], "target": [contract.RELATIONSHIP_TARGET]})
-        self.link(relationships, [contract.RELATIONSHIP_SOURCE], entities, [contract.ENTITY_ID], Link.GRAPH)
-        self.link(relationships, [contract.RELATIONSHIP_TARGET], entities, [contract.ENTITY_ID], Link.GRAPH)
-        self.link(mentions, [contract.MENTION_SOURCE], entities, [contract.ENTITY_ID], Link.GRAPH)
-        self.link(mentions, [contract.MENTION_TARGET], clips, [contract.CHUNK_ID], Link.GRAPH)
-        if doc_key is not None:
-            self.link(clips, [contract.CHUNK_DOC], documents, [doc_key], Link.DOCUMENT)
+    def graph(self, graph: GraphBinding, documents: str | None, doc_key: str | None) -> None:
+        """A graph's node and relationship tables, each by what it is called in it, and how they name each other."""
+        by_label = {node.label: node for node in graph.nodes}
+        for node in graph.nodes:
+            says = node.passage
+            if says is None:
+                self.play(node.table, Role.ENTITIES, {"key": [node.key], "name": [node.name], "type": [node.type]}, node.label)
+                continue
+            columns = {"key": [node.key], "document_key": [says.document], "text": [says.text], "title": [says.title]}
+            self.play(node.table, Role.CLIPS, {**columns, "start": [says.start], "end": [says.end]}, node.label)
+            if doc_key is not None:
+                self.link(node.table, [says.document], documents, [doc_key], Link.DOCUMENT)
+        for relationship in graph.relationships:
+            r, source, target = relationship, by_label[relationship.source], by_label[relationship.target]
+            located = (source.passage is None) != (target.passage is None)
+            ends = {"source": [r.source_key], "target": [r.target_key], "type": [r.kind]}
+            self.play(r.table, Role.MENTIONS if located else Role.RELATIONSHIPS, ends, r.type)
+            self.link(r.table, [r.source_key], source.table, [source.key], Link.GRAPH)
+            self.link(r.table, [r.target_key], target.table, [target.key], Link.GRAPH)
 
     def turns(self, table: str, documents: str | None, doc_key: str | None) -> None:
         self.play(
@@ -307,8 +313,8 @@ def _declared(declared: Declared, layout: _Layout) -> None:
     if "topics" in capabilities:
         table, column = _split(capabilities["topics"])
         layout.play(table, Role.TOPICS, {"hierarchy": [column], "layers": [contract.TOPIC_LAYERS], "count": [contract.TOPIC_CHUNKS]})
-    if "graph" in capabilities:
-        layout.graph(capabilities["graph"], documents, doc_key if document is not None else None)
+    if declared.graph is not None:
+        layout.graph(declared.graph, documents, doc_key if document is not None else None)
     sampling = declared.sampling
     if sampling is not None and sampling.scores is not None:
         layout.keyed(sampling.scores.table, Role.SCORES, {"score": [sampling.scores.column]}, key, items)
@@ -359,7 +365,7 @@ def _suggested(suggestion: DescriptorSuggestion, layout: _Layout) -> None:
         table, column = _split(topics)
         layout.play(table, Role.TOPICS, {"hierarchy": [column], "layers": [contract.TOPIC_LAYERS], "count": [contract.TOPIC_CHUNKS]})
     if (graph := _one(suggestion.graph.state, suggestion.graph.value)) is not None:
-        layout.graph(graph.entities, documents, doc_key)
+        layout.graph(graph, documents, doc_key)
     if (embeddings := _one(suggestion.embeddings.state, suggestion.embeddings.value)) is not None:
         table, column = _split(embeddings)
         layout.keyed(table, Role.EMBEDDINGS, {"vector": [column]}, key, items)
@@ -422,7 +428,7 @@ def keys_and_references(descriptor: DatasetDescriptor) -> tuple[list[tuple[str, 
 def _overrides(descriptor: DatasetDescriptor) -> Overrides | None:
     if descriptor.declared_by is not DeclaredBy.PERSON or descriptor.declared is None or descriptor.stamp is None:
         return None
-    return Overrides(differs=differing(descriptor.declared, descriptor.stamp), changed=descriptor.person_stamp != stamp_digest(descriptor.stamp))
+    return Overrides(differs=differing(descriptor.declared, descriptor.stamp), changed=descriptor.person_stamp != descriptor.stamp_digest)
 
 
 def dataset_schema(descriptor: DatasetDescriptor) -> DatasetSchema:

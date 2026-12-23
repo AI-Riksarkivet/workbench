@@ -41,6 +41,7 @@
 	let {
 		dataset,
 		description,
+		tables,
 		suggestion,
 		standing,
 		form,
@@ -51,6 +52,8 @@
 	}: {
 		dataset: string;
 		description: DatasetSchema['description'];
+		/** The dataset's tables, whose columns a graph is stated by. */
+		tables: DatasetSchema['tables'];
 		suggestion: Suggestion | null;
 		standing: Standing | null;
 		form: DescribeForm | null;
@@ -64,8 +67,11 @@
 	} = $props();
 
 	const editing = $derived(describing.isEditing(dataset));
+	const nameable = $derived(
+		tables.filter((table) => !standing || standing.writable[table.name] === true),
+	);
 	const record = $derived(standing?.record ?? null);
-	const groups = $derived(form ? grouped(form.fields) : null);
+	const groups = $derived(form ? grouped(form.fields, editing) : null);
 	const lacking = $derived(new Set(form?.missing.map(({ path }) => path)));
 	const suggested = $derived(form?.fields.filter((field) => field.pending).length ?? 0);
 	const overrides = $derived(description.overrides);
@@ -214,6 +220,8 @@
 		<p class="text-foreground">
 			A person’s description could not be used: {description.problem}.
 		</p>
+	{:else if description.declared_by === 'person' && description.problem}
+		<p class="text-foreground">But {description.problem}.</p>
 	{/if}
 	{#if description.unchecked}
 		<p class="text-foreground">
@@ -310,6 +318,7 @@
 					{#each group.fields as field (field.path)}
 						<RoleRow
 							{field}
+							tables={nameable}
 							{editing}
 							open={editing && describing.role === field.path}
 							missing={editing && lacking.has(field.path)}
@@ -344,7 +353,8 @@
 						it can be saved
 					</p>
 					<ul class="mt-1 flex flex-col items-start">
-						{#each form.missing as { path, title } (path)}
+						<!-- By place: a graph may lack several parts, all answered at its one role. -->
+						{#each form.missing as { path, title }, i (i)}
 							<li>
 								<button
 									type="button"

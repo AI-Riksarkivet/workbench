@@ -12,16 +12,21 @@ import { explore } from '#lib/explore/explore.svelte.ts';
 import { thumbSource, type ThumbView } from '#lib/atlas/atlas-thumbs.ts';
 import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 import { graphExplorer } from '#lib/graph/graph-explorer.svelte.ts';
+import { graphGate } from '#lib/explore/pane-capabilities.ts';
 import { readDockLink, type DockLink } from './link.ts';
 
-type LinkedView = ThumbView & { id: string; hasMode(mode: SearchMode): boolean };
+type LinkedView = ThumbView &
+	Parameters<typeof graphGate>[0] & { id: string; hasMode(mode: SearchMode): boolean };
 
 /** What a stamped dataset's link says, with what of it the dataset cannot use left out and said. Pure. */
 export function linkFor(
 	view: LinkedView,
 	params: Pick<URLSearchParams, 'get' | 'getAll' | 'has'>,
 ): DockLink {
-	const link = readDockLink(params);
+	const read = readDockLink(params);
+	// A node of the graph is one of the graph the description states: none is, where it states none or it is not built.
+	const graph = read.entity === null ? null : graphGate(view);
+	const link = graph === null ? read : { ...read, entity: null, entityProblem: graph };
 	// Pictures on the map are for a dataset that declares them; a link asking for them elsewhere says it was not used.
 	const pictures = thumbSource(view);
 	const picturesProblem =

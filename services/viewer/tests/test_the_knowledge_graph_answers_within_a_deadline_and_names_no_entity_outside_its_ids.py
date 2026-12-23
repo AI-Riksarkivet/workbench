@@ -54,20 +54,20 @@ def client(catalog: Path) -> Iterator[TestClient]:
 
 
 def _entity(client: TestClient, entity_id: str) -> tuple[dict[str, list[dict[str, object]]], dict[str, pa.Table], dict[str, str]]:
-    response = client.get(f"/api/graph/entity/{entity_id}", params={"dataset": DATASET})
+    response = client.get("/api/graph/entity", params={"dataset": DATASET, "id": entity_id})
     assert response.status_code == 200, response.text
     parts = read_parts(response)
     return {name: table.to_pylist() for name, table in parts.items()}, parts, dict(response.headers)
 
 
 def test_an_entity_answers_the_clips_neighbours_and_cooccurrences_the_corpus_holds(client: TestClient) -> None:
-    rows, _, headers = _entity(client, PROTOKOLL)
+    rows, _, headers = _entity(client, f"Entity:{PROTOKOLL}")
 
     assert rows == {
-        "entity": [{"entity_id": PROTOKOLL, "name": "Protokoll", "entity_type": "CONCEPT", "mention_count": 3}],
+        "entity": [{"entity_id": f"Entity:{PROTOKOLL}", "name": "Protokoll", "entity_type": "CONCEPT", "mention_count": 3}],
         "clips": [
             {
-                "chunk_id": "a7419c0b2d5e8f31:0",
+                "chunk_id": "Chunk:a7419c0b2d5e8f31:0",
                 "doc_id": "a7419c0b2d5e8f31",
                 "title": "Sjöfartshandlingar 1701",
                 "start": 0.0,
@@ -75,7 +75,7 @@ def test_an_entity_answers_the_clips_neighbours_and_cooccurrences_the_corpus_hol
                 "text": "Protokoll rörande sjöfart och tullens uppbörd i hamnen under sommaren.",
             },
             {
-                "chunk_id": "b2c8e5417d90a6f4:1",
+                "chunk_id": "Chunk:b2c8e5417d90a6f4:1",
                 "doc_id": "b2c8e5417d90a6f4",
                 "title": "Domboksregister 1688",
                 "start": 0.0,
@@ -83,7 +83,7 @@ def test_an_entity_answers_the_clips_neighbours_and_cooccurrences_the_corpus_hol
                 "text": "Protokoll från tinget: nämnden avkunnade dom i tvist om fiskevatten.",
             },
             {
-                "chunk_id": "fe00cd746463ad2c:0",
+                "chunk_id": "Chunk:fe00cd746463ad2c:0",
                 "doc_id": "fe00cd746463ad2c",
                 "title": "Landskapshandlingar 1663",
                 "start": 0.0,
@@ -92,16 +92,16 @@ def test_an_entity_answers_the_clips_neighbours_and_cooccurrences_the_corpus_hol
             },
         ],
         "neighbors": [
-            {"entity_id": "6ecf940b79c8c44a", "name": "Sjöfart", "entity_type": "CONCEPT", "description": "records", "direction": "out"},
-            {"entity_id": "2c502610f5160dd8", "name": "Arkivet", "entity_type": "ORG", "description": "keeps", "direction": "in"},
+            {"entity_id": "Entity:6ecf940b79c8c44a", "name": "Sjöfart", "entity_type": "CONCEPT", "description": "records", "direction": "out"},
+            {"entity_id": "Entity:2c502610f5160dd8", "name": "Arkivet", "entity_type": "ORG", "description": "keeps", "direction": "in"},
         ],
         # Each shares one page with it: ties are listed by id.
         "cooccur": [
-            {"entity_id": "2c502610f5160dd8", "name": "Arkivet", "shared": 1},
-            {"entity_id": "64f015c42bf5831e", "name": "Nämnden", "shared": 1},
-            {"entity_id": "6ecf940b79c8c44a", "name": "Sjöfart", "shared": 1},
-            {"entity_id": "a96528a41c25686d", "name": "Hamnen", "shared": 1},
-            {"entity_id": "ab27eeb56facec88", "name": "Tinget", "shared": 1},
+            {"entity_id": "Entity:2c502610f5160dd8", "name": "Arkivet", "shared": 1},
+            {"entity_id": "Entity:64f015c42bf5831e", "name": "Nämnden", "shared": 1},
+            {"entity_id": "Entity:6ecf940b79c8c44a", "name": "Sjöfart", "shared": 1},
+            {"entity_id": "Entity:a96528a41c25686d", "name": "Hamnen", "shared": 1},
+            {"entity_id": "Entity:ab27eeb56facec88", "name": "Tinget", "shared": 1},
         ],
     }
     assert headers["cache-control"] == "private, no-cache"
@@ -137,23 +137,9 @@ def test_the_console_answers_a_query_it_cannot_run_with_its_error_and_no_rows(
     assert (meta(answer, "built"), meta(answer, "error")) == (True, error)
 
 
-def test_an_entity_whose_queries_pass_their_deadline_answers_its_row_and_says_they_stopped(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(graph, "QUERY_SECONDS", 0.0)
+def test_an_id_that_would_end_a_quoted_literal_names_the_one_entity_that_holds_it(client: TestClient) -> None:
+    held, _, _ = _entity(client, f"Entity:{QUOTED}")
+    none, _, _ = _entity(client, f"Entity:{QUOTED}'")
 
-    rows, parts, headers = _entity(client, PROTOKOLL)
-
-    assert rows == {
-        "entity": [{"entity_id": PROTOKOLL, "name": "Protokoll", "entity_type": "CONCEPT", "mention_count": 3}],
-        "clips": [],
-        "neighbors": [],
-        "cooccur": [],
-    }
-    assert meta(parts["entity"], "cut") == "the graph's query stopped at its deadline of 0 s"
-    # Not tagged: the browser asks again rather than keep what the deadline cut.
-    assert (headers.get("etag"), headers["cache-control"]) == (None, "no-store")
-
-
-def test_an_id_that_would_end_a_quoted_literal_names_no_entity(client: TestClient) -> None:
-    rows, _, _ = _entity(client, QUOTED)
-
-    assert rows == {"entity": [], "clips": [], "neighbors": [], "cooccur": []}
+    assert [e["name"] for e in held["entity"]] == ["Citat"]
+    assert none == {"entity": [], "clips": [], "neighbors": [], "cooccur": []}

@@ -42,19 +42,6 @@ const OWN_PARTS: readonly (readonly [string, Played['role'], string | null])[] =
 	['scores', 'scores', 'score'],
 	['embeddings', 'embeddings', 'vector'],
 ];
-/** A knowledge graph's tables, by what follows the prefix its entities table names them with, and their columns
- *  (`workbench.lancekit.capability_tables`). */
-const GRAPH_TABLES: readonly (readonly [string, Played['role'], Record<string, string[]>])[] = [
-	['entities', 'entities', { key: ['entity_id'], name: ['name'], type: ['entity_type'] }],
-	['chunks', 'clips', { key: ['chunk_id'], document_key: ['doc_id'], text: ['text'] }],
-	['mentions', 'mentions', { entity: ['source_entity_id'], clip: ['target_chunk_id'] }],
-	[
-		'relationships',
-		'relationships',
-		{ source: ['source_entity_id'], target: ['target_entity_id'] },
-	],
-];
-
 /** `schema`'s tables and references as `form`'s answers give them. */
 export function drafted(schema: DatasetSchema, form: DescribeForm): DatasetSchema {
 	const fields = new Map(form.fields.map((field) => [field.path, field]));
@@ -120,23 +107,47 @@ export function drafted(schema: DatasetSchema, form: DescribeForm): DatasetSchem
 				part !== null && column !== null ? { [part]: [column] } : {},
 				pending(path),
 			);
-	const entities = places('graph')[0]?.table;
-	const prefix = entities?.replace(/entities$/, '');
-	const inGraph = new Set<string>();
-	if (prefix !== undefined)
-		for (const [suffix, role, columns] of GRAPH_TABLES) {
-			inGraph.add(`${prefix}${suffix}`);
-			play(`${prefix}${suffix}`, role, columns, pending('graph'));
-		}
-
-	const connections: SchemaConnection[] = schema.connections.filter(
-		(c) => c.link === 'graph' && inGraph.has(c.table),
-	);
+	const connections: SchemaConnection[] = [];
+	/** Add a connection, once however many roles say it. */
+	const join = (connection: SchemaConnection): void => {
+		const { table, columns, references, referenced_columns } = connection;
+		const same = connections.some(
+			(c) =>
+				c.table === table &&
+				c.references === references &&
+				c.columns.join('\0') === columns.join('\0') &&
+				c.referenced_columns.join('\0') === referenced_columns.join('\0'),
+		);
+		if (!same) connections.push(connection);
+	};
+	const graph = fields.get('graph');
+	const { nodes, relationships } =
+		graph?.kind === 'graph' && graph.value !== null
+			? graph.value
+			: { nodes: [], relationships: [] };
+	const named = (column: string | null | undefined): string[] => (column ? [column] : []);
+	for (const { table, label, key, name, type, passage } of nodes)
+		play(
+			table,
+			passage === null ? 'entities' : 'clips',
+			passage === null
+				? { key: named(key), name: named(name), type: named(type) }
+				: {
+						key: named(key),
+						document_key: named(passage.document),
+						text: named(passage.text),
+						title: named(passage.title),
+						start: named(passage.start),
+						end: named(passage.end),
+					},
+			pending('graph'),
+			label,
+		);
 	/** A table's column naming a document, by the key the documents hold. */
 	const naming = (table: string, column: string, suggested: boolean): void => {
 		if (documents === undefined || docKey === null || table === documents) return;
 		if (!holds(table, column) || !holds(documents, docKey)) return;
-		connections.unshift({
+		join({
 			table,
 			columns: [column],
 			references: documents,
@@ -145,9 +156,41 @@ export function drafted(schema: DatasetSchema, form: DescribeForm): DatasetSchem
 			suggested,
 		});
 	};
-	if (prefix !== undefined) naming(`${prefix}chunks`, 'doc_id', pending('graph'));
-	for (const { table } of places('diarization')) naming(table, 'doc_id', pending('diarization'));
 	if (items !== undefined && docKey !== null) naming(items, docKey, pending('search.doc_key'));
+	for (const { table } of places('diarization')) naming(table, 'doc_id', pending('diarization'));
+	for (const { table, passage } of nodes)
+		if (passage !== null) naming(table, passage.document, pending('graph'));
+
+	const labelled = new Map(nodes.map((node) => [node.label, node]));
+	for (const { table, type, source, target, source_key, target_key, kind } of relationships) {
+		const [from, to] = [labelled.get(source), labelled.get(target)];
+		play(
+			table,
+			Boolean(from?.passage) === Boolean(to?.passage) ? 'relationships' : 'mentions',
+			{ source: named(source_key), target: named(target_key), type: named(kind) },
+			pending('graph'),
+			type,
+		);
+		for (const [column, end] of [
+			[source_key, from],
+			[target_key, to],
+		] as const)
+			// A table naming its own rows needs no wire to itself: its relationship is among its roles.
+			if (
+				end !== undefined &&
+				end.table !== table &&
+				holds(table, column) &&
+				holds(end.table, end.key)
+			)
+				join({
+					table,
+					columns: [column],
+					references: end.table,
+					referenced_columns: [end.key],
+					link: 'graph',
+					suggested: pending('graph'),
+				});
+	}
 
 	return {
 		...schema,

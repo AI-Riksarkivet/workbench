@@ -20,7 +20,8 @@ export const EDGE_NAMES_FROM = 1.6;
 /** The longest a node's name is drawn, in characters. */
 const NAME_CHARS = 32;
 
-const shortName = (name: string): string =>
+/** A name as it is drawn. */
+export const shortName = (name: string): string =>
 	name.length <= NAME_CHARS ? name : `${name.slice(0, NAME_CHARS - 1).trimEnd()}…`;
 
 /** The nodes and edges on the canvas, in CSS px from its top left. */
@@ -43,9 +44,11 @@ export interface NodeName {
 	/** The name's middle. */
 	x: number;
 	y: number;
+	width: number;
+	height: number;
 }
 
-export interface EdgeName extends Omit<NodeName, 'node'> {
+export interface EdgeName extends Pick<NodeName, 'text' | 'x' | 'y'> {
 	edge: number;
 	/** The direction it reads in, never upside down. */
 	turn: readonly [number, number];
@@ -112,6 +115,8 @@ export function graphNames(
 				text: asks[p.ask]!.text,
 				x: p.left + p.width / 2,
 				y: p.top + p.height / 2,
+				width: p.width,
+				height: p.height,
 			}));
 	};
 	const first = place(asked.named, true, NODE_NAMES);
