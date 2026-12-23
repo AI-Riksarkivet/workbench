@@ -1,22 +1,17 @@
 /**
  * The knowledge graph, read from the viewer's graph doors as the person (`/api/graph/*`): whether the
  * dataset's graph is built, a subgraph (the overview, or one entity's neighbourhood), one entity with its
- * passages and neighbours, and the entities whose names match a few letters.
- *
- * The Cypher console is not a read: it runs what the person wrote, and pressing Run again must run it
- * again, so it is a call (`runCypher`) and never cached. It changes nothing, so it is no write either,
- * and the activity log does not list it.
+ * passages and neighbours, and the entities whose names match a few letters. A question of the person's own is asked in
+ * Cypher at the Query panel's doors (`./query.api.ts`).
  */
 import * as v from 'valibot';
 import {
-	cypherOf,
 	getGraphEntity,
 	getGraphStatus,
 	getGraphSubgraph,
 	graphEdgesOf,
 	graphNodesOf,
 	searchGraphEntities,
-	type GraphCypherResponse,
 	type GraphEdges,
 	type GraphNodes,
 	type Rows,
@@ -24,7 +19,7 @@ import {
 import type { Entry } from '@workbench/explorer-api/store';
 import { query, stored } from '#lib/reads.svelte.ts';
 import { orFail } from './datasets.api.ts';
-import { answerEntry, readBytes, type ApiResult } from './client.ts';
+import { answerEntry, readBytes } from './client.ts';
 import { forgetOtherVersions, reading } from './reading.ts';
 import { serviceUrl } from './services.ts';
 
@@ -92,7 +87,8 @@ const PathsMeta = v.object({
 	most_steps: v.number(),
 });
 
-function partsOf(entry: Entry, door: string): { nodes: Rows; part: GraphPart } {
+/** The nodes and edges `door` answered: its first part as it came, for what is said on it, and the two read. */
+export function partsOf(entry: Entry, door: string): { nodes: Rows; part: GraphPart } {
 	const [nodes, edges] = [entry.part('nodes'), entry.part('edges')];
 	if (!nodes || !edges) throw new Error(`${door} did not answer nodes and edges`);
 	return { nodes, part: { nodes: graphNodesOf(nodes), edges: graphEdgesOf(edges) } };
@@ -170,36 +166,4 @@ export async function graphRows(
 	const cut =
 		rows.meta('built') === 'true' ? rows.meta('cut') : 'the dataset’s graph is not built yet';
 	return { rowids: Array.from(rows.numbers('_rowid')), cut };
-}
-
-/** The rows the viewer's console answers at most. */
-const CYPHER_LIMIT = 200;
-
-/** Run one Cypher query against `dataset`'s graph. A refusal or an unreachable viewer is the result's
- *  failure, never a throw. */
-export async function runCypher(
-	dataset: string,
-	cypher: string,
-): Promise<ApiResult<GraphCypherResponse>> {
-	const url = serviceUrl('viewer', `/api/graph/cypher?${new URLSearchParams({ dataset })}`);
-	const body = JSON.stringify({ query: cypher, limit: CYPHER_LIMIT });
-	const read = await readBytes(url, 'the viewer', {
-		method: 'POST',
-		headers: { 'content-type': 'application/json' },
-		body,
-	});
-	if (!read.ok) return read;
-	try {
-		// Running it again runs it again: an answer of its own each time, never the one held.
-		return {
-			ok: true,
-			data: cypherOf(answerEntry('cypher', `${url} ${body}`, { ...read.data, etag: null })),
-		};
-	} catch (err) {
-		return {
-			ok: false,
-			status: 502,
-			detail: `the viewer answered no Arrow stream: ${String(err)}`,
-		};
-	}
 }

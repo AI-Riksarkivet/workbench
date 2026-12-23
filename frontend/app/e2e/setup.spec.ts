@@ -5,24 +5,7 @@ import { expect, test, callsOf, person, signIn, watchCsp } from './session';
 import { graphDrawn } from './graph-drawn';
 import { footer, shown, toolbar } from './panel';
 import { versionAt } from './table-at';
-
-/** The header's view picker. */
-const picker = (page: Page): Locator => page.getByRole('button', { name: /^View: / });
-
-/** Do `action` (its whole name, `Delete Harbour`) to the view applied, from the header's view picker. */
-async function viewAction(page: Page, action: string): Promise<void> {
-	await picker(page).click();
-	await page.getByRole('menu').getByLabel(action, { exact: true }).click();
-}
-
-/** Save what is on screen as a new view named `name`, from the picker's form. */
-async function newView(page: Page, name: string): Promise<void> {
-	await picker(page).click();
-	await page.getByRole('menuitem', { name: 'New view…' }).click();
-	await page.getByLabel('View name').fill(name);
-	await page.getByLabel('View name').press('Enter');
-	await expect(picker(page)).toHaveAccessibleName(`View: ${name}`);
-}
+import { newView, pickerOf, sharedLink, viewAction } from './view-picker';
 
 // A table nobody stamped feeds the Atlas, the Graph and the Tree once a person picks its columns
 // (`#lib/plain/SetupForm.svelte`, the viewer's derived doors mocked in `mock-services.ts`): the form opens on
@@ -256,16 +239,11 @@ test('a view shared by its link opens for another reader as it was saved and is 
 	await expect(rows.getByRole('table').getByRole('row')).toHaveCount(3);
 	await newView(page, 'Salt atlas');
 
-	await viewAction(page, 'Share a link to Salt atlas');
-	const link = await page
-		.getByRole('group', { name: 'Shared: Salt atlas' })
-		.getByRole('textbox', { name: 'The link to Salt atlas' })
-		.inputValue();
+	const link = await sharedLink(page, 'Salt atlas');
 	expect(link).toMatch(/\/datasets\/archive~field%24survey\?view=[0-9a-f]{32}$/);
-	await page.keyboard.press('Escape');
 	// The reader's shared views are listed in the picker after the saved ones, marked shared.
 	const shared = async (on: Page): Promise<Locator> => {
-		await picker(on).click();
+		await pickerOf(on).click();
 		return on.getByRole('menu').getByRole('menuitemradio', { name: /^Salt atlas\s*shared$/ });
 	};
 	await expect(await shared(page)).toBeVisible();
@@ -278,7 +256,7 @@ test('a view shared by its link opens for another reader as it was saved and is 
 	await own.goto(DATASET);
 	await expect(await shared(own)).toBeVisible();
 	await own.keyboard.press('Escape');
-	await expect(picker(own)).toHaveAccessibleName('View: no view');
+	await expect(pickerOf(own)).toHaveAccessibleName('View: no view');
 	await elsewhere.close();
 
 	// Another person, on a browser with nothing stored, opens the link: the same layout, table, set-up and search.
@@ -287,7 +265,7 @@ test('a view shared by its link opens for another reader as it was saved and is 
 	const reader = await other.newPage();
 	await reader.goto(link);
 	// The picker names it; nothing is gone, so the page says nothing more.
-	await expect(picker(reader)).toHaveAccessibleName('View: Salt atlas (from a link)');
+	await expect(pickerOf(reader)).toHaveAccessibleName('View: Salt atlas (from a link)');
 	await expect(reader.getByRole('status').filter({ hasText: 'Salt atlas' })).toHaveCount(0);
 	await expect(reader.getByRole('tab', { name: /^Atlas/ })).toBeVisible();
 	await expect(shown(reader, 'Atlas')).toContainText('4 of 4 rows');
@@ -311,11 +289,11 @@ test('a view shared by its link opens for another reader as it was saved and is 
 	await expect(reader.getByRole('tab', { name: /^Atlas/ })).toBeVisible();
 	await reader.unrouteAll();
 	// Saving it as one's own is one Enter: the form opens on its name.
-	await picker(reader).click();
+	await pickerOf(reader).click();
 	await reader.getByRole('menuitem', { name: 'New view…' }).click();
 	await expect(reader.getByLabel('View name')).toHaveValue('Salt atlas');
 	await reader.getByLabel('View name').press('Enter');
-	await expect(picker(reader)).toHaveAccessibleName('View: Salt atlas');
+	await expect(pickerOf(reader)).toHaveAccessibleName('View: Salt atlas');
 
 	// A person who may not read the dataset is refused as that read is, with the door's reason, and stays on the page.
 	const outside = await browser.newContext();
@@ -333,7 +311,7 @@ test('a view shared by its link opens for another reader as it was saved and is 
 	// Its owner applies the shared one and stops sharing it, after a deliberate yes; the link then opens nothing, and
 	// says why.
 	await (await shared(page)).click();
-	await expect(picker(page)).toHaveAccessibleName('View: Salt atlas (shared)');
+	await expect(pickerOf(page)).toHaveAccessibleName('View: Salt atlas (shared)');
 	await viewAction(page, 'Stop sharing Salt atlas');
 	const asked = page.getByRole('alertdialog', { name: 'Stop sharing Salt atlas?' });
 	await expect(asked).toHaveAccessibleDescription('Its link will stop working.');

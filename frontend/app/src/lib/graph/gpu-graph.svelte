@@ -39,7 +39,7 @@
 	import { INSIDE, MapCamera, type Extent } from '#lib/gpu/map-camera.svelte.ts';
 	import { MapPointer, SLOP, type MapDrag, type Spot } from '#lib/gpu/map-pointer.svelte.ts';
 	import { boxesOver } from '#lib/gpu/over-canvas.ts';
-	import type { GraphDrawn } from '#lib/gpu/core/test-hooks.ts';
+	import type { graphDrawn } from '#lib/gpu/core/test-hooks.ts';
 	import { perfMeter } from '#lib/gpu/perf.ts';
 	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
 	import PointerCard from '#lib/gpu/PointerCard.svelte';
@@ -88,6 +88,7 @@
 		cursor = null,
 		along = null,
 		reading,
+		foot,
 	}: {
 		/** The graph as it was laid out; another one is another graph, and the camera is fitted to it. */
 		laid: LaidOut;
@@ -120,6 +121,8 @@
 		along?: readonly number[] | null;
 		/** What an edge says, in a card beside the pointer that rests on it. */
 		reading?: Snippet<[edge: number]>;
+		/** What stands along the foot of the canvas, beside its zoom. */
+		foot?: Snippet;
 	} = $props();
 
 	/** How far out of the fit, and into it, the camera goes. */
@@ -213,7 +216,7 @@
 	);
 
 	/** Told what each frame drew, in a build for the browser suite or for development only. */
-	let told: ((drawn: GraphDrawn) => void) | undefined;
+	let told: typeof graphDrawn | undefined;
 	if (import.meta.env.DEV || import.meta.env.MODE === 'e2e') {
 		void import('#lib/gpu/core/test-hooks.ts').then((hooks) => {
 			told = hooks.graphDrawn;
@@ -440,20 +443,26 @@
 			meter.count('text MiB', RASTER_BYTES / 2 ** 20);
 			meter.calls(calls);
 		}
-		told?.({
-			nodes: nodeCount,
-			edges: edgeCount,
-			arrows: arrowsAt(grow),
-			icons: wrote.icons,
-			names: wrote.names.map(({ text: name }) => name),
-			boxes: wrote.names.map(({ x, y, width: w, height: h }) => [x - w / 2, y - h / 2, w, h]),
-			relations: wrote.relations,
-			dimmed: look.nodes.reduce((sum, v) => sum + (v === NODE.dimmed ? 1 : 0), 0),
-			lit: look.edges.reduce((sum, v) => sum + (v === EDGE.lit ? 1 : 0), 0),
-			zoom: camera.zoom.scale,
-			still: !camera.easing && growing === null,
-			places: Array.from(at.x, (x, i) => [camera.left(x), camera.top(at.y[i]!)]),
-		});
+		told?.(
+			{
+				nodes: nodeCount,
+				edges: edgeCount,
+				arrows: arrowsAt(grow),
+				icons: wrote.icons,
+				names: wrote.names.map(({ text: name }) => name),
+				boxes: wrote.names.map(({ x, y, width: w, height: h }) => [x - w / 2, y - h / 2, w, h]),
+				relations: wrote.relations,
+				dimmed: look.nodes.reduce((sum, v) => sum + (v === NODE.dimmed ? 1 : 0), 0),
+				lit: look.edges.reduce((sum, v) => sum + (v === EDGE.lit ? 1 : 0), 0),
+				zoom: camera.zoom.scale,
+				places: Array.from(at.x, (x, i) => [camera.left(x), camera.top(at.y[i]!)]),
+			},
+			() => {
+				const place = gpuCanvas?.parentElement;
+				const filled = place?.clientWidth === width && place.clientHeight === height;
+				return filled && canvas.idle && !camera.easing && growing === null;
+			},
+		);
 	}
 
 	/** The node at a css-px point: the nearest whose rim is within PICK_PAST of it, else null. */
@@ -775,34 +784,49 @@
 	let clicked: { of: LaidOut; node: number; x: number; y: number; at: number } | null = null;
 	const TWICE_MS = 400;
 
+	/** The node clicked last, where `e` is a second press of it; null where it is none. */
+	const twice = (e: MouseEvent): number | null =>
+		clicked !== null &&
+		e.timeStamp - clicked.at < TWICE_MS &&
+		Math.hypot(e.clientX - clicked.x, e.clientY - clicked.y) <= SLOP &&
+		clicked.of === laid
+			? clicked.node
+			: null;
+
 	/** Open the node clicked last where `e` clicks it a second time: whether it does. */
 	function opens(e: MouseEvent): boolean {
-		const last = clicked;
+		const node = twice(e);
 		clicked = null;
-		if (
-			last === null ||
-			e.timeStamp - last.at >= TWICE_MS ||
-			Math.hypot(e.clientX - last.x, e.clientY - last.y) > SLOP ||
-			last.of !== laid
-		)
-			return false;
-		onOpen?.(last.node);
+		if (node === null) return false;
+		onOpen?.(node);
 		return true;
 	}
-	// The second click on what the first one opened there presses nothing of it.
+	// The second press on what the first one opened there is the graph's: it selects no words of it, and its click presses
+	// nothing of it.
 	$effect(() => {
 		const canvas = gpuCanvas;
 		if (!canvas) return;
-		return on(
-			ownWindow(canvas),
-			'click',
-			(e) => {
-				if (e.target === canvas || !opens(e)) return;
-				e.preventDefault();
-				e.stopPropagation();
-			},
-			{ capture: true },
-		);
+		const offs = [
+			on(
+				ownWindow(canvas),
+				'mousedown',
+				(e) => {
+					if (e.target !== canvas && twice(e) !== null) e.preventDefault();
+				},
+				{ capture: true },
+			),
+			on(
+				ownWindow(canvas),
+				'click',
+				(e) => {
+					if (e.target === canvas || !opens(e)) return;
+					e.preventDefault();
+					e.stopPropagation();
+				},
+				{ capture: true },
+			),
+		];
+		return () => offs.forEach((off) => off());
 	});
 
 	function click(at: Spot, e: PointerEvent): void {
@@ -864,7 +888,14 @@
 	<!-- Top right: the panels lay their legend and their controls along the bottom. -->
 	<PerfReadout {meter} class="absolute top-2 right-2 z-20" />
 {/if}
-{#if !gpuError}<ZoomControls target={camera.zoom} keys={false} />{/if}
+{#if !gpuError}
+	<div
+		class="pointer-events-none absolute right-2 bottom-2 left-2 z-10 flex items-end justify-end gap-2"
+	>
+		{@render foot?.()}
+		<ZoomControls target={camera.zoom} keys={false} class="static shrink-0" />
+	</div>
+{/if}
 {#if gpuError}
 	<div
 		class="bg-background absolute inset-0 z-30 grid place-items-center p-6 text-center text-sm"

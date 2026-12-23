@@ -22,11 +22,7 @@
 </script>
 
 {#if paths}
-	<GraphAside
-		title="{steps.nameOf(paths.from)} to {steps.nameOf(paths.to)}"
-		closes="the paths"
-		onclose={() => steps.closePaths()}
-	>
+	<GraphAside title={paths.what} closes="the paths" onclose={() => steps.closePaths()}>
 		<p class="text-muted-foreground mt-1 text-xs" role="status">
 			{#if paths.cut !== null}
 				Not found in time: {paths.cut}.

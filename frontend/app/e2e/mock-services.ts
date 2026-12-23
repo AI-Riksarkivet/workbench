@@ -90,7 +90,7 @@ import {
 import { viewsDoor } from './mock-views';
 import { integrityOf, schemaAnswer, type SchemaOf } from './mock-schema';
 import { png } from './png';
-import { askedQuery, type AskedQuery } from './mock-query';
+import { askedDrawing, askedQuery, type AskedQuery } from './mock-query';
 import { saying } from './read-summary';
 import {
 	FILMS_ID,
@@ -3186,43 +3186,17 @@ serving({
 				),
 			);
 		}
-		const queried = /^\/api\/datasets\/[^/]+\/query$/.exec(url.pathname);
+		const queried = /^\/api\/datasets\/([^/]+)\/query(\/graph)?$/.exec(url.pathname);
 		if (queried && req.method === 'POST') {
-			const answer = await askedQuery((await req.json()) as AskedQuery, req.signal);
+			const asked = (await req.json()) as AskedQuery;
+			const graph = graphOf(decodeURIComponent(queried[1]!));
+			if (queried[2] !== undefined) {
+				ok(200);
+				return arrow(askedDrawing(graph, asked));
+			}
+			const answer = await askedQuery(graph, asked, req.signal);
 			ok('refused' in answer ? answer.status : 200);
 			return 'refused' in answer ? json(answer.refused, answer.status) : arrow(answer.bytes);
-		}
-		if (url.pathname === '/api/graph/cypher' && req.method === 'POST') {
-			const { query } = (await req.json()) as { query: string };
-			ok(200);
-			// The console answers a query it cannot run with its own error, as the viewer's does.
-			if (!/^\s*MATCH\b/i.test(query)) {
-				return arrow(
-					answerBytes(
-						tableOf([], { metadata: { built: 'true', error: 'Cypher: expected MATCH' } }),
-					),
-				);
-			}
-			return arrow(
-				answerBytes(
-					tableOf(
-						graphOf(dataset).entities.map((e) => ({
-							'a.name': e.name,
-							'a.entity_type': e.type,
-							'a.mention_count': BigInt(e.mentions),
-						})),
-						{
-							columns: ['a.name', 'a.entity_type', 'a.mention_count'],
-							types: {
-								'a.name': new Utf8(),
-								'a.entity_type': new Utf8(),
-								'a.mention_count': new Int64(),
-							},
-							metadata: { built: 'true', error: '' },
-						},
-					),
-				),
-			);
 		}
 		if (url.pathname === '/api/topics' && req.method === 'GET') {
 			ok(200);

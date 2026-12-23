@@ -1,10 +1,9 @@
-"""The knowledge graph's doors answer within a deadline, and an id outside the writer's contract names no entity.
+"""An entity's passages, neighbours and co-occurrences are the rows the corpus holds, and an id is a value looked up, never a
+part of a query.
 
 Driven through the real viewer app over HTTP on the demo page corpus (`scripts/seed_demo_corpus.py`), written by the
 seed's own writer into a directory catalog standing in for a lakehouse, its entities joined by one whose id carries a
-quote: an entity's passages, neighbours and co-occurrences are the rows the corpus holds; the Cypher console answers a
-write, a syntax error and a query past its deadline with its ``error`` and no rows; an entity whose queries pass their
-deadline answers what it holds and says it stopped; and an id outside the writer's contract names no entity.
+quote.
 """
 
 from __future__ import annotations
@@ -19,9 +18,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from scripts.seed_demo_corpus import DEFAULT_WAREHOUSE, PAGES, pages_dataset, seed_dataset
-from tests.arrow_answer import meta, read_parts, read_table
+from tests.arrow_answer import read_parts
 from tests.media_catalog import lake, lakehouse_dir
-from viewer.api.v1.endpoints import graph
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
 
@@ -119,36 +117,6 @@ def test_an_entity_answers_the_passages_neighbours_and_cooccurrences_the_corpus_
         ],
     }
     assert headers["cache-control"] == "private, no-cache"
-
-
-@pytest.mark.parametrize(
-    ("query", "seconds", "error"),
-    [
-        pytest.param(
-            "CREATE (n:Entity {entity_id: 'x'}) RETURN n",
-            graph.QUERY_SECONDS,
-            "NotImplementedError: Unsupported Cypher feature: CREATE (line 1, column 1). lance-csr runs read-only queries.",
-            id="write",
-        ),
-        pytest.param(
-            "MATCH (e:Entity RETURN e",
-            graph.QUERY_SECONDS,
-            "ValueError: Cypher syntax error at line 1, column 17: expected '{' or ')', found 'RETURN'",
-            id="syntax",
-        ),
-        pytest.param("MATCH (e:Entity) RETURN e.name", 0.0, "the graph's query stopped at its deadline of 0 s", id="past-deadline"),
-    ],
-)
-def test_the_console_answers_a_query_it_cannot_run_with_its_error_and_no_rows(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch, query: str, seconds: float, error: str
-) -> None:
-    monkeypatch.setattr(graph, "QUERY_SECONDS", seconds)
-
-    response = client.post("/api/graph/cypher", params={"dataset": DATASET}, json={"query": query})
-
-    answer = read_table(response)
-    assert (response.status_code, answer.num_rows, answer.num_columns) == (200, 0, 0)
-    assert (meta(answer, "built"), meta(answer, "error")) == (True, error)
 
 
 def test_an_id_that_would_end_a_quoted_literal_names_the_one_entity_that_holds_it(client: TestClient) -> None:

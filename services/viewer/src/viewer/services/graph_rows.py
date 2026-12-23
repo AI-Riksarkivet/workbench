@@ -1,4 +1,4 @@
-"""The dataset's own rows a selection of a graph's nodes is found in, for the panels to list, light and send.
+"""The dataset's own rows a selection of a graph's nodes and passages is found in, for the panels to list, light and send.
 
 A node's rows are the items themselves where its type is read from the items' table, and otherwise the items its passages
 are. A passage read from the items' table is the row its key names. One read from a table of its own names its document and
@@ -34,7 +34,7 @@ _SAME_MOMENT: Final = 0.01
 
 
 class FoundRows(BaseModel):
-    """The rows found, in the order their nodes' passages run, how many passages the nodes have, and why not all were."""
+    """The rows found, in the order the passages run, how many passages there are, and why not all were."""
 
     rowids: list[int] = Field(default_factory=list)
     passages: int = 0
@@ -85,15 +85,22 @@ def _keyed(tables: Iterable[NodeTable], numbers: np.ndarray) -> list[tuple[str, 
 
 
 def rows_of(
-    graph: GraphStructure, nodes: np.ndarray, declared: Declared, items: lance.LanceDataset, *, passed: Callable[[], bool], seconds: float
+    graph: GraphStructure,
+    nodes: np.ndarray,
+    passages: np.ndarray,
+    declared: Declared,
+    items: lance.LanceDataset,
+    *,
+    passed: Callable[[], bool],
+    seconds: float,
 ) -> FoundRows:
-    """The rows of ``items``, the table ``declared``'s first search lists, the drawn ``nodes`` are found in, at most
-    :data:`MOST_LOOKED_FOR` of their own rows and passages looked for, their documents' rows read until ``passed`` says the
-    ``seconds`` a door may take are over."""
+    """The rows of ``items``, the table ``declared``'s first search lists, the drawn ``nodes`` are found in and ``passages``
+    are, at most :data:`MOST_LOOKED_FOR` of their own rows and passages looked for, their documents' rows read until
+    ``passed`` says the ``seconds`` a door may take are over."""
     assert declared.search is not None, "a dataset with items has a search over them"
     table = declared.search.row_table
     own = _keyed((t for t in graph.drawn if t.of.table == table), nodes)[:MOST_LOOKED_FOR]
-    named = graph.passages_of(nodes)
+    named = np.union1d(graph.passages_of(nodes), passages)
     said = graph.passages_as_said(named, MOST_LOOKED_FOR - len(own))
     left_out: list[str] = []
     if len(named) > said.num_rows:

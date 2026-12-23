@@ -4,6 +4,9 @@
  * (`#lib/gpu/text/text-atlas.ts`) and Lucide's components hand no geometry out. The legend draws the same paths
  * (`TypeIcon.svelte`), so the two cannot disagree. Every shape is a stroke of 2 units, round at its ends.
  */
+import { ATLAS_PALETTE } from '#lib/atlas/atlas-colors.ts';
+import { CATEGORICAL, hexToRgb, type Rgb } from '#lib/gpu/categorical.ts';
+
 const circle = (cx: number, cy: number, r: number): string =>
 	`M${cx - r} ${cy}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
 
@@ -93,6 +96,14 @@ export function typeSlots(met: readonly string[]): ReadonlyMap<string, number> {
 		slots.set(type, slot);
 	}
 	return slots;
+}
+
+/** What each type is drawn in for the page's mode, by the order `met` were: its slot's hue, or grey for one past them. */
+export function typeColours(met: readonly string[], dark: boolean): (type: string) => Rgb {
+	const mode = dark ? 'dark' : 'light';
+	const slots = typeSlots(met);
+	const other = hexToRgb(ATLAS_PALETTE[mode].other);
+	return (type) => CATEGORICAL[mode][slots.get(type) ?? -1] ?? other;
 }
 
 /** What a type is called, and its icon: one the set does not know as `other`, by its own words, which one written in

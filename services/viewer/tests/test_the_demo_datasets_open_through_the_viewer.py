@@ -2,12 +2,14 @@
 
 `scripts/seed_demo_corpus.py` is what a person runs before they open the app (`make local`), so what it writes is held
 to what the viewer serves: seeded into a directory catalog under ``tmp_path`` and read back through the viewer app over
-HTTP (beside the `derive` its waveforms are decoded by, `tests.derive_service`), the three datasets list, the page corpus signs and serves its frame, its cover and its thumbnail and answers its
-topic tree and its synthetic knowledge graph, built from every row (an entity's passages and neighbours), an item's row by its key with the details only its
-document's table holds, the recordings serve their speech, their timed
+HTTP (beside the `derive` its waveforms are decoded by, `tests.derive_service`), the three datasets list, the page corpus
+signs and serves its frame, its cover and its thumbnail and answers its topic tree and its synthetic knowledge graph,
+built from every row (an entity's passages and neighbours), an item's row by its key with the details only its document's
+table holds, and every question the app's Query panel offers of that graph; the recordings serve their speech, their timed
 segments with word alignments, their speaker turns and their waveform, and the films serve their WebM, their timed shots
-and the waveform of their sound; a page's picture answers that it holds no sound. The demo's plain tables answer the set-ups the app's browser suite draws
-exactly as that suite's recording says (`tests.derived_recording`), every node named by rows it lists.
+and the waveform of their sound; a page's picture answers that it holds no sound. The demo's plain tables answer the
+set-ups the app's browser suite draws exactly as that suite's recording says (`tests.derived_recording`), every node named
+by rows it lists.
 """
 
 from __future__ import annotations
@@ -22,14 +24,17 @@ import httpx
 import lance_namespace
 import lancedb
 import pytest
+from fastapi.testclient import TestClient
 
-from scripts.seed_demo_corpus import SPOKEN, seed
+from scripts.seed_demo_corpus import PAGES, SPOKEN, add_synthetic_graph, pages_dataset, seed, seed_dataset
 from tests.arrow_answer import chunk_rows, decoded, meta, read_by_chunks, read_parts, read_table
 from tests.derive_service import viewer_and_derive
 from tests.derived_recording import record, recorded
 from tests.identity import ServiceAccountIssuer
 from tests.media_catalog import lake, lakehouse_dir
 from tests.openbao import WorkbenchStore
+from viewer.core.config import ViewerSettings
+from viewer.main import create_viewer_app
 
 
 def _signed(client: httpx.Client, dataset: str, item: dict[str, object]) -> tuple[int | None, str, bytes]:
@@ -155,6 +160,28 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(
         (3, [("a7e3c19d04b25f86", 0, "Landshövdingen Erik Spar"), ("a7e3c19d04b25f86", 1, "Han ber att tullen i Kal")]),
         (3, [("5d0b8f2e6c1a9437", 0, "Brukspatron Anna Lind me")]),
     ]
+
+
+def test_every_question_the_query_panel_offers_of_the_demo_graph_is_answered_by_it(tmp_path: Path) -> None:
+    """The questions are the app's own, written from the graph as it is described here, and the app's suite holds the file
+    to both (`frontend/app/src/lib/query/cypher-text.test.ts`)."""
+    offered = json.loads((Path(__file__).parents[3] / "frontend/app/src/lib/query/demo-questions.json").read_text())
+    properties = {"root": str(tmp_path)}
+    catalog = lance_namespace.connect("dir", properties)
+    seed_dataset(catalog, lancedb.connect_namespace("dir", properties), ["demo", PAGES], pages_dataset())
+    add_synthetic_graph(catalog, ["demo", PAGES])
+    corpus = f"/api/datasets/{lake(f'demo${PAGES}')}"
+    given = {"name": {"type": "text", "value": "Arkivet"}, "word": {"type": "text", "value": "arkiv"}}
+    with TestClient(create_viewer_app(ViewerSettings.model_validate(lakehouse_dir(tmp_path)))) as client:
+        described = client.get(f"{corpus}/descriptor").json()["declared"]["graph"]
+        answers = {
+            question["title"]: client.post(f"{corpus}/query", json={"language": "cypher", "text": question["text"], "parameters": given})
+            for question in offered["questions"]
+        }
+
+    assert described == offered["graph"]
+    assert {title: answer.status_code for title, answer in answers.items()} == dict.fromkeys(answers, 200)
+    assert [title for title, answer in answers.items() if meta(read_table(answer), "page")["total"] == 0] == []
 
 
 def test_the_plain_tables_answer_the_set_ups_the_browser_suite_draws_as_its_recording_says(

@@ -350,7 +350,7 @@ test('a check runs when it is asked for, marks each column it found at fault, an
 	await expect(list(page).getByRole('columnheader', { name: 'Check' })).toHaveCount(0);
 });
 
-test('a check of a plain table lists its empty keys in Rows, says why one could not run, and is stopped by its reader', async ({
+test('a check of a plain table lists its empty keys in Rows, says why one could not run, and is stopped by its reader, as its load then says', async ({
 	page,
 	context,
 	consoleGuard,
@@ -398,6 +398,10 @@ test('a check of a plain table lists its empty keys in Rows, says why one could 
 	await report.getByRole('button', { name: /2 rows have no n$/ }).click();
 	await expect(page.getByRole('region', { name: 'Rows' }).first()).toContainText('n is null');
 	await expect(page).toHaveURL(/where=n\.is_null/);
+
+	await rail(page).getByRole('link', { name: 'Load times', exact: true }).click();
+	const loads = page.getByRole('table', { name: 'What this page loaded' });
+	await expect(loads.getByText('Cancelled', { exact: true })).toBeVisible();
 });
 
 test('a pane opened beside the diagram moves no button of the toolbar from under the pointer', async ({

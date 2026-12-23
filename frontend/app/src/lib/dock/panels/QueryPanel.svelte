@@ -1,67 +1,85 @@
 <script lang="ts">
 	/**
-	 * A question no other panel offers, asked of the dataset's tables in read-only SQL (the glossary's Query): the
-	 * statement being written, beside the tables and columns it may name; Run and Cancel, with how long it has run; and
-	 * under it what it answered, a page at a time, or why it has no answer. The viewer runs it as the reader and within
-	 * bounds, and names the one that strikes (`viewer.services.sql_query`). What is written and shown is kept in
-	 * `#lib/query/query.svelte.ts` across the dock remounting the panel.
+	 * A question no other panel offers, asked of the dataset in read-only SQL over its tables or in Cypher over the graph its
+	 * description states (the glossary's Query): the query being written, beside what it may name, with the values it waits
+	 * for; Run and Cancel, with how long it has run; and under it what it answered, as rows or as the graph they name. The
+	 * viewer runs it as the reader and within bounds, and names the one that strikes (`viewer.services.queries`). What is
+	 * written and shown is kept in `#lib/query/query.svelte.ts` across the dock remounting the panel; what was run, in the
+	 * browser, and what was saved by name, in the dataset's views.
 	 */
-	import { tick } from 'svelte';
+	import { tick, type ComponentProps } from 'svelte';
+	import type { Attachment } from 'svelte/attachments';
+	import { on } from 'svelte/events';
 	import {
+		ChevronLeft,
+		ChevronRight,
 		CircleStop,
 		Download,
 		LayoutTemplate,
-		ChevronLeft,
-		ChevronRight,
+		List,
 		Play,
-		SearchX,
-		SquareTerminal,
 		Table2,
+		Waypoints,
 	} from '@lucide/svelte';
 	import { Button, buttonVariants } from '@ui-kit/core/button';
 	import * as CodeBlock from '@ui-kit/core/code-block';
 	import * as DropdownMenu from '@ui-kit/core/dropdown-menu';
-	import * as Empty from '@ui-kit/core/empty';
+	import { GatedAction } from '@ui-kit/core/gated-action';
 	import { Kbd } from '@ui-kit/core/kbd';
 	import * as Popover from '@ui-kit/core/popover';
 	import { Spinner } from '@ui-kit/core/spinner';
-	import { Textarea } from '@ui-kit/core/textarea';
-	import { QUERY_ROWS, QUERY_SECONDS, type SqlPlace } from '#lib/api/query.api.ts';
+	import { QUERY_ROWS, QUERY_SECONDS, type Asked, type Language } from '#lib/api/query.api.ts';
 	import { observeSize } from '#lib/element-size.ts';
 	import DownloadCsv from '#lib/dock/DownloadCsv.svelte';
 	import FitItem from '#lib/dock/FitItem.svelte';
 	import FitTip from '#lib/dock/FitTip.svelte';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
 	import PanelHelp from '#lib/dock/PanelHelp.svelte';
-	import VersionGoneNote from '#lib/dock/VersionGoneNote.svelte';
-	import { range, readTime, type FooterFields } from '#lib/dock/panel-footer.ts';
+	import type { FooterFields } from '#lib/dock/panel-footer.ts';
+	import type { DockViews } from '#lib/dock/views.svelte.ts';
 	import { download } from '#lib/csv.ts';
-	import { headed } from '#lib/query/failure-words.ts';
-	import { QUERY_KEYS, queryConsole as q } from '#lib/query/query.svelte.ts';
-	import QueryFailure from '#lib/query/QueryFailure.svelte';
+	import { drawnWords } from '#lib/graph/graph-words.ts';
+	import { afterClosing } from '#lib/query/after-closing.ts';
+	import { drawnFooter, rowsFooter } from '#lib/query/answer-words.ts';
+	import { answers } from '#lib/query/drawing.svelte.ts';
+	import NameList from '#lib/query/NameList.svelte';
+	import Parameters from '#lib/query/Parameters.svelte';
+	import PastQueries from '#lib/query/PastQueries.svelte';
+	import { consoles, QUERY_KEYS } from '#lib/query/query.svelte.ts';
+	import QueryAnswer from '#lib/query/QueryAnswer.svelte';
+	import QueryEditor from '#lib/query/QueryEditor.svelte';
+	import SavedQueries from '#lib/query/SavedQueries.svelte';
 	import { resultCsv } from '#lib/query/result-csv.ts';
-	import ResultTable from '#lib/query/ResultTable.svelte';
-	import { selectionOf, type Example } from '#lib/query/sql-text.ts';
-	import TableList from '#lib/query/TableList.svelte';
+	import { LANGUAGES } from '#lib/query/words.ts';
 	import { pageActions } from '#lib/shell/page-actions.svelte.ts';
 	import { ariaKeys, keyText, pressed, shortcuts } from '#lib/shell/shortcuts.svelte.ts';
 
-	/** The width from which the tables are listed beside the editor; under it they are the toolbar's popover. */
+	/** `views`: the dataset's saved views, which hold queries by name. */
+	let { views }: { views: DockViews } = $props();
+
+	/** The width from which what a query may name is listed beside the editor; under it, in the toolbar's popover. */
 	const BESIDE = 640;
+	/** What that list is called, in each language. */
+	const NAMES = {
+		sql: { word: 'Tables', all: 'Tables and columns' },
+		cypher: { word: 'Names', all: 'Nodes, relationships and columns' },
+	};
 
 	const id = $props.id();
-	let editor = $state<HTMLTextAreaElement | null>(null);
+	let editor = $state<ReturnType<typeof QueryEditor> | null>(null);
+	let values = $state<ReturnType<typeof Parameters> | null>(null);
 	let runButton = $state<HTMLElement | null>(null);
 	let width = $state(0);
 	const beside = $derived(width >= BESIDE);
 
-	const outcome = $derived(q.outcome);
+	const q = $derived(consoles.current);
 	const running = $derived(q.running);
-	const answered = $derived(outcome?.is === 'answered' ? outcome : null);
+	const answered = $derived(q.outcome?.is === 'answered' ? q.outcome : null);
 	const page = $derived(answered?.page ?? null);
-	const paged = $derived(page !== null && (page.total > page.limit || page.offset > 0));
-	/** What is written is no longer what was asked. */
-	const edited = $derived(outcome !== null && outcome.sql !== q.text);
+	/** The answer is shown as the graph it names, which there is one of. */
+	const drawn = $derived(page !== null && q.drawn);
+	const paged = $derived(!drawn && page !== null && (page.total > page.limit || page.offset > 0));
+	const refused = $derived(q.outcome?.is === 'failed' && !q.edited ? q.outcome.failure.at : null);
 
 	// A running query's time moves: the clock ticks while one runs, and stands still otherwise.
 	let now = $state(performance.now());
@@ -75,42 +93,53 @@
 		running === null ? '' : `${(Math.max(0, now - running.since) / 1000).toFixed(1)} s`,
 	);
 
-	/** Put `text` where the editor's selection is, as typing it would, so its own undo takes it back. `execCommand` is the
-	 *  one way a page has to do that. */
-	function type(text: string): void {
-		if (editor === null) return;
-		editor.focus();
-		editor.ownerDocument.execCommand('insertText', false, text);
+	/** The value the reader was asked for as they ran a query that waits for it. */
+	let wanting = $state<string | null>(null);
+	/** Run what is written; where it waits for a value, that value's field takes the focus instead. */
+	function run(): void {
+		wanting = q.running === null ? (q.lacking?.name ?? null) : null;
+		if (wanting === null) void q.run();
+		else values?.focus(wanting);
 	}
+	/** Its key runs the query from the editor and from its values, each of which has an Enter of its own: it is taken first. */
+	const runKey: Attachment<HTMLElement> = (node) =>
+		on(
+			node,
+			'keydown',
+			(event) => {
+				if (!pressed(event, QUERY_KEYS.run)) return;
+				event.preventDefault();
+				event.stopPropagation();
+				run();
+			},
+			{ capture: true },
+		);
 
-	/** Put a name at the caret, a space before it where it would run into a word. */
-	function insert(name: string): void {
-		const before = editor?.value.slice(0, editor.selectionStart) ?? '';
-		type(/[\w"]$/.test(before) ? ` ${name}` : name);
+	/** Write a query that was asked before, with the values it was asked with. */
+	function take({ language, text, parameters }: Asked): void {
+		consoles.language = language;
+		q.giveAll(parameters);
+		editor?.write(text);
 	}
-
-	/** The example chosen from the menu, written once the menu has closed and given the focus up. */
-	let chosen: Example | null = null;
-	function write(event: Event): void {
-		if (chosen === null || editor === null) return;
-		event.preventDefault();
-		editor.focus();
-		editor.select();
-		type(chosen.sql);
-		chosen = null;
+	function runAgain(asked: Asked): void {
+		take(asked);
+		run();
 	}
+	const examples = afterClosing();
+	type Insert = ComponentProps<typeof NameList>['oninsert'];
+	const insert: Insert = (...name) => editor?.insert(...name);
+	/** What a query may name, where that is a popover: whether it is open, and a name pressed in it. */
+	let naming = $state(false);
+	const { choose, onCloseAutoFocus } = afterClosing();
+	const insertOnceClosed: Insert = (...name) => {
+		choose(() => insert(...name));
+		naming = false;
+	};
 
-	function select(at: SqlPlace): void {
-		const place = selectionOf(q.text, at);
-		if (place === null || editor === null) return;
-		editor.focus();
-		editor.setSelectionRange(place.start, place.end);
-	}
-
-	function onkeydown(event: KeyboardEvent): void {
-		if (!pressed(event, QUERY_KEYS.run)) return;
-		event.preventDefault();
-		void q.run();
+	/** Show the answer as the graph it names, or as its rows. */
+	function show(asGraph: boolean): void {
+		answers.drawn = asGraph;
+		if (asGraph) void q.draw();
 	}
 
 	/** Cancel goes with the query it cancels, however that ended, and the browser takes the focus off what it removes:
@@ -141,47 +170,56 @@
 
 	const footer = $derived.by((): FooterFields => {
 		if (page === null || answered === null) return { shown: null };
-		const from = page.total === 0 ? 0 : page.offset + 1;
-		return {
-			shown: range(
-				from,
-				page.offset + page.rows.length,
-				page.total,
-				page.total === 1 ? 'row' : 'rows',
-			),
-			cut:
-				page.cut === null
-					? null
-					: {
-							text: `Cut: ${page.cut.bound}, ${page.cut.value}`,
-							detail: `The query answers more: only its first ${page.total.toLocaleString()} rows are kept (${page.cut.bound}: ${page.cut.value}). Narrow it, or group its rows.`,
-						},
-			notes: [
-				...(page.left_out.length > 0
-					? [`Left out, since they hold media: ${page.left_out.join(', ')}.`]
-					: []),
-				...(!page.ordered && page.total > 1
-					? [
-							page.cut === null
-								? 'The query names no order, so its rows stand in the order of their columns.'
-								: 'The query names no order, so which rows were kept is the engine’s choice. An ORDER BY decides it.',
-						]
-					: []),
-			],
-			ms: answered.ms,
-			settling: running !== null,
-		};
+		const settling = running !== null || q.drawing.reading;
+		if (!drawn) return { ...rowsFooter(page), ms: answered.ms, settling };
+		const { answer, steps, ms } = q.drawing;
+		if (answer === null) return { shown: null };
+		const shown = drawnWords(steps.shown.nodes.length, steps.relationships);
+		return { ...drawnFooter(answer, page, shown), ms: answered.ms + ms, settling };
 	});
 </script>
 
-{#snippet tableList()}
-	<TableList tables={q.tables} oninsert={insert} />
+{#snippet asked(language: Language, why: string | null)}
+	<GatedAction allowed={why === null} action="Ask in {LANGUAGES[language]}" reason={why ?? ''}>
+		<Button
+			variant={consoles.language === language ? 'secondary' : 'ghost'}
+			size="xs"
+			aria-pressed={consoles.language === language}
+			onclick={() => (consoles.language = language)}>{LANGUAGES[language]}</Button
+		>
+	</GatedAction>
+{/snippet}
+
+{#snippet scope()}
+	<div class="flex items-center gap-0.5" role="group" aria-label="Language">
+		{@render asked('sql', null)}
+		{@render asked('cypher', consoles.noGraph)}
+	</div>
+{/snippet}
+
+{#snippet as(graph: boolean, word: string, tip: string, why: string | null)}
+	<GatedAction allowed={why === null} action="Draw the answer" reason={why ?? ''}>
+		<FitTip {tip} off={why !== null}>
+			{#snippet control(props)}
+				<Button
+					{...props}
+					variant={q.drawn === graph ? 'secondary' : 'ghost'}
+					size="xs"
+					aria-label={word}
+					aria-pressed={q.drawn === graph}
+					onclick={() => show(graph)}
+				>
+					{#if graph}<Waypoints />{:else}<Table2 />{/if}<span data-fit-word>{word}</span>
+				</Button>
+			{/snippet}
+		</FitTip>
+	</GatedAction>
 {/snippet}
 
 {#snippet modes()}
 	<FitItem id="query-examples" steps="icon:2">
 		<DropdownMenu.Root>
-			<FitTip tip="Examples made of this dataset’s tables">
+			<FitTip tip="Examples made of this dataset’s own names">
 				{#snippet control(props)}
 					<DropdownMenu.Trigger
 						{...props}
@@ -192,47 +230,67 @@
 					</DropdownMenu.Trigger>
 				{/snippet}
 			</FitTip>
-			<DropdownMenu.Content align="start" class="w-80" onCloseAutoFocus={write}>
+			<DropdownMenu.Content align="start" class="w-80" onCloseAutoFocus={examples.onCloseAutoFocus}>
 				<DropdownMenu.Label class="text-muted-foreground text-xs"
-					>Made of this dataset’s tables</DropdownMenu.Label
+					>Made of this dataset’s {q.language === 'sql' ? 'tables' : 'graph'}</DropdownMenu.Label
 				>
-				{#each q.examples as example (example.title)}
-					<DropdownMenu.Item class="text-xs" onSelect={() => (chosen = example)}>
-						{example.title}
+				{#each consoles.examplesIn(q.language) as { title, about, text } (title)}
+					<DropdownMenu.Item
+						class="flex-col items-start gap-0 text-xs"
+						onSelect={() => examples.choose(() => editor?.write(text))}
+					>
+						{title}
+						{#if about}<span class="text-muted-foreground text-[11px]">{about}</span>{/if}
 					</DropdownMenu.Item>
 				{/each}
 			</DropdownMenu.Content>
 		</DropdownMenu.Root>
 	</FitItem>
-	<FitItem id="query-tables" steps="icon:1">
-		<FitTip tip="Tables and columns">
+	<FitItem id="query-saved" steps="icon:2">
+		<SavedQueries {views} ontake={take} onrun={runAgain} />
+	</FitItem>
+	<FitItem id="query-history" steps="icon:3">
+		<PastQueries ontake={take} onrun={runAgain} />
+	</FitItem>
+	{#if q.language === 'cypher'}
+		<FitItem id="query-shown" steps="icon:1">
+			<div class="flex items-center gap-0.5" role="group" aria-label="Show the answer as">
+				{@render as(false, 'Table', 'The answer’s rows', null)}
+				{@render as(true, 'Graph', 'The graph the answer names', q.undrawable)}
+			</div>
+		</FitItem>
+	{/if}
+	<FitItem id="query-names" steps="icon:1">
+		<FitTip tip={NAMES[q.language].all}>
 			{#snippet control(props)}
 				{#if beside}
 					<Button
 						{...props}
-						variant={q.listing ? 'secondary' : 'ghost'}
+						variant={consoles.listing ? 'secondary' : 'ghost'}
 						size="xs"
-						aria-label="Tables"
-						aria-pressed={q.listing}
-						onclick={() => (q.listing = !q.listing)}
+						aria-label={NAMES[q.language].word}
+						aria-pressed={consoles.listing}
+						onclick={() => (consoles.listing = !consoles.listing)}
 					>
-						<Table2 /><span data-fit-word>Tables</span>
+						<List /><span data-fit-word>{NAMES[q.language].word}</span>
 					</Button>
 				{:else}
-					<Popover.Root>
+					<Popover.Root bind:open={naming}>
 						<Popover.Trigger
 							{...props}
 							class={buttonVariants({ variant: 'ghost', size: 'xs' })}
-							aria-label="Tables"
+							aria-label={NAMES[q.language].word}
 						>
-							<Table2 /><span data-fit-word>Tables</span>
+							<List /><span data-fit-word>{NAMES[q.language].word}</span>
 						</Popover.Trigger>
 						<Popover.Content
 							align="end"
 							class="max-h-96 w-72 overflow-y-auto p-0"
-							aria-label="Tables and columns"
+							role="dialog"
+							aria-label={NAMES[q.language].all}
+							{onCloseAutoFocus}
 						>
-							{@render tableList()}
+							<NameList held={q.held} oninsert={insertOnceClosed} />
 						</Popover.Content>
 					</Popover.Root>
 				{/if}
@@ -246,71 +304,80 @@
 	<PanelHelp
 		title="How to ask a query"
 		items={[
-			'Write one SELECT over this dataset’s tables. Nothing it says can change them.',
-			`It runs as you, for at most ${QUERY_SECONDS} seconds, and answers at most ${QUERY_ROWS.toLocaleString()} rows.`,
-			'Press a table or a column to put its name in the query; put a name with capitals in double quotes.',
+			'SQL asks this dataset’s tables, Cypher the graph its description states. Nothing either says can change them.',
+			`A query runs as you, for at most ${QUERY_SECONDS} seconds, and answers at most ${QUERY_ROWS.toLocaleString()} rows.`,
+			'What may be written next is listed as you type; press a name in the list beside the editor to put it in the query.',
+			'Write $name for a value of your own, which is then asked for under the query.',
+			'An answer in Cypher that names nodes is drawn, and its rows are listed in the Results panel. Return a node or a relationship itself to have it drawn: RETURN a, or RETURN r, and not only a.name.',
 			'With no ORDER BY the rows stand in the order of their columns.',
 			'Columns that hold pictures, sound or film cannot be asked for.',
-			'What you write stays while this page is open. It is in no link and is not saved.',
+			'A query saved by name is kept in one of this dataset’s views. The view’s link holds the queries it had when it was shared: share it again for one saved since.',
+			'What you run is kept in this browser, without its rows. It is in no link.',
 		]}
 	/>
 {/snippet}
 
+{#snippet turn(name: string, Icon: typeof ChevronLeft, offset: number | null)}
+	<!-- Said to be off, and not disabled: a disabled button lets go of the focus, and it is off as each page is read. -->
+	<Button
+		variant="ghost"
+		size="icon-xs"
+		aria-label={name}
+		aria-disabled={offset === null || running !== null}
+		onclick={() => offset !== null && void q.turn(offset)}><Icon /></Button
+	>
+{/snippet}
+
 {#snippet controls()}
 	{#if page}
+		{@const { offset, limit, rows, total } = page}
 		<nav class="flex items-center gap-0.5" aria-label="Pages of the answer">
-			<Button
-				variant="ghost"
-				size="icon-xs"
-				aria-label="Previous page"
-				disabled={page.offset === 0 || running !== null}
-				onclick={() => void q.turn(Math.max(0, page.offset - page.limit))}><ChevronLeft /></Button
-			>
-			<Button
-				variant="ghost"
-				size="icon-xs"
-				aria-label="Next page"
-				disabled={page.offset + page.rows.length >= page.total || running !== null}
-				onclick={() => void q.turn(page.offset + page.limit)}><ChevronRight /></Button
-			>
+			{@render turn(
+				'Previous page',
+				ChevronLeft,
+				offset === 0 ? null : Math.max(0, offset - limit),
+			)}
+			{@render turn(
+				'Next page',
+				ChevronRight,
+				offset + rows.length >= total ? null : offset + limit,
+			)}
 		</nav>
 	{/if}
 {/snippet}
 
-<PanelFrame name="Query" {modes} {more} {footer} controls={paged ? controls : undefined}>
+{#snippet action()}
+	<Button variant="secondary" size="xs" onclick={() => q.drawing.showRows()}>
+		<List /><span data-fit-long>List its rows</span><span data-fit-short>Rows</span>
+	</Button>
+{/snippet}
+
+<PanelFrame
+	name="Query"
+	{scope}
+	{modes}
+	{more}
+	{footer}
+	controls={paged ? controls : undefined}
+	action={drawn && q.drawing.answer !== null ? action : undefined}
+>
 	<div class="flex h-full min-h-0" {@attach observeSize((w) => (width = w))}>
 		<div class="flex min-w-0 flex-1 flex-col">
-			<div class="border-border shrink-0 border-b">
+			<div class="border-border shrink-0 border-b" {@attach runKey}>
 				<CodeBlock.Root
-					class="has-[textarea:focus-visible]:inset-ring-primary rounded-none has-[textarea:focus-visible]:inset-ring-2"
+					class="has-[.cm-content:focus-visible]:inset-ring-primary rounded-none has-[.cm-content:focus-visible]:inset-ring-2"
 				>
-					<CodeBlock.Header>
-						<CodeBlock.Title><label for="sql-{id}">SQL</label></CodeBlock.Title>
-						<CodeBlock.Actions>
-							<CodeBlock.CopyButton value={q.text} label="the query" />
-						</CodeBlock.Actions>
-					</CodeBlock.Header>
-					<Textarea
-						bind:ref={editor}
-						bind:value={q.text}
-						id="sql-{id}"
-						class="field-sizing-content max-h-64 min-h-28 resize-none rounded-none border-0 bg-transparent px-3 py-1.5 font-mono text-xs leading-relaxed focus-visible:ring-0 md:text-xs"
-						spellcheck={false}
-						autocapitalize="off"
-						autocomplete="off"
-						wrap="off"
-						placeholder="SELECT … FROM …"
-						aria-describedby="bounds-{id}"
-						aria-keyshortcuts={ariaKeys(QUERY_KEYS.run)}
-						{onkeydown}
-					/>
-					<CodeBlock.Footer class="h-10 pb-1.5">
+					<QueryEditor bind:this={editor} {q} {refused} describedby="bounds-{id}" />
+					{#if q.waits.length > 0}
+						<Parameters bind:this={values} {q} refused={wanting} onrun={run} />
+					{/if}
+					<CodeBlock.Footer class="border-border h-10 border-t py-1.5">
 						<Button
 							bind:ref={runButton}
 							size="xs"
 							aria-disabled={running !== null || q.text.trim() === ''}
 							aria-keyshortcuts={ariaKeys(QUERY_KEYS.run)}
-							onclick={() => void q.run()}
+							onclick={run}
 						>
 							<Play /> Run
 						</Button>
@@ -324,7 +391,9 @@
 								<CircleStop /> Cancel
 							</Button>
 							<Spinner size="sm" label="Running the query" />
-							<span class="text-foreground tabular-nums" data-testid="query-elapsed">{elapsed}</span
+							<span
+								class="text-foreground shrink-0 whitespace-nowrap tabular-nums"
+								data-testid="query-elapsed">{elapsed}</span
 							>
 						{:else}
 							<Kbd>{keyText(QUERY_KEYS.run)}</Kbd>
@@ -332,87 +401,20 @@
 						<span id="bounds-{id}" class="ml-auto truncate"
 							>Read-only · {QUERY_SECONDS} s · {QUERY_ROWS.toLocaleString()} rows</span
 						>
+						<CodeBlock.CopyButton value={q.text} label="the query" />
 					</CodeBlock.Footer>
 				</CodeBlock.Root>
 			</div>
-
 			<div class="min-h-0 flex-1 overflow-auto">
-				{#if answered !== null && page !== null}
-					{#if edited}
-						<div
-							class="border-border text-muted-foreground flex min-w-0 items-center gap-2 border-b px-3 py-1.5 text-xs"
-						>
-							<span class="shrink-0">Answers</span>
-							<code class="text-foreground min-w-0 truncate font-mono" title={answered.sql}
-								>{answered.sql.replace(/\s+/g, ' ').trim()}</code
-							>
-						</div>
-					{/if}
-					{#if q.unturned !== null}
-						<div
-							class="border-border flex items-center gap-2 border-b px-3 py-1.5 text-xs"
-							role="alert"
-						>
-							<span class="text-destructive-ink shrink-0 font-medium">{headed(q.unturned)}.</span>
-							<span class="text-muted-foreground min-w-0 truncate" title={q.unturned.detail}
-								>{q.unturned.detail}</span
-							>
-						</div>
-					{/if}
-					<ResultTable {page} stale={running !== null} />
-					{#if page.total === 0}
-						<Empty.Root size="sm" class="py-10">
-							<Empty.Header>
-								<Empty.Media variant="icon"><SearchX /></Empty.Media>
-								<Empty.Title>No row answers this query</Empty.Title>
-							</Empty.Header>
-						</Empty.Root>
-					{/if}
-				{:else if running !== null}
-					<div class="text-muted-foreground grid h-full place-items-center p-6 text-sm">
-						The rows are shown here once it ends
-					</div>
-				{:else if outcome?.is === 'failed' && outcome.failure.status === 410}
-					<VersionGoneNote />
-				{:else if outcome?.is === 'failed'}
-					<QueryFailure
-						sql={outcome.sql}
-						failure={outcome.failure}
-						onplace={edited ? null : select}
-					/>
-				{:else}
-					<div class="grid h-full place-items-center">
-						<Empty.Root size="sm">
-							<Empty.Header>
-								<Empty.Media variant="icon">
-									{#if outcome?.is === 'cancelled'}<CircleStop />{:else}<SquareTerminal />{/if}
-								</Empty.Media>
-								<Empty.Title>
-									{outcome?.is === 'cancelled'
-										? `Cancelled after ${readTime(outcome.ms)}`
-										: q.outdated
-											? 'The tables were read again'
-											: 'Ask the tables a question'}
-								</Empty.Title>
-								<Empty.Description>
-									{outcome?.is === 'cancelled'
-										? 'The query was stopped, and nothing of it is kept.'
-										: q.outdated
-											? 'The rows shown were of older versions. Run the query again for the newer ones.'
-											: 'The query above is made of this dataset’s own tables: run it as it is, or change it.'}
-								</Empty.Description>
-							</Empty.Header>
-						</Empty.Root>
-					</div>
-				{/if}
+				<QueryAnswer {q} onplace={(at) => editor?.select(at)} />
 			</div>
 		</div>
-		{#if beside && q.listing}
+		{#if beside && consoles.listing}
 			<aside
 				class="border-border bg-card/40 w-60 shrink-0 overflow-y-auto border-l"
-				aria-label="Tables and columns"
+				aria-label={NAMES[q.language].all}
 			>
-				{@render tableList()}
+				<NameList held={q.held} oninsert={insert} />
 			</aside>
 		{/if}
 	</div>

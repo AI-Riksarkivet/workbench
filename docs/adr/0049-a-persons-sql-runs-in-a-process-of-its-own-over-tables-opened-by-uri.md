@@ -23,7 +23,7 @@ What was measured first:
 - **The engine is lance-csr's `SqlEngine`, over tables opened by their URIs**, each at the version the page reads, on the
   storage options the catalog vended to the asker's own open of it. It is the engine the knowledge graph already uses, so
   no image grows.
-- **One statement, one process** (`viewer.services.sql_process`), started as `derive` starts a decode, by the same code
+- **One statement, one process** (`viewer.services.query_process`), started as `derive` starts a decode, by the same code
   (`workbench.child_process`, posix_spawn, an environment written out whole). It is handed its job over a pipe: the
   statement, and for each table the statement names its location, version and credential. It holds none of the service's
   own. The viewer kills it at 336 MiB resident, 2 s past the engine's own 15 s, and when its asker leaves: **a kill is the

@@ -1,8 +1,8 @@
 """A pod's kept answers share one memory budget (`workbench.lancekit.answers.Answers`): the least recently asked are
 dropped to make room, an answer larger than half the budget is served and never kept (and drops nothing on its way),
 and a budget of 0 keeps none. Each answer is built once however many threads ask for it while it is built, kept or not,
-and its failure reaches each of them once and is not kept; a cold build of one answer never holds up another (a
-knowledge graph's engine takes about 20 s to build)."""
+and its failure reaches each of them once and is not kept; a cold build of one answer never holds up another (a large
+knowledge graph takes seconds to read and build)."""
 
 from __future__ import annotations
 

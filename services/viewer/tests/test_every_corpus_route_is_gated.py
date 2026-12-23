@@ -3,7 +3,7 @@
 (P0, E1) — "25 of the viewer's 32 routes serve corpus content with no authn and no
 FGA gate, including every media-byte route". Re-verified at HEAD by the independent re-audit
 (8 gated / 24 not, after the clip route was gated in the fastapi drain): the primary media blob
-route, every atlas/chunks/graph/topics/diarization route, and `POST /graph/cypher` all served
+route and every atlas/chunks/graph/topics/diarization route served
 with no subject and no checker — reachable at the edge through the gateway's `/api/explorer` rows,
 on a release whose chart defaults auth ON. The bypass was structural: the LISTING was gated while
 the content behind it was not, so knowing a `doc_id` was authorization.

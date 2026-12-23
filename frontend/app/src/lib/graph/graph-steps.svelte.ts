@@ -1,13 +1,14 @@
 /**
  * The steps a reader takes on a graph drawn: a node expanded in place and collapsed again, moved, the graph narrowed to a
- * node and its neighbours, the paths between two nodes found; each undone and done again. The knowledge graph
+ * node and its neighbours, the paths between two nodes found; each gone back from and forward to again. The knowledge graph
  * (`./graph-explorer.svelte.ts`) and a plain table's set-up graph (`PlainGraphPanel.svelte`) each hold one, and give it
  * the reads that grow theirs. Held in a module and not in a panel, which the dock mounts again when it moves it.
  *
- * Every step is one state of the view (`GraphState`), so undo goes back to a whole one, a graph laid out afresh among
+ * Every step is one state of the view (`GraphState`), so going back goes to a whole one, a graph laid out afresh among
  * them. A node keeps the place it was first given, or the one the reader moved it to, for as long as the answer that
  * brought it is part of the graph, whatever is hidden and shown again meanwhile: nothing the reader knows moves by itself.
- * Nothing is written anywhere.
+ * One packed apart, as it relates to nothing, stands beside those a step joins it to for as long as one does. Nothing is
+ * written anywhere.
  */
 import { graphNodesOf, Rows } from '@workbench/explorer-api';
 import type { FoundPaths, GraphPart, Grown } from '#lib/api/graph.api.ts';
@@ -27,6 +28,7 @@ import {
 	withoutExpansion,
 	type Expansion,
 	type GraphState,
+	type NamedPaths,
 	type Place,
 } from './graph-parts.ts';
 import { typesMet } from './type-icons.ts';
@@ -46,7 +48,7 @@ export const NO_GRAPH: GraphPart = {
 /** The most neighbours one expansion adds, as the viewer bounds it, and the most nodes a graph grows to. */
 const EXPANSION = 100;
 export const MOST_NODES = 2_000;
-/** How many steps can be undone. */
+/** How many steps can be gone back. */
 const KEPT_STEPS = 50;
 
 /** The reads that grow a graph. */
@@ -63,8 +65,16 @@ export type GraphSaid =
 	| { kind: 'full' }
 	| { kind: 'failed'; what: string; error: unknown };
 
+/** The types of the nodes drawn of a dataset since it was opened, in the order they were met, which they take their colours
+ *  in (`typeSlots`). */
+export class TypesMet {
+	list = $state.raw<readonly string[]>([]);
+}
+
 export class GraphSteps {
 	readonly #reads: GraphReads;
+	/** Shared by every graph drawn of one dataset, so a type has one colour in all of them. */
+	readonly met: TypesMet;
 	#state = $state.raw<GraphState>(untouched(NO_GRAPH));
 	#past = $state.raw<readonly GraphState[]>([]);
 	#future = $state.raw<readonly GraphState[]>([]);
@@ -72,14 +82,13 @@ export class GraphSteps {
 	shown = $state.raw<GraphPart>(NO_GRAPH);
 	laid = $state.raw<LaidOut>(layoutGraph(NO_GRAPH.nodes, NO_GRAPH.edges));
 	fitBounds = $state.raw(fitOf(new Float32Array(0), new Float32Array(0)));
-	/** The types of the nodes drawn since its dataset was opened, in the order they were met, which they take their colours
-	 *  in (`typeSlots`). */
-	types = $state.raw<readonly string[]>([]);
 	/** The whole graph and where it stands, what a narrowing hides with it. */
 	#whole: { part: GraphPart; laid: LaidOut } = { part: this.shown, laid: this.laid };
-	/** Where the nodes of each answer stood when it was first drawn, for as long as it can be gone back to, and the shape
-	 *  of the canvas a graph was laid out for. */
+	/** Where the nodes of each answer stood when it was first drawn, for as long as it can be gone back to, with those of
+	 *  the graph packed apart until it joined them; those packed apart in a graph laid out; and the shape of the canvas it
+	 *  was laid out for. */
 	readonly #places = new WeakMap<GraphPart, ReadonlyMap<string, Place>>();
+	readonly #packed = new WeakMap<GraphPart, ReadonlyMap<string, Place>>();
 	readonly #shapes = new WeakMap<GraphPart, number | undefined>();
 	/** How wide the canvas is for its height, as the panel drawing the graph measures it. */
 	measure: () => number | undefined = () => undefined;
@@ -87,6 +96,8 @@ export class GraphSteps {
 	said = $state.raw<GraphSaid | null>(null);
 	/** The nodes being expanded now. */
 	growing = $state.raw<ReadonlySet<string>>(new Set());
+	/** The type the legend shows alone; null shows every one. */
+	isolated = $state<string | null>(null);
 	/** The node being placed: the next click on the graph says where it stands. */
 	placing = $state<string | null>(null);
 	/** The node paths are asked from, while the second is being picked. */
@@ -99,8 +110,17 @@ export class GraphSteps {
 	/** Numbers the reads, so one the reader has moved on from changes nothing. */
 	#seq = 0;
 
-	constructor(reads: GraphReads) {
+	constructor(reads: GraphReads, met = new TypesMet()) {
 		this.#reads = reads;
+		this.met = met;
+	}
+
+	get types(): readonly string[] {
+		return this.met.list;
+	}
+	/** How many relationships the edges drawn stand for: each weighs as many as run from its one end to its other. */
+	get relationships(): number {
+		return this.laid.edgeRow.reduce((sum, e) => sum + (this.shown.edges.weight[e] ?? 1), 0);
 	}
 
 	get base(): GraphPart {
@@ -109,14 +129,16 @@ export class GraphSteps {
 	get only(): string | null {
 		return this.#state.only;
 	}
-	get paths(): FoundPaths | null {
+	get paths(): NamedPaths | null {
 		return this.#state.paths;
 	}
-	get canUndo(): boolean {
-		return this.#past.length > 0;
+	/** What the step before did, which `back` goes back to before; null where none was taken. */
+	get behind(): string | null {
+		return this.#past.length > 0 ? this.#state.did : null;
 	}
-	get canRedo(): boolean {
-		return this.#future.length > 0;
+	/** What the step gone back from did, which `forward` goes to after; null where there is none. */
+	get ahead(): string | null {
+		return this.#future[0]?.did ?? null;
 	}
 	/** Which of the paths found is followed. */
 	get followed(): number {
@@ -126,9 +148,11 @@ export class GraphSteps {
 	get route(): readonly string[] | null {
 		return this.#state.paths?.routes[this.#following.path]?.slice() ?? null;
 	}
-	/** Follow another of the paths found, or the same one again. */
-	follow(path: number): void {
+	/** Follow another of the paths found, or the same one again; answers its nodes, and what they are called together. */
+	follow(path: number): { route: readonly string[]; what: string } | null {
 		this.#following = { path };
+		const { route, paths } = this;
+		return route === null || paths === null ? null : { route, what: paths.what };
 	}
 
 	has(id: string): boolean {
@@ -147,19 +171,20 @@ export class GraphSteps {
 		return this.only === null ? [] : [...neighbourhood(this.shown, this.only)];
 	}
 
-	/** Start afresh on `base`: another dataset, or the same one read again. `types` are those that come before the ones it
-	 *  draws. */
-	open(base: GraphPart, types: readonly string[] = []): void {
+	/** Start afresh on `base`: another dataset, or the same one read again. */
+	open(base: GraphPart): void {
 		this.#past = [];
 		this.#future = [];
-		this.types = types;
+		this.isolated = null;
 		this.#draw(untouched(base));
 	}
 
-	/** Lay another answer of the same graph out (the overview, an entity's own neighbourhood), a step like any other. */
-	lay(base: GraphPart): void {
-		if (this.base === NO_GRAPH) return this.open(base, this.types);
-		this.#step(untouched(base));
+	/** Lay another answer of the same graph out (the overview, an entity's own neighbourhood), a step like any other, which
+	 *  `did` says. */
+	lay(base: GraphPart, did: string): void {
+		if (this.base === NO_GRAPH) return this.open(base);
+		this.isolated = null;
+		this.#step(untouched(base, did));
 	}
 
 	/** Expand `id` in place, or take away what expanding it added. */
@@ -189,6 +214,7 @@ export class GraphSteps {
 				expansions: [...this.#state.expansions, { of: id, part, more }],
 				// A graph narrowed to one node grows into sight around any other only once it is whole.
 				only: this.only === id ? id : null,
+				did: `the neighbours of ${this.nameOf(id)} were added`,
 			});
 			this.said = { kind: 'expanded', id, added: part.nodes.id, more };
 		} catch (error) {
@@ -203,12 +229,18 @@ export class GraphSteps {
 		const { base, expansions } = this.#state;
 		const left = withoutExpansion(base, expansions, id);
 		if (left.length === expansions.length) return;
-		this.#step({ ...this.#state, expansions: left });
+		const did = `the neighbours of ${this.nameOf(id)} were taken away`;
+		this.#step({ ...this.#state, expansions: left, did });
 	}
 
 	/** Show `id` and its neighbours alone, or everything again with null. */
 	narrow(id: string | null): void {
-		if (id !== this.only) this.#step({ ...this.#state, only: id });
+		if (id === this.only) return;
+		const did =
+			id === null
+				? 'everything was shown again'
+				: `${this.nameOf(id)} and its neighbours were shown alone`;
+		this.#step({ ...this.#state, only: id, did });
 	}
 
 	/** What hangs on `id` alone, and goes where it goes: in the whole graph, whatever a narrowing hides. */
@@ -217,8 +249,8 @@ export class GraphSteps {
 	}
 
 	/** Move `id` by `by`, in the layout's own units, and what hangs on it along with it. What the reader was doing besides
-	 *  goes on: a read under way, or picking where the paths lead. `still` is a move that goes on from the last one, which
-	 *  one undo takes back whole. */
+	 *  goes on: a read under way, or picking where the paths lead. `still` is a move that goes on from the last one, the
+	 *  two one step. */
 	move(id: string, [dx, dy]: Place, still = false): void {
 		if (!this.has(id)) return;
 		const { idToIdx, x, y } = this.#whole.laid;
@@ -228,7 +260,7 @@ export class GraphSteps {
 			moved.set(carried, [x[i]! + dx, y[i]! + dy]);
 		}
 		if (!still) this.#keep();
-		this.#show({ ...this.#state, moved });
+		this.#show({ ...this.#state, moved, did: `${this.nameOf(id)} was moved` });
 	}
 
 	/** Ask where `id` goes: the next click on the graph is it. */
@@ -259,18 +291,21 @@ export class GraphSteps {
 		this.searching = null;
 	}
 
-	/** The paths from the node they are asked from to `to`; answers whether there were any to show. */
-	async pathTo(to: string): Promise<boolean> {
+	/** The paths from the node they are asked from to `to`, called `name` where it is not drawn; answers whether there were
+	 *  any to show. */
+	async pathTo(to: string, name = this.nameOf(to)): Promise<boolean> {
 		const from = this.pathFrom;
 		if (from === null || from === to) return false;
 		const seq = ++this.#seq;
 		const base = this.base;
+		const what = `${this.nameOf(from)} to ${name}`;
 		this.searching = to;
 		try {
 			const paths = await this.#reads.paths(from, to);
 			if (seq !== this.#seq || this.base !== base) return false;
 			this.pathFrom = null;
-			this.#step({ ...this.#state, paths });
+			const did = `the paths from ${what} were looked for`;
+			this.#step({ ...this.#state, paths: { ...paths, what }, did });
 			return paths.routes.length > 0;
 		} catch (error) {
 			if (seq === this.#seq) {
@@ -284,17 +319,18 @@ export class GraphSteps {
 	}
 
 	closePaths(): void {
-		if (this.paths !== null) this.#step({ ...this.#state, paths: null });
+		if (this.paths !== null)
+			this.#step({ ...this.#state, paths: null, did: 'the paths were closed' });
 	}
 
-	undo(): void {
+	back(): void {
 		const was = this.#past.at(-1);
 		if (was === undefined) return;
 		this.#past = this.#past.slice(0, -1);
 		this.#future = [this.#state, ...this.#future];
 		this.#draw(was);
 	}
-	redo(): void {
+	forward(): void {
 		const [next, ...rest] = this.#future;
 		if (next === undefined) return;
 		this.#past = [...this.#past, this.#state];
@@ -308,11 +344,11 @@ export class GraphSteps {
 		const { base, expansions, paths, moved, only } = this.#state;
 		const changed = expansions.length > 0 || paths !== null || moved.size > 0;
 		if (changed || !otherShape(this.#shapes.get(base), this.measure())) return false;
-		this.#step({ ...untouched({ ...base }), only });
+		this.#step({ ...untouched({ ...base }, 'the graph was laid out again'), only });
 		return true;
 	}
 
-	/** Keep the state shown for undo to go back to. */
+	/** Keep the state shown, to go back to. */
 	#keep(): void {
 		this.#past = [...this.#past, this.#state].slice(-KEPT_STEPS);
 		this.#future = [];
@@ -350,19 +386,45 @@ export class GraphSteps {
 		if (!this.#places.has(base)) {
 			const shape = this.measure();
 			this.#shapes.set(base, shape);
-			this.#keepPlaces(base, layoutGraph(base.nodes, base.edges, shape));
+			const laid = layoutGraph(base.nodes, base.edges, shape);
+			const { id } = base.nodes;
+			this.#places.set(
+				base,
+				placesOf(
+					laid,
+					id.filter((_, i) => laid.degree[i]! > 0),
+				),
+			);
+			this.#packed.set(
+				base,
+				placesOf(
+					laid,
+					id.filter((_, i) => laid.degree[i] === 0),
+				),
+			);
 		}
 		const grown = [...expansions, ...(paths ? [paths] : [])].map(({ part }) => part);
 		// A node several answers hold stands where the first of them has it.
 		const held = [base, ...grown].reverse().flatMap((part) => [...(this.#places.get(part) ?? [])]);
 		const part = visible({ ...next, only: null });
-		const whole = layoutAround(part.nodes, part.edges, new Map([...held, ...moved]));
-		for (const each of grown) if (!this.#places.has(each)) this.#keepPlaces(each, whole);
+		const whole = layoutAround(
+			part.nodes,
+			part.edges,
+			new Map([...held, ...moved]),
+			this.#packed.get(base),
+		);
+		// The step taken now, or the last still part of the graph where another was taken back.
+		const by = grown.find((each) => !this.#places.has(each)) ?? grown.at(-1);
+		if (by !== undefined) {
+			const given = whole.fresh!.map((i) => part.nodes.id[i]!);
+			const own = this.#places.get(by) ?? placesOf(whole, by.nodes.id);
+			this.#places.set(by, new Map([...own, ...placesOf(whole, given)]));
+		}
 		this.#whole = { part, laid: whole };
 		this.#state = next;
 		this.shown = only === null ? part : visible(next);
 		const { nodes, edges } = this.shown;
-		this.types = typesMet(this.types, nodes.type);
+		this.met.list = typesMet(this.met.list, nodes.type);
 		const laid = only === null ? whole : layoutWithin(nodes, edges, whole);
 		// Another graph is fitted to; this one changed keeps the camera, which is there to show a node's neighbourhood whole,
 		// or a node grown and all that was not drawn before.
@@ -374,13 +436,13 @@ export class GraphSteps {
 		this.laid = laid;
 		this.fitBounds = fitOf(laid.x, laid.y);
 	}
-
-	#keepPlaces(part: GraphPart, { idToIdx, x, y }: LaidOut): void {
-		const places = new Map<string, Place>();
-		for (const id of part.nodes.id) {
-			const i = idToIdx.get(id);
-			if (i !== undefined) places.set(id, [x[i]!, y[i]!]);
-		}
-		this.#places.set(part, places);
-	}
 }
+
+/** Where `laid` has those of `ids` it holds. */
+const placesOf = ({ idToIdx, x, y }: LaidOut, ids: readonly string[]): Map<string, Place> =>
+	new Map(
+		ids.flatMap((id) => {
+			const i = idToIdx.get(id);
+			return i === undefined ? [] : [[id, [x[i]!, y[i]!]] as const];
+		}),
+	);

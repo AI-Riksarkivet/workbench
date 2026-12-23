@@ -7,7 +7,7 @@
  * {@link MAX_LAYOUTS} most recently arranged) and the named views, and nothing else: a layout names only
  * panel ids; a view adds the name the person gave it, the dataset it is of, the set-ups of a plain
  * table's Atlas, Graph and Tree (column names, `#lib/plain/setup.ts`), the table and the search or node it
- * listed, and whether it is that dataset's default. No token and no table data are stored.
+ * listed, the queries saved in it, and whether it is that dataset's default. No token and no table data are stored.
  *
  * A layout and a view are kept per dataset because the panels a dataset can feed differ: one arranged
  * around a knowledge graph is not the arrangement a plain table opens with, and a set-up names one table's
@@ -30,6 +30,7 @@ import type { Setups } from '#lib/plain/setup.ts';
 import type { RowFilter } from '#lib/api/row-filters.ts';
 import type { LayoutStore } from './autosave.ts';
 import { personKey } from '#lib/person-key.ts';
+import { savedOf, type SavedQuery } from '#lib/query/saved.ts';
 import { readStoredLayout, type LayoutRead } from './layout.ts';
 import type { LinkedNode } from './link.ts';
 
@@ -66,8 +67,8 @@ export interface StoredView {
 	readonly layout: unknown;
 	/** Read with `parseSetups` when applied: what is stored is checked as a link's set-up is. */
 	readonly setups?: unknown;
-	readonly table?: string | null;
-	readonly q?: string | null;
+	readonly table?: unknown;
+	readonly q?: unknown;
 	readonly node?: unknown;
 	/** Read with `readEntity` when applied. */
 	readonly entity?: unknown;
@@ -76,6 +77,8 @@ export interface StoredView {
 	readonly thumbs?: unknown;
 	/** Read with `readPlacement` when applied. */
 	readonly placement?: unknown;
+	/** The queries saved in it, read with `savedOf`: beside what it holds of the screen, which is saved over without them. */
+	readonly queries?: unknown;
 	/** The view the dataset opens with. */
 	readonly isDefault?: boolean;
 	/** ISO-8601, the order the sidebar lists views in. */
@@ -296,8 +299,15 @@ export async function openWorkbenchStore(
 export interface ViewsStore {
 	list(): Promise<ViewsRead>;
 	/** Create a view, newest first. Returns the stored record, or null when the write was refused. */
-	create(name: string, snapshot: ViewSnapshot): Promise<StoredView | null>;
+	create(
+		name: string,
+		snapshot: ViewSnapshot,
+		queries?: readonly SavedQuery[],
+	): Promise<StoredView | null>;
 	update(id: string, snapshot: ViewSnapshot): Promise<boolean>;
+	/** Make the queries saved in a view what `change` makes of those it holds now; refused where it answers null, and over
+	 *  ones that could not be read. */
+	changeQueries(id: string, change: (held: SavedQuery[]) => SavedQuery[] | null): Promise<boolean>;
 	rename(id: string, name: string): Promise<boolean>;
 	remove(id: string): Promise<boolean>;
 	/** Make `id` the dataset's default view (its others are not), or none with null. */
@@ -318,24 +328,13 @@ export function viewsOf(
 	dataset: string,
 	now = (): string => new Date().toISOString(),
 ): ViewsStore {
-	const mutate = async (fn: (views: StoredView[]) => StoredView[]): Promise<boolean> => {
+	const mutate = async (fn: (views: StoredView[]) => StoredView[] | null): Promise<boolean> => {
 		const read = store.loadViews();
 		if (read.status === 'unreadable') return false;
 		const others = read.views.filter((v) => v.dataset !== dataset);
-		const mine = read.views.filter((v) => v.dataset === dataset);
-		return store.saveViews([...fn(mine), ...others]);
+		const mine = fn(read.views.filter((v) => v.dataset === dataset));
+		return mine !== null && store.saveViews([...mine, ...others]);
 	};
-	const stored = (snapshot: ViewSnapshot) => ({
-		layout: snapshot.layout,
-		setups: snapshot.setups,
-		table: snapshot.table,
-		q: snapshot.q,
-		node: snapshot.node,
-		entity: snapshot.entity,
-		filters: snapshot.filters,
-		thumbs: snapshot.thumbs,
-		placement: snapshot.placement,
-	});
 	return {
 		async list() {
 			const read = store.loadViews();
@@ -343,14 +342,23 @@ export function viewsOf(
 				? { status: 'ok', views: read.views.filter((v) => v.dataset === dataset) }
 				: read;
 		},
-		async create(name, snapshot) {
-			const view: StoredView = { id: newId(), name, dataset, ...stored(snapshot), updated: now() };
+		async create(name, snapshot, queries = []) {
+			const view = { ...snapshot, id: newId(), name, dataset, queries, updated: now() };
 			return (await mutate((views) => [view, ...views])) ? view : null;
 		},
 		update: (id, snapshot) =>
 			mutate((views) =>
-				views.map((v) => (v.id === id ? { ...v, ...stored(snapshot), updated: now() } : v)),
+				views.map((v) => (v.id === id ? { ...v, ...snapshot, updated: now() } : v)),
 			),
+		changeQueries: (id, change) =>
+			mutate((views) => {
+				const view = views.find((v) => v.id === id);
+				const held = view === undefined ? null : savedOf(view.queries);
+				const queries = held === null ? null : change(held);
+				return queries === null
+					? null
+					: views.map((v) => (v.id === id ? { ...v, queries, updated: now() } : v));
+			}),
 		rename: (id, name) =>
 			mutate((views) => views.map((v) => (v.id === id ? { ...v, name, updated: now() } : v))),
 		remove: (id) => mutate((views) => views.filter((v) => v.id !== id)),

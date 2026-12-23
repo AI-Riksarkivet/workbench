@@ -226,6 +226,11 @@ export class Surface {
 		});
 	}
 
+	/** Whether every frame asked for is drawn. */
+	get idle(): boolean {
+		return this.#frame === 0;
+	}
+
 	#cancelFrame(): void {
 		if (this.#frame === 0) return;
 		this.#window.cancelAnimationFrame(this.#frame);

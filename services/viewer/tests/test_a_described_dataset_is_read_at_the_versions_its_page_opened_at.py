@@ -224,8 +224,8 @@ BODIES: dict[str, dict[str, Any]] = {
     "/api/atlas/chunks/by-key": {"keys": []},
     "/api/graph/neighbours": {"entity_id": "0" * 16},
     "/api/graph/rows": {"entity_ids": ["0" * 16]},
-    "/api/graph/cypher": {"query": "MATCH (n) RETURN n"},
-    "/api/datasets/{dataset_id}/query": {"sql": "SELECT count(*) FROM documents"},
+    "/api/datasets/{dataset_id}/query": {"language": "sql", "text": "SELECT count(*) FROM documents"},
+    "/api/datasets/{dataset_id}/query/graph": {"language": "cypher", "text": "MATCH (e:Entity) RETURN e"},
 }
 #: Doors whose `at=` refusal another test holds, and why not here.
 ELSEWHERE = {

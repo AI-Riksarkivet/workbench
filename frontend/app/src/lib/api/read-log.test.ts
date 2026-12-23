@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { readBytes, setSigner } from './client.ts';
-import { KEPT_READS, readLog } from './read-log.svelte.ts';
+import { CANCELLED, KEPT_READS, readLog } from './read-log.svelte.ts';
 import { setServices } from './services.ts';
 
 // The fetch seam tells the tab's list of each read of the viewer or search what its answer said it read: driven through
@@ -100,16 +100,19 @@ it('is one read however often it was sent, its time the whole wait, no service h
 	expect(readLog.reads[0]?.ms).toBeGreaterThanOrEqual(2000);
 });
 
-it('says why a read failed in the service’s words, and that one the page gave up on was stopped', async () => {
+it('says why a read failed in the service’s words, that one the page gave up on was stopped, and that the person cancelled it where they did', async () => {
 	network(() => Response.json({ detail: 'a sort is running' }, { status: 400 }));
 	await rows();
 	await vi.waitFor(() => expect(readLog.reads[0]?.why).toBe('a sort is running'));
 	network(() => new DOMException('gone', 'AbortError'));
 	await rows();
+	network(() => CANCELLED);
+	await rows();
 
-	expect(readLog.reads.map((read) => [read.state, read.status])).toEqual([
-		['failed', 400],
-		['stopped', null],
+	expect(readLog.reads.map(({ state, status, why }) => [state, status, why])).toEqual([
+		['failed', 400, 'a sort is running'],
+		['stopped', null, null],
+		['stopped', null, 'Cancelled'],
 	]);
 });
 

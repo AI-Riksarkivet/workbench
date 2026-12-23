@@ -1,7 +1,7 @@
 """A piece of work in a process of its own: how a service starts one, and reads what it answers without trusting it.
 
 Two services run what they do not trust to end or to stay small in a child process: `derive` a decode of stored media
-(`derive.decodes`, ADR 0043) and the viewer a person's SQL (`viewer.services.sql_query`, ADR 0049). Each child is one
+(`derive.decodes`, ADR 0043) and the viewer a person's query (`viewer.services.queries`, ADR 0049 and 0050). Each child is one
 module of the service's own, handed its one job on stdin and read on stdout, so what it is given (a link, a table's
 credentials) is on no command line and in no environment, which other processes of the pod may read.
 """

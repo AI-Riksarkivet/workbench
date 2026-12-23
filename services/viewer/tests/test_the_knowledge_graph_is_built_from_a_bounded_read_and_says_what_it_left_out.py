@@ -1,5 +1,5 @@
-"""The knowledge graph's four tables are read within one bound, its engine is built in a derived build slot, and its
-status says what the bound left out.
+"""The knowledge graph's four tables are read within one bound, it is built in a derived build slot, and its status says what
+the bound left out.
 
 Driven through the real viewer app over HTTP on the demo page corpus (`scripts/seed_demo_corpus.py`), written by the
 seed's own writer into a directory catalog standing in for a lakehouse, twice (two datasets, so two graphs are built
@@ -20,7 +20,6 @@ import lancedb
 import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
-from lance_csr import CypherEngine, GraphConfig
 
 from scripts.seed_demo_corpus import DEFAULT_WAREHOUSE, PAGES, pages_dataset, seed_dataset
 from tests.arrow_answer import read_parts, read_table
@@ -28,6 +27,8 @@ from tests.media_catalog import lake, lakehouse_dir
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
 from viewer.services import dataset_graph, derived_views
+from viewer.services.dataset_graph import GraphStructure
+from workbench.lancekit.descriptor import GraphBinding
 
 
 DATASET = lake(f"{DEFAULT_WAREHOUSE}${PAGES}")
@@ -112,15 +113,15 @@ def test_the_four_tables_share_one_byte_budget_and_no_read_holds_past_it(make_cl
 
 
 def test_a_cold_graph_with_every_build_slot_taken_is_refused_with_retry_after(make_client: Callable[..., TestClient], monkeypatch: pytest.MonkeyPatch) -> None:
-    real = dataset_graph.CypherEngine
+    real = dataset_graph.structure_of
     started, release = threading.Event(), threading.Event()
 
-    def held(config: GraphConfig, tables: dict[str, pa.Table]) -> CypherEngine:
+    def held(graph: GraphBinding, tables: dict[str, pa.Table]) -> GraphStructure:
         started.set()
         release.wait(10)
-        return real(config, tables)
+        return real(graph, tables)
 
-    monkeypatch.setattr(dataset_graph, "CypherEngine", held)
+    monkeypatch.setattr(dataset_graph, "structure_of", held)
     client = make_client(VIEWER_DERIVED_BUILDS=1)
     first: list[int] = []
     building = threading.Thread(target=lambda: first.append(client.get("/api/graph/status", params={"dataset": DATASET}).status_code))

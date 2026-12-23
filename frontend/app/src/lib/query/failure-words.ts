@@ -1,12 +1,43 @@
-/** What became of a query that has no answer, headed in a few words by the rule or the bound the viewer names
- *  (`viewer.services.sql_query`), and by its status where it names none. Pure. */
-import type { Failure } from './query.svelte.ts';
+/** Why a query, a later page of its answer or the drawing of one did not come, headed in a few words by the rule or the
+ *  bound the viewer names (`viewer.services.queries`), and by its status where it names none. Pure. */
+import type { ApiResult } from '#lib/api/client.ts';
+import { refusalOf, type QueryPlace } from '#lib/api/query.api.ts';
+
+export interface Failure {
+	status: number;
+	/** The rule or the bound it met, as the viewer names it, or `size`, which the app names itself ({@link tooLarge}); null
+	 *  where none is named. */
+	reason: string | null;
+	detail: string;
+	at: QueryPlace | null;
+}
+
+export const failureOf = ({
+	status,
+	detail,
+	extensions,
+}: Extract<ApiResult<never>, { ok: false }>): Failure => ({
+	status,
+	detail,
+	...refusalOf(extensions),
+});
+
+/** Of a query not asked at all, for its size: `why` as `oversized` words it (`#lib/api/query.api.ts`). */
+export const tooLarge = (why: string): Failure => ({
+	status: 0,
+	reason: 'size',
+	detail: `It was not asked: ${why}.`,
+	at: null,
+});
 
 const BY_REASON: Readonly<Record<string, string>> = {
 	empty: 'There is nothing to run',
+	size: 'The query is too large to run',
 	statement: 'A query only reads',
 	names: 'Two tables share this name',
 	source: 'These tables are not open to queries',
+	graph: 'There is no graph to ask',
+	parameter: 'A value is missing or of another kind',
 	plan: 'The query could not be understood',
 	media: 'A query does not read media',
 	run: 'The query failed as it read the rows',

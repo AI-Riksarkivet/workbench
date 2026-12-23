@@ -23,6 +23,9 @@ export function hexToRgb(hex: string): Rgb {
 	return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
 }
 
+/** `colour` as CSS writes it. */
+export const cssOf = ({ r, g, b }: Rgb): string => `rgb(${r} ${g} ${b})`;
+
 const HEX = {
 	//       blue       orange     aqua       yellow     magenta    green      violet
 	dark: ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef'],

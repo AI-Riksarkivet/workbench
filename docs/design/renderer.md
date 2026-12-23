@@ -654,10 +654,12 @@ always carries its icon too. A dimmed node is mixed toward the page rather than 
 
 **The steps on a graph** (`graph-steps.svelte.ts`, `GraphCanvas.svelte`). A node expanded brings its neighbours in
 place: those drawn already stay exactly where they are (`layoutAround` lays out the new ones alone, about the nodes they
-grow out of, in some sixty ticks: 46 ms for 100 around one of 120 nodes, 313 ms among 1,900), and each new one eases
-from its node to its place. The camera stays, unless a node would lie outside the canvas; a graph narrowed to a node is
-fitted to the few left, and whole again it stands as the reader had it. A place once given is kept while its graph can
-be gone back to, so undo shows what was seen. A graph grows to 2,000 nodes at most. A path followed is lit, its nodes
+grow out of, in some sixty ticks: 46 ms for 100 around one of 120 nodes, 313 ms among 1,900), save one that related to
+nothing until this step, which leaves the rows under the graph for a place by what it now relates to, and each new one
+eases from its node to its place. The camera stays, unless a node would lie outside the canvas; a graph narrowed to a
+node is fitted to the few left, and whole again it stands as the reader had it. A place once given is kept while its
+graph can be gone back to, so Back shows what was seen. Back and Forward stand beside the zoom once a step was taken,
+each saying the step it passes, and change no data. A graph grows to 2,000 nodes at most. A path followed is lit, its nodes
 numbered in order and the rest dimmed, and is brought into view whole. A canvas has no elements for a keyboard or a
 screen reader to reach, so over it lies a listbox of the nodes: the arrows go to the nearest node that way, the active
 option says the node, its type and how many it is joined to, and every act has a key and a place in the node's menu.

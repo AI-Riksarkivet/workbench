@@ -17,7 +17,7 @@ from workbench.media.deps import DatasetParam, StateDep
 
 async def derived_slots(state: StateDep, settings: SettingsDep) -> BuildSlots:
     """The pod's derived build slots (``VIEWER_DERIVED_BUILDS``), which every cold derived build takes one of: the plain
-    table's views and the knowledge graph's engine alike. Made on the event loop, so two requests never make two."""
+    table's views, the knowledge graph and a person's query alike. Made on the event loop, so two requests never make two."""
     if not isinstance(state.derived_slots, BuildSlots):
         state.derived_slots = BuildSlots("derived view", settings.derived_builds)
     return state.derived_slots

@@ -81,7 +81,7 @@
 
 	const footer = $derived.by((): FooterFields => ({
 		shown: [
-			counted(listed.length, 'read'),
+			counted(listed.length, 'load'),
 			...(running > 0 ? [`${running.toLocaleString()} running`] : []),
 		].join(' · '),
 		cut:

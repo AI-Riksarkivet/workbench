@@ -23,6 +23,10 @@
 		"fmt:check": "rsvelte-fmt --check ."
 	},
 	"dependencies": {
+		"@codemirror/autocomplete": "6.20.4",
+		"@codemirror/commands": "6.11.2",
+		"@codemirror/state": "6.7.6",
+		"@codemirror/view": "6.44.4",
 		"@internationalized/date": "^3.12.4",
 		"@lucide/svelte": "^1.91.0",
 		"@tailwindcss/vite": "^4.3.5",

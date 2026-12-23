@@ -232,14 +232,14 @@ def _take(ds: lance.LanceDataset, positions: list[int], projection: dict[str, st
 
 
 def read_spread(
-    ds: lance.LanceDataset, projection: dict[str, str], cap: int, *, within: Budget, held: int = 0, limit: int | None = None
+    ds: lance.LanceDataset, projection: dict[str, str], cap: int, *, within: Budget, held: int = 0, limit: int | None = None, begun: bool = False
 ) -> tuple[pa.Table, ReadExtent]:
     """``projection`` and the row id of at most ``cap`` rows of ``ds``: all of them when the table holds no more, else the
     rows at evenly spaced positions, read a chunk at a time while ``within`` allows.
 
-    ``held`` is what earlier reads of the same build already hold: it counts against :data:`READ_BYTES`, or ``limit``
-    where that is lower, so several tables read for one build share one byte budget, and once any row was read a
-    deadline cuts this read rather than refusing it.
+    ``held`` is what the build holds before this read: it counts against :data:`READ_BYTES`, or ``limit`` where that is
+    lower, so several tables read for one build share one byte budget. Where an earlier read of the build read any row
+    (``begun``), a deadline cuts this one rather than refusing it.
 
     Raises:
         Abandoned: Nobody waits for the read any more.
@@ -256,7 +256,7 @@ def read_spread(
         if within.cancelled.is_set():
             raise Abandoned
         if within.reading_expired():
-            if not parts and not held:
+            if not parts and not begun:
                 raise ServiceUnavailableError(f"this table did not answer within {DEADLINE_SECONDS * READ_SHARE:g} s; try again")
             cut = f"the read stopped after {DEADLINE_SECONDS * READ_SHARE:g} s"
             read_summary.cut("deadline of a read", f"{DEADLINE_SECONDS * READ_SHARE:g} s")

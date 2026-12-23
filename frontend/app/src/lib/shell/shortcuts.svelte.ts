@@ -127,12 +127,16 @@ class Offered {
 		};
 	}
 
-	/** Every group of the page in front, in the order its parts mounted, and what every page answers to last. */
+	/** Every group of the page in front, in the order its parts mounted, and what every page answers to last. One that two
+	 *  parts offer (two graphs drawn) is listed once. */
 	get groups(): readonly ShortcutGroup[] {
-		return [
+		const offered = [
 			...this.#offers.flatMap((offer) => offer.groups()),
 			{ heading: 'Everywhere', items: Object.values(EVERYWHERE) },
 		].filter((group) => group.items.length > 0);
+		return offered.filter(
+			({ heading }, i) => offered.findIndex((group) => group.heading === heading) === i,
+		);
 	}
 }
 

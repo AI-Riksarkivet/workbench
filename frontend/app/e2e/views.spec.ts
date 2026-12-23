@@ -3,8 +3,9 @@ import type { MockIdentity } from './mock-oidc';
 import { AFTER_THE_WAIT_MS, adapterAnswersLate } from './adapter';
 import { emulateOpenerWithoutFrames, popOut, whileOpenerRendersNothing } from './popout';
 import { EDGE } from './ports';
-import { dockGroups, footer, groupsAsDrawn, openMore, shown, toolbar } from './panel';
+import { dockGroups, footer, groupsAsDrawn, shown, toolbar } from './panel';
 import { expect as baseExpect, test, callsOf, person, signIn } from './session';
+import { newView, pickerOf, sharedLink } from './view-picker';
 
 // A dataset's views as panels of its one dock, the atlas, the graph and the tree, in a browser whose GPU adapter answers
 // with none only after the app has started (`adapterAnswersLate`): the panels that draw with WebGPU refuse plainly and
@@ -130,7 +131,7 @@ test('a maximized atlas refuses plainly without WebGPU and downloads no points',
 	for (const call of statuses) expect(call.query).toContain('space=umap');
 });
 
-test('picking an entity lists the rows that mention it, by a link and a saved view too, and its clip plays in the player', async ({
+test('picking an entity lists the rows that mention it, by a link, a saved view and a shared one too, and its clip plays in the player', async ({
 	page,
 	context,
 }) => {
@@ -179,31 +180,15 @@ test('picking an entity lists the rows that mention it, by a link and a saved vi
 	await mentions();
 	// The search under the selection is not the view's, and is not in the address while the selection is listed.
 	await expect(page).not.toHaveURL(/[?&]q=/);
+	// The view's own link brings it back too.
+	await page.goto(await sharedLink(page, 'The master'));
+	await expect(panel).toBeVisible();
+	await mentions();
 
 	await panel.getByRole('button', { name: /The ships came into the harbour at dawn/ }).click();
 	const player = page.getByRole('region', { name: 'Player' });
 	await expect(player.getByRole('heading', { name: 'A letter from the harbour' })).toBeVisible();
 	await expect(page).toHaveURL(/row=letter-001&row=0&/);
-});
-
-test('the Cypher console answers in the table, and a query it cannot run says why', async ({
-	page,
-	context,
-}) => {
-	await signIn(context, person('Ada'));
-	await page.goto('/datasets/lake~acme%24letters?panel=graph');
-	// The console is asked for in the Graph's More.
-	await openMore(page, 'Graph');
-	await page.getByRole('button', { name: 'Cypher', exact: true }).click();
-	await page.keyboard.press('Escape');
-	await page.getByRole('button', { name: /^What kinds of Entity are there/ }).click();
-	const table = page.getByRole('table');
-	await expect(table.getByRole('row')).toHaveCount(7);
-	await expect(table).toContainText('The harbour master');
-
-	await page.getByRole('textbox', { name: 'Cypher query' }).fill('RETURN 1');
-	await page.getByRole('button', { name: 'Run', exact: true }).click();
-	await expect(page.getByRole('alert')).toHaveText('Cypher: expected MATCH');
 });
 
 test('the tree drills into a branch, and a topic chosen lists its rows in the results', async ({
@@ -544,18 +529,6 @@ test('another dataset’s graph is that dataset’s, and a late answer for the f
 	const subgraphs = (await callsOf(page, who)).filter((c) => c.path === '/api/graph/subgraph');
 	expect(subgraphs.at(-1)?.query).toContain('dataset=lake%7Eacme%24maps');
 });
-
-/** The header's view picker. */
-const pickerOf = (page: Page): Locator => page.getByRole('button', { name: /^View: / });
-
-/** Save what is on screen as a new view named `name`, from the picker's form. */
-async function newView(page: Page, name: string): Promise<void> {
-	await pickerOf(page).click();
-	await page.getByRole('menuitem', { name: 'New view…' }).click();
-	await page.getByLabel('View name').fill(name);
-	await page.getByLabel('View name').press('Enter');
-	await baseExpect(pickerOf(page)).toHaveAccessibleName(`View: ${name}`);
-}
 
 /** Whether `target`'s focus ring (its outline and every box shadow drawn outside it) lies inside the nearest ancestor
  *  that clips what overflows it, so no part of the ring is cut. */

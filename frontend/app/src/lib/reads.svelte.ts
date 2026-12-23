@@ -288,8 +288,8 @@ export async function timedRead<T>(read: Query<T>): Promise<{ value: T; ms: numb
 	return { value, ms: read.ms };
 }
 
-/** Run a read made outside this layer (a search with an image, a Cypher query, an atlas selection's rows) and say how
- *  long it took, measured as a `query`'s is: from its start to its answer parsed. */
+/** Run a read made outside this layer (a search with an image, an atlas selection's rows) and say how long it took,
+ *  measured as a `query`'s is: from its start to its answer parsed. */
 export async function timed<T>(run: () => Promise<T>): Promise<{ value: T; ms: number }> {
 	const started = performance.now();
 	const value = await run();

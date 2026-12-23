@@ -62,8 +62,8 @@ WIRE_REVISION: Final = "wb224.1"
 #: The most answers one pod keeps, whatever their size: the lookup bound beside the memory bound.
 MAX_ENTRIES: Final = 4096
 #: The most of the budget one kept answer takes, as a fraction: half, so keeping any one answer leaves room for the
-#: answers asked before it, and a door whose answer would pass it bounds its read by it (the knowledge graph's engine,
-#: `viewer.api.v1.endpoints.graph`) or is served unkept.
+#: answers asked before it, and a door whose answer would pass it bounds its read by it (the knowledge graph,
+#: `viewer.services.dataset_graph.kept_graph`) or is served unkept.
 KEPT_SHARE: Final = (1, 2)
 #: How often a caller waiting on an answer built for it asks whether its client is still there, in seconds.
 POLL_SECONDS: Final = 0.5
@@ -209,8 +209,10 @@ def held_bytes(*tables: pa.Table) -> int:
 
 
 def compacted(table: pa.Table) -> pa.Table:
-    """``table`` in buffers of its own, so a kept answer holds only what it answers and not the read it was sliced from."""
-    return table.take(pa.array(range(table.num_rows), pa.int64()))
+    """``table`` in buffers of its own, one array a column, so a kept answer holds only what it answers: a slice holds the
+    whole it is of, and a column of a Lance read the others read with it, which lie in one allocation a batch."""
+    # Joined to an empty array, a column of no chunk is one too, and a dictionary all the chunks share is copied with them.
+    return pa.table([pa.concat_arrays([pa.nulls(0, column.type), *column.chunks]) for column in table.columns], schema=table.schema)
 
 
 class CallerGone(ServiceUnavailableError):
@@ -284,9 +286,9 @@ class Answers:
     def keep(self, key: AnswerKey, value: object, size: int, facts: Facts) -> bool:
         """Keep ``value`` and what its build learned under ``key``, dropping the least recently used to make room; one larger than :attr:`most_kept`
         is not kept, and drops nothing. Returns whether it was kept."""
-        size += facts.size
         if size > self.most_kept:
             return False
+        size += facts.size
         with self._guard:
             old = self._entries.pop(key, None)
             if old is not None:

@@ -76,7 +76,7 @@ const apart = (a: Place | undefined, b: Place | undefined): number =>
 const AROUND = 300;
 
 describe('the steps on a graph drawn', () => {
-	it('undo and do again an expansion, every node where it was each time, and a new step ends what could be done again', async () => {
+	it('go back from an expansion and forward to it, every node where it was each time, and a new step ends the way forward', async () => {
 		const beside: Grown = { part: partOf(['f'], [['b', 'f']]), more: 0 };
 		const steps = opened({ neighbours: async (id) => (id === 'c' ? grown : beside) });
 		const before = placesOf(steps);
@@ -86,22 +86,22 @@ describe('the steps on a graph drawn', () => {
 		expect(after).toMatchObject(before);
 		expect(steps.said).toEqual({ kind: 'expanded', id: 'c', added: ['d', 'e'], more: 7 });
 
-		steps.undo();
+		steps.back();
 		expect(placesOf(steps)).toEqual(before);
-		steps.redo();
+		steps.forward();
 		expect(placesOf(steps)).toEqual(after);
 
 		await steps.toggle('b');
 		expect(placesOf(steps)).toMatchObject(after);
-		steps.undo();
+		steps.back();
 
-		steps.undo();
+		steps.back();
 		steps.narrow('a');
 		expect(steps.shown.nodes.id).toEqual(['a', 'b']);
-		expect(steps.canRedo).toBe(false);
+		expect(steps.ahead).toBeNull();
 	});
 
-	it('stand a node where the reader moves it, with what hangs on it alone, and one undo takes a move back whole', async () => {
+	it('stand a node where the reader moves it, with what hangs on it alone, and go back from a move whole', async () => {
 		let answer: (grown: Grown) => void = () => {};
 		const steps = opened({ neighbours: () => new Promise((resolve) => (answer = resolve)) });
 		const before = placesOf(steps);
@@ -118,8 +118,60 @@ describe('the steps on a graph drawn', () => {
 		steps.move('c', [100, 0], true);
 		const [c, d, e] = [after.c!, after.d!, after.e!].map((at) => by(by(at, 100), 100));
 		expect(placesOf(steps)).toEqual({ ...after, c, d, e });
-		steps.undo();
+		steps.back();
 		expect(placesOf(steps)).toEqual(after);
+	});
+
+	it('stand a node that related to nothing beside those a step joins it to, for as long as one does, and in its row again after', async () => {
+		const parts: Record<string, GraphPart> = {
+			a: partOf(
+				['d'],
+				[
+					['a', 'd'],
+					['d', 'p'],
+					['a', 'q'],
+				],
+			),
+			b: partOf(
+				['e'],
+				[
+					['b', 'e'],
+					['b', 'p'],
+				],
+			),
+			d: partOf(['f'], [['d', 'f']]),
+			e: partOf(['g'], [['e', 'g']]),
+		};
+		const steps = opened({ neighbours: async (id) => ({ part: parts[id]!, more: 0 }) });
+		steps.open(partOf(['a', 'b', 'p', 'q', 'r'], [['a', 'b']]));
+		const { p, q, ...still } = placesOf(steps);
+
+		await steps.toggle('a');
+		const joined = placesOf(steps);
+		expect(joined).toMatchObject(still);
+		for (const [node, was, beside] of [
+			[joined.p, p, joined.d],
+			[joined.q, q, joined.a],
+		]) {
+			expect(apart(node, beside)).toBeLessThan(AROUND);
+			expect(apart(node, was)).toBeGreaterThan(20);
+		}
+		await steps.toggle('d');
+		expect(placesOf(steps)).toMatchObject(joined);
+
+		// What joined them is gone, and another step joins one of them: it stands by that one, and stays.
+		await steps.toggle('b');
+		steps.collapse('a');
+		const elsewhere = placesOf(steps);
+		expect(elsewhere).toMatchObject({ ...still, q });
+		expect(apart(elsewhere.p, elsewhere.b)).toBeLessThan(AROUND);
+		await steps.toggle('e');
+		expect(placesOf(steps)).toMatchObject(elsewhere);
+
+		for (let i = 0; i < 4; i++) steps.back();
+		expect(placesOf(steps)).toEqual(joined);
+		steps.back();
+		expect(placesOf(steps)).toEqual({ ...still, p, q });
 	});
 
 	it('grow a node where it stands now, wherever it was grown before', async () => {
@@ -132,7 +184,7 @@ describe('the steps on a graph drawn', () => {
 		const { c, d, e } = placesOf(steps);
 		for (const at of [d, e]) expect(apart(at, c)).toBeLessThan(AROUND);
 
-		for (let i = 0; i < 3; i++) steps.undo();
+		for (let i = 0; i < 3; i++) steps.back();
 		expect(placesOf(steps)).toEqual(there);
 	});
 
@@ -186,7 +238,7 @@ describe('the steps on a graph drawn', () => {
 		expect(apart(d, c)).toBeLessThan(AROUND);
 	});
 
-	it('lay the graph out for a canvas of another shape as a step, which undone leaves all as it stood', async () => {
+	it('lay the graph out for a canvas of another shape as a step, gone back from to all as it stood', async () => {
 		const ids = Array.from({ length: 30 }, (_, i) => `n${i}`);
 		const steps = opened();
 		let shape = 3;
@@ -199,15 +251,15 @@ describe('the steps on a graph drawn', () => {
 		);
 		const wide = placesOf(steps);
 		await steps.toggle('c');
-		steps.undo();
+		steps.back();
 		expect(steps.fitAsked()).toBe(false);
 		shape = 0.4;
 		expect(steps.fitAsked()).toBe(true);
 		expect(apart(placesOf(steps).c, wide.c)).toBeGreaterThan(AROUND);
-		// What was undone before stood by the places the graph has no more.
-		expect(steps.canRedo).toBe(false);
+		// What was gone back from before stood by the places the graph has no more.
+		expect(steps.ahead).toBeNull();
 
-		steps.undo();
+		steps.back();
 		expect(placesOf(steps)).toEqual(wide);
 		// It stands for the old shape again.
 		expect(steps.fitAsked()).toBe(true);
@@ -226,7 +278,7 @@ describe('the steps on a graph drawn', () => {
 		let answer: (grown: Grown) => void = () => {};
 		const steps = opened({ neighbours: () => new Promise((resolve) => (answer = resolve)) });
 		const asked = steps.toggle('c');
-		steps.lay(partOf(['c'], []));
+		steps.lay(partOf(['c'], []), 'another');
 		answer(grown);
 		await asked;
 		expect(steps.shown.nodes.id).toEqual(['c']);
@@ -245,13 +297,55 @@ describe('the steps on a graph drawn', () => {
 		expect(await steps.pathTo('a')).toBe(false);
 		expect(steps.pathFrom).toBe('a');
 
-		expect(await steps.pathTo('z')).toBe(true);
+		// It is called what the search it was picked in called it.
+		expect(await steps.pathTo('z', 'Zinkgruvan')).toBe(true);
+		expect(steps.paths?.what).toBe('a to Zinkgruvan');
 		expect(steps.route).toEqual(['a', 'z']);
 		expect(steps.has('z')).toBe(true);
 		steps.closePaths();
 		expect(steps.has('z')).toBe(false);
-		steps.undo();
+		steps.back();
 		expect(steps.route).toEqual(['a', 'z']);
+	});
+
+	it('say what each step did, for the way back from it and the way forward to it again', async () => {
+		const steps = opened();
+		const shape = vi.fn(() => 3);
+		steps.measure = shape;
+		steps.open(base);
+		expect([steps.behind, steps.ahead]).toEqual([null, null]);
+		shape.mockReturnValue(0.4);
+
+		const taken: [() => unknown, string][] = [
+			[() => steps.fitAsked(), 'the graph was laid out again'],
+			[() => steps.toggle('c'), 'the neighbours of c were added'],
+			[() => steps.move('d', [10, 0]), 'd was moved'],
+			[() => steps.narrow('c'), 'c and its neighbours were shown alone'],
+			[() => steps.narrow(null), 'everything was shown again'],
+			[() => steps.toggle('c'), 'the neighbours of c were taken away'],
+			[
+				() => (steps.startPath('a'), steps.pathTo('z', 'z')),
+				'the paths from a to z were looked for',
+			],
+			[() => steps.closePaths(), 'the paths were closed'],
+			[
+				() => steps.lay(structuredClone(base), 'the graph around b was drawn'),
+				'the graph around b was drawn',
+			],
+		];
+		for (const [take, did] of taken) {
+			await take();
+			expect([steps.behind, steps.ahead]).toEqual([did, null]);
+		}
+		const all = taken.map(([, did]) => did);
+		for (let i = all.length - 1; i >= 0; i--) {
+			steps.back();
+			expect([steps.behind, steps.ahead]).toEqual([all[i - 1] ?? null, all[i]]);
+		}
+		for (const [i, did] of all.entries()) {
+			steps.forward();
+			expect([steps.behind, steps.ahead]).toEqual([did, all[i + 1] ?? null]);
+		}
 	});
 
 	it('hold the types of the nodes in the order they were met, whatever is drawn after', async () => {
@@ -263,12 +357,20 @@ describe('the steps on a graph drawn', () => {
 			neighbours: async () => ({ ...grown, part: typed(grown.part, ['Lots', 'Bark']) }),
 		});
 		// Those the description states come first, though none is drawn, and stay as the first graph is laid out.
-		steps.open(NO_GRAPH, ['Skepp']);
-		steps.lay(typed(base, ['Ort', 'Styrman', 'Styrman']));
+		steps.met.list = ['Skepp'];
+		steps.open(NO_GRAPH);
+		steps.lay(typed(base, ['Ort', 'Styrman', 'Styrman']), 'another');
 		await steps.toggle('c');
-		steps.undo();
-		steps.lay(typed(partOf(['x', 'y'], []), ['Ahl', 'Bark']));
+		steps.back();
+		steps.lay(typed(partOf(['x', 'y'], []), ['Ahl', 'Bark']), 'another');
 
-		expect(steps.types).toEqual(['Skepp', 'Styrman', 'Ort', 'Bark', 'Lots', 'Ahl']);
+		// Another graph of the same dataset drawn beside it, whose types take their colours in the one order.
+		const beside = new GraphSteps(
+			{ neighbours: async () => grown, paths: async () => found },
+			steps.met,
+		);
+		beside.open(typed(partOf(['x', 'y'], []), ['Kaj', 'Bark']));
+
+		expect(steps.types).toEqual(['Skepp', 'Styrman', 'Ort', 'Bark', 'Lots', 'Ahl', 'Kaj']);
 	});
 });

@@ -2,38 +2,41 @@
 
 Each table the binding names is read as every derived read is (`viewer.services.derived_views.read_spread`: at most
 ``STRUCTURE_ROWS`` rows of each, evenly spaced past it, all of them within one deadline and one byte bound together,
-:func:`read_bound`), and two things are made over the tables as read: a :class:`lance_csr.CypherEngine`, which answers the
-console, and the graph's structure, which answers every other door. The structure is numbers: the drawn nodes are numbered
-from 0, type after type in the order declared, the passages (the nodes a description says are parts of documents, which
-locate the others and are not drawn) likewise, and a relationship is the two numbers it joins. So nodes of two types with
-the same key are two nodes, whatever their keys are; a door reads its answer by those numbers in Arrow, and no name of a
-table, a column or a type, and nothing a person sent, is ever written into a query. The console's is the one query there is,
-and it is the person's own.
+the most one kept answer may take), its columns the binding names alone, and the graph's structure is made of the tables as
+read, which the graph's doors and the drawing of a person's own query (`viewer.services.drawn_answer`) answer from. The structure is
+numbers: the drawn nodes are numbered from 0, type after type in the order declared, the passages (the nodes a description
+says are parts of documents, which locate the others and are not drawn) after them, and a relationship is the two numbers it
+joins. So nodes of two types with the same key are two nodes, whatever their keys are; a door reads its answer by those
+numbers in Arrow, and no name of a table, a column or a type, and nothing a person sent, is ever written into a query.
 
 A node's id outside the pod is ``<label>:<key>`` (:meth:`GraphStructure.numbers`), its key as text.
 
-The engine is handed Arrow tables, never a URI or storage options: the tables are the caller's own opens, and an engine that
-opened them itself would read as the pod, outside the caller's read (lance-csr refuses a dataset opened through a namespace
-client for the same reason, `docs/lance.md` § Not supported). It builds no CSR and never writes one beside a source.
+It is kept in the pod's answers (:func:`kept_graph`) by the versions of the tables it was read from and what the
+description declares: a table written since, or a graph described anew, is picked up at the next read, while repeat requests
+reuse it and a cold build for one dataset never blocks a read of another. It holds no more than was read, so a graph read
+at its bound is kept (:func:`kept_bytes`), and a viewer that keeps no answers refuses the graph rather than building it for
+every door.
 """
 
 from __future__ import annotations
 
+import logging
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
+from itertools import chain
 from typing import TYPE_CHECKING, Final
 
 import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
-from lance_csr import CypherEngine, GraphConfig
 from pydantic import BaseModel, ConfigDict
 
-from viewer.services.derived_views import STRUCTURE_ROWS, Budget, ReadExtent, read_spread
+from viewer.services.derived_views import STRUCTURE_ROWS, Budget, ReadExtent, budget, read_spread
 from viewer.services.plain_rows import ROW_ID, quote_column
 from workbench.arrow_answers import CLOSED_TEXT, compute
-from workbench.lancekit.answers import Answers, held_bytes
-from workbench.lancekit.blobs import is_blob_field
+from workbench.exceptions import ServiceUnavailableError
+from workbench.lancekit.answers import AnswerKey, Answers, compacted, held_bytes, keyed_reads, request_digest
 from workbench.lancekit.capability_tables import require_columns
 from workbench.lancekit.descriptor import GraphBinding, GraphNodes, GraphRelationships
 
@@ -41,16 +44,11 @@ from workbench.lancekit.descriptor import GraphBinding, GraphNodes, GraphRelatio
 if TYPE_CHECKING:
     import lance
 
+    from workbench.build_slots import BuildSlots
+    from workbench.lancekit.registry import DatasetHandle
 
-#: What a kept graph, its engine and its structure, holds resident for each byte of the buffers they reference
-#: (:func:`resident_bytes`), as a fraction. Measured 2026-12-22 on pylance 15.0.0, pyarrow 25.0.0 and lance-csr 0.20.0
-#: (aarch64, the media image's allocator settings), the process's resident memory with the graph kept less with it dropped:
-#: 1.11 to 1.20 on a graph of text keys and on one of integers alone, read to 72 and to 96 MiB (`docs/design/data-path.md` §6).
-RESIDENT_PER_HELD: Final = (5, 4)
-#: The part of the most one kept answer may take (`workbench.lancekit.answers.Answers.most_kept`) the tables' read may
-#: hold, as a fraction. A read holds its bound and counts each row's id, 8 bytes, which is dropped once it is read; what the
-#: structure adds to the read is at most those 8 bytes a row: a relationship's two numbers, or a node's two counts.
-READ_OF_KEPT: Final = (3, 4)
+
+logger = logging.getLogger(__name__)
 
 #: The type of a node whose row names none.
 UNTYPED: Final = "OTHER"
@@ -109,18 +107,23 @@ class NodeTable(BaseModel):
 
 
 class RelationshipTable(BaseModel):
-    """One relationship type's rows that say something (its kind, its description), in the order its ends are kept from
-    ``first`` on."""
+    """The relationships of one type between two node types: the ``count`` of them whose ends are kept from ``first`` on, and
+    what each says of itself (the columns the binding names, its kind and its description), in that order."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     of: GraphRelationships
     first: int
-    rows: pa.Table
+    count: int
+    says: dict[str, pa.ChunkedArray]
+
+    @property
+    def rows(self) -> slice:
+        return slice(self.first, self.first + self.count)
 
 
 class GraphStructure(BaseModel):
-    """The graph by its nodes' numbers, made once from the tables as read, and what every door but the console answers from."""
+    """The graph by its nodes' numbers, made once from the tables as read, and what every door answers from."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -138,11 +141,16 @@ class GraphStructure(BaseModel):
 
     @property
     def size(self) -> int:
-        """How many nodes are drawn."""
+        """How many nodes are drawn: the first number past theirs."""
         return sum(table.rows.num_rows for table in self.drawn)
 
     def _ends(self, name: str) -> np.ndarray:
         return self.ends.column(name).to_numpy()
+
+    def pairs(self, one: np.ndarray, other: np.ndarray) -> np.ndarray:
+        """A number for the two nodes ``one[i]`` and ``other[i]``, in that order; -1 where either is no node."""
+        many = self.size + sum(table.rows.num_rows for table in self.passages)
+        return np.where((one < 0) | (other < 0), -1, one.astype(np.int64) * many + other)
 
     def ranks(self) -> np.ndarray:
         """How much each drawn node is mentioned: what its rank column says, else its count of passages."""
@@ -168,22 +176,18 @@ class GraphStructure(BaseModel):
 
         An id is a node type's label and a key of it, ``<label>:<key>``. A key alone names a node too, where one node type
         alone holds it: what a link written before a graph had node types carries, and what a person types."""
-        found = np.full(len(ids), -1, dtype=np.int64)
-        labels = {table.of.label for table in self.drawn}
-        named = [(label, key) if colon and label in labels else (None, whole) for whole in ids for label, colon, key in [whole.partition(":")]]
-        holders = np.zeros(len(ids), dtype=np.int64)
-        for table in self.drawn:
-            asked = [i for i, (label, _) in enumerate(named) if label in (table.of.label, None)]
-            if not asked:
-                continue
-            keys = table.rows.column(table.of.key)
-            places = _places(as_keys([named[i][1] for i in asked], keys.type), keys)
-            for i, place in zip(asked, places, strict=True):
-                if place >= 0:
-                    found[i] = table.first + place
-                    holders[i] += 1
-        found[holders > 1] = -1
-        return found
+        labels = {table.of.label for table in (*self.drawn, *self.passages)}
+        return _numbers(self.drawn, [(label, key) if colon and label in labels else (None, whole) for whole, label, colon, key in _parted(ids)])
+
+    def passage_numbers(self, ids: Sequence[str]) -> np.ndarray:
+        """The number of the passage each of ``ids`` names by its label and its key, -1 for one that names none."""
+        return _numbers(self.passages, [(label, key) for _, label, _, key in _parted(ids)])
+
+    def keyed(self, label: str, keys: pa.ChunkedArray | pa.Array) -> np.ndarray:
+        """The number of the node of type ``label``, drawn or a passage, each of ``keys`` is the key of, -1 where it is of none."""
+        table = next(table for table in (*self.drawn, *self.passages) if table.of.label == label)
+        places = _places(keys, table.rows.column(table.of.key))
+        return np.where(places >= 0, places + table.first, -1)
 
     def nodes(self, numbers: np.ndarray) -> pa.Table:
         """The drawn nodes ``numbers`` name, in that order: ``id``, ``name``, ``type``, ``mentions``, ``documents``."""
@@ -271,11 +275,9 @@ class GraphStructure(BaseModel):
         ids = np.array(self.nodes(near).column("id").to_pylist(), dtype=object)
         return near[np.lexsort((np.argsort(np.argsort(ids)), -self.ranks()[near], -links))]
 
-    def edges(self, kept: np.ndarray, *, touching: np.ndarray | None = None) -> pa.Table:
-        """The edges between the nodes ``kept`` (with an end in ``touching``, where given), as every graph answer has them:
-        ``source``, ``target``, ``description``, ``type`` and ``weight``. An edge is every relationship from one node to
-        another, and those that run back are another edge: the first of what they say and of their kinds, and how many they
-        are, in the order the first of each edge is declared and written."""
+    def among(self, kept: np.ndarray, *, touching: np.ndarray | None = None) -> np.ndarray:
+        """The relationships between the drawn nodes ``kept`` (with an end in ``touching``, where given), by where they are
+        kept."""
         source, target = self._ends("source"), self._ends("target")
         chosen = np.zeros(self.size + 1, dtype=bool)
         chosen[kept] = True
@@ -285,7 +287,24 @@ class GraphStructure(BaseModel):
             touched = np.zeros(self.size + 1, dtype=bool)
             touched[touching] = True
             among &= touched[source] | touched[target]
-        rows = np.flatnonzero(among)
+        return np.flatnonzero(among)
+
+    def joined_by(self, relationship: GraphRelationships) -> np.ndarray:
+        """The two nodes (:meth:`pairs`) of each of ``relationship``'s, from its source to its target, in the order they are
+        kept; of one a passage is an end of, those of every such one."""
+        told = next((table for table in self.told if table.of == relationship), None)
+        if told is not None:
+            return self.pairs(self._ends("source")[told.rows], self._ends("target")[told.rows])
+        node, passage = (self.located.column(name).to_numpy() for name in ("node", "passage"))
+        from_passage = any(table.of.label == relationship.source for table in self.passages)
+        return self.pairs(passage, node) if from_passage else self.pairs(node, passage)
+
+    def edges(self, rows: np.ndarray) -> pa.Table:
+        """The edges the relationships ``rows`` (:meth:`among`) are drawn as, as every graph answer has them: ``source``,
+        ``target``, ``description``, ``type`` and ``weight``. An edge is every one of them from one node to another, and
+        those that run back are another edge: the first of what they say and of their kinds, and how many they are, in the
+        order the first of each edge is declared and written."""
+        source, target = self._ends("source"), self._ends("target")
         ends = source[rows].astype(np.int64) * self.size + target[rows]
         _, first, at, weight = np.unique(ends, return_index=True, return_inverse=True, return_counts=True)
         order = np.argsort(first)
@@ -306,10 +325,13 @@ class GraphStructure(BaseModel):
         the place ``at`` gives each, for the places in ``order``: a line each, the same words once, the first ``most``."""
         kinds, said = np.full(len(rows), "", dtype=object), np.full(len(rows), "", dtype=object)
         for table in self.told:
-            here = np.flatnonzero((rows >= table.first) & (rows < table.first + table.rows.num_rows))
-            own = table.rows.take(pa.array(rows[here] - table.first, pa.int64()))
+            here = np.flatnonzero((rows >= table.first) & (rows < table.first + table.count))
             for into, name, otherwise in ((kinds, table.of.kind, table.of.type), (said, table.of.description, "")):
-                into[here] = pc.fill_null(own.column(name).cast(pa.string()), "").to_pylist() if name else otherwise
+                if name is None:
+                    into[here] = otherwise
+                else:
+                    own = table.says[name].take(pa.array(rows[here] - table.first, pa.int64()))
+                    into[here] = pc.fill_null(own.cast(pa.string()), "").to_pylist()
         kind_lines, said_lines = _lines(at, kinds, most), _lines(at, said, most)
         return pa.array([kind_lines[i] for i in order], pa.string()), pa.array([said_lines[i] for i in order], pa.string())
 
@@ -346,6 +368,12 @@ class GraphStructure(BaseModel):
         """The passages any of ``nodes`` is related to, each once."""
         named = self.located.column("node").to_numpy()
         return np.unique(self.located.column("passage").to_numpy()[np.isin(named, nodes)])
+
+    def passage_ids(self, numbers: np.ndarray) -> pa.Table:
+        """The passages ``numbers`` name, in that order: ``id``."""
+        if not self.passages:
+            return pa.table({"id": pa.array([], pa.string())})
+        return _described(self.passages, numbers, lambda table, places: pa.table({"id": _ids(table.picked(places))}))
 
     def passages_as_said(self, numbers: np.ndarray, most: int) -> pa.Table:
         """The passages ``numbers`` name, by document, start and id, at most ``most``: ``number``, ``id``, ``doc_id`` (a whole
@@ -408,6 +436,28 @@ def _ids(table: NodeTable) -> pa.ChunkedArray:
     return compute("binary_join_element_wise", pa.scalar(table.of.label), table.words(table.of.key), ":")
 
 
+def _parted(ids: Sequence[str]) -> list[tuple[str, str, str, str]]:
+    """Each id whole, and as its label, its colon and its key."""
+    return [(whole, *whole.partition(":")) for whole in ids]
+
+
+def _numbers(tables: Sequence[NodeTable], named: Sequence[tuple[str | None, str]]) -> np.ndarray:
+    """The number of the node of ``tables`` each label and key names; a key without a label names the one node that holds it."""
+    found, holders = np.full(len(named), -1, dtype=np.int64), np.zeros(len(named), dtype=np.int64)
+    for table in tables:
+        asked = [i for i, (label, _) in enumerate(named) if label in (table.of.label, None)]
+        if not asked:
+            continue
+        keys = table.rows.column(table.of.key)
+        places = _places(as_keys([named[i][1] for i in asked], keys.type), keys)
+        for i, place in zip(asked, places, strict=True):
+            if place >= 0:
+                found[i] = table.first + place
+                holders[i] += 1
+    found[holders > 1] = -1
+    return found
+
+
 def _text(kind: pa.DataType) -> pa.DataType:
     """A key column's type to be looked up by: text plain, whatever its layout; an integer as it is."""
     return kind if pa.types.is_integer(kind) else pa.string()
@@ -429,13 +479,6 @@ def _places(values: pa.ChunkedArray | pa.Array, keys: pa.ChunkedArray) -> np.nda
     return pc.fill_null(compute("index_in", values.cast(kind), options=options), -1).to_numpy(zero_copy_only=False).astype(np.int32)
 
 
-def read_bound(answers: Answers) -> int:
-    """The most bytes of values the graph's tables' read holds together: :data:`READ_OF_KEPT` of the most one kept answer
-    may take, so a graph read to it is kept (and never past the derived reads' own ``READ_BYTES``)."""
-    part, whole = READ_OF_KEPT
-    return answers.most_kept * part // whole
-
-
 def _read_order(graph: GraphBinding) -> list[str]:
     """The graph's tables in the order they are read and so spend the one byte budget: what is drawn (the drawn nodes, then
     the relationships between them) before what a node's panel lists (its relationships to passages, then the passages, whose
@@ -447,21 +490,11 @@ def _read_order(graph: GraphBinding) -> list[str]:
     return list(dict.fromkeys([*(n.table for n in nodes[:split]), *(r.table for r in between), *(n.table for n in nodes[split:])]))
 
 
-def _readable(field: pa.Field) -> bool:
-    """Whether the console could read a value of the column: media, bytes and vectors are no property of a node, and the
-    widest of a table that is also a dataset's items; and a name Lance's SQL cannot write (`plain_rows.quote_column`) is
-    left out, where one the graph is drawn from is refused by it."""
-    t = field.type
-    if "`" in field.name or "." in field.name:
-        return False
-    held = pa.types.is_binary(t) or pa.types.is_large_binary(t) or pa.types.is_binary_view(t) or pa.types.is_fixed_size_binary(t)
-    return not (is_blob_field(field) or held or pa.types.is_fixed_size_list(t))
-
-
 def read_tables(graph: GraphBinding, opened: dict[str, lance.LanceDataset], within: Budget, limit: int) -> tuple[dict[str, pa.Table], str | None]:
     """The graph's tables, each read once whatever it is in the graph, whole or as an even sample of at most
-    :data:`STRUCTURE_ROWS` rows, every column of each a query could read (:func:`_readable`), all within ``within`` and
-    ``limit`` bytes of values together; and what the reads left out, or ``None``.
+    :data:`STRUCTURE_ROWS` rows, the columns of each the graph is drawn from, all within ``within`` and ``limit`` bytes of
+    values together; and what the reads left out, or ``None``. Every column is in buffers of its own, so one the structure
+    does not keep is freed with the read.
 
     Raises:
         ServiceUnavailableError: The deadline passed before a single row of any table was read.
@@ -470,18 +503,27 @@ def read_tables(graph: GraphBinding, opened: dict[str, lance.LanceDataset], with
     tables: dict[str, pa.Table] = {}
     extents: dict[str, ReadExtent] = {}
     needs = graph.columns()
-    held = 0
+    # What a column of text holds past its rows, one offset, which the structure's has though nothing of its table was read.
+    held = 8 * sum(map(len, needs.values()))
     for name in _read_order(graph):
         ds = opened[name]
         require_columns(name, int(ds.version), ds.schema.names, needs[name])
-        columns = {f.name: quote_column(f.name) for f in ds.schema if f.name in needs[name] or _readable(f)}
-        # A table of several roles (its own relationships beside its nodes) is given the structure's 8 bytes a row for each
-        # (:data:`READ_OF_KEPT`): its row id, counted once more for each role past the first, and dropped with it.
-        counted = [f"{ROW_ID}{i}" for i in range(1, sum(t.table == name for t in (*graph.nodes, *graph.relationships)))]
-        columns |= dict.fromkeys(counted, ROW_ID)
-        read, extents[name] = read_spread(ds, columns, STRUCTURE_ROWS, within=within, held=held, limit=limit)
+        columns = {column: quote_column(column) for column in needs[name]}
+        # What the structure holds for each role of a table (:func:`kept_bytes`) is counted for each, and dropped with the row
+        # id: its 8 bytes a row, as the id once more; a column a node type keeps that another role keeps too; and of each
+        # column a bit a row, which it holds for every row read once one of them is null.
+        nodes = [node.columns() for node in graph.nodes if node.table == name]
+        told = [relationship for relationship in graph.relationships if relationship.table == name]
+        says = {column for r in told for column in (r.kind, r.description) if column is not None}
+        kept = Counter(chain(says, *nodes))
+        again = [ROW_ID] * (len(nodes) + len(told) - 1) + [columns[column] for column, roles in kept.items() for _ in range(roles - 1)]
+        nulls = [f"{columns[column]} IS NULL" for column in kept.elements()]
+        counted = {f"{ROW_ID}{i}": column for i, column in enumerate([*again, *nulls])}
+        columns |= counted
+        begun = any(extent.read for extent in extents.values())
+        read, extents[name] = read_spread(ds, columns, STRUCTURE_ROWS, within=within, held=held, limit=limit, begun=begun)
         held += read.nbytes
-        tables[name] = read.drop_columns([ROW_ID, *counted])
+        tables[name] = compacted(read.drop_columns([ROW_ID, *counted]))
     return tables, _left_out(extents)
 
 
@@ -495,44 +537,12 @@ def _left_out(extents: dict[str, ReadExtent]) -> str | None:
     return f"{tables} read; {'; '.join(why)}"
 
 
-def _relating(graph: GraphBinding, relationship: GraphRelationships, tables: dict[str, pa.Table]) -> pa.Table:
-    """The relationship's table as the engine takes it: whole, or, where its type joins several pairs of node types, its two
-    keys and the columns that each of those pairs' tables holds alike. The engine refuses the graph otherwise ("must have the
-    same property columns", lance-csr 0.20.0), and one type may be written in tables of other columns than each other's."""
-    alike = [r for r in graph.relationships if r.type.casefold() == relationship.type.casefold()]
-    if len(alike) == 1:
-        return tables[relationship.table]
-    says = [{(f.name, str(f.type)) for f in tables[r.table].schema if f.name not in (r.source_key, r.target_key)} for r in alike]
-    shared = {name for name, _ in set.intersection(*says)}
-    columns = [name for name in tables[relationship.table].schema.names if name in shared]
-    return tables[relationship.table].select(list(dict.fromkeys([relationship.source_key, relationship.target_key, *columns])))
-
-
-def engine_over(graph: GraphBinding, tables: dict[str, pa.Table]) -> CypherEngine:
-    """The console's engine: each node type a label over its table, each relationship its type over its own
-    (:func:`_relating`). A relationship's table is registered as what it joins, which no label could be (a label holds no
-    space), so a table that is both a node type's and a relationship's is each."""
-    config = GraphConfig.builder()
-    held: dict[str, pa.Table] = {}
-    for node in graph.nodes:
-        config = config.node_table(node.label, node.key)
-        held[node.label] = tables[node.table]
-    for r in graph.relationships:
-        name = f"{r.type} from {r.source} to {r.target}"
-        config = config.rel_table(r.type, r.source, r.target, r.source_key, r.target_key, table=name)
-        held[name] = _relating(graph, r, tables)
-    return CypherEngine(config.build(), held)
-
-
-def _node_tables(nodes: Iterable[GraphNodes], tables: dict[str, pa.Table]) -> list[NodeTable]:
-    """``nodes``' rows, numbered one type after the other; a row whose key is null, or held by an earlier row, is no node."""
+def _node_tables(nodes: Iterable[GraphNodes], tables: dict[str, pa.Table], first: int = 0) -> list[NodeTable]:
+    """``nodes``' rows, numbered one type after the other from ``first``; a row whose key is null, or held by an earlier row,
+    is no node."""
     found: list[NodeTable] = []
-    first = 0
     for node in nodes:
-        says = node.passage
-        of_passage = (says.document, says.text, says.start, says.end, says.title) if says else ()
-        columns = dict.fromkeys(c for c in (node.key, node.name, node.type, node.rank, *of_passage) if c is not None)
-        rows = tables[node.table].select(list(columns))
+        rows = tables[node.table].select(node.columns())
         keys = rows.column(node.key)
         if keys.null_count or compute("count_distinct", keys.cast(_text(keys.type))).as_py() < rows.num_rows:
             own = _places(keys, keys) == np.arange(rows.num_rows)
@@ -545,7 +555,8 @@ def _node_tables(nodes: Iterable[GraphNodes], tables: dict[str, pa.Table]) -> li
 def structure_of(graph: GraphBinding, tables: dict[str, pa.Table]) -> GraphStructure:
     """The graph's structure over its tables as read."""
     drawn = _node_tables((n for n in graph.nodes if n.passage is None), tables)
-    passages = _node_tables((n for n in graph.nodes if n.passage is not None), tables)
+    size = sum(t.rows.num_rows for t in drawn)
+    passages = _node_tables((n for n in graph.nodes if n.passage is not None), tables, size)
     by_label = {t.of.label: t for t in (*drawn, *passages)}
 
     def numbered(relationship: GraphRelationships, label: str, column: str) -> np.ndarray:
@@ -560,15 +571,15 @@ def structure_of(graph: GraphBinding, tables: dict[str, pa.Table]) -> GraphStruc
     for r in graph.relationships:
         from_passage, to_passage = (by_label[label].of.passage is not None for label in (r.source, r.target))
         if from_passage and to_passage:
-            continue  # Two passages: neither is drawn, so nothing here is about either; the console reads it.
+            continue  # Two passages: neither is drawn, so nothing here is about either.
         source, target = numbered(r, r.source, r.source_key), numbered(r, r.target, r.target_key)
         if from_passage or to_passage:
             node, passage = (target, source) if from_passage else (source, target)
             both = (node >= 0) & (passage >= 0)
             located.append((node[both], passage[both]))
             continue
-        rows = tables[r.table].select(list(dict.fromkeys(c for c in (r.source_key, r.kind, r.description) if c is not None)))
-        told.append(RelationshipTable(of=r, first=first, rows=rows))
+        says = {name: tables[r.table].column(name) for name in (r.kind, r.description) if name is not None}
+        told.append(RelationshipTable(of=r, first=first, count=len(source), says=says))
         ends.append((source, target))
         first += len(source)
 
@@ -577,12 +588,11 @@ def structure_of(graph: GraphBinding, tables: dict[str, pa.Table]) -> GraphStruc
         return pa.table({one: pa.array(columns[0], _INT32), other: pa.array(columns[1], _INT32)})
 
     where = joined(located, "node", "passage")
-    size = sum(t.rows.num_rows for t in drawn)
     documents = pa.chunked_array(
         [chunk for t in passages if t.of.passage for chunk in t.rows.column(t.of.passage.document).cast(pa.string()).chunks], pa.string()
     ).combine_chunks()
     codes = documents.dictionary_encode()
-    nodes, of = where.column("node").to_numpy(), pc.fill_null(codes.indices, -1).to_numpy(zero_copy_only=False)[where.column("passage").to_numpy()]
+    nodes, of = where.column("node").to_numpy(), pc.fill_null(codes.indices, -1).to_numpy(zero_copy_only=False)[where.column("passage").to_numpy() - size]
     n_documents = len(codes.dictionary)
     named = np.unique(nodes[of >= 0].astype(np.int64) * max(1, n_documents) + of[of >= 0])
     counts = {
@@ -603,13 +613,84 @@ def structure_of(graph: GraphBinding, tables: dict[str, pa.Table]) -> GraphStruc
     )
 
 
-def resident_bytes(tables: dict[str, pa.Table], structure: GraphStructure) -> int:
-    """What the engine and the structure hold, counted against the pod's one answer budget: every buffer the tables as read
-    and the structure's reference, each once (the engine keeps the tables alive without copying them, and the structure's
-    nodes and relationships share their columns), at :data:`RESIDENT_PER_HELD` (`docs/design/data-path.md` §6)."""
-    resident, held = RESIDENT_PER_HELD
-    own = [t.rows for t in (*structure.drawn, *structure.passages, *structure.told)]
-    return held_bytes(*tables.values(), *own, structure.ends, structure.located, structure.counts) * resident // held
+def kept_bytes(structure: GraphStructure) -> int:
+    """What the structure holds, counted against the pod's one answer budget: every buffer its tables reference, each once,
+    which is all it holds of its read (:func:`read_tables`, `docs/design/data-path.md` §6). It is no more than the read counted:
+    that counts each row's id, 8 bytes, which is dropped once read, and what the structure adds is at most that a row, a
+    relationship's two numbers or a node's two counts; and a column, with a bit a row that says which are null, once for each
+    node type that keeps it, whose rows are its own (:func:`_node_tables`) where a key is null or held twice."""
+    says = [pa.table(t.says) for t in structure.told]
+    own = [t.rows for t in (*structure.drawn, *structure.passages)]
+    return held_bytes(*own, *says, structure.ends, structure.located, structure.counts)
 
 
-__all__ = ["GraphStructure", "as_keys", "engine_over", "read_bound", "read_tables", "resident_bytes", "structure_of"]
+class _Kept(BaseModel):
+    """A dataset's graph as the pod's answers keep it."""
+
+    structure: GraphStructure
+    #: What the bounded read left out of the tables, as a person reads it, or ``None`` when every row was read.
+    cut: str | None
+    #: What it holds, counted against the pod's one answer budget.
+    size: int
+
+
+class DatasetGraph(BaseModel):
+    """A dataset's graph as a request is answered from it, and the key of the tables it was read from."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    structure: GraphStructure
+    #: What the bounded read left out of the tables, as a person reads it, or ``None`` when every row was read.
+    cut: str | None
+    key: AnswerKey
+
+    def answering(self, *request: object) -> AnswerKey:
+        """The key of one door's answer from it. What the build's read left out is part of it: a deadline makes the same
+        tables' build depend on how fast they were read, so an answer from a build that read more is never taken for one the
+        browser holds."""
+        return AnswerKey(dataset=self.key.dataset, reads=self.key.reads, request=request_digest(self.key.request, self.cut, *request))
+
+
+def kept_graph(answers: Answers, handle: DatasetHandle, slots: BuildSlots) -> DatasetGraph | None:
+    """The graph of the caller's dataset, or ``None`` where its description declares none or a table of it is absent, which
+    the catalog is asked at each request: one written after the app started is served without a restart.
+
+    Every table it is built from is opened AS THE CALLER before anything kept is served (a refusal propagates), and the
+    versions of all of them key it (`workbench.lancekit.answers`), so a write to any one builds it again. Built once however
+    many ask for it cold: a cold build takes one of the viewer's derived build slots for its read and its build, and the
+    callers that ask while it is built wait for it and take none.
+
+    Raises:
+        BuildsBusy: The graph is cold and every derived build slot is taken (503 with Retry-After).
+        ServiceUnavailableError: The pod keeps no answers, so it would build the graph for every door.
+    """
+    binding = handle.declared.graph
+    if binding is None or not all(handle.has_table(name) for name in binding.tables()):
+        return None
+    if answers.max_bytes == 0:
+        raise ServiceUnavailableError(
+            "this viewer keeps no answers (WORKBENCH_ANSWER_BYTES is 0), and a dataset's graph is answered only from one it "
+            "keeps: give the viewer an answer budget (the chart's media.viewer.answerBytes)"
+        )
+    limit = answers.most_kept
+    opened, key = keyed_reads(handle, binding.tables(), "graph", limit)
+
+    def build() -> _Kept:
+        with slots.acquire():
+            tables, left_out = read_tables(binding, opened, budget(), limit)
+            structure = structure_of(binding, tables)
+        built = _Kept(structure=structure, cut=left_out, size=kept_bytes(structure))
+        if built.size > answers.most_kept:
+            logger.warning(
+                "the graph of %s is counted %d bytes, past the %d one kept answer may take, so it is served unkept and built again at its next door",
+                handle.id,
+                built.size,
+                answers.most_kept,
+            )
+        return built
+
+    kept = answers.get_or_build(key, build, lambda built: built.size)
+    return DatasetGraph(structure=kept.structure, cut=kept.cut, key=key)
+
+
+__all__ = ["DatasetGraph", "GraphStructure", "NodeTable", "as_keys", "kept_graph"]

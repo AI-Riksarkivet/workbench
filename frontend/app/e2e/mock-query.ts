@@ -1,12 +1,18 @@
 import { Int64, Utf8 } from 'apache-arrow';
 import { answerBytes, tableOf } from './arrow-answer';
+import { drawnAnswer, type Edge, type Graph } from './mock-graph';
 
-// The stand-in viewer's SQL door (`viewer.services.sql_query`): it runs no SQL, and answers what a statement says it is
-// about, as the viewer answers it. `FOREVER` never ends; `BIG` answers the most rows a query may, cut; `NONE` answers no
-// row; `typo` is a name no table has, refused at its place; any other counts the rows of each letter.
+// The stand-in viewer's query doors (`viewer.services.queries`): they run nothing, and answer what a query says it is about,
+// as the viewer answers it. In SQL, `FOREVER` never ends; `BIG` answers the most rows a query may, cut; `NONE` answers no
+// row; any other counts the rows of each letter. In Cypher, one that returns a node or a relationship answers every
+// relationship of the graph, or those of the node `$name` says, with the two nodes each joins; any other counts the nodes of
+// each type. `typo` is a name nothing has, refused at its place, and a relationship of no type is refused, the letters' keys
+// being text.
 
 export interface AskedQuery {
-	sql: string;
+	language: 'sql' | 'cypher';
+	text: string;
+	parameters: Record<string, { type: string; value: string }>;
 	offset?: number;
 	limit?: number;
 	answer?: string;
@@ -23,11 +29,16 @@ export const CHANGED = 200;
 
 type Answer = { bytes: Uint8Array } | { refused: object; status: number };
 
-const column = (name: string, kind: 'text' | 'integer') => ({
+const column = (
+	name: string,
+	kind: 'text' | 'integer',
+	of: 'nodes' | 'source' | 'target' | null = null,
+) => ({
 	name,
 	kind,
 	arrow_type: kind === 'text' ? 'string' : 'int64',
 	dim: null,
+	graph: of && { of },
 });
 
 function answered(
@@ -60,27 +71,95 @@ function answered(
 	};
 }
 
+const refusal = (detail: string, at: object | null = null): Answer => ({
+	status: 422,
+	refused: {
+		type: 'about:blank#query-refused',
+		title: 'Unprocessable Content',
+		status: 422,
+		detail,
+		reason: 'plan',
+		at,
+	},
+});
+
+const nameOf = ({ entities }: Graph, id: string): string =>
+	entities.find((e) => e.id === id)?.name ?? '';
+
+/** The relationships an answer in Cypher is of. */
+const edgesOf = (graph: Graph, { parameters }: AskedQuery): Edge[] =>
+	graph.edges.filter(({ source, target }) =>
+		parameters.name
+			? [source, target].some((id) => nameOf(graph, id) === parameters.name?.value)
+			: true,
+	);
+
+function cypherRows(graph: Graph, asked: AskedQuery): Answer {
+	// `RETURN a` or `RETURN a.name, r`, and not `RETURN a.name` or `RETURN count(a)`.
+	if (/[([](\w+):[^]*\bRETURN ([^]*, )?\1\b(?![.(])/.test(asked.text))
+		return answered(
+			[
+				column('a.entity_id', 'text', 'nodes'),
+				column('r.source_entity_id', 'text', 'source'),
+				column('r.target_entity_id', 'text', 'target'),
+				column('r.description', 'text'),
+				column('b.entity_id', 'text', 'nodes'),
+				column('b.name', 'text'),
+			],
+			edgesOf(graph, asked).map((edge) => {
+				const [source, target] = [edge.source, edge.target].map((id) => id.replace('Entity:', ''));
+				return {
+					'a.entity_id': source,
+					'r.source_entity_id': source,
+					'r.target_entity_id': target,
+					'r.description': edge.description,
+					'b.entity_id': target,
+					'b.name': nameOf(graph, edge.target),
+				};
+			}),
+			{},
+		);
+	const types = [...new Set(graph.entities.map((e) => e.type))];
+	return answered(
+		[column('a.entity_type', 'text'), column('n', 'integer')],
+		types.map((type) => ({
+			'a.entity_type': type,
+			n: BigInt(graph.entities.filter((e) => e.type === type).length),
+		})),
+		{},
+	);
+}
+
+/** What the answer draws: the nodes its relationships join, and the two passages one that asks where they are found names. */
+export function askedDrawing(graph: Graph, asked: AskedQuery): Uint8Array {
+	const edges = edgesOf(graph, asked);
+	const named = new Set(edges.flatMap(({ source, target }) => [source, target]));
+	return drawnAnswer(
+		{ entities: graph.entities.filter(({ id }) => named.has(id)), edges },
+		asked.text.includes(':MENTIONS') ? ['Chunk:letter-001/1', 'Chunk:letter-002/2'] : [],
+	);
+}
+
 export async function askedQuery(
-	{ sql, offset = 0, limit = 100, answer }: AskedQuery,
+	graph: Graph,
+	asked: AskedQuery,
 	left: AbortSignal,
 ): Promise<Answer> {
-	if (sql === FOREVER)
+	const { language, text, offset = 0, limit = 100, answer } = asked;
+	if (text === FOREVER)
 		await new Promise<void>((resolve) => left.addEventListener('abort', () => resolve()));
-	const typo = sql.split('\n').findIndex((line) => line.includes('typo'));
+	const typo = text.split('\n').findIndex((line) => line.includes('typo'));
 	if (typo !== -1)
-		return {
-			status: 422,
-			refused: {
-				type: 'about:blank#query-refused',
-				title: 'Unprocessable Content',
-				status: 422,
-				detail: 'No field named typo. Valid fields are documents.doc_id, documents.title.',
-				reason: 'plan',
-				at: { line: typo + 1, column: sql.split('\n')[typo]!.indexOf('typo') + 1, length: 4 },
-			},
-		};
-	if (sql === NONE) return answered([column('doc_id', 'text')], [], {});
-	if (sql === BIG) {
+		return refusal('No field named typo. Valid fields are documents.doc_id, documents.title.', {
+			line: typo + 1,
+			column: text.split('\n')[typo]!.indexOf('typo') + 1,
+			length: 4,
+		});
+	if (language === 'cypher' && /-(\[\w*\])?->?\(/.test(text))
+		return refusal('The engine does not follow this over nodes whose keys are text.');
+	if (language === 'cypher') return cypherRows(graph, asked);
+	if (text === NONE) return answered([column('doc_id', 'text')], [], {});
+	if (text === BIG) {
 		if (offset > 0 && (answer !== ANSWER || offset >= CHANGED))
 			return {
 				status: 409,

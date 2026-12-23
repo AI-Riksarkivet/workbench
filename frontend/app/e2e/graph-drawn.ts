@@ -12,7 +12,7 @@ export type GraphDrawn = {
 	dimmed: number;
 	lit: number;
 	zoom: number;
-	/** Whether nothing was on its way anywhere, the camera or a node. */
+	/** Whether nothing is on its way: the camera, a node, a frame, or the canvas to the size of its place. */
 	still: boolean;
 	places: [number, number][];
 };

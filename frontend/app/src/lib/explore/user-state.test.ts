@@ -25,8 +25,8 @@ const writeRefused =
 describe('readUserState', () => {
 	it('a 409 is UNREADABLE, never absent — this is the data-loss case', async () => {
 		const got = await readUserState(
-			'workflow-graph',
-			refused(409, 'your saved workflow-graph exists but cannot be read'),
+			'queries:lake~acme',
+			refused(409, 'your past queries exist but cannot be read'),
 		);
 
 		expect(got.status).toBe('unreadable');
@@ -41,7 +41,7 @@ describe('readUserState', () => {
 			throw new Error('failed to fetch');
 		};
 
-		expect((await readUserState('workflow-graph', offline)).status).toBe('unreadable');
+		expect((await readUserState('queries:lake~acme', offline)).status).toBe('unreadable');
 	});
 
 	it('a 500 is unreadable — any non-answer is, since none of them mean "empty"', async () => {
@@ -55,6 +55,6 @@ describe('writeUserState', () => {
 	});
 
 	it('a refused write is false', async () => {
-		expect(await writeUserState('workflow-graph', { nodes: [] }, writeRefused(409))).toBe(false);
+		expect(await writeUserState('queries:lake~acme', [], writeRefused(409))).toBe(false);
 	});
 });

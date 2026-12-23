@@ -1,5 +1,5 @@
 /**
- * The transport for a person's own documents (saved views, dock layouts): this browser's storage, one key per person.
+ * The transport for a person's own documents (`./user-state.ts`): this browser's storage, one key per person.
  *
  * The lakehouse keeps no client's state, so the workbench keeps these itself, in the browser. A key carries the
  * SHA-256 of the signed-in person's subject, so a second person on the same browser profile never reads or overwrites

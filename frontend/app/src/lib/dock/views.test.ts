@@ -3,6 +3,7 @@ import type { LayoutConfig } from 'horizon-layout';
 import { defaultLayout } from './layout.ts';
 import { openWorkbenchStore, viewsOf, type ViewSnapshot } from './store.ts';
 import type { SharedView } from '#lib/api/views.api.ts';
+import type { SavedQuery } from '#lib/query/saved.ts';
 import { DockViews, readSharedView, type SharedViewsDoor } from './views.svelte.ts';
 
 /** A `Storage` over a Map: the test environment has no DOM. */
@@ -148,23 +149,54 @@ describe('the named views', () => {
 		});
 	});
 
-	it('refuses to apply a stored view whose set-up does not read, and says why', async () => {
-		const storage = memoryStorage({
-			'workbench-dock:local': JSON.stringify({
+	it.each([
+		['set-up', { setups: { atlas: { place: 'columns', x: '' } } }, 'its set-up'],
+		['query', { queries: [{ name: 'Count', asked: { text: 'SELECT 1' } }] }, 'its queries'],
+	])(
+		'refuses to apply a stored view whose %s does not read, and says why',
+		async (_what, held, why) => {
+			const stored = JSON.stringify({
 				views: [
 					{
 						id: 'v',
 						name: 'Bad',
 						dataset: D,
 						layout: defaultLayout(),
-						setups: { atlas: { place: 'columns', x: '' } },
 						updated: '2026-11-16T00:00:00Z',
+						...held,
 					},
 				],
-			}),
+			});
+			const { views } = await viewsOver(memoryStorage({ 'workbench-dock:local': stored }));
+			expect(views.select('v')).toEqual({
+				status: 'unreadable',
+				detail: expect.stringContaining(why),
+			});
+		},
+	);
+
+	it('adds no query to a view whose own do not read, so what it holds is not lost', async () => {
+		const stored = JSON.stringify({
+			views: [
+				{
+					id: 'v',
+					name: 'Bad',
+					dataset: D,
+					layout: defaultLayout(),
+					updated: '2026-11-16T00:00:00Z',
+					queries: [{ name: 'Count', asked: { text: 'SELECT 1' } }],
+				},
+			],
 		});
+		const storage = memoryStorage({ 'workbench-dock:local': stored });
 		const { views } = await viewsOver(storage);
-		expect(views.select('v')).toMatchObject({ status: 'unreadable' });
+		const query: SavedQuery = {
+			name: 'Every one',
+			asked: { language: 'sql', text: 'SELECT 2', parameters: {} },
+		};
+		expect(await views.keepQuery('v', query)).toBe(false);
+		expect(views.lastError).toBe('Save query failed — not saved');
+		expect(storage.getItem('workbench-dock:local')).toBe(stored);
 	});
 
 	it('deleting the active view leaves the arrangement on screen as the draft', async () => {

@@ -50,10 +50,10 @@ class ViewerSettings(GovernedMediaSettings):
     #: viewer reaches as itself (`WORKBENCH_SECRET_STORE_*`). Unset, the signing door answers 503.
     media_link_transit: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_./-]*$", alias="VIEWER_MEDIA_LINK_TRANSIT")
     media_link_key: str = Field(default="media-links", pattern=r"^[a-z0-9][a-z0-9_.-]*$", alias="VIEWER_MEDIA_LINK_KEY")
-    #: How many derived builds run at once (`workbench.build_slots`): a view set up on a table nobody stamped, and a
-    #: stamped dataset's knowledge-graph engine built cold (`viewer.api.v1.endpoints.graph`). Each is bounded
-    #: (`viewer.services.derived_views`) and reserved :data:`DERIVED_BUILD_BYTES` of the pod's memory budget, and a build
-    #: past this many is refused with 503 and Retry-After. The chart sets it from `media.viewer.derivedBuilds`.
+    #: How many derived builds run at once (`workbench.build_slots`): a view set up on a table nobody stamped, a described
+    #: dataset's knowledge graph built cold (`viewer.services.dataset_graph`), and a person's query
+    #: (`viewer.services.queries`). Each is bounded and reserved :data:`DERIVED_BUILD_BYTES` of the pod's memory budget, and
+    #: one past this many is refused with 503 and Retry-After. The chart sets it from `media.viewer.derivedBuilds`.
     derived_builds: int = Field(default=1, ge=1, le=8, alias="VIEWER_DERIVED_BUILDS")
     #: The most points of one atlas space a page reads whole (every chunk, held as it arrives); a space past it is drawn
     #: from its sample first, with detail filled in for the view. 1,048,576 holds the 1,000,000-point datasets of the scale

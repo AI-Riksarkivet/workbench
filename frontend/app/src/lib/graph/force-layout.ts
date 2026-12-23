@@ -49,6 +49,8 @@ export interface LaidOut {
 	/** A graph changed in place (`layoutAround`): where each node starts from, the new ones at the node they grow out of
 	 *  and the rest where they are. */
 	from?: { x: Float32Array<ArrayBuffer>; y: Float32Array<ArrayBuffer> };
+	/** The nodes a change in place gave a place. */
+	fresh?: readonly number[];
 	/** The nodes a change in place is there to show: the camera stays where the reader left it while it shows them. */
 	sight?: readonly number[];
 }
@@ -153,12 +155,14 @@ const TURN = Math.PI * (3 - Math.sqrt(5));
 /**
  * Lay `nodes` out around those `held` has places for, which stay exactly there: a graph grown in place, whose reader
  * knows where everything is. A new node starts at the nodes it relates to, on the side of them away from the middle of
- * the graph, and settles where the rest leaves it room.
+ * the graph, and settles where the rest leaves it room. One that stood `packed` (`pack`) while it related to nothing stays
+ * there until it relates to another, and is then given a place as a new one is: its row has no room for a node of a graph.
  */
 export function layoutAround(
 	nodes: NodeColumns,
 	edges: EdgeColumns,
 	held: ReadonlyMap<string, readonly [number, number]>,
+	packed: ReadonlyMap<string, readonly [number, number]> = new Map(),
 ): LaidOut {
 	const { drawn, pairs } = linksOf(nodes, edges);
 	const n = nodes.length;
@@ -173,7 +177,7 @@ export function layoutAround(
 	const fresh: number[] = [];
 	let [midX, midY, count] = [0, 0, 0];
 	nodes.id.forEach((id, i) => {
-		const at = held.get(id);
+		const at = held.get(id) ?? (drawn.degree[i] === 0 ? packed.get(id) : undefined);
 		if (at === undefined) {
 			fresh.push(i);
 			return;
@@ -210,8 +214,9 @@ export function layoutAround(
 				y: py! + Math.sin(turn) * out + Math.sin(outward) * 40,
 			});
 			const grownFrom = beside[0];
-			from.x[i] = grownFrom === undefined ? px! : from.x[grownFrom]!;
-			from.y[i] = grownFrom === undefined ? py! : from.y[grownFrom]!;
+			[from.x[i], from.y[i]] =
+				packed.get(nodes.id[i]!) ??
+				(grownFrom === undefined ? [px!, py!] : [from.x[grownFrom]!, from.y[grownFrom]!]);
 		});
 		for (const i of now) {
 			const node = sims.get(i)!;
@@ -234,7 +239,7 @@ export function layoutAround(
 		for (let tick = 0; sim.alpha() > 0.02 && tick < 200; tick++) sim.tick();
 		for (const [i, node] of sims) [x[i], y[i]] = [node.x!, node.y!];
 	}
-	return { ...drawn, x, y, from };
+	return { ...drawn, x, y, from, fresh };
 }
 
 /** What draws a graph's nodes together and keeps them apart, before the pull that shapes the whole. */

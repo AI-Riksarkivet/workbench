@@ -145,6 +145,23 @@ test('the list is narrowed by panel, unfolds to the whole of a read by the keybo
 	await expect(footer(page, 'Load times')).toHaveCount(0);
 });
 
+test('every load is called by what it asked for, never by its address: one for a card of the gallery and one of an entity too', async ({
+	page,
+	context,
+}) => {
+	const addressed = list(page).getByRole('button', { name: /\// });
+	await signIn(context, person('Ada'));
+	await page.goto('/datasets');
+	await page.getByRole('link', { name: /acme\$films/ }).click();
+	await rail(page).getByRole('link', { name: 'Load times', exact: true }).click();
+	await expect(read(page, 'Summary for its card')).toBeVisible();
+	await expect(addressed).toHaveCount(0);
+
+	await page.goto(`${LETTERS}?entity=Entity%3Aa000000000000001&panel=reads`);
+	await expect(read(page, 'Entity')).toBeVisible();
+	await expect(addressed).toHaveCount(0);
+});
+
 test('a popped-out list goes on listing what the page reads', async ({ page, context }) => {
 	await signIn(context, person('Ada'));
 	await page.goto(`${LETTERS}?panel=reads`);

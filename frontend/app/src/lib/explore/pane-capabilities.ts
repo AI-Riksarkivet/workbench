@@ -246,10 +246,11 @@ export function plainGates(
 	};
 }
 
-/** Why a described dataset has no graph to draw, or null where it has one. */
+/** Why a dataset has no graph to draw or to ask, `view` null for one with no description; null where it has one. */
 export function graphGate(
-	view: Pick<PanelCapabilities, 'graph' | 'absentGraphTables'>,
+	view: Pick<PanelCapabilities, 'graph' | 'absentGraphTables'> | null,
 ): string | null {
+	if (view === null) return 'this dataset has no description, so it declares no knowledge graph';
 	if (view.graph === null) return 'this dataset declares no knowledge graph';
 	const absent = view.absentGraphTables;
 	const lacking = absent.filter(({ reason }) => reason === null).map(({ table }) => table);

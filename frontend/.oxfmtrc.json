@@ -11,6 +11,7 @@
 		"**/dist/**",
 		"**/*.generated.ts",
 		"**/src/generated/**",
-		"**/e2e/seeded-answers.json"
+		"**/e2e/seeded-answers.json",
+		"**/query/demo-questions.json"
 	]
 }

@@ -64,10 +64,17 @@
 	box-shadow: var(--shadow-elevated);
 }
 
-/* A header cell's bold is the browser's own default, which Tailwind's preflight does not reset (it resets headings, not
-   `th`), so every `th` in the app takes its row's weight unless its own class says the head's (medium). */
 @layer base {
+	/* A header cell's bold is the browser's own default, which Tailwind's preflight does not reset (it resets headings, not
+	   `th`), so every `th` in the app takes its row's weight unless its own class says the head's (medium). */
 	th {
 		font-weight: inherit;
+	}
+
+	/* What scrolls holds what is laid absolutely in it, as the words for a screen reader (`sr-only`) in a long list are:
+	   in a box of no position they stand where the list would be were it not cut, and the panel around it scrolls down to
+	   them, into nothing. A position class wins over this. */
+	:where(.overflow-auto, .overflow-x-auto, .overflow-y-auto) {
+		position: relative;
 	}
 }

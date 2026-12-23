@@ -217,7 +217,7 @@ export function readsAsText(items: readonly Listed[], time: (at: number) => stri
 				parts === null ? item.door.name : `${item.door.name} (${parts})`,
 				item.ms === null ? 'running' : `${Math.round(item.ms)} ms`,
 				...(item.state === 'failed' ? [`failed: ${item.why ?? 'no answer'}`] : []),
-				...(item.state === 'stopped' ? ['given up by the page'] : []),
+				...(item.state === 'stopped' ? [item.why?.toLowerCase() ?? 'given up by the page'] : []),
 				...(item.rows === null ? [] : [`${item.rows.toLocaleString('en-GB')} rows`]),
 				...(item.said
 					? [

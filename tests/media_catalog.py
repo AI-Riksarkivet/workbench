@@ -92,6 +92,13 @@ def write_table(
     return ds
 
 
+def lose_rows(root: Path, table: str) -> None:
+    """Take the files ``table``'s rows are in out of the catalog at ``root``, and leave its manifest: it opens as before, and
+    no row of it can be read."""
+    for file in root.glob(f"*${table}/data/*.lance"):
+        file.unlink()
+
+
 class RefusingCatalog(lance.namespace.DirectoryNamespace):
     """A catalog that lists every table and refuses the data of the ones named in ``refused``, as a lakehouse answers a
     caller who may describe a table but not read its rows (rask's `describer` level), measured on rask `c5dca08ee`

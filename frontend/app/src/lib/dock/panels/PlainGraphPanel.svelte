@@ -26,7 +26,6 @@
 	import GraphActs from '#lib/graph/GraphActs.svelte';
 	import GraphAside from '#lib/graph/GraphAside.svelte';
 	import GraphCanvas from '#lib/graph/GraphCanvas.svelte';
-	import GraphHistory from '#lib/graph/GraphHistory.svelte';
 	import GraphNeighbours from '#lib/graph/GraphNeighbours.svelte';
 	import GraphPaths from '#lib/graph/GraphPaths.svelte';
 	import { typeCounts } from '#lib/graph/type-icons.ts';
@@ -111,13 +110,10 @@
 		});
 		return rgb;
 	});
-	/** The group the legend shows alone, of the graph it was picked in; null shows every one. */
-	let picked = $state.raw<{ of: unknown; group: string } | null>(null);
-	const isolated = $derived(picked !== null && picked.of === graph ? picked.group : null);
 	const shown = $derived(
-		isolated === null || !graph
+		steps.isolated === null
 			? null
-			: Uint8Array.from(drawn.nodes.type, (type) => (type === isolated ? 1 : 0)),
+			: Uint8Array.from(drawn.nodes.type, (type) => (type === steps.isolated ? 1 : 0)),
 	);
 
 	/** The node at `index` of the layout, built from the nodes' columns for the one place that shows it. */
@@ -186,9 +182,8 @@
 	}
 
 	function follow(index: number): void {
-		steps.follow(index);
-		const { route } = steps;
-		if (route) listRows(route, `${steps.nameOf(route[0]!)} to ${steps.nameOf(route.at(-1)!)}`);
+		const followed = steps.follow(index);
+		if (followed) listRows(followed.route, followed.what);
 	}
 
 	const n = (v: number): string => v.toLocaleString();
@@ -230,7 +225,6 @@
 </script>
 
 {#snippet more()}
-	<GraphHistory {steps} />
 	<Button variant="ghost" size="xs" onclick={() => plain.edit('graph')}>
 		<Settings2 /> Change set-up…
 	</Button>
@@ -243,7 +237,7 @@
 			'Click a node to list in Rows the rows that name it, and a group in the legend to show it alone.',
 			'Double-click a node to add its neighbours around it, the heaviest first and at most 100; again takes them away.',
 			'Right-click a node for the rest: its neighbours alone, or the paths from it to another. A path’s nodes are numbered in order.',
-			'Undo takes back a step on the graph, and every act has a key while the graph has the focus: the sheet below lists them.',
+			'Back, beside the zoom, goes back a step on the drawing: nothing here changes the data. Every act has a key while the graph has the focus: the sheet below lists them.',
 			'Drag a node to where you want it: those that relate to it alone come along. Drag beside one to move the whole graph, and scroll to zoom.',
 		]}
 	/>
@@ -340,8 +334,8 @@
 												count,
 												color: `rgb(${rgb.r} ${rgb.g} ${rgb.b})`,
 											}))}
-											{isolated}
-											onisolate={(group) => (picked = group === null ? null : { of: graph, group })}
+											isolated={steps.isolated}
+											onisolate={(group) => (steps.isolated = group)}
 										/>
 									{/if}
 								{/snippet}

@@ -24,7 +24,7 @@ export type ReadState =
 	| 'answered'
 	/** Refused, or failed, or never answered. */
 	| 'failed'
-	/** Given up by the page: what it was for is no longer shown. */
+	/** Given up by the page: what it was for is no longer shown, or the person cancelled it, as its `why` then says. */
 	| 'stopped';
 
 /** `read` from its tables now; `kept` by the pod; `browser`, the copy this browser held. */
@@ -51,7 +51,7 @@ export interface LoggedRead {
 	received: number | null;
 	/** How many times it was sent again, no service having answered it or one having said when to come back. */
 	resent: number;
-	/** Why it failed, in the service's words. */
+	/** Why it has no answer, in the service's words where it gave any. */
 	why: string | null;
 }
 
@@ -73,7 +73,19 @@ function datasetItself(path: string): string | null {
 	return named === undefined ? null : decodeURIComponent(named);
 }
 
+/** What a read is aborted with where the person cancelled it. */
+export const CANCELLED = new DOMException('Cancelled', 'AbortError');
+
 const gaveUp = (err: unknown): boolean => err instanceof Error && err.name === 'AbortError';
+
+/** Why no answer came, where that is more than the page giving up on it. */
+function noAnswer(err: unknown): string | null {
+	if (err === CANCELLED) return 'Cancelled';
+	if (gaveUp(err)) return null;
+	return err instanceof Error && err.name === 'TimeoutError'
+		? 'No answer came in time.'
+		: 'No answer came.';
+}
 
 class ReadLog {
 	#reads = $state.raw<readonly LoggedRead[]>([]);
@@ -170,11 +182,7 @@ class ReadLog {
 				this.#change(id, {
 					state: gaveUp(err) ? 'stopped' : 'failed',
 					ms: took(),
-					why: gaveUp(err)
-						? null
-						: err instanceof Error && err.name === 'TimeoutError'
-							? 'No answer came in time.'
-							: 'No answer came.',
+					why: noAnswer(err),
 				}),
 		};
 	}

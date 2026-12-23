@@ -2,7 +2,7 @@
  * The text of a query as the panel handles it: a name written so that SQL takes it, the statements a dataset's own
  * tables suggest, and the place a refusal points at, as a selection of the editor and as the lines around it. Pure.
  */
-import type { SqlPlace } from '#lib/api/query.api.ts';
+import type { QueryPlace } from '#lib/api/query.api.ts';
 
 /** The columns of a table as its facts name them. */
 export interface QueryColumn {
@@ -34,9 +34,12 @@ export function quoted(name: string): string {
 /** Whether a query may answer the column: one that holds media is read by none. */
 export const answerable = (column: QueryColumn): boolean => column.is_blob !== true;
 
+/** A query offered ready made. */
 export interface Example {
 	title: string;
-	sql: string;
+	/** What it shows, where its title does not say it. */
+	about?: string;
+	text: string;
 }
 
 /** The most columns an example names. */
@@ -98,26 +101,26 @@ export function examples(tables: readonly QueryTable[], items: string | null): E
 		const by = quoted(key.name);
 		out.push({
 			title: `How many rows of ${main.name} each ${key.name} has`,
-			sql: `SELECT ${by}, count(*) AS n\nFROM ${from}\nGROUP BY ${by}\nORDER BY n DESC, ${by}`,
+			text: `SELECT ${by}, count(*) AS n\nFROM ${from}\nGROUP BY ${by}\nORDER BY n DESC, ${by}`,
 		});
 		const told = to.columns.find((c) => c.name !== key.name && /string/.test(c.arrow_type));
 		const beside = told !== undefined && answerable(told) ? `b.${quoted(told.name)}` : null;
 		const each = [`b.${by}`, ...(beside === null ? [] : [beside])].join(', ');
 		out.push({
 			title: `${main.name} joined to ${to.name}`,
-			sql: `SELECT ${each}, count(*) AS n\nFROM ${from} AS a\nJOIN ${quoted(to.name)} AS b ON a.${by} = b.${by}\nGROUP BY ${each}\nORDER BY n DESC, b.${by}`,
+			text: `SELECT ${each}, count(*) AS n\nFROM ${from} AS a\nJOIN ${quoted(to.name)} AS b ON a.${by} = b.${by}\nGROUP BY ${each}\nORDER BY n DESC, b.${by}`,
 		});
 	}
 	out.push({
 		title: `Rows of ${main.name}`,
-		sql: `SELECT ${listed.length > 0 ? listed.join(', ') : '*'}\nFROM ${from}\nLIMIT 100`,
+		text: `SELECT ${listed.length > 0 ? listed.join(', ') : '*'}\nFROM ${from}\nLIMIT 100`,
 	});
-	out.push({ title: `Count ${main.name}`, sql: `SELECT count(*) AS n\nFROM ${from}` });
+	out.push({ title: `Count ${main.name}`, text: `SELECT count(*) AS n\nFROM ${from}` });
 	return out;
 }
 
 /** `at` as a selection of `sql`, by the places a text field counts; null where the text has no such place. */
-export function selectionOf(sql: string, at: SqlPlace): { start: number; end: number } | null {
+export function selectionOf(sql: string, at: QueryPlace): { start: number; end: number } | null {
 	const lines = sql.split('\n');
 	const line = lines[at.line - 1];
 	if (line === undefined) return null;
@@ -138,7 +141,7 @@ export interface PlacedLine {
 }
 
 /** The line `at` stands on, with the one before and the one after it. */
-export function linesAround(sql: string, at: SqlPlace): PlacedLine[] {
+export function linesAround(sql: string, at: QueryPlace): PlacedLine[] {
 	return sql
 		.split('\n')
 		.map((text, i): PlacedLine => {

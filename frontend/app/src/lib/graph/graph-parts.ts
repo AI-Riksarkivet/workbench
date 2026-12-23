@@ -15,24 +15,32 @@ export interface Expansion extends Grown {
 /** Where a node stands, in the layout's units. */
 export type Place = readonly [x: number, y: number];
 
-/** What the reader made of a graph: one state of the view, which undo goes back to whole. */
+/** The paths found between two nodes, and what the two are called: none of them may be drawn where no path was found. */
+export interface NamedPaths extends FoundPaths {
+	what: string;
+}
+
+/** What the reader made of a graph: one state of the view, which going back a step goes back to whole. */
 export interface GraphState {
 	base: GraphPart;
 	expansions: readonly Expansion[];
 	/** The node shown with its neighbours alone. */
 	only: string | null;
-	paths: FoundPaths | null;
+	paths: NamedPaths | null;
 	/** Where the nodes the reader moved stand, by their ids; every other is where the layout put it. */
 	moved: ReadonlyMap<string, Place>;
+	/** What the step to it did, in words. */
+	did: string;
 }
 
-/** The state a graph is opened in, or one read in another's place. */
-export const untouched = (base: GraphPart): GraphState => ({
+/** The state a graph is opened in, or one read in another's place, which `did` says. */
+export const untouched = (base: GraphPart, did = ''): GraphState => ({
 	base,
 	expansions: [],
 	only: null,
 	paths: null,
 	moved: new Map(),
+	did,
 });
 
 /** An edge's identity among several answers: its two ends and what it is called, which every answer has alike. */
@@ -87,7 +95,12 @@ export function neighbourhood({ edges }: GraphPart, id: string): Set<string> {
 }
 
 /** What is drawn of `state`. */
-export function visible({ base, expansions, only, paths }: Omit<GraphState, 'moved'>): GraphPart {
+export function visible({
+	base,
+	expansions,
+	only,
+	paths,
+}: Pick<GraphState, 'base' | 'expansions' | 'only'> & { paths: FoundPaths | null }): GraphPart {
 	if (expansions.length === 0 && only === null && paths === null) return base;
 	const all = joined(
 		[base, ...expansions.map((e) => e.part), ...(paths ? [paths.part] : [])],

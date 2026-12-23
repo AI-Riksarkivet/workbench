@@ -104,7 +104,7 @@ it('the status bar’s last read is the latest that ended, never one the page as
 	expect(lastRead(items)?.door.name).toBe('Search');
 });
 
-it('copied as text, a line says what the list does, and one the service refused says why', () => {
+it('copied as text, a line says what the list does, and why one has no answer', () => {
 	const text = readsAsText(
 		listReads([
 			read('/api/datasets/x~/tables/survey/rows', 0, {
@@ -122,11 +122,13 @@ it('copied as text, a line says what the list does, and one the service refused 
 				why: 'busy',
 				resent: 3,
 			}),
+			read('/api/datasets/x~/query', 9000, { state: 'stopped', summary: null, why: 'Cancelled' }),
 		]),
 		() => '14:25:03',
 	);
 
 	expect(text.split('\n')).toEqual([
+		'14:25:03  Query  10 ms  cancelled',
 		'14:25:03  Search  10 ms  failed: Busy',
 		'    sent again 3 times, the time the whole wait',
 		'14:25:03  Rows of survey  10 ms  50 rows  fetched 14 KB',

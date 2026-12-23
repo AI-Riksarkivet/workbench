@@ -5,8 +5,8 @@
 	 * changes against it), and whose menu lists the views as a choice of one (each a `menuitemradio`, the applied one
 	 * checked), each row with a "more" submenu of what may be done to that view without applying it; then New view, and
 	 * under the applied view's name Save changes and its own acts. A view is the arrangement of panels, a plain table's
-	 * set-ups of its Atlas, Graph and Tree, and the rows it listed (`./store.ts`'s `ViewSnapshot`). (A saved SEARCH is
-	 * the Results panel's own, `saved-views`.)
+	 * set-ups of its Atlas, Graph and Tree, and the rows it listed (`./store.ts`'s `ViewSnapshot`), and the queries saved in
+	 * it, which the Query panel lists. (A saved SEARCH is the Results panel's own, `saved-views`.)
 	 *
 	 * A menu and not the combobox: a combobox's popup is a list of options, which cannot carry the acts on a view (an
 	 * option holds no control), and its list takes Enter, so the naming form could not live in it either. The naming
@@ -35,14 +35,10 @@
 		views: DockViews;
 		/** The dataset the views are of, which a shared view's link names. */
 		dataset: string;
-		/** The shared view this page's link opened, while no other view has been applied or made since. */
-		linked: { name: string } | null;
 		/** Apply a saved view, as the page applies one. */
 		onapply: (id: string) => void;
-		/** Save what is on screen as a new view named `name`, as the page saves one. */
-		oncreate: (name: string) => Promise<boolean>;
 	}
-	let { views, dataset, linked, onapply, oncreate }: Props = $props();
+	let { views, dataset, onapply }: Props = $props();
 
 	/** A view as the menu lists it: one kept in this browser, or one of the person's shared ones. */
 	interface Listed {
@@ -73,7 +69,7 @@
 			unreadable,
 			kept: kept && { name: kept.name, dirty: views.dirty },
 			shared: shared?.name ?? null,
-			linked: linked?.name ?? null,
+			linked: views.linked,
 		}),
 	);
 	/** The view whose acts follow its name under the list: the one applied now. */
@@ -124,7 +120,13 @@
 			{
 				title: 'Delete',
 				label: `Delete ${view.name}`,
-				run: () => ask({ kind: 'delete', id: view.id, name: view.name }),
+				run: () =>
+					ask({
+						kind: 'delete',
+						id: view.id,
+						name: view.name,
+						losing: views.queries.find((held) => held.id === view.id)?.queries.length ?? 0,
+					}),
 				destructive: true,
 				opens: true,
 			},
@@ -163,7 +165,7 @@
 	let draftName = $state('');
 	let linkField = $state<HTMLInputElement | null>(null);
 	/** The destructive act the dialog asks about, kept while it closes so its words stay as it fades. */
-	type Asked = { kind: 'delete' | 'stop'; id: string; name: string };
+	type Asked = { kind: 'delete' | 'stop'; id: string; name: string; losing?: number };
 	let asking = $state<Asked | null>(null);
 	let askOpen = $state(false);
 	let cancel = $state<HTMLButtonElement | null>(null);
@@ -195,7 +197,7 @@
 
 	async function create(): Promise<void> {
 		if (draftName.trim() === '') return;
-		if (await oncreate(draftName)) {
+		if (await views.saveAs(draftName)) {
 			draftName = '';
 			pane = null;
 		}
@@ -507,7 +509,16 @@
 				>{asking.kind === 'delete' ? 'Delete' : 'Stop sharing'} {asking.name}?</AlertDialog.Title
 			>
 			<AlertDialog.Description>
-				{asking.kind === 'delete' ? 'This cannot be undone.' : 'Its link will stop working.'}
+				{#if asking.kind === 'stop'}
+					Its link will stop working.
+				{:else}
+					{#if asking.losing}
+						{asking.losing === 1
+							? 'The query saved in it goes too.'
+							: `The ${asking.losing} queries saved in it go too.`}
+					{/if}
+					This cannot be undone.
+				{/if}
 			</AlertDialog.Description>
 			<div class="flex justify-end gap-2">
 				<AlertDialog.Cancel bind:ref={cancel}>Cancel</AlertDialog.Cancel>

@@ -232,6 +232,12 @@ class GraphNodes(BaseModel):
     #: The nodes are passages of the dataset's documents, which locate the others and are not drawn.
     passage: GraphPassage | None = None
 
+    def columns(self) -> list[str]:
+        """The columns of its table it is read from, once each, its key first."""
+        says = self.passage
+        of_passage = (says.document, says.text, says.start, says.end, says.title) if says else ()
+        return list(dict.fromkeys(c for c in (self.key, self.name, self.type, self.rank, *of_passage) if c is not None))
+
 
 class GraphRelationships(BaseModel):
     """One relationship type between two node types: a table whose rows each name a node of ``source`` by ``source_key``
@@ -274,9 +280,7 @@ class GraphBinding(BaseModel):
         """The columns it reads of each table, by table, in the order it names them."""
         named: dict[str, dict[str, None]] = {table: {} for table in self.tables()}
         for node in self.nodes:
-            passage = node.passage
-            of_passage = (passage.document, passage.text, passage.start, passage.end, passage.title) if passage else ()
-            named[node.table] |= dict.fromkeys(c for c in (node.key, node.name, node.type, node.rank, *of_passage) if c is not None)
+            named[node.table] |= dict.fromkeys(node.columns())
         for relationship in self.relationships:
             r = relationship
             named[r.table] |= dict.fromkeys(c for c in (r.source_key, r.target_key, r.kind, r.description) if c is not None)

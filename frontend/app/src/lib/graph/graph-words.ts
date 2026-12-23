@@ -3,6 +3,12 @@
  * detail, tells of them: their kinds and the things they say, a line each. Pure.
  */
 
+import { counted } from '#lib/dock/panel-footer.ts';
+
+/** How much of a graph is drawn, as a panel's footer says it. */
+export const drawnWords = (entities: number, relationships: number): string =>
+	`${counted(entities, 'entity', 'entities')} and ${counted(relationships, 'relationship')}`;
+
 /** The longest thing said that is a relationship's name: past it, it is a sentence about the two. */
 const NAME_CHARS = 24;
 /** The most kinds one name holds. */

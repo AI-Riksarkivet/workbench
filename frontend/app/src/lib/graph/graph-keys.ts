@@ -19,7 +19,7 @@ export const GRAPH_KEYS = {
 	narrow: { press: ['N'], does: 'Show it and its neighbours alone, or everything again' },
 	paths: { press: ['P'], does: 'Find the paths from it to another' },
 	menu: { press: ['M', 'ContextMenu'], does: 'Open its menu' },
-	undo: { press: ['Mod+Z'], does: 'Undo a step on the graph' },
-	redo: { press: ['Mod+Shift+Z'], does: 'Do the undone step again' },
+	back: { press: ['Mod+Z'], does: 'Go back a step on the graph' },
+	forward: { press: ['Mod+Shift+Z'], does: 'Go forward to the step gone back from' },
 	cancel: { press: ['Escape'], does: 'Stop picking where a node goes, or where its paths lead' },
 } as const satisfies Record<string, Shortcut>;

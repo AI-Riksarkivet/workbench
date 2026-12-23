@@ -11,7 +11,7 @@
  *   than for its delay;
  * - `__workbenchGraph()`: what the last frame of a graph's canvas drew (`#lib/graph/gpu-graph.svelte`): its names,
  *   relationship names, icons and arrowheads, what it lit and dimmed, and where each node stands, so a test asserts what
- *   the canvas says and points at a node.
+ *   the canvas says and points at a node; and whether that stands, which is told as it is asked.
  */
 import { checkShaders } from './programs.ts';
 import { Surface } from './surface.ts';
@@ -60,17 +60,17 @@ export interface GraphDrawn {
 	lit: number;
 	/** The camera's zoom, in fits. */
 	zoom: number;
-	/** Whether nothing was on its way anywhere, the camera or a node. */
+	/** Whether nothing is on its way: the camera, a node, a frame, or the canvas to the size of its place. */
 	still: boolean;
 	/** Each node's middle, CSS px from the canvas's top left. */
 	places: number[][];
 }
 
-let graph: GraphDrawn | null = null;
+let graph: (() => GraphDrawn) | null = null;
 
-/** A graph's canvas drew a frame. */
-export function graphDrawn(drawn: GraphDrawn): void {
-	graph = drawn;
+/** A graph's canvas drew a frame, and `still` tells whether it is what there is to draw. */
+export function graphDrawn(drawn: Omit<GraphDrawn, 'still'>, still: () => boolean): void {
+	graph = () => ({ ...drawn, still: still() });
 }
 
 export function installTestHooks(): void {
@@ -78,6 +78,6 @@ export function installTestHooks(): void {
 		__workbenchShaders: checkShaders,
 		__workbenchViews: readViews,
 		__workbenchRests: () => rests,
-		__workbenchGraph: () => graph,
+		__workbenchGraph: () => graph?.() ?? null,
 	});
 }

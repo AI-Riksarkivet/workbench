@@ -147,15 +147,16 @@ _Lives in_: `#lib/dock/panels/ReadsPanel.svelte`; `#lib/api/read-log.svelte.ts`;
 _Avoid_: reads (what it lists), log, console, history (history is the queries a person ran)
 
 **Query**:
-A question a person writes in read-only SQL over the open dataset's tables, and the panel it is written in: the statement,
-the tables and columns it may name, and the rows it answers, a page at a time. It runs as the person, within bounds the
-answer names when they strike. The Graph panel's Cypher is the knowledge graph's own.
-_Lives in_: `#lib/dock/panels/QueryPanel.svelte`, `#lib/query`; `viewer.services.sql_query`.
+A question a person writes over the open dataset, in read-only SQL over its tables or in Cypher over the graph its
+description states, and the panel it is written in: the statement, the names it may use, and what it answers, rows a page at
+a time or, where a query in Cypher names nodes, a drawing of them. It runs as the person, within bounds the answer names
+when they strike. The last ones run are kept in this browser; one saved by name is part of a saved view.
+_Lives in_: `#lib/dock/panels/QueryPanel.svelte`, `#lib/query`; `viewer.services.queries`.
 _Avoid_: search (which finds rows by words or likeness), console, report
 
 **Saved view**:
-A named arrangement of a dataset page: the dock's panels, a plain table's set-ups, and the search or node its rows
-listed. A dataset may have several and one default. Kept in this browser.
+A named arrangement of a dataset page: the dock's panels, a plain table's set-ups, the search or node its rows listed, and
+the queries saved in it. A dataset may have several and one default. Kept in this browser.
 Chosen, made, changed, shared and deleted in the view picker, beside the dataset's name in the header.
 _Lives in_: `#lib/dock/ViewPicker.svelte`, `#lib/dock/views.svelte.ts`.
 _Avoid_: layout (the older name)

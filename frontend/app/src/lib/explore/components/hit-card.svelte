@@ -111,8 +111,12 @@
 {/snippet}
 
 {#snippet captioned()}
+	<!-- Beside the facts on one line it gives way before they do: a fact is a word and a number, cut to nothing told. -->
 	{#if caption && caption !== title}
-		<span class="text-muted-foreground flex min-w-0 items-center gap-1 text-xs" title={caption}>
+		<span
+			class="text-muted-foreground flex min-w-10 shrink-[99] items-center gap-1 text-xs"
+			title={caption}
+		>
 			<CaptionIcon class="size-3 shrink-0" aria-hidden="true" /><span class="truncate"
 				>{caption}</span
 			>

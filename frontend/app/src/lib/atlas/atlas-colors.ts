@@ -3,7 +3,7 @@
  * swatches share (so a swatch can never disagree with its points). Pure (no Svelte/DOM): unit-testable and kept out of
  * AtlasMap's hot path.
  */
-import { CATEGORICAL, hexToRgb, type Rgb } from '#lib/gpu/categorical.ts';
+import { CATEGORICAL, cssOf, hexToRgb, type Rgb } from '#lib/gpu/categorical.ts';
 
 export { hexToRgb, type Rgb };
 
@@ -75,8 +75,7 @@ export function hueRgb(rank: number, dark: boolean): Rgb {
 
 /** The matching CSS colour for a legend swatch. */
 export function hueCss(rank: number, dark: boolean): string {
-	const { r, g, b } = hueRgb(rank, dark);
-	return `rgb(${r} ${g} ${b})`;
+	return cssOf(hueRgb(rank, dark));
 }
 
 /** The first `distinct` ranked hues, made once, so a per-point recolour is an array lookup. */

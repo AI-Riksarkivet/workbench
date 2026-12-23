@@ -51,11 +51,12 @@
 	const ms = $derived(item.ms ?? Math.max(0, now - item.reads[0]!.started));
 	const share = (of: number): string => `${Math.min(100, (of / Math.max(slowest, 1)) * 100)}%`;
 	const parts = $derived(partsText(item));
-	const wrong = $derived(
+	/** Why it has no answer: a failure, or that nobody waited for one. */
+	const unanswered = $derived(
 		item.state === 'failed'
 			? (item.why ?? 'It failed.')
 			: item.state === 'stopped'
-				? 'Given up: what it was for is no longer shown.'
+				? (item.why ?? 'Given up: what it was for is no longer shown.')
 				: null,
 	);
 	const first = $derived(item.tables[0]);
@@ -102,8 +103,16 @@
 				</div>
 				{#if item.state === 'running'}
 					<p class="text-muted-foreground">Waiting for the answer</p>
-				{:else if wrong}
-					<p class="text-destructive-ink truncate" title={wrong}>{wrong}</p>
+				{:else if unanswered}
+					<p
+						class={[
+							'truncate',
+							item.state === 'failed' ? 'text-destructive-ink' : 'text-muted-foreground',
+						]}
+						title={unanswered}
+					>
+						{unanswered}
+					</p>
 				{:else if item.asked ?? item.door.about}
 					{@const asked = item.asked ?? item.door.about}
 					<p class="text-muted-foreground truncate" title={asked}>{asked}</p>

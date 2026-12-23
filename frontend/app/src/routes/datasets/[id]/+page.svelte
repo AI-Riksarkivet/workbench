@@ -85,6 +85,7 @@
 	import { describing } from '#lib/describe/describe.svelte.ts';
 	import { descriptorStanding } from '#lib/api/descriptors.api.ts';
 	import { failureText } from '#lib/failure.ts';
+	import { consoles } from '#lib/query/query.svelte.ts';
 	import { checking } from '#lib/schema/check.svelte.ts';
 	import LeaveDescribing from '#lib/describe/LeaveDescribing.svelte';
 	import { ORIGIN_PARAMS, taskHref, taskOrigin } from '#lib/item-link.ts';
@@ -183,9 +184,6 @@
 	let sharedApplied = $state(false);
 	/** What applying a view did that the person should know: a shared view opened, a refusal, or what is gone. */
 	let viewNotice = $state<{ text: string; problem: boolean } | null>(null);
-	/** The shared view this page's link opened, which the header's picker names until another view is applied or
-	 *  made. */
-	let linkedView = $state<{ name: string } | null>(null);
 
 	/** What a view holds of what is on screen now. */
 	function snapshot(): ViewSnapshot | null {
@@ -298,18 +296,9 @@
 			return headerPart.show(owner, viewPicker, {
 				views,
 				dataset: id,
-				linked: linkedView,
 				onapply: applyView,
-				oncreate: createView,
 			});
 	});
-
-	/** Save what is on screen as a new view, which is then the one applied. */
-	async function createView(name: string): Promise<boolean> {
-		if (!views || !(await views.saveAs(name))) return false;
-		linkedView = null;
-		return true;
-	}
 
 	onMount(() => {
 		let left = false;
@@ -375,8 +364,8 @@
 		}
 		if (read.status !== 'ok') return;
 		const missing = applySnapshot(read.view);
+		consoles.start(read.queries);
 		viewNotice = missing.length > 0 ? { text: missing.join(' '), problem: true } : null;
-		linkedView = null;
 		session?.views.activate(viewId);
 	}
 
@@ -430,8 +419,7 @@
 
 	/**
 	 * Apply the shared view this page's link names, or say why it was not and open as the dataset opens with no shared
-	 * view. It is not made the views' active one: only its owner's listing could show it, and that listing is read
-	 * beside it, so the header's picker names it as one from a link, the same for every reader on every load.
+	 * view.
 	 */
 	function openShared(result: ApiResult<SharedView>): void {
 		const refuse = (text: string): void => {
@@ -457,9 +445,10 @@
 			return;
 		}
 		const missing = applySnapshot(read.view);
+		consoles.start(read.queries);
 		sharedApplied = true;
 		// The picker names the view opened; only what it named that is gone is said here.
-		linkedView = { name: shared.name };
+		session?.views.openedFromLink(shared);
 		viewNotice = missing.length > 0 ? { text: missing.join(' '), problem: true } : null;
 	}
 
@@ -677,8 +666,8 @@
 				>
 			</p>
 		{/if}
-		{#if layout}
-			<Dock bind:layout bind:home bind:place dataset={id} {kind} {gates} />
+		{#if layout && views}
+			<Dock bind:layout bind:home bind:place dataset={id} {kind} {gates} savedViews={views} />
 		{/if}
 	</div>
 </div>

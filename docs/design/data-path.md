@@ -2,7 +2,8 @@
 
 Status: design; §5 is built by WB-156 (issue #76), §6 by WB-157 (issue #77), §7 by WB-158 (issue #78), §8 (find, then
 fetch) by WB-159 (issue #79) for the atlas's points and a recording's rows, §9 (what each replica keeps of its own) by
-WB-169 (issue #89), §10 (what an answer says it read) by WB-229 (issue #150).
+WB-169 (issue #89), §10 (what an answer says it read) by WB-229 (issue #150), §11 (a person's own question) by WB-231
+(issue #152), WB-204 (issue #124) and WB-232 (issue #153).
 
 ## What this rests on
 
@@ -128,8 +129,8 @@ a new table version refetches only the chunks of the fragments it changed (§8).
 
 1. Viewer: the knowledge graph reads the tables its description names (`graph`: node types and relationships,
    `workbench.lancekit.descriptor.GraphBinding`), through `ds.take` over an evenly spaced sample past
-   `STRUCTURE_ROWS` rows each, all within one deadline and one bound of values together (`dataset_graph.read_bound`, §6), in one of the
-   derived build slots, into an integer-numbered structure and an in-memory Cypher engine (`viewer/services/dataset_graph.py`), its status saying what
+   `STRUCTURE_ROWS` rows each, all within one deadline and one bound of values together (the most one kept answer takes, §6), in
+   one of the derived build slots, into an integer-numbered structure (`viewer/services/dataset_graph.py`), its status saying what
    the read left out (`cut`), and answered `{nodes, edges}` as JSON; a plain table's graph and tree are `ds.take` over an
    evenly spaced sample, then `to_pylist`, then strict JSON (`viewer/services/derived_views.py`).
 2. Browser: JSON → per-node JS objects for d3-force → `Float32Array` x, y, size and a `Uint32Array` of edge pairs
@@ -384,10 +385,11 @@ Common rules:
 | `GET /api/graph/subgraph` | two parts, `nodes` (`id`, `<label>:<key>` as the description calls the node type; `name`, its key where none is stored; `type`, what the node type's `type` column says, else its label; `mentions`, how many relationships it has to passages, or what its `rank` column says; `videos`, the documents those passages are of) and `edges` (`source`, `target`, `description`, `type` and `weight`): an edge is every relationship from one node to another, and those that run back are another edge; `type` is what each one's `kind` column says, else its type, and `description` what each says, the first four of either a line each, and `weight` (`float64`) how many relationships the edge stands for; `built` in the metadata. A passage (a node type that is a part of a document) is not drawn. With no entity, the overview: the entities that relate most to each other, grown from the best connected one, and those that relate to nothing only where the bound leaves room |
 | `GET /api/graph/search` | one stream of matches (`entity_id`, `name`, `entity_type`, `mention_count`, `videos`); `built` |
 | `GET /api/graph/entity` (`id`) | four parts: `entity` (the node's row; none for an id that names none), `passages` (`passage_id`, an id as a node's; `doc_id`, `title`, `start`, `end`, null where a passage has no time, `text`), `neighbors` (`entity_id`, `name`, `entity_type`, `relation`, `description`, `direction`; the kinds of the relationships between the two that way and what those say, the first eleven of either a line each) and `cooccur` (`entity_id`, `name`, `shared`); at most 40, 30 a direction and 12, `more` on each saying how many it leaves out, which `X-Read-Summary` names too; `built`, and on `entity`, where the id names no node, `why`. An id is the node's own, or its key alone where one drawn node type holds it, which is what a link written before a graph had node types carries; the answer names the node's own |
-| `POST /api/graph/cypher` | one stream, the engine's answer as it is; `built` and `error` in the metadata (an invalid query, a write, a query past its deadline: no columns) |
 | `POST /api/graph/neighbours` | an entity (`entity_id`) and those drawn (`shown`, at most 5,000): two parts as the subgraph's, `nodes` (its neighbours not drawn, at most 100, those with the most relationships to it first, then the most mentioned) and `edges` (theirs to it, to each other and to those drawn); `more` on `nodes`, how many further neighbours it has. Never kept |
 | `GET /api/graph/paths` (`from`, `to`) | three parts, `nodes` and `edges` (the entities on the paths and every relationship among them, as the subgraph's) and `paths` (`path`, `step`, `int32`; `id`), at most 25, the most related first; on `nodes`, `steps` (null: none within `most_steps`, 6), `total` (how many there are in all) and, only where it stopped short, `cut` (a text: why the search stopped, the answer then neither kept nor tagged). § Paths below |
 | `POST /api/graph/rows` | the entities of a selection (`entity_ids`): one stream, `_rowid`, the dataset's rows the passages related to any of them are, at most 1,000 passages looked for; `passages`, how many there are, and `cut` in the metadata. A passage whose table is the items' own is its own row. Any other names its document and holds its words but no key of its row, so it is the row of its document that starts when it does and holds its words (the graph may keep only their start), or in a dataset with no time the one that says the same; `cut`, a text there only where something was left out, says how many passages no row says. Never kept |
+| `POST /api/datasets/{id}/query` | one stream: a page (at most 200 rows) of what a person's own query answers, its columns with the types the engine gave them; `page` (JSON: `columns`, each with what it names of the graph where the query is Cypher's, `total`, `offset`, `limit`, `answer`, `ordered`, `cut`, `left_out`). § 11 |
+| `POST /api/datasets/{id}/query/graph` | what an answer in Cypher draws: three parts, `nodes` and `edges` as the subgraph's, the nodes in the order the answer's rows name them, at most 500, and `passages` (`id`), those it names, at most 5,000, `more` how many it leaves out; on `nodes`, `answer`, `named` (how many nodes it names), `missing` (how many of them the kept graph does not hold), `every` (whether every relationship among the nodes drawn is, the answer naming none between them) and `cut`; `built`. § 11 |
 | `GET /api/datasets/{id}/tables/{t}/graph` | two parts, `nodes` (`id`, `name`, `type`, `mentions`, `rows`, `first`, `labelled_by`) and `edges` (`source`, `target`, `description`, and `weight`, `float64`, what the edge was ranked by); `diagnostics` (JSON) on `nodes` |
 | `POST /api/datasets/{id}/tables/{t}/graph/neighbours`, `GET …/graph/paths` (`start`, `end`) | the same two of a set-up graph, its nodes and edges as that graph's own, found in the read it is drawn from (not in the nodes and edges it was cut to); the read's `extent` on `nodes` |
 
@@ -424,7 +426,7 @@ ColumnOrdering` would trip a ban on the module path; no viewer or search file ca
 scope: its three opens carry `# noqa: TID251` and say so.
 
 **One answer store.** `pkg/lancekit/answers.py` is the only cache of answers: search's hits, the atlas's points and
-chunks, the derived views, the knowledge graph's engine, rows, browse, pages, documents, chunks and turns. It is per
+chunks, the derived views, the knowledge graph, a person's queries, rows, browse, pages, documents, chunks and turns. It is per
 pod, inside one byte budget (`WORKBENCH_ANSWER_BYTES`, the chart's `media.<service>.answerBytes`, 0 keeps nothing),
 evicts the least recently asked, and builds each answer once however many
 ask for it while it is built, whether it will be kept or not: one future per key for a sync door, an awaited flight for
@@ -436,7 +438,8 @@ tagged as any other, and kept nowhere, and drops nothing on its way, so no singl
 keeps. Each kind of answer against that half, on the chart's budgets (the viewer's 192 MiB, half 96; search's 64 MiB,
 half 32):
 
-- The knowledge graph's engine: its read is bounded by the half (below), so it fits it and is kept.
+- The knowledge graph: its read is bounded by the half (below), so it fits it and is kept.
+- What a person's query answers: at most 16 MiB (§11).
 - A derived view (atlas, graph, tree, profile, a node's rows): at most `derived_views.ANSWER_BYTES` (16 MiB, refused
   past it), a node's rows at most 8 bytes for each of `STRUCTURE_ROWS` rows (8 MiB).
 - A waveform and a spectrogram's coarse levels, plan and tiles: at most `derived_media.ANSWER_JSON_BYTES` as JSON (2,
@@ -447,46 +450,49 @@ half 32):
   thousands of wide columns can answer a page past the half; such a page is served and not kept, which is the rule,
   not a failure.
 
-The knowledge graph is answered only kept: every graph door answers from it, so a viewer that keeps no
-answers (`WORKBENCH_ANSWER_BYTES` 0) refuses the graph's doors with 503 naming the setting, rather than building it for
-every door in a build slot.
+The knowledge graph is answered only kept: every graph door answers from it, and so does the drawing of an answer in
+Cypher (§11), so a viewer that keeps no answers (`WORKBENCH_ANSWER_BYTES` 0) refuses them with 503 naming the setting,
+rather than building it for every door in a build slot.
 
-It is two things over the same tables as read (`viewer.services.dataset_graph`): the console's engine, which copies
-nothing, and the structure every other door answers from, the drawn nodes and the passages numbered from 0 and each
-relationship the two `int32` numbers it joins. So no door but the console runs a query, and no name of a table, a column
-or a label, nor anything a person sent, is written into one; the console's query is the person's own text, which the
-engine refuses to write by. The two are counted as every buffer the tables and the structure reference, each once
-(`answers.held_bytes`), at 5/4 (`dataset_graph.RESIDENT_PER_HELD`).
+What is kept is the graph's structure (`viewer.services.dataset_graph.GraphStructure`): the drawn nodes and the passages
+numbered from 0, with the columns of each the description names, and each relationship the two `int32` numbers it joins.
+No name of a table, a column or a label, nor anything a person sent, is written into a query to answer from it; a
+person's own query in Cypher runs elsewhere, over the tables themselves (§11). It is counted as what it holds, every
+buffer its tables reference, each once (`dataset_graph.kept_bytes`, `answers.held_bytes`). That is all it holds because
+each column is copied into a buffer of its own as its table is read (`answers.compacted`): the columns of one Lance
+`take` lie in one allocation a batch, so a graph made of some of them would hold what the others were read into as well
+(1.31 to 1.50 times what was counted, before the copy).
 
-The tables are read as every derived read is (`derived_views.read_spread`): at most `STRUCTURE_ROWS` (1,000,000)
-rows of each, evenly spaced past it, all within one `DEADLINE_SECONDS` and one byte bound of values together,
-`dataset_graph.read_bound`: three quarters (`READ_OF_KEPT`) of the most one kept answer takes, never past `READ_BYTES`
-(96 MiB), so 72 MiB on the viewer's 192 MiB. A read holds its bound: of the chunk that would pass it, the read keeps
-the longest start that fits, found by what those rows themselves hold (a bisection over the chunk's slices), copied, and
-the rest of that chunk is freed; so what the read counts is at most the bound whatever its rows' widths, and the same
-rows for a table version and a bound. It counts each row's id, 8 bytes, which is dropped once read, and what the
-structure adds is at most 8 bytes a row (a relationship's two numbers, a node's two counts); a table that is several of
-the graph's node types and relationships has its id counted once for each. So a graph read to its bound is kept. The
-tables are read in the order the graph is used: the drawn node types, the relationships between them, then what a node's
-panel lists, the relationships to passages and the passages; each read is handed what those before it hold. A deadline
-passed before any row is read is a 503, and a graph built from less than every row says which tables were read in part,
-how many rows, and why, in its status's `cut`. Should one be counted past the half all the same, it is served, a warning
-logged, and built again at its next door.
+The tables are read as every derived read is (`derived_views.read_spread`): at most `STRUCTURE_ROWS` (1,000,000) rows of
+each, evenly spaced past it, all within one `DEADLINE_SECONDS` and one byte bound of values together, the most one kept
+answer takes and never past `READ_BYTES` (96 MiB), so 96 MiB on the viewer's 192 MiB. A read holds its bound: of the
+chunk that would pass it, the read keeps the longest start that fits, found by what those rows themselves hold (a
+bisection over the chunk's slices), copied, and the rest of that chunk is freed; so what the read counts is at most the
+bound whatever its rows' widths, and the same rows for a table version and a bound. It counts each row's id, 8 bytes,
+which is dropped once read, and what the structure adds is at most 8 bytes a row (a relationship's two numbers, a node's
+two counts); a table that is several of the graph's node types and relationships has its id counted once for each. A
+column is counted once for each node type that keeps it, and once for the relationships it says something of, since a
+null or repeated key leaves a node type rows of its own; and each time with a bit a row, which a column holds for every
+row read once one of them is null. So a graph read to its bound is kept, whatever the half is (measured from 1 KiB to 96
+MiB). The tables are read in the order the graph is used: the drawn node types, the relationships between them, then
+what a node's panel lists, the relationships to passages and the passages; each read is handed what those before it
+hold. A deadline passed before any row is read is a 503, and a graph built from less than every row says which tables
+were read in part, how many rows, and why, in its status's `cut`. Should one be counted past the half all the same, it
+is served, a warning logged, and built again at its next door.
 
-Measured 2026-12-22 on pylance 15.0.0, pyarrow 25.0.0 and lance-csr 0.20.0 (aarch64, the media image's allocator
-settings), the process's resident memory with the graph kept less with it dropped, four builds each, on two graphs: text
-keys, 400,000 entities, 600,000 relationships, 1,500,000 mentions and 400,000 chunks of 200 characters; and integer keys, the most the
-structure can add to a read, 1,000,000 nodes whose own table is also three of the four relationships, 1,000,000 rows in the fourth.
+Measured 2026-12-23 on pylance 15.0.0 and pyarrow 25.0.0 (aarch64, the media image's allocator settings), the process's
+resident memory with the graph kept less with it dropped, four builds each, read to 96 MiB, on two graphs: text keys,
+400,000 entities, 600,000 relationships, 1,500,000 mentions and 400,000 chunks of 200 characters, read in part; and
+integer keys, the most the structure can add to a read, 1,000,000 nodes whose own table is also three of the four
+relationships, 1,000,000 rows in the fourth, read whole.
 
-| Read to | Keys | Referenced | Counted, of the half | Resident, kept less dropped | A cold build's peak |
-| --- | --- | --- | --- | --- | --- |
-| 72 MiB (the viewer's) | text | 71.7 MiB | 89.7 of 96 MiB | +84 to +86 MiB (at most 1.20) | +162 to +199 MiB |
-| 72 MiB | integers | 72.0 MiB | 90.0 of 96 MiB | +80 to +82 MiB (1.14) | +177 to +237 MiB |
-| 96 MiB | text | 91.4 MiB | 114.2 of 128 MiB | +101 to +103 MiB (1.13) | +187 to +233 MiB |
-| 96 MiB (whole) | integers | 83.9 MiB | 104.9 of 128 MiB | +95 to +99 MiB (1.18) | +193 to +282 MiB |
+| Keys | Counted, of the half | Resident, kept less dropped | A cold build's peak | The structure |
+| --- | --- | --- | --- | --- |
+| text | 53.3 of 96 MiB | +53.3 MiB (1.00) | +164 to +166 MiB | 0.5 to 0.6 s |
+| integers | 45.8 of 96 MiB | +45.8 MiB (1.00) | +154 to +155 MiB | about 1.0 s |
 
 A cold build takes one of the viewer's derived build slots (503 with Retry-After when none is free), whose 352 MiB it
-fits. Its structure took 0.2 to 0.5 s on text keys and 1.0 to 2.4 s on the integers, on a machine busy with other work.
+fits.
 
 **The key** is `AnswerKey(dataset, reads, request, revision)`:
 
@@ -662,8 +668,8 @@ keeping it would spend the budget on an answer that costs nothing to make again.
 that reads a dataset takes the versions of its tables, one `at=<table>@<version>@<commit time>` each
 (`workbench.lancekit.read_at`):
 search, documents and a document, chunks, rows, diarization, the atlas's status, manifest, sample, chunks and rows, the
-graph and its console, topics, the description and its suggestion, the schema, signed media links, and a document's waveform and
-spectrogram, whose cell `derive` reads back through a link signed at that version. The app names them on every read of
+graph, a person's query and what it draws, topics, the description and its suggestion, the schema, signed media links, and a
+document's waveform and spectrogram, whose cell `derive` reads back through a link signed at that version. The app names them on every read of
 the dataset its page shows (`#lib/api/reading.ts`, applied by `serviceUrl`; the descriptor read names its facts'
 versions), so each panel reads each table at the version the page opened at until the status bar's Refresh, and a
 write in between changes no panel. Absent, a door reads each table as before (the caller's open, moved to the latest):
@@ -776,7 +782,8 @@ tag after a commit; a vend renewed; a table made again read as itself) and
 `packages/workbench/tests/test_one_memory_budget_keeps_the_answers_last_asked.py` (the budget, an answer past half of
 it not kept, one build shared kept or not, one failure shared and not kept),
 `services/viewer/tests/test_one_kept_answer_takes_at_most_half_the_answer_budget.py` (a graph read to its bound kept
-beside a smaller answer, every door answered from one engine; a viewer keeping no answers refuses the graph), and `services/search/tests/test_search_table_selector.py` (a key names its dataset;
+beside a smaller answer, every door answered from one build of it; nothing kept of the memory its tables were read into; a
+viewer keeping no answers refuses the graph), and `services/search/tests/test_search_table_selector.py` (a key names its dataset;
 a search over a table not found, or with a filter of the moment, is not kept).
 
 ### 6.1 A plain table's rows narrowed by a column (WB-224)
@@ -863,7 +870,7 @@ an answer under the same ETag is the same rows and its entry is reused without d
 store's `decodes` count does not move). The
 browser still revalidates (`Cache-Control: private, no-cache`, §6) and still reads the body, from its HTTP cache on a
 304; what the store saves is the decode and the second copy. An answer with no ETag (a POST: the lasso, an image search,
-a Cypher query) is an entry of its own each time. A newer version of the same kind and address supersedes the older:
+a person's own query) is an entry of its own each time. A newer version of the same kind and address supersedes the older:
 dropped at once when no view holds it, else when the last view lets go (`store.ts:420-439`).
 
 **A view holds an entry with a handle released on unmount.** `stored(...)` (`#lib/reads.svelte.ts:278`) builds the
@@ -934,8 +941,8 @@ Not covered:
 - A check read of a unit's work (whether a lost save landed, its proposals, a text's own rows, whether it is as it was
   at a revision) moves the layer the store holds (`layerNow`); where no canvas holds one it reads the work whole, and
   that entry is unheld.
-- Gesture answers (the lasso, an image search, a Cypher query) have no ETag, so each is an entry of its own, held while
-  shown.
+- Gesture answers (the lasso, an image search, a person's own query) have no ETag, so each is an entry of its own, held
+  while shown.
 
 Pinned by `frontend/packages/explorer-api/src/store.test.ts` (the eviction order; an admitted entry kept until its first
 hold or its claim lapses; a layer moved with no row copied), `frontend/app/src/lib/reads.test.ts` (a failed read no view
@@ -1302,46 +1309,90 @@ kept, 304, cut, refused, bounded, and each described door's tables),
 `services/search/tests/test_a_search_reads_the_versions_its_page_opened_at.py`, `#lib/api/read-log.test.ts` and
 `#lib/read-list/list.test.ts`, and in the browser `frontend/app/e2e/reads.spec.ts`.
 
-## 11. A person's own question: read-only SQL (WB-231)
+## 11. A person's own question: read-only SQL and Cypher (WB-231, WB-204, WB-232)
 
-`POST /api/datasets/{id}/query` (`viewer.api.v1.endpoints.query`, `viewer.services.sql_query`, ADR 0049) answers one page
-of what a statement answers, for the Query panel. The body is `{"sql", "offset", "limit", "answer"}`: the statement is in
-no address, access log or browser history. `at=` names the versions, as on every described read.
+`POST /api/datasets/{id}/query` (`viewer.api.v1.endpoints.query`, `viewer.services.queries`, ADR 0049 and 0050) answers one
+page of what a statement answers, for the Query panel. The body is `{"language", "text", "parameters", "offset", "limit",
+"answer"}`: the statement is in no address, access log or browser history. `language` is `sql`, over the dataset's tables,
+or `cypher`, over the graph its description declares (`graph`: its node types, relationships and the columns of their
+tables, each called what the description and the tables call it). `parameters` is the value of each `$name` in the text, a
+text with what it is (`text`, `integer`, `number`, `boolean`); the engine binds it, and it is written into no statement.
+`at=` names the versions, as on every described read.
 
 **Behind the gate, as the caller.** The dataset is resolved and opened as every read opens it. The statement's tables are
-those of the dataset's it names, each opened as the caller at its version; its process is handed those locations, their
-versions and the storage options vended for them, over a pipe, and opens them again by location. Any other name is one the
-engine does not find: a table the caller may not read, another dataset's, a path, a URL, a function that reads files, the
-engine's catalog. They are refused in the same words, which name only tables the statement was given. A table whose store
-gives no credential to hand on (one the service reads as itself) is refused by name (`source`). A table made again under
-its name since is a 410, as anywhere.
+those of the dataset's it names, or those its graph is made of, each opened as the caller at its version; its process is
+handed those locations, their versions and the storage options vended for them, over a pipe, and opens them again by
+location. Any other name is one the engine does not find: a table the caller may not read, another dataset's, a path, a
+URL, a function that reads files, the engine's catalog. They are refused in the same words, which name only tables the
+statement was given. A table whose store gives no credential to hand on (one the service reads as itself) is refused by
+name (`source`). A table made again under its name since is a 410, as anywhere.
 
-**Media is read by no statement.** A blob column's cell names where its bytes lie, so one named in a statement is refused
-(`media`), and one a `*` names is left out and listed (`left_out`).
+**Media is read by no statement.** A blob column's cell names where its bytes lie, so one named in a statement is
+refused (`media`), and one a `*` brings is left out and listed (`left_out`). Cypher that answers, counts or collects a
+whole relationship or path, or a whole node of no one type, reads every column of their tables, so over a table that
+holds media it is refused too, and told to ask for properties. A relationship's type that joins several pairs of node
+types whose tables differ is the exception: its tables are read here with the columns they hold alike, none of media, so
+it is answered whole, with those.
 
 **What it refuses, each by a `reason` of a 422**, and where it is known the place in the text (`at`: line, column and
-length, in characters from 1): `empty`, `statement` (it does not begin as a read), `names` (two tables alike but for
-their case), `source`, `plan` (the engine's words: its syntax, a name it does not find), `media`, `run` (a division by
-zero), `deadline` (15 s, its process killed 2 s after), `memory` (336 MiB resident), `bytes` (one row past 16 MiB) and
-`ended` (the process died). A store that could not be read is a 503 that names no location.
+length, in characters from 1): `empty`, `statement` (SQL that does not begin as a read, Cypher that writes), `parameter`
+(a `$name` with no value, or one that is not what it is said to be), `graph` (Cypher of a dataset with no graph, or with
+a table of it gone), `names` (two tables alike but for their case), `source`, `plan` (its syntax, a name the engine does
+not find), `media`, `run` (what a cell stopped: a division by zero, a text compared with a number), `deadline` (15 s,
+its process killed 2 s after), `memory` (336 MiB resident), `bytes` (one row past 16 MiB) and `ended` (the process
+died). A mistake in Cypher the engine tells in its own terms is told as the mistake, with what to write instead
+(`viewer.services.query_refusals`); one it is not known to make is told in the engine's words, its types in plain ones.
+The engine names no place for most mistakes in Cypher, so one is marked only where it is sure which word is meant. A
+store that could not be read is a 503 that names no location.
 
 **What it cuts.** 10,000 rows or 16 MiB of Arrow, whichever comes first: `cut` in the page and in `X-Read-Summary` (§10),
 which says of a query its words, its page, its tables and versions, and no bytes, since the process's are not counted.
 
 The engine is asked for one row more than the bounds let through: a `LIMIT` is added at the statement's end, or its own
-lowered, to the fewer of 10,000 rows and what 16 MiB holds of the answer's fixed-width columns (`sql_text.at_most`).
-Without it the engine reads ahead of what is taken: `SELECT *` over 145,175 rows of three 2,048-number vectors held 2 GB
-for the 549 rows it answered, and with it 198 MB in 0.3 s (2026-12-22). It is never put around the statement, since the
-engine drops an `ORDER BY` that stands inside another query.
+lowered, a `LIMIT $n` by its value, to the fewer of 10,000 rows and what 16 MiB holds of the fixed-width columns of a
+row as the engine makes it (`query_text.at_most`). A whole relationship of no one type is made with every column of both
+its nodes, though it is answered by their ids, so such an answer is cut, and says so, before its own bytes reach 16 MiB.
+Without the limit the engine reads ahead of what is taken: `SELECT *` over 145,175 rows of three 2,048-number vectors
+held 2 GB for the 549 rows it answered, and with it 198 MB in 0.3 s (2026-12-22). It is never put around the statement,
+since the engine drops an `ORDER BY` that stands inside another query. Two statements are run as they are written, and
+may be stopped by their memory where another is cut: a union in Cypher, whose limit is its last part's alone, and SQL
+that works its limit out, as `LIMIT 10 * 2000` does.
 
-**Its pages.** The whole answer is one entry of the answer store (§6), keyed by the statement and its tables' versions,
-and a page is a slice, so turning one runs nothing. A replica that holds no such entry runs the statement again. For that
+**Its pages.** The whole answer is one entry of the answer store (§6), keyed by the statement, its values and its tables'
+versions, and a page is a slice, so turning one runs nothing. A replica that holds no such entry runs the statement again. For that
 to be the same answer, the process is held to one CPU, on which the engine's plans run in one order
 (`docs/PERFORMANCE.md` § On an object store), and an answer whose statement names no order is ordered by its columns (a list or a vector by a digest of it). For
 the rest, each page names its answer (`answer`, a digest of its rows) and a later page's request carries it: other rows
-are a 409 (`query-answer-changed`), never a page that quietly continues another answer. Two cases meet it: a union of more
-rows than are kept, with no order, and a statement about the moment (`now()`, `random()`), whose runs are never shared and
-whose later pages only the pod that ran it holds.
+are a 409 (`query-answer-changed`), never a page that quietly continues another answer. Two kinds of statement meet it:
+
+- One that reads its rows in parts, which come in no fixed order: a union, and in Cypher a relationship walked either
+  way or of several types, which is one to the engine. It may answer other rows where a `LIMIT` or a bound cuts them,
+  where its `ORDER BY` leaves some tied, and where a list collects them: up to four answers to one statement, each run
+  12 to 16 times over 20,000 relationships (2026-12-23). An `ORDER BY` that tells every row apart answers the same ones
+  each time, where it stands before the list as well (in Cypher in the `WITH` before a `collect`, in SQL inside
+  `array_agg`). A union in Cypher is ordered in each of its parts and never as a whole, so there each part takes a
+  `LIMIT` too.
+- One about the moment (`now()`, `random()`), whose runs are never shared and whose later pages only the pod that ran it
+  holds.
+
+The 409 says which it met and, of the first, that remedy in the statement's own language.
+
+**What an answer in Cypher draws** (`POST .../query/graph`, `viewer.services.drawn_answer`). The engine says of each
+column of an answer what it names of the graph: a node's key; a relationship's two keys, and its type where one alone is
+possible; a path. The rest is read from its plan: which of several types a relationship may be of, and whether it is
+walked either way, followed back from the `RETURN`, since a `WITH` lets a name go that may be used again. The nodes
+those name are found by their keys in the graph the pod keeps (§6), which holds their names, their types and which way a
+relationship goes, and are answered as the subgraph's, in the order the answer's rows name them, at most 500. Where the
+answer names relationships between them, by a variable or along a path, those alone are drawn, each the way the row has
+it; where it names none, every relationship among its nodes is, and the drawing says so (`every`). The passages it names
+are not drawn; they are what its rows are listed by (`POST /api/graph/rows`). It runs nothing: the answer is the kept
+one the pages are of, or run again as a page's would be, under the same digest.
+
+What a row does not say is drawn as all it may be. A relationship of a type the statement gives is answered by its two
+nodes' keys alone, so one walked either way (`-[r:KNOWS]-`) is found whichever way it goes, and where the statement
+leaves several types possible, or several pairs of node types of one, whose tables name their keys alike, each that
+joins the row's two nodes is drawn. Relationships of one type from one node to another are one line, of all of them,
+whichever a row names.
 
 **What it takes.** One derived build slot (§6), 503 with Retry-After while none is free. The process may hold 336 MiB of
 the slot's 352, and its answer the other 16. Its bound is judged every 10 ms on what is resident.
@@ -1349,12 +1400,21 @@ the slot's 352, and its answer the other 16. Its bound is judged every 10 ms on 
 **Cancel** is leaving: a request nobody waits for has its process killed, and the slot is free again at once. Two people
 asking the same statement of the same versions as the same caller's key wait on one process, which ends when both left.
 
-**The trail** (`dataset.query`) names who, the dataset, the tables, how it ended and a SHA-256 of the statement, never its
-text, which may hold a name searched for.
+**The trail** (`dataset.query`) names who, the dataset, the tables, the language, how it ended (an unforeseen failure by
+its class) and a SHA-256 of the statement, never its text, which may hold a name searched for, nor its values. Neither
+does the service's log: the engine's words repeat what was typed and what a cell holds, so of a store it could not read
+it says where the tables lie and why in words of its own, and of a process that died how it ended.
 
 **The panel** (`#lib/dock/panels/QueryPanel.svelte`, `#lib/query`). What is written, running and answered is kept in one
-module across the dock's remounts, and per dataset while the page lives; it is stored nowhere. A busy viewer's 503 is
-waited out as every read's is (`#lib/api/client.ts`), inside the running time shown.
+module across the dock's remounts, each language its own, and per dataset while the page lives. A busy viewer's 503 is
+waited out as every read's is (`#lib/api/client.ts`), inside the running time shown. Kept in the reader's browser, per
+person and dataset, are the last 50 queries run: the text, its values, how it ended, when and how long it took and how many
+rows it answered, never a row (`query/history.ts`). A query saved by name is part of a saved view, whose
+link holds those the view had when it was shared (`query/saved.ts`, at most 20 a view); it runs as whoever opens it. The questions the panel offers in Cypher
+are written from the graph the description states (`questionsOf`, `query/cypher-text.ts`), each value a person fills in a
+`$name`; `query/demo-questions.json` holds the demo graph's, which the viewer's suite runs.
 
-Pinned by `services/viewer/tests/test_a_dataset_is_asked_in_read_only_sql.py` and, in the browser,
-`frontend/app/e2e/query.spec.ts`.
+Pinned by `services/viewer/tests/test_a_dataset_is_asked_in_read_only_sql.py`,
+`test_a_datasets_graph_is_asked_in_cypher.py` and `test_an_answer_in_cypher_is_drawn_as_the_graph_it_names.py`, the offered
+questions by `test_the_demo_datasets_open_through_the_viewer.py`, and, in the browser, `frontend/app/e2e/query.spec.ts` and
+`query-graph.spec.ts`.

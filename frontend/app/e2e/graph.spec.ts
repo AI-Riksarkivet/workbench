@@ -1,12 +1,12 @@
 import type { Locator, Page } from '@playwright/test';
 import { graphDrawn } from './graph-drawn';
-import { footer, openMore, shown, toolbar } from './panel';
+import { footer, shown, toolbar } from './panel';
 import { EDGE } from './ports';
 import { animationFrames, expect, person, signIn, test } from './session';
 import type { MockIdentity } from './mock-oidc';
 
 // The steps a reader takes on a graph drawn, on Chromium's software adapter: a node expanded in place, the graph narrowed
-// to one, the paths between two, undo; by the pointer and by the keyboard, whose nodes are the options of a listbox.
+// to one, the paths between two, back; by the pointer and by the keyboard, whose nodes are the options of a listbox.
 
 const nodes = (page: Page) => page.getByRole('listbox', { name: 'Nodes of the graph' });
 const active = (page: Page) => nodes(page).getByRole('option');
@@ -105,12 +105,15 @@ async function findPaths(page: Page, from: string, to: string): Promise<void> {
 	await page.getByRole('option', { name: new RegExp(`^${to}\\b`) }).click();
 }
 
-test('a double click adds an entity’s neighbours in place, which the legend counts, and says how many more it has, another takes them away, and each step is undone and done again', async ({
+test('a double click adds an entity’s neighbours in place, which the legend counts, and says how many more it has, another takes them away, and each step can be gone back from and forward to again', async ({
 	page,
 	context,
 }) => {
 	await signIn(context, person('Barbara'));
 	await open(page, 'max=graph');
+	// Nowhere to go back to, and nothing said of it.
+	const steps = page.getByRole('group', { name: 'Steps on the graph' });
+	await expect(steps).toHaveCount(0);
 	// The fleet, the fourth entity: three neighbours of its are not drawn, and an expansion here adds two at most.
 	const [x, y] = await placeOf(page, 3);
 	await page.mouse.dblclick(x, y);
@@ -124,11 +127,18 @@ test('a double click adds an entity’s neighbours in place, which the legend co
 	const legend = page.getByRole('group', { name: 'Types shown' });
 	await expect.poll(() => summed(legend)).toBe(8);
 
-	const undo = toolbar(page, 'Graph').getByRole('button', { name: 'Undo' });
-	await undo.click();
+	// On the graph itself, clear of its legend, each arrow says what it does.
+	const did = 'the neighbours of The fleet were added';
+	const back = steps.getByRole('button', { name: `Back: before ${did}`, exact: true });
+	await expect(back).toBeVisible();
+	const over = await overCanvas(page);
+	expect(over.flatMap((a, i) => over.slice(i + 1).filter((b) => meet(a, b)))).toEqual([]);
+	await back.press('Enter');
 	await expect(shown(page, 'Graph')).toHaveText('6 entities and 6 relationships');
-	await expect(undo).toBeDisabled();
-	await toolbar(page, 'Graph').getByRole('button', { name: 'Redo' }).click();
+	await expect(steps.getByRole('button', { name: 'Back', exact: true })).toBeDisabled();
+	// The arrow pressed turned itself off: the graph has the focus, and its keys.
+	await expect(nodes(page)).toBeFocused();
+	await steps.getByRole('button', { name: `Forward: after ${did}`, exact: true }).click();
 	await expect(shown(page, 'Graph')).toHaveText('8 entities and 11 relationships');
 
 	// The camera may ease to hold the new ones.
@@ -139,7 +149,7 @@ test('a double click adds an entity’s neighbours in place, which the legend co
 	await expect(said).toBeHidden();
 });
 
-test('the keyboard walks the graph node by node, expands one, shows its neighbours alone and the whole again, and undoes', async ({
+test('the keyboard walks the graph node by node, expands one, shows its neighbours alone and the whole again, and goes back', async ({
 	page,
 	context,
 }) => {
@@ -179,7 +189,7 @@ test('the keyboard walks the graph node by node, expands one, shows its neighbou
 	await page.keyboard.press('Control+Shift+z');
 	await expect(shown(page, 'Graph')).toHaveText('6 entities and 6 relationships');
 
-	// On an entity it had added when that is undone, the keys go on from the best connected, and Alt+← is still the
+	// On an entity it had added when that is gone back from, the keys go on from the best connected, and Alt+← is still the
 	// graph's, never the browser's way back.
 	await rests(page, 6);
 	await page.keyboard.press('e');
@@ -201,7 +211,7 @@ test('the keyboard walks the graph node by node, expands one, shows its neighbou
 	expect(left).toBe(false);
 });
 
-test('a double click opens an entity where its detail comes to lie under the pointer, and presses nothing of the detail', async ({
+test('a double click opens an entity where its detail comes to lie under the pointer, and presses and selects nothing of the detail', async ({
 	page,
 	context,
 }) => {
@@ -220,15 +230,17 @@ test('a double click opens an entity where its detail comes to lie under the poi
 		await drag(page, empty, [empty[0] + at[0] - left, empty[1] + at[1] - top]);
 		await page.mouse.click(...at);
 		await expect(detail).toBeVisible();
-		await page.mouse.click(...at);
+		await page.mouse.down({ clickCount: 2 });
+		await page.mouse.up({ clickCount: 2 });
 		await expect(shown(page, 'Graph')).toHaveText('8 entities and 11 relationships', {
 			timeout: 1000,
 		});
 	}).toPass();
 	await expect(detail).toBeVisible();
+	expect(await page.evaluate(() => getSelection()?.toString())).toBe('');
 });
 
-test('an entity is moved by dragging it, by its keys and from its menu, those that relate to it alone along with it, and each move is undone', async ({
+test('an entity is moved by dragging it, by its keys and from its menu, those that relate to it alone along with it, and each move is gone back from', async ({
 	page,
 	context,
 }) => {
@@ -324,7 +336,7 @@ test('a line the pointer rests on is read whole, both ways, in a card that goes 
 	await expect.poll(async () => (await graphDrawn(page))?.lit).toBe(0);
 });
 
-test('what the graph lights is what lies under the pointer, though a press opened the trail over it, a wheel spread it or a step was undone under it', async ({
+test('what the graph lights is what lies under the pointer, though a press opened the trail over it, a wheel spread it or a step back was taken under it', async ({
 	page,
 	context,
 }) => {
@@ -446,29 +458,27 @@ test('the detail of an entity of many neighbours, and a list of many paths, scro
 	for (const door of ['subgraph', 'search', 'entity', 'paths'])
 		await fault(page, barbara, `/api/graph/${door}`, 'crowded');
 	await open(page, 'panel=results&panel=graph', 80);
-	const panel = page.locator('[data-dock-panel="graph"]');
-	/** How far the graph and what is listed beside it end past the panel's foot, CSS px. */
-	const past = async (beside: Locator): Promise<number> => {
-		const foot = async (of: Locator): Promise<number> => {
-			const { y, height } = (await of.boundingBox())!;
-			return y + height;
-		};
-		const parts = [page.getByTestId('graph-canvas'), beside];
-		const feet = await Promise.all(parts.map(foot));
-		return Math.max(0, Math.max(...feet) - (await foot(panel)));
-	};
+	/** How far what holds the graph can be scrolled, CSS px: not at all once the canvas has the size left to it, since the
+	 *  graph and what is listed beside it fit the panel, where a long list scrolls in a place of its own. */
+	const scrolls = (): Promise<number> =>
+		page.getByTestId('graph-canvas').evaluate((canvas) => {
+			let most = 0;
+			for (let box = canvas.parentElement; box !== null; box = box.parentElement)
+				most = Math.max(most, box.scrollHeight - box.clientHeight);
+			return most;
+		});
 
 	await page.mouse.click(...(await placeOf(page, 0)));
 	const detail = page.getByRole('complementary', { name: 'Harbour 0' });
 	await expect(detail.getByRole('list', { name: 'Related' })).toContainText('Holding 0.9');
 	await expect(detail).toContainText('and 7 more');
 	await expect(detail).toContainText('Passages (40)');
-	expect(await past(detail)).toBe(0);
+	await expect.poll(scrolls).toBe(0);
 
 	await findPaths(page, 'Harbour 0', 'Harbour 4');
 	const paths = page.getByRole('complementary', { name: 'Harbour 0 to Harbour 4' });
 	await expect(paths.getByRole('status')).toHaveText('6 shortest paths, 4 steps each.');
-	expect(await past(paths)).toBe(0);
+	await expect.poll(scrolls).toBe(0);
 });
 
 test('the graph narrowed to an entity fits it and its neighbours to the canvas, clear of what lies over it, and shown whole again stands as the reader had it', async ({
@@ -773,7 +783,7 @@ test('the keys of a graph are on the page’s one sheet, which ? opens with the 
 	await expect(
 		keys
 			.getByRole('term')
-			.filter({ hasText: 'Do the undone step again' })
+			.filter({ hasText: 'Go forward to the step gone back from' })
 			.locator('xpath=following-sibling::dd'),
 	).toHaveText(/^\s*Ctrl\+Shift\+Z\s*$/);
 	// A key pressed under the sheet is not the graph's.
@@ -790,7 +800,7 @@ test('the keys of a graph are on the page’s one sheet, which ? opens with the 
 	await expect(offered(/^Find the paths from the node selected/)).toContainText(
 		'no node of the graph is selected',
 	);
-	await expect(offered(/^Undo a step on the graph/)).toHaveAttribute('aria-disabled', 'true');
+	await expect(offered(/^Go back a step on the graph/)).toHaveAttribute('aria-disabled', 'true');
 	await page.keyboard.press('Escape');
 	// The page takes the pointer again a moment after the palette is gone.
 	await expect(palette).toHaveCount(0);
@@ -803,7 +813,7 @@ test('the keys of a graph are on the page’s one sheet, which ? opens with the 
 	await offered(/^Add the neighbours of The fleet to the graph/).click();
 	await expect(shown(page, 'Graph')).toHaveText('8 entities and 11 relationships');
 	await page.keyboard.press('Control+k');
-	await offered(/^Undo a step on the graph/).click();
+	await offered(/^Go back a step on the graph/).click();
 	await expect(shown(page, 'Graph')).toHaveText('6 entities and 6 relationships');
 });
 
@@ -881,7 +891,7 @@ test('a path chosen in the list is brought into view whole, its names clear of t
 	await expect.poll(badlyNamed).toEqual({ named: 4, bad: [] });
 });
 
-test('two entities nothing joins say there is no path within the bound, and a search its deadline stopped says that', async ({
+test('two entities nothing joins say there is no path within the bound, each by its name though the graph draws it nowhere, and a search its deadline stopped says that', async ({
 	page,
 	context,
 }) => {
@@ -899,6 +909,14 @@ test('two entities nothing joins say there is no path within the bound, and a se
 	await expect(said('Soundings to The fleet')).toHaveText(
 		'Not found in time: the search stopped at its limit of 10 s.',
 	);
+
+	await fault(page, who, '/api/graph/paths', 'clear');
+	await page.getByRole('button', { name: 'Close the paths' }).click();
+	await act(page, 5, 'Paths from here…');
+	await fault(page, who, '/api/graph/search', 'crowded');
+	await page.getByRole('combobox', { name: 'Search entities' }).fill('Harbour 5');
+	await page.getByRole('option', { name: /^Harbour 5\b/ }).click();
+	await expect(said('Winter to Harbour 5')).toHaveText('None within 6 steps.');
 });
 
 test('a graph of tables called anything draws its own node types, and a node’s rows are listed and lit in the atlas', async ({
@@ -912,13 +930,6 @@ test('a graph of tables called anything draws its own node types, and a node’s
 	await expect(shown(page, 'Graph')).toHaveText('2 entities and 1 relationship');
 	const legend = page.getByRole('group', { name: 'Types shown' });
 	await expect(legend.getByRole('button')).toHaveText([/Building\s*1$/, /Place\s*1$/]);
-
-	await openMore(page, 'Graph');
-	await page.getByRole('button', { name: 'Cypher', exact: true }).click();
-	await page.keyboard.press('Escape');
-	const questions = page.getByRole('complementary', { name: 'Example questions' });
-	await expect(questions).toContainText('MATCH (a:Building)-[r:STANDS_ON]->(b:Place)');
-	await expect(questions).not.toContainText('Entity');
 
 	const search = page.getByRole('combobox', { name: 'Search entities' });
 	await search.fill('coast');

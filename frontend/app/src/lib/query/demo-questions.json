@@ -1,0 +1,82 @@
+{
+	"graph": {
+		"nodes": [
+			{
+				"label": "Entity",
+				"table": "kg_entities",
+				"key": "entity_id",
+				"name": "name",
+				"type": "entity_type",
+				"rank": "mention_count",
+				"passage": null
+			},
+			{
+				"label": "Chunk",
+				"table": "kg_chunks",
+				"key": "chunk_id",
+				"name": null,
+				"type": null,
+				"rank": null,
+				"passage": {
+					"document": "doc_id",
+					"text": "text",
+					"start": "start_s",
+					"end": "end_s",
+					"title": "title"
+				}
+			}
+		],
+		"relationships": [
+			{
+				"type": "RELATIONSHIP",
+				"table": "kg_relationships",
+				"source": "Entity",
+				"target": "Entity",
+				"source_key": "source_entity_id",
+				"target_key": "target_entity_id",
+				"kind": "relationship_type",
+				"description": "description"
+			},
+			{
+				"type": "MENTIONS",
+				"table": "kg_mentions",
+				"source": "Entity",
+				"target": "Chunk",
+				"source_key": "source_entity_id",
+				"target_key": "target_chunk_id",
+				"kind": null,
+				"description": null
+			}
+		]
+	},
+	"questions": [
+		{
+			"title": "Which Entity nodes are mentioned most?",
+			"text": "MATCH (a:Entity)\nRETURN a, a.name, a.entity_type, a.mention_count\nORDER BY a.mention_count DESC\nLIMIT 25"
+		},
+		{
+			"title": "How are Entity nodes related?",
+			"text": "MATCH (a:Entity)-[r:RELATIONSHIP]->(b:Entity)\nRETURN a.name, r, b.name\nLIMIT 50"
+		},
+		{
+			"title": "What is one Entity related to?",
+			"text": "MATCH (a:Entity {name: $name})-[r:RELATIONSHIP]-(b:Entity)\nRETURN r, b.name\nLIMIT 50"
+		},
+		{
+			"title": "Where is each Entity found?",
+			"text": "MATCH (a:Entity)-[:MENTIONS]->(p:Chunk)\nRETURN a.name, p.doc_id, p.start_s, p.text\nLIMIT 50"
+		},
+		{
+			"title": "What is found together with one Entity?",
+			"text": "MATCH (a:Entity {name: $name})-[:MENTIONS]->(p:Chunk)<-[:MENTIONS]-(b:Entity)\nRETURN b.name, count(DISTINCT p) AS shared\nORDER BY shared DESC\nLIMIT 25"
+		},
+		{
+			"title": "What kinds of Entity are there?",
+			"text": "MATCH (a:Entity)\nRETURN a.entity_type, count(a) AS n\nORDER BY n DESC\nLIMIT 25"
+		},
+		{
+			"title": "Find Entity by a word",
+			"text": "MATCH (a:Entity)\nWHERE toLower(a.name) CONTAINS toLower($word)\nRETURN a, a.name, a.entity_type, a.mention_count\nORDER BY a.mention_count DESC\nLIMIT 25"
+		}
+	]
+}

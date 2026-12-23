@@ -6,24 +6,24 @@
 	import { TextCursorInput, TriangleAlert } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import * as CodeBlock from '@ui-kit/core/code-block';
-	import type { SqlPlace } from '#lib/api/query.api.ts';
-	import { headed } from './failure-words.ts';
-	import type { Failure } from './query.svelte.ts';
+	import type { QueryPlace } from '#lib/api/query.api.ts';
+	import { headed, type Failure } from './failure-words.ts';
 	import { linesAround } from './sql-text.ts';
 
 	let {
-		sql,
+		text,
 		failure,
 		onplace,
 	}: {
-		sql: string;
+		/** The query that failed. */
+		text: string;
 		failure: Failure;
 		/** Select the place in the editor; null where its text is no longer the one that was run. */
-		onplace: ((at: SqlPlace) => void) | null;
+		onplace: ((at: QueryPlace) => void) | null;
 	} = $props();
 
 	const at = $derived(failure.at);
-	const lines = $derived(at === null ? [] : linesAround(sql, at));
+	const lines = $derived(at === null ? [] : linesAround(text, at));
 </script>
 
 <div class="flex max-w-3xl flex-col gap-3 p-4">

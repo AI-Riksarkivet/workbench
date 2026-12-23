@@ -11,7 +11,7 @@
 import { DataType, Table, type Vector } from 'apache-arrow';
 import * as v from 'valibot';
 
-import { cellValue, Rows } from './arrow';
+import { Rows } from './arrow';
 import { store, type Entry } from './store';
 import { chunksOf, overlaps, readAllChunks, type Box, type ChunkRef } from './chunks';
 
@@ -1296,42 +1296,6 @@ export type GraphStatus = v.InferOutput<typeof GraphStatusSchema>;
 
 export async function getGraphStatus(fetcher: Fetcher = apiFetch): Promise<GraphStatus> {
 	return asJson(await fetcher(apiUrl(`/api/graph/status${datasetSuffix()}`)), GraphStatusSchema);
-}
-
-export type CypherValue = string | number | boolean | null;
-
-/** The Cypher console's answer: the engine's columns and rows as it answered them, or its error. */
-export interface GraphCypherResponse {
-	built: boolean;
-	columns: string[];
-	rows: CypherValue[][];
-	error: string | null;
-}
-
-/** A cell of the engine's answer as the console's table prints it. */
-function cypherValue(plain: unknown): CypherValue {
-	if (plain === null || typeof plain === 'string' || typeof plain === 'number') return plain;
-	if (typeof plain === 'boolean') return plain;
-	return JSON.stringify(plain);
-}
-
-/** Read the console's `POST /api/graph/cypher` answer: one stream, `built` and `error` in its metadata. A
- *  refusal is the service's {@link ApiError}. */
-export function cypherOf(entry: Entry): GraphCypherResponse {
-	return entry.derive('cypher', ({ rows }) => cypherTable(rows));
-}
-
-function cypherTable(rows: Rows): GraphCypherResponse {
-	const columns = rows.names;
-	const vectors = columns.map((name) => rows.column(name));
-	return {
-		built: rows.meta('built') === 'true',
-		columns,
-		rows: Array.from({ length: rows.length }, (_, i) =>
-			vectors.map((vector) => cypherValue(cellValue(vector, i))),
-		),
-		error: rows.meta('error') || null,
-	};
 }
 
 export interface GraphMatch {

@@ -217,6 +217,20 @@ export function pathsAnswer(graph: Graph, from: string, to: string, stopped: boo
 	);
 }
 
+/** What an answer in Cypher draws: `graph`, and the passages it names, which no graph draws. */
+export const drawnAnswer = (graph: Graph, passages: readonly string[]): Uint8Array =>
+	answered(
+		graph,
+		{ named: graph.entities.length, missing: 0 },
+		part(
+			tableOf(
+				passages.map((id) => ({ id })),
+				{ columns: ['id'], types: { id: new Utf8() }, metadata: { more: '0' } },
+			),
+			'passages',
+		),
+	);
+
 /** The rows the entities `ids` are mentioned in, each once: here the row its id's last digit numbers; `cut` says why some
  *  may be missing. */
 export const rowsAnswer = (ids: readonly string[], cut: string | null): Uint8Array =>

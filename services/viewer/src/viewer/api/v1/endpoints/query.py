@@ -1,93 +1,145 @@
-"""``POST /api/datasets/{id}/query``: a person's read-only SQL over a dataset's tables (`viewer.services.sql_query`).
+"""``POST /api/datasets/{id}/query``: a person's read-only query of a dataset, SQL over its tables or Cypher over its graph
+(`viewer.services.queries`), and ``/query/graph``, what an answer in Cypher draws (`viewer.services.drawn_answer`).
 
 The statement is the request's body, so it is in no address, no access log and no browser history. It reads as the
 caller, behind the gate every read of a dataset is behind, at the versions ``at=`` names, else the latest. The answer is
 one page as an Arrow IPC stream, the answer it is a page of in its metadata's ``page``
-(`viewer.services.sql_query.QueryPage`). Leaving cancels: a request whose browser went away has its process killed.
+(`viewer.services.queries.QueryPage`). Leaving cancels: a request whose browser went away has its process killed.
 """
 
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
+from typing import Annotated, Final
 
 import pyarrow as pa
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from starlette.concurrency import run_in_threadpool
 
 from viewer.api.dependencies import DerivedSlotsDep
 from viewer.api.security import READS_DATASET, CallerDep, CurrentSubject
 from viewer.audit_actions import ViewerAuditAction
-from viewer.services.sql_query import Cancelled, Query, QueryRequest, opened_query, page_of, run_query
-from viewer.services.sql_text import QueryRefused
-from workbench.arrow_answers import arrow_answer
-from workbench.exceptions import DomainError, ServiceUnavailableError
+from viewer.schemas.graph import MOST_SHOWN, drawn_nodes, not_built
+from viewer.services.dataset_graph import kept_graph
+from viewer.services.drawn_answer import drawn_answer
+from viewer.services.queries import AnswerRequest, Cancelled, Query, QueryRequest, opened_query, page_of, run_query, told_of
+from viewer.services.query_text import Language, QueryRefused
+from workbench.arrow_answers import arrow_answer, part
+from workbench.exceptions import ServiceUnavailableError
 from workbench.governed.audit import AuditOutcome, audit
 from workbench.lancekit.answers import UNKEPT, CallerGone, table_bytes
 from workbench.lancekit.read_at import AtParam
-from workbench.lancekit.read_summary import asked
+from workbench.lancekit.read_summary import asked, cut
+from workbench.lancekit.registry import DatasetHandle
 from workbench.media.deps import StateDep
 from workbench.media.state import dataset_handle
 
 
 router = APIRouter(prefix="/api/datasets", tags=["datasets"])
 
+_LANGUAGES: Final = {Language.SQL: "SQL", Language.CYPHER: "Cypher"}
+
+
+class _Asker:
+    """Who asks a dataset a query, and at which versions."""
+
+    def __init__(
+        self, request: Request, caller: CallerDep, subject: CurrentSubject, state: StateDep, slots: DerivedSlotsDep, dataset_id: str, at: AtParam = None
+    ) -> None:
+        self.request, self.caller, self.subject = request, caller, subject
+        self.state, self.slots, self.dataset_id, self.at = state, slots, dataset_id, at
+
+    async def answered(self, body: AnswerRequest, what: str, made: Callable[[DatasetHandle, Query, pa.Table], Response]) -> Response:
+        """``made`` of the whole answer to ``body``'s statement, kept or run now, in a record of the audit trail that says how
+        it ended; ``what`` says what of the answer is asked for."""
+        opened: tuple[DatasetHandle, Query] | None = None
+
+        def tell(outcome: AuditOutcome, ended: str) -> None:
+            audit(
+                ViewerAuditAction.DATASET_QUERY,
+                outcome,
+                subject=self.subject,
+                resource=self.dataset_id,
+                tables=",".join(sorted(opened[1].tables)) if opened is not None else "",
+                language=body.language.value,
+                query_digest=hashlib.sha256(body.text.encode()).hexdigest(),
+                ended=ended,
+            )
+
+        def open_it() -> tuple[DatasetHandle, Query]:
+            handle = dataset_handle(self.state, self.dataset_id, self.caller, at=self.at)
+            return handle, opened_query(handle, body)
+
+        asked(f"{_LANGUAGES[body.language]}: {body.text}", *(f"${name} = {given.value}" for name, given in body.parameters.items()), what)
+        try:
+            opened = await run_in_threadpool(open_it)
+            handle, query = opened
+            answer: pa.Table = await self.state.answers.get_or_build_async(
+                query.key,
+                lambda stop: run_query(query, stop),
+                table_bytes,
+                gone=self.request.is_disconnected,
+                start=lambda: self.slots.acquire().release,
+            )
+            response = await run_in_threadpool(made, handle, query, answer)
+        except CallerGone:
+            tell(AuditOutcome.FAILURE, "cancelled")
+            raise
+        except Cancelled as exc:
+            tell(AuditOutcome.FAILURE, "cancelled")
+            raise ServiceUnavailableError("this query was stopped with the caller who asked it; ask again", headers={"Retry-After": "1"}) from exc
+        except QueryRefused as exc:
+            tell(AuditOutcome.FAILURE, exc.reason)
+            raise
+        except Exception as exc:
+            tell(AuditOutcome.FAILURE, type(exc).__name__)
+            raise
+        tell(AuditOutcome.SUCCESS, "answered")
+        return response
+
 
 @router.post("/{dataset_id}/query", dependencies=[READS_DATASET])
-async def query_dataset(
-    request: Request,
-    body: QueryRequest,
-    caller: CallerDep,
-    subject: CurrentSubject,
-    state: StateDep,
-    slots: DerivedSlotsDep,
-    dataset_id: str,
-    at: AtParam = None,
-) -> Response:
+async def query_dataset(asker: Annotated[_Asker, Depends()], body: QueryRequest) -> Response:
     """One page of what a statement answers. Refused 422 with the rule or the bound by name (``reason``) and, where it is
     known, the place in the text (``at``); 409 where a later page's rows are not the earlier one's; 503 with Retry-After
     while the pod's build slots are taken. Answers ``QueryPage``."""
-    query: Query | None = None
+    what = f"rows {body.offset + 1} to {body.offset + body.limit}"
+    return await asker.answered(body, what, lambda _handle, _query, answer: arrow_answer(page_of(answer, body), headers=UNKEPT))
 
-    def opened() -> Query:
-        return opened_query(dataset_handle(state, dataset_id, caller, at=at), body)
 
-    def tell(outcome: AuditOutcome, ended: str) -> None:
-        audit(
-            ViewerAuditAction.DATASET_QUERY,
-            outcome,
-            subject=subject,
-            resource=dataset_id,
-            tables=",".join(sorted(query.tables)) if query is not None else "",
-            sql_digest=hashlib.sha256(body.sql.encode()).hexdigest(),
-            ended=ended,
+@router.post("/{dataset_id}/query/graph", dependencies=[READS_DATASET])
+async def draw_answer(asker: Annotated[_Asker, Depends()], body: AnswerRequest) -> Response:
+    """What an answer in Cypher draws: three Arrow parts, ``nodes`` and ``edges`` as the graph's subgraph answers them, the
+    nodes in the order the answer's rows name them, and ``passages`` (``id``), those it names, which are not drawn: at most
+    :data:`MOST_SHOWN`, ``more`` how many it leaves out. On the first, ``answer`` (the one drawn, as its pages name it), how
+    many nodes it names (``named``), how many of them the graph as it was read does not hold (``missing``), whether every
+    relationship among those drawn is, the answer naming none between them (``every``), and what that read left out
+    (``cut``). An answer that names none draws none. Refused as the query itself is."""
+
+    def drawing(handle: DatasetHandle, query: Query, answer: pa.Table) -> Response:
+        page = told_of(answer, body)
+        kept = None if query.graph is None else kept_graph(asker.state.answers, handle, asker.slots)
+        if kept is None or query.graph is None:
+            return not_built("nodes", "edges", "passages")
+        graph = kept.structure
+        drawn = drawn_answer(answer, [column.graph for column in page.columns], graph, query.graph)
+        if len(drawn.nodes) + drawn.missing < drawn.named:
+            cut("nodes an answer draws", f"{len(drawn.nodes):,} of {drawn.named:,}")
+        listed = drawn.passages[:MOST_SHOWN]
+        if more := len(drawn.passages) - len(listed):
+            cut("passages an answer names", f"{len(listed):,} of {len(drawn.passages):,}")
+        said = {"answer": page.answer, "named": drawn.named, "missing": drawn.missing, "every": drawn.every}
+        if kept.cut is not None:
+            said["cut"] = kept.cut
+        return arrow_answer(
+            part(drawn_nodes(graph.nodes(drawn.nodes)), "nodes", built=True, **said),
+            part(graph.edges(drawn.relationships), "edges"),
+            part(graph.passage_ids(listed), "passages", more=more),
+            headers=dict(UNKEPT),
         )
 
-    asked(f"SQL: {body.sql}", f"rows {body.offset + 1} to {body.offset + body.limit}")
-    try:
-        query = await run_in_threadpool(opened)
-        ready = query
-        answer: pa.Table = await state.answers.get_or_build_async(
-            ready.key,
-            lambda stop: run_query(ready, stop),
-            table_bytes,
-            gone=request.is_disconnected,
-            start=lambda: slots.acquire().release,
-        )
-        page = page_of(answer, body)
-    except CallerGone:
-        tell(AuditOutcome.FAILURE, "cancelled")
-        raise
-    except Cancelled as exc:
-        tell(AuditOutcome.FAILURE, "cancelled")
-        raise ServiceUnavailableError("this query was stopped with the caller who asked it; ask again", headers={"Retry-After": "1"}) from exc
-    except QueryRefused as exc:
-        tell(AuditOutcome.FAILURE, exc.reason)
-        raise
-    except DomainError as exc:
-        tell(AuditOutcome.FAILURE, type(exc).__name__)
-        raise
-    tell(AuditOutcome.SUCCESS, "answered")
-    return arrow_answer(page, headers=UNKEPT)
+    return await asker.answered(body, "the nodes it names, drawn", drawing)
 
 
 __all__ = ["router"]

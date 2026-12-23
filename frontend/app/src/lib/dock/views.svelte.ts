@@ -2,7 +2,8 @@
  * The saved-views state model of one dataset — the list, WHICH ONE IS ACTIVE, which one is the DEFAULT,
  * and whether what is on screen has DIVERGED from the active one. All readable by the UI without polling.
  * A view is the arrangement, a plain table's set-ups of its Atlas, Graph and Tree, and the rows it listed
- * (`ViewSnapshot`); applying one checks each part as it was read from storage (`select`).
+ * (`ViewSnapshot`), and beside those the queries saved in it by name (`#lib/query/saved.ts`); applying one checks each part
+ * as it was read from storage (`select`).
  *
  * THE DECISION THE BACKLOG SKIPPED, made here and pinned by tests:
  *
@@ -29,20 +30,28 @@ import type { SharedView, SharedViewsListing } from '#lib/api/views.api.ts';
 import { readPlacement } from '#lib/atlas/atlas-thumbs.ts';
 import { parseFilters } from '#lib/plain/filters.ts';
 import { parseSetups } from '#lib/plain/setup.ts';
+import { overfull, savedOf, withQuery, type SavedQuery } from '#lib/query/saved.ts';
 import { readStoredLayout } from './layout.ts';
 import { entityProblem, readEntity } from './link.ts';
 import type { StoredView, ViewSnapshot, ViewsStore } from './store.ts';
 
+/** What a shared view holds: all that its owner's does. */
+export type SharedSnapshot = ViewSnapshot & { queries: readonly SavedQuery[] };
+
 /** One dataset's shared views (ADR 0022): kept by a service, listed only to their owner, opened by their link. */
 export interface SharedViewsDoor {
 	list(): Promise<ApiResult<SharedViewsListing>>;
-	share(name: string, snapshot: ViewSnapshot): Promise<ApiResult<SharedView>>;
+	share(name: string, snapshot: SharedSnapshot): Promise<ApiResult<SharedView>>;
 	stop(viewId: string, name: string): Promise<ApiResult<null>>;
 }
 
 /** Applying a view: `ok` with what it holds, `absent` for a view no longer stored, or `unreadable` with why. */
 export type ViewRead =
-	| { readonly status: 'ok'; readonly view: ViewSnapshot }
+	| {
+			readonly status: 'ok';
+			readonly view: ViewSnapshot;
+			readonly queries: readonly SavedQuery[];
+	  }
 	| { readonly status: 'absent' }
 	| { readonly status: 'unreadable'; readonly detail: string };
 
@@ -87,8 +96,12 @@ function readView(view: StoredView): ViewRead {
 			status: 'unreadable',
 			detail: 'the filters of its rows are not ones this workbench can read',
 		};
+	const queries = savedOf(view.queries);
+	if (queries === null)
+		return { status: 'unreadable', detail: 'its queries are not ones this workbench can read' };
 	return {
 		status: 'ok',
+		queries,
 		view: {
 			layout: layout.layout,
 			setups: setups.setups,
@@ -106,24 +119,15 @@ function readView(view: StoredView): ViewRead {
 
 /** A shared view as the stored record its snapshot is read from: nothing in it is trusted for coming from the server,
  *  and each part is checked as a view kept in this browser is (`readView`). */
-function fromShared(view: SharedView): StoredView {
-	const snapshot = view.snapshot;
-	return {
-		id: view.view_id,
-		name: view.name,
-		dataset: view.dataset,
-		layout: snapshot.layout,
-		setups: snapshot.setups,
-		table: typeof snapshot.table === 'string' ? snapshot.table : null,
-		q: typeof snapshot.q === 'string' ? snapshot.q : null,
-		node: snapshot.node,
-		entity: snapshot.entity,
-		filters: snapshot.filters,
-		thumbs: snapshot.thumbs,
-		placement: snapshot.placement,
-		updated: view.shared_at ?? '',
-	};
-}
+const fromShared = ({ view_id, name, dataset, snapshot, shared_at }: SharedView): StoredView => ({
+	...snapshot,
+	layout: snapshot.layout,
+	id: view_id,
+	name,
+	dataset,
+	isDefault: false,
+	updated: shared_at ?? '',
+});
 
 /** What a shared view holds, checked part by part as a stored view is. */
 export const readSharedView = (view: SharedView): ViewRead => readView(fromShared(view));
@@ -159,6 +163,14 @@ export interface SharedSummary {
 	readonly name: string;
 }
 
+/** The queries saved in one view, and whether it is the person's own, whose queries they may change. */
+export interface ViewQueries {
+	readonly id: string;
+	readonly name: string;
+	readonly own: boolean;
+	readonly queries: readonly SavedQuery[];
+}
+
 export type ViewsPhase = 'loading' | 'ready' | 'unreadable';
 
 export class DockViews {
@@ -175,6 +187,8 @@ export class DockViews {
 	#sharedProblem = $state<string | null>(null);
 	/** The shared view made by the last share, whose link the picker shows. */
 	#linkShown = $state.raw<SharedSummary | null>(null);
+	/** The shared view this page's link opened, until another view is applied or made. */
+	#linked = $state.raw<SharedView | null>(null);
 
 	#views = $state<StoredView[]>([]);
 	#activeId = $state<string | null>(null);
@@ -219,6 +233,39 @@ export class DockViews {
 
 	get linkShown(): SharedSummary | null {
 		return this.#linkShown;
+	}
+
+	/** The name of the shared view this page's link opened, while no other view has been applied or made since. It is
+	 *  another's or the person's own: only the listing of theirs could tell, which is read beside it, so it is named as one
+	 *  from a link to every reader on every load. */
+	get linked(): string | null {
+		return this.#linked?.name ?? null;
+	}
+
+	/** This page's link opened `view`, which is what is on screen now. */
+	openedFromLink(view: SharedView): void {
+		this.clearActive();
+		this.#linked = view;
+	}
+
+	/** The view applied now, whichever kind it is. */
+	get #applied(): StoredView | null {
+		if (this.#activeId !== null) return this.#find(this.#activeId) ?? null;
+		return this.#linked && fromShared(this.#linked);
+	}
+
+	/** The queries saved in the dataset's views: those of the view applied, then those of the person's own others. */
+	get queries(): ViewQueries[] {
+		const applied = this.#applied;
+		const listed = [...(applied ? [applied] : []), ...this.#views.filter((v) => v !== applied)];
+		return listed
+			.map((view) => ({
+				id: view.id,
+				name: view.name,
+				own: this.#views.includes(view),
+				queries: savedOf(view.queries) ?? [],
+			}))
+			.filter(({ queries }) => queries.length > 0);
 	}
 
 	/** Every saved view, newest first. Layout payloads stay inside — the picker lists summaries. */
@@ -338,7 +385,7 @@ export class DockViews {
 		}
 		this.#busy = true;
 		try {
-			const result = await door.share(view.name, read.view);
+			const result = await door.share(view.name, { ...read.view, queries: read.queries });
 			if (!result.ok) {
 				this.#lastError = `Sharing failed: ${result.detail}`;
 				return false;
@@ -402,6 +449,7 @@ export class DockViews {
 		if (view === undefined) return;
 		const read = readView(view);
 		this.#activeId = id;
+		this.#linked = null;
 		this.#baseline = read.status === 'ok' ? stableStringify(read.view) : null;
 		this.#revision += 1;
 	}
@@ -437,16 +485,46 @@ export class DockViews {
 		this.#baseline = null;
 	}
 
-	/** Save the current arrangement as a NEW view, and make it active. */
-	async saveAs(name: string): Promise<boolean> {
+	/** Save the current arrangement as a NEW view that holds `queries`, those of the view applied now unless told others,
+	 *  and make it active. */
+	async saveAs(name: string, queries?: readonly SavedQuery[]): Promise<boolean> {
 		const snapshot = this.#snapshot();
 		if (snapshot === null || name.trim() === '') return false;
+		const held = queries ?? savedOf(this.#applied?.queries) ?? [];
 		return this.#write('Save view', async () => {
-			const created = await this.#store.create(name.trim(), snapshot);
+			const created = await this.#store.create(name.trim(), snapshot, held);
 			if (created === null) return false;
 			this.#views = [created, ...this.#views];
 			this.#activeId = created.id;
+			this.#linked = null;
 			this.#baseline = stableStringify(snapshot);
+			return true;
+		});
+	}
+
+	/** Save `query` in the view `id`, one of the person's own, at `at` as {@link withQuery} puts it there. */
+	keepQuery(id: string, query: SavedQuery, at?: number): Promise<boolean> {
+		return this.#changeQueries('Save query', id, (held) => {
+			const next = withQuery(held, query, at);
+			return overfull(next) === null ? next : null;
+		});
+	}
+
+	/** Take the query `name` out of the view `id`, one of the person's own. */
+	takeOutQuery(id: string, name: string): Promise<boolean> {
+		return this.#changeQueries('Take out query', id, (held) =>
+			held.filter((query) => query.name !== name),
+		);
+	}
+
+	#changeQueries(
+		op: string,
+		id: string,
+		change: (held: SavedQuery[]) => SavedQuery[] | null,
+	): Promise<boolean> {
+		return this.#write(op, async () => {
+			if (!(await this.#store.changeQueries(id, change))) return false;
+			await this.refresh();
 			return true;
 		});
 	}

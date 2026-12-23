@@ -1,5 +1,5 @@
 /**
- * A person's own documents (saved views, dock layouts): read and written through an injected transport, the browser
+ * A person's own documents (saved searches, the queries they ran): read and written through an injected transport, the browser
  * store `$lib/browser-user-state` in the app and a stub in tests, so this module is a pure function of what the store
  * answered.
  *
@@ -12,8 +12,8 @@
  */
 import type { ApiResult } from '#lib/api/client.ts';
 
-/** The documents a person keeps. */
-export type UserStateDocument = 'workflow-graph' | 'saved-views';
+/** The documents a person keeps: their saved searches, and the queries they ran on each dataset. */
+export type UserStateDocument = 'saved-views' | `queries:${string}`;
 
 /** What a store answers for a document: `exists: false` is a genuine "never saved", and a value is only a value when
  *  both keys agree. */

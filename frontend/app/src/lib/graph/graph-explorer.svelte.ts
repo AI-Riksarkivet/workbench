@@ -1,13 +1,14 @@
 /**
  * The dataset's knowledge graph as the Graph panel explores it: the subgraph laid out (the overview, or one
- * entity's neighbourhood), the entity selected with its passages and neighbours, the trail of entities visited,
- * the entity search and the Cypher console.
+ * entity's neighbourhood), the entity selected with its passages and neighbours, the trail of entities visited and
+ * the entity search. A question the panel does not offer is asked in Cypher in the Query panel
+ * (`#lib/query/query.svelte.ts`), whose answer is drawn as this graph is.
  *
  * A module and not the panel's state, because the dock remounts a panel it moves, maximizes or pops out
  * (`#lib/dock/Dock.svelte`'s panel rule): a maximized graph shows the entity it showed docked. `open` starts
  * another dataset afresh.
  *
- * The graph drawn and the steps made on it (a node expanded in place, a focus, paths, undo) are `./graph-steps.svelte.ts`.
+ * The graph drawn and the steps made on it (a node expanded in place, a focus, paths, back) are `./graph-steps.svelte.ts`.
  *
  * THE SELECTION IS SHARED, by one rule: the rows of an entity, or of several (those along a path, an expansion's or a
  * focus's), are the rows of the passages the graph says mention them (`/api/graph/rows`, through `explore`), so what
@@ -18,7 +19,6 @@
  */
 import { tick } from 'svelte';
 import {
-	type GraphCypherResponse,
 	type GraphEdges,
 	type GraphEntityResponse,
 	type GraphMatch,
@@ -32,23 +32,31 @@ import {
 	graphPaths,
 	graphRows,
 	graphSubgraph,
-	runCypher,
 } from '#lib/api/graph.api.ts';
 import { reading } from '#lib/api/reading.ts';
 import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
-import { timed, timedRead } from '#lib/reads.svelte.ts';
+import { timedRead } from '#lib/reads.svelte.ts';
 import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 import { explore } from '#lib/explore/explore.svelte.ts';
-import { GraphSteps, NO_GRAPH } from './graph-steps.svelte.ts';
-import { labelTypes } from './graph-questions.ts';
+import { GraphSteps, NO_GRAPH, type GraphReads } from './graph-steps.svelte.ts';
+import { labelTypes } from './graph-declared.ts';
 import { typesMet } from './type-icons.ts';
 
-export type GraphView = 'graph' | 'table' | 'json';
+/** The reads that grow a drawing of `dataset`'s knowledge graph. */
+export const graphReads = (dataset: () => string): GraphReads => ({
+	neighbours: (id, shown, limit) => graphNeighbours(dataset(), id, shown, limit),
+	paths: async (from, to) =>
+		await graphPaths({ dataset: dataset(), at: reading.at(dataset()), from, to }),
+});
+
+/** List the rows `ids` are mentioned in as the results, called `what`, which the Atlas lights and a project can be sent. */
+export function listRowsOf(dataset: string, ids: readonly string[], what: string): void {
+	void explore.showSelection({ of: 'graph', what }, () => graphRows(dataset, ids));
+}
 
 class GraphExplorer {
 	/** The dataset this state is for. */
 	dataset = $state<string | null>(null);
-	view = $state<GraphView>('graph');
 	loading = $state(false);
 	/** Why the last subgraph or entity could not be read. */
 	failure = $state.raw<{ what: string; error: unknown } | null>(null);
@@ -59,13 +67,8 @@ class GraphExplorer {
 	matches = $state.raw<GraphMatch[]>([]);
 	dropdownOpen = $state(false);
 
-	cypherText = $state('');
-	cypherOpen = $state(false);
-	cypherResult = $state.raw<GraphCypherResponse | null>(null);
-	cypherRunning = $state(false);
-	/** How long the read of the graph shown took, and the console's last query; null while none has. */
+	/** How long the read of the graph shown took; null while none has. */
 	readMs = $state<number | null>(null);
-	cypherMs = $state<number | null>(null);
 
 	detail = $state.raw<GraphEntityResponse | null>(null);
 	/** Whether the selected entity's panel is open; closing it keeps the selection. */
@@ -74,19 +77,10 @@ class GraphExplorer {
 	/** The trail the breadcrumb shows; empty is the overview. */
 	trail = $state.raw<{ id: string; name: string }[]>([]);
 
-	/** The graph drawn, and the reader's steps on it: a node expanded, the graph narrowed to one, paths found, undo. */
-	readonly steps = new GraphSteps({
-		neighbours: (id, shown, limit) => graphNeighbours(this.dataset ?? '', id, shown, limit),
-		paths: async (from, to) => {
-			const dataset = this.dataset ?? '';
-			return await graphPaths({ dataset, at: reading.at(dataset), from, to });
-		},
-	});
-	/** The type the legend shows alone; null shows every one. */
-	isolated = $state<string | null>(null);
+	/** The graph drawn, and the reader's steps on it: a node expanded, the graph narrowed to one, paths found, back. */
+	readonly steps = new GraphSteps(graphReads(() => this.dataset ?? ''));
 
 	#loadSeq = 0;
-	#cypherSeq = 0;
 	#searchTimer: ReturnType<typeof setTimeout> | undefined;
 	/** The load the reader last asked for, which "Try again" repeats. */
 	#lastLoad: () => Promise<void> = () => this.loadOverview();
@@ -108,29 +102,22 @@ class GraphExplorer {
 		}
 		this.#attempted = null;
 		this.#loadSeq++;
-		this.#cypherSeq++;
 		clearTimeout(this.#searchTimer);
 		this.dataset = dataset;
-		this.view = 'graph';
 		this.loading = false;
 		this.failure = null;
 		this.unnamed = null;
 		this.searchQ = '';
 		this.matches = [];
 		this.dropdownOpen = false;
-		this.cypherText = '';
-		this.cypherOpen = false;
-		this.cypherResult = null;
-		this.cypherRunning = false;
 		this.readMs = null;
-		this.cypherMs = null;
 		this.detail = null;
 		this.detailOpen = false;
 		this.selectedId = entity;
 		this.trail = [];
 		// The types the description states by their labels first, so each has one colour whichever node a link opens on.
-		this.steps.open(NO_GRAPH, typesMet([], labelTypes(activeView().graph)));
-		this.isolated = null;
+		this.steps.met.list = typesMet([], labelTypes(activeView().graph));
+		this.steps.open(NO_GRAPH);
 		return entity !== null;
 	}
 
@@ -153,7 +140,7 @@ class GraphExplorer {
 	readAgain(dataset: string): void {
 		if (this.dataset !== dataset || this.#attempted !== dataset) return;
 		this.#attempted = null;
-		this.steps.open(NO_GRAPH, this.steps.types);
+		this.steps.open(NO_GRAPH);
 	}
 
 	/** The person's Try again: the read that failed is asked once more. */
@@ -184,7 +171,7 @@ class GraphExplorer {
 			this.detail = null;
 			this.detailOpen = false;
 			this.trail = [];
-			await this.#place(mine, sub);
+			await this.#place(mine, sub, 'the overview was drawn');
 		} catch (err) {
 			if (mine === this.#loadSeq)
 				this.failure = { what: 'The graph could not be loaded.', error: err };
@@ -208,7 +195,6 @@ class GraphExplorer {
 		this.#lastLoad = () => this.selectEntity(id, { list, around });
 		const inPlace = !around && this.steps.has(id);
 		this.dropdownOpen = false;
-		this.view = 'graph';
 		this.loading = true;
 		this.failure = null;
 		try {
@@ -237,7 +223,7 @@ class GraphExplorer {
 			// Revisiting a crumb truncates the trail back to it; a new hop appends.
 			const back = this.trail.findIndex((c) => c.id === node);
 			this.trail = back >= 0 ? this.trail.slice(0, back + 1) : [...this.trail, { id: node, name }];
-			if (sub !== null) await this.#place(mine, sub.value);
+			if (sub !== null) await this.#place(mine, sub.value, `the graph around ${name} was drawn`);
 			if (mine !== this.#loadSeq) return;
 			if (list) this.listRows([node], name);
 		} catch (err) {
@@ -248,36 +234,31 @@ class GraphExplorer {
 		}
 	}
 
-	/** A node picked in the graph or found by the search: where a path is waiting for its other end it is that, else it is
-	 *  selected. */
-	pick(id: string): void {
+	/** A node picked in the graph, or found by the search, which calls it `name`: where a path is waiting for its other end
+	 *  it is that, else it is selected. */
+	pick(id: string, name?: string): void {
 		if (this.steps.pathFrom === null) void this.selectEntity(id);
-		else void this.pathTo(id);
+		else void this.pathTo(id, name);
 	}
 
 	/** Find the paths to `id`, and list the rows along the first. */
-	async pathTo(id: string): Promise<void> {
+	async pathTo(id: string, name?: string): Promise<void> {
 		this.dropdownOpen = false;
 		this.searchQ = '';
 		this.matches = [];
-		this.view = 'graph';
-		if (await this.steps.pathTo(id)) this.followPath(0);
+		if (await this.steps.pathTo(id, name)) this.followPath(0);
 	}
 
 	/** Follow one of the paths found: it is lit, and the rows its entities are mentioned in are the panels' selection. */
 	followPath(index: number): void {
-		const { steps } = this;
-		steps.follow(index);
-		const route = steps.route;
-		if (route === null) return;
-		this.listRows(route, `${steps.nameOf(route[0]!)} to ${steps.nameOf(route.at(-1)!)}`);
+		const followed = this.steps.follow(index);
+		if (followed !== null) this.listRows(followed.route, followed.what);
 	}
 
-	/** List the rows `ids` are mentioned in as the results, which the Atlas lights and a project can be sent. */
+	/** List the rows `ids` are mentioned in, called `what`, and bring them in front of the reader. */
 	listRows(ids: readonly string[], what: string): void {
-		const dataset = this.dataset;
-		if (dataset === null) return;
-		void explore.showSelection({ of: 'graph', what }, () => graphRows(dataset, ids));
+		if (this.dataset === null) return;
+		listRowsOf(this.dataset, ids, what);
 		// A maximized graph lists the rows itself, as the page it stands in for did.
 		if (dockControl.maximized !== 'graph') dockControl.reveal('results');
 	}
@@ -339,30 +320,6 @@ class GraphExplorer {
 		dockControl.inspect();
 	}
 
-	async runQuery(): Promise<void> {
-		const dataset = this.dataset;
-		const q = this.cypherText.trim();
-		if (!q || dataset === null) return;
-		this.cypherOpen = true;
-		this.view = 'table';
-		this.cypherRunning = true;
-		const mine = ++this.#cypherSeq;
-		const { value: res, ms } = await timed(() => runCypher(dataset, q));
-		if (mine !== this.#cypherSeq) return;
-		this.cypherRunning = false;
-		this.cypherMs = ms;
-		// A refused or unreachable console call shows in the table as the result's own error.
-		this.cypherResult = res.ok
-			? res.data
-			: { built: false, columns: [], rows: [], error: res.detail };
-	}
-
-	runExample(query: string): void {
-		this.cypherText = query;
-		this.cypherOpen = true;
-		void this.runQuery();
-	}
-
 	/** The entity search: a match list for two letters or more, a quarter second after the last key. */
 	searchInput(): void {
 		const dataset = this.dataset;
@@ -392,16 +349,16 @@ class GraphExplorer {
 		}, 250);
 	}
 
-	/** Lay the answer out for the canvas as the panel stands with it: an entity's detail opens beside the graph and takes
-	 *  some of its width, so the panel is let draw that first. */
+	/** Lay the answer out, a step that `did` says, for the canvas as the panel stands with it: an entity's detail opens
+	 *  beside the graph and takes some of its width, so the panel is let draw that first. */
 	async #place(
 		mine: number,
 		{ nodes, edges }: { nodes: GraphNodes; edges: GraphEdges },
+		did: string,
 	): Promise<void> {
 		await tick();
 		if (mine !== this.#loadSeq) return;
-		this.steps.lay({ nodes, edges });
-		this.isolated = null;
+		this.steps.lay({ nodes, edges }, did);
 	}
 }
 

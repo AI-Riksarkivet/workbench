@@ -54,7 +54,7 @@ export const PANELS = [
 		id: 'query',
 		of: 'tables',
 		title: 'Query',
-		about: 'Ask the tables a question in SQL',
+		about: 'Ask the tables in SQL, or the graph in Cypher',
 	},
 	{
 		id: 'schema',

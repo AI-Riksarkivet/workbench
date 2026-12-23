@@ -84,11 +84,10 @@ const DOORS: readonly (readonly [RegExp, Named])[] = [
 	[/^\/api\/graph\/status$/, { name: 'Graph status', shownIn: 'Graph' }],
 	[/^\/api\/graph\/subgraph$/, { name: 'Graph', shownIn: 'Graph' }],
 	[/^\/api\/graph\/search$/, { name: 'Entities by name', shownIn: 'Graph' }],
-	[/^\/api\/graph\/entity\//, { name: 'Entity', shownIn: 'Graph' }],
+	[/^\/api\/graph\/entity$/, { name: 'Entity', shownIn: 'Graph' }],
 	[/^\/api\/graph\/neighbours$/, { name: 'An entity’s neighbours', shownIn: 'Graph' }],
 	[/^\/api\/graph\/paths$/, { name: 'Paths between entities', shownIn: 'Graph' }],
 	[/^\/api\/graph\/rows$/, { name: 'Rows mentioning entities', shownIn: 'Results' }],
-	[/^\/api\/graph\/cypher$/, { name: 'Cypher query', shownIn: 'Graph' }],
 	[/\/tables\/([^/]+)\/rows$/, { name: (at) => `Rows of ${table(at)}`, shownIn: 'Rows' }],
 	[/\/tables\/([^/]+)\/rows\/\d+$/, { name: (at) => `Row of ${table(at)}`, shownIn: 'Row' }],
 	[/\/tables\/([^/]+)\/profile$/, { name: (at) => `Profile of ${table(at)}`, shownIn: 'Page' }],
@@ -115,7 +114,8 @@ const DOORS: readonly (readonly [RegExp, Named])[] = [
 		/\/tables\/([^/]+)\/(?:graph|tree)\/rows$/,
 		{ name: (at) => `A node’s rows of ${table(at)}`, shownIn: 'Rows' },
 	],
-	[/^\/api\/datasets\/[^/]+\/query$/, { name: 'SQL query', shownIn: 'Query' }],
+	[/^\/api\/datasets\/[^/]+\/query$/, { name: 'Query', shownIn: 'Query' }],
+	[/^\/api\/datasets\/[^/]+\/query\/graph$/, { name: 'Answer drawn', shownIn: 'Query' }],
 	[/^\/api\/datasets\/[^/]+\/schema$/, { name: 'Schema', shownIn: 'Schema', about: METADATA }],
 	[/^\/api\/datasets\/[^/]+\/check$/, { name: 'Check of keys and references', shownIn: 'Schema' }],
 	[
@@ -146,6 +146,10 @@ const DOORS: readonly (readonly [RegExp, Named])[] = [
 		{ name: 'Datasets', shownIn: 'Page', about: 'What each source holds', quiet: true },
 	],
 	[/^\/api\/datasets\/[^/]+$/, { name: 'Tables and versions', shownIn: 'Page', about: METADATA }],
+	[
+		/^\/api\/datasets\/[^/]+\/summary$/,
+		{ name: 'Summary for its card', shownIn: 'Page', about: METADATA, quiet: true },
+	],
 	[
 		/^\/api\/signed-media$/,
 		{

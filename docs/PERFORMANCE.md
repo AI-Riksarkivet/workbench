@@ -1095,8 +1095,8 @@ after the stop, against 161 to 200 MB when it started.
 
 - **Nothing an engine offers stops a blocking operator before its first batch except lance-csr's `timeout`.** Between
   batches and at a row cap, `GROUP BY text` ran to its first batch (0.69 to 0.96 s) and peaked 1.7 to 1.8 GB over its
-  start, whatever the deadline; lance-csr's `timeout` stopped it at 0.25 to 0.35 s (cooperative, as the viewer's
-  Cypher door already relies on: 0.29 s late at the worst, on the whole-table engine 0.54 s), its memory back to its
+  start, whatever the deadline; lance-csr's `timeout` stopped it at 0.25 to 0.35 s (cooperative, as the viewer's search
+  for paths in a graph relies on: 0.29 s late at the worst, on the whole-table engine 0.54 s), its memory back to its
   start plus 45 to 55 MB within 0.5 s and its CPU stopped.
 - **A row cap does not bound a scan's memory.** `SELECT *` stopped at 16,384 rows peaked 520 to 610 MB over its start on
   `lance` and 590 to 660 MB on `csr-lance`, having read 360 to 890 MB of the table's files in 0.08 to 0.33 s: the scan
@@ -1160,7 +1160,7 @@ Against the four facts:
   before a byte is read, and no query reaches a path or a URL; the door still admits only what it asked the planner for
   (a query plan) and the tables of the one dataset the person may read. The tables are opened as the caller, on the
   credentials their source gives, and the child process would be handed those on its stdin, never in its environment.
-- **Cloud native.** No new workload and no new dependency: lance-csr is in the viewer's image for the Cypher door. The
+- **Cloud native.** No new workload and no new dependency: lance-csr is in the viewer's image for the graph. The
   child process is a viewer's own, as `derive`'s decodes are `derive`'s (`services/derive/src/derive/decodes.py`), and
   its memory is counted in the pod's limit like a derived build's.
 - **GitOps.** Its bounds are the chart's values, rendered into settings the budget checks at start.
@@ -1261,3 +1261,49 @@ credential (`services/viewer/tests/test_a_dataset_is_asked_in_read_only_sql.py`)
 The order of an answer, on `scale~m1f` (500 fragments), 10,000 rows of each query from three processes of one CPU: the same
 rows in the same order for a plain read, a filter, a grouping, a join, a `DISTINCT`, a `LIMIT` and an `ORDER BY` with ties;
 other ones for a `UNION ALL`. On every core a grouping, a join, a `DISTINCT` and a union each differed from run to run.
+
+## A graph asked in Cypher (#124)
+
+A query in Cypher runs as one in SQL does, in a process of its own (ADR 0050), so what it costs was read of that process:
+`python -m viewer.services.query_process` handed the job the viewer hands it, started from a bare process, its seconds from
+its start to its end and the most it held resident, with nothing watching it. Read 2026-12-23 on the machine of the
+readings above, lance-csr 0.20.0 and pylance 15.0.0, tables on the local disk, the one-minute load under 12 (by hand, not
+by `make sql-readings`). Three graphs with keys of text: the demo's (3,000 entities, 4,968 relationships, 7,901 mentions,
+11 passages), an entity's key 16 characters, and two written for this, of 200,000 entities with 1,000,000 relationships,
+400,000 mentions and 40,000 passages, and of five times that, their keys 3 to 8 (`e-199999`). The first seven are the
+questions the Query panel offers of the demo's graph (`frontend/app/src/lib/query/demo-questions.json`), the rest what a
+person may ask of all of a graph. The median seconds of five runs (three on the larger two) and the highest peak:
+
+| Question | 3,000 entities | 200,000 | 1,000,000 |
+|---|---|---|---|
+| Which are mentioned most? | 0.31 s, 176 MiB | 0.32 s, 177 MiB | 0.38 s, 191 MiB |
+| How are they related? (any 50) | 0.32 s, 177 MiB | 0.51 s, 318 MiB | 1.26 s, **872 MiB** |
+| What is one related to? | 0.29 s, 178 MiB | 0.37 s, 217 MiB | 1.12 s, **371 MiB** |
+| Where is each found? (any 50) | 0.28 s, 177 MiB | 0.32 s, 193 MiB | 0.43 s, 280 MiB |
+| What is found together with one? | 0.35 s, 211 MiB | 0.32 s, 182 MiB | 0.48 s, 208 MiB |
+| What kinds are there? | 0.31 s, 177 MiB | 0.30 s, 176 MiB | 0.31 s, 182 MiB |
+| Find by a word | 0.31 s, 178 MiB | 0.29 s, 179 MiB | 0.33 s, 187 MiB |
+| the most related, of all | 0.26 s, 178 MiB | 0.88 s, 287 MiB | 3.00 s, **716 MiB** |
+| two steps, from all | 0.29 s, 180 MiB | 1.75 s, **760 MiB** | 8.23 s, **2,923 MiB** |
+| found together, of all | 1.30 s, **812 MiB** | 1.57 s, **625 MiB** | 9.29 s, **2,341 MiB** |
+| one to three steps, from all | 0.27 s, 180 MiB | 4.56 s, **1,322 MiB** | stopped at 15 s, **3,487 MiB** |
+
+What the door stops at 336 MiB is in bold.
+
+- **About 0.3 s and 175 MiB are the process's own**: its start, its imports and the tables' opens. On the demo's graph every
+  question offered costs that and nothing to be seen beside it, but for the one that counts each passage once, 211 MiB.
+- **What a question costs follows the nodes it looks up, not the rows it answers.** One that starts from a node, or reads
+  one node type, stays small on a million entities. One that joins every relationship to both its ends keeps every node to
+  look them up in, whatever its `LIMIT`: any 50 relationships hold 872 MiB there. So the panel opens on the nodes mentioned
+  most, whose drawing shows how those are related, and not on the relationships.
+- **Longer keys hold more.** Any 50 relationships, among 1,000,000 that join 200,000 entities at random, hold 300 MiB with
+  keys of 8 characters, 334 with 16, 367 with 24 and 410 with 36, a UUID's length (the most of seven runs each): with keys
+  much past 16 characters that question is refused there.
+- **The nodes returned beside their relationship cost more, and say nothing more.** Any 50 relationships returned as
+  `a, a.name, r, b, b.name` hold 18 MiB more over 200,000 entities than as `a.name, r, b.name`, which is past the bound, and
+  91 MiB more over a million (the most of eight runs each). `r` returned whole names both nodes, and draws them, so that is
+  what the questions offered return.
+- **Few passages make the worst case.** What is found together, over all, pairs every two entities of a passage: the demo's
+  graph has 7,901 mentions in 11 passages and holds more than one of fifty times the mentions. The Graph panel's console
+  offered it as an example and ran it in the viewer's own process, which bounded no query's memory.
+- **A relationship asked for either way is read twice**, once in each direction: 371 MiB where one way holds 292.

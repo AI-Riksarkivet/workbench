@@ -74,6 +74,7 @@
 	} from './layout.ts';
 	import { PANEL_ICONS } from './panel-icons.ts';
 	import { keepPlaces } from './panel-place.ts';
+	import type { DockViews } from './views.svelte.ts';
 
 	/**
 	 * `dataset`: its id, which its schema is read by and its reads are listed of. `kind`: what the dataset holds, which
@@ -85,6 +86,7 @@
 	 * `home`: while any panel is popped out, the arrangement with every one of them docked (`layout.ts`), which their
 	 * return and what the page stores are made from; null while none is.
 	 * `place`: where the inspector stood when it was closed, which it opens at again; null while that is not known.
+	 * `savedViews`: the dataset's, whose queries the Query panel lists.
 	 */
 	let {
 		layout = $bindable(),
@@ -93,6 +95,7 @@
 		dataset,
 		kind,
 		gates,
+		savedViews,
 	}: {
 		layout: LayoutConfig;
 		home?: LayoutConfig | null;
@@ -100,6 +103,7 @@
 		dataset: string;
 		kind: DatasetKind;
 		gates: PanelGates;
+		savedViews: DockViews;
 	} = $props();
 
 	const plain = $derived(kind === 'plain');
@@ -313,7 +317,7 @@
 		{#if gates.query !== null}
 			<UnavailablePanel title={titleOf('query')} reason={gates.query} {plain} setUp={false} />
 		{:else}
-			<QueryPanel />
+			<QueryPanel views={savedViews} />
 		{/if}
 	</div>
 {/snippet}

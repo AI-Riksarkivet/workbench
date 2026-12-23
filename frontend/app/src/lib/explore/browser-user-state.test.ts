@@ -50,11 +50,11 @@ describe('the browser store', () => {
 	});
 
 	it('answers unreadable, never absent, for a stored value that does not parse', async () => {
-		await writeUserStateDoc({ document: 'workflow-graph', value: {} });
+		await writeUserStateDoc({ document: 'queries:lake~acme', value: {} });
 		const [key] = store.keys();
 		store.set(key ?? '', '{not json');
 
-		expect((await readUserState('workflow-graph', readUserStateDoc)).status).toBe('unreadable');
+		expect((await readUserState('queries:lake~acme', readUserStateDoc)).status).toBe('unreadable');
 	});
 
 	it('answers unreadable when the browser refuses storage', async () => {

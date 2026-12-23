@@ -19,7 +19,8 @@ import { reading, versionsOf } from '#lib/api/reading.ts';
 import { graphExplorer } from '#lib/graph/graph-explorer.svelte.ts';
 import { explore } from '#lib/explore/explore.svelte.ts';
 import { plain } from '#lib/plain/plain.svelte.ts';
-import { queryConsole } from '#lib/query/query.svelte.ts';
+import { graphGate } from '#lib/explore/pane-capabilities.ts';
+import { consoles } from '#lib/query/query.svelte.ts';
 import { readDockLink, type DockLink } from './link.ts';
 import { applyLink } from './follow-link.ts';
 
@@ -38,8 +39,7 @@ export function openDataset(opened: OpenedDataset): number {
 	const hold = reading.set(opened.id, versionsOf(opened.facts));
 	const refreshed = reading.refreshed(opened.id);
 	explore.open(opened.id);
-	if (opened.facts !== null)
-		queryConsole.open(opened.facts, opened.view?.defaultSearchTable?.row_table ?? null);
+	if (opened.facts !== null) consoles.open(opened.facts, opened.view);
 	setActiveTable(opened.table);
 	if (opened.view !== null) setActiveView(opened.view);
 	else if (opened.facts !== null && !opened.facts.stamped)
@@ -64,7 +64,7 @@ export function plainLinkFor(params: Pick<URLSearchParams, 'get' | 'getAll' | 'h
 			: {
 					...link,
 					entity: null,
-					entityProblem: 'this dataset has no description, so it declares no knowledge graph',
+					entityProblem: graphGate(null),
 				};
 	// A table with no descriptor has no pictures on its map: a link asking for them says it was not used.
 	return read.thumbs

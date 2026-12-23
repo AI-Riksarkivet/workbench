@@ -241,7 +241,7 @@ def test_the_rows_a_selection_of_entities_is_mentioned_in_are_the_datasets_own_e
 
 def test_a_passage_no_row_says_is_said_to_be_missing(viewer: TestClient) -> None:
     stale = lake("wh$stale")
-    first = read_table(viewer.post("/api/graph/cypher", params={"dataset": stale}, json={"query": FIRST_MENTIONED})).column("id")[0].as_py()
+    first = read_table(viewer.post(f"/api/datasets/{stale}/query", json={"language": "cypher", "text": FIRST_MENTIONED})).column("id")[0].as_py()
     answer = read_table(viewer.post("/api/graph/rows", params={"dataset": stale}, json={"entity_ids": [first]}))
 
     passages = int(meta(answer, "passages"))

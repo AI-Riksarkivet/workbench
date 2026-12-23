@@ -5,6 +5,7 @@
  * for each, and may stop it.
  */
 import { checkDataset, type DatasetSchema, type IntegrityReport } from '#lib/api/datasets.api.ts';
+import { CANCELLED } from '#lib/api/read-log.svelte.ts';
 
 /** What a report was made of: the description whose columns it read. Its tables' versions are in the report. */
 const describedBy = (schema: DatasetSchema): string => JSON.stringify(schema.description);
@@ -54,7 +55,7 @@ class Checking {
 
 	/** Check the dataset `schema` is of, as the page reads it now; a run already under way is stopped. */
 	async run(schema: DatasetSchema): Promise<void> {
-		this.stop();
+		this.#running?.stop.abort();
 		const run = { dataset: schema.id, stop: new AbortController() };
 		this.#open = schema.id;
 		this.#running = run;
@@ -67,9 +68,9 @@ class Checking {
 		else this.#failure = { dataset: schema.id, detail: result.detail };
 	}
 
-	/** Stop the run under way: the viewer stops reading once nobody waits. */
+	/** Stop the run under way, as the person asks: the viewer stops reading once nobody waits. */
 	stop(): void {
-		this.#running?.stop.abort();
+		this.#running?.stop.abort(CANCELLED);
 		this.#running = null;
 	}
 }

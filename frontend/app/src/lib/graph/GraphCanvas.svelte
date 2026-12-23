@@ -12,16 +12,16 @@
 	 * allows with its place and the count said.
 	 */
 	import {
+		ArrowLeft,
 		ArrowRight,
 		Focus,
 		Maximize2,
 		Minimize2,
 		MousePointer2,
 		Move,
-		Redo2,
+		Network,
 		Route,
 		ScanSearch,
-		Undo2,
 	} from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import * as DropdownMenu from '@ui-kit/core/dropdown-menu';
@@ -29,6 +29,7 @@
 	import { counted } from '#lib/dock/panel-footer.ts';
 	import { failureText } from '#lib/failure.ts';
 	import GpuGraph from './gpu-graph.svelte';
+	import GraphHistory from './GraphHistory.svelte';
 	import Keycaps from '#lib/shell/keycaps.svelte';
 	import { pageActions } from '#lib/shell/page-actions.svelte.ts';
 	import { pressed, printed, shortcuts, type Shortcut } from '#lib/shell/shortcuts.svelte.ts';
@@ -41,6 +42,7 @@
 
 	let {
 		steps,
+		what = 'the graph',
 		typeOf,
 		icons = null,
 		relations,
@@ -53,10 +55,13 @@
 		selected,
 		onselect,
 		onaround,
+		onopen,
 		onrows,
 		legend,
 	}: {
 		steps: GraphSteps;
+		/** What it draws, which tells it from another graph on the page. */
+		what?: string;
 		/** What a node's type is called, empty for none. */
 		typeOf: (type: string) => string;
 		icons?: readonly TypeIconName[] | null;
@@ -74,6 +79,8 @@
 		onselect: (id: string) => void;
 		/** Draw a node's own neighbourhood in the graph's place, where the graph has such a read. */
 		onaround?: (id: string) => void;
+		/** Show a node in the Graph panel, for a graph drawn elsewhere. */
+		onopen?: (id: string) => void;
 		/** List the rows of several nodes, called `what`. */
 		onrows: (ids: readonly string[], what: string) => void;
 		/** What stands at the graph's foot, beside the zoom controls. */
@@ -85,6 +92,8 @@
 	const id = $props.id();
 	/** The most of what the relationships from one node to another say that their card holds; a node's detail lists more. */
 	const MOST_SAID = 3;
+	/** How wide the canvas is where the arrows beside its zoom have room for their words, CSS px. */
+	const WORDED = 640;
 	let gpu = $state<ReturnType<typeof GpuGraph> | null>(null);
 	let list = $state<HTMLElement | null>(null);
 	const ids = $derived(steps.shown.nodes.id);
@@ -171,11 +180,11 @@
 		// Held with the wheel, a modifier is the pointer's.
 		if (['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) return;
 		keyed = true;
-		// The redo's press is the undo's with Shift held, so it is asked first.
-		const step = pressed(event, GRAPH_KEYS.redo)
-			? () => steps.redo()
-			: pressed(event, GRAPH_KEYS.undo)
-				? () => steps.undo()
+		// The press forward is the one back with Shift held, so it is asked first.
+		const step = pressed(event, GRAPH_KEYS.forward)
+			? () => steps.forward()
+			: pressed(event, GRAPH_KEYS.back)
+				? () => steps.back()
 				: pressed(event, GRAPH_KEYS.cancel) && (steps.placing ?? steps.pathFrom) !== null
 					? () => steps.cancelPicking()
 					: null;
@@ -236,24 +245,24 @@
 		pageActions.offer(() => {
 			const node = selected !== null && steps.has(selected) ? selected : null;
 			const name = node === null ? 'the node selected' : steps.nameOf(node);
-			const unavailable = node === null ? 'no node of the graph is selected' : undefined;
+			const unavailable = node === null ? `no node of ${what} is selected` : undefined;
 			const act = (run: (node: string) => void) => (): void => {
 				if (node !== null) run(node);
 			};
 			return [
 				{
-					key: 'graph-expand',
+					key: `${id}-expand`,
 					title:
 						node !== null && expanded(node)
 							? `Take away the neighbours added around ${name}`
-							: `Add the neighbours of ${name} to the graph`,
+							: `Add the neighbours of ${name} to ${what}`,
 					icon: node !== null && expanded(node) ? Minimize2 : Maximize2,
 					shortcut: GRAPH_KEYS.expand,
 					unavailable,
 					run: act((node) => void steps.toggle(node)),
 				},
 				{
-					key: 'graph-paths',
+					key: `${id}-paths`,
 					title: `Find the paths from ${name} to another`,
 					icon: Route,
 					shortcut: GRAPH_KEYS.paths,
@@ -261,29 +270,29 @@
 					run: act((node) => steps.startPath(node)),
 				},
 				{
-					key: 'graph-narrow',
+					key: `${id}-narrow`,
 					title:
-						steps.only === null ? `Show ${name} and its neighbours alone` : 'Show all of the graph',
+						steps.only === null ? `Show ${name} and its neighbours alone` : `Show all of ${what}`,
 					icon: Focus,
 					shortcut: GRAPH_KEYS.narrow,
 					unavailable: steps.only === null ? unavailable : undefined,
 					run: () => steps.narrow(steps.only === null ? node : null),
 				},
 				{
-					key: 'graph-undo',
-					title: GRAPH_KEYS.undo.does,
-					icon: Undo2,
-					shortcut: GRAPH_KEYS.undo,
-					unavailable: steps.canUndo ? undefined : 'no step was made on it',
-					run: () => steps.undo(),
+					key: `${id}-back`,
+					title: `Go back a step on ${what}`,
+					icon: ArrowLeft,
+					shortcut: GRAPH_KEYS.back,
+					unavailable: steps.behind === null ? 'it stands as it was opened' : undefined,
+					run: () => steps.back(),
 				},
 				{
-					key: 'graph-redo',
-					title: `Redo a step on the graph`,
-					icon: Redo2,
-					shortcut: GRAPH_KEYS.redo,
-					unavailable: steps.canRedo ? undefined : 'no step was undone',
-					run: () => steps.redo(),
+					key: `${id}-forward`,
+					title: `Go forward a step on ${what}`,
+					icon: ArrowRight,
+					shortcut: GRAPH_KEYS.forward,
+					unavailable: steps.ahead === null ? 'it stands at its last step' : undefined,
+					run: () => steps.forward(),
 				},
 			];
 		}),
@@ -300,6 +309,11 @@
 
 {#snippet note(words: string)}
 	<span class="min-w-0">{words}</span>
+{/snippet}
+
+{#snippet foot()}
+	<div class="min-w-0 flex-1">{@render legend?.()}</div>
+	<GraphHistory {steps} worded={width >= WORDED} onspent={takeFocus} />
 {/snippet}
 
 {#snippet reading(edge: number)}
@@ -341,7 +355,7 @@
 			role="listbox"
 			data-in-page
 			tabindex="0"
-			aria-label="Nodes of the graph"
+			aria-label="Nodes of {what}"
 			aria-describedby="{id}-keys"
 			aria-activedescendant={cursor === null ? undefined : `${id}-${cursor}`}
 			{onkeydown}
@@ -406,6 +420,7 @@
 			}}
 			onfit={() => void steps.fitAsked()}
 			{reading}
+			{foot}
 		/>
 	</div>
 	<p id="{id}-keys" class="sr-only">{keysSaid}</p>
@@ -475,12 +490,6 @@
 			</div>
 		{/if}
 	</div>
-	{#if legend}
-		<!-- Clear of the zoom controls in the other corner. -->
-		<div class="pointer-events-none absolute right-50 bottom-2 left-2 z-10">
-			{@render legend()}
-		</div>
-	{/if}
 </div>
 
 <DropdownMenu.Root open={menu !== null} onOpenChange={(open) => !open && (menu = null)}>
@@ -519,6 +528,11 @@
 			{#if onaround}
 				<DropdownMenu.Item class="text-xs" onSelect={() => onaround(node)}>
 					<ScanSearch /> Draw the graph around it
+				</DropdownMenu.Item>
+			{/if}
+			{#if onopen}
+				<DropdownMenu.Item class="text-xs" onSelect={() => onopen(node)}>
+					<Network /> Open in the Graph panel
 				</DropdownMenu.Item>
 			{/if}
 		{/if}
