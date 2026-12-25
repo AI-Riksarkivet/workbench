@@ -40,6 +40,9 @@ import psycopg
 from psycopg.rows import TupleRow
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, model_validator
 
+from workbench import signals
+from workbench.governed.pooled import TracedAsyncCursor, TracedCursor
+
 
 log = logging.getLogger(__name__)
 
@@ -272,7 +275,8 @@ class IssuedLogins:
             if held is not None and self._clock() < held.usable_until:
                 return held
             read_at = self._clock()
-            answer = self._store.read(self._path)
+            with signals.polled(signals.Poll.DATABASE_LOGIN):
+                answer = self._store.read(self._path)
             try:
                 creds = _Creds.model_validate(answer.data)
             except ValidationError as exc:
@@ -351,10 +355,14 @@ class PoolLogin(BaseModel):
 class PoolLogins:
     """The credential a pool's NEW connection takes, made at that moment (`ConnectionPool(kwargs=...)`)."""
 
-    def __init__(self, login: PoolLogin, *, clock: Callable[[], float] = time.monotonic) -> None:
-        """Raises:
-        OSError: the store's CA file cannot be read."""
+    def __init__(self, login: PoolLogin, *, pool: str, clock: Callable[[], float] = time.monotonic) -> None:
+        """``pool`` is the pool's name, as its connections' spans say it.
+
+        Raises:
+            OSError: the store's CA file cannot be read.
+        """
         self._login = login
+        self._pool = pool
         self._clock = clock
         self._issued = (
             None
@@ -413,6 +421,7 @@ class PoolLogins:
         class LoginConnection(psycopg.Connection[TupleRow]):
             #: When the store drops the login this connection was made with; ``None`` for a loopback user's.
             login_ends: float | None = None
+            pool_name: str = logins._pool
 
             @classmethod
             def connect(cls, conninfo: str = "", **kwargs: Any) -> Self:
@@ -422,6 +431,7 @@ class PoolLogins:
                     logins.forget(kwargs.get("user"))
                     raise
                 conn.login_ends = logins._login_ends(kwargs.get("user"))
+                conn.cursor_factory = TracedCursor
                 return conn
 
         return LoginConnection
@@ -433,6 +443,7 @@ class PoolLogins:
         class LoginConnection(psycopg.AsyncConnection[TupleRow]):
             #: When the store drops the login this connection was made with; ``None`` for a loopback user's.
             login_ends: float | None = None
+            pool_name: str = logins._pool
 
             @classmethod
             async def connect(cls, conninfo: str = "", **kwargs: Any) -> Self:
@@ -442,6 +453,7 @@ class PoolLogins:
                     logins.forget(kwargs.get("user"))
                     raise
                 conn.login_ends = logins._login_ends(kwargs.get("user"))
+                conn.cursor_factory = TracedAsyncCursor
                 return conn
 
         return LoginConnection

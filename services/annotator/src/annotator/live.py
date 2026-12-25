@@ -45,6 +45,7 @@ from pydantic import ValidationError as PydanticValidationError
 from annotator.projects.models import Task
 from annotator.state.store import LISTEN_SECONDS, AnnotatorStore
 from workbench.exceptions import DomainError, ServiceUnavailableError
+from workbench.signals import Bound, outside_any_trace
 
 
 logger = logging.getLogger(__name__)
@@ -95,6 +96,7 @@ class TooManyStreams(DomainError):
 
     status_code = HTTPStatus.TOO_MANY_REQUESTS
     title = "Too Many Requests"
+    bound = Bound.LIVE_STREAMS_PER_PERSON
 
 
 class Subscriber:
@@ -222,7 +224,7 @@ class LiveHub:
             raise ServiceUnavailableError("live updates are unavailable: the annotator is not hearing its database's changes", headers=RETRY_AFTER)
         everyone = [s for held in self._subscribers.values() for s in held]
         if len(everyone) >= self._streams:
-            raise ServiceUnavailableError(f"this replica already holds its {self._streams} live streams", headers=RETRY_AFTER)
+            raise ServiceUnavailableError(f"this replica already holds its {self._streams} live streams", headers=RETRY_AFTER, bound=Bound.LIVE_STREAMS)
         if sum(1 for s in everyone if s.subject == subject) >= self._per_person:
             raise TooManyStreams(f"you already hold {self._per_person} live streams: close a tab of the workbench", headers=RETRY_AFTER)
         subscriber = Subscriber(project_id, subject, self._backlog)
@@ -230,7 +232,10 @@ class LiveHub:
         if project_id not in self._readers:
             waiting: asyncio.Queue[Announcement] = asyncio.Queue(ANNOUNCEMENTS_WAITING)
             self._waiting[project_id] = waiting
-            self._readers[project_id] = asyncio.create_task(self._read(project_id, waiting), name=f"annotator-live-read-{project_id}")
+            # It reads for every stream of the project for as long as one is open, so its reads are no part of the request
+            # that opened the first.
+            with outside_any_trace():
+                self._readers[project_id] = asyncio.create_task(self._read(project_id, waiting), name=f"annotator-live-read-{project_id}")
         return subscriber
 
     def unsubscribe(self, subscriber: Subscriber) -> None:

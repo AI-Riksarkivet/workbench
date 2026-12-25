@@ -1,0 +1,35 @@
+{{- /* What a platform's evaluator and its dashboard server load of the workbench, each only when asked for (`monitoring`).
+The files are read, never templated: a rule's own braces are its evaluator's. */ -}}
+{{- $m := .Values.monitoring -}}
+{{- if and (or $m.alerts.enabled $m.dashboard.enabled) (not .Values.otel.enabled) }}{{ fail "monitoring: the alert rules and the dashboard read the telemetry otel.enabled sends, and it is off" }}{{ end -}}
+{{- if $m.alerts.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-alert-rules
+  labels:
+    app.kubernetes.io/name: workbench
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    {{- with $m.alerts.labels }}{{- toYaml . | nindent 4 }}{{- end }}
+data:
+  workbench-rules.yml: |
+    {{- .Files.Get "files/alerts/rules.yml" | nindent 4 }}
+{{- end }}
+{{- if $m.dashboard.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-dashboard
+  labels:
+    app.kubernetes.io/name: workbench
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    {{- with $m.dashboard.labels }}{{- toYaml . | nindent 4 }}{{- end }}
+data:
+  # A dashboard is taken in only where its project is there (`metadata.project`), so the project comes with it.
+  project.json: |
+    { "kind": "Project", "metadata": { "name": "workbench" }, "spec": { "display": { "name": "Workbench" } } }
+  workbench.json: |
+    {{- .Files.Get "files/dashboards/workbench.json" | nindent 4 }}
+{{- end }}

@@ -14,6 +14,7 @@ teardown), since the SDK's providers, the library instrumentations and the root 
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from collections.abc import Iterable, Mapping
@@ -23,15 +24,20 @@ from typing import TYPE_CHECKING, Any, Final, override
 
 import requests
 from fastapi import FastAPI
+from opentelemetry.context import Context
 from opentelemetry.sdk._logs import LoggerProvider, LogRecordProcessor
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import MetricReader, PeriodicExportingMetricReader
-from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
+from opentelemetry.sdk.trace import ReadableSpan, SpanProcessor, TracerProvider
+from opentelemetry.sdk.trace import Span as SdkSpan
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.trace import Status
 from pydantic import BaseModel, ConfigDict
 from requests.auth import AuthBase
+from starlette.types import ASGIApp, Receive, Scope, Send
 
+from workbench import signals
 from workbench.config import Settings
 
 
@@ -42,6 +48,12 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+#: The HTTP instrumentations follow the stable HTTP conventions: durations in seconds under
+#: `http.server.request.duration` and `http.client.request.duration`, labelled by route, method and status and never by
+#: the address a request came to (each pod's own under a kubelet's or a Service's call: the older convention's
+#: `http.server_name`). Set here and not by a deployment, since the views below, the alert rules and the dashboard name
+#: these metrics; the instrumentation reads it once in a process, at the first library it instruments.
+os.environ["OTEL_SEMCONV_STABILITY_OPT_IN"] = "http"
 
 #: Headers the request hook may copy onto a span, and nothing else.
 #:
@@ -89,19 +101,88 @@ def server_request_hook(span: Span | None, scope: Mapping[str, Any]) -> None:
             span.set_attribute(attribute, raw_value.decode("latin-1"))
 
 
-#: The span attributes the HTTP server instrumentation fills from the request's URL, in either semantic convention.
+#: The span attributes an HTTP instrumentation fills from a URL, in either semantic convention.
 _URL_ATTRIBUTES: Final = ("http.target", "http.url", "url.path", "url.query", "url.full")
 
 
-#: Explicit bucket boundaries (milliseconds) for the HTTP duration histograms.
+class _NoText(SpanProcessor):
+    """Hands an app's spans on to its sink without what the instrumentation libraries write in them of a request's own
+    text, whichever library.
+
+    The URL a client library puts on its span as it starts: a path names an object of a store, a login's role or a
+    table, and a query what was asked. The address called stands beside it (`server.address`, `server.port`). And what
+    an exception says, which the SDK records on the span it left as an event with its message and traceback and as the
+    status's description: Lance's name a store's location, a refused call's the URL. The error's class stands
+    (`error.type`), and the log record written where it was handled carries the rest under the same trace.
+    """
+
+    def __init__(self, sink: SpanProcessor) -> None:
+        self._sink = sink
+
+    @override
+    def on_start(self, span: SdkSpan, parent_context: Context | None = None) -> None:
+        present = span.attributes or {}
+        for key in _URL_ATTRIBUTES:
+            if present.get(key):
+                span.set_attribute(key, "")
+        self._sink.on_start(span, parent_context)
+
+    @override
+    def on_end(self, span: ReadableSpan) -> None:
+        if span.events or span.status.description:
+            span = ReadableSpan(
+                name=span.name,
+                context=span.context,
+                parent=span.parent,
+                resource=span.resource,
+                attributes=span.attributes,
+                links=span.links,
+                kind=span.kind,
+                status=Status(span.status.status_code),
+                start_time=span.start_time,
+                end_time=span.end_time,
+                instrumentation_scope=span.instrumentation_scope,
+            )
+        self._sink.on_end(span)
+
+    @override
+    def shutdown(self) -> None:
+        self._sink.shutdown()
+
+    @override
+    def force_flush(self, timeout_millis: int = 30000) -> bool:
+        return self._sink.force_flush(timeout_millis)
+
+
+#: The doors a kubelet and the app's status badge ask every few seconds, by their exact paths: none is traced or
+#: measured, nor is any call made to answer one, which would be a span with no parent.
+UNTRACED_DOORS: Final = frozenset({"/livez", "/readyz", "/api/health"})
+
+
+class _SilentDoors:
+    """Answers :data:`UNTRACED_DOORS` with the instrumentation libraries silent (`workbench.signals.silent`)."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["path"] in UNTRACED_DOORS:
+            with signals.silent():
+                await self.app(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
+#: Explicit bucket boundaries (seconds) for the HTTP server's duration histogram.
 #:
-#: OTel's default explicit boundaries stop at 10,000 ms, and `histogram_quantile` answers at most the highest FINITE
-#: bucket's upper bound, so a latency alert above 10 s could never fire on a request that takes longer. These keep the
-#: default's sub-100 ms resolution, which the fast doors are judged by, and extend the tail to 300 s for the slow ones
-#: (a derived view's build, a publish's step).
-HTTP_DURATION_BUCKETS_MS: Final[tuple[float, ...]] = (
-    5, 10, 25, 50, 75, 100, 250, 500, 750, 1_000, 2_500, 5_000, 7_500, 10_000,
-    15_000, 30_000, 60_000, 120_000, 300_000,
+#: The convention's own boundaries stop at 10 s, and `histogram_quantile` answers at most the highest FINITE bucket's
+#: upper bound, so a latency alert above 10 s could never fire on a request that takes longer. These keep its
+#: resolution under 100 ms, which the fast doors are judged by, and extend the tail to 300 s for the slow ones (a derived
+#: view's build, a publish's step). The client libraries' own instruments keep the convention's: each library makes one
+#: of the same name, and the SDK reports two of them under views as conflicting identities.
+HTTP_DURATION_BUCKETS_S: Final[tuple[float, ...]] = (
+    0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10,
+    15, 30, 60, 120, 300,
 )  # fmt: skip
 
 
@@ -211,10 +292,12 @@ class Telemetry(BaseModel):
     handler: logging.Handler
     reports: logging.Filter
     instrumented: list[Any]
+    own: signals.Installed
 
     def close(self) -> None:
         """Remove the root logger's handler, undo the library instrumentations this app made, and shut the providers
         down, which sends what they still hold. Suppressed per step: a teardown that raises hides what comes after it."""
+        signals.uninstall(self.own)
         logging.getLogger().removeHandler(self.handler)
         for instrumentor in reversed(self.instrumented):
             with suppress(Exception):
@@ -279,12 +362,15 @@ def setup_otel(app: FastAPI, service_name: str, settings: Settings, sinks: Telem
     # `shutdown_on_exit=False` on all three: the app's lifespan shuts them down within its bound
     # (`Telemetry.close_within`), and a shutdown the SDK registered at exit would wait on the gateway again, unbounded.
     tracer_provider = TracerProvider(resource=resource, shutdown_on_exit=False)
-    tracer_provider.add_span_processor(sinks.spans)
-    # THE VIEW IS WHAT MAKES A SLOW-REQUEST ALERT REACHABLE. Registered for the server and client duration instruments
-    # by name rather than by a wildcard, so a future instrument does not silently inherit a tail sized for a sweep.
+    tracer_provider.add_span_processor(_NoText(sinks.spans))
+    # THE VIEW IS WHAT MAKES A SLOW-REQUEST ALERT REACHABLE. By the instrument's name rather than by a wildcard, so a
+    # future instrument does not silently inherit a tail sized for a sweep.
     views = [
-        View(instrument_type=Histogram, instrument_name=name, aggregation=ExplicitBucketHistogramAggregation(HTTP_DURATION_BUCKETS_MS))
-        for name in ("http.server.duration", "http.client.duration")
+        View(
+            instrument_type=Histogram,
+            instrument_name="http.server.request.duration",
+            aggregation=ExplicitBucketHistogramAggregation(HTTP_DURATION_BUCKETS_S),
+        )
     ]
     meter_provider = MeterProvider(resource=resource, metric_readers=[sinks.metrics], views=views, shutdown_on_exit=False)
     logger_provider = LoggerProvider(resource=resource, shutdown_on_exit=False)
@@ -303,6 +389,7 @@ def setup_otel(app: FastAPI, service_name: str, settings: Settings, sinks: Telem
     for name in _EXPORT_LOGGERS:
         logging.getLogger(name).addFilter(reports)
 
+    app.add_middleware(_SilentDoors)
     # One span per request: the instrumentation would otherwise add a span for every ASGI `receive` and `send`, and a
     # streamed 206 a video is sought through is sent in as many chunks as it holds.
     FastAPIInstrumentor.instrument_app(
@@ -311,6 +398,7 @@ def setup_otel(app: FastAPI, service_name: str, settings: Settings, sinks: Telem
         meter_provider=meter_provider,
         server_request_hook=server_request_hook,
         exclude_spans=["receive", "send"],
+        excluded_urls=",".join(f"^[a-z]+://[^/]+{door}$" for door in sorted(UNTRACED_DOORS)),
     )
     done: list[Any] = []
     # `inject_trace_context`, never `set_logging_format`: the latter calls `logging.basicConfig`, which does nothing beside
@@ -336,6 +424,14 @@ def setup_otel(app: FastAPI, service_name: str, settings: Settings, sinks: Telem
         from opentelemetry.instrumentation.urllib3 import URLLib3Instrumentor
 
         _instrument(URLLib3Instrumentor(), done, tracer_provider=tracer_provider, meter_provider=meter_provider)
+    own = signals.Installed(tracer_provider.get_tracer(signals.SCOPE), meter_provider.get_meter(signals.SCOPE), meter_provider)
+    signals.install(own)
     return Telemetry(
-        tracer_provider=tracer_provider, meter_provider=meter_provider, logger_provider=logger_provider, handler=handler, reports=reports, instrumented=done
+        tracer_provider=tracer_provider,
+        meter_provider=meter_provider,
+        logger_provider=logger_provider,
+        handler=handler,
+        reports=reports,
+        instrumented=done,
+        own=own,
     )

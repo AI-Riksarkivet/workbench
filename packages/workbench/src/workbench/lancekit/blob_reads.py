@@ -42,7 +42,7 @@ from pydantic import BaseModel, ConfigDict
 from workbench.exceptions import DomainError, NotFoundError
 from workbench.lancekit.blobs import EXTERNAL
 from workbench.lancekit.confined import OutsideDeclaredMedia, split_location, under
-from workbench.lancekit.read_summary import scan_as_held, unmeasured
+from workbench.lancekit.read_summary import read_apart, scan_as_held
 from workbench.lancekit.walk import Escapes, Missing, Unreadable, open_file_beneath
 from workbench.sources import media_locations, require_bases_declared
 
@@ -291,11 +291,16 @@ def _rewritten(place: _Place, rewrites: list[MediaRewrite]) -> _Place | None:
 def _taken(ds: lance.LanceDataset, column: str, row: int, place: _Place | None, *, probe: bool) -> BlobFile | None:
     """Lance's handle on the cell. For an external object at ``place``, Lance's "not there" is :class:`MediaFileMissing`,
     and ``probe`` reads its first byte first, since a take whose descriptor records the length reads nothing."""
-    try:
-        unmeasured()  # A blob is read in ranges, by its reader.
+
+    def taken() -> BlobFile | None:
         blob = ds.take_blobs(column, ids=[row])[0]
         if blob is not None and probe:
             blob.read_range(0, 1)
+        return blob
+
+    try:
+        # The open alone: its reader reads it in ranges afterwards.
+        blob = read_apart("blob", ds, taken)
     except (ValueError, OSError) as exc:
         if place is not None and str(exc).startswith(_LANCE_NOT_FOUND):
             raise place.missing() from exc

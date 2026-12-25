@@ -80,9 +80,14 @@ def test_each_catalog_call_carries_the_trace_context_it_was_made_in(monkeypatch:
     for span in spans:
         with trace.use_span(NonRecordingSpan(span)):
             handle.has_table("chunks")
+            # lancedb describes the table it opens a second time, from a thread of its own.
+            handle.release_lancedb()
+            handle.pinned("chunks")
 
     catalog.close()
-    assert [traceparent.split("-")[1] for _op, _bearer, traceparent in catalog.calls if traceparent] == [f"{0xA1:032x}", f"{0xB2:032x}"]
+    asked = [(operation, traceparent and int(traceparent.split("-")[1], 16)) for operation, _bearer, traceparent in catalog.calls]
+    assert [trace_id for _operation, trace_id in asked] == [0xA1] * (len(asked) // 2) + [0xB2] * (len(asked) // 2), asked
+    assert len(asked) >= 6
 
 
 @pytest.fixture

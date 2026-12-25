@@ -27,8 +27,9 @@ manifest read by an open is not a scan's and is in no count.
 
 WHAT IT NAMES. Only the caller's own read: tables this request opened as them, the columns and words of what they asked.
 A kept answer says what reading it cost, never who it was read for. No location, no credential, no other dataset. A
-refused or failed request carries none: its problem says why. It is written on the answer and nowhere else: neither
-logged, nor kept, nor exported.
+refused or failed request carries none: its problem says why. It is written on the answer, and neither logged nor kept.
+Where the request is traced, each read is a span too, which holds the table, its version, the rows, the bytes and never
+what was asked or which columns; the request's own span names the bounds met.
 """
 
 from __future__ import annotations
@@ -37,16 +38,20 @@ import json
 import re
 import threading
 import time
-from collections.abc import Generator, Iterable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 import lance
+import lancedb
 import pyarrow as pa
+from opentelemetry import trace
+from opentelemetry.trace import Span
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from workbench import signals
 from workbench.exceptions import scope_route_template
 from workbench.lancekit.blobs import blobs_sized
 
@@ -67,6 +72,19 @@ MAX_TABLES: Final = 8
 MAX_COLUMNS: Final = 16
 MAX_NAME_CHARS: Final = 160
 MAX_ASKED_CHARS: Final = 240
+
+#: What the span of a read says (`workbench.signals`): the summary's facts alone, never what was asked.
+TABLE: Final = "workbench.table"
+VERSION: Final = "workbench.table.version"
+_ROWS: Final = "workbench.read.rows"
+_BYTES: Final = "workbench.read.bytes"
+_CUT: Final = "workbench.read.cut"
+_KEPT: Final = "workbench.read.kept"
+#: The attribute of an open that holds what its table is called (:func:`called`).
+_CALLED: Final = "_workbench_table"
+
+#: The reads Lance counts no bytes for (:func:`read_apart`).
+type Read = Literal["take", "blob", "search", "query", "zones", "versions"]
 
 #: A column as pylance's SQL names it, in backticks.
 _QUOTED: Final = re.compile(r"`([^`]+)`")
@@ -266,6 +284,50 @@ class _Record:
 _current: ContextVar[_Record | None] = ContextVar("read_record", default=None)
 
 
+def called(held: object, table: str) -> None:
+    """``held``, an open of a table (a Lance dataset or a lancedb table), is of ``table``, its qualified name: what the
+    spans of its reads say, since an open knows its location alone and a location is said nowhere."""
+    vars(held)[_CALLED] = table
+
+
+def _said_of(source: object) -> dict[str, str | int]:
+    """What a span says of the table ``source`` is an open of, or a fragment of one: its name and version. Nothing where
+    they cannot be read (a fragment's dataset is an attribute pylance does not publish): the read is made all the same."""
+    said: dict[str, str | int] = {}
+
+    def say(_installed: signals.Installed) -> None:
+        held = source._ds if isinstance(source, lance.LanceFragment) else source
+        if isinstance(name := getattr(held, _CALLED, None), str):
+            said[TABLE] = name
+        if isinstance(held, lance.LanceDataset | lancedb.table.Table):
+            said[VERSION] = int(held.version)
+
+    if signals.traced():
+        signals.record(say)
+    return said
+
+
+def _say_read(span: Span, rows: int, stats: list[lance.lance.ScanStatistics]) -> None:
+    span.set_attribute(_ROWS, rows)
+    if (read := _bytes_of(stats)) is not None:
+        span.set_attribute(_BYTES, read)
+
+
+@contextmanager
+def opening(table: str) -> Generator[Callable[[lance.LanceDataset], lance.LanceDataset]]:
+    """An open of ``table``, its qualified name, as a span; what is opened is told to the function it gives, which
+    answers it."""
+    with signals.step("lance.open", {TABLE: table}) as span:
+
+        def got(ds: lance.LanceDataset) -> lance.LanceDataset:
+            called(ds, table)
+            if span.is_recording():
+                span.set_attribute(VERSION, int(ds.version))
+            return ds
+
+        yield got
+
+
 def opened(table: str, version: int) -> None:
     """The request opened ``table`` (its qualified name) as its caller, at ``version``; the last version opened stands."""
     if (record := _current.get()) is not None:
@@ -303,14 +365,16 @@ def unmeasured() -> None:
         record.add_bytes(None)
 
 
-def _measured(record: _Record, stats: list[lance.lance.ScanStatistics]) -> None:
-    """Add what a scan read, or that it is not known: its statistics never came, or it loaded an index, whose own bytes
+def _bytes_of(stats: list[lance.lance.ScanStatistics]) -> int | None:
+    """What a scan read, ``None`` where it is not known: its statistics never came, or it loaded an index, whose own bytes
     they leave out."""
-    for found in stats:
-        loaded = found.indices_loaded or found.parts_loaded or found.all_counts.get("index_cache_misses", 0)
-        record.add_bytes(None if loaded else found.bytes_read)
-    if not stats:
-        record.add_bytes(None)
+    if not stats or any(found.indices_loaded or found.parts_loaded or found.all_counts.get("index_cache_misses", 0) for found in stats):
+        return None
+    return sum(found.bytes_read for found in stats)
+
+
+def _measured(record: _Record, stats: list[lance.lance.ScanStatistics]) -> None:
+    record.add_bytes(_bytes_of(stats))
 
 
 def _names(columns: object) -> list[str]:
@@ -332,28 +396,52 @@ def scan_as_held(source: lance.LanceDataset | lance.LanceFragment, **options: An
     """:func:`scan` with each blob as the table holds it, which says where its bytes are kept: for what opens them
     (`workbench.lancekit.blob_reads`), and never for an answer."""
     record = _current.get()
-    if record is None:
+    if record is None and not signals.traced():
         return source.scanner(**options).to_table()
     stats: list[lance.lance.ScanStatistics] = []
-    table = source.scanner(scan_stats_callback=stats.append, **options).to_table()
-    _measured(record, stats)
-    record.add_columns(_names(options.get("columns")) or (table.column_names if options.get("columns") is None else ()))
+    with signals.step("lance.scan", _said_of(source)) as span:
+        table = source.scanner(scan_stats_callback=stats.append, **options).to_table()
+        _say_read(span, table.num_rows, stats)
+    if record is not None:
+        _measured(record, stats)
+        record.add_columns(_names(options.get("columns")) or (table.column_names if options.get("columns") is None else ()))
     return table
 
 
 def scan_batches(source: lance.LanceDataset, **options: Any) -> Iterator[pa.RecordBatch]:
     """:func:`scan` a batch at a time, for a caller that may stop before the end: a scan stopped so reports nothing
-    (measured on pylance 15.0.0), and what it read is not known."""
+    (measured on pylance 15.0.0), and what it read is not known. Its span lasts as long as its caller takes the
+    batches."""
     record = _current.get()
-    if record is None:
+    if record is None and not signals.traced():
         yield from map(blobs_sized, source.scanner(**options).to_batches())
         return
     stats: list[lance.lance.ScanStatistics] = []
+    rows = 0
+    span = signals.open_step("lance.scan", _said_of(source))
     try:
-        yield from map(blobs_sized, source.scanner(scan_stats_callback=stats.append, **options).to_batches())
+        for batch in source.scanner(scan_stats_callback=stats.append, **options).to_batches():
+            rows += batch.num_rows
+            yield blobs_sized(batch)
+    except Exception as exc:
+        signals.failed(span, exc)
+        raise
     finally:
-        _measured(record, stats)
-        record.add_columns(_names(options.get("columns")))
+        _say_read(span, rows, stats)
+        span.end()
+        if record is not None:
+            _measured(record, stats)
+            record.add_columns(_names(options.get("columns")))
+
+
+def read_apart[T](how: Read, source: object, read: Callable[[], T]) -> T:
+    """What ``read`` answers, a read of ``source`` (a dataset or a lancedb table) that Lance counts no bytes for."""
+    unmeasured()
+    with signals.step(f"lance.{how}", _said_of(source)) as span:
+        found = read()
+        if isinstance(found, pa.Table):
+            span.set_attribute(_ROWS, found.num_rows)
+        return found
 
 
 @contextmanager
@@ -379,6 +467,17 @@ def reused(facts: Facts) -> None:
         record.add_kept(facts)
 
 
+def _say_answered(summary: ReadSummary) -> None:
+    """The request's own span says which bounds cut its reads, by name (a value can count what a person holds), and that
+    it was answered from what the pod keeps, which is why no read is under it."""
+    span = trace.get_current_span()
+    if span.is_recording():
+        if summary.cut:
+            span.set_attribute(_CUT, [cut.bound for cut in summary.cut])
+        if summary.kept is not None:
+            span.set_attribute(_KEPT, True)
+
+
 class ReadSummaryMiddleware:
     """Keeps a record of what each request read and writes it on its answer (the module's note). Pure ASGI: it touches
     the response's start message alone, so a streamed body streams on."""
@@ -400,6 +499,7 @@ class ReadSummaryMiddleware:
                     said = (READ_UNCHANGED_HEADER.encode(), str(record.ms()).encode())
                 elif 200 <= status < 300 and (summary := record.summary(scope_route_template(scope))) is not None:
                     said = (READ_SUMMARY_HEADER.encode(), header_value(summary))
+                    _say_answered(summary)
                 if said is not None:
                     message = {**message, "headers": [*(message.get("headers") or []), said]}
             await send(message)
@@ -426,12 +526,16 @@ __all__ = [
     "asked",
     "building",
     "built",
+    "called",
     "columns_read",
     "cut",
     "header_value",
     "opened",
+    "opening",
+    "read_apart",
     "reused",
     "scan",
+    "scan_as_held",
     "scan_batches",
     "unmeasured",
 ]

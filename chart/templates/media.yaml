@@ -147,7 +147,7 @@ spec:
             - { name: VIEWER_DERIVE_TOKEN_FILE, value: /var/run/secrets/workbench/derive/token }
             {{- end }}
             {{- end }}
-            {{- include "workbench.otelEnv" (list $ $service) | nindent 12 }}
+            {{- include "workbench.otelEnv" (list $ $service $m.image.tag) | nindent 12 }}
             {{- with $.Values.state.descriptorReader }}
             {{- if .role }}
             # The descriptors people set, read from the annotator's database on a login the secret store issues, a

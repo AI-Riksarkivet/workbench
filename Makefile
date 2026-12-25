@@ -68,6 +68,10 @@ postgres: $(POSTGRES_DIR)/bin/postgres
 fga-test:
 	$(DAGGER) call fga-test
 
+# The chart's alert rules under the pinned promtool: valid, and each firing and quiet (tests/alerts/rules_test.yml).
+alert-rules-check:
+	$(DAGGER) call alert-rules
+
 # Regenerate model.json from model.fga with the pinned CLI, after editing the model.
 fga-model:
 	cd /tmp && $(DAGGER) core container from --address=$(FGA_CLI_IMAGE) with-directory --path=/auth --source=$(CURDIR)/$(AUTH_MODEL) \

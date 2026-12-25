@@ -21,6 +21,7 @@ import psycopg
 from psycopg_pool import ConnectionPool, PoolTimeout
 from pydantic import BaseModel
 
+from workbench.governed.pooled import transaction, watched
 from workbench.governed.secret_store import CONNECTION_LIFETIME_SECONDS, PoolLogin, PoolLogins
 
 
@@ -83,17 +84,20 @@ class PostgresProofs:
     def __init__(self, records: ProofRecords, *, window_seconds: int, clock: Callable[[], float] = time.monotonic) -> None:
         """Raises:
         OSError: the secret store's CA file cannot be read."""
-        logins = PoolLogins(records.login)
-        self._pool = ConnectionPool(
-            kwargs=lambda: records.kwargs(logins),
-            min_size=0,
-            max_size=POOL_SIZE,
-            open=False,
-            timeout=CONNECT_TIMEOUT_S,
-            connection_class=logins.connection_class(),
-            check=logins.check_login,
-            max_lifetime=CONNECTION_LIFETIME_SECONDS,
-            name=f"proofs-{records.application_name}",
+        name = f"proofs-{records.application_name}"
+        logins = PoolLogins(records.login, pool=name)
+        self._pool = watched(
+            ConnectionPool(
+                kwargs=lambda: records.kwargs(logins),
+                min_size=0,
+                max_size=POOL_SIZE,
+                open=False,
+                timeout=CONNECT_TIMEOUT_S,
+                connection_class=logins.connection_class(),
+                check=logins.check_login,
+                max_lifetime=CONNECTION_LIFETIME_SECONDS,
+                name=name,
+            )
         )
         # A proof is good while its `iat` is within the window either side of now, so one first used now is replayable
         # until twice the window from now at most.
@@ -129,7 +133,7 @@ class PostgresProofs:
             raise ProofRecordsUnavailable(f"the DPoP proofs' database did not record the proof: {' '.join(str(exc).split())}") from exc
 
     def _record(self, person: str, jti: str, *, sweep: bool) -> bool:
-        with self._pool.connection() as conn:
+        with transaction(self._pool) as conn:
             recorded = conn.execute(_RECORD, (person, jti, self._kept)).rowcount == 1
             if sweep:
                 conn.execute(_SWEEP)

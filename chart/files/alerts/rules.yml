@@ -1,0 +1,128 @@
+# The workbench's alert rules, for a platform's evaluator to load (`monitoring.alerts`, docs/DEPLOY.md § Alerts and the
+# dashboard). `make alert-rules-check` tests each, firing and quiet, on synthetic series (tests/alerts/rules_test.yml).
+#
+# Each is about something a person must act on. The names are those a Prometheus-compatible store holds after the OTLP
+# translation: dots become underscores, a unit and `_total` are appended
+# (tests/deploy/test_the_alert_rules_name_what_the_services_export.py reads them from an export).
+#
+# Every counter of the workbench's own is reported from 0 by every pod, each label's values being a closed set
+# (`workbench.signals.Counted`), so the first event of a series is an increase and no rule needs an arm for a series that is
+# new. An HTTP status is no such label: a rule over it reads a ratio, which is empty until there is something to divide.
+groups:
+  - name: workbench
+    rules:
+      # 503 is left out: it is how a service refuses for load or says a dependency is away, which the rules below tell
+      # apart. At least five of them, so that one failure in a quiet hour wakes nobody.
+      - alert: WorkbenchServerErrors
+        expr: >-
+          sum by (service_name) (rate(http_server_request_duration_seconds_count{service_name=~"viewer|search|annotator",http_response_status_code=~"500|502|504"}[10m]))
+          / sum by (service_name) (rate(http_server_request_duration_seconds_count{service_name=~"viewer|search|annotator"}[10m]))
+          > 0.02
+          and sum by (service_name) (increase(http_server_request_duration_seconds_count{service_name=~"viewer|search|annotator",http_response_status_code=~"500|502|504"}[10m]))
+          > 4.5
+        for: 10m
+        labels:
+          severity: critical
+          service: workbench
+        annotations:
+          summary: "{{ $labels.service_name }} fails more than 2% of its requests"
+          description: >-
+            {{ $labels.service_name }} has answered {{ $value | humanizePercentage }} of its requests 500, 502 or 504 for 10
+            minutes. Its log holds a line with the route and the traceback for each, under the trace id the answer's
+            `instance` names; that trace says which statement, table or service it was in.
+
+      # A live stream lasts minutes by design, and the door that streams a film is held open for as long as it plays, so
+      # both are left out.
+      - alert: WorkbenchSlow
+        expr: >-
+          histogram_quantile(0.95, sum by (service_name, le) (rate(http_server_request_duration_seconds_bucket{service_name=~"viewer|search|annotator",http_route!~".*/live|/api/signed-media/.+"}[10m])))
+          > 5
+        for: 15m
+        labels:
+          severity: warning
+          service: workbench
+        annotations:
+          summary: "One in twenty requests to {{ $labels.service_name }} takes more than 5 s"
+          description: >-
+            The p95 of {{ $labels.service_name }} has been {{ $value | humanizeDuration }} for 15 minutes. Open a slow
+            trace: a request's time is under the spans of the database, the tables read and the services asked. The
+            dashboard shows the wait for a database connection and the load refused beside it.
+
+      - alert: WorkbenchRefusesForLoad
+        expr: >-
+          sum by (service_name, bound) (increase(workbench_refusals_total{bound!~"search_rate|live_streams_per_person"}[15m]))
+          > 10
+        for: 5m
+        labels:
+          severity: warning
+          service: workbench
+        annotations:
+          summary: "{{ $labels.service_name }} turns people away at its bound {{ $labels.bound }}"
+          description: >-
+            {{ $labels.service_name }} has refused {{ $value | humanize }} requests in 15 minutes because its bound
+            {{ $labels.bound }} was met. docs/DEPLOY.md § Alerts and the dashboard names each bound's setting: add
+            replicas, or raise the bound with the memory it needs. What one person is limited to is not counted here.
+
+      - alert: WorkbenchDatabasePoolExhausted
+        expr: >-
+          sum by (service_name, db_client_connection_pool_name) (increase(db_client_connection_timeouts_total{service_name=~"viewer|search|annotator"}[5m]))
+          > 0
+        for: 6m
+        labels:
+          severity: critical
+          service: workbench
+        annotations:
+          summary: "{{ $labels.service_name }} gets no database connection from its pool {{ $labels.db_client_connection_pool_name }}"
+          description: >-
+            For 6 minutes, never 5 of them apart, requests of {{ $labels.service_name }} have waited out the timeout of the
+            pool {{ $labels.db_client_connection_pool_name }}. The dashboard's connections of that pool, in use and waited
+            for, against the most it may hold, say whether every one is in use (a slow statement or a lock holds them) or
+            none can be made: the database is away, or the secret store issues no login (WorkbenchCannotReach, the poll
+            `database_login`).
+
+      # Of what a service asks for no request, and of each ask of the authorization store, which a request makes. A share
+      # rather than any failure, and two failures at least: the issuer's keys are read every minute, and one read that fails
+      # is tried again. Two servers stand behind the poll `model_server`, and one of them away is half. That poll is made
+      # only when a browser asks the viewer's /api/health: with nobody in the app, a model server that is away is not told.
+      - alert: WorkbenchCannotReach
+        expr: >-
+          sum by (service_name, poll) (increase(workbench_polls_total{outcome="failed"}[10m]))
+          / sum by (service_name, poll) (increase(workbench_polls_total[10m]))
+          > 0.4
+          and sum by (service_name, poll) (increase(workbench_polls_total{outcome="failed"}[10m])) > 1.5
+        for: 5m
+        labels:
+          severity: critical
+          service: workbench
+        annotations:
+          summary: "{{ $labels.service_name }} cannot reach what it asks for: {{ $labels.poll }}"
+          description: >-
+            {{ $value | humanizePercentage }} of what {{ $labels.service_name }} asked for {{ $labels.poll }} in 10 minutes
+            failed. `issuer_keys` is the sign-in provider (nobody is let in 5 minutes after its last answer),
+            `authorization_store` OpenFGA, `database_login` the secret store, `publish_sweep` the annotator's database and
+            `model_server` the embedding or the reranking server (asked only while somebody has the app open). The service's log says how each failed.
+
+      - alert: WorkbenchPublishFailed
+        expr: sum(increase(workbench_publishes_total{outcome="failed"}[15m])) > 0
+        labels:
+          severity: critical
+          service: workbench
+        annotations:
+          summary: "A publish of labels failed"
+          description: >-
+            A project's labels were not written to the lakehouse, for a reason its people cannot mend (one they can, a grant
+            or an item, is counted as refused). The annotator's log has `publish saga failed` with the project and the
+            cause. Nothing is lost: publish it again from the project's Publish screen once the cause is gone.
+
+      - alert: WorkbenchExportFailed
+        expr: sum(increase(workbench_exports_total{outcome="failed"}[15m])) > 0
+        labels:
+          severity: warning
+          service: workbench
+        annotations:
+          summary: "An export of labels failed"
+          description: >-
+            An export stopped before its table was whole, the object store or the annotator's database having failed it, or
+            the store's answer being unknown.
+            The annotator's log names the export, the project and the cause. It is resumed from the project's Publish
+            screen.

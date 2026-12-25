@@ -49,7 +49,7 @@ from workbench.lancekit.introspect import TableAt, TableInfo, committed_at, is_t
 from workbench.lancekit.nearest import NothingToCompare, compared_by
 from workbench.lancekit.predicate import and_
 from workbench.lancekit.read_at import VersionAt, checkout
-from workbench.lancekit.read_summary import cut, scan, scan_batches, unmeasured
+from workbench.lancekit.read_summary import cut, read_apart, scan, scan_batches
 from workbench.media.memory import release_memory
 from workbench.sources import NamespaceSource, RaskSource, TablesSource
 
@@ -763,8 +763,7 @@ def decoded_width(ds: lance.LanceDataset, name: str, rows: int) -> int:
     if rows == 0:
         return 0
     taken = min(rows, SORT_SAMPLE_ROWS, max(1, SAMPLE_BYTES * rows // max(1, bytes_on_disk(ds)[name])))
-    unmeasured()  # A take reports no bytes.
-    sample = ds.take([i * (rows - 1) // max(1, taken - 1) for i in range(taken)], columns=[name])
+    sample = read_apart("take", ds, lambda: ds.take([i * (rows - 1) // max(1, taken - 1) for i in range(taken)], columns=[name]))
     width = -(-sample.nbytes // max(1, sample.num_rows))
     with _widths_lock:
         _widths[key] = width

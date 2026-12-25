@@ -21,6 +21,7 @@ columns and source table), so nothing here knows the corpus:
   at, so a task cannot carry one (#60).
 """
 
+import functools
 import json
 import logging
 from collections.abc import Callable
@@ -78,7 +79,7 @@ from workbench.lancekit.introspect import TableAt, is_text_type
 from workbench.lancekit.keys import FRAME_INDEX_COLUMN, item_filter
 from workbench.lancekit.predicate import and_, eq, one_of, or_
 from workbench.lancekit.read_at import AtParam, VersionAt
-from workbench.lancekit.read_summary import asked, columns_read, cut, scan, unmeasured
+from workbench.lancekit.read_summary import asked, columns_read, cut, read_apart, scan
 from workbench.lancekit.registry import DatasetHandle, DescribedAnewError, table_dataset
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.read_route import ReadRoute
@@ -260,8 +261,7 @@ def _zone_boxes(ds: lance.LanceDataset, space: AtlasSpace) -> Callable[[Span, in
             return lambda _span, _deleted: None
         covered = {int(f) for segment in named[0].segments for f in segment.fragment_ids}
         by_fragment: dict[int, list[tuple[int, int, object, object]]] = {}
-        unmeasured()  # The zone maps are read with no count of their bytes.
-        for zone in ds.stats.zone_statistics(named[0].name).to_pylist():
+        for zone in read_apart("zones", ds, functools.partial(ds.stats.zone_statistics, named[0].name)).to_pylist():
             if zone["fragment_id"] in covered:
                 start = int(zone["zone_start"])
                 by_fragment.setdefault(int(zone["fragment_id"]), []).append((start, start + int(zone["zone_length"]), zone["min"], zone["max"]))
@@ -332,9 +332,8 @@ def _sample(declared: Declared, space: AtlasSpace, ds: lance.LanceDataset) -> by
     ids = np.array([f.fragment_id for f in fragments], dtype=np.int64)
     if total > SAMPLE_POINTS:
         cut("points of a sample", f"{SAMPLE_POINTS:,} of {total:,}")
-    unmeasured()  # A take reports no bytes.
     columns_read(plan.read)
-    read = blobs_sized(ds.take(positions.tolist(), columns={**{c: c for c in plan.read}, "_rowid": "_rowid"}))
+    read = blobs_sized(read_apart("take", ds, lambda: ds.take(positions.tolist(), columns={**{c: c for c in plan.read}, "_rowid": "_rowid"})))
     carried = {"fragment": pa.array(ids[at] if len(at) else [], pa.uint32()), "offset": pa.array(positions - firsts[at] if len(at) else [], pa.uint32())}
     return encode_points(plan, read, carried=carried, rows=str(total)).body
 

@@ -44,7 +44,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, cast
 import psycopg.errors
 from psycopg import AsyncConnection, sql
 from psycopg.types.json import Jsonb
-from psycopg_pool import AsyncConnectionPool
+from psycopg_pool import AsyncConnectionPool, PoolTimeout
 from pydantic import BaseModel, Field
 from pydantic import ValidationError as PydanticValidationError
 
@@ -130,8 +130,10 @@ from annotator.state.task_query import (
 from annotator.text import storable_json, storable_text
 from workbench.descriptors import PersonDescriptor
 from workbench.exceptions import ConflictError, DomainError, NotFoundError, ServiceUnavailableError
+from workbench.governed.pooled import atransaction, watched
 from workbench.governed.secret_store import CONNECTION_LIFETIME_SECONDS, PoolLogins
 from workbench.media_time import TimeBase
+from workbench.signals import Bound
 
 
 if TYPE_CHECKING:
@@ -174,6 +176,8 @@ MAX_HISTORY_BYTES: Final = 8 * 1024 * 1024
 #: and never for one rolled back, to every replica's listening session. Its payload names what changed (a kind, a
 #: project, a task) and carries none of it: a browser told of a change reads it at the doors.
 LIVE_CHANNEL: Final = "annotator_live"
+#: The connection pool's name, in its threads' names and its telemetry.
+_POOL_NAME: Final = "annotator-state"
 
 #: How long one listening session lasts before the next replaces it. A new connection's login is good for at least a
 #: pooled connection's lifetime (`PoolLogins`), so a session of half that ends well before the secret store drops it.
@@ -332,6 +336,14 @@ class StatementCancelled(ServiceUnavailableError):
     """The database cancelled a request's statement at its statement or lock timeout; its transaction was rolled back."""
 
     problem_type = "about:blank#statement-cancelled"
+    bound = Bound.DATABASE_STATEMENT
+
+
+class PoolBusy(ServiceUnavailableError):
+    """No connection to the annotator's database came within the pool's timeout: each is in use, or none can be made."""
+
+    problem_type = "about:blank#database-busy"
+    bound = Bound.DATABASE_POOL
 
 
 def _cancelled(exc: psycopg.errors.QueryCanceled | psycopg.errors.LockNotAvailable, settings: AnnotatorSettings) -> StatementCancelled:
@@ -406,20 +418,22 @@ class AnnotatorStore:
             SchemaMismatch: The schema is behind or ahead of this image's revision, as its message says.
             psycopg.Error: The database cannot be reached.
         """
-        logins = PoolLogins(settings.state_login())
-        pool: AsyncConnectionPool[Any] = AsyncConnectionPool(
-            kwargs=lambda: connection_kwargs(settings, logins),
-            # Two from the start, so two requests arriving together run side by side from the first moment.
-            min_size=2,
-            max_size=settings.state_pool_size,
-            open=False,
-            connection_class=logins.async_connection_class(),
-            # A connection that ended, or whose login the store dropped early, is found when it is handed out, and
-            # replaced.
-            check=logins.acheck_login,
-            # A connection lives no longer than the login it was made with is used for new ones (`PoolLogins`).
-            max_lifetime=CONNECTION_LIFETIME_SECONDS,
-            name="annotator-state",
+        logins = PoolLogins(settings.state_login(), pool=_POOL_NAME)
+        pool: AsyncConnectionPool[Any] = watched(
+            AsyncConnectionPool(
+                kwargs=lambda: connection_kwargs(settings, logins),
+                # Two from the start, so two requests arriving together run side by side from the first moment.
+                min_size=2,
+                max_size=settings.state_pool_size,
+                open=False,
+                connection_class=logins.async_connection_class(),
+                # A connection that ended, or whose login the store dropped early, is found when it is handed out, and
+                # replaced.
+                check=logins.acheck_login,
+                # A connection lives no longer than the login it was made with is used for new ones (`PoolLogins`).
+                max_lifetime=CONNECTION_LIFETIME_SECONDS,
+                name=_POOL_NAME,
+            )
         )
         await pool.open(wait=True, timeout=30)
         try:
@@ -501,8 +515,12 @@ class AnnotatorStore:
         """One connection in one transaction; a statement the database cancelled at a timeout is the request's
         `StatementCancelled`, its transaction rolled back."""
         try:
-            async with self._pool.connection() as conn, conn.transaction():
-                yield cast("Connection", conn)
+            async with atransaction(self._pool) as conn:
+                yield conn
+        except PoolTimeout as exc:
+            raise PoolBusy(
+                "no connection to the annotator's database came in time, so this step was not done; try again shortly.", headers={"Retry-After": "5"}
+            ) from exc
         except (psycopg.errors.QueryCanceled, psycopg.errors.LockNotAvailable) as exc:
             raise _cancelled(exc, self._settings) from exc
 

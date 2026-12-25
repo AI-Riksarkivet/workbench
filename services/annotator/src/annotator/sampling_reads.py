@@ -22,6 +22,7 @@ from workbench.exceptions import ConflictError, ForbiddenError, NotFoundError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.descriptor import EmbeddingBinding
 from workbench.lancekit.predicate import and_, eq, or_
+from workbench.lancekit.read_summary import scan
 from workbench.lancekit.registry import table_dataset
 from workbench.media.read_route import once_more
 
@@ -100,7 +101,7 @@ def cells_of(corpus: Corpus, table: str, column: str, units: list[Unit]) -> tupl
         fields = [field for field in chunk[0].values if info is None or info.column(field) is not None]
         key_of = {tuple(unit.values[field] for field in fields): unit.key for unit in chunk}
         where = or_(*(and_(*(eq(field, unit.values[field]) for field in fields)) for unit in chunk))
-        rows = ds.to_table(columns=[*fields, column], filter=where).to_pylist()
+        rows = scan(ds, columns=[*fields, column], filter=where).to_pylist()
         for row in rows:
             key = key_of.get(tuple(row[field] for field in fields))
             if key is not None and row[column] is not None:

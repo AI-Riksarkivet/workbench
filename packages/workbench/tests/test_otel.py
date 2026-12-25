@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import ClassVar
 
+import httpx
 import pytest
 from fastapi import APIRouter, FastAPI
 from fastapi.responses import StreamingResponse
@@ -150,17 +151,17 @@ def test_a_streamed_range_response_is_one_server_span_measured_by_its_mounted_te
         ranged = client.get("/api/v1/clip", headers={"Range": "bytes=0-8191"})
         metrics = sinks.metrics_data()
 
-    targets = {
-        point.attributes.get("http.target")
+    routes = {
+        point.attributes.get("http.route")
         for resource in (metrics.resource_metrics if metrics else [])
         for scoped in resource.scope_metrics
         for metric in scoped.metrics
-        if metric.name == "http.server.duration"
+        if metric.name == "http.server.request.duration"
         for point in metric.data.data_points
         if point.attributes is not None
     }
     spans = [(span.name, span.kind.name, (span.attributes or {}).get("http.route")) for span in sinks.finished_spans()]
-    assert (ranged.status_code, spans, targets) == (206, [("GET /api/v1/clip", "SERVER", "/api/v1/clip")], {"/api/v1/clip"})
+    assert (ranged.status_code, spans, routes) == (206, [("GET /api/v1/clip", "SERVER", "/api/v1/clip")], {"/api/v1/clip"})
 
 
 def test_a_gateway_that_never_answers_holds_the_shutdown_no_longer_than_its_bound(
@@ -176,3 +177,25 @@ def test_a_gateway_that_never_answers_holds_the_shutdown_no_longer_than_its_boun
     assert [(record.getMessage(), getattr(record, "waited_s", None)) for record in caplog.records if record.name == "workbench.app"] == [
         ("telemetry_not_sent_at_shutdown", 0.05)
     ]
+
+
+def test_neither_an_errors_words_nor_an_address_asked_is_in_a_span(gateway: type[_Gateway]) -> None:
+    """An error quotes what was asked, and a signed link or a search is in an address: the span of a failed request names
+    the error's class alone, and a call's names the method, the host and the answer."""
+    router = APIRouter()
+    called = os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"]
+
+    @router.get("/fails")
+    def fails(q: str) -> None:
+        httpx.post(f"{called}/signed/marked-a91c?q={q}")
+        raise RuntimeError(f"no rows for {q}")
+
+    sinks = MemorySinks()
+    app = make_service_app(title="svc-test", routers=[router], settings=Settings.model_validate({"WORKBENCH_OTEL_ENABLED": True}), telemetry=sinks.sinks)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        failed = client.get("/api/v1/fails?q=marked-a91c")
+
+    spans = {span.kind.name: span for span in sinks.finished_spans()}
+    assert failed.status_code == 500
+    assert (spans["SERVER"].status.status_code.name, spans["CLIENT"].name) == ("ERROR", "POST")
+    assert [span.name for span in spans.values() if "marked-a91c" in span.to_json()] == []

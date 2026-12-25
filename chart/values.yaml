@@ -282,6 +282,18 @@ otel:
     audience: ""
     expirationSeconds: 3600
 
+# The alert rules over that telemetry (`files/alerts/rules.yml`, Prometheus's rule-file format) and one dashboard
+# (`files/dashboards/workbench.json`, a Perses dashboard), each a ConfigMap when asked for: the platform's evaluator and
+# its dashboard server read them: by mounting them, or by `labels` where they look for ConfigMaps by one (docs/DEPLOY.md
+# § Alerts and the dashboard).
+monitoring:
+  alerts:
+    enabled: false
+    labels: {}
+  dashboard:
+    enabled: false
+    labels: {}
+
 # Sign-in and authorization, the workbench's own. Every request names a person the platform's OIDC provider vouched for,
 # in a token addressed to the workbench's own audience; what they may do is the workbench's own OpenFGA store. Any OIDC
 # provider: where it binds tokens with DPoP and exchanges its own tokens (RFC 8693, Keycloak), the person's token is

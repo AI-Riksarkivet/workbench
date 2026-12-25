@@ -25,11 +25,14 @@ from fastapi.testclient import TestClient
 from scripts.seed_demo_corpus import pages_dataset, seed_dataset
 from tests.arrow_answer import meta, read_parts, read_table
 from tests.media_catalog import lake, lakehouse_dir
+from tests.media_services import running
+from tests.telemetry_sinks import MemorySinks
 from viewer.api import security
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
 from viewer.services import plain_rows
 from workbench.governed.token_exchange import LakehouseCaller
+from workbench.lancekit import read_summary
 from workbench.lancekit.read_summary import MAX_HEADER_BYTES
 from workbench.media.state import dataset_handle
 
@@ -47,11 +50,15 @@ def survey(tmp_path: Path) -> lance.LanceDataset:
 
 
 @pytest.fixture
-def client(survey: lance.LanceDataset) -> Iterator[TestClient]:
+def sinks() -> MemorySinks:
+    return MemorySinks()
+
+
+@pytest.fixture
+def client(survey: lance.LanceDataset, sinks: MemorySinks, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     source = {"kind": "tables", "name": "survey", "uri": survey.uri}
-    app = create_viewer_app(ViewerSettings.model_validate({"WORKBENCH_SOURCES": [source]}))
-    app.dependency_overrides[security._deps.lakehouse_caller] = lambda: CALLER
-    with TestClient(app) as client:
+    with running("viewer", {"WORKBENCH_SOURCES": [source], "WORKBENCH_OTEL_ENABLED": True}, monkeypatch, telemetry=sinks.sinks) as client:
+        cast("FastAPI", client.app).dependency_overrides[security._deps.lakehouse_caller] = lambda: CALLER
         yield client
 
 
@@ -66,7 +73,12 @@ def _said(answer: Any) -> dict[str, Any]:
     return json.loads(answer.headers["x-read-summary"])
 
 
-def test_a_page_of_rows_says_its_table_what_was_asked_and_what_reading_it_took(client: TestClient) -> None:
+def _traced(sinks: MemorySinks, name: str) -> list[dict[str, Any]]:
+    """What each span of ``name`` says, in the order they ended."""
+    return [dict(span.attributes or {}) for span in sinks.finished_spans() if span.name == name]
+
+
+def test_a_page_of_rows_says_its_table_what_was_asked_and_what_reading_it_took(client: TestClient, sinks: MemorySinks) -> None:
     said = _said(client.get(ROWS, params=AFTER_2690))
 
     assert (said["door"], said["tables"]) == (ROWS_DOOR, [{"table": "survey~survey", "version": 1}])
@@ -74,6 +86,10 @@ def test_a_page_of_rows_says_its_table_what_was_asked_and_what_reading_it_took(c
     assert (said["columns"], said["rows"]) == (["year", "note"], 4)
     assert said["ms"] > 0
     assert said.keys().isdisjoint({"kept", "cut"})
+    # Its trace holds each scan of it: the page's four rows, and the ten the filter keeps, counted a batch at a time.
+    scans = _traced(sinks, "lance.scan")
+    assert sorted(scan["workbench.read.rows"] for scan in scans) == [4, 10]
+    assert {(scan["workbench.table"], scan["workbench.table.version"]) for scan in scans} == {("survey~survey", 1)}
 
 
 def test_the_bytes_said_are_the_stores_own_count_and_left_out_where_nothing_counts_them(client: TestClient, held: lance.LanceDataset) -> None:
@@ -101,13 +117,21 @@ def test_a_kept_answer_says_what_reading_it_cost_and_a_304_leaves_the_copy_its_o
     assert float(unchanged.headers["x-read-unchanged"]) > 0
 
 
-def test_a_bound_that_cut_a_read_is_named_with_its_value_each_time_it_is_answered(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_bound_that_cut_a_read_is_named_with_its_value_each_time_it_is_answered(
+    client: TestClient, sinks: MemorySinks, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(plain_rows, "FILTER_COUNT_BYTES", 0)
 
     read, kept = _said(client.get(ROWS, params=AFTER_2690)), _said(client.get(ROWS, params=AFTER_2690))
 
     cut = [{"bound": "count of a filter's rows", "value": "0 MiB on disk"}]
     assert (read["cut"], kept["cut"], "kept" in kept) == (cut, cut, True)
+    # Each request's own span names the bound, never its value, and says that the second was read from nothing.
+    requests = _traced(sinks, f"GET {ROWS_DOOR}")
+    assert [(asked.get("workbench.read.cut"), asked.get("workbench.read.kept")) for asked in requests] == [
+        (("count of a filter's rows",), None),
+        (("count of a filter's rows",), True),
+    ]
 
 
 def test_a_refused_read_says_nothing_of_what_it_opened(client: TestClient) -> None:
@@ -115,6 +139,21 @@ def test_a_refused_read_says_nothing_of_what_it_opened(client: TestClient) -> No
 
     assert refused.status_code == 400
     assert "x-read-summary" not in refused.headers
+
+
+def test_a_scan_that_fails_as_its_batches_are_taken_ends_its_span_with_the_errors_class_alone(
+    client: TestClient, sinks: MemorySinks, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def damaged(_batch: pa.RecordBatch) -> pa.RecordBatch:
+        raise OSError("no page at marked-a91c")
+
+    monkeypatch.setattr(read_summary, "blobs_sized", damaged)
+    with pytest.raises(OSError, match="marked-a91c"):
+        client.get(ROWS, params=AFTER_2690)
+
+    [scan] = [span for span in sinks.finished_spans() if span.name == "lance.scan" and span.status.status_code.name == "ERROR"]
+    assert (dict(scan.attributes or {})["error.type"], dict(scan.attributes or {})["workbench.table"]) == ("OSError", "survey~survey")
+    assert "marked-a91c" not in scan.to_json()
 
 
 def test_a_summary_is_bounded_whatever_its_table_is_named_and_says_how_much_it_left_out(tmp_path: Path) -> None:

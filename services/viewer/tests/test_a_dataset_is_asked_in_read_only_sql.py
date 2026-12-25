@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from contextlib import ExitStack
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,7 @@ from tests.arrow_answer import meta, read_table
 from tests.loopback import listening, served
 from tests.media_catalog import RefusingCatalog, lake, lakehouse_dir, lakehouse_rest, lose_rows, namespace_client, write_table
 from tests.stand_in_lakehouse import stand_in_lakehouse
+from tests.telemetry_sinks import MemorySinks
 from tests.vending_catalog import VendingCatalog, keyed_store, vend
 from viewer.api import security
 from viewer.core.config import ViewerSettings, get_viewer_settings
@@ -372,6 +374,22 @@ def test_a_query_is_on_the_audit_trail_with_its_tables_and_nothing_it_says_or_re
     assert not [record for record in caplog.records for said in ("a secret", "a whisper", "of a book") if said in str(vars(record))]
     lost, crashed = (vars(record) for record in caplog.records if record.name == queries.__name__)
     assert (list(lost["tables"]), lost["why"], crashed["ended"]) == (["pages"], ["not found"], "with exit status 1")
+
+
+def test_each_query_is_counted_by_its_language_and_how_it_ended(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    sinks = MemorySinks()
+    with sinks.of_this_process():
+        _ask(client, "SELECT count(*) AS n FROM pages")
+        _ask(client, "DELETE FROM pages")
+        slots = client.app.state.resources.derived_slots
+        with ExitStack() as held:
+            for _ in range(slots.capacity):
+                held.enter_context(slots.acquire())
+            _ask(client, "SELECT count(*) + 1 AS n FROM pages")
+
+    counts = {(labels["language"], labels["outcome"]): value for labels, value in sinks.points("workbench.queries")}
+    assert {how: times for how, times in counts.items() if times} == {("sql", "answered"): 1, ("sql", "refused"): 1, ("sql", "busy"): 1}
+    assert counts["cypher", "failed"] == 0
 
 
 def _query_processes() -> list[Path]:

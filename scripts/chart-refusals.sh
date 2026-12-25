@@ -140,6 +140,29 @@ every() {
   done
 }
 
+# monitoring <what> <words> <helm args beyond the base...>: of the alert rules and the dashboard the release renders these
+# ConfigMaps, by name and the label asked for, each file parsing as what it is; no words, none.
+monitoring() {
+  local what="$1" want="$2"
+  shift 2
+  local got
+  checked=$((checked + 1))
+  got="$(helm template workbench chart -n workbench "$@" | uv run --no-sync python -c '
+import sys, yaml
+for doc in yaml.safe_load_all(sys.stdin):
+    if doc and doc["kind"] == "ConfigMap" and doc["metadata"]["name"] in ("workbench-alert-rules", "workbench-dashboard"):
+        files = {name: yaml.safe_load(text) for name, text in doc["data"].items()}
+        dashboards = [held for held in files.values() if held.get("kind") == "Dashboard"]
+        projects = {held["metadata"]["name"] for held in files.values() if held.get("kind") == "Project"}
+        assert all(held["metadata"]["project"] in projects for held in dashboards)
+        assert dashboards or files["workbench-rules.yml"]["groups"]
+        print(doc["metadata"]["name"], *(v for k, v in doc["metadata"]["labels"].items() if "/" not in k))')"
+  if [ "$got" != "$want" ]; then
+    echo "NOT RENDERED AS ASKED: \"$got\", not \"$want\" ($what)" >&2
+    failed=$((failed + 1))
+  fi
+}
+
 # Every setting is one `WORKBENCH_*` name or the service's own: no `MEDIA_*` name is rendered.
 every "no MEDIA_* setting" absent "name: MEDIA_" "${APIS[@]}" "${BASE[@]}"
 every "the docs switch, by its one name" present "name: WORKBENCH_DOCS," "${APIS[@]}" "${BASE[@]}"
@@ -149,6 +172,16 @@ every "the OTLP token, as a file" present "WORKBENCH_OTEL_TOKEN_FILE, value: /va
 every "the OTLP token, projected for the gateway's audience" present 'serviceAccountToken: { path: token, audience: "rask-otlp"' \
   "${APIS[@]}" "${BASE[@]}"
 every "no OTLP token where the gateway asks none" absent "otlp-identity" "${APIS[@]}" "${BASE[@]}" --set otel.identity.audience=
+# Each service says the version of the image it runs, and the chart's own is nobody's.
+renders "the viewer's telemetry, the media image's version" media.yaml workbench-viewer "service.version=media-7f3a" "${APIS[@]}" "${BASE[@]}" --set media.image.tag=media-7f3a
+renders "the annotator's telemetry, its own image's version" annotator.yaml workbench-annotator "service.version=annotator-91bc" "${APIS[@]}" "${BASE[@]}" --set image.tag=annotator-91bc
+# The alert rules and the dashboard are the platform's to ask for, and read what telemetry sends.
+monitoring "nothing unasked" "" "${APIS[@]}" "${BASE[@]}"
+monitoring "the alert rules, with the label their evaluator looks for" "workbench-alert-rules load-me" "${APIS[@]}" "${BASE[@]}" \
+  --set monitoring.alerts.enabled=true --set monitoring.alerts.labels.rules=load-me
+monitoring "the dashboard" "workbench-dashboard" "${APIS[@]}" "${BASE[@]}" --set monitoring.dashboard.enabled=true
+refuses "monitoring: the alert rules and the dashboard read the telemetry otel.enabled sends, and it is off" "${APIS[@]}" "${BASE[@]}" \
+  --set otel.enabled=false --set monitoring.alerts.enabled=true
 every "no telemetry while it is off" absent "OTEL_" "${APIS[@]}" "${BASE[@]}" --set otel.enabled=false
 # uvicorn's access line prints the path and query (a signed media URL's token, a search's words): off for every service,
 # whose app writes one line per request naming its route's template instead.

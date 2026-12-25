@@ -160,7 +160,7 @@ spec:
             - { name: ANNOTATOR_EXPORT_GRANTS, value: {{ required "exports.grants: the s3:// locations the platform granted the workbench to write" (.grants | empty | ternary "" (toJson .grants)) | quote }} }
             {{- end }}
             {{- end }}
-            {{- include "workbench.otelEnv" (list . "annotator") | nindent 12 }}
+            {{- include "workbench.otelEnv" (list . "annotator" .Values.image.tag) | nindent 12 }}
             {{- if .Values.auth.enabled }}
             {{- include "annotator.authEnv" . | nindent 12 }}
             {{- include "workbench.proofsEnv" (list . "annotator" "/var/run/secrets/annotator/state-ca/ca.crt") | nindent 12 }}

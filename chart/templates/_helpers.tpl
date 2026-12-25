@@ -18,7 +18,8 @@ app.kubernetes.io/component: annotator
 its own instrumentation scope, `workbench.audit`, which routing to a table of its own is the gateway's job) go over OTLP/HTTP to `otel.endpoint` under the service's own name, and,
 where the gateway asks who sends (`otel.identity.audience`), each export presents the pod's own ServiceAccount token
 for that audience, projected by the kubelet and read when the export is sent: no telemetry credential exists. Off, the
-service sends nothing. Called with (list $ <service>). */ -}}
+service sends nothing. `service.version` is the tag of the image the pod runs, each service's own: the chart's version says
+nothing of the code. Called with (list $ <service> <image tag>). */ -}}
 {{- define "workbench.otelEnv" -}}
 {{- $root := index . 0 -}}{{- $service := index . 1 -}}{{- $o := $root.Values.otel -}}
 {{- if $o.enabled }}
@@ -26,9 +27,8 @@ service sends nothing. Called with (list $ <service>). */ -}}
 - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: {{ include "annotator.otlpEndpoint" $root | quote }} }
 - { name: OTEL_EXPORTER_OTLP_PROTOCOL, value: "http/protobuf" }
 - { name: OTEL_METRIC_EXPORT_INTERVAL, value: "5000" }
-- { name: OTEL_PYTHON_FASTAPI_EXCLUDED_URLS, value: "/livez,/readyz,/healthz,/api/health,/metrics" }
 - { name: OTEL_SERVICE_NAME, value: {{ $service | quote }} }
-- { name: OTEL_RESOURCE_ATTRIBUTES, value: "service.namespace=workbench,deployment.environment.name={{ $o.environment }},service.version={{ $root.Chart.AppVersion }}" }
+- { name: OTEL_RESOURCE_ATTRIBUTES, value: "service.namespace=workbench,deployment.environment.name={{ $o.environment }},service.version={{ index . 2 }}" }
 {{- if $o.identity.audience }}
 - { name: WORKBENCH_OTEL_TOKEN_FILE, value: /var/run/secrets/workbench/otlp/token }
 {{- end }}

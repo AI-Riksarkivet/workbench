@@ -614,6 +614,47 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
   the publish completes as it would have. The development fixture has one instance and no backup.
 - **Routes:** `route.parentRefs` and `route.hostnames`; `networkPolicy.enabled` for the release's own policies.
 
+### Alerts and the dashboard
+
+With `otel.enabled`, two ConfigMaps are the platform's to ask for, and neither is rendered unasked:
+
+- `monitoring.alerts.enabled`: `<release>-alert-rules`, key `workbench-rules.yml`, a Prometheus rule file
+  (`chart/files/alerts/rules.yml`) for Prometheus, vmalert or another evaluator of that format.
+- `monitoring.dashboard.enabled`: `<release>-dashboard`, a Perses dashboard, key `workbench.json`
+  (`chart/files/dashboards/workbench.json`), and the project it belongs to, key `project.json`: Perses provisions a
+  dashboard only where its project is.
+
+Rendering a ConfigMap loads nothing: the platform has its evaluator and its dashboard server read it. An evaluator and a
+Perses that read files mount it, in the workbench's own namespace, or are handed the files at their own install. The
+development estate's do that: its vmalert reads one rules file (`-rule=/etc/alerting/rules.yml`) and its Perses the
+folders it is told (`provisioning.folders`), each from a ConfigMap of the estate's own release, so neither finds these and
+the estate's operator adds the two files there. Where a sidecar or an operator finds ConfigMaps by a label, name it in
+`monitoring.alerts.labels` and `monitoring.dashboard.labels`. Whom an alert tells is the platform's. The rules read the
+names a Prometheus-compatible store gives metrics sent over OTLP (`http.server.request.duration` in seconds becomes
+`http_server_request_duration_seconds_bucket`), with `service.name` as the label `service_name`.
+
+| Alert | What to do |
+| --- | --- |
+| `WorkbenchServerErrors` | more than 2% of a service's answers, and at least 5 in 10 minutes, are 500, 502 or 504: its log names each, by the trace id the answer carries in `instance` |
+| `WorkbenchSlow` | a service's p95 is above 5 s, its live streams and the media it streams left out: open a slow trace, whose spans are the database, the tables read and the services asked |
+| `WorkbenchRefusesForLoad` | people are refused by a bound of the pod's, below: add replicas, or raise the bound with the memory it needs |
+| `WorkbenchDatabasePoolExhausted` | requests get no database connection: look for a statement or a lock that holds them, then whether the database answers and the secret store issues logins |
+| `WorkbenchCannotReach` | the sign-in provider, OpenFGA, the secret store, the annotator's database or a model server does not answer, at least twice in 10 minutes; the alert's `poll` says which. OpenFGA is asked by people's requests and a model server only when a browser asks the viewer's `/api/health`, so neither is told of while nobody uses the workbench |
+| `WorkbenchPublishFailed`, `WorkbenchExportFailed` | a run ended for no reason its people can mend: the annotator's log has the project and the cause; it is run again from the project's Publish screen |
+
+The bound a refusal met (`workbench_refusals_total`, by `bound`):
+
+| `bound` | What it holds | Its setting |
+| --- | --- | --- |
+| `derived_builds` | views built, graphs and people's queries at once in a viewer | `media.viewer.derivedBuilds` |
+| `sort_or_filter`, `derive_reads` | sorts, filters and checks of a table at once in a viewer; answers of `derive` read at once | none: more viewer replicas |
+| `picture_searches` | pictures searched by at once in a search pod | none: more search replicas |
+| `search_rate` | searches of one person | none; not alerted on |
+| `live_streams`, `live_streams_per_person` | live updates one annotator holds, in all and for one person (not alerted on) | `live.streams`, `live.streamsPerPerson` |
+| `export_runs` | exports one annotator writes at once (2) | none in the chart: more annotator replicas |
+| `database_pool` | the connections of a pod's pool (the annotator's 10) | none in the chart: what holds them, then more replicas |
+| `database_statement` | how long a statement may run, or wait for a lock | `state.statementTimeoutSeconds`, `state.lockTimeoutSeconds` |
+
 ### Credentials
 
 Every credential a workbench pod holds is a file, read when it is used, or a credential the platform's secret store

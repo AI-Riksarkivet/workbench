@@ -33,6 +33,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from workbench.signals import REFUSALS, Bound
+
 
 log = logging.getLogger(__name__)
 
@@ -51,12 +53,17 @@ class DomainError(HTTPException):
     #: working, not a departure from it.
     problem_type: str | None = None
 
+    #: The bound of this service's own that refused the request, where one did (`workbench.signals.Bound`): what its
+    #: answer is counted by (:func:`problem_response`). A subclass names it, or the raise that knows it does.
+    bound: Bound | None = None
+
     def __init__(
         self,
         detail: str | None = None,
         *,
         headers: dict[str, str] | None = None,
         extensions: Mapping[str, Any] | None = None,
+        bound: Bound | None = None,
     ) -> None:
         # Use the class-level status_code (subclasses override it) and the stable message;
         # default the detail to the title so an argument-less raise still yields a
@@ -71,6 +78,8 @@ class DomainError(HTTPException):
         # a standard member (`_problem`).
         super().__init__(status_code=self.status_code, detail=detail or self.title, headers=headers)
         self.extensions: dict[str, Any] = dict(extensions or {})
+        if bound is not None:
+            self.bound = bound
 
     def __str__(self) -> str:
         # Starlette's default __str__ is "<status>: <detail>"; we want the bare stable
@@ -134,7 +143,10 @@ def _problem(exc: DomainError) -> dict[str, Any]:
 
 def problem_response(exc: DomainError) -> JSONResponse:
     """The problem+json answer of a domain error: its body, its status and the headers set where it was raised (a
-    `Retry-After` is part of what a 503 or a 429 means, and a response built without it never carries one)."""
+    `Retry-After` is part of what a 503 or a 429 means, and a response built without it never carries one). Every answer of
+    a domain error is made here, so this is the one place a refusal because of load is counted."""
+    if exc.bound is not None:
+        REFUSALS.add(bound=exc.bound)
     return JSONResponse(status_code=exc.status_code, content=_problem(exc), media_type=PROBLEM_JSON, headers=exc.headers)
 
 

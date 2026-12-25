@@ -95,7 +95,7 @@ class RequestLogMiddleware:
         finally:
             # The route the outer layers read is the one the request matched as mounted: FastAPI (0.140) leaves an included
             # router's own route in `scope["route"]`, without its prefixes, which the telemetry's duration metric would
-            # name (`http.target`) beside a span naming the prefixed template.
+            # name (`http.route`) beside a span naming the prefixed template.
             mounted = (scope.get("fastapi") or {}).get("effective_route_context")
             if mounted is not None:
                 scope["route"] = mounted

@@ -1,0 +1,474 @@
+{
+  "kind": "Dashboard",
+  "metadata": {
+    "name": "workbench",
+    "project": "workbench"
+  },
+  "spec": {
+    "display": {
+      "name": "Workbench",
+      "description": "Whether the workbench answers, how fast, and what it turns away or cannot reach."
+    },
+    "duration": "6h",
+    "panels": {
+      "requests": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Requests a second",
+            "description": "By service."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (service_name) (rate(http_server_request_duration_seconds_count{service_name=~\"viewer|search|annotator\"}[5m]))",
+                    "seriesNameFormat": "{{service_name}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "errors": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Answers of 5xx a second",
+            "description": "By status: 503 is a refusal, or a dependency away."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (service_name, http_response_status_code) (rate(http_server_request_duration_seconds_count{service_name=~\"viewer|search|annotator\",http_response_status_code=~\"5..\"}[5m]))",
+                    "seriesNameFormat": "{{service_name}} {{http_response_status_code}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "slowest": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Slowest routes, p95",
+            "description": "The live streams and the media door are left out: a stream lasts minutes by design, and a film holds its door open while it plays."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "seconds"
+                }
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "topk(8, histogram_quantile(0.95, sum by (service_name, http_route, le) (rate(http_server_request_duration_seconds_bucket{service_name=~\"viewer|search|annotator\",http_route!~\".*/live|/api/signed-media/.+\"}[10m]))))",
+                    "seriesNameFormat": "{{service_name}} {{http_route}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "refusals": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Refused for load",
+            "description": "Requests refused in 5 minutes, by the bound they met."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (service_name, bound) (increase(workbench_refusals_total[5m])) > 0",
+                    "seriesNameFormat": "{{service_name}} {{bound}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "connections": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Database connections",
+            "description": "Of each pool: in use, waited for, and the most it may hold."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (service_name, db_client_connection_pool_name) (db_client_connection_count{service_name=~\"viewer|search|annotator\",db_client_connection_state=\"used\"})",
+                    "seriesNameFormat": "{{db_client_connection_pool_name}} in use"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (service_name, db_client_connection_pool_name) (db_client_connection_pending_requests{service_name=~\"viewer|search|annotator\"})",
+                    "seriesNameFormat": "{{db_client_connection_pool_name}} waited for"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (service_name, db_client_connection_pool_name) (db_client_connection_max{service_name=~\"viewer|search|annotator\"})",
+                    "seriesNameFormat": "{{db_client_connection_pool_name}} at most"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "waits": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Wait for a database connection, p95",
+            "description": "Its check included, apart from the statement's own time."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "seconds"
+                }
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (db_client_connection_pool_name, le) (rate(db_client_connection_wait_time_seconds_bucket{service_name=~\"viewer|search|annotator\"}[10m])))",
+                    "seriesNameFormat": "{{db_client_connection_pool_name}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "polls": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "What could not be reached",
+            "description": "What a service asked for no request, or of the authorization store, and got no answer to. A model server is asked only while somebody has the app open."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (service_name, poll) (increase(workbench_polls_total{outcome=\"failed\"}[5m])) > 0",
+                    "seriesNameFormat": "{{service_name}} {{poll}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "runs": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Publishes and exports",
+            "description": "Runs in an hour, by how they ended."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (outcome) (increase(workbench_publishes_total[1h])) > 0",
+                    "seriesNameFormat": "publish {{outcome}}"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (outcome) (increase(workbench_exports_total[1h])) > 0",
+                    "seriesNameFormat": "export {{outcome}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "queries": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "People's own queries",
+            "description": "By language and how they ended."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (language, outcome) (increase(workbench_queries_total[15m])) > 0",
+                    "seriesNameFormat": "{{language}} {{outcome}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "store": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Lance's object store requests a second",
+            "description": "By service and operation."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (service_name, operation) (rate(lance_object_store_requests_total{service_name=~\"viewer|search|annotator\"}[5m]))",
+                    "seriesNameFormat": "{{service_name}} {{operation}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "layouts": [
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Workbench"
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 12,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/requests"
+              }
+            },
+            {
+              "x": 12,
+              "y": 0,
+              "width": 12,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/errors"
+              }
+            },
+            {
+              "x": 0,
+              "y": 8,
+              "width": 12,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/slowest"
+              }
+            },
+            {
+              "x": 12,
+              "y": 8,
+              "width": 12,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/refusals"
+              }
+            },
+            {
+              "x": 0,
+              "y": 16,
+              "width": 12,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/connections"
+              }
+            },
+            {
+              "x": 12,
+              "y": 16,
+              "width": 12,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/waits"
+              }
+            },
+            {
+              "x": 0,
+              "y": 24,
+              "width": 12,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/polls"
+              }
+            },
+            {
+              "x": 12,
+              "y": 24,
+              "width": 12,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/runs"
+              }
+            },
+            {
+              "x": 0,
+              "y": 32,
+              "width": 12,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/queries"
+              }
+            },
+            {
+              "x": 12,
+              "y": 32,
+              "width": 12,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/store"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

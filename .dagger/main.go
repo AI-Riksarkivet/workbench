@@ -7,6 +7,7 @@
 //	dagger call test                    the offline Python suite (-m "not e2e")
 //	dagger call frontend-check          the frontend workspace's check, lint, fmt:check, vitest and knip
 //	dagger call app-end-to-end          the app's Playwright suite on the built app, behind its edge and mocks
+//	dagger call alert-rules             the chart's alert rules: valid, each firing and quiet on synthetic series
 //	dagger call fga-test                the authorization model: valid, its own tests green, model.json its compiled form
 package main
 
@@ -46,6 +47,8 @@ const (
 	// the RustFS rask's development store runs (rask's deploy/fixtures/rustfs). `make rustfs` exports its binary, a
 	// static build that runs on the host.
 	RustfsImage = "rustfs/rustfs:1.0.3@sha256:9ca9559533b537d10482fe923288b676ad08f92a7069d9a17327fbae3cab688b"
+	// promtool, which tests the alert rules (tests/alerts/rules_test.yml): the Prometheus rask tests its own with.
+	PrometheusImage = "prom/prometheus:v2.55.1@sha256:2659f4c2ebb718e7695cb9b25ffa7d6be64db013daba13e05c875451cf51b0d3"
 	// Where the workbench's authorization model lives in the source tree.
 	authModelDir = "packages/workbench/src/workbench/governed/auth"
 )
@@ -232,6 +235,21 @@ func (m *Workbench) films(src *dagger.Directory) *dagger.Directory {
 		WithExec([]string{"uv", "sync", "--frozen", "--only-group", "films"}).
 		WithExec([]string{"uv", "run", "--frozen", "--no-sync", "python", "scripts/test_films.py", "/out"}).
 		Directory("/out")
+}
+
+// AlertRules checks the chart's alert rules with promtool and runs their tests, each rule firing and quiet.
+func (m *Workbench) AlertRules(
+	ctx context.Context,
+	// +ignore=["**", "!chart/files/alerts/**", "!tests/alerts/**"]
+	// +defaultPath="/"
+	src *dagger.Directory,
+) (string, error) {
+	return dag.Container().From(PrometheusImage).
+		WithDirectory("/rules", src.Directory("chart/files/alerts")).
+		WithDirectory("/tests", src.Directory("tests/alerts")).
+		WithExec([]string{"promtool", "check", "rules", "--lint=all", "--lint-fatal", "/rules/rules.yml"}).
+		WithExec([]string{"promtool", "test", "rules", "/tests/rules_test.yml"}).
+		Stdout(ctx)
 }
 
 // FgaTest validates the authorization model, runs its own tests (model.fga.yaml), and refuses a model.json that is not

@@ -20,6 +20,7 @@ import psycopg
 from psycopg_pool import ConnectionPool, PoolTimeout
 from pydantic import BaseModel, Field
 
+from workbench.governed.pooled import transaction, watched
 from workbench.governed.secret_store import CONNECTION_LIFETIME_SECONDS, PoolLogin, PoolLogins
 from workbench.lancekit.descriptor import Declared
 from workbench.lancekit.suggestion import Answers
@@ -106,20 +107,23 @@ class PostgresDescriptors:
     (the pool's own timeout among them): the registry decides what a service answers then."""
 
     def __init__(self, reads: DescriptorReads) -> None:
-        logins = PoolLogins(reads.login)
-        self._pool = ConnectionPool(
-            kwargs=lambda: reads.kwargs(logins),
-            min_size=0,
-            max_size=POOL_SIZE,
-            open=False,
-            timeout=CONNECT_TIMEOUT_S,
-            connection_class=logins.connection_class(),
-            # A connection whose login the store dropped early is found when it is handed out, and replaced, as one a
-            # database restart ended is.
-            check=logins.check_login,
-            # A connection lives no longer than the login it was made with is used for new ones (`PoolLogins`).
-            max_lifetime=CONNECTION_LIFETIME_SECONDS,
-            name=f"descriptors-{reads.application_name}",
+        name = f"descriptors-{reads.application_name}"
+        logins = PoolLogins(reads.login, pool=name)
+        self._pool = watched(
+            ConnectionPool(
+                kwargs=lambda: reads.kwargs(logins),
+                min_size=0,
+                max_size=POOL_SIZE,
+                open=False,
+                timeout=CONNECT_TIMEOUT_S,
+                connection_class=logins.connection_class(),
+                # A connection whose login the store dropped early is found when it is handed out, and replaced, as one a
+                # database restart ended is.
+                check=logins.check_login,
+                # A connection lives no longer than the login it was made with is used for new ones (`PoolLogins`).
+                max_lifetime=CONNECTION_LIFETIME_SECONDS,
+                name=name,
+            )
         )
         self._opened = False
         self._lock = threading.Lock()
@@ -139,7 +143,7 @@ class PostgresDescriptors:
             return self._read(sql, dataset)
 
     def _read(self, sql: bytes, dataset: str) -> tuple[object, ...] | None:
-        with self._pool.connection() as conn:
+        with transaction(self._pool) as conn:
             return conn.execute(sql, (dataset,)).fetchone()
 
     def close(self) -> None:

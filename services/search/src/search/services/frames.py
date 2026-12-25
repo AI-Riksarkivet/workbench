@@ -13,7 +13,7 @@ from workbench.arrow_answers import compute, key_of
 from workbench.exceptions import ServiceUnavailableError
 from workbench.lancekit.nearest import VECTOR_MAX_NPROBES, VECTOR_NPROBES, VECTOR_REFINE_FACTOR
 from workbench.lancekit.predicate import eq
-from workbench.lancekit.read_summary import scan, unmeasured
+from workbench.lancekit.read_summary import read_apart, scan
 
 
 #: The most rows a ranking of frames answers, the best kept. A leg of an ``all`` search ranks up to 600 frames.
@@ -77,8 +77,7 @@ def frame_search(
         )
         if scoped and scope_where:
             qb = qb.where(scope_where, prefilter=True)
-        unmeasured()  # A lancedb query tells nobody what it read.
-        return qb.to_arrow()
+        return read_apart("search", frame_tbl, qb.to_arrow)
 
     ranked = _ranked_or_fallback(rank, scoped=bool(scope_where))
     return frames_to_row_hits(target, ranked, where)
@@ -105,8 +104,7 @@ def frame_fts_search(
         qb = frame_tbl.search(MatchQuery(query, column), query_type="fts").select([*target.key_fields, "_score"]).limit(n)
         if scoped and scope_where:
             qb = qb.where(scope_where, prefilter=True)
-        unmeasured()  # A lancedb query tells nobody what it read.
-        return qb.to_arrow()
+        return read_apart("search", frame_tbl, qb.to_arrow)
 
     ranked = _ranked_or_fallback(rank, scoped=bool(scope_where))
     return frames_to_row_hits(target, ranked, where)

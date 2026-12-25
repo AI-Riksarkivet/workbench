@@ -65,7 +65,7 @@ from workbench.lancekit.answers import AnswerKey, depends_on_the_moment, keyed_r
 from workbench.lancekit.descriptor import GraphBinding
 from workbench.lancekit.introspect import TableAt
 from workbench.lancekit.read_at import MADE_AGAIN, VersionGoneError
-from workbench.lancekit.read_summary import cut, unmeasured
+from workbench.lancekit.read_summary import cut, read_apart
 from workbench.lancekit.registry import LISTED_NOT_YOURS, DatasetHandle
 
 
@@ -396,9 +396,7 @@ def run_query(query: Query, stop: threading.Event) -> pa.Table:
         VersionGoneError: A table was made again since the caller opened it.
         ServiceUnavailableError: A table could not be read from its store.
     """
-    # What the process read is counted by nothing here.
-    unmeasured()
-    outcome, body = _answered(_job(query), stop)
+    outcome, body = read_apart("query", None, lambda: _answered(_job(query), stop))
     if outcome.failed == "gone":
         raise VersionGoneError(outcome.detail, int(query.tables[outcome.detail].version), MADE_AGAIN)
     if outcome.failed == "deadline":

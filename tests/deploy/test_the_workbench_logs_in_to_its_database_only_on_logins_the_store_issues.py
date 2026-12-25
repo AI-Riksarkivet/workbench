@@ -151,7 +151,8 @@ def _ddl_refused(server: PostgresServer, store: WorkbenchStore, values: dict[str
             ),
             logins=f"{store.database}/creds/annotator",
             role=values["annotator"],
-        )
+        ),
+        pool="annotator-state",
     )
     statements = {
         "alter": "ALTER TABLE tasks ADD COLUMN planted text",
@@ -411,6 +412,7 @@ def test_a_pooled_connection_idle_past_its_login_is_never_handed_out(
                 logins=f"{store.database}/creds/descriptor-reader",
                 role=values["reader"],
             ),
+            pool="descriptors",
             clock=lambda: now[0],
         )
         pool = ConnectionPool(

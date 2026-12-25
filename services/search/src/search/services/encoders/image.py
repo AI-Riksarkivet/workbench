@@ -17,6 +17,7 @@ from search.services.encoders import picture
 from workbench.build_slots import BuildsBusy
 from workbench.child_process import ended, read_bounded, read_tail, spawn
 from workbench.exceptions import ValidationError
+from workbench.signals import Bound
 
 
 #: How long a picture may take to read. The slowest of 35 million pixels took 1.1 s (`PICTURE_BYTES`).
@@ -58,7 +59,7 @@ def image_to_data_url(encoded: bytes) -> str:
         BuildsBusy: Another picture was still being read after :data:`_WAIT_SECONDS` (503 with Retry-After).
     """
     if not _reading.acquire(timeout=_WAIT_SECONDS):
-        raise BuildsBusy("picture", 1)
+        raise BuildsBusy("picture", 1, Bound.PICTURE_SEARCHES)
     try:
         status, answer, stderr = _read_apart(encoded)
     finally:

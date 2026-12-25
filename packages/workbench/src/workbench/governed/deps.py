@@ -29,6 +29,7 @@ from workbench.governed.dpop import DpopVerifier, InvalidProofError, challenge
 from workbench.governed.fga import Authorizer, Grant
 from workbench.governed.identity import Caller, PersonVerifier
 from workbench.governed.oidc import ProviderUnavailableError
+from workbench.governed.pooled import pool_bound
 from workbench.governed.proof_records import ProofRecordsUnavailable
 from workbench.governed.settings import LakehouseDelegation
 from workbench.governed.token_exchange import Delegation, LakehouseCaller, PersonTokens, ServiceToken
@@ -215,7 +216,7 @@ def make_auth_deps(settings_dep: Any) -> AuthDeps:
             except ProofRecordsUnavailable as exc:
                 # A proof whose first use cannot be recorded could be replayed at another replica: refused, never let through.
                 audit(AuditAction.AUTHN, AuditOutcome.FAILURE, reason="proof_records_unavailable")
-                raise ServiceUnavailableError("DPoP proofs cannot be recorded") from exc
+                raise ServiceUnavailableError("DPoP proofs cannot be recorded", bound=pool_bound(exc.__cause__)) from exc
         audit(AuditAction.AUTHN, AuditOutcome.SUCCESS, subject=caller.subject)
         return caller
 

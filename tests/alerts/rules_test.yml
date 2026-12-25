@@ -1,0 +1,152 @@
+# The workbench's alert rules on synthetic series, each firing and quiet (`make alert-rules-check`). `0x15 30x45` is a counter
+# that stands at 0, as a pod reports it from its start, and then at 30.
+rule_files:
+  - /rules/rules.yml
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{service_name="viewer",http_route="/api/rows",http_response_status_code="200"}'
+        values: "0+95x60"
+      - series: 'http_server_request_duration_seconds_count{service_name="viewer",http_route="/api/rows",http_response_status_code="500"}'
+        values: "0+5x60"
+      # Quiet: refusals, and one failure in a thousand.
+      - series: 'http_server_request_duration_seconds_count{service_name="search",http_route="/api/search",http_response_status_code="200"}'
+        values: "0+999x60"
+      - series: 'http_server_request_duration_seconds_count{service_name="search",http_route="/api/search",http_response_status_code="503"}'
+        values: "0+500x60"
+      - series: 'http_server_request_duration_seconds_count{service_name="search",http_route="/api/search",http_response_status_code="500"}'
+        values: "0+1x60"
+      # Quiet: in a quiet hour, four failures among forty requests.
+      - series: 'http_server_request_duration_seconds_count{service_name="annotator",http_route="/projects",http_response_status_code="200"}'
+        values: "0+1x60"
+      - series: 'http_server_request_duration_seconds_count{service_name="annotator",http_route="/projects",http_response_status_code="500"}'
+        values: "0x17 1 2 3 4x40"
+    promql_expr_test:
+      - expr: 'count by (service_name) (ALERTS{alertname="WorkbenchServerErrors",alertstate="firing"})'
+        eval_time: 29m
+        exp_samples: [{ labels: '{service_name="viewer"}', value: 1 }]
+
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_bucket{service_name="viewer",http_route="/api/rows",le="5"}'
+        values: "0+90x60"
+      - series: 'http_server_request_duration_seconds_bucket{service_name="viewer",http_route="/api/rows",le="15"}'
+        values: "0+100x60"
+      - series: 'http_server_request_duration_seconds_bucket{service_name="viewer",http_route="/api/rows",le="+Inf"}'
+        values: "0+100x60"
+      # Quiet: of the annotator, the live streams alone are long.
+      - series: 'http_server_request_duration_seconds_bucket{service_name="annotator",http_route="/projects/{project_id}/live",le="5"}'
+        values: "0x60"
+      - series: 'http_server_request_duration_seconds_bucket{service_name="annotator",http_route="/projects/{project_id}/live",le="300"}'
+        values: "0+100x60"
+      - series: 'http_server_request_duration_seconds_bucket{service_name="annotator",http_route="/projects/{project_id}/live",le="+Inf"}'
+        values: "0+100x60"
+      - series: 'http_server_request_duration_seconds_bucket{service_name="annotator",http_route="/projects",le="5"}'
+        values: "0+100x60"
+      - series: 'http_server_request_duration_seconds_bucket{service_name="annotator",http_route="/projects",le="+Inf"}'
+        values: "0+100x60"
+      # Quiet: the media door alone is long, held open while a film plays (under a service of its own here, so that it is
+      # judged by itself).
+      - series: 'http_server_request_duration_seconds_bucket{service_name="search",http_route="/api/signed-media/{token}",le="5"}'
+        values: "0x60"
+      - series: 'http_server_request_duration_seconds_bucket{service_name="search",http_route="/api/signed-media/{token}",le="300"}'
+        values: "0+100x60"
+      - series: 'http_server_request_duration_seconds_bucket{service_name="search",http_route="/api/signed-media/{token}",le="+Inf"}'
+        values: "0+100x60"
+    promql_expr_test:
+      - expr: 'count by (service_name) (ALERTS{alertname="WorkbenchSlow",alertstate="firing"})'
+        eval_time: 40m
+        exp_samples: [{ labels: '{service_name="viewer"}', value: 1 }]
+
+  - interval: 1m
+    input_series:
+      - series: 'workbench_refusals_total{service_name="viewer",bound="derived_builds"}'
+        values: "0x15 30x45"
+      # Quiet: a handful, and one person at their own limit.
+      - series: 'workbench_refusals_total{service_name="viewer",bound="sort_or_filter"}'
+        values: "0x15 4x45"
+      - series: 'workbench_refusals_total{service_name="search",bound="search_rate"}'
+        values: "0+10x60"
+    promql_expr_test:
+      - expr: 'count by (service_name, bound) (ALERTS{alertname="WorkbenchRefusesForLoad",alertstate="firing"})'
+        eval_time: 25m
+        exp_samples: [{ labels: '{service_name="viewer",bound="derived_builds"}', value: 1 }]
+      - expr: 'count(ALERTS{alertname="WorkbenchRefusesForLoad"})'
+        eval_time: 45m
+        exp_samples: []
+
+  - interval: 1m
+    input_series:
+      - series: 'db_client_connection_timeouts_total{service_name="annotator",db_client_connection_pool_name="annotator-state"}'
+        values: "0x10 0+2x50"
+      # Quiet: one wait that ended with none, once.
+      - series: 'db_client_connection_timeouts_total{service_name="viewer",db_client_connection_pool_name="proofs-viewer"}'
+        values: "0x10 1x50"
+    promql_expr_test:
+      - expr: 'count by (service_name, db_client_connection_pool_name) (ALERTS{alertname="WorkbenchDatabasePoolExhausted",alertstate="firing"})'
+        eval_time: 25m
+        exp_samples: [{ labels: '{service_name="annotator",db_client_connection_pool_name="annotator-state"}', value: 1 }]
+      - expr: 'count(ALERTS{alertname="WorkbenchDatabasePoolExhausted",alertstate="firing",service_name="viewer"})'
+        eval_time: 16m
+        exp_samples: []
+
+  - interval: 1m
+    input_series:
+      - series: 'workbench_polls_total{service_name="search",poll="issuer_keys",outcome="answered"}'
+        values: "0+1x10 10x50"
+      - series: 'workbench_polls_total{service_name="search",poll="issuer_keys",outcome="failed"}'
+        values: "0x10 0+12x50"
+      # One of the two model servers away.
+      - series: 'workbench_polls_total{service_name="viewer",poll="model_server",outcome="answered"}'
+        values: "0+2x60"
+      - series: 'workbench_polls_total{service_name="viewer",poll="model_server",outcome="failed"}'
+        values: "0+2x60"
+      # Quiet: one read in ten tried again, and a poll nobody makes.
+      - series: 'workbench_polls_total{service_name="viewer",poll="issuer_keys",outcome="answered"}'
+        values: "0+9x60"
+      - series: 'workbench_polls_total{service_name="viewer",poll="issuer_keys",outcome="failed"}'
+        values: "0+1x60"
+      - series: 'workbench_polls_total{service_name="viewer",poll="publish_sweep",outcome="answered"}'
+        values: "0x60"
+      - series: 'workbench_polls_total{service_name="viewer",poll="publish_sweep",outcome="failed"}'
+        values: "0x60"
+      # Quiet: one login that could not be read, and the read after it that could.
+      - series: 'workbench_polls_total{service_name="annotator",poll="database_login",outcome="answered"}'
+        values: "0x20 0 1x40"
+      - series: 'workbench_polls_total{service_name="annotator",poll="database_login",outcome="failed"}'
+        values: "0x20 1x40"
+    promql_expr_test:
+      - expr: 'count by (service_name, poll) (ALERTS{alertname="WorkbenchCannotReach",alertstate="firing"})'
+        eval_time: 28m
+        exp_samples:
+          - { labels: '{service_name="search",poll="issuer_keys"}', value: 1 }
+          - { labels: '{service_name="viewer",poll="model_server"}', value: 1 }
+      - expr: 'count by (service_name, poll) (ALERTS{alertname="WorkbenchCannotReach",alertstate="firing"})'
+        eval_time: 40m
+        exp_samples:
+          - { labels: '{service_name="search",poll="issuer_keys"}', value: 1 }
+          - { labels: '{service_name="viewer",poll="model_server"}', value: 1 }
+
+  # The first failure a pod counts, its series having stood at 0; a run refused or cut says nothing.
+  - interval: 1m
+    input_series:
+      - series: 'workbench_publishes_total{service_name="annotator",outcome="failed"}'
+        values: "0x20 1x40"
+      - series: 'workbench_exports_total{service_name="annotator",outcome="failed"}'
+        values: "0x40 1x20"
+      - series: 'workbench_publishes_total{service_name="annotator",outcome="refused"}'
+        values: "0+1x60"
+      - series: 'workbench_exports_total{service_name="annotator",outcome="interrupted"}'
+        values: "0+1x60"
+    promql_expr_test:
+      - expr: 'count by (alertname) (ALERTS{alertname=~"WorkbenchPublishFailed|WorkbenchExportFailed",alertstate="firing"})'
+        eval_time: 15m
+        exp_samples: []
+      - expr: 'count by (alertname) (ALERTS{alertname=~"WorkbenchPublishFailed|WorkbenchExportFailed",alertstate="firing"})'
+        eval_time: 25m
+        exp_samples: [{ labels: '{alertname="WorkbenchPublishFailed"}', value: 1 }]
+      - expr: 'count by (alertname) (ALERTS{alertname=~"WorkbenchPublishFailed|WorkbenchExportFailed",alertstate="firing"})'
+        eval_time: 45m
+        exp_samples: [{ labels: '{alertname="WorkbenchExportFailed"}', value: 1 }]

@@ -11,6 +11,7 @@ from __future__ import annotations
 import threading
 
 from workbench.exceptions import ServiceUnavailableError
+from workbench.signals import Bound
 
 
 #: How long a refused caller is told to wait before asking again, in seconds.
@@ -20,8 +21,8 @@ RETRY_AFTER = 5
 class BuildsBusy(ServiceUnavailableError):
     """Every slot is taken: the caller should retry, not wait."""
 
-    def __init__(self, what: str, capacity: int) -> None:
-        super().__init__(f"all {capacity} {what} build slots are busy; try again shortly", headers={"Retry-After": str(RETRY_AFTER)})
+    def __init__(self, what: str, capacity: int, bound: Bound | None = None) -> None:
+        super().__init__(f"all {capacity} {what} build slots are busy; try again shortly", headers={"Retry-After": str(RETRY_AFTER)}, bound=bound)
 
 
 class BuildSlot:
@@ -44,13 +45,15 @@ class BuildSlot:
 
 
 class BuildSlots:
-    """``capacity`` slots for builds of ``what``."""
+    """``capacity`` slots for builds of ``what``, a refusal of one counted under ``bound`` (`derive`, which exports no
+    telemetry, names none)."""
 
-    def __init__(self, what: str, capacity: int) -> None:
+    def __init__(self, what: str, capacity: int, bound: Bound | None = None) -> None:
         if capacity < 1:
             raise ValueError(f"a build needs at least one slot, not {capacity}")
         self.what = what
         self.capacity = capacity
+        self.bound = bound
         self._slots = threading.BoundedSemaphore(capacity)
 
     def acquire(self) -> BuildSlot:
@@ -60,7 +63,7 @@ class BuildSlots:
             BuildsBusy: All ``capacity`` slots are taken.
         """
         if not self._slots.acquire(blocking=False):
-            raise BuildsBusy(self.what, self.capacity)
+            raise BuildsBusy(self.what, self.capacity, self.bound)
         return BuildSlot(self)
 
     def release(self) -> None:

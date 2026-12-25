@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable
+from enum import StrEnum
+from http import HTTPStatus
 from typing import Annotated, Final
 
 import pyarrow as pa
@@ -26,7 +28,8 @@ from viewer.services.drawn_answer import drawn_answer
 from viewer.services.queries import AnswerRequest, Cancelled, Query, QueryRequest, opened_query, page_of, run_query, told_of
 from viewer.services.query_text import Language, QueryRefused
 from workbench.arrow_answers import arrow_answer, part
-from workbench.exceptions import ServiceUnavailableError
+from workbench.build_slots import BuildsBusy
+from workbench.exceptions import DomainError, ServiceUnavailableError
 from workbench.governed.audit import AuditOutcome, audit
 from workbench.lancekit.answers import UNKEPT, CallerGone, table_bytes
 from workbench.lancekit.read_at import AtParam
@@ -35,9 +38,35 @@ from workbench.lancekit.registry import DatasetHandle
 from workbench.media.deps import StateDep
 from workbench.media.read_route import ReadRoute, once_more
 from workbench.media.state import dataset_handle
+from workbench.signals import Counted
 
 
 router = APIRouter(prefix="/api/datasets", tags=["datasets"], route_class=ReadRoute)
+
+
+class QueryEnd(StrEnum):
+    """How a person's query ended, as it is counted: one name for every rule that refused a statement, one for each bound
+    that stopped it."""
+
+    ANSWERED = "answered"
+    CANCELLED = "cancelled"
+    REFUSED = "refused"
+    BUSY = "busy"
+    MEMORY = "memory"
+    DEADLINE = "deadline"
+    BYTES = "bytes"
+    FAILED = "failed"
+
+
+QUERIES: Final = Counted(
+    "workbench.queries",
+    unit="{query}",
+    description="People's own queries of a dataset, by language and how they ended.",
+    labels={"language": Language, "outcome": QueryEnd},
+)
+#: The reasons of a refusal (`viewer.services.query_text.QueryRefused`) that are no rule of the statement's: a bound it
+#: met, or its process ending with no answer.
+_BOUNDS_MET: Final = {"memory": QueryEnd.MEMORY, "deadline": QueryEnd.DEADLINE, "bytes": QueryEnd.BYTES, "ended": QueryEnd.FAILED}
 
 _LANGUAGES: Final = {Language.SQL: "SQL", Language.CYPHER: "Cypher"}
 
@@ -56,7 +85,8 @@ class _Asker:
         it ended; ``what`` says what of the answer is asked for."""
         opened: tuple[DatasetHandle, Query] | None = None
 
-        def tell(outcome: AuditOutcome, ended: str) -> None:
+        def tell(outcome: AuditOutcome, ended: str, end: QueryEnd) -> None:
+            QUERIES.add(language=body.language, outcome=end)
             audit(
                 ViewerAuditAction.DATASET_QUERY,
                 outcome,
@@ -86,18 +116,20 @@ class _Asker:
             )
             response = await run_in_threadpool(made, handle, query, answer)
         except CallerGone:
-            tell(AuditOutcome.FAILURE, "cancelled")
+            tell(AuditOutcome.FAILURE, "cancelled", QueryEnd.CANCELLED)
             raise
         except Cancelled as exc:
-            tell(AuditOutcome.FAILURE, "cancelled")
+            tell(AuditOutcome.FAILURE, "cancelled", QueryEnd.CANCELLED)
             raise ServiceUnavailableError("this query was stopped with the caller who asked it; ask again", headers={"Retry-After": "1"}) from exc
         except QueryRefused as exc:
-            tell(AuditOutcome.FAILURE, exc.reason)
+            tell(AuditOutcome.FAILURE, exc.reason, _BOUNDS_MET.get(exc.reason, QueryEnd.REFUSED))
             raise
         except Exception as exc:
-            tell(AuditOutcome.FAILURE, type(exc).__name__)
+            refused = isinstance(exc, DomainError) and exc.status_code < HTTPStatus.INTERNAL_SERVER_ERROR
+            end = QueryEnd.BUSY if isinstance(exc, BuildsBusy) else QueryEnd.REFUSED if refused else QueryEnd.FAILED
+            tell(AuditOutcome.FAILURE, type(exc).__name__, end)
             raise
-        tell(AuditOutcome.SUCCESS, "answered")
+        tell(AuditOutcome.SUCCESS, "answered", QueryEnd.ANSWERED)
         return response
 
 

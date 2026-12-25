@@ -34,6 +34,9 @@ from tests.annotator_replica import FAR, PERSON_HEADER, Caught, Store, replica_a
 from tests.media_catalog import write_table
 from tests.openfga import OpenFgaStore
 from tests.postgres import StateDatabase
+from tests.telemetry_sinks import MemorySinks
+from workbench.config import Settings
+from workbench.otel import TelemetrySinks, setup_otel
 
 
 DOC = "a" * 16
@@ -183,18 +186,28 @@ def lakehouse(openfga_store: OpenFgaStore, tmp_path: Path) -> str:
 def replica(openfga_store: OpenFgaStore, state_settings: AnnotatorSettings, lakehouse: str) -> Iterator[Callable[..., Replica]]:
     """Start one more annotator replica in the suite's process on the test's database and store; ``backlog`` is how many
     changes may wait for one of its streams, ``stream_seconds`` how old a stream may grow, ``listen_seconds`` how long one
-    of its listening sessions lasts, and ``wait`` how it waits before trying a lost one again. A frame may take an hour to
+    of its listening sessions lasts, ``wait`` how it waits before trying a lost one again, and ``telemetry`` where its
+    traces go. A frame may take an hour to
     leave, so a stream is never ended for the time a send took."""
     running = ExitStack()
     streams: list[Stream] = []
     store = Store(url=openfga_store.url, store_id=openfga_store.store_id, model_id=openfga_store.model_id)
 
     def start(
-        *, backlog: int = 256, stream_seconds: float = 3600.0, listen_seconds: float = 3600.0, wait: Callable[[float], Awaitable[None]] = asyncio.sleep
+        *,
+        backlog: int = 256,
+        stream_seconds: float = 3600.0,
+        listen_seconds: float = 3600.0,
+        wait: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        telemetry: TelemetrySinks | None = None,
     ) -> Replica:
         settings = state_settings.model_copy(update={"live_backlog": backlog, "live_send_seconds": 3600.0, "live_stream_seconds": stream_seconds})
         caught = Caught()
         app = replica_app(settings, lakehouse, store, lambda _request: caught, listen_seconds=listen_seconds, wait=wait)
+        if telemetry is not None:
+            exporting = setup_otel(app, "annotator", Settings.model_validate({"WORKBENCH_OTEL_ENABLED": True}), telemetry)
+            assert exporting is not None
+            running.callback(exporting.close)
         return Replica(running.enter_context(TestClient(app)), caught, streams)
 
     with running:
@@ -253,6 +266,26 @@ def _listening_sessions(database: StateDatabase, *, end: bool = False) -> set[in
             for pid in pids:
                 conn.execute("SELECT pg_terminate_backend(%s)", (pid,))
     return pids
+
+
+def test_what_a_replica_reads_for_every_stream_of_a_project_is_no_part_of_the_request_that_opened_the_first(
+    replica: Callable[..., Replica], openfga_store: OpenFgaStore
+) -> None:
+    """rex opens the project's first stream and fay saves: the replica reads her task once, for whoever listens. rex's
+    request is a trace of his own reads, the judging of what he is told among them, and holds none of that one."""
+    sinks = MemorySinks()
+    annotator = replica(telemetry=sinks.sinks)
+    project = _project(annotator, openfga_store)
+    sinks.spans.clear()
+    rexs = annotator.opens("rex", project)
+    assert rexs.next() == "ready"
+    _saves(annotator, "fay", project, "g1-r1")
+    assert rexs.until("change:task:g1-r1") == ["change:draft:g1-r1:1", "change:task:g1-r1"]
+    rexs.leave()
+
+    [stream] = [span for span in sinks.finished_spans() if span.name == "GET /projects/{project_id}/live"]
+    his = [span.name for span in sinks.finished_spans() if span.context.trace_id == stream.context.trace_id]
+    assert "SELECT projects" in his and "SELECT tasks" not in his, his
 
 
 def test_a_change_is_told_only_to_those_the_doors_would_let_read_it(replica: Callable[..., Replica], openfga_store: OpenFgaStore) -> None:

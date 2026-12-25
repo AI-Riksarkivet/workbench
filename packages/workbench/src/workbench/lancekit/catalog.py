@@ -21,9 +21,10 @@ from __future__ import annotations
 
 import contextvars
 import logging
-from collections.abc import Callable, Generator, Mapping
+import threading
+from collections.abc import Callable, Generator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from typing import TYPE_CHECKING, Final
 
 from lance.namespace import DynamicContextProvider, RestNamespace
@@ -34,7 +35,7 @@ from lance_namespace import (
     InsertIntoTableRequest,
     LanceNamespaceError,
 )
-from opentelemetry import propagate
+from opentelemetry import propagate, trace
 
 from workbench.exceptions import ConflictError, DomainError, ForbiddenError, NotFoundError, ServiceUnavailableError, UnauthorizedError, ValidationError
 from workbench.naming import CATALOG_DELIMITER
@@ -110,7 +111,7 @@ def connect_catalog(
     count where it was.
     """
     properties = {"uri": base_url, "delimiter": delimiter} | {f"header.{name}": value for name, value in (headers or {}).items()}
-    return RestNamespace(context_provider=CallContext(token), **properties)
+    return CallerNamespace(CallContext(token, delimiter=delimiter), properties)
 
 
 class CallContext(DynamicContextProvider):
@@ -123,16 +124,56 @@ class CallContext(DynamicContextProvider):
     SDK's client is Rust, which no Python instrumentor reaches, so the trace context travels here too.
     """
 
-    def __init__(self, token: Callable[[], str] | None) -> None:
+    def __init__(self, token: Callable[[], str] | None, *, delimiter: str = CATALOG_DELIMITER) -> None:
         self._token = token
+        self._delimiter = delimiter
+        #: The trace of each open under way that Lance describes the table for on a thread of its own, by the table's id
+        #: (:meth:`opening`).
+        self._opening: dict[str, list[dict[str, str]]] = {}
+        self._lock = threading.Lock()
 
-    def provide_context(self, info: dict[str, str]) -> dict[str, str]:
-        del info
+    @contextmanager
+    def opening(self, table_id: Sequence[str]) -> Generator[None]:
+        """While the block runs, a call about ``table_id`` made from a thread that belongs to no trace is sent in this
+        one's: lancedb describes the table it opens from a thread of its Rust runtime, where no context variable of the
+        caller's is set (measured on lancedb 0.42.1). Of two opens of one table at once by one caller, the later's."""
         carrier: dict[str, str] = {}
         propagate.inject(carrier)
+        table = self._delimiter.join(table_id)
+        with self._lock:
+            self._opening.setdefault(table, []).append(carrier)
+        try:
+            yield
+        finally:
+            with self._lock:
+                under_way = self._opening[table]
+                under_way.remove(carrier)
+                if not under_way:
+                    del self._opening[table]
+
+    def provide_context(self, info: dict[str, str]) -> dict[str, str]:
+        carrier: dict[str, str] = {}
+        propagate.inject(carrier)
+        if not trace.get_current_span().get_span_context().is_valid:
+            with self._lock:
+                carrier |= next(reversed(self._opening.get(info.get("object_id", ""), [])), {})
         if self._token is not None:
             carrier["Authorization"] = f"Bearer {self._token()}"
         return {f"headers.{name}": value for name, value in carrier.items()}
+
+
+class CallerNamespace(RestNamespace):
+    """One caller's client of a REST catalog, and what each of its calls carries."""
+
+    def __init__(self, calls: CallContext, properties: Mapping[str, str]) -> None:
+        super().__init__(context_provider=calls, **properties)
+        self.calls = calls
+
+
+def opening_through(client: LanceNamespace, table_id: Sequence[str]) -> AbstractContextManager[None]:
+    """An open of ``table_id`` by a library that calls ``client`` back from a thread of its own (:meth:`CallContext.opening`);
+    nothing for a client that sends no trace, one that reads a directory."""
+    return client.calls.opening(table_id) if isinstance(client, CallerNamespace) else nullcontext()
 
 
 @contextmanager

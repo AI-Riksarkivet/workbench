@@ -31,7 +31,7 @@ from search.services.target import SearchTarget, resolve_target
 from workbench.exceptions import ServiceUnavailableError, ValidationError
 from workbench.lancekit.blobs import blobs_sized
 from workbench.lancekit.nearest import VECTOR_MAX_NPROBES, VECTOR_NPROBES, VECTOR_REFINE_FACTOR, vector_search
-from workbench.lancekit.read_summary import columns_read, scan, unmeasured
+from workbench.lancekit.read_summary import columns_read, read_apart, scan
 
 
 if TYPE_CHECKING:
@@ -86,9 +86,8 @@ def _maybe_rerank(ctx: SearchContext, hits: pa.Table) -> pa.Table:
 
 def _lancedb(query: LanceQueryBuilder, target: SearchTarget) -> pa.Table:
     """The hits of a lancedb query, which reports no bytes read (`workbench.lancekit.read_summary`)."""
-    unmeasured()
     columns_read(target.payload_columns)
-    return query.to_arrow()
+    return read_apart("search", target.row_tbl, query.to_arrow)
 
 
 def _fts_binding(target: SearchTarget) -> FtsBinding:

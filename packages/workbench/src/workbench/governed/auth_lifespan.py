@@ -21,6 +21,8 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from starlette.concurrency import run_in_threadpool
 
+from workbench.signals import POLLS, Poll, Polled, silent
+
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -127,17 +129,20 @@ async def _build_authorizer(settings: _FgaSettings, service: str) -> Authorizer 
     from workbench.governed import fga
 
     try:
-        return await fga.build_authorizer(
-            settings.fga_api_url,
-            credential_file=settings.fga_credential_file,
-            store_name=settings.fga_store,
-            model_id=settings.fga_model_id,
-            deadline_seconds=fga.RESOLVE_DEADLINE_SECONDS,
-            poll_seconds=fga.RESOLVE_POLL_SECONDS,
-        )
+        with silent():
+            found = await fga.build_authorizer(
+                settings.fga_api_url,
+                credential_file=settings.fga_credential_file,
+                store_name=settings.fga_store,
+                model_id=settings.fga_model_id,
+                deadline_seconds=fga.RESOLVE_DEADLINE_SECONDS,
+                poll_seconds=fga.RESOLVE_POLL_SECONDS,
+            )
     except Exception:
         log.exception("%s: OpenFGA client failed to build; every authorized route answers 503", service)
-        return None
+        found = None
+    POLLS.add(poll=Poll.AUTHORIZATION_STORE, outcome=Polled.FAILED if found is None else Polled.ANSWERED)
+    return found
 
 
 async def _resolve_until_found(app: FastAPI, settings: _FgaSettings, service: str) -> None:

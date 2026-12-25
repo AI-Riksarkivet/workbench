@@ -35,6 +35,7 @@ from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.read_route import ReadRoute
 from workbench.media.source_gate import admit
 from workbench.media.state import AppState, dataset_handle
+from workbench.signals import POLLS, Poll, Polled
 
 
 logger = logging.getLogger(__name__)
@@ -84,6 +85,14 @@ def _health(caller: LakehouseCaller, state: AppState, dataset: str | None) -> He
     # for bare AppState constructions in unit tests.
     http = state.http if state.http is not None else httpx
 
+    def _asked(url: str) -> VllmPing:
+        """Counted only for the servers a deployment names: one left unset is asked at the default, where a release with
+        no search has none, and that is no failure of anything."""
+        ping = _ping(url)
+        if {"embed_url", "rerank_url"} <= state.settings.model_fields_set:
+            POLLS.add(poll=Poll.MODEL_SERVER, outcome=Polled.ANSWERED if ping.ok else Polled.FAILED)
+        return ping
+
     def _ping(url: str) -> VllmPing:
         try:
             r = http.get(f"{url}/health", timeout=1.5)
@@ -94,8 +103,8 @@ def _health(caller: LakehouseCaller, state: AppState, dataset: str | None) -> He
 
     # Pinged FIRST and unconditionally: encoder reachability is what the search-mode gating reads and it
     # has nothing to do with whether a dataset is loaded.
-    embed = _ping(state.settings.embed_url)
-    rerank = _ping(state.settings.rerank_url)
+    embed = _asked(state.settings.embed_url)
+    rerank = _asked(state.settings.rerank_url)
 
     try:
         handle = dataset_handle(state, dataset, caller)

@@ -15,6 +15,7 @@ from slowapi.errors import RateLimitExceeded
 
 from workbench.exceptions import DomainError, problem_response
 from workbench.governed.deps import ANONYMOUS_SUBJECT
+from workbench.signals import Bound
 
 
 if TYPE_CHECKING:
@@ -52,6 +53,7 @@ class RateLimited(DomainError):
     status_code = 429
     title = "Too Many Requests"
     problem_type = "about:blank#rate-limited"
+    bound = Bound.SEARCH_RATE
 
 
 def register_rate_limiting(app: FastAPI, limiter: Limiter) -> None:

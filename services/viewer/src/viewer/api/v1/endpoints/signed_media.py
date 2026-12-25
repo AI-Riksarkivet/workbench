@@ -339,7 +339,7 @@ def _open_cell(state: AppState, caller: LakehouseCaller, signed: SignedBlob) -> 
     else:
         # A plain binary column has no take path and no range: a scan of the one row, by its stable id, reads the cell
         # whole, and one past the cap is not served.
-        found = ds.to_table(columns=[signed.column], filter=f"_rowid = {int(signed.row)}", limit=1)
+        found = scan(ds, columns=[signed.column], filter=f"_rowid = {int(signed.row)}", limit=1)
         if found.num_rows == 0 or not found.column(signed.column)[0].is_valid:
             raise NotFoundError("no payload for this media URL")
         payload: bytes = found.column(signed.column)[0].as_py()

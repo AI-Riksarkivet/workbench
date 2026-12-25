@@ -66,6 +66,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, ValidationError
 
 from workbench.deadline import Watchdog
 from workbench.exceptions import ServiceUnavailableError
+from workbench.signals import POLLS, Poll, Polled, silent
 
 
 _DISCOVERY_SUFFIX = "/.well-known/openid-configuration"
@@ -671,7 +672,9 @@ class OIDCVerifier:
             failure: str | None = f"The OIDC issuer's last {ABANDONED_READS} reads have not ended"
         else:
             deadline = time.monotonic() + FETCH_DEADLINE_SECONDS
-            worker = threading.Thread(target=self._attempt, args=(configured, provider, rediscover, held, deadline, outcome), name="oidc-fetch", daemon=True)
+            worker = threading.Thread(
+                target=silent()(self._attempt), args=(configured, provider, rediscover, held, deadline, outcome), name="oidc-fetch", daemon=True
+            )
             worker.start()
             # Waited for in ticks, so `close` is heeded while an attempt runs rather than once its deadline passes.
             while worker.is_alive() and not self._stop.is_set() and (left := deadline - time.monotonic()) > 0:
@@ -682,6 +685,7 @@ class OIDCVerifier:
             failure = None if outcome else f"The OIDC issuer did not answer within {FETCH_DEADLINE_SECONDS:g} s"
         # Read once, now: an abandoned attempt may still append, and that is never looked at.
         found, keys, failed = outcome[0] if outcome else (None, None, failure)
+        POLLS.add(poll=Poll.ISSUER_KEYS, outcome=Polled.ANSWERED if failed is None else Polled.FAILED)
         with self._lock:
             now = self._clock()
             if found is not None and found is not provider:

@@ -41,6 +41,8 @@ dev = [
     "pycocotools>=2.0",
     # Property and state-machine tests; the gate runs them derandomized (the root conftest's `gate` profile).
     "hypothesis>=6.177",
+    # Names each metric as a Prometheus-compatible store holds it, for the test of the chart's alert rules.
+    "opentelemetry-exporter-prometheus",
 ]
 # What `make sql-readings` (`scripts/sql_readings.py`) reads DataFusion over pylance's `FFILanceTableProvider` with, alone:
 # the package's own DataFusion must share the FFI's major version with pylance's (55 for pylance 15.0.0). No image carries it.

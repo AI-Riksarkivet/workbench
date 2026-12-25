@@ -66,7 +66,9 @@ def test_a_refused_request_is_traced_measured_and_audited_as_the_service_that_re
         str(value) for record in services_records for value in [record.log_record.body, *(record.log_record.attributes or {}).values()]
     ]
     assert refused.status_code == 401
-    assert [(span.resource.attributes.get("service.name"), span.attributes and span.attributes.get("http.status_code")) for span in server] == [(service, 401)]
+    assert [(span.resource.attributes.get("service.name"), span.attributes and span.attributes.get("http.response.status_code")) for span in server] == [
+        (service, 401)
+    ]
     assert [
         (
             record.resource.attributes.get("service.name"),
@@ -75,7 +77,7 @@ def test_a_refused_request_is_traced_measured_and_audited_as_the_service_that_re
         )
         for record in audit
     ] == [(service, "authn", "failure")]
-    assert (service, "http.server.duration") in measured, sorted(measured)
+    assert (service, "http.server.request.duration") in measured, sorted(measured)
     assert [value for value in named if MARK in value] == []
 
 

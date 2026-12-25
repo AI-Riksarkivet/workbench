@@ -27,9 +27,12 @@ from annotator.people import RECORDS_PERSON
 from annotator.projects.export_store import StoreSettings
 from annotator.projects.exports import export_name, export_uri, require_granted, run_export, session_for
 from annotator.projects.models import AnnotationProject, ExportKind, ExportLocation, ExportTarget, ProjectExport, new_id
-from annotator.state.store import AnnotatorStore
+from annotator.projects.run_ends import EXPORTS, counted
+from annotator.state.store import AnnotatorStore, ExportFenced
+from workbench import signals
 from workbench.exceptions import ConflictError, NotFoundError, ServiceUnavailableError
 from workbench.governed.audit import AuditOutcome, audit
+from workbench.signals import Bound
 
 
 logger = logging.getLogger(__name__)
@@ -179,7 +182,9 @@ def _slot(request: Request, limit: int) -> Generator[None]:
     if slots is None:
         slots = request.app.state.export_slots = _Slots()
     if slots.running >= limit:
-        raise ServiceUnavailableError(f"this annotator is writing {slots.running} exports already, as many as it writes at once: try again when one ends")
+        raise ServiceUnavailableError(
+            f"this annotator is writing {slots.running} exports already, as many as it writes at once: try again when one ends", bound=Bound.EXPORT_RUNS
+        )
     slots.running += 1
     try:
         yield
@@ -198,15 +203,16 @@ async def _run(
     obj: str,
 ) -> ProjectExport:
     try:
-        written = await run_export(
-            store=store,
-            project=project,
-            export=export,
-            session=session_for(store_settings, export, settings.memory.own_session()),
-            owner=owner,
-            batch_bytes=settings.publish_batch_bytes,
-            lease_seconds=settings.export_lease_seconds,
-        )
+        with signals.work("export") as span, counted(EXPORTS, span, ExportFenced):
+            written = await run_export(
+                store=store,
+                project=project,
+                export=export,
+                session=session_for(store_settings, export, settings.memory.own_session()),
+                owner=owner,
+                batch_bytes=settings.publish_batch_bytes,
+                lease_seconds=settings.export_lease_seconds,
+            )
     except Exception:
         audit(AnnotatorAuditAction.PROJECT_EXPORT, AuditOutcome.FAILURE, subject=subject, resource=obj, export=export.export_id, uri=export.uri)
         raise

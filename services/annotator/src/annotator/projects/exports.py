@@ -54,7 +54,7 @@ from annotator.projects.publish import (
     encode_batch,
     table_metadata,
 )
-from annotator.state.store import ExportFenced
+from annotator.state.store import ExportFenced, PoolBusy, StatementCancelled
 from workbench.exceptions import ConflictError, DomainError, ServiceUnavailableError
 
 
@@ -182,6 +182,9 @@ def _yaml_text(text: str) -> str:
     return json.dumps(text)
 
 
+_UNTAKEN = "stopped before its end, the annotator's database not having taken a step of it"
+
+
 async def run_export(
     *,
     store: AnnotatorStore,
@@ -197,7 +200,8 @@ async def run_export(
     Raises:
         annotator.projects.export_store.ExportRefused: The store refused the export's writes.
         ConflictError: The project's items are not all accepted or skipped, or changed since the export started.
-        ServiceUnavailableError: The store did not answer a write; the export is resumed at its own door.
+        ServiceUnavailableError: The store did not answer a write, or the annotator's database a step; the export is resumed
+            at its own door.
     """
 
     async def change(apply: Callable[[ProjectExport, datetime], None]) -> ProjectExport:
@@ -221,20 +225,30 @@ async def run_export(
     beating = asyncio.get_running_loop().create_task(beat())
     try:
         version = await _write_export(store, project, export, session, change, batch_bytes, fenced)
+        return await change(lambda e, now: _end(e, now, ExportState.WRITTEN, version=version))
     except Exception as exc:
-        reason = session.scrub(str(exc) or type(exc).__name__)
+        # A step the annotator's database did not take: it was not done, and what the run wrote before it stands.
+        reason = _UNTAKEN if isinstance(exc, PoolBusy | StatementCancelled) else session.scrub(str(exc) or type(exc).__name__)
         logger.warning("export %s of project %s failed: %s", export.export_id, project.project_id, reason)
+        # Unless the failure is on its record, the export is held for this run until the lease lapses.
+        again, wait = f"resume it in {lease_seconds} s, once this run's hold on it has lapsed", lease_seconds
         with contextlib.suppress(Exception):
             await change(lambda e, now: _end(e, now, ExportState.FAILED, error=reason))
+            again, wait = "resume it", 5
         if isinstance(exc, PublishRefusal):
             raise ConflictError(reason) from None
+        if isinstance(exc, PoolBusy | StatementCancelled):
+            raise ServiceUnavailableError(
+                f"export {export.export_id} {_UNTAKEN}: {again}",
+                headers={"Retry-After": str(wait)},
+                bound=exc.bound,
+            ) from None
         if isinstance(exc, DomainError):
             raise
-        raise ServiceUnavailableError(f"export {export.export_id} stopped, the store's answer unknown ({reason}): resume it") from None
+        raise ServiceUnavailableError(f"export {export.export_id} stopped, the store's answer unknown ({reason}): {again}") from None
     finally:
         beating.cancel()
         await asyncio.gather(beating, return_exceptions=True)
-    return await change(lambda e, now: _end(e, now, ExportState.WRITTEN, version=version))
 
 
 def _end(export: ProjectExport, now: datetime, state: ExportState, *, error: str | None = None, version: int | None = None) -> None:

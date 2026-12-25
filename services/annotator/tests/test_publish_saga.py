@@ -39,11 +39,13 @@ from annotator.projects.label_format import FORMAT_VERSION_KEY, LABEL_FORMAT_VER
 from annotator.projects.lakehouse import CatalogPublisher, PublishRunner
 from annotator.projects.models import AnnotationProject, ProjectState, PublishFence, PublishRecord, Shape, Task, TaskState
 from annotator.projects.publish import PublishRefusal, build_plan, row_bytes
+from annotator.projects.run_ends import RunEnd
 from annotator.projects.saga import PublishRun, VersionProvenance, run_id_of, run_publish, table_id_for
 from annotator.state.store import AnnotatorStore
 from tests.identity import ServiceAccountIssuer
 from tests.postgres import StateDatabase
 from tests.stand_in_lakehouse import StandInLakehouse, stand_in_lakehouse
+from tests.telemetry_sinks import MemorySinks
 from workbench.exceptions import ServiceUnavailableError, ValidationError
 from workbench.governed.token_exchange import ServiceToken
 from workbench.lancekit import catalog as catalog_module
@@ -556,6 +558,30 @@ async def test_a_publish_whose_run_stopped_is_finished_by_another_runner_and_the
     assert project.published is not None and list(finisher.tables) == [project.published.table_id]
     # The stalled create landed after all: on the same table id, which the catalog's `exist_ok` makes the one table.
     assert list(stalled.tables) == list(finisher.tables)
+
+
+@pytest.mark.asyncio
+async def test_a_publish_a_sweep_takes_up_is_one_trace_counted_by_how_it_ended(store: AnnotatorStore) -> None:
+    """No request started it, so its calls hang under a span of its own; its first failure is an increase, every outcome
+    having been reported at 0 before."""
+    sinks = MemorySinks()
+    with sinks.of_this_process():
+        before = sinks.points("workbench.publishes")
+        for task, publisher in (("t0", _Publisher(fail_on="create")), ("t1", _Publisher())):
+            await _publishing(store, (task, TaskState.ACCEPTED, 1, None, None))
+            runner = _runner(store, publisher)
+            assert len(await runner.sweep()) == 1
+            await runner.idle()
+        after = sinks.points("workbench.publishes")
+
+    assert [value for _, value in before] == [0] * len(RunEnd)
+    assert {labels["outcome"]: value for labels, value in after if value} == {"failed": 1, "written": 1}
+    spans = sinks.finished_spans()
+    roots = {
+        span.context.trace_id: (span.name, span.status.status_code.name, (span.attributes or {})["workbench.run.outcome"]) for span in spans if not span.parent
+    }
+    assert sorted(roots.values()) == [("publish", "ERROR", "failed"), ("publish", "UNSET", "written")]
+    assert {span.context.trace_id for span in spans if span.name == "UPDATE projects"} == set(roots)
 
 
 async def _published(store: AnnotatorStore, project_id: str) -> bool:

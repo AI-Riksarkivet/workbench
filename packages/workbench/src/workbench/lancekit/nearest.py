@@ -118,9 +118,8 @@ def vector_search(
     if where:
         qb = qb.where(where, prefilter=prefilter)
     # A lancedb query tells nobody what it read (`workbench.lancekit.read_summary`).
-    read_summary.unmeasured()
     read_summary.columns_read(payload_columns)
-    return qb.to_arrow()
+    return read_summary.read_apart("search", table, qb.to_arrow)
 
 
 def similarity_binding(declared: Declared, tables: Mapping[str, TableInfo]) -> EmbeddingBinding | None:

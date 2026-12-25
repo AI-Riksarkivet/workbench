@@ -57,7 +57,7 @@ from workbench.lancekit import read_summary
 from workbench.lancekit.answers import compacted
 from workbench.lancekit.introspect import committed_at
 from workbench.lancekit.read_at import VersionAt
-from workbench.lancekit.read_summary import answered, columns_read, scan, unmeasured
+from workbench.lancekit.read_summary import answered, columns_read, read_apart, scan
 from workbench.media.memory import MiB
 
 
@@ -227,9 +227,8 @@ def _read_as(column: ColumnView, chars: int | None = None) -> str:
 
 def _take(ds: lance.LanceDataset, positions: list[int], projection: dict[str, str]) -> pa.Table:
     """One chunk of a spread read: the rows at ``positions``, through ``projection``."""
-    unmeasured()  # A take reports no bytes.
     columns_read(projection)
-    return ds.take(positions, columns=projection)
+    return read_apart("take", ds, lambda: ds.take(positions, columns=projection))
 
 
 def read_spread(

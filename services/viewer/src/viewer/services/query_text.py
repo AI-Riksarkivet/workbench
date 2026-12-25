@@ -53,7 +53,10 @@ class QueryRefused(UnprocessableError):
 
     def __init__(self, reason: str, detail: str, *, at: Place | None = None) -> None:
         self.reason = reason
-        super().__init__(detail, extensions={"reason": reason, **({"at": at.model_dump()} if at is not None else {})})
+        super().__init__(
+            detail,
+            extensions={"reason": reason, **({"at": at.model_dump()} if at is not None else {})},
+        )
 
 
 type _Kind = Literal["comment", "string", "name", "parameter", "word", "mark"]

@@ -64,7 +64,7 @@ from workbench.lancekit.answers import (
 from workbench.lancekit.descriptor import DatasetDescriptor, DeclaredBy, validate_descriptor
 from workbench.lancekit.introspect import TableAt, TableInfo
 from workbench.lancekit.read_at import AtParam, ReadAt, VersionAt
-from workbench.lancekit.read_summary import asked, unmeasured
+from workbench.lancekit.read_summary import asked, read_apart
 from workbench.lancekit.registry import (
     DatasetAbsentError,
     DatasetHandle,
@@ -360,8 +360,7 @@ async def dataset_versions(caller: CallerDep, dataset_id: str, state: StateDep, 
     tables not asked about are named in ``unchecked``. Kept by nobody: sent ``Cache-Control: no-store``."""
     response.headers.update(UNKEPT)
     asked("each table's latest version")
-    unmeasured()  # It reads manifests, whose bytes nothing counts.
-    return await run_in_threadpool(lambda: held_versions(state, dataset_id, caller))
+    return await run_in_threadpool(lambda: read_apart("versions", None, lambda: held_versions(state, dataset_id, caller)))
 
 
 def held_versions(state: AppState, dataset_id: str, caller: LakehouseCaller) -> LatestVersions:

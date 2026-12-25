@@ -29,6 +29,7 @@ from annotator.corpus import resolve
 from workbench.exceptions import DomainError
 from workbench.lancekit.keys import key_is
 from workbench.lancekit.predicate import or_
+from workbench.lancekit.read_summary import scan
 from workbench.lancekit.registry import table_dataset
 from workbench.media.read_route import once_more
 from workbench.media_time import TimeBase
@@ -74,7 +75,7 @@ def read_time_bases(state: AppState, dataset: str | None, caller: LakehouseCalle
         return {}
     key, num, den = corpus.declared.identity.doc_key, binding.time_base.num, binding.time_base.den
     ds = table_dataset(corpus.handle, binding.table)
-    found = ds.to_table(columns=[key, num, den], filter=or_(*(key_is(ds.schema, key, doc) for doc in sorted(set(docs)))))
+    found = scan(ds, columns=[key, num, den], filter=or_(*(key_is(ds.schema, key, doc) for doc in sorted(set(docs)))))
     bases: dict[str, TimeBase] = {}
     for row in found.to_pylist():
         terms = row[num], row[den]

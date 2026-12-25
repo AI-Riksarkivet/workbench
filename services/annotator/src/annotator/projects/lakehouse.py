@@ -48,11 +48,14 @@ import httpx
 import lance
 import lance_namespace
 from lance_namespace import CreateNamespaceRequest, DescribeNamespaceRequest, LanceNamespace
+from opentelemetry.trace import Span
 
 from annotator.core.config import get_annotator_settings
 from annotator.projects.models import PublishFence, PublishFenced
 from annotator.projects.publish import PublishRefusal
+from annotator.projects.run_ends import PUBLISHES, RunEnd, counted
 from annotator.projects.saga import LostLease, Publisher, PublishOutcome, PublishRun, VersionProvenance, run_publish
+from workbench import signals
 from workbench.deadline import request_within
 from workbench.exceptions import ForbiddenError, NotFoundError, ServiceUnavailableError
 from workbench.governed.token_exchange import ServiceToken
@@ -428,7 +431,8 @@ class PublishRunner:
             return []
         self._reserved += free
         try:
-            claimed = await self._store.claim_publish(self.owner, self._lease_seconds, limit=free, holding=list(self._runs))
+            with signals.polled(signals.Poll.PUBLISH_SWEEP):
+                claimed = await self._store.claim_publish(self.owner, self._lease_seconds, limit=free, holding=list(self._runs))
         finally:
             self._reserved -= free
         for project_id in claimed:
@@ -460,7 +464,12 @@ class PublishRunner:
         await self._drive(project_id)
 
     async def _drive(self, project_id: str) -> None:
-        """Run one claimed publish to its end, then give its lease up, whatever ended it."""
+        """Run one claimed publish to its end, then give its lease up, whatever ended it: one span, of the request that
+        started it or, claimed by a sweep, a trace of its own."""
+        with signals.work("publish") as span:
+            await self._driven(project_id, span)
+
+    async def _driven(self, project_id: str, span: Span) -> None:
 
         async def renew() -> None:
             if not await self._store.renew_publish(project_id, self.owner, self._lease_seconds):
@@ -479,7 +488,10 @@ class PublishRunner:
 
         beating = asyncio.get_running_loop().create_task(heartbeat())
         try:
-            outcome = await self.run(project_id, renew=renew, owner=self.owner)
+            with counted(PUBLISHES, span, LostLease) as ending:
+                outcome = await self.run(project_id, renew=renew, owner=self.owner)
+                if outcome is None:
+                    ending.end = RunEnd.REFUSED
             if outcome is not None:
                 logger.info(
                     "published project %s: table %s v%d (%d rows, %d shapes)%s",

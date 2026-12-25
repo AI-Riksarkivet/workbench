@@ -19,6 +19,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Iterable
 from contextlib import suppress
+from http import HTTPStatus
 from importlib.resources import files
 from pathlib import Path
 from typing import Any, Final, cast, override
@@ -47,6 +48,7 @@ from tenacity import retry, retry_if_exception, stop_after_attempt, stop_after_d
 
 from workbench.exceptions import ServiceUnavailableError, ValidationError
 from workbench.governed.principal import Principal
+from workbench.signals import POLLS, Poll, Polled
 
 
 log = logging.getLogger(__name__)
@@ -210,7 +212,9 @@ def _is_transient(exc: BaseException) -> bool:
 
 
 async def _guarded[T](operation: Callable[[], Awaitable[T]], *, event: str) -> T:
-    """Run one OpenFGA call: retry what is transient, then fail closed with a 503 whose message names no call."""
+    """Run one OpenFGA call: retry what is transient, then fail closed with a 503 whose message names no call. Each is
+    counted by whether the store answered it (`workbench.signals.POLLS`), which is how an alert knows that it went away:
+    a service asks it nothing between requests."""
     retrying = retry(
         retry=retry_if_exception(_is_transient),
         stop=stop_after_attempt(_RETRY_ATTEMPTS) | stop_after_delay(_RETRY_BUDGET_SECONDS),
@@ -218,10 +222,18 @@ async def _guarded[T](operation: Callable[[], Awaitable[T]], *, event: str) -> T
         reraise=True,
     )
     try:
-        return await retrying(operation)()
+        found = await retrying(operation)()
     except _FAIL_CLOSED as exc:
+        # A store that refuses what this one request asked is there.
+        there = isinstance(exc, ApiException) and exc.status == HTTPStatus.BAD_REQUEST
+        POLLS.add(poll=Poll.AUTHORIZATION_STORE, outcome=Polled.ANSWERED if there else Polled.FAILED)
         log.error(event, exc_info=True)
         raise ServiceUnavailableError("authorization service unavailable") from exc
+    except ServiceUnavailableError:
+        POLLS.add(poll=Poll.AUTHORIZATION_STORE, outcome=Polled.FAILED)
+        raise
+    POLLS.add(poll=Poll.AUTHORIZATION_STORE, outcome=Polled.ANSWERED)
+    return found
 
 
 #: Every read asks past OpenFGA's caches, which a platform may turn on for scale: a cached answer may predate a revoke.
@@ -354,7 +366,7 @@ class Authorizer:
     async def grants_on(self, obj: str) -> list[Grant]:
         """Every tuple stored on ``obj``, all pages of them; a listing that does not end is a 503, never a short answer."""
 
-        async def _read() -> list[Grant]:
+        async def _read() -> list[Grant] | None:
             collected: list[Grant] = []
             token = ""
             for _ in range(_MAX_PAGES):
@@ -364,9 +376,13 @@ class Authorizer:
                 token = response.continuation_token or ""
                 if not token:
                     return collected
-            raise ServiceUnavailableError(f"the tuples on {obj} run past {_MAX_PAGES} pages; refusing to answer with part of them")
+            return None
 
-        return await _guarded(_read, event="openfga_read_unavailable")
+        # A listing too long to read is this service's own refusal: the store answered every page asked.
+        found = await _guarded(_read, event="openfga_read_unavailable")
+        if found is None:
+            raise ServiceUnavailableError(f"the tuples on {obj} run past {_MAX_PAGES} pages; refusing to answer with part of them")
+        return found
 
     async def write(self, grants: Iterable[Grant]) -> None:
         """Store ``grants`` in one transaction; one already stored is the post-condition holding, not an error."""

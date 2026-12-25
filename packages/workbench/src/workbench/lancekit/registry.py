@@ -57,12 +57,15 @@ from lancedb.namespace import LanceNamespaceDBConnection
 from opentelemetry import metrics
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
 
+from workbench import lance_metrics as lance_metrics  # Its import has each app report Lance's metrics.
+from workbench import signals
 from workbench.descriptors import DescriptorStore, PersonDescriptor, PostgresDescriptors
 from workbench.exceptions import DomainError, ForbiddenError, NotFoundError, ServiceUnavailableError, UnauthorizedError
+from workbench.governed.pooled import pool_bound
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit import read_summary
 from workbench.lancekit.absence import reads_as_absent
-from workbench.lancekit.catalog import CALL_THREADS, CALL_TIMEOUT_S, bounded, translate_catalog_errors
+from workbench.lancekit.catalog import CALL_THREADS, CALL_TIMEOUT_S, bounded, opening_through, translate_catalog_errors
 from workbench.lancekit.confined import OutsideDeclaredBase, OutsideDeclaredLocations
 from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY, DatasetDescriptor, Declared, DeclaredBy, stamp_digest, validate_descriptor
 from workbench.lancekit.graph_contract import answers_in, read_in
@@ -260,13 +263,14 @@ def open_once(
     the caller as pylance raises them, for the door to name, but a table Lance cannot read for what it is
     (:class:`TableUnreadableError`)."""
     client = connect_as(source, caller)
-    if at is not None:
-        ds = _open_version(client, table_id, at, session)
-    else:
-        with naming_unreadable(table_id[-1]):
-            ds = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id, session=session))
-    require_bases_declared(ds, source, table_id[-1])
-    return ds
+    with read_summary.opening(qualify(source, table_id)) as got:
+        if at is not None:
+            ds = _open_version(client, table_id, at, session)
+        else:
+            with naming_unreadable(table_id[-1]):
+                ds = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id, session=session))
+        require_bases_declared(ds, source, table_id[-1])
+        return got(ds)
 
 
 def open_at(
@@ -275,7 +279,8 @@ def open_at(
     """``source``'s table ``table_id`` at ``at``, through the source's namespace as ``caller`` (the tokens they
     carry, with no source gate: a signed media link is its own permission, `viewer.services.signed_media`) on the storage
     options its DescribeTable answers, on ``session`` (one identity's own)."""
-    return _open_version(connect_source(source, person=caller.token, service=caller.service), table_id, at, session)
+    with read_summary.opening(qualify(source, table_id)) as got:
+        return got(_open_version(connect_source(source, person=caller.token, service=caller.service), table_id, at, session))
 
 
 def _open_version(client: LanceNamespace, table_id: list[str], at: TableAt, session: lance.Session) -> lance.LanceDataset:
@@ -549,8 +554,8 @@ class DatasetHandle(BaseModel):
             DescribedAnewError: That version is of another shape than the description was judged on
                 (:meth:`sync_table_info`), or the table held readable is not any more (:meth:`_as_it_is_held`).
         """
-        with self._as_it_is_held(table):
-            ds = self._latest(table)
+        with read_summary.opening(self.qualified_table(table)) as got, self._as_it_is_held(table):
+            ds = got(self._latest(table))
         self.sync_table_info(table, ds)
         read_summary.opened(self.qualified_table(table), int(ds.version))
         return ds
@@ -730,11 +735,19 @@ class DatasetHandle(BaseModel):
             TableUnreadableError: Lance cannot read its newest version.
             DescribedAnewError: As :meth:`dataset` raises it.
         """
-        with self._as_it_is_held(table):
+        with read_summary.opening(self.qualified_table(table)) as got, self._as_it_is_held(table):
             opened, checked = self._pinned(table)
+            got(checked)
+        read_summary.called(opened, self.qualified_table(table))
         self.sync_table_info(table, checked)
         read_summary.opened(self.qualified_table(table), int(checked.version))
         return opened, checked
+
+    def _open_in_lancedb(self, connection: lancedb.DBConnection, table: str, version: int | None = None) -> lancedb.table.Table:
+        """``table`` opened on ``connection``, at ``version`` or the newest, every catalog call it makes in the caller's
+        trace."""
+        with opening_through(self.client, self.table_id(table)):
+            return bounded(lambda: connection.open_table(table, namespace_path=self.namespace, version=version))
 
     def _pinned(self, table: str) -> tuple[lancedb.table.Table, lance.LanceDataset]:
         connection, generation = self.connection()
@@ -749,12 +762,12 @@ class DatasetHandle(BaseModel):
                 if checked is not None:
                     require_bases_declared(checked, self.source, table)
                     version = int(checked.version)
-                    opened = bounded(lambda: connection.open_table(table, namespace_path=self.namespace, version=version))
+                    opened = self._open_in_lancedb(connection, table, version)
                     # The credential the reuse reads on is the first open's, so its vend still bounds the entry's life.
                     self._keep(key, _Opened(table=opened, until=entry.until, checked=checked, identity=entry.identity, generation=generation))
                     return opened, checked
             identity = self.table_identity(table)
-            opened = bounded(lambda: connection.open_table(table, namespace_path=self.namespace))
+            opened = self._open_in_lancedb(connection, table)
             # On the caller's lance session: lancedb's `to_lance` names none of its own, and a dataset opened on no
             # session gets one of Lance's default ceilings, outside the pod's budget.
             checked = bounded(lambda: opened.to_lance(session=self.sessions.lance))
@@ -1117,7 +1130,12 @@ class PinnedHandle(DatasetHandle):
         """:meth:`dataset` for the read's own facts, which are no answer's: no summary names it."""
         if (mine := self._mine.get(table)) is not None:
             return mine
-        at = self.version_of(table)
+        with read_summary.opening(self.qualified_table(table)) as got:
+            ds = got(self._opened_at(table, self.version_of(table)))
+        self._mine[table] = ds
+        return ds
+
+    def _opened_at(self, table: str, at: TableAt) -> lance.LanceDataset:
         base = self.base
         try:
             with translate_catalog_errors():
@@ -1133,7 +1151,6 @@ class PinnedHandle(DatasetHandle):
                 ds = checkout(held, table, at)
                 require_bases_declared(ds, self.source, table)
                 base._keep_checkout(table, at, held, ds)
-        self._mine[table] = ds
         return ds
 
     def pinned(self, table: str) -> tuple[lancedb.table.Table, lance.LanceDataset]:
@@ -1149,7 +1166,8 @@ class PinnedHandle(DatasetHandle):
         # lancedb opens a table's newest version first and moves to the one named (measured on lancedb 0.42.1), so it opens
         # none of a table whose newest version Lance cannot read.
         with translate_catalog_errors(), naming_unreadable(table):
-            opened = bounded(lambda: connection.open_table(table, namespace_path=self.namespace, version=version))
+            opened = base._open_in_lancedb(connection, table, version)
+        read_summary.called(opened, self.qualified_table(table))
         base._keep_lancedb(table, opened, ds, generation)
         return opened, ds
 
@@ -1589,10 +1607,11 @@ def _kept_from(required: AbstractSet[str], lasting: Mapping[str, str]) -> str | 
     return " and ".join(f"names {name!r}, which cannot be read: {lasting[name]}" for name in sorted(required & lasting.keys())) or None
 
 
-def _records_unreachable(dataset_id: str) -> ServiceUnavailableError:
+def _records_unreachable(dataset_id: str, failure: BaseException | None = None) -> ServiceUnavailableError:
     return ServiceUnavailableError(
         f"the descriptor a person may have set on {dataset_id!r} cannot be checked right now: try again shortly",
         headers={"Retry-After": str(OUTAGE_RETRY_AFTER_S)},
+        bound=pool_bound(failure),
     )
 
 
@@ -1638,7 +1657,8 @@ def _opened_tables(
     def opened(name: str) -> _TableRead | Exception:
         try:
             check_segments([name], source.delimiter)
-            return _table_read(_open(source, client, [*namespace, name], session), name)
+            with read_summary.opening(qualify(source, [*namespace, name])) as got:
+                return _table_read(got(_open(source, client, [*namespace, name], session)), name)
         except Exception as exc:
             return exc
         finally:
@@ -1832,7 +1852,7 @@ def load_dataset_descriptor(
         except psycopg.Error as exc:
             if not outage_reads_plain:
                 logger.warning("the descriptor a person may have set on %s could not be read", dataset_id, exc_info=True)
-                raise _records_unreachable(dataset_id) from exc
+                raise _records_unreachable(dataset_id, exc) from exc
             # Reading data never waits on the descriptors' database: the dataset reads by its stamp, or as a plain table,
             # cached as any other, and its record is asked again after `RECORD_RECHECK_S`.
             logger.warning("the descriptor a person may have set on %s could not be read: it is shown without one", dataset_id, exc_info=True)
@@ -2171,7 +2191,7 @@ class DatasetRegistry:
         could not be read right now is not held, nor is what was held of it. Raises as :meth:`get` does."""
         subject, dataset_id = key
         try:
-            with translate_catalog_errors():
+            with signals.step("open a dataset") as span, translate_catalog_errors():
                 descriptor, descriptions = load_dataset_descriptor(
                     client,
                     source,
@@ -2182,6 +2202,9 @@ class DatasetRegistry:
                     self._records,
                     outage_reads_plain=self._settings.descriptor_outage_reads_plain,
                 )
+                if descriptor.tables:
+                    # Named once it is known to be a dataset: until then the id is what a person typed.
+                    span.set_attribute("workbench.dataset", dataset_id)
         except NotFoundError as exc:
             raise UnknownDatasetError(f"dataset {dataset_id!r} not found: {exc}") from exc
         if not descriptor.tables and not descriptor.unreadable:

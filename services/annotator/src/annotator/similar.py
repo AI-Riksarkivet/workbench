@@ -22,6 +22,7 @@ from annotator.sampling_reads import cells_of, units_of
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.nearest import NothingToCompare, compared_by, no_vectors, similarity_binding, vector_search
 from workbench.lancekit.predicate import and_, eq, or_
+from workbench.lancekit.read_summary import scan
 from workbench.lancekit.registry import table_dataset
 from workbench.media.read_route import once_more
 
@@ -62,7 +63,7 @@ def _doc_keys(corpus: Corpus, fields: list[str], hits: list[dict[str, object]]) 
     if not hits:
         return {}
     where = or_(*(and_(*(eq(f, hit[f]) for f in fields)) for hit in hits))
-    rows = table_dataset(corpus.handle, table).to_table(columns=[doc_key, *fields], filter=where).to_pylist()
+    rows = scan(table_dataset(corpus.handle, table), columns=[doc_key, *fields], filter=where).to_pylist()
     return {tuple(row[f] for f in fields): row[doc_key] for row in rows}
 
 

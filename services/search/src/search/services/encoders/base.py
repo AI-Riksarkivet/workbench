@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -69,9 +70,11 @@ class VLLMTransport:
         return into.model_validate(r.json())
 
     def map[In, Out](self, fn: Callable[[In], Out], items: Iterable[In], *, concurrency: int) -> list[Out]:
-        """Return ``fn`` of each item, in the items' order, run on at most ``concurrency`` threads."""
+        """Return ``fn`` of each item, in the items' order, run on at most ``concurrency`` threads, each in the caller's
+        context, so what it sends is part of the caller's trace."""
+        context = contextvars.copy_context()
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
-            return list(pool.map(fn, items))
+            return list(pool.map(lambda item: context.copy().run(fn, item), items))
 
 
 class ImageUrl(BaseModel):

@@ -13,6 +13,7 @@ from annotator.model_endpoint.client import ModelRefusedAsk
 from workbench.exceptions import NotFoundError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.blob_reads import open_blob
+from workbench.lancekit.read_summary import scan
 from workbench.lancekit.registry import table_dataset
 from workbench.media.frames import frame_row
 from workbench.media.read_route import once_more
@@ -46,7 +47,7 @@ def _picture_of(corpus: Corpus, unit: Unit) -> protocol.ImageContent:
             raise NotFoundError("this item has no picture a model can be shown")
         ds, column = table_dataset(handle, binding.table), binding.thumbnail
         columns = [binding.thumbnail_mime] if binding.thumbnail_mime else []
-        found = ds.to_table(columns=columns, filter=unit.where, with_row_id=True, limit=1)
+        found = scan(ds, columns=columns, filter=unit.where, with_row_id=True, limit=1)
         if found.num_rows == 0:
             raise NotFoundError("this item has no picture a model can be shown")
         row = int(found.column("_rowid")[0].as_py())

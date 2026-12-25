@@ -27,13 +27,15 @@ from annotator.api.v1.endpoints.exports import router as exports_router
 from annotator.api.v1.endpoints.projects import router as projects_router
 from annotator.core.config import get_annotator_settings
 from annotator.projects import export_store
+from annotator.projects import exports as export_runs
 from annotator.projects.issued import IssuedProposal, answered
 from annotator.projects.label_format import FORMAT_VERSION_KEY, LABEL_FORMAT_VERSION
 from annotator.projects.models import AnnotationProject, Draft, ExportState, Link, ProjectExport, ProjectState, Shape, Task
 from annotator.projects.publish import PUBLISHED_LABELS_SCHEMA, build_plan
-from annotator.state.store import AnnotatorStore
+from annotator.state.store import AnnotatorStore, StatementCancelled
 from tests.identity import ServiceAccountIssuer
 from tests.rustfs import REGION, STORE_AUDIENCE, RustfsServer, rustfs_binary, training_script_load
+from tests.telemetry_sinks import MemorySinks
 from workbench.exceptions import ServiceUnavailableError
 from workbench.media_time import TimeBase
 
@@ -147,6 +149,13 @@ def _lease(client: TestClient, store: AnnotatorStore, project_id: str) -> dateti
     return until
 
 
+def _every_connection(client: TestClient, store: AnnotatorStore) -> list[Any]:
+    """Every connection of the store's pool, taken; the test gives them back."""
+    portal = client.portal
+    assert portal is not None
+    return [portal.call(store._pool.getconn) for _ in range(store._pool.max_size)]
+
+
 def _publish_rows(client: TestClient, store: AnnotatorStore, project_id: str) -> list[dict[str, Any]]:
     """The rows a lakehouse publish of the project writes, less the two that name the publish itself."""
     portal = client.portal
@@ -208,6 +217,7 @@ def test_a_resumed_export_whose_batch_landed_unanswered_writes_no_row_twice(
     monkeypatch.setenv("ANNOTATOR_PUBLISH_BATCH_BYTES", "1")
     monkeypatch.setenv("ANNOTATOR_EXPORT_LEASE_SECONDS", str(LEASE))
     get_annotator_settings.cache_clear()
+    sinks = MemorySinks()
     written = export_store.ExportSession.write
     calls: list[int] = []
     resumed_writing, store_answers = threading.Event(), threading.Event()
@@ -223,8 +233,13 @@ def test_a_resumed_export_whose_batch_landed_unanswered_writes_no_row_twice(
         return version
 
     monkeypatch.setattr(export_store.ExportSession, "write", lost_after_the_second)
-    failed = client.post(f"/projects/{project_id}/export-targets/{target_id}/exports")
+    with sinks.of_this_process():
+        failed = client.post(f"/projects/{project_id}/export-targets/{target_id}/exports")
     assert failed.status_code == 503
+    assert {labels["outcome"]: runs for labels, runs in sinks.points("workbench.exports") if runs} == {"failed": 1}
+    assert [(span.name, dict(span.attributes or {})["workbench.run.outcome"]) for span in sinks.finished_spans() if span.parent is None] == [
+        ("export", "failed")
+    ]
     record = _project(client, store, project_id).exports[-1]
     assert (record.state, record.batches_written) == (ExportState.FAILED, 1)
 
@@ -245,6 +260,76 @@ def test_a_resumed_export_whose_batch_landed_unanswered_writes_no_row_twice(
     assert (resumed.json()["state"], len(calls)) == (ExportState.WRITTEN, 3)
     table = lance.dataset(record.uri, storage_options=rustfs.root_storage_options()).to_table()
     assert _without_publish(table.to_pylist()) == _publish_rows(client, store, project_id)
+
+
+def test_an_export_whose_step_got_no_database_connection_says_to_resume_it_and_is_resumed(
+    exports: tuple[TestClient, AnnotatorStore], rustfs: RustfsServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every connection is held while the store takes a batch: the run cannot record it, and the person is told that the
+    export stopped, and when to resume it, since the run could not say on the record that it failed either."""
+    client, store = exports
+    project_id = _frozen(client, store)
+    target_id = _target(client, project_id, "lance", GRANTED)
+    monkeypatch.setenv("ANNOTATOR_EXPORT_LEASE_SECONDS", str(LEASE))
+    get_annotator_settings.cache_clear()
+    pool, held = store._pool, list[Any]()
+    portal = client.portal
+    assert portal is not None
+    written = export_store.ExportSession.write
+
+    def every_connection_taken_meanwhile(self: export_store.ExportSession, table: pa.Table, uri: str, *, create: bool) -> int:
+        version = written(self, table, uri, create=create)
+        held.extend(_every_connection(client, store))
+        monkeypatch.setattr(pool, "timeout", 0.05)
+        return version
+
+    with monkeypatch.context() as patched:
+        patched.setattr(export_store.ExportSession, "write", every_connection_taken_meanwhile)
+        stopped = client.post(f"/projects/{project_id}/export-targets/{target_id}/exports")
+    monkeypatch.setattr(pool, "timeout", 30.0)
+    for connection in held:
+        portal.call(pool.putconn, connection)
+
+    assert (stopped.status_code, stopped.headers.get("retry-after")) == (503, str(LEASE)), stopped.text
+    record = _project(client, store, project_id).exports[-1]
+    assert stopped.json()["detail"] == (
+        f"export {record.export_id} stopped before its end, the annotator's database not having taken a step of it: "
+        f"resume it in {LEASE} s, once this run's hold on it has lapsed"
+    )
+    held_until = _lease(client, store, project_id)
+    while datetime.now(UTC) <= held_until:
+        time.sleep(0.05)
+    resumed = client.post(f"/projects/{project_id}/exports/{record.export_id}/resume")
+    assert (resumed.status_code, resumed.json()["state"]) == (200, ExportState.WRITTEN), resumed.text
+    table = lance.dataset(record.uri, storage_options=rustfs.root_storage_options()).to_table()
+    assert _without_publish(table.to_pylist()) == _publish_rows(client, store, project_id)
+
+
+def test_an_export_whose_last_step_the_database_cancelled_says_so_on_its_record_and_is_resumed(
+    exports: tuple[TestClient, AnnotatorStore], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every row is written when the step marking the export written is cancelled: neither the answer nor the record says that
+    nothing was changed, and the export can be resumed at once."""
+    client, store = exports
+    project_id = _frozen(client, store)
+    target_id = _target(client, project_id, "lance", GRANTED)
+    end = export_runs._end
+
+    def cancelled_once(export: ProjectExport, now: datetime, state: ExportState, **said: Any) -> None:
+        if state is ExportState.WRITTEN:
+            raise StatementCancelled("the annotator's database stopped this request. Nothing was changed; try again.")
+        end(export, now, state, **said)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(export_runs, "_end", cancelled_once)
+        stopped = client.post(f"/projects/{project_id}/export-targets/{target_id}/exports")
+
+    record = _project(client, store, project_id).exports[-1]
+    said = "stopped before its end, the annotator's database not having taken a step of it"
+    assert (stopped.status_code, stopped.json()["detail"]) == (503, f"export {record.export_id} {said}: resume it")
+    assert (record.state, record.error) == (ExportState.FAILED, said)
+    resumed = client.post(f"/projects/{project_id}/exports/{record.export_id}/resume")
+    assert (resumed.status_code, resumed.json()["state"]) == (200, ExportState.WRITTEN), resumed.text
 
 
 def test_a_run_whose_lease_lapsed_mid_write_and_the_run_resuming_it_leave_no_export_marked_written(
