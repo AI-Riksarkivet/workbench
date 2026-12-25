@@ -19,6 +19,7 @@ import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.films import write_frames
 from tests.media_catalog import LAKE, lakehouse_rest, namespace_client, write_table
 from tests.stand_in_lakehouse import stand_in_lakehouse
 from viewer.core.config import ViewerSettings
@@ -45,6 +46,7 @@ LETTERS = f"{LAKE}~acme$letters"
 FIELD = f"{LAKE}~acme$field"
 SCANS = "scans~"
 WIDE = f"{LAKE}~acme$wide"
+STILLS = f"{LAKE}~acme$stills"
 
 #: The letters' stamp: documents with their media, chunks searchable by their text and their vectors.
 STAMP = {
@@ -106,6 +108,7 @@ class Catalog:
             pa.table({"doc_id": ["d1", "d2"], "page": [1, 1], "text": ["salt", "grain"], "x": [0.5, 1.5], "y": [2.5, 3.5]}),
         )
         pages.create_scalar_index("text", "INVERTED")
+        write_frames(root / "lake", ["acme", "stills"])
         lance.write_dataset(pa.table({"n": [1, 2, 3]}), str(root / "loose" / "scans.lance"))
         # A wide table: a struct whose type is longer than a card shows, plain columns, and its indexed key last.
         nested = pa.array([{f"f{i:02}": i for i in range(40)}])
@@ -260,6 +263,14 @@ def test_an_undescribed_dataset_answers_the_roles_and_connections_its_suggestion
     }
     assert schema["connections"] == [
         {"table": "pages", "columns": ["doc_id"], "references": "documents", "referenced_columns": ["doc_id"], "link": "document", "suggested": True}
+    ]
+
+
+def test_a_frames_table_answers_which_column_is_the_picture_and_which_its_thumbnail(viewer: TestClient) -> None:
+    roles = _table(_schema(viewer, STILLS), "chunk_frames")["roles"]
+
+    assert [role["columns"] for role in roles if role["role"] == "frames"] == [
+        {"frame": ["frame_blob"], "frame_index": ["frame_idx"], "thumbnail": ["frame_thumb"], "thumbnail_mime": ["frame_thumb_mime"]}
     ]
 
 

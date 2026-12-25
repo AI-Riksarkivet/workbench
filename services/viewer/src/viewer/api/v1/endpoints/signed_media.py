@@ -88,10 +88,11 @@ class DocumentItem(BaseModel):
 
 
 class FrameItem(BaseModel):
-    """An item's frame, in the request's dataset: its document's key, and a value for each other field an item is named by
-    (`Identity.item_fields`), as text, which holds a 64-bit number whole."""
+    """An item's frame, or its frame's thumbnail (the frame itself where its row holds none), in the request's dataset: its
+    document's key, and a value for each other field an item is named by (`Identity.item_fields`), as text, which holds a
+    64-bit number whole."""
 
-    role: Literal["frame"]
+    role: Literal["frame", "frame_thumbnail"]
     doc_id: str
     keys: list[str] = Field(default_factory=list, max_length=16)
     frame_idx: int = Field(default=0, ge=0)
@@ -174,7 +175,7 @@ def _document_cell(handle: DatasetHandle, item: DocumentItem) -> _Cell:
 
 
 def _frame_cell(handle: DatasetHandle, item: FrameItem) -> _Cell:
-    frame = frame_row(handle, [item.doc_id, *item.keys], item.frame_idx)
+    frame = frame_row(handle, [item.doc_id, *item.keys], item.frame_idx, small=item.role == "frame_thumbnail")
     return _Cell(
         source=handle.source.name,
         table=handle.table_id(frame.table),

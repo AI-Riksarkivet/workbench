@@ -136,7 +136,8 @@ def _asked_answers(suggestion: DescriptorSuggestion, want: dict[str, AnswerValue
     assert search is not None, "the row table is a choice every description makes"
     for role in ("fts", "filterable", "key_fields", "doc_key", "time", "body", "caption", "title", "metadata", "alignments"):
         ask(f"search.{role}", getattr(search, role))
-    for role in ("frames", "diarization", "topics", "embeddings", "graph"):
+    ask("frames", suggestion.frames, lambda f: f"{f.table}.{f.picture}")
+    for role in ("diarization", "topics", "embeddings", "graph"):
         ask(role, getattr(suggestion, role))
     for vector in suggestion.vectors:
         ask(f"vectors.{vector.table}.{vector.column}.model", vector.model)

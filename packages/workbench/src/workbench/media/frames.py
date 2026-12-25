@@ -2,7 +2,8 @@
 
 A dataset declares its frames with the ``frames`` capability (``<table>.<blob column>``). The viewer serves a frame to a
 person and signs a link to it; the annotator reads the same cell to show a model the picture a person labels. Both
-resolve it here, so the picture a model is sent is the one the canvas draws.
+resolve it here, so the picture a model is sent is the one the canvas draws. A dataset may declare a thumbnail beside each
+frame (`workbench.lancekit.descriptor.FrameBinding`), which a tile is drawn from.
 """
 
 from __future__ import annotations
@@ -21,31 +22,26 @@ from workbench.lancekit.registry import DatasetHandle, table_dataset
 def _frames_binding(handle: DatasetHandle) -> tuple[str, str, str | None] | None:
     """(table, blob column, mime column) of the per-chunk frames, or None.
 
-    The table comes from the ``visual`` vector binding when declared (frames
-    and frame embeddings share a table), else from the ``frames`` capability's
-    table part; the blob column is always the capability's column part. The
-    mime column is discovered: the first ``*_mime`` string column beside the
-    blob (None → the JPEG default applies).
+    The table and the blob column are `Declared.frames_at`. The mime column is
+    discovered: the ``*_mime`` string column beside the blob named after it, else
+    the first that is not the thumbnail's (None → the JPEG default applies).
     """
     declared = handle.declared
-    target = declared.capabilities.get("frames")
-    if not target:
+    if declared.frames_at is None:
         return None
-    cap_table, _, blob_column = target.partition(".")
-    if not blob_column:
-        return None
-    table = cap_table
-    if declared.search is not None and "visual" in declared.search.vectors:
-        table = declared.search.vectors["visual"].table
+    table, blob_column = declared.frames_at
     info = handle.descriptor.tables.get(table)
     if info is None or info.column(blob_column) is None:
         return None
-    mime_column = next((c.name for c in info.columns if c.name.endswith("_mime") and not c.is_blob), None)
+    of_thumbnail = declared.frames.thumbnail_mime if declared.frames is not None else None
+    mimes = [c.name for c in info.columns if c.name.endswith("_mime") and not c.is_blob and c.name != of_thumbnail]
+    mime_column = f"{blob_column}_mime" if f"{blob_column}_mime" in mimes else next(iter(mimes), None)
     return table, blob_column, mime_column
 
 
 class FrameRow(BaseModel):
-    """One chunk's frame: the frames table opened as the caller, its blob column, the frame's stable row id and its mime."""
+    """One chunk's frame: the frames table opened as the caller, the column of its picture (or of its thumbnail), the
+    frame's stable row id and the picture's mime."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -56,13 +52,22 @@ class FrameRow(BaseModel):
     mime: str
 
 
-def frame_row(handle: DatasetHandle, key: Sequence[str], frame_idx: int) -> FrameRow:
+def frame_row(handle: DatasetHandle, key: Sequence[str], frame_idx: int, *, small: bool = False) -> FrameRow:
     """Resolve the ``frame_idx``-th frame (0 is the representative one) of the item ``key`` names
-    (`workbench.lancekit.keys.item_filter`) in the frames table; 404 until extracted."""
+    (`workbench.lancekit.keys.item_filter`) in the frames table; 404 until extracted.
+
+    ``small`` resolves its thumbnail, or the frame itself where its row holds none; 404 where the dataset declares no
+    frame thumbnails. A thumbnail in a plain binary column is read whole to tell, which is what such a column is for: a
+    picture of a few tens of KB (`lance_docs/lance/guide/blob.md` § When to Use a Blob Column vs. Inline Binary)."""
+    declared = handle.declared.frames
+    thumbnail = declared.thumbnail if small and declared is not None else None
+    if small and thumbnail is None:
+        raise NotFoundError("the dataset declares no frame thumbnails")
     binding = _frames_binding(handle)
     if binding is None:
         raise NotFoundError("frame not extracted yet")
     table, blob_column, mime_column = binding
+    small_mime = declared.thumbnail_mime if thumbnail is not None and declared is not None else None
     ds = table_dataset(handle, table)
 
     # frame_idx is matched in Python, NOT in the SQL predicate. With a scalar
@@ -72,7 +77,7 @@ def frame_row(handle: DatasetHandle, key: Sequence[str], frame_idx: int) -> Fram
     # is there — verified via a filter without the frame_idx clause). Keying on
     # the identity fields in SQL and selecting frame_idx here sidesteps it; a
     # chunk has only a handful of frames, so the extra rows are negligible.
-    columns = [FRAME_INDEX_COLUMN] + ([mime_column] if mime_column else [])
+    columns = list(dict.fromkeys(c for c in (FRAME_INDEX_COLUMN, mime_column, thumbnail, small_mime) if c is not None))
     keyed = scan(ds, columns=columns, filter=item_filter(handle.declared, ds.schema, key), with_row_id=True)
     row = next(
         (i for i in range(keyed.num_rows) if keyed.column(FRAME_INDEX_COLUMN)[i].as_py() == int(frame_idx)),
@@ -80,6 +85,9 @@ def frame_row(handle: DatasetHandle, key: Sequence[str], frame_idx: int) -> Fram
     )
     if row is None:
         raise NotFoundError("frame not extracted yet")
+    # A null and an empty cell are both no thumbnail; a blob's is read as its size.
+    if thumbnail is not None and keyed.column(thumbnail)[row].as_py() not in (None, b"", {"size": 0}):
+        blob_column, mime_column = thumbnail, small_mime
     mime = "image/jpeg"
     if mime_column is not None:
         mime_cell = keyed.column(mime_column)[row]

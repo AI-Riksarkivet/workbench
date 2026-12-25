@@ -77,7 +77,7 @@ def write_films(root: Path, namespace: list[str]) -> None:
 
 
 def write_frames(root: Path, namespace: list[str]) -> None:
-    """The films' per-chunk frames, with a full-text index on their captions."""
+    """The films' per-chunk frames, each with a thumbnail but the second's, and a full-text index on their captions."""
     frames = pa.table(
         {
             "doc_id": ["d1", "d2"],
@@ -85,6 +85,8 @@ def write_frames(root: Path, namespace: list[str]) -> None:
             "frame_idx": pa.array([0, 0], pa.int32()),
             "frame_blob": lance.blob_array([b"jpg", b"jpg"]),
             "frame_mime": ["image/jpeg", "image/jpeg"],
+            "frame_thumb": pa.array([b"small", None], pa.binary()),
+            "frame_thumb_mime": ["image/webp", None],
             "caption": ["en kung", "en karta"],
         },
         schema=pa.schema(
@@ -94,6 +96,8 @@ def write_frames(root: Path, namespace: list[str]) -> None:
                 pa.field("frame_idx", pa.int32()),
                 lance.blob_field("frame_blob"),
                 pa.field("frame_mime", pa.utf8()),
+                pa.field("frame_thumb", pa.binary()),
+                pa.field("frame_thumb_mime", pa.utf8()),
                 pa.field("caption", pa.utf8()),
             ]
         ),

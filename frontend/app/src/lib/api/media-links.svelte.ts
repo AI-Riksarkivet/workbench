@@ -41,11 +41,11 @@ const RETRIES = 3;
 export const MIN_LIFETIME_S = 10;
 
 /** One cell to sign, as the viewer's batch door names it: a document's media or thumbnail, an item's
- *  frame (its key after its document's, `DatasetView.keyFields`, each value as text), or any table's binary cell by
+ *  frame or that frame's thumbnail (its key after its document's, `DatasetView.keyFields`, each value as text), or any table's binary cell by
  *  its qualified table, column, Lance row id and the version its row was read at (`writtenVersion`) (a plain table's row). */
 export type MediaItem =
 	| { role: 'media' | 'thumbnail'; doc_id: string }
-	| { role: 'frame'; doc_id: string; keys: string[]; frame_idx: number }
+	| { role: 'frame' | 'frame_thumbnail'; doc_id: string; keys: string[]; frame_idx: number }
 	| { role: 'cell'; table: string; column: string; row: number; version: string };
 
 /** One item's answer: a same-origin link and how many seconds it serves from the answer's arrival, or

@@ -4,7 +4,7 @@
 	import RowPreview from '#lib/explore/components/row-preview.svelte';
 	import { cardVariants } from '@ui-kit/core/card';
 	import { type Hit, viewForHit } from '@workbench/explorer-api';
-	import { chunkFrameUrl } from '#lib/explore/media.ts';
+	import { chunkTileUrl } from '#lib/explore/media.ts';
 	import { activeView } from '@workbench/explorer-api/descriptor';
 	import { audioPreview } from '#lib/explore/audio-preview.svelte.ts';
 	import {
@@ -59,7 +59,7 @@
 	);
 	// The chunk's frame beside the thumbnail, signed with the page's other media; none until it is, when it has none,
 	// or when the dataset declares no thumbnail, where the preview itself is the frame (`previewUrl`).
-	const frame = $derived(viewForHit(hit).hasThumbnail ? chunkFrameUrl(hit) : undefined);
+	const frame = $derived(viewForHit(hit).hasThumbnail ? chunkTileUrl(hit) : undefined);
 	const highlight = $derived(highlightProp ?? makeHighlighter(queryTerms(query)));
 	// A caption is marked with the icon of the dataset's own media kind, so a page is not shown as a film.
 	const captionKind = $derived(viewForHit(hit).mediaKind);

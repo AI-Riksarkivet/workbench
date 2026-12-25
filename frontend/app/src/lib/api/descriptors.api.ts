@@ -114,6 +114,15 @@ const DocumentOption = v.object({
 });
 export type DocumentOption = v.InferOutput<typeof DocumentOption>;
 
+/** A column the items' frames are read from, and the thumbnail beside it. */
+const FrameOption = v.object({
+	table: v.string(),
+	picture: v.string(),
+	thumbnail: choice(v.string()),
+	thumbnail_mime: choice(v.string()),
+});
+export type FrameOption = v.InferOutput<typeof FrameOption>;
+
 const SearchOption = v.object({
 	row_table: v.string(),
 	fts: choice(Fts),
@@ -178,7 +187,7 @@ export const SuggestionSchema = v.object({
 	document: choice(DocumentOption),
 	search: choice(SearchOption),
 	atlas: v.array(AtlasOption),
-	frames: choice(v.string()),
+	frames: choice(FrameOption),
 	diarization: choice(v.string()),
 	topics: choice(v.string()),
 	graph: choice(GraphDeclSchema),

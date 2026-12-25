@@ -34,9 +34,13 @@ const ITEM_PARTS: Readonly<Record<string, string>> = {
 	'search.metadata': 'detail',
 	'search.alignments': 'alignments',
 };
+const FRAME_PARTS: Readonly<Record<string, string>> = {
+	frames: 'frame',
+	'frames.thumbnail': 'thumbnail',
+	'frames.thumbnail_mime': 'thumbnail_mime',
+};
 /** The roles that name one column of a table of their own, or the table alone. */
 const OWN_PARTS: readonly (readonly [string, Played['role'], string | null])[] = [
-	['frames', 'frames', 'frame'],
 	['diarization', 'turns', null],
 	['topics', 'topics', 'hierarchy'],
 	['scores', 'scores', 'score'],
@@ -109,6 +113,8 @@ export function drafted(schema: DatasetSchema, form: DescribeForm): DatasetSchem
 	);
 	for (const field of form.fields.filter((f) => f.path.startsWith('atlas.')))
 		placed(field.places, false, field.path.slice('atlas.'.length));
+	const frames = places('frames')[0]?.table;
+	if (frames !== undefined) play(frames, 'frames', parts(FRAME_PARTS), pending('frames'));
 	for (const [path, role, part] of OWN_PARTS)
 		for (const { table, column } of places(path))
 			play(

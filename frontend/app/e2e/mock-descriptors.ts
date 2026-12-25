@@ -209,7 +209,7 @@ function filmsSuggestion(record: PersonDescriptor | null): Json {
 		),
 		search: asked('full-text-tables', FRAMES_SEARCH, CHUNKS_SEARCH),
 		atlas: FILMS_ATLAS,
-		frames: suggested('chunk_frames.frame_blob', 'frame-index-column'),
+		frames: suggested(framesAt('chunk_frames.frame_blob'), 'frame-index-column'),
 		diarization: ABSENT,
 		topics: ABSENT,
 		graph: ABSENT,
@@ -236,6 +236,12 @@ function filmsSuggestion(record: PersonDescriptor | null): Json {
 		scores: asked('score-column-name', { table: 'chunks', column: 'score', model: MODEL }),
 		answers: record ? record.answers : null,
 	};
+}
+
+/** The frames at `<table>.<column>`, no thumbnail beside them. */
+function framesAt(named: string): Json {
+	const [table, picture] = named.split('.');
+	return { table, picture, thumbnail: ABSENT, thumbnail_mime: ABSENT };
 }
 
 /** An atlas of a table's rows, its points grouped by a column or by none. */
@@ -328,7 +334,7 @@ export function stampedSuggestion(
 		atlas: declared.atlas
 			.filter((space) => space !== own)
 			.map(({ name, table, x, y, cluster }) => ({ name, table, x, y, cluster })),
-		frames: given(declared.capabilities?.frames),
+		frames: given(declared.capabilities?.frames && framesAt(declared.capabilities.frames)),
 		diarization: given(declared.capabilities?.diarization),
 		topics: given(declared.capabilities?.topics),
 		graph: ABSENT,
@@ -464,6 +470,8 @@ const CHOICES = new Set([
 	'search.atlas_y',
 	'search.atlas_cluster',
 	'frames',
+	'frames.thumbnail',
+	'frames.thumbnail_mime',
 	'diarization',
 	'topics',
 	'graph',

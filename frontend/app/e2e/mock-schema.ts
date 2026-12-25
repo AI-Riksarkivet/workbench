@@ -355,10 +355,10 @@ function suggestedLayout(suggestion: Json, layout: Layout): void {
 		const columns = { x: [space.x], y: [space.y], cluster: [space.cluster] };
 		layout.keyed(space.table, 'atlas', columns, key, items, space.name);
 	}
-	const frames = one(suggestion.frames) as string | null;
+	const frames = one(suggestion.frames) as { table: string; picture: string } | null;
 	if (frames) {
-		const [table, column] = split(frames);
-		layout.keyed(table, 'frames', { frame: [column], frame_index: ['frame_idx'] }, key, items);
+		const { table, picture } = frames;
+		layout.keyed(table, 'frames', { frame: [picture], frame_index: ['frame_idx'] }, key, items);
 	}
 	const embeddings = one(suggestion.embeddings) as string | null;
 	if (embeddings) {

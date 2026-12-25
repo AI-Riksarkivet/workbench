@@ -108,7 +108,15 @@ const FILMS = v.parse(SuggestionSchema, {
 		},
 	),
 	atlas: [{ name: 'atlas', table: 'chunks', x: 'atlas_x', y: 'atlas_y', cluster: 'atlas_cluster' }],
-	frames: suggested('chunk_frames.frame_blob', 'frame-index-column'),
+	frames: suggested(
+		{
+			table: 'chunk_frames',
+			picture: 'frame_blob',
+			thumbnail: suggested('frame_thumb', 'thumbnail-name'),
+			thumbnail_mime: suggested('frame_thumb_mime', 'mime-column-name'),
+		},
+		'frame-index-column',
+	),
 	diarization: ABSENT,
 	topics: ABSENT,
 	graph: suggested(PEOPLE, 'graph-tables'),
@@ -150,6 +158,8 @@ describe('the describe form', () => {
 			'document.thumbnail',
 			'document.thumbnail_mime',
 			'frames',
+			'frames.thumbnail',
+			'frames.thumbnail_mime',
 			'graph',
 		]);
 		expect(paths(form.fields.filter((f) => f.kind === 'fact' && f.state === 'stated'))).toEqual([

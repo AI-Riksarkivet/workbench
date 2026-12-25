@@ -124,6 +124,48 @@ def test_an_items_frame_is_served_by_a_signed_url_however_many_fields_its_key_ha
     assert (served.status_code, served.content, served.headers["content-type"]) == (200, _JPEG, "image/jpeg")
 
 
+@pytest.mark.parametrize("stored", [pytest.param(pa.field("thumb", pa.binary()), id="inline bytes"), pytest.param(blob_field("thumb"), id="a blob column")])
+def test_a_frames_thumbnail_is_served_where_its_row_holds_one_and_the_frame_where_it_does_not(
+    tmp_path: Path, secret_store: WorkbenchStore, stored: pa.Field
+) -> None:
+    small = pa.schema([("thumb_mime", pa.string()), stored])
+    thumbs = [b"RIFF small", None, b""]
+    schema = pa.schema([("doc_id", pa.string()), ("chunk_id", pa.int64()), ("frame_idx", pa.int64()), *small, blob_field("frame"), ("frame_mime", pa.string())])
+    pages = pa.table(
+        {
+            "doc_id": ["d1"] * 3,
+            "chunk_id": [0, 1, 2],
+            "frame_idx": [0] * 3,
+            "thumb_mime": ["image/webp", None, None],
+            "thumb": thumbs if stored.type == pa.binary() else blob_array(thumbs),
+            "frame": blob_array([_JPEG] * 3),
+            "frame_mime": ["image/png"] * 3,
+        },
+        schema=schema,
+    )
+    capable = {"identity": {"key_fields": ["doc_id", "chunk_id"]}, "capabilities": {"frames": "pages.frame"}}
+    declaring = {**capable, "frames": {"thumbnail": "thumb", "thumbnail_mime": "thumb_mime"}}
+    write_table(tmp_path, ["wh", "corpus", "pages"], pages, descriptor=declaring)
+    write_table(tmp_path, ["wh", "undeclared", "pages"], pages, descriptor=capable)
+
+    with TestClient(_app(tmp_path, secret_store)) as client:
+        asked: list[dict[str, object]] = [{"role": "frame_thumbnail", "doc_id": "d1", "keys": [str(page)]} for page in range(3)]
+        signed = _sign(client, [*asked, {"role": "frame", "doc_id": "d1", "keys": ["0"]}])
+        served = [client.get(str(url["url"])) for url in signed]
+        undeclared, frame = _sign(client, [asked[0], {**asked[0], "role": "frame"}], "lake~wh$undeclared")
+        typed = client.get(str(frame["url"])).headers["content-type"]
+
+    assert [(answer.status_code, answer.headers["content-type"], answer.content) for answer in served] == [
+        (200, "image/webp", b"RIFF small"),
+        (200, "image/png", _JPEG),
+        (200, "image/png", _JPEG),
+        (200, "image/png", _JPEG),
+    ]
+    assert (undeclared["url"], undeclared["detail"]) == (None, "the dataset declares no frame thumbnails")
+    # The thumbnail's media type, first in the table, is not taken for the frame's.
+    assert typed == "image/png"
+
+
 @pytest.mark.parametrize("stored", [pytest.param("text/html", id="html"), pytest.param("image/svg+xml", id="svg")])
 def test_a_type_a_browser_would_run_is_served_as_an_inert_attachment(tmp_path: Path, secret_store: WorkbenchStore, stored: str) -> None:
     schema = pa.schema([pa.field("doc_id", pa.string()), blob_field("media"), pa.field("mime", pa.string())])

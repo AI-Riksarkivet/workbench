@@ -8,8 +8,9 @@ which carries this file and the definitions it loads. It writes the demo dataset
 `DATASETS` defines (the page corpus, the recordings, the films and the letters), each a namespace of its own under
 ``--namespace`` (``workbench-demo$demo$corpus``, ...), with those definitions' tables, columns, rows and blobs, the page
 corpus's score column and embedding among them, and each dataset's full-text index on its row table's ``text``. The
-local seed writes more than those definitions: its page corpus also holds the large sheet and the query vectors, added
-by steps of its own, which this loader does not write, since it never adds a row or a column to a table; and a
+local seed writes more than those definitions: its page corpus also holds the large sheet, the query vectors and a
+thumbnail of each page, added by steps of its own, which this loader does not write, since it never adds a row or a
+column to a table (so a tile of the lakehouse's copy loads its page's own picture); and a
 synthetic knowledge graph in place of the definition's ten entities, which this loader does not write either, since it
 leaves and names any table that is not as its definition writes it, and the lakehouse's graph tables were loaded with the
 ten. Each write goes through one of the doors `docs/rask/WRITE-GOVERNANCE.md` names for a client: a namespace through

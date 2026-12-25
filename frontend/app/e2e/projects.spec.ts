@@ -272,6 +272,53 @@ test('the items table shows each item’s picture, and leaves out a column and a
 	await expect(page.getByRole('group', { name: 'Filter by state' })).toHaveCount(0);
 });
 
+/** What `picture` shows, in the words the mock viewer draws on it: its document and the role its link was signed for. */
+const drawnOn = (picture: Locator): Promise<string> =>
+	picture.evaluate(async (img: HTMLImageElement) => {
+		const svg = await (await fetch(img.src)).text();
+		return new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement.textContent ?? '';
+	});
+
+test('a hit’s tile, an item’s tile and the quick view show the page’s thumbnail where the item’s own dataset declares one, and the page itself where it does not', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Manager');
+	// The letters' pages have thumbnails; the maps' have none.
+	await page.route('**/api/datasets/lake~acme%24letters/descriptor*', async (route) => {
+		const answer = await route.fetch();
+		const described = await answer.json();
+		described.declared.capabilities.frames = 'chunks.image';
+		described.declared.frames = { thumbnail: 'page_thumb', thumbnail_mime: null };
+		await route.fulfill({ response: answer, json: described });
+	});
+
+	for (const [dataset, project, role] of [
+		['letters', 'letters', 'frame_thumbnail'],
+		['maps', 'unscored', 'frame'],
+	] as const) {
+		await page.goto(`/datasets/lake~acme%24${dataset}?q=harbour`);
+		const hit = page
+			.getByRole('list', { name: 'Search results' })
+			.getByRole('listitem')
+			.filter({ has: page.locator('img').nth(1) })
+			.first();
+		// Its document's picture, and over it its page's.
+		await expect.poll(() => drawnOn(hit.locator('img').nth(1))).toMatch(new RegExp(` ${role}$`));
+
+		await page.goto(`/projects/${project}`);
+		const tile = page.getByRole('table').getByTestId('media-thumb-img').first();
+		await expect.poll(() => drawnOn(tile)).toMatch(new RegExp(` ${role}$`));
+
+		await page
+			.getByRole('button', { name: /beside the table/ })
+			.first()
+			.press('Enter');
+		const read = page.getByTestId('quick-view').getByTestId('media-thumb-img');
+		await expect.poll(() => drawnOn(read)).toMatch(new RegExp(` ${role}$`));
+	}
+});
+
 test('an annotator is offered no review of others’ work', async ({ page, context }) => {
 	await as(context, 'Annotator');
 	await letters(page);

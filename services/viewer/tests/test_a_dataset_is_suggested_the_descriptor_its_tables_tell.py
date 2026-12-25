@@ -114,6 +114,10 @@ def _write_lookalikes(root: Path) -> None:
         ["acme", "pages", "pages"],
         pa.table({"page_id": ["p1"], "image": lance.blob_array([b"png"]), "source_mime": ["application/pdf"], "ocr_text": ["text"]}, schema=pages),
     )
+    # Two blobs beside a frame index: the page, and the same page made small.
+    stills = pa.schema([("doc_id", pa.utf8()), ("frame_idx", pa.int32()), lance.blob_field("page_thumb"), lance.blob_field("page")])
+    small, page = lance.blob_array([b"small"]), lance.blob_array([b"png"])
+    write_table(root, ["acme", "stills", "stills"], pa.table({"doc_id": ["d1"], "frame_idx": [0], "page_thumb": small, "page": page}, schema=stills))
     # Each capability's near miss: segments without their words, turns whose start is text, a topic tree with two JSON
     # columns, and a graph whose mentions name no chunk.
     near = ["acme", "near"]
@@ -195,6 +199,14 @@ def _chunks_search() -> dict[str, object]:
     }
 
 
+def test_of_two_blobs_beside_a_frame_index_the_one_named_as_a_thumbnail_is_the_others(client: TestClient) -> None:
+    frames = _suggestion(client, "acme$stills")["frames"]
+
+    assert frames == suggested(
+        {"table": "stills", "picture": "page", "thumbnail": suggested("page_thumb", "thumbnail-name"), "thumbnail_mime": ABSENT}, "frame-index-column"
+    )
+
+
 def test_a_dataset_with_no_descriptor_is_suggested_one_stated_filled_in_or_asked_role_by_role(client: TestClient) -> None:
     suggestion = _suggestion(client, "acme$films")
 
@@ -243,7 +255,16 @@ def test_a_dataset_with_no_descriptor_is_suggested_one_stated_filled_in_or_asked
             {"name": "atlas", "table": "chunks", "x": "atlas_x", "y": "atlas_y", "cluster": "atlas_cluster"},
             {"name": "atlas_cap", "table": "chunks", "x": "atlas_cap_x", "y": "atlas_cap_y", "cluster": "atlas_cap_cluster"},
         ],
-        "frames": suggested("chunk_frames.frame_blob", "frame-index-column"),
+        # The frame's own picture is told from its thumbnail, plain bytes beside it, by name.
+        "frames": suggested(
+            {
+                "table": "chunk_frames",
+                "picture": "frame_blob",
+                "thumbnail": suggested("frame_thumb", "thumbnail-name"),
+                "thumbnail_mime": suggested("frame_thumb_mime", "mime-column-name"),
+            },
+            "frame-index-column",
+        ),
         "diarization": ABSENT,
         "topics": ABSENT,
         "graph": ABSENT,

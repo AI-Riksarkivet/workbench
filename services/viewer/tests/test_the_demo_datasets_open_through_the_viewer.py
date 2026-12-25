@@ -3,7 +3,7 @@
 `scripts/seed_demo_corpus.py` is what a person runs before they open the app (`make local`), so what it writes is held
 to what the viewer serves: seeded into a directory catalog under ``tmp_path`` and read back through the viewer app over
 HTTP (beside the `derive` its waveforms are decoded by, `tests.derive_service`), the three datasets list, the page corpus
-signs and serves its frame, its cover and its thumbnail and answers its topic tree and its synthetic knowledge graph,
+signs and serves its frame, its cover and the thumbnail of each and answers its topic tree and its synthetic knowledge graph,
 built from every row (an entity's passages and neighbours), an item's row by its key with the details only its document's
 table holds, and every question the app's Query panel offers of that graph; the recordings serve their speech, their timed
 segments with word alignments, their speaker turns and their waveform, and the films serve their WebM, their timed shots
@@ -60,6 +60,10 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(
         cover = _signed(client, pages, {"role": "media", "doc_id": "fe00cd746463ad2c"})
         thumb = _signed(client, pages, {"role": "thumbnail", "doc_id": "fe00cd746463ad2c"})
         sheet = _signed(client, pages, {"role": "frame", "doc_id": "c5d17e0a3f9b2864", "keys": ["0", "0"], "frame_idx": 0})
+        page_small, sheet_small = (
+            _signed(client, pages, {"role": "frame_thumbnail", "doc_id": doc, "keys": [page, page]})
+            for doc, page in (("fe00cd746463ad2c", "1"), ("c5d17e0a3f9b2864", "0"))
+        )
         sheet_cover = _signed(client, pages, {"role": "media", "doc_id": "c5d17e0a3f9b2864"})
         audio = _signed(client, recordings, {"role": "media", "doc_id": "c41f0e2a9b7d3e15"})
         chunks = chunk_rows(read_by_chunks(client, "/api/doc-chunks", {"dataset": recordings, "key": "c41f0e2a9b7d3e15"})[1])
@@ -98,10 +102,18 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(
     # Each picture is a PNG of its own size (its IHDR's width and height), the large sheet's past the GPU's 16384 a side.
     sizes = [
         (status, media_type, body[:8], int.from_bytes(body[16:20]), int.from_bytes(body[20:24]))
-        for status, media_type, body in (frame, cover, thumb, sheet, sheet_cover)
+        for status, media_type, body in (frame, cover, thumb, page_small, sheet, sheet_small, sheet_cover)
     ]
     png = (200, "image/png", b"\x89PNG\r\n\x1a\n")
-    assert sizes == [(*png, 900, 1200), (*png, 900, 1200), (*png, 180, 240), (*png, 20000, 14000), (*png, 20000, 14000)]
+    assert sizes == [
+        (*png, 900, 1200),
+        (*png, 900, 1200),
+        (*png, 180, 240),
+        (*png, 600, 800),
+        (*png, 20000, 14000),
+        (*png, 800, 560),
+        (*png, 20000, 14000),
+    ]
     assert audio == (200, "audio/flac", (SPOKEN / "harbour-1952.flac").read_bytes())
     # Each turn between the moments it is spoken at, and each of its words within it, in the order they are said.
     assert [(c["chunk_id"], round(c["start"], 2), round(c["end"], 2)) for c in chunks] == [(0, 0.3, 4.12), (1, 4.52, 9.35), (2, 9.75, 12.92)]

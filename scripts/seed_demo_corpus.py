@@ -24,6 +24,8 @@ The three stamped datasets, in one warehouse:
   that the lakehouse's copy of the corpus does not: a 20000 x 14000 chart, wider than a GPU draws in one texture
   (:data:`LARGE_SHEET`). A step of this seeder's own adds it (:func:`add_large_sheet`), because the lakehouse loader
   never adds a row to a table it wrote, so a page added to its definition could never reach a lakehouse already loaded.
+  Beside each page's picture, the sheet's included, is a thumbnail for the tiles it is shown in, added by a step of its
+  own too (:func:`add_page_thumbnails`).
 - ``<warehouse>$recordings``: audio. Three short recordings of two people taking turns, said in Swedish by a synthetic
   voice (`scripts/demo_recordings`, whose README says how they were made), each turn a timed segment, with an FTS index,
   the moment each word is said (the transcript window) and speaker turns (the speakers timeline).
@@ -49,7 +51,8 @@ volume its demo source reads (`chart/templates/demo.yaml`).
 Each stamped dataset's tables are defined once (:data:`DATASETS`, each a :class:`DemoDataset`), and two writers write
 them: this seed, into its directory catalog with the descriptor stamped, and the lakehouse loader
 (`scripts/load_demo_lakehouse.py`), through a catalog's doors with none. This seed then adds what only its own copy
-holds, each by a step with a marker of its own: the page corpus's query vectors, its large sheet and its synthetic graph.
+holds, each by a step with a marker of its own: the page corpus's query vectors, its large sheet, its pages' thumbnails
+and its synthetic graph.
 """
 
 from __future__ import annotations
@@ -273,23 +276,39 @@ def page_image(title: str, page_no: int, width: int = 900, height: int = 1200) -
     return _png(img)
 
 
-def thumbnail(title: str) -> bytes:
-    """A volume's cover, small enough for a gallery tile."""
-    img = Image.open(io.BytesIO(page_image(title, 0)))
-    img.thumbnail((180, 240))
+def thumbnail(title: str, page_no: int = 0, within: tuple[int, int] = (180, 240)) -> bytes:
+    """A volume's page drawn small, its first one unless said: small enough for a gallery tile unless said."""
+    img = Image.open(io.BytesIO(page_image(title, page_no)))
+    img.thumbnail(within)
     return _png(img)
 
 
 def sheet_image(title: str, width: int, height: int) -> bytes:
-    """Render a chart-like sheet: a border, a graticule, a sounding in every cell and a legend of ruled lines, every
-    measure scaled to ``width`` (the layout is drawn on a 2000-wide grid), so the same sheet drawn small is its thumbnail
-    and a zoom into the large one finds legible detail in every cell.
+    """A chart-like sheet as a PNG (:func:`_sheet`)."""
+    return _png(_sheet(title, (width, height), (width, height)))
+
+
+def sheet_thumbnail(title: str, size: tuple[int, int], side: int) -> bytes:
+    """The sheet of ``size`` made small, its longer side ``side``: drawn on the layout's own 2000-wide grid, where every
+    measure keeps its proportion, and reduced from there, so the large one is never drawn or decoded for it."""
+    width, height = size
+    img = _sheet(title, (2000, 2000 * height // width), size).convert("RGB")
+    img.thumbnail((side, side))
+    # An octree keeps the few dark pixels' own colour, which a median cut averages away.
+    return _png(img.quantize(16, method=Image.Quantize.FASTOCTREE))
+
+
+def _sheet(title: str, drawn: tuple[int, int], size: tuple[int, int]) -> Image.Image:
+    """Draw a border, a graticule, a sounding in every cell and a legend of ruled lines, every measure scaled to the
+    width it is ``drawn`` at (the layout is a 2000-wide grid), so a zoom into the large sheet finds legible detail in
+    every cell. Its heading names ``size``, the sheet's own.
 
     Drawn as a palette image (one byte a pixel, four colours) rather than RGB: at :data:`LARGE_SHEET_SIZE` an RGB canvas
     alone is 840 MB, and drawing and encoding one peaked at 1,120 MB resident, past the demo Job's 1 GiB limit, while the
     palette one peaks at about 300 MB (measured 2026-12-10, Pillow 13.0.0). A browser decodes an indexed PNG as it does
     any other, to RGBA.
     """
+    width, height = drawn
     paper, ink, rule, label = 0, 1, 2, 3
     img = Image.new("P", (width, height), paper)
     img.putpalette([250, 248, 242, 70, 66, 62, 200, 195, 185, 60, 55, 50])
@@ -310,14 +329,14 @@ def sheet_image(title: str, width: int, height: int) -> bytes:
             depth = hashlib.sha256(f"{i}:{j}".encode()).digest()[0] % 40 + 2
             draw.text((margin + i * step + 4 * unit, margin + j * step + 4 * unit), str(depth), fill=label, font=sounding)
     heading = ImageFont.load_default(size=max(6, round(36 * unit)))
-    draw.text((margin + 30 * unit, margin + 20 * unit), f"{title} ({width} x {height}, synthetic fixture)", fill=label, font=heading)
+    draw.text((margin + 30 * unit, margin + 20 * unit), f"{title} ({size[0]} x {size[1]}, synthetic fixture)", fill=label, font=heading)
     left, top = margin + 20 * unit, height - margin - 280 * unit
     draw.rectangle([left, top, left + 600 * unit, height - margin - 20 * unit], fill=paper, outline=rule, width=line)
     for row in range(5):
         run = 560 if row % 4 != 3 else 320
         y = top + (20 + row * 50) * unit
         draw.rectangle([left + 20 * unit, y, left + (20 + run) * unit, y + 18 * unit], fill=ink)
-    return _png(img)
+    return img
 
 
 def _png(img: Image.Image) -> bytes:
@@ -424,7 +443,8 @@ def index_and_stamp(
 #: The page corpus's ``chunks`` columns as a writer gives them, before its score and embedding (`_pages_table`).
 #: speech_id/chunk_id are INTEGERS: the viewer builds its frame filter with unquoted numeric literals. The page image is a
 #: blob v2 column (`lance.blob_field`, a real Arrow extension type), or the registry refuses the dataset. `image_mime` is
-#: the frames' type column: the viewer serves a frame by the first `*_mime` column beside its blob, else as image/jpeg.
+#: the frames' type column: the viewer serves a frame by the first `*_mime` column beside its blob that is not its
+#: thumbnail's, else as image/jpeg.
 PAGE_COLUMNS = pa.schema(
     [
         pa.field("doc_id", pa.utf8()),
@@ -1339,6 +1359,7 @@ def seed(client: LanceNamespace, warehouse: str) -> list[str]:
         seed_dataset(client, [warehouse, name], build())
     add_page_query_vectors(client, [warehouse, PAGES])
     add_large_sheet(client, [warehouse, PAGES])
+    add_page_thumbnails(client, [warehouse, PAGES])
     add_synthetic_graph(client, [warehouse, PAGES])
     return [CATALOG_DELIMITER.join([warehouse, name]) for name in DATASETS]
 
@@ -1546,6 +1567,8 @@ def main() -> None:
         SPEECH_MARKER: partial(_seed_speech, client, [DEFAULT_WAREHOUSE, RECORDINGS]),
         # After the corpus's columns, so the sheet's page carries every column the table holds.
         LARGE_SHEET_MARKER: partial(_seed_large_sheet, client, [DEFAULT_WAREHOUSE, PAGES]),
+        # After the large sheet, so its page has one too.
+        PAGE_THUMBNAILS_MARKER: partial(_seed_page_thumbnails, client, [DEFAULT_WAREHOUSE, PAGES]),
         GRAPH_MARKER: partial(_seed_synthetic_graph, client, [DEFAULT_WAREHOUSE, PAGES]),
         # After the large sheet, so an index built again covers its page.
         PHRASES_MARKER: partial(_seed_phrases, client, DEFAULT_WAREHOUSE),
@@ -1589,8 +1612,8 @@ LARGE_SHEET: dict[str, Any] = {
     "topics": [("Sjöfart", "Kartor")],
 }
 LARGE_SHEET_SIZE = (20_000, 14_000)
-#: Its gallery tile, the same sheet drawn small (never decoded from the large one).
-LARGE_SHEET_THUMB = (240, 168)
+#: Its gallery tile's longer side, the same sheet made small (never decoded from the large one).
+LARGE_SHEET_THUMB = 240
 #: Its point in the atlas, a cluster of its own at the centre, apart from the three volumes on the unit circle.
 LARGE_SHEET_XY = (0.0, 0.0)
 
@@ -1637,7 +1660,7 @@ def add_large_sheet(client: LanceNamespace, namespace: list[str]) -> list[str]:
             chunks.insert(page.select(chunks.schema.names))
         lance.dataset(namespace_client=client, table_id=[*namespace, "chunks"]).optimize.optimize_indices()
     if "documents" in missing:
-        thumb = sheet_image(LARGE_SHEET["title"], *LARGE_SHEET_THUMB)
+        thumb = sheet_thumbnail(LARGE_SHEET["title"], LARGE_SHEET_SIZE, LARGE_SHEET_THUMB)
         lance.dataset(namespace_client=client, table_id=[*namespace, "documents"]).insert(_documents_table([LARGE_SHEET], [picture()], [thumb]))
     if "kg_chunks" in missing:
         kg_chunks = lance.dataset(namespace_client=client, table_id=[*namespace, "kg_chunks"])
@@ -1651,6 +1674,60 @@ def add_large_sheet(client: LanceNamespace, namespace: list[str]) -> list[str]:
 def _seed_large_sheet(client: LanceNamespace, namespace: list[str]) -> str:
     wrote = add_large_sheet(client, namespace)
     return f"lakehouse {CATALOG_DELIMITER.join(namespace)} large sheet ({'added to ' + ', '.join(wrote) if wrote else 'already there'})"
+
+
+#: The page corpus's columns of thumbnails, one of each page beside its picture: plain inline binary, which is what Lance
+#: keeps really small blobs in (`lance_docs` guide/blob.md § When to Use a Blob Column vs. Inline Binary).
+PAGE_THUMBNAILS = {"thumbnail": "thumb", "thumbnail_mime": "thumb_mime"}
+#: A page's thumbnail is at most this many pixels a side: more than the largest place that shows it, a project's quick view
+#: (454 css px wide on a page of 1600), and over twice a tile's (246), so a tile is sharp at two device pixels to one.
+PAGE_THUMBNAIL_SIDE = 800
+
+#: The marker of the page corpus's thumbnails, a step of its own after its large sheet's.
+PAGE_THUMBNAILS_MARKER = f"lakehouse-{PAGES}-thumbnails"
+
+
+def _page_thumbnail(doc_id: str, page_no: int) -> bytes | None:
+    """A page drawn small, or none for a page this seeder did not draw."""
+    if doc_id == LARGE_SHEET["doc_id"]:
+        return sheet_thumbnail(LARGE_SHEET["title"], LARGE_SHEET_SIZE, PAGE_THUMBNAIL_SIDE)
+    title = next((d["title"] for d in DOCUMENTS if d["doc_id"] == doc_id), None)
+    return None if title is None else thumbnail(title, page_no, (PAGE_THUMBNAIL_SIDE, PAGE_THUMBNAIL_SIDE))
+
+
+def _page_thumbnail_columns(batch: pa.RecordBatch | pa.Table) -> pa.RecordBatch:
+    """A batch of pages' thumbnails and their media types."""
+    pages = zip(batch.column("doc_id").to_pylist(), batch.column("chunk_id").to_pylist(), strict=True)
+    thumbs = [_page_thumbnail(doc_id, page_no) for doc_id, page_no in pages]
+    return pa.RecordBatch.from_pydict(
+        {
+            PAGE_THUMBNAILS["thumbnail"]: pa.array(thumbs, pa.binary()),
+            PAGE_THUMBNAILS["thumbnail_mime"]: pa.array([None if thumb is None else "image/png" for thumb in thumbs], pa.utf8()),
+        }
+    )
+
+
+def add_page_thumbnails(client: LanceNamespace, namespace: list[str]) -> bool:
+    """Give the page corpus a thumbnail of each page and declare them, where it lacks either: columns added to the rows that
+    are there, as `add_page_sampling`. Whether it wrote."""
+    table_id = [*namespace, "chunks"]
+    ds = lance.dataset(namespace_client=client, table_id=table_id)
+    lacking = not set(PAGE_THUMBNAILS.values()) <= set(ds.schema.names)
+    if lacking:
+        ds.add_columns(_page_thumbnail_columns, read_columns=["doc_id", "chunk_id"])
+    stamped = json.loads((ds.schema.metadata or {})[DESCRIPTOR_METADATA_KEY])
+    if stamped.get("frames") == PAGE_THUMBNAILS:
+        return lacking
+    # A stamp carries its searches as `searches`, and `search` as a computed copy of the first, which is dropped here.
+    kept = {key: value for key, value in stamped.items() if key != "search"}
+    declared = Declared.model_validate(kept | {"frames": PAGE_THUMBNAILS})
+    lance.dataset(namespace_client=client, table_id=table_id).update_schema_metadata({DESCRIPTOR_METADATA_KEY.decode(): declared.model_dump_json()})
+    return True
+
+
+def _seed_page_thumbnails(client: LanceNamespace, namespace: list[str]) -> str:
+    wrote = add_page_thumbnails(client, namespace)
+    return f"lakehouse {CATALOG_DELIMITER.join(namespace)} page thumbnails ({'added to its rows' if wrote else 'already there'})"
 
 
 #: The marker of the page corpus's synthetic graph, a step of its own after the corpus's; its version names it, so a new

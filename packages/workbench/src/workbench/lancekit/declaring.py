@@ -33,6 +33,7 @@ from workbench.lancekit.descriptor import (
     Display,
     DocumentBinding,
     EmbeddingBinding,
+    FrameBinding,
     GraphBinding,
     Identity,
     MetadataField,
@@ -75,6 +76,8 @@ CHOICES: Final = frozenset(
         "search.atlas_y",
         "search.atlas_cluster",
         "frames",
+        "frames.thumbnail",
+        "frames.thumbnail_mime",
         "diarization",
         "topics",
         "graph",
@@ -299,6 +302,8 @@ def _roles(declared: Declared) -> dict[str, object]:
         "search.atlas_cluster": placed and placed.cluster,
         "search.other": [(s.model_dump(exclude={"fts", "filterable", "row_table"}) if s is search else s.model_dump()) for s in declared.searches],
         "frames": capabilities.get("frames"),
+        "frames.thumbnail": declared.frames and declared.frames.thumbnail,
+        "frames.thumbnail_mime": declared.frames and declared.frames.thumbnail_mime,
         "diarization": capabilities.get("diarization"),
         "topics": capabilities.get("topics"),
         "graph": declared.graph,
@@ -318,7 +323,7 @@ def differing(one: Declared, other: Declared) -> list[str]:
     paths = [path for path in a if a[path] != b[path]]
     if (a["search.atlas_x"] is None) != (b["search.atlas_x"] is None):
         paths = [path for path in paths if not path.startswith("search.atlas_")]
-    swapped = {path for path in paths if path in {"document", "embeddings", "scores"}}
+    swapped = {path for path in paths if path in {"document", "frames", "embeddings", "scores"}}
     return [path for path in paths if path.partition(".")[0] not in swapped or path in swapped]
 
 
@@ -384,9 +389,20 @@ def declare(suggestion: DescriptorSuggestion, answers: Answers, base: Declared |
         if embeddings is None
         else EmbeddingBinding(table=embeddings.partition(".")[0], column=embeddings.partition(".")[2], model=embedding_model),
     )
+    frames = _one("frames", suggestion.frames, answers, lambda f: f"{f.table}.{f.picture}")
+    if frames is None:
+        _left_out(answers, "frames", "no frames are chosen")
+    frame_binding = (
+        None
+        if frames is None
+        else FrameBinding(
+            thumbnail=_one("frames.thumbnail", frames.thumbnail, answers, str),
+            thumbnail_mime=_one("frames.thumbnail_mime", frames.thumbnail_mime, answers, str),
+        )
+    )
     alignments = _one("search.alignments", search.alignments, answers, str)
     capabilities = {
-        "frames": _one("frames", suggestion.frames, answers, str),
+        "frames": None if frames is None else f"{frames.table}.{frames.picture}",
         "alignments": None if alignments is None else f"{search.row_table}.{alignments}",
         "diarization": _one("diarization", suggestion.diarization, answers, str),
         "topics": _one("topics", suggestion.topics, answers, str),
@@ -399,6 +415,7 @@ def declare(suggestion: DescriptorSuggestion, answers: Answers, base: Declared |
     declared = Declared(
         identity=Identity(key_fields=key_fields, **({"doc_key": doc_key} if doc_key else {})),
         document=binding,
+        frames=frame_binding if frame_binding != FrameBinding() else None,
         time=_one("search.time", search.time, answers, _span),
         display=Display(
             title=title,

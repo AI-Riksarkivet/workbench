@@ -175,6 +175,12 @@ for `<img>` and `<video>`, which send no token.
 _Lives in_: `viewer.api.v1.endpoints.signed_media`; ADR 0010.
 _Avoid_: presigned URL (that is a store's own link, used only for an External blob)
 
+**Frame thumbnail**:
+A small copy of an item's frame (a page's picture), kept beside it in its dataset's table and drawn in its place wherever
+the item is a tile.
+_Lives in_: a descriptor's `frames`; `workbench.lancekit.descriptor.FrameBinding`.
+_Avoid_: preview, document thumbnail (one picture of a whole document)
+
 ### Projects
 
 **Organisation**:

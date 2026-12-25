@@ -50,6 +50,7 @@ _KINDS: Final[dict[str, pa.Array]] = {
 _DESCRIPTION: Final[dict[str, Any]] = {
     "identity": {"key_fields": ["doc_id", "part_no"]},
     "document": {"table": "films", "media_blob": "picture", "mime": "word", "thumbnail": "picture", "thumbnail_mime": "word"},
+    "frames": {"thumbnail": "raw", "thumbnail_mime": "word"},
     "time": {"start": "start", "end": "end"},
     "display": {"title": ["word"], "body": "word", "caption": "word", "metadata": [{"field": "whole", "label": "Pages"}]},
     "search": {"row_table": "lines", "fts": {"table": "lines", "column": "word"}, "filterable": ["word", "topic"]},
@@ -171,6 +172,10 @@ _REFUSED: Final[dict[str, tuple[str, object, str]]] = {
         "atlas space 'map': the colour 'kind' is declared twice",
     ),
     "frames": ("capabilities/frames", "frames.word", "frames: frames.word, a frame's picture, is string, not a blob or a binary column"),
+    "frame-thumbnail": ("frames/thumbnail", "word", "frames: frames.word, a frame's thumbnail, is string, not a blob or a binary column"),
+    "frame-thumbnail-type": ("frames/thumbnail_mime", "tags", "frames: frames.tags, the thumbnail's media type, is list<item: string>, not text"),
+    "no-frame-thumbnail": ("frames/thumbnail", "gone", "frames.thumbnail 'gone' is not a column of 'frames'"),
+    "thumbnail-of-no-frames": ("capabilities", {}, "frames.thumbnail 'raw' is of no table: the frames capability names none"),
     "captions": ("capabilities/captions", "frames.part", "captions: frames.part, a frame's caption, is struct<a: int64>, not a value that reads as text"),
     "alignments": (
         "capabilities/alignments",

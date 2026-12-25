@@ -121,7 +121,7 @@ Form: Arrow → dicts → Arrow (types lost) → IPC → Arrow → JS objects. T
    reads whole, after the sample in an arena of bounded size (§8.9).
 6. Browser → GPU (`app/atlas/gpu-scatter.svelte`): positions interleaved as float32, colours expanded to RGBA, state
    padded, each through `writeBytes`, a raw `device.queue.writeBuffer` (`app/gpu/webgpu.ts`).
-7. Thumbnails: signed media links in batches of 48, `createImageBitmap(blob, {resizeWidth: 128})`, copied into one
+7. Thumbnails: signed media links in batches of 48 (a chunk's frame thumbnail where the dataset declares one, §1.6), `createImageBitmap(blob, {resizeWidth: 128})`, copied into one
    128×128×256 `texture_2d_array`, an LRU of tiles (`app/atlas/atlas-thumb-loader.ts`, `atlas-thumb-layer.ts`).
 
 Form: Arrow (Lance) → Arrow (wire) → typed-array views → one repack → GPU: "columns in, memcpy out", a chunk at a time;
@@ -149,6 +149,10 @@ a new table version refetches only the chunks of the fragments it changed (§8).
    A batch the viewer did not answer is asked again by the app (`app/api/client.ts`: a dropped connection or a gateway's
    answer, 3 times over 5.5 s), then by the loader while an item of it has no link (after 10, 20 and 40 s); a refusal
    stands.
+   A tile asks for a page by the role `frame_thumbnail` where its dataset declares one (`frames.thumbnail`), signed as the
+   thumbnail's cell, or as the frame's where the row holds none: one scan by the item's key says which, reading the
+   thumbnail's own bytes with it where the column is plain `binary`. Lance names thumbnails as what inline binary is for
+   (`lance_docs/lance/guide/blob.md` § When to Use a Blob Column vs. Inline Binary).
 3. Browser holds only `{url, expiresAt, renewAt}` per key; it never holds bytes or a store address.
 4. `<img>`/`<video>`/`fetch` → viewer `GET /api/signed-media/{token}`: no bearer; the signature verified against the
    key's public versions, OpenFGA asked again for the reader the link names, and the cell read as the viewer's own

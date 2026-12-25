@@ -99,13 +99,14 @@ def test_two_seeds_at_once_write_each_dataset_once(tmp_path: Path) -> None:
 
     assert [r.returncode for r in runs] == [0, 0], [r.stderr for r in runs]
     written = sorted(line for r in runs for line in r.stdout.splitlines() if line.startswith("seeded"))
-    assert len(written) == 13 and len(set(written)) == 13, written
+    assert len(written) == 14 and len(set(written)) == 14, written
     assert sorted(path.name for path in (volume / ".seeded.d").iterdir()) == [
         "archive",
         "lakehouse-corpus",
         "lakehouse-corpus-graph-v1",
         "lakehouse-corpus-large-sheet",
         "lakehouse-corpus-sampling",
+        "lakehouse-corpus-thumbnails",
         "lakehouse-corpus-vectors",
         "lakehouse-films",
         "lakehouse-letters",
@@ -141,6 +142,36 @@ def test_a_corpus_an_earlier_seeder_wrote_gains_its_sampling_columns_in_place(tm
     assert [r["model_score"] is None for r in rows] == [r["chunk_id"] % 4 == 3 for r in rows]
     assert after.version > before
     assert {name: stat for name, stat in _files(volume).items() if name in kept} == kept
+
+
+def test_a_corpus_an_earlier_seeder_wrote_gains_its_pages_thumbnails_in_place(tmp_path: Path) -> None:
+    """A volume whose page corpus was written before the seeder drew its pages small, the large sheet's among them: the next
+    run adds the two columns to the rows that are there and declares them, and rewrites no other file."""
+    volume = tmp_path / "demo"
+    assert _seed_once(volume).returncode == 0
+    lakehouse = lance_namespace.connect("dir", {"root": str(volume / "lakehouse")})
+    table = ["demo", "corpus", "chunks"]
+    chunks = lance.dataset(namespace_client=lakehouse, table_id=table)
+    pages = chunks.to_table(columns=["doc_id", "chunk_id"], with_row_id=True).to_pylist()
+    whole = json.loads(chunks.schema.metadata[DESCRIPTOR_METADATA_KEY])
+    chunks.drop_columns(["thumb", "thumb_mime"])
+    chunks.update_schema_metadata({DESCRIPTOR_METADATA_KEY.decode(): json.dumps({role: said for role, said in whole.items() if role != "frames"})})
+    (volume / ".seeded.d" / "lakehouse-corpus-thumbnails").unlink()
+    data = {name: stat for name, stat in _files(volume).items() if name.endswith((".lance", ".blob"))}
+
+    run = _seed_once(volume)
+
+    after = lance.dataset(namespace_client=lakehouse, table_id=table)
+    rows = after.to_table(columns=["doc_id", "chunk_id", "thumb", "thumb_mime"], with_row_id=True).to_pylist()
+    # Each a PNG of its own size, its IHDR's width and height.
+    sizes = {(int.from_bytes(row["thumb"][16:20]), int.from_bytes(row["thumb"][20:24])) for row in rows if row["doc_id"] != "c5d17e0a3f9b2864"}
+    [sheet] = [row["thumb"] for row in rows if row["doc_id"] == "c5d17e0a3f9b2864"]
+    assert (run.returncode, run.stdout.strip()) == (0, "seeded lakehouse demo$corpus page thumbnails (added to its rows)")
+    assert [{key: row[key] for key in ("doc_id", "chunk_id", "_rowid")} for row in rows] == pages
+    assert (sizes, int.from_bytes(sheet[16:20]), int.from_bytes(sheet[20:24])) == ({(600, 800)}, 800, 560)
+    assert {row["thumb_mime"] for row in rows} == {"image/png"}
+    assert json.loads(after.schema.metadata[DESCRIPTOR_METADATA_KEY]) == whole
+    assert {name: stat for name, stat in _files(volume).items() if name in data} == data
 
 
 def test_a_volume_whose_text_index_finds_no_phrase_has_it_built_again_over_the_rows_that_are_there(tmp_path: Path) -> None:

@@ -25,6 +25,7 @@ import type {
 	AnswerValue,
 	ChoiceState,
 	DocumentOption,
+	FrameOption,
 	MetadataField,
 	Reason,
 	ScoreOption,
@@ -44,12 +45,12 @@ const REASON_TEXT: Readonly<Record<Reason, string>> = {
 		'No filter index is built: any of these columns can filter the rows, which to offer is yours to say.',
 	'primary-key': 'The table was created with it as its primary key.',
 	'blob-column': 'The one column of blobs outside the frames.',
-	'mime-column-name': 'Named after its blob column.',
+	'mime-column-name': 'Named after the column it gives the type of.',
 	'mime-column-beside':
 		'The one media type column beside the one blob column no other is named after.',
 	'mime-sample': 'The media types read from a sample of the rows name this kind.',
 	'no-mime-sample': 'No media type column to read a sample from: every kind is offered.',
-	'thumbnail-name': 'A blob column named as a thumbnail.',
+	'thumbnail-name': 'A column of pictures named as a thumbnail.',
 	'frame-index-column': 'A blob beside a frame index column.',
 	'full-text-tables': 'The tables a full-text index makes searchable.',
 	'vector-tables': 'The tables a vector index makes searchable.',
@@ -272,6 +273,12 @@ const documentKey: Keyed<DocumentOption> = {
 	label: (d) => `${d.table}.${d.media_blob}`,
 	table: (d) => d.table,
 	places: (d) => columnsOf(d.table, d.media_blob),
+};
+const frameKey: Keyed<FrameOption> = {
+	key: (f) => `${f.table}.${f.picture}`,
+	label: (f) => `${f.table}.${f.picture}`,
+	table: (f) => f.table,
+	places: (f) => columnsOf(f.table, f.picture),
 };
 const searchKey: Keyed<SearchOption> = {
 	key: (s) => s.row_table,
@@ -601,8 +608,23 @@ function fields(suggestion: Suggestion, answers: Answers, writable: Writable): F
 			...placeFields(suggestion, search, answers, writable),
 		);
 	}
+	const frames = chosen('frames', suggestion.frames, frameKey, answers, writable);
+	out.push(one('frames', 'Frames', suggestion.frames, frameKey, answers, writable));
+	if (frames !== null) {
+		const beside = inTable(frames.table);
+		out.push(
+			one('frames.thumbnail', 'Frame thumbnail', frames.thumbnail, beside, answers, writable),
+			one(
+				'frames.thumbnail_mime',
+				'Frame thumbnail type',
+				frames.thumbnail_mime,
+				beside,
+				answers,
+				writable,
+			),
+		);
+	}
 	out.push(
-		one('frames', 'Frames', suggestion.frames, columnKey, answers, writable),
 		one('diarization', 'Speaker turns', suggestion.diarization, tableKey, answers, writable),
 		one('topics', 'Topic tree', suggestion.topics, columnKey, answers, writable),
 		graphField(suggestion.graph, answers, writable),

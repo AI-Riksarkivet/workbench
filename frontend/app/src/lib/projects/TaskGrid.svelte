@@ -17,7 +17,7 @@
 	import { predictedLabels } from './item-columns.ts';
 	import StateWord from './StateWord.svelte';
 	import { cardCaption } from './queue-view.ts';
-	import { taskImageUrl } from './task-media.ts';
+	import { taskTileUrl } from './task-media.ts';
 	import type { TaskDetail } from '#lib/api/projects.types.ts';
 	import MediaThumb from './MediaThumb.svelte';
 
@@ -56,7 +56,7 @@
 	aria-label="Items as pictures"
 >
 	{#each tasks as task (task.task_id)}
-		{@const src = taskImageUrl(task)}
+		{@const src = taskTileUrl(task)}
 		{@const picked = Boolean(selection[task.task_id])}
 		{@const name = nameOf(task) ?? cardCaption(task)}
 		<!-- The whole tile is the SELECT target, not just the checkbox: at this size the checkbox is a

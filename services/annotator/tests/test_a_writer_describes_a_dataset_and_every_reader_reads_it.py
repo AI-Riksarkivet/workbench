@@ -116,6 +116,7 @@ REELS_STAMP: dict[str, Any] = {
         }
     ],
     "capabilities": {"frames": "chunk_frames.frame_blob"},
+    "frames": {"thumbnail": "frame_thumb", "thumbnail_mime": "frame_thumb_mime"},
 }
 #: Letters, each with a place and a theme under names no rule takes for an atlas's, and a key no rule takes for one.
 LETTERS = "archive~acme$letters"
@@ -337,6 +338,8 @@ def test_an_administrator_describes_a_plain_dataset_and_every_reader_reads_it_as
             "time_base": {"num": "frame_num", "den": "frame_den"},
         },
     )
+    # The frames answered bring the thumbnail named beside them.
+    assert record["declared"]["frames"] == {"thumbnail": "frame_thumb", "thumbnail_mime": "frame_thumb_mime"}
     assert (record["declared"]["sampling"], record["declared"]["capabilities"]) == (
         {
             "scores": {"table": "chunks", "column": "score", "model": "scorer-2"},
@@ -346,7 +349,10 @@ def test_an_administrator_describes_a_plain_dataset_and_every_reader_reads_it_as
     )
     assert (media["stamped"], media["declared_by"], media["problem"]) == (True, "person", None)
     # The dataset's schema says whose description gives its roles, by their principal (the viewer reads no names).
-    described = people.viewer.get(f"/api/datasets/{FILMS}/schema").json()["description"]
+    schema = people.viewer.get(f"/api/datasets/{FILMS}/schema").json()
+    [frames] = [role["columns"] for table in schema["tables"] for role in table["roles"] if role["role"] == "frames"]
+    assert (frames["thumbnail"], frames["thumbnail_mime"]) == (["frame_thumb"], ["frame_thumb_mime"])
+    described = schema["description"]
     assert (described["declared_by"], described["set_by"], described["suggested"]) == ("person", "keycloak~olga", False)
     assert datetime.fromisoformat(described["set_at"]) == datetime.fromisoformat(set_.json()["set_at"])
     assert sent.status_code == 201, sent.text
@@ -657,6 +663,22 @@ def test_the_columns_a_person_places_the_items_by_draw_every_readers_atlas_until
     assert answered == answers
     assert ([part["rows"] for part in parts.to_pylist()], [chunk.status_code for chunk in read]) == ([1], [200])
     assert (ungrouped, left_out) == (places, 404)
+
+
+@pytest.mark.parametrize(
+    ("answers", "differs"),
+    [({"frames.thumbnail": None, "frames.thumbnail_mime": None}, ["frames.thumbnail", "frames.thumbnail_mime"]), ({"frames": None}, ["frames"])],
+    ids=["its thumbnail alone", "its frames, and what they bring"],
+)
+def test_a_stamps_frames_left_out_are_named_as_what_the_description_differs_in(
+    people: _People, monkeypatch: pytest.MonkeyPatch, answers: dict[str, None], differs: list[str]
+) -> None:
+    monkeypatch.setattr(registry, "RECORD_RECHECK_S", 0.0)
+
+    saved = people.as_("olga").put(f"/descriptors/{REELS}", json={"answers": answers})
+
+    assert saved.status_code == 200, saved.text
+    assert _described(people)["overrides"]["differs"] == differs
 
 
 def test_a_stamps_own_atlas_is_changed_under_its_name_and_colours_and_left_out_whole(people: _People, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

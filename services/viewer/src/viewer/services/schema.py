@@ -32,7 +32,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 
 from workbench.lancekit import capability_tables as contract
 from workbench.lancekit.declaring import differing
-from workbench.lancekit.descriptor import DatasetDescriptor, Declared, DeclaredBy, GraphBinding
+from workbench.lancekit.descriptor import DatasetDescriptor, Declared, DeclaredBy, FrameBinding, GraphBinding
 from workbench.lancekit.introspect import ColumnInfo, IndexInfo, TableInfo
 from workbench.lancekit.keys import FRAME_INDEX_COLUMN
 from workbench.lancekit.read_at import MOST_TABLES
@@ -253,6 +253,11 @@ def _split(target: str) -> tuple[str, str | None]:
     return table, column or None
 
 
+def _frame_parts(picture: str | None, thumbnail: str | None, thumbnail_mime: str | None) -> dict[str, list[str | None]]:
+    """What each column of a frames table is there."""
+    return {"frame": [picture], "frame_index": [FRAME_INDEX_COLUMN], "thumbnail": [thumbnail], "thumbnail_mime": [thumbnail_mime]}
+
+
 def _declared(declared: Declared, layout: _Layout) -> None:
     """The roles and connections ``declared`` gives."""
     identity, display, document = declared.identity, declared.display, declared.document
@@ -305,9 +310,10 @@ def _declared(declared: Declared, layout: _Layout) -> None:
     for space in declared.atlas:
         columns = {"x": [space.x], "y": [space.y], "cluster": [space.cluster], "channel": [c.column for c in space.channels]}
         layout.keyed(space.table, Role.ATLAS, columns, key, items, name=space.name)
-    if "frames" in capabilities:
-        table, column = _split(capabilities["frames"])
-        layout.keyed(table, Role.FRAMES, {"frame": [column], "frame_index": [FRAME_INDEX_COLUMN]}, key, items)
+    if declared.frames_at is not None:
+        table, column = declared.frames_at
+        small = declared.frames or FrameBinding()
+        layout.keyed(table, Role.FRAMES, _frame_parts(column, small.thumbnail, small.thumbnail_mime), key, items)
     if "diarization" in capabilities:
         layout.turns(_split(capabilities["diarization"])[0], documents, doc_key if document is not None else None)
     if "topics" in capabilities:
@@ -361,8 +367,8 @@ def _suggested(suggestion: DescriptorSuggestion, layout: _Layout) -> None:
     for space in suggestion.atlas:
         layout.keyed(space.table, Role.ATLAS, {"x": [space.x], "y": [space.y], "cluster": [space.cluster]}, key, items, name=space.name)
     if (frames := _one(suggestion.frames.state, suggestion.frames.value)) is not None:
-        table, column = _split(frames)
-        layout.keyed(table, Role.FRAMES, {"frame": [column], "frame_index": [FRAME_INDEX_COLUMN]}, key, items)
+        thumbnail, mime = _one(frames.thumbnail.state, frames.thumbnail.value), _one(frames.thumbnail_mime.state, frames.thumbnail_mime.value)
+        layout.keyed(frames.table, Role.FRAMES, _frame_parts(frames.picture, thumbnail, mime), key, items)
     if (turns := _one(suggestion.diarization.state, suggestion.diarization.value)) is not None:
         layout.turns(turns, documents, doc_key)
     if (topics := _one(suggestion.topics.state, suggestion.topics.value)) is not None:

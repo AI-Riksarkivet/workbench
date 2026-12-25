@@ -33,6 +33,7 @@ from workbench.lancekit.descriptor import (
     AtlasSpace,
     Declared,
     DeclaredBy,
+    FrameBinding,
     FtsBinding,
     GraphBinding,
     GraphNodes,
@@ -59,7 +60,7 @@ _MEDIA_KINDS: tuple[MediaKind, ...] = ("image", "audio", "video")
 
 #: A column named as a row's own key, or a key it shares with another table.
 _IDENTIFIER = re.compile(r"(^|_)id$")
-#: A blob named as another blob's thumbnail.
+#: A picture named as another one's thumbnail.
 _THUMBNAIL = re.compile(r"thumb")
 #: A column named as a media type column: ``mime`` itself, or ``<anything>_mime``.
 _MIME_NAME = re.compile(r"(^|_)mime$")
@@ -99,7 +100,7 @@ class Reason(StrEnum):
     #: No sample to read: every kind is offered.
     NO_MIME_SAMPLE = "no-mime-sample"
     THUMBNAIL_NAME = "thumbnail-name"
-    #: A blob beside the frames contract's index column.
+    #: A blob beside the frames contract's index column, its thumbnail aside.
     FRAME_INDEX_COLUMN = "frame-index-column"
     #: Tables searchable by a full-text index, else by a vector index, else every table.
     FULL_TEXT_TABLES = "full-text-tables"
@@ -219,6 +220,15 @@ class DocumentOption(BaseModel):
     metadata: ListChoice[MetadataField]
 
 
+class FrameOption(BaseModel):
+    """A blob column the items' frames could be read from, and the thumbnail beside it."""
+
+    table: str
+    picture: str
+    thumbnail: Choice[str]
+    thumbnail_mime: Choice[str]
+
+
 class SearchOption(BaseModel):
     """A table whose rows could be the dataset's items, and the roles that follow from it."""
 
@@ -293,8 +303,8 @@ class DescriptorSuggestion(BaseModel):
     document: Choice[DocumentOption]
     search: Choice[SearchOption]
     atlas: list[AtlasOption]
-    #: The per-chunk frames, as the ``frames`` capability names them (``<table>.<blob column>``).
-    frames: Choice[str]
+    #: The per-chunk frames, which the ``frames`` capability names as ``<table>.<picture>``.
+    frames: Choice[FrameOption]
     #: The speaker turns, as the ``diarization`` capability names them (a table).
     diarization: Choice[str]
     #: The topic tree, as the ``topics`` capability names it (``<table>.<hierarchy column>``).
@@ -358,13 +368,19 @@ def _named_mime(blob: str, texts: set[str]) -> str | None:
     return next((name for name in (f"{blob.removesuffix('_blob')}_mime", f"{blob}_mime") if name in texts), None)
 
 
+def _named_thumbnails(info: TableInfo) -> list[str]:
+    """A table's columns of pictures, blobs or plain bytes, named as thumbnails."""
+    return [c.name for c in info.columns if kinds.PICTURE.holds(c) and _THUMBNAIL.search(c.name.lower())]
+
+
 def _mime_pairs(info: TableInfo) -> dict[str, str]:
-    """Each blob of a table and the media type column paired with it: the text column named after it, else, for the one
-    blob no column is named after, the one media type column (``mime`` or ``<anything>_mime``) no other blob is paired
-    with."""
+    """Each picture of a table (a blob, or bytes named as a thumbnail) and the media type column paired with it: the text
+    column named after it, else, for the one blob no column is named after, the one media type column (``mime`` or
+    ``<anything>_mime``) no other picture is paired with."""
     texts = {c.name for c in info.columns if c.text}
     blobs = [c.name for c in info.columns if c.is_blob]
-    pairs = {blob: named for blob in blobs if (named := _named_mime(blob, texts)) is not None}
+    pictures = [*blobs, *(name for name in _named_thumbnails(info) if name not in blobs)]
+    pairs = {picture: named for picture in pictures if (named := _named_mime(picture, texts)) is not None}
     unpaired = [blob for blob in blobs if blob not in pairs]
     loose = [name for name in sorted(texts) if _MIME_NAME.search(name.lower()) and name not in pairs.values()]
     if len(unpaired) == 1 and len(loose) == 1:
@@ -375,6 +391,31 @@ def _mime_pairs(info: TableInfo) -> dict[str, str]:
 def _frame_tables(tables: Mapping[str, TableInfo]) -> set[str]:
     """Tables holding a picture per frame of a chunk: a blob beside the frames contract's index column."""
     return {name for name, info in tables.items() if info.column(FRAME_INDEX_COLUMN) is not None and any(c.is_blob for c in info.columns)}
+
+
+def _thumbnail(info: TableInfo, columns: Sequence[str], samples: Mapping[tuple[str, str], Sequence[str]]) -> tuple[Choice[str], Choice[str]]:
+    """The thumbnail among ``columns``, those of ``info`` named as one, and the media type column named after it: neither
+    filled in where a sample of the types names something else."""
+    thumbnail = pick(columns, Reason.THUMBNAIL_NAME)
+    mime = _mime_pairs(info).get(thumbnail.value) if thumbnail.value else None
+    sample = samples.get((info.name, mime)) if mime else None
+    return (
+        _unless(thumbnail, not sample or any(v.startswith("image/") for v in sample), Reason.NOT_AN_IMAGE),
+        _unless(pick([mime] if mime else [], Reason.MIME_COLUMN_NAME), _media_types(sample), Reason.NOT_MEDIA_TYPES),
+    )
+
+
+def _frames(tables: Mapping[str, TableInfo], samples: Mapping[tuple[str, str], Sequence[str]]) -> list[FrameOption]:
+    """The columns the frames' pictures could be in: the blobs of each frames table, told from their thumbnails by name,
+    unless that would leave none."""
+    options: list[FrameOption] = []
+    for name in sorted(_frame_tables(tables)):
+        info = tables[name]
+        blobs, named = [c.name for c in info.columns if c.is_blob], _named_thumbnails(info)
+        pictures = [blob for blob in blobs if blob not in named] or blobs
+        thumbnail, mime = _thumbnail(info, [column for column in named if column not in pictures], samples)
+        options += [FrameOption(table=name, picture=picture, thumbnail=thumbnail, thumbnail_mime=mime) for picture in pictures]
+    return options
 
 
 def _full_text_columns(info: TableInfo) -> list[str]:
@@ -464,10 +505,7 @@ def _documents(tables: Mapping[str, TableInfo], samples: Mapping[tuple[str, str]
         mimes = _mime_pairs(info)
         texts = {c.name for c in info.columns if c.text}
         thumbnails = [b for b in blobs if _THUMBNAIL.search(b.lower())] if len(blobs) > 1 else []
-        thumbnail = pick(thumbnails, Reason.THUMBNAIL_NAME)
-        thumbnail_mime = mimes.get(thumbnail.value) if thumbnail.value else None
-        thumbnail_sample = samples.get((name, thumbnail_mime)) if thumbnail_mime else None
-        thumbnail = _unless(thumbnail, not thumbnail_sample or any(v.startswith("image/") for v in thumbnail_sample), Reason.NOT_AN_IMAGE)
+        thumbnail, thumbnail_mime = _thumbnail(info, thumbnails, samples)
         time_base = _time_bases(info)
         # A time base's two columns, where they are named as one, are not a detail a person reads beside a document.
         rate = {time_base.value.num, time_base.value.den} if time_base.value is not None else set()
@@ -485,9 +523,7 @@ def _documents(tables: Mapping[str, TableInfo], samples: Mapping[tuple[str, str]
                     ),
                     kind=_kind(sample),
                     thumbnail=thumbnail,
-                    thumbnail_mime=_unless(
-                        pick([thumbnail_mime] if thumbnail_mime else [], Reason.MIME_COLUMN_NAME), _media_types(thumbnail_sample), Reason.NOT_MEDIA_TYPES
-                    ),
+                    thumbnail_mime=thumbnail_mime,
                     time_base=time_base,
                     # No table says which column names a document: even one text column may be its body, so it is asked.
                     title=_asked_list(_labels(info, set()), Reason.TEXT_COLUMNS),
@@ -873,7 +909,6 @@ def suggest(dataset: str, tables: Mapping[str, TableInfo], samples: Mapping[tupl
         samples: The values read of each (table, column) :func:`sampled_columns` names.
     """
     documents = _documents(tables, samples)
-    frames = _frame_tables(tables)
     document = pick(documents, Reason.BLOB_COLUMN)
     document = _unless(document, document.value is None or _one_row_per_document(tables[document.value.table]), Reason.SEVERAL_KEY_COLUMNS)
     rows, row_reason = _row_tables(tables)
@@ -883,7 +918,7 @@ def suggest(dataset: str, tables: Mapping[str, TableInfo], samples: Mapping[tupl
         document=document,
         search=pick([_search(tables[name], tables, documents, samples) for name in rows], row_reason),
         atlas=_atlases(tables),
-        frames=pick([f"{name}.{c.name}" for name in sorted(frames) for c in tables[name].columns if c.is_blob], Reason.FRAME_INDEX_COLUMN),
+        frames=pick(_frames(tables, samples), Reason.FRAME_INDEX_COLUMN),
         diarization=_diarization(tables),
         topics=_topics(tables),
         graph=_graphs(tables),
@@ -902,6 +937,13 @@ def _given[T](value: T | None) -> Choice[T]:
 
 def _given_list[T](values: Sequence[T]) -> ListChoice[T]:
     return _stated_list(values, Reason.DESCRIPTOR, stated_by=Origin.DESCRIPTOR)
+
+
+def _frames_named(declared: Declared) -> FrameOption | None:
+    """The frames ``declared`` names, their thumbnail not said."""
+    table, _, picture = declared.capabilities.get("frames", "").partition(".")
+    nothing: Choice[str] = Choice(state=ChoiceState.ABSENT)
+    return FrameOption(table=table, picture=picture, thumbnail=nothing, thumbnail_mime=nothing) if picture else None
 
 
 def from_declared(dataset: str, declared: Declared, tables: Mapping[str, TableInfo], declared_by: DeclaredBy) -> DescriptorSuggestion:
@@ -924,6 +966,8 @@ def from_declared(dataset: str, declared: Declared, tables: Mapping[str, TableIn
     embeddings = sampling.embeddings if sampling else None
     capabilities = declared.capabilities
     alignments = capabilities.get("alignments")
+    frames = _frames_named(declared)
+    small = declared.frames or FrameBinding()
 
     def held_by(table: str | None) -> tuple[ListChoice[str], ListChoice[MetadataField]]:
         info = tables.get(table) if table else None
@@ -976,7 +1020,9 @@ def from_declared(dataset: str, declared: Declared, tables: Mapping[str, TableIn
             )
         ),
         atlas=_whole_atlases(declared),
-        frames=_given(capabilities.get("frames")),
+        frames=_given(
+            None if frames is None else frames.model_copy(update={"thumbnail": _given(small.thumbnail), "thumbnail_mime": _given(small.thumbnail_mime)})
+        ),
         diarization=_given(capabilities.get("diarization")),
         topics=_given(capabilities.get("topics")),
         graph=_given(declared.graph),
@@ -1089,6 +1135,16 @@ def from_stamp(dataset: str, stamp: Declared, tables: Mapping[str, TableInfo], s
             atlas_y=_filled(placed and placed.y, own_search.atlas_y),
             atlas_cluster=_filled(placed and placed.cluster, own_search.atlas_cluster),
         )
+    frames = _frames_named(stamp)
+    if frames is not None:
+        own_frames = next((f for f in _frames(tables, samples) if (f.table, f.picture) == (frames.table, frames.picture)), frames)
+        small = stamp.frames or FrameBinding()
+        frames = own_frames.model_copy(
+            update={
+                "thumbnail": _filled(small.thumbnail, own_frames.thumbnail),
+                "thumbnail_mime": _filled(small.thumbnail_mime, own_frames.thumbnail_mime),
+            }
+        )
     sampling = stamp.sampling
     scores, embeddings = (sampling.scores, sampling.embeddings) if sampling else (None, None)
     models = {(v.table, v.column): v.model for s in stamp.searches for v in s.vectors.values() if v.model}
@@ -1102,7 +1158,7 @@ def from_stamp(dataset: str, stamp: Declared, tables: Mapping[str, TableInfo], s
         document=_swapped(document, offered.document, lambda a, b: (a.table, a.media_blob) == (b.table, b.media_blob)),
         search=_swapped(search, offered.search, lambda a, b: a.row_table == b.row_table),
         atlas=_whole_atlases(stamp),
-        frames=_filled(capabilities.get("frames"), offered.frames),
+        frames=_swapped(frames, offered.frames, lambda a, b: (a.table, a.picture) == (b.table, b.picture)),
         diarization=_filled(capabilities.get("diarization"), offered.diarization),
         topics=_filled(capabilities.get("topics"), offered.topics),
         graph=_swapped(stamp.graph, offered.graph, lambda a, b: a.tables() == b.tables()),

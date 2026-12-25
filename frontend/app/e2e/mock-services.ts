@@ -2686,7 +2686,8 @@ serving({
 						}
 						const doc = DOCS.find((d) => d.doc_id === item.doc_id);
 						if (!doc) return { detail: 'doc_id not found' };
-						if (item.role === 'frame' && doc.chunks[Number(item.keys?.[0] ?? -1)] === undefined) {
+						const ofFrame = item.role === 'frame' || item.role === 'frame_thumbnail';
+						if (ofFrame && doc.chunks[Number(item.keys?.[0] ?? -1)] === undefined) {
 							return { detail: 'no frame for that chunk' };
 						}
 						const token = crypto.randomUUID();
@@ -2694,7 +2695,7 @@ serving({
 						signed.set(token, {
 							doc,
 							role: item.role,
-							chunk: item.role === 'frame' ? Number(item.keys?.[0] ?? 0) : 0,
+							chunk: ofFrame ? Number(item.keys?.[0] ?? 0) : 0,
 							exp,
 						});
 						return { url: `/api/signed-media/${token}`, expires_at: exp };

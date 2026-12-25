@@ -109,6 +109,19 @@ class DocumentBinding(BaseModel):
     time_base: TimeBaseColumns | None = None
 
 
+class FrameBinding(BaseModel):
+    """What the table of the ``frames`` capability holds of each frame beside its picture.
+
+    ``thumbnail`` and ``thumbnail_mime`` each name a COLUMN of that table, as a document's do (:class:`DocumentBinding`): the
+    same picture small enough to decode for a tile, and its media type. A row that holds none is shown by its frame.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    thumbnail: str | None = None
+    thumbnail_mime: str | None = None
+
+
 class TimeBinding(BaseModel):
     start: str
     end: str
@@ -335,6 +348,8 @@ class Declared(BaseModel):
 
     identity: Identity
     document: DocumentBinding | None = None
+    #: What the frames' table holds beside each frame, whose table and picture the ``frames`` capability names.
+    frames: FrameBinding | None = None
     time: TimeBinding | None = None
     display: Display = Display()
     #: Every searchable table this corpus exposes, in declaration order. The FIRST is the default.
@@ -355,6 +370,17 @@ class Declared(BaseModel):
         return None if first is None else EmbeddingBinding(table=first.table, column=first.column, model=first.model)
 
     capabilities: dict[str, str] = Field(default_factory=dict)  # capability → table/column it needs
+
+    @property
+    def frames_at(self) -> tuple[str, str] | None:
+        """The table frames are read from and the column of their pictures; None for a corpus that declares no frames. The
+        column is the ``frames`` capability's, and so is the table, but where a ``visual`` vector binding names one: frames
+        and their embeddings share a table."""
+        table, _, column = self.capabilities.get("frames", "").partition(".")
+        if not column:
+            return None
+        visual = self.search.vectors.get("visual") if self.search is not None else None
+        return (visual.table if visual is not None else table), column
 
     @model_validator(mode="before")
     @classmethod
@@ -623,6 +649,12 @@ def _role_problems(declared: Declared, tables: dict[str, TableInfo]) -> list[str
             ("document", document.table, document.thumbnail, "the thumbnail", kinds.PICTURE),
             ("document", document.table, document.thumbnail_mime, "the thumbnail's media type", kinds.TEXT),
         ]
+    if declared.frames is not None and declared.frames_at is not None:
+        table, _ = declared.frames_at
+        named += [
+            ("frames", table, declared.frames.thumbnail, "a frame's thumbnail", kinds.PICTURE),
+            ("frames", table, declared.frames.thumbnail_mime, "the thumbnail's media type", kinds.TEXT),
+        ]
     for table in dict.fromkeys([*(search.row_table for search in declared.searches), *([document.table] if document is not None else [])]):
         named += [("display", table, title, "a title", kinds.SHOWN) for title in display.title]
         named.append(("display", table, display.caption, "the caption", kinds.SHOWN))
@@ -710,6 +742,16 @@ def validate_descriptor(declared: Declared, tables: dict[str, TableInfo]) -> lis
                         problems.append(f"document.time_base.{term} {column!r} is not a column of {declared.document.table!r}")
                     elif info.arrow_type != "int32":
                         problems.append(f"document.time_base.{term} {column!r} is {info.arrow_type}, not int32")
+
+    if declared.frames is not None:
+        for role in ("thumbnail", "thumbnail_mime"):
+            column = getattr(declared.frames, role)
+            if column is None:
+                continue
+            if declared.frames_at is None:
+                problems.append(f"frames.{role} {column!r} is of no table: the frames capability names none")
+            elif (info := tables.get(declared.frames_at[0])) is not None and info.column(column) is None:
+                problems.append(f"frames.{role} {column!r} is not a column of {info.name!r}")
 
     for search in declared.searches:
         for mode, binding in search.vectors.items():

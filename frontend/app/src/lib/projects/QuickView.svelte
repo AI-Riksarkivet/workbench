@@ -21,7 +21,7 @@
 	import { eventLabel } from './presentation.ts';
 	import StateWord from './StateWord.svelte';
 	import { neighbours } from './quick-view.ts';
-	import { taskImageUrl } from './task-media.ts';
+	import { taskTileUrl } from './task-media.ts';
 	import PersonName from './PersonName.svelte';
 	import SamplingReason from './SamplingReason.svelte';
 	import type { People, SamplingStrategy, TaskDetail } from '#lib/api/projects.types.ts';
@@ -165,7 +165,7 @@
 
 		<div class="flex min-h-0 flex-auto flex-col gap-3 overflow-y-auto">
 			{#key task.task_id}
-				{@const src = taskImageUrl(task)}
+				{@const src = taskTileUrl(task)}
 				<!-- Same component as the grid and the filmstrip (#69): a media-type glyph, never the
 				     words "no preview". `object-contain` here — quick view is for READING the item, so it
 				     must not crop. -->

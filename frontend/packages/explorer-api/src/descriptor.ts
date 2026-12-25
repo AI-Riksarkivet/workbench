@@ -174,6 +174,8 @@ const DeclaredSchema = v.looseObject({
 	searches: v.optional(v.array(SearchSchema), []),
 	atlas: v.optional(v.array(AtlasSpaceSchema), []),
 	capabilities: v.optional(v.record(v.string(), v.string()), {}),
+	/** What stands beside the pictures its `frames` capability names, in their table. */
+	frames: v.optional(v.nullable(v.object({ thumbnail: column })), null),
 	graph: v.optional(v.nullable(GraphDeclSchema), null),
 	/** The embeddings its rows are told apart in, read as what an item is compared by where no search declares any. */
 	sampling: v.optional(
@@ -610,6 +612,12 @@ export class DatasetView {
 	/** Whether a list shows its rows by a picture: a document's thumbnail, a row's own frame, or a still image itself. */
 	get hasPreview(): boolean {
 		return this.hasThumbnail || this.hasCapability('frames') || this.mediaKind === 'image';
+	}
+
+	/** What a tile shows of a row's frame: its thumbnail where the dataset declares frame thumbnails, else the frame itself.
+	 *  The viewer answers a frame thumbnail's link with the frame where that row holds none. */
+	get frameTileRole(): 'frame_thumbnail' | 'frame' {
+		return this.declared.frames?.thumbnail == null ? 'frame' : 'frame_thumbnail';
 	}
 
 	// ── capabilities ──────────────────────────────────────────────────

@@ -293,6 +293,17 @@ export async function timed<T>(run: () => Promise<T>): Promise<{ value: T; ms: n
 	return { value, ms: performance.now() - started };
 }
 
+/** A new read, its state owned by a derived of its own rather than by whichever one asked for it first. Svelte does not
+ *  run a derived again for state made inside it (with `experimental.async`, as this app is built; without it, no reaction
+ *  at all), so a read first made by a component's prop or `{@const}` (a tile asking for its dataset's descriptor) would
+ *  never show its answer. */
+function made<T>(make: () => T): T {
+	const instance = $derived(make());
+	// Read once and kept by the caller: the derived never runs again.
+	// svelte-ignore state_referenced_locally
+	return instance;
+}
+
 const keyOf = (args: unknown[]): string => JSON.stringify(args);
 
 /** A data read's identity: its arguments, and, where they name the dataset whose page is shown, the versions that page
@@ -344,7 +355,7 @@ export function query(
 				held(kept.instance);
 				return kept.instance;
 			}
-			const instance = new Query(async () => run(await validated(schema, args[0])));
+			const instance = made(() => new Query(async () => run(await validated(schema, args[0]))));
 			instances.set(key, { args, instance });
 			return instance;
 		});
@@ -396,7 +407,7 @@ export function stored(
 				held.touch();
 				return held;
 			}
-			const instance = new Query(async () => run(await validated(schema, args[0])));
+			const instance = made(() => new Query(async () => run(await validated(schema, args[0]))));
 			// A read that never answered from the store (a failure) is not kept once no view watches it: when its last view
 			// stops watching, or, where none ever did, as soon as it fails (after the microtask in which a view that made
 			// it would subscribe).
@@ -449,7 +460,7 @@ query.live = function live<A extends unknown[], T>(
 			const key = keyOf(args);
 			let instance = instances.get(key);
 			if (!instance) {
-				instance = new LiveQuery(() => open(...args));
+				instance = made(() => new LiveQuery(() => open(...args)));
 				instances.set(key, instance);
 			}
 			return instance;

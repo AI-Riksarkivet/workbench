@@ -13,7 +13,7 @@
 	// exactly like the arrows.
 	import { cn } from '@ui-kit/core/utils';
 	import MediaThumb from '#lib/projects/MediaThumb.svelte';
-	import { taskImageUrl } from '#lib/projects/task-media.ts';
+	import { taskTileUrl } from '#lib/projects/task-media.ts';
 	import type { TaskDetail } from '#lib/api/projects.types.ts';
 	import { taskCanvasHref } from './task-stream.ts';
 
@@ -80,7 +80,7 @@
 				{@attach active ? keepInView : () => {}}
 			>
 				<!-- eslint-enable svelte/no-navigation-without-resolve -->
-				<MediaThumb src={taskImageUrl(task)} kind={task.media.kind} ratio="aspect-square" alt="" />
+				<MediaThumb src={taskTileUrl(task)} kind={task.media.kind} ratio="aspect-square" alt="" />
 				<!-- The ORDINAL, not the task id. Walking a queue is positional — "item 3" is what the
 				     arrows and the stream control both say, and a truncated uuid would agree with
 				     neither. -->

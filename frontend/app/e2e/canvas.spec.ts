@@ -3970,6 +3970,43 @@ test('a picture the viewer could not sign is signed again by Try again', async (
 	await expect(page.getByTestId('annotate-count')).toContainText('2 annotations');
 });
 
+test('the filmstrip shows each item as its own dataset declares it, one nothing else on the page has read among them', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	// The item open is of the letters, whose pages have thumbnails; the one after it, of the maps, whose have none.
+	await page.route('**/api/datasets/lake~acme%24letters/descriptor*', async (route) => {
+		const answer = await route.fetch();
+		const described = await answer.json();
+		described.declared.capabilities.frames = 'chunks.image';
+		described.declared.frames = { thumbnail: 'page_thumb', thumbnail_mime: null };
+		await route.fulfill({ response: answer, json: described });
+	});
+	await page.route('**/projects/pages/tasks?*', async (route) => {
+		const answer = await route.fetch();
+		const listed = await answer.json();
+		for (const task of listed.details)
+			if (task.task_id === 'pages-t2') task.source.where = 'lake~acme$maps';
+		await route.fulfill({ response: answer, json: listed });
+	});
+	await openItem(page);
+
+	const tiles = page.getByTestId('filmstrip-item').getByTestId('media-thumb-img');
+	await expect(tiles).toHaveCount(2);
+	// The mock viewer draws on each picture its document and the role its link was signed for.
+	const drawn = () =>
+		tiles.evaluateAll((pictures) =>
+			Promise.all(
+				pictures.map(async (img) => {
+					const svg = await (await fetch((img as HTMLImageElement).src)).text();
+					return /(\S+)<\/text>/.exec(svg)?.[1];
+				}),
+			),
+		);
+	await expect.poll(drawn).toEqual(['frame_thumbnail', 'frame']);
+});
+
 test('the queue’s next claimed item is one step away, in the stream and the filmstrip', async ({
 	page,
 	context,

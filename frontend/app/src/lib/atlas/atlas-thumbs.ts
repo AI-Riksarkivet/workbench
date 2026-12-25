@@ -51,20 +51,23 @@ export const FILL = 0.88;
  *  times closer shows a sixteenth of the fitted area, so a layout reads at most the points under that. */
 export const ZOOM_FLOOR = 4;
 
-/** What a dataset's points are drawn with: a chunk's frame, a document's thumbnail, or nothing, and why. */
-export type ThumbSource = { role: 'frame' | 'thumbnail' } | { role: null; reason: string };
+/** What a dataset's points are drawn with: a chunk's frame or that frame's thumbnail, a document's thumbnail, or nothing, and why. */
+export type ThumbSource =
+	| { role: 'frame' | 'frame_thumbnail' | 'thumbnail' }
+	| { role: null; reason: string };
 
 /** The parts of a dataset's view the choice reads. */
 export interface ThumbView {
 	readonly keyFields: string[];
 	readonly docKeyField: string;
 	readonly hasThumbnail: boolean;
+	readonly frameTileRole: 'frame' | 'frame_thumbnail';
 	hasCapability(name: string): boolean;
 }
 
 /**
  * A point's picture is its own item's: a point that is a chunk is drawn with that chunk's frame where the dataset
- * declares frames, and never with its document's thumbnail, which would repeat one picture for every chunk; a point
+ * declares frames (the frame's thumbnail where it declares those: a tile holds {@link TILE_PX} texels a side), and never with its document's thumbnail, which would repeat one picture for every chunk; a point
  * that is a document (its identity is the document key alone) is drawn with the document's thumbnail.
  */
 export function thumbSource(view: ThumbView): ThumbSource {
@@ -74,7 +77,7 @@ export function thumbSource(view: ThumbView): ThumbSource {
 			? { role: 'thumbnail' }
 			: { role: null, reason: 'This dataset declares no thumbnails for its documents.' };
 	}
-	if (view.hasCapability('frames')) return { role: 'frame' };
+	if (view.hasCapability('frames')) return { role: view.frameTileRole };
 	return {
 		role: null,
 		reason: view.hasThumbnail
@@ -102,7 +105,7 @@ export function pointItem(
 		if (value === undefined || value === '' || Number.isNaN(value)) return null;
 		keys.push(String(value));
 	}
-	return { role: 'frame', doc_id: docId, keys, frame_idx: 0 };
+	return { role: source.role, doc_id: docId, keys, frame_idx: 0 };
 }
 
 /** A stable key for one item's picture, for the tiles and the loader. */

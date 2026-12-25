@@ -24,6 +24,7 @@ const chunks = (over: Partial<ThumbView> = {}): ThumbView => ({
 	keyFields: ['doc_id', 'speech_id', 'chunk_id'],
 	docKeyField: 'doc_id',
 	hasThumbnail: true,
+	frameTileRole: 'frame',
 	hasCapability: (name) => name === 'frames',
 	...over,
 });
@@ -31,6 +32,9 @@ const chunks = (over: Partial<ThumbView> = {}): ThumbView => ({
 describe('the picture a point is drawn with', () => {
 	it('is a chunk’s own frame, never its document’s thumbnail repeated, and a document’s thumbnail only for a document', () => {
 		expect(thumbSource(chunks())).toEqual({ role: 'frame' });
+		expect(thumbSource(chunks({ frameTileRole: 'frame_thumbnail' }))).toEqual({
+			role: 'frame_thumbnail',
+		});
 		expect(thumbSource(chunks({ hasCapability: () => false }))).toMatchObject({
 			role: null,
 			reason: expect.stringMatching(/no frames.*one picture for every chunk/),
@@ -54,6 +58,10 @@ describe('the picture a point is drawn with', () => {
 			doc_id: 'film-b',
 			keys: ['reel a', '7'],
 			frame_idx: 0,
+		});
+		expect(pointItem({ role: 'frame_thumbnail' }, pts, 0, view)).toMatchObject({
+			role: 'frame_thumbnail',
+			keys: ['reel a', '7'],
 		});
 		expect(pointItem({ role: 'frame' }, pts, 1, view)).toBeNull();
 		expect(pointItem({ role: 'thumbnail' }, pts, 1, view)).toEqual({

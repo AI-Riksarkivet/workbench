@@ -8,13 +8,14 @@ import { viewForHit, type Row } from '@workbench/explorer-api';
 import { mediaLinks } from '#lib/api/media.api.ts';
 import type { MediaItem, MediaLink } from '#lib/api/media-links.svelte.ts';
 
-/** The frame item of a row; null where the row lacks a value of its key, which no frame is found without. */
-function frameItem(row: Row): MediaItem | null {
+/** The frame item of a row, or its frame's thumbnail as `role` says; null where the row lacks a value of its key, which no
+ *  frame is found without. */
+function frameItem(row: Row, role: 'frame' | 'frame_thumbnail' = 'frame'): MediaItem | null {
 	const view = viewForHit(row);
 	const keys = view.keyFields.filter((field) => field !== view.docKeyField);
 	if (keys.some((field) => row[field] === null || row[field] === undefined)) return null;
 	return {
-		role: 'frame',
+		role,
 		doc_id: view.docId(row),
 		keys: keys.map((field) => String(row[field])),
 		frame_idx: 0,
@@ -31,22 +32,25 @@ function thumbnailUrl(row: Row): string | undefined {
 
 /**
  * What a list shows for a row of a dataset that has pictures (`DatasetView.hasPreview`): its thumbnail when the dataset
- * declares one, else its chunk's frame (when the dataset declares frames and the row names one), else, for a still-image
+ * declares one, else its chunk's frame, small where it can be ({@link chunkTileUrl}; when the dataset declares frames and
+ * the row names one), else, for a still-image
  * dataset, its document's image. `undefined` while that link is being signed or when the viewer named none; `null` when
  * there is none for the row, where a renderer shows the media kind instead of an empty box.
  */
 export function previewUrl(row: Row): string | undefined | null {
 	const view = viewForHit(row);
 	if (view.hasThumbnail) return thumbnailUrl(row);
-	const frame = frameItem(row);
+	const frame = frameItem(row, view.frameTileRole);
 	if (frame !== null && view.hasCapability('frames')) return urlOf(mediaLinks.link(view.id, frame));
 	if (view.mediaKind === 'image') return urlOf(mediaLink(row));
 	return null;
 }
 
-export function chunkFrameUrl(row: Row): string | undefined {
-	const item = frameItem(row);
-	return item === null ? undefined : urlOf(mediaLinks.link(viewForHit(row).id, item));
+/** A row's frame as a tile draws it: its thumbnail where the dataset declares one (`DatasetView.frameTileRole`). */
+export function chunkTileUrl(row: Row): string | undefined {
+	const view = viewForHit(row);
+	const item = frameItem(row, view.frameTileRole);
+	return item === null ? undefined : urlOf(mediaLinks.link(view.id, item));
 }
 
 /** The document's media link, or why there is none (`undefined` while it is being signed). */

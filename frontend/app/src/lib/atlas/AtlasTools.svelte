@@ -89,9 +89,9 @@
 		reason={mapState.pictures.role === null ? mapState.pictures.reason : ''}
 	>
 		<FitTip
-			tip={mapState.pictures.role === 'frame'
-				? 'Draw each point as its item’s frame where there is room'
-				: 'Draw each point as its document’s thumbnail where there is room'}
+			tip={mapState.pictures.role === 'thumbnail'
+				? 'Draw each point as its document’s thumbnail where there is room'
+				: 'Draw each point as its item’s frame where there is room'}
 			off={mapState.pictures.role === null}
 		>
 			{#snippet control(props)}

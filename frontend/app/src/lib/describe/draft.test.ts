@@ -53,7 +53,12 @@ const SUGGESTION = v.parse(SuggestionSchema, {
 	}),
 	search: asked(rows('chunks'), rows('lines')),
 	atlas: [],
-	frames: ABSENT,
+	frames: suggested({
+		table: 'chunks',
+		picture: 'page',
+		thumbnail: suggested('small'),
+		thumbnail_mime: suggested('small_mime'),
+	}),
 	diarization: ABSENT,
 	topics: ABSENT,
 	graph: suggested({
@@ -126,7 +131,18 @@ const replaced = {
 const SCHEMA = {
 	tables: [
 		table('documents', 'doc_id', 'media'),
-		table('chunks', 'id', 'doc_id', 'text', 'east', 'north', 'theme'),
+		table(
+			'chunks',
+			'id',
+			'doc_id',
+			'text',
+			'east',
+			'north',
+			'theme',
+			'page',
+			'small',
+			'small_mime',
+		),
 		table('lines', 'id', 'text'),
 		table('people', 'no', 'called', 'serves'),
 		table('naming', 'who', 'line'),
@@ -153,7 +169,14 @@ describe('the schema as a description being filled in would have it', () => {
 		expect(roles['documents']).toEqual([
 			{ role: 'documents', name: null, columns: { media: ['media'] }, suggested: true },
 		]);
-		expect(roles['chunks']).toEqual([]);
+		expect(roles['chunks']).toEqual([
+			{
+				role: 'frames',
+				name: null,
+				columns: { frame: ['page'], thumbnail: ['small'], thumbnail_mime: ['small_mime'] },
+				suggested: true,
+			},
+		]);
 		expect(roles['people']).toEqual([
 			{
 				role: 'entities',
@@ -178,7 +201,8 @@ describe('the schema as a description being filled in would have it', () => {
 	});
 
 	it('follows an answer: its table is the items, not suggested any more, joined to the documents by the key both hold', () => {
-		const chosen = answer(answer({}, 'search', 'chunks'), 'search.key_fields', ['id']);
+		const items = answer(answer({}, 'search', 'chunks'), 'search.key_fields', ['id']);
+		const chosen = answer(items, 'frames', null);
 		const chunks = of(chosen);
 
 		expect(chunks.roles['chunks']).toEqual([

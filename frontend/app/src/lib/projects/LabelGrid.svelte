@@ -95,7 +95,7 @@
 		textWording,
 		type Wording,
 	} from './event-words.ts';
-	import { taskImageUrl } from './task-media.ts';
+	import { taskTileUrl } from './task-media.ts';
 	import { reauth } from '#lib/reauth.svelte.ts';
 	import { personName } from './people.ts';
 	import JudgeQuestion from './JudgeQuestion.svelte';
@@ -1836,7 +1836,7 @@
 								</div>
 							{:else}
 								<MediaThumb
-									src={seen.has(task.task_id) ? taskImageUrl(task) : null}
+									src={seen.has(task.task_id) ? taskTileUrl(task) : null}
 									kind={task.media?.kind ?? 'image'}
 									ratio="h-40"
 									fit="contain"

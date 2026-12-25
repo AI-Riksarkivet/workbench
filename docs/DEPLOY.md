@@ -281,7 +281,10 @@ claim (or `make undeploy-dev`, which deletes the namespace) seeds again. The cor
 volumes, the 20000 × 14000 chart "Karta af Hamnen och Farleden 1705", wider than the GPU draws in one texture, which the
 image stage shows smaller with its note "Shown at … of 20000 × 14000 pixels"; a step of the seeder's own adds it (its
 marker `lakehouse-corpus-large-sheet`), so a volume seeded before it gains it in place, and the lakehouse's demo
-namespace does not hold it. The recordings are Swedish speech (`scripts/demo_recordings/README.md` says how it was
+namespace does not hold it. Each of the corpus's pages, that sheet among them, has a thumbnail beside its picture (at most
+800 pixels a side, 8 to 11 KB), which tiles and a project's quick view load in its place; a step of the seeder's own adds the two columns and declares
+them (its marker `lakehouse-corpus-thumbnails`). The lakehouse's demo namespace has none, since its loader never adds a
+column to a table, so a tile there loads the page's own picture, about 9 KB. The recordings are Swedish speech (`scripts/demo_recordings/README.md` says how it was
 made); a volume, or a lakehouse, that holds the steady tones they once were gains the speech in place (the seeder's
 marker `lakehouse-recordings-v2`), its rows keeping their ids: regions drawn on the tones then lie over other sound. The
 corpus's knowledge graph is a synthetic one, big enough to judge the Graph panel by: 3,000 entities of seven types
