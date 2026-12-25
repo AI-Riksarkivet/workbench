@@ -104,9 +104,10 @@ CAN_READ_DATA: Final = "can_read_data"
 #: rather than failing the publish, and sending it again is safe by construction: the same bytes under the same key
 #: (module docstring). pylance's REST client retries nothing itself (measured 2026-11-02 on 13.0.0: one attempt against a
 #: reset connection, then an error; on 15.0.0 a 503 is one attempt, `test_catalog_publisher.py`).
-WRITE_ATTEMPTS = 3
-#: The pause before the second attempt, doubled before each later one.
-WRITE_BACKOFF_S = 0.5
+WRITE_ATTEMPTS = 5
+#: The pause before the second attempt, doubled before each later one: 15 s in all, past the 5 s the lakehouse asks a
+#: refused write to wait (`Retry-After`) while the pods that write its rows are replaced.
+WRITE_BACKOFF_S = 1.0
 #: Extends the run's publish lease, raising `LostLease` once the run holds none.
 type Renew = Callable[[], Awaitable[None]]
 #: The waits before each resend of a write the catalog answered 409 code 14, an earlier request under its key not
