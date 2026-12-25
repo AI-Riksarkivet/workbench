@@ -26,7 +26,7 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="sm:max-w-md" data-testid="edit-ontology">
+	<Dialog.Content class="sm:max-w-xl" data-testid="edit-ontology">
 		<Dialog.Title>Edit the labeling task</Dialog.Title>
 		<Dialog.Description>
 			The classes annotators may use, and the geometry they may draw. Enforced at submit.

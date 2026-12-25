@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+	cannotMark,
 	keysToSend,
 	marksOf,
 	predictionFor,
@@ -50,6 +51,25 @@ describe('when a selection cannot be sent', () => {
 
 	it('allows exactly the cap, fully loaded', () => {
 		expect(sendRefusal({ fetched: SEND_TASK_CAP, total: SEND_TASK_CAP })).toBeNull();
+	});
+});
+
+describe('whether a project’s classes can mark the items', () => {
+	const boxes = [{ tools: ['bbox'] }, { tools: ['polygon', 'bbox'] }];
+
+	it('says why texts cannot be sent to a project of boxes', () => {
+		expect(cannotMark(boxes, 'none')).toBe(
+			'None of this project’s classes can mark a text: they are marked as Rectangle or Polygon. Choose another project, or create one.',
+		);
+	});
+
+	it.each([
+		['a picture under a class it can be marked with', boxes, 'image'],
+		['a text where one class of several marks words', [...boxes, { tools: ['text'] }], 'none'],
+		['anything under a class of any shape', [...boxes, { tools: [] }], 'audio'],
+		['anything to a project that names no class', [], 'audio'],
+	] as const)('lets %s be sent', (_what, classes, media) => {
+		expect(cannotMark(classes, media)).toBeNull();
 	});
 });
 

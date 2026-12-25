@@ -16,6 +16,8 @@ const c = (name: string, tools: string[] = [], over: Partial<ClassDef> = {}): Cl
 	colour: null,
 	tools,
 	required: false,
+	meaning: '',
+	example: null,
 	...over,
 });
 

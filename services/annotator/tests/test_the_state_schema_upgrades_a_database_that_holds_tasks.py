@@ -115,7 +115,7 @@ def _fill_as_the_previous_release(database: StateDatabase, previous: Path) -> No
     )
     # Past every bound a request is now held to (a class's colour, a source's keys, a shape id, a link's name), as an
     # earlier release took them: a stored document is read as it was written.
-    ontology = {"classes": [{"name": "seal", "colour": "c" * 100}]}
+    ontology = {"modality": "video", "classes": [{"name": "seal", "colour": "c" * 100}]}
     project = {"project_id": "p1", "tenant": "acme", "warehouse": "", "slug": "vasa", "state": "labeling", "consensus_n": 1, "ontology": ontology}
     claim = {"at": "2026-11-10T09:00:00Z", "by": "dex~ann", "event": "claim", "from": "unassigned", "to": "claimed"}
     submit = {"at": SUBMITTED, "by": "dex~ann", "event": "submit", "from": "claimed", "to": "in_review"}
@@ -218,6 +218,10 @@ def test_a_database_the_previous_release_filled_is_upgraded_twice_and_listed_cou
         ).fetchall()
     with pytest.raises(psycopg.errors.CheckViolation), _connect(state_database) as conn:
         conn.execute("UPDATE drafts SET document = document - 'format_version' WHERE task_id = 'b-submitted'")
+    # A pod of the earlier release, still serving as the Job ends, writes the whole document it knows.
+    for table in ("projects", "tasks"):
+        with pytest.raises(psycopg.errors.CheckViolation), _connect(state_database) as conn:
+            conn.execute(sql.SQL("UPDATE {} SET document = jsonb_set(document, '{{ontology,modality}}', '\"image\"')").format(sql.Identifier(table)))
 
     async def allow(**_kw: object) -> bool:
         return True

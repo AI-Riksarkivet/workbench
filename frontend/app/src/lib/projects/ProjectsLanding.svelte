@@ -40,6 +40,7 @@
 	import { ProjectNaming, SHORT_NAME, SHORT_NAME_RULE } from '#lib/short-name.svelte.ts';
 	import { told } from '#lib/told.ts';
 	import { PROJECT_TEMPLATES, templateById } from './templates.ts';
+	import ClassMeaning from './ClassMeaning.svelte';
 	import TaskPreview from './TaskPreview.svelte';
 	import {
 		DRAW_TOOLS,
@@ -48,6 +49,7 @@
 		draftClassFromWire,
 		draftToOntology,
 		draftToYaml,
+		emptyClass,
 		parseTaskYaml,
 	} from './task-yaml.ts';
 
@@ -608,7 +610,7 @@
 			<label class="flex flex-col gap-1 text-sm">
 				<span
 					>Instructions <span class="text-muted-foreground"
-						>(shown to annotators — how to label)</span
+						>(how to label, read beside each item by everyone who labels here)</span
 					></span
 				>
 				<Textarea
@@ -782,6 +784,11 @@
 										Tag
 									</Button>
 								</div>
+								<ClassMeaning
+									name={row.name}
+									bind:meaning={row.meaning}
+									bind:example={row.example}
+								/>
 								{#if row.fields.length}
 									<div class="flex flex-wrap items-center gap-1">
 										<span class="text-muted-foreground w-14 shrink-0 text-xs">fields</span>
@@ -804,19 +811,7 @@
 								variant="secondary"
 								size="xs"
 								data-testid="add-class"
-								onclick={() =>
-									(draft.classes = [
-										...draft.classes,
-										{
-											name: '',
-											draw: ['bbox'],
-											span: false,
-											tag: false,
-											transcribe: false,
-											required: false,
-											fields: [],
-										},
-									])}
+								onclick={() => (draft.classes = [...draft.classes, emptyClass(['bbox'])])}
 							>
 								+ Add label
 							</Button>

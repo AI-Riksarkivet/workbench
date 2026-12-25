@@ -56,6 +56,10 @@ requests could alter or drop the only copy of unpublished work (ADR 0004).
   the release, a pod of the image before revisions that starts crash-loops on `permission denied for schema public`,
   as it applies its schema as the request role; pods already running serve on. The release follows the provisioning
   at once.
+- Between the Job's commit and the roll, the pods of the release before serve beside the new schema, and a revision may
+  refuse what they write rather than let them store a row the new release cannot read. Revision 7 does: its checks
+  refuse a project or a task whose ontology names a `modality`. Before production no shim bridges that window; a write
+  refused in it writes nothing and is made again once the new pods serve.
 - The request role may take every `LOCK TABLE` mode on the tables it writes, `ACCESS EXCLUSIVE` included (measured
   2026-12-08 on PostgreSQL 17: all eight modes admitted on `tasks`), since PostgreSQL grants the modes above `ROW
   EXCLUSIVE` with `UPDATE` or `DELETE` and no privilege separates them. It is accepted: requests need both, and what a

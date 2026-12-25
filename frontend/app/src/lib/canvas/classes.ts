@@ -5,6 +5,7 @@
  * The classes come from the task's captured ontology, never from the labels already on the item: an item nobody has
  * labelled yet has no labels, and a picker built from them offers nothing.
  */
+import type { NamedItem } from '#lib/item-link.ts';
 import { toolsTake } from '@workbench/labeling/shape-types';
 
 /** One class of the task's ontology, as the canvas needs it. */
@@ -15,6 +16,10 @@ export interface ClassDef {
 	/** The shapes it may be drawn with; empty is any. */
 	tools: readonly string[];
 	required: boolean;
+	/** What it means and when to use it; empty where the task says nothing. */
+	meaning: string;
+	/** An item that shows it, or null. */
+	example: NamedItem | null;
 }
 
 /** The shapes that mark a region of the item. A `tag` is a whole-item choice and a `text` its own content (a span is a
@@ -59,7 +64,7 @@ export function regionClasses(classes: readonly ClassDef[]): ClassDef[] {
 /** Each class's colour: the one the person chose for it (`label-look.svelte.ts`), else its own, else the palette's at its
  *  place among the classes. A label the ontology names no class for has a colour once one was chosen for it. */
 export function classColours(
-	classes: readonly ClassDef[],
+	classes: readonly Pick<ClassDef, 'name' | 'colour'>[],
 	chosen: ReadonlyMap<string, { readonly colour?: string }> = new Map(),
 ): Map<string, string> {
 	const colours = new Map(

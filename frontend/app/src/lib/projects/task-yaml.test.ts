@@ -23,6 +23,8 @@ const DRAFT: TaskDraft = {
 	classes: [
 		{
 			name: 'paragraph',
+			meaning: 'A block of running text.',
+			example: { dataset: 'lake~acme$letters', key: 'letter-001/0' },
 			draw: ['polygon', 'bbox'],
 			span: false,
 			tag: false,
@@ -35,6 +37,8 @@ const DRAFT: TaskDraft = {
 		},
 		{
 			name: 'person',
+			meaning: '',
+			example: null,
 			draw: [],
 			span: true,
 			tag: false,
@@ -44,6 +48,8 @@ const DRAFT: TaskDraft = {
 		},
 		{
 			name: 'damaged',
+			meaning: '',
+			example: null,
 			draw: [],
 			span: false,
 			tag: true,
@@ -84,6 +90,8 @@ describe('draft → wire ontology', () => {
 		expect(ontology.kind).toBe('ocr-layout');
 		expect(ontology.classes[0]).toMatchObject({
 			name: 'paragraph',
+			meaning: 'A block of running text.',
+			example: { dataset: 'lake~acme$letters', key: 'letter-001/0' },
 			tools: ['polygon', 'bbox'],
 			transcribe: true,
 			required: true,

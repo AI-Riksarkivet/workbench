@@ -1,5 +1,5 @@
 /**
- * The two links between a task and its item in Explore, the only way Annotate and Explore reach each other: a URL, never
+ * The two links between a task and its item in Explore, and the link to the item that shows what a class means, the only way Annotate and Explore reach each other: a URL, never
  * an import (`frontend/.oxlintrc.json`).
  *
  * TO EXPLORE: the item's dataset page opened on the item's row, as any link to a row is (`#lib/dock/link.ts`: `row`
@@ -47,6 +47,30 @@ export function unitKeyParts(unitKey: string | undefined): string[] {
 			return part;
 		}
 	});
+}
+
+/** One item of a dataset, as a class names the one that shows it: the dataset's id, and the item's key path in it. */
+export interface NamedItem {
+	dataset: string;
+	key: string;
+}
+
+/** The dataset page opened on the item `key` names. */
+export function itemHref(dataset: string, key: string): string {
+	const params = new URLSearchParams(unitKeyParts(key).map((part) => ['row', part]));
+	return `${resolve('/datasets/[id]', { id: encodeURIComponent(dataset) })}?${params}`;
+}
+
+/** The item a link of this workbench (`origin`) opens in Explore, as a person copies it from the address bar; null for
+ *  anything else. What it names is kept, never the link, so it is opened as `itemHref` builds it. */
+export function itemOfLink(text: string, origin: string): NamedItem | null {
+	const url = URL.parse(text.trim());
+	const page = resolve('/datasets/[id]', { id: 'x' }).slice(0, -1);
+	if (url === null || url.origin !== origin || !url.pathname.startsWith(page)) return null;
+	const [dataset = '', ...rest] = unitKeyParts(url.pathname.slice(page.length));
+	const row = url.searchParams.getAll('row');
+	if (dataset === '' || rest.length > 0 || row.length === 0 || row.includes('')) return null;
+	return { dataset, key: row.map(encodeURIComponent).join('/') };
 }
 
 /** The dataset page opened on the item `unitKey` names, at `t` seconds into its recording where it has one, carrying

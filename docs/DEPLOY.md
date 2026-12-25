@@ -473,7 +473,12 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
   nothing more, and refuses to commit while `state.role` could still own or create an object (a database the request
   role still owns fails it, naming what to change). Its changes wait at most `state.migrate.lockTimeoutSeconds` (10) for a
   request's lock and the run at most `state.migrate.deadlineSeconds` (600); a failed run changes nothing and runs again.
-  It ends its store token when it ends, which drops its login. A pod applies nothing: it reads the revision at start and
+  A revision may refuse what the pods of the release before it write: from revision 7 the database refuses any project
+  or task whose ontology names a `modality`, and the release before writes one into every project and task it changes.
+  So between the Job's commit and the roll the old pods refuse a send, a claim, a submit, a review and a change of a
+  project (reads are served); a refused write writes nothing, and is made again once the new pods serve. Release when
+  few people label. The Job ends its store token when it ends, which drops its login. A pod applies nothing: it reads
+  the revision at start and
   refuses to start at any other than its image's, naming both. There are no down migrations: an image with revisions
   meets a schema ahead of it and its pods refuse it; an image from before revisions (the only older one) applies its
   schema at start as `state.role`, which owns nothing and may create nothing, so its pods fail at start on `must be

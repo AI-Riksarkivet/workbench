@@ -35,7 +35,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Iterable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Iterable, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from http import HTTPStatus
@@ -100,7 +100,17 @@ from annotator.projects.models import (
     labels_of,
     new_id,
 )
-from annotator.projects.ontology import LabelOntology, LinkLike, ShapeLike, membership_violation, validate_against_ontology
+from annotator.projects.ontology import (
+    NAMED_IN_A_REFUSAL,
+    LabelOntology,
+    LinkLike,
+    MediaKind,
+    ShapeLike,
+    membership_violation,
+    unmarkable,
+    unmarked_kinds,
+    validate_against_ontology,
+)
 from annotator.sampling import KEPT_PROPOSALS, Measure, Novelty, Proposal, Sampling, Score
 from annotator.state.migrate import require_schema
 from annotator.state.outcomes import ModelOutcomes, model_outcomes
@@ -730,7 +740,14 @@ class AnnotatorStore:
 
     async def set_ontology(self, project_id: str, ontology: LabelOntology) -> AnnotationProject:
         """Replace the ontology while the project still takes work. An item sent and not started yet takes it too; one
-        someone has started keeps the copy it captured."""
+        someone has started keeps the copy it captured.
+
+        Raises:
+            IllegalTransition: The project no longer takes work.
+            ConflictError: ``ontology`` leaves items nobody has started that its classes cannot mark and those it replaces
+                could; nothing is written. Items neither could mark hold no change back, so a class's words can be put
+                right beside them.
+        """
 
         async def change(conn: Connection, project: AnnotationProject) -> None:
             if project.state not in PROJECT_SEND_STATES:
@@ -740,6 +757,10 @@ class AnnotatorStore:
                     "set_ontology",
                     message=f"this project is {project.state.value} — the ontology is editable only in {sorted(s.value for s in PROJECT_SEND_STATES)}",
                 )
+            already = unmarked_kinds(project.ontology)
+            left = [kind for kind in unmarked_kinds(ontology) if kind not in already]
+            if (refused := unmarkable(ontology, await _unstarted_of(conn, project_id, left))) is not None:
+                raise ConflictError(f"the labels were not changed, because of items nobody has started yet: {refused}")
             project.ontology = ontology
             await _update_unstarted(conn, project_id, {"ontology": ontology.model_dump(mode="json")})
 
@@ -1089,7 +1110,7 @@ class AnnotatorStore:
 
         **What a task captures from its project is decided here, from the project row this transaction holds**, never
         from a copy the caller read earlier: its `review_required`, `lease_seconds` and ontology are stamped from that
-        row, its predictions are judged against that ontology, and on a project with consensus N an item sent as one task
+        row, an item none of its classes can mark refuses the send, its predictions are judged against that ontology, and on a project with consensus N an item sent as one task
         (no `replica_of`) is made into its N replicas `{id}-r{k}` here. The row is held `FOR SHARE`, which conflicts with
         the `FOR NO KEY UPDATE` every settings and ontology change takes (`_update_project`), so none of them can commit
         between this read and this write: a send and a settings change are ordered, and the send's tasks carry the
@@ -2049,16 +2070,37 @@ async def _admit_proposals(
     return shapes, list(answers.values()), returning
 
 
+#: Which of a project's tasks nobody has started: one still unassigned, never held (a release leaves its holder in
+#: `holders`) and with no draft.
+_UNSTARTED: Final = (
+    "t.project_id = %s AND t.state = 'unassigned' "
+    "AND jsonb_array_length(coalesce(t.document -> 'holders', '[]'::jsonb)) = 0 "
+    "AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.task_id = t.task_id)"
+)
+
+
+async def _unstarted_of(conn: Connection, project_id: str, kinds: Sequence[MediaKind]) -> dict[MediaKind, tuple[int, list[str]]]:
+    """Of the project's items nobody has started, those of each of ``kinds``: how many (an item's replicas once) and what
+    the first are called. Called under the project's write lock, as `_update_unstarted` is."""
+    if not kinds:
+        return {}
+    rows = await (
+        await conn.execute(
+            "SELECT kind, count(*), (array_agg(name ORDER BY name))[1:%s] FROM ("
+            "SELECT DISTINCT t.document #>> '{media,kind}' AS kind, coalesce(t.document #>> '{source,keys,0}', t.task_id) AS name "
+            f"FROM tasks t WHERE {_UNSTARTED} AND t.document #>> '{{media,kind}}' = ANY(%s)) items GROUP BY kind",
+            (NAMED_IN_A_REFUSAL, project_id, list(kinds)),
+        )
+    ).fetchall()
+    return {kind: (count, names) for kind, count, names in rows}
+
+
 async def _update_unstarted(conn: Connection, project_id: str, fields: dict[str, Any]) -> None:
-    """Write ``fields`` into every task of the project nobody has started: one still unassigned, never held (a release
-    leaves its holder in `holders`) and with no draft. A task someone claimed, drew on or submitted keeps what it captured
+    """Write ``fields`` into every task of the project nobody has started (`_UNSTARTED`). A task someone claimed, drew on or submitted keeps what it captured
     at send, so a setting changed mid-flight never re-judges work already done. Called under the project's write lock,
     which every task transition and every send waits on, so no task starts between the read and the write."""
     await conn.execute(
-        "UPDATE tasks t SET document = t.document || %s "
-        "WHERE t.project_id = %s AND t.state = 'unassigned' "
-        "AND jsonb_array_length(coalesce(t.document -> 'holders', '[]'::jsonb)) = 0 "
-        "AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.task_id = t.task_id)",
+        f"UPDATE tasks t SET document = t.document || %s WHERE {_UNSTARTED}",
         (_stored("the project's settings", fields), project_id),
     )
     await _announce(conn, "items", project_id)
@@ -2066,7 +2108,16 @@ async def _update_unstarted(conn: Connection, project_id: str, fields: dict[str,
 
 def _captured(project: AnnotationProject, tasks: list[Task]) -> list[Task]:
     """The tasks as the project held now makes them: each stamped with its review rule, claim lease and ontology, its
-    predictions judged against that ontology, and on a consensus project a single item made into its replicas."""
+    predictions judged against that ontology, and on a consensus project a single item made into its replicas.
+
+    Raises:
+        ConflictError: No class of the project can mark some of the items, or a prediction is outside its ontology.
+    """
+    of_kind: dict[MediaKind, list[str]] = {}
+    for task in tasks:
+        of_kind.setdefault(task.media.kind, []).append(task.source.keys[0] if task.source.keys else task.task_id)
+    if (refused := unmarkable(project.ontology, {kind: (len(names), names) for kind, names in of_kind.items()})) is not None:
+        raise ConflictError(f"nothing was sent: {refused}")
     out: list[Task] = []
     for index, task in enumerate(tasks):
         violation = membership_violation(project.ontology, [ShapeLike.model_validate(s.model_dump()) for s in task.prediction])

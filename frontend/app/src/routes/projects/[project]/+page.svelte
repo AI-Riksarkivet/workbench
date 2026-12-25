@@ -259,6 +259,7 @@
 				{project}
 				{name}
 				screen={screenTitle}
+				instructed={tab === 'label'}
 				permissions={detail.permissions}
 				{authorizationOff}
 				events={headerEvents}
@@ -307,6 +308,7 @@
 							permissions={detail.permissions}
 							{me}
 							classes={project.ontology.classes}
+							instructions={project.instructions}
 							sampling={project.sampling}
 							onchanged={refresh}
 						/>

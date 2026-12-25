@@ -14,6 +14,8 @@
  *   task: ocr-layout
  *   labels:
  *     - name: paragraph
+ *       meaning: A block of running text.   # read where the class is picked
+ *       example: { dataset: lake~acme$letters, key: letter-001/0 }   # an item that shows it
  *       draw: [polygon, bbox]     # geometry on the canvas
  *       transcribe: true          # each region carries transcribed text (the `text` facet)
  *       required: true
@@ -39,10 +41,15 @@
  */
 
 import { parse, stringify } from 'yaml';
+import type { NamedItem } from '#lib/item-link.ts';
 
 /** One label, in the editor's working vocabulary. */
 export interface DraftClass {
 	name: string;
+	/** What it means and when to use it, read where the class is picked. */
+	meaning: string;
+	/** An item that shows it. */
+	example: NamedItem | null;
 	/** Spatial drawing primitives (bbox/polygon/mask/segment). */
 	draw: string[];
 	/** Marks character ranges IN the text — the NER/span capability (`text` tool on the wire). */
@@ -80,9 +87,12 @@ export interface TaskDraft {
 
 export const DRAW_TOOLS = ['bbox', 'polygon', 'mask', 'segment'] as const;
 
-const emptyClass = (): DraftClass => ({
+/** A label nothing is said of yet, drawn with `draw`. */
+export const emptyClass = (draw: string[] = []): DraftClass => ({
 	name: '',
-	draw: [],
+	meaning: '',
+	example: null,
+	draw,
 	span: false,
 	tag: false,
 	transcribe: false,
@@ -107,6 +117,8 @@ function fieldType(type: string | undefined): DraftField['type'] {
 /** Split a wire `tools` list into the vocabulary's three capabilities. */
 export function draftClassFromWire(c: {
 	name: string;
+	meaning?: string;
+	example?: NamedItem | null;
 	tools: string[];
 	transcribe?: boolean;
 	required?: boolean;
@@ -114,6 +126,8 @@ export function draftClassFromWire(c: {
 }): DraftClass {
 	return {
 		name: c.name,
+		meaning: c.meaning ?? '',
+		example: c.example ?? null,
 		draw: c.tools.filter((t) => t !== 'text' && t !== 'tag'),
 		span: c.tools.includes('text'),
 		tag: c.tools.includes('tag'),
@@ -131,6 +145,8 @@ export function draftClassFromWire(c: {
 /** The wire ontology's class/relation rows, as the create call sends them. */
 export interface WireClass {
 	name: string;
+	meaning?: string;
+	example?: NamedItem | null;
 	tools: string[];
 	transcribe?: boolean;
 	required: boolean;
@@ -143,6 +159,15 @@ export interface WireRelation {
 	directed?: boolean;
 	required?: boolean;
 }
+
+/** What a class says of itself, as either document states it: nothing where it says nothing. */
+const said = (c: {
+	meaning: string;
+	example: NamedItem | null;
+}): { meaning?: string; example?: NamedItem } => ({
+	...(c.meaning.trim() ? { meaning: c.meaning.trim() } : {}),
+	...(c.example ? { example: c.example } : {}),
+});
 
 /** The wire ontology document a draft creates — classes with empty names or NO capability are
  *  dropped (a label that can produce nothing), and relations survive only while both endpoints
@@ -157,6 +182,7 @@ export function draftToOntology(draft: TaskDraft): {
 		.filter((c) => c.name.trim() !== '' && (c.draw.length > 0 || c.span || c.tag))
 		.map((c) => ({
 			name: c.name.trim(),
+			...said(c),
 			tools: [...c.draw, ...(c.span ? ['text'] : []), ...(c.tag ? ['tag'] : [])],
 			...(c.transcribe ? { transcribe: true } : {}),
 			required: c.required,
@@ -194,6 +220,7 @@ export function draftToYaml(draft: TaskDraft): string {
 	if (draft.kind) doc.task = draft.kind;
 	doc.labels = draft.classes.map((c) => ({
 		name: c.name,
+		...said(c),
 		...(c.draw.length ? { draw: c.draw } : {}),
 		...(c.span ? { span: true } : {}),
 		...(c.tag ? { tag: true } : {}),
@@ -227,7 +254,18 @@ export function draftToYaml(draft: TaskDraft): string {
 }
 
 const KNOWN_TOP = new Set(['task', 'labels', 'relations', 'allow_empty']);
-const KNOWN_LABEL = new Set(['name', 'draw', 'span', 'tag', 'transcribe', 'required', 'fields']);
+const KNOWN_LABEL = new Set([
+	'name',
+	'meaning',
+	'example',
+	'draw',
+	'span',
+	'tag',
+	'transcribe',
+	'required',
+	'fields',
+]);
+const KNOWN_EXAMPLE = new Set(['dataset', 'key']);
 const KNOWN_FIELD = new Set(['name', 'type', 'options', 'required']);
 const KNOWN_RELATION = new Set(['name', 'from', 'to', 'directed', 'required']);
 
@@ -273,6 +311,9 @@ function parseLabel(label: Record<string, unknown>, where: string, errors: strin
 	checkKeys(label, KNOWN_LABEL, where, errors);
 	const c = emptyClass();
 	c.name = requireName(label.name, where, errors);
+	if (typeof label.meaning === 'string') c.meaning = label.meaning;
+	else if (label.meaning != null) errors.push(`${where}.meaning must be text`);
+	if (label.example != null) c.example = parseExample(label.example, `${where}.example`, errors);
 	for (const t of asList(label.draw, `${where}.draw`, errors)) {
 		if (typeof t === 'string' && (DRAW_TOOLS as readonly string[]).includes(t)) c.draw.push(t);
 		else errors.push(`${where}.draw: \`${String(t)}\` is not one of ${DRAW_TOOLS.join(', ')}`);
@@ -286,6 +327,17 @@ function parseLabel(label: Record<string, unknown>, where: string, errors: strin
 		if (field) c.fields.push(parseField(field, `${where}.fields[${j}]`, errors));
 	}
 	return c;
+}
+
+function parseExample(raw: unknown, where: string, errors: string[]): NamedItem | null {
+	if (typeof raw === 'object' && raw !== null && !Array.isArray(raw)) {
+		const { dataset, key } = raw as Record<string, unknown>;
+		checkKeys(raw as Record<string, unknown>, KNOWN_EXAMPLE, where, errors);
+		if (typeof dataset === 'string' && dataset && typeof key === 'string' && key)
+			return { dataset, key };
+	}
+	errors.push(`${where} must name an item by its \`dataset\` and its \`key\``);
+	return null;
 }
 
 function parseField(field: Record<string, unknown>, where: string, errors: string[]): DraftField {

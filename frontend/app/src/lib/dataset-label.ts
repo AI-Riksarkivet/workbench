@@ -19,7 +19,8 @@ export function datasetName(id: string): string {
 	return inWords(namespace?.split('$').at(-1) || source || id);
 }
 
-function inWords(part: string): string {
+/** A part of an id in words, its first letter a capital. */
+export function inWords(part: string): string {
 	const words = part.replaceAll(/[_-]+/g, ' ').trim();
 	return words === '' ? part : words.charAt(0).toUpperCase() + words.slice(1);
 }

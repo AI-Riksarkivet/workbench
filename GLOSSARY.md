@@ -215,7 +215,8 @@ _Lives in_: `annotator.projects.ontology.LabelOntology`; ADR 0006.
 _Avoid_: label schema, template, taxonomy
 
 **Class**:
-One entry of the ontology: a name a shape is labelled with, its colour, and the tools it may be drawn with. Its keys on
+One entry of the ontology: a name a shape is labelled with, what it means and an item that shows it, its colour, and the
+tools it may be drawn with. Its keys on
 the canvas and in the Label grid are the digits 1 to 9 in the ontology's order.
 _Avoid_: label (a label is a class given to a shape), category
 

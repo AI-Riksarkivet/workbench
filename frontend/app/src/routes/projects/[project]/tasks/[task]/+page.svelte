@@ -176,6 +176,10 @@
 		detailRead?.current?.ok ? detailRead.current.data.permissions : null,
 	);
 
+	const instructions = $derived(
+		detailRead?.current?.ok ? detailRead.current.data.project.instructions : '',
+	);
+
 	// THE WALK the canvas steps through, named by the address (`?pass=`, its filter beside it): the reader's own claims
 	// (labeling, the default), the labeled work a browse filtered (read-only), or the work waiting for this reviewer.
 	// The annotator filters it and answers the page around the open item, and where that page sits in the whole walk.
@@ -440,6 +444,7 @@
 				{media}
 				itemName={name}
 				{permissions}
+				{instructions}
 				{me}
 				{ontaskchange}
 				annotationsUrl={annotationsUrl({

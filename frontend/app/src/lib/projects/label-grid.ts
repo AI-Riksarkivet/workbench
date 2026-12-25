@@ -16,7 +16,7 @@ import { ontologyTools, type TaskDetail } from '#lib/api/projects.types.ts';
 import { shapeTypeLabel, toolsTake } from '@workbench/labeling/shape-types';
 
 /** One of the project's classes as the grid offers it: a grid label, or one to label on the canvas and why. */
-export interface GridClass extends ClassDef {
+export interface GridClass extends Omit<ClassDef, 'meaning' | 'example'> {
 	/** The digit that applies it (1-9 for the first nine grid labels), or null. */
 	key: number | null;
 }

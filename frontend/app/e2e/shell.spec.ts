@@ -96,7 +96,7 @@ test('a dataset’s sidebar is the switch, the dataset switcher and the panels, 
 	await expect(railRow(page, ANNOTATE)).not.toHaveAttribute('aria-current');
 	// The switcher names the open dataset and its source, its id the tooltip.
 	const switcher = rail(page).getByRole('combobox', { name: 'Dataset' });
-	await expect(switcher).toHaveText(/^\s*Letters\s*lake\s*$/);
+	await expect(switcher).toHaveText(/^\s*Letters\s*Lake\s*$/);
 	await expect(switcher).toHaveAttribute('title', 'lake~acme$letters');
 	// The panels under what they are of, each drawn with its icon.
 	for (const [heading, names] of [
@@ -364,13 +364,13 @@ test('the sidebar as icons is the switch, the switcher and the panels, each name
 	const switcher = rail(page).getByRole('combobox', { name: 'Dataset' });
 	await page.mouse.move(800, 500);
 	await switcher.hover();
-	await expect(tooltip(page, 'Dataset: Notes · lake')).toBeVisible();
+	await expect(tooltip(page, 'Dataset: Notes · Lake')).toBeVisible();
 	await page.mouse.move(800, 500);
-	await expect(tooltip(page, 'Dataset: Notes · lake')).toHaveCount(0);
+	await expect(tooltip(page, 'Dataset: Notes · Lake')).toHaveCount(0);
 	await railSwitch(page).focus();
 	await page.keyboard.press('Tab');
 	await expect(switcher).toBeFocused();
-	await expect(tooltip(page, 'Dataset: Notes · lake')).toBeVisible();
+	await expect(tooltip(page, 'Dataset: Notes · Lake')).toBeVisible();
 	await switcher.click();
 	await expect(page.getByRole('link', { name: 'All datasets' })).toBeVisible();
 	await page.keyboard.press('Escape');

@@ -669,7 +669,6 @@ function seed(sub: string): World {
 	// be drawn with any tool, two item-level choices, an attribute, a transcribing class and one relation.
 	const pagesOntology = {
 		kind: 'object-detection',
-		modality: 'image',
 		classes: [
 			{
 				name: 'figure',
@@ -755,7 +754,6 @@ function seed(sub: string): World {
 	// answers the viewer recorded (`seeded-answers.json`).
 	const soundOntology = {
 		kind: 'audio-classification',
-		modality: 'audio',
 		classes: [
 			{ name: 'question', tools: ['segment'], required: true, transcribe: true, attributes: [] },
 			{ name: 'answer', tools: ['segment'], required: false, transcribe: true, attributes: [] },
@@ -766,7 +764,6 @@ function seed(sub: string): World {
 	};
 	const filmOntology = {
 		kind: 'object-tracking',
-		modality: 'video',
 		classes: [
 			{ name: 'boat', tools: ['bbox'], required: false, transcribe: false, attributes: [] },
 			{ name: 'cart', tools: ['bbox'], required: false, transcribe: false, attributes: [] },
@@ -833,15 +830,29 @@ function seed(sub: string): World {
 	// A text to mark entities in: the item is its row's text, the classes closed and drawn as text only.
 	const notesOntology = {
 		kind: 'token-classification',
-		modality: 'text',
 		classes: [
-			{ name: 'person', tools: ['text'], required: false, transcribe: false, attributes: [] },
+			{
+				name: 'person',
+				meaning: 'A person named in the text, with their title.',
+				example: { dataset: 'lake~acme$letters', key: 'letter-001/1' },
+				tools: ['text'],
+				required: false,
+				transcribe: false,
+				attributes: [],
+			},
 			{ name: 'place', tools: ['text'], required: false, transcribe: false, attributes: [] },
 		],
 		relations: [],
 		allow_empty: false,
 	};
-	projects.set('notes', project('notes', { title: 'Entities', ontology: notesOntology }));
+	projects.set(
+		'notes',
+		project('notes', {
+			title: 'Entities',
+			instructions: 'Mark every name.\nA ship is neither a person nor a place.',
+			ontology: notesOntology,
+		}),
+	);
 	tasks.set(
 		'notes-t1',
 		task('notes', 'notes-t1', 'claimed', 'letter-001/0', {
@@ -893,7 +904,6 @@ function seed(sub: string): World {
 	// another annotator holds, and two in review that another annotator submitted, one of them labelled `map`.
 	const sortingOntology = {
 		kind: 'image-classification',
-		modality: 'image',
 		classes: [
 			{ name: 'letter', tools: ['tag'], required: false, transcribe: false, attributes: [] },
 			{ name: 'map', tools: ['tag'], required: false, transcribe: false, attributes: [] },
@@ -984,7 +994,6 @@ function seed(sub: string): World {
 	// already judged, and one the reader holds to submit. `appeals` names the stand-in that fails every ask.
 	const vettingOntology = {
 		kind: 'object-detection',
-		modality: 'image',
 		classes: [
 			{ name: 'figure', tools: [], required: false, transcribe: false, attributes: [] },
 			{ name: 'caption', tools: [], required: false, transcribe: false, attributes: [] },

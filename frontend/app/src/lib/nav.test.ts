@@ -83,7 +83,7 @@ describe('the sidebar on a page of its own', () => {
 		expect(nav.rows).toBeNull();
 		expect(nav.switcher?.chosen).toBeNull();
 		expect(nav.switcher?.recents.map((p) => [p.name, p.detail, p.title, p.href])).toEqual([
-			['Maps', 'lake', 'lake~acme$maps', '/datasets/lake~acme%24maps?project=p1'],
+			['Maps', 'Lake', 'lake~acme$maps', '/datasets/lake~acme%24maps?project=p1'],
 			// A source's root is called by its source, which is then not said beside it again.
 			['Scans', undefined, 'scans~', '/datasets/scans~?project=p1'],
 		]);
@@ -100,7 +100,7 @@ describe('the sidebar inside a dataset', () => {
 	it('names the dataset in the switcher, its id the tooltip', () => {
 		expect(appSidebar(link, at, { dataset: dataset() }).switcher?.chosen).toEqual({
 			name: 'Letters',
-			detail: 'lake',
+			detail: 'Lake',
 			title: 'lake~acme$letters',
 		});
 	});

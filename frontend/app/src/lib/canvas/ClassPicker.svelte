@@ -1,9 +1,13 @@
 <script lang="ts">
 	// The class picker, opened at a region just drawn or asked to be relabelled: the task's classes that region may take,
-	// each with its number key and colour. Keyboard first: a digit picks its class, typing narrows the list, the arrows
+	// each with its number key and colour, the first line of what it means under its name (the
+	// side panel's guide holds the whole) and a link to the item that shows it where the task
+	// says so. Keyboard first: a digit picks its class, typing narrows the list, the arrows
 	// move through it and Enter picks; it opens on the class picked last. Escape closes it, which for a region just drawn
 	// on a task with closed classes undoes the drawing (`controller.dismissPicker`). A press outside picks nothing and
 	// closes it the same way.
+	import { ExternalLink } from '@lucide/svelte';
+	import { itemHref } from '#lib/item-link.ts';
 	import { Input } from '@ui-kit/core/input';
 	import { Kbd } from '@ui-kit/core/kbd';
 	import { cn } from '@ui-kit/core/utils';
@@ -57,7 +61,7 @@
 
 	// Placed beside the region, kept inside its container: to the region's right when there is room, else its left.
 	let box = $state<HTMLDivElement | null>(null);
-	const WIDTH = 224;
+	const WIDTH = 288;
 	const left = $derived.by(() => {
 		const host = box?.parentElement?.clientWidth ?? 0;
 		const right = anchor.x + anchor.width + 8;
@@ -86,7 +90,7 @@
 	></button>
 	<div
 		bind:this={box}
-		class="bg-popover text-popover-foreground shadow-float absolute z-30 flex w-56 flex-col overflow-hidden rounded-lg"
+		class="bg-popover text-popover-foreground shadow-float absolute z-30 flex w-72 flex-col overflow-hidden rounded-lg"
 		style:left={`${left}px`}
 		style:top={`${top}px`}
 		role="dialog"
@@ -128,7 +132,31 @@
 						class="size-3 shrink-0 rounded-2xs"
 						style:background-color={controller.classColour.get(c.name) ?? 'var(--muted-foreground)'}
 					></span>
-					<span class="min-w-0 flex-1 truncate">{c.name}</span>
+					<span class="min-w-0 flex-1">
+						<span class="block truncate">{c.name}</span>
+						{#if c.meaning}
+							<span
+								class="text-muted-foreground block truncate text-xs"
+								title={c.meaning}
+								data-testid="class-meaning">{c.meaning}</span
+							>
+						{/if}
+					</span>
+					{#if c.example}
+						<!-- For the pointer: the keyboard and a screen reader reach the same link in the side panel's guide. -->
+						<!-- `itemHref` resolves the route id. -->
+						<!-- eslint-disable svelte/no-navigation-without-resolve -->
+						<a
+							class="text-muted-foreground hover:text-foreground shrink-0"
+							href={itemHref(c.example.dataset, c.example.key)}
+							target="_blank"
+							rel="noopener"
+							tabindex="-1"
+							title="See an example of {c.name}, in a new tab"
+							onpointerdown={(e) => e.stopPropagation()}><ExternalLink class="size-3.5" /></a
+						>
+						<!-- eslint-enable svelte/no-navigation-without-resolve -->
+					{/if}
 					{#if c.name === current}<span class="text-muted-foreground text-xs">current</span>{/if}
 					{#if key >= 1 && key <= 9}<Kbd>{key}</Kbd>{/if}
 				</li>

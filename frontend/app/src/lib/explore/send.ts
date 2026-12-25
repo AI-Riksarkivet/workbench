@@ -2,7 +2,13 @@
  * Turning a selection (a dataset's search results, or a region of its atlas) into items sent to a project. Pure, so the
  * rules that decide what a project receives are pinned without a page; the dangerous one is the partial selection.
  */
-import type { ShapeType } from '@workbench/labeling/shape-types';
+import {
+	MARKS_OF,
+	shapeTypeLabel,
+	toolsTake,
+	type MediaKind,
+	type ShapeType,
+} from '@workbench/labeling/shape-types';
 import type { SendItem } from '#lib/api/projects.types.ts';
 
 /** The annotator's own bound on one send (`SendItemsRequest.items`, `max_length=1000`); a send of more is refused. */
@@ -57,6 +63,32 @@ export function marksOf(media: SendSource['mediaKind']): readonly ShapeType[] {
 	}
 }
 
+/** The kind of media an item sent from there is: a dataset of text rows sends `text`. */
+const kindOf = (media: SendSource['mediaKind']): MediaKind => (media === 'none' ? 'text' : media);
+
+const ONE_OF: Record<MediaKind, string> = {
+	image: 'a picture',
+	audio: 'a recording',
+	video: 'a film',
+	text: 'a text',
+};
+
+/** Why items of this media cannot be labelled with a project's `classes`, or null when one of them can mark such an
+ *  item: the annotator's own rule (`annotator.projects.ontology.unmarkable`), said before a send is made. */
+export function cannotMark(
+	classes: readonly { tools: readonly string[] }[],
+	media: SendSource['mediaKind'],
+): string | null {
+	const kind = kindOf(media);
+	if (
+		classes.length === 0 ||
+		classes.some((c) => MARKS_OF[kind].some((shape) => toolsTake(c.tools, shape)))
+	)
+		return null;
+	const marked = [...new Set(classes.flatMap((c) => c.tools))].map(shapeTypeLabel);
+	return `None of this project’s classes can mark ${ONE_OF[kind]}: they are marked as ${new Intl.ListFormat('en', { type: 'disjunction' }).format(marked)}. Choose another project, or create one.`;
+}
+
 /** The key path of each row, joined as every key the explorer builds is (`DatasetView.keyPath`, each part
  *  percent-encoded), de-duplicated (two tasks for one item is two people labelling it), and blank ones dropped. */
 export function selectionKeys<T>(rows: readonly T[], keyPath: (row: T) => string[]): string[] {
@@ -76,7 +108,7 @@ export interface SendSource {
  *  supplies. */
 export function sendItemsFor(keys: readonly string[], from: SendSource, label: string): SendItem[] {
 	const prediction = predictionFor(label);
-	const kind = from.mediaKind === 'none' ? 'text' : from.mediaKind;
+	const kind = kindOf(from.mediaKind);
 	return keys.map((key) => ({
 		source: { kind: 'chunks', keys: [key], where: from.dataset, dataset_version: from.version },
 		media: { kind },

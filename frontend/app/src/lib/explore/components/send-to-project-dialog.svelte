@@ -3,8 +3,9 @@
 	 * Send a selection to a project: the rows a dataset's search answered, or the rows a region of its atlas selected.
 	 * Each becomes an item of the project, appended to one still taking items (draft or labeling) or to a new project
 	 * created around the selection, optionally labelled as one class of the project's labels. A new project is made with
-	 * its classes and what they are marked as, as the New project form makes one: an item is labelled with its project's
-	 * classes, so a project without any would leave every item it is sent unclassable. The project's own door decides:
+	 * its classes, what they are marked as and how to label, as the New project form makes one: an item is labelled with
+	 * its project's classes, so a project without any would leave every item it is sent unclassable, and one whose classes
+	 * cannot mark these items is not sent them, said as soon as it is chosen. The project's own door decides:
 	 * `can_send_items` on it, and the dataset must be one the reader can read.
 	 *
 	 * SAMPLING (ADR 0034): where the chosen project's strategy is on, sampling proposes which of the selection to send,
@@ -20,12 +21,14 @@
 	import { Input } from '@ui-kit/core/input';
 	import { Select } from '@ui-kit/core/select';
 	import { Switch } from '@ui-kit/core/switch';
+	import { Textarea } from '@ui-kit/core/textarea';
 	import { createProject, fetchProject, listProjects, sendItems } from '#lib/api/projects.api.ts';
 	import { PROPOSAL_CAP, proposeItems } from '#lib/api/sampling.api.ts';
 	import { reasonText } from '#lib/sampling-reason.ts';
 	import { ProjectNaming, SHORT_NAME, SHORT_NAME_RULE } from '#lib/short-name.svelte.ts';
 	import { toldSent } from '#lib/told.ts';
 	import {
+		cannotMark,
 		keysToSend,
 		marksOf,
 		sendItemsFor,
@@ -96,6 +99,12 @@
 					.map((c) => c.name)
 			: [],
 	);
+	/** Why the chosen project's classes cannot mark these items, which the annotator would refuse. */
+	const unmarkable = $derived(
+		chosenRead?.current?.ok
+			? cannotMark(chosenRead.current.data.project.ontology.classes, from.mediaKind)
+			: null,
+	);
 	/** The label to send as, one of the chosen project's: a new choice of project starts with none. */
 	let label = $derived.by((): string => {
 		void chosen;
@@ -155,6 +164,7 @@
 
 	const naming = new ProjectNaming();
 	let newClasses = $state('');
+	let instructions = $state('');
 	const marks = $derived(marksOf(from.mediaKind));
 	let newShape = $derived<string>(marks[0]!);
 	const newClassNames = $derived([
@@ -199,6 +209,7 @@
 			tenant: newOrg,
 			slug: naming.short,
 			title: naming.title.trim(),
+			instructions: instructions.trim(),
 			ontology: {
 				classes: newClassNames.map((name) => ({ name, tools: [newShape], required: false })),
 			},
@@ -213,7 +224,7 @@
 		await listProjects({ tenant: newOrg, can: 'can_send_items' }).refresh();
 		chosen = created.data.project_id;
 		naming.clear();
-		newClasses = '';
+		newClasses = instructions = '';
 		await sendTo(created.data.project_id);
 	}
 
@@ -282,6 +293,9 @@
 				{#each failed as reason, i (`${i}:${reason}`)}
 					<p class="text-destructive break-words">The projects could not be read: {reason}</p>
 				{/each}
+				{#if unmarkable}
+					<p role="alert" data-testid="send-unmarkable">{unmarkable}</p>
+				{/if}
 				{#if labels.length > 0}
 					<label class="flex flex-col gap-1">
 						<span>Label every item as</span>
@@ -367,7 +381,11 @@
 				<Button
 					type="submit"
 					class="w-fit"
-					disabled={sending || !chosen || (proposal !== null && sendKeys.length === 0)}
+					disabled={sending ||
+						!chosen ||
+						chosenRead?.current === undefined ||
+						unmarkable !== null ||
+						(proposal !== null && sendKeys.length === 0)}
 				>
 					{sending ? 'Sending…' : `Send ${proposal !== null ? items(sendKeys.length) : count}`}
 				</Button>
@@ -434,6 +452,20 @@
 						/>
 					</label>
 				</div>
+				<label class="flex flex-col gap-1">
+					<span>Instructions</span>
+					<Textarea
+						bind:value={instructions}
+						rows={3}
+						maxlength={20000}
+						placeholder="e.g. Mark every seal, broken ones too; skip stamps."
+						aria-describedby="{ids}-readers"
+						data-testid="send-new-instructions"
+					/>
+					<span id="{ids}-readers" class="text-muted-foreground text-xs"
+						>Everyone who labels or reviews in the project reads them beside each item.</span
+					>
+				</label>
 				<Button type="submit" variant="secondary" class="w-fit" disabled={sending || !newOrg}>
 					Create and send {count}
 				</Button>

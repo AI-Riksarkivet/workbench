@@ -1,0 +1,60 @@
+<script lang="ts">
+	// What one class means, as its project's manager writes it: a sentence, and the item that shows it, named by the link
+	// to it in Explore as it is copied from the address bar. A link to anything else is said under the field and holds the
+	// form it stands in back (the field's own validity), and the example stays the one last named.
+	import { Input } from '@ui-kit/core/input';
+	import { itemHref, itemOfLink, type NamedItem } from '#lib/item-link.ts';
+
+	let {
+		name,
+		meaning = $bindable(),
+		example = $bindable(),
+	}: {
+		/** The class, for the fields' names. */
+		name: string;
+		meaning: string;
+		example: NamedItem | null;
+	} = $props();
+	const uid = $props.id();
+
+	/** The link as written, until it names an item: then as the workbench writes it. */
+	let link = $derived(example ? location.origin + itemHref(example.dataset, example.key) : '');
+	const wrong = $derived(link.trim() !== '' && itemOfLink(link, location.origin) === null);
+	let field = $state<HTMLInputElement | null>(null);
+	$effect(() =>
+		field?.setCustomValidity(wrong ? 'Paste the address of an item opened in Explore.' : ''),
+	);
+
+	function write(next: string): void {
+		link = next;
+		const named = itemOfLink(next, location.origin);
+		if (named !== null || next.trim() === '') example = named;
+	}
+</script>
+
+<div class="flex items-start gap-1.5">
+	<Input
+		size="sm"
+		class="flex-[3]"
+		bind:value={meaning}
+		maxlength={1000}
+		aria-label="What {name || 'the class'} means"
+		placeholder="What it means, and when to use it"
+	/>
+	<div class="flex flex-[2] flex-col gap-1">
+		<Input
+			size="sm"
+			bind:ref={field}
+			bind:value={() => link, (next) => write(String(next))}
+			aria-label="An example of {name || 'the class'}"
+			aria-invalid={wrong || undefined}
+			aria-describedby={wrong ? `${uid}-wrong` : undefined}
+			placeholder="Link to an example"
+		/>
+		{#if wrong}
+			<span id="{uid}-wrong" class="text-destructive text-xs"
+				>Paste the address of an item opened in Explore.</span
+			>
+		{/if}
+	</div>
+</div>

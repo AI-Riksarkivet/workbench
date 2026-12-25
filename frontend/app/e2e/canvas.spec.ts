@@ -4247,6 +4247,44 @@ test('a text item whose row cannot be read says so, and Try again shows its text
 	);
 });
 
+test('how to label a project opens beside the item the first time a person labels in it, and is one press away after', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	const item = '/projects/notes/tasks/notes-t1?project=notes';
+	// Reading an item is not labelling it: the guide stands closed, and the first time is still to come.
+	await page.goto(`${item}&pass=browse`);
+	const guide = page.getByTestId('task-guide');
+	const name = guide.getByRole('button', { name: 'How to label' });
+	await expect(name).toHaveAttribute('aria-expanded', 'false');
+
+	await page.goto(item);
+	await expect(name).toHaveAttribute('aria-expanded', 'true');
+	await expect(guide.getByTestId('guide-instructions')).toHaveText(
+		'Mark every name. A ship is neither a person nor a place.',
+	);
+	// A class nothing is said of is left to the picker.
+	await expect(guide.getByRole('term')).toHaveText([/^\s*person\s+Example\s*$/]);
+	await expect(guide.getByRole('definition')).toHaveText(
+		'A person named in the text, with their title.',
+	);
+	const example = await page
+		.getByRole('link', { name: 'An example of person, in a new tab' })
+		.evaluate((a: HTMLAnchorElement) => a.href);
+	const opened = new URL(example);
+	expect([decodeURIComponent(opened.pathname), opened.searchParams.getAll('row')]).toEqual([
+		'/datasets/lake~acme$letters',
+		['letter-001', '1'],
+	]);
+
+	await page.reload();
+	await expect(page.getByTestId('text-canvas')).toHaveAttribute('data-ready', 'true');
+	await expect(name).toHaveAttribute('aria-expanded', 'false');
+	await name.click();
+	await expect(guide.getByTestId('guide-instructions')).toBeVisible();
+});
+
 test('a text item is labelled by selecting its words: the picker classes a span, overlapping spans sit on lanes, an edge moves and comes back, a correction re-anchors them and is saved and read back in code points, and a class key relabels the chosen span', async ({
 	page,
 	context,
@@ -4295,7 +4333,10 @@ test('a text item is labelled by selecting its words: the picker classes a span,
 	// classes are closed discards it.
 	at = await wordAt(line, 'harbour');
 	await page.mouse.dblclick(at.x, at.y);
-	await expect(picker.getByRole('option')).toHaveText([/person\s+1/, /place\s+2/]);
+	await expect(picker.getByRole('option')).toHaveText([
+		/person\s+A person named in the text, with their title\.\s+1/,
+		/place\s+2/,
+	]);
 	await page.keyboard.press('Escape');
 	await expect(notice).toContainText('every span on this task needs a class');
 	await expect(page.getByTestId('span-tag')).toHaveCount(0);
@@ -4305,6 +4346,8 @@ test('a text item is labelled by selecting its words: the picker classes a span,
 	await page.mouse.dblclick(at.x, at.y);
 	await page.keyboard.press('1');
 	await expect(notice).toHaveText('Labeled “person”');
+	// The item's own text, saved with its first span, is no annotation beside it.
+	await expect(page.getByTestId('annotation-detail')).toContainText('1 / 1');
 	// A stretch dragged across it is a second span over the same word, on a lane of its own.
 	const from = await wordAt(line, 'ships');
 	const to = await wordAt(line, 'came');

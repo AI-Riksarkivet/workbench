@@ -45,7 +45,7 @@
 	     first, each scrolling its own content, so a short window squeezes them and not the list; the sections below
 	     shrink well before the task's panel, whose actions are what the person came to press, down to their headings. -->
 	{#if head}
-		<div class="min-h-0 shrink-[0.25] overflow-y-auto" data-testid="sidebar-head">
+		<div class="cut-lines min-h-0 shrink-[0.25] overflow-y-auto" data-testid="sidebar-head">
 			{@render head()}
 		</div>
 	{/if}

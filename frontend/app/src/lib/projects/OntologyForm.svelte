@@ -11,7 +11,9 @@
 
 	import { updateProjectOntology } from '#lib/api/projects.api.ts';
 	import type { Project } from '#lib/api/projects.types.ts';
+	import ClassMeaning from './ClassMeaning.svelte';
 	import { edited } from './edits.ts';
+	import type { NamedItem } from '#lib/item-link.ts';
 
 	let {
 		projectId,
@@ -24,6 +26,8 @@
 		oncancel: () => void;
 		onsaved: () => void;
 	} = $props();
+
+	const uid = $props.id();
 
 	const TASK_KINDS = [
 		'object-detection',
@@ -52,6 +56,11 @@
 		edits = edited(stored, edits, change);
 		over = edits.classes === undefined ? null : (over ?? stored.classes);
 	}
+	/** What the reader wrote of a class, by its name: what it means, and the item that shows it. */
+	let said = $state.raw<Record<string, { meaning?: string; example?: NamedItem | null }>>({});
+	const say = (name: string, change: { meaning?: string; example?: NamedItem | null }): void => {
+		said = { ...said, [name]: { ...said[name], ...change } };
+	};
 	/** The classes as they stood when the reader first changed them. */
 	let over = $state<string | null>(null);
 	let saving = $state(false);
@@ -78,21 +87,24 @@
 	/** The classes as a save sends them: one the definition holds keeps all of it that the reader did not change. */
 	const classes = $derived.by(() => {
 		const held = new Map(ontology.classes.map((c) => [c.name, c]));
+		// A definition this form cannot show whole keeps every class as it is but for what is said of it.
+		if (wouldLose.length > 0) return ontology.classes.map((c) => ({ ...c, ...said[c.name] }));
 		const names = form.classes
 			.split(',')
 			.map((c) => c.trim())
 			.filter(Boolean);
-		return names.map((name) => ({
+		return [...new Set(names)].map((name) => ({
 			required: form.required,
 			...held.get(name),
 			name,
+			...said[name],
 			tools: form.shapes === '' ? [] : form.shapes.split(' '),
 			...(edits.required === undefined ? {} : { required: edits.required }),
 		}));
 	});
 
 	async function save(): Promise<void> {
-		if (saving || wouldLose.length > 0) return;
+		if (saving) return;
 		saving = true;
 		error = '';
 		const result = await updateProjectOntology({
@@ -110,18 +122,55 @@
 	}
 </script>
 
-{#if wouldLose.length > 0}
-	<div class="flex flex-col gap-3" data-testid="ontology-too-rich">
-		<p class="text-sm">
-			These labels have {new Intl.ListFormat('en').format(wouldLose)}. This form cannot edit those,
-			and saving from it would remove them, so the labels are changed through the annotator’s API.
-		</p>
-		<div class="flex justify-end">
-			<Button variant="secondary" onclick={oncancel}>Close</Button>
+{#snippet meanings()}
+	{#if classes.length > 0}
+		<div class="flex flex-col gap-2" role="group" aria-labelledby="{uid}-meanings">
+			<p id="{uid}-meanings" class="text-sm">
+				What each class means
+				<span class="text-muted-foreground">(read where the class is picked)</span>
+			</p>
+			<ul class="flex max-h-72 flex-col gap-2 overflow-y-auto">
+				{#each classes as c (c.name)}
+					<li class="flex flex-col gap-1">
+						<span class="text-muted-foreground text-xs break-words">{c.name}</span>
+						<ClassMeaning
+							name={c.name}
+							bind:meaning={() => c.meaning ?? '', (meaning) => say(c.name, { meaning })}
+							bind:example={() => c.example ?? null, (example) => say(c.name, { example })}
+						/>
+					</li>
+				{/each}
+			</ul>
 		</div>
+	{/if}
+{/snippet}
+
+{#snippet ends()}
+	{#if error}
+		<p class="text-destructive text-sm break-words" role="alert" data-testid="ontology-error">
+			{error}
+		</p>
+	{/if}
+	<div class="flex justify-end gap-2">
+		<Button variant="ghost" onclick={oncancel}>Cancel</Button>
+		<Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
 	</div>
-{:else}
-	<div class="flex flex-col gap-3">
+{/snippet}
+
+<form
+	class="flex flex-col gap-3"
+	onsubmit={(e) => {
+		e.preventDefault();
+		void save();
+	}}
+>
+	{#if wouldLose.length > 0}
+		<p class="text-sm" data-testid="ontology-too-rich">
+			These labels have {new Intl.ListFormat('en').format(wouldLose)}, which this form cannot edit:
+			they are changed through the annotator’s API. What each class means can be said here.
+		</p>
+		{@render meanings()}
+	{:else}
 		<label class="flex flex-col gap-1 text-sm">
 			<span>Label classes <span class="text-muted-foreground">(comma-separated)</span></span>
 			<Input
@@ -158,6 +207,7 @@
 			/>
 			<span>Every class is required</span>
 		</label>
+		{@render meanings()}
 		<!-- Said out loud, because it is the property that makes editing safe at all: an item someone has
 		     started keeps the copy it was issued under, so their work is judged by the contract they
 		     worked to. Without that, an edit mid-flight would retroactively invalidate someone's work. -->
@@ -173,12 +223,6 @@
 					: 'There are none now.'} Saving replaces them with yours.
 			</p>
 		{/if}
-		{#if error}
-			<p class="text-destructive text-sm" data-testid="ontology-error">{error}</p>
-		{/if}
-		<div class="flex justify-end gap-2">
-			<Button variant="ghost" onclick={oncancel}>Cancel</Button>
-			<Button disabled={saving} onclick={save}>{saving ? 'Saving…' : 'Save'}</Button>
-		</div>
-	</div>
-{/if}
+	{/if}
+	{@render ends()}
+</form>

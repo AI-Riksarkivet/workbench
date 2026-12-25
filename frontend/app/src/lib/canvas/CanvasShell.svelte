@@ -31,7 +31,9 @@
 	import ClassificationBar from './ClassificationBar.svelte';
 	import ClassPicker from './ClassPicker.svelte';
 	import CornerCount from './CornerCount.svelte';
+	import TaskGuide from './TaskGuide.svelte';
 	import TaskPanel from './TaskPanel.svelte';
+	import { panelState } from './task-panel.ts';
 	import {
 		ANNOTATION_KEYS,
 		CURSOR_KEYS,
@@ -72,6 +74,7 @@
 		explore = null,
 		link,
 		permissions,
+		instructions,
 		me,
 		ontaskchange,
 		itemName,
@@ -110,6 +113,8 @@
 		link: (path: string) => string;
 		/** The reader's permissions on the project: which of the task's transitions the side panel offers. */
 		permissions: readonly string[];
+		/** How the project says its items are labelled; empty where it says nothing. */
+		instructions: string;
 		/** Who is signed in, as the annotator names principals; null with sign-in off. */
 		me: string | null;
 		/** The task after a transition the side panel made. */
@@ -809,6 +814,14 @@
 		{judgement}
 		{explore}
 		onchanged={ontaskchange}
+	/>
+	<TaskGuide
+		classes={controller.classDefs}
+		colours={controller.classColour}
+		{instructions}
+		project={task.project_id}
+		{me}
+		labeling={panelState(task, permissions, me, { browsing: walk.browsing }).mode === 'annotating'}
 	/>
 	<!-- Another replica's work is offered only to someone who may review the item: the replicas are independent until
 	     then (`require_work_readable`). -->

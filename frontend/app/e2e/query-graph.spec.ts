@@ -285,11 +285,10 @@ test('an answer drawn beside the Graph panel is a graph of its own: the palette 
 	await page.keyboard.press('Escape');
 	await expect(palette).toHaveCount(0);
 	await page.keyboard.press('?');
-	await expect(
-		page
-			.getByRole('dialog', { name: 'Keyboard shortcuts' })
-			.getByRole('region', { name: 'The Graph', exact: true }),
-	).toHaveCount(1);
+	const sheet = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+	await expect(sheet.getByRole('region', { name: 'The Graph', exact: true })).toHaveCount(1);
+	// Escape is the dock's until the sheet has the focus: there it lets go of the tabs.
+	await expect(sheet.getByRole('searchbox')).toBeFocused();
 	await page.keyboard.press('Escape');
 
 	const answer = window.getByRole('listbox', { name: 'Nodes of the answer’s graph' });

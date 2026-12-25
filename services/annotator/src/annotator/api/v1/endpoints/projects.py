@@ -254,13 +254,14 @@ async def update_project_ontology(
     subject: CurrentSubject,
     store: StoreDep,
 ) -> AnnotationProject:
-    """Replace a project's ontology. 403 without `can_manage`, 409 once the project is past labeling.
+    """Replace a project's ontology. 403 without `can_manage`, 409 once the project is past labeling or where no class of
+    the new one can mark some item nobody has started.
 
     WHOLE-DOCUMENT replace, deliberately: a partial merge would have to answer what an absent `classes` means, and the
     ontology is cross-checked as a unit, so the thing validated and the thing stored are the same object.
 
-    Items already sent are UNAFFECTED: each captured its own copy at send, so work in review is
-    judged by the contract it was issued under.
+    An item nobody has started takes the new ontology too; one someone has started keeps the copy it captured, so work in
+    review is judged by the contract it was issued under.
     """
     obj = f"project:{project_id}"
     if not await checker(user=subject, relation=MANAGE_RELATION, obj=obj):

@@ -21,6 +21,7 @@
 		project,
 		name,
 		screen,
+		instructed = false,
 		permissions,
 		authorizationOff,
 		events,
@@ -35,6 +36,8 @@
 		name: string;
 		/** The screen shown, by its name in the sidebar. */
 		screen: string;
+		/** Whether the screen says the project's instructions itself, so they are not said here too. */
+		instructed?: boolean;
 		permissions: readonly string[];
 		authorizationOff: boolean;
 		/** The transitions offered here: the state's, that the reader's role allows. */
@@ -127,7 +130,7 @@
 			{project.description}
 		</p>
 	{/if}
-	{#if project.instructions}
+	{#if project.instructions && !instructed}
 		<div
 			class="text-muted-foreground flex max-w-4xl items-start gap-2 text-sm"
 			data-testid="instructions"

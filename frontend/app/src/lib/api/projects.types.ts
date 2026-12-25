@@ -145,6 +145,10 @@ const OutputAttrSchema = v.object({
 const LabelClassSchema = v.object({
 	name: v.string(),
 	colour: v.nullish(v.string()),
+	/** What the class means and when to use it, read beside it wherever it is picked; empty says none. */
+	meaning: v.optional(v.string(), ''),
+	/** One item of a dataset that shows it. */
+	example: v.nullish(v.object({ dataset: v.string(), key: v.string() })),
 	/** Which primitives this class may be drawn with. Empty = any. */
 	tools: v.optional(v.array(v.string()), []),
 	/** This class's regions carry TRANSCRIBED TEXT (the row's `text` facet) — the inspector
@@ -182,7 +186,6 @@ const RelationClassSchema = v.object({
  */
 const LabelOntologySchema = v.object({
 	kind: v.optional(v.string(), ''),
-	modality: v.optional(v.string(), 'image'),
 	classes: v.optional(v.array(LabelClassSchema), []),
 	relations: v.optional(v.array(RelationClassSchema), []),
 	allow_empty: v.optional(v.boolean(), false),
@@ -242,7 +245,6 @@ export const ProjectSchema = v.object({
 	// The whole task definition; an empty one is the unconstrained default.
 	ontology: v.optional(LabelOntologySchema, {
 		kind: '',
-		modality: 'image',
 		classes: [],
 		relations: [],
 		allow_empty: false,

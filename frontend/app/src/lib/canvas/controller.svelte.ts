@@ -322,6 +322,10 @@ const sameSpan = (a: SpanRange, b: SpanRange): boolean =>
 const linkKey = (link: AnnoLink): string =>
 	JSON.stringify([link.name, link.from_shape, link.to_shape]);
 
+/** Whether a row holds the item's own text, written once a span is marked in it: its content, not a mark on it. */
+const isItemText = (r: AnnoRow): boolean =>
+	r.shape === 'text' && r.parentId === '' && r.source === 'dataset';
+
 /** What of this canvas's edits a changed item could not take, in the canvas's words; empty when it took them all. */
 function notKept(gone: number, links: number): string {
 	const parts: string[] = [];
@@ -578,23 +582,23 @@ export class AnnotatorController implements Zoomable {
 
 	/** The review order — predictions first, highest uncertainty first (the active-
 	 *  learning queue). The ONE source both the sidebar list and accept-and-advance
-	 *  read, so "what to review next" is a sort, not a recompute. */
+	 *  read, so "what to review next" is a sort, not a recompute. The item's own text is no annotation to review. */
 	readonly reviewQueue = $derived.by<AnnoRow[]>(() =>
-		this.rows.toSorted((a, b) => {
-			const ap = a.status === 'prediction' ? 0 : 1;
-			const bp = b.status === 'prediction' ? 0 : 1;
-			if (ap !== bp) return ap - bp;
-			return (b.uncertainty ?? -1) - (a.uncertainty ?? -1);
-		}),
+		this.rows
+			.filter((r) => !isItemText(r))
+			.toSorted((a, b) => {
+				const ap = a.status === 'prediction' ? 0 : 1;
+				const bp = b.status === 'prediction' ? 0 : 1;
+				if (ap !== bp) return ap - bp;
+				return (b.uncertainty ?? -1) - (a.uncertainty ?? -1);
+			}),
 	);
 
 	/** The rows of the item as a person counts them: a track's keyframes are one object, so they are one entry, at the
 	 *  position of the track's first keyframe; every other row is its own. */
 	readonly shapes = $derived.by<AnnoRow[]>(() => {
-		// The item's own text, held in a row once a span is marked in it, is its content, not a shape on it.
-		const own = (r: AnnoRow) => r.shape === 'text' && r.parentId === '' && r.source === 'dataset';
 		if (this.tracks.length === 0)
-			return this.rows.some(own) ? this.rows.filter((r) => !own(r)) : this.rows;
+			return this.rows.some(isItemText) ? this.rows.filter((r) => !isItemText(r)) : this.rows;
 		const first = new Set(this.tracks.map((tr) => tr.keyframes[0]?.index));
 		const keyframe = new Set(this.tracks.flatMap((tr) => tr.keyframes.map((k) => k.index)));
 		return this.rows.filter((r) => !keyframe.has(r.index) || first.has(r.index));
@@ -730,7 +734,14 @@ export class AnnotatorController implements Zoomable {
 			return shape === 'text' || shape === 'tag'
 				? classesFor(this.classDefs, shape)
 				: classesFor(regionClasses(this.classDefs), shape);
-		return this.labelClasses.map((name) => ({ name, colour: null, tools: [], required: false }));
+		return this.labelClasses.map((name) => ({
+			name,
+			colour: null,
+			tools: [],
+			required: false,
+			meaning: '',
+			example: null,
+		}));
 	}
 
 	/** What has been typed into the open picker: the classes it narrows to. */
@@ -1990,9 +2001,7 @@ export class AnnotatorController implements Zoomable {
 	/** The row holding the item's own text, writing one when no row holds it yet (an item whose text is its dataset
 	 *  row's, before anything was labelled in it). Its index. */
 	ensureDocument(text: string): number {
-		const held = this.rows.find(
-			(r) => r.shape === 'text' && r.parentId === '' && r.source === 'dataset',
-		);
+		const held = this.rows.find(isItemText);
 		if (held) return held.index;
 		return this._appendInsert(
 			makeInsertRow({ shape_type: 'text', text, source: 'dataset', status: 'accepted' }),
@@ -3399,6 +3408,8 @@ export class AnnotatorController implements Zoomable {
 			colour: c.colour ?? null,
 			tools: c.tools,
 			required: c.required,
+			meaning: c.meaning,
+			example: c.example ?? null,
 		}));
 		this.allowEmpty = ontology?.allow_empty ?? false;
 		// The shapes are coloured by their class: the layers group by `label` as the canvas opens.

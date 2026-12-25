@@ -45,8 +45,10 @@
 		X,
 	} from '@lucide/svelte';
 
+	import type { NamedItem } from '#lib/item-link.ts';
 	import { linkWith } from '#lib/project.ts';
 	import { taskCanvasHref } from '#lib/canvas/task-stream.ts';
+	import TaskGuide from '#lib/canvas/TaskGuide.svelte';
 	import { classColours, SETTLES_PROPOSALS, unsettledProposals } from '#lib/canvas/classes.ts';
 	import { labelLook } from '#lib/canvas/label-look.svelte.ts';
 	import { keyIsTaken } from '#lib/shell/key-owner.ts';
@@ -155,6 +157,7 @@
 		permissions,
 		me,
 		classes,
+		instructions,
 		sampling = 'off',
 		onchanged,
 	}: {
@@ -170,7 +173,11 @@
 			tools?: string[];
 			required?: boolean;
 			attributes?: { required?: boolean }[];
+			meaning: string;
+			example?: NamedItem | null;
 		}[];
+		/** The project's instructions; empty where it has none. */
+		instructions: string;
 		/** After a change to items, so the page reads the project's counts again. */
 		onchanged: () => void;
 	} = $props();
@@ -218,20 +225,13 @@
 	}
 
 	// THE CLASSES: the grid's labels with their digits, and the ones the canvas labels.
-	const split = $derived(
-		gridClasses(
-			classes,
-			classColours(
-				classes.map((c) => ({
-					name: c.name,
-					colour: c.colour ?? null,
-					tools: c.tools ?? [],
-					required: c.required ?? false,
-				})),
-				labelLook.classes(projectId),
-			),
+	const colours = $derived(
+		classColours(
+			classes.map((c) => ({ name: c.name, colour: c.colour ?? null })),
+			labelLook.classes(projectId),
 		),
 	);
+	const split = $derived(gridClasses(classes, colours));
 	const labels = $derived(split.labels);
 	const gridNames = $derived(new Set(labels.map((c) => c.name)));
 	const mayReview = $derived(permissions.includes('can_review'));
@@ -1189,7 +1189,7 @@
 			.filter(Boolean)
 			.join('; ');
 	}
-	const instructions = 'grid-keys';
+	const keysSaid = 'grid-keys';
 
 	// HOW THE GRID WORKS, on the screen the first time and put away for good by the person; the Help button brings it
 	// back. The words a screen reader is given stay the grid's description either way.
@@ -1379,6 +1379,16 @@
 			</Button>
 		</div>
 	</div>
+
+	<TaskGuide
+		class="bg-muted overflow-hidden rounded-lg"
+		classes={classes.map((c) => ({ ...c, example: c.example ?? null }))}
+		{colours}
+		{instructions}
+		project={projectId}
+		{me}
+		labeling={mayAnnotate && query.pass === 'label' && tasks.length > 0}
+	/>
 
 	{#if help}
 		<!-- The panel is for the eyes; the grid's own description says the same to a screen reader. -->
@@ -1599,7 +1609,7 @@
 	</div>
 	{#if labels.length > 0}
 		<!-- The grid's keys, said only where it has classes to label. -->
-		<p id={instructions} class="sr-only" data-testid="grid-keys-help">
+		<p id={keysSaid} class="sr-only" data-testid="grid-keys-help">
 			{spoken}.
 		</p>
 	{/if}
@@ -1756,7 +1766,7 @@
 			aria-multiselectable="true"
 			aria-rowcount={rows.length}
 			aria-colcount={columns}
-			aria-describedby={labels.length > 0 ? instructions : undefined}
+			aria-describedby={labels.length > 0 ? keysSaid : undefined}
 			class="flex flex-col gap-3"
 			data-testid="label-grid"
 			{@attach measure}

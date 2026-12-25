@@ -311,6 +311,18 @@ END
 $$do$$;
 UPDATE drafts SET document = jsonb_set(document, '{format_version}', '4') WHERE document ->> 'format_version' = '3';
 
+-- An ontology names no kind of media: what an item can be marked with is its own media's to say, held against the classes
+-- when it is sent (`annotator.projects.ontology.unmarkable`). An earlier release stored one, `modality`, which nothing
+-- read, and an ontology with a field its model does not know is refused whole, so it goes from every project and from
+-- every item's captured copy. The checks keep it gone while that release's pods still serve beside this schema: a write
+-- of theirs that would bring it back is refused, and the row stays one the next release reads.
+UPDATE projects SET document = document #- '{ontology,modality}' WHERE document -> 'ontology' ? 'modality';
+UPDATE tasks SET document = document #- '{ontology,modality}' WHERE document -> 'ontology' ? 'modality';
+ALTER TABLE projects DROP CONSTRAINT IF EXISTS projects_ontology_names_no_media;
+ALTER TABLE projects ADD CONSTRAINT projects_ontology_names_no_media CHECK (NOT coalesce(document -> 'ontology' ? 'modality', false));
+ALTER TABLE tasks DROP CONSTRAINT IF EXISTS tasks_ontology_names_no_media;
+ALTER TABLE tasks ADD CONSTRAINT tasks_ontology_names_no_media CHECK (NOT coalesce(document -> 'ontology' ? 'modality', false));
+
 -- A judge's verdict on one submission (`annotator.judgement`, ADR 0026): what a model the project names disagreed with
 -- among the labels submitted, and what the reviewer then decided. A row of its own, written beside the task and never to
 -- it: no item moves because of a judge. One per submission (the task and the instant it was submitted), so a resubmitted

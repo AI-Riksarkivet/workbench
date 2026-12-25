@@ -373,10 +373,34 @@ test('a manager edits the labels while labeling, is told of labels the form cann
 	await page.getByTestId('edit-ontology-trigger').click();
 	const told = page.getByTestId('edit-ontology').getByTestId('ontology-too-rich');
 	await expect(told).toContainText(
-		'These labels have relations between labels, attributes, and shapes that differ from class to class.',
+		'These labels have relations between labels, attributes, and shapes that differ from class to class, which this form cannot edit',
 	);
-	await told.getByRole('button', { name: 'Close' }).click();
-	await expect(page.getByTestId('edit-ontology')).toHaveCount(0);
+	// What a class means can still be said, and a save of it keeps the rest of the definition.
+	const editor = page.getByTestId('edit-ontology');
+	await editor.getByLabel('What figure means').fill('A drawing or a print.');
+	const example = editor.getByLabel('An example of figure');
+	await example.fill('the first letter');
+	const saved = page.waitForRequest((req) => req.method() === 'PATCH');
+	await editor.getByRole('button', { name: 'Save' }).click();
+	await expect(example).toHaveAccessibleDescription(
+		'Paste the address of an item opened in Explore.',
+	);
+	await expect(editor).toBeVisible();
+	await example.fill(
+		new URL('/datasets/lake~acme%24letters?row=letter-001&row=0&t=3', page.url()).href,
+	);
+	await editor.getByRole('button', { name: 'Save' }).click();
+	await expect(editor).toHaveCount(0);
+	const { ontology } = (await saved).postDataJSON() as {
+		ontology: { classes: Record<string, unknown>[]; relations: unknown[] };
+	};
+	expect(ontology.relations).toHaveLength(1);
+	expect(ontology.classes[0]).toMatchObject({
+		name: 'figure',
+		meaning: 'A drawing or a print.',
+		example: { dataset: 'lake~acme$letters', key: 'letter-001/0' },
+		attributes: [{ name: 'damaged' }, { name: 'place' }],
+	});
 
 	await letters(page);
 	await openScreen(page, 'Settings');
@@ -1077,6 +1101,59 @@ test('a new choice of project starts with no label: a label is never carried int
 	expect(items.every((item) => item.prediction === undefined)).toBe(true);
 });
 
+test('labels that would leave items nobody could label are not saved: the editor says which items and what would mark them', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	await as(context, 'Manager');
+	const door = /\/api\/annotator\/projects\/letters\/ontology$/;
+	const why =
+		'the labels were not changed, because of items nobody has started yet: the classes are marked as Rectangle, which cannot mark a text (note). A text needs a class marked as Tag or Text';
+	consoleGuard.allowRefusal(409, door, 'the annotator refuses labels that cannot mark the items');
+	await page.route(door, (route) =>
+		route.fulfill({ status: 409, contentType: 'application/problem+json', json: { detail: why } }),
+	);
+	await page.goto('/projects/letters?tab=settings');
+	await page.getByTestId('edit-ontology-trigger').click();
+	const editor = page.getByTestId('edit-ontology');
+	const classes = editor.getByLabel('Label classes');
+	await classes.fill('figure');
+
+	await editor.getByRole('button', { name: 'Save' }).click();
+
+	await expect(editor.getByRole('alert')).toHaveText(why);
+	await expect(classes).toHaveValue('figure');
+});
+
+test('items a project’s classes cannot mark are not sent to it: the dialog says why before the send', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	const dialog = await sendDialog(page);
+	const send = dialog.getByRole('button', { name: 'Send 3 items', exact: true });
+
+	// Until the chosen project's classes are read, whether they can mark these items is not known: nothing is sent.
+	const read = Promise.withResolvers<void>();
+	await page.route(/\/api\/annotator\/projects\/sounds$/, async (route) => {
+		await read.promise;
+		await route.continue();
+	});
+	await choose(dialog.getByTestId('send-project'), 'Interview turns (acme)');
+	await expect(send).toBeDisabled();
+	await expect(dialog.getByTestId('send-unmarkable')).toHaveCount(0);
+	read.resolve();
+
+	await expect(dialog.getByTestId('send-unmarkable')).toHaveText(
+		'None of this project’s classes can mark a picture: they are marked as Segment. Choose another project, or create one.',
+	);
+	await expect(send).toBeDisabled();
+	await choose(dialog.getByTestId('send-project'), 'Letters (acme)');
+	await expect(dialog.getByTestId('send-unmarkable')).toHaveCount(0);
+	await expect(send).toBeEnabled();
+});
+
 test('a project created around a selection is made with its classes, and one whose send then fails is retried by sending alone, chosen', async ({
 	consoleGuard,
 	page,
@@ -1108,13 +1185,22 @@ test('a project created around a selection is made with its classes, and one who
 	await classes.fill('letter, map, letter');
 	await dialog.getByLabel('Marked as', { exact: true }).click();
 	await page.getByRole('option', { name: 'polygon' }).click();
+	// Whoever labels needs to know how: the dialog asks, and says who reads it.
+	const instructions = dialog.getByLabel('Instructions');
+	await expect(instructions).toHaveAccessibleDescription(
+		'Everyone who labels or reviews in the project reads them beside each item.',
+	);
+	await instructions.fill('Tag what the page is.');
 	const createdBody = page.waitForRequest(
 		(req) => req.method() === 'POST' && new URL(req.url()).pathname === '/api/annotator/projects',
 	);
 	await create.click();
-	expect(
-		((await createdBody).postDataJSON() as { ontology: { classes: unknown[] } }).ontology.classes,
-	).toEqual([
+	const made = (await createdBody).postDataJSON() as {
+		instructions: string;
+		ontology: { classes: unknown[] };
+	};
+	expect(made.instructions).toBe('Tag what the page is.');
+	expect(made.ontology.classes).toEqual([
 		{ name: 'letter', tools: ['polygon'], required: false },
 		{ name: 'map', tools: ['polygon'], required: false },
 	]);
@@ -2059,6 +2145,52 @@ test('the grid’s help is there until it is put away, stays away after a reload
 
 	await page.getByRole('button', { name: 'Help', exact: true }).click();
 	await expect(help).toBeVisible();
+});
+
+test('how to label opens over the grid the first time a person labels in a project, leaves the grid its keys, and stands closed on the canvas after', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	const lines = Array.from({ length: 20 }, (_, i) => `Rule ${i + 1}: tag what the page is.`);
+	await page.route(/\/api\/annotator\/projects\/sorting$/, async (route) => {
+		const answer = await route.fetch();
+		const detail = (await answer.json()) as {
+			project: { instructions: string; ontology: { classes: Record<string, unknown>[] } };
+		};
+		detail.project.instructions = lines.join('\n');
+		detail.project.ontology.classes[0]!['meaning'] = 'A page someone wrote to someone.';
+		await route.fulfill({ response: answer, json: detail });
+	});
+	await page.goto('/projects/sorting?tab=label&at=sorting-00');
+	const guide = page.getByTestId('task-guide');
+	const name = guide.getByRole('button', { name: 'How to label' });
+	await expect(name).toHaveAttribute('aria-expanded', 'true');
+	await expect(guide.locator(':focus')).toHaveCount(0);
+	// The guide says the instructions, so the page's header does not.
+	await expect(page.getByTestId('instructions')).toHaveCount(0);
+
+	// Long instructions are their first lines, so what the classes mean follows closely.
+	const instructions = guide.getByTestId('guide-instructions');
+	const height = async () => (await instructions.boundingBox())?.height ?? 0;
+	await expect(guide.getByRole('button', { name: 'Show all' })).toBeVisible();
+	const cut = await height();
+	await expect(guide.getByRole('definition')).toHaveText('A page someone wrote to someone.');
+	await guide.getByRole('button', { name: 'Show all' }).click();
+	expect(await height()).toBeGreaterThan(cut * 3);
+	await guide.getByRole('button', { name: 'Show less' }).click();
+	expect(await height()).toBe(cut);
+
+	await cellOf(page, 'sorting-00').focus();
+	await page.keyboard.press('1');
+	await expect(labelsOf(page, 'sorting-00')).toHaveText('letter');
+	await expect(name).toHaveAttribute('aria-expanded', 'true');
+
+	await page.goto('/projects/sorting/tasks/sorting-00?project=sorting');
+	await expect(page.getByTestId('annotation-sidebar')).toBeVisible();
+	await expect(name).toHaveAttribute('aria-expanded', 'false');
+	await name.click();
+	await expect(instructions).toBeVisible();
 });
 
 test('the grid undoes and redoes its last label, and clears one, each on the revision the item was left at', async ({

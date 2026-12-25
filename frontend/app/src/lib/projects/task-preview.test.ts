@@ -17,6 +17,8 @@ const cls = (over: Partial<TaskDraft['classes'][number]>): TaskDraft['classes'][
 	transcribe: false,
 	required: false,
 	fields: [],
+	meaning: '',
+	example: null,
 	...over,
 });
 

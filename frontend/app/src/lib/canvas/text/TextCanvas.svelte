@@ -143,6 +143,7 @@
 				{#each classes as c, i (c.name)}
 					<span
 						class="bg-card inline-flex items-center gap-1.5 rounded-sm border px-2 py-1 text-xs"
+						title={c.meaning || undefined}
 					>
 						<span
 							class="size-2.5 rounded-2xs"

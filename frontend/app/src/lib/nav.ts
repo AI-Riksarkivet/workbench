@@ -19,7 +19,7 @@ import type {
 } from '#lib/shell/nav-config.ts';
 import type { Recent } from '#lib/shell/recents.ts';
 import type { RailKind } from '#lib/shell/sidebar-memory.ts';
-import { datasetName, datasetParts, toldApart } from './dataset-label.ts';
+import { datasetName, datasetParts, inWords, toldApart } from './dataset-label.ts';
 import { ANNOTATE, ANNOTATE_ABOUT, EXPLORE, EXPLORE_ABOUT } from './nav-names.ts';
 
 /**
@@ -186,7 +186,7 @@ function datasetNamed(
 	apart: ReadonlyMap<string, string>,
 ): { name: string; detail?: string; title: string } {
 	const { source, namespace } = datasetParts(id);
-	const detail = apart.get(id) ?? (namespace === null ? null : source);
+	const detail = apart.get(id) ?? (namespace === null || source === null ? null : inWords(source));
 	return { name: datasetName(id), ...(detail === null ? {} : { detail }), title: id };
 }
 

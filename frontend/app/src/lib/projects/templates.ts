@@ -22,6 +22,8 @@ export interface TemplateAttr {
 
 export interface TemplateClass {
 	name: string;
+	/** What it means and when to use it: a start for the project's own words. */
+	meaning?: string;
 	tools: string[];
 	/** This class's regions carry TRANSCRIBED TEXT (the row's `text` facet) — an OCR paragraph
 	 *  does, a detection box does not. Neither a tool (a span INTO text is) nor an attribute
@@ -59,9 +61,16 @@ export const PROJECT_TEMPLATES: readonly ProjectTemplate[] = [
 		ontology: {
 			kind: 'ocr-layout',
 			classes: [
-				{ name: 'header', tools: ['bbox'], transcribe: true, attributes: [READING_ORDER] },
+				{
+					name: 'header',
+					meaning: 'A heading or running title, set apart from the text under it.',
+					tools: ['bbox'],
+					transcribe: true,
+					attributes: [READING_ORDER],
+				},
 				{
 					name: 'paragraph',
+					meaning: 'One block of running text, drawn around its lines.',
 					tools: ['polygon', 'bbox'],
 					transcribe: true,
 					required: true,
@@ -73,15 +82,38 @@ export const PROJECT_TEMPLATES: readonly ProjectTemplate[] = [
 				},
 				{
 					name: 'marginalia',
+					meaning: 'A note written in the margin, beside the text it belongs to.',
 					tools: ['polygon', 'bbox'],
 					transcribe: true,
 					attributes: [READING_ORDER],
 				},
-				{ name: 'page-number', tools: ['bbox'], transcribe: true, attributes: [READING_ORDER] },
-				{ name: 'person', tools: ['text'] },
-				{ name: 'place', tools: ['text'] },
-				{ name: 'damaged', tools: ['tag'] },
-				{ name: 'faded-ink', tools: ['tag'] },
+				{
+					name: 'page-number',
+					meaning: 'The page or folio number.',
+					tools: ['bbox'],
+					transcribe: true,
+					attributes: [READING_ORDER],
+				},
+				{
+					name: 'person',
+					meaning: 'A person named in the text, with their title.',
+					tools: ['text'],
+				},
+				{
+					name: 'place',
+					meaning: 'A town, parish, country or other place named in the text.',
+					tools: ['text'],
+				},
+				{
+					name: 'damaged',
+					meaning: 'Part of the page is torn, stained or missing.',
+					tools: ['tag'],
+				},
+				{
+					name: 'faded-ink',
+					meaning: 'Some of the writing is too pale to read with ease.',
+					tools: ['tag'],
+				},
 			],
 			relations: [{ name: 'annotates', from_classes: ['marginalia'], to_classes: ['paragraph'] }],
 		},
@@ -93,9 +125,9 @@ export const PROJECT_TEMPLATES: readonly ProjectTemplate[] = [
 		ontology: {
 			kind: 'object-detection',
 			classes: [
-				{ name: 'stamp', tools: ['bbox'] },
-				{ name: 'signature', tools: ['bbox'] },
-				{ name: 'seal', tools: ['bbox'] },
+				{ name: 'stamp', meaning: 'An inked or printed stamp, whole or partial.', tools: ['bbox'] },
+				{ name: 'signature', meaning: 'A name signed by hand.', tools: ['bbox'] },
+				{ name: 'seal', meaning: 'A wax or paper seal, broken ones too.', tools: ['bbox'] },
 			],
 		},
 	},
@@ -106,8 +138,16 @@ export const PROJECT_TEMPLATES: readonly ProjectTemplate[] = [
 		ontology: {
 			kind: 'image-segmentation',
 			classes: [
-				{ name: 'region', tools: ['polygon', 'mask'] },
-				{ name: 'illustration', tools: ['polygon', 'mask'] },
+				{
+					name: 'region',
+					meaning: 'One thing on the page, outlined along its edge.',
+					tools: ['polygon', 'mask'],
+				},
+				{
+					name: 'illustration',
+					meaning: 'A drawing, a print or a photograph.',
+					tools: ['polygon', 'mask'],
+				},
 			],
 		},
 	},
@@ -119,10 +159,10 @@ export const PROJECT_TEMPLATES: readonly ProjectTemplate[] = [
 		ontology: {
 			kind: 'image-classification',
 			classes: [
-				{ name: 'letter', tools: ['tag'] },
-				{ name: 'form', tools: ['tag'] },
-				{ name: 'map', tools: ['tag'] },
-				{ name: 'photograph', tools: ['tag'] },
+				{ name: 'letter', meaning: 'Written by one person to another.', tools: ['tag'] },
+				{ name: 'form', meaning: 'Printed, with fields filled in.', tools: ['tag'] },
+				{ name: 'map', meaning: 'A map or a plan.', tools: ['tag'] },
+				{ name: 'photograph', meaning: 'A photograph, on its own or mounted.', tools: ['tag'] },
 			],
 			allow_empty: true,
 		},
@@ -135,10 +175,22 @@ export const PROJECT_TEMPLATES: readonly ProjectTemplate[] = [
 		ontology: {
 			kind: 'token-classification',
 			classes: [
-				{ name: 'person', tools: ['text'] },
-				{ name: 'place', tools: ['text'] },
-				{ name: 'date', tools: ['text'] },
-				{ name: 'organisation', tools: ['text'] },
+				{
+					name: 'person',
+					meaning: 'A person named in the text, with their title.',
+					tools: ['text'],
+				},
+				{
+					name: 'place',
+					meaning: 'A town, parish, country or other place named in the text.',
+					tools: ['text'],
+				},
+				{ name: 'date', meaning: 'A day, month or year, however it is written.', tools: ['text'] },
+				{
+					name: 'organisation',
+					meaning: 'An authority, a company or an association named in the text.',
+					tools: ['text'],
+				},
 			],
 		},
 	},
@@ -149,8 +201,13 @@ export const PROJECT_TEMPLATES: readonly ProjectTemplate[] = [
 		ontology: {
 			kind: 'document-question-answering',
 			classes: [
-				{ name: 'question', tools: ['bbox', 'text'], transcribe: true },
-				{ name: 'value', tools: ['bbox', 'text'], transcribe: true },
+				{
+					name: 'question',
+					meaning: 'What is asked, or the name of a field.',
+					tools: ['bbox', 'text'],
+					transcribe: true,
+				},
+				{ name: 'value', meaning: 'What answers it.', tools: ['bbox', 'text'], transcribe: true },
 			],
 			relations: [
 				{ name: 'answers', from_classes: ['question'], to_classes: ['value'], required: true },
@@ -167,6 +224,7 @@ export const PROJECT_TEMPLATES: readonly ProjectTemplate[] = [
 			classes: [
 				{
 					name: 'line',
+					meaning: 'One line of writing, numbered in the order it is read.',
 					tools: ['bbox'],
 					transcribe: true,
 					attributes: [{ ...READING_ORDER, required: true }],

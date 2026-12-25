@@ -276,9 +276,9 @@ describe('whether an item takes what a model returns', () => {
 	const classes = (...tools: string[][]) => ({
 		ontology: {
 			kind: '',
-			modality: 'image',
 			classes: tools.map((t, i) => ({
 				name: `c${i}`,
+				meaning: '',
 				tools: t,
 				required: false,
 				transcribe: false,

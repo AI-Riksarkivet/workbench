@@ -21,12 +21,12 @@ lives in the classes and relations below.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from annotator.text import Text
+from annotator.text import MAX_NAME, MAX_UNIT_KEY, Text
 from workbench.media_time import TimeBase
 
 
@@ -35,6 +35,33 @@ from workbench.media_time import TimeBase
 ShapeType = Literal["bbox", "polygon", "mask", "keypoint", "polyline", "segment", "tag", "text"]
 MediaKind = Literal["image", "audio", "video", "text"]
 AttrType = Literal["free", "int", "enum", "bool"]
+
+#: The shapes an item of each kind of media can be marked with: a picture is drawn on, a recording marked along its time,
+#: a film both, and a text by the words selected in it; any item can be tagged as a whole, and may hold text. The app
+#: states the same table (`MARKS_OF`, `@workbench/labeling/shape-types`) and says before a send what this refuses.
+_DRAWN: Final[frozenset[ShapeType]] = frozenset({"bbox", "polygon", "mask", "keypoint", "polyline"})
+_IN_TIME: Final[frozenset[ShapeType]] = frozenset({"segment"})
+_ON_ANY: Final[frozenset[ShapeType]] = frozenset({"tag", "text"})
+MARKS_OF: Final[dict[MediaKind, frozenset[ShapeType]]] = {
+    "image": _DRAWN | _ON_ANY,
+    "audio": _ON_ANY | _IN_TIME,
+    "video": _DRAWN | _ON_ANY | _IN_TIME,
+    "text": _ON_ANY,
+}
+#: Each kind of media as a refusal names one item of it.
+_ONE_OF: Final[dict[MediaKind, str]] = {"image": "a picture", "audio": "a recording", "video": "a film", "text": "a text"}
+#: Each shape as a refusal names it, in the words the app offers it under where a class is marked (`SHAPE_TYPE_LABELS`,
+#: `@workbench/labeling/shape-types`).
+_SHAPE_NAMES: Final[dict[ShapeType, str]] = {
+    "bbox": "Rectangle",
+    "polygon": "Polygon",
+    "mask": "Mask",
+    "keypoint": "Point",
+    "polyline": "Line",
+    "segment": "Segment",
+    "tag": "Tag",
+    "text": "Text",
+}
 
 
 class OutputAttr(BaseModel):
@@ -63,6 +90,18 @@ class OutputAttr(BaseModel):
         return self
 
 
+class ClassExample(BaseModel):
+    """One item of a dataset that shows a class: where a person looks to see what it means. A name and never a grant: it
+    is opened as any link to the item is, under the reader's own rights."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: The dataset by its id (`<source>~<namespace>`).
+    dataset: Annotated[Text, Field(min_length=1)]
+    #: The item's key path in it, as an item sent from there names its unit (`ItemSource.keys`).
+    key: Annotated[Text, Field(min_length=1)]
+
+
 class LabelClass(BaseModel):
     """One class in the taxonomy — and the ONLY place its tools and attributes are declared.
 
@@ -76,6 +115,11 @@ class LabelClass(BaseModel):
     name: Annotated[Text, Field(min_length=1, max_length=128)]
     #: Rendered by the canvas and the sidebar. Optional.
     colour: Text | None = None
+    #: What the class means and when to use it, in the words of whoever set the task: read beside the class wherever it is
+    #: picked. Part of the item's captured copy, so a person labels by the meaning the item was sent under. Empty says none.
+    meaning: Text = ""
+    #: One item that shows it, or none.
+    example: ClassExample | None = None
     #: Which primitives this class may be drawn with. Empty = any (an unconstrained class).
     tools: list[ShapeType] = Field(default_factory=list)
     #: This class's regions CARRY TRANSCRIBED TEXT (the row's `text` facet) — an OCR paragraph
@@ -134,7 +178,6 @@ class LabelOntology(BaseModel):
     #: convention (`object-detection`, `document-question-answering`, `token-classification`, …).
     #: Free-form on purpose: a new task type must not require editing Python and a redeploy.
     kind: Annotated[Text, Field(max_length=64)] = ""
-    modality: MediaKind = "image"
     #: Sequences, read-only to every reader, so the request ontology may narrow their items to its bounded classes.
     classes: Sequence[LabelClass] = Field(default_factory=list)
     relations: Sequence[RelationClass] = Field(default_factory=list)
@@ -218,6 +261,8 @@ MAX_COLOUR: Final = 32
 MAX_CHOICES: Final = 256
 MAX_CHOICE: Final = 128
 MAX_RELATION_CLASSES: Final = 256
+#: A meaning is read in the class picker, so it is a sentence or a few; what needs more is the project's instructions.
+MAX_MEANING: Final = 1000
 
 
 class OutputAttrIn(OutputAttr):
@@ -226,8 +271,18 @@ class OutputAttrIn(OutputAttr):
     choices: list[Annotated[Text, Field(max_length=MAX_CHOICE)]] = Field(default_factory=list, max_length=MAX_CHOICES)
 
 
+class ClassExampleIn(ClassExample):
+    """A class's example as a request names it, held to what the doors that open an item take."""
+
+    dataset: Annotated[Text, Field(min_length=1, max_length=MAX_NAME)]
+    key: Annotated[Text, Field(min_length=1, max_length=MAX_UNIT_KEY)]
+
+
 class LabelClassIn(LabelClass):
     """A class as a request declares it."""
+
+    meaning: Annotated[Text, Field(max_length=MAX_MEANING)] = ""
+    example: ClassExampleIn | None = None
 
     colour: Annotated[Text, Field(max_length=MAX_COLOUR)] | None = None
     attributes: list[OutputAttrIn] = Field(default_factory=list)
@@ -346,8 +401,34 @@ def _time_violation(shapes: list[ShapeLike]) -> str | None:
 #: is its own content.
 _REGION_SHAPES = frozenset({"bbox", "polygon", "mask", "keypoint", "polyline", "segment"})
 
-#: How many unlabelled shapes a refusal names before it says how many more there are.
-_NAMED_SHAPES = 10
+#: How many shapes or items a refusal names before it says how many more there are.
+NAMED_IN_A_REFUSAL = 10
+
+
+def _any_of(words: Sequence[str]) -> str:
+    return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} or {words[-1]}"
+
+
+def unmarked_kinds(ontology: LabelOntology) -> list[MediaKind]:
+    """The kinds of media no class of ``ontology`` can mark. A class of any shape marks every kind, and an ontology that
+    names no class holds an item to none."""
+    return [kind for kind, marks in MARKS_OF.items() if ontology.tools and not marks & set(ontology.tools)]
+
+
+def unmarkable(ontology: LabelOntology, items: Mapping[MediaKind, tuple[int, Sequence[str]]]) -> str | None:
+    """Why some of ``items``, how many of each kind of media there are and what the first of them are called, could never
+    be labelled under ``ontology``, or None: they are of kinds no class can mark. Every such kind is named, with what would
+    mark it."""
+    stuck = [(kind, *items[kind]) for kind in unmarked_kinds(ontology) if kind in items]
+    if not stuck:
+        return None
+    named = [
+        f"{_ONE_OF[kind]} ({', '.join(names[:NAMED_IN_A_REFUSAL])}{f' and {count - NAMED_IN_A_REFUSAL} more' if count > NAMED_IN_A_REFUSAL else ''})"
+        for kind, count, names in stuck
+    ]
+    needs = [f"{_ONE_OF[kind]} needs a class marked as {_any_of([_SHAPE_NAMES[t] for t in _SHAPE_NAMES if t in MARKS_OF[kind]])}" for kind, *_ in stuck]
+    marked = _any_of([_SHAPE_NAMES[t] for t in ontology.tools])
+    return f"the classes are marked as {marked}, which cannot mark {_any_of(named)}. A{'; '.join(needs)[1:]}"
 
 
 def _is_span(shape: ShapeLike) -> bool:
@@ -367,8 +448,8 @@ def _unlabelled(ontology: LabelOntology, shapes: list[ShapeLike]) -> str | None:
     ids = [s.shape_id for s in shapes if (s.shape_type in _REGION_SHAPES or _is_span(s)) and not s.label]
     if not ids:
         return None
-    named = ", ".join(ids[:_NAMED_SHAPES])
-    more = f" and {len(ids) - _NAMED_SHAPES} more" if len(ids) > _NAMED_SHAPES else ""
+    named = ", ".join(ids[:NAMED_IN_A_REFUSAL])
+    more = f" and {len(ids) - NAMED_IN_A_REFUSAL} more" if len(ids) > NAMED_IN_A_REFUSAL else ""
     return f"{len(ids)} shape(s) carry no class: {named}{more}; this task's classes are {sorted(c.name for c in ontology.classes)}"
 
 

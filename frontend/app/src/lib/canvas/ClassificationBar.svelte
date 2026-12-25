@@ -12,6 +12,7 @@
 
 	const classes = $derived(controller.tagClasses);
 	const active = $derived(controller.activeTags);
+	const meanings = $derived(new Map(controller.classDefs.map((c) => [c.name, c.meaning])));
 </script>
 
 {#if classes.length > 0}
@@ -28,7 +29,7 @@
 				size="sm"
 				aria-pressed={active.has(c)}
 				disabled={!controller.editing}
-				title={controller.heldHint}
+				title={controller.heldHint ?? (meanings.get(c) || undefined)}
 				data-testid={`classify-${c}`}
 				onclick={() => controller.toggleTag(c)}
 			>

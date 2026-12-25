@@ -35,6 +35,20 @@ export const SHAPE_TYPES = [
 
 export type ShapeType = (typeof SHAPE_TYPES)[number];
 
+/** The kinds of media an item is of. */
+export type MediaKind = 'image' | 'audio' | 'video' | 'text';
+
+const DRAWN: readonly ShapeType[] = ['bbox', 'polygon', 'mask', 'keypoint', 'polyline'];
+
+/** The shapes an item of each kind of media can be marked with: the annotator's own table (`MARKS_OF`,
+ *  `annotator.projects.ontology`), by which it refuses a send none of a project's classes could label. */
+export const MARKS_OF: Record<MediaKind, readonly ShapeType[]> = {
+	image: [...DRAWN, 'tag', 'text'],
+	audio: ['segment', 'tag', 'text'],
+	video: [...DRAWN, 'segment', 'tag', 'text'],
+	text: ['tag', 'text'],
+};
+
 /** Each shape type as a person reads it, wherever a kind is shown or chosen: the ids stay the wire's. A `bbox` is drawn
  *  with the canvas's Rectangle and a `keypoint` and a `polyline` with its Point and Line, so each is named as that tool
  *  is. */
