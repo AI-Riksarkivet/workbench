@@ -24,7 +24,7 @@ async function accountMenu(page: Page): Promise<string> {
 
 // Ada holds no project role and explores; Labeler annotates one project and nothing else (`e2e/mock-projects.ts`).
 for (const name of ['Ada', 'Labeler'])
-	test(`a signed-out visit signs in through the issuer and lands where it asked, named by GET /me: ${name}`, async ({
+	test(`a signed-out visit signs in through the issuer and lands where it asked, named by GET /me: ${name} @journey-sign-in`, async ({
 		page,
 		context,
 	}) => {
@@ -147,7 +147,7 @@ test('a supported browser whose GPU adapter answers slowly starts the app, and i
 	expect(await sawUnsupported(page)).toBe(false);
 });
 
-test('the datasets are a gallery: each named, counted and linked, a picture dataset under its documents’ thumbnails, at a bounded cost', async ({
+test('the datasets are a gallery: each named, counted and linked, a picture dataset under its documents’ thumbnails, at a bounded cost @journey-open', async ({
 	page,
 	context,
 }) => {
@@ -187,6 +187,9 @@ test('the datasets are a gallery: each named, counted and linked, a picture data
 	for (const query of await asked('/api/documents'))
 		expect(new URLSearchParams(query).get('per_page')).toBe('3');
 	expect(await asked('/api/signed-media')).toHaveLength(1);
+
+	await letters.click();
+	await expect(page.getByRole('list', { name: 'Documents' }).getByRole('listitem')).toHaveCount(3);
 });
 
 test('a dataset is found by a search, a kind or a source, which the address holds, and the list may be lines, kept in the browser', async ({
@@ -335,7 +338,7 @@ test('a cover’s picture whose bytes were dropped is loaded again', async ({
 		.toBeGreaterThan(0);
 });
 
-test('a source that did not answer in time says why on its own shelf, the others are listed, and the list is read again', async ({
+test('a source that did not answer in time says why on its own shelf, the others are listed, and the list is read again @journey-open', async ({
 	consoleGuard,
 	page,
 	context,
@@ -424,7 +427,10 @@ test('a source that did not answer in time says why on its own shelf, the others
 	expect(asked).toHaveLength(2);
 });
 
-test('a dataset page searches through Arrow and shows signed media', async ({ page, context }) => {
+test('a dataset page searches through Arrow and shows signed media @journey-search', async ({
+	page,
+	context,
+}) => {
 	const who = person('Margaret');
 	await signIn(context, who);
 	await page.goto('/datasets/lake~acme%24letters');

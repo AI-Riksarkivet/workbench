@@ -473,7 +473,7 @@ test('a letter pressed in an open list of the side panel is the list’s, not a 
 	await expect(page.getByTestId('annotation-table')).toBeVisible();
 });
 
-test('a box drawn with the mouse is saved and read back after a reload, and the history lists the save and travels to the one before', async ({
+test('a box drawn with the mouse is saved and read back after a reload, and the history lists the save and travels to the one before @journey-label', async ({
 	page,
 	context,
 }) => {
@@ -4008,7 +4008,7 @@ test('the queue’s next claimed item is one step away, in the stream and the fi
 	).toBe(true);
 });
 
-test('a drawn box opens the class picker at the shape: its keys class it, Escape discards it, and the panel names what keeps the item from being submitted', async ({
+test('a drawn box opens the class picker at the shape: its keys class it, Escape discards it, and the panel names what keeps the item from being submitted @journey-label', async ({
 	page,
 	context,
 }) => {
@@ -4072,7 +4072,7 @@ test('a drawn box opens the class picker at the shape: its keys class it, Escape
 	await expect(panel.getByTestId('task-panel-title')).toHaveText('In review');
 });
 
-test('a reviewer opens someone’s submission, reads it as theirs to review, and sends it back with a note', async ({
+test('a reviewer opens someone’s submission, reads it as theirs to review, and sends it back with a note @journey-review', async ({
 	page,
 	context,
 }) => {
@@ -4655,7 +4655,7 @@ async function openAssist(page: Page): Promise<Locator> {
 const modelRow = (panel: Locator, name: string): Locator =>
 	panel.locator(`[data-testid="assist-model"][data-model="${name}"]`);
 
-test('a model asked from the canvas proposes shapes, each naming its model, version and score, and Keep all and Remove all are one action and one undo each', async ({
+test('a model asked from the canvas proposes shapes, each naming its model, version and score, and Keep all and Remove all are one action and one undo each @journey-assist', async ({
 	page,
 	context,
 }) => {
@@ -4814,7 +4814,7 @@ test('a model asked from the canvas proposes shapes, each naming its model, vers
 	).toHaveCount(0);
 });
 
-test('an endpoint that does not answer in time, one that fails, and a deployment with none are each said, never as an empty answer', async ({
+test('an endpoint that does not answer in time, one that fails, and a deployment with none are each said, never as an empty answer @journey-assist', async ({
 	consoleGuard,
 	page,
 	context,
@@ -4857,7 +4857,7 @@ test('an endpoint that does not answer in time, one that fails, and a deployment
 	await expect(panel.getByTestId('assist-model')).toHaveCount(0);
 });
 
-test('a reviewer judges three items in one pass by key: accepts one, fixes and accepts one only once its proposal is settled, sends one back', async ({
+test('a reviewer judges three items in one pass by key: accepts one, fixes and accepts one only once its proposal is settled, sends one back @journey-review', async ({
 	page,
 	context,
 }) => {

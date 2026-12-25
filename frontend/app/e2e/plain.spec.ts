@@ -61,7 +61,7 @@ test('the dataset list groups the datasets by source and says what could not be 
 	expect(pages).not.toContain('/api/datasets/lake~acme%24locked');
 });
 
-test('a plain table pages, sorts, searches and ranks its rows, and opens one in full', async ({
+test('a plain table pages, sorts, searches and ranks its rows, and opens one in full @journey-table', async ({
 	page,
 	context,
 }) => {
@@ -576,7 +576,7 @@ test('a dataset described on its page goes on reading the versions its page open
 const problemBody = (status: number, title: string, type: string, detail: string, extra = {}) =>
 	JSON.stringify({ type: `about:blank#${type}`, title, status, detail, ...extra });
 
-test('a writer describes a plain dataset by answering what is asked, and it is explored as media', async ({
+test('a writer describes a plain dataset by answering what is asked, and it is explored as media @journey-describe', async ({
 	page,
 	context,
 }) => {

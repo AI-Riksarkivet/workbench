@@ -2669,6 +2669,56 @@ test('an atlas selection shown as results sends nothing until its rows are read,
 	expect(((await posted).postDataJSON() as { items: unknown[] }).items).toHaveLength(20);
 });
 
+test('the send dialog proposes N items by the strategy, the person unticks one, and the send carries the proposal and the items left', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	await page.goto('/datasets/lake~acme%24letters?project=letters&max=atlas');
+	await page.getByRole('button', { name: 'Select cluster #0, 20 points' }).click();
+	await footer(page, 'Atlas').getByRole('button', { name: 'Send 20 items to a project' }).click();
+	const dialog = page.getByTestId('send-to-project');
+	const some = dialog.getByRole('button', { name: 'Send only some of them…' });
+	await expect(dialog.getByTestId('send-project')).toHaveAccessibleName('Project Letters (acme)');
+	await expect(some).toHaveCount(0);
+	await dialog.getByTestId('send-project').click();
+	await page.getByRole('option', { name: 'Triage (acme)' }).click();
+	await some.click();
+	await expect(dialog.getByTestId('send-propose-count')).toBeFocused();
+	await expect(dialog.getByTestId('send-propose-count')).toHaveValue('10');
+	await dialog.getByTestId('send-propose-count').fill('2');
+
+	await dialog.getByRole('button', { name: 'Propose 2 by sampling' }).click();
+
+	await expect(dialog.getByTestId('send-proposal-summary')).toHaveText(
+		'Sampling proposes 2 of 20 items',
+	);
+	// Each proposed item by its name, as the search's rows are named, its key the tooltip.
+	const proposed = dialog.getByTestId('send-proposed');
+	await expect(proposed).toHaveText([
+		/^\s*A map of the harbour · page 1\s+Least sure · doubt 0\.62$/,
+		/^\s*A letter from the harbour · page 1\s+Least sure · doubt 0\.21$/,
+	]);
+	await expect(proposed.last().getByTitle('letter-001/0')).toBeVisible();
+	// The person unticks one, and asks for the items sampling did not choose too: the unticked one is still not sent.
+	await dialog.getByRole('checkbox', { name: 'Send A map of the harbour · page 1' }).click();
+	await dialog.getByTestId('send-every-candidate').getByRole('switch').click();
+	const posted = page.waitForRequest((req) => req.url().endsWith('/projects/triage/items'));
+
+	await dialog.getByRole('button', { name: 'Send 19 items', exact: true }).click();
+
+	const sent = (await posted).postDataJSON() as {
+		items: { source: { keys: string[] } }[];
+		proposal: string;
+	};
+	const keys = sent.items.map((item) => item.source.keys[0]);
+	expect(keys).toHaveLength(19);
+	expect(keys).toContain('letter-001/0');
+	expect(keys).not.toContain('map-003/0');
+	expect(sent.proposal).toMatch(/^proposal-/);
+	await expect(dialog.getByTestId('send-done')).toContainText('Sent 19 items');
+});
+
 test('a popped-out atlas opens its Help and More in its own window', async ({ page, context }) => {
 	await signIn(context, person('Ada'));
 	await page.goto('/datasets/lake~acme%24letters?panel=atlas');

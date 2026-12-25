@@ -23,7 +23,7 @@ async function openPanel(page: Page, name: 'Atlas' | 'Graph' | 'Tree'): Promise<
 	await item.click();
 }
 
-test('the atlas opens on the vector the schema suggests, draws once confirmed, and its link carries the set-up', async ({
+test('the atlas opens on the vector the schema suggests, draws once confirmed, and its link carries the set-up @journey-table', async ({
 	page,
 	context,
 }) => {
@@ -222,7 +222,7 @@ test('a view keeps the set-ups and opens with the dataset, a link draws them in 
 	await other.close();
 });
 
-test('a view shared by its link opens for another reader as it was saved and is listed for its owner elsewhere; a reader who may not read the dataset is refused with why, a gone table is named, and a view no longer shared says so', async ({
+test('a view shared by its link opens for another reader as it was saved and is listed for its owner elsewhere; a reader who may not read the dataset is refused with why, a gone table is named, and a view no longer shared says so @journey-share', async ({
 	consoleGuard,
 	page,
 	context,

@@ -288,7 +288,7 @@ for (const { kind, noun } of [
 	{ kind: 'audio', noun: 'recording' },
 	{ kind: 'video', noun: 'video' },
 ] as const) {
-	test(`a ${noun} plays from the design system's transport: play, the keys, speed, mute, and its waveform and segments on the time strip`, async ({
+	test(`a ${noun} plays from the design system's transport: play, the keys, speed, mute, and its waveform and segments on the time strip @journey-play`, async ({
 		page,
 		context,
 	}) => {

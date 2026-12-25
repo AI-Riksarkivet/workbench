@@ -85,7 +85,7 @@ test('a film is drawn and stepped before its clock element has read its media, a
 	await leave(page);
 });
 
-test('a video is decoded and drawn by the app under its content security policy, with a clean console, and plays, also after seeking again and again where it already is', async ({
+test('a video is decoded and drawn by the app under its content security policy, with a clean console, and plays, also after seeking again and again where it already is @journey-play', async ({
 	page,
 	context,
 }) => {

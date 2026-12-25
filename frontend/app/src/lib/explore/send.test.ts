@@ -59,7 +59,7 @@ describe('whether a project’s classes can mark the items', () => {
 
 	it('says why texts cannot be sent to a project of boxes', () => {
 		expect(cannotMark(boxes, 'none')).toBe(
-			'None of this project’s classes can mark a text: they are marked as Rectangle or Polygon. Choose another project, or create one.',
+			'its classes are marked as Rectangle or Polygon, which cannot mark a text',
 		);
 	});
 

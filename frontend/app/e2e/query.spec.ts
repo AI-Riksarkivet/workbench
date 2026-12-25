@@ -31,7 +31,7 @@ async function run(page: Page, sql: string): Promise<void> {
 	await editor(page).press('Control+Enter');
 }
 
-test('the panel opens on a query made of the dataset’s own tables, which Ctrl+Enter runs; its rows are typed, counted, downloaded and listed as a read, and it is in no address', async ({
+test('the panel opens on a query made of the dataset’s own tables, which Ctrl+Enter runs; its rows are typed, counted, downloaded and listed as a read, and it is in no address @journey-query', async ({
 	page,
 	context,
 }) => {
@@ -75,7 +75,7 @@ test('the panel opens on a query made of the dataset’s own tables, which Ctrl+
 	await expect(shown(page, 'Load times')).toHaveText(/^\d+ loads$/);
 });
 
-test('a cut answer names its bound and is turned a page at a time by the keyboard, whose button keeps the focus; a page of rows that are other ones is refused and the one shown stays', async ({
+test('a cut answer names its bound and is turned a page at a time by the keyboard, whose button keeps the focus; a page of rows that are other ones is refused and the one shown stays @journey-query', async ({
 	page,
 	context,
 	consoleGuard,
@@ -103,7 +103,7 @@ test('a cut answer names its bound and is turned a page at a time by the keyboar
 	await expect(shown(page, 'Query')).toHaveText('101–200 of 10,000 rows');
 });
 
-test('a refused query says why while it is put right, shows the place in its text and selects it in the editor; another put in its place takes the refusal with it, and one refused under another says whose it is', async ({
+test('a refused query says why while it is put right, shows the place in its text and selects it in the editor; another put in its place takes the refusal with it, and one refused under another says whose it is @journey-query', async ({
 	page,
 	context,
 	consoleGuard,

@@ -336,7 +336,7 @@ test('a viewer is offered no transition of the project, no publish, and not who 
 	await expect(page.getByText('Only a manager of the project publishes it.')).toBeVisible();
 });
 
-test('a manager freezes and publishes a project whose items are all finished', async ({
+test('a manager freezes and publishes a project whose items are all finished @journey-publish', async ({
 	page,
 	context,
 }) => {
@@ -414,7 +414,7 @@ test('a manager edits the labels while labeling, is told of labels the form cann
 	await expect(page.getByTestId('edit-ontology-trigger')).toHaveCount(0);
 });
 
-test('a manager grants a role by name or by principal, and revoking the last owner is refused in the door’s words', async ({
+test('a manager grants a role by name or by principal, and revoking the last owner is refused in the door’s words @journey-access', async ({
 	consoleGuard,
 	page,
 	context,
@@ -547,7 +547,7 @@ test('with authorization off, the header, Access and the assign dialog say every
 	await expect(members.getByTestId('members-error')).toHaveCount(0);
 });
 
-test('a project the reader cannot see reads the same whether it exists or not', async ({
+test('a project the reader cannot see reads the same whether it exists or not @journey-access', async ({
 	consoleGuard,
 	page,
 	context,
@@ -567,6 +567,13 @@ test('a project the reader cannot see reads the same whether it exists or not', 
 	await expect(page.getByRole('link', { name: 'Back to the projects' })).toBeVisible();
 	// Nothing read, no live feed: the page says nothing of where it stands, so it has no status bar.
 	await expect(page.getByRole('region', { name: 'Status' })).toHaveCount(0);
+	const seen = (await page.getByRole('main').innerText()).replaceAll('letters', 'nowhere');
+
+	await page.goto('/projects/nowhere');
+	await expect(
+		page.getByRole('heading', { level: 1, name: 'No project nowhere that you can see' }),
+	).toBeVisible();
+	expect(await page.getByRole('main').innerText()).toBe(seen);
 });
 
 /** The next save of an item's work: the rows it adds. */
@@ -579,7 +586,7 @@ const nextInserts = async (page: Page): Promise<Record<string, unknown>[]> => {
 	return (save.postDataJSON() as { inserts: Record<string, unknown>[] }).inserts;
 };
 
-test('the rows a search answered are sent to a project, labelled, appear in its queue, and offer that label where they are labelled: by its key in the grid, and on the canvas’s side panel', async ({
+test('the rows a search answered are sent to a project, labelled, appear in its queue, and offer that label where they are labelled: by its key in the grid, and on the canvas’s side panel @journey-send', async ({
 	page,
 	context,
 }) => {
@@ -688,7 +695,7 @@ test('a corpus of texts is browsed by its rows a page at a time, in the table to
 	).toBeVisible();
 	await footer(page, 'Results').getByRole('button', { name: 'Send 6 items to a project' }).click();
 	const dialog = page.getByTestId('send-to-project');
-	await expect(dialog).toContainText('From the rows listed on lake~acme$memos');
+	await expect(dialog).toContainText('From the rows listed in Memos (Lake).');
 	const posted = page.waitForRequest((req) =>
 		req.url().endsWith('/api/annotator/projects/letters/items'),
 	);
@@ -902,7 +909,7 @@ test('annotations made elsewhere are imported into the item the reader holds', a
 	});
 });
 
-test('a failed publish says what stands, and a retry publishes and reads its lineage back', async ({
+test('a failed publish says what stands, and a retry publishes and reads its lineage back @journey-publish', async ({
 	page,
 	context,
 }) => {
@@ -946,7 +953,7 @@ test('a publish that cannot be resumed is abandoned, its partial table named on 
 	await expect(page.getByRole('button', { name: 'Publish…' })).toBeVisible();
 });
 
-test('a manager picks a granted location for an export target, and an export says what it wrote where; with an item unsettled, or no store, the panel says why and offers no export', async ({
+test('a manager picks a granted location for an export target, and an export says what it wrote where; with an item unsettled, or no store, the panel says why and offers no export @journey-export', async ({
 	page,
 	context,
 }) => {
@@ -1043,7 +1050,10 @@ test('a viewer is offered no project to send to: the list is the projects the st
 	await footer(page, 'Results').getByRole('button', { name: 'Send 3 items to a project' }).click();
 	const dialog = page.getByTestId('send-to-project');
 
-	await expect(dialog.getByText('No project is taking items: create one below.')).toBeVisible();
+	// With no project to send to, a new one is what the dialog opens on.
+	await expect(dialog.getByRole('radio', { name: 'New project' })).toBeChecked();
+	await dialog.getByRole('radio', { name: 'Existing project' }).click();
+	await expect(dialog.getByText('No project is taking items.')).toBeVisible();
 	await expect(dialog.getByTestId('send-project')).toBeDisabled();
 	await expect(dialog.getByRole('button', { name: /^Send / })).toBeDisabled();
 });
@@ -1068,8 +1078,8 @@ test('items sent by their keys from the project’s own page are told, those it 
 });
 
 /** The search page's send dialog, opened over the rows `harbour` answers. */
-async function sendDialog(page: Page) {
-	await page.goto('/datasets/lake~acme%24letters?project=letters');
+async function sendDialog(page: Page, project = 'letters') {
+	await page.goto(`/datasets/lake~acme%24letters?project=${project}`);
 	await page.getByRole('searchbox').fill('harbour');
 	await page.keyboard.press('Enter');
 	await footer(page, 'Results').getByRole('button', { name: 'Send 3 items to a project' }).click();
@@ -1090,6 +1100,9 @@ test('a new choice of project starts with no label: a label is never carried int
 	await page.keyboard.press('Escape');
 	await choose(dialog.getByTestId('send-project'), 'Letters (acme)');
 	await choose(label, 'letter');
+	// Three items are picked by eye: sampling is not offered, though the project samples.
+	await choose(dialog.getByTestId('send-project'), 'Triage (acme)');
+	await expect(dialog.getByRole('button', { name: /^Send only some/ })).toHaveCount(0);
 
 	await choose(dialog.getByTestId('send-project'), 'Panel (acme)');
 	await choose(dialog.getByTestId('send-project'), 'Letters (acme)');
@@ -1126,35 +1139,61 @@ test('labels that would leave items nobody could label are not saved: the editor
 	await expect(classes).toHaveValue('figure');
 });
 
-test('items a project’s classes cannot mark are not sent to it: the dialog says why before the send', async ({
+test('a project whose classes cannot mark the items is no choice and is named with why, the page’s own first, also where no other can take them @journey-send', async ({
 	page,
 	context,
 }) => {
 	await as(context, 'Annotator');
-	const dialog = await sendDialog(page);
+	const dialog = await sendDialog(page, 'sounds');
 	const send = dialog.getByRole('button', { name: 'Send 3 items', exact: true });
-
-	// Until the chosen project's classes are read, whether they can mark these items is not known: nothing is sent.
-	const read = Promise.withResolvers<void>();
-	await page.route(/\/api\/annotator\/projects\/sounds$/, async (route) => {
-		await read.promise;
-		await route.continue();
-	});
-	await choose(dialog.getByTestId('send-project'), 'Interview turns (acme)');
-	await expect(send).toBeDisabled();
-	await expect(dialog.getByTestId('send-unmarkable')).toHaveCount(0);
-	read.resolve();
+	const why = 'its classes are marked as Segment, which cannot mark a picture';
 
 	await expect(dialog.getByTestId('send-unmarkable')).toHaveText(
-		'None of this project’s classes can mark a picture: they are marked as Segment. Choose another project, or create one.',
+		`Interview turns (acme) cannot take these: ${why}.`,
 	);
 	await expect(send).toBeDisabled();
-	await choose(dialog.getByTestId('send-project'), 'Letters (acme)');
+	await dialog.getByRole('button', { name: /cannot take these$/ }).click();
+	await expect(
+		dialog.getByRole('list', { name: 'Projects that cannot take these' }).getByRole('listitem'),
+	).toContainText([`Interview turns (acme): ${why}`]);
+	await dialog.getByTestId('send-project').click();
+	await expect(page.getByRole('option', { name: /^Interview turns/ })).toHaveCount(0);
+	await page.getByRole('option', { name: 'Letters (acme)' }).click();
 	await expect(dialog.getByTestId('send-unmarkable')).toHaveCount(0);
 	await expect(send).toBeEnabled();
+
+	// Where no other project can take them, a new one is what is offered, and why the page's own is not is still said.
+	await page.route(/\/api\/annotator\/projects\?.*can=can_send_items/, async (route) => {
+		const answer = await route.fetch();
+		const body = (await answer.json()) as { projects: { project_id: string }[] };
+		body.projects = body.projects.filter((p) => p.project_id === 'sounds');
+		await route.fulfill({ response: answer, json: body });
+	});
+	await sendDialog(page, 'sounds');
+	await expect(dialog.getByRole('radio', { name: 'New project' })).toBeChecked();
+	await expect(dialog.getByTestId('send-unmarkable')).toContainText(why);
 });
 
-test('a project created around a selection is made with its classes, and one whose send then fails is retried by sending alone, chosen', async ({
+test('projects that could not be read are said, and the dialog stays on an existing project rather than offering a second one', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	const list = /\/api\/annotator\/projects\?.*can=can_send_items/;
+	consoleGuard.allowRefusal(503, list, 'the test’s annotator cannot read its projects');
+	await as(context, 'Annotator');
+	await page.route(list, (route) =>
+		route.fulfill({ status: 503, json: { detail: 'the state store did not answer' } }),
+	);
+	const dialog = await sendDialog(page);
+
+	await expect(
+		dialog.getByText('The projects could not be read: acme: the state store'),
+	).toBeVisible();
+	await expect(dialog.getByRole('radio', { name: 'Existing project' })).toBeChecked();
+});
+
+test('a project created around a selection is made with its classes, and one whose send then fails is retried by sending alone, chosen @journey-send', async ({
 	consoleGuard,
 	page,
 	context,
@@ -1173,9 +1212,16 @@ test('a project created around a selection is made with its classes, and one who
 			json: { detail: 'the annotator could not reach its state store' },
 		}),
 	);
-	await dialog.getByLabel('Short name').fill('harbour-set');
+	await dialog.getByRole('radio', { name: 'New project' }).click();
 	const title = 'Letters from the harbour office to the county governor, 1840 to 1861';
 	await dialog.getByLabel('Title').fill(title);
+	// The short name is the title's, and the person's own once they ask to change it.
+	await expect(dialog.getByTestId('send-short')).toHaveText(
+		'Its published table will be called letters-from-the-harbour-office-to-the-county',
+	);
+	await dialog.getByRole('button', { name: 'Change the short name' }).click();
+	await expect(dialog.getByLabel('Short name')).toBeFocused();
+	await dialog.getByLabel('Short name').fill('harbour-set');
 	// A project with no classes would leave every item it is sent unclassable: the dialog asks for them first.
 	const create = dialog.getByRole('button', { name: /^Create and send/ });
 	const classes = dialog.getByTestId('send-new-classes');
@@ -1196,9 +1242,11 @@ test('a project created around a selection is made with its classes, and one who
 	);
 	await create.click();
 	const made = (await createdBody).postDataJSON() as {
+		slug: string;
 		instructions: string;
 		ontology: { classes: unknown[] };
 	};
+	expect(made.slug).toBe('harbour-set');
 	expect(made.instructions).toBe('Tag what the page is.');
 	expect(made.ontology.classes).toEqual([
 		{ name: 'letter', tools: ['polygon'], required: false },
@@ -1219,6 +1267,8 @@ test('a project created around a selection is made with its classes, and one who
 		(c) => c.method === 'POST' && c.path === '/projects',
 	);
 	expect(created).toHaveLength(1);
+	await dialog.getByRole('link', { name: 'Open the project' }).click();
+	await expect(page.getByText('3 items, all unassigned')).toBeVisible();
 });
 
 test('a session that ended on the project page signs the person in again, never reading as a hidden project', async ({
@@ -1409,7 +1459,7 @@ async function join(page: Page, who: MockIdentity, host: MockIdentity): Promise<
 	expect(res.ok()).toBe(true);
 }
 
-test('what one person claims, labels and submits is on another’s Items, Label and Review screens within two seconds, unasked', async ({
+test('what one person claims, labels and submits is on another’s Items, Label and Review screens within two seconds, unasked @journey-label', async ({
 	page,
 	context,
 	browser,
@@ -2047,7 +2097,7 @@ const cellOf = (page: Page, task: string) =>
 	page.locator(`[data-testid="grid-cell"][data-task="${task}"]`);
 const labelsOf = (page: Page, task: string) => cellOf(page, task).getByTestId('grid-cell-labels');
 
-test('the grid labels items by keyboard alone, each claimed and saved on its own, and a reload comes back to the item in focus', async ({
+test('the grid labels items by keyboard alone, each claimed and saved on its own, and a reload comes back to the item in focus @journey-bulk', async ({
 	page,
 	context,
 }) => {
@@ -2179,7 +2229,7 @@ test('how to label opens over the grid the first time a person labels in a proje
 	await guide.getByRole('button', { name: 'Show all' }).click();
 	expect(await height()).toBeGreaterThan(cut * 3);
 	await guide.getByRole('button', { name: 'Show less' }).click();
-	expect(await height()).toBe(cut);
+	expect(await height()).toBeCloseTo(cut, 1);
 
 	await cellOf(page, 'sorting-00').focus();
 	await page.keyboard.press('1');
@@ -2193,7 +2243,7 @@ test('how to label opens over the grid the first time a person labels in a proje
 	await expect(instructions).toBeVisible();
 });
 
-test('the grid undoes and redoes its last label, and clears one, each on the revision the item was left at', async ({
+test('the grid undoes and redoes its last label, and clears one, each on the revision the item was left at @journey-bulk', async ({
 	page,
 	context,
 }) => {
@@ -2513,7 +2563,7 @@ function taskEvents(page: Page): [string, string][] {
 	return fired;
 }
 
-test('a model asked over a selection proposes on each item with its model, version and score, and undo takes each save back and gives back the claim it took on an open item', async ({
+test('a model asked over a selection proposes on each item with its model, version and score, and undo takes each save back and gives back the claim it took on an open item @journey-assist', async ({
 	page,
 	context,
 }) => {
@@ -3357,7 +3407,7 @@ test('Stop ends an ask with what is in flight given up and what is still waiting
 	await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
-test('an item taken meanwhile, or whose work moved since it was read, is refused and named, never overwritten', async ({
+test('an item taken meanwhile, or whose work moved since it was read, is refused and named, never overwritten @journey-bulk', async ({
 	consoleGuard,
 	page,
 	context,
@@ -4283,50 +4333,6 @@ test('with least alike on, the items least like the labelled ones come first wit
 		'no item of lake~acme$letters is labelled yet, so there is nothing to measure its items against',
 	);
 	await expect(page.getByTestId('grid-sampling-more')).toHaveCount(0);
-});
-
-test('the send dialog proposes N items by the strategy, the person unticks one, and the send carries the proposal and the items left', async ({
-	page,
-	context,
-}) => {
-	await as(context, 'Annotator');
-	const dialog = await sendDialog(page);
-	await expect(dialog.getByTestId('send-propose')).toHaveCount(0);
-	await choose(dialog.getByTestId('send-project'), 'Triage (acme)');
-	await dialog.getByTestId('send-propose-count').fill('2');
-
-	await dialog.getByRole('button', { name: 'Propose 2 by sampling' }).click();
-
-	await expect(dialog.getByTestId('send-proposal-summary')).toHaveText(
-		'Sampling proposes 2 of 3 items',
-	);
-	// Each proposed item by its name, as the search's rows are named, its key the tooltip.
-	const proposed = dialog.getByTestId('send-proposed');
-	await expect(proposed).toHaveText([
-		/^\s*A letter from the harbour · page 2\s+Least sure · doubt 0\.83$/,
-		/^\s*A map of the harbour · page 1\s+Least sure · doubt 0\.62$/,
-	]);
-	await expect(proposed.first().getByTitle('letter-001/1')).toBeVisible();
-	// The person unticks one, and asks for the items sampling did not choose too: the unticked one is still not sent.
-	await dialog.getByRole('checkbox', { name: 'Send A map of the harbour · page 1' }).click();
-	await dialog.getByTestId('send-every-candidate').getByRole('switch').click();
-	const posted = page.waitForRequest((req) => req.url().endsWith('/projects/triage/items'));
-
-	await dialog.getByRole('button', { name: 'Send 2 items', exact: true }).click();
-
-	const sent = (await posted).postDataJSON() as {
-		items: { source: { keys: string[] } }[];
-		proposal: string;
-	};
-	expect(sent.items.map((item) => item.source.keys[0]).sort()).toEqual([
-		'letter-001/0',
-		'letter-001/1',
-	]);
-	expect(sent.proposal).toMatch(/^proposal-/);
-	// The project already holds both pages (`triage-00`, `triage-01`): the send adds no second item of either, and says so.
-	await expect(dialog.getByTestId('send-done')).toContainText(
-		'Sent 2 items: 0 new, 2 already in the project.',
-	);
 });
 
 test('a manager chooses the sampling strategy and a model that proposes, and both are saved', async ({

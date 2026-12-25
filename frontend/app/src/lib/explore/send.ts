@@ -73,8 +73,9 @@ const ONE_OF: Record<MediaKind, string> = {
 	text: 'a text',
 };
 
-/** Why items of this media cannot be labelled with a project's `classes`, or null when one of them can mark such an
- *  item: the annotator's own rule (`annotator.projects.ontology.unmarkable`), said before a send is made. */
+/** Why items of this media cannot be labelled with a project's `classes`, as it reads after the project's name, or null
+ *  when one of them can mark such an item: the annotator's own rule (`annotator.projects.ontology.unmarkable`), said
+ *  before a send is made. */
 export function cannotMark(
 	classes: readonly { tools: readonly string[] }[],
 	media: SendSource['mediaKind'],
@@ -86,7 +87,7 @@ export function cannotMark(
 	)
 		return null;
 	const marked = [...new Set(classes.flatMap((c) => c.tools))].map(shapeTypeLabel);
-	return `None of this project’s classes can mark ${ONE_OF[kind]}: they are marked as ${new Intl.ListFormat('en', { type: 'disjunction' }).format(marked)}. Choose another project, or create one.`;
+	return `its classes are marked as ${new Intl.ListFormat('en', { type: 'disjunction' }).format(marked)}, which cannot mark ${ONE_OF[kind]}`;
 }
 
 /** The key path of each row, joined as every key the explorer builds is (`DatasetView.keyPath`, each part

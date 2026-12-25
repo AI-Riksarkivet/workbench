@@ -24,7 +24,7 @@ async function searchFor(page: Page, q: string): Promise<void> {
 	await page.getByRole('button', { name: 'Search', exact: true }).click();
 }
 
-test('before a search the dataset’s documents are browsed, and one opens in the player', async ({
+test('before a search the dataset’s documents are browsed, and one opens in the player @journey-open', async ({
 	page,
 	context,
 }) => {
@@ -612,7 +612,7 @@ test('a topic link opens the page filtered to it, and the keyboard reaches the s
 	await expect(page.getByRole('searchbox', { name: /this dataset/ })).toBeFocused();
 });
 
-test('a failed search, a refused one, a dataset with nothing and a missing dataset each say so, and only the failed one offers to try again', async ({
+test('a failed search, a refused one, a dataset with nothing and a missing dataset each say so, and only the failed one offers to try again @journey-search', async ({
 	consoleGuard,
 	page,
 	context,

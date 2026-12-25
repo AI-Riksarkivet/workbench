@@ -297,7 +297,7 @@ for (const issuer of ['keycloak', 'dex', 'dex-sessions'] as const) {
 		});
 
 		if (issuer !== 'dex')
-			test('a reload signs the person in again from the issuer session, without a form, at the same address, and stores no token', async ({
+			test('a reload signs the person in again from the issuer session, without a form, at the same address, and stores no token @journey-sign-in', async ({
 				page,
 				context,
 			}) => {
@@ -511,7 +511,7 @@ async function tabAt(issuer: Issuer, context: BrowserContext): Promise<Page> {
 }
 
 for (const issuer of ['keycloak', 'dex'] as const)
-	test(`at a ${issuer} provider, a tab still signed in when another signs out drops its tokens and asks the person by the prompt, going nowhere on its own`, async ({
+	test(`at a ${issuer} provider, a tab still signed in when another signs out drops its tokens and asks the person by the prompt, going nowhere on its own @journey-sign-in`, async ({
 		consoleGuard,
 		page,
 		context,

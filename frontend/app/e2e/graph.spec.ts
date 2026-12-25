@@ -812,7 +812,7 @@ test('the rows of what an entity relates to are listed from its detail, lit in t
 	await expect(shown(page, 'Results')).toHaveText('4 rows of the graph selection');
 	await footer(page, 'Results').getByRole('button', { name: 'Send 4 items to a project' }).click();
 	const send = page.getByTestId('send-to-project');
-	await expect(send).toContainText('From the graph selection');
+	await expect(send).toContainText('From the graph selection in Letters');
 	await page.keyboard.press('Escape');
 	await expect(send).toBeHidden();
 
