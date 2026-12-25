@@ -212,6 +212,11 @@ export async function grantsOf(page: Page, who: MockIdentity): Promise<string[]>
 	return (await res.json()) as string[];
 }
 
+/** Wait until the page has risen into its place, which it does once a document (`app-shell.svelte`'s `contentEnter`): a
+ *  place read off the page before that is a few pixels from where the same thing then stands. */
+export const entered = (page: Page): Promise<void> =>
+	expect(page.locator('.content-enter')).toHaveCSS('transform', 'none');
+
 /** Resolve once the page has run `n` more animation frames: what a pointer move or an answer leads to in the next
  *  frame (a hover's pick, a render of state the answer set) has happened by then. */
 export async function animationFrames(page: Page, n: number): Promise<void> {

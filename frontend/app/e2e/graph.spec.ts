@@ -2,7 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { graphDrawn } from './graph-drawn';
 import { footer, shown, toolbar } from './panel';
 import { EDGE } from './ports';
-import { animationFrames, expect, person, signIn, test } from './session';
+import { animationFrames, entered, expect, person, signIn, test } from './session';
 import type { MockIdentity } from './mock-oidc';
 
 // The steps a reader takes on a graph drawn, on Chromium's software adapter: a node expanded in place, the graph narrowed
@@ -15,6 +15,7 @@ const active = (page: Page) => nodes(page).getByRole('option');
 async function open(page: Page, query: string, nodes = 6): Promise<void> {
 	await page.goto(`/datasets/lake~acme%24letters?${query}`);
 	await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-ready', 'true');
+	await entered(page);
 	await rests(page, nodes);
 }
 
@@ -709,7 +710,8 @@ test('a graph of many relationships draws an arrow only where an entity is point
 	await page.goto('/datasets/lake~acme%24letters?max=graph');
 	await expect(shown(page, 'Graph')).toHaveText('80 entities and 96 relationships');
 	await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-ready', 'true');
-	await expect.poll(async () => (await graphDrawn(page))?.nodes).toBe(80);
+	await entered(page);
+	await rests(page, 80);
 	expect(await graphDrawn(page)).toMatchObject({ lit: 0, arrows: 0, relations: [] });
 
 	// The first harbour holds nine, and three have sailed to it.
