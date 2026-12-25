@@ -518,6 +518,11 @@
 				hovered: hovered ? [camera.left(hovered.x), camera.top(hovered.y)] : null,
 				near: (near?.marks ?? []).map((mark) => [camera.left(mark.x), camera.top(mark.y)]),
 				spokes,
+				get still() {
+					const place = gpuCanvas?.parentElement;
+					const filled = place?.clientWidth === width && place.clientHeight === height;
+					return filled && surface?.idle === true && !camera.easing;
+				},
 			};
 		}
 	}
@@ -698,6 +703,8 @@
 		/** Where the listed neighbours' rings are, nearest first, and how many spokes join them to their item. */
 		near: [number, number][];
 		spokes: number;
+		/** Whether nothing is on its way as it is asked: the camera, a frame, or the canvas to the size of its place. */
+		readonly still: boolean;
 	};
 	/** A quad drawn, with where it is drawn and the centre of the cell whose points it stands for (both data units). */
 	type DrawnPicture = DrawnThumb & {

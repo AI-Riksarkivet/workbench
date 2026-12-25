@@ -21,6 +21,7 @@ import { storeReading } from './readings';
 import {
 	animationFrames,
 	callsOf,
+	entered,
 	expect,
 	person,
 	signIn,
@@ -71,6 +72,7 @@ test('the atlas draws its points under the CSP, revalidates its manifest by ETag
 		.toEqual([1]);
 
 	// Each point is drawn where its row says it is: the stand-in's first three, one of each cluster, clear of the rest.
+	await atlasAtRest(page);
 	const { camera } = (await atlasStats(page))!;
 	const at = (await canvas.boundingBox())!;
 	const colouredAt = async (x: number, y: number): Promise<boolean> => {
@@ -211,6 +213,7 @@ test('the performance readout is on the atlas only with perf=1, and counts the f
 		.poll(async () => Number(await readout.getAttribute('data-frames')))
 		.toBeGreaterThan(0);
 	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	await atlasAtRest(page);
 	const before = Number(await readout.getAttribute('data-frames'));
 	const box = (await canvas.boundingBox())!;
 	await page.keyboard.down('Shift');
@@ -277,6 +280,7 @@ test('the atlas draws in the space between its toolbar and its footer, and the p
 		})
 		.toBeGreaterThan(100);
 
+	await atlasAtRest(page);
 	const map = (await canvas.boundingBox())!;
 	const top = (await tools(page, 'Atlas').boundingBox())!;
 	const bottom = (await footer(page, 'Atlas').boundingBox())!;
@@ -567,6 +571,7 @@ test('the graph draws its entities under the CSP, and a node’s panel leads to 
 			return g !== null && d !== null && g.y + g.height <= d.y + 1;
 		})
 		.toBe(true);
+	await entered(page);
 	const graph = (await canvas.boundingBox())!;
 	const nodes = {
 		x: graph.x,
@@ -609,6 +614,7 @@ test('a maximized graph stays maximized when an entity is picked, beside its det
 				'coloured pixels in the middle of the maximized graph canvas, beside the picked entity',
 		})
 		.toBeGreaterThan(100);
+	await entered(page);
 	const graph = (await canvas.boundingBox())!;
 	const detail = page.getByRole('complementary', { name: 'The harbour master' });
 	expect(graph.x + graph.width).toBeLessThanOrEqual((await detail.boundingBox())!.x + 1);
@@ -738,6 +744,7 @@ test('another dataset’s atlas draws that dataset’s points, read for it', asy
 	// Their places are metres of a national grid. A point is found where it lies, and opens its item.
 	const canvas = page.locator('canvas').first();
 	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	await atlasAtRest(page);
 	const box = (await canvas.boundingBox())!;
 	const { camera } = (await atlasStats(page))!;
 	await page.mouse.click(
@@ -796,6 +803,7 @@ test('the atlas fetches only the chunks in view, a few bytes at a time, gives up
 	await expect.poll(() => asked).toEqual(['0']);
 
 	// Zoomed in on the far group: the near group's chunk, still on its way, is given up, and the far one fetched.
+	await atlasAtRest(page);
 	const box = (await canvas.boundingBox())!;
 	const across = (0.9 * (box.width - 40)) / 83;
 	await page.mouse.move(box.x + box.width / 2 + 40 * across, box.y + box.height / 2);
@@ -843,6 +851,7 @@ test('a space past what the page reads whole draws its sample at once, marked wi
 			.map((c) => new URLSearchParams(c.query ?? '').get('start'));
 	expect(await chunkStarts()).toEqual(['0']);
 
+	await atlasAtRest(page);
 	const box = (await canvas.boundingBox())!;
 	const across = (0.9 * (box.width - 40)) / 83;
 	const fitted = (await atlasStats(page))!.camera.scale;
@@ -917,12 +926,20 @@ type AtlasStats = {
 	/** Where the listed neighbours are ringed, nearest first, and how many spokes join them to their item. */
 	near: [number, number][];
 	spokes: number;
+	/** Whether nothing is on its way: the camera, a frame, or the canvas to the size of its place. */
+	still: boolean;
 };
 /** How many times a canvas's view came to rest and its rest's work was done (`#lib/gpu/core/test-hooks.ts`). */
 const rests = (page: Page): Promise<number> =>
 	page.evaluate(() => (window as unknown as { __workbenchRests: () => number }).__workbenchRests());
 const atlasStats = (page: Page): Promise<AtlasStats | undefined> =>
 	page.evaluate(() => (window as unknown as { __atlasStats?: AtlasStats }).__atlasStats);
+/** Resolve once the page and the atlas stand still: its first frame may be drawn before its panel has its height, and the
+ *  camera then eases to the fit of the height it gets, under a place read meanwhile. */
+async function atlasAtRest(page: Page): Promise<void> {
+	await entered(page);
+	await expect.poll(async () => (await atlasStats(page))?.still).toBe(true);
+}
 
 test('the atlas’s pictures switch draws the points in view as their frames, says so in the address, and a frame that fails leaves its point a dot', async ({
 	consoleGuard,
@@ -972,6 +989,7 @@ test('the atlas’s pictures switch draws the points in view as their frames, sa
 
 	// The two groups lie at x = -40 and 40, the fit spanning 83 units across the width the overlays leave free:
 	// zoomed in on the first, the second is far out of view.
+	await atlasAtRest(page);
 	const box = (await canvas.boundingBox())!;
 	const across = (0.9 * (box.width - 40)) / 83;
 	const group = { x: box.x + box.width / 2 - 40 * across, y: box.y + box.height / 2 };
@@ -1233,6 +1251,7 @@ test('a picture reads its points’ state, and a lasso, a pick and hiding act on
 
 	// A click on a picture picks its point, as a click on a dot does: the ring marks chunk 2 at (-39.5, -1.5).
 	await page.mouse.click(inB.x, inB.y);
+	await atlasAtRest(page);
 	const map = (await canvas.boundingBox())!;
 	const chunk2 = onScreen(camera, -39.5, -1.5);
 	await expect
@@ -1280,6 +1299,7 @@ test('the atlas writes each cluster’s name on its region, draws the density wh
 	// Inside one group its name has gone; the fit brings every name back.
 	const zoom = page.getByRole('region', { name: 'Atlas' }).getByRole('toolbar', { name: 'Zoom' });
 	const canvas = page.getByTestId('atlas-canvas');
+	await atlasAtRest(page);
 	const box = (await canvas.boundingBox())!;
 	const { camera } = (await atlasStats(page))!;
 	await page.mouse.move(
@@ -1417,6 +1437,7 @@ test('a point that cannot be opened, and a selection whose rows cannot be read, 
 	const again = map.getByRole('button', { name: 'Try again' });
 
 	// The stand-in's eleventh point, alone at the right.
+	await atlasAtRest(page);
 	const { camera } = (await atlasStats(page))!;
 	const box = (await canvas.boundingBox())!;
 	await page.mouse.click(
@@ -1505,6 +1526,7 @@ test('the atlas of a plain table writes no name behind its legend, and a point�
 	await expect(canvas).toHaveAttribute('data-ready', 'true');
 	const names = async () => (await atlasStats(page))?.names;
 	await expect.poll(names).toContain('Uppsala');
+	await atlasAtRest(page);
 	const map = (await canvas.boundingBox())!;
 	/** Drag the map until the row of Uppsala, alone in its place, is drawn at (x, y) on the page. */
 	const bring = async (x: number, y: number): Promise<void> => {
@@ -1626,6 +1648,7 @@ test('pointing at an entity lights its neighbours and dims the rest, and a selec
 	const canvas = page.getByTestId('graph-canvas');
 	await expect(canvas).toHaveAttribute('data-ready', 'true');
 	await expect.poll(async () => (await graphDrawn(page))?.nodes).toBe(6);
+	await entered(page);
 	const box = (await canvas.boundingBox())!;
 	// The fleet, the fourth entity, relates to the harbour alone.
 	const [x, y] = (await graphDrawn(page))!.places[3]!;
