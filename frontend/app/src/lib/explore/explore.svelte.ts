@@ -171,7 +171,7 @@ class Explore {
 	}
 
 	/**
-	 * Open the row a link names by its key values (`keys`, in the descriptor's key-field order) and, for a
+	 * Open the row a link names by its key (`keys`, a value for each of the view's `keyFields`) and, for a
 	 * recording, the moment `t` it was opened at. While the link's search is still answering, the row waits
 	 * for it, so the player shows the hit the sender saw; otherwise it opens now, built from its key.
 	 */

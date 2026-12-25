@@ -244,6 +244,16 @@ test('what was run is listed after a reload with how it ended, and is run again 
 	await openAlone(page);
 	await run(page, NONE);
 	await expect(shown(page, 'Query')).toHaveText('0 rows');
+	// One line written over another at once, as dictation does it, leaves no word's colour on the line, which the browser
+	// writes there about every second time.
+	const ink = (el: Element): string => getComputedStyle(el).color;
+	const inks = new Set<string>();
+	for (const table of ['chunks', 'documents', 'chunks', 'documents', 'chunks', 'documents']) {
+		await editor(page).press('End');
+		await editor(page).fill(`SELECT doc_id FROM ${table}`);
+		inks.add(await editor(page).locator('.cm-line').evaluate(ink));
+	}
+	expect([...inks]).toEqual([await editor(page).evaluate(ink)]);
 	const written = 'SELECT doc_id, n FROM chunks WHERE n > $most';
 	await editor(page).fill(written);
 	await panel(page).getByRole('textbox', { name: 'Value of $most' }).fill('2');

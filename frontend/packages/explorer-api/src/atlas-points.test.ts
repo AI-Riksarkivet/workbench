@@ -8,6 +8,7 @@
 import {
 	Dictionary,
 	Float16,
+	Float32,
 	Int32,
 	Int64,
 	Table,
@@ -15,6 +16,7 @@ import {
 	Utf8,
 	tableToIPC,
 	vectorFromArray,
+	type Vector,
 } from 'apache-arrow';
 import * as v from 'valibot';
 import { describe, expect, it } from 'vitest';
@@ -54,12 +56,18 @@ const VIEW = new DatasetView(
 /** The viewer's `encode_points` shape for three points, with `count` as given and the box they lie in. */
 function payload(
 	count: string,
-	{ docs = ['a', 'a', 'b'], collections = ['Letters', 'Letters', 'Maps'], first = 0n } = {},
+	{
+		docs = ['a', 'a', 'b'],
+		collections = ['Letters', 'Letters', 'Maps'],
+		first = 0n,
+		x = vectorFromArray([0.5, 1.5, -2], new Float16()) as Vector,
+		chunks = vectorFromArray([0, 1, 0], new Int32()) as Vector,
+	} = {},
 ): Uint8Array {
 	const table = new Table({
-		x: vectorFromArray([0.5, 1.5, -2], new Float16()),
+		x,
 		y: vectorFromArray([1, -1, 0.25], new Float16()),
-		chunk_id: vectorFromArray([0, 1, 0], new Int32()),
+		chunk_id: chunks,
 		rowid: vectorFromArray([first, first + 1n, first + 2n], new Int64()),
 		doc: vectorFromArray(docs, new Dictionary(new Utf8(), new Int32())),
 		cluster: vectorFromArray([0, 0, 1], new Int32()),
@@ -84,13 +92,16 @@ const chunk = (id: string) => ({
 	time: null,
 });
 
-/** `bytes` written into an assembly whose manifest lists one chunk of three points. */
-const decodeAtlasPoints = (bytes: Uint8Array, view: DatasetView, space: string) =>
-	new AtlasAssembly(
+/** The points of `bytes`, written into an assembly whose manifest lists one chunk of three. */
+const decodeAtlasPoints = (bytes: Uint8Array, view: DatasetView, space: string) => {
+	const assembly = new AtlasAssembly(
 		{ count: 3, chunks: [chunk('only')], box: null, whole: 3, detail: 0, version: null },
 		view,
 		space,
-	).add(chunk('only'), new ArrowStore().admit('atlas-chunk', 'only', 'only', bytes));
+	);
+	assembly.add(chunk('only'), new ArrowStore().admit('atlas-chunk', 'only', 'only', bytes));
+	return assembly.points();
+};
 
 describe('AtlasAssembly', () => {
 	it('writes each chunk at its place in the manifest whichever arrives first, one code a label across chunks', () => {
@@ -108,6 +119,8 @@ describe('AtlasAssembly', () => {
 			docs: ['c', 'c', 'a'],
 			collections: ['Maps', 'Maps', 'Letters'],
 			first: 3n,
+			// Metres, as the viewer sends what half a float cannot hold.
+			x: vectorFromArray([674000.5, 674001.25, -2], new Float32()),
 		});
 		assembly.add(chunk('second'), store.admit('atlas-chunk', 'second', 'second', second));
 		const half = assembly.points();
@@ -115,7 +128,7 @@ describe('AtlasAssembly', () => {
 		assembly.add(chunk('first'), store.admit('atlas-chunk', 'first', 'first', payload('3')));
 		const points = assembly.points();
 		expect(points.rowid).toEqual([0, 1, 2, 3, 4, 5]);
-		expect(Array.from(points.x)).toEqual([0.5, 1.5, -2, 0.5, 1.5, -2]);
+		expect(Array.from(points.x)).toEqual([0.5, 1.5, -2, 674000.5, 674001.25, -2]);
 		expect(Array.from(points.doc).map((code) => points.docs[code])).toEqual([
 			'a',
 			'a',
@@ -126,6 +139,12 @@ describe('AtlasAssembly', () => {
 		]);
 		expect(Array.from(points.channels.collection!.codes)).toEqual([1, 1, 0, 0, 0, 1]);
 		expect(points.channels.collection!.labels).toEqual(['Maps', 'Letters']);
+	});
+
+	it('names a point by the digits of a key no number holds, as its row is named', () => {
+		const chunks = vectorFromArray([0n, 9007199254740993n, 2n], new Int64());
+		const points = decodeAtlasPoints(payload('3', { chunks }), VIEW, 'umap');
+		expect(points.keys['chunk_id']).toEqual([0, '9007199254740993', 2]);
 	});
 
 	it('draws a sampled space’s sample first, holds the chunks that fill the view in its arena, and gives their room back', () => {

@@ -7,6 +7,7 @@ import type { AtlasSpace } from '@workbench/explorer-api';
 import type { SelectOption } from '@ui-kit/core/select';
 import type { FooterFields } from '#lib/dock/panel-footer.ts';
 import type { ThumbSource } from './atlas-thumbs.ts';
+import type { ColorBy } from './cross-filter.svelte.ts';
 
 /** How wide a map must be to hold its legend beside its points; a narrower one draws it behind the toolbar's Legend. */
 export const LEGEND_BESIDE_PX = 672;
@@ -19,8 +20,9 @@ export interface AtlasMapState {
 	drawing: boolean;
 	/** The dataset's projections, each offered once built. */
 	spaceTabs: readonly { value: AtlasSpace; label: string; disabled: boolean; title: string }[];
-	/** What the points can be coloured by. */
+	/** What the points can be coloured by, and what they are: nothing is offered where nothing tells them apart. */
 	colorOptions: readonly SelectOption[];
+	colouredBy: ColorBy;
 	/** What the points are drawn as when pictures are on, or why they cannot be. */
 	pictures: ThumbSource;
 	picturesOn: boolean;

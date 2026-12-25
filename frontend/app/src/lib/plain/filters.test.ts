@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ColumnView } from '#lib/api/datasets.api.ts';
-import { cellFilter, filterLabel, readFilters } from './filters.ts';
+import { cellFilter, filterLabel, readFilters, valueInput } from './filters.ts';
 
 const text: Pick<ColumnView, 'name' | 'kind' | 'operators'> = {
 	name: 'note',
@@ -82,6 +82,11 @@ describe('a filter from a cell', () => {
 	] as const)('asks for $name', ({ of, value, op, cut, filter }) => {
 		expect(cellFilter({ ...of, operators: [...of.operators] }, value, op, cut)).toEqual(filter);
 	});
+});
+
+it("a moment stored finer than a browser's field for one holds is changed as text", () => {
+	expect(valueInput('timestamp', '2026-01-02 03:04:05.123456').type).toBe('text');
+	expect(valueInput('timestamp', '2026-01-02 03:04:05.123').type).toBe('datetime-local');
 });
 
 describe('a filter in words', () => {

@@ -510,7 +510,7 @@ const DATASETS = {
 		},
 	},
 	// A second dataset with an atlas and a graph of its own, so moving between two datasets shows each
-	// page drawing the one it is on.
+	// page drawing the one it is on. Its atlas groups its points by nothing.
 	'lake~acme$maps': {
 		tables: {
 			documents: table('documents', 1, 2, ['doc_id', 'title', 'collection', 'mime']),
@@ -530,7 +530,7 @@ const DATASETS = {
 			identity: { doc_key: 'doc_id', key_fields: ['doc_id', 'chunk_id'] },
 			document: { table: 'documents', media_blob: 'media', mime: 'mime', thumbnail: 'thumb' },
 			display: { title: ['title'], body: 'text', metadata: [] },
-			atlas: [{ name: 'umap', x: 'x', y: 'y', cluster: 'topic', table: 'chunks' }],
+			atlas: [{ name: 'umap', x: 'x', y: 'y', cluster: null, table: 'chunks' }],
 			search: { row_table: 'chunks', fts: { table: 'chunks', column: 'text' } },
 			graph: MAPS_GRAPH,
 		},
@@ -760,6 +760,10 @@ const PLAIN_TYPES: Record<string, DataType> = {
 
 type PlainRow = (typeof PLAIN_ROWS)[number];
 
+/** The row whose image is a file its table only links to: a page of rows does not say its size, its own row and its link do. */
+const LINKED = 2;
+const imageSize = (rowid: number): number => (rowid === LINKED ? 2048 : 1024 + rowid);
+
 /** Rows of the plain table as the viewer answers them (`docs/design/data-path.md` §5): one Arrow stream, `page` in its
  *  metadata. A page reads no vector (`unread`); a row's detail reads every column. `score` names the column a search
  *  or a ranking adds. */
@@ -777,7 +781,7 @@ function plainAnswer(
 		note: r.cells.note,
 		tags: JSON.parse(String(r.cells.tags)) as string[],
 		embedding: detail ? [r.rowid, 0.5, 0.25, 0] : null,
-		image: { size: BigInt(1024 + r.rowid) },
+		image: { size: detail || r.rowid !== LINKED ? BigInt(imageSize(r.rowid)) : null },
 		site: r.cells.site,
 		src: r.cells.src,
 		dst: r.cells.dst,
@@ -792,6 +796,7 @@ function plainAnswer(
 		columns: PLAIN_COLUMNS,
 		max_offset: 100_000,
 		unread: detail ? [] : ['embedding'],
+		ranked_by: score,
 		...page,
 	};
 	return answerBytes(
@@ -820,7 +825,7 @@ function refusedFilter(params: URLSearchParams): string | null {
 	const wrong = askedFilters(params).find(
 		(f) => f.column === 'n' && f.value !== undefined && !/^-?\d+$/.test(f.value),
 	);
-	return wrong ? `column 'n' holds int64 values, and '${wrong.value}' is not one` : null;
+	return wrong ? `column 'n' holds whole numbers, and '${wrong.value}' is not one` : null;
 }
 
 /** Whether a row meets a filter; the plain table holds no null. */
@@ -1210,10 +1215,10 @@ const chunkRow = ({ doc, chunk_id }: Chunk, score?: number) => ({
 
 // ── the atlas ───────────────────────────────────────────────────────────────────────────────────
 
-type Point = Chunk & { cluster: number; x: number; y: number };
+type Point = Chunk & { cluster: number | null; x: number; y: number };
 
 /** The `umap` space's points: in `lake~acme$letters` sixty, every chunk first, then further passages, in
- *  three clusters; in `lake~acme$maps` twenty-four. */
+ *  three clusters; in `lake~acme$maps` twenty-four, in none. */
 const pointsOf = (dataset: string | null): Point[] =>
 	dataset === 'lake~acme$maps'
 		? MAP_POINTS
@@ -1276,12 +1281,13 @@ const CROWDED_POINTS: Point[] = Array.from({ length: 480 }, (_, i) => {
 	};
 });
 
+/** Placed in metres of a national grid, as a map's points are: past what half a float holds. */
 const MAP_POINTS: Point[] = Array.from({ length: 24 }, (_, i) => ({
 	doc: DOCS[2]!,
 	chunk_id: 200 + i,
-	cluster: i % 2,
-	x: Math.cos(i / 2) * (2 + (i % 3)),
-	y: Math.sin(i / 2) * (2 + (i % 3)),
+	cluster: null,
+	x: 674_000 + 1000 * Math.cos(i / 2) * (2 + (i % 3)),
+	y: 6_580_000 + 1000 * Math.sin(i / 2) * (2 + (i % 3)),
 }));
 
 const pointsEtag = (dataset: string): string => `"points-${dataset.replace('$', '-')}-umap-v6"`;
@@ -1393,20 +1399,20 @@ function pointsSample(dataset: string): Uint8Array {
 	);
 }
 
-/** The points as the viewer's `encode_points` writes a chunk of them: float16 `x`/`y`, the non-doc key fields, the
- *  stable `rowid` (`first` the first's, or each `sampled` position's), the `doc` dictionary and the `cluster` codes,
- *  with `count`, `space`, `docFiles` and the box they lie in (`min_x` … `max_y`); a sample's points carry their
- *  `fragment` and `offset`, and it says its `rows`. */
+/** One axis of the points as the viewer writes it: float16, or float32 where that could not hold its values. */
+const axisOf = (values: number[]) =>
+	values.some((value) => Math.abs(value) > 65_504)
+		? vectorFromArray(values, new Float32())
+		: vectorFromArray(values, new Float16());
+
+/** The points as the viewer's `encode_points` writes a chunk of them: `x`/`y` (`axisOf`), the non-doc key fields, the
+ *  stable `rowid` (`first` the first's, or each `sampled` position's), the `doc` dictionary and, where the space groups
+ *  them, the `cluster` codes, with `count`, `space`, `docFiles` and the box they lie in (`min_x` … `max_y`); a sample's
+ *  points carry their `fragment` and `offset`, and it says its `rows`. */
 function pointsStream(points: Point[], first = 0, sampled?: number[], rows?: number): Uint8Array {
 	const table = new Table({
-		x: vectorFromArray(
-			points.map((p) => p.x),
-			new Float16(),
-		),
-		y: vectorFromArray(
-			points.map((p) => p.y),
-			new Float16(),
-		),
+		x: axisOf(points.map((p) => p.x)),
+		y: axisOf(points.map((p) => p.y)),
 		chunk_id: vectorFromArray(
 			points.map((p) => p.chunk_id),
 			new Int32(),
@@ -1419,10 +1425,14 @@ function pointsStream(points: Point[], first = 0, sampled?: number[], rows?: num
 			points.map((p) => p.doc.doc_id),
 			new Dictionary(new Utf8(), new Int32()),
 		),
-		cluster: vectorFromArray(
-			points.map((p) => p.cluster),
-			new Int32(),
-		),
+		...(points.some((p) => p.cluster !== null)
+			? {
+					cluster: vectorFromArray(
+						points.map((p) => p.cluster),
+						new Int32(),
+					),
+				}
+			: {}),
 		...(sampled
 			? {
 					fragment: vectorFromArray(
@@ -2619,7 +2629,7 @@ serving({
 			const date = new Date().toUTCString();
 			const body = (await req.json()) as {
 				dataset: string;
-				items: { role: string; doc_id: string; keys?: number[] }[];
+				items: { role: string; doc_id: string; keys?: string[] }[];
 			};
 			if (body.dataset === REELS) {
 				record(who.sub, {
@@ -2632,7 +2642,7 @@ serving({
 				return json(
 					{
 						urls: body.items.map((item) => {
-							const chunk = item.keys?.[0] ?? -1;
+							const chunk = Number(item.keys?.[0] ?? -1);
 							if (item.role !== 'frame' || !REEL_POINTS.some((p) => p.chunk_id === chunk)) {
 								return { detail: 'frame not extracted yet' };
 							}
@@ -2657,7 +2667,7 @@ serving({
 							const token = crypto.randomUUID();
 							const exp = Date.now() / 1000 + 300;
 							signedCells.set(token, { row, exp });
-							return { url: `/api/signed-media/${token}`, expires_at: exp };
+							return { url: `/api/signed-media/${token}`, expires_at: exp, size: imageSize(row) };
 						}),
 					},
 					200,
@@ -2676,7 +2686,7 @@ serving({
 						}
 						const doc = DOCS.find((d) => d.doc_id === item.doc_id);
 						if (!doc) return { detail: 'doc_id not found' };
-						if (item.role === 'frame' && doc.chunks[item.keys?.[0] ?? -1] === undefined) {
+						if (item.role === 'frame' && doc.chunks[Number(item.keys?.[0] ?? -1)] === undefined) {
 							return { detail: 'no frame for that chunk' };
 						}
 						const token = crypto.randomUUID();
@@ -2684,7 +2694,7 @@ serving({
 						signed.set(token, {
 							doc,
 							role: item.role,
-							chunk: item.role === 'frame' ? (item.keys?.[0] ?? 0) : 0,
+							chunk: item.role === 'frame' ? Number(item.keys?.[0] ?? 0) : 0,
 							exp,
 						});
 						return { url: `/api/signed-media/${token}`, expires_at: exp };
@@ -2753,11 +2763,10 @@ serving({
 				),
 			);
 		}
-		const oneDocument = /^\/api\/documents\/([^/]+)$/.exec(url.pathname);
-		if (oneDocument && req.method === 'GET') {
+		if (url.pathname === '/api/document' && req.method === 'GET') {
 			const doc =
 				dataset === 'lake~acme$letters'
-					? DOCS.find((d) => d.doc_id === decodeURIComponent(oneDocument[1] ?? ''))
+					? DOCS.find((d) => d.doc_id === url.searchParams.get('key'))
 					: undefined;
 			if (!doc) {
 				ok(404);
@@ -2852,14 +2861,20 @@ serving({
 			ok(200);
 			return json([{ name: 'collection', type: 'text' }]);
 		}
-		const docChunks = /^\/api\/doc-chunks\/([^/]+)(?:\/([0-9a-f]{32}))?$/.exec(url.pathname);
-		if (docChunks && req.method === 'GET') {
-			const doc = DOCS.find((d) => d.doc_id === decodeURIComponent(docChunks[1] ?? ''));
+		// Found, then fetched: the manifest lists the document's rows in chunks, each fetched by its id alone.
+		const chunk = /^\/api\/doc-chunks\/([0-9a-f]{32})$/.exec(url.pathname)?.[1];
+		if ((chunk || url.pathname === '/api/doc-chunks') && req.method === 'GET') {
+			const doc = DOCS.find((d) =>
+				chunk
+					? spansOf(CHUNKS.filter((c) => c.doc === d).length).some(
+							(_, i) => chunkIdOf(d.doc_id, 'parts', i) === chunk,
+						)
+					: d.doc_id === url.searchParams.get('key'),
+			);
 			if (!doc) {
 				ok(404);
 				return json({ detail: 'doc_id not found' }, 404);
 			}
-			// Found, then fetched: the manifest lists the document's rows in chunks, each fetched by its id.
 			const rows = CHUNKS.filter((c) => c.doc === doc).map((c) => chunkRow(c));
 			const spans = spansOf(rows.length);
 			const idOf = (_span: unknown, i: number) => chunkIdOf(doc.doc_id, 'parts', i);
@@ -2867,7 +2882,6 @@ serving({
 				answerBytes(
 					chunkTable(rows.slice(span.start, span.end), { doc_id: doc.doc_id, binary: '[]' }),
 				);
-			const chunk = docChunks[2];
 			if (chunk) {
 				const span = spanAsked(url, chunk, idOf, spans);
 				if (!span) {
@@ -2900,14 +2914,13 @@ serving({
 				{ 'cache-control': 'private, no-cache' },
 			);
 		}
-		const diarization = /^\/api\/diarization\/([^/]+)$/.exec(url.pathname);
-		if (diarization && req.method === 'GET') {
+		if (url.pathname === '/api/diarization' && req.method === 'GET') {
 			ok(200);
 			// Not built: no column and no row.
 			return arrow(
 				answerBytes(
 					tableOf([], {
-						metadata: { built: 'false', doc_id: decodeURIComponent(diarization[1] ?? '') },
+						metadata: { built: 'false', doc_id: url.searchParams.get('key') ?? '' },
 					}),
 				),
 			);
@@ -2930,14 +2943,14 @@ serving({
 		}
 		// A task's rows by key, as the viewer's by-key door answers them: the rows found, unordered, with the key fields.
 		if (url.pathname === '/api/atlas/chunks/by-key' && req.method === 'POST') {
-			const { keys } = (await req.json()) as { keys: { doc_id: string; keys: number[] }[] };
+			const { keys } = (await req.json()) as { keys: { doc_id: string; keys: string[] }[] };
 			ok(200);
 			if (dataset === 'lake~acme$memos')
 				return arrow(
 					answerBytes(
 						tableOf(
 							MEMOS.filter((m) =>
-								keys.some((k) => k.doc_id === m.memo_id && k.keys[0] === m.line),
+								keys.some((k) => k.doc_id === m.memo_id && k.keys[0] === String(m.line)),
 							).map((m) => ({ ...m, line: BigInt(m.line) })),
 							{ metadata: { key_fields: JSON.stringify(['memo_id', 'line']) } },
 						),
@@ -2958,7 +2971,7 @@ serving({
 				answerBytes(
 					chunkTable(
 						CHUNKS.filter((c) =>
-							keys.some((k) => k.doc_id === c.doc.doc_id && k.keys[0] === c.chunk_id),
+							keys.some((k) => k.doc_id === c.doc.doc_id && k.keys[0] === String(c.chunk_id)),
 						).map((c) => chunkRow(c)),
 						{ key_fields: JSON.stringify(['doc_id', 'chunk_id']) },
 					),

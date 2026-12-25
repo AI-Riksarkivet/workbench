@@ -523,10 +523,20 @@
 		</p>
 	{:else if textual && (!view || !rowsRead?.current)}
 		<p class="text-muted-foreground p-6 text-sm" role="status">Reading the item's text…</p>
+	{:else if textual && rowsRead?.current?.failed}
+		<LoadFailure
+			what="The item's text could not be read."
+			detail={rowsRead.current.failed.detail}
+			status={rowsRead.current.failed.status}
+			onretry={() => void rowsRead.refresh()}
+		/>
 	{:else if textual && permissions === null}
 		<p class="text-muted-foreground p-6 text-sm" role="status">Reading your role on the project…</p>
 	{:else if textual && dataset && unitKey !== null}
-		{@render shell({ kind: 'text', text: view && row ? view.body(row) : '' })}
+		{@render shell({
+			kind: 'text',
+			text: view?.bodyField == null ? null : row ? view.body(row) : '',
+		})}
 	{:else if temporal && (!view || !partsRead?.current || (turnsRead && !turnsRead.current) || (rowsRead && !rowsRead.current && !rowsRead.error))}
 		<p class="text-muted-foreground p-6 text-sm" role="status">
 			Reading the {kind === 'video' ? 'video' : 'recording'}'s time line…

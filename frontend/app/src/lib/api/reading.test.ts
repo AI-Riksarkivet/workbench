@@ -27,7 +27,10 @@ describe('the versions a dataset page names on its reads', () => {
 		const first = reading.set('lake~a$b', ['chunks@7', 'documents@3']);
 		const at = (path: string) => new URL(reading.named(path), 'http://x').searchParams.getAll('at');
 		expect(at('/api/documents?dataset=lake~a%24b')).toEqual(['chunks@7', 'documents@3']);
-		expect(at('/api/datasets/lake~a%24b/documents/d1/peaks')).toEqual(['chunks@7', 'documents@3']);
+		expect(at('/api/datasets/lake~a%24b/documents/peaks?key=d1')).toEqual([
+			'chunks@7',
+			'documents@3',
+		]);
 		expect(at('/api/datasets/lake~a%24b/descriptor/suggestion')).toEqual([
 			'chunks@7',
 			'documents@3',

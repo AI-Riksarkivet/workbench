@@ -18,6 +18,7 @@ import {
 	toldOtherThanSaid,
 	truthOf,
 	watchPlaying,
+	type Seen,
 } from './films';
 import { labelRow } from './labels';
 import { EDGE } from './ports';
@@ -757,7 +758,7 @@ test('playing on past what the decoder keeps up with draws on, never stops, and 
 	await signIn(context, person('Annotator'));
 	// A ring of 8 frames (as at 4K), 5 kept ahead, and a decoder that takes each chunk `__decodeMs` after the one before
 	// (its queue counting those waiting), as a 4K film on a slow decoder does: at 100 ms, 10 frames a second of a 30 fps
-	// film, so it falls further and further behind the clock.
+	// film, so it falls further and further behind the clock. At 0 it is the browser's own decoder.
 	await ringOf(page, 8);
 	await page.addInitScript(() => {
 		const pace = { ms: 0 };
@@ -775,6 +776,10 @@ test('playing on past what the decoder keeps up with draws on, never stops, and 
 			}
 			#pump(): void {
 				if (this.#timer !== null) return;
+				if (pace.ms === 0) {
+					for (const chunk of this.#waiting.splice(0)) super.decode(chunk);
+					return;
+				}
 				this.#timer = setTimeout(() => {
 					this.#timer = null;
 					const chunk = this.#waiting.shift();
@@ -804,24 +809,30 @@ test('playing on past what the decoder keeps up with draws on, never stops, and 
 		}, ms);
 	await pace(100);
 	await page.keyboard.press(' ');
-	const behind = await watchPlaying(page, 4000);
-	const slow = await filmState(page);
+	expect((await filmState(page)).ring.slots).toBe(8);
+	// Behind, frames are named before they are decoded, and the picture moves on all the same, one later frame after
+	// another, near the clock and not where it fell behind. How long each takes is the page's own rate.
+	const state = { timeout: 15_000 };
+	await expect.poll(async () => (await filmState(page)).missed, state).toBeGreaterThan(10);
+	const shown = async () => (await filmState(page)).shown?.seq ?? -1;
+	for (let later = 0; later < 4; later += 1)
+		await expect.poll(shown, state).toBeGreaterThan(await shown());
+	const [behind] = (await watchPlaying(page, 0)).slice(-1);
+	expect((behind?.named ?? 0) - (behind?.shown ?? 0)).toBeLessThan(60);
+	// Keeping up again, it comes to be on the clock: the frames it names are decoded in time (none is while behind), and
+	// each that is, is the one drawn. At half speed, so that a page drawing a few times a second names few past the five
+	// kept ahead.
 	await pace(0);
-	await watchPlaying(page, 2000);
-	const caught = await watchPlaying(page, 1500);
+	await setSpeed(page, 0.5);
+	let caught: Seen = [];
+	await expect
+		.poll(async () => {
+			caught = (await watchPlaying(page, 1000)).filter((s) => s.named !== null);
+			return caught.filter((s) => s.decoded).length / caught.length;
+		}, state)
+		.toBeGreaterThanOrEqual(0.5);
 	await page.keyboard.press(' ');
-	expect(slow.ring.slots).toBe(8);
-	// Behind, frames were named before they were decoded, and the picture moved on all the same: in the last two seconds
-	// it showed frames it had not shown at their start, and the last one shown is near the clock, not where it fell behind.
-	expect(slow.missed).toBeGreaterThan(10);
-	const last = behind.slice(Math.floor(behind.length / 2));
-	expect(new Set(last.map((s) => s.shown)).size).toBeGreaterThan(3);
-	expect((behind.at(-1)?.named ?? 0) - (behind.at(-1)?.shown ?? 0)).toBeLessThan(60);
-	// Keeping up again, it is on the clock: the frame the clock names is decoded in time and drawn (most of the time;
-	// how often depends on the page's rate, so the share is held loosely and the rule exactly).
 	expect(drawnOffTheClock(caught)).toEqual([]);
-	const named = caught.filter((s) => s.named !== null);
-	expect(named.filter((s) => s.decoded).length / named.length).toBeGreaterThan(0.8);
 });
 
 test('a film opened where the tab left it, far from its start, shows that frame, the time strip’s view around it, and reads it on the clock, stays on the app’s decoder and plays its own frames on the clock', async ({

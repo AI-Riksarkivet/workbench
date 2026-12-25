@@ -6,8 +6,6 @@
 	//
 	// REGIONS. Drag on the waveform or an empty region lane to make one; drag an edge to resize it, its body to move it;
 	// edges snap to the playhead and to other regions' edges while snapping is on. A new region opens the class picker.
-	// It calls itself ready (`data-ready`, `aria-busy`) only once a press can reach it: never while a page transition runs,
-	// which hit-tests every press to the root (`#lib/view-transition.svelte.ts`).
 	// Each is a `segment` row in the item's annotations, its time whole samples of the recording (`time_start`,
 	// `time_end`, in the time base its dataset declares, `#lib/media/time/time-base.ts`), saved through the same door, draft and versions as a drawn shape, every
 	// change on the canvas's one undo stack.
@@ -100,7 +98,6 @@
 	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
 	import { speakerSpans } from '#lib/media/time/speakers.ts';
 	import { presentedFrames } from '#lib/media/time/ticker.ts';
-	import { viewTransitions } from '#lib/view-transition.svelte.ts';
 	import { openFilm } from '#lib/media/video/film.ts';
 	import {
 		DecodedTransport,
@@ -1199,8 +1196,8 @@
 	tabindex="0"
 	data-testid="temporal-canvas"
 	data-kind={kind}
-	data-ready={controller.table !== null && opened && !viewTransitions.running ? 'true' : 'false'}
-	aria-busy={controller.table === null || !opened || viewTransitions.running}
+	data-ready={controller.table !== null && opened ? 'true' : 'false'}
+	aria-busy={controller.table === null || !opened}
 	data-path={kind === 'video' ? playback.path : null}
 	{onkeydown}
 >

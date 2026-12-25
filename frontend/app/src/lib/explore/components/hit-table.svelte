@@ -11,10 +11,11 @@
 	import { isPlainClick } from '@ui-kit/core/utils';
 	import ColumnResizer from '#lib/dock/ColumnResizer.svelte';
 	import { CELL, HEAD_CELL, rowLook, TABLE } from '#lib/dock/table-look.ts';
-	import { fieldColumnKey, hitColumns, type TableColumn } from '#lib/explore/columns.ts';
+	import { fieldColumnKey, standingIn, type TableColumn } from '#lib/explore/columns.ts';
 	import RowPreview from '#lib/explore/components/row-preview.svelte';
 	import { audioPreview } from '#lib/explore/audio-preview.svelte.ts';
 	import { HitTableView, holdsValue } from '#lib/explore/hit-table.svelte.ts';
+	import type { TableColumns } from '#lib/explore/table-columns.svelte.ts';
 	import { fmtTime, hitKey, makeHighlighter, pastTitle, queryTerms } from '#lib/explore/utils.ts';
 
 	/** A table drawn on its own keeps its own order, its filter fields shown. */
@@ -28,37 +29,24 @@
 		hits,
 		active,
 		onselect,
-		visible,
+		columns,
 		query = '',
-		widths = {},
-		wrap = false,
-		onwidthchange,
 		table = ownTable(),
 	}: {
 		hits: Hit[];
 		active: Hit | null;
 		onselect?: (h: Hit) => void;
-		visible: string[];
+		columns: TableColumns<TableColumn>;
 		query?: string;
-		/** The widths the reader dragged, by column key; a column with none is as wide as it needs. */
-		widths?: Record<string, number>;
-		/** Wrap the columns of free text (the body, the caption, the title) instead of cutting them. */
-		wrap?: boolean;
-		/** A drag of a column's edge ended, or gave the width back (null). */
-		onwidthchange?: (key: string, width: number | null) => void;
 		/** The order and the filters, where the panel reads what is listed too. */
 		table?: HitTableView;
 	} = $props();
 
 	const view = activeView();
-	const all = $derived(hitColumns(view));
-	// A dataset whose media does not play (still images) has no clip to preview.
-	const cols = $derived(
-		all.filter((c) => visible.includes(c.key) && (c.key !== 'play' || view.isPlayable)),
-	);
+	const cols = $derived(standingIn(columns, hits));
 	const highlight = $derived(makeHighlighter(queryTerms(query)));
 	const activeKey = $derived(active ? hitKey(active) : null);
-	const listed = $derived(table.listed(hits, cols, all));
+	const listed = $derived(table.listed(hits, cols, columns.offered));
 
 	/** The columns "Wrap text" applies to, from what the dataset declares. */
 	const wrapKeys = $derived(
@@ -83,11 +71,11 @@
 	/** The column being dragged and its width so far, ahead of what is kept. */
 	let drag = $state.raw<{ key: string; width: number } | null>(null);
 	const widthOf = (key: string): number | undefined =>
-		drag?.key === key ? drag.width : widths[key];
+		drag?.key === key ? drag.width : columns.width(key);
 
 	function onWidth(key: string, width: number | null, settled: boolean): void {
 		drag = settled || width === null ? null : { key, width };
-		if (settled) onwidthchange?.(key, width);
+		if (settled) columns.resize(key, width);
 	}
 </script>
 
@@ -218,14 +206,14 @@
 							style={w === undefined ? undefined : `max-width:${w}px;min-width:0`}
 							title={body}
 						>
-							<div class={wrap ? '[overflow-wrap:anywhere]' : 'truncate'}>
+							<div class={columns.wrap ? '[overflow-wrap:anywhere]' : 'truncate'}>
 								<!-- highlight() escapes, then marks the matches: safe to inject. -->
 								<!-- eslint-disable-next-line svelte/no-at-html-tags -->
 								{@html highlight(body)}
 							</div>
 						</td>
 					{:else}
-						{@const wraps = wrap && wrapKeys.has(c.key)}
+						{@const wraps = columns.wrap && wrapKeys.has(c.key)}
 						<td
 							class={[
 								CELL,

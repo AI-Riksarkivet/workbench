@@ -28,6 +28,8 @@ import { serviceUrl } from './services.ts';
 export interface CorpusRows {
 	rows: CorpusRow[];
 	keyFields: string[];
+	/** Why the rows could not be read, where they could not: no row then says nothing of the items. */
+	failed?: { status: number; detail: string };
 }
 import {
 	DraftImportSchema,
@@ -263,7 +265,8 @@ export const corpusRows = stored(
 			headers: { 'content-type': 'application/json' },
 			body,
 		});
-		if (!result.ok) return { rows: [], keyFields: [] };
+		if (!result.ok)
+			return { rows: [], keyFields: [], failed: { status: result.status, detail: result.detail } };
 		try {
 			const entry = answerEntry('corpus-rows', `${url} ${body}`, result.data);
 			return entry.derive('corpus-rows', ({ rows }): CorpusRows => {

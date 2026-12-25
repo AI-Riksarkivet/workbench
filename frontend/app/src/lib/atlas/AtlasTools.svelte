@@ -66,13 +66,19 @@
 			title: 'Each picture at its point’s own position, following the shape of the data',
 		},
 	];
-	const GESTURES = [
-		'Drag to lasso a region, or click a legend entry to select its points.',
-		'Click a point to play it; point at one to light its group.',
+	const colorValues = $derived(new Set(mapState.colorOptions.map((o) => o.value)));
+	/** Whether the points can be coloured by more than nothing, so there is a choice and a legend of it. */
+	const colours = $derived(mapState.colorOptions.length > 1);
+	const gestures = $derived([
+		colours
+			? 'Drag to lasso a region, or click a legend entry to select its points.'
+			: 'Drag to lasso a region and select its points.',
+		colours
+			? 'Click a point to play it; point at one to light its group.'
+			: 'Click a point to play it.',
 		'Contours mark where points crowd, each line twice as crowded as the last; Density, in More, turns them off.',
 		'Scroll to zoom; with Pan, or a shift- or middle-drag, move the map.',
-	];
-	const colorValues = $derived(new Set(mapState.colorOptions.map((o) => o.value)));
+	]);
 </script>
 
 {#snippet pictures()}
@@ -111,7 +117,7 @@
 		<Select
 			size="xs"
 			bind:value={
-				() => crossFilter.colorBy,
+				() => mapState.colouredBy,
 				(v) => {
 					if (colorValues.has(v)) crossFilter.colorBy = v;
 				}
@@ -207,17 +213,21 @@
 		</div>
 	</FitItem>
 	<FitItem id="atlas-pictures" steps="icon:1,more:2">{@render pictures()}</FitItem>
-	<FitItem id="atlas-colour" steps="icon:1,more:3">{@render colour()}</FitItem>
+	{#if colours}
+		<FitItem id="atlas-colour" steps="icon:1,more:3">{@render colour()}</FitItem>
+	{/if}
 	<!-- The legend, behind a toggle where the map is too narrow to hold it beside its points (the map's own layout). An
 	     item drawn or not, never hidden by the panel's width: its measured width must not depend on the row's. -->
-	{#if !mapState.legendBeside}
+	{#if colours && !mapState.legendBeside}
 		<FitItem id="atlas-legend" steps="icon:1,more:4">{@render legend()}</FitItem>
 	{/if}
 {:else}
 	{#if fit.stage('atlas-seed') >= 2}{@render seed()}{/if}
-	{#if !mapState.legendBeside && fit.stage('atlas-legend') >= 2}{@render legend()}{/if}
+	{#if colours && !mapState.legendBeside && fit.stage('atlas-legend') >= 2}{@render legend()}{/if}
 	{#if fit.stage('atlas-pictures') >= 2}{@render pictures()}{/if}
-	{#if fit.stage('atlas-colour') >= 2}<div class="px-2 py-1">{@render colour()}</div>{/if}
+	{#if colours && fit.stage('atlas-colour') >= 2}<div class="px-2 py-1">
+			{@render colour()}
+		</div>{/if}
 	<!-- density: where the points crowd, as a wash and contours under them -->
 	<GatedAction
 		allowed={mapState.density === null}
@@ -282,5 +292,5 @@
 			{/if}
 		</Popover.Content>
 	</Popover.Root>
-	<PanelHelp title="How to use the map" items={GESTURES} />
+	<PanelHelp title="How to use the map" items={gestures} />
 {/if}

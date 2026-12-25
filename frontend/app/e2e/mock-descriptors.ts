@@ -166,6 +166,10 @@ const CHUNKS_SEARCH = {
 		'atlas_cluster',
 	),
 	alignments: ABSENT,
+	// Their atlas is the one found by its columns' three names.
+	atlas_x: ABSENT,
+	atlas_y: ABSENT,
+	atlas_cluster: ABSENT,
 };
 const FRAMES_SEARCH = {
 	row_table: 'chunk_frames',
@@ -179,6 +183,9 @@ const FRAMES_SEARCH = {
 	caption: ABSENT,
 	metadata: asked('detail-columns', 'frame_idx'),
 	alignments: ABSENT,
+	atlas_x: asked('number-columns', 'chunk_id', 'frame_idx'),
+	atlas_y: asked('number-columns', 'chunk_id', 'frame_idx'),
+	atlas_cluster: asked('whole-number-columns', 'chunk_id', 'frame_idx'),
 };
 
 /** The films' suggestion, with the answers of the person who described them when one did. */
@@ -231,6 +238,15 @@ function filmsSuggestion(record: PersonDescriptor | null): Json {
 	};
 }
 
+/** An atlas of a table's rows, its points grouped by a column or by none. */
+interface Space {
+	name: string;
+	table: string;
+	x: string;
+	y: string;
+	cluster: string | null;
+}
+
 /** The declared roles a stamped dataset carries, as far as the suggestion reads them. */
 export interface Declared {
 	identity: { doc_key?: string; key_fields: readonly string[] };
@@ -247,7 +263,7 @@ export interface Declared {
 		caption?: string;
 		metadata?: readonly { field: string; label: string }[];
 	};
-	atlas: readonly { name: string; table: string; x: string; y: string; cluster: string }[];
+	atlas: readonly Space[];
 	search?: { row_table: string; fts?: { table: string; column: string } };
 	capabilities?: Record<string, string>;
 }
@@ -264,6 +280,8 @@ export function stampedSuggestion(
 	record: PersonDescriptor | null,
 ): Json {
 	const { document, search, display } = declared;
+	/** The atlas of the items' own rows, which the search's roles name; any other is kept or left out whole. */
+	const own = declared.atlas.find(({ table }) => table === search?.row_table);
 	/** The stamp's columns of `table`, filled in, beside every other text column it holds. */
 	const among = (table: string, values: readonly unknown[] | undefined): Json => {
 		const candidates = (tables[table]?.columns ?? [])
@@ -302,9 +320,14 @@ export function stampedSuggestion(
 				caption: ABSENT,
 				metadata: ABSENT,
 				alignments: ABSENT,
+				atlas_x: given(own?.x),
+				atlas_y: given(own?.y),
+				atlas_cluster: given(own?.cluster),
 			},
 		),
-		atlas: declared.atlas.map(({ name, table, x, y, cluster }) => ({ name, table, x, y, cluster })),
+		atlas: declared.atlas
+			.filter((space) => space !== own)
+			.map(({ name, table, x, y, cluster }) => ({ name, table, x, y, cluster })),
 		frames: given(declared.capabilities?.frames),
 		diarization: given(declared.capabilities?.diarization),
 		topics: given(declared.capabilities?.topics),
@@ -437,6 +460,9 @@ const CHOICES = new Set([
 	'search.caption',
 	'search.metadata',
 	'search.alignments',
+	'search.atlas_x',
+	'search.atlas_y',
+	'search.atlas_cluster',
 	'frames',
 	'diarization',
 	'topics',
@@ -486,10 +512,20 @@ function declare(answers: Record<string, unknown>): Response | Json {
 				'the vectors rows are compared by name the model that made them',
 			);
 	}
+	const [x, y, cluster] = ['x', 'y', 'cluster'].map((of) => answers[`search.atlas_${of}`] ?? null);
+	if (x !== null && y === null)
+		return refused(
+			'search.atlas_y',
+			"name the column of a point's y beside its x, or leave both out",
+		);
 	const time = answers['search.time'];
 	const rate = answers['document.time_base'];
 	return {
-		identity: { key_fields: keys, doc_key: 'doc_id', doc_key_pattern: '^[A-Za-z0-9_-]{1,64}$' },
+		identity: {
+			key_fields: keys,
+			doc_key: 'doc_id',
+			doc_key_pattern: '^[^\\x00-\\x1f\\x7f]{1,1024}$',
+		},
 		document: {
 			table: 'documents',
 			media_blob: 'media_blob',
@@ -525,7 +561,12 @@ function declare(answers: Record<string, unknown>): Response | Json {
 				filterable: answers['search.filterable'] ?? (option.filterable as Json).value ?? [],
 			},
 		],
-		atlas: FILMS_ATLAS,
+		atlas: [
+			...FILMS_ATLAS,
+			...(x === null
+				? []
+				: [{ name: option.row_table, table: option.row_table, x, y, cluster, channels: [] }]),
+		],
 		search: { row_table: option.row_table, fts: (option.fts as Json).value },
 		capabilities: {},
 		graph: answers.graph ?? null,
@@ -602,7 +643,13 @@ export async function descriptorsDoor(
 						set_by: 'Ada',
 						set_at: '2026-11-29T10:00:00Z',
 						revision: 1,
-						answers: {},
+						answers: {
+							search: 'chunks',
+							'search.key_fields': ['doc_id', 'chunk_id'],
+							'search.title': ['namn'],
+							// Of the table that no longer exists.
+							frames: 'stills.frame_blob',
+						},
 						dead: true,
 					},
 					may_set: true,

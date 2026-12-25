@@ -43,8 +43,8 @@ async function as(context: BrowserContext, name: string): Promise<MockIdentity> 
 	return who;
 }
 
-/** Wait until the canvas says it takes input (`data-ready`, `aria-busy` off): the picture fitted, the annotations drawn,
- *  the controller attached, and no page transition covering it, during which every press goes to the document root. */
+/** Wait until the canvas says it takes input (`data-ready`, `aria-busy` off): the picture fitted, the annotations drawn
+ *  and the controller attached. */
 async function ready(page: Page): Promise<void> {
 	await expect(page.getByTestId('canvas-region')).toHaveAttribute('data-ready', 'true');
 }
@@ -3981,22 +3981,31 @@ test('the queue’s next claimed item is one step away, in the stream and the fi
 	await expect(
 		page.getByRole('navigation', { name: 'Your claimed items' }).getByRole('link'),
 	).toHaveCount(2);
-	// The step is a page transition, slowed here so the next item has loaded while it still runs: until it ends the
-	// browser sends every press to the document root, so the canvas says it is busy and only then ready.
+	// The item that is left fades out over the next one, here for longer than the test lasts.
 	await page.addStyleTag({
 		content:
-			'::view-transition-old(*), ::view-transition-new(*) { animation-duration: 3s !important; }',
+			'::view-transition-old(*), ::view-transition-new(*) { animation-duration: 90s !important; }',
 	});
 	await stream.getByRole('link', { name: 'Next item' }).click();
 	await expect(page).toHaveURL(/\/projects\/pages\/tasks\/pages-t2\?project=pages$/);
 	const region = page.getByRole('application', {
 		name: 'Labeling canvas: A map of the harbour · page 1',
 	});
-	await expect(page.getByTestId('annotate-count')).toContainText(/\d+ annotations?/);
-	await expect(region).toHaveAttribute('aria-busy', 'true');
 	await expect(region).toHaveAttribute('data-ready', 'true');
 	await expect(region).toHaveAttribute('aria-busy', 'false');
 	await expect(stream).toContainText('item 2 / 2');
+	// Meanwhile a box is drawn on the next one.
+	await drawBox(page, { x: 20, y: 20 }, { x: 40, y: 40 });
+	await expect(page.getByTestId('annotate-count')).toContainText('1 annotation');
+	expect(
+		await page.evaluate(() =>
+			document
+				.getAnimations()
+				.some(
+					(a) => a instanceof CSSAnimation && a.animationName.startsWith('-ua-view-transition'),
+				),
+		),
+	).toBe(true);
 });
 
 test('a drawn box opens the class picker at the shape: its keys class it, Escape discards it, and the panel names what keeps the item from being submitted', async ({
@@ -4202,6 +4211,41 @@ async function wordAt(
 		right: box.x + box.width,
 	};
 }
+
+test('a text item whose dataset’s description names no text to label says where it is named', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await page.route(/\/api\/viewer\/api\/datasets\/[^/]+\/descriptor(\?|$)/, async (route) => {
+		const answer = await route.fetch();
+		const body = (await answer.json()) as { declared: { display: { body: string | null } } };
+		body.declared.display.body = null;
+		await route.fulfill({ response: answer, json: body });
+	});
+	await page.goto('/projects/notes/tasks/notes-t1?project=notes');
+	await expect(page.getByTestId('text-canvas')).toContainText(
+		'Name it under Body text, in the dataset’s Schema panel.',
+	);
+});
+
+test('a text item whose row cannot be read says so, and Try again shows its text', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	const rows = /\/api\/viewer\/api\/atlas\/chunks\/by-key/;
+	consoleGuard.allowRefusal(500, rows, 'the test fails the read of the item');
+	await page.route(rows, (route) => route.fulfill({ status: 500, json: { detail: 'broken' } }));
+	await page.goto('/projects/notes/tasks/notes-t1?project=notes');
+	await expect(page.getByRole('alert')).toContainText("The item's text could not be read.");
+	await page.unroute(rows);
+	await page.getByRole('button', { name: 'Try again' }).click();
+	await expect(page.getByTestId('text-document-line-0')).toHaveText(
+		'The ships came into the harbour at dawn.',
+	);
+});
 
 test('a text item is labelled by selecting its words: the picker classes a span, overlapping spans sit on lanes, an edge moves and comes back, a correction re-anchors them and is saved and read back in code points, and a class key relabels the chosen span', async ({
 	page,

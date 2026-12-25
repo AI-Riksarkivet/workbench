@@ -47,6 +47,17 @@ export const EXAMPLES = {
 	},
 } satisfies Record<string, { label: string; example: string; explain: string }>;
 
+/** The kinds of picture the search service reads (its `encoders/image.py`). */
+export const PICTURE_TYPES = [
+	'image/jpeg',
+	'image/png',
+	'image/webp',
+	'image/avif',
+	'image/gif',
+	'image/bmp',
+	'image/tiff',
+];
+
 export class SearchDials {
 	kind = $state('keyword');
 	/** For the Scene kind: search the caption field by meaning (vector) or keyword (BM25). */
@@ -61,6 +72,8 @@ export class SearchDials {
 	/** Optional separate text for the VECTOR leg of hybrid; falls back to `q`. */
 	qVec = $state('');
 	imageFile = $state<File | null>(null);
+	/** Why the file last given is not searched with, until another is given or a search is run. */
+	refusedFile = $state<string | null>(null);
 
 	constructor(spec: SearchSpec) {
 		this.adopt(spec);
@@ -87,6 +100,16 @@ export class SearchDials {
 		this.q = s.q;
 		this.qVec = s.qVec ?? '';
 		this.imageFile = s.image ?? null;
+		this.refusedFile = null;
+	}
+
+	/** Search with `file`, or say why not. The service judges one whose kind the browser does not know. */
+	attach(file: File): void {
+		const picture = file.type === '' || PICTURE_TYPES.includes(file.type);
+		if (picture) this.imageFile = file;
+		this.refusedFile = picture
+			? null
+			: `${file.name} is no picture to search with: use a JPEG, PNG, WebP, AVIF, GIF, BMP or TIFF.`;
 	}
 
 	get #hasText(): boolean {

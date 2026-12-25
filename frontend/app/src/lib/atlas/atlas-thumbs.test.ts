@@ -42,17 +42,17 @@ describe('the picture a point is drawn with', () => {
 		});
 	});
 
-	it('is named from what the points carry, and by no frame when a key is not an integer', () => {
+	it('is named from what the points carry, a number or a text, and by no frame until a point has arrived', () => {
 		const pts = {
 			docs: ['film-a', 'film-b'],
 			doc: Int32Array.from([1, 0]),
-			keys: { speech_id: [0, 2], chunk_id: [7, 1.5] },
+			keys: { speech_id: ['reel a', ''], chunk_id: [7, Number.NaN] },
 		};
 		const view = chunks();
 		expect(pointItem({ role: 'frame' }, pts, 0, view)).toEqual({
 			role: 'frame',
 			doc_id: 'film-b',
-			keys: [0, 7],
+			keys: ['reel a', '7'],
 			frame_idx: 0,
 		});
 		expect(pointItem({ role: 'frame' }, pts, 1, view)).toBeNull();

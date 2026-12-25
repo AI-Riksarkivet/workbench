@@ -199,6 +199,46 @@ describe('DatasetView — transcripts corpus', () => {
 describe('DatasetView — structurally different corpus (acid-test shape)', () => {
 	const v = view(IMAGES);
 
+	it.each([
+		{ key_fields: ['letter', 'volume'], doc_key: 'volume' },
+		{ key_fields: ['letter'], doc_key: 'volume' },
+	])('names an item by its document first, wherever its key has it: %o', (identity) => {
+		const letters = view({ ...IMAGES, declared: { ...IMAGES.declared, identity } });
+		expect(letters.keyPath({ letter: 'no 2/1712', volume: 'v1' } as Row)).toEqual([
+			'v1',
+			'no%202%2F1712',
+		]);
+	});
+
+	it.each([
+		{ holds: 'still images', document: { kind: 'image' }, capabilities: {}, pictured: true },
+		{ holds: 'recordings', document: { kind: 'audio' }, capabilities: {}, pictured: false },
+		{
+			holds: 'films with stills',
+			document: { thumbnail: 'still' },
+			capabilities: {},
+			pictured: true,
+		},
+		{
+			holds: 'films with frames',
+			document: { kind: 'video' },
+			capabilities: { frames: 'f' },
+			pictured: true,
+		},
+		{ holds: 'texts', document: null, capabilities: {}, pictured: false },
+	])(
+		'of $holds, its lists are drawn with pictures: $pictured',
+		({ document, capabilities, pictured }) => {
+			const films = { ...IMAGES.declared.document, kind: 'video' };
+			const declared = {
+				...IMAGES.declared,
+				document: document && { ...films, ...document },
+				capabilities,
+			};
+			expect(view({ ...IMAGES, declared }).hasPreview).toBe(pictured);
+		},
+	);
+
 	it('handles a single-field identity', () => {
 		expect(v.rowKey({ item_id: 'i9' } as Row)).toBe('i9');
 	});

@@ -108,7 +108,7 @@ export async function serveLateSound(page: Page, answered?: Promise<void>): Prom
 	await page.route('**/api/viewer/api/signed-media/*', inRanges(sound, 'audio/mp4'));
 	const peaks = Buffer.from(latePeaks());
 	await page.route(
-		/\/api\/viewer\/api\/datasets\/[^/?]*\/documents\/[^/?]*\/peaks(\?.*)?$/,
+		/\/api\/viewer\/api\/datasets\/[^/?]*\/documents\/peaks(\?.*)?$/,
 		async (route) => {
 			await answered;
 			await route.fulfill({ body: peaks, contentType: ARROW });
@@ -188,6 +188,8 @@ export async function asRecording(
 		const body = await answer.json();
 		body.declared.document.kind = kind;
 		body.declared.time = { start: 'start', end: 'end' };
+		// A detail its writer calls by a word the player has for a fact of its own.
+		body.declared.display.metadata = [{ field: 'collection', label: 'Caption' }];
 		body.declared.capabilities = {
 			...body.declared.capabilities,
 			alignments: 'chunks.alignments',
@@ -195,9 +197,9 @@ export async function asRecording(
 		};
 		await route.fulfill({ response: answer, json: body });
 	});
-	// A document's rows are found, then fetched as chunks: each chunk's rows (`/doc-chunks/<doc>/<chunk>`), its first at
+	// A document's rows are found, then fetched as chunks: each chunk's rows (`/doc-chunks/<chunk>`), its first at
 	// `start` of the document's rows, are made timed; the manifest passes as it is.
-	await page.route(/\/api\/viewer\/api\/doc-chunks\/[^/?]+\/[0-9a-f]{32}\?/, async (route) => {
+	await page.route(/\/api\/viewer\/api\/doc-chunks\/[0-9a-f]{32}\?/, async (route) => {
 		const answer = await route.fetch();
 		const [chunks] = tablesOf(new Uint8Array(await answer.body()));
 		if (!chunks) return route.fulfill({ response: answer });
@@ -248,11 +250,11 @@ export async function asRecording(
 		readFileSync(new URL('./seeded-answers.json', import.meta.url), 'utf8'),
 	) as Record<string, { arrow?: string }>;
 	const peaks = Buffer.from(
-		recorded['/api/datasets/lake~demo$recordings/documents/c41f0e2a9b7d3e15/peaks']?.arrow ?? '',
+		recorded['/api/datasets/lake~demo$recordings/documents/peaks?key=c41f0e2a9b7d3e15']?.arrow ??
+			'',
 		'base64',
 	);
-	await page.route(
-		/\/api\/viewer\/api\/datasets\/[^/?]*\/documents\/[^/?]*\/peaks(\?.*)?$/,
-		(route) => route.fulfill({ body: peaks, contentType: ARROW }),
+	await page.route(/\/api\/viewer\/api\/datasets\/[^/?]*\/documents\/peaks(\?.*)?$/, (route) =>
+		route.fulfill({ body: peaks, contentType: ARROW }),
 	);
 }

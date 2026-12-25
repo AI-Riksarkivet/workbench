@@ -29,7 +29,8 @@ interface Taken {
  * past the file's end with 416 naming its size, or 403 once refused. `hold` keeps each answer (headers and all) until
  * the test releases it; `stall` sends the answer's first `stall` bytes and keeps the rest; `cut` sends the first `cut`
  * bytes of the next `cuts` answers and 50 ms on drops the connection; `most` answers at most that many bytes of a range, as
- * a server may; `whole` answers 200 with the whole file, as a server that ignores the range does.
+ * a server may; `whole` answers 200 with the whole file, as a server that ignores the range does; `says` is what it says of
+ * the file on a link.
  */
 class Door {
 	readonly taken: Taken[] = [];
@@ -41,6 +42,7 @@ class Door {
 	cuts = Infinity;
 	most: number | null = null;
 	whole = false;
+	says: (link: string) => Record<string, string> = () => ({});
 	readonly #held: { start: number; go: () => void }[] = [];
 	#server: Server | null = null;
 	origin = '';
@@ -116,6 +118,7 @@ class Door {
 			response.writeHead(206, {
 				'content-range': `bytes ${taken.start}-${last - 1}/${size}`,
 				'content-length': String(last - taken.start),
+				...this.says(link),
 			});
 			const body = this.file.subarray(taken.start, last);
 			if (this.cut !== null && this.cuts > 0 && this.cut < body.length) {
@@ -511,6 +514,31 @@ describe('LinkBytes', () => {
 		await expect(bytes.size()).rejects.toThrow(
 			`the file’s server answered 200 to a read of bytes 0–${JUMP_READ - 1}`,
 		);
+	});
+
+	it.each([
+		['another size', FILE.subarray(0, 48 * MiB), '"one"'],
+		['its own size, under another tag', FILE, '"two"'],
+	])('joins no part of a file of %s that replaced it to the one it reads', async (_, file, tag) => {
+		door.says = () => ({ etag: '"one"', 'cache-control': 'private, no-cache' });
+		const source = await opened();
+		door.file = file;
+		door.says = () => ({ etag: tag, 'cache-control': 'private, no-cache' });
+		const far = 20 * MiB;
+		await expect(source.read(far, far + 100)).rejects.toThrow('it was replaced by another');
+	});
+
+	it('reads on what its table holds through a link renewed at a later version, whose tag is another', async () => {
+		const { link } = holder(door, '/at-one', '/at-two');
+		door.says = (link) => ({
+			etag: `"${link}"`,
+			'cache-control': 'private, max-age=300, immutable',
+		});
+		bytes = new LinkBytes(link);
+		await bytes.size();
+		door.refused.add('/at-one');
+		const far = 20 * MiB;
+		expect(await bytes.read(far, far + 100)).toEqual(expected(far, far + 100));
 	});
 
 	it('fails a read the network fails', async () => {

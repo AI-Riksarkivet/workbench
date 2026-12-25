@@ -14,7 +14,6 @@
 	import { perfEnabled } from '#lib/gpu/perf.ts';
 	import { auth, RENEW_MARGIN_SECONDS, renewSession } from '#lib/auth.svelte.ts';
 	import { sessionEnded } from '#lib/reauth.svelte.ts';
-	import { track } from '#lib/view-transition.svelte.ts';
 	import { appSidebar, PAGE_NAMES, railKind, type ProjectRows } from '#lib/nav.ts';
 	import { dockRail } from '#lib/dock/dock-rail.svelte.ts';
 	import { datasetName } from '#lib/dataset-label.ts';
@@ -166,18 +165,26 @@
 	// owns it, and follows the system when the mode is `system`.
 	$effect(() => appearance.start(APPEARANCE));
 
+	// The page that leaves fades out over the new one, which takes no part in the transition: a page that does gets no
+	// press until it ends (measured in Chromium 154: presses went to `<html>` for about 300 ms after each change of page).
 	onNavigate((navigation) => {
-		if (!document.startViewTransition) return;
+		if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches)
+			return;
 		// A change of the address alone (a page writing its view into it, `#lib/dock/link.ts`) stays on the
 		// page it is on: it gets no page transition.
 		if (navigation.from?.url.pathname === navigation.to?.url.pathname) return;
+		const { style } = document.documentElement;
+		style.viewTransitionName = 'root';
 		return new Promise((done) => {
-			track(
-				document.startViewTransition(async () => {
-					done();
-					await navigation.complete;
-				}),
-			);
+			const transition = document.startViewTransition(async () => {
+				done();
+				await navigation.complete;
+				style.viewTransitionName = 'none';
+			});
+			// One that another overtook is skipped, and one whose navigation was aborted fails its update: both are a
+			// navigation's ordinary outcomes, so the promises such a transition rejects are not left uncaught.
+			for (const outcome of [transition.updateCallbackDone, transition.ready, transition.finished])
+				outcome.catch(() => {});
 		});
 	});
 </script>

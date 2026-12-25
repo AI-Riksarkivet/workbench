@@ -130,10 +130,10 @@
 			/>
 		</label>
 		<label class="flex flex-col gap-1 text-sm">
-			<span>Shape kind</span>
+			<span>Marked as</span>
 			<Select
 				bind:value={() => form.shapes, (shapes) => edit({ shapes })}
-				ariaLabel="Shape kind"
+				ariaLabel="Marked as"
 				options={[...new Set([stored.shapes, '', ...SHAPE_KINDS])].map((shapes) => ({
 					value: shapes,
 					label: shapesSaid(shapes),

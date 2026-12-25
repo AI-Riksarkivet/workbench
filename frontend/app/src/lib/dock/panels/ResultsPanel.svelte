@@ -50,7 +50,13 @@
 	import HitCard from '#lib/explore/components/hit-card.svelte';
 	import HitList from '#lib/explore/components/hit-list.svelte';
 	import HitTable from '#lib/explore/components/hit-table.svelte';
-	import { documentColumns, fieldColumnKey, hitColumns } from '#lib/explore/columns.ts';
+	import {
+		documentColumns,
+		hitColumns,
+		standingHitColumns,
+		standingIn,
+		telling,
+	} from '#lib/explore/columns.ts';
 	import SavedViews from '#lib/explore/components/saved-views.svelte';
 	import SearchBar from '#lib/explore/components/search-bar.svelte';
 	import FilterPopover from '#lib/explore/components/filter-popover.svelte';
@@ -61,12 +67,7 @@
 	import { explore, PAGE_STEP, PER_PAGE } from '#lib/explore/explore.svelte.ts';
 	import { noHitsOf, noRowsOf } from '#lib/explore/nothing-found.ts';
 	import { serviceHealth } from '#lib/explore/service-health.svelte.ts';
-	import {
-		loadCols,
-		loadTablePrefs,
-		persistCols,
-		persistTablePrefs,
-	} from '#lib/explore/table-columns.ts';
+	import { TableColumns } from '#lib/explore/table-columns.svelte.ts';
 	import { fmtTime, hitKey, makeHighlighter, queryTerms } from '#lib/explore/utils.ts';
 	import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
 	import { failureText, refusesRequest, statusOf } from '#lib/failure.ts';
@@ -131,6 +132,7 @@
 	});
 	function submit(): void {
 		const next = dials.build(explore.spec, imageSpace);
+		dials.refusedFile = null;
 		explore.spec = next;
 		void explore.runSearch(next);
 	}
@@ -231,74 +233,17 @@
 				}),
 	);
 
-	// ── Table preferences, kept in this browser ──
-	const META_KEYS = ds.metadataFields.map((m) => fieldColumnKey(m.field));
-	const TABLE_COL_KEYS = hitColumns(ds).map((c) => c.key);
-	const DEFAULT_TABLE_COLS = [
-		...(ds.isPlayable ? ['play'] : []),
-		'thumbnail',
-		'score',
-		...META_KEYS,
-		...(ds.hasTime ? ['start', 'end', 'duration'] : []),
-		...(ds.bodyField ? ['text'] : []),
-		...(ds.captionField ? ['caption'] : []),
-	];
-	const TABLE_PREFS_KEY = 'workbench-results-table-v2';
-	const initialTablePrefs = loadTablePrefs({
-		storageKey: TABLE_PREFS_KEY,
-		allKeys: TABLE_COL_KEYS,
-		defaults: DEFAULT_TABLE_COLS,
-	});
-	let tableCols = $state<string[]>(initialTablePrefs.cols);
-	let tableWidths = $state<Record<string, number>>(initialTablePrefs.widths);
-	let tableWrap = $state<boolean>(initialTablePrefs.wrap);
-
-	function persistTable(): void {
-		persistTablePrefs(
-			TABLE_PREFS_KEY,
-			{ cols: tableCols, widths: tableWidths, wrap: tableWrap },
-			TABLE_COL_KEYS,
-		);
-	}
-	function setColWidth(key: string, width: number | null): void {
-		tableWidths =
-			width === null
-				? Object.fromEntries(Object.entries(tableWidths).filter(([k]) => k !== key))
-				: { ...tableWidths, [key]: width };
-		persistTable();
-	}
-	function setTableWrap(wrap: boolean): void {
-		tableWrap = wrap;
-		persistTable();
-	}
-	/** The results table's columns a reader can choose; a dataset whose media does not play has no clip. */
-	const offeredHitColumns = hitColumns(ds).filter((c) => c.key !== 'play' || ds.isPlayable);
+	const hitCols = new TableColumns(
+		'workbench-results-table-v3',
+		hitColumns(ds),
+		standingHitColumns(ds),
+	);
+	const docCols = new TableColumns('workbench-browse-table-v3', documentColumns(ds));
 	/** The table's own order and filters: what it lists of the hits is what the footer counts and the file holds. */
 	const table = new HitTableView();
-	const shownHitColumns = $derived(offeredHitColumns.filter((c) => tableCols.includes(c.key)));
 	const listedHits = $derived(
-		explore.layout === 'table' ? table.listed(hits, shownHitColumns, offeredHitColumns) : hits,
+		explore.layout === 'table' ? table.listed(hits, hitCols.shown, hitCols.offered) : hits,
 	);
-	function toggleCol(key: string): void {
-		tableCols = tableCols.includes(key) ? tableCols.filter((k) => k !== key) : [...tableCols, key];
-		persistTable();
-	}
-
-	// The browse table's own columns: documents carry fewer fields than hits.
-	const DOC_COLUMNS = documentColumns(ds);
-	const DOC_COLS_KEY = 'workbench-browse-table-v2';
-	let docTableCols = $state<string[]>(
-		loadCols(
-			DOC_COLS_KEY,
-			DOC_COLUMNS.map((c) => c.key),
-		),
-	);
-	function toggleDocCol(key: string): void {
-		docTableCols = docTableCols.includes(key)
-			? docTableCols.filter((k) => k !== key)
-			: [...docTableCols, key];
-		persistCols(DOC_COLS_KEY, docTableCols);
-	}
 
 	const GRID_KEY = 'workbench-results-grid-cols';
 	const DEFAULT_GRID_COLS = 3;
@@ -345,8 +290,8 @@
 	);
 	function csv(): { name: string; text: string } {
 		const columns: ListedColumn[] = browsingDocuments
-			? DOC_COLUMNS.filter((c) => docTableCols.includes(c.key)).map((c) => ({ ...c, text: c.get }))
-			: shownHitColumns
+			? docCols.shown.map((c) => ({ ...c, text: c.get }))
+			: standingIn(hitCols, hits)
 					.filter((c) => !DRAWN.includes(c.key))
 					.map((c) => ({ ...c, text: c.render }));
 		const kept = columns.filter((c) => !('key' in c && DRAWN.includes(String(c.key))));
@@ -464,14 +409,22 @@
 		<FitItem id="results-per-row" steps="more:2">{@render perRow()}</FitItem>
 	{:else if explore.layout === 'table' && browsingDocuments}
 		<FitItem id="results-columns" steps="icon:1">
-			<ColumnsMenu columns={DOC_COLUMNS} shown={docTableCols} ontoggle={toggleDocCol} />
+			<ColumnsMenu
+				columns={docCols.offered}
+				shown={docCols.shownKeys}
+				ontoggle={(key) => docCols.toggle(key)}
+			/>
 		</FitItem>
 	{:else if explore.layout === 'table'}
 		<FitItem id="results-columns" steps="icon:1">
-			<ColumnsMenu columns={offeredHitColumns} shown={tableCols} ontoggle={toggleCol}>
+			<ColumnsMenu
+				columns={telling(hitCols.offered, hits)}
+				shown={hitCols.shownKeys}
+				ontoggle={(key) => hitCols.toggle(key)}
+			>
 				<label class="text-muted-foreground flex cursor-pointer items-center gap-1.5 select-none">
 					<Switch
-						bind:checked={() => tableWrap, setTableWrap}
+						bind:checked={() => hitCols.wrap, (wrap) => hitCols.wrapText(wrap)}
 						aria-label="Wrap text in the text columns"
 					/>
 					<span>Wrap text</span>
@@ -610,6 +563,9 @@
 	{action}
 >
 	<div class="@container h-full min-h-0">
+		{#if dials.refusedFile}
+			<p class="text-destructive px-3 py-1.5 text-xs" role="alert">{dials.refusedFile}</p>
+		{/if}
 		{#if explore.error && hits.length > 0}
 			<p class="text-destructive px-3 py-1.5 text-xs" role="alert">
 				{explore.error}
@@ -619,7 +575,12 @@
 			{#if documents?.error && !documents.current}
 				{@render failed('The documents could not be read', documents.error)}
 			{:else if !documents?.current}
-				<ListSkeleton layout={explore.layout} perRow={gridCols} label="Reading the documents…" />
+				<ListSkeleton
+					layout={explore.layout}
+					perRow={gridCols}
+					pictures={ds.hasPreview}
+					label="Reading the documents…"
+				/>
 			{:else if docs.length === 0}
 				<p class="text-muted-foreground px-6 py-8 text-center text-sm">
 					This dataset has no documents to browse.{searchable ? ' Search it instead.' : ''}
@@ -641,11 +602,10 @@
 					{/each}
 				</ul>
 			{:else if explore.layout === 'table'}
-				{@const docCols = DOC_COLUMNS.filter((c) => docTableCols.includes(c.key))}
 				<table class={TABLE} aria-label="Documents">
 					<thead>
 						<tr>
-							{#each docCols as c (c.key)}
+							{#each docCols.shown as c (c.key)}
 								<th class={HEAD_CELL}
 									><span class={[c.key === 'thumbnail' && 'sr-only']}>{c.label}</span></th
 								>
@@ -663,7 +623,7 @@
 									if (isPlainClick(e)) openDocument(doc);
 								}}
 							>
-								{#each docCols as c (c.key)}
+								{#each docCols.shown as c (c.key)}
 									{#if c.key === 'thumbnail'}
 										<td class={[CELL, 'w-px']}>
 											<RowPreview
@@ -711,10 +671,12 @@
 									isOpen && 'bg-secondary shadow-[inset_2px_0_0_0_var(--primary)]',
 								]}
 							>
-								<RowPreview
-									row={doc}
-									class="bg-muted h-12 w-[72px] shrink-0 rounded-sm object-cover object-top"
-								/>
+								{#if ds.hasPreview}
+									<RowPreview
+										row={doc}
+										class="bg-muted h-12 w-[72px] shrink-0 rounded-sm object-cover object-top"
+									/>
+								{/if}
 								<span class="flex min-w-0 flex-1 flex-col gap-1">
 									<span class="truncate text-sm">{ds.title(doc)}</span>
 									<Facts {facts} span={length === null ? null : fmtTime(length)} />
@@ -727,7 +689,12 @@
 		{:else if browseRows && browseRows.error && !browseRows.current}
 			{@render failed('The rows could not be read', browseRows.error)}
 		{:else if browseRows && !browseRows.current}
-			<ListSkeleton layout={explore.layout} perRow={gridCols} label="Reading the rows…" />
+			<ListSkeleton
+				layout={explore.layout}
+				perRow={gridCols}
+				pictures={ds.hasPreview}
+				label="Reading the rows…"
+			/>
 		{:else if browseRows && hits.length === 0}
 			<p class="text-muted-foreground px-6 py-8 text-center text-sm">
 				This dataset has no rows to browse.
@@ -736,6 +703,7 @@
 			<ListSkeleton
 				layout={explore.layout}
 				perRow={gridCols}
+				pictures={ds.hasPreview}
 				label={explore.mapSelection ? 'Reading the selection…' : 'Searching…'}
 			/>
 		{:else if explore.error && hits.length === 0}
@@ -771,10 +739,7 @@
 			<HitTable
 				{hits}
 				{active}
-				visible={tableCols}
-				widths={tableWidths}
-				wrap={tableWrap}
-				onwidthchange={setColWidth}
+				columns={hitCols}
 				{table}
 				query={explore.spec.q}
 				onselect={(hit) => open(hit)}

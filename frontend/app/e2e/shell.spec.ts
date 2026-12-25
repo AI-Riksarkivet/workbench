@@ -9,13 +9,14 @@ import {
 	railRow,
 	railState,
 	railSwitch,
+	slid,
 	toggleRail,
 } from './rail';
 import { footer, toolbar } from './panel';
 
 // The app's shell on the built app: its one navigation, the rail, and how it follows where the reader is. Run in the
 // `webgpu` project (`playwright.config.ts`), Chromium's new headless mode, where page transitions run as in a person's
-// browser: it is across one that a rail row's tooltip came back, and the headless shell runs none.
+// browser, which the headless shell runs none of.
 
 const LETTERS = '/datasets/lake~acme%24letters';
 /** An item's labeling canvas, whose rail starts as icons. */
@@ -34,22 +35,24 @@ test('a rail row’s tooltip does not open over the page its click went to, unde
 	// A project's screen, opened from an item's own page.
 	await page.goto(ITEM);
 	const browse = rail(page).getByRole('link', { name: 'Browse', exact: true });
-	await browse.evaluate((row) =>
-		row.addEventListener('pointerleave', () =>
-			row.addEventListener('pointerenter', () => row.setAttribute('data-came-back', '')),
-		),
-	);
 	const box = await browse.boundingBox();
 	if (!box) throw new Error('the row has no box');
 	await browse.click();
 	await expect(page).toHaveURL(/\/projects\/pages\?.*tab=browse/);
-	// The page transition covers the rail for a moment, so the row sees the pointer leave and come back though it never
-	// moved, and a row that is an icon opens its tooltip at once. The browser looks again at what lies under a pointer
-	// resting still only when the page is laid out anew, so where it rests is told again until the row has seen it.
-	await expect(async () => {
-		await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-		await expect(browse).toHaveAttribute('data-came-back', '', { timeout: 100 });
-	}).toPass();
+	// What lies over the rail for a moment, as a change of page may, has the row see the pointer leave and come back
+	// though it never moved, and a row that is an icon opens its tooltip at once.
+	const rest = () => page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+	const cover = await page.evaluateHandle(() => {
+		const over = document.createElement('div');
+		over.style.cssText = 'position: fixed; inset: 0; z-index: 9999';
+		document.body.append(over);
+		return over;
+	});
+	await rest();
+	await expect(browse).toHaveAttribute('data-state', 'closed');
+	await cover.evaluate((over) => over.remove());
+	await rest();
+	await expect(browse).toHaveAttribute('data-state', /open/);
 	const shown = page.locator('[data-slot="tooltip-content"]').filter({ visible: true });
 	await expect(shown).toHaveCount(0);
 	// Once the pointer moves on, the rail's names show again on a hover.
@@ -158,15 +161,7 @@ test('a panel opened among more tabs than its group has room for shows its tab',
 	// A dock made narrower, by the sidebar slid open beside it, goes on showing it.
 	await toggleRail(page);
 	await expect(railState(page)).toHaveAttribute('data-state', 'expanded');
-	// Slid open means its transitions are over: run to their end, or ended by the page changing under them.
-	await page.evaluate(() =>
-		Promise.allSettled(
-			document
-				.getAnimations()
-				.filter((a) => a instanceof CSSTransition)
-				.map((a) => a.finished),
-		),
-	);
+	await slid(page);
 	await expect(page.getByRole('tab', { name: 'Load times', exact: true })).toBeInViewport({
 		ratio: 0.95,
 	});

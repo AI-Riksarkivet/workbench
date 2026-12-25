@@ -78,6 +78,7 @@
 		(row?.columns ?? []).map((column) => ({
 			column,
 			media: row?.media[column.name],
+			unread: row?.unread.has(column.name) ?? false,
 			...cellDetail(
 				column,
 				row?.rows.value(column.name, 0) ?? null,
@@ -206,7 +207,7 @@
 		<p class="text-muted-foreground p-3 text-sm" role="status">Reading the row…</p>
 	{:else}
 		<dl class="pb-2 text-xs">
-			{#each fields as { column, media, text, cut } (column.name)}
+			{#each fields as { column, media, unread, text, cut } (column.name)}
 				<div
 					class="group/value hover:bg-muted/40 grid grid-cols-[minmax(6rem,min(30%,14rem))_minmax(0,48rem)_1.5rem] items-start gap-x-3 px-3 py-1.5"
 				>
@@ -242,8 +243,8 @@
 								<audio controls src={url} class="mb-1 w-full max-w-md"></audio>
 							{/if}
 						{/if}
-						{#if text === null}
-							<span class="text-muted-foreground italic">null</span>
+						{#if text === null || unread}
+							<span class="text-muted-foreground italic">{text ?? 'null'}</span>
 						{:else}
 							<div
 								class={[
@@ -261,7 +262,7 @@
 							<span class="text-muted-foreground block">Shown: {cut}</span>
 						{/if}
 					</dd>
-					{#if text !== null}
+					{#if text !== null && !unread}
 						<!-- One a value, so it is drawn only where the reader points or stands. -->
 						<CopyButton
 							class="opacity-0 transition-opacity duration-(--duration-fast) group-hover/value:opacity-100 focus-visible:opacity-100"

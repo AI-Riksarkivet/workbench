@@ -3,7 +3,7 @@
 	 * Send a selection to a project: the rows a dataset's search answered, or the rows a region of its atlas selected.
 	 * Each becomes an item of the project, appended to one still taking items (draft or labeling) or to a new project
 	 * created around the selection, optionally labelled as one class of the project's labels. A new project is made with
-	 * its classes and their shape kind, as the New project form makes one: an item is labelled with its project's
+	 * its classes and what they are marked as, as the New project form makes one: an item is labelled with its project's
 	 * classes, so a project without any would leave every item it is sent unclassable. The project's own door decides:
 	 * `can_send_items` on it, and the dataset must be one the reader can read.
 	 *
@@ -23,8 +23,15 @@
 	import { createProject, fetchProject, listProjects, sendItems } from '#lib/api/projects.api.ts';
 	import { PROPOSAL_CAP, proposeItems } from '#lib/api/sampling.api.ts';
 	import { reasonText } from '#lib/sampling-reason.ts';
+	import { ProjectNaming, SHORT_NAME, SHORT_NAME_RULE } from '#lib/short-name.svelte.ts';
 	import { toldSent } from '#lib/told.ts';
-	import { keysToSend, sendItemsFor, sendRefusal, type SendSource } from '#lib/explore/send.ts';
+	import {
+		keysToSend,
+		marksOf,
+		sendItemsFor,
+		sendRefusal,
+		type SendSource,
+	} from '#lib/explore/send.ts';
 	import type { Proposal } from '#lib/api/projects.types.ts';
 
 	let {
@@ -52,6 +59,7 @@
 		/** What each candidate is called, by its key (`namesByKey`); a key with no name is shown as itself. */
 		names?: ReadonlyMap<string, string>;
 	} = $props();
+	const ids = $props.id();
 
 	// Only the projects the reader may send items to, as the store answers it (`?can=can_send_items`).
 	const reads = $derived(
@@ -145,12 +153,10 @@
 		everyCandidate = false;
 	}
 
-	let newSlug = $state('');
-	let newTitle = $state('');
+	const naming = new ProjectNaming();
 	let newClasses = $state('');
-	let newShape = $state('bbox');
-	/** The shape kinds a class may be drawn with, as the New project form offers them. */
-	const SHAPE_KINDS = ['bbox', 'polygon', 'mask', 'segment', 'tag', 'text'];
+	const marks = $derived(marksOf(from.mediaKind));
+	let newShape = $derived<string>(marks[0]!);
 	const newClassNames = $derived([
 		...new Set(
 			newClasses
@@ -186,14 +192,13 @@
 	}
 
 	async function createAndSend(): Promise<void> {
-		const slug = newSlug.trim();
-		if (!slug || !newOrg || newClassNames.length === 0 || sending) return;
+		if (!naming.short || !newOrg || newClassNames.length === 0 || sending) return;
 		sending = true;
 		error = '';
 		const created = await createProject({
 			tenant: newOrg,
-			slug,
-			title: newTitle.trim(),
+			slug: naming.short,
+			title: naming.title.trim(),
 			ontology: {
 				classes: newClassNames.map((name) => ({ name, tools: [newShape], required: false })),
 			},
@@ -207,8 +212,7 @@
 		// alone: the project is not created twice.
 		await listProjects({ tenant: newOrg, can: 'can_send_items' }).refresh();
 		chosen = created.data.project_id;
-		newSlug = '';
-		newTitle = '';
+		naming.clear();
 		newClasses = '';
 		await sendTo(created.data.project_id);
 	}
@@ -389,18 +393,25 @@
 				{/if}
 				<div class="flex flex-col gap-2 sm:flex-row">
 					<label class="flex flex-1 flex-col gap-1">
-						<span>Slug</span>
-						<Input
-							bind:value={newSlug}
-							placeholder="e.g. letters-2026"
-							pattern="[a-z0-9\-]+"
-							required
-						/>
-					</label>
-					<label class="flex flex-1 flex-col gap-1">
 						<span>Title</span>
-						<Input bind:value={newTitle} placeholder="e.g. Letters" />
+						<Input bind:value={naming.title} placeholder="e.g. Letters 2026" />
 					</label>
+					<div class="flex flex-1 flex-col gap-1">
+						<label for="{ids}-short">Short name</label>
+						<Input
+							id="{ids}-short"
+							bind:value={() => naming.short, (name) => naming.write(String(name))}
+							onblur={() => naming.left()}
+							placeholder="e.g. letters-2026"
+							pattern={SHORT_NAME}
+							required
+							title={SHORT_NAME_RULE}
+							aria-describedby="{ids}-short-rule"
+						/>
+						<span id="{ids}-short-rule" class="text-muted-foreground text-xs"
+							>What its published table is called by. {SHORT_NAME_RULE}</span
+						>
+					</div>
 				</div>
 				<div class="flex flex-col gap-2 sm:flex-row">
 					<label class="flex flex-[2] flex-col gap-1">
@@ -409,24 +420,21 @@
 							bind:value={newClasses}
 							placeholder="e.g. letter, map, photograph"
 							required
+							pattern=".*[^,\s].*"
+							title="At least one class"
 							data-testid="send-new-classes"
 						/>
 					</label>
 					<label class="flex flex-1 flex-col gap-1">
-						<span>Shape kind</span>
+						<span>Marked as</span>
 						<Select
 							bind:value={newShape}
-							ariaLabel="Shape kind"
-							options={SHAPE_KINDS.map((kind) => ({ value: kind, label: shapeTypeLabel(kind) }))}
+							ariaLabel="Marked as"
+							options={marks.map((kind) => ({ value: kind, label: shapeTypeLabel(kind) }))}
 						/>
 					</label>
 				</div>
-				<Button
-					type="submit"
-					variant="secondary"
-					class="w-fit"
-					disabled={sending || !newSlug.trim() || !newOrg || newClassNames.length === 0}
-				>
+				<Button type="submit" variant="secondary" class="w-fit" disabled={sending || !newOrg}>
 					Create and send {count}
 				</Button>
 			</form>

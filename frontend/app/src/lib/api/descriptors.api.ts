@@ -37,10 +37,11 @@ export const REASONS = [
 	'vector-tables',
 	'every-table',
 	'id-column-name',
-	'scalar-columns',
+	'key-columns',
 	'shared-id-column',
 	'start-end-names',
 	'full-text-column',
+	'written-columns',
 	'text-columns',
 	'detail-columns',
 	'alignment-sample',
@@ -59,6 +60,10 @@ export const REASONS = [
 	'unrelated-key',
 	'time-base-names',
 	'int32-pairs',
+	'point-names',
+	'cluster-name',
+	'number-columns',
+	'whole-number-columns',
 ] as const;
 export type Reason = (typeof REASONS)[number];
 
@@ -122,6 +127,10 @@ const SearchOption = v.object({
 	metadata: listChoice(MetadataField),
 	/** The row table's column of word alignments, as the `alignments` capability names it. */
 	alignments: choice(v.string()),
+	/** The atlas of the table's own rows: the columns that place each, and the one its points are grouped by. */
+	atlas_x: choice(v.string()),
+	atlas_y: choice(v.string()),
+	atlas_cluster: choice(v.string()),
 });
 export type SearchOption = v.InferOutput<typeof SearchOption>;
 
@@ -138,12 +147,13 @@ const VectorFacts = v.object({
 });
 export type VectorFacts = v.InferOutput<typeof VectorFacts>;
 
+/** An atlas kept or left out whole: one told by its columns' names, or one drawn from another table than the items'. */
 const AtlasOption = v.object({
 	name: v.string(),
 	table: v.string(),
 	x: v.string(),
 	y: v.string(),
-	cluster: v.string(),
+	cluster: v.nullable(v.string()),
 });
 
 /** A person's answer to one choice: a column or a candidate's key, a list of columns, the metadata fields with their

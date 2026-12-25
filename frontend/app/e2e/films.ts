@@ -368,6 +368,11 @@ export async function watchPlaying(page: Page, ms: number) {
 		}[] = [];
 		// Where playing began: the element's time when the watch starts, a moment after the press.
 		const from = audio.currentTime;
+		// The film played to its end within the watch: the page then puts the element back on the last frame, where it no
+		// longer says so itself.
+		let over = false;
+		const end = () => (over = true);
+		audio.addEventListener('ended', end);
 		const begun = performance.now();
 		const until = begun + ms;
 		await new Promise<void>((done) => {
@@ -391,7 +396,7 @@ export async function watchPlaying(page: Page, ms: number) {
 					start: film.shown?.seconds ?? null,
 					length: film.shown ? film.shown.duration / film.resolution : null,
 					element: audio.currentTime,
-					ended: audio.ended,
+					ended: over || audio.ended,
 					from,
 					rate: audio.playbackRate,
 					latency: film.latency,
@@ -405,6 +410,7 @@ export async function watchPlaying(page: Page, ms: number) {
 			};
 			requestAnimationFrame(each);
 		});
+		audio.removeEventListener('ended', end);
 		return seen;
 	}, ms);
 }

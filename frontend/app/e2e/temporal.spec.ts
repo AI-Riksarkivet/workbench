@@ -10,7 +10,8 @@ import {
 	BANDS,
 	type SpectrogramPlan,
 } from '../src/lib/media/time/spectrogram/spectrogram.ts';
-import { expect, test, person, signIn, watchCsp } from './session';
+import { railState, slid } from './rail';
+import { animationFrames, expect, test, person, signIn, watchCsp } from './session';
 
 // The labeling canvas over a recording and a video: the demo's recording in tones (`tests/tones.py`) and its film, whose
 // descriptor, parts, speakers, waveform and film the stand-in viewer answers as the real viewer recorded them
@@ -288,6 +289,10 @@ test('a jump past the strip’s view while paused, by a key or the scrubber, mov
 	// The item is 2 s to 4 s of the recording's six: the playhead opens on its start, the view half a second wider each way.
 	await expect(strip(page)).toHaveAttribute('data-view', '1.50-4.50');
 	await expect(clock).toContainText('0:02');
+	// The rail folds to icons beside an item, and the strip takes the width it leaves.
+	await expect(railState(page)).toHaveAttribute('data-state', 'collapsed');
+	await slid(page);
+	await animationFrames(page, 2);
 	const opened = await stretch(page);
 
 	await canvas.focus();

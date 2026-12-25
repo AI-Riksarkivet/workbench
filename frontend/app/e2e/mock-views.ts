@@ -103,9 +103,7 @@ export async function viewsDoor(
 	if (req.method === 'GET') {
 		const view = views.get(id);
 		if (!view)
-			return answer(
-				problem(404, `nobody shares a view ${repr(id)}: its owner may have stopped sharing it`),
-			);
+			return answer(problem(404, 'nobody shares this view: its owner may have stopped sharing it'));
 		return answer(refusedRead(sub, name, view.dataset) ?? json(view));
 	}
 	if (req.method === 'DELETE') {

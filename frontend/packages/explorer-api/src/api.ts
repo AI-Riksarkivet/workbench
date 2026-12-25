@@ -11,24 +11,16 @@
 import { DataType, Table, type Vector } from 'apache-arrow';
 import * as v from 'valibot';
 
-import { Rows } from './arrow';
+import { Rows, whole } from './arrow';
 import { store, type Entry } from './store';
 import { chunksOf, overlaps, readAllChunks, type Box, type ChunkRef } from './chunks';
 
 import { apiFetch, apiUrl, type Fetcher } from './base';
-import {
-	activeTable,
-	activeView,
-	AlignmentSchema,
-	type Alignment,
-	type DatasetView,
-	type Row,
-	type SearchMode,
-} from './descriptor';
+import { activeTable, activeView, type DatasetView, type Row, type SearchMode } from './descriptor';
 
 export type { Alignment, Row, SearchMode } from './descriptor';
 export { activeView, alignmentsOf, registerView, relevanceOf, viewForHit } from './descriptor';
-export { cellValue, Rows } from './arrow';
+export { Rows } from './arrow';
 export { ChunkReader, overlaps, type Box, type ChunkRef } from './chunks';
 export { apiUrl, setTransport, type Fetcher, type Transport } from './base';
 
@@ -228,29 +220,21 @@ function datasetSuffix(): string {
 	return ds ? `?dataset=${encodeURIComponent(ds)}` : '';
 }
 
-const ChunkAlignmentsSchema = v.object({ alignments: v.array(AlignmentSchema) });
-
-/** Per-word alignments for one row, fetched on demand when opened in the player.
- *  Search results ship `alignments: []` (the timing blob dominates the payload).
- *  Path arity follows the dataset's identity key fields. */
-export async function getChunkAlignments(
-	keys: (string | number)[],
-	fetcher: Fetcher = apiFetch,
-): Promise<Alignment[]> {
-	const path = keys.map((k) => encodeURIComponent(String(k))).join('/');
-	const r = await fetcher(apiUrl(`/api/chunk-alignments/${path}${datasetSuffix()}`));
-	const data = await asJson(r, ChunkAlignmentsSchema);
-	return data.alignments;
-}
-
 /** A document's rows, ordered by its declared start (`doc_id` in the answer's metadata). */
 export interface DocChunks {
 	doc_id: string;
 	rows: Rows;
 }
 
-/** A document's rows, found then fetched (`docs/design/data-path.md` §8): the manifest at `/api/doc-chunks/{doc}`, then
- *  every chunk it lists, within the page's in-flight bytes, put together in the manifest's order (by the time each
+/** How a document's doors are told of it, first, and of its dataset, the active one where none is given: in the query,
+ *  since a key is any text and a slash in it would end a path's segment. */
+function ofDocument(key: string, dataset?: string): string {
+	const ds = dataset ?? activeView().datasetParam();
+	return new URLSearchParams({ key, ...(ds ? { dataset: ds } : {}) }).toString();
+}
+
+/** A document's rows, found then fetched (`docs/design/data-path.md` §8): the manifest at `/api/doc-chunks`, then every
+ *  chunk it lists by the chunk's id, within the page's in-flight bytes, put together in the manifest's order (by the time each
  *  chunk starts; each chunk's rows ordered by their declared start). Lazy-fetched when a row opens so playback past the
  *  selected chunk still has its aligned track; re-opening a row of the same document is the entries the store holds.
  *  `dataset` names the dataset, the active one where none is given. */
@@ -260,9 +244,7 @@ export async function getDocChunks(
 	dataset?: string,
 ): Promise<DocChunks> {
 	const ds = dataset ?? activeView().datasetParam();
-	const query = ds ? `?dataset=${encodeURIComponent(ds)}` : '';
-	const base = `/api/doc-chunks/${encodeURIComponent(docId)}`;
-	const url = apiUrl(`${base}${query}`);
+	const url = apiUrl(`/api/doc-chunks?${ofDocument(docId, dataset)}`);
 	const manifest = await answerOf('doc-rows-manifest', await fetcher(url), url);
 	const chunks = chunksOf(manifest.rows);
 	const { entries, release } = await readAllChunks(
@@ -275,7 +257,7 @@ export async function getDocChunks(
 				start: String(ref.start),
 				end: String(ref.end),
 			});
-			const r = await fetcher(apiUrl(`${base}/${ref.id}?${where}`), { signal });
+			const r = await fetcher(apiUrl(`/api/doc-chunks/${ref.id}?${where}`), { signal });
 			if (!r.ok) throw await apiErrorFrom(r);
 			return new Uint8Array(await r.arrayBuffer());
 		},
@@ -350,7 +332,7 @@ export async function getDiarization(
 	docId: string,
 	fetcher: Fetcher = apiFetch,
 ): Promise<DiarizationResponse> {
-	const url = apiUrl(`/api/diarization/${encodeURIComponent(docId)}${datasetSuffix()}`);
+	const url = apiUrl(`/api/diarization?${ofDocument(docId)}`);
 	const entry = await answerOf('diarization', await fetcher(url), url);
 	return entry.derive('diarization', ({ rows }) => {
 		const turns = turnsOf(rows);
@@ -445,9 +427,7 @@ export async function listDocuments(
 /** One document's display fields by its key, as the gallery lists it: what names an item opened from a link, which
  *  carries its key alone. */
 export async function getDocument(docId: string, fetcher: Fetcher = apiFetch): Promise<Document> {
-	const suffix = activeView().datasetParam();
-	const ds = suffix ? `?dataset=${encodeURIComponent(suffix)}` : '';
-	const url = apiUrl(`/api/documents/${encodeURIComponent(docId)}${ds}`);
+	const url = apiUrl(`/api/document?${ofDocument(docId)}`);
 	const entry = await answerOf('document', await fetcher(url), url);
 	if (entry.rows.length === 0) throw new ApiError(404, `no document ${docId}`);
 	return entry.derive('document', ({ rows }) => rows.row(0));
@@ -491,7 +471,7 @@ export interface NeighboursAnswer {
 	compared: Compared;
 }
 
-/** The at most `n` items of the active dataset nearest the one `key` names, in the descriptor's key-field order
+/** The at most `n` items of the active dataset nearest the one `key` names, a value for each of its view's `keyFields`
  *  (`GET /api/neighbours`). */
 export async function listNeighbours(
 	key: readonly string[],
@@ -590,7 +570,7 @@ export interface DictColumn {
 	labels: string[];
 }
 
-/** One value a point of an identity key field: all numbers, or all texts. */
+/** One value a point of a field its item is named by, as a row's cell of it is read. */
 export type KeyColumn = (number | string)[];
 
 /** Decoded point arrays for a space. Identity keys beyond the doc key and the
@@ -606,15 +586,12 @@ export interface AtlasPoints {
 	space?: string;
 	x: Float32Array;
 	y: Float32Array;
-	xBits: Uint16Array;
-	yBits: Uint16Array;
 	docs: string[];
 	doc: Int32Array;
 	docFiles?: string[];
 	rowid?: number[];
 	cluster?: Int32Array;
-	/** Non-doc identity key columns (e.g. the 2nd/3rd key field) by field name, as the table holds them: a column of
-	 *  numbers, or one of texts. */
+	/** The fields an item is named by after its document, by name. */
 	keys: Record<string, KeyColumn>;
 	/** Categorical colour channels (language/topic/…) by channel name. */
 	channels: Record<string, DictColumn>;
@@ -650,11 +627,14 @@ function int32Column(vec: Vector | null): Int32Array {
 	return (vec?.toArray() ?? new Int32Array()) as Int32Array;
 }
 
-function u16Column(vec: Vector | null): Uint16Array {
-	return (vec?.toArray() ?? new Uint16Array()) as Uint16Array;
+/** One axis of an answer's points: float32, or the float16 the viewer sends where that holds them closely enough, whose
+ *  bits are decoded. */
+export function axisColumn(vec: Vector | null): Float32Array {
+	if (vec === null) return new Float32Array();
+	const sent: Float32Array | Uint16Array = vec.toArray();
+	return sent instanceof Uint16Array ? f16ToF32(sent) : sent;
 }
 
-/** Decode raw float16 bits → an owned Float32Array (CPU math). */
 function f16ToF32(bits: Uint16Array): Float32Array {
 	const out = new Float32Array(bits.length);
 	for (let i = 0; i < bits.length; i++) {
@@ -676,9 +656,14 @@ function numberColumn(vec: Vector | null): number[] {
 	return out;
 }
 
-/** A key field's values. The viewer sends a key that is no number as a dictionary of its texts. */
+/** A key field's values as a row's cells are read, so a point and its row are named alike: a number, or as text the
+ *  digits of one no `number` holds. The viewer sends a key that is no number as a dictionary of its texts. */
 function keyColumn(vec: Vector): KeyColumn {
-	if (!DataType.isDictionary(vec.type)) return numberColumn(vec);
+	if (!DataType.isDictionary(vec.type)) {
+		const out: KeyColumn = [];
+		for (const value of vec) out.push(whole(value) as number | string);
+		return out;
+	}
 	const { codes, labels } = dictColumn(vec)!;
 	return Array.from(codes, (code) => labels[code] ?? '');
 }
@@ -702,9 +687,6 @@ function decodeAtlasPoints(
 	const doc = dictColumn(table.getChild('doc'));
 	if (!doc) throw new ApiError(502, 'malformed /api/atlas/points payload: no doc column');
 
-	const xBits = u16Column(table.getChild('x'));
-	const yBits = u16Column(table.getChild('y'));
-
 	// Non-doc identity key columns, by field name.
 	const keys: Record<string, KeyColumn> = {};
 	for (const field of view.keyFields) {
@@ -724,10 +706,8 @@ function decodeAtlasPoints(
 		count,
 		docs: doc.labels,
 		doc: doc.codes,
-		xBits,
-		yBits,
-		x: f16ToF32(xBits),
-		y: f16ToF32(yBits),
+		x: axisColumn(table.getChild('x')),
+		y: axisColumn(table.getChild('y')),
 		keys,
 		channels,
 	};
@@ -826,9 +806,6 @@ export function atlasManifestOf(entry: Entry): AtlasManifest {
 /** Whether a space of `manifest` is drawn from its sample first: past the points a page reads whole. */
 export const isSampled = (manifest: AtlasManifest): boolean => manifest.count > manifest.whole;
 
-/** The float16 bits of NaN: a point not yet arrived has no position. */
-const F16_NAN = 0x7e00;
-
 /** The box a chunk's or a sample's own metadata says its points lie in, or null. */
 function boxOfMeta(table: Rows['table']): Box | null {
 	const md = table.schema.metadata;
@@ -924,8 +901,6 @@ export class AtlasAssembly {
 			total: manifest.count,
 			x: new Float32Array(n).fill(Number.NaN),
 			y: new Float32Array(n).fill(Number.NaN),
-			xBits: new Uint16Array(n).fill(F16_NAN),
-			yBits: new Uint16Array(n).fill(F16_NAN),
 			docs: [],
 			doc: new Int32Array(n).fill(-1),
 			docFiles: [],
@@ -947,9 +922,7 @@ export class AtlasAssembly {
 		const n = p.count;
 		const keyed = this.#view.keyFields.filter((field) => field !== this.#view.docKeyField);
 		return (
-			n * (4 + 4 + 2 + 2 + 4 + 8 + 4 + 1) +
-			keyed.length * n * 8 +
-			Object.keys(p.channels).length * n * 4
+			n * (4 + 4 + 4 + 8 + 4 + 1) + keyed.length * n * 8 + Object.keys(p.channels).length * n * 4
 		);
 	}
 
@@ -1083,8 +1056,6 @@ export class AtlasAssembly {
 		p.loaded!.fill(0, from, to);
 		p.x.fill(Number.NaN, from, to);
 		p.y.fill(Number.NaN, from, to);
-		p.xBits.fill(F16_NAN, from, to);
-		p.yBits.fill(F16_NAN, from, to);
 		p.doc.fill(-1, from, to);
 		p.rowid!.fill(Number.NaN, from, to);
 		p.cluster!.fill(-1, from, to);
@@ -1120,8 +1091,6 @@ export class AtlasAssembly {
 			total: this.total,
 			x: p.x.subarray(0),
 			y: p.y.subarray(0),
-			xBits: p.xBits.subarray(0),
-			yBits: p.yBits.subarray(0),
 			doc: p.doc.subarray(0),
 			docs: [...p.docs],
 			docFiles: [...p.docFiles!],
@@ -1177,8 +1146,6 @@ export class AtlasAssembly {
 	/** `part`'s values written from index `at`. */
 	#write(part: AtlasPoints, at: number): void {
 		const p = this.#points;
-		p.xBits.set(part.xBits, at);
-		p.yBits.set(part.yBits, at);
 		p.x.set(part.x, at);
 		p.y.set(part.y, at);
 		const docCode = part.docs.map((doc, code) => {

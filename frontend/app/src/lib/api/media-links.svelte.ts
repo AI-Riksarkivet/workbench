@@ -40,18 +40,18 @@ const RETRIES = 3;
 /** The shortest lifetime the viewer signs for (`VIEWER_MEDIA_URL_TTL_SECONDS` is at least 10). */
 export const MIN_LIFETIME_S = 10;
 
-/** One cell to sign, as the viewer's batch door names it: a document's media or thumbnail, a chunk's
- *  frame (the key fields after the doc key, in the descriptor's order), or any table's binary cell by
+/** One cell to sign, as the viewer's batch door names it: a document's media or thumbnail, an item's
+ *  frame (its key after its document's, `DatasetView.keyFields`, each value as text), or any table's binary cell by
  *  its qualified table, column, Lance row id and the version its row was read at (`writtenVersion`) (a plain table's row). */
 export type MediaItem =
 	| { role: 'media' | 'thumbnail'; doc_id: string }
-	| { role: 'frame'; doc_id: string; keys: number[]; frame_idx: number }
+	| { role: 'frame'; doc_id: string; keys: string[]; frame_idx: number }
 	| { role: 'cell'; table: string; column: string; row: number; version: string };
 
 /** One item's answer: a same-origin link and how many seconds it serves from the answer's arrival, or
  *  why there is none. */
 export type MediaLink =
-	| { url: string; lifetime: number | null }
+	| { url: string; lifetime: number | null; size?: number | null }
 	| { url: null; detail: string; gone?: boolean };
 
 /** Sign one batch of one dataset's items at the versions `at` names (`versionsOf` its facts, joined by commas, as
@@ -144,10 +144,20 @@ export class MediaLinks {
 	link(dataset: string, item: MediaItem): MediaLink | undefined {
 		const key = this.#keyOf(dataset, item);
 		const held = this.#held.get(key);
-		const now = this.#now();
-		if (!held || (held.renewAt !== null && now >= held.renewAt)) this.#ask(key, dataset, item);
-		if (held && held.expiresAt !== null && now >= held.expiresAt) return undefined;
-		return held?.link;
+		if (!held || (held.renewAt !== null && this.#now() >= held.renewAt))
+			this.#ask(key, dataset, item);
+		return this.#serving(held);
+	}
+
+	/** The link held for `item` while it serves, asking for none. */
+	held(dataset: string, item: MediaItem): MediaLink | undefined {
+		return this.#serving(this.#held.get(this.#keyOf(dataset, item)));
+	}
+
+	#serving(held: Held | undefined): MediaLink | undefined {
+		return held && (held.expiresAt === null || this.#now() < held.expiresAt)
+			? held.link
+			: undefined;
 	}
 
 	/** A link for `item` that serves now, for a caller that sets a `src` itself; `fresh` signs a new one

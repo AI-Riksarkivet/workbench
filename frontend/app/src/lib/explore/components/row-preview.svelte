@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
-	 * A row's preview in a tile or a table: its image (`previewUrl`) when the dataset has one for it, else
-	 * an icon of the dataset's media kind, so a dataset with no image to show never renders an empty box.
+	 * A row's preview in a list, a tile or a table of a dataset that has pictures (`DatasetView.hasPreview`; any other
+	 * draws none): its image (`previewUrl`), else an icon of the dataset's media kind, so a row without one is no empty box.
 	 */
 	import { AudioLines, FileText, Film, Image } from '@lucide/svelte';
 	import { viewForHit, type Row } from '@workbench/explorer-api';

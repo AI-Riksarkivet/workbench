@@ -76,6 +76,8 @@
 	/** What the dataset declares of the item, each under its word. */
 	const facts = $derived(view.facts(hit, time !== null));
 	const span = $derived(time ? `${fmtTime(time.start)} – ${fmtTime(time.end)}` : null);
+	/** Whether the card shows a picture: a dataset with none to show has no box for one. */
+	const pictured = $derived(viewForHit(hit).hasPreview);
 </script>
 
 {#snippet playButton(extra: string)}
@@ -124,10 +126,10 @@
 {/snippet}
 
 {#snippet captioned()}
-	<!-- Beside the facts on one line it gives way before they do: a fact is a word and a number, cut to nothing told. -->
+	<!-- Beside the facts on one line it alone gives way: a fact is a word and a value, and cut it tells nothing. -->
 	{#if caption}
 		<span
-			class="text-muted-foreground flex min-w-10 shrink-[99] items-center gap-1 text-xs"
+			class="text-muted-foreground flex min-w-0 items-center gap-1 overflow-hidden text-xs"
 			title={caption}
 		>
 			<CaptionIcon class="size-3 shrink-0" aria-hidden="true" /><span class="truncate"
@@ -150,34 +152,45 @@
 				class: 'flex h-full w-full flex-col text-left',
 			})}
 		>
-			<div class="bg-muted relative aspect-video w-full overflow-hidden">
-				<RowPreview row={hit} class="h-full w-full object-cover object-top" />
-				{#if frame}
-					<SignedImage
-						src={frame}
-						class="border-background absolute right-0 bottom-0 h-10 w-16 rounded-tl-xs border-t-2 border-l-2 object-cover object-top"
-					/>
-				{/if}
-				{#if time}
-					<span
-						class="absolute bottom-1.5 left-1.5 rounded-xs bg-black/70 px-1.5 py-0.5 text-xs text-white tabular-nums"
-					>
-						{fmtTime(time.start)}
-					</span>
-				{/if}
-			</div>
+			{#if pictured}
+				<div class="bg-muted relative aspect-video w-full overflow-hidden">
+					<RowPreview row={hit} class="h-full w-full object-cover object-top" />
+					{#if frame}
+						<SignedImage
+							src={frame}
+							class="border-background absolute right-0 bottom-0 h-10 w-16 rounded-tl-xs border-t-2 border-l-2 object-cover object-top"
+						/>
+					{/if}
+					{#if time}
+						<span
+							class="absolute bottom-1.5 left-1.5 rounded-xs bg-black/70 px-1.5 py-0.5 text-xs text-white tabular-nums"
+						>
+							{fmtTime(time.start)}
+						</span>
+					{/if}
+				</div>
+			{/if}
 			<div class="flex w-full flex-1 flex-col gap-1.5 p-3">
-				<span class="line-clamp-2 text-sm leading-snug wrap-anywhere">{title}</span>
+				<span
+					class={[
+						'line-clamp-2 text-sm leading-snug wrap-anywhere',
+						!pictured && view.isPlayable && 'pr-7',
+					]}>{title}</span
+				>
 				{@render matched('line-clamp-3 text-xs leading-relaxed')}
 				<span class="mt-auto flex min-w-0 flex-col gap-1 pt-1">
-					<Facts {facts} />
+					<Facts {facts} span={pictured ? null : span} />
 					{@render captioned()}
 				</span>
 			</div>
 		</button>
 		{#if view.isPlayable}
 			<div class="absolute top-1.5 right-1.5 z-[2] flex gap-1">
-				{@render playButton('bg-black/60 text-white enabled:hover:bg-primary')}
+				{@render playButton(
+					pictured
+						? 'bg-black/60 text-white enabled:hover:bg-primary'
+						: 'border-border bg-card text-muted-foreground enabled:hover:text-foreground border',
+				)}
 			</div>
 		{/if}
 	</div>
@@ -193,15 +206,17 @@
 				active ? 'bg-secondary shadow-[inset_2px_0_0_0_var(--primary)]' : 'hover:bg-accent',
 			)}
 		>
-			<div class="bg-muted relative flex h-[60px] w-[88px] flex-none overflow-hidden rounded-sm">
-				<RowPreview row={hit} class="h-full w-full object-cover object-top" />
-				{#if frame}
-					<SignedImage
-						src={frame}
-						class="border-background absolute right-0 bottom-0 h-5 w-9 rounded-tl-2xs border-t border-l object-cover object-top"
-					/>
-				{/if}
-			</div>
+			{#if pictured}
+				<div class="bg-muted relative flex h-[60px] w-[88px] flex-none overflow-hidden rounded-sm">
+					<RowPreview row={hit} class="h-full w-full object-cover object-top" />
+					{#if frame}
+						<SignedImage
+							src={frame}
+							class="border-background absolute right-0 bottom-0 h-5 w-9 rounded-tl-2xs border-t border-l object-cover object-top"
+						/>
+					{/if}
+				</div>
+			{/if}
 
 			<!-- The title, the words that matched, then what is known of it: three voices, one line each where it can. -->
 			<div class="flex min-w-0 flex-1 flex-col gap-1">

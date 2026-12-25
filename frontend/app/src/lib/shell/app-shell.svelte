@@ -58,7 +58,6 @@
 		rail = 'page',
 		pageNav = null,
 		pages = null,
-		groups = null,
 		link = (path: string) => path,
 		onpalette = null,
 		children,
@@ -78,12 +77,9 @@
 		/** The sidebar's routes; null renders an empty rail. */
 		pageNav?: PageNav | null;
 		/** Every path that is a page of its own, with the name the sidebar gives it. A crumb on one of
-		 *  them reads that name and links there; a crumb on a path that is no page (`/catalog`, a group)
-		 *  is plain text. Null: every crumb is a link with its route word. */
+		 *  them reads that name and links there; a name no page has said yet is plain text, and a route word
+		 *  that is no page is left out (`pathCrumbs`). Null: every crumb is a link with its route word. */
 		pages?: ReadonlyMap<string, string> | null;
-		/** The paths that name a group of pages (`/catalog`), with the sidebar group's name: their
-		 *  crumb is plain text in that name. */
-		groups?: ReadonlyMap<string, string> | null;
 		/** The href a crumb's path links to: the app resolves it and carries the reader's `?project=`. */
 		link?: (path: string) => string;
 		/** Opens the command palette (`command-palette.svelte`), from the header's own button; null renders none. */
@@ -95,21 +91,17 @@
 	// Projects then the project.
 	// The root path has no segment, so its one crumb is its page's name when the app names it.
 	const rootCrumb = $derived(
-		pathname === '/' && pages?.has('/') ? [{ id: '', label: pages.get('/') ?? '', href: '/' }] : [],
+		pathname === '/' && pages?.has('/')
+			? [{ id: '', label: pages.get('/') ?? '', href: '/', name: false }]
+			: [],
 	);
 	const crumbs = $derived(
-		[...rootCrumb, ...pathCrumbs(pathname, routeId)].map((crumb): ShellCrumb => {
+		[...rootCrumb, ...pathCrumbs(pathname, routeId, pages)].map((crumb): ShellCrumb => {
 			// A segment a page named (a project's title, an item's name) reads as that name, its id the tooltip, and is a
 			// page of its own: a page names only its own route's paths (`nameCrumb`), so a named crumb links back to it.
 			const named = crumbNames.get(crumb.href);
-			const base = named ? { ...crumb, label: named.label, title: named.title } : crumb;
-			return pages === null
-				? { ...base, page: true }
-				: {
-						...base,
-						label: named?.label ?? pages.get(crumb.href) ?? groups?.get(crumb.href) ?? crumb.label,
-						page: pages.has(crumb.href) || named !== undefined,
-					};
+			const page = pages === null || pages.has(crumb.href) || named !== undefined;
+			return named ? { ...crumb, ...named, page } : { ...crumb, page };
 		}),
 	);
 	// A deep path does not fit one row, so the MIDDLE of the trail folds behind an ellipsis menu
@@ -157,8 +149,7 @@
 
 {#snippet ancestor(crumb: ShellCrumb)}
 	{#if crumb.page === false}
-		<!-- A path that is no page of its own (a group such as Catalog): naming it places the reader,
-		     linking it would send them somewhere else. -->
+		<!-- A name the page has not said yet (its project or dataset is being read): its id, and no link. -->
 		<Breadcrumb.Text title={crumb.title}>{crumb.label}</Breadcrumb.Text>
 	{:else}
 		<!-- The ring inside the link: the header's row clips what overflows it. -->

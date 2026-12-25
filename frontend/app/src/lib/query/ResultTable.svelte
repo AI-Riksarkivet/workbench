@@ -4,7 +4,6 @@
 	 * panel writes it (`cellText`), under its row's place in the answer. Columns are read by their place: an answer may name
 	 * two alike.
 	 */
-	import { cellValue } from '@workbench/explorer-api';
 	import type { QueryPage } from '#lib/api/query.api.ts';
 	import { CELL, FIRST_CELL, FIRST_HEAD, HEAD_CELL, TABLE } from '#lib/dock/table-look.ts';
 	import { cellText, numeric, PAGE_CHARS } from '#lib/plain/cells.ts';
@@ -12,7 +11,7 @@
 
 	let { page, stale }: { page: QueryPage; stale: boolean } = $props();
 
-	const vectors = $derived(page.columns.map((_column, i) => page.rows.table.getChildAt(i)));
+	const cells = $derived(page.columns.map((_column, i) => page.rows.cellsAt(i)));
 	/** How much of a cut text its tooltip shows. */
 	const TIP_CHARS = 2000;
 </script>
@@ -56,7 +55,7 @@
 					>{(page.offset + row + 1).toLocaleString()}</th
 				>
 				{#each page.columns as column, i (i)}
-					{@const value = cellValue(vectors[i], row)}
+					{@const value = cells[i]!(row)}
 					<td
 						class={[
 							CELL,

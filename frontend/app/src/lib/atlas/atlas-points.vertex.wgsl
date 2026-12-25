@@ -6,7 +6,7 @@
 		vec2f(-0.5,0.5),  vec2f(0.5,-0.5), vec2f(0.5,0.5));
 	let corner = C[in.vi] * (u.pointSize + 1.0);
 	// A dot whose cell draws a picture is left out: the picture stands for it. Its cell is found as the layout found
-	// it (the same float16 position over the same power-of-two side), and the quad is put outside the clip volume.
+	// it (the same position over the same power-of-two side), and the quad is put outside the clip volume.
 	if (cv.on == 1u) {
 		let cell = floor(in.iPos / cv.side) - cv.origin;
 		if (cell.x >= 0.0 && cell.y >= 0.0 && cell.x < f32(cv.cols) && cell.y < f32(cv.rows)) {

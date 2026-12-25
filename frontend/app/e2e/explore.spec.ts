@@ -217,7 +217,7 @@ test('a dataset whose items have no media opens the inspector on Row, its Player
 }) => {
 	consoleGuard.allowRefusal(
 		404,
-		/\/api\/viewer\/api\/doc-chunks\/memo/,
+		/\/api\/viewer\/api\/doc-chunks\?key=memo/,
 		'the stand-in lists no memo’s lines as a document’s parts, which the Player asks for',
 	);
 	await signIn(context, person('Ada'));
@@ -331,12 +331,12 @@ test('a recording whose media and transcript both fail says so, and one Try agai
 }) => {
 	consoleGuard.allowRefusal(
 		500,
-		/\/api\/viewer\/api\/(signed-media|doc-chunks\/)/,
+		/\/api\/viewer\/api\/(signed-media|doc-chunks)/,
 		'the test fails the media and the transcript reads with a 500',
 	);
 	consoleGuard.allowRefusal(
 		404,
-		/\/api\/viewer\/api\/datasets\/[^/]+\/documents\/[^/]+\/(peaks|spectrogram)/,
+		/\/api\/viewer\/api\/datasets\/[^/]+\/documents\/(peaks|spectrogram)/,
 		'the test reads a document as a recording, for which the stand-in has no waveform and no spectrogram',
 	);
 	await signIn(context, person('Ada'));
@@ -349,12 +349,10 @@ test('a recording whose media and transcript both fail says so, and one Try agai
 		body.declared.capabilities = { ...body.declared.capabilities, alignments: 'chunks.alignments' };
 		await route.fulfill({ response: answer, json: body });
 	});
-	const failing = [/\/api\/viewer\/api\/signed-media(\?.*)?$/, '**/api/viewer/api/doc-chunks/**'];
+	const failing = [/\/api\/viewer\/api\/signed-media(\?.*)?$/, /\/api\/viewer\/api\/doc-chunks/];
 	for (const pattern of failing)
 		await page.route(pattern, (route) =>
-			route.request().method() === 'POST' || typeof pattern === 'string'
-				? route.fulfill({ status: 500, json: { detail: 'Internal Server Error' } })
-				: route.continue(),
+			route.fulfill({ status: 500, json: { detail: 'Internal Server Error' } }),
 		);
 	await page.goto('/datasets/lake~acme%24letters');
 	await page
@@ -381,7 +379,7 @@ test("a diarized recording's Speakers tab names it a recording", async ({
 }) => {
 	consoleGuard.allowRefusal(
 		404,
-		/\/api\/viewer\/api\/datasets\/[^/]+\/documents\/[^/]+\/(peaks|spectrogram)/,
+		/\/api\/viewer\/api\/datasets\/[^/]+\/documents\/(peaks|spectrogram)/,
 		'the test reads a document as a recording, for which the stand-in has no waveform and no spectrogram',
 	);
 	await signIn(context, person('Ada'));
@@ -407,7 +405,7 @@ test("a diarized recording's Speakers tab names it a recording", async ({
 
 for (const { kind, shows } of [
 	{ kind: null, shows: "the document's image" },
-	{ kind: 'audio', shows: 'an icon of its kind' },
+	{ kind: 'audio', shows: 'its words alone, no empty box' },
 ] as const) {
 	test(`with no thumbnail declared, a ${kind ?? 'still-image'} document's tile shows ${shows}`, async ({
 		page,
@@ -428,7 +426,8 @@ for (const { kind, shows } of [
 		const tiles = page.getByRole('list', { name: 'Documents' }).getByRole('listitem');
 		await expect(tiles).toHaveCount(3);
 		if (kind === 'audio') {
-			await expect(tiles.getByRole('img', { name: 'A recording' })).toHaveCount(3);
+			await expect(tiles.first()).toContainText('A letter from the harbour');
+			await expect(tiles.locator('img, [role="img"]')).toHaveCount(0);
 		} else {
 			const image = tiles.first().locator('img');
 			await expect
@@ -453,9 +452,33 @@ test('the hits are a list, a grid or a table, and a still-image dataset offers n
 
 	await page.getByRole('button', { name: 'Table', exact: true }).click();
 	const table = page.getByRole('table');
-	await expect(table.getByRole('columnheader', { name: 'Collection' })).toBeVisible();
-	await expect(table.getByRole('columnheader', { name: 'Play' })).toHaveCount(0);
+	const heads = (): Promise<(string | null)[]> =>
+		table.getByRole('columnheader').evaluateAll((all) => all.map((th) => th.ariaLabel));
+	const standing = ['Thumb', 'Title', 'Text', 'Relevance', 'Collection', 'Caption'];
+	await expect.poll(heads).toEqual(standing);
 	await expect(table.getByRole('cell', { name: 'Maps' })).toBeVisible();
+
+	// The columns are the reader's to choose, and stand as chosen when the page is opened again.
+	await page.getByRole('button', { name: 'Columns', exact: true }).click();
+	const offered = page.getByRole('group', { name: 'Columns shown' });
+	await offered.getByRole('button', { name: 'Relevance' }).click();
+	await offered.getByRole('button', { name: 'Doc', exact: true }).click();
+	const chosen = ['Thumb', 'Title', 'Text', 'Doc', 'Collection', 'Caption'];
+	await expect.poll(heads).toEqual(chosen);
+	// The last column shown stays: a table of none would show nothing of its rows.
+	const pressed = offered.getByRole('button', { pressed: true });
+	const before = await pressed.allInnerTexts();
+	for (const name of before.slice(1))
+		await offered.getByRole('button', { name, exact: true }).click();
+	await expect(pressed).toHaveText([before[0]!]);
+	await expect(pressed).toHaveAttribute('aria-disabled', 'true');
+	await pressed.click({ force: true });
+	await expect(pressed).toHaveText([before[0]!]);
+	for (const name of before.slice(1))
+		await offered.getByRole('button', { name, exact: true }).click();
+	await page.reload();
+	await page.getByRole('button', { name: 'Table', exact: true }).click();
+	await expect.poll(heads).toEqual(chosen);
 });
 
 test('what a table says can be selected with the pointer, and only a press opens the row', async ({
@@ -509,7 +532,7 @@ test('the results listed download as a CSV file as the table lists them, and not
 
 	expect(file.suggestedFilename()).toBe('lake-acme-letters-chunks-v3-rows-1-1.csv');
 	expect(await readFile(await file.path(), 'utf8')).toMatch(
-		/^\u{FEFF}Text,Relevance,Collection,Caption\r\nSoundings along the harbour mouth\.,\d\.\d{3},Maps,\r\n$/u,
+		/^\u{FEFF}Title,Text,Relevance,Collection,Caption\r\nA map of the harbour,Soundings along the harbour mouth\.,\d\.\d{3},Maps,\r\n$/u,
 	);
 	expect((await callsOf(page, who)).length).toBe(before);
 });
@@ -741,18 +764,33 @@ test('a search with a picture asks the dataset on the page, at the versions the 
 	await page.getByRole('radio', { name: /^Phrase/ }).click();
 	await page.keyboard.press('Escape');
 	await page.keyboard.press('Escape');
-	const chosen = page.waitForEvent('filechooser');
-	await page.getByRole('button', { name: 'Image', exact: true }).click();
-	await (
-		await chosen
-	).setFiles({
-		name: 'ship.png',
-		mimeType: 'image/png',
-		buffer: Buffer.from(png(8, 8, () => [20, 60, 120])),
+	const give = async (name: string, mimeType: string, buffer: Buffer): Promise<void> => {
+		const chosen = page.waitForEvent('filechooser');
+		await page.getByRole('button', { name: 'Image', exact: true }).click();
+		await (await chosen).setFiles({ name, mimeType, buffer });
+	};
+	const refused = page.getByRole('alert').filter({ hasText: 'letter.pdf is no picture' });
+	await give('letter.pdf', 'application/pdf', Buffer.from('%PDF-1.7'));
+	await expect(refused).toBeVisible();
+	// The browser draws no TIFF, so its name stands for it.
+	await give('scan.tif', 'image/tiff', Buffer.from('II*'));
+	await expect(page.getByLabel('scan.tif')).toBeVisible();
+	await expect(refused).toHaveCount(0);
+	await page.getByRole('button', { name: 'Remove image' }).click();
+	await expect(page.getByRole('searchbox')).toBeFocused();
+	await give('ship.png', 'image/png', Buffer.from(png(8, 8, () => [20, 60, 120])));
+	// Refused, a file leaves the picture chosen before it, and what is said of it goes with the next search.
+	const letter = await page.evaluateHandle(() => {
+		const files = new DataTransfer();
+		files.items.add(new File(['%PDF-1.7'], 'letter.pdf', { type: 'application/pdf' }));
+		return files;
 	});
+	await page.getByRole('searchbox').dispatchEvent('drop', { dataTransfer: letter });
+	await expect(refused).toBeVisible();
 
 	const asked = page.waitForRequest(/\/api\/search\/api\/search(\?|$)/);
 	await searchFor(page, 'harbour master');
+	await expect(refused).toHaveCount(0);
 
 	// The dataset with the words side by side holds one such line, and three with either word.
 	await expect(results(page).getByRole('listitem')).toHaveText([

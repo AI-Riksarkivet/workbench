@@ -46,7 +46,7 @@ describe('an entity', () => {
 			v.parse(DatasetDescriptorSchema, {
 				id: 'acme$harbour',
 				tables: {},
-				declared: { identity: { key_fields: ['doc_id'] } },
+				declared: { identity: { key_fields: ['doc_id'], doc_key: 'doc_id' } },
 			}),
 		),
 	);

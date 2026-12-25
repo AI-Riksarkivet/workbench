@@ -32,18 +32,20 @@
 		class: 'flex h-full w-full flex-col text-left',
 	})}
 >
-	<div class="bg-muted relative aspect-video w-full overflow-hidden">
-		<RowPreview row={doc} class="h-full w-full object-cover object-top" />
-		{#if duration != null}
-			<span
-				class="absolute right-1.5 bottom-1.5 rounded-xs bg-black/70 px-1.5 py-0.5 text-xs text-white tabular-nums"
-			>
-				{fmtTime(duration)}
-			</span>
-		{/if}
-	</div>
+	{#if view.hasPreview}
+		<div class="bg-muted relative aspect-video w-full overflow-hidden">
+			<RowPreview row={doc} class="h-full w-full object-cover object-top" />
+			{#if duration != null}
+				<span
+					class="absolute right-1.5 bottom-1.5 rounded-xs bg-black/70 px-1.5 py-0.5 text-xs text-white tabular-nums"
+				>
+					{fmtTime(duration)}
+				</span>
+			{/if}
+		</div>
+	{/if}
 	<div class="flex w-full flex-1 flex-col gap-1.5 p-3">
 		<span class="line-clamp-2 text-sm leading-snug wrap-anywhere">{title}</span>
-		<Facts {facts} />
+		<Facts {facts} span={view.hasPreview || duration === null ? null : fmtTime(duration)} />
 	</div>
 </button>

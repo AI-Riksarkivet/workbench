@@ -12,6 +12,7 @@
  */
 
 import type { MediaItem } from '#lib/api/media-links.svelte.ts';
+import { unitKeyParts } from '#lib/item-link.ts';
 import { rowKeyFor } from './corpus-rows.ts';
 import type { TaskDetail } from '#lib/api/projects.types.ts';
 
@@ -52,7 +53,6 @@ export function taskMediaItem(task: TaskDetail): { dataset: string; item: MediaI
  * the item's identity.
  */
 export function cardCaption(task: TaskDetail): string {
-	const key = task.source.keys[0] ?? task.task_id;
-	const parts = key.split('/');
-	return parts.length > 1 ? parts.slice(1).join('/') : key;
+	const parts = unitKeyParts(task.source.keys[0]);
+	return (parts.length > 1 ? parts.slice(1).join('/') : parts[0]) ?? task.task_id;
 }

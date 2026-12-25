@@ -11,8 +11,8 @@
 	import type { SelectOption } from '@ui-kit/core/select';
 	import { activeView } from '@workbench/explorer-api';
 	import { serviceHealth } from '#lib/explore/service-health.svelte.ts';
-	import type { SearchDials } from '#lib/explore/search-dials.svelte.ts';
-	import { Paperclip, Search, X } from '@lucide/svelte';
+	import { PICTURE_TYPES, type SearchDials } from '#lib/explore/search-dials.svelte.ts';
+	import { FileImage, Paperclip, Search, X } from '@lucide/svelte';
 	import { on } from 'svelte/events';
 
 	let { dials, onsubmit }: { dials: SearchDials; onsubmit: () => void } = $props();
@@ -84,6 +84,12 @@
 		imagePreview = null;
 	});
 
+	/** Whether the browser can draw the picture; it reads no TIFF. */
+	let drawable = $derived.by(() => {
+		void imagePreview;
+		return true;
+	});
+
 	let fileInput = $state<HTMLInputElement | null>(null);
 
 	function dropZone(node: HTMLElement) {
@@ -91,7 +97,7 @@
 		const onDrop = (e: DragEvent) => {
 			e.preventDefault();
 			const f = e.dataTransfer?.files?.[0];
-			if (hasVisual && f && f.type.startsWith('image/')) dials.imageFile = f;
+			if (hasVisual && f) dials.attach(f);
 		};
 		const offDragOver = on(node, 'dragover', onDragOver);
 		const offDrop = on(node, 'drop', onDrop);
@@ -158,13 +164,27 @@
 				class="border-border bg-muted flex h-7 shrink-0 items-center gap-0.5 rounded-sm border px-0.5"
 				title={dials.imageFile.name}
 			>
-				<img src={imagePreview} alt="" class="h-5.5 w-auto rounded-xs object-cover" />
+				{#if drawable}
+					<img
+						src={imagePreview}
+						alt={dials.imageFile.name}
+						class="h-5.5 w-auto rounded-xs object-cover"
+						onerror={() => (drawable = false)}
+					/>
+				{:else}
+					<FileImage class="size-4" aria-label={dials.imageFile.name} />
+				{/if}
 				<Button
 					variant="ghost"
 					size="icon-xs"
 					title="Remove image"
 					aria-label="Remove image"
-					onclick={() => (dials.imageFile = null)}
+					onclick={(event) => {
+						// The button leaves with the picture: the search it was part of takes the focus.
+						const form = event.currentTarget.closest('form');
+						dials.imageFile = null;
+						form?.querySelector<HTMLElement>('[data-dataset-search]')?.focus();
+					}}
 				>
 					<X />
 				</Button>
@@ -191,11 +211,11 @@
 		<input
 			bind:this={fileInput}
 			type="file"
-			accept="image/*"
+			accept={PICTURE_TYPES.join()}
 			class="hidden"
 			onchange={(e) => {
 				const f = e.currentTarget.files?.[0];
-				if (f && f.type.startsWith('image/')) dials.imageFile = f;
+				if (f) dials.attach(f);
 				e.currentTarget.value = '';
 			}}
 		/>

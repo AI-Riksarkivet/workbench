@@ -114,11 +114,11 @@ export async function serveSpectrogram(
 	const asks: TileAsks = { asked: [] };
 	const body = Buffer.from(planBytes(plan));
 	await page.route(
-		/\/api\/viewer\/api\/datasets\/[^/?]*\/documents\/[^/?]*\/spectrogram(\?.*)?$/,
+		/\/api\/viewer\/api\/datasets\/[^/?]*\/documents\/spectrogram(\?.*)?$/,
 		(route) => route.fulfill({ body, contentType: ARROW }),
 	);
 	await page.route(
-		/\/api\/viewer\/api\/datasets\/[^/?]*\/documents\/[^/?]*\/spectrogram\/[^/?]*\/[^/?]*(\?.*)?$/,
+		/\/api\/viewer\/api\/datasets\/[^/?]*\/documents\/spectrogram\/[^/?]*\/[^/?]*(\?.*)?$/,
 		(route) => {
 			const [level = 0, tile = 0] = new URL(route.request().url()).pathname
 				.split('/')

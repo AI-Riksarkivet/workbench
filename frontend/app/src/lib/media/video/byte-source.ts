@@ -27,6 +27,10 @@
  *   another request where the answer ended. A body that fails part way after bringing some of what a read wants is asked
  *   for once more from where it stopped; a second failure is the read's. Anything but a 206 for the range asked is the
  *   read's failure, said with its status; a 416 names the file's size, and an empty file is said to be one.
+ * - **A file outside its table may be replaced while it is read** (`lance_docs/lance/guide/blob.md` § Service access policy
+ *   and external object caches): an answer from a file of another size, or under another tag, is refused, never joined to
+ *   what is held. Bytes a table holds are answered `immutable`, under a tag of the version their link was signed at, which
+ *   a renewed link may move: that tag tells nothing of them. A file in an object store is answered under no tag.
  */
 import { CustomSource } from 'mediabunny';
 
@@ -65,6 +69,10 @@ const RECENT = 4;
 
 /** A response that says the link no longer serves. */
 const refused = (status: number): boolean => status === 401 || status === 403 || status === 410;
+
+/** What `answer` names its file by, where another may be put at its place. */
+const tagOf = ({ headers }: Response): string | null =>
+	/\bimmutable\b/.test(headers.get('cache-control') ?? '') ? null : headers.get('etag');
 
 /** A range a request asked, as far as its answer said it reaches once it answered (`answered`). */
 interface Span {
@@ -105,6 +113,8 @@ export class LinkBytes {
 	/** The last requests started, newest last: where a read going on from one asks more. */
 	readonly #recent: Span[] = [];
 	#size: number | null = null;
+	/** What tells the file from another put at its place, null where its server names nothing; unset until it answers. */
+	#tag: string | null | undefined;
 	#sizing: Promise<number> | null = null;
 	#renewing: Promise<string | null> | null = null;
 	/** The last link a request went to: used when none can be signed now and the held one may still serve, and the one
@@ -349,7 +359,14 @@ export class LinkBytes {
 					`the file’s server answered ${answer.status} to a read of bytes ${request.start}–${request.end - 1}`,
 				);
 			}
-			this.#size ??= Number(range[3]);
+			const size = Number(range[3]);
+			const tag = tagOf(answer);
+			if ((this.#size ?? size) !== size || (this.#tag === undefined ? tag : this.#tag) !== tag) {
+				void answer.body?.cancel().catch(() => {});
+				throw new Error('it was replaced by another while it was open: open the item again');
+			}
+			this.#size = size;
+			this.#tag = tag;
 			request.end = Math.min(request.end, Number(range[2]) + 1);
 			request.span.end = request.end;
 			request.span.answered = true;

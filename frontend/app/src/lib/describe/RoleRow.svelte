@@ -29,6 +29,7 @@
 		editing,
 		open,
 		missing,
+		dropped,
 		refusal,
 		onopen,
 		onpoint,
@@ -42,6 +43,8 @@
 		open: boolean;
 		/** It is asked, and unanswered. */
 		missing: boolean;
+		/** What it was answered that the tables offer no more. */
+		dropped: readonly string[];
 		/** Why the last save refused its answer. */
 		refusal: string | null;
 		onopen: (open: boolean) => void;
@@ -107,6 +110,13 @@
 				field.pending && 'border-muted-foreground border-b border-dashed',
 			]}>{said === '' ? empty : said}</span
 		>{#if field.pending}<span class="sr-only">, suggested</span>{/if}
+		{#if dropped.length > 0}
+			<span class="text-muted-foreground block"
+				><span class="font-mono text-xs">{dropped.join(', ')}</span> no longer {dropped.length === 1
+					? 'fits'
+					: 'fit'}</span
+			>
+		{/if}
 	</span>
 {/snippet}
 

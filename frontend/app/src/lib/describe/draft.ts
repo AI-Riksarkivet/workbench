@@ -88,17 +88,27 @@ export function drafted(schema: DatasetSchema, form: DescribeForm): DatasetSchem
 			pending('document'),
 		);
 	if (items !== undefined) play(items, 'items', parts(ITEM_PARTS), pending('search'));
-	for (const field of form.fields.filter((f) => f.path.startsWith('atlas.'))) {
-		const [x, y, cluster] = field.places;
-		if (x?.column && y?.column && cluster?.column)
-			play(
-				x.table,
-				'atlas',
-				{ x: [x.column], y: [y.column], cluster: [cluster.column] },
-				false,
-				field.path.slice('atlas.'.length),
-			);
-	}
+	/** The atlas drawn from the columns at `x` and `y`, its points grouped by the one at `cluster` where there is one. */
+	const placed = (
+		[x, y, cluster]: readonly (Place | undefined)[],
+		suggested: boolean,
+		name: string | null,
+	): void => {
+		if (!x?.column || !y?.column) return;
+		const columns = {
+			x: [x.column],
+			y: [y.column],
+			cluster: cluster?.column ? [cluster.column] : [],
+		};
+		play(x.table, 'atlas', columns, suggested, name);
+	};
+	placed(
+		['search.atlas_x', 'search.atlas_y', 'search.atlas_cluster'].map((path) => places(path)[0]),
+		pending('search.atlas_x'),
+		null,
+	);
+	for (const field of form.fields.filter((f) => f.path.startsWith('atlas.')))
+		placed(field.places, false, field.path.slice('atlas.'.length));
 	for (const [path, role, part] of OWN_PARTS)
 		for (const { table, column } of places(path))
 			play(

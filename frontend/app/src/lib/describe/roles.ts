@@ -48,6 +48,10 @@ const PURPOSE: Readonly<Record<string, string>> = {
 	'search.caption': 'A line shown under a row’s title.',
 	'search.metadata': 'What is shown beside a row, each under a label of yours.',
 	'search.alignments': 'When each word was said.',
+	'search.atlas_x': 'How far right a row’s point stands in the Atlas panel.',
+	'search.atlas_y': 'How far down a row’s point stands in the Atlas panel.',
+	'search.atlas_cluster':
+		'The cluster a row’s point belongs to, which the Atlas panel colours it by.',
 	frames: 'A picture for each row.',
 	diarization: 'Who speaks when.',
 	topics: 'The tree of topics the Tree panel draws.',

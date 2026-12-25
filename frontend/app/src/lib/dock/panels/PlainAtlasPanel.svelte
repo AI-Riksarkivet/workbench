@@ -422,8 +422,8 @@
 		>
 			{#if mapW > 0 && mapH > 0}
 				<GpuScatter
-					xBits={pts.xBits}
-					yBits={pts.yBits}
+					x={pts.x}
+					y={pts.y}
 					{fitBounds}
 					{baseRgb}
 					state={pointState}

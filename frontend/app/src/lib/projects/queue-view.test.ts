@@ -47,7 +47,7 @@ describe('the tile image', () => {
 
 		expect(taskMediaItem(t)).toEqual({
 			dataset: 'vasa',
-			item: { role: 'frame', doc_id: 'doc-a', keys: [1, 12], frame_idx: 0 },
+			item: { role: 'frame', doc_id: 'doc-a', keys: ['1', '12'], frame_idx: 0 },
 		});
 	});
 

@@ -17,6 +17,7 @@ const MediaUrls = v.object({
 		v.object({
 			url: v.nullish(v.pipe(v.string(), v.startsWith('/'))),
 			expires_at: v.nullish(v.number()),
+			size: v.nullish(v.number()),
 			detail: v.nullish(v.string()),
 		}),
 	),
@@ -44,6 +45,7 @@ async function signBatch(dataset: string, at: string, items: MediaItem[]): Promi
 			? {
 					url: serviceUrl('viewer', item.url),
 					lifetime: lifetimeOf(item.expires_at ?? null, answer.data.date),
+					size: item.size ?? null,
 				}
 			: { url: null, detail: item?.detail ?? 'the viewer named no link for this item' };
 	});

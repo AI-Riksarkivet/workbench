@@ -14,7 +14,7 @@ export interface NamingView {
 	title(row: Record<string, unknown>): string;
 	time(row: Record<string, unknown>): { start: number; end: number } | null;
 	caption(row: Record<string, unknown>): string | null;
-	/** The row's identity, the document's key first (`identity.key_fields`). */
+	/** The columns the row is named by, its document's first. */
 	readonly keyFields: readonly string[];
 	/** What its media is: an image dataset's items are pages. */
 	readonly mediaKind: 'video' | 'audio' | 'image' | 'none';

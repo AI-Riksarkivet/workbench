@@ -50,7 +50,6 @@
 	import { Button } from '@ui-kit/core/button';
 	import { perfMeter } from '#lib/gpu/perf.ts';
 	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
-	import { viewTransitions } from '#lib/view-transition.svelte.ts';
 	import { pointInPolygon, type Pt } from './atlas-geometry.ts';
 	import { ThumbLayer, type DrawnThumb } from './atlas-thumb-layer.ts';
 	import { ThumbLoader, type ThumbsInput, type ThumbWant } from './atlas-thumb-loader.ts';
@@ -93,7 +92,7 @@
 	 *
 	 * DATA SPLIT (for cheap slider dimming — see #2): instead of one premultiplied
 	 * RGBA buffer rebuilt on every filterAlpha tick, AtlasMap feeds:
-	 *   • xBits/yBits — raw float16 position bits (the GPU vertex buffer, #3);
+	 *   • x/y         — each point's position, in the data's own units;
 	 *   • baseRgb     — per-point category hue (rebuilt only on colorBy/theme);
 	 *   • state       — 1 byte/point membership enum (rebuilt only on filter/
 	 *                   selection/hidden); 0=NORMAL 1=NOISE 2=DIMMED 3=HIDDEN;
@@ -113,9 +112,7 @@
 	 * The camera and the pointer are those of every flat map (`#lib/gpu/map-camera.svelte.ts`, `map-pointer.svelte.ts`).
 	 * The lasso draws on a separate 2D overlay so the GPU surface is never disturbed mid-gesture.
 	 *
-	 * `data-ready` on the canvas is true once the map has drawn and no page transition covers it: while one runs the
-	 * browser hit-tests every pointer and wheel event to the document root (`#lib/view-transition.svelte.ts`), so a
-	 * gesture made then never reaches the map.
+	 * `data-ready` on the canvas is true once the map has drawn.
 	 *
 	 * A lost device is restored by the app (`#lib/gpu/core/host.ts`): the pipelines, the buffers and the pictures are made
 	 * again on the new one from the props this holds, with the camera where the reader left it.
@@ -131,8 +128,8 @@
 	type Insets = { top: number; right: number; bottom: number; left: number };
 
 	let {
-		xBits,
-		yBits,
+		x: xs,
+		y: ys,
 		fitBounds,
 		fitGrows = false,
 		baseRgb,
@@ -163,9 +160,9 @@
 		arrivals = null,
 		spans = null,
 	}: {
-		xBits: Uint16Array; // raw float16 bits, length count — GPU position X
-		yBits: Uint16Array; // raw float16 bits, length count — GPU position Y
-		fitBounds: Extent; // data extent (from decoded f32 in AtlasMap) for fit()
+		x: Float32Array; // length count
+		y: Float32Array; // length count
+		fitBounds: Extent; // data extent for fit()
 		/** Whether `fitBounds` is the extent of the points arrived so far, which grows as more arrive: refitted to while
 		 *  the reader has not moved the camera, never after. */
 		fitGrows?: boolean;
@@ -208,7 +205,7 @@
 		/** Told the box of data the canvas shows, each time the camera or the canvas changes: what its points' chunks
 		 *  are fetched for. */
 		onView?: (box: { minX: number; minY: number; maxX: number; maxY: number }) => void;
-		/** The ranges of points whose positions alone changed since the last `xBits` (a chunk of them arriving into
+		/** The ranges of points whose positions alone changed since the last `x` (a chunk of them arriving into
 		 *  arrays of the same length), numbered so each is written once: only those are written to the GPU. */
 		arrivals?: { seq: number; ranges: readonly (readonly [number, number])[] } | null;
 		/** The runs of points to draw, each `[from, to)`, in order; null draws every point. A point whose chunk has not
@@ -219,11 +216,14 @@
 	/** Whether the camera is where a request centred it (`focus`), and the reader has not moved it since: a resize keeps
 	 *  the point in the middle. */
 	let centred = false;
-	const camera = new MapCamera({
+	/** How far out of the fit, and into it, the camera goes. */
+	const ZOOM_MOST = 1e5;
+	const camera: MapCamera = new MapCamera({
 		canvas: () => gpuCanvas,
 		size: () => ({ width, height }),
 		seen: () => drawnOnce,
-		clamp: (scale) => Math.min(1e7, Math.max(1e-4, scale)),
+		clamp: (scale) =>
+			Math.max(camera.fitScale / ZOOM_MOST, Math.min(camera.fitScale * ZOOM_MOST, scale)),
 		fit: () => {
 			onMoved?.();
 			fit(true);
@@ -286,7 +286,7 @@
 	let drawnOnce = $state(false);
 
 	// identity tracking so we re-upload only when a prop's buffer actually swaps
-	let lastXBits: Uint16Array | null = null;
+	let lastXs: Float32Array | null = null;
 	let lastBaseRgb: Uint8Array | null = null;
 	let lastState: Uint8Array | null = null;
 
@@ -315,29 +315,33 @@
 		densityStale = true;
 		if (!gpu || !posBuffer) return;
 		for (const [from, to] of ranges) {
-			const interleaved = new Uint16Array((to - from) * 2);
-			for (let i = from; i < to; i++) {
-				interleaved[(i - from) * 2] = xBits[i]!;
-				interleaved[(i - from) * 2 + 1] = yBits[i]!;
-			}
-			// Two float16 a point: four bytes.
-			writeBytes(gpu.on.root, posBuffer, interleaved, from * 4);
+			const pairs = interleaved(from, to);
+			writeBytes(gpu.on.root, posBuffer, pairs, from * 2 * pairs.BYTES_PER_ELEMENT);
 		}
 	}
 
-	/** Interleave the raw f16 x and y bits into one Uint16Array(n * 2), the GPU's float16x2 positions (half a float32x2
-	 *  buffer). */
+	/** Write every point's position. */
 	function uploadPositions(): void {
 		densityStale = true;
 		if (!gpu) return;
-		const n = Math.min(xBits.length, yBits.length);
-		count = n;
-		const interleaved = new Uint16Array(n * 2);
-		for (let i = 0; i < n; i++) {
-			interleaved[i * 2] = xBits[i]!;
-			interleaved[i * 2 + 1] = yBits[i]!;
+		count = Math.min(xs.length, ys.length);
+		posBuffer = vertexBufferWith(
+			gpu.on.root,
+			positionLayout,
+			posBuffer,
+			count,
+			interleaved(0, count),
+		);
+	}
+
+	/** The x and y of the points of `[from, to)`, pair by pair, as the GPU reads them. */
+	function interleaved(from: number, to: number): Float32Array {
+		const pairs = new Float32Array((to - from) * 2);
+		for (let i = from; i < to; i++) {
+			pairs[(i - from) * 2] = xs[i]!;
+			pairs[(i - from) * 2 + 1] = ys[i]!;
 		}
-		posBuffer = vertexBufferWith(gpu.on.root, positionLayout, posBuffer, n, interleaved);
+		return pairs;
 	}
 
 	/** Upload the per-point base RGB (the category hue). Always unorm8x4 on the
@@ -375,8 +379,7 @@
 	}
 
 	const NOWHERE: Extent = { minX: 0, minY: 0, maxX: 1, maxY: 1 };
-	/** The camera that shows every point in the middle of what the overlays leave free. The extent is AtlasMap's, from the
-	 *  decoded f32 x and y its grid uses (only the raw f16 bits are held here), so the fit is of the positions drawn. */
+	/** The camera that shows every point in the middle of what the overlays leave free. */
 	const fitCamera = (): Camera =>
 		camera.around(Number.isFinite(fitBounds.minX) ? fitBounds : NOWHERE, insets, { share: 0.9 });
 
@@ -1053,7 +1056,7 @@
 				uploadBase();
 				uploadState();
 			});
-			lastXBits = xBits;
+			lastXs = xs;
 			lastBaseRgb = baseRgb;
 			lastState = pointState;
 			if (!opened) {
@@ -1078,19 +1081,19 @@
 
 	/** The arrival whose ranges were last written, so a later identity swap of the same arrays writes them all. */
 	let lastArrival: number | null = null;
-	// Re-upload when the position bits swap identity (a space's points, or a chunk of them arriving). Identity keys on
-	// xBits (x and y always swap together).
+	// Re-upload when the positions swap identity (a space's points, or a chunk of them arriving). Identity keys on x (x
+	// and y always swap together).
 	$effect(() => {
-		void xBits;
-		void yBits;
-		if (!ready || xBits === lastXBits) return;
+		void xs;
+		void ys;
+		if (!ready || xs === lastXs) return;
 		const written = untrack(() => arrivals);
-		if (written && written.seq !== lastArrival && posBuffer && xBits.length === count) {
+		if (written && written.seq !== lastArrival && posBuffer && xs.length === count) {
 			const ranges = written.ranges;
 			upload(() => uploadPositionRanges(ranges));
 		} else upload(uploadPositions);
 		lastArrival = written?.seq ?? null;
-		lastXBits = xBits;
+		lastXs = xs;
 		requestDraw();
 	});
 
@@ -1336,7 +1339,7 @@
 	style:width="{width}px"
 	style:height="{height}px"
 	style:cursor
-	data-ready={drawnOnce && !viewTransitions.running ? 'true' : 'false'}
+	data-ready={drawnOnce ? 'true' : 'false'}
 	onpointerdown={pointer.down}
 	onpointermove={pointer.move}
 	onpointerup={pointer.up}

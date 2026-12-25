@@ -25,6 +25,7 @@
  *   writes (30 by default; what is unsaved is also saved at once when the person leaves it: `CanvasShell.svelte`).
  */
 import * as v from 'valibot';
+import { GATEWAY_WAITS_MS, gatewayAnswered } from './api/gateway-waits.ts';
 
 /** A same-origin path: one leading slash, no trailing one, no query, fragment or scheme. */
 const BasePath = v.pipe(
@@ -96,6 +97,21 @@ export type ConfigRead =
 	| { off: false; config: SignInConfig }
 	| { error: string };
 
+/** `/config.json`'s answer, asked for again after each of the waits every read of the app has (`gateway-waits.ts`): the
+ *  app runs nothing without it, so one dropped connection as the page opens must not end there. */
+async function askConfig(fetch: typeof globalThis.fetch): Promise<Response> {
+	for (const wait of GATEWAY_WAITS_MS) {
+		try {
+			const res = await fetch('/config.json', { headers: { accept: 'application/json' } });
+			if (!gatewayAnswered(res)) return res;
+		} catch (err) {
+			if (!(err instanceof TypeError)) throw err;
+		}
+		await new Promise((resolve) => setTimeout(resolve, wait));
+	}
+	return fetch('/config.json', { headers: { accept: 'application/json' } });
+}
+
 /** Read and validate `/config.json`: one of the two shapes, or why it cannot be used. `origin` is the page's, which a
  *  same-origin issuer path is read against. */
 export async function readConfig(
@@ -104,7 +120,7 @@ export async function readConfig(
 ): Promise<ConfigRead> {
 	let body: unknown;
 	try {
-		const res = await fetch('/config.json', { headers: { accept: 'application/json' } });
+		const res = await askConfig(fetch);
 		if (!res.ok) return { error: `/config.json answered ${res.status}` };
 		body = await res.json();
 	} catch (err) {

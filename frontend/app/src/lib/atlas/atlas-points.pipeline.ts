@@ -22,8 +22,8 @@ import { View } from '#lib/gpu/core/view.ts';
 import { ScatterUniforms } from './scatter-uniforms.ts';
 
 // One instance per point, each attribute in a buffer of its own so each is re-uploaded alone.
-/** Position: the raw float16 x/y bits; the shader reads them as a vec2f. */
-export const positionLayout = vertexLayout(d.disarrayOf(d.float16x2), 'instance');
+/** Position: x and y, in the data's own units. */
+export const positionLayout = vertexLayout(d.arrayOf(d.vec2f), 'instance');
 /** Base colour: the category RGB (alpha byte unused); the shader applies the state's alpha itself. */
 export const colourLayout = vertexLayout(d.disarrayOf(d.unorm8x4), 'instance');
 /** State: the membership enum in `.x`, its one byte padded to the four a vertex attribute takes. */

@@ -14,7 +14,7 @@
 
 {#if span !== null || facts.length > 0}
 	<span
-		class="text-muted-foreground flex min-w-0 items-center gap-x-3 truncate text-xs tabular-nums"
+		class="text-muted-foreground flex max-w-full shrink-0 items-center gap-x-3 truncate text-xs tabular-nums"
 	>
 		{#if span !== null}<span class="text-foreground shrink-0">{span}</span>{/if}
 		{#each facts as fact (fact.field)}

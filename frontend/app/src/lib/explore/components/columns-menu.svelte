@@ -16,6 +16,8 @@
 		children?: Snippet;
 	};
 	let { columns, shown, ontoggle, children }: Props = $props();
+	/** A table of no column shows nothing of its rows, so the last one stays. */
+	const last = $derived(columns.filter(({ key }) => shown.includes(key)).length === 1);
 </script>
 
 <Popover.Root>
@@ -35,12 +37,17 @@
 		<div class="flex flex-wrap gap-1" role="group" aria-label="Columns shown">
 			{#each columns as c (c.key)}
 				{@const on = shown.includes(c.key)}
+				{@const stays = on && last}
 				<Button
 					variant={on ? 'secondary' : 'ghost'}
 					size="xs"
 					class={on ? '' : 'text-muted-foreground'}
 					aria-pressed={on}
-					onclick={() => ontoggle(c.key)}
+					aria-disabled={stays || undefined}
+					title={stays ? 'A table shows at least one column' : undefined}
+					onclick={() => {
+						if (!stays) ontoggle(c.key);
+					}}
 				>
 					{c.label}
 				</Button>

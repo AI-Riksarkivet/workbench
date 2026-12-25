@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as v from 'valibot';
-import { SuggestionSchema } from '#lib/api/descriptors.api.ts';
+import { SuggestionSchema, type Answers } from '#lib/api/descriptors.api.ts';
 import {
 	LEAVE_OUT,
 	NO_TIME_BASE,
@@ -8,6 +8,7 @@ import {
 	columnsAnswer,
 	confirmed,
 	describeForm,
+	describedForm,
 	labelAnswer,
 	offersAt,
 	optionAnswer,
@@ -82,6 +83,9 @@ const FILMS = v.parse(SuggestionSchema, {
 			caption: ABSENT,
 			metadata: asked('detail-columns', 'frame_idx'),
 			alignments: ABSENT,
+			atlas_x: asked('number-columns', 'chunk_id', 'frame_idx'),
+			atlas_y: asked('number-columns', 'chunk_id', 'frame_idx'),
+			atlas_cluster: asked('whole-number-columns', 'chunk_id', 'frame_idx'),
 		},
 		{
 			row_table: 'chunks',
@@ -98,6 +102,9 @@ const FILMS = v.parse(SuggestionSchema, {
 			caption: asked('text-columns', 'namn', 'doc_topic'),
 			metadata: asked('detail-columns', 'namn', 'doc_topic', 'score'),
 			alignments: ABSENT,
+			atlas_x: ABSENT,
+			atlas_y: ABSENT,
+			atlas_cluster: ABSENT,
 		},
 	),
 	atlas: [{ name: 'atlas', table: 'chunks', x: 'atlas_x', y: 'atlas_y', cluster: 'atlas_cluster' }],
@@ -182,14 +189,16 @@ describe('the describe form', () => {
 		expect(requestBody(FILMS, answers).answers['document.time_base']).toEqual(['rate_n', 'rate_d']);
 
 		const document = FILMS.document.value!;
-		const none = {
-			...FILMS,
-			document: { ...FILMS.document, value: { ...document, time_base: ABSENT } },
-		};
-		expect(describeForm(v.parse(SuggestionSchema, none), {}).fields).toContainEqual(
+		const but = (roles: object) =>
+			v.parse(SuggestionSchema, {
+				...FILMS,
+				document: { ...FILMS.document, value: { ...document, ...roles } },
+			});
+		expect(describeForm(but({ time_base: ABSENT }), {}).fields).toContainEqual(
 			expect.objectContaining({ path: 'document.time_base', kind: 'fact', text: NO_TIME_BASE }),
 		);
-		const picture = describeForm(FILMS, answer({}, 'document.kind', 'image'));
+		const unsaid = but({ kind: asked('no-mime-sample', 'image', 'audio', 'video') });
+		const picture = describeForm(unsaid, answer({}, 'document.kind', 'image'));
 		expect(paths(picture.fields)).not.toContain('document.time_base');
 	});
 
@@ -352,6 +361,135 @@ describe('the describe form', () => {
 		expect(labelAnswer(metadata, 'doc_topic', ' ')).toEqual([
 			{ field: 'doc_topic', label: 'doc_topic' },
 		]);
+	});
+
+	it('asks a role again whose answer the tables offer no more, says which, and sends nothing it does not show', () => {
+		const saved = {
+			document: 'reels.film',
+			'document.title': ['namn'],
+			search: 'chunks',
+			'search.key_fields': ['doc_id', 'dropped'],
+			'search.title': ['namn', 'dropped'],
+			'search.caption': 'text',
+			'search.filterable': ['dropped'],
+			'search.metadata': [
+				{ field: 'score', label: 'Doubt' },
+				{ field: 'dropped', label: 'Dropped' },
+				{ field: 'doc_topic', label: 'Topic' },
+			],
+			'search.time': ['start', 'dropped'],
+			topics: null,
+		};
+
+		const form = describeForm(FILMS, saved);
+		const held = (path: string) => form.fields.find((f) => f.path === path);
+
+		// What the tables fill in stands in for it, as where nobody answered; a list keeps what still fits, and a key, which
+		// names a row only whole, does not.
+		expect(held('document')).toMatchObject({ value: 'documents.media_blob', pending: true });
+		expect(held('search.time')).toMatchObject({ value: '["start","end"]', pending: true });
+		expect(held('search.filterable')).toMatchObject({
+			value: ['doc_id', 'doc_topic'],
+			pending: true,
+		});
+		expect(held('search.title')).toMatchObject({ value: ['namn'] });
+		expect(held('search.caption')).toMatchObject({ value: null });
+		expect(form.missing).toEqual([{ path: 'search.key_fields', title: 'Item key' }]);
+		expect(form.dropped).toEqual({
+			document: ['reels.film'],
+			'search.key_fields': ['dropped'],
+			'search.title': ['dropped'],
+			'search.caption': ['text'],
+			'search.filterable': ['dropped'],
+			'search.metadata': ['dropped'],
+			'search.time': ['start – dropped'],
+		});
+		// Read rather than changed, a description names what it names.
+		expect(describedForm(FILMS, saved).fields).toContainEqual(
+			expect.objectContaining({ path: 'search.filterable', value: ['dropped'] }),
+		);
+		expect(requestBody(FILMS, saved).answers).toEqual({
+			search: 'chunks',
+			'search.title': ['namn'],
+			'search.metadata': [
+				{ field: 'score', label: 'Doubt' },
+				{ field: 'doc_topic', label: 'Topic' },
+			],
+		});
+	});
+
+	it('places the items by two columns named together, and takes the atlas away with either', () => {
+		const roles = ['search.atlas_x', 'search.atlas_y', 'search.atlas_cluster'];
+		const frames = {
+			search: 'chunk_frames',
+			'search.key_fields': ['doc_id', 'chunk_id'],
+			'search.title': ['namn'],
+			'document.title': ['namn'],
+		};
+		const missing = (answers: Answers) => describeForm(FILMS, answers).missing;
+
+		const across = answer(frames, 'search.atlas_x', 'chunk_id');
+		const placed = answer(across, 'search.atlas_y', 'frame_idx');
+		const grouped = answer(placed, 'search.atlas_cluster', 'chunk_id');
+
+		expect(missing(across)).toEqual([{ path: 'search.atlas_y', title: 'Atlas y' }]);
+		expect(missing(answer(frames, 'search.atlas_cluster', 'chunk_id'))).toEqual([
+			{ path: 'search.atlas_x', title: 'Atlas x' },
+			{ path: 'search.atlas_y', title: 'Atlas y' },
+		]);
+		expect(missing(answer(across, 'search.atlas_y', 'chunk_id'))).toEqual([
+			{ path: 'search.atlas_y', title: 'Atlas y, a column other than its x' },
+		]);
+		expect([missing(frames), missing(placed), missing(grouped)]).toEqual([[], [], []]);
+		expect(requestBody(FILMS, answer(grouped, 'search.atlas_x', null)).answers).toMatchObject(
+			Object.fromEntries(roles.map((role) => [role, null])),
+		);
+	});
+
+	it('lists the column a role is filled in with before the others it could be', () => {
+		const [frames] = FILMS.search.candidates;
+		const named = { ...suggested('frame_idx', 'point-names'), candidates: ['chunk_id'] };
+		const form = describeForm(
+			v.parse(SuggestionSchema, {
+				...FILMS,
+				search: suggested({ ...frames, atlas_x: named }, 'every-table'),
+			}),
+			{},
+		);
+		const x = form.fields.find((f) => f.path === 'search.atlas_x');
+
+		expect(x?.kind === 'one' && x.options.map(({ label }) => label)).toEqual([
+			'frame_idx',
+			'chunk_id',
+			'Leave it out',
+		]);
+	});
+
+	it('says once that no atlas fits, and nothing where one is found by its columns’ names', () => {
+		const said = (suggestion: typeof FILMS) =>
+			describeForm(suggestion, { search: 'chunks' })
+				.fields.filter((f) => /atlas/i.test(f.title))
+				.map((f) => [f.title, f.state]);
+
+		expect(said(FILMS)).toEqual([['Atlas atlas', 'stated']]);
+		expect(said({ ...FILMS, atlas: [] })).toEqual([['Atlas', 'absent']]);
+	});
+
+	it('says that no column of the table is a key, and waits for another table of items', () => {
+		const chunks = FILMS.search.candidates.find((s) => s.row_table === 'chunks')!;
+		const keyless = v.parse(SuggestionSchema, {
+			...FILMS,
+			search: suggested({ ...chunks, key_fields: ABSENT }, 'every-table'),
+		});
+		const form = describeForm(keyless, { 'search.title': ['namn'] });
+
+		const key = form.fields.find((f) => f.path === 'search.key_fields');
+		expect(key).toMatchObject({
+			kind: 'fact',
+			state: 'absent',
+			text: 'Nothing in the tables fits',
+		});
+		expect(form.missing).toEqual([{ path: 'search.key_fields', title: 'Item key' }]);
 	});
 
 	it('states a graph whole, from the suggestion or where none is, and names what of it is still to be said', () => {

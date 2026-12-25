@@ -121,11 +121,11 @@ export function typeText(
 	if (field.is_blob) return 'blob';
 	if (field.vector_dim !== null) return `vector ${field.vector_dim}`;
 	const type = field.arrow_type;
-	const list = /^(?:large_)?list<(?:\w+: )?(\w+)/.exec(type);
+	const list = /^(?:large_|fixed_size_)?list<(?:\w+: )?(\w+)/.exec(type);
 	if (list) return `list<${list[1]}>`;
 	const values = /^dictionary<values=(\w+)/.exec(type);
 	if (values) return values[1]!;
-	const extension = /^extension<(?:arrow\.)?(\w+)>/.exec(type);
+	const extension = /^extension<(?:arrow\.)?([\w.]+)/.exec(type);
 	if (extension) return extension[1]!;
 	return /^\w+/.exec(type)?.[0] ?? type;
 }

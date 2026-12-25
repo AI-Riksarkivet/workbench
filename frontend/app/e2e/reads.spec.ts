@@ -31,7 +31,14 @@ test('a panel that took a second or more says how long, which opens the list of 
 	await signIn(context, person('Ada'));
 	await page.clock.install();
 	await page.goto(LETTERS);
+	await expect(page.getByRole('list', { name: 'Documents' })).toBeVisible();
+	// Asked and answered while the page's clock stands: however busy the host is, it took no time.
+	await page.clock.pauseAt(Date.now() + 10_000);
 	await search(page, 'harvest');
+	await expect(
+		page.getByRole('list', { name: 'Search results' }).getByRole('listitem'),
+	).toHaveCount(1);
+	await page.clock.resume();
 	await expect(shown(page, 'Results')).toHaveText('1 result in 1 document');
 	await expect(slowLoad(page, 'Results')).toHaveCount(0);
 	await slowly(page, SEARCH, 1_500, () => search(page, 'harbour'));

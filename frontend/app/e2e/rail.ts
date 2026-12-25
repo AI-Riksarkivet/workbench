@@ -37,6 +37,18 @@ export const railState = (page: Page): Locator => page.locator('[data-slot="side
 export const toggleRail = (page: Page): Promise<void> =>
 	page.getByRole('main').getByRole('button', { name: 'Toggle Sidebar' }).click();
 
+/** Wait until the rail stands where it was sliding to: its transitions run to their end, or ended by the page changing
+ * under them. */
+export const slid = (page: Page): Promise<unknown> =>
+	page.evaluate(() =>
+		Promise.allSettled(
+			document
+				.getAnimations()
+				.filter((a) => a instanceof CSSTransition)
+				.map((a) => a.finished),
+		),
+	);
+
 /** The row of one of the open dataset's panels, by the panel's name. */
 export const panelRow = (page: Page, panel: string): Locator =>
 	rail(page).getByRole('link', { name: panel, exact: true });

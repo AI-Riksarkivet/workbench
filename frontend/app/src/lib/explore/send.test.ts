@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	keysToSend,
+	marksOf,
 	predictionFor,
 	SEND_TASK_CAP,
 	selectionKeys,
@@ -76,6 +77,15 @@ describe('the keys and items a selection produces', () => {
 				prediction: [{ shape_type: 'tag', label: 'letter' }],
 			},
 		]);
+	});
+});
+
+describe('the marks a project made around a selection may take', () => {
+	it('are those its items can be given: no rectangle on a text or a recording, no polygon on a film', () => {
+		expect(marksOf('none')).toEqual(['text', 'tag']);
+		expect(marksOf('audio')).toEqual(['segment', 'tag', 'text']);
+		expect(marksOf('video')).toEqual(['bbox', 'segment', 'tag', 'text']);
+		expect(marksOf('image')).toEqual(['bbox', 'polygon', 'mask', 'tag', 'text']);
 	});
 });
 

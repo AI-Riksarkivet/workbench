@@ -37,6 +37,7 @@
 		type ProjectQuery,
 		type Stage,
 	} from './project-list.ts';
+	import { ProjectNaming, SHORT_NAME, SHORT_NAME_RULE } from '#lib/short-name.svelte.ts';
 	import { told } from '#lib/told.ts';
 	import { PROJECT_TEMPLATES, templateById } from './templates.ts';
 	import TaskPreview from './TaskPreview.svelte';
@@ -53,6 +54,7 @@
 	/** The organisations the reader belongs to (`GET /me`): each one's projects are listed, and a new project is
 	 *  created in one of them. */
 	let { orgs }: { orgs: string[] } = $props();
+	const ids = $props.id();
 
 	// One read per organisation: a refusal or a failure is that organisation's, and the others still list.
 	const reads = $derived(orgs.map((org) => ({ org, read: listProjects({ tenant: org }) })));
@@ -107,8 +109,7 @@
 	}
 	let creating = $state(false);
 	let createError = $state('');
-	let slug = $state('');
-	let title = $state('');
+	const naming = new ProjectNaming();
 	let description = $state('');
 	let instructions = $state('');
 	let reviewRequired = $state(true);
@@ -277,13 +278,13 @@
 	async function create(): Promise<void> {
 		// Unparseable YAML blocks create: the draft holds the LAST VALID state, and sending it
 		// while the screen shows something newer would be a silent divergence.
-		if (!tenant || !slug.trim() || creating || yamlErrors.length > 0) return;
+		if (!tenant || !naming.short || creating || yamlErrors.length > 0) return;
 		creating = true;
 		createError = '';
 		const result = await createProject({
 			tenant,
-			slug: slug.trim(),
-			title: title.trim(),
+			slug: naming.short,
+			title: naming.title.trim(),
 			description: description.trim(),
 			instructions: instructions.trim(),
 			review_required: reviewRequired,
@@ -298,7 +299,8 @@
 				// oxlint-disable-next-line svelte/no-navigation-without-resolve -- `projectHref` resolves the route id
 				action: { label: 'Open it', onClick: () => void goto(projectHref(made)) },
 			});
-			slug = title = description = instructions = '';
+			naming.clear();
+			description = instructions = '';
 			consensusN = 1;
 			// The next project starts from a blank task too: a template or YAML left from this one would be created again
 			// under the next title, whatever its own fields say.
@@ -579,12 +581,26 @@
 			{/if}
 			<label class="flex flex-col gap-1 text-sm">
 				<span>Title</span>
-				<Input bind:value={title} placeholder="e.g. Vasa portraits" />
+				<Input bind:value={naming.title} placeholder="e.g. Vasa portraits" />
 			</label>
-			<label class="flex flex-col gap-1 text-sm">
-				<span>Slug</span>
-				<Input bind:value={slug} placeholder="e.g. vasa-portraits" required pattern="[a-z0-9\-]+" />
-			</label>
+			<div class="flex flex-col gap-1 text-sm">
+				<label for="{ids}-short"
+					>Short name <span class="text-muted-foreground"
+						>(what its published table is called by)</span
+					></label
+				>
+				<Input
+					id="{ids}-short"
+					bind:value={() => naming.short, (name) => naming.write(String(name))}
+					onblur={() => naming.left()}
+					placeholder="e.g. vasa-portraits"
+					required
+					pattern={SHORT_NAME}
+					title={SHORT_NAME_RULE}
+					aria-describedby="{ids}-short-rule"
+				/>
+				<span id="{ids}-short-rule" class="text-muted-foreground text-xs">{SHORT_NAME_RULE}</span>
+			</div>
 			<label class="flex flex-col gap-1 text-sm">
 				<span>Description</span>
 				<Textarea bind:value={description} rows={3} placeholder="What is being labelled, and why" />
@@ -841,10 +857,10 @@
 				     already answered all three, and dead controls under either would advertise
 				     overrides that do not apply. -->
 				<label class="flex flex-col gap-1 text-sm">
-					<span>Shape kind</span>
+					<span>Marked as</span>
 					<Select
 						bind:value={shapeKind}
-						ariaLabel="Shape kind"
+						ariaLabel="Marked as"
 						options={SHAPE_KINDS.map((kind) => ({ value: kind, label: shapeTypeLabel(kind) }))}
 					/>
 				</label>
@@ -879,7 +895,7 @@
 				<p class="text-destructive mr-auto text-sm">{createError}</p>
 			{/if}
 			<Button type="button" variant="secondary" onclick={() => (createOpen = false)}>Cancel</Button>
-			<Button type="submit" disabled={creating || !slug.trim() || yamlErrors.length > 0}>
+			<Button type="submit" disabled={creating || yamlErrors.length > 0}>
 				{creating ? 'Creating…' : 'Create project'}
 			</Button>
 		</div>

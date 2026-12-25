@@ -156,12 +156,8 @@
 	let error = $state.raw<unknown>(null);
 	let loading = $state(true);
 	let pts = $state.raw<AtlasPoints | null>(null);
-	let x = $state.raw<Float32Array | null>(null); // decoded f32 coords (CPU math)
+	let x = $state.raw<Float32Array | null>(null);
 	let y = $state.raw<Float32Array | null>(null);
-	let xBits = $state.raw<Uint16Array | null>(null); // raw f16 bits (GPU vertex data)
-	let yBits = $state.raw<Uint16Array | null>(null);
-	// Data extent computed from the decoded f32 x/y (same source the grid uses) so
-	// GpuScatter's camera fit matches the rendered f16 positions.
 	// The toolbar and the footer are the panel's, above and below the canvas, so the points keep only a margin from
 	// its edges: an overlay's edge (12 px, `top-3`) and 8 px clear of it, so no point is fitted against a border.
 	const OVERLAY_EDGE = 12;
@@ -291,8 +287,6 @@
 		pts = p;
 		x = p.x;
 		y = p.y;
-		xBits = p.xBits;
-		yBits = p.yBits;
 		arrivals = null;
 		spans = spansOf(p.loaded);
 		grid = buildGrid(p.x, p.y, bounds);
@@ -327,8 +321,6 @@
 		pts = p;
 		x = p.x;
 		y = p.y;
-		xBits = p.xBits;
-		yBits = p.yBits;
 		crossFilter.resetForSpace(keys, universe, assembly);
 	}
 
@@ -370,8 +362,6 @@
 		pts = p;
 		x = p.x;
 		y = p.y;
-		xBits = p.xBits;
-		yBits = p.yBits;
 		spans = spansOf(p.loaded);
 		grid = buildGrid(p.x, p.y, assembly.box);
 		crossFilter.resetForSpace(crossFilter.keyToIndex, universe, assembly);
@@ -503,8 +493,6 @@
 			sampledOf = null;
 			x = null;
 			y = null;
-			xBits = null;
-			yBits = null;
 			grid = null;
 			error = e;
 		} finally {
@@ -600,6 +588,21 @@
 		crossFilter.setSpace(space);
 	}
 
+	/** What the points can be coloured by: their cluster where the space groups them, then each declared channel its
+	 *  points carry, then nothing. */
+	const colorOptions = $derived.by((): (SelectOption & { value: ColorBy })[] => {
+		const channels = view.atlasChannels(space).filter((name) => pts?.channels[name] !== undefined);
+		return [
+			...(view.atlasSpace(space)?.cluster ? [{ value: 'cluster', label: 'Cluster' }] : []),
+			...channels.map((name) => ({ value: name, label: channelLabel(name) })),
+			{ value: 'none', label: 'None' },
+		];
+	});
+	/** What they are coloured by: the reader's choice where this space offers it, else the first it offers. */
+	const colouredBy = $derived<ColorBy>(
+		(colorOptions.find((o) => o.value === crossFilter.colorBy) ?? colorOptions[0]!).value,
+	);
+
 	// Colour math (hexToRgb / hueRgb / hueCss / buildHuePalette) is in
 	// ./atlas-colors; the derived swatch/point colours below pass the live theme.
 	const NOISE_RGB = $derived(hexToRgb((isDark ? ATLAS_PALETTE.dark : ATLAS_PALETTE.light).noise));
@@ -646,7 +649,7 @@
 	/**
 	 * Per-point base RGB hue (length 3*count) — the category colour ONLY, no
 	 * alpha. The shader applies the state-derived alpha. Rebuilt only when the
-	 * HUE changes: colorBy / theme (isDark) / space (pts) / clusterRanking — NOT
+	 * HUE changes: colouredBy / theme (isDark) / space (pts) / clusterRanking — NOT
 	 * on the filterAlpha slider, NOT on selection. (hidden points are handled by
 	 * the state buffer, so `hidden` is intentionally not a dep here.)
 	 */
@@ -654,7 +657,7 @@
 		const p = pts;
 		if (!p) return null;
 		const n = p.count;
-		const colorBy = crossFilter.colorBy;
+		const colorBy = colouredBy;
 		const buf = new Uint8Array(n * 3);
 
 		const write = (i: number, col: Rgb): void => {
@@ -707,23 +710,23 @@
 
 	/**
 	 * Per-point membership state (length count, 1 byte/point). Rebuilt only on
-	 * filteredIds / selectedIds / hidden / colorBy / space change — NOT on the
+	 * filteredIds / selectedIds / hidden / colouredBy / space change — NOT on the
 	 * filterAlpha slider (a uniform) and NOT on theme. This is the buffer a
 	 * selection/filter change re-uploads (8× smaller than the old RGBA).
 	 */
 	/** The labels of the colour mode shown: a channel's, or null for the clusters (a cluster's id is its label). */
 	const modeLabels = $derived(
-		crossFilter.colorBy === 'cluster' ? null : (channelFor(pts, crossFilter.colorBy)?.labels ?? []),
+		colouredBy === 'cluster' ? null : (channelFor(pts, colouredBy)?.labels ?? []),
 	);
 	/** The codes of the categories hidden in the colour mode shown: a hidden category is kept by its label
 	 *  (`cross-filter.svelte.ts`), and its code is this assembly's. */
-	const hiddenCodes = $derived(hiddenCodesOf(crossFilter.hidden, modeLabels));
+	const hiddenCodes = $derived(hiddenCodesOf(crossFilter.hiddenIn(colouredBy), modeLabels));
 
 	const memberState = $derived.by((): Uint8Array | null => {
 		const p = pts;
 		if (!p) return null;
 		const n = p.count;
-		const colorBy = crossFilter.colorBy;
+		const colorBy = colouredBy;
 		const buf = new Uint8Array(n);
 
 		// Read both cross-filter Sets once (tracks them as deps + avoids 145k method
@@ -810,8 +813,8 @@
 	const mapNames = $derived.by((): MapName[] => {
 		const [p, xs, ys, rgb] = [pts, x, y, baseRgb];
 		if (!p || !xs || !ys || !rgb) return [];
-		const channel = channelFor(p, crossFilter.colorBy);
-		const codes = crossFilter.colorBy === 'cluster' ? p.cluster : channel?.codes;
+		const channel = channelFor(p, colouredBy);
+		const codes = colouredBy === 'cluster' ? p.cluster : channel?.codes;
 		if (!codes) return [];
 		return [...groupPlaces(codes, xs, ys, p.loaded ?? null)].flatMap(([code, place]) => {
 			const called = channel
@@ -925,27 +928,12 @@
 			: [],
 	);
 	const clusterStatsValue = $derived(buildClusterStats(pts?.cluster, visible));
-	const categoryChannel = $derived(channelFor(pts, crossFilter.colorBy));
+	const categoryChannel = $derived(channelFor(pts, colouredBy));
 	const categoryRows = $derived(
 		buildCategoryLegend(categoryChannel, visible, isDark, MAX_DISTINCT),
 	);
 	const categoryTotal = $derived(categoryChannel?.labels.length ?? 0);
-	const categoryTitleValue = $derived(deriveCategoryTitle(crossFilter.colorBy));
-
-	// Colour modes: `cluster` (always), then each declared atlas channel present
-	// in the points payload (by name, in descriptor order), then `none`. A channel
-	// only appears once its column is built into /points, so the menu tracks data.
-	const colorOptions = $derived.by((): (SelectOption & { value: ColorBy })[] => {
-		const opts: (SelectOption & { value: ColorBy })[] = [{ value: 'cluster', label: 'Cluster' }];
-		const p = pts;
-		if (p) {
-			for (const name of view.atlasChannels(crossFilter.space)) {
-				if (p.channels[name]) opts.push({ value: name, label: channelLabel(name) });
-			}
-		}
-		opts.push({ value: 'none', label: 'None' });
-		return opts;
-	});
+	const categoryTitleValue = $derived(deriveCategoryTitle(colouredBy));
 
 	// Space tabs come from the descriptor's declared atlas spaces (DRY the
 	// segmented toggle). The first declared space stays selectable; the rest are
@@ -1108,7 +1096,7 @@
 	/** Select every point in a category (language / topic / doc_topic) → table +
 	 *  seedable search. The atlas analog of the Tree page's "show results". */
 	async function pickCategory(code: number): Promise<void> {
-		const ch = channelFor(pts, crossFilter.colorBy);
+		const ch = channelFor(pts, colouredBy);
 		if (!ch) return;
 		const idx: number[] = [];
 		for (let i = 0; i < ch.codes.length; i++) if (ch.codes[i] === code) idx.push(i);
@@ -1130,8 +1118,6 @@
 		if (ids.length) onSeedSearch?.(ids);
 	}
 
-	const legendMode = $derived(crossFilter.colorBy);
-
 	// What the panel's toolbar and footer say of the map, handed up as a value whenever it changes: the panel draws its
 	// own tools from it (`AtlasTools.svelte`), so nothing the map owns is drawn after it is gone.
 	const drawing = $derived(hasAtlas && error === null && pts !== null && !unbuilt && !gpuReason);
@@ -1141,6 +1127,7 @@
 			drawing,
 			spaceTabs,
 			colorOptions,
+			colouredBy,
 			pictures,
 			picturesOn,
 			density:
@@ -1232,15 +1219,15 @@
 					it.</span
 				>
 			</div>
-		{:else if loading || !x || !y || !xBits || !yBits || !pts || !baseRgb || !pointState}
+		{:else if loading || !x || !y || !pts || !baseRgb || !pointState}
 			<div class="grid h-full place-items-center">
 				<Spinner showLabel label="Loading embedding map…" />
 			</div>
 		{:else}
 			{#if mapW > 0 && mapH > 0}
 				<GpuScatter
-					{xBits}
-					{yBits}
+					{x}
+					{y}
 					{fitBounds}
 					{fitGrows}
 					{baseRgb}
@@ -1305,7 +1292,7 @@
 			<!-- legend / distribution (clickable → select); behind the toolbar's Legend on a narrow map -->
 			<div class={legendOpen || legendBeside ? 'contents' : 'hidden'}>
 				<AtlasLegend
-					{legendMode}
+					legendMode={colouredBy}
 					{clusterRows}
 					clusterNames={clusterCalled}
 					{categoryRows}
@@ -1317,8 +1304,9 @@
 					{isDark}
 					onPickCluster={pickCluster}
 					onPickCategory={pickCategory}
-					onToggleHidden={(code) => crossFilter.toggleHidden(hiddenLabelOf(code, modeLabels))}
-					onShowAll={() => crossFilter.showAll()}
+					onToggleHidden={(code) =>
+						crossFilter.toggleHidden(colouredBy, hiddenLabelOf(code, modeLabels))}
+					onShowAll={() => crossFilter.showAll(colouredBy)}
 				/>
 			</div>
 		{/if}

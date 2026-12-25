@@ -159,19 +159,25 @@ test('a project is created from a template, its whole ontology in one document',
 	await as(context, 'Manager');
 	await page.goto('/projects');
 	await page.getByRole('button', { name: 'New project' }).click();
-	await page.getByLabel('Slug').fill('portraits');
-	await page.getByLabel('Title').fill('Portraits');
 	const posted = page.waitForRequest(
 		(req) => req.method() === 'POST' && req.url().endsWith('/api/annotator/projects'),
 	);
+	// Its short name, which its published table is called by, is the title's until one is written; with neither, the
+	// form points at the field, which says what it takes.
+	const create = page.getByRole('button', { name: 'Create project' });
+	const short = page.getByLabel('Short name');
+	await create.click();
+	await expect(short).toBeFocused();
+	await expect(short).toHaveAccessibleDescription(/^Lowercase letters a to z and digits/);
+	await page.getByLabel('Title').fill('Portraits, 1712');
 
-	await page.getByRole('button', { name: 'Create project' }).click();
+	await create.click();
 
 	const body = (await posted).postDataJSON() as { tenant: string; slug: string; title: string };
 	expect({ tenant: body.tenant, slug: body.slug, title: body.title }).toEqual({
 		tenant: 'acme',
-		slug: 'portraits',
-		title: 'Portraits',
+		slug: 'portraits-1712',
+		title: 'Portraits, 1712',
 	});
 	await expect(page.getByRole('link', { name: /Portraits.*Draft/s })).toBeVisible();
 
@@ -191,14 +197,14 @@ test('a project is created from a template, its whole ontology in one document',
 		'Reading order',
 	]);
 	await page.getByRole('option', { name: 'Custom (define in YAML)' }).click();
-	await page.getByLabel('Slug').fill('scratch');
+	await page.getByLabel('Short name').fill('scratch');
 	await page.getByRole('button', { name: 'Create project' }).click();
 	await expect(page.getByRole('link', { name: /scratch/ })).toBeVisible();
 	await page.getByRole('button', { name: 'New project' }).click();
 	await expect(page.getByRole('combobox', { name: 'Task template' })).toContainText(
 		'Custom (type your own classes)',
 	);
-	await page.getByLabel('Slug').fill('seals');
+	await page.getByLabel('Short name').fill('seals');
 	await page.getByRole('textbox', { name: /Label classes/ }).fill('seal');
 	const next = page.waitForRequest(
 		(req) => req.method() === 'POST' && req.url().endsWith('/api/annotator/projects'),
@@ -721,7 +727,7 @@ test('consensus: each replica wears its chip, and the create form sends how many
 
 	await page.goto('/projects');
 	await page.getByRole('button', { name: 'New project' }).click();
-	await page.getByLabel('Slug').fill('panel-two');
+	await page.getByLabel('Short name').fill('panel-two');
 	await page.getByLabel(/annotators per item/i).fill('3');
 	const posted = page.waitForRequest(
 		(req) => req.method() === 'POST' && req.url().endsWith('/api/annotator/projects'),
@@ -987,7 +993,7 @@ test('task YAML that does not parse names each error once and blocks the create'
 	await as(context, 'Manager');
 	await page.goto('/projects');
 	await page.getByRole('button', { name: 'New project' }).click();
-	await page.getByLabel('Slug').fill('broken');
+	await page.getByLabel('Short name').fill('broken');
 	await page.getByRole('combobox', { name: 'Task template' }).click();
 	await page.getByRole('option', { name: 'Custom (define in YAML)' }).click();
 
@@ -1090,14 +1096,17 @@ test('a project created around a selection is made with its classes, and one who
 			json: { detail: 'the annotator could not reach its state store' },
 		}),
 	);
-	await dialog.getByLabel('Slug').fill('harbour-set');
+	await dialog.getByLabel('Short name').fill('harbour-set');
 	const title = 'Letters from the harbour office to the county governor, 1840 to 1861';
 	await dialog.getByLabel('Title').fill(title);
 	// A project with no classes would leave every item it is sent unclassable: the dialog asks for them first.
 	const create = dialog.getByRole('button', { name: /^Create and send/ });
-	await expect(create).toBeDisabled();
-	await dialog.getByTestId('send-new-classes').fill('letter, map, letter');
-	await dialog.getByLabel('Shape kind', { exact: true }).click();
+	const classes = dialog.getByTestId('send-new-classes');
+	await classes.fill(', ');
+	await create.click();
+	await expect(classes).toBeFocused();
+	await classes.fill('letter, map, letter');
+	await dialog.getByLabel('Marked as', { exact: true }).click();
 	await page.getByRole('option', { name: 'polygon' }).click();
 	const createdBody = page.waitForRequest(
 		(req) => req.method() === 'POST' && new URL(req.url()).pathname === '/api/annotator/projects',

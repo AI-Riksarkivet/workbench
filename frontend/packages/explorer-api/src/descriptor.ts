@@ -47,7 +47,7 @@ export type TableInfo = v.InferOutput<typeof TableInfoSchema>;
 
 const IdentitySchema = v.object({
 	key_fields: v.pipe(v.array(v.string()), v.minLength(1)),
-	doc_key: v.optional(v.string(), 'doc_id'),
+	doc_key: v.string(),
 	doc_key_pattern: v.optional(v.string(), '.*'),
 });
 
@@ -107,7 +107,8 @@ const AtlasSpaceSchema = v.object({
 	name: v.string(),
 	x: v.string(),
 	y: v.string(),
-	cluster: v.string(),
+	/** The column its points are grouped by; null where it groups them by none. */
+	cluster: v.optional(v.nullable(v.string()), null),
 	table: v.string(),
 	channels: v.optional(v.array(AtlasChannelSchema), []),
 });
@@ -242,6 +243,14 @@ export type Row = {
 	_relevance_score?: number;
 } & Record<string, unknown>;
 
+/** `value` with its null members left out, at any depth: in the word timings a table holds, a null is a value not given. */
+const withoutNulls = (value: unknown): unknown => {
+	if (Array.isArray(value)) return value.map(withoutNulls);
+	if (typeof value !== 'object' || value === null) return value;
+	const given = Object.entries(value).filter(([, member]) => member !== null);
+	return Object.fromEntries(given.map(([name, member]) => [name, withoutNulls(member)]));
+};
+
 /**
  * A row's word alignments, read when the row is opened: its `alignments` cell, which a dataset's table holds
  * as JSON text or as a list of structs; none where the answer carries no such column. A cell that does not
@@ -253,13 +262,12 @@ export function alignmentsOf(row: Row): Alignment[] {
 	let value: unknown = raw;
 	if (typeof raw === 'string') {
 		try {
-			// A null member is an absent one, as a null struct member is in a list of structs.
-			value = JSON.parse(raw, (_key, member: unknown) => (member === null ? undefined : member));
+			value = JSON.parse(raw);
 		} catch {
 			return [];
 		}
 	}
-	const parsed = v.safeParse(v.array(AlignmentSchema), value);
+	const parsed = v.safeParse(v.array(AlignmentSchema), withoutNulls(value));
 	return parsed.success ? parsed.output : [];
 }
 
@@ -322,8 +330,19 @@ export function relevanceOf(row: Row, mode?: SearchMode): number | null {
 // DatasetView — typed accessors over a parsed descriptor
 // ─────────────────────────────────────────────────────────────────────
 
-function str(value: unknown): string | null {
-	return value === null || value === undefined ? null : String(value);
+/** A time stamp, ISO 8601 text, as a cell writes it: a space for its `T`, and its zone named. */
+export const momentText = (iso: string): string =>
+	iso.replace('T', ' ').replace(/(\+00:00|Z)$/, ' UTC');
+
+/** A length of time as a cell writes it. */
+export const lengthText = (seconds: string): string => `${seconds} s`;
+
+/** What a cell of a column of `type` holds, on one line; null for nothing, and for bytes, which are no words. */
+function lineOf(value: unknown, type: string | null): string | null {
+	if (value === null || value === undefined || value instanceof Uint8Array) return null;
+	const text = String(value);
+	if (type?.startsWith('timestamp') === true) return momentText(text);
+	return type?.startsWith('duration') === true ? lengthText(text) : text;
 }
 
 /** A number from a row's cell: a 64-bit integer's text or `BigInt` converted, exact below 2^53. */
@@ -336,7 +355,14 @@ function num(value: unknown): number | null {
 const LENGTH_FIELD = 'duration';
 
 export class DatasetView {
-	constructor(readonly descriptor: DatasetDescriptor) {}
+	/** The columns an item is named by wherever one is, in the services' order (`Identity.item_fields`): its document's
+	 *  first, then the rest of its key as declared. */
+	readonly keyFields: string[];
+
+	constructor(readonly descriptor: DatasetDescriptor) {
+		const { doc_key, key_fields } = descriptor.declared.identity;
+		this.keyFields = [doc_key, ...key_fields.filter((field) => field !== doc_key)];
+	}
 
 	get id(): string {
 		return this.descriptor.id;
@@ -347,15 +373,11 @@ export class DatasetView {
 	}
 
 	// ── identity ──────────────────────────────────────────────────────
-	get keyFields(): string[] {
-		return this.declared.identity.key_fields;
-	}
-
 	get docKeyField(): string {
 		return this.declared.identity.doc_key;
 	}
 
-	/** Stable per-row identity key (the descriptor's key fields joined). */
+	/** Stable per-row identity key ({@link keyFields} joined). */
 	rowKey(row: Row): string {
 		return this.keyFields.map((k) => String(row[k] ?? '')).join('|');
 	}
@@ -364,16 +386,34 @@ export class DatasetView {
 		return String(row[this.docKeyField] ?? '');
 	}
 
-	/** The path segments a media route takes (doc key first, then the rest). */
+	/** The parts of a unit's key as a task carries it: each of {@link keyFields}, percent-encoded. */
 	keyPath(row: Row): string[] {
 		return this.keyFields.map((k) => encodeURIComponent(String(row[k] ?? '')));
 	}
 
 	// ── display ───────────────────────────────────────────────────────
+	/** The Arrow type of the column a row's `field` is read from: the item table's, else the first table's that holds it. */
+	typeOf(field: string): string | null {
+		const { tables } = this.descriptor;
+		const items = tables[this.declared.search?.row_table ?? ''];
+		for (const table of items === undefined
+			? Object.values(tables)
+			: [items, ...Object.values(tables)]) {
+			const held = table.columns.find((column) => column.name === field);
+			if (held) return held.arrow_type;
+		}
+		return null;
+	}
+
+	/** What `row` holds in `field`, on one line; null where it holds nothing. */
+	text(row: Row, field: string): string | null {
+		return lineOf(row[field], this.typeOf(field));
+	}
+
 	/** First non-empty declared title field, else the doc id. */
 	title(row: Row): string {
 		for (const field of this.declared.display.title) {
-			const value = str(row[field]);
+			const value = this.text(row, field);
 			if (value) return value;
 		}
 		return this.docId(row);
@@ -384,7 +424,7 @@ export class DatasetView {
 	}
 
 	body(row: Row): string {
-		return this.bodyField ? (str(row[this.bodyField]) ?? '') : '';
+		return this.bodyField ? (this.text(row, this.bodyField) ?? '') : '';
 	}
 
 	get captionField(): string | null {
@@ -392,7 +432,7 @@ export class DatasetView {
 	}
 
 	caption(row: Row): string | null {
-		return this.captionField ? str(row[this.captionField]) : null;
+		return this.captionField ? this.text(row, this.captionField) : null;
 	}
 
 	/** Declared metadata fields (field + human label) for cards / meta panels. */
@@ -415,7 +455,7 @@ export class DatasetView {
 	metadata(row: Row): { field: string; label: string; value: string }[] {
 		const out: { field: string; label: string; value: string }[] = [];
 		for (const { field, label } of this.metadataFields) {
-			const value = str(row[field]);
+			const value = this.text(row, field);
 			if (value) out.push({ field, label, value });
 		}
 		return out;
@@ -565,6 +605,11 @@ export class DatasetView {
 
 	get hasThumbnail(): boolean {
 		return this.declared.document?.thumbnail != null;
+	}
+
+	/** Whether a list shows its rows by a picture: a document's thumbnail, a row's own frame, or a still image itself. */
+	get hasPreview(): boolean {
+		return this.hasThumbnail || this.hasCapability('frames') || this.mediaKind === 'image';
 	}
 
 	// ── capabilities ──────────────────────────────────────────────────

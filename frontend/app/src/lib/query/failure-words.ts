@@ -12,15 +12,18 @@ export interface Failure {
 	at: QueryPlace | null;
 }
 
-export const failureOf = ({
+/** How the viewer refuses any read of a table Lance cannot read (`workbench.lancekit.unreadable`). */
+const UNREADABLE = 'about:blank#table-unreadable';
+
+export function failureOf({
 	status,
 	detail,
+	type,
 	extensions,
-}: Extract<ApiResult<never>, { ok: false }>): Failure => ({
-	status,
-	detail,
-	...refusalOf(extensions),
-});
+}: Extract<ApiResult<never>, { ok: false }>): Failure {
+	const { reason, at } = refusalOf(extensions);
+	return { status, detail, reason: type === UNREADABLE ? 'table' : reason, at };
+}
 
 /** Of a query not asked at all, for its size: `why` as `oversized` words it (`#lib/api/query.api.ts`). */
 export const tooLarge = (why: string): Failure => ({
@@ -35,6 +38,7 @@ const BY_REASON: Readonly<Record<string, string>> = {
 	size: 'The query is too large to run',
 	statement: 'A query only reads',
 	names: 'Two tables share this name',
+	table: 'A table cannot be read',
 	source: 'These tables are not open to queries',
 	graph: 'There is no graph to ask',
 	parameter: 'A value is missing or of another kind',

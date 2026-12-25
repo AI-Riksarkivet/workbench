@@ -30,6 +30,7 @@
 	import { sourceRenewal } from '#lib/media/media-source.ts';
 	import { documentChunks, documentRow, speakerTurns } from '#lib/api/explore.api.ts';
 	import { fmtTime, hitKey, mediaNoun, queryTerms } from '#lib/explore/utils.ts';
+	import { fieldColumnKey } from '#lib/explore/columns.ts';
 	import { openedKey, pageShown, partIndexOf, turnedTo } from '#lib/explore/doc-parts.ts';
 	import {
 		AudioLines,
@@ -521,19 +522,22 @@
 
 	// ── metadata: the declared fields of what is shown, collapsed so it does not take the synced views' height ──
 	let showMeta = $state(false);
-	const metaRows = $derived.by((): [string, string][] => {
+	/** Each keyed by its column, or by the player's word where the player says it: a writer may call a detail "Length". */
+	const metaRows = $derived.by((): { key: string; label: string; value: string }[] => {
 		const h = shownRow;
 		if (!h) return [];
-		const rows: [string, string][] = [];
+		const rows: { key: string; label: string; value: string }[] = [];
+		const say = (label: string, value: string) => rows.push({ key: label, label, value });
 		const caption = view.caption(h);
-		if (caption) rows.push(['Caption', caption]);
+		if (caption) say('Caption', caption);
 		const t = view.time(h);
-		if (t) rows.push(['Time', `${fmtTime(t.start)} → ${fmtTime(t.end)}`]);
+		if (t) say('Time', `${fmtTime(t.start)} → ${fmtTime(t.end)}`);
 		const dur = view.duration(h);
 		// One whose time runs from the start to the end says its length by it.
 		if (dur != null && !(t?.start === 0 && fmtTime(t.end) === fmtTime(dur)))
-			rows.push(['Length', fmtTime(dur)]);
-		for (const m of view.metadata(h)) rows.push([m.label, m.value]);
+			say('Length', fmtTime(dur));
+		for (const { field, label, value } of view.metadata(h))
+			rows.push({ key: fieldColumnKey(field), label, value });
 		return rows;
 	});
 
@@ -1054,7 +1058,7 @@
 					<dl
 						class="grid max-h-40 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 overflow-y-auto px-3 pt-1 pb-2"
 					>
-						{#each metaRows as [label, value] (label)}
+						{#each metaRows as { key, label, value } (key)}
 							<dt class="text-muted-foreground">{label}</dt>
 							<dd class="text-foreground truncate font-medium" title={value}>{value}</dd>
 						{/each}

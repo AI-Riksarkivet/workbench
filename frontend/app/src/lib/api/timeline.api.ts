@@ -1,10 +1,11 @@
 /**
  * A document's time as the viewer answers it, for a canvas over its recording or video: its waveform
- * (`GET /api/datasets/{id}/documents/{doc}/peaks`, `viewer.services.waveform`, decoded by `derive`), built into its zoom
+ * (`GET /api/datasets/{id}/documents/peaks`, `viewer.services.waveform`, decoded by `derive`), built into its zoom
  * levels here, its spectrogram's plan and tiles (`.../spectrogram`, `.../spectrogram/{level}/{tile}`,
- * `viewer.services.spectrogram`, built by `derive`), its parts
- * (`/api/doc-chunks`, found then fetched as chunks) and its speaker turns (`/api/diarization`). Each names its dataset itself rather than the
- * explorer's active one, so a canvas reads the task's own dataset whatever page was open before. Read as the person.
+ * `viewer.services.spectrogram`, built by `derive`), its parts (`/api/doc-chunks`, found then fetched as chunks) and its
+ * speaker turns (`/api/diarization`), each asked by the document's key in the query (`key=`). Each names its dataset
+ * itself rather than the explorer's active one, so a canvas reads the task's own dataset whatever page was open before.
+ * Read as the person.
  */
 import * as v from 'valibot';
 import {
@@ -37,7 +38,10 @@ const PEAKS_WAIT_MS = 170_000;
 export const documentPeaks = stored(
 	v.object({ dataset: v.string(), docId: v.string() }),
 	async ({ dataset, docId }): Promise<ApiResult<Waveform>> => {
-		const url = serviceUrl('viewer', `/api/datasets/${enc(dataset)}/documents/${enc(docId)}/peaks`);
+		const url = serviceUrl(
+			'viewer',
+			`/api/datasets/${enc(dataset)}/documents/peaks?key=${enc(docId)}`,
+		);
 		const answer = await readBytes(url, 'the viewer', { timeoutMs: PEAKS_WAIT_MS });
 		if (!answer.ok) return answer;
 		const entry = answerEntry('peaks', url, answer.data);
@@ -58,7 +62,7 @@ export const documentSpectrogram = stored(
 	async ({ dataset, docId }): Promise<ApiResult<SpectrogramPlan>> => {
 		const url = serviceUrl(
 			'viewer',
-			`/api/datasets/${enc(dataset)}/documents/${enc(docId)}/spectrogram`,
+			`/api/datasets/${enc(dataset)}/documents/spectrogram?key=${enc(docId)}`,
 		);
 		const answer = await readBytes(url, 'the viewer', { timeoutMs: PEAKS_WAIT_MS });
 		if (!answer.ok) return answer;
@@ -82,7 +86,7 @@ export async function spectrogramTile(
 ): Promise<ApiResult<SpectrogramTile>> {
 	const url = serviceUrl(
 		'viewer',
-		`/api/datasets/${enc(dataset)}/documents/${enc(docId)}/spectrogram/${level}/${tile}`,
+		`/api/datasets/${enc(dataset)}/documents/spectrogram/${level}/${tile}?key=${enc(docId)}`,
 	);
 	const answer = await readBytes(url, 'the viewer', { timeoutMs: PEAKS_WAIT_MS, signal });
 	if (!answer.ok) return answer;
@@ -117,7 +121,7 @@ export const documentParts = stored(
 export const documentTurns = stored(
 	v.object({ dataset: v.string(), docId: v.string() }),
 	async ({ dataset, docId }): Promise<ApiResult<DiarTurns>> => {
-		const url = serviceUrl('viewer', `/api/diarization/${enc(docId)}?dataset=${enc(dataset)}`);
+		const url = serviceUrl('viewer', `/api/diarization?key=${enc(docId)}&dataset=${enc(dataset)}`);
 		const answer = await readBytes(url, 'the viewer');
 		if (!answer.ok) return answer;
 		const entry = answerEntry('diarization', url, answer.data);

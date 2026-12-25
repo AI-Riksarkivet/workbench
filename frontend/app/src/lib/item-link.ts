@@ -3,7 +3,7 @@
  * an import (`frontend/.oxlintrc.json`).
  *
  * TO EXPLORE: the item's dataset page opened on the item's row, as any link to a row is (`#lib/dock/link.ts`: `row`
- * once per key field, in the descriptor's order, and `t`, the moment of a recording the row starts at), carrying the
+ * once per part of the item's key, and `t`, the moment of a recording the row starts at), carrying the
  * project, the task and the canvas's pass it came from. The link is navigation only: the dataset page reads the dataset
  * as the person, as it does from any link.
  *
@@ -35,9 +35,8 @@ export interface TaskOrigin {
 }
 
 /**
- * The parts of a unit's key path (`source.keys[0]`): the descriptor's key fields joined with `/`, each part
- * percent-encoded (the explorer's `DatasetView.keyPath`), the doc key first. A part that does not decode is kept as it
- * is.
+ * The parts of a unit's key path (`source.keys[0]`): its document's key, then the rest of its own, each percent-encoded
+ * and joined with `/` (the explorer's `DatasetView.keyPath`). A part that does not decode is kept as it is.
  */
 export function unitKeyParts(unitKey: string | undefined): string[] {
 	if (!unitKey) return [];

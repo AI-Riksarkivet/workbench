@@ -15,6 +15,7 @@ import { query, stored } from '#lib/reads.svelte.ts';
 import { answerEntry, readBytes, readJSON } from './client.ts';
 import { orFail, plainPageOf, type PlainPage } from './datasets.api.ts';
 import {
+	axisColumn,
 	graphEdgesOf,
 	graphNodesOf,
 	type GraphEdges,
@@ -141,7 +142,7 @@ export function aloneKey(key: string): boolean {
 	}
 }
 
-/** The atlas's points decoded: float16 bits for the GPU, their float32 values for picking, each point's row. */
+/** The atlas's points decoded: where each stands, and its row. */
 export interface DerivedPoints {
 	count: number;
 	extent: Extent;
@@ -152,8 +153,6 @@ export interface DerivedPoints {
 	variance: number | null;
 	x: Float32Array;
 	y: Float32Array;
-	xBits: Uint16Array;
-	yBits: Uint16Array;
 	rowid: Float64Array;
 	color:
 		| { kind: 'category'; codes: Int32Array; labels: string[] }
@@ -320,23 +319,6 @@ function pointsBytes(points: DerivedPoints): number {
 	);
 }
 
-function float16(bits: Uint16Array): Float32Array {
-	const out = new Float32Array(bits.length);
-	for (let i = 0; i < bits.length; i++) {
-		const h = bits[i]!;
-		const exponent = (h & 0x7c00) >> 10;
-		const fraction = (h & 0x03ff) / 1024;
-		const sign = h & 0x8000 ? -1 : 1;
-		out[i] =
-			exponent === 0x1f
-				? sign * (fraction ? Number.NaN : Infinity)
-				: exponent === 0
-					? sign * 6.103515625e-5 * fraction
-					: sign * 2 ** (exponent - 15) * (1 + fraction);
-	}
-	return out;
-}
-
 function dictionary(vector: Vector | null): { codes: Int32Array; labels: string[] } | null {
 	if (!vector) return null;
 	const codes = new Int32Array(vector.length);
@@ -354,11 +336,11 @@ function dictionary(vector: Vector | null): { codes: Int32Array; labels: string[
 function decodePoints(entry: Entry): DerivedPoints {
 	const { table } = entry.rows;
 	const meta = table.schema.metadata;
-	const xBits = (table.getChild('x')?.toArray() ?? new Uint16Array()) as Uint16Array;
-	const yBits = (table.getChild('y')?.toArray() ?? new Uint16Array()) as Uint16Array;
+	const x = axisColumn(table.getChild('x'));
+	const y = axisColumn(table.getChild('y'));
 	const rowids = table.getChild('rowid');
 	const count = Number(meta.get('count') ?? table.numRows);
-	if (xBits.length !== count || yBits.length !== count || !rowids || rowids.length !== count) {
+	if (x.length !== count || y.length !== count || !rowids || rowids.length !== count) {
 		throw new Error('the atlas answer does not hold one position and row per point');
 	}
 	const rowid = new Float64Array(count);
@@ -378,10 +360,8 @@ function decodePoints(entry: Entry): DerivedPoints {
 		dropped: Number(meta.get('dropped') ?? 0),
 		method: meta.get('method') === 'pca' ? 'pca' : 'columns',
 		variance: variance === undefined ? null : Number(variance),
-		x: float16(xBits),
-		y: float16(yBits),
-		xBits,
-		yBits,
+		x,
+		y,
 		rowid,
 		color:
 			colour && colourKind === 'number'

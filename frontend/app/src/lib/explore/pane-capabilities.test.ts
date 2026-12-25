@@ -135,6 +135,19 @@ describe('what a table with no descriptor offers', () => {
 			send: 'read-only source',
 		});
 	});
+
+	it('says that a column of the table’s own stands under the name Lance gives what it ranks by', () => {
+		const own = plainPanes(
+			[column('note', 'text'), column('_score', 'text'), column('embedding', 'vector')],
+			null,
+		);
+		expect([own.search, own.similar]).toEqual([
+			{
+				why: 'this table has a column of its own called _score, the name Lance gives what it ranks rows by',
+			},
+			{ why: 'no vector column of this table carries a vector index' },
+		]);
+	});
 });
 
 // ── the dock's panels, gated on what the dataset declares, asserted against real descriptors parsed by the
@@ -242,7 +255,9 @@ describe('the view panels follow what the dataset declares', () => {
 		const closed = panelGates(stamped());
 		expect(why(closed, 'graph')).toMatch(/dataset declares no knowledge graph/);
 		expect(why(closed, 'tree')).toMatch(/topic/);
-		expect(why(closed, 'atlas')).toMatch(/atlas/);
+		expect(why(closed, 'atlas')).toBe(
+			'this dataset’s description names no x and y columns for an atlas',
+		);
 		expect(why(panelGates(stamped({ graph: GRAPH })), 'graph')).toBeNull();
 		for (const table of ['voyages', 'constructor']) {
 			const absent = stamped({ graph: { ...GRAPH, relationships: [{ ...VOYAGES, table }] } });
@@ -286,7 +301,9 @@ describe('the atlas follows the table in view', () => {
 	it('closes, naming the table, when every space belongs to another table', () => {
 		const entries = panelGates(stamped({ atlas: [spaceOn('pages')] }), { rowTable: 'lines' });
 		expect(openable(entries)).not.toContain('atlas');
-		expect(why(entries, 'atlas')).toMatch(/table/);
+		expect(why(entries, 'atlas')).toBe(
+			'this dataset’s description names no x and y columns for an atlas of the table in view',
+		);
 	});
 
 	it('leaves the graph and the tree to the dataset: capabilities are declared once per dataset', () => {

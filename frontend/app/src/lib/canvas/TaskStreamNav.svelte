@@ -31,7 +31,7 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-{#if stream.active}
+{#if stream.active && stream.total > 1}
 	<nav
 		class="over-canvas pointer-events-auto absolute top-2 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1"
 		aria-label={label}

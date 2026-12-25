@@ -30,10 +30,10 @@
 	import { PANEL_ICONS } from '#lib/dock/panel-icons.ts';
 	import ColumnsMenu from '#lib/explore/components/columns-menu.svelte';
 	import HitTable from '#lib/explore/components/hit-table.svelte';
-	import { fieldColumnKey, hitColumns } from '#lib/explore/columns.ts';
+	import { hitColumns, standingHitColumns } from '#lib/explore/columns.ts';
 	import PlayerPane from '#lib/explore/components/player-pane.svelte';
 	import { explore } from '#lib/explore/explore.svelte.ts';
-	import { loadCols, persistCols } from '#lib/explore/table-columns.ts';
+	import { TableColumns } from '#lib/explore/table-columns.svelte.ts';
 	import { FitState } from '#lib/dock/fit.svelte.ts';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
 	import SendAction from '#lib/explore/components/send-action.svelte';
@@ -55,22 +55,12 @@
 	let rows = $state.raw<Hit[]>([]);
 	let selected = $state(0);
 
-	const COLS_KEY = 'workbench-atlas-columns-v2';
-	const offered = hitColumns(view);
-	let shown = $state(
-		loadCols(COLS_KEY, [
-			'thumbnail',
-			...view.metadataFields.map((m) => fieldColumnKey(m.field)),
-			'start',
-			'text',
-			'caption',
-		]).filter((key) => offered.some((c) => c.key === key)),
+	/** A selection is ranked by nothing, and its pane is narrow: where a part begins says enough of its time. */
+	const cols = new TableColumns(
+		'workbench-atlas-columns-v3',
+		hitColumns(view).filter(({ key }) => key !== 'score'),
+		standingHitColumns(view).filter((key) => !['play', 'end', 'duration'].includes(key)),
 	);
-
-	function toggleColumn(key: string): void {
-		shown = shown.includes(key) ? shown.filter((k) => k !== key) : [...shown, key];
-		persistCols(COLS_KEY, shown);
-	}
 
 	// The map's tools are this panel's, drawn in its toolbar from what the map hands up (`state`), and what they set is
 	// held here, so it outlives the map's remounts (docked, maximized, narrow); what they ask of the map is a call on
@@ -186,7 +176,7 @@
 {/snippet}
 
 {#snippet columns()}
-	<ColumnsMenu columns={offered} {shown} ontoggle={toggleColumn} />
+	<ColumnsMenu columns={cols.offered} shown={cols.shownKeys} ontoggle={(key) => cols.toggle(key)} />
 {/snippet}
 
 {#snippet selection()}
@@ -194,7 +184,7 @@
 		<HitTable
 			hits={rows}
 			active={explore.active}
-			visible={shown}
+			columns={cols}
 			onselect={(hit) => explore.openItem(hit)}
 		/>
 	{:else}
@@ -213,7 +203,9 @@
 		total={selected}
 		from={{ dataset: view.id, version: view.rowTableVersion, mediaKind: view.mediaKind }}
 		origin="atlas"
-		empty="Lasso a region, or pick a cluster in the legend, to select the items to send."
+		empty={mapState && mapState.colorOptions.length > 1
+			? 'Lasso a region, or pick a cluster in the legend, to select the items to send.'
+			: 'Lasso a region to select the items to send.'}
 		busy={mapState?.selectionRows === 'reading'
 			? 'The selection’s rows are still being read.'
 			: mapState?.selectionRows === 'failed'

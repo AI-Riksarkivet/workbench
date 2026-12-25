@@ -16,6 +16,7 @@
 //
 // The proof comes from a SIGNER the app installs once (`setSigner`, from `auth.svelte.ts`), so this
 // module holds no token and no key, and stays testable without a browser.
+import { GATEWAY_WAITS_MS, gatewayAnswered } from './gateway-waits.ts';
 import * as v from 'valibot';
 import { store, type Entry } from '@workbench/explorer-api/store';
 import type { WriteKey } from '../write-key.svelte.ts';
@@ -183,24 +184,6 @@ function timeoutSignal(ms: number = FETCH_TIMEOUT_MS): AbortSignal {
 const READ_RETRIES = 3;
 const READ_RETRY_BUDGET_MS = 30_000;
 
-/** The waits before a GET is sent again when nothing of the service answered it: its connection was dropped, or the
- *  gateway in front answered in the service's place ({@link gatewayAnswered}), as while a pod is replaced. A second or
- *  two later another pod answers, so the page is never told of it; past these the read fails with what it met. A
- *  GET, which reads and changes nothing (RFC 9110 § 9.2.1), and a POST its caller says is as `repeatable` (a batch of
- *  links to sign, rows named in the body); any other POST goes once. A read given up on after its timeout is not sent again: the service has it and is slow, and
- *  the reader has waited that long already. */
-const GATEWAY_WAITS_MS = [500, 1500, 3500] as const;
-
-/** Whether an answer is the gateway's own, no service behind it having answered: a 502, 503 or 504 whose body is not
- *  JSON, since every service answers its failures as `application/problem+json` (`workbench.exceptions`), its own 502 for what
- *  it asked of another included, which stands as the answer. */
-function gatewayAnswered(res: Response): boolean {
-	return (
-		(res.status === 502 || res.status === 503 || res.status === 504) &&
-		!/\bjson\b/.test(res.headers.get('content-type') ?? '')
-	);
-}
-
 /** The wait a 503 asks for (`Retry-After` in seconds, RFC 9110 § 10.2.3), or null for any other answer. */
 function retryAfterMs(res: Response): number | null {
 	if (res.status !== 503) return null;
@@ -227,6 +210,9 @@ function pause(ms: number, signal: AbortSignal | null | undefined): Promise<void
 }
 
 /** A read through {@link authorizedFetch}, each send given its own `signal()`, sent again as {@link READ_RETRIES} says.
+ *  Which reads are: a GET, which reads and changes nothing (RFC 9110 § 9.2.1), and a POST its caller says is as
+ *  `repeatable` (a batch of links to sign, rows named in the body); any other POST goes once. A read given up on after
+ *  its timeout is not sent again: the service has it and is slow, and the reader has waited that long already.
  *  A read of the viewer or search is told to the tab's list of them (`./read-log.svelte.ts`), once however often it was
  *  sent, and is sent with an id of its own, by which its answer is told from a copy the browser held. */
 async function readFetch(

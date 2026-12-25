@@ -41,7 +41,6 @@
 	import { onDestroy, onMount, tick, untrack, type ComponentProps } from 'svelte';
 	import type { Id, LayoutConfig } from 'horizon-layout';
 	import { navigating, page } from '$app/state';
-	import { resolve } from '$app/paths';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { Button } from '@ui-kit/core/button';
 	import { auth } from '#lib/auth.svelte.ts';
@@ -511,10 +510,11 @@
 		if (isPlain && plain.facts?.id !== id) return;
 		const query = addressOf(shown).toString();
 		if (query === new URLSearchParams(location.search).toString()) return;
-		// The route id is resolved; the query the rule cannot see follows it. A shallow replace: no load runs,
-		// and Back still leaves the dataset.
-		const href = `${resolve('/datasets/[id]', { id: encodeURIComponent(id) })}?${query}${location.hash}`;
-		// oxlint-disable-next-line svelte/no-navigation-without-resolve
+		// The page's own path as it was opened, whatever of the id it has percent-encoded: another spelling of it would
+		// read as another page to whoever compares the two (`LeaveDescribing`, the root layout). A shallow replace: no
+		// load runs, and Back still leaves the dataset.
+		const href = `${page.url.pathname}?${query}${location.hash}`;
+		// oxlint-disable-next-line svelte/no-navigation-without-resolve -- the page's own path
 		goto(href, { state: page.state, shallow: true, replace: true }).catch(() => {
 			// Refused only when another navigation overtook it, whose page writes its own address.
 		});

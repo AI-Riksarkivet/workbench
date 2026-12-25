@@ -168,7 +168,7 @@ describe('a listing', () => {
 				v.parse(DatasetDescriptorSchema, {
 					id: 'acme$letters',
 					tables: {},
-					declared: { identity: { key_fields: ['doc_id'] } },
+					declared: { identity: { key_fields: ['doc_id'], doc_key: 'doc_id' } },
 				}),
 			),
 		);

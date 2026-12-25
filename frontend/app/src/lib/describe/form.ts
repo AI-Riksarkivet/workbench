@@ -55,13 +55,16 @@ const REASON_TEXT: Readonly<Record<Reason, string>> = {
 	'vector-tables': 'The tables a vector index makes searchable.',
 	'every-table': 'No table carries an index, so every table is offered.',
 	'id-column-name': 'Columns named as ids.',
-	'scalar-columns': 'No column is named as an id, so every plain column is offered.',
+	'key-columns': 'No column is named as an id, so every text and whole-number column is offered.',
 	'shared-id-column': 'An id column named alike in the row table and the document table.',
 	'start-end-names': 'Two number columns named as a start and an end.',
 	'full-text-column': 'The column the full-text index is built on.',
+	'written-columns':
+		'No one text column is indexed for search: which of them holds the text an item is read by is yours to say.',
 	'text-columns':
 		'No table says which column names it, and one may be a body: choose it from the text columns.',
-	'detail-columns': 'The text and number columns: which ones are shown beside it is yours to say.',
+	'detail-columns':
+		'The columns whose values fit on one line: which ones are shown beside it is yours to say.',
 	'alignment-sample': 'A sample of its values reads as timed segments, each with its words.',
 	'turn-columns':
 		'A table with the speaker turns’ columns, of the types the speakers’ timeline reads.',
@@ -86,6 +89,12 @@ const REASON_TEXT: Readonly<Record<Reason, string>> = {
 		'No two int32 columns are named as a time base: which two hold one frame’s or sample’s length in seconds is yours to say.',
 	'score-column-name':
 		'A number column named as a score or confidence: whether a model wrote it is yours to say.',
+	'point-names': 'Two number columns named as a point’s x and y.',
+	'cluster-name': 'A whole-number column named as the points’ cluster.',
+	'number-columns':
+		'No one pair of number columns is named as a point’s x and y: which two place an item is yours to say.',
+	'whole-number-columns':
+		'The whole-number columns: whether one of them groups the points is yours to say.',
 };
 
 /** The option that leaves an optional role out (null on the wire): no column is named so. */
@@ -175,6 +184,8 @@ export interface DescribeForm {
 	missing: { path: string; title: string }[];
 	/** Why the reader cannot describe the dataset at all, when every table its items could be is one they may not write. */
 	blocked: string | null;
+	/** By role, what it was answered that the tables offer no more: a save leaves it out. */
+	dropped: Record<string, string[]>;
 }
 
 /** A choice of the suggestion, whatever its value's type. */
@@ -329,7 +340,7 @@ function one<T>(
 			choice.stated_by,
 			choice.value === null ? [] : (keyed.places?.(choice.value) ?? []),
 		);
-	const offered = [...choice.candidates, ...(choice.value === null ? [] : [choice.value])];
+	const offered = [...(choice.value === null ? [] : [choice.value]), ...choice.candidates];
 	const options: Option[] = offered
 		.filter((c) => available(keyed, c, writable))
 		.map((c) => ({ value: keyed.key(c), label: keyed.label(c), places: keyed.places?.(c) ?? [] }));
@@ -587,6 +598,7 @@ function fields(suggestion: Suggestion, answers: Answers, writable: Writable): F
 				answers,
 				writable,
 			),
+			...placeFields(suggestion, search, answers, writable),
 		);
 	}
 	out.push(
@@ -630,21 +642,65 @@ function fields(suggestion: Suggestion, answers: Answers, writable: Writable): F
 		out.push(
 			model('scores.model', `Model behind ${scoreKey.label(scores)}`, scores.model, answers, true),
 		);
-	for (const a of suggestion.atlas)
+	for (const { name, table, x, y, cluster } of suggestion.atlas) {
+		const coloured = cluster === null ? '' : `, coloured by ${cluster}`;
+		const columns = [x, y, ...(cluster === null ? [] : [cluster])];
 		out.push(
 			fact(
-				`atlas.${a.name}`,
-				`Atlas ${a.name}`,
+				`atlas.${name}`,
+				`Atlas ${name}`,
 				'stated',
-				mayWrite(writable, a.table)
-					? `${a.table}: ${a.x}, ${a.y}, coloured by ${a.cluster}`
-					: `Left out: ${notYours(a.table)}`,
+				mayWrite(writable, table)
+					? `${table}: ${x}, ${y}${coloured}`
+					: `Left out: ${notYours(table)}`,
 				null,
 				null,
-				mayWrite(writable, a.table) ? columnsOf(a.table, a.x, a.y, a.cluster) : [],
+				mayWrite(writable, table) ? columnsOf(table, ...columns) : [],
 			),
 		);
+	}
 	return out;
+}
+
+/** The roles that place the items on an atlas of their own, named together or not at all. */
+const PLACES = ['search.atlas_x', 'search.atlas_y'] as const;
+const CLUSTER = 'search.atlas_cluster';
+
+/** The columns that place `search`'s items and group them. Where none could, that is said once, and not at all of a table
+ *  whose atlas is found by its columns' names. */
+function placeFields(
+	suggestion: Suggestion,
+	search: SearchOption,
+	answers: Answers,
+	writable: Writable,
+): Field[] {
+	const { row_table, atlas_x, atlas_y, atlas_cluster } = search;
+	if ([atlas_x, atlas_y, atlas_cluster].every(({ state }) => state === 'absent'))
+		return suggestion.atlas.some(({ table }) => table === row_table)
+			? []
+			: [fact(PLACES[0], 'Atlas', 'absent', NOTHING_FITS, null, null)];
+	const field = (path: string, title: string, choice: AnyChoice<string>): Field =>
+		one(path, title, choice, inTable(row_table), answers, writable);
+	return [
+		field(PLACES[0], 'Atlas x', atlas_x),
+		field(PLACES[1], 'Atlas y', atlas_y),
+		field(CLUSTER, 'Atlas cluster', atlas_cluster),
+	];
+}
+
+/** What an atlas of the items still lacks, as the door refuses it: an x and a y are named together, by two columns, and
+ *  a cluster only beside them. */
+function unplaced(all: readonly Field[]): { path: string; title: string }[] {
+	const column = (path: string): string | null =>
+		all.find((field) => field.path === path)?.places[0]?.column ?? null;
+	const [x, y] = PLACES.map(column);
+	if (x === null && y === null && column(CLUSTER) === null) return [];
+	if (x !== null && x === y)
+		return [{ path: PLACES[1], title: 'Atlas y, a column other than its x' }];
+	return [
+		...(x === null ? [{ path: PLACES[0], title: 'Atlas x' }] : []),
+		...(y === null ? [{ path: PLACES[1], title: 'Atlas y' }] : []),
+	];
 }
 
 /** Why the model behind the vectors rows are compared by is required, said where a description (one saved before it
@@ -654,8 +710,9 @@ const EMBEDDINGS_NEED_A_MODEL =
 
 /** Whether a required field still lacks an answer. */
 function lacking(field: Field): boolean {
-	// The row table is the one role a descriptor cannot do without: nothing in the tables fitting it cannot be saved.
-	if (field.kind === 'fact') return field.path === 'search' && field.state === 'absent';
+	// A description cannot do without its items and their key: where nothing fits one, it cannot be saved.
+	if (field.kind === 'fact')
+		return ['search', 'search.key_fields'].includes(field.path) && field.state === 'absent';
 	// What of a graph is still to be said is named part by part (`unfinished`).
 	if (field.kind === 'graph' || !field.required) return false;
 	if (field.kind === 'one') return field.value === null || field.value === LEAVE_OUT;
@@ -682,13 +739,56 @@ function untitled(all: readonly Field[]): { path: string; title: string } | null
 		: { path: asked.path, title: `A title (${could.join(', ')} could be one)` };
 }
 
+/** `answers` without those the tables offer no more, and what those named, by role. A role whose column or table is gone,
+ *  or fits it no longer, is as one nobody answered, so a save sends what the form shows. A list keeps the columns that
+ *  still fit, but for a key, which names a row only whole. */
+function stillOffered(
+	suggestion: Suggestion,
+	answers: Answers,
+	writable: Writable,
+): { held: Answers; dropped: Record<string, string[]> } {
+	const dropped: Record<string, string[]> = {};
+	let held = answers;
+	for (;;) {
+		const unfit = fields(suggestion, held, writable).find((f) => unoffered(f, held).length > 0);
+		if (unfit === undefined) return { held, dropped };
+		const { path } = unfit;
+		dropped[path] = unoffered(unfit, held);
+		const fitting =
+			unfit.kind === 'many' && !unfit.required
+				? unfit.value.filter((column) => !dropped[path]?.includes(column))
+				: [];
+		held =
+			fitting.length > 0 ? { ...held, [path]: columnsAnswer(unfit, fitting) } : without(held, path);
+	}
+}
+
+/** What `field` was answered that is not among its options. */
+function unoffered(field: Field, answers: Answers): string[] {
+	const answered = answers[field.path] ?? null;
+	if (answered === null || (field.kind !== 'one' && field.kind !== 'many')) return [];
+	const offered = new Set(field.options.map(({ value }) => value));
+	if (field.kind === 'many') return field.value.filter((column) => !offered.has(column));
+	if (field.value !== null && offered.has(field.value)) return [];
+	return [Array.isArray(answered) ? answered.join(' – ') : String(answered)];
+}
+
+/** A description's roles as `answers` name them, to be read: what the tables offer now changes nothing of it. */
+export const describedForm = (suggestion: Suggestion, answers: Answers): DescribeForm => ({
+	fields: fields(suggestion, answers, null),
+	missing: [],
+	blocked: null,
+	dropped: {},
+});
+
 /** The form a suggestion and the answers so far give, for a reader who may write the tables `writable` marks. */
 export function describeForm(
 	suggestion: Suggestion,
 	answers: Answers,
 	writable: Writable = null,
 ): DescribeForm {
-	const all = fields(suggestion, answers, writable);
+	const { held, dropped } = stillOffered(suggestion, answers, writable);
+	const all = fields(suggestion, held, writable);
 	const rows = all.find((f) => f.path === 'search');
 	const blocked =
 		rows?.kind === 'one' && rows.options.length === 0 && rows.unavailable.length > 0
@@ -700,6 +800,7 @@ export function describeForm(
 		missing: [
 			...all.filter(lacking).map(({ path, title }) => ({ path, title })),
 			...(title === null ? [] : [title]),
+			...unplaced(all),
 			...all.flatMap((f) =>
 				f.kind === 'graph' && f.value !== null
 					? unfinished(f.value).map((what) => ({ path: f.path, title: what }))
@@ -707,6 +808,7 @@ export function describeForm(
 			),
 		],
 		blocked,
+		dropped,
 	};
 }
 
@@ -719,11 +821,21 @@ function chosenKind(document: DocumentOption, answers: Answers): string | null {
 /** The choices whose answer swaps in another candidate's dependent roles. */
 const SWAPS = ['document', 'search', 'scores'];
 
-/** The answers with `path` answered `value`; choosing another candidate drops what its dependent roles were answered. */
+/** The answers without `path`'s, nor, where it picks a candidate, those of the candidate's own roles. */
+const without = (answers: Answers, path: string): Answers =>
+	Object.fromEntries(
+		Object.entries(answers).filter(
+			([key]) => key !== path && !(SWAPS.includes(path) && key.startsWith(`${path}.`)),
+		),
+	);
+
+/** The answers with `path` answered `value`; choosing another candidate drops what its dependent roles were answered, and
+ *  leaving out an atlas's x or its y leaves out the atlas. */
 export function answer(answers: Answers, path: string, value: AnswerValue): Answers {
-	const next: Answers = { ...answers, [path]: value };
-	if (SWAPS.includes(path) && JSON.stringify(answers[path]) !== JSON.stringify(value))
-		for (const key of Object.keys(next)) if (key.startsWith(`${path}.`)) delete next[key];
+	const another = JSON.stringify(answers[path]) !== JSON.stringify(value);
+	const next: Answers = { ...(another ? without(answers, path) : answers), [path]: value };
+	if (value === null && PLACES.some((place) => place === path))
+		for (const role of [...PLACES, CLUSTER]) next[role] = null;
 	return next;
 }
 
@@ -763,7 +875,8 @@ export function requestBody(
 	answers: Answers,
 	writable: Writable = null,
 ): { answers: Answers } {
-	const all = fields(suggestion, answers, writable);
+	const { held } = stillOffered(suggestion, answers, writable);
+	const all = fields(suggestion, held, writable);
 	const open = new Set(all.filter((f) => f.kind !== 'fact').map((f) => f.path));
 	const body: Answers = {};
 	// What names a table the reader may not write is left out on the wire, as the form shows it.
@@ -772,7 +885,7 @@ export function requestBody(
 			body[f.path] = null;
 	for (const a of suggestion.atlas)
 		if (!mayWrite(writable, a.table)) body[`atlas.${a.name}`] = null;
-	for (const [path, value] of Object.entries(answers)) {
+	for (const [path, value] of Object.entries(held)) {
 		if (!open.has(path)) continue;
 		if (path.endsWith('.model') && typeof value === 'string') {
 			if (value.trim() !== '') body[path] = value.trim();

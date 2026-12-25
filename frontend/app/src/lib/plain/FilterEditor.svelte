@@ -41,8 +41,20 @@
 		(column?.operators.find((o) => o === op) ?? null) as FilterOperator | null,
 	);
 	const needsValue = $derived(operator !== null && takesValue(operator));
-	const field = $derived(column ? valueInput(column.kind) : { type: 'text' });
-	const isZoned = $derived(column?.kind === 'timestamp' && column.arrow_type.includes('tz='));
+	/** The value the form opened on, whose field stays the one it was opened in while it is typed over. */
+	const opened = $derived(
+		start && 'value' in start && start.column === column?.name ? (start.value ?? '') : '',
+	);
+	const field = $derived(column ? valueInput(column.kind, opened) : { type: 'text' });
+	/** What a value is typed in, where the column's kind alone does not say. */
+	const unit = $derived(
+		column?.kind === 'duration'
+			? ' (seconds)'
+			: column?.kind === 'timestamp' && column.arrow_type.includes('tz=')
+				? ' (UTC)'
+				: '',
+	);
+	const isList = $derived(/^(large_)?list</.test(column?.arrow_type ?? ''));
 	/** An empty text is a value a text column holds; any other kind needs one. */
 	const ready = $derived(
 		operator !== null &&
@@ -84,9 +96,7 @@
 			</div>
 			{#if needsValue}
 				<div class="flex min-w-0 flex-col gap-1">
-					<label class="text-muted-foreground text-xs" for="{id}-value"
-						>Value{isZoned ? ' (UTC)' : ''}</label
-					>
+					<label class="text-muted-foreground text-xs" for="{id}-value">Value{unit}</label>
 					<Input
 						id="{id}-value"
 						type={field.type as 'text'}
@@ -99,7 +109,9 @@
 				</div>
 			{/if}
 		</div>
-		{#if column.kind === 'text' && needsValue}
+		{#if operator === 'contains' && isList}
+			<p class="text-muted-foreground text-xs">One whole item of the list, as it is written.</p>
+		{:else if (column.kind === 'text' || column.kind === 'json') && needsValue}
 			<p class="text-muted-foreground text-xs">Capital and small letters are told apart.</p>
 		{:else if operator === 'ne'}
 			<p class="text-muted-foreground text-xs">Rows holding nothing here are kept.</p>

@@ -1135,6 +1135,7 @@
 				dismissible
 				open
 				onOpenChange={() => (refusal = null)}
+				{@attach (notice: HTMLElement) => notice.scrollIntoView({ block: 'nearest' })}
 				data-testid="queue-notice"
 			>
 				<CircleAlert aria-hidden="true" />

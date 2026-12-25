@@ -136,7 +136,9 @@ const look = EditorView.theme({
 		overflow: 'auto',
 	},
 	'.cm-content': { padding: '6px 0', caretColor: 'var(--foreground)' },
-	'.cm-line': { padding: '0 12px 0 8px' },
+	// Chrome writes the colour of the first word it replaces on the line itself when a whole text is replaced by dictation,
+	// an input method or a tool, and the line keeps it until it is drawn again.
+	'.cm-line': { padding: '0 12px 0 8px', color: 'inherit !important' },
 	'.cm-gutters': {
 		backgroundColor: 'transparent',
 		border: 'none',

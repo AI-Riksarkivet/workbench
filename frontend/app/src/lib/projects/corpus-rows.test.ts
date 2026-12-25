@@ -14,18 +14,16 @@ const task = (keys: string[]) => ({ source: { keys } });
 const KEY_FIELDS = ['doc_id', 'speech_id', 'chunk_id'];
 
 describe('turning a task key-path into the viewer address', () => {
-	it('splits the doc key from the numeric rest of the key path the task was sent with', () => {
-		expect(rowKeyFor(['vol-1/3/7'])).toEqual({ doc_id: 'vol-1', keys: [3, 7] });
+	it('splits the doc key from the rest, each part the text the task was sent with', () => {
+		// The second is past what a number holds: read as one, it would name its neighbour's row.
+		expect(rowKeyFor(['vol-1/3/9007199254740993'])).toEqual({
+			doc_id: 'vol-1',
+			keys: ['3', '9007199254740993'],
+		});
 	});
 
 	it('decodes each part, as the explorer percent-encodes them', () => {
-		expect(rowKeyFor(['vol%2F1/3'])).toEqual({ doc_id: 'vol/1', keys: [3] });
-	});
-
-	it('refuses a NON-NUMERIC segment rather than sending NaN', () => {
-		// NaN would render into the server's predicate and match nothing, while the request still
-		// looked legitimate — an empty result that reads as "this row has no corpus data".
-		expect(rowKeyFor(['vol-1/three'])).toBeNull();
+		expect(rowKeyFor(['vol%2F1/reel%20a'])).toEqual({ doc_id: 'vol/1', keys: ['reel a'] });
 	});
 
 	it('refuses an empty key-path', () => {
@@ -47,11 +45,11 @@ describe('the keys a PAGE asks for', () => {
 	});
 
 	it('skips a task whose key-path cannot be addressed, without dropping the rest', () => {
-		const keys = rowKeysFor([task(['a/1']), task([]), task(['b/x']), task(['c/3'])]);
+		const keys = rowKeysFor([task(['a/1']), task([]), task(['c/3'])]);
 
 		expect(keys).toEqual([
-			{ doc_id: 'a', keys: [1] },
-			{ doc_id: 'c', keys: [3] },
+			{ doc_id: 'a', keys: ['1'] },
+			{ doc_id: 'c', keys: ['3'] },
 		]);
 	});
 });

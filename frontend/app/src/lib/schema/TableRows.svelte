@@ -4,23 +4,16 @@
 	 * (the viewer's rows door, which any table answers): Results lists the items, and no other panel lists the rest.
 	 */
 	import * as Table from '@ui-kit/core/table';
-	import { cellValue } from '@workbench/explorer-api';
 	import type { PlainPage } from '#lib/api/datasets.api.ts';
 	import { cellText, numeric, PAGE_CHARS } from '#lib/plain/cells.ts';
+	import UnreadCell from '#lib/plain/UnreadCell.svelte';
 
 	let { page, table }: { page: PlainPage; table: string } = $props();
 
-	const vectors = $derived(page.columns.map((column) => page.rows.column(column.name)));
+	const cells = $derived(page.columns.map((column) => page.rows.cells(column.name)));
 	const rows = $derived(Array.from(page.rowids, (rowid, at) => ({ rowid, at })));
-	const cell = (column: number, row: number): string => {
-		const shown = page.columns[column]!;
-		return cellText(
-			shown,
-			cellValue(vectors[column], row),
-			PAGE_CHARS,
-			page.unread.has(shown.name),
-		);
-	};
+	const cell = (column: number, row: number): string =>
+		cellText(page.columns[column]!, cells[column]!(row), PAGE_CHARS);
 </script>
 
 <!-- The element itself and not `Table.Root`, whose own scroll container its heading could not stick through. -->
@@ -41,7 +34,10 @@
 					{@const text = cell(i, at)}
 					<Table.Cell
 						class={['py-1.5', numeric(column.kind) && 'text-right tabular-nums']}
-						title={text}><span class="block max-w-80 truncate">{text}</span></Table.Cell
+						title={text || undefined}
+						>{#if page.unread.has(column.name)}<UnreadCell {column} opens={false} />{:else}<span
+								class="block max-w-80 truncate">{text}</span
+							>{/if}</Table.Cell
 					>
 				{/each}
 			</Table.Row>

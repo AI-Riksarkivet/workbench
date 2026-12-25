@@ -8,6 +8,7 @@ import {
 	moveToScreenOfRatio,
 	offTheScreensPixels,
 	pixelAt,
+	pixelsIn,
 	removeScreens,
 } from './canvas-pixels';
 import { graphDrawn } from './graph-drawn';
@@ -66,6 +67,27 @@ test('the atlas draws its points under the CSP, revalidates its manifest by ETag
 			(await views(page)).filter((v) => v.canvas === 'atlas-canvas').map((v) => v.deterministic),
 		)
 		.toEqual([1]);
+
+	// Each point is drawn where its row says it is: the stand-in's first three, one of each cluster, clear of the rest.
+	const { camera } = (await atlasStats(page))!;
+	const at = (await canvas.boundingBox())!;
+	const colouredAt = async (x: number, y: number): Promise<boolean> => {
+		const clip = {
+			x: Math.round(at.x + at.width / 2 + (x - camera.x) * camera.scale) - 1,
+			y: Math.round(at.y + at.height / 2 + (y - camera.y) * camera.scale) - 1,
+			width: 3,
+			height: 3,
+		};
+		return (await pixelsIn(page, clip)).some((rgb) => Math.max(...rgb) - Math.min(...rgb) > 60);
+	};
+	const places = [
+		[-2.6, -1],
+		[2.275, -0.336],
+		[0.063, 2.269],
+	] as const;
+	expect(await Promise.all(places.map(([x, y]) => colouredAt(x, y)))).toEqual([true, true, true]);
+	// Between the three clusters stands no point.
+	expect(await colouredAt(0, 0.6)).toBe(false);
 
 	// A legend's cluster is a selection: its rows are listed, and one opens in the player.
 	await page.getByRole('button', { name: 'Select cluster #0, 20 points' }).click();
@@ -186,7 +208,6 @@ test('the performance readout is on the atlas only with perf=1, and counts the f
 	await expect
 		.poll(async () => Number(await readout.getAttribute('data-frames')))
 		.toBeGreaterThan(0);
-	// No page transition covers the map, which would take the drag.
 	await expect(canvas).toHaveAttribute('data-ready', 'true');
 	const before = Number(await readout.getAttribute('data-frames'));
 	const box = (await canvas.boundingBox())!;
@@ -653,6 +674,11 @@ test('another dataset’s atlas draws that dataset’s points, read for it', asy
 	await pictures.click({ force: true });
 	await expect(pictures).toHaveAttribute('aria-pressed', 'false');
 	await expect(page).not.toHaveURL(/thumbs=1/);
+	/** The controls of what tells the map's points apart, wherever the toolbar's line folded them. */
+	const colours = page
+		.getByRole('combobox', { name: /^Colour by/ })
+		.or(page.getByRole('button', { name: 'Legend' }));
+	await expect(colours).toHaveCount(2);
 	// Escape closes the topmost layer first: the reason's tooltip, where the click's focus opened it, then More.
 	const more = page.getByRole('dialog', { name: 'More of Atlas' });
 	await expect(async () => {
@@ -699,6 +725,24 @@ test('another dataset’s atlas draws that dataset’s points, read for it', asy
 	await expect(shown(page, 'Atlas')).toContainText('24 points');
 	const points = (await callsOf(page, who)).filter((c) => c.path.startsWith('/api/atlas/points'));
 	expect(points.at(-1)?.query).toContain('dataset=lake%7Eacme%24maps');
+	// The maps' description groups their points by nothing: they are drawn alike, and neither a colouring nor a legend is
+	// offered, though the letters' were coloured by their clusters.
+	await expect.poll(async () => (await atlasStats(page))?.pointsDrawn).toBe(24);
+	await openMore(page, 'Atlas');
+	await expect(page.getByRole('button', { name: 'Show density' })).toBeVisible();
+	await expect(colours).toHaveCount(0);
+	await page.keyboard.press('Escape');
+
+	// Their places are metres of a national grid. A point is found where it lies, and opens its item.
+	const canvas = page.locator('canvas').first();
+	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	const box = (await canvas.boundingBox())!;
+	const { camera } = (await atlasStats(page))!;
+	await page.mouse.click(
+		box.x + box.width / 2 + (674_000 + 2000 - camera.x) * camera.scale,
+		box.y + box.height / 2 + (6_580_000 - camera.y) * camera.scale,
+	);
+	await expect(page).toHaveURL(/row=[\w-]+&row=200/);
 });
 
 test('the atlas fetches only the chunks in view, a few bytes at a time, gives up one that left the view, and finds its chunks again when one is gone', async ({
@@ -922,7 +966,6 @@ test('the atlas’s pictures switch draws the points in view as their frames, sa
 	const canvas = page.locator('canvas').first();
 	// The two groups lie at the canvas's left and right edges, outside the middle `drawnPixels` reads.
 	await expect.poll(async () => (await atlasStats(page))?.pointsDrawn).toBe(32);
-	// No page transition covers the map: while one runs, the wheel and the pointer go to the document root.
 	await expect(canvas).toHaveAttribute('data-ready', 'true');
 
 	// The two groups lie at x = -40 and 40, the fit spanning 83 units across the width the overlays leave free:
@@ -1380,7 +1423,7 @@ test('a point that cannot be opened, and a selection whose rows cannot be read, 
 	);
 	await expect(said).toHaveText('The item could not be opened. the lakehouse did not answer');
 	// It is ringed meanwhile, so what the words are of is seen.
-	expect((await atlasStats(page))!.marker).not.toBeNull();
+	await expect.poll(async () => (await atlasStats(page))!.marker).not.toBeNull();
 	await expect(page.getByRole('region', { name: 'Player' })).toHaveCount(0);
 	refused = false;
 	await again.click();
@@ -1579,7 +1622,6 @@ test('pointing at an entity lights its neighbours and dims the rest, and a selec
 	await signIn(context, person('Barbara'));
 	await page.goto('/datasets/lake~acme%24letters?max=graph');
 	const canvas = page.getByTestId('graph-canvas');
-	// No page transition covers the graph: while one runs, the pointer goes to the document root.
 	await expect(canvas).toHaveAttribute('data-ready', 'true');
 	await expect.poll(async () => (await graphDrawn(page))?.nodes).toBe(6);
 	const box = (await canvas.boundingBox())!;

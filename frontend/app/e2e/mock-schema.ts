@@ -61,7 +61,13 @@ type Declared = {
 		metadata?: readonly { field: string; label: string }[];
 	};
 	time?: { start: string; end: string } | null;
-	atlas?: readonly { name: string; table: string; x: string; y: string; cluster: string }[];
+	atlas?: readonly {
+		name: string;
+		table: string;
+		x: string;
+		y: string;
+		cluster: string | null;
+	}[];
 	search?: { row_table: string; fts?: { table: string; column: string } | null };
 	searches?: readonly {
 		name?: string;
@@ -334,13 +340,17 @@ function suggestedLayout(suggestion: Json, layout: Layout): void {
 			full_text: fts ? [fts.column] : [],
 		});
 		if (docKey) layout.link(items, [docKey], documents, [docKey], 'document');
+		const [x, y, cluster] = ['atlas_x', 'atlas_y', 'atlas_cluster'].map(
+			(role) => one(search[role]) as string | null,
+		);
+		if (x && y) layout.keyed(items, 'atlas', { x: [x], y: [y], cluster: [cluster] }, key, items);
 	}
 	for (const space of (suggestion.atlas ?? []) as {
 		name: string;
 		table: string;
 		x: string;
 		y: string;
-		cluster: string;
+		cluster: string | null;
 	}[]) {
 		const columns = { x: [space.x], y: [space.y], cluster: [space.cluster] };
 		layout.keyed(space.table, 'atlas', columns, key, items, space.name);

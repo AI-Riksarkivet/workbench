@@ -47,6 +47,14 @@ describe('a field’s type as a card says it', () => {
 		['timestamp[us, tz=UTC]', {}, 'timestamp'],
 		['dictionary<values=string, indices=int32, ordered=0>', {}, 'string'],
 		['struct<a: int64, b: string>', {}, 'struct'],
+		['fixed_size_list<item: uint8>[64]', {}, 'list<uint8>'],
+		['extension<arrow.uuid>', {}, 'uuid'],
+		[
+			'extension<arrow.fixed_shape_tensor[value_type=float, shape=[2,2]]>',
+			{},
+			'fixed_shape_tensor',
+		],
+		['extension<geoarrow.wkb<WkbType>>', {}, 'geoarrow.wkb'],
 		['int64', {}, 'int64'],
 	])('%s', (arrow_type, extra, said) => {
 		expect(typeText({ arrow_type, vector_dim: null, is_blob: false, ...extra })).toBe(said);

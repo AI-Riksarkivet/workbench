@@ -34,14 +34,22 @@
 	import { Skeleton } from '@ui-kit/core/skeleton';
 	import { Switch } from '@ui-kit/core/switch';
 	import { isPlainClick } from '@ui-kit/core/utils';
-	import { cellValue } from '@workbench/explorer-api';
 	import { tableRows, type ColumnView, type PlainPage } from '#lib/api/datasets.api.ts';
 	import { aloneKey, nodeRows, type Extent, type NodeRows } from '#lib/api/derived.api.ts';
 	import type { RowFilter } from '#lib/api/row-filters.ts';
 	import ColumnsMenu from '#lib/explore/components/columns-menu.svelte';
 	import { plainPanes } from '#lib/explore/pane-capabilities.ts';
 	import BlobCell from '#lib/plain/BlobCell.svelte';
-	import { cellIsCut, cellText, numeric, PAGE_CHARS } from '#lib/plain/cells.ts';
+	import {
+		blobSize,
+		cellIsCut,
+		cellText,
+		leftOut,
+		numeric,
+		PAGE_CHARS,
+		unsortable,
+	} from '#lib/plain/cells.ts';
+	import UnreadCell from '#lib/plain/UnreadCell.svelte';
 	import { kindIcon } from '#lib/plain/column-icons.ts';
 	import FilterEditor from '#lib/plain/FilterEditor.svelte';
 	import { cellFilter, filterLabel, goneFilters, MAX_FILTERS } from '#lib/plain/filters.ts';
@@ -57,7 +65,13 @@
 	import FitTip from '#lib/dock/FitTip.svelte';
 	import { pageActions } from '#lib/shell/page-actions.svelte.ts';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
-	import { extentCut, range, rangeOfMore, type FooterFields } from '#lib/dock/panel-footer.ts';
+	import {
+		bothCuts,
+		extentCut,
+		range,
+		rangeOfMore,
+		type FooterFields,
+	} from '#lib/dock/panel-footer.ts';
 	import { CELL, FIRST_CELL, FIRST_HEAD, HEAD_CELL, rowLook, TABLE } from '#lib/dock/table-look.ts';
 	import SendAction from '#lib/explore/components/send-action.svelte';
 	import FilterChip from '#lib/dock/FilterChip.svelte';
@@ -122,8 +136,8 @@
 	/** The columns drawn: all but those the reader hid. */
 	const shown = $derived(columns.filter((column) => !plain.hidden.includes(column.name)));
 	/** Each shown column as the answer holds it, read cell by cell for the rows the table lists. */
-	const vectors = $derived(page ? shown.map((column) => page.rows.column(column.name)) : []);
-	const valueAt = (at: number, row: number): unknown => cellValue(vectors[at], row);
+	const cells = $derived(page ? shown.map((column) => page.rows.cells(column.name)) : []);
+	const valueAt = (at: number, row: number): unknown => cells[at]?.(row) ?? null;
 	const isUnread = (column: ColumnView): boolean => page?.unread.has(column.name) ?? false;
 	const isRanked = $derived(plain.rows.q !== null || plain.rows.near !== null);
 	const panes = $derived(plainPanes(columns, facts?.read_only ?? null));
@@ -142,8 +156,6 @@
 
 	/** The blob columns whose cells the browser could not draw as pictures. */
 	const notPictures = new SvelteSet<string>();
-	const blobSize = (value: unknown): number | null =>
-		typeof value === 'object' && value !== null && 'size' in value ? Number(value.size) : null;
 
 	/** The filter form, open on the filter being changed (`at`), or on a new one, of a column where one was chosen. */
 	let editing = $state.raw<{
@@ -182,9 +194,6 @@
 		};
 	});
 	const addFilter = (filter: RowFilter): void => plain.filterBy([...plain.rows.filters, filter]);
-
-	const unsortable = (column: ColumnView): string =>
-		`Lance does not order ${column.kind} columns, so ${column.name} cannot be sorted`;
 
 	function submit(event: SubmitEvent): void {
 		event.preventDefault();
@@ -226,15 +235,18 @@
 		page
 			? {
 					shown: page.counted ? range(from, to, page.total, things) : rangeOfMore(from, to, things),
-					cut: nodeExtent
-						? extentCut(nodeExtent)
-						: page.counted
-							? null
-							: {
-									text: 'Not counted',
-									detail:
-										'Counting every row these filters admit would read the whole of a large column, so the table is read as far as this page. An index on the column would let it be counted.',
-								},
+					cut: bothCuts(
+						nodeExtent
+							? extentCut(nodeExtent)
+							: page.counted
+								? null
+								: {
+										text: 'Not counted',
+										detail:
+											'Counting every row these filters admit would read the whole of a large column, so the table is read as far as this page. An index on the column would let it be counted.',
+									},
+						leftOut(page),
+					),
 					ms: read?.ms ?? null,
 					settling: isStale,
 				}
@@ -530,8 +542,10 @@
 
 {#snippet value(column: ColumnView, at: number, row: { rowid: number; at: number })}
 	{@const held = valueAt(at, row.at)}
-	{@const text = cellText(column, held, PAGE_CHARS, isUnread(column))}
-	{#if !isUnread(column) && (held === null || held === undefined)}
+	{@const text = cellText(column, held, PAGE_CHARS)}
+	{#if isUnread(column)}
+		<UnreadCell {column} />
+	{:else if held === null || held === undefined}
 		<span class="text-muted-foreground/70 italic">null</span>
 	{:else if column.kind === 'blob' && page && facts}
 		<BlobCell
@@ -544,7 +558,6 @@
 				version: writtenVersion(page),
 			}}
 			size={blobSize(held)}
-			{text}
 			draw={!notPictures.has(column.name)}
 			onrefused={() => notPictures.add(column.name)}
 		/>
@@ -554,12 +567,8 @@
 		<span
 			class={[
 				'block truncate',
-				(column.kind === 'json' || column.kind === 'other') && 'font-mono text-xs',
-				(column.kind === 'json' ||
-					column.kind === 'other' ||
-					column.kind === 'vector' ||
-					column.kind === 'binary') &&
-					'text-muted-foreground',
+				(column.kind === 'json' || column.kind === 'other') &&
+					'text-muted-foreground font-mono text-xs',
 			]}
 			title={column.kind === 'text' || column.kind === 'json' ? text : undefined}>{text}</span
 		>

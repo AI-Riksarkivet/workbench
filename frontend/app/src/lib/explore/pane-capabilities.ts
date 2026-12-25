@@ -72,7 +72,8 @@ export function shownTab(
 /**
  * What a dataset with no workbench descriptor offers, read from one table's columns (the viewer's
  * `ColumnView`: its kind and the indices the table itself carries). Nothing is guessed: text search
- * needs a full-text index, similar rows a vector index, and annotation a dataset of a source that may be
+ * needs a full-text index, similar rows a vector index (and either a table with no column of its own under the name Lance
+ * gives what it ranks by), and annotation a dataset of a source that may be
  * annotated (a lakehouse, or one git marks annotatable) with a descriptor naming its rows' identity. Each capability the table lacks carries the reason a disabled
  * control shows. (Its Atlas, Graph and Tree are the person's to set up: `plainGates`.)
  */
@@ -98,23 +99,20 @@ export const UNDESCRIBED = 'Describe this dataset first: its rows have no identi
 export function plainPanes(columns: readonly PlainColumn[], readOnly: string | null): PlainPanes {
 	const searchable = columns.find((c) => c.text_search);
 	const similar = columns.find((c) => c.similar);
-	const texts = columns.some((c) => c.kind === 'text');
-	const vectors = columns.some((c) => c.kind === 'vector');
+	/** Why nothing ranks the rows by `kind`: what the table lacks, or its own column under Lance's `name`. */
+	const unranked = (kind: string, index: string, name: string): string => {
+		if (!columns.some((c) => c.kind === kind)) return `this table has no ${kind} column`;
+		return columns.some((c) => c.name === name)
+			? `this table has a column of its own called ${name}, the name Lance gives what it ranks rows by`
+			: `no ${kind} column of this table carries a ${index} index`;
+	};
 	return {
 		search: searchable
 			? { column: searchable.name }
-			: {
-					why: texts
-						? 'no text column of this table carries a full-text index'
-						: 'this table has no text column',
-				},
+			: { why: unranked('text', 'full-text', '_score') },
 		similar: similar
 			? { column: similar.name }
-			: {
-					why: vectors
-						? 'no vector column of this table carries a vector index'
-						: 'this table has no vector column',
-				},
+			: { why: unranked('vector', 'vector', '_distance') },
 		send: readOnly ?? UNDESCRIBED,
 	};
 }
@@ -330,9 +328,7 @@ export function panelGates(
 			: 'this dataset declares no vectors to compare its items by',
 		atlas: atlas
 			? null
-			: view.atlasSpaces.length === 0
-				? 'this dataset declares no atlas projection'
-				: 'this dataset declares no atlas projection for the table in view',
+			: `this dataset’s description names no x and y columns for an atlas${view.atlasSpaces.length === 0 ? '' : ' of the table in view'}`,
 		graph: graphGate(view),
 		// The schema, not whether the hierarchy has been computed: a declared tree that is not built yet
 		// opens, and its panel says none has been written.

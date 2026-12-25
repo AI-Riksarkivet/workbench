@@ -32,6 +32,9 @@ const rows = (row_table: string) => ({
 	caption: ABSENT,
 	metadata: ABSENT,
 	alignments: ABSENT,
+	atlas_x: suggested('east'),
+	atlas_y: suggested('north'),
+	atlas_cluster: asked('theme'),
 });
 
 const SUGGESTION = v.parse(SuggestionSchema, {
@@ -123,7 +126,7 @@ const replaced = {
 const SCHEMA = {
 	tables: [
 		table('documents', 'doc_id', 'media'),
-		table('chunks', 'id', 'doc_id', 'text'),
+		table('chunks', 'id', 'doc_id', 'text', 'east', 'north', 'theme'),
 		table('lines', 'id', 'text'),
 		table('people', 'no', 'called', 'serves'),
 		table('naming', 'who', 'line'),
@@ -185,7 +188,10 @@ describe('the schema as a description being filled in would have it', () => {
 				columns: { key: ['id'], document_key: ['doc_id'], body: ['text'] },
 				suggested: false,
 			},
+			// Placed by its columns' names, and coloured by nothing yet.
+			{ role: 'atlas', name: null, columns: { x: ['east'], y: ['north'] }, suggested: true },
 		]);
+		expect(of(answer(chosen, 'search.atlas_x', null)).roles['chunks']).toHaveLength(1);
 		expect(chunks.links).toContain('chunks.doc_id>documents.doc_id');
 		// A table without the key is the items all the same, joined to nothing.
 		expect(of(answer({}, 'search', 'lines')).links).toEqual(GRAPH_LINKS);

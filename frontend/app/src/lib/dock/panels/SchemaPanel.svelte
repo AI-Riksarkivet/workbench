@@ -61,7 +61,7 @@
 	import { columnFaults } from '#lib/schema/findings.ts';
 	import { describing } from '#lib/describe/describe.svelte.ts';
 	import { drafted } from '#lib/describe/draft.ts';
-	import { describeForm, offersAt, take, type Place } from '#lib/describe/form.ts';
+	import { describeForm, describedForm, offersAt, take, type Place } from '#lib/describe/form.ts';
 	import type { Lit, Picking } from '#lib/describe/picking.ts';
 	import { failureText } from '#lib/failure.ts';
 	import { pageActions } from '#lib/shell/page-actions.svelte.ts';
@@ -113,15 +113,13 @@
 	const standing = $derived(
 		editing || standingRead.error === undefined ? (standingRead.current ?? null) : null,
 	);
-	const form = $derived(
-		suggestion && standing
-			? describeForm(
-					suggestion,
-					(editing ? describing.given : null) ?? standing.record?.answers ?? {},
-					editing ? standing.writable : null,
-				)
-			: null,
-	);
+	const form = $derived.by(() => {
+		if (!suggestion || !standing) return null;
+		const recorded = standing.record?.answers ?? {};
+		return editing
+			? describeForm(suggestion, describing.given ?? recorded, standing.writable)
+			: describedForm(suggestion, recorded);
+	});
 	/** The tables as they are drawn: by the answers so far while the description is being edited. */
 	const drawn = $derived(schema && form && editing ? drafted(schema, form) : schema);
 	const role = $derived(

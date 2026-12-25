@@ -323,6 +323,7 @@
 							{editing}
 							open={editing && describing.role === field.path}
 							missing={editing && lacking.has(field.path)}
+							dropped={form.dropped[field.path] ?? []}
 							refusal={describing.refusal?.choice === field.path ? describing.refusal.detail : null}
 							onopen={(open) => openRole(open ? field.path : null)}
 							{onpoint}

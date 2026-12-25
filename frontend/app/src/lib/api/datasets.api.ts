@@ -151,6 +151,7 @@ export const COLUMN_KINDS = [
 	'date',
 	'time',
 	'duration',
+	'uuid',
 	'vector',
 	'json',
 	'binary',
@@ -182,8 +183,11 @@ const PageMeta = v.looseObject({
 	counted: v.optional(v.boolean(), true),
 	offset: v.number(),
 	limit: v.number(),
-	/** The columns whose cells this answer did not read (a plain binary column; a vector in a page). */
+	/** The columns whose cells this answer did not read: a plain binary column, a vector in a page, nested values too
+	 *  large to answer together, one Lance cannot read. */
 	unread: v.optional(v.array(v.string()), []),
+	/** The column that holds what each row was ranked by, for a search or a ranking. */
+	ranked_by: v.nullish(v.string(), null),
 });
 
 /** One page of a plain table (or one row's detail): where it stands, its columns' kinds, and its rows as the
@@ -221,7 +225,6 @@ function plainPage(rows: Rows): PlainPage {
 		error(502, `the viewer answered a page without its envelope: ${v.summarize(parsed.issues)}`);
 	}
 	const meta = parsed.output;
-	const score = rows.has('_score') ? '_score' : rows.has('_distance') ? '_distance' : null;
 	return {
 		table: meta.table,
 		qualified: meta.qualified,
@@ -235,7 +238,7 @@ function plainPage(rows: Rows): PlainPage {
 		unread: new Set(meta.unread),
 		rows,
 		rowids: rows.numbers('_rowid'),
-		scores: score === null ? null : rows.numbers(score),
+		scores: meta.ranked_by === null ? null : rows.numbers(meta.ranked_by),
 		meta,
 	};
 }
@@ -508,8 +511,8 @@ async function rowOf(url: string): Promise<RowDetail> {
 	});
 }
 
-/** A described dataset's row in full, by the key a hit, an atlas point or a link carries (`GET /api/row`): `key` in the
- *  descriptor's key-field order, `search` the declared search whose rows it names (null for the default). Read at the
+/** A described dataset's row in full, by the key a hit, an atlas point or a link carries (`GET /api/row`): `key` a value
+ *  for each of its view's `keyFields`, `search` the declared search whose rows it names (null for the default). Read at the
  *  versions its page reads (`at`, `reading.at(dataset)`, which the address names), so a row held at others is not it. */
 export const rowByKey = stored(
 	'unchecked',

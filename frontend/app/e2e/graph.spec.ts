@@ -435,8 +435,11 @@ test('what the graph lights is what lies under the pointer, though a press opene
 	await drag(page, from, [from[0] + 60, from[1] + 50]);
 	await expect.poll(lit).toEqual({ edges: 1, dimmed: 4 });
 	await page.keyboard.press('Control+z');
-	const place = async () => (await placeOf(page, 3)).map(Math.round);
-	await expect.poll(place).toEqual(from.map(Math.round));
+	const away = async () => {
+		const [left, top] = await placeOf(page, 3);
+		return Math.hypot(left - from[0], top - from[1]);
+	};
+	await expect.poll(away).toBeLessThan(1);
 	await page.keyboard.press('Home');
 	await expect.poll(lit).toEqual({ edges: 3, dimmed: 2 });
 });

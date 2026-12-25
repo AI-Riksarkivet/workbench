@@ -79,6 +79,11 @@
 	}
 }
 
+/* The page that leaves fades out over the new one (`routes/+layout.svelte`) and lets its presses through. */
+::view-transition {
+	pointer-events: none;
+}
+
 /* What lies over a canvas (a legend, the zoom, a note): on the panel's own ground, seen through a little, with no edge of
    its own, so that over a map it reads as its margin and over a picture its words stay readable. */
 @utility over-canvas {

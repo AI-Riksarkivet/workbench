@@ -2,6 +2,7 @@
  * Turning a selection (a dataset's search results, or a region of its atlas) into items sent to a project. Pure, so the
  * rules that decide what a project receives are pinned without a page; the dangerous one is the partial selection.
  */
+import type { ShapeType } from '@workbench/labeling/shape-types';
 import type { SendItem } from '#lib/api/projects.types.ts';
 
 /** The annotator's own bound on one send (`SendItemsRequest.items`, `max_length=1000`); a send of more is refused. */
@@ -39,6 +40,21 @@ export function sendRefusal(opts: {
 	}
 	if (!projectChosen) return 'Choose a project to send to.';
 	return null;
+}
+
+/** The kinds of mark a new project's classes may be made with, for items of this media, the one they are most often
+ *  marked by first: what its canvas can draw and no other, since a class nobody can mark is one no item is ever given. */
+export function marksOf(media: SendSource['mediaKind']): readonly ShapeType[] {
+	switch (media) {
+		case 'none':
+			return ['text', 'tag'];
+		case 'audio':
+			return ['segment', 'tag', 'text'];
+		case 'video':
+			return ['bbox', 'segment', 'tag', 'text'];
+		case 'image':
+			return ['bbox', 'polygon', 'mask', 'tag', 'text'];
+	}
 }
 
 /** The key path of each row, joined as every key the explorer builds is (`DatasetView.keyPath`, each part

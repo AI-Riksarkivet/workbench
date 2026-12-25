@@ -25,7 +25,6 @@
 	import type { Judgement, TaskDetail } from '#lib/api/projects.types.ts';
 	import { suggestedTags } from '#lib/projects/item-columns.ts';
 	import { sentence } from '#lib/projects/presentation.ts';
-	import { viewTransitions } from '#lib/view-transition.svelte.ts';
 	import { AnnotatorController, UNSAVABLE, type CanvasSaid } from './controller.svelte.ts';
 	import AnnotationSidebar from './AnnotationSidebar.svelte';
 	import CanvasToolbar from './CanvasToolbar.svelte';
@@ -329,10 +328,9 @@
 		})();
 	});
 
-	// Ready for a person's input: the picture fitted, the annotations drawn and the controller attached (`loaded`), and
-	// no page transition covering the canvas, during which the browser sends every press to the document root
-	// (`#lib/view-transition.svelte.ts`). Until then the region says it is busy.
-	const ready = $derived(controller.opening === 'loaded' && !viewTransitions.running);
+	// Ready for a person's input: the picture fitted, the annotations drawn and the controller attached. Until then the
+	// region says it is busy.
+	const ready = $derived(controller.opening === 'loaded');
 	let failure = $state('');
 	let refusal = $state<string | null>(null);
 

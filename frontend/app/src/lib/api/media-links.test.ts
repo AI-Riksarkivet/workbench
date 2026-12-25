@@ -155,7 +155,7 @@ describe('the signed-media loader', () => {
 		const clock = { now: 1000 };
 		const door = viewer();
 		const links = new MediaLinks(door.sign, () => clock.now);
-		const frame: MediaItem = { role: 'frame', doc_id: 'a', keys: [2, 7], frame_idx: 0 };
+		const frame: MediaItem = { role: 'frame', doc_id: 'a', keys: ['2', '7'], frame_idx: 0 };
 
 		links.link('acme$letters', { role: 'media', doc_id: 'a' });
 		links.link('acme$letters', thumb('a'));

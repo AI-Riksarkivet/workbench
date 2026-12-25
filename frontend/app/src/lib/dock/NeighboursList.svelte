@@ -161,9 +161,11 @@
 										: 'hover:bg-accent',
 								]}
 							>
-								<span class="bg-muted flex h-10 w-14 flex-none overflow-hidden rounded-xs">
-									<RowPreview row={hit} class="h-full w-full object-cover object-top" />
-								</span>
+								{#if view.hasPreview}
+									<span class="bg-muted flex h-10 w-14 flex-none overflow-hidden rounded-xs">
+										<RowPreview row={hit} class="h-full w-full object-cover object-top" />
+									</span>
+								{/if}
 								<span class="flex min-w-0 flex-1 flex-col gap-0.5" title={itemName(view, hit)}>
 									<span class="flex min-w-0 text-sm leading-tight">{@render named(hit)}</span>
 									{#if words}<span class="text-muted-foreground truncate text-xs">{words}</span

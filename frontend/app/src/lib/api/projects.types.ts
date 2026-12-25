@@ -759,7 +759,7 @@ export type Candidates = v.InferOutput<typeof CandidatesSchema>;
 /** One row addressed the way a task carries it: the viewer's `RowKey`, as its by-key door takes it. */
 export interface RowKey {
 	doc_id: string;
-	keys: number[];
+	keys: string[];
 }
 
 /** A corpus row as the viewer returns it: the declared display fields, untyped by design. */

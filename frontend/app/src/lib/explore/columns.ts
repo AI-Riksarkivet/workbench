@@ -35,12 +35,15 @@ export type DocumentColumn = {
 	label: string;
 	/** The document's field the column shows as it is, where it shows one. */
 	field?: string;
+	numeric?: boolean;
 	get: (d: Document) => string;
 };
 
-const asStr = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
-const asNum = (v: unknown): number | null =>
-	typeof v === 'number' && Number.isFinite(v) ? v : null;
+/** The number a cell holds: a decimal's and a wide integer's come as their digits. */
+function asNum(value: unknown): number | null {
+	const n = typeof value === 'string' && value !== '' ? Number(value) : value;
+	return typeof n === 'number' && Number.isFinite(n) ? n : null;
+}
 
 /** A raw identity field name as a column head, in sentence case (drops an `id` word, so `doc_id` → "Doc",
  *  `chunk_id` → "Chunk"). */
@@ -50,60 +53,48 @@ function humanize(field: string): string {
 	return base.charAt(0).toUpperCase() + base.slice(1);
 }
 
-/** Numeric per the discovered Arrow type — mirrors the backend's column-kind
- *  test so a column sorts/filters the same way `/api/columns` classifies it. */
-function isNumericArrow(t: string | null): boolean {
-	if (!t) return false;
-	return (
-		t.startsWith('int') ||
-		t.startsWith('uint') ||
-		t === 'float' ||
-		t === 'double' ||
-		t === 'halffloat'
-	);
-}
-
-/** Discovered Arrow type of a field — the search row table first, then any. */
-function arrowTypeOf(view: DatasetView, field: string): string | null {
-	const tables = view.descriptor.tables;
-	const rowTable = view.descriptor.declared.search?.row_table;
-	const ordered =
-		rowTable && tables[rowTable]
-			? [tables[rowTable], ...Object.values(tables)]
-			: Object.values(tables);
-	for (const t of ordered) {
-		const col = t.columns.find((c) => c.name === field);
-		if (col) return col.arrow_type;
-	}
-	return null;
-}
+/** Whether a column of `type` is ordered by the number it holds, and stands at the right as numbers do. A length of time
+ *  comes as its seconds. */
+const isNumeric = (type: string | null): boolean =>
+	/^(u?int\d+|halffloat|float|double|decimal.*|duration.*)$/.test(type ?? '');
 
 /** A generic scalar column reading `field` off the row. Numeric sort/filter
  *  is driven by the field's discovered Arrow type, so it behaves like the
  *  underlying value without naming any corpus column here. */
 function valueColumn(view: DatasetView, field: string, label: string): TableColumn {
-	const numeric = isNumericArrow(arrowTypeOf(view, field));
+	const numeric = isNumeric(view.typeOf(field));
 	const col: TableColumn = {
 		key: fieldColumnKey(field),
 		label,
 		field,
 		numeric,
-		render: (h) => asStr(h[field]) ?? '',
+		render: (h) => view.text(h, field) ?? '',
 	};
 	if (numeric) col.sortValue = (h) => asNum(h[field]);
 	return col;
 }
 
+/** What an item is called: a column for each field of `titles` that no column named `besides` shows already. */
+function titleColumns(
+	view: DatasetView,
+	titles: readonly string[],
+	besides: readonly string[],
+): TableColumn[] {
+	const fields = new Set(titles.filter((field) => !besides.includes(field)));
+	return [...fields].map((field) => valueColumn(view, field, humanize(field)));
+}
+
 /** The hits table's column set, from the dataset's descriptor: envelope
- *  columns (play / thumbnail / relevance) + identity key fields + time
- *  (start/end) + duration + declared metadata + body + caption. `play`,
- *  `thumbnail` and `text` are rendered specially in the markup (audio-preview
- *  button / image / highlighted HTML); their `render` output is unused there. */
+ *  columns (play, where its media plays / thumbnail, where it has pictures /
+ *  relevance) + the titles + identity key fields + time (start/end) + duration +
+ *  declared metadata + body + caption. `play`, `thumbnail` and `text` are rendered
+ *  specially in the markup (audio-preview button / image / highlighted HTML); their
+ *  `render` output is unused there. */
 export function hitColumns(view: DatasetView): TableColumn[] {
 	const cols: TableColumn[] = [
 		// Per-row audio preview (the shared one-element audioPreview store).
-		{ key: 'play', label: 'Play', render: () => '' },
-		{ key: 'thumbnail', label: 'Thumb', render: () => '' },
+		...(view.isPlayable ? [{ key: 'play', label: 'Play', render: () => '' }] : []),
+		...(view.hasPreview ? [{ key: 'thumbnail', label: 'Thumb', render: () => '' }] : []),
 		{
 			// Mode-agnostic relevance (higher = better); blank for unranked hits.
 			key: 'score',
@@ -160,6 +151,12 @@ export function hitColumns(view: DatasetView): TableColumn[] {
 		if (keyFields.has(field)) continue; // already shown as an identity column
 		cols.push(valueColumn(view, field, label));
 	}
+	cols.push(
+		...titleColumns(view, view.titleFields, [
+			...keyFields,
+			...view.metadataFields.map(({ field }) => field),
+		]),
+	);
 
 	// Body + caption (rendered specially in the markup, keyed by their role).
 	if (view.bodyField)
@@ -188,19 +185,52 @@ export function hitColumns(view: DatasetView): TableColumn[] {
 	];
 }
 
-/** The documents table's column set, from the dataset's descriptor: the thumbnail, the declared metadata, and the
- *  duration where the dataset declares a time binding. */
+/** The columns of a table of hits shown until the reader chooses: all but the parts of an item's key that neither name it
+ *  nor are a detail of it. Where the dataset names no title, its key is what an item is called by. */
+export function standingHitColumns(view: DatasetView): string[] {
+	const says = [...view.titleFields, ...view.metadataFields.map(({ field }) => field)];
+	const unsaid = view.titleFields.length > 0 ? view.keyFields.filter((f) => !says.includes(f)) : [];
+	const only = new Set(unsaid.map(fieldColumnKey));
+	return hitColumns(view).flatMap(({ key }) => (only.has(key) ? [] : [key]));
+}
+
+/** The columns of `columns` that say anything of `hits`: rows nothing ranked have no relevance to show. */
+export function telling(columns: readonly TableColumn[], hits: readonly Hit[]): TableColumn[] {
+	const ranked = hits.some((hit) => relevanceOf(hit) != null);
+	return columns.filter(({ key }) => ranked || key !== 'score');
+}
+
+/** The columns a table of `hits` stands in: those chosen that tell of these hits, or, where none of them does (only the
+ *  relevance chosen, and hits nothing ranked), every one offered that does, so no table lists rows that say nothing. */
+export function standingIn(
+	{ shown, offered }: { shown: readonly TableColumn[]; offered: readonly TableColumn[] },
+	hits: readonly Hit[],
+): TableColumn[] {
+	const chosen = telling(shown, hits);
+	return chosen.length > 0 ? chosen : telling(offered, hits);
+}
+
+/** The documents table's column set, from the dataset's descriptor: the thumbnail where it has pictures, what each is
+ *  called (its key, where the documents' table holds no title), the details that table holds, and the duration where the
+ *  dataset declares a time binding. */
 export function documentColumns(view: DatasetView): DocumentColumn[] {
+	const { declared, tables } = view.descriptor;
+	const held = new Set(tables[declared.document?.table ?? '']?.columns.map(({ name }) => name));
+	const details = view.metadataFields.filter(({ field }) => held.has(field));
+	const titles = view.titleFields.filter((field) => held.has(field));
 	return [
-		{ key: 'thumbnail', label: 'Thumbnail', get: () => '' },
-		...view.metadataFields.map(({ field, label }) => ({
+		...(view.hasPreview ? [{ key: 'thumbnail', label: 'Thumbnail', get: () => '' }] : []),
+		...titleColumns(
+			view,
+			titles.length > 0 ? titles : [view.docKeyField],
+			details.map(({ field }) => field),
+		).map(({ render, ...column }) => ({ ...column, get: render })),
+		...details.map(({ field, label }) => ({
 			key: fieldColumnKey(field),
 			label,
 			field,
-			get: (d: Document) => {
-				const value = d[field];
-				return value == null ? '' : String(value);
-			},
+			numeric: isNumeric(view.typeOf(field)),
+			get: (d: Document) => view.text(d, field) ?? '',
 		})),
 		...(view.hasTime
 			? [

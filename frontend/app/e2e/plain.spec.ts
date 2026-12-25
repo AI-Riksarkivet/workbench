@@ -153,7 +153,7 @@ test('a plain table’s rows are narrowed by a column, by a cell and from the ad
 
 	await page.goto('/datasets/archive~field%24survey?where=n.eq.many');
 	await expect(rows.getByRole('alert')).toHaveText(
-		"column 'n' holds int64 values, and 'many' is not one",
+		"column 'n' holds whole numbers, and 'many' is not one",
 	);
 	await rows.getByRole('button', { name: 'Clear the filters' }).click();
 	await expect(shown(page, 'Rows')).toHaveText('1–4 of 4 rows');
@@ -179,8 +179,8 @@ test('the rows listed download as a CSV file from a popped-out Rows, and nothing
 	expect(file.suggestedFilename()).toBe('archive-field-survey-observations-v3-rows-1-2.csv');
 	expect(await readFile(await file.path(), 'utf8')).toBe(
 		'\u{FEFF}n,note,tags,embedding,image,site,src,dst,place\r\n' +
-			'3,salt in the harbour,"[""coast""]",4d,1.0 KiB,Visby,Visby,Kalmar,Sverige/Gotland/Visby\r\n' +
-			'4,salt and grain,"[""coast"",""trade""]",4d,1.0 KiB,Visby,Visby,Lübeck,Sverige/Gotland/Visby\r\n',
+			'3,salt in the harbour,"[""coast""]",not read,1.0 KiB,Visby,Visby,Kalmar,Sverige/Gotland/Visby\r\n' +
+			'4,salt and grain,"[""coast"",""trade""]",not read,linked file,Visby,Visby,Lübeck,Sverige/Gotland/Visby\r\n',
 	);
 	expect((await callsOf(page, who)).length).toBe(before);
 });
@@ -219,6 +219,13 @@ test('a row’s blob cell is previewed through a signed link: a picture drawn, a
 	await page.goto('/datasets/archive~field%24survey');
 	const table = page.getByRole('region', { name: 'Rows' }).getByRole('table');
 	const row = page.getByRole('region', { name: 'Row', exact: true });
+	// A file its table only links to says its size once its link does, and is drawn as any other small picture.
+	const linked = table.getByRole('row', { name: /salt and grain/ });
+	await expect(linked).toContainText('2.0 KiB');
+	await expect
+		.poll(() => linked.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth))
+		.toBe(8);
+
 	await table.getByRole('row', { name: /salt in the harbour/ }).click();
 	const picture = row.getByRole('img', { name: 'image of row 0' });
 	await expect(picture).toHaveAttribute('src', /\/api\/signed-media\//);
@@ -488,8 +495,12 @@ test('a description naming a table that no longer exists is offered to be descri
 	// The Schema panel says it plainly, and offers to describe it again where the reader may; the bar does where that
 	// panel is not shown.
 	await expect(shown(page, 'Schema')).toContainText(UNUSED);
-	const again = footer(page, 'Schema').getByRole('button', { name: 'Describe again' });
-	await expect(again).toBeVisible();
+	await footer(page, 'Schema').getByRole('button', { name: 'Describe again' }).click();
+	// What it said of that table is out, and said so; the rest stands, and could be saved as it is.
+	await expect(role(editor(page), 'frames')).toContainText('stills.frame_blob no longer fits');
+	await expect(role(editor(page), 'search.key_fields')).toContainText('doc_id, chunk_id');
+	await expect(editor(page).getByRole('button', { name: 'Save description' })).toBeEnabled();
+	await editor(page).getByRole('button', { name: 'Cancel' }).click();
 	await page.getByRole('button', { name: 'Close Schema' }).click();
 	await expect(statusBar(page)).toContainText(UNUSED);
 	await expect(statusBar(page).getByRole('button', { name: 'Describe again' })).toBeVisible();
@@ -511,6 +522,25 @@ test('a description naming a table that no longer exists is offered to be descri
 		footer(page, 'Schema').getByRole('button', { name: 'Describe', exact: true }),
 	).toBeVisible();
 	await expect(pane).toContainText('Nothing describes this dataset');
+
+	// A stamp that gives a role to a column its views cannot read is not used either: the reader is told the role, the
+	// column, what it holds and what it must be, as the viewer said it.
+	const why =
+		'its descriptor does not fit its tables: time: chunks.namn, the start, is string, not a whole number, a float or a double';
+	await page.route(
+		/\/api\/viewer\/api\/datasets\/lake~acme%24films(\/schema)?(\?|$)/,
+		async (route) => {
+			const answer = await route.fetch();
+			const body = (await answer.json()) as { problem?: string; description?: { problem: string } };
+			if (body.description) body.description.problem = why;
+			else body.problem = why;
+			await route.fulfill({ response: answer, json: body });
+		},
+	);
+	await page.reload();
+	await expect(shown(page, 'Schema')).toContainText(UNUSED);
+	await toolbar(page, 'Schema').getByRole('button', { name: 'Description', exact: true }).click();
+	await expect(pane).toContainText(`It could not be used: ${why}.`);
 });
 
 test('a dataset described on its page goes on reading the versions its page opened at', async ({
@@ -784,11 +814,29 @@ test('a person’s description is edited from its answers, the page follows it a
 	await expect(dialog).toBeHidden();
 	await atlasIs(() =>
 		expect(atlas).toHaveAccessibleDescription(
-			'this dataset declares no atlas projection for the table in view',
+			'this dataset’s description names no x and y columns for an atlas of the table in view',
 			{ timeout: 1000 },
 		),
 	);
 	await expect(atlas).toHaveAttribute('aria-disabled', 'true');
+	await page.keyboard.press('Escape');
+
+	// Their places named, it is fed again. An x named alone waits for its y, which the save says.
+	await footer(page, 'Schema').getByRole('button', { name: 'Edit description' }).click();
+	const across = await openRole(dialog, 'search.atlas_x');
+	await across.getByText('chunk_id', { exact: true }).click();
+	const save = dialog.getByRole('button', { name: 'Save description' });
+	await expect(save).toHaveAccessibleDescription(
+		/^One answer left before it can be saved\s*Atlas y$/,
+	);
+	const up = await openRole(dialog, 'search.atlas_y');
+	await up.getByText('frame_idx', { exact: true }).click();
+	await save.click();
+	await expect(dialog).toBeHidden();
+	await expect(page.getByRole('article', { name: 'chunk_frames' })).toContainText('Atlas x');
+	await atlasIs(() =>
+		expect(atlas).not.toHaveAttribute('aria-disabled', 'true', { timeout: 1000 }),
+	);
 	await page.keyboard.press('Escape');
 
 	const pane = page.getByRole('region', { name: 'Description', exact: true });
@@ -809,7 +857,8 @@ test('a role is given where the tables are, by the pointer on a card and by the 
 	context,
 }) => {
 	await signIn(context, person('Ada'));
-	await page.goto(FILMS);
+	// The dataset's id typed into the address as it is written: the view the page writes there is not leaving.
+	await page.goto('/datasets/lake~acme$films');
 	const pane = await describeFrom(page);
 	const cards = schemaPanel(page);
 	const card = (table: string): Locator => cards.getByRole('article', { name: table, exact: true });
@@ -1347,7 +1396,7 @@ test('a read of a version cleanup removed is said once in each panel that met it
 }) => {
 	consoleGuard.allowRefusal(
 		410,
-		/\/api\/(search\/api\/search|viewer\/api\/(doc-chunks|graph)\/)/,
+		/\/api\/(search\/api\/search|viewer\/api\/(doc-chunks|graph\/))/,
 		'the test removes the version of the chunks the page reads at, which the viewer and search refuse 410',
 	);
 	const who = person('Quinn');
@@ -1529,12 +1578,12 @@ test('a table the description names since the page opened is said in the bar to 
 }) => {
 	consoleGuard.allowRefusal(
 		410,
-		/\/api\/viewer\/api\/doc-chunks\//,
+		/\/api\/viewer\/api\/doc-chunks/,
 		'the test answers the document’s parts as the viewer refuses versions that predate a table',
 	);
 	await signIn(context, person('Vera'));
 	await page.goto('/datasets/lake~acme%24letters');
-	await page.route(/\/api\/viewer\/api\/doc-chunks\//, (route) =>
+	await page.route(/\/api\/viewer\/api\/doc-chunks/, (route) =>
 		route.fulfill({
 			status: 410,
 			contentType: 'application/problem+json',

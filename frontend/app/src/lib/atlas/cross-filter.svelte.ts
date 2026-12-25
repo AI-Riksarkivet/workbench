@@ -163,7 +163,8 @@ class CrossFilter {
 	near = $state.raw<{ of: string; keys: readonly string[] } | null>(null);
 	/** Which projection the map is showing; the page may read it to fetch per space. */
 	space = $state<AtlasSpace>('text');
-	/** Colour channel for the scatter. */
+	/** What the reader chose to colour the points by, kept from one dataset to the next: a map whose points hold none of it
+	 *  colours them by the first it offers (`AtlasMap.svelte`). */
 	colorBy = $state<ColorBy>('cluster');
 	/** The dataset whose map draws its points as their pictures where they are large enough on screen (#45), or
 	 *  null: off by default, for one dataset at a time, and part of that dataset's address and saved views. */
@@ -198,9 +199,9 @@ class CrossFilter {
 	get hasFilter(): boolean {
 		return this.filteredIds !== null;
 	}
-	/** Hidden labels for the CURRENT colour mode (shared EMPTY set if none). */
-	get hidden(): ReadonlySet<string> {
-		return this.hiddenByMode.get(this.colorBy) ?? EMPTY;
+	/** The labels hidden in the colour mode `mode` (shared EMPTY set if none). */
+	hiddenIn(mode: ColorBy): ReadonlySet<string> {
+		return this.hiddenByMode.get(mode) ?? EMPTY;
 	}
 
 	// ── setters ──────────────────────────────────────────────────────────────
@@ -249,12 +250,10 @@ class CrossFilter {
 		this.space = s;
 	}
 
-	/** Toggle a category's visibility on the map for the CURRENT colour mode, by its label
+	/** Toggle a category's visibility on the map in the colour mode `mode`, by its label
 	 *  (reassigns Set + Map so reactivity fires). */
-	toggleHidden(label: string): void {
-		const mode = this.colorBy;
-		const cur = this.hiddenByMode.get(mode) ?? EMPTY;
-		const next = new Set(cur);
+	toggleHidden(mode: ColorBy, label: string): void {
+		const next = new Set(this.hiddenIn(mode));
 		if (next.has(label)) next.delete(label);
 		else next.add(label);
 		const nextMap = new Map(this.hiddenByMode);
@@ -263,9 +262,8 @@ class CrossFilter {
 		this.hiddenByMode = nextMap;
 	}
 
-	/** Un-hide every code in the CURRENT colour mode. */
-	showAll(): void {
-		const mode = this.colorBy;
+	/** Un-hide every category in the colour mode `mode`. */
+	showAll(mode: ColorBy): void {
 		if (!this.hiddenByMode.has(mode)) return;
 		const nextMap = new Map(this.hiddenByMode);
 		nextMap.delete(mode);

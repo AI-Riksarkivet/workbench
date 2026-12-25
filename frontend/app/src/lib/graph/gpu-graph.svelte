@@ -46,7 +46,6 @@
 	import { RASTER_BYTES } from '#lib/gpu/text/text-atlas.ts';
 	import { TextLayer } from '#lib/gpu/text/text-layer.ts';
 	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
-	import { viewTransitions } from '#lib/view-transition.svelte.ts';
 	import ZoomControls from '#lib/media/image/ZoomControls.svelte';
 	import { FOOT, type LaidOut } from './force-layout.ts';
 	import { GraphLayer, type Places } from './graph-layer.ts';
@@ -865,7 +864,7 @@
 	style:position="absolute"
 	style:width="{width}px"
 	style:height="{height}px"
-	data-ready={drawnOnce && !viewTransitions.running ? 'true' : 'false'}
+	data-ready={drawnOnce ? 'true' : 'false'}
 	style:cursor={pointer.dragging ? 'grabbing' : hovered === null ? 'grab' : 'pointer'}
 	onpointerdown={pointer.down}
 	oncontextmenu={onContextMenu}

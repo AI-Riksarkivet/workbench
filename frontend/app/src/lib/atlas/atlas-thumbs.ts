@@ -83,8 +83,8 @@ export function thumbSource(view: ThumbView): ThumbSource {
 	};
 }
 
-/** The signed-media item of point `i`, from what the points already carry (its document and its integer key fields),
- *  so no row is read to find it; null when its keys name no frame. */
+/** The signed-media item of point `i`, from what the points already carry (its document and the rest of its key), so no
+ *  row is read to find it; null for a point that has not arrived, which carries neither. */
 export function pointItem(
 	source: ThumbSource,
 	pts: Pick<AtlasPoints, 'docs' | 'doc' | 'keys'>,
@@ -95,12 +95,12 @@ export function pointItem(
 	const docId = code === undefined ? undefined : pts.docs[code];
 	if (docId === undefined || source.role === null) return null;
 	if (source.role === 'thumbnail') return { role: 'thumbnail', doc_id: docId };
-	const keys: number[] = [];
+	const keys: string[] = [];
 	for (const field of view.keyFields) {
 		if (field === view.docKeyField) continue;
 		const value = pts.keys[field]?.[i];
-		if (typeof value !== 'number' || !Number.isInteger(value)) return null;
-		keys.push(value);
+		if (value === undefined || value === '' || Number.isNaN(value)) return null;
+		keys.push(String(value));
 	}
 	return { role: 'frame', doc_id: docId, keys, frame_idx: 0 };
 }

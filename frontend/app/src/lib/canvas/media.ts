@@ -17,7 +17,7 @@ export interface Part {
 
 export type CanvasMedia =
 	| { kind: 'image'; url: string }
-	| { kind: 'text'; text: string }
+	| { kind: 'text'; text: string | null }
 	| {
 			kind: 'audio' | 'video';
 			url: string;

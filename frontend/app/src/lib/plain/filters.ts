@@ -63,12 +63,15 @@ export function filterLabel({ column, op, value }: RowFilter): string {
 }
 
 /** The field a value of `kind` is typed in: its `type`, and the least step a browser lets through. */
-export function valueInput(kind: ColumnView['kind']): { type: string; step?: string } {
+export function valueInput(kind: ColumnView['kind'], stored = ''): { type: string; step?: string } {
+	// The browser's own field for a moment holds milliseconds at the finest, and shows nothing of one stored finer.
+	if (isMoment(kind) && /\.\d{4,}/.test(stored)) return { type: 'text' };
 	if (kind === 'date') return { type: 'date' };
 	if (kind === 'time') return { type: 'time', step: 'any' };
 	if (kind === 'timestamp') return { type: 'datetime-local', step: 'any' };
 	if (kind === 'integer') return { type: 'number', step: '1' };
-	if (kind === 'float' || kind === 'decimal') return { type: 'number', step: 'any' };
+	if (kind === 'float' || kind === 'decimal' || kind === 'duration')
+		return { type: 'number', step: 'any' };
 	return { type: 'text' };
 }
 

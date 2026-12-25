@@ -1,14 +1,12 @@
 <script lang="ts">
 	// A text item's labeling canvas: the document is the canvas (no picture, no time line). It is ready for a person's
-	// input once its rows are read and no page transition covers it (the browser sends every press to the document root
-	// while one runs, `#lib/view-transition.svelte.ts`). Its text is the item's row's text as the dataset holds it, until
+	// input once its rows are read. Its text is the item's row's text as the dataset holds it, until
 	// a span is labelled in it or it is corrected: then a row of the item's own holds it (`source: dataset`), and the
 	// spans range into that row. Other rows with text (a transcribed region, a line an
 	// import brought) read as further lines. The task's text classes stand above it as the keys that label a selection.
 	import { Kbd } from '@ui-kit/core/kbd';
 	import { onDestroy, onMount } from 'svelte';
 	import { readLayer } from '#lib/api/annotations.api.ts';
-	import { viewTransitions } from '#lib/view-transition.svelte.ts';
 	import ClassPicker from '../ClassPicker.svelte';
 	import { classesFor } from '../classes.ts';
 	import type { AnnotatorController } from '../controller.svelte.ts';
@@ -26,8 +24,8 @@
 	}: {
 		controller: AnnotatorController;
 		annotationsUrl: string;
-		/** The item's text as its dataset row holds it. */
-		documentText: string;
+		/** The item's text as its dataset row holds it; null where the dataset's description names no column of text. */
+		documentText: string | null;
 		itemName: string;
 		onload?: () => void;
 		onerror?: (message: string, status?: number) => void;
@@ -62,7 +60,7 @@
 			const row = controller.rows.find((r) => r.index === l.index);
 			return row?.source === 'dataset';
 		});
-		return document || documentText === ''
+		return document || !documentText
 			? held
 			: [{ index: -1, id: '', text: documentText, label: '' }, ...held];
 	});
@@ -128,15 +126,15 @@
 	aria-describedby={controller.editing ? 'text-canvas-keys' : undefined}
 	tabindex="0"
 	data-testid="text-canvas"
-	data-ready={controller.table !== null && !viewTransitions.running ? 'true' : 'false'}
-	aria-busy={controller.table === null || viewTransitions.running}
+	data-ready={controller.table !== null ? 'true' : 'false'}
+	aria-busy={controller.table === null}
 >
 	<p id="text-canvas-keys" class="sr-only">
 		Select text and release, or press Enter, to mark a span and pick its class; with text selected,
 		a digit gives it that class at once. Alt with the left and right arrows moves the selected
 		span's end, with Shift its start.
 	</p>
-	<div class="relative mx-auto flex max-w-3xl flex-col gap-2 px-6 py-4" bind:this={host}>
+	<div class="relative mx-auto flex max-w-3xl flex-col gap-2 px-6 pt-12 pb-4" bind:this={host}>
 		{#if classes.length > 0}
 			<div
 				class="bg-background/95 sticky top-0 z-10 flex flex-wrap items-center gap-1.5 py-2 backdrop-blur"
@@ -157,7 +155,7 @@
 				{/each}
 				{#if controller.table !== null}
 					<span class="text-muted-foreground ml-auto text-xs" data-testid="text-span-count"
-						>{spanCount} span{spanCount === 1 ? '' : 's'}{controller.editing
+						>{spanCount} span{spanCount === 1 ? '' : 's'}{controller.editing && lines.length > 0
 							? ' · select text, then a digit or Enter'
 							: ''}</span
 					>
@@ -166,7 +164,9 @@
 		{/if}
 		{#if lines.length === 0}
 			<p class="text-muted-foreground py-12 text-center text-sm">
-				This item holds no text to label.
+				{documentText === null
+					? 'This dataset’s description does not say which column holds the text to label. Name it under Body text, in the dataset’s Schema panel.'
+					: 'This item holds no text to label.'}
 			</p>
 		{:else}
 			<TextLines {controller} {lines} {ghosts} large testid="text-document" />

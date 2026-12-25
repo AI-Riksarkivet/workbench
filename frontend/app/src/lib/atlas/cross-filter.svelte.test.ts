@@ -141,9 +141,8 @@ function assembled(
 it('hides the same category and selects the same rows in two assemblies whose chunks arrived in opposite orders', () => {
 	const first = assembled(['a', 'b']);
 	crossFilter.resetForSpace(first.keys, 'acme$letters/umap', first.assembly);
-	crossFilter.colorBy = 'collection';
 	const labels = first.points.channels.collection!.labels;
-	crossFilter.toggleHidden(hiddenLabelOf(labels.indexOf('Letters'), labels));
+	crossFilter.toggleHidden('collection', hiddenLabelOf(labels.indexOf('Letters'), labels));
 	const picked = [1, 5].map((rowid) => first.points.rowid!.lastIndexOf(rowid));
 	crossFilter.setSelectedIndices(picked);
 
@@ -151,9 +150,9 @@ it('hides the same category and selects the same rows in two assemblies whose ch
 	crossFilter.resetForSpace(second.keys, 'acme$letters/umap', second.assembly);
 	const again = second.points.channels.collection!.labels;
 	expect(again).not.toEqual(labels);
-	expect([...hiddenCodesOf(crossFilter.hidden, again)].map((code) => again[code])).toEqual([
-		'Letters',
-	]);
+	expect(
+		[...hiddenCodesOf(crossFilter.hiddenIn('collection'), again)].map((code) => again[code]),
+	).toEqual(['Letters']);
 	expect([...crossFilter.selectedIds]).not.toEqual(picked);
 	expect([...crossFilter.selectedIds].map((i) => second.points.rowid![i]).sort()).toEqual([1, 5]);
 });
