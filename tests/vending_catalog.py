@@ -108,9 +108,9 @@ def vend(store_url: str, access_key: str, **extra: str) -> dict[str, str]:
 
 
 @contextmanager
-def keyed_store(admitted: set[str], table: pa.Table, *, external: bool = False) -> Generator[tuple[KeyedStore, str]]:
+def keyed_store(admitted: set[str], table: pa.Table, *, external: bool = False, indexed: str | None = None) -> Generator[tuple[KeyedStore, str]]:
     """A :class:`KeyedStore` holding ``table`` at ``s3://media-bucket/<uuid>/chunks.lance``; yields the store and that location.
-    ``external`` lets a blob of ``table`` name an object by URI outside any registered base (`lance_docs/lance/guide/blob.md`)."""
+    ``indexed`` names a text column of it to index. ``external`` lets a blob of ``table`` name an object by URI outside any registered base (`lance_docs/lance/guide/blob.md`)."""
     moto = ThreadedMotoServer(ip_address="127.0.0.1", port=0, verbose=False)
     moto.start()
     host, port = moto.get_host_and_port()
@@ -128,7 +128,10 @@ def keyed_store(admitted: set[str], table: pa.Table, *, external: bool = False) 
     s3.put_bucket_policy(Bucket=BUCKET, Policy=json.dumps({"Version": "2012-10-17", "Statement": [policy]}))
     # moto keeps its buckets process-wide across servers, so each store writes under a prefix of its own.
     location = f"s3://{BUCKET}/{uuid.uuid4().hex}/chunks.lance"
-    lance.write_dataset(table, location, storage_options=vend(moto_url, "seed"), data_storage_version="2.2", allow_external_blob_outside_bases=external)
+    seed = vend(moto_url, "seed")
+    written = lance.write_dataset(table, location, storage_options=seed, data_storage_version="2.2", allow_external_blob_outside_bases=external)
+    if indexed is not None:
+        written.create_scalar_index(indexed, "INVERTED")
     store = KeyedStore(moto_url, admitted)
     try:
         yield store, location
@@ -140,8 +143,9 @@ def keyed_store(admitted: set[str], table: pa.Table, *, external: bool = False) 
 class VendingCatalog:
     """ListTables and DescribeTable for the one table ``chunks`` in every namespace, answered per bearer.
 
-    ``answers`` maps a bearer to the storage options vended to it, to ``"refuse"`` (the spec's PermissionDenied, 403) or
-    to ``"fail"`` (the spec's ServiceUnavailable, 503). Every request lands in ``calls`` as (operation, bearer,
+    ``answers`` maps a bearer to the storage options vended to it, to ``"refuse"`` (the spec's PermissionDenied, 403), to
+    ``"describe"`` (a caller who may see the table and not read it: answered with no credential, and refused one asked for by
+    name, as measured on rask `c5dca08ee`) or to ``"fail"`` (the spec's ServiceUnavailable, 503). Every request lands in ``calls`` as (operation, bearer,
     traceparent), and is held to the doors and headers `docs/rask/used-doors.json` declares (`tests.rask_doors`): one
     outside them fails :meth:`close`.
     """
@@ -156,12 +160,16 @@ class VendingCatalog:
         catalog = self
 
         class _Handler(http.server.BaseHTTPRequestHandler):
+            #: Whether the request asks for a credential by name.
+            vend = False
+
             def _record(self, operation: str) -> str | None:
                 length = int(self.headers.get("content-length") or 0)
                 body = json.loads(self.rfile.read(length) or b"{}") if length else {}
                 if operation == "describe_table" and body.get("vend_credentials") is False:
                     # A describe that asks for no vend mints no credential: a table's identity, asked on each reuse.
                     operation = "describe_identity"
+                self.vend = body.get("vend_credentials") is True
                 bearer = self.headers.get("Authorization")
                 catalog.doors.record(self.command, self.path.partition("?")[0], dict(self.headers.items()))
                 catalog.calls.append((operation, bearer, self.headers.get("traceparent")))
@@ -174,7 +182,9 @@ class VendingCatalog:
             def do_POST(self) -> None:  # noqa: N802 - the stdlib's handler name
                 bearer = self._record("describe_table")
                 answer = catalog.answers.get((bearer or "").removeprefix("Bearer "), "refuse")
-                if answer == "refuse":
+                if answer == "describe" and not self.vend:
+                    answer = None
+                if answer in ("refuse", "describe"):
                     self._json(403, {"error": "refused", "code": 15})
                 elif answer == "fail":
                     self._json(503, {"error": "unavailable", "code": 17})

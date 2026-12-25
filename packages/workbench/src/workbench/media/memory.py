@@ -7,22 +7,12 @@ The limit is the pod's (`WORKBENCH_MEMORY_LIMIT_BYTES`, which the chart renders 
 - the answer store's one budget (``WORKBENCH_ANSWER_BYTES``, `workbench.lancekit.answers`);
 - what a service reserves for its own heavy work (the viewer's derived builds and its sort slot), each a measured peak
   times how many may run at once, and for the sessions it reads in as itself (:data:`OWN_SESSION_BYTES` each);
-- and the callers' Lance sessions' caches, which get what remains (:attr:`MemoryBudget.session_share`): one pool, divided
-  evenly among the (caller, source) pairs the registry keeps now (`workbench.lancekit.sessions.SessionPool`), so one pair
-  kept alone holds all of it and, with :data:`CALLER_SESSIONS` callers on each source, each pair a share, the ceilings
-  never summing past it. The registry keeps no more than :data:`CALLER_SESSIONS` callers per source, so the share of the
-  most pairs there may be is the least a pair gets.
+- and the Lance sessions' caches, one session for each source the process reads, shared by everyone who reads it (ADR 0051),
+  which divide what remains evenly (:attr:`MemoryBudget.session_bytes`).
 
-The ceilings bound what the caches keep in their own weights, not all a session costs, so the room is what remains less
-each pair's own memory (:data:`PAIR_BYTES`, reserved like the rest), divided by what a cache holds resident for each
-byte of its weight (:data:`RESIDENT_PER_WEIGHT`). Measured 2026-12-07 on pylance 15.0.0 with the media image's
-allocator settings: 128 sessions, each having opened a 400,000-row table with an inverted index and a 400-fragment
-table, filled by full-text queries of distinct words (index cache) and a read of every fragment (metadata cache) to 90%
-of both ceilings at 3.12 MiB a session, held 361 MiB of cache weights, 556 MiB by ``Session.size_bytes`` and 683 MiB
-resident; the same 128 doing the same opens and 40 queries at ceilings of 0 held 58.5 MiB resident.
-
-Settings whose parts do not fit the limit, or that leave any session of a full pod less than
-:data:`MIN_SESSION_CACHE_BYTES`, are refused at load, naming the bound (a floor at load, not at every moment: see it).
+A ceiling bounds what a cache keeps in its own weights, not all it costs, so the room is divided by what a cache holds
+resident for each byte of its weight (:data:`RESIDENT_PER_WEIGHT`). Settings whose parts do not fit the limit, or that leave
+a source's session less than :data:`LEAST_SESSION_BYTES`, are refused at load, naming the bound.
 """
 
 from __future__ import annotations
@@ -37,44 +27,33 @@ from pydantic import BaseModel, ConfigDict
 
 MiB: Final = 1024 * 1024
 
-#: How many callers' sessions one process keeps per source, least recently read dropped first
-#: (`workbench.lancekit.sessions.CallerSessions`).
-CALLER_SESSIONS: Final = 64
-#: The part of a kept (caller, source) pair's share its lancedb session is made at
-#: (`workbench.lancekit.sessions.SessionPool.lancedb_of`), the least any session of the pool is given.
-LANCEDB_PART: Final = 4
 #: What a media process holds before its first request. Measured 2026-12-07 on the local stack: a fresh viewer held
 #: 311 MB (issue #90's scale reading); search and the annotator start from the same media plane and were not measured
 #: apart.
 BASELINE_BYTES: Final = 320 * MiB
-#: The floor the settings are checked against at load (:meth:`MemoryBudget.of`): the cache a caller's session is given when
-#: every caller the registry may keep is reading, a lancedb session's quarter of its pair's share (:data:`LANCEDB_PART`),
-#: half for its metadata cache and half for its index cache. It is not held at every moment: while a retired or dropped
-#: pair's lancedb session drains (a connection made on it is still alive, `workbench.lancekit.sessions.SessionPool`), its
-#: ceiling is taken from the room before the kept pairs divide it, so their shares may dip below it until it is collected.
-#: Measured 2026-12-07 on pylance 15.0.0: a 10,000,000-row, 10-fragment table's metadata cache held 0.26 MB after an open,
-#: a page and three full-text queries (`Session.cache_diagnostics`), so half a MiB keeps a table's manifest and file
-#: footers between reads. It keeps no large index: that table's inverted index, 83 MB once read, had its large posting
-#: entries read again for every query at every ceiling from 1.6 to 64 MiB, only its small entries kept (15 of them at
-#: 0.5 MiB), and was read once at 80 MiB (`workbench.lancekit.sessions`); so what a full pod gives each session is a
-#: floor for the metadata, and a large index is kept only while few callers read.
-MIN_SESSION_CACHE_BYTES: Final = 1 * MiB
-#: What each kept (caller, source) pair holds that no cache ceiling bounds: its sessions and the handles a read keeps open
-#: on them, reserved for every pair a pod may keep. Measured 2026-12-07 on pylance 15.0.0 with the media image's allocator
-#: settings (above): 128 pairs, each having opened the two tables and run 40 full-text queries at ceilings of 0, held
-#: 58.5 MiB resident, 0.46 MiB each. Measure it again when pylance or the allocator settings change.
-PAIR_BYTES: Final = MiB // 2
+#: The least cache a source's session is given.
+LEAST_SESSION_BYTES: Final = 32 * MiB
+#: What the datasets a process holds open for its callers may weigh in all, the longest unread let go first
+#: (`workbench.lancekit.registry.DatasetRegistry`): 150 of seven tables, 330 of three, on an object store.
+HELD_DATASETS_BYTES: Final = 256 * MiB
+#: What one of them weighs: itself, each table it holds open, and each column it knows the facts of. Measured 2026-12-25 on
+#: pylance 15.0.0 with the media image's allocator settings: an open on an S3 store, which has a store client of its own,
+#: 0.184 MiB (100 and 300 held); a dataset of one such table of 31 columns 0.33 MiB (100 to 300 held); and one of seven
+#: tables 0.235, 0.397 and 0.803 MiB at 11, 31 and 81 columns a table in a directory, whose opens weigh next to nothing.
+HELD_DATASET_BYTES: Final = 96 * 1024
+HELD_OPEN_BYTES: Final = 192 * 1024
+HELD_COLUMN_BYTES: Final = 1280
 #: What a session's caches hold resident for each byte of their own weight (the ceilings are in weights). Measured
 #: 2026-12-07 on pylance 15.0.0 with the media image's allocator settings (above), each session's index cache filled by
 #: full-text queries of distinct words and its metadata cache by a read of every fragment of a 400-fragment table:
 #: (683 - 58.5) / 361 = 1.73 with both caches 90% full at 3.12 MiB a session; 1.38 at 12.5 MiB with the metadata cache
-#: 28% full; 1.46 at 50 MiB with both under 60% full. The room is divided by it, as the fraction 7/4. Measure it again
+#: 28% full; 1.46 at 50 MiB with both under 60% full. And 2026-12-25 for two sources' sessions of 1,500,000 rows in 600
+#: fragments each, under full-text queries of 10,000 words: 1.33 at 24 MiB a session, its index cache full, and 1.68 and
+#: 1.69 at 100 and 170 MiB, which held all that was read. The room is divided by it, as the fraction 7/4. Measure it again
 #: when pylance or the allocator settings change.
 RESIDENT_PER_WEIGHT: Final = (7, 4)
-#: What each session a service reads in as itself is given (the viewer's signed media cells, the annotator's publish and
-#: export read-backs), half each to its metadata and its index cache: reserved apart from the callers' pool, since these
-#: read a table's manifest and the rows it names, never a caller's index query, and are held for the process's life or
-#: a run's. Many times the 0.26 MB of metadata one open of a 10,000,000-row table held (above).
+#: What a session of the annotator's own is given, for one run of a publish or an export, which writes another store or on
+#: another credential than any caller's read: half each to its metadata and its index cache.
 OWN_SESSION_BYTES: Final = 16 * MiB
 #: The memory limit a process assumes where nothing renders one (a test, the local stack): the chart's viewer and
 #: annotator limit, 2048Mi; search assumes its own (`search.core.config`). Every pod the chart renders is given its own.
@@ -82,60 +61,55 @@ DEFAULT_LIMIT_BYTES: Final = 2048 * MiB
 
 
 class MemoryBudget(BaseModel):
-    """The pod's limit, the parts reserved from it, and the room the callers' sessions share from the rest."""
+    """The pod's limit, the parts reserved from it, and the sources whose sessions share the rest."""
 
     model_config = ConfigDict(frozen=True)
 
     limit: int
-    #: What is reserved before the callers' sessions, by name: the baseline, the answers, each service's own heavy work,
-    #: and its own sessions.
+    #: What is reserved before the sessions, by name: the baseline, the answers, the datasets held open, and each service's
+    #: own heavy work.
     reserved: dict[str, int]
-    #: How many (caller, source) pairs the registry may keep at once.
-    pairs: int
-    #: Whether a pair makes a lancedb session beside its lance one (a :data:`LANCEDB_PART` of its share).
-    lancedb: bool
+    #: How many sources the process reads.
+    sources: int
 
     @property
-    def session_share(self) -> int:
-        """What every caller's session's caches together may hold, in their weights: the limit less everything reserved,
-        the pairs' own memory included, divided by what a byte of weight holds resident (:data:`RESIDENT_PER_WEIGHT`)."""
+    def session_bytes(self) -> int:
+        """What one source's session may hold in its caches, in their weights."""
         resident, weight = RESIDENT_PER_WEIGHT
-        return max(0, self.limit - sum(self.reserved.values())) * weight // resident
+        return max(0, self.limit - sum(self.reserved.values())) * weight // resident // self.sources
 
-    @property
-    def least_session(self) -> int:
-        """The least cache any one session is given while every pair the registry may keep is kept
-        (`workbench.lancekit.sessions.SessionPool`)."""
-        share = self.session_share // max(1, self.pairs)
-        return share // LANCEDB_PART if self.lancedb else share
+    def source_session(self) -> lance.Session:
+        """A new session for one source, half of its room each for its metadata and its index cache."""
+        return _session(self.session_bytes)
 
     @staticmethod
     def own_session() -> lance.Session:
-        """A new ``lance.Session`` for an identity's own reads, with :data:`OWN_SESSION_BYTES` of cache, which the
-        budget reserves for each (`workbench.media.config.MediaSettings.own_session_count`)."""
-        metadata = OWN_SESSION_BYTES // 2
-        return lance.Session(index_cache_size_bytes=OWN_SESSION_BYTES - metadata, metadata_cache_size_bytes=metadata)
+        """A new session for one run of the annotator's own, with the :data:`OWN_SESSION_BYTES` of cache the budget reserves
+        for each (`annotator.core.config.AnnotatorSettings.reserved_memory`)."""
+        return _session(OWN_SESSION_BYTES)
 
     @classmethod
-    def of(cls, limit: int, reserved: dict[str, int], pairs: int, *, lancedb: bool) -> MemoryBudget:
-        """The budget of ``limit`` with ``reserved`` taken first, and each of up to ``pairs`` (caller, source) pairs' own
-        memory (:data:`PAIR_BYTES`), and the rest shared by their sessions' caches.
+    def of(cls, limit: int, reserved: dict[str, int], sources: int) -> MemoryBudget:
+        """The budget of ``limit`` with ``reserved`` taken first and the rest divided among the sessions of ``sources``.
 
         Raises:
-            ValueError: The reserved parts leave the least session of a full pod (a pair's share, or where ``lancedb`` its
-                lancedb session's :data:`LANCEDB_PART` of it) less than :data:`MIN_SESSION_CACHE_BYTES`, naming the
-                limit, every part and the pair count.
+            ValueError: The reserved parts leave a source's session less than :data:`LEAST_SESSION_BYTES`, naming the limit,
+                every part and how many sources there are.
         """
-        budget = cls(limit=limit, reserved={**reserved, "callers' sessions' own": pairs * PAIR_BYTES}, pairs=pairs, lancedb=lancedb)
-        if budget.least_session < MIN_SESSION_CACHE_BYTES:
+        budget = cls(limit=limit, reserved=reserved, sources=sources)
+        if budget.session_bytes < LEAST_SESSION_BYTES:
             parts = ", ".join(f"{name} {size // MiB} MiB" for name, size in budget.reserved.items())
-            least = f"each pair's lancedb session (a {LANCEDB_PART}th of its share)" if lancedb else "each pair's session"
             raise ValueError(
-                f"WORKBENCH_MEMORY_LIMIT_BYTES ({limit // MiB} MiB) does not hold {parts} and {pairs} callers' sessions on its "
-                f"sources, {least} given at least {MIN_SESSION_CACHE_BYTES // MiB} MiB of cache: raise the pod's memory limit "
+                f"WORKBENCH_MEMORY_LIMIT_BYTES ({limit // MiB} MiB) does not hold {parts} and at least "
+                f"{LEAST_SESSION_BYTES // MiB} MiB of Lance cache for each of {sources} sources: raise the pod's memory limit "
                 f"or lower what it reserves"
             )
         return budget
+
+
+def _session(room: int) -> lance.Session:
+    metadata = room // 2
+    return lance.Session(index_cache_size_bytes=room - metadata, metadata_cache_size_bytes=metadata)
 
 
 #: glibc, whose ``malloc_trim`` returns the free memory at the top of every arena to the system; ``None`` off Linux.
@@ -151,12 +125,13 @@ def release_memory() -> None:
 
 __all__ = [
     "BASELINE_BYTES",
-    "CALLER_SESSIONS",
     "DEFAULT_LIMIT_BYTES",
-    "LANCEDB_PART",
-    "MIN_SESSION_CACHE_BYTES",
+    "HELD_COLUMN_BYTES",
+    "HELD_DATASETS_BYTES",
+    "HELD_DATASET_BYTES",
+    "HELD_OPEN_BYTES",
+    "LEAST_SESSION_BYTES",
     "OWN_SESSION_BYTES",
-    "PAIR_BYTES",
     "RESIDENT_PER_WEIGHT",
     "MemoryBudget",
     "MiB",

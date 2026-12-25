@@ -76,3 +76,4 @@ in issues #1, #7, #9 and #10, their comments, and the commit messages named in e
 | [0048](0048-a-persons-description-of-a-dataset-comes-before-its-pipelines-stamp.md) | A person's description of a dataset comes before its pipeline's stamp | 2026-12-20 | accepted, built; amends 0014 |
 | [0049](0049-a-persons-sql-runs-in-a-process-of-its-own-over-tables-opened-by-uri.md) | A person's SQL runs in a process of its own, over tables opened by their locations | 2026-12-22 | accepted, built; extended by 0050 |
 | [0050](0050-a-graph-is-asked-in-cypher-where-a-table-is-asked-in-sql.md) | A graph is asked in Cypher where a table is asked in SQL | 2026-12-23 | accepted, built; extends 0049 |
+| [0051](0051-what-lance-read-of-a-source-is-shared-by-everyone-who-reads-it.md) | What Lance read of a source is shared by everyone who reads it, and nobody's authority is | 2026-12-25 | accepted, built |

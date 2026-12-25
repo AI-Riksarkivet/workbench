@@ -206,13 +206,12 @@ def _payload_size(ds: lance.LanceDataset, column: str, row: int, what: str, sour
 
 
 def _open_table(state: AppState, caller: LakehouseCaller, located: Located, at: TableAt) -> lance.LanceDataset:
-    """The table at ``at``, opened for this request alone on the caller's own budgeted session, through its source's
+    """The table at ``at``, opened for this request alone, through its source's
     namespace as the person, on what that namespace vends them: never by an address a request names, and never on a store
     credential of the viewer's."""
-    session = state.registry.caller_sessions(located.source.name, caller.subject).lance
     try:
         with translate_catalog_errors():
-            return open_once(located.source, caller, located.identifier, session, at)
+            return open_once(located.source, caller, located.identifier, state.registry.session(located.source), at)
     except (ValueError, OSError) as exc:
         if reads_as_absent(exc):
             raise NotFoundError(f"the catalog does not know table {located.identifier[-1]!r}") from exc

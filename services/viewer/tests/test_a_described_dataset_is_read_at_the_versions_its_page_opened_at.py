@@ -25,7 +25,6 @@ from typing import Any
 import httpx
 import lance
 import lance_namespace
-import lancedb
 import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
@@ -86,7 +85,7 @@ def corpus(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Read]:
     root = tmp_path_factory.mktemp("catalog")
     properties = {"root": str(root)}
     client = lance_namespace.connect("dir", properties)
-    seed_dataset(client, lancedb.connect_namespace("dir", properties), NAMESPACE, pages_dataset())
+    seed_dataset(client, NAMESPACE, pages_dataset())
     with TestClient(create_viewer_app(ViewerSettings.model_validate(lakehouse_dir(root)))) as viewer:
         old = _at(viewer.get(f"/api/datasets/{DATASET}").json())
         _written_again(client)
@@ -317,7 +316,7 @@ def changing(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Changing]:
     root = tmp_path_factory.mktemp("changing")
     properties = {"root": str(root)}
     catalog = lance_namespace.connect("dir", properties)
-    seed_dataset(catalog, lancedb.connect_namespace("dir", properties), NAMESPACE, pages_dataset())
+    seed_dataset(catalog, NAMESPACE, pages_dataset())
     with TestClient(create_viewer_app(ViewerSettings.model_validate(lakehouse_dir(root)))) as viewer:
         yield Changing(viewer=viewer, catalog=catalog)
 
@@ -356,7 +355,7 @@ def _cleaned(client: lance_namespace.LanceNamespace) -> None:
 def test_a_version_cleanup_removed_is_refused_410_by_name_on_a_directory_catalog(tmp_path: Path, door: str, params: dict[str, str]) -> None:
     properties = {"root": str(tmp_path)}
     client = lance_namespace.connect("dir", properties)
-    seed_dataset(client, lancedb.connect_namespace("dir", properties), NAMESPACE, pages_dataset())
+    seed_dataset(client, NAMESPACE, pages_dataset())
     with TestClient(create_viewer_app(ViewerSettings.model_validate(lakehouse_dir(tmp_path)))) as viewer:
         old = _at(viewer.get(f"/api/datasets/{DATASET}").json())
         _written_again(client)
@@ -380,7 +379,7 @@ def test_a_version_cleanup_removed_is_refused_410_by_name_on_a_lakehouse_that_ma
     properties = {"root": str(tmp_path)}
     # Written beside the lakehouse, on its directory, as a pipeline's own writer; read through its doors.
     directory = lance_namespace.connect("dir", properties)
-    seed_dataset(directory, lancedb.connect_namespace("dir", properties), NAMESPACE, pages_dataset())
+    seed_dataset(directory, NAMESPACE, pages_dataset())
     with stand_in_lakehouse(tmp_path) as lakehouse, TestClient(create_viewer_app(ViewerSettings.model_validate(lakehouse_rest(lakehouse.url)))) as viewer:
         old = _at(viewer.get(f"/api/datasets/{DATASET}").json())
         _written_again(directory)
@@ -403,7 +402,7 @@ def test_a_steady_read_at_the_versions_a_page_opened_at_asks_the_lakehouse_only_
     it, and the version it checked out of that open before is not asked of the catalog again (DescribeTableVersion)."""
     properties = {"root": str(tmp_path)}
     directory = lance_namespace.connect("dir", properties)
-    seed_dataset(directory, lancedb.connect_namespace("dir", properties), NAMESPACE, pages_dataset())
+    seed_dataset(directory, NAMESPACE, pages_dataset())
     with stand_in_lakehouse(tmp_path) as lakehouse, TestClient(create_viewer_app(ViewerSettings.model_validate(lakehouse_rest(lakehouse.url)))) as viewer:
         old = _at(viewer.get(f"/api/datasets/{DATASET}").json())
         _written_again(directory)
@@ -433,7 +432,7 @@ def test_a_steady_read_at_the_versions_a_page_opened_at_asks_the_lakehouse_only_
 def test_a_table_gone_while_a_page_reads_it_at_a_version_is_refused_410_by_name(tmp_path: Path, dropped: str) -> None:
     properties = {"root": str(tmp_path)}
     client = lance_namespace.connect("dir", properties)
-    seed_dataset(client, lancedb.connect_namespace("dir", properties), NAMESPACE, pages_dataset())
+    seed_dataset(client, NAMESPACE, pages_dataset())
     with TestClient(create_viewer_app(ViewerSettings.model_validate(lakehouse_dir(tmp_path)))) as viewer:
         at = _at(viewer.get(f"/api/datasets/{DATASET}").json())
         if dropped == "letters":
@@ -454,7 +453,7 @@ def test_a_table_dropped_from_a_source_that_names_no_identity_is_refused_410_by_
     table's, not the version's."""
     properties = {"root": str(tmp_path)}
     client = lance_namespace.connect("dir", properties)
-    seed_dataset(client, lancedb.connect_namespace("dir", properties), NAMESPACE, pages_dataset())
+    seed_dataset(client, NAMESPACE, pages_dataset())
     dataset = "archive~wh$pages"
     settings = {"WORKBENCH_SOURCES": [{"kind": "namespace", "name": "archive", "impl": "dir", "properties": properties}]}
     with TestClient(create_viewer_app(ViewerSettings.model_validate(settings))) as viewer:
@@ -497,7 +496,7 @@ def test_a_table_made_again_under_its_name_is_never_read_for_the_one_a_page_open
     that held its open and by one that did not, and the check of newer versions tells the two apart."""
     properties = {"root": str(tmp_path)}
     client = lance_namespace.connect("dir", properties)
-    seed_dataset(client, lancedb.connect_namespace("dir", properties), namespace, pages_dataset())
+    seed_dataset(client, namespace, pages_dataset())
     dataset = f"archive~{'$'.join(namespace)}"
 
     def read(viewer: TestClient, door: str, facts: dict[str, Any]) -> httpx.Response:

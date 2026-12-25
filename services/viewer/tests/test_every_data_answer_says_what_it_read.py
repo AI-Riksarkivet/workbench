@@ -16,7 +16,6 @@ from typing import Any, cast
 
 import lance
 import lance_namespace
-import lancedb
 import pyarrow as pa
 import pytest
 from fastapi import FastAPI
@@ -172,7 +171,7 @@ def test_a_summary_is_bounded_whatever_its_table_is_named_and_says_how_much_it_l
 
 def test_each_door_of_a_described_dataset_names_the_tables_it_read(tmp_path: Path) -> None:
     properties = {"root": str(tmp_path)}
-    seed_dataset(lance_namespace.connect("dir", properties), lancedb.connect_namespace("dir", properties), ["wh", "pages"], pages_dataset())
+    seed_dataset(lance_namespace.connect("dir", properties), ["wh", "pages"], pages_dataset())
     dataset = lake("wh$pages")
     items, graph = {"chunks", "documents"}, {"kg_entities", "kg_chunks", "kg_mentions", "kg_relationships"}
 

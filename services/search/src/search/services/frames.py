@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
+import lance
 import pyarrow as pa
 import pyarrow.compute as pc
-from lancedb.query import MatchQuery
+from lance.query import MatchQuery
 
+from search.services.keyword import keyword_search
 from workbench.arrow_answers import compute, key_of
 from workbench.exceptions import ServiceUnavailableError
-from workbench.lancekit.nearest import VECTOR_MAX_NPROBES, VECTOR_NPROBES, VECTOR_REFINE_FACTOR
+from workbench.lancekit.nearest import vector_search
 from workbench.lancekit.predicate import eq
-from workbench.lancekit.read_summary import read_apart, scan
+from workbench.lancekit.read_summary import scan
 
 
 #: The most rows a ranking of frames answers, the best kept. A leg of an ``all`` search ranks up to 600 frames.
@@ -35,8 +37,8 @@ def _ranked_or_fallback(rank: Callable[..., pa.Table], *, scoped: bool) -> pa.Ta
     A scope may name a column the frame table lacks. The join to the row table applies it all the same.
 
     Raises:
-        ServiceUnavailableError: The unscoped ranking failed. A missing index is no such failure: lancedb then reads every
-            row (measured on 0.42.1).
+        ServiceUnavailableError: The unscoped ranking failed. A missing index is no such failure: Lance then reads every
+            row (measured on pylance 15.0.0).
     """
     if scoped:
         try:
@@ -51,7 +53,7 @@ def _ranked_or_fallback(rank: Callable[..., pa.Table], *, scoped: bool) -> pa.Ta
 
 
 def frame_search(
-    frame_tbl: Any,
+    frames: lance.LanceDataset,
     target: SearchTarget,
     vec: np.ndarray,
     *,
@@ -66,25 +68,15 @@ def frame_search(
     """
 
     def rank(*, scoped: bool) -> pa.Table:
-        qb = (
-            frame_tbl.search(vec.tolist(), vector_column_name=column)
-            .distance_type("cosine")
-            .minimum_nprobes(VECTOR_NPROBES)
-            .maximum_nprobes(VECTOR_MAX_NPROBES)
-            .refine_factor(VECTOR_REFINE_FACTOR)
-            .select([*target.key_fields, "_distance"])
-            .limit(n)
-        )
-        if scoped and scope_where:
-            qb = qb.where(scope_where, prefilter=True)
-        return read_apart("search", frame_tbl, qb.to_arrow)
+        scope = scope_where if scoped else None
+        return vector_search(frames, vec, column, payload_columns=target.key_fields, n=n, where=scope)
 
     ranked = _ranked_or_fallback(rank, scoped=bool(scope_where))
     return frames_to_row_hits(target, ranked, where)
 
 
 def frame_fts_search(
-    frame_tbl: Any,
+    frames: lance.LanceDataset,
     target: SearchTarget,
     query: str,
     *,
@@ -101,10 +93,8 @@ def frame_fts_search(
         return pa.table({})
 
     def rank(*, scoped: bool) -> pa.Table:
-        qb = frame_tbl.search(MatchQuery(query, column), query_type="fts").select([*target.key_fields, "_score"]).limit(n)
-        if scoped and scope_where:
-            qb = qb.where(scope_where, prefilter=True)
-        return read_apart("search", frame_tbl, qb.to_arrow)
+        scope = scope_where if scoped else None
+        return keyword_search(frames, MatchQuery(query, column), payload_columns=target.key_fields, n=n, where=scope)
 
     ranked = _ranked_or_fallback(rank, scoped=bool(scope_where))
     return frames_to_row_hits(target, ranked, where)

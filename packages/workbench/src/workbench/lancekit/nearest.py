@@ -63,7 +63,7 @@ def compared_by(vector: object, holder: str, column: str, *, metric: str = "cosi
 
 
 def vector_search(
-    table: Any,
+    table: lance.LanceDataset,
     vec: Iterable[float] | None,
     column: str,
     *,
@@ -71,16 +71,16 @@ def vector_search(
     n: int,
     where: str | None,
     prefilter: bool = True,
-    metric: str = "cosine",
+    metric: str | None = "cosine",
     scan: Mapping[str, Any] | None = None,
 ) -> pa.Table:
     """The ``n`` rows of ``table`` nearest ``vec`` in ``column`` by ``metric``, each with ``payload_columns`` and its
-    ``_distance``, as the Arrow Lance answers. ``table`` is a lancedb table, or a Lance dataset for a service that holds
-    no lancedb session, read with the scanner's own ``scan`` options.
+    ``_distance``, as the Arrow Lance answers. ``scan`` is the scanner's own further options.
 
     An index ranks by the metric it was built with alone: asked for another, Lance logs it and reads every vector instead
     (measured on pylance 15.0.0), so a caller with no other leg to agree with asks by the index's own
-    (`workbench.lancekit.introspect.IndexInfo.metric`).
+    (`workbench.lancekit.introspect.IndexInfo.metric`). With no ``metric`` Lance ranks by the index's own, or by L2 where the
+    column has none.
 
     Returns a table with no rows (and no columns) when there is no vector or the column does not exist (a stale
     descriptor, or a leg the pipeline hasn't built), so fusion modes degrade to the other rankings instead of erroring; a
@@ -89,37 +89,22 @@ def vector_search(
     """
     if vec is None or column not in table.schema.names:
         return pa.table({})
-    if isinstance(table, lance.LanceDataset):
-        return read_summary.scan(
-            table,
-            columns=[*payload_columns, "_distance"],
-            nearest={
-                "column": column,
-                "q": np.asarray(list(vec), dtype=np.float32),
-                "k": n,
-                "metric": metric,
-                "minimum_nprobes": VECTOR_NPROBES,
-                "maximum_nprobes": VECTOR_MAX_NPROBES or None,
-                "refine_factor": VECTOR_REFINE_FACTOR,
-            },
-            filter=where or None,
-            prefilter=prefilter,
-            **(scan or {}),
-        )
-    qb = (
-        table.search([float(x) for x in vec], vector_column_name=column)
-        .distance_type(metric)
-        .minimum_nprobes(VECTOR_NPROBES)
-        .maximum_nprobes(VECTOR_MAX_NPROBES)
-        .refine_factor(VECTOR_REFINE_FACTOR)
-        .select([*payload_columns, "_distance"])
-        .limit(n)
+    query = {
+        "column": column,
+        "q": np.asarray(list(vec), dtype=np.float32),
+        "k": n,
+        "minimum_nprobes": VECTOR_NPROBES,
+        "maximum_nprobes": VECTOR_MAX_NPROBES or None,
+        "refine_factor": VECTOR_REFINE_FACTOR,
+    }
+    return read_summary.scan(
+        table,
+        columns=[*payload_columns, "_distance"],
+        nearest=query if metric is None else query | {"metric": metric},
+        filter=where or None,
+        prefilter=prefilter,
+        **(scan or {}),
     )
-    if where:
-        qb = qb.where(where, prefilter=prefilter)
-    # A lancedb query tells nobody what it read (`workbench.lancekit.read_summary`).
-    read_summary.columns_read(payload_columns)
-    return read_summary.read_apart("search", table, qb.to_arrow)
 
 
 def similarity_binding(declared: Declared, tables: Mapping[str, TableInfo]) -> EmbeddingBinding | None:

@@ -113,9 +113,9 @@ class Stack(BaseModel):
         return scale_stack.stack_environment(self.catalog, self.sources)
 
 
-def _commit() -> str:
+def _commit(checkout: Path = ROOT) -> str:
     def git(*args: str) -> str:
-        return subprocess.run(["git", "-C", str(ROOT), *args], check=True, capture_output=True, text=True).stdout.strip()  # noqa: S603, S607
+        return subprocess.run(["git", "-C", str(checkout), *args], check=True, capture_output=True, text=True).stdout.strip()  # noqa: S603, S607
 
     dirty = git("status", "--porcelain", "--", "packages", "services", "frontend", "scripts", "pyproject.toml", "uv.lock") != ""
     return git("rev-parse", "--short=8", "HEAD") + ("-dirty" if dirty else "")
@@ -398,7 +398,6 @@ def _record(stack: Stack, case: str, dataset: str, what: str, max_load: float, t
         "machine": {"node": platform.node(), "cpus": os.cpu_count(), "kernel": platform.release(), "python": platform.python_version()},
         "allocator": ALLOCATOR,
         "pylance": version("pylance"),
-        "lancedb": version("lancedb"),
         "load_before": before,
         "load_after": _load(),
         "store": stack.store_reading(),

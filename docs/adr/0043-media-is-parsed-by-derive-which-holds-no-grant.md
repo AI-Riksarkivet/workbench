@@ -77,8 +77,8 @@ carried that binary, so the door answered 503 in every deployment, and no client
 - **The demo's seeder and loader move to an image of their own** (`.docker/demo.dockerfile`, `demo.image`). They encode
   the demo films with PyAV and write Lance tables. The media image must carry no parser. `derive`'s image is for
   `derive`'s serving and its decodes, and a tool that writes tables does not belong in it, though it installs pylance
-  and lancedb (see Consequences). The demo image syncs `search` and `derive`
-  (Pillow and lancedb from the first, PyAV from the second) and runs the seeder once at build, offline, as before. The
+  (see Consequences). The demo image syncs `search` and `derive`
+  (Pillow from the first, PyAV from the second) and runs the seeder once at build, offline, as before. The
   development issuer mirror stays in the media image.
 
 ## Consequences
@@ -87,8 +87,8 @@ carried that binary, so the door answered 503 in every deployment, and no client
   viewer's media door, the key set and DNS. That process can read the one cell it was handed for 180 s.
 - A waveform costs one extra hop on the cluster network, and the cell's bytes cross it twice (the viewer's media door
   to `derive`). A waveform is decoded once per document version and kept, so this is paid once.
-- `derive`'s image still installs `pylance` and `lancedb`, through the `workbench` library's dependencies. It never
-  imports them (the import contract holds that), but they are on its disk.
+- `derive`'s image still installs `pylance`, through the `workbench` library's dependencies. It never
+  imports it (the import contract holds that), but it is on its disk.
 - `derive` exports no telemetry: the platform's OTLP gateway asks each exporter for a projected token, and `derive`
   holds none. Its logs go to stdout, where the platform's log shipper reads them.
 - Two more images are built and pinned per commit (`workbench-derive`, `workbench-demo`).

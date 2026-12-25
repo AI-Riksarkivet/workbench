@@ -135,7 +135,7 @@ class CatalogPublisher:
     ) -> None:
         self._source = source
         #: The session its read-back opens on: one of the annotator's own the pod's memory budget counts
-        #: (`AnnotatorSettings.own_session_count`).
+        #: (`AnnotatorSettings.reserved_memory`).
         self._session = session
         self._base_url = base_url
         self._delimiter = delimiter

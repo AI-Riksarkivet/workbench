@@ -133,12 +133,8 @@ def atlas_status(caller: CallerDep, state: StateDep, space: SpaceParam = None, d
     declared = handle.declared
     requested = _space(declared, space)
     asked("whether each map is built")
-    datasets: dict[str, lance.LanceDataset] = {}
-    built: dict[str, bool] = {}
-    for s in declared.atlas:
-        if s.table not in datasets:
-            datasets[s.table] = table_dataset(handle, s.table)
-        built[s.name] = _built(datasets[s.table], s)
+    datasets = handle.datasets(s.table for s in declared.atlas)
+    built = {s.name: _built(datasets[s.table], s) for s in declared.atlas}
     return AtlasStatusResponse(projected=built[requested.name], space=requested.name, spaces=built)
 
 

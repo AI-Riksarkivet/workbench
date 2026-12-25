@@ -18,17 +18,21 @@ name every table it opens (`workbench.lancekit.registry.PinnedHandle`).
 from __future__ import annotations
 
 from http import HTTPStatus
-from typing import Annotated, Final
+from typing import TYPE_CHECKING, Annotated, Final
 
 import lance
 from fastapi import Query
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from workbench.exceptions import DomainError, UnprocessableError
-from workbench.lancekit.catalog import bounded
+from workbench.lancekit.catalog import answer_of, begun, bounded
 from workbench.lancekit.introspect import VERSION_WRITTEN, TableAt
 from workbench.lancekit.unreadable import naming_unreadable
 from workbench.source_names import check_segments
+
+
+if TYPE_CHECKING:
+    from concurrent.futures import Future
 
 
 #: The most tables one read may name: a dataset's tables are a handful (the demo's page corpus has eight).
@@ -133,11 +137,15 @@ def checkout(ds: lance.LanceDataset, table: str, at: TableAt) -> lance.LanceData
             its version of that number, if it has one, is another table's.
         TableUnreadableError: The version is the table's newest, and Lance cannot read it.
     """
-    if TableAt.of(ds) == at:
-        return ds
+    return ds if TableAt.of(ds) == at else checked_out(ds, table, at, begun(lambda: ds.checkout_version(at.version)))
+
+
+def checked_out(ds: lance.LanceDataset, table: str, at: TableAt, asked: Future[lance.LanceDataset]) -> lance.LanceDataset:
+    """What ``asked``, the checkout of ``ds`` at ``at`` under way (:func:`workbench.lancekit.catalog.begun`), answers, refused as
+    :func:`checkout` refuses it."""
     with naming_unreadable(table):
         try:
-            opened = bounded(lambda: ds.checkout_version(at.version))
+            opened = answer_of(asked)
         except (OSError, ValueError) as exc:
             if (why := version_failure(ds, table, at.version)) is not None:
                 raise why from exc

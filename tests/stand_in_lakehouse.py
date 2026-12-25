@@ -233,6 +233,8 @@ class StandInLakehouse:
         self.held_paths: re.Pattern[str] | None = None
         #: While set, every DescribeTable waits for it to be set before it is answered, as a held listing does.
         self.hold_describes: threading.Event | None = None
+        #: While set, every call waits for it to be set before it is answered, as a held listing does.
+        self.hold_calls: threading.Event | None = None
         #: How many of the next DescribeTables are answered 503, as by a catalog away for a moment.
         self.describes_unavailable = 0
         #: How many of the next listings of a namespace's tables answer that the catalog is not answering.
@@ -299,6 +301,8 @@ class StandInLakehouse:
                 await lakehouse._held(hold)
             if (describes := lakehouse.hold_describes) is not None and DESCRIBE.fullmatch(path):
                 await lakehouse._held(describes)
+            if (calls := lakehouse.hold_calls) is not None:
+                await lakehouse._held(calls)
             if lakehouse.describes_unavailable > 0 and DESCRIBE.fullmatch(path):
                 lakehouse.describes_unavailable -= 1
                 return JSONResponse({"error": "the catalog is not answering", "code": 17}, status_code=503)

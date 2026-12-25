@@ -65,9 +65,10 @@ and the issuer. The CSP is `connect-src 'self'`, `media-src 'self'`, `img-src 's
    | **(c) local** (`tables`, a `dir` namespace, or rask's `dir` stand-in) | `lance_namespace.connect("dir", {root, manifest_enabled: false, dir_listing_enabled: true})`, confined to one table where the source is a single `.lance` | none | none (the filesystem; ADR 0037 says who is trusted) |
 
 3. **The open.** `DatasetRegistry.get` (`pkg/lancekit/registry.py`) → `lance.dataset(namespace_client=client,
-   table_id=[…], session=…)`, then `require_bases_declared` (`pkg/sources.py`). Search opens through lancedb on the same
-   client. An open is reused until 60 s before its vended credential expires, or 300 s where none expires, per caller
-   principal, never per token; each reuse is moved to the table's latest version and checked to be the same table (§6).
+   table_id=[…], session=…)`, then `require_bases_declared` (`pkg/sources.py`). Every open of a source is
+   made on its one session, whoever's it is, on a namespace client whose id is its own (§6, "What people share"). An open
+   is reused until 60 s before its vended credential expires, or 300 s where none expires, per caller
+   principal, never per token; once a request it is moved to the table's latest version and checked to be the same table (§6).
 4. **Lance → the store.** Lance's own Rust I/O reads manifests, fragments and blob ranges on the vended or declared
    options; the result reaches Python as a `pa.Table`. No raw S3 client exists in the viewer or search.
 
@@ -428,8 +429,8 @@ wrote them.
 ## 6. One module opens tables, and an answer is keyed by its tables' versions (WB-157)
 
 **One module opens tables.** The viewer and search reach a table only through `pkg/lancekit/registry.py`
-(`DatasetHandle.dataset`, `open_table`, `open_once`, `open_at`), and a source only through `pkg/sources.py`. Ruff's
-banned-api (TID251) refuses `lance_namespace.connect`, `lancedb.connect`, `lancedb.connect_namespace`,
+(`DatasetHandle.dataset`, `open_once`, `open_at`), and a source only through `pkg/sources.py`. Ruff's
+banned-api (TID251) refuses `lance_namespace.connect`,
 `workbench.sources.connect_as` and `connect_source` anywhere else (`pyproject.toml`, restated in
 `services/viewer/pyproject.toml`). `lance.dataset` itself is not banned, because `from lance.dataset import
 ColumnOrdering` would trip a ban on the module path; no viewer or search file calls it. The annotator is out of
@@ -532,7 +533,7 @@ found to hold when it was opened) gets no key and is kept nowhere.
 
 What the open proves on a reuse is bounded, and the bound is stated rather than closed. A lakehouse decides a
 person's read at the vend (DescribeTable with a vend, on the person's token). An open is reused, per caller, until 60 s
-before that vend expires. Each reuse asks only a DescribeTable without a vend and, under managed versioning, a
+before that vend expires. Each request that reuses it asks only a DescribeTable without a vend and, under managed versioning, a
 ListTableVersions: rask authorizes both as a metadata read (`can_get_metadata`: `describe` and `list`
 are in rask's `services/catalog/src/catalog/api/read_actions.py:23`, ruled in `api/authz/rungs.py:432-458`), not as a data read. So a reader whose data grant is revoked
 is still served, from their own open and from what is kept, until their vend's renewal point (at most the vend's life
@@ -562,6 +563,33 @@ is the one that fits the tables as they were (what a held dataset says of itself
 dataset's as it is now: what it names that a table lacked then is listed (`lacks`), and a view that needs it says
 which column of which version is missing.
 
+**What people share, and what they never do** (ADR 0051). A process holds one Lance session a source, whose index and
+metadata caches everyone who reads the source shares: an index read for one person's search is not read again for the
+next. A person's authority is never shared. Each opens every table as themselves, on their own token and vended key, and
+two things hold them apart on one session:
+
+- Lance keeps a table's store client in the session, by the id its namespace client gives (`namespace_id()`) and the
+  table, and signs with it, and renews its key through it. So each open is made on a client of a random id of its own
+  (`catalog.OpeningNamespace`), never the person's: two opens of one person, one of an expired token, are two clients
+  (measured on pylance 15.0.0: under one id the second read on the first's client, and asked the first's dead token for a
+  new key). An id is let go with the open it was made for: 1,500 opens left 0.3 to 0.5 MiB.
+- An open asks the catalog for its credential by name (`vend_credentials=true`). Someone who may see a table and not read
+  it is answered its description with no credential where none is asked for by name, and a read of that
+  fails with nothing having said that they may not make it (404 or 500 on the suite's stand-in); asked by name, the
+  catalog refuses them.
+
+A request then asks of each table it reads, once, whether it is still the table that was opened, whether the person may
+read it and what its latest version is (`workbench.lancekit.one_read`), all its tables at once. The doors, the
+dependencies and the answer store ask it freely and are given the first answer, so every part of an answer is of one
+version. A refusal and a failure are not kept: whoever asks after one asks again. So a first read of a dataset asks three
+questions in a row whatever its tables, what it holds, a DescribeTable with a vend a table, and a ListTableVersions a
+table; and a later read one, the last two at once. A read that names a version older than a table's latest asks for it in
+one more (DescribeTableVersion) the first time, and once a minute the listing is asked first (below).
+
+What sharing leaves together: an index loaded for one person is waited for by whoever needs it meanwhile, and the wait is
+as long as the first person's store takes (measured with a store that waits 3 s a request: 23.8 s), where each would else
+load it for themselves. A failure of theirs is theirs alone: whoever waited loads it on their own key.
+
 **What the latest version costs and means.** A dataset's latest version is found by listing `_versions/`
 (`lance_docs/lance/format/table/transaction.md:24-31`, V2 naming, latest by lexicographic order;
 `lance_docs/lance/format/table/layout.md:226-240`, with the optional `latest_version_hint.json`). A reuse moves a copy
@@ -576,9 +604,8 @@ answers each table of the dataset at its latest version and that version's commi
 (`DatasetHandle.latest_versions`), asked as the caller of the handle the caller holds already
 (`DatasetRegistry.held`: their admission, and on a lakehouse their own token): each table is asked as a reuse asks it
 (`latest_of` above), on the caller's own open, and nothing of the answer is kept for anyone (`Cache-Control:
-no-store`). A check is no read: it opens nothing, does not count as the caller's use of their sessions (whose idleness
-lets them go, `SESSION_IDLE_S`) and does not move the handle in the registry's order, so a caller who only polls lets
-their sessions go, and the door then answers no tables and `held: false` until a read opens the dataset again
+no-store`). A check is no read: it opens nothing and does not count as the caller's use of the dataset, whose idleness lets
+it go (`HANDLE_IDLE_S`, 5 minutes), so a caller who only polls lets it go, and the door then answers no tables and `held: false` until a read opens the dataset again
 (`held` is each replica's own: a check another replica answers may be `held: false` too). The app leaves a timed
 check answered so and reads nothing; on the reader's return to the page, their own act, it reads the dataset's facts
 once instead (which opens it again on whichever replica answers, the page not moved by it) and compares their versions,
@@ -588,8 +615,8 @@ one that waits past `VERSIONS_WAIT_S` is a 503 with Retry-After); it asks no fur
 `registry.VERSIONS_DEADLINE_S` (10 s, on the handle's clock) has passed, and names each table it did not answer in
 `unchecked`, with why (not asked before the deadline, gone from the catalog, not readable right now, or one Lance cannot
 read): one table that cannot be
-read fails neither the others nor the facts. A check asks the tables `registry.VERSIONS_FAN_OUT` (4) at once, each on
-the caller's own open and context, on threads of its own as many as the catalog-call threads (`_VERSION_ASKS`; an ask
+read fails neither the others nor the facts. A check asks the tables `one_read.TABLES_AT_ONCE` (8) at once, each on
+the caller's own open and context, on threads as many as the catalog-call threads (an ask
 holds its thread only while its calls, each bounded by `CALL_TIMEOUT_S`, are waited for, so a catalog that never
 answers holds none for good); an ask that starts once the deadline has passed asks nothing and names its table as not
 asked, and every ask has ended before the check answers or fails. A table the check finds changed has its facts read
@@ -625,23 +652,22 @@ ListTableVersions under managed versioning. Against the suite's stand-in lakehou
 `rask` source of seven tables, on the loopback, 20 asks each, measured 2026-12-21 with no delay and with 60 ms added to
 every catalog call, about what one took on the development estate): the versions door made 14 catalog calls and
 answered in 97 ms (no delay) and 985 ms (60 ms) asking one table at a time, and in 70 ms and 336 ms asking four at a time
-(medians; 14 calls still, each ask's two calls one after the other, so two rounds of two). A facts read at the versions
+(medians; 14 calls still, each ask's two calls then one after the other, so two rounds of two). A facts read at the versions
 the caller's open holds made no catalog call and answered in 2 to 3 ms either way; one asking for the latest
 (`?latest=true`) costs what the check costs, 343 ms at 60 ms a call where each of a page's facts reads had cost 1,000 ms
 before. A Refresh of the seven tables at 60 ms a call, all seven written since: 1,178 ms and 28 calls when each
 changed table was opened a second time for its facts, under the handle's lock, one after another; 368 ms and 14 calls
-with its facts read from the open the check moved (none changed: 341 ms; one: 356 ms; medians of 10). So two catalog
-calls a table per check, the tables of one check asked four at once, and none on a page's open. Where the check finds a
+with its facts read from the open the check moved (none changed: 341 ms; one: 356 ms; medians of 10). So two catalog calls a table per check, now made at once and for eight tables at once, and none on a page's open. Where the check finds a
 table with other columns, or another stamp, than the description was judged by, the dataset is opened again as a first open
 does it and its description judged by them (`DatasetHandle.outgrown`): a Refresh says of a description what is true of the
 tables it lands on, one that fits no more as one put right. Rows written alone open nothing again, and a read that names
 its versions keeps the description judged by those.
 
-A dataset's first open by a caller opens its tables the same way, four at once on the same threads (`_opened_tables`):
+A dataset's first open by a caller opens its tables the same way, eight at once on the same threads (`_opened_tables`):
 each is a DescribeTable with its vend, the manifest's read and, under managed versioning, a ListTableVersions. Opened one
 after another, a seven-table lakehouse dataset took 2.3 to 5.0 s on the development estate whenever a service held no open
 of it (2026-12-22, helm revision 103: the facts, the schema and the annotator's standing alike), which with a page's
-other reads could pass the app's 8 s.
+other reads could pass the app's 8 s. Its first reads read from the opens made then.
 The app asks the versions door five seconds after the page opens, then every two minutes while the page is visible and
 on the reader's return to it (`#lib/dock/newer-versions.svelte.ts`, which says why five and two), and compares them with the versions of the facts the page
 opened at.
@@ -692,15 +718,14 @@ are, and the audit trail a query made so as one query. Where the second meets a 
 Counted on the suite's stand-in lakehouse, for a dataset of two tables a reader holds open: a Refresh costs 4 catalog
 calls after a write of rows, two a table, and 9 after a column was renamed, those 4 and a whole open's 5 (a ListTables,
 and a DescribeTable with its vend and a ListTableVersions a table), the descriptor read that follows it none, and four
-readers asking together 9 between them. The first read of each table after a whole open opens it again, as after a first
-one.
+readers asking together 9 between them.
 
 **A table Lance cannot read costs itself alone.** Where a newer Lance wrote a table's newest version with a feature or a
 file format this one does not know (`lance_docs/lance/format/table/versioning.md` § Feature Flags), or its manifest is
 cut short or written over, every open of it fails alike until somebody changes it, which is another thing than a store
 that does not answer for a moment. pylance raises both as a builtin of one string, with no code and no cause, and its
 type tells the call that failed and not the fault, so they are told apart by the kind Lance prints first
-(`workbench.lancekit.unreadable`, which holds what was measured on pylance 15.0.0 and lancedb 0.42.1). The dataset is
+(`workbench.lancekit.unreadable`, which holds what was measured on pylance 15.0.0). The dataset is
 then held without the table, as it is without one its reader is refused or one outside its source: the facts, the schema
 and the datasets list name it with what may be asked for (the workbench upgraded, the file restored, the table made
 again), its own rows and history are refused with that (409 `table-unreadable`), and the dataset's description is used
@@ -711,9 +736,7 @@ it by the read that finds it; a check only names it. A table that could not be r
 until it can be, and the dataset is not held.
 
 The versions before one Lance cannot read are read as ever: a read that names one has that version itself opened
-(`DatasetHandle._held`), whose manifest alone is read, so a page opened before goes on. Search is the exception: lancedb
-opens a table's newest version first and moves from there (measured on lancedb 0.42.1), so a search at an older version
-is answered while an open of it is held or its answer kept, and is refused with the reason after.
+(`DatasetHandle._ask_at`), whose manifest alone is read, so a page opened before goes on, its searches included.
 
 **A dataset's schema is the facts its open holds** (WB-220). `GET /api/datasets/{id}/schema` (`viewer.services.schema`)
 answers, per table, its version and commit time, its rows, fragments and deleted rows, its fields (Arrow type,
@@ -790,12 +813,12 @@ private, no-store` (`workbench.middleware.ProblemNoStoreMiddleware`), so a brows
 
 How a version is read: `checkout_version` on the caller's held open (`registry.PinnedHandle`, made per request over the
 caller's `DatasetHandle`). The open checked out from is first known to be of the table as it is now
-(`DatasetHandle._held`): a lakehouse's by its uuid; any other source's moved to its latest, since an open held of a table
+(`DatasetHandle._ask_at`): a lakehouse's by its uuid; any other source's moved to its latest, since an open held of a table
 made again in its place goes on answering the old manifest and pages from its caches (measured on pylance 15.0.0). A
 version checked out of it is kept, with the table's facts and stamp at that version, per (table, version, commit time),
 at most 64 (`_checkouts` and `_reads_at`), and served while the held open is of the commit it came from (one met beside another is
 dropped then), so a steady read at a version of a lakehouse's table asks the catalog only to prove the open it holds, one DescribeTable a table,
-as a read at the latest does, and never its version's `DescribeTableVersion` again (held by a test counting the stand-in
+and never its version's `DescribeTableVersion` again (held by a test counting the stand-in
 lakehouse's requests: one, where a checkout per read is two); the first read of a version costs its checkout, on a lakehouse a
 `DescribeTableVersion`, for each table whose version differs from the held open's, read when the read is pinned rather
 than when a door opens the table. A table's indexes are those its
@@ -805,8 +828,7 @@ version uses the index that version had. On a lakehouse the version is opened th
 declares): a removed version is pylance's `ValueError "Not found: …/_versions/<n>.manifest"`, measured on pylance 15.0.0
 against the suite's stand-in lakehouse. The storage bases are checked at the version read
 (`sources.require_bases_declared`), the source gate holds as for any read, and a blob is opened from the row read at
-that version through `blob_reads.open_blob`. A lancedb open (search, the graph) at a version is kept beside the lance
-one with its version, so a read at the version held reuses it. The answers kept (§6) are keyed by the tables a read
+that version through `blob_reads.open_blob`. The answers kept (§6) are keyed by the tables a read
 opened at their versions (`answers.keyed_reads`), so an answer read at one version is never served for another. A send
 to a project records the version the descriptor of the page names for the row's table, so the item records the version
 the person saw.
@@ -820,8 +842,7 @@ see a version up to one commit behind (`lance_docs/lance/format/table/transactio
 from DescribeTable and keeps the namespace on the dataset (`.venv/lib/python3.13/site-packages/lance/__init__.py:281-334`),
 and measured on pylance 15.0.0, with a namespace answering `managed_versioning=true`, the open asks
 `ListTableVersions` once, `checkout_version` asks nothing, and `checkout_latest()` (and `latest_version`) asks
-`ListTableVersions` and finds a version committed behind the namespace's back. So `registry.latest_of` is the
-namespace's latest on rask, at one ListTableVersions per reuse, on the caller's token.
+`ListTableVersions` and finds a version committed behind the namespace's back. So `registry.latest_of` is the namespace's latest on rask, at one ListTableVersions a request, on the caller's token.
 
 **A table made again is told by identity, not by version.** In the namespace a table is named by its identifier
 (`lance_docs/ns_catalog/namespace/object-relationship.md:49-66`), and the directory catalog places it at `<name>.lance`
@@ -831,7 +852,7 @@ DescribeTableResponse (`lance_docs/ns_catalog/spec.yaml:2845-2930`) answers `loc
 (`:2873-2877`), `storage_options` (`:2883-2892`) and `properties` (`:2908-2918`), and has no uuid. rask names one in
 the property `rask.uuid`.
 
-- For a rask source, each reuse asks DescribeTable with `vend_credentials=False` (no store credential is minted) and
+- For a rask source, each request that reuses an open asks DescribeTable with `vend_credentials=False` (no store credential is minted) and
   forgets the open when the uuid differs. A dropped table answers 404.
 - For any source, the commit time of the version is part of the key, and the open is forgotten when the location reads
   as absent.
@@ -1301,7 +1322,7 @@ that served the one before it. Read 2026-12-09 from the code at `9f6285fd`. What
 
 What each pod keeps for itself, and what a second replica changes:
 
-- **The answer store** (`pkg/lancekit/answers.py`, §6) and **the Lance sessions** (`pkg/lancekit/sessions.py`) are per
+- **The answer store** (`pkg/lancekit/answers.py`, §6) and **the Lance sessions** (`pkg/lancekit/registry.py`, one a source) are per
   pod, each in the pod's one memory budget. An answer one replica built is built again by the other when a request lands
   there: two replicas build each answer up to twice and halve the hit rate of a reader whose requests alternate. Accepted
   (the owner, #89) until a shared cache (foyer) arrives with the read path's next step. Correctness is unchanged: every
@@ -1376,8 +1397,7 @@ what it alone knows: `asked`, and `cut` where its bound struck.
 The session's counter is not used, since it counts every request on the session; `analyze_plan` runs the scan a second
 time (0.93 ms beside a page's 0.68). So the bytes are said only where every read of the request was a scan that loaded no
 index, and otherwise the member is left out: an answer over a random read (the atlas's sample, a derived view, the
-knowledge graph's build, a sort judged for the first time on a sample of its column), a blob, a lancedb query (every
-search but a filter's) or an index loaded. The last row but one is the one inexactness: a data file under one block
+knowledge graph's build, a sort judged for the first time on a sample of its column), a blob or an index loaded. The last row but one is the one inexactness: a data file under one block
 (4 KiB on a disk; 64 KiB measured on an S3 endpoint) is read whole whatever part was asked of it. An open's manifest reads
 are in no count.
 

@@ -16,7 +16,6 @@ from pathlib import Path
 import httpx
 import lance
 import lance_namespace
-import lancedb
 import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
@@ -63,7 +62,7 @@ def opened(tmp_path: Path) -> Open:
             sampling = {"embeddings": {"table": "embeddings", "column": "embedding", "model": "m"}}
             description = Declared.model_validate({**corpus.declared.model_dump(), "sampling": sampling})
         written = corpus.model_copy(update={"tables": tables, "declared": description})
-        seed_dataset(client, lancedb.connect_namespace("dir", properties), NAMESPACE, written)
+        seed_dataset(client, NAMESPACE, written)
         if metric is not None:
             chunks = lance.dataset(namespace_client=client, table_id=[*NAMESPACE, "chunks"])
             chunks.create_index("embedding", "IVF_FLAT", num_partitions=1, metric=metric)

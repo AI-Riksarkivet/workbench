@@ -665,7 +665,7 @@ def kept_graph(answers: Answers, handle: DatasetHandle, slots: BuildSlots) -> Da
         ServiceUnavailableError: The pod keeps no answers, so it would build the graph for every door.
     """
     binding = handle.declared.graph
-    if binding is None or not all(handle.has_table(name) for name in binding.tables()):
+    if binding is None or handle.missing(binding.tables()):
         return None
     if answers.max_bytes == 0:
         raise ServiceUnavailableError(

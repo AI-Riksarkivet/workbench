@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any
 
 import lance_namespace
-import lancedb
 import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
@@ -38,7 +37,7 @@ DOC = DOCUMENTS[0]["doc_id"]
 def client(tmp_path_factory: pytest.TempPathFactory) -> Iterator[TestClient]:
     root = tmp_path_factory.mktemp("catalog")
     properties = {"root": str(root)}
-    seed_dataset(lance_namespace.connect("dir", properties), lancedb.connect_namespace("dir", properties), ["wh", "pages"], pages_dataset())
+    seed_dataset(lance_namespace.connect("dir", properties), ["wh", "pages"], pages_dataset())
     with TestClient(create_viewer_app(ViewerSettings.model_validate(lakehouse_dir(root)))) as viewer:
         yield viewer
 

@@ -5,6 +5,8 @@ A handle learns that a table of its dataset has other columns, another stated ke
 caller's handle is the dataset opened again, so the same read made from its start answers by what stands. It is the read
 alone that runs again, below the request's dependencies: a proof of the caller's token is accepted once
 (`workbench.governed.dpop`).
+
+Each such read asks its sources what it asks once (`workbench.lancekit.one_read`), whatever it reads a table for.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from typing import Any, cast
 
 from fastapi.routing import APIRoute
 
+from workbench.lancekit.one_read import one_read
 from workbench.lancekit.registry import DescribedAnewError
 
 
@@ -26,19 +29,21 @@ def once_more[**P, R](read: Callable[P, R]) -> Callable[P, R]:
 
         @functools.wraps(read)
         async def awaited(*args: P.args, **kwargs: P.kwargs) -> object:
-            try:
-                return await read(*args, **kwargs)
-            except DescribedAnewError:
-                return await read(*args, **kwargs)
+            with one_read():
+                try:
+                    return await read(*args, **kwargs)
+                except DescribedAnewError:
+                    return await read(*args, **kwargs)
 
         return cast("Callable[P, R]", awaited)
 
     @functools.wraps(read)
     def called(*args: P.args, **kwargs: P.kwargs) -> R:
-        try:
-            return read(*args, **kwargs)
-        except DescribedAnewError:
-            return read(*args, **kwargs)
+        with one_read():
+            try:
+                return read(*args, **kwargs)
+            except DescribedAnewError:
+                return read(*args, **kwargs)
 
     return called
 

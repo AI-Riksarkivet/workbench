@@ -17,6 +17,8 @@
 				"e2e/mock-*.ts",
 				"perf/playwright.config.ts",
 				"perf/gestures.ts",
+				"perf/lakehouse.ts",
+				"perf/people.ts",
 				"src/lib/**/*.pipeline.ts",
 				"perf/pick-bench.entry.ts"
 			],

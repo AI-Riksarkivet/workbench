@@ -20,8 +20,7 @@
  * before they settle into the page.
  *
  * Why two minutes: on a lakehouse each ask costs two catalog calls a table on the reader's token (a DescribeTable,
- * which proves the table at its name is the one the page opened, and a ListTableVersions; four tables asked at once, so
- * seven tables at 60 ms a call answered in about 340 ms against the suite's stand-in lakehouse,
+ * which proves the table at its name is the one the page opened, and a ListTableVersions; eight tables asked at once,
  * `docs/design/data-path.md` §6), and it is one per open page, per reader: a hundred readers on five-table datasets
  * ask the catalog 1,000 times a minute at one ask a minute, half that at two. A pipeline writes a dataset minutes apart, and a reader who comes back to the page after being
  * away is told at once, so the two minutes are only the longest a reader looking at the page waits to be told. A local

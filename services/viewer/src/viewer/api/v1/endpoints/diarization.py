@@ -53,7 +53,7 @@ def get_diarization(
     if target is None:
         return _not_built(doc)
     table = target.partition(".")[0]
-    if not handle.has_table(table):
+    if handle.missing([table]):
         return _not_built(doc)
     asked(f"turns of {doc}, by start")
     opened, key = keyed_reads(handle, [table], "diarization", doc)

@@ -1,22 +1,23 @@
 """A table handed out from a reused open reads the version its source's locations were checked at, and no other.
 
-A dataset's lancedb table is reused for up to its vend's life. A writer that registers a storage base outside the source
-(`lance_docs/lance/format/table/layout.md` § Base Path System) and appends to it after the check would be read through
-a table that follows the latest version. Driven through the real registry over a real ``dir`` catalog: a table handed out
+An open is reused for up to its vend's life, moved to the latest version at each hand-out. A writer that registers a storage
+base outside the source (`lance_docs/lance/format/table/layout.md` § Base Path System) and appends to it is refused there.
+Driven through the real registry over a real ``dir`` catalog: a table handed out
 before the plant reads, by scan and by search, only what was checked; the next hand-out is refused; rows appended
 without a plant are read by the next hand-out; and a reuse asks the catalog nothing (on rask a DescribeTable vends a
-credential), a new version one DescribeTable, and a hand-out past its vend opens again.
+credential), a new version included, and a hand-out past its vend opens again.
 """
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import lance
-import lancedb
 import pyarrow as pa
 import pytest
 from lance.namespace import DirectoryNamespace
+from lance.query import MatchQuery
 from lance_namespace import DescribeTableRequest, DescribeTableResponse
 
 from tests.media_catalog import lakehouse_dir, write_table
@@ -35,9 +36,10 @@ def _plant(uri: str, elsewhere: Path) -> None:
     lance.write_dataset(pa.table({"doc_id": ["planted"]}), uri, mode="append", target_bases=["planted"])
 
 
-def _rows(table: lancedb.table.Table) -> tuple[list[str], list[str]]:
+def _rows(table: lance.LanceDataset) -> tuple[list[str], list[str]]:
     """What a scan and a search of ``table`` read."""
-    return sorted(table.to_arrow().column("doc_id").to_pylist()), sorted(row["doc_id"] for row in table.search().limit(10).to_list())
+    found = table.to_table(columns=["doc_id"], full_text_query=MatchQuery("a b planted", "doc_id"))
+    return sorted(table.to_table().column("doc_id").to_pylist()), sorted(found.column("doc_id").to_pylist())
 
 
 @pytest.fixture
@@ -49,7 +51,7 @@ def opened(tmp_path: Path) -> tuple[registry.DatasetHandle, str]:
 
 def test_a_table_handed_out_reads_the_version_that_was_checked(opened: tuple[registry.DatasetHandle, str], tmp_path: Path) -> None:
     handle, uri = opened
-    table = handle.open_table("chunks")
+    table = handle.dataset("chunks")
 
     _plant(uri, tmp_path / "elsewhere")
 
@@ -58,19 +60,19 @@ def test_a_table_handed_out_reads_the_version_that_was_checked(opened: tuple[reg
 
 def test_a_base_planted_after_a_hand_out_is_refused_on_the_next_one(opened: tuple[registry.DatasetHandle, str], tmp_path: Path) -> None:
     handle, uri = opened
-    handle.open_table("chunks")
+    handle.dataset("chunks")
     _plant(uri, tmp_path / "elsewhere")
 
     with pytest.raises(ForbiddenError, match="does not admit table 'chunks': it registers a storage base outside the locations it declares"):
-        handle.open_table("chunks")
+        handle.dataset("chunks")
 
 
 def test_rows_appended_after_a_hand_out_are_read_by_the_next_one(opened: tuple[registry.DatasetHandle, str]) -> None:
     handle, uri = opened
-    handle.open_table("chunks")
+    handle.dataset("chunks")
     lance.write_dataset(pa.table({"doc_id": ["b"]}), uri, mode="append")
 
-    assert _rows(handle.open_table("chunks")) == (["a", "b"], ["a", "b"])
+    assert _rows(handle.dataset("chunks")) == (["a", "b"], ["a", "b"])
 
 
 @pytest.fixture
@@ -90,30 +92,29 @@ def described(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return calls
 
 
-def test_a_hand_out_asks_the_catalog_only_for_a_new_open_or_a_new_version(opened: tuple[registry.DatasetHandle, str], described: list[str]) -> None:
+def test_a_hand_out_asks_the_catalog_for_no_vend_while_its_open_is_good(opened: tuple[registry.DatasetHandle, str], described: list[str]) -> None:
     handle, uri = opened
     counts: list[int] = []
     for change in (None, None, "append"):
         if change:
             lance.write_dataset(pa.table({"doc_id": ["b"]}), uri, mode="append")
         before = len(described)
-        handle.open_table("chunks")
+        handle.dataset("chunks")
         counts.append(len(described) - before)
 
-    # The first open: lancedb's table and the Lance dataset its bases are checked on. A reuse: none. A new version: the
-    # table opened at it, checked on the dataset already held.
-    assert counts == [2, 0, 1]
+    # The dataset's own open opened the table, which every hand-out since reuses, moved to a new version where there is one.
+    assert counts == [0, 0, 0]
 
 
-def test_a_hand_out_past_its_vend_opens_again(opened: tuple[registry.DatasetHandle, str], described: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_hand_out_past_its_vend_opens_again(opened: tuple[registry.DatasetHandle, str], described: list[str]) -> None:
     handle, _uri = opened
-    monkeypatch.setattr(registry, "UNEXPIRING_OPEN_TTL_S", -1.0)
-    handle.open_table("chunks")
+    handle.dataset("chunks")
+    handle.clock = lambda: time.monotonic() + registry.UNEXPIRING_OPEN_TTL_S
     before = len(described)
 
-    handle.open_table("chunks")
+    handle.dataset("chunks")
 
-    assert len(described) - before == 2
+    assert len(described) - before == 1
 
 
 def test_a_read_at_a_named_version_is_held_to_the_sources_locations_at_that_version(opened: tuple[registry.DatasetHandle, str], tmp_path: Path) -> None:

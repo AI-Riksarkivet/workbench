@@ -58,7 +58,7 @@ def get_topics(caller: CallerDep, state: StateDep, dataset: DatasetParam = None,
         return _NOT_BUILT
     table, _, column = target.partition(".")
     asked("the whole topic tree")
-    if not handle.has_table(table):
+    if handle.missing([table]):
         return _NOT_BUILT
     ds, column = handle.dataset(table), column or _DEFAULT_HIERARCHY_COLUMN
     capability_tables.require_columns(table, int(ds.version), ds.schema.names, (_LAYERS, _N_CHUNKS, column))

@@ -16,7 +16,6 @@ from pathlib import Path
 
 import lance
 import lance_namespace
-import lancedb
 import pyarrow as pa
 from lance.query import PhraseQuery
 from lance_namespace import DropNamespaceRequest, DropTableRequest
@@ -236,7 +235,7 @@ def test_recordings_an_earlier_seeder_wrote_in_tones_gain_their_speech_in_place(
     root = {"root": str(volume / "lakehouse")}
     lakehouse = lance_namespace.connect("dir", root)
     tones = recordings_dataset([toned(one) for one in spoken_recordings()])
-    seed_dataset(lakehouse, lancedb.connect_namespace("dir", root), ["demo", "recordings"], tones)
+    seed_dataset(lakehouse, ["demo", "recordings"], tones)
     (volume / ".seeded.d" / "lakehouse-recordings-v2").unlink()
 
     def opened(table: str, version: int | None = None) -> lance.LanceDataset:

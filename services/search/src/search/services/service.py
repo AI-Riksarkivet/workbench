@@ -13,8 +13,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import numpy as np
 import pyarrow as pa
-from lancedb.query import LanceQueryBuilder, MatchQuery, PhraseQuery
-from lancedb.rerankers import LinearCombinationReranker, RRFReranker
+from lance.query import MatchQuery, PhraseQuery
 from pydantic import BaseModel, ConfigDict
 
 from search.services.encoders.base import Deadline
@@ -24,14 +23,15 @@ from search.services.filter_mistakes import mistakes_refused
 from search.services.filters import build_where_clause
 from search.services.frames import frame_fts_search, frame_search
 from search.services.fuse import reciprocal_rank_fusion
+from search.services.hybrid import fused_by_rank, fused_by_weight
+from search.services.keyword import keyword_search
 from search.services.postprocess import postprocess_hits
 from search.services.rerank import rerank_by_text
 from search.services.spec import SearchMode, SearchSpec
 from search.services.target import SearchTarget, resolve_target
 from workbench.exceptions import ServiceUnavailableError, ValidationError
-from workbench.lancekit.blobs import blobs_sized
-from workbench.lancekit.nearest import VECTOR_MAX_NPROBES, VECTOR_NPROBES, VECTOR_REFINE_FACTOR, vector_search
-from workbench.lancekit.read_summary import columns_read, read_apart, scan
+from workbench.lancekit.nearest import vector_search
+from workbench.lancekit.read_summary import scan
 
 
 if TYPE_CHECKING:
@@ -84,12 +84,6 @@ def _maybe_rerank(ctx: SearchContext, hits: pa.Table) -> pa.Table:
         raise ServiceUnavailableError("rerank service unavailable") from e
 
 
-def _lancedb(query: LanceQueryBuilder, target: SearchTarget) -> pa.Table:
-    """The hits of a lancedb query, which reports no bytes read (`workbench.lancekit.read_summary`)."""
-    columns_read(target.payload_columns)
-    return read_apart("search", target.row_tbl, query.to_arrow)
-
-
 def _fts_binding(target: SearchTarget) -> FtsBinding:
     """The full-text column a search by keyword ranks by.
 
@@ -120,7 +114,7 @@ def _vector_leg(ctx: SearchContext, binding: VectorBinding, vec: np.ndarray, *, 
     target = ctx.target
     if binding.table == target.row_table_name:
         return vector_search(
-            target.row_tbl,
+            target.row_ds,
             vec,
             binding.column,
             payload_columns=target.payload_columns,
@@ -129,7 +123,7 @@ def _vector_leg(ctx: SearchContext, binding: VectorBinding, vec: np.ndarray, *, 
             prefilter=ctx.spec.prefilter,
         )
     return frame_search(
-        target.tables[binding.table],
+        target.datasets[binding.table],
         target,
         vec,
         column=binding.column,
@@ -155,11 +149,14 @@ def _keyword_query(ctx: SearchContext, column: str) -> MatchQuery | PhraseQuery:
 
 def _keyword_leg(ctx: SearchContext, fts: FtsBinding, *, n: int) -> pa.Table:
     """The best ``n`` rows by keyword."""
-    target = ctx.target
-    qb = target.row_tbl.search(_keyword_query(ctx, fts.column)).select(["_score", *target.payload_columns]).limit(n)
-    if ctx.where:
-        qb = qb.where(ctx.where, prefilter=ctx.spec.prefilter)
-    return _lancedb(qb, target)
+    return keyword_search(
+        ctx.target.row_ds,
+        _keyword_query(ctx, fts.column),
+        payload_columns=ctx.target.payload_columns,
+        n=n,
+        where=ctx.where,
+        prefilter=ctx.spec.prefilter,
+    )
 
 
 def _search_fts(ctx: SearchContext) -> pa.Table:
@@ -189,7 +186,7 @@ def _search_vector_fts_mode(ctx: SearchContext) -> pa.Table:
     if binding is None or not binding.caption_source:
         return pa.table({})
     hits = frame_fts_search(
-        ctx.target.tables[binding.table],
+        ctx.target.datasets[binding.table],
         ctx.target,
         ctx.spec.q,
         column=binding.caption_source,
@@ -203,7 +200,7 @@ def _search_vector_fts_mode(ctx: SearchContext) -> pa.Table:
 def _row_text_binding(target: SearchTarget) -> VectorBinding | None:
     """The text space a hybrid search ranks by: ``semantic`` where the row table holds it, else the first it holds.
 
-    Both legs of Lance's hybrid query read one table, so a text space on another table cannot take part.
+    Both rankings of a hybrid search are of one table's rows, so a text space on another table cannot take part.
     """
     semantic = target.binding(SearchMode.SEMANTIC)
     if semantic is not None and semantic.table == target.row_table_name:
@@ -215,7 +212,7 @@ def _row_text_binding(target: SearchTarget) -> VectorBinding | None:
 
 
 def _search_hybrid(ctx: SearchContext) -> pa.Table:
-    """Rank rows by keyword and by vector in one Lance query, fused by the request's weight or else by rank.
+    """Rank rows by keyword and by vector, fused by the request's weight or else by rank.
 
     Raises:
         ValidationError: There is no text to search for, the row table lacks a full-text column or a text space, or its text
@@ -229,22 +226,15 @@ def _search_hybrid(ctx: SearchContext) -> pa.Table:
     binding = _row_text_binding(target)
     if binding is None:
         raise ValidationError("text embeddings are not built for this dataset")
-    fusion = LinearCombinationReranker(weight=spec.weight) if spec.weight is not None else RRFReranker()
-    # Lance refuses to choose where the table has several vector columns.
-    qb = (
-        target.row_tbl.search(query_type="hybrid", vector_column_name=binding.column)
-        .vector(ctx.text_vec.tolist())
-        .text(_keyword_query(ctx, fts.column))
-        .rerank(fusion)
-        .minimum_nprobes(VECTOR_NPROBES)
-        .maximum_nprobes(VECTOR_MAX_NPROBES)
-        .refine_factor(VECTOR_REFINE_FACTOR)
-        .select(target.payload_columns)
-        .limit(spec.n)
-    )
-    if ctx.where:
-        qb = qb.where(ctx.where, prefilter=spec.prefilter)
-    return _maybe_rerank(ctx, _lancedb(qb, target))
+    if binding.column not in target.row_ds.schema.names:
+        raise ValidationError("text embeddings are not built for this dataset")
+    query = _keyword_query(ctx, fts.column)
+    leg: dict[str, Any] = {"payload_columns": target.payload_columns, "n": spec.n, "where": ctx.where, "prefilter": spec.prefilter}
+    # By the distance the column's index was built for, since no other ranking of this space is compared with it.
+    nearest = vector_search(target.row_ds, ctx.text_vec, binding.column, metric=None, scan={"with_row_id": True}, **leg)
+    keyword = keyword_search(target.row_ds, query, with_row_id=True, **leg)
+    fused = fused_by_rank(nearest, keyword, n=spec.n) if spec.weight is None else fused_by_weight(nearest, keyword, weight=spec.weight, n=spec.n)
+    return _maybe_rerank(ctx, fused)
 
 
 def _search_all(ctx: SearchContext) -> pa.Table:
@@ -394,5 +384,4 @@ def run_search(
                     image_vec=image_vec,
                 )
             )
-    # What lancedb answered passed no scan of ours, which would have sized its blobs.
-    return postprocess_hits(blobs_sized(hits), target)
+    return postprocess_hits(hits, target)

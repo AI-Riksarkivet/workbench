@@ -18,7 +18,6 @@ from typing import Any
 
 import lance
 import lance_namespace
-import lancedb
 import numpy as np
 import pyarrow as pa
 import pytest
@@ -117,7 +116,7 @@ def viewer(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[TestClien
     root = tmp_path_factory.mktemp("answers")
     seed_archive(str(root / "archive"))
     lakehouse = {"root": str(root / "lake")}
-    seed(lance_namespace.connect("dir", lakehouse), lancedb.connect_namespace("dir", lakehouse), "demo")
+    seed(lance_namespace.connect("dir", lakehouse), "demo")
     write_table(
         root / "lake",
         ["demo", "scans", "pages"],

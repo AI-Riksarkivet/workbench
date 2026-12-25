@@ -27,7 +27,6 @@ from typing import Any
 from urllib.parse import quote, urlencode
 
 import lance_namespace
-import lancedb
 
 from scripts.seed_demo_corpus import (
     ARCHIVE_NAMESPACE,
@@ -105,9 +104,9 @@ def record(root: Path, store: Mapping[str, str], cluster: ServiceAccountIssuer) 
     seed_archive(str(root / "archive"))
     scans = seed_loose(str(root / "loose"))
     lakehouse = {"root": str(root / "lake")}
-    catalog, connection = lance_namespace.connect("dir", lakehouse), lancedb.connect_namespace("dir", lakehouse)
-    seed(catalog, connection, "demo")
-    seed_dataset(catalog, connection, ["demo", RECORDINGS], recordings_dataset([toned(one) for one in spoken_recordings()]))
+    catalog = lance_namespace.connect("dir", lakehouse)
+    seed(catalog, "demo")
+    seed_dataset(catalog, ["demo", RECORDINGS], recordings_dataset([toned(one) for one in spoken_recordings()]))
     settings = {
         **store,
         "WORKBENCH_SOURCES": [

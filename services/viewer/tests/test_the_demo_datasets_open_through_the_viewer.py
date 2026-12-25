@@ -22,7 +22,6 @@ from urllib.parse import parse_qs
 
 import httpx
 import lance_namespace
-import lancedb
 import pytest
 from fastapi.testclient import TestClient
 
@@ -51,9 +50,7 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(
     tmp_path: Path, secret_store: WorkbenchStore, cluster: ServiceAccountIssuer
 ) -> None:
     properties = {"root": str(tmp_path / "catalog")}
-    pages, recordings, films, letters = (
-        lake(d) for d in seed(lance_namespace.connect("dir", properties), lancedb.connect_namespace("dir", properties), "demo")
-    )
+    pages, recordings, films, letters = (lake(d) for d in seed(lance_namespace.connect("dir", properties), "demo"))
     with viewer_and_derive({**lakehouse_dir(properties["root"]), **secret_store.viewer(tmp_path)}, cluster, tmp_path) as pair:
         client = pair.viewer
         listed = sorted(d["id"] for source in client.get("/api/datasets").json()["sources"] for d in source["datasets"])
@@ -168,7 +165,7 @@ def test_every_question_the_query_panel_offers_of_the_demo_graph_is_answered_by_
     offered = json.loads((Path(__file__).parents[3] / "frontend/app/src/lib/query/demo-questions.json").read_text())
     properties = {"root": str(tmp_path)}
     catalog = lance_namespace.connect("dir", properties)
-    seed_dataset(catalog, lancedb.connect_namespace("dir", properties), ["demo", PAGES], pages_dataset())
+    seed_dataset(catalog, ["demo", PAGES], pages_dataset())
     add_synthetic_graph(catalog, ["demo", PAGES])
     corpus = f"/api/datasets/{lake(f'demo${PAGES}')}"
     given = {"name": {"type": "text", "value": "Arkivet"}, "word": {"type": "text", "value": "arkiv"}}

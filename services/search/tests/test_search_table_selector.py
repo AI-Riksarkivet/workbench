@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -147,8 +148,8 @@ def test_a_search_fails_where_a_table_it_reads_does_not_open(table: str, tmp_pat
         resolve_target(handle, "lines")
 
 
-def test_the_rows_a_search_reads_are_the_pinned_tables_on_the_callers_own_session(tmp_path: Path) -> None:
-    """The caller's session is told by its cache ceilings, which the pod's memory budget sets and Lance's defaults do not match."""
+def test_every_table_a_search_reads_is_on_its_sources_one_session(tmp_path: Path) -> None:
+    """The session is told by its cache ceilings, which the pod's memory budget sets and Lance's defaults do not match."""
     handle = _lines_with_frames(tmp_path)
 
     target = resolve_target(handle, "lines")
@@ -158,8 +159,8 @@ def test_the_rows_a_search_reads_are_the_pinned_tables_on_the_callers_own_sessio
         return int(caches["index"]["backend"]["capacity_bytes"]) + int(caches["metadata"]["backend"]["capacity_bytes"])
 
     read = {"rows": target.row_ds, "documents": target.documents, "captions": target.caption_dataset()}
-    assert (target.row_ds.version, target.document_fields) == (target.row_tbl.version, ["title"])
-    assert {name: ceiling(dataset) for name, dataset in read.items()} == dict.fromkeys(read, handle.sessions.lance_ceiling)
+    assert target.document_fields == ["title"]
+    assert {name: ceiling(dataset) for name, dataset in read.items()} == dict.fromkeys(read, ceiling(SimpleNamespace(session=lambda: handle.session)))
 
 
 def test_an_UNKNOWN_table_is_refused_and_names_what_IS_declared(tmp_path: Path) -> None:
@@ -195,9 +196,10 @@ class _CacheHandle:
     def declared(self) -> Any:
         return self.descriptor.declared
 
-    def dataset(self, table: str) -> _Table:
-        self.asked.append(table)
-        return _Table(table)
+    def datasets(self, tables: Iterable[str]) -> dict[str, _Table]:
+        names = list(tables)
+        self.asked += names
+        return {name: _Table(name) for name in names}
 
     def qualified_table(self, table: str) -> str:
         return f"corpus${table}"

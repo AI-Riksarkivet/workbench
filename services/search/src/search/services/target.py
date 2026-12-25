@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
-
+import lance
 from pydantic import BaseModel, ConfigDict
 
 from search.services.constants import DURATION_COLUMN
@@ -73,19 +72,19 @@ class SearchTarget(BaseModel):
     #: The declared titles and details that only the document table, ``documents``, holds.
     document_fields: list[str] = []
     doc_key: str = ""
-    documents: Any = None  # lance.LanceDataset
-    row_tbl: Any  # lancedb sync Table
-    #: ``row_tbl`` as a Lance dataset, at the same version.
-    row_ds: Any
-    tables: dict[str, Any]  # lancedb tables, the row table's and each vector binding's
-    #: ``tables`` as Lance datasets, at the same versions.
-    datasets: dict[str, Any] = {}
+    documents: lance.LanceDataset | None = None
+    #: The row table and each vector binding's, by name.
+    datasets: dict[str, lance.LanceDataset]
+
+    @property
+    def row_ds(self) -> lance.LanceDataset:
+        return self.datasets[self.row_table_name]
 
     def binding(self, mode: str) -> VectorBinding | None:
         """The vector space declared under the key ``mode``, or ``None``."""
         return self.vectors.get(str(mode))
 
-    def caption_dataset(self) -> Any | None:
+    def caption_dataset(self) -> lance.LanceDataset | None:
         """The table that holds ``caption_column``, or ``None`` where the dataset declares none."""
         scene = self.vectors.get(SearchMode.SCENE.value)
         return self.datasets[scene.table] if scene is not None and scene.caption_source else None
@@ -111,16 +110,12 @@ def resolve_target(handle: DatasetHandle, table: str | None = None) -> SearchTar
 
     # Opened first, since the cached descriptor may describe an earlier version: the open's own facts replace it.
     try:
-        row_tbl, row_ds = handle.pinned(search.row_table)
+        datasets = handle.datasets([search.row_table, *(binding.table for binding in search.vectors.values())])
     except NotFoundError as e:
-        raise ValidationError("search row table missing from dataset") from e
-    handle.sync_table_info(search.row_table, row_ds)
+        if handle.missing([search.row_table]):
+            raise ValidationError("search row table missing from dataset") from e
+        raise
     row_info = handle.descriptor.tables[search.row_table]
-    tables: dict[str, Any] = {search.row_table: row_tbl}
-    datasets: dict[str, Any] = {search.row_table: row_ds}
-    for binding in search.vectors.values():
-        if binding.table not in tables:
-            tables[binding.table], datasets[binding.table] = handle.pinned(binding.table)
 
     alignments_column: str | None = None
     alignments_ref = declared.capabilities.get(_ALIGNMENTS_CAPABILITY)
@@ -132,7 +127,7 @@ def resolve_target(handle: DatasetHandle, table: str | None = None) -> SearchTar
 
     scene = search.vectors.get(SearchMode.SCENE.value)
     document_fields = document_only_fields(declared, handle.descriptor.tables, search.row_table)
-    documents = handle.pinned(declared.document.table)[1] if document_fields and declared.document is not None else None
+    documents = handle.dataset(declared.document.table) if document_fields and declared.document is not None else None
 
     return SearchTarget(
         dataset_id=handle.descriptor.id,
@@ -151,8 +146,5 @@ def resolve_target(handle: DatasetHandle, table: str | None = None) -> SearchTar
         document_fields=document_fields,
         doc_key=declared.identity.doc_key,
         documents=documents,
-        row_tbl=row_tbl,
-        row_ds=row_ds,
-        tables=tables,
         datasets=datasets,
     )

@@ -11,7 +11,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import lance_namespace
-import lancedb
 from fastapi.testclient import TestClient
 
 from scripts.seed_demo_corpus import DEFAULT_WAREHOUSE, PAGES, add_synthetic_graph, pages_dataset, seed_dataset
@@ -29,7 +28,7 @@ ARKIVET = "2c502610f5160dd8"
 def test_a_viewer_holding_the_small_graph_open_answers_the_synthetic_one_once_the_seed_writes_it(tmp_path: Path) -> None:
     properties = {"root": str(tmp_path)}
     client = lance_namespace.connect("dir", properties)
-    seed_dataset(client, lancedb.connect_namespace("dir", properties), [DEFAULT_WAREHOUSE, PAGES], pages_dataset())
+    seed_dataset(client, [DEFAULT_WAREHOUSE, PAGES], pages_dataset())
 
     with TestClient(create_viewer_app(ViewerSettings.model_validate(lakehouse_dir(str(tmp_path)))), raise_server_exceptions=False) as viewer:
 

@@ -88,7 +88,7 @@ def neighbours(state: AppState, caller: LakehouseCaller, dataset: str | None, ke
     info = tables[binding.table]
     held = [f for f in declared.identity.item_fields if info.column(f) is not None]
     # One more than the cap: the item is its own nearest row, and is left out.
-    hits = vector_search(corpus.handle.open_table(binding.table), seed, binding.column, payload_columns=held, n=MAX_NEIGHBOURS + 1, where=None).to_pylist()
+    hits = vector_search(table_dataset(corpus.handle, binding.table), seed, binding.column, payload_columns=held, n=MAX_NEIGHBOURS + 1, where=None).to_pylist()
     doc_key = declared.identity.doc_key
     if doc_key not in held:
         doc_of = _doc_keys(corpus, held, hits)

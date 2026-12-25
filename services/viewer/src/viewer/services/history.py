@@ -42,9 +42,10 @@ from workbench.exceptions import NotFoundError, UnprocessableError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.catalog import CALL_TIMEOUT_S, bounded
 from workbench.lancekit.introspect import VERSION_WRITTEN, TableAt
+from workbench.lancekit.one_read import TABLES_AT_ONCE
 from workbench.lancekit.read_at import ReadAt, VersionGoneError, checkout
 from workbench.lancekit.read_summary import opened, unmeasured
-from workbench.lancekit.registry import VERSIONS_FAN_OUT, DatasetHandle
+from workbench.lancekit.registry import DatasetHandle
 from workbench.source_names import check_segments
 from workbench.sources import RaskSource, SourceIdentity
 
@@ -306,7 +307,7 @@ def as_of(handle: DatasetHandle, written: str) -> tuple[ReadAt, AsOf]:
         return _current_at(handle.dataset(name), at)
 
     others = [name for name in sorted(handle.descriptor.tables) if name != asked.table]
-    with ThreadPoolExecutor(max_workers=VERSIONS_FAN_OUT, thread_name_prefix="as-of") as pool:
+    with ThreadPoolExecutor(max_workers=TABLES_AT_ONCE, thread_name_prefix="as-of") as pool:
         found = list(pool.map(_in_this_context(resolve), others))
     versions = {asked.table: at, **{name: version for name, (version, _) in zip(others, found, strict=True)}}
     for name, version in versions.items():

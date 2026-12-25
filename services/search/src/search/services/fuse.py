@@ -13,7 +13,7 @@ import pyarrow.compute as pc
 from workbench.arrow_answers import compute
 
 
-#: The value lancedb's own ``RRFReranker`` takes (0.42.1).
+#: The constant the method was proposed with: near the best its authors measured, and not critical.
 DEFAULT_K = 60
 
 #: The column of the fused score, beside the ``_score`` or ``_distance`` a hit was ranked by.

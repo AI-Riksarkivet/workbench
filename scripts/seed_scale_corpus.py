@@ -35,12 +35,11 @@ import json
 import os
 import sys
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import lance
 import lance_namespace
-import lancedb
 import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -177,9 +176,7 @@ def _documents(count: int) -> pa.Table:
     )
 
 
-def write_dataset(
-    client: LanceNamespace, connection: lancedb.DBConnection, namespace: list[str], dataset: ScaleDataset, storage_options: dict[str, str] | None = None
-) -> None:
+def write_dataset(client: LanceNamespace, namespace: list[str], dataset: ScaleDataset, storage_options: dict[str, str] | None = None) -> None:
     """Write ``dataset`` as new tables in ``namespace``: ``chunks`` in its writes, ``documents``, then the full-text index
     and the descriptor (`seed_demo_corpus.index_and_stamp`), last, so a dataset that carries its stamp is complete."""
     ensure_namespace(client, namespace)
@@ -190,7 +187,7 @@ def write_dataset(
         batch = rows.batch(start, min(dataset.write_rows, dataset.rows - start))
         lance.write_dataset(batch, namespace_client=client, table_id=table_id, mode="append", storage_options=storage_options)
     fresh_table(client, [*namespace, "documents"], _documents(-(-dataset.rows // ROWS_PER_DOCUMENT)), storage_options)
-    index_and_stamp(client, connection, namespace, "chunks", DESCRIPTOR, storage_options)
+    index_and_stamp(client, namespace, "chunks", DESCRIPTOR, storage_options)
 
 
 def version(dataset: ScaleDataset) -> str:
@@ -207,13 +204,17 @@ def version(dataset: ScaleDataset) -> str:
     return hashlib.sha256(json.dumps(sample, sort_keys=True, default=repr).encode()).hexdigest()[:12]
 
 
-def seed(markers: str, datasets: Mapping[str, ScaleDataset], properties: dict[str, str]) -> list[str]:
+def vocabulary() -> list[str]:
+    """Every word the rows' texts are drawn from."""
+    return _Rows()._vocabulary.to_pylist()
+
+
+def seed(markers: str, datasets: Mapping[str, ScaleDataset], properties: dict[str, str], within: Sequence[str] = ()) -> list[str]:
     """Write each of ``datasets`` with no marker of its :func:`version` under ``markers`` into the directory catalog
     ``properties`` name (its ``root``, and for an object store its ``storage.*`` options, which each table's write is
-    handed too), then mark it there; answer the names written."""
+    handed too), each a namespace of its name under ``within``, then mark it there; answer the names written."""
     storage_options = {key.removeprefix("storage."): value for key, value in properties.items() if key.startswith("storage.")} or None
     client = lance_namespace.connect("dir", properties)
-    connection = lancedb.connect_namespace("dir", properties)
     written = []
     with seeding(markers):
         for name, dataset in datasets.items():
@@ -225,7 +226,7 @@ def seed(markers: str, datasets: Mapping[str, ScaleDataset], properties: dict[st
                 if stale.name == f"scale-{name}" or stale.name.startswith(f"scale-{name}-"):
                     stale.unlink()
             started = time.monotonic()
-            write_dataset(client, connection, [name], dataset, storage_options)
+            write_dataset(client, [*within, name], dataset, storage_options)
             mark_seeded(markers, marker)
             written.append(name)
             print(f"scale~{name}: {dataset.rows:,} rows written to {properties['root']} in {time.monotonic() - started:.0f} s")

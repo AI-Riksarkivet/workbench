@@ -1,19 +1,17 @@
 """A viewer pod's caches and builds share one budget, divided from the pod's memory limit.
 
-The Lance sessions are the caller's own (`workbench.lancekit.sessions.CallerSessions`), and the process keeps up to
-`CALLER_SESSIONS` callers' per source. The room the pod's limit leaves them once the baseline, the answers, the derived
-builds, the sort slot and the viewer's own session are reserved is divided among the callers kept now, so however many
-callers come the caches cannot be asked to hold more than the pod has (driven for every service in
-`packages/workbench/tests/test_the_callers_sessions_never_hold_more_than_the_pods_room.py`), and one caller reading alone
-can keep an index. Driven on the real registry over real pylance sessions, whose index loads are read back
-(`lance.Session.cache_diagnostics`), with the registry's injected clock.
+Each source has one Lance session, which everyone who reads it shares (ADR 0051). The room the pod's limit leaves once the
+baseline, the answers, the datasets held open, the derived builds, `derive`'s answers and the sort slot are reserved is
+divided evenly among the sources, however many people read; and the datasets held open for them are let go, the longest
+unread first, past what the budget reserves. Driven on the real registry over real pylance sessions, whose index loads and
+ceilings are read back (`lance.Session.cache_diagnostics`).
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-import numpy as np
+import lance
 import pyarrow as pa
 import pytest
 from pydantic import ValidationError
@@ -21,8 +19,9 @@ from pydantic import ValidationError
 from tests.media_catalog import LAKE, write_table
 from viewer.core.config import ViewerSettings
 from workbench.governed.token_exchange import LakehouseCaller
+from workbench.lancekit import registry as registry_module
 from workbench.lancekit.registry import DatasetRegistry
-from workbench.media.memory import CALLER_SESSIONS
+from workbench.media.memory import HELD_DATASETS_BYTES, RESIDENT_PER_WEIGHT
 
 
 MiB = 1024 * 1024
@@ -52,43 +51,73 @@ def _person(n: int) -> LakehouseCaller:
     return LakehouseCaller(subject=f"dex~person-{n}", admitted=frozenset({"archive"}))
 
 
-def test_a_caller_reading_alone_after_the_others_went_quiet_keeps_a_full_text_index_once_read(tmp_path: Path) -> None:
+def _ceiling(session: lance.Session) -> int:
+    caches = session.cache_diagnostics()
+    return sum(int(caches[cache]["backend"]["capacity_bytes"]) for cache in ("index", "metadata"))
+
+
+def _loads(chunks: lance.LanceDataset) -> int:
+    """How many parts of an index the session ``chunks`` is read through has loaded."""
+    return chunks.session().cache_diagnostics()["index"]["activity"]["loads_succeeded"]
+
+
+def test_every_sources_cache_full_beside_all_that_is_reserved_fits_the_pods_limit(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
-    # 400,000 rows of twelve words: an inverted index holding about 3.2 MB in the cache once read, more than the index
-    # cache of a 127th of the room (1.9 MiB of the 485 MiB at 2048Mi: the 126 pairs of the 63 callers below and this
-    # caller's) holds.
-    words = np.random.default_rng(1).integers(0, 2000, size=(400_000, 12))
-    notes = pa.table({"doc_id": [str(n) for n in range(400_000)], "text": [" ".join(f"w{w}" for w in row) for row in words.tolist()]})
+    registry = DatasetRegistry(settings)
+
+    ceilings = [_ceiling(registry.get(dataset, _person(0)).session) for dataset in ("lake~acme$corpus", "archive~notes")]
+
+    resident, weight = RESIDENT_PER_WEIGHT
+    held = sum(settings.reserved_memory().values()) + sum(ceilings) * resident / weight
+    assert ceilings[0] == ceilings[1] > 128 * MiB
+    assert settings.memory_limit_bytes - 2 * MiB < held <= settings.memory_limit_bytes
+
+
+def test_an_index_one_person_read_stays_read_however_many_people_come_and_go(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    notes = pa.table({"doc_id": [str(n) for n in range(2000)], "text": [f"w{n % 7} w{n % 11}" for n in range(2000)]})
     write_table(tmp_path / "archive", ["texts", "chunks"], notes, descriptor={"identity": {"key_fields": ["doc_id"]}}).create_scalar_index("text", "INVERTED")
     now = [0.0]
     registry = DatasetRegistry(settings, clock=lambda: now[0])
-    for person in range(1, CALLER_SESSIONS):
-        for dataset in ("lake~acme$corpus", "archive~notes"):
-            registry.get(dataset, _person(person))
-    now[0] += 3600.0
-    chunks = registry.get("archive~texts", _person(0)).dataset("chunks")
 
     loads = []
-    for _ in range(5):
+    for person in range(40):
+        chunks = registry.get("archive~texts", _person(person)).dataset("chunks")
+        before = _loads(chunks)
         chunks.to_table(full_text_query={"query": "w1 w2", "columns": ["text"]}, columns=["doc_id"], limit=50)
-        loads.append(chunks.session().cache_diagnostics()["index"]["activity"]["loads_succeeded"])
+        loads.append(_loads(chunks) - before)
+        now[0] += registry_module.HANDLE_IDLE_S  # Everyone before has gone quiet, and what they held is let go.
 
-    assert (loads[0] > 0, loads[1:]) == (True, [loads[0]] * 4)
+    assert (loads[0] > 0, loads[1:]) == (True, [0] * 39)
+
+
+def test_the_datasets_held_open_are_let_go_the_longest_unread_first_past_what_they_may_weigh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    registry = DatasetRegistry(_settings(tmp_path))
+    one = registry.get("lake~acme$corpus", _person(0)).weight
+    assert HELD_DATASETS_BYTES // one > 300
+    monkeypatch.setattr(registry_module, "HELD_DATASETS_BYTES", 2 * one)
+    registry.get("lake~acme$corpus", _person(1))
+    registry.get("lake~acme$corpus", _person(0))
+
+    registry.get("lake~acme$corpus", _person(2))
+
+    held = [person for person in range(3) if registry.held("lake~acme$corpus", _person(person)) is not None]
+    assert held == [0, 2]
 
 
 @pytest.mark.parametrize(
     ("limit_mib", "named"),
     [
         # Nothing but the sessions fits: 1024 MiB does not hold the reserved parts at all.
-        (1024, r"derived builds 352 MiB, derive answers 48 MiB, sort 256 MiB"),
-        # The viewer's own session tips it: 1458 - 1248 reserved (the 128 pairs' own 64 MiB included) leaves 210 MiB, 120
-        # of cache weight at 7/4, under the 128 MiB two sources' 128 pairs need at 1 MiB each; without it 129.
-        (1458, r"own sessions 16 MiB, .* and 128 callers' sessions on its sources, each pair's session given at least 1 MiB"),
-        # Only the pairs' own memory tips it: 1448 - 1248 leaves 200 MiB, 114 of weight; without the 64 MiB, 150, while
-        # without the own session alone it would still be 123.
-        (1448, r"callers' sessions' own 64 MiB and 128 callers' sessions on its sources"),
+        (1024, r"datasets held open 256 MiB, derived builds 352 MiB, derive answers 48 MiB, sort 256 MiB, signed reads 12 MiB"),
+        # 1547 - 1436 reserved leaves 111 MiB, 63 of cache weight at 7/4, under the 64 MiB two sources need at 32 each.
+        (1547, r"at least 32 MiB of Lance cache for each of 2 sources"),
     ],
 )
 def test_settings_that_do_not_fit_the_pods_limit_are_refused_naming_the_bound(tmp_path: Path, limit_mib: int, named: str) -> None:
     with pytest.raises(ValidationError, match=rf"WORKBENCH_MEMORY_LIMIT_BYTES \({limit_mib} MiB\) does not hold .*{named}"):
         _settings(tmp_path, WORKBENCH_MEMORY_LIMIT_BYTES=limit_mib * MiB)
+
+
+def test_settings_that_just_fit_the_pods_limit_are_taken(tmp_path: Path) -> None:
+    assert _settings(tmp_path, WORKBENCH_MEMORY_LIMIT_BYTES=1549 * MiB).memory.session_bytes >= 32 * MiB

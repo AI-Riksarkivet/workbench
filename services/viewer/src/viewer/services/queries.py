@@ -232,7 +232,7 @@ def _graph_of(handle: DatasetHandle) -> GraphBinding:
     declared = handle.described().declared
     if declared is None or declared.graph is None:
         raise QueryRefused("graph", "This dataset’s description declares no graph, so there is nothing to ask in Cypher.")
-    if absent := [name for name in declared.graph.tables() if not handle.has_table(name)]:
+    if absent := handle.missing(declared.graph.tables()):
         raise QueryRefused("graph", f"The graph is not there to ask: the dataset holds no table {' and no table '.join(absent)}.")
     return declared.graph
 

@@ -12,7 +12,6 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import lance_namespace
-import lancedb
 import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
@@ -40,8 +39,8 @@ def catalog(tmp_path_factory: pytest.TempPathFactory) -> Path:
     quoted = pa.table({"entity_id": [QUOTED], "name": ["Citat"], "entity_type": ["OTHER"], "mention_count": [0]}, schema=entities.schema)
     tables = {**corpus.tables, "kg_entities": pa.concat_tables([entities, quoted])}
     properties = {"root": str(root)}
-    client, connection = lance_namespace.connect("dir", properties), lancedb.connect_namespace("dir", properties)
-    seed_dataset(client, connection, [DEFAULT_WAREHOUSE, PAGES], corpus.model_copy(update={"tables": tables}))
+    client = lance_namespace.connect("dir", properties)
+    seed_dataset(client, [DEFAULT_WAREHOUSE, PAGES], corpus.model_copy(update={"tables": tables}))
     return root
 
 

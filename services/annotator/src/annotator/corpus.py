@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict
 from workbench.exceptions import ConflictError, ForbiddenError, NotFoundError, ServiceUnavailableError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.absence import reads_as_absent
-from workbench.lancekit.catalog import bounded
+from workbench.lancekit.catalog import OpeningNamespace, bounded
 from workbench.lancekit.descriptor import Declared
 from workbench.lancekit.registry import TABLE_UUID_PROPERTY, DatasetHandle
 from workbench.media.read_route import once_more
@@ -196,8 +196,10 @@ def unheld_versions(state: AppState, captured: set[tuple[str, int]], caller: Lak
             unheld.append(f"version {version} of {table}")
             continue
         client = connect_as(located.source, caller)
+        if isinstance(located.source, RaskSource):
+            client = OpeningNamespace(client)
         try:
-            session = state.registry.caller_sessions(located.source.name, caller.subject).lance
+            session = state.registry.session(located.source)
             bounded(lambda c=client, i=located.identifier, v=version, s=session: lance.dataset(namespace_client=c, table_id=i, version=v, session=s))  # noqa: TID251 - the annotator's own reads, outside WB-157
         except (ValueError, OSError) as exc:
             if not reads_as_absent(exc):

@@ -19,7 +19,6 @@ from typing import Any
 
 import lance
 import lance_namespace
-import lancedb
 import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
@@ -48,7 +47,7 @@ def catalog(tmp_path_factory: pytest.TempPathFactory) -> Path:
     root = tmp_path_factory.mktemp("catalog")
     properties = {"root": str(root)}
     client = lance_namespace.connect("dir", properties)
-    seed_dataset(client, lancedb.connect_namespace("dir", properties), [DEFAULT_WAREHOUSE, PAGES], pages_dataset())
+    seed_dataset(client, [DEFAULT_WAREHOUSE, PAGES], pages_dataset())
     add_synthetic_graph(client, [DEFAULT_WAREHOUSE, PAGES])
     return root
 

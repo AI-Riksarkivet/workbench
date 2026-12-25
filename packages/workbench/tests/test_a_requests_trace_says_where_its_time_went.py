@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any
 
 import lance_namespace
-import lancedb
 import pytest
 from fastapi.testclient import TestClient
 from opentelemetry.sdk.trace import ReadableSpan
@@ -57,7 +56,7 @@ class _Estate:
 def estate(oidc_provider: Provider, openfga_store: OpenFgaStore, state_database: StateDatabase, tmp_path: Path) -> Iterator[_Estate]:
     root = tmp_path / "corpus-root"
     properties = {"root": str(root)}
-    pages = seed(lance_namespace.connect("dir", properties), lancedb.connect_namespace("dir", properties), "demo")[0]
+    pages = seed(lance_namespace.connect("dir", properties), "demo")[0]
     reader = state_database.reader()
     state_database.migrate(reader=reader)
     openfga_store.write((f"user:{ADA}", "reader", "source:archive"), (f"user:{ADA}", "annotator", "project:p1"))
@@ -141,7 +140,7 @@ def test_a_search_is_one_trace_of_its_model_calls_its_table_reads_and_its_databa
     chunks = f"{estate.dataset}$chunks"
     # The authorization store, the embedding and the reranking server.
     assert [_of(span, "http.response.status_code") for span in trace if span.name == "POST"] == [200, 200, 200]
-    assert [(_of(span, "workbench.table"), _of(span, "workbench.read.rows")) for span in trace if span.name == "lance.search"] == [(chunks, 5)]
+    assert [_of(span, "workbench.read.rows") for span in trace if span.name == "lance.scan" and _of(span, "workbench.table") == chunks] == [5]
     # Opened on a thread of the pool a door's read runs on, and still in the trace.
     assert chunks in {_of(span, "workbench.table") for span in trace if span.name == "lance.open" and _of(span, "workbench.table.version")}
     assert {_of(span, "workbench.dataset") for span in trace if span.name == "open a dataset"} == {estate.dataset}

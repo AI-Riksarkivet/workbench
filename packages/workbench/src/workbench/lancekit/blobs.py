@@ -28,7 +28,7 @@ BLOB_V2_EXTENSION_NAME = "lance.blob.v2"
 EXTERNAL: Final = 3
 
 #: The parts of a descriptor every reader answers a blob with, by which one is told from any other struct: a read's
-#: schema marks a nested one in no other way (pylance 15.0.0), and lancedb adds a part of its own.
+#: schema marks a nested one in no other way (pylance 15.0.0).
 _DESCRIPTOR: Final = {"kind": pa.uint8(), "position": pa.uint64(), "size": pa.uint64(), "blob_id": pa.uint32(), "blob_uri": pa.string()}
 
 #: What a blob is answered as. The size of an external object its writer recorded none for is null: the descriptor holds 0
@@ -58,7 +58,7 @@ def holds_blob(field: pa.Field) -> bool:
 
 
 def blobs_sized[Read: (pa.Table, pa.RecordBatch)](read: Read) -> Read:
-    """``read``, rows as Lance or lancedb answers them, with each blob in them, at whatever depth, as its size alone
+    """``read``, rows as Lance answers them, with each blob in them, at whatever depth, as its size alone
     (:data:`_SIZE`)."""
     for index, field in enumerate(read.schema):
         if _describes(field.type):

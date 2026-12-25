@@ -25,6 +25,7 @@ from workbench.config import Settings
 from workbench.descriptors import DescriptorReads
 from workbench.governed.secret_store import PoolLogin, SecretStoreSettings
 from workbench.media.config import GovernedMediaSettings
+from workbench.media.memory import OWN_SESSION_BYTES
 from workbench.naming import CATALOG_DELIMITER, CONTROL_ID_PATTERN, is_safe_project
 from workbench.sources import annotatable
 
@@ -165,10 +166,10 @@ class AnnotatorSettings(GovernedMediaSettings):
     export_concurrency: int = Field(default=2, ge=1, le=20, alias="ANNOTATOR_EXPORT_CONCURRENCY")
     export_lease_seconds: int = Field(default=300, ge=2, le=3600, alias="ANNOTATOR_EXPORT_LEASE_SECONDS")
 
-    def own_session_count(self) -> int:
-        """The annotator's own reads as itself: a publish's read-back of what it wrote (`CatalogPublisher`) and an
-        export's (`ExportSession`), each on a session of its own, at most as many at once as runs of each."""
-        return self.publish_concurrency + self.export_concurrency
+    def reserved_memory(self) -> dict[str, int]:
+        """The media plane's parts, and the session of each publish and export run there may be at once (`CatalogPublisher`,
+        `ExportSession`)."""
+        return {**super().reserved_memory(), "runs' own sessions": (self.publish_concurrency + self.export_concurrency) * OWN_SESSION_BYTES}
 
     @model_validator(mode="after")
     def _default_is_annotatable(self) -> Self:

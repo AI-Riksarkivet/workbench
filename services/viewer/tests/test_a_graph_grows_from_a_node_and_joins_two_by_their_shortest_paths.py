@@ -15,7 +15,6 @@ from typing import Any
 
 import httpx
 import lance_namespace
-import lancedb
 import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
@@ -74,16 +73,16 @@ def viewer(tmp_path_factory: pytest.TempPathFactory) -> Iterator[TestClient]:
         }
     )
     properties = {"root": str(root)}
-    client, connection = lance_namespace.connect("dir", properties), lancedb.connect_namespace("dir", properties)
+    client = lance_namespace.connect("dir", properties)
     tables = {**corpus.tables, "kg_entities": entities, "kg_relationships": relationships}
-    seed_dataset(client, connection, ["wh", "pages"], corpus.model_copy(update={"tables": tables}))
-    seed_dataset(client, connection, ["wh", "own"], corpus)
+    seed_dataset(client, ["wh", "pages"], corpus.model_copy(update={"tables": tables}))
+    seed_dataset(client, ["wh", "own"], corpus)
     # The corpus read again since its graph was made: one of the passages the graph holds is no page's words any more.
     passages = corpus.tables["kg_chunks"]
     (first, *others), said = passages.column("text").to_pylist(), passages.schema.field("text")
     texts = pa.array(["what the page said before" if text == first else text for text in (first, *others)], said.type)
     stale = passages.set_column(passages.schema.get_field_index("text"), said, texts)
-    seed_dataset(client, connection, ["wh", "stale"], corpus.model_copy(update={"tables": {**corpus.tables, "kg_chunks": stale}}))
+    seed_dataset(client, ["wh", "stale"], corpus.model_copy(update={"tables": {**corpus.tables, "kg_chunks": stale}}))
     links = pa.table({"src": [s for s, _, _ in EDGES], "dst": [t for _, t, _ in EDGES], "rel": [r for _, _, r in EDGES]})
     write_table(root, ["wh", "links", "links"], links)
     with TestClient(create_viewer_app(ViewerSettings.model_validate(lakehouse_dir(root)))) as opened:

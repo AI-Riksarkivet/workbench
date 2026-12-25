@@ -13,7 +13,6 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import lance_namespace
-import lancedb
 import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
@@ -39,7 +38,7 @@ def _overview(viewer: TestClient, limit: int) -> tuple[list[dict[str, object]], 
 def synthetic(tmp_path: Path) -> Iterator[TestClient]:
     properties = {"root": str(tmp_path)}
     client = lance_namespace.connect("dir", properties)
-    seed_dataset(client, lancedb.connect_namespace("dir", properties), [DEFAULT_WAREHOUSE, PAGES], pages_dataset())
+    seed_dataset(client, [DEFAULT_WAREHOUSE, PAGES], pages_dataset())
     add_synthetic_graph(client, [DEFAULT_WAREHOUSE, PAGES])
     with TestClient(create_viewer_app(ViewerSettings.model_validate(lakehouse_dir(str(tmp_path))))) as viewer:
         yield viewer
@@ -84,8 +83,8 @@ def small(tmp_path: Path) -> Iterator[TestClient]:
     )
     tables = {**corpus.tables, "kg_entities": entities, "kg_relationships": relationships}
     properties = {"root": str(tmp_path)}
-    client, connection = lance_namespace.connect("dir", properties), lancedb.connect_namespace("dir", properties)
-    seed_dataset(client, connection, [DEFAULT_WAREHOUSE, PAGES], corpus.model_copy(update={"tables": tables}))
+    client = lance_namespace.connect("dir", properties)
+    seed_dataset(client, [DEFAULT_WAREHOUSE, PAGES], corpus.model_copy(update={"tables": tables}))
     with TestClient(create_viewer_app(ViewerSettings.model_validate(lakehouse_dir(str(tmp_path))))) as viewer:
         yield viewer
 

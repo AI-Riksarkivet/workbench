@@ -40,7 +40,9 @@ def test_a_table_that_cannot_be_read_right_now_is_named_so_and_the_dataset_read_
     datasets = _dataset(tmp_path)
     real_open = registry._open
 
-    def _reset(source: RaskSource | NamespaceSource | TablesSource, client: LanceNamespace, table_id: list[str], session: lance.Session) -> lance.LanceDataset:
+    def _reset(
+        source: RaskSource | NamespaceSource | TablesSource, client: LanceNamespace, table_id: list[str], session: lance.Session
+    ) -> tuple[lance.LanceDataset, str | None]:
         if table_id[-1] == "chunks":
             raise OSError("connection reset by peer at s3://secret-bucket/path")
         return real_open(source, client, table_id, session)
@@ -123,7 +125,7 @@ def test_a_dataset_whose_gone_table_is_still_gone_costs_a_listing_and_that_table
 
 
 def test_the_absences_remembered_are_bounded_and_the_oldest_is_forgotten_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(registry, "HANDLES_PER_SOURCE", 1)
+    monkeypatch.setattr(registry, "UNOPENABLE_PER_SOURCE", 1)
     for namespace in ("first", "second"):
         write_table(tmp_path, ["wh", namespace, "chunks"], pa.table({"doc_id": ["a"]}))
     datasets = registry.DatasetRegistry(MediaSettings.model_validate({**lakehouse_dir(str(tmp_path))}), clock=_Clock())
@@ -217,8 +219,8 @@ def test_a_table_the_catalog_lists_but_refuses_is_named_with_why_the_rest_opens_
 
     assert (sorted(refused.tables), refused.unreadable, refused.declared) == (["documents"], {"chunks": registry.LISTED_NOT_YOURS}, None)
     assert refused.problem == f"its descriptor names chunks, which {registry.LISTED_NOT_YOURS}"
-    # The open, then the one describe that asks for the vend and learns it is refused; the readable table is not asked.
-    assert (still, asked_again) == (["documents"], ["chunks", "chunks"])
+    # The one describe an open is made on, which asks for the vend and learns it is refused; the readable table is not asked.
+    assert (still, asked_again) == (["documents"], ["chunks"])
     assert (sorted(granted.tables), granted.unreadable, granted.declared is not None) == (["chunks", "documents"], {}, True)
 
 

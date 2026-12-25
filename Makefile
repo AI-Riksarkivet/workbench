@@ -1,4 +1,4 @@
-.PHONY: help install sync local local-stop test lint forbidden-names fmt typecheck check frontend-check frontend-fmt rask-contract rask-contract-refresh app-dev app-e2e dagger-e2e perf-readings scale-readings sql-readings image claude-bootstrap openfga openbao rustfs postgres fga-test fga-model model-protocol chart-check \
+.PHONY: help install sync local local-stop test lint forbidden-names fmt typecheck check frontend-check frontend-fmt rask-contract rask-contract-refresh app-dev app-e2e dagger-e2e perf-readings scale-readings people-readings sql-readings image claude-bootstrap openfga openbao rustfs postgres fga-test fga-model model-protocol chart-check \
 	deploy-dev undeploy-dev dev-clean-tree dev-images dev-postgres dev-openfga dev-model-stand-in dev-release dev-readback dev-live-suite \
 	dev-undeploy-release dev-undeploy-model-stand-in dev-undeploy-openfga dev-undeploy-postgres dev-undeploy-namespace
 
@@ -209,6 +209,21 @@ scale-readings:
 	uv run --no-sync python -m scripts.scale_readings --catalog $(SCALE_CATALOG) --datasets $(SCALE_DATASETS) --phases $(SCALE_PHASES) \
 		--store $(SCALE_STORE) $(if $(findstring s3,$(SCALE_STORE)),--latency-ms $(SCALE_LATENCY_MS)) --runs $(SCALE_RUNS) \
 		$(if $(SCALE_OUT),--out $(abspath $(SCALE_OUT)))
+
+# Many people at once (docs/PERFORMANCE.md § Many people at once): 1, 10, 50 and 100 people, each signed in as themselves,
+# reading and then labeling the 1M-row dataset on two copies of each service, each in a control group with its pod's limits
+# (`systemd-run --user`), over a stand-in lakehouse that waits before each call and counts it (`scripts/people_readings.py`),
+# one JSON per case under PEOPLE_OUT (`perf-readings/<commit>/people/`). It listens on 8808 to 8819. PEOPLE and
+# PEOPLE_VISITS narrow it; PEOPLE_CODE takes the reading of another checkout's services, installed there, so a change is
+# read before and after by one command. A recording on this machine, never a gate.
+PEOPLE_CATALOG ?= $(or $(TMPDIR),/tmp)/workbench-people-catalog
+PEOPLE ?= 1,10,50,100
+PEOPLE_VISITS ?= read,label
+PEOPLE_CODE ?=
+PEOPLE_OUT ?=
+people-readings: sync rustfs postgres openfga
+	uv run --no-sync python -m scripts.people_readings --catalog $(PEOPLE_CATALOG) --people $(PEOPLE) --visits $(PEOPLE_VISITS) \
+		$(if $(PEOPLE_CODE),--code $(abspath $(PEOPLE_CODE))) $(if $(PEOPLE_OUT),--out $(abspath $(PEOPLE_OUT)))
 
 # What read-only SQL over a dataset's tables costs (docs/PERFORMANCE.md § Read-only SQL over a dataset's tables, #151):
 # on the scale datasets (written first where SCALE_CATALOG lacks them), each query of a fixed set on Lance's own SQL

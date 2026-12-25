@@ -5,7 +5,7 @@ the workbench trusts for nothing but listing: measured 2026-11-16 on pylance 13.
 a DescribeTable answer that names a store endpoint makes Lance sign its reads there with the process's own ambient
 credentials (a moto store behind a key-recording proxy saw the ambient access key), and a storage option the reader
 passes beside the namespace does not override the one the catalog answers. A Python ``LanceNamespace`` in front of the
-catalog does govern it: pylance and lancedb both open through its ``describe_table`` and read on the storage options it
+catalog does govern it: pylance opens through its ``describe_table`` and read on the storage options it
 returns (measured the same day: an answer rewritten to a dead endpoint failed both opens).
 
 So :class:`ConfinedNamespace` is the only client a non-lakehouse source is reached through. It answers the listings,
@@ -32,6 +32,7 @@ from lance_namespace import (
     PermissionDeniedError,
     TableNotFoundError,
 )
+from pydantic import BaseModel
 
 from workbench.source_names import check_segments
 
@@ -82,11 +83,10 @@ def within(location: str, roots: list[str]) -> bool:
     return False
 
 
-def as_request[R: (ListNamespacesRequest, ListTablesRequest, DescribeTableRequest)](model: type[R], request: object) -> R:
-    """``request`` as ``model``, for a Python namespace Lance calls back. Pylance's storage-options provider and lancedb both
-    call it with a dict carrying ``model_dump`` in place of the request model, and share one class for it, kept in
-    ``builtins`` by whichever called first in the process: lancedb's answers a field as an attribute (``request.id``) and
-    pylance's does not, so no field is read before this (pylance 15.0.0, lancedb 0.42.1, measured 2026-12-22)."""
+def as_request[R: BaseModel](model: type[R], request: object) -> R:
+    """``request`` as ``model``, for a Python namespace Lance calls back. Pylance's storage-options provider calls it
+    with a dict carrying ``model_dump`` in place of the request model, which answers no field as an attribute, so none is read
+    before this (pylance 15.0.0, measured 2026-12-22)."""
     if isinstance(request, model):
         return request
     dump = getattr(request, "model_dump", None)

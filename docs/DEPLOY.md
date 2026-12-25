@@ -810,7 +810,7 @@ into the workbench, written by the pipeline that produces it); a source whose st
 confined by the workbench.
 
 **A table the workbench's Lance cannot read.** The viewer, search and the annotator read with the Lance their images carry
-(`pylance` and `lancedb` in `uv.lock`). A table whose newest version a newer Lance wrote, with a feature or a file format
+(`pylance` in `uv.lock`). A table whose newest version a newer Lance wrote, with a feature or a file format
 that one does not know, or whose newest manifest is damaged, is named in its dataset with that reason, on every source,
 and the rest of the dataset is read without it, unless the dataset's description needs it. Neither passes by waiting. The
 first is mended by a release of the workbench with a newer Lance, or by dropping the table and making it again with an

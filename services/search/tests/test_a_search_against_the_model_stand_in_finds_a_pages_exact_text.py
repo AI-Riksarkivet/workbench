@@ -15,7 +15,6 @@ from pathlib import Path
 
 import httpx
 import lance_namespace
-import lancedb
 import pytest
 from fastapi.testclient import TestClient
 
@@ -77,7 +76,7 @@ def _words(text: str) -> set[str]:
 
 def test_a_pages_exact_text_finds_it_and_the_rerank_orders_by_word_overlap(tmp_path: Path, stand_in: str) -> None:
     properties = {"root": str(tmp_path / "catalog")}
-    pages = lake(seed(lance_namespace.connect("dir", properties), lancedb.connect_namespace("dir", properties), "demo")[0])
+    pages = lake(seed(lance_namespace.connect("dir", properties), "demo")[0])
     settings = SearchSettings.model_validate({**lakehouse_dir(properties["root"]), "WORKBENCH_EMBED_URL": stand_in, "WORKBENCH_RERANK_URL": stand_in})
 
     with TestClient(create_search_app(make_media_state(settings), settings)) as client:

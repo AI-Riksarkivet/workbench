@@ -160,7 +160,7 @@ def keyed_reads(handle: DatasetHandle, tables: Iterable[str], *request: object) 
     """Each of ``tables`` opened as the caller at its latest version, and the key of an answer read from them for
     ``request``: the opens are the request's own authorization (a refusal propagates), made before any kept answer is
     reached."""
-    opened = {name: handle.dataset(name) for name in dict.fromkeys(tables)}
+    opened = handle.datasets(tables)
     reads = tuple(TableRead.of(handle.qualified_table(name), ds) for name, ds in opened.items())
     return opened, AnswerKey(dataset=dataset_of(handle), reads=reads, request=request_digest(declared_digest(handle), *request))
 

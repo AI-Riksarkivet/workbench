@@ -25,6 +25,7 @@ from workbench.governed.auth_lifespan import _AuthSettings, attach_auth
 from workbench.governed.auth_lifespan import dispose as auth_dispose
 from workbench.governed.dpop import Replays
 from workbench.governed.proof_records import PostgresProofs
+from workbench.lancekit import answers
 from workbench.media.config import MediaSettings
 from workbench.media.state import AppState
 
@@ -70,7 +71,10 @@ async def media_lifespan(
        then finds no verifier/client on ``app.state`` and answers 503, and the readiness check
        (`workbench.media.app.media_readiness`) reports the pod unready. Falling back to a permissive checker would
        turn a broken authorization layer into an open one.
-    3. The service's own ``setup``, if any.
+    3. The code's own revision, which every kept answer is keyed by (`workbench.lancekit.answers.revision`): 0.04 s here,
+       and up to 8 s where the first reads of a new pod come together and each works it out, since it reads hundreds of small
+       files and each read hands the interpreter to another thread (measured 2026-12-25, 100 people on a pod of one processor).
+    4. The service's own ``setup``, if any.
 
     Teardown runs in a ``finally``, so an exception past the ``yield`` cannot skip it.
     """
@@ -83,6 +87,7 @@ async def media_lifespan(
     auth = cast(_AuthSettings, settings)
     await attach_auth(app, auth, service=service, replays=_proof_replays(app, settings, service=service, window_seconds=auth.dpop_window_seconds))
     try:
+        answers.revision()
         if setup is not None:
             await setup(app, state)
         yield state

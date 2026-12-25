@@ -14,8 +14,6 @@ dependencies = [
     # The stock Lance Namespace SDK every source is opened through (`lance_namespace.connect`); pylance 15.0.0 requires
     # >=0.13.0,<0.14.
     "lance-namespace>=0.13.0,<0.14",
-    # `workbench.lancekit.registry` opens every dataset it serves with a lancedb connection.
-    "lancedb>=0.42.1",
     # The descriptors people set, read by every service from the annotator's PostgreSQL (`workbench.descriptors`).
     "psycopg[binary,pool]>=3.2",
     "openfga-sdk>=0.10.4",

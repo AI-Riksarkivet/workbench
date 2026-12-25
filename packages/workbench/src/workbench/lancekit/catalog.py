@@ -21,23 +21,31 @@ from __future__ import annotations
 
 import contextvars
 import logging
-import threading
-from collections.abc import Callable, Generator, Mapping, Sequence
+import uuid
+from collections.abc import Callable, Generator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Final
 
 from lance.namespace import DynamicContextProvider, RestNamespace
 from lance_namespace import (
     CreateNamespaceRequest,
     CreateTableRequest,
+    DescribeTableRequest,
+    DescribeTableResponse,
+    DescribeTableVersionRequest,
+    DescribeTableVersionResponse,
     ErrorCode,
     InsertIntoTableRequest,
+    LanceNamespace,
     LanceNamespaceError,
+    ListTableVersionsRequest,
+    ListTableVersionsResponse,
 )
-from opentelemetry import propagate, trace
+from opentelemetry import propagate
 
 from workbench.exceptions import ConflictError, DomainError, ForbiddenError, NotFoundError, ServiceUnavailableError, UnauthorizedError, ValidationError
+from workbench.lancekit.confined import as_request
 from workbench.naming import CATALOG_DELIMITER
 
 
@@ -56,7 +64,7 @@ CALL_TIMEOUT_S: Final = 30.0
 WRITE_TIMEOUT_S: Final = 120.0
 #: The threads catalog calls run on. Bounded so a catalog that holds its connections open holds at most these: further
 #: calls wait in the queue and their callers time out, rather than each taking a thread of its own.
-CALL_THREADS: Final = 16
+CALL_THREADS: Final = 32
 _CALLS: Final = ThreadPoolExecutor(max_workers=CALL_THREADS, thread_name_prefix="catalog-call")
 
 #: The spec's error codes a caller can act on, each as the workbench error that carries it: the code-to-status table of
@@ -111,7 +119,7 @@ def connect_catalog(
     count where it was.
     """
     properties = {"uri": base_url, "delimiter": delimiter} | {f"header.{name}": value for name, value in (headers or {}).items()}
-    return CallerNamespace(CallContext(token, delimiter=delimiter), properties)
+    return RestNamespace(context_provider=CallContext(token), **properties)
 
 
 class CallContext(DynamicContextProvider):
@@ -124,56 +132,53 @@ class CallContext(DynamicContextProvider):
     SDK's client is Rust, which no Python instrumentor reaches, so the trace context travels here too.
     """
 
-    def __init__(self, token: Callable[[], str] | None, *, delimiter: str = CATALOG_DELIMITER) -> None:
+    def __init__(self, token: Callable[[], str] | None) -> None:
         self._token = token
-        self._delimiter = delimiter
-        #: The trace of each open under way that Lance describes the table for on a thread of its own, by the table's id
-        #: (:meth:`opening`).
-        self._opening: dict[str, list[dict[str, str]]] = {}
-        self._lock = threading.Lock()
-
-    @contextmanager
-    def opening(self, table_id: Sequence[str]) -> Generator[None]:
-        """While the block runs, a call about ``table_id`` made from a thread that belongs to no trace is sent in this
-        one's: lancedb describes the table it opens from a thread of its Rust runtime, where no context variable of the
-        caller's is set (measured on lancedb 0.42.1). Of two opens of one table at once by one caller, the later's."""
-        carrier: dict[str, str] = {}
-        propagate.inject(carrier)
-        table = self._delimiter.join(table_id)
-        with self._lock:
-            self._opening.setdefault(table, []).append(carrier)
-        try:
-            yield
-        finally:
-            with self._lock:
-                under_way = self._opening[table]
-                under_way.remove(carrier)
-                if not under_way:
-                    del self._opening[table]
 
     def provide_context(self, info: dict[str, str]) -> dict[str, str]:
         carrier: dict[str, str] = {}
         propagate.inject(carrier)
-        if not trace.get_current_span().get_span_context().is_valid:
-            with self._lock:
-                carrier |= next(reversed(self._opening.get(info.get("object_id", ""), [])), {})
         if self._token is not None:
             carrier["Authorization"] = f"Bearer {self._token()}"
         return {f"headers.{name}": value for name, value in carrier.items()}
 
 
-class CallerNamespace(RestNamespace):
-    """One caller's client of a REST catalog, and what each of its calls carries."""
+class OpeningNamespace(LanceNamespace):
+    """A caller's client of a lakehouse as one open of one table is made and read through it, and what the catalog said of the
+    table as it was opened.
 
-    def __init__(self, calls: CallContext, properties: Mapping[str, str]) -> None:
-        super().__init__(context_provider=calls, **properties)
-        self.calls = calls
+    Lance keeps a table's live store under the client's id and the table's, and gives it to the next open that names the same
+    ones, whatever that open was vended (measured on pylance 15.0.0 against a store that tells keys apart: a second open's
+    reads were signed with the first's key, and once that lapsed Lance asked the FIRST client for another, which failed where
+    its token was dead). In a session that callers share, an open that names itself as another does is therefore served on
+    another's credential, so each names itself by a random id of its own: no open reads on a credential vended to any other,
+    not even the same person's older one. The id is in Lance's errors, so it says nothing of whom it is for.
 
+    It has the calls an open of a table and its versions makes, and no other.
+    """
 
-def opening_through(client: LanceNamespace, table_id: Sequence[str]) -> AbstractContextManager[None]:
-    """An open of ``table_id`` by a library that calls ``client`` back from a thread of its own (:meth:`CallContext.opening`);
-    nothing for a client that sends no trace, one that reads a directory."""
-    return client.calls.opening(table_id) if isinstance(client, CallerNamespace) else nullcontext()
+    def __init__(self, client: LanceNamespace) -> None:
+        self._client = client
+        self._id = uuid.uuid4().hex
+        #: The catalog's answer the table was last opened on, or its credential renewed.
+        self.described: DescribeTableResponse | None = None
+
+    def namespace_id(self) -> str:
+        return f"open {self._id}"
+
+    def describe_table(self, request: DescribeTableRequest) -> DescribeTableResponse:
+        """Asked for the credential by name. Lance leaves it to the catalog, and a lakehouse then answers a caller who may see
+        the table and not read it with none at all, which only the store would refuse: and what other callers read is in the
+        session's caches, where no store is asked."""
+        asked = as_request(DescribeTableRequest, request)
+        self.described = self._client.describe_table(asked.model_copy(update={"vend_credentials": True}))
+        return self.described
+
+    def list_table_versions(self, request: ListTableVersionsRequest) -> ListTableVersionsResponse:
+        return self._client.list_table_versions(as_request(ListTableVersionsRequest, request))
+
+    def describe_table_version(self, request: DescribeTableVersionRequest) -> DescribeTableVersionResponse:
+        return self._client.describe_table_version(as_request(DescribeTableVersionRequest, request))
 
 
 @contextmanager
@@ -208,11 +213,20 @@ def bounded[T](call: Callable[[], T], *, timeout: float | None = None) -> T:
     """``call`` on :data:`_CALLS`, its caller waiting ``timeout`` (:data:`CALL_TIMEOUT_S`) at most.
 
     The call runs in a copy of the caller's context, so what it reads of the caller's context variables (the current
-    span, which :class:`TraceContext` sends on) is the caller's, not the pool thread's.
+    span, which :class:`CallContext` sends on) is the caller's, not the pool thread's.
     """
-    timeout = CALL_TIMEOUT_S if timeout is None else timeout
+    return answer_of(begun(call), timeout=timeout)
+
+
+def begun[T](call: Callable[[], T]) -> Future[T]:
+    """``call`` under way on :data:`_CALLS`, for a caller with something else to ask meanwhile (:func:`answer_of`)."""
     context = contextvars.copy_context()
-    future: Future[T] = _CALLS.submit(lambda: context.run(call))
+    return _CALLS.submit(lambda: context.run(call))
+
+
+def answer_of[T](future: Future[T], *, timeout: float | None = None) -> T:
+    """What a call :func:`begun` answers, waited for ``timeout`` (:data:`CALL_TIMEOUT_S`) from now at most."""
+    timeout = CALL_TIMEOUT_S if timeout is None else timeout
     try:
         return future.result(timeout=timeout)
     except TimeoutError as exc:

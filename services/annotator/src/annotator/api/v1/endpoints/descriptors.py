@@ -384,7 +384,7 @@ async def set_descriptor(
         raise _changed(handle)
     await require_write(authz, handle.source, write_scope(handle, current, declared, unopened), caller, subject)
     tables = sorted(declared.tables_named())
-    identities = await run_in_threadpool(lambda: {table: handle.table_identity(table) for table in tables})
+    identities = await run_in_threadpool(handle.table_identities, tables)
     record = PersonDescriptor.model_construct(
         dataset=handle.id,
         source=handle.source.name,

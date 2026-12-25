@@ -24,7 +24,7 @@ from workbench.exceptions import DomainError, ValidationError
 
 logger = logging.getLogger(__name__)
 
-#: What Lance says where a filter it could plan fails on a row (pylance 15.0.0, lancedb 0.42.1).
+#: What Lance says where a filter it could plan fails on a row (pylance 15.0.0).
 _ON_A_ROW: Final = "Error applying filter expression to batch"
 
 #: The most characters of a value, or of a piece of the filter, that a sentence repeats: a cell may hold a whole page.

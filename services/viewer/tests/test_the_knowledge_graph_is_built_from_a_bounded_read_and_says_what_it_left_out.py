@@ -16,7 +16,6 @@ from pathlib import Path
 
 import lance
 import lance_namespace
-import lancedb
 import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
@@ -42,9 +41,9 @@ ARKIVET = "2c502610f5160dd8"
 def catalog(tmp_path_factory: pytest.TempPathFactory) -> Path:
     root = tmp_path_factory.mktemp("catalog")
     properties = {"root": str(root)}
-    client, connection = lance_namespace.connect("dir", properties), lancedb.connect_namespace("dir", properties)
+    client = lance_namespace.connect("dir", properties)
     for name in (PAGES, AGAIN):
-        seed_dataset(client, connection, [DEFAULT_WAREHOUSE, name], pages_dataset())
+        seed_dataset(client, [DEFAULT_WAREHOUSE, name], pages_dataset())
     return root
 
 

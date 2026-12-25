@@ -22,7 +22,6 @@ import lance
 import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
-from lancedb.namespace import LanceNamespaceDBConnection
 from pydantic import BaseModel, ConfigDict
 
 from tests.arrow_answer import read_table
@@ -200,19 +199,18 @@ def test_a_mended_tables_own_page_shows_its_rows_at_once_and_the_dataset_with_it
 
 
 @pytest.mark.parametrize(
-    ("lake", "newest", "why"),
+    ("lake", "newest"),
     [
-        pytest.param(Laid(), flagged_by_a_newer_lance, TOO_NEW, id="a feature this Lance does not know, in a lakehouse"),
-        pytest.param(Laid(lakehouse=False), in_a_newer_file_format, TOO_NEW, id="a file format this Lance does not know, in a directory"),
-        pytest.param(Laid(), cut_short, DAMAGED, id="a manifest cut short, in a lakehouse"),
-        pytest.param(Laid(lakehouse=False), overwritten, DAMAGED, id="a manifest overwritten, in a directory"),
+        pytest.param(Laid(), flagged_by_a_newer_lance, id="a feature this Lance does not know, in a lakehouse"),
+        pytest.param(Laid(lakehouse=False), in_a_newer_file_format, id="a file format this Lance does not know, in a directory"),
+        pytest.param(Laid(), cut_short, id="a manifest cut short, in a lakehouse"),
+        pytest.param(Laid(lakehouse=False), overwritten, id="a manifest overwritten, in a directory"),
     ],
     indirect=["lake"],
 )
-def test_a_page_opened_on_the_version_before_goes_on_at_it(lake: Lake, newest: Callable[[bytes], bytes], why: str) -> None:
+def test_a_page_opened_on_the_version_before_goes_on_at_it(lake: Lake, newest: Callable[[bytes], bytes]) -> None:
     """Whoever looks at the dataset again meanwhile, and however long the page stays open: the version it reads is still
-    one Lance opens. lancedb opens a table's newest version first, so search asks it nothing new once its open has lapsed,
-    and says why."""
+    one Lance opens."""
     opened_at = _versions(lake.facts())
     page, its_pages = {"at": [f"{name}@{version}" for name, version in opened_at.items()]}, {"version": opened_at["pages"]}
 
@@ -233,7 +231,7 @@ def test_a_page_opened_on_the_version_before_goes_on_at_it(lake: Lake, newest: C
     new_search = _found(lake.search.get("/api/search", params={**FOR_SALT, "q": "iron", **page}))
 
     assert opened == went_on == beside_a_refresh == left_a_while == [["a"], ["b"], ["a", "b"]]
-    assert new_search == f"409 table 'pages' cannot be read: {why}"
+    assert new_search == ["b"]
 
 
 def test_a_version_cleanup_removed_is_said_to_be_gone_beside_a_newest_one_lance_cannot_read(lake: Lake) -> None:
@@ -330,19 +328,3 @@ def test_a_query_of_such_a_table_says_why_and_one_that_only_spells_its_name_is_a
     problem = refused.json()
     assert (problem["type"], problem["reason"], problem["detail"]) == ("about:blank#query-refused", "table", f"Table notes cannot be read: {DAMAGED}.")
     assert _found(answered) == ["a", "b"]
-
-
-def test_a_table_lancedb_alone_cannot_open_is_refused_a_search_with_why_and_read_everywhere_else(lake: Lake, monkeypatch: pytest.MonkeyPatch) -> None:
-    """lancedb carries a Lance of its own, which may be older than pylance: the dataset is held with the table either way,
-    so opening it again would answer nothing. No table is so while the two are one version, so lancedb's own refusal
-    stands in (measured on lancedb 0.42.1)."""
-
-    def refused(*_args: object, **_kwargs: object) -> None:
-        raise RuntimeError("lance error: Not supported: This dataset cannot be read by this version of Lance. Please upgrade Lance to read this dataset.")
-
-    monkeypatch.setattr(LanceNamespaceDBConnection, "open_table", refused)
-
-    searches = [_found(lake.search.get("/api/search", params=FOR_SALT)) for _ in range(2)]
-
-    assert searches == [f"409 table 'pages' cannot be read: {TOO_NEW}"] * 2
-    assert (_found(lake.viewer.get("/api/row", params=ROW_B)), lake.facts()["unreadable"]) == (["b"], {})

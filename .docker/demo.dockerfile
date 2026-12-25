@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1.11
 # The demo image: the development demo's seeder and loader (chart/templates/demo.yaml, demo-lakehouse.yaml, both off by
 # default), and nothing that serves. The seeder encodes the demo's films with PyAV, writes Lance tables and builds
-# lancedb's full-text indexes, and draws its pages with Pillow; the loader sends the same definitions through a
-# lakehouse's catalog doors on its pod's own token. Its closure is `search`'s (pylance, lancedb, Pillow, workbench) and
+# their full-text indexes, and draws its pages with Pillow; the loader sends the same definitions through a
+# lakehouse's catalog doors on its pod's own token. Its closure is `search`'s (pylance, Pillow, workbench) and
 # `derive`'s (PyAV, numpy): neither the media image, which must carry no media parser (ADR 0043), nor derive's, which
 # ships only what derive runs, is the place for a tool that writes tables.
 # Build context = repo root:  scripts/dagger-image.sh --name demo --tag demo:dev

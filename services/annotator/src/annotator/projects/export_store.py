@@ -116,7 +116,7 @@ class ExportSession:
     def __init__(self, store: StoreSettings, *, bucket: str, root: str, location: str, session: lance.Session) -> None:
         self._store = store
         #: The session its read-back opens on: one of the annotator's own the pod's memory budget counts
-        #: (`AnnotatorSettings.own_session_count`).
+        #: (`AnnotatorSettings.reserved_memory`).
         self._session = session
         self._bucket = bucket
         self._root = root

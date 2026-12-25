@@ -20,7 +20,7 @@ from workbench.descriptors import DescriptorReads
 from workbench.governed.proof_records import ProofRecords
 from workbench.governed.secret_store import PoolLogin, SecretStoreSettings
 from workbench.governed.settings import GovernedAuthSettings, LakehouseTokenSettings
-from workbench.media.memory import BASELINE_BYTES, CALLER_SESSIONS, DEFAULT_LIMIT_BYTES, OWN_SESSION_BYTES, MemoryBudget
+from workbench.media.memory import BASELINE_BYTES, DEFAULT_LIMIT_BYTES, HELD_DATASETS_BYTES, MemoryBudget
 from workbench.sources import RaskSource, Source, SourceIdentity, Sources, workbench_decides
 
 
@@ -142,33 +142,20 @@ class MediaSettings(SecretStoreSettings, ServiceSettings):
     def sources(self) -> Sources:
         return self._sources
 
-    def reads_through_lancedb(self) -> bool:
-        """Whether the service opens tables through lancedb (`workbench.lancekit.registry.DatasetHandle.open_table`), so
-        its callers' pairs make a lancedb session beside their lance one; a service that never does gives its lance
-        sessions the whole share."""
-        return True
-
-    def own_session_count(self) -> int:
-        """How many Lance sessions the service holds at once as itself, beside its callers' kept ones."""
-        return 0
-
     def reserved_memory(self) -> dict[str, int]:
-        """What the pod holds besides its callers' Lance sessions' caches, by name: a service adds its own heavy work."""
-        own = {"own sessions": self.own_session_count() * OWN_SESSION_BYTES} if self.own_session_count() else {}
-        return {"baseline": BASELINE_BYTES, "answers": self.answer_bytes, **own}
+        """What the pod holds besides its sources' Lance sessions' caches, by name: a service adds its own heavy work."""
+        return {"baseline": BASELINE_BYTES, "answers": self.answer_bytes, "datasets held open": HELD_DATASETS_BYTES}
 
     @model_validator(mode="after")
     def _memory_fits(self) -> Self:
         """The pod's budget, checked at load: settings whose parts do not fit the pod's limit fail here, naming it, rather
         than when the pod is killed for memory (`workbench.media.memory.MemoryBudget.of`)."""
-        self._memory = MemoryBudget.of(
-            self.memory_limit_bytes, self.reserved_memory(), CALLER_SESSIONS * len(self._sources.items), lancedb=self.reads_through_lancedb()
-        )
+        self._memory = MemoryBudget.of(self.memory_limit_bytes, self.reserved_memory(), len(self._sources.items))
         return self
 
     @property
     def memory(self) -> MemoryBudget:
-        """The pod's one memory budget: the room its callers' Lance sessions share (`workbench.lancekit.sessions`)."""
+        """The pod's one memory budget, which its sources' Lance sessions are made by."""
         return self._memory
 
     @model_validator(mode="after")

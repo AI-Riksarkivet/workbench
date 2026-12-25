@@ -37,21 +37,18 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from viewer.core.config import SERVICE_OPENS
 from workbench.exceptions import ForbiddenError, ServiceUnavailableError
 from workbench.governed.secret_store import SecretStore, SecretStoreError, SecretStoreUnanswered
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.catalog import translate_catalog_errors
 from workbench.lancekit.introspect import TableAt
 from workbench.lancekit.read_at import VersionAt
-from workbench.lancekit.registry import open_at, reusable_until
-from workbench.media.memory import MemoryBudget
+from workbench.lancekit.registry import DatasetRegistry, open_at, reusable_until
 from workbench.sources import NamespaceSource, RaskSource, TablesSource
 
 
 log = logging.getLogger(__name__)
-
-#: How many (table, version) opens the viewer keeps for signed reads, least recently used dropped first.
-SERVICE_OPENS: Final = 64
 
 
 class SignedBlob(BaseModel):
@@ -252,16 +249,14 @@ class _Open(BaseModel):
 class ServiceReads:
     """The viewer's own opens of signed tables, one per (table, version), each reused until shortly before its vend expires.
 
-    One session, since every open here is the one identity's (`workbench.lancekit.sessions` says why a
-    session is never shared between identities). A signed GET then costs no DescribeTable while its table's open lasts,
+    Each is on its source's session, so what a page's own reads brought in serves its pictures too. A signed GET then costs no DescribeTable while its table's open lasts,
     however many cells of the table a page shows.
     """
 
-    def __init__(self, budget: MemoryBudget) -> None:
+    def __init__(self, registry: DatasetRegistry) -> None:
         self._lock = threading.Lock()
         self._opens: OrderedDict[tuple[str, tuple[str, ...], str], _Open] = OrderedDict()
-        #: One of the sessions the pod's memory budget counts (`ViewerSettings.own_session_count`).
-        self._session = budget.own_session()
+        self._registry = registry
 
     def dataset(self, source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller, table: list[str], version: str) -> lance.LanceDataset:
         """``source``'s ``table`` at ``version``, opened as ``caller`` (the viewer's own identity) on the storage options
@@ -273,7 +268,7 @@ class ServiceReads:
                 self._opens.move_to_end(key)
                 return cached.ds
         with translate_catalog_errors():
-            ds = open_at(source, caller, table, TableAt.parse(version), self._session)
+            ds = open_at(source, caller, table, TableAt.parse(version), self._registry.session(source))
         with self._lock:
             self._opens[key] = _Open(ds=ds, until=reusable_until(ds.initial_storage_options))
             self._opens.move_to_end(key)

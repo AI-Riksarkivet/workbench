@@ -196,11 +196,6 @@ A_CHECK = 2
 #: What opening the dataset whole costs: its namespace's listing, and for each of its two tables the DescribeTable that vends
 #: and the ListTableVersions of its latest version.
 A_WHOLE_OPEN = 1 + 2 * 2
-#: What a table's first read on a dataset opened again costs: the identity it is held to, and its open.
-A_FIRST_READ = 1 + 2
-#: A row's read asks for its table's version twice, for the key its answer is kept under and to read it; one answered from
-#: what is kept asks once.
-A_ROW, A_KEPT_ROW = 2 * A_CHECK, A_CHECK
 REFRESH = [(DATASET, {"latest": "true"}), (f"{DATASET}/descriptor", {"latest": "true"})]
 
 
@@ -210,11 +205,11 @@ REFRESH = [(DATASET, {"latest": "true"}), (f"{DATASET}/descriptor", {"latest": "
         pytest.param(_append_rows, REFRESH, [2 * A_CHECK, 0], id="a Refresh once rows were appended"),
         pytest.param(_rename_and_stamp, REFRESH, [2 * A_CHECK + A_WHOLE_OPEN, 0], id="a Refresh once a column was renamed"),
         pytest.param(_rename_and_stamp, [(f"{DATASET}/versions", {}), (DATASET, {})], [2 * A_CHECK, 0], id="a check once a column was renamed"),
-        pytest.param(_append_rows, [("/api/row", ROW_B)], [A_ROW], id="a row once rows were appended"),
+        pytest.param(_append_rows, [("/api/row", ROW_B)], [A_CHECK], id="a row once rows were appended"),
         pytest.param(
             _rename_and_stamp,
             [("/api/row", ROW_B)] * 2,
-            [A_CHECK + A_WHOLE_OPEN + A_FIRST_READ + A_CHECK, A_KEPT_ROW],
+            [A_CHECK + A_WHOLE_OPEN, A_CHECK],
             id="a row once a column was renamed",
         ),
     ],

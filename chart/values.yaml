@@ -452,10 +452,8 @@ exports:
   grants: []
 
 # The annotator divides its limit as the viewer does (`workbench.media.memory`): its baseline, its answers (192 MiB),
-# 16 MiB for each publish and export run's own session (64 MiB at two of each), 0.5 MiB for each (caller, source) pair,
-# and the rest, divided by 7/4, the callers' sessions' room. At 2048Mi with two sources: 805 MiB, 6.3 MiB a pair, a
-# quarter of it the pair's lancedb session (1.57 MiB); 2048Mi holds three sources (a lancedb session 1.02 MiB), and a
-# fourth needs a higher limit.
+# the datasets held open for people (256 MiB), 16 MiB for each publish and export run's own session (64 MiB at two of
+# each), and the rest, divided by 7/4, its sources' caches: (2048 - 320 - 192 - 256 - 64) x 4/7 = 694 MiB, 347 each of two.
 resources:
   requests: { cpu: 100m, memory: 512Mi }
   limits: { cpu: "1", memory: 2048Mi }
@@ -544,17 +542,15 @@ media:
     # 16 MiB left (`viewer.services.queries`), so it waits on a build and a build on it;
     # 48 MiB for the answers of derive's it reads at once (`viewer.core.config.DERIVE_READS` x `DERIVE_READ_BYTES`: a
     # waveform or a spectrogram's coarse levels as JSON, validated and made Arrow, 16 MB at the largest, measured
-    # 2026-12-14); 256 MiB for the one sorted page read at a time; 16 MiB for its own session (signed media cells); and 0.5 MiB
-    # for each (caller, source) pair it may keep (`workbench.media.memory.PAIR_BYTES`: 64 callers on each source, the
-    # memory a pair holds that no cache ceiling bounds). What remains, divided by 7/4 (what a cache holds resident for
-    # each byte of its weight, `RESIDENT_PER_WEIGHT`, measured with the caches filled), is the room of cache weights the
-    # callers' Lance sessions share (`workbench.lancekit.sessions`), divided evenly among the pairs read in the last 5
-    # minutes. At 2048Mi with two sources: (2048 - 320 - 192 - 16 - 352 - 48 - 256 - 64) x 4/7 = 457 MiB, all of it
-    # one pair's when one is kept alone (a 10,000,000-row table's 83 MB full-text index is kept), 3.6 MiB a pair when 64
-    # read each of two (a large index is then read again for every query; only small entries stay); 7.4 MiB a pair with
-    # one source, 2.3 with three. At least 1 MiB a session when every pair is kept is required: 2048Mi holds six
-    # sources (1.0 MiB a pair), and a seventh needs a higher limit. `derivedBuilds` is 1: a second build (352 MiB)
-    # leaves two sources' pairs 2.0 MiB each, and each further build needs 352 MiB more of limit.
+    # 2026-12-14); 256 MiB for the one sorted page read at a time; and 256 MiB for the datasets held open for the people
+    # reading (`workbench.media.memory.HELD_DATASETS_BYTES`: each person's own opens of a dataset's tables, weighed by its
+    # tables and columns, the longest unread let go first: 150 of seven tables, 330 of three); and 12 MiB for the 64 tables kept open for signed
+    # media links. What remains, divided by 7/4
+    # (what a cache holds resident for each byte of its weight, `RESIDENT_PER_WEIGHT`, measured with the caches filled), is
+    # divided evenly among the sources, one Lance session each, shared by everyone who reads it (ADR 0051). At 2048Mi:
+    # (2048 - 320 - 192 - 256 - 352 - 48 - 256 - 12) x 4/7 = 349 MiB, 174 for each of two sources, half of it for indexes (a
+    # 10,000,000-row table's full-text index is 83 MB). At least 32 MiB a source is required: 2048Mi holds ten.
+    # `derivedBuilds` is 1: a second build (352 MiB) leaves two sources 74 MiB each.
     answerBytes: 201326592
     derivedBuilds: 1
     # The atlas's bounds (`docs/design/data-path.md` §8.9), part of every manifest's key and metadata: a space of more
@@ -584,10 +580,7 @@ media:
     routeTimeoutSeconds: 130
     # The one byte budget of the hits search keeps (`workbench.lancekit.answers`), each a page of rows with its text.
     # Search divides its limit as the viewer does, with the one picture it reads at a time reserved (480 MiB) and no
-    # builds, sort or own session: at 3Gi with two sources, (3072 - 320 - 64 - 480 - 64) x 4/7 = 1225 MiB of room, all of
-    # it one (caller, source) pair's when one is kept alone, 9.6 MiB a pair when 64 callers read each of two sources, a
-    # quarter of it the pair's lancedb session (search opens through lancedb), 2.4 MiB; 3Gi holds four sources (a lancedb
-    # session 1 MiB, the least) and a fifth needs a higher limit.
+    # builds or sort: at 3Gi, (3072 - 320 - 64 - 256 - 480) x 4/7 = 1115 MiB, 557 for each of two sources.
     answerBytes: 67108864
     resources:
       requests: { cpu: 100m, memory: 1Gi }

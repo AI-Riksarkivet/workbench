@@ -42,7 +42,7 @@ class ModelClient(Protocol):
 class AppState(BaseModel):
     """Per-app resource handles + lazy vLLM client cache.
 
-    The Lance/lancedb handles aren't Pydantic-validatable, hence
+    The Lance handles aren't Pydantic-validatable, hence
     ``arbitrary_types_allowed``. ``embedder``/``reranker`` are mutable slots that
     :mod:`search.services.clients` fills on first use and reuses thereafter. ``settings``
     carries the typed app config, read fresh per state.

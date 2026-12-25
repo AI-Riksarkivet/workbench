@@ -21,7 +21,7 @@ count each other's reads, as the session's own counter (``io_stats_incremental``
 id), under eight concurrent readers too, at 0.04 to 0.06 ms a scan; the one difference is a data file smaller than one
 block (4 KiB on a disk, 64 KiB on an S3 store), which Lance reads whole whatever part of it was asked. It is not the
 store's count for a scan that loads an index (a full-text search read 1,767,205 bytes and reported 9,500), nor is
-anything reported by a random read (``take``), a scan stopped before its end, a blob's reads or a lancedb query. Any of
+anything reported by a random read (``take``), a scan stopped before its end or a blob's reads. Any of
 those makes the whole answer's bytes UNKNOWN (:func:`unmeasured`): the summary leaves them out, never a part of them. A
 manifest read by an open is not a scan's and is in no count.
 
@@ -44,7 +44,6 @@ from contextvars import ContextVar
 from typing import Any, Final, Literal
 
 import lance
-import lancedb
 import pyarrow as pa
 from opentelemetry import trace
 from opentelemetry.trace import Span
@@ -285,7 +284,7 @@ _current: ContextVar[_Record | None] = ContextVar("read_record", default=None)
 
 
 def called(held: object, table: str) -> None:
-    """``held``, an open of a table (a Lance dataset or a lancedb table), is of ``table``, its qualified name: what the
+    """``held``, an open of a table is of ``table``, its qualified name: what the
     spans of its reads say, since an open knows its location alone and a location is said nowhere."""
     vars(held)[_CALLED] = table
 
@@ -299,7 +298,7 @@ def _said_of(source: object) -> dict[str, str | int]:
         held = source._ds if isinstance(source, lance.LanceFragment) else source
         if isinstance(name := getattr(held, _CALLED, None), str):
             said[TABLE] = name
-        if isinstance(held, lance.LanceDataset | lancedb.table.Table):
+        if isinstance(held, lance.LanceDataset):
             said[VERSION] = int(held.version)
 
     if signals.traced():
@@ -435,7 +434,7 @@ def scan_batches(source: lance.LanceDataset, **options: Any) -> Iterator[pa.Reco
 
 
 def read_apart[T](how: Read, source: object, read: Callable[[], T]) -> T:
-    """What ``read`` answers, a read of ``source`` (a dataset or a lancedb table) that Lance counts no bytes for."""
+    """What ``read`` answers, a read of ``source`` that Lance counts no bytes for."""
     unmeasured()
     with signals.step(f"lance.{how}", _said_of(source)) as span:
         found = read()

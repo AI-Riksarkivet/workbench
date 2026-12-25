@@ -563,7 +563,7 @@ python -m scripts.scale_stack`).
 | `browser-atlas-scale_<d>-cold`, `-warm` | on a new stack, the atlas maximized in Chromium on the machine's GPU (`frontend/app/perf/scale.ts`, `perf/scale.config.ts`), each its own run, first against the stack that has answered nothing, then again: when the status bar first counts points and counts them all, each answer of the atlas's door, what the page said if it gave up, the heap, the page's store against its 256 MiB (`pageStore`), every long frame from the atlas's request on, and the atlas's frames over 10 wheel steps in, a 20-step pan away and back and 10 out, with the chunks asked at each step and whether the browser's cache answered them; a sampled space is settled once its count stands still for 2 s. A run that fails is named at the end and the reading exits 1 |
 
 Each case is one JSON under `perf-readings/<commit>[-dirty]/scale/` (or `SCALE_OUT`), naming the commit, the machine,
-pylance, lancedb, the allocator settings, the load and the store it read (`store`). On the object store the case names
+pylance, the allocator settings, the load and the store it read (`store`). On the object store the case names
 end `-s3-<delay>ms`. `SCALE_DATASETS=m1,m1f` and `SCALE_PHASES=server` narrow a run. Like every reading here, it is
 recorded and compared by a person, and no gate reads it.
 
@@ -1314,3 +1314,89 @@ What the door stops at 336 MiB is in bold.
   graph has 7,901 mentions in 11 passages and holds more than one of fifty times the mentions. The Graph panel's console
   offered it as an example and ran it in the viewer's own process, which bounded no query's memory.
 - **A relationship asked for either way is read twice**, once in each direction: 371 MiB where one way holds 292.
+
+## Many people at once (#157)
+
+What Lance read of a source is one cache for everyone since #157 (ADR 0051), where each person had a cache of their own.
+This is what that is worth, and how it is read again:
+
+    make people-readings                                       # PEOPLE=1,10,50,100 PEOPLE_VISITS=read,label
+    make people-readings PEOPLE_CODE=<another checkout>        # the services of another commit, installed there
+
+`scripts/people_readings.py` stands up two copies of each service, each held to its pod's processors and memory
+(`chart/values.yaml`), over a stand-in lakehouse on the loopback: RustFS holding the 1M-row scale dataset, 20 ms before each
+request, and a catalog at 60 ms a call that vends each person a storage key of their own. The people are signed in one by
+one, arrive over ten seconds and do what the app does: list the datasets, open one, draw its map, search three times,
+open an item, look at the tables; or, labeling, open their project, claim an item, open it, save four times, submit. The
+copies are new for every case, so each begins cold. One JSON a case, under `perf-readings/<commit>/people/`. A
+recording on one machine, never a gate.
+
+Read 2026-12-25, before at `39deb9b5` and after with this row, twice each, the runs pooled. Half of the people waited at
+most the first number, 19 of 20 at most the second, in seconds. No step failed or was refused in any case.
+
+| Step | | 1 person | 10 | 50 | 100 |
+|---|---|---|---|---|---|
+| list the datasets | before | 0.29 / 0.29 | 0.25 / 0.26 | 0.25 / 0.35 | 0.32 / 0.73 |
+|  | after | 0.28 / 0.28 | 0.25 / 0.28 | 0.25 / 0.35 | 0.44 / 0.67 |
+| open the dataset | before | 0.93 / 0.93 | 0.47 / 0.72 | 0.55 / 1.05 | 1.26 / 2.48 |
+|  | after | 0.69 / 0.69 | 0.31 / 0.54 | 0.34 / 0.61 | 0.96 / 1.58 |
+| draw the map | before | 1.27 / 1.27 | 1.09 / 1.18 | 1.17 / 1.74 | 3.30 / 4.47 |
+|  | after | 1.10 / 1.10 | 0.73 / 0.96 | 0.76 / 1.15 | 2.23 / 2.82 |
+| first search | before | 1.73 / 1.73 | 1.60 / 1.73 | 1.61 / 1.64 | 1.62 / 1.67 |
+|  | after | 0.68 / 0.68 | 0.33 / 0.68 | 0.33 / 0.51 | 0.33 / 0.39 |
+| later search | before | 1.68 / 1.69 | 1.02 / 1.62 | 1.02 / 1.62 | 1.04 / 1.64 |
+|  | after | 0.19 / 0.68 | 0.19 / 0.37 | 0.19 / 0.33 | 0.19 / 0.35 |
+| open an item | before | 0.28 / 0.28 | 0.27 / 0.35 | 0.28 / 0.35 | 0.68 / 1.15 |
+|  | after | 0.24 / 0.24 | 0.20 / 0.27 | 0.19 / 0.22 | 0.20 / 0.22 |
+| look at the tables | before | 0.01 / 0.01 | 0.01 / 0.01 | 0.00 / 0.01 | 0.00 / 0.25 |
+|  | after | 0.00 / 0.00 | 0.00 / 0.01 | 0.00 / 0.01 | 0.00 / 0.01 |
+
+| What 100 people asked of | before | after |
+|---|---|---|
+| the catalog, calls a person | 114 | 70 |
+| the store, requests a person | 212 | 129 |
+| the store, MiB a person | 18.6 | 10.6 |
+| a viewer copy: processor seconds, most MiB held | 19.6, 345 | 15.3, 328 |
+| a search copy: processor seconds, most MiB held | 14.0, 634 | 6.5, 345 |
+
+- **A search no longer waits for what somebody else has read.** Five times faster at 50 and 100 people.
+- **What a service holds no longer grows with who is there by a cache each**: a search copy at 100 people peaks at 345
+  MiB, where it was 634.
+- **The viewer is short of processor at 100, not of memory.** Its pod has one, and 100 people arriving in ten seconds use
+  all of it: opening a dataset and drawing its map take two to three times what they take at 50, before and after. Listing
+  the datasets took longer after (0.44 s against 0.32 s), though it asks what it asked before: the map's requests now come
+  sooner, up to 192 of them in the first two seconds where up to 129 came, and the pod is held back for its processor longer
+  (8 to 10 s in all, where it was 3 to 5).
+- **Connections grew.** Each open signs through a store client of its own, which keeps its own connections: the four
+  copies held 6,378 to the store at 100 people, where they held 4,501. Counted once each way on the host, not
+  by the command. The development estate's pods may open 1,048,576 files each.
+- **The first reads of a new viewer waited up to 8 s in 3 of 7 runs at 100 people**, until this row fixed it: each that came
+  before the first had finished worked out the code's own revision (`answers.revision`), hundreds of small file reads, each
+  handing the interpreter to another thread. It is worked out before a pod is ready now. In 6 runs since, the slowest single
+  request took 0.98 s.
+
+- **Not measured here**: more than one source (a second halves the room each cache has), a search by meaning or by both
+  legs, pictures' links, and a key's renewal while people read.
+
+**People labeling at once**, on the annotator's two copies:
+
+| Step | | 1 person | 10 | 50 | 100 |
+|---|---|---|---|---|---|
+| open the project | before | 0.08 / 0.08 | 0.02 / 0.10 | 0.02 / 0.05 | 0.03 / 0.05 |
+|  | after | 0.09 / 0.09 | 0.02 / 0.08 | 0.02 / 0.04 | 0.02 / 0.05 |
+| claim an item | before | 0.07 / 0.07 | 0.02 / 0.04 | 0.02 / 0.03 | 0.03 / 0.06 |
+|  | after | 0.05 / 0.05 | 0.02 / 0.03 | 0.02 / 0.04 | 0.02 / 0.05 |
+| open the item | before | 0.27 / 0.27 | 0.25 / 0.27 | 0.26 / 0.27 | 0.26 / 0.31 |
+|  | after | 0.26 / 0.26 | 0.23 / 0.26 | 0.23 / 0.25 | 0.24 / 0.27 |
+| save the draft | before | 0.03 / 0.29 | 0.02 / 0.27 | 0.02 / 0.27 | 0.03 / 0.27 |
+|  | after | 0.02 / 0.27 | 0.02 / 0.25 | 0.02 / 0.25 | 0.02 / 0.24 |
+| submit | before | 0.03 / 0.03 | 0.02 / 0.03 | 0.02 / 0.03 | 0.02 / 0.03 |
+|  | after | 0.03 / 0.03 | 0.02 / 0.03 | 0.02 / 0.03 | 0.02 / 0.03 |
+
+Nothing was slow and nothing refused. The slowest saves (0.23 s) are a person's first on a copy, which asks the catalog about the
+item's table; the others take 0.02 s. A copy peaked at 221 MiB of its 2,048.
+
+**A page of pictures.** `POST /api/signed-media` asked the catalog two questions a picture, one after another, and now asks
+two for the whole page. The other half stands: each picture is still found by three reads of the store, one picture after
+another. Read on the suite's store at 20 ms and catalog at 60 ms with one question a picture (a lakehouse asks two): 24
+pictures took 3.86 s and take 1.86 s, 12 took 1.93 s and take 0.97 s.

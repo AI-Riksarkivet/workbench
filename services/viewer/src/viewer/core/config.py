@@ -7,7 +7,7 @@ from typing import Final, Self
 from pydantic import Field, HttpUrl, model_validator
 
 from workbench.media.config import GovernedMediaSettings
-from workbench.media.memory import MiB
+from workbench.media.memory import HELD_OPEN_BYTES, MiB
 
 
 #: What one derived view's build may hold at its peak, over the process's baseline. Measured 2026-12-07 on pylance 15.0.0
@@ -32,6 +32,8 @@ DERIVE_READ_BYTES: Final = 24 * MiB
 #: deepest offset each admits: +150 MB on the 10,000,000-row text column (offset 100,000), +218 MB on a 1,000,000-row
 #: 350-character column (83,929) and +215 MB on 150,000 rows of repetitive 3,000-character text (9,977).
 SORT_SLOT_BYTES: Final = 256 * MiB
+#: How many (table, version) opens the viewer keeps for signed reads, least recently used dropped first.
+SERVICE_OPENS: Final = 64
 
 
 class ViewerSettings(GovernedMediaSettings):
@@ -40,10 +42,6 @@ class ViewerSettings(GovernedMediaSettings):
     A lakehouse read as the person decides what they may see, on a token the viewer exchanges or passes on for them; every
     other source is read only by its declared readers, which the workbench's own OpenFGA decides (`GovernedMediaSettings`).
     """
-
-    def reads_through_lancedb(self) -> bool:
-        """Never: the viewer reads every table through Lance (`workbench.lancekit.registry.DatasetHandle.dataset`)."""
-        return False
 
     #: The secret store's transit mount holding the key media URLs are signed and verified with
     #: (`viewer.services.signed_media.MediaLinks`), and the key's name there. The key stays in the store, which the
@@ -74,18 +72,15 @@ class ViewerSettings(GovernedMediaSettings):
     #: viewer asked. Unset only beside a `derive` that admits every caller (a local stack).
     derive_token_file: Path | None = Field(default=None, alias="VIEWER_DERIVE_TOKEN_FILE")
 
-    def own_session_count(self) -> int:
-        """The viewer's own reads of the tables its signed media URLs name (`viewer.services.signed_media.ServiceReads`)."""
-        return 1
-
     def reserved_memory(self) -> dict[str, int]:
-        """The media plane's parts, the derived builds and reads of `derive`'s answers that may run at once, and the one
-        sort slot."""
+        """The media plane's parts, the derived builds and reads of `derive`'s answers that may run at once, the one sort
+        slot, and the opens kept for signed reads."""
         return {
             **super().reserved_memory(),
             "derived builds": self.derived_builds * DERIVED_BUILD_BYTES,
             "derive answers": DERIVE_READS * DERIVE_READ_BYTES,
             "sort": SORT_SLOT_BYTES,
+            "signed reads": SERVICE_OPENS * HELD_OPEN_BYTES,
         }
 
     @model_validator(mode="after")

@@ -96,8 +96,6 @@ extend-select = ["TID251", "FAST001"]
 "pyarrow.RecordBatchFileReader".msg = "Decode an Arrow IPC body only through workbench.arrow_ipc: it bounds and validates what a caller sends."
 "pyarrow.feather".msg = "Decode an Arrow IPC body only through workbench.arrow_ipc: it bounds and validates what a caller sends."
 "lance_namespace.connect".msg = "A source is connected only through workbench.sources, for workbench.lancekit.registry to open its tables (WB-157)."
-"lancedb.connect".msg = "A table is opened only through workbench.lancekit.registry, which keys every answer by its version (WB-157)."
-"lancedb.connect_namespace".msg = "A table is opened only through workbench.lancekit.registry, which keys every answer by its version (WB-157)."
 "workbench.sources.connect_as".msg = "A table is opened only through workbench.lancekit.registry, which keys every answer by its version (WB-157)."
 "workbench.sources.connect_source".msg = "A table is opened only through workbench.lancekit.registry, which keys every answer by its version (WB-157)."
 
@@ -144,7 +142,7 @@ forbidden_modules = ["av"]
 name = "derive holds no grant (ADR 0043): it opens no table, asks no secret store, database or OpenFGA, and holds no lakehouse token"
 type = "forbidden"
 source_modules = ["derive"]
-forbidden_modules = ["workbench.lancekit", "workbench.media", "workbench.sources", "workbench.descriptors", "workbench.governed.secret_store", "workbench.governed.fga", "workbench.governed.token_exchange", "lance", "lancedb", "psycopg", "openfga_sdk"]
+forbidden_modules = ["workbench.lancekit", "workbench.media", "workbench.sources", "workbench.descriptors", "workbench.governed.secret_store", "workbench.governed.fga", "workbench.governed.token_exchange", "lance", "psycopg", "openfga_sdk"]
 
 [tool.ty.terminal]
 error-on-warning = true

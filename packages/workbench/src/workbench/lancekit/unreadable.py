@@ -7,11 +7,11 @@ Feature Flags: a reader that meets a flag it does not know "should return an 'un
 damaged. Every open fails alike until somebody changes the table or the workbench, so a dataset holding such a table is
 held as any other, and a person is told what may be done, never to wait.
 
-JUDGED ON THE KIND LANCE PRINTS FIRST, since nothing else says it. MEASURED 2026-12-23 on pylance 15.0.0 and lancedb
-0.42.1, on manifests left so, through a path, a directory namespace and a REST one: the exception is a builtin of one
+JUDGED ON THE KIND LANCE PRINTS FIRST, since nothing else says it. MEASURED 2026-12-23 on pylance 15.0.0, on
+manifests left so, through a path, a directory namespace and a REST one: the exception is a builtin of one
 string, with no code, no cause and no note, and its TYPE tells the call that failed, not what was wrong (a first open
-raises ``ValueError``, a held open moved to its latest version ``OSError``, lancedb ``RuntimeError`` or ``ValueError``).
-The string begins with the kind of Lance's own error, lancedb's after ``lance error: ``:
+raises ``ValueError``, a held open moved to its latest version ``OSError``). The string begins with the kind of Lance's own
+error:
 
     a feature flag it does not know        "Not supported: This dataset cannot be read by this version of Lance. ..."
     a file format it does not know         "Invalid user input: Unknown Lance storage version: 9.9, ..."
@@ -63,12 +63,12 @@ class TableDamagedError(TableUnreadableError):
     reason = "the file that describes its newest version is damaged or cut short: ask whoever writes the table to restore that file, or to make the table again"
 
 
-#: How each begins, lancedb's prefix before it: a store's own words, which a failure of it quotes, never read as Lance's.
+#: How each begins: a store's own words, which a failure of it quotes, never read as Lance's.
 _BEGINS: Final = (
-    (TableTooNewError, re.compile(r"(lance error: )?(Not supported: |Invalid (user input: |input, )Unknown Lance storage version)")),
+    (TableTooNewError, re.compile(r"Not supported: |Invalid (user input: |input, )Unknown Lance storage version")),
     (
         TableDamagedError,
-        re.compile(r"(lance error: )?(Encountered corrupt file |LanceError\(IO\): (failed to decode Protobuf message|file size is too small))"),
+        re.compile(r"Encountered corrupt file |LanceError\(IO\): (failed to decode Protobuf message|file size is too small)"),
     ),
 )
 
@@ -82,7 +82,7 @@ def naming_unreadable(table: str) -> Generator[None]:
     """
     try:
         yield
-    except (ValueError, OSError, RuntimeError) as exc:
+    except (ValueError, OSError) as exc:
         for kind, begins in _BEGINS:
             if begins.match(str(exc)):
                 raise kind(table) from exc

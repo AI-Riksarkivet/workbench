@@ -10,7 +10,6 @@ from typing import Any
 
 import lance
 import lance_namespace
-import lancedb
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, ConfigDict
@@ -51,7 +50,7 @@ def _versions(client: lance_namespace.LanceNamespace) -> list[str]:
 def searched(tmp_path: Any) -> Iterator[Searched]:
     properties = {"root": str(tmp_path)}
     client = lance_namespace.connect("dir", properties)
-    seed_dataset(client, lancedb.connect_namespace("dir", properties), NAMESPACE, pages_dataset())
+    seed_dataset(client, NAMESPACE, pages_dataset())
     settings = SearchSettings.model_validate({**lakehouse_dir(tmp_path), "WORKBENCH_EMBED_URL": NO_MODEL, "WORKBENCH_RERANK_URL": NO_MODEL})
     with TestClient(create_search_app(make_media_state(settings), settings)) as search:
         old = _versions(client)
@@ -81,8 +80,8 @@ def test_a_search_finds_what_the_versions_it_names_hold_and_says_which_it_read(s
     versions = {f"{DATASET}${name}": int(version) for name, version, _ in (at.split("@") for at in searched.old)}
     assert {table["table"]: table["version"] for table in read["tables"]} == {name: versions[name] for name in (f"{DATASET}$chunks", f"{DATASET}$documents")}
     assert (read["door"], read["asked"], read["rows"]) == ("/api/search", "“zebrafinch” by keyword, the best 5", 0)
-    assert "bytes" not in read  # lancedb reports none for a full-text search.
-    assert ("kept" in read, "bytes" in kept["kept"], kept["bytes"]) == (False, False, 0)
+    # The first search loaded the index, whose bytes Lance tells nobody.
+    assert ("bytes" in read, "kept" in read, "bytes" in kept["kept"], kept["bytes"]) == (True, False, False, 0)
 
 
 def test_a_version_cleanup_removed_is_refused_410_by_name(searched: Searched) -> None:
@@ -110,7 +109,7 @@ def test_a_version_gone_is_said_though_the_catalog_was_away_as_the_searchs_table
     """The catalog fails the first open, which is for the answer's key, so the search opens the tables again itself."""
     properties = {"root": str(tmp_path)}
     directory = lance_namespace.connect("dir", properties)
-    seed_dataset(directory, lancedb.connect_namespace("dir", properties), NAMESPACE, pages_dataset())
+    seed_dataset(directory, NAMESPACE, pages_dataset())
     with stand_in_lakehouse(tmp_path) as lakehouse:
         settings = SearchSettings.model_validate({**lakehouse_rest(lakehouse.url), "WORKBENCH_EMBED_URL": NO_MODEL, "WORKBENCH_RERANK_URL": NO_MODEL})
         with TestClient(create_search_app(make_media_state(settings), settings)) as search:

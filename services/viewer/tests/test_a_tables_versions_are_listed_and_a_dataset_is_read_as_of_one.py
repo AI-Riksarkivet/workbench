@@ -16,7 +16,6 @@ from typing import Any
 
 import lance
 import lance_namespace
-import lancedb
 import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
@@ -220,7 +219,7 @@ def test_a_view_the_version_lacks_a_column_for_says_which_and_the_facts_name_it(
     """The description is of the tables as they are now; here the version read had lost a column that is there again."""
     properties = {"root": str(tmp_path)}
     catalog = lance_namespace.connect("dir", properties)
-    seed_dataset(catalog, lancedb.connect_namespace("dir", properties), ["wh", "log"], DATASETS[dataset]())
+    seed_dataset(catalog, ["wh", "log"], DATASETS[dataset]())
     ds = lance.dataset(namespace_client=catalog, table_id=["wh", "log", table])
     whole = ds.version
     ds.drop_columns([column])

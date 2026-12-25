@@ -11,13 +11,13 @@ catalog counts and holds its calls (the stand-in lakehouse over pylance's own RE
   its newer version at once, with no wait on any interval the viewer holds a caller's open for, and so does the
   versions door, its commit time in UTC; a read naming the version the page opened at still reads that version, and one
   naming the newer version reads the new rows;
-- a dataset's first open and the versions door each ask the tables together, :data:`registry.VERSIONS_FAN_OUT` at once;
+- a dataset's first open and the versions door each ask the tables together, :data:`one_read.TABLES_AT_ONCE` at once;
 - a table that cannot be read any more (dropped through the catalog, or its directory removed) is named, with why, by
   the check, and fails neither the facts nor the other tables' versions;
 - a read pinned at the version a page opened at answers what that version holds: an index made since is no search there;
 - a check that passes its deadline answers the tables it asked about and names the rest;
 - an ask while the same caller's check is under way, past how long it waits, is a 503 with Retry-After;
-- a check is no read: a caller who only polls it lets their sessions go after the idle interval, and is then answered
+- a check is no read: a caller who only polls it lets their opens go after the idle interval, and is then answered
   that they hold nothing, with nothing opened for them.
 """
 
@@ -46,7 +46,7 @@ from viewer.api import security
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app, create_viewer_state
 from workbench.governed.token_exchange import LakehouseCaller
-from workbench.lancekit import registry
+from workbench.lancekit import one_read, registry
 
 
 DATASET = "/api/datasets/lake~wh$ns"
@@ -96,7 +96,7 @@ def two_tables(tmp_path: Path) -> Iterator[TwoTables]:
 
 
 class Lakehouse(BaseModel):
-    """The viewer over the stand-in lakehouse holding :data:`registry.VERSIONS_FAN_OUT` tables, the catalog, and the
+    """The viewer over the stand-in lakehouse holding :data:`one_read.TABLES_AT_ONCE` tables, the catalog, and the
     registry's clock."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -108,7 +108,7 @@ class Lakehouse(BaseModel):
 
 @pytest.fixture
 def lakehouse(tmp_path: Path) -> Iterator[Lakehouse]:
-    for at in range(registry.VERSIONS_FAN_OUT):
+    for at in range(one_read.TABLES_AT_ONCE):
         write_table(tmp_path, ["wh", "ns", f"table_{at}"], pa.table({"doc_id": ["a"]}))
     clock = Clock()
     with stand_in_lakehouse(tmp_path) as catalog:
@@ -148,14 +148,14 @@ def test_a_datasets_tables_are_asked_together(lakehouse: Lakehouse, door: str) -
         checked = asking.submit(client.get, door)
         try:
             with catalog.held_changed:
-                together = catalog.held_changed.wait_for(lambda: catalog.held_now == registry.VERSIONS_FAN_OUT, timeout=30)
+                together = catalog.held_changed.wait_for(lambda: catalog.held_now == one_read.TABLES_AT_ONCE, timeout=30)
         finally:
             release.set()
         answer = checked.result(timeout=60)
 
-    assert together, f"{catalog.held_most} of {registry.VERSIONS_FAN_OUT} tables were asked at once"
+    assert together, f"{catalog.held_most} of {one_read.TABLES_AT_ONCE} tables were asked at once"
     assert answer.status_code == 200, answer.text
-    assert sorted(answer.json()["tables"]) == [f"table_{at}" for at in range(registry.VERSIONS_FAN_OUT)]
+    assert sorted(answer.json()["tables"]) == [f"table_{at}" for at in range(one_read.TABLES_AT_ONCE)]
     assert not answer.json().get("unchecked")
 
 
@@ -214,7 +214,7 @@ def test_a_check_past_its_deadline_answers_the_tables_it_asked_about_and_names_t
     client.get(DATASET)
     # The page's first check after it opens, which holds an open of each table.
     client.get(f"{DATASET}/versions")
-    asks = registry._VERSION_ASKS
+    asks = one_read._ASKS
 
     class StartsLate:
         """The check's threads, on which the second ask starts once the first has answered and the deadline has passed
@@ -239,7 +239,7 @@ def test_a_check_past_its_deadline_answers_the_tables_it_asked_about_and_names_t
 
             return asks.submit(started)
 
-    monkeypatch.setattr(registry, "_VERSION_ASKS", StartsLate())
+    monkeypatch.setattr(one_read, "_ASKS", StartsLate())
     checked = client.get(f"{DATASET}/versions")
 
     assert checked.status_code == 200, checked.text
@@ -279,7 +279,7 @@ def test_an_ask_while_the_callers_check_is_under_way_past_its_wait_is_a_503_with
     assert first.status_code == 200, first.text
 
 
-def test_a_check_is_no_read_so_a_caller_who_only_polls_it_lets_their_sessions_go(tmp_path: Path) -> None:
+def test_a_check_is_no_read_so_a_caller_who_only_polls_it_lets_their_opens_go(tmp_path: Path) -> None:
     write_table(tmp_path / "lake", ["wh", "ns", "chunks"], pa.table({"doc_id": ["a"]}))
     write_table(tmp_path / "archive", ["notes", "chunks"], pa.table({"doc_id": ["a"]}))
     sources = {
@@ -291,10 +291,10 @@ def test_a_check_is_no_read_so_a_caller_who_only_polls_it_lets_their_sessions_go
     clock = Clock()
     with _viewer(sources, clock) as client:
         client.get(DATASET)
-        clock.now += registry.SESSION_IDLE_S - 1
+        clock.now += registry.HANDLE_IDLE_S - 1
         polled = client.get(f"{DATASET}/versions")
         clock.now += 2
-        # A read of another source sweeps the sessions unread for the idle interval.
+        # A read of another source lets go of the datasets unread for the idle interval.
         client.get("/api/datasets/archive~notes")
         after = client.get(f"{DATASET}/versions")
 
