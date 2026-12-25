@@ -26,8 +26,8 @@ from typing import TYPE_CHECKING, Any, Final, override
 import requests
 from fastapi import FastAPI
 from opentelemetry.context import Context
-from opentelemetry.sdk._logs import LoggerProvider, LogRecordProcessor
-from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+from opentelemetry.sdk.logs import LoggerProvider, LogRecordProcessor
+from opentelemetry.sdk.logs.export import BatchLogRecordProcessor
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import MetricReader, PeriodicExportingMetricReader
 from opentelemetry.sdk.trace import ReadableSpan, SpanProcessor, TracerProvider
@@ -218,7 +218,7 @@ class TelemetrySinks(BaseModel):
     def otlp(cls, token_file: Path | None) -> TelemetrySinks:
         """The OTLP/HTTP exporters the environment configures, batched, each presenting ``token_file``'s token when one is
         named."""
-        from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+        from opentelemetry.exporter.otlp.proto.http.log_exporter import OTLPLogExporter
         from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
         from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 
@@ -240,16 +240,16 @@ class TelemetrySinks(BaseModel):
 #: unreachable gateway fails (each signal's exporter reports every failed export, a line a second or more).
 EXPORT_FAILURE_REPORT_S: Final = 60.0
 #: The loggers the SDK reports a failed export on: each signal's OTLP/HTTP exporter and each batching processor
-#: (opentelemetry-sdk and -exporter-otlp-proto-http 1.44.0).
+#: (opentelemetry-sdk and -exporter-otlp-proto-http 1.46.2).
 _EXPORT_LOGGERS: Final = (
     "opentelemetry.exporter.otlp.proto.http.trace_exporter",
     "opentelemetry.exporter.otlp.proto.http.metric_exporter",
-    "opentelemetry.exporter.otlp.proto.http._log_exporter",
+    "opentelemetry.exporter.otlp.proto.http.log_exporter",
     "opentelemetry.sdk._shared_internal",
     "opentelemetry.sdk.trace.export",
     "opentelemetry.sdk.metrics._internal.export",
-    "opentelemetry.sdk._logs._internal",
-    "opentelemetry.sdk._logs._internal.export",
+    "opentelemetry.sdk.logs._internal",
+    "opentelemetry.sdk.logs._internal.export",
 )
 
 
@@ -417,11 +417,11 @@ def setup_otel(app: FastAPI, service_name: str, settings: Settings, sinks: Telem
         return None
 
     from opentelemetry import metrics, trace
-    from opentelemetry._logs import set_logger_provider
     from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
     from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
     from opentelemetry.instrumentation.logging import LoggingInstrumentor
     from opentelemetry.instrumentation.logging.handler import LoggingHandler
+    from opentelemetry.logs import set_logger_provider
     from opentelemetry.sdk.metrics import Histogram
     from opentelemetry.sdk.metrics.view import ExplicitBucketHistogramAggregation, View
     from opentelemetry.sdk.resources import Resource

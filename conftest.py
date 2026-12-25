@@ -164,8 +164,8 @@ def no_telemetry_outlives_its_test() -> Iterator[None]:
     handler is left on the root logger. The SDK's process-wide providers are set once per process, so they are put back
     unset here, as OpenTelemetry's own test utilities do: the next test's app installs its own."""
     from opentelemetry import trace
-    from opentelemetry._logs import _internal as logs_internal
     from opentelemetry.instrumentation.logging.handler import LoggingHandler
+    from opentelemetry.logs import _internal as logs_internal
     from opentelemetry.metrics import _internal as metrics_internal
     from opentelemetry.util._once import Once
 
