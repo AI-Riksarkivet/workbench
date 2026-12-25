@@ -170,7 +170,9 @@
 						onclick={() => void labels.ask(dataset)}>Try again</Button
 					>
 				{:else if projects.length === 0}
-					<p class="text-muted-foreground p-2">No labels have been published from this dataset.</p>
+					<p class="text-muted-foreground p-2">
+						No published labels of this dataset that you can see.
+					</p>
 				{:else}
 					<ul aria-label="Published labels">
 						{#each projects as publishes (publishes[0]?.project_id)}

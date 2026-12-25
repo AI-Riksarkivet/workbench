@@ -402,7 +402,7 @@ test('a publish an address names that the reader may not read, or of a later for
 		.getByRole('button', { name: /Soundings/ })
 		.click();
 	await control(page).click();
-	await expect(list(page)).toHaveText('No labels have been published from this dataset.');
+	await expect(list(page)).toHaveText('No published labels of this dataset that you can see.');
 });
 
 test('labels no lineage tells of are shown where the annotator names their table, and a dataset with no lakehouse says why it has none', async ({
@@ -463,8 +463,14 @@ test('labels left out by a bound or made on another version are said, and those 
 	await expect(foot(page).getByTestId('labels-note')).toHaveText([
 		'Not every label is shown: the first 10,000.',
 		'2 labels held a text, a shape or fields too long to show whole.',
-		'These labels were made on version 1 of the item’s table, and the page shows another.',
 	]);
+	const folded = foot(page).getByRole('button', { name: /from another version of the data/ });
+	await expect(folded).toBeVisible();
+	await expect(foot(page).getByTestId('labels-made-on')).toBeHidden();
+	await folded.click();
+	await expect(foot(page).getByTestId('labels-made-on')).toHaveText(
+		'Made on version 1 of the data; the page shows another.',
+	);
 
 	let counting = 0;
 	let answered = (): void => {};

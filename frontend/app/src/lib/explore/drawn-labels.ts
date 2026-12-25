@@ -246,12 +246,9 @@ export function timeText(
 		: formatClockTo(time.start, 2);
 }
 
-/** What the reader is told of a publish's labels on an item, beside the labels: what a bound left out, and that they
- *  were made on rows other than the ones the page reads. */
-export function notesOf(
-	drawn: Pick<DrawnLabels, 'cut' | 'shortened' | 'otherVersions' | 'madeAgain'>,
-): string[] {
-	const versions = drawn.otherVersions;
+/** What the reader is told of a publish's labels on an item, beside the labels: what a bound left out, and that their
+ *  table's rows were made anew since. */
+export function notesOf(drawn: Pick<DrawnLabels, 'cut' | 'shortened' | 'madeAgain'>): string[] {
 	return [
 		drawn.cut === null ? null : `Not every label is shown: ${drawn.cut}.`,
 		drawn.shortened === 0
@@ -259,10 +256,18 @@ export function notesOf(
 			: `${counted(drawn.shortened, 'label')} held a text, a shape or fields too long to show whole.`,
 		drawn.madeAgain
 			? 'These labels were made before the item’s table was made again, and may not fit the item as it is now.'
-			: versions.length > 0
-				? `These labels were made on ${versions.length === 1 ? 'version' : 'versions'} ${versions.join(', ')} of the item’s table, and the page shows another.`
-				: null,
+			: null,
 	].filter((note) => note !== null);
+}
+
+/** Which other version of the data an item's labels were made on, or null: common, and seldom of any matter, so it is
+ *  said in the opened list and marked in a word beside the count. */
+export function madeOn({
+	otherVersions: versions,
+	madeAgain,
+}: Pick<DrawnLabels, 'otherVersions' | 'madeAgain'>): string | null {
+	if (madeAgain || versions.length === 0) return null;
+	return `Made on ${versions.length === 1 ? 'version' : 'versions'} ${versions.join(', ')} of the data; the page shows another.`;
 }
 
 /** The label a pointer is on, by its publish's table and its row there. */

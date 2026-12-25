@@ -15,6 +15,7 @@
 	import { counted } from '#lib/dock/panel-footer.ts';
 	import {
 		listedLabels,
+		madeOn,
 		nameOf,
 		notesOf,
 		timeOf,
@@ -69,6 +70,8 @@
 					.join(' · ')
 			: `${counted(total, 'label')} on ${THIS[media]}`,
 	);
+	/** Whether any were made on another version of the data: a word beside the count, and which in the list. */
+	const elsewhere = $derived(lists.some(({ drawn }) => madeOn(drawn) !== null));
 	/** What the item as a whole is, said beside the count of one publish while the list, which says it too, is folded; of two,
 	 *  the list says each its own. */
 	const whole = $derived(lists.length === 1 ? wholeNames(lists[0]!.drawn) : []);
@@ -86,6 +89,9 @@
 						aria-hidden="true"
 					/>
 					<span class="truncate" title={summary}>{summary}</span>
+					{#if elsewhere}
+						<span class="shrink-0">· from another version of the data</span>
+					{/if}
 					{#if !open}
 						{#each whole as name (name)}
 							<Chip label={name} title="Set on the whole item" />
@@ -105,6 +111,11 @@
 								<h3 class="text-muted-foreground flex items-center gap-1.5 px-3 pt-1.5 pb-1">
 									<PublishSwatch outlined={drawn.outlined} />{drawn.name}
 								</h3>
+							{/if}
+							{#if madeOn(drawn) !== null}
+								<p class="text-muted-foreground px-3 pb-1" data-testid="labels-made-on">
+									{madeOn(drawn)}
+								</p>
 							{/if}
 							<ul aria-label="Labels of {drawn.name}">
 								{#each entries.slice(0, listed) as entry (entry.key)}
