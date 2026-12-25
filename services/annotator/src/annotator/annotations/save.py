@@ -49,7 +49,7 @@ async def save_annotations(
     # The key is read against the dataset's identity, so a unit the dataset cannot have is refused in its own words.
     parse_unit(corpus.declared, corpus.handle.descriptor.tables, key)
     # The item's time base, which every time the save writes is in: the dataset's word, never the client's.
-    time_base = await known_time_base(store, task, corpus)
+    time_base = await known_time_base(store, task, state, dataset, caller)
 
     def change(current: Draft | None, now: datetime) -> tuple[list[Shape], list[Link]]:
         return apply_save(current, body, author=author, now=now, time_base=time_base)

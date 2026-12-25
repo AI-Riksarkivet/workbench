@@ -42,11 +42,11 @@ from workbench.lancekit.descriptor import (
     TimeBaseColumns,
     TimeBinding,
 )
-from workbench.lancekit.suggestion import Answers, AnswerValue, Choice, ChoiceState, DescriptorSuggestion, ListChoice, Origin
+from workbench.lancekit.suggestion import Answers, AnswerValue, Choice, ChoiceState, DescriptorSuggestion, ListChoice, Origin, SearchOption, place_of
 
 
 #: Every choice a person answers by its path, besides each vector's model (``vectors.<table>.<column>.model``) and each
-#: atlas (``atlas.<name>``, which only null answers: it leaves that atlas out, as a person who may not write its table must). A
+#: atlas kept whole (``atlas.<name>``, which only null answers: it leaves that atlas out, as a person who may not write its table must). A
 #: document is answered by ``<table>.<blob column>``, the row table by its name, the full-text index by its column, a span
 #: by ``[start, end]``, the frames, the topic tree, the embeddings and a score column by ``<table>.<column>``, the speaker
 #: turns by their table, the alignments by their column, and the graph by what it is: its node types and relationships.
@@ -71,6 +71,9 @@ CHOICES: Final = frozenset(
         "search.caption",
         "search.metadata",
         "search.alignments",
+        "search.atlas_x",
+        "search.atlas_y",
+        "search.atlas_cluster",
         "frames",
         "diarization",
         "topics",
@@ -208,6 +211,30 @@ def _require_title(row_title: ListChoice[str], document_title: ListChoice[str] |
         raise AnswerRefused(path, f"name what an item is called: {', '.join(could)} could be its title")
 
 
+def _placed(search: SearchOption, answers: Answers, base: Declared | None, taken: set[str]) -> AtlasSpace | None:
+    """The atlas of the items' own rows: the stamp's, under its name and in its colours, where ``base`` places them
+    (`workbench.lancekit.suggestion.place_of`), else one called by its table, or that and a number where an atlas in
+    ``taken`` is called so."""
+    x = _one("search.atlas_x", search.atlas_x, answers, str)
+    y = _one("search.atlas_y", search.atlas_y, answers, str)
+    cluster = _one("search.atlas_cluster", search.atlas_cluster, answers, str)
+    if x is None and y is None:
+        if answers.get("search.atlas_cluster") is not None:
+            raise AnswerRefused("search.atlas_cluster", "groups the points of an atlas: name their x and y, or leave it out")
+        return None
+    if x is None:
+        raise AnswerRefused("search.atlas_x", "name the column of a point's x beside its y, or leave both out")
+    if y is None:
+        raise AnswerRefused("search.atlas_y", "name the column of a point's y beside its x, or leave both out")
+    if x == y:
+        raise AnswerRefused("search.atlas_y", f"{y!r} is a point's x: its y is another column")
+    stamped = place_of(base) if base is not None else None
+    if stamped is not None and stamped.table == search.row_table:
+        return stamped.model_copy(update={"x": x, "y": y, "cluster": cluster})
+    name = next(name for name in (search.row_table, *(f"{search.row_table}_{n}" for n in range(2, len(taken) + 3))) if name not in taken)
+    return AtlasSpace(name=name, table=search.row_table, x=x, y=y, cluster=cluster)
+
+
 #: The capabilities a choice names; any other a stamp declares is kept as it is.
 _CAPABILITIES: Final = frozenset({"frames", "alignments", "diarization", "topics"})
 
@@ -215,8 +242,8 @@ _CAPABILITIES: Final = frozenset({"frames", "alignments", "diarization", "topics
 def _kept_of(base: Declared, declared: Declared) -> Declared:
     """``declared`` with what ``base``, the stamp it overrides, declares and no choice covers: the pattern of a document
     key kept; the default search's name, and, while its table is still the items, its vector bindings and reranking; the
-    further searches; an atlas's colour channels; a capability the workbench offers no choice of; and whatever else its
-    writer put beside the roles."""
+    further searches; an atlas's colour channels, and its place among the others; a capability the workbench offers no
+    choice of; and whatever else its writer put beside the roles."""
     identity = declared.identity
     if identity.doc_key == base.identity.doc_key:
         identity = identity.model_copy(update={"doc_key_pattern": base.identity.doc_key_pattern})
@@ -227,13 +254,15 @@ def _kept_of(base: Declared, declared: Declared) -> Declared:
         first = same.model_copy(update={"fts": first.fts, "filterable": first.filterable})
     elif default is not None:
         first = first.model_copy(update={"name": default.name})
+    names = [a.name for a in base.atlas]
     channels = {a.name: a.channels for a in base.atlas}
+    atlas = [a.model_copy(update={"channels": channels.get(a.name, [])}) for a in declared.atlas]
     return declared.model_copy(
         update={
             **(base.model_extra or {}),
             "identity": identity,
             "searches": [first, *(s for s in base.searches[1:] if s is not same)],
-            "atlas": [a.model_copy(update={"channels": channels.get(a.name, [])}) for a in declared.atlas],
+            "atlas": sorted(atlas, key=lambda a: names.index(a.name) if a.name in names else len(names)),
             "capabilities": {**{k: v for k, v in base.capabilities.items() if k not in _CAPABILITIES}, **declared.capabilities},
         }
     )
@@ -246,6 +275,7 @@ def _roles(declared: Declared) -> dict[str, object]:
     capabilities = declared.capabilities
     scores, embeddings = (sampling.scores, sampling.embeddings) if sampling else (None, None)
     alignments = capabilities.get("alignments")
+    placed = place_of(declared)
     return {
         "document": None if document is None else (document.table, document.media_blob),
         "document.kind": document and document.kind,
@@ -264,12 +294,15 @@ def _roles(declared: Declared) -> dict[str, object]:
         "search.caption": declared.display.caption,
         "search.metadata": declared.display.metadata,
         "search.alignments": alignments,
+        "search.atlas_x": placed and placed.x,
+        "search.atlas_y": placed and placed.y,
+        "search.atlas_cluster": placed and placed.cluster,
         "search.other": [(s.model_dump(exclude={"fts", "filterable", "row_table"}) if s is search else s.model_dump()) for s in declared.searches],
         "frames": capabilities.get("frames"),
         "diarization": capabilities.get("diarization"),
         "topics": capabilities.get("topics"),
         "graph": declared.graph,
-        "atlas": declared.atlas,
+        "atlas": [a.model_copy(update={"x": "", "y": "", "cluster": None}) if a is placed else a for a in declared.atlas],
         "embeddings": None if embeddings is None else (embeddings.table, embeddings.column),
         "embeddings.model": embeddings and embeddings.model,
         "scores": None if scores is None else (scores.table, scores.column),
@@ -279,9 +312,12 @@ def _roles(declared: Declared) -> dict[str, object]:
 
 def differing(one: Declared, other: Declared) -> list[str]:
     """The roles ``one`` and ``other`` give differently, by their paths. A role that brings others of its own (another
-    document table) is named alone: what hangs from it differs with it."""
+    document table) is named alone: what hangs from it differs with it. So is an atlas of the items only one of them
+    draws."""
     a, b = _roles(one), _roles(other)
     paths = [path for path in a if a[path] != b[path]]
+    if (a["search.atlas_x"] is None) != (b["search.atlas_x"] is None):
+        paths = [path for path in paths if not path.startswith("search.atlas_")]
     swapped = {path for path in paths if path in {"document", "embeddings", "scores"}}
     return [path for path in paths if path.partition(".")[0] not in swapped or path in swapped]
 
@@ -355,6 +391,8 @@ def declare(suggestion: DescriptorSuggestion, answers: Answers, base: Declared |
         "diarization": _one("diarization", suggestion.diarization, answers, str),
         "topics": _one("topics", suggestion.topics, answers, str),
     }
+    whole = [AtlasSpace(name=a.name, table=a.table, x=a.x, y=a.y, cluster=a.cluster) for path, a in atlases.items() if path not in answers]
+    placed = _placed(search, answers, base, {a.name for a in (*suggestion.atlas, *(base.atlas if base is not None else ()))})
     title = _joined(_columns("search.title", search.title, answers), document_title, str)
     if not title:
         _require_title(search.title, document.title if document is not None else None)
@@ -369,7 +407,7 @@ def declare(suggestion: DescriptorSuggestion, answers: Answers, base: Declared |
             metadata=_joined(_metadata("search.metadata", search.metadata, answers), document_metadata, _field_of),
         ),
         searches=[Search(row_table=search.row_table, fts=fts, filterable=_columns("search.filterable", search.filterable, answers))],
-        atlas=[AtlasSpace(name=a.name, table=a.table, x=a.x, y=a.y, cluster=a.cluster) for path, a in atlases.items() if path not in answers],
+        atlas=[*whole, *([placed] if placed is not None else [])],
         sampling=sampling if sampling.scores or sampling.embeddings else None,
         capabilities={name: target for name, target in capabilities.items() if target},
         graph=_graph(suggestion.graph, answers),

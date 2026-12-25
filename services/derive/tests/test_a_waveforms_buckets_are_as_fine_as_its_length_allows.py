@@ -132,7 +132,7 @@ def client(tmp_path: Path, secret_store: WorkbenchStore, cluster: ServiceAccount
 
 
 def _waveform(client: httpx.Client, doc: str) -> dict[str, Any]:
-    [answer] = read_table(client.get(f"/api/datasets/lake~wh$sound/documents/{doc}/peaks")).to_pylist()
+    [answer] = read_table(client.get("/api/datasets/lake~wh$sound/documents/peaks", params={"key": doc})).to_pylist()
     return answer
 
 
@@ -203,7 +203,7 @@ def test_sound_whose_first_frame_is_stamped_past_what_a_decode_covers_is_silence
 
 
 def test_a_stream_that_names_no_sample_rate_is_refused_as_unreadable(client: httpx.Client) -> None:
-    refused = client.get("/api/datasets/lake~wh$sound/documents/no-rate/peaks")
+    refused = client.get("/api/datasets/lake~wh$sound/documents/peaks?key=no-rate")
 
     assert (refused.status_code, refused.json()["type"]) == (422, "about:blank#unreadable-media")
     assert "the sound stream names no sample rate" in refused.json()["detail"]

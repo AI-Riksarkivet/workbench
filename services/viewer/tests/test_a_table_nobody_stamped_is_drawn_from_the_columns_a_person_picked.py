@@ -25,6 +25,7 @@ import lance
 import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
+from lance._arrow.bf16 import bfloat16_array
 
 from tests.arrow_answer import meta, read_parts, read_table
 from tests.media_catalog import namespace_client, write_table
@@ -56,6 +57,33 @@ def _points() -> pa.Table:
     )
 
 
+def _packed() -> pa.Table:
+    """The same two clusters stored smaller: their vectors as ``bfloat16``, their kind as a boolean in a byte; and each
+    row's own number and the row it points to, which is the next, one a dictionary of the numbers."""
+    halves = bfloat16_array([v for row in _points()["embedding"].to_pylist() for v in row])
+    return pa.table(
+        {
+            "embedding": pa.FixedSizeListArray.from_arrays(halves, 3),
+            "near": pa.ExtensionArray.from_storage(pa.bool8(), pa.array([1] * 5 + [0] * 5, pa.int8())),
+            "id": pa.array(range(10), pa.int64()).dictionary_encode(),
+            "next": pa.array([*range(1, 10), None], pa.int64()),
+        }
+    )
+
+
+def _far() -> pa.Table:
+    """Two rows, one the other's child, of whole numbers past 2^53, half floats and moments a nanosecond apart."""
+    return pa.table(
+        {
+            "id": [1, 2],
+            "parent": pa.array([None, 1], pa.int64()),
+            "at": pa.array([2**60 + 1, 2**61], pa.int64()),
+            "half": pa.array([0.5, 1.5], pa.float16()),
+            "when": pa.array([1_700_000_000_000_000_001, 1_700_000_000_000_000_000], pa.timestamp("ns")),
+        }
+    )
+
+
 def _links() -> pa.Table:
     """An edge table: a heavy pair, a light pair, a self-loop, a row with no target and a sink no row starts from."""
     return pa.table(
@@ -82,7 +110,8 @@ def _org() -> pa.Table:
 
 
 def _odd() -> pa.Table:
-    """Non-finite numbers where a weight, a size and a position are read, and an integer and a text id that read alike."""
+    """Non-finite numbers where a weight, a size and a position are read, a row with no vector, and an integer and a text id
+    that read alike."""
     nan, inf = float("nan"), float("inf")
     return pa.table(
         {
@@ -94,6 +123,7 @@ def _odd() -> pa.Table:
             "east": [1.0, nan, 3.0, -inf],
             "north": [1.0, 2.0, 3.0, 4.0],
             "far": [-1e308, 1e308, 0.0, 1e308],
+            "spot": pa.array([[0.0, 1.0], None, [nan, 1.0], [1.0, 0.0]], pa.list_(pa.float32(), 2)),
             "num": pa.array([1, 2, 3, 1], pa.int64()),
             "text": ["1", "2", "3", "9"],
         }
@@ -109,6 +139,8 @@ def make_client(tmp_path: Path) -> Iterator[Callable[..., TestClient]]:
     archive = tmp_path / "archive"
     tables = {
         "points": _points(),
+        "packed": _packed(),
+        "far": _far(),
         "links": _links(),
         "org": _org(),
         "odd": _odd(),
@@ -210,6 +242,31 @@ def test_a_vector_column_is_projected_onto_its_principal_components_the_same_way
         {"a": {True}, "b": {False}},
         {"a": {False}, "b": {True}},
     )
+
+
+def test_columns_stored_smaller_than_they_are_place_colour_and_link_as_their_values_do(client: TestClient) -> None:
+    drawn, packed = (
+        _stream(client.get(f"{BASE}/{table}/atlas", params={"vector": "embedding", "color": colour}).content)
+        for table, colour in (("points", "kind"), ("packed", "near"))
+    )
+    graph = _graph(client.get(f"{BASE}/packed/graph", params={"shape": "self", "source": "id", "target": "next"}))
+
+    assert [round(x, 1) for x in packed.column("x").to_pylist()] == [round(x, 1) for x in drawn.column("x").to_pylist()]
+    assert packed.column("color").to_pylist() == ["true"] * 5 + ["false"] * 5
+    assert (len(graph["nodes"]), sorted((e["source"], e["target"]) for e in graph["edges"])[:2]) == (10, [("i:0", "i:1"), ("i:1", "i:2")])
+
+
+def test_numbers_and_times_past_what_a_double_or_python_holds_are_drawn(client: TestClient) -> None:
+    """Whole numbers past 2^53, as the time in nanoseconds is; half floats; and moments of a nanosecond."""
+    atlas = client.get(f"{BASE}/far/atlas", params={"x": "at", "y": "id", "color": "half"})
+    graph = client.get(f"{BASE}/far/graph", params={"shape": "self", "source": "id", "target": "parent", "weight": "at"})
+    tree = client.get(f"{BASE}/far/tree", params={"shape": "parent", "node": "id", "parent": "parent", "label": "when", "size": "at"})
+
+    assert [answer.status_code for answer in (atlas, graph, tree)] == [200] * 3, [answer.text[:300] for answer in (atlas, graph, tree)]
+    assert _stream(atlas.content).column("color").to_pylist() == ["0.5", "1.5"]
+    assert [edge["weight"] for edge in _graph(graph)["edges"]] == [float(2**61)]
+    assert tree.json()["hierarchy"]["children"][0]["name"] == "2023-11-14 22:13:20.000000001"
+    assert tree.json()["hierarchy"]["children"][0]["children"][0]["name"] == "2023-11-14 22:13:20"
 
 
 def test_an_edge_table_is_a_graph_of_its_heaviest_edges_with_what_was_left_out(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -357,12 +414,16 @@ def test_a_non_finite_weight_size_or_position_is_left_out_counted_and_every_answ
     tree = client.get(f"{BASE}/odd/tree", params={"shape": "path", "node": "path", "size": "size"})
     atlas = _stream(client.get(f"{BASE}/odd/atlas", params={"x": "east", "y": "north"}).content)
     far = _stream(client.get(f"{BASE}/odd/atlas", params={"x": "far", "y": "north"}).content)
+    projected = client.get(f"{BASE}/odd/atlas", params={"vector": "spot"})
 
     assert (graph.status_code, tree.status_code) == (200, 200), (graph.text, tree.text)
     json.loads(tree.text, parse_constant=lambda name: pytest.fail(f"{name} in a JSON answer"))
     assert (_graph(graph)["diagnostics"]["dropped_weights"], len(_graph(graph)["edges"])) == (2, 2)
     assert (tree.json()["diagnostics"]["dropped_sizes"], tree.json()["hierarchy"]["rows"]) == (1, 3)
     assert ((atlas.schema.metadata or {})[b"dropped"], atlas.column("rowid").to_pylist()) == (b"2", [0, 2])
+    assert projected.status_code == 200, projected.text
+    placed = _stream(projected.content)
+    assert ((placed.schema.metadata or {})[b"dropped"], placed.column("rowid").to_pylist()) == (b"2", [0, 3])
     # Positions near the largest float are scaled without overflowing their span.
     assert far.column("x").to_pylist() == [-1.0, 1.0, 0.0, 1.0]
 

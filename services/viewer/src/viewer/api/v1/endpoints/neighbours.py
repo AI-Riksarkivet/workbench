@@ -13,20 +13,21 @@ from viewer.api.security import READS_DATASET, CallerDep
 from viewer.api.v1.endpoints.atlas import finalize_hits, hit_columns, hit_tables, read_hits
 from viewer.api.v1.endpoints.browse import LISTED_TEXT_CHARS, rowid_of
 from viewer.api.v1.endpoints.datasets import table_at
-from viewer.services.neighbours import MAX_NEIGHBOURS, ROW_ID, Compared, in_order, key_fields_in, nearest_to
+from viewer.services.neighbours import MAX_NEIGHBOURS, ROW_ID, Compared, in_order, nearest_to
 from workbench.arrow_answers import arrow_body, with_metadata
 from workbench.exceptions import NotFoundError
 from workbench.lancekit.answers import AnswerKey, IfNoneMatch, keyed_reads, not_modified, tagged
-from workbench.lancekit.keys import row_key_filter
-from workbench.lancekit.nearest import no_vectors, similarity_binding
+from workbench.lancekit.keys import item_filter
+from workbench.lancekit.nearest import NothingToCompare, no_vectors, similarity_binding
 from workbench.lancekit.predicate import and_, eq, or_
 from workbench.lancekit.read_at import AtParam
 from workbench.lancekit.read_summary import asked
 from workbench.media.deps import DatasetParam, StateDep
+from workbench.media.read_route import ReadRoute
 from workbench.media.state import dataset_handle
 
 
-router = APIRouter(prefix="/api", tags=["neighbours"])
+router = APIRouter(prefix="/api", tags=["neighbours"], route_class=ReadRoute)
 
 
 @router.get("/neighbours", dependencies=[READS_DATASET])
@@ -35,7 +36,10 @@ async def neighbours(
     caller: CallerDep,
     state: StateDep,
     slots: ScanSlotsDep,
-    key: Annotated[list[str], Query(min_length=1, max_length=16, description="The item's key values, in the descriptor's key-field order.")],
+    key: Annotated[
+        list[str],
+        Query(min_length=1, max_length=16, description="The item's key: its document's, then a value for each other key field, in the descriptor's order."),
+    ],
     n: Annotated[int, Query(ge=1, le=MAX_NEIGHBOURS)] = 24,
     dataset: DatasetParam = None,
     at: AtParam = None,
@@ -63,7 +67,7 @@ async def neighbours(
         binding = similarity_binding(declared, handle.descriptor.tables)
         opened, answer = keyed_reads(handle, dict.fromkeys([row_table, *hit_tables(handle), *([binding.table] if binding else [])]), "neighbours", n, *key)
         rows = opened[row_table]
-        own = row_key_filter(declared, rows.schema, key)
+        own = item_filter(declared, rows.schema, key)
 
         def body(hits: pa.Table, compared: Compared) -> bytes:
             return arrow_body(with_metadata(hits, neighbours=compared.model_dump(mode="json")))
@@ -81,13 +85,14 @@ async def neighbours(
             if info.column(binding.column) is None:
                 # Read at a version from before the column was added, whose description is of the tables as they are now.
                 return none(f"Version {info.version} of {binding.table}, which this reads, has no column {binding.column}", Compared())
-            found = nearest_to(ds, info, declared, binding, key, n, slots, stop)
             vectors = f"{binding.table}.{binding.column}"
-            if found is None:
-                return none(f"this item holds no vector in {vectors} to compare by", Compared(vectors=vectors, model=binding.model))
+            try:
+                found = nearest_to(ds, info, declared, binding, key, n, slots, stop)
+            except NothingToCompare as nothing:
+                return none(str(nothing), Compared(vectors=vectors, model=binding.model))
             if found.rows.num_rows == 0:
                 return none(f"{vectors} holds no other item's vector", found.compared)
-            fields = key_fields_in(declared, ds.schema)
+            fields = declared.identity.key_fields
             wanted = (
                 f"{ROW_ID} IN ({', '.join(str(int(r)) for r in found.rows.column(ROW_ID).to_pylist())})"
                 if binding.table == row_table

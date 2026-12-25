@@ -108,17 +108,18 @@ Form: Arrow → dicts → Arrow (types lost) → IPC → Arrow → JS objects. T
    table's fragment metadata with no row read (§8); a space past what a page reads whole then `GET /api/atlas/sample`
    (§8.9); then `GET /api/atlas/points/{chunk}` for each chunk the view wants (`app/api/atlas.api.ts`, `xapi/chunks.ts`).
 2. Viewer → Lance: one fragment's run of rows a chunk, `fragment.scanner(columns, offset, limit, with_row_id=True)`
-   (`viewer/services/find_fetch.py`); rows with no `x` are left out of the chunk (`viewer/services/points.py`).
-3. Arrow → Arrow: x and y become float16, categorical channels dictionary-encoded, the per-document file names in schema
-   metadata. `encode_arrow_stream` writes one IPC stream a chunk (`pkg/arrow_ipc.py`).
+   (`viewer/services/find_fetch.py`); rows with no `x` or no `y` are left out of the chunk (`viewer/services/points.py`).
+3. Arrow → Arrow: x and y each become float16 where that moves no point of the chunk by more than a 2,048th of its extent,
+   else float32 (metres of a national grid, the degrees within one town); categorical channels dictionary-encoded, the
+   per-document file names in schema metadata. `encode_arrow_stream` writes one IPC stream a chunk (`pkg/arrow_ipc.py`).
 4. Wire: `application/vnd.apache.arrow.stream`. The manifest: ETag of (dataset, space, table version),
    `Cache-Control: private, no-cache`, 304 on a match. A chunk: `private, max-age=31536000, immutable`. Both kept
    server-side in the pod's one answer store with single-flight (§6).
 5. Browser decode: each chunk is an entry of the page's store under its id; `AtlasAssembly` (`xapi/api.ts`) writes its
    points into arrays sized to the manifest's rows, at the chunk's place in the manifest's order, or, past what a page
    reads whole, after the sample in an arena of bounded size (§8.9).
-6. Browser → GPU (`app/atlas/gpu-scatter.svelte`): positions interleaved, colours expanded to RGBA, state padded, each
-   through `writeBytes`, a raw `device.queue.writeBuffer` (`app/gpu/webgpu.ts`).
+6. Browser → GPU (`app/atlas/gpu-scatter.svelte`): positions interleaved as float32, colours expanded to RGBA, state
+   padded, each through `writeBytes`, a raw `device.queue.writeBuffer` (`app/gpu/webgpu.ts`).
 7. Thumbnails: signed media links in batches of 48, `createImageBitmap(blob, {resizeWidth: 128})`, copied into one
    128×128×256 `texture_2d_array`, an LRU of tiles (`app/atlas/atlas-thumb-loader.ts`, `atlas-thumb-layer.ts`).
 
@@ -150,7 +151,10 @@ a new table version refetches only the chunks of the fragments it changed (§8).
 3. Browser holds only `{url, expiresAt, renewAt}` per key; it never holds bytes or a store address.
 4. `<img>`/`<video>`/`fetch` → viewer `GET /api/signed-media/{token}`: no bearer; the signature verified against the
    key's public versions, OpenFGA asked again for the reader the link names, and the cell read as the viewer's own
-   ServiceAccount at the signed version; 1 MiB chunks, Range → 206, a strong ETag, `private, immutable`, sandboxed.
+   ServiceAccount at the signed version; 1 MiB chunks, Range → 206, a strong ETag, `private, immutable`, sandboxed. An
+   external object "can change independently of table versions" (`lance_docs/lance/guide/blob.md`), so it is answered
+   `private, no-cache` under a tag of the file as it stands (its inode, length and time of writing; none where a store
+   tells nothing of the object), and a range asked under another tag (`If-Range`) by the whole of it.
 
 **What the datasets page's covers cost.** A cover asks nothing of a source the list has not opened for its summary, and
 nothing at all of a dataset whose descriptor declares no thumbnail: a plain table's cover is its tables' row counts, any
@@ -356,9 +360,12 @@ Common rules:
   each hit's cell in its own corpus's child, which arrow-js reads as the member it holds. Fusion ranks by the hits'
   identity (`_dataset` and every corpus's key fields, a null field and a field a corpus lacks each a value of its own) and their ranks alone, so no column's type
   decides whether hits fuse.
-- **A blob cell is its size alone** (`struct<size: uint64>`). The rest of Lance's blob descriptor says where the bytes
-  are kept, an external blob's object location among it, which no reader is told; the bytes are reached through the
-  signed media door.
+- **A blob is its size alone** (`struct<size: uint64>`, `workbench.lancekit.blobs.blobs_sized`), at every door and at
+  whatever depth its column holds it, a struct's member or a list's item included. The rest of Lance's blob descriptor
+  says where the bytes are kept, an external blob's object location among it, which no reader is told; the bytes are
+  reached through the signed media door. The size is null where the row does not say it: Lance records 0 for a whole
+  external object (`lance_docs/lance/format/table/blob.md` § Descriptor Kinds). What opens the object tells it: a row's
+  detail and a signed link (`size`).
 - **What the answer is about rides in the schema's metadata**, as UTF-8 strings (a JSON value where noted).
 - **Several tables in one answer** are consecutive IPC streams in one body, each named by its schema's `part`, in a fixed
   order. The browser splits the body at each stream's end-of-stream marker and reads each with `tableFromIPC`
@@ -369,19 +376,22 @@ Common rules:
   metadata's `binary` (a JSON list). Both rules hold for the cells a listing joins on from another table (a document's
   titles and details, a frame's caption) as for the row table's own.
 
+Every door about one document or one item takes its key in the query (`key=`), never in its path: a key is any text, and a
+slash in it would end a path's segment however it is written, since a server decodes `%2F` before it routes and a gateway
+may refuse it (Traefik 3.7.8 answers 404, measured 2026-12-23).
+
 | Door | Answer |
 |---|---|
-| `GET` and `POST /api/search`, `GET /api/search/similar` | one stream of hits: the row table's hit projection with its own types (a union of them where fused corpora type a column apart), `_score` or `_distance` as the leg ranked, `_rrf` (`float64`) where hits were fused, `_dataset` and `_table` (dictionary), and `caption` and the document-only titles and details with their tables' types where declared |
-| `POST /api/atlas/chunks` (the lasso), `POST /api/atlas/chunks/by-key`, `GET /api/atlas/chunk/{doc}/{group}/{chunk}` | one stream of the row table's hit projection with its own types and the document-only titles, details and caption as above, without `_dataset`, `_table` or a score: each door reads the one dataset its request names, from its row table, and ranks nothing; with `alignments` (the alignments column, its own type) where the dataset declares one on the row table; by-key adds `key_fields` (JSON) to the metadata; the single chunk is one row, 404 when none |
-| `GET /api/rows`, `GET /api/documents`, `GET /api/documents/{doc}` | one stream of hits or documents; a page carries `page` (JSON: `total`, `page`, `page_size`, `pages`, `has_next`, `has_prev`) and `cut_at` (the characters a text cell is cut to) |
-| `GET /api/doc-chunks/{doc}`, then `GET /api/doc-chunks/{doc}/{chunk}` | the manifest of the document's rows (§8), then each chunk: the document's rows in it ordered by the declared start, with `alignments`; `doc_id` in the metadata of both |
-| `GET /api/datasets/{id}/tables/{t}/rows` (narrowed by `filter`, repeated: §6.1), `…/rows/{rowid}`, `…/graph/rows`, `…/tree/rows` | one stream: `_rowid`, every column as read (text cut to the page's or the detail's characters plus one, a list to 50 items, a blob as its size), and `_score` or `_distance` for a search or a ranking; a plain binary column, and in a page a vector (its dimension is its column's), is not read and answered as nulls of its own type; `page` (JSON: `table`, `qualified`, `version`, `columns` (each with the `operators` a filter may ask of it), `total`, `counted` (false where a filter's scan stopped at the page: `total` is then the least there are), `offset`, `limit`, `max_offset`, `unread`, the columns not read, and a node's `extent`); a row's detail reads its vectors and adds `media` (JSON: column → media type) |
-| `GET /api/row?key=…` | a described dataset's one row by its key (a value per key field, repeated): the row's detail as above, from the declared search's row table, or the document's row where that holds none by the key; `page.table` names which |
+| `GET` and `POST /api/search` | one stream of hits: the row table's hit projection with its own types (a union of them where fused corpora type a column apart), `_score` or `_distance` as the leg ranked, `_rrf` (`float64`) where hits were fused, `_dataset` and `_table` (dictionary), and `caption` and the document-only titles and details with their tables' types where declared |
+| `POST /api/atlas/chunks` (the lasso), `POST /api/atlas/chunks/by-key` | one stream of the row table's hit projection with its own types and the document-only titles, details and caption as above, without `_dataset`, `_table` or a score: each door reads the one dataset its request names, from its row table, and ranks nothing; with `alignments` (the alignments column, its own type) where the dataset declares one on the row table; by-key adds `key_fields` (JSON) to the metadata, the columns an item is named by in the order a key gives its values, and leaves out a key no row can have |
+| `GET /api/rows`, `GET /api/documents`, `GET /api/document?key=…` | one stream of hits or documents; a page carries `page` (JSON: `total`, `page`, `page_size`, `pages`, `has_next`, `has_prev`) and `cut_at` (the characters a text cell is cut to) |
+| `GET /api/doc-chunks?key=…`, then `GET /api/doc-chunks/{chunk}` | the manifest of the document's rows (§8), then each chunk: the document's rows in it ordered by the declared start, with `alignments`; `doc_id` in the metadata of both |
+| `GET /api/datasets/{id}/tables/{t}/rows` (narrowed by `filter`, repeated: §6.1), `…/rows/{rowid}`, `…/graph/rows`, `…/tree/rows` | one stream: `_rowid`, every column as read (text cut to the page's or the detail's characters plus one, a list to 50 items, a blob as its size), and for a search or a ranking the column `ranked_by` names (`_score`, `_distance`: a table may hold a column of its own under either name, and is then not ranked by it); what an answer does not read is nulls of its own type: a plain binary column, one Lance cannot name (a backtick in it), in a page a vector (its dimension is its column's), and the nested cells past the 16 MiB one answer holds of them (`PAGE_WHOLE_BYTES`); `page` (JSON: `table`, `qualified`, `version`, `columns` (each with the `operators` a filter may ask of it), `total`, `counted` (false where a filter's scan stopped at the page: `total` is then the least there are), `offset`, `limit`, `max_offset`, `unread`, the columns not read, `ranked_by`, and a node's `extent`); a row's detail reads its vectors and adds `media` (JSON: column → media type) |
+| `GET /api/row?key=…` | a described dataset's one row by its key (repeated: its document's key, then a value for each other field of the item's, which is how every door, link and task names an item, whatever the declared key's order: `Identity.item_fields`): the row's detail as above, from the declared search's row table, or the document's row where that holds none by the key; `page.table` names which |
 | `GET /api/datasets/{id}/history?table=…` | JSON, `no-store`: a table's versions newest first, at most 100 (25) and `next_page`, each with its commit time, rows, rows gained, operation, and on a lakehouse who wrote it, its run and job; its tags (at most 100, the rest counted); `provenance` says whether anyone keeps who wrote what (`viewer.services.history`) |
 | `GET /api/neighbours?key=…` | the items nearest one by its key (at most 100): one stream of hits as `GET /api/rows` answers them, nearest first and the item itself left out, each with `_distance` (`float32`) as Lance answers it; `neighbours` in the metadata (JSON: `vectors`, `<table>.<column>`; `model`; `metric`, what the distance is; `indexed`, whether an index ranked them; `why`, where the dataset declares no vectors or the item holds none, with no rows) |
-| `GET /api/pages` | one stream: `id`, `source_uri`, `stage` with the table's types, `size` (`int64`), `has_payload` (`bool`, null where unknowable); `dataset` in the metadata |
-| `GET /api/diarization/{doc}` | one stream of the document's turns ordered by start, the turns table's own columns (`turn_id`, `speaker_label`, `start`, `end`); `built` and `doc_id` in the metadata; no columns where none is built |
-| `GET /api/datasets/{id}/documents/{doc}/peaks` | one row: `duration`, `decoded`, `floor_db` (`float64`), `sample_rate` (`int32`) and `samples_per_bucket` (`int64`), the stream's samples a second and the samples one bucket spans, counted from 0 on the media's own clock (both 0 with no sound; the bucket is the fewest whole samples that keep the recording, and a second more than its header says, within 360,000 buckets, never under a millisecond's, so an hour has just under 100 buckets a second and anything under six minutes 1,000), `audio` (`bool`), `cut` (dictionary, null when whole), `levels` (`binary`, three bytes a bucket) |
+| `GET /api/diarization?key=…` | one stream of the document's turns ordered by start, the turns table's own columns (`turn_id`, `speaker_label`, `start`, `end`); `built` and `doc_id` in the metadata; no columns where none is built |
+| `GET /api/datasets/{id}/documents/peaks?key=…` | one row: `duration`, `decoded`, `floor_db` (`float64`), `sample_rate` (`int32`) and `samples_per_bucket` (`int64`), the stream's samples a second and the samples one bucket spans, counted from 0 on the media's own clock (both 0 with no sound; the bucket is the fewest whole samples that keep the recording, and a second more than its header says, within 360,000 buckets, never under a millisecond's, so an hour has just under 100 buckets a second and anything under six minutes 1,000), `audio` (`bool`), `cut` (dictionary, null when whole), `levels` (`binary`, three bytes a bucket) |
 | `GET /api/graph/subgraph` | two parts, `nodes` (`id`, `<label>:<key>` as the description calls the node type; `name`, its key where none is stored; `type`, what the node type's `type` column says, else its label; `mentions`, how many relationships it has to passages, or what its `rank` column says; `videos`, the documents those passages are of) and `edges` (`source`, `target`, `description`, `type` and `weight`): an edge is every relationship from one node to another, and those that run back are another edge; `type` is what each one's `kind` column says, else its type, and `description` what each says, the first four of either a line each, and `weight` (`float64`) how many relationships the edge stands for; `built` in the metadata. A passage (a node type that is a part of a document) is not drawn. With no entity, the overview: the entities that relate most to each other, grown from the best connected one, and those that relate to nothing only where the bound leaves room |
 | `GET /api/graph/search` | one stream of matches (`entity_id`, `name`, `entity_type`, `mention_count`, `videos`); `built` |
 | `GET /api/graph/entity` (`id`) | four parts: `entity` (the node's row; none for an id that names none), `passages` (`passage_id`, an id as a node's; `doc_id`, `title`, `start`, `end`, null where a passage has no time, `text`), `neighbors` (`entity_id`, `name`, `entity_type`, `relation`, `description`, `direction`; the kinds of the relationships between the two that way and what those say, the first eleven of either a line each) and `cooccur` (`entity_id`, `name`, `shared`); at most 40, 30 a direction and 12, `more` on each saying how many it leaves out, which `X-Read-Summary` names too; `built`, and on `entity`, where the id names no node, `why`. An id is the node's own, or its key alone where one drawn node type holds it, which is what a link written before a graph had node types carries; the answer names the node's own |
@@ -446,7 +456,7 @@ half 32):
   5 and 1 MB), smaller as kept Arrow.
 - The atlas's manifests, samples and chunks, search's hits (at most `MAX_N` 200 neighbours, or a page of fused hits),
   and the plain table's pages and rows (200 rows, each text cut at 240 characters, a list at 50 items; a row's detail
-  at 65,536 characters a cell): bounded in rows and in each cell, not in their number of columns, so a table of
+  at 65,536 characters a cell; the nested cells no expression cuts, 16 MiB of them an answer): bounded in rows and in each cell, not in their number of columns, so a table of
   thousands of wide columns can answer a page past the half; such a page is served and not kept, which is the rule,
   not a failure.
 
@@ -548,7 +558,8 @@ whose version of then cleanup removed at the nearest left, each said (`as_of.unm
 gone, is a 410. The version of a moment is found by halving over the numbers one listing answers (`version_refs`, no
 manifest read), so a table of a thousand versions reads about ten manifests: measured 2026-12-22 on a local table of
 1,501 versions, 9 ms for the listing and 4 ms for a checkout, against 546 ms for every manifest. The description applied
-is the dataset's as it is now: what it names that a table lacked then is listed (`lacks`), and a view that needs it says
+is the one that fits the tables as they were (what a held dataset says of itself, below). Where none does, it is the
+dataset's as it is now: what it names that a table lacked then is listed (`lacks`), and a view that needs it says
 which column of which version is missing.
 
 **What the latest version costs and means.** A dataset's latest version is found by listing `_versions/`
@@ -575,20 +586,24 @@ so a returning reader is told at once either way. One
 check runs at a time per caller and dataset (the handle is theirs alone; an ask while one runs takes its outcome, and
 one that waits past `VERSIONS_WAIT_S` is a 503 with Retry-After); it asks no further table once
 `registry.VERSIONS_DEADLINE_S` (10 s, on the handle's clock) has passed, and names each table it did not answer in
-`unchecked`, with why (not asked before the deadline, gone from the catalog, or not readable): one table that cannot be
+`unchecked`, with why (not asked before the deadline, gone from the catalog, not readable right now, or one Lance cannot
+read): one table that cannot be
 read fails neither the others nor the facts. A check asks the tables `registry.VERSIONS_FAN_OUT` (4) at once, each on
 the caller's own open and context, on threads of its own as many as the catalog-call threads (`_VERSION_ASKS`; an ask
 holds its thread only while its calls, each bounded by `CALL_TIMEOUT_S`, are waited for, so a catalog that never
 answers holds none for good); an ask that starts once the deadline has passed asks nothing and names its table as not
 asked, and every ask has ended before the check answers or fails. A table the check finds changed has its facts read
-from the open the check just moved (`DatasetHandle.sync_table_info`), with no second open and outside the handle's
-lock, so a Refresh of several changed tables reads them together.
+from the open the check just moved (`DatasetHandle._folded`), with no second open and outside the handle's
+lock, so a Refresh of several changed tables reads them together. One of other columns, another stated key or another stamp
+than the dataset's description was judged on is not folded in, and nothing is opened for it: the check marks the dataset,
+for the next read that asks for it as it stands (below) to open it again.
 
 The dataset's facts (`GET /api/datasets/{id}`) and descriptor answer the versions the caller's open of the dataset
 holds, and ask the catalog nothing: a dataset opened now is at its latest, and a page opened on one the replica already
 held learns of anything newer from its first check, which the app asks five seconds after the page opens (after the
 page's own opening reads, so it never holds them up). They read every table's latest version first only when the
-request says so (`?latest=true`): the status bar's Refresh asks it of the facts, then of the descriptor where the
+request says so (`?latest=true`, `DatasetHandle.as_it_stands`): the status bar's Refresh asks it of the facts, then of
+the descriptor where the
 dataset has one, so what a Refresh lands on is the latest whichever replica answers it, and so does the facts read
 that the page's first check, or a check on the reader's return, makes where it answered `held: false`. Once a page
 life has read a dataset at the latest so, every later facts and descriptor read of that dataset in it asks for the
@@ -616,7 +631,11 @@ the caller's open holds made no catalog call and answered in 2 to 3 ms either wa
 before. A Refresh of the seven tables at 60 ms a call, all seven written since: 1,178 ms and 28 calls when each
 changed table was opened a second time for its facts, under the handle's lock, one after another; 368 ms and 14 calls
 with its facts read from the open the check moved (none changed: 341 ms; one: 356 ms; medians of 10). So two catalog
-calls a table per check, the tables of one check asked four at once, and none on a page's open.
+calls a table per check, the tables of one check asked four at once, and none on a page's open. Where the check finds a
+table with other columns, or another stamp, than the description was judged by, the dataset is opened again as a first open
+does it and its description judged by them (`DatasetHandle.outgrown`): a Refresh says of a description what is true of the
+tables it lands on, one that fits no more as one put right. Rows written alone open nothing again, and a read that names
+its versions keeps the description judged by those.
 
 A dataset's first open by a caller opens its tables the same way, four at once on the same threads (`_opened_tables`):
 each is a DescribeTable with its vend, the manifest's read and, under managed versioning, a ListTableVersions. Opened one
@@ -635,6 +654,66 @@ lands), and a plain table keeps the page, sort, search or ranking, the
 row open and the set-ups the reader had. That an open is a Refresh's is said by the Refresh itself, never inferred
 from the versions: a dataset opened again from its link, at newer versions or not, opens as a dataset opens. A plain table's reads of its rows and views (rows, a row, a set-up and a
 node's rows) each name the version of the page's facts (`version=`), so they read it until Refresh.
+
+**What a held dataset says of itself fits its tables as they are read.** A dataset's description is judged against its
+tables as it is opened (`load_dataset_descriptor`), and a caller's open of it lives as long as they read it. So what the
+opening found is kept with it (`registry._Descriptions`: the deployment's file, the record a person set, the stamp each
+table carries, and why a table was not read), and a version of a table is told from the one held by its columns with
+their types, the key it states and its stamp (`_TableRead.shaped_as`). One of the same, which is what a write of rows or
+of an index makes, has its facts folded in, and costs what it did. One where any of them is another has the dataset opened
+again whole, as a first open opens it, by the read that met it, once however many meet it together
+(`DatasetRegistry._renewed`). Which read does what:
+
+- **A Refresh** (`?latest=true`), and a person's save of a description, ask every table for its latest version and go by
+  the dataset opened again where one changed so.
+- **A check** (`/versions`) is no read and opens no dataset: it marks the one it finds changed, which the next Refresh,
+  the next read by its roles that names no version or the next minute's listing then opens again.
+- **A read at the versions a page names** (`at=`, and a plain table's `version=`) is described as those versions are
+  (`_described_at`), and asks nobody for it: by the description held where it fits them, by the one stamped on them
+  where they carry another. So a page opened before a change goes on by the description its tables carried, beside one
+  opened after it. Where nothing fits versions older than those held, they are described as the dataset is now, for the
+  view that needs what they lack to say so; newer ones are described by nothing, with why. A read that names a table the
+  open does not know (made since, and met by another replica) asks for the namespace's listing, one ListTables, and
+  opens the dataset again where the table is listed.
+- **A read that names no version** (a project's canvas, an outside client) is judged by each table it opens. What it
+  would never come across is looked for once a minute (`DatasetHandle.described`), at a check's two catalog calls a
+  table: another stamp on a table that carries one, or, where nothing describes the dataset and such a read is refused
+  before it opens a table, a first stamp on any.
+- **The facts, the descriptor and the schema** at the versions held ask nothing: what a check found is theirs at the
+  next minute's listing.
+
+The read that met the change is not carried on by what opened (`DescribedAnewError`): it may have begun by the roles or
+the columns held before, and would look for them in tables that lack them, or have its answer kept as one of the tables
+as they are now. Every service's reads are made once more, on the request that found it and below its dependencies,
+since a DPoP proof is accepted once (`workbench.media.read_route`); search's limit counts the two as the one search they
+are, and the audit trail a query made so as one query. Where the second meets a change too, it is a 503 with
+`Retry-After: 1`, on which the app sends a read again.
+
+Counted on the suite's stand-in lakehouse, for a dataset of two tables a reader holds open: a Refresh costs 4 catalog
+calls after a write of rows, two a table, and 9 after a column was renamed, those 4 and a whole open's 5 (a ListTables,
+and a DescribeTable with its vend and a ListTableVersions a table), the descriptor read that follows it none, and four
+readers asking together 9 between them. The first read of each table after a whole open opens it again, as after a first
+one.
+
+**A table Lance cannot read costs itself alone.** Where a newer Lance wrote a table's newest version with a feature or a
+file format this one does not know (`lance_docs/lance/format/table/versioning.md` § Feature Flags), or its manifest is
+cut short or written over, every open of it fails alike until somebody changes it, which is another thing than a store
+that does not answer for a moment. pylance raises both as a builtin of one string, with no code and no cause, and its
+type tells the call that failed and not the fault, so they are told apart by the kind Lance prints first
+(`workbench.lancekit.unreadable`, which holds what was measured on pylance 15.0.0 and lancedb 0.42.1). The dataset is
+then held without the table, as it is without one its reader is refused or one outside its source: the facts, the schema
+and the datasets list name it with what may be asked for (the workbench upgraded, the file restored, the table made
+again), its own rows and history are refused with that (409 `table-unreadable`), and the dataset's description is used
+wherever it needs none of it, and else says which table it is kept from and why. Each table a dataset is held without is
+tried again with its next minute's listing, one open each, and the dataset opened again whole once one can be read; a
+read of the table itself that names no version does so at once. A table that goes bad while the dataset is held leaves
+it by the read that finds it; a check only names it. A table that could not be read right now is as it was: nothing describes the dataset
+until it can be, and the dataset is not held.
+
+The versions before one Lance cannot read are read as ever: a read that names one has that version itself opened
+(`DatasetHandle._held`), whose manifest alone is read, so a page opened before goes on. Search is the exception: lancedb
+opens a table's newest version first and moves from there (measured on lancedb 0.42.1), so a search at an older version
+is answered while an open of it is held or its answer kept, and is refused with the reason after.
 
 **A dataset's schema is the facts its open holds** (WB-220). `GET /api/datasets/{id}/schema` (`viewer.services.schema`)
 answers, per table, its version and commit time, its rows, fragments and deleted rows, its fields (Arrow type,
@@ -675,8 +754,9 @@ graph, a person's query and what it draws, topics, the description and its sugge
 document's waveform and spectrogram, whose cell `derive` reads back through a link signed at that version. The app names them on every read of
 the dataset its page shows (`#lib/api/reading.ts`, applied by `serviceUrl`; the descriptor read names its facts'
 versions), so each panel reads each table at the version the page opened at until the status bar's Refresh, and a
-write in between changes no panel. Absent, a door reads each table as before (the caller's open, moved to the latest):
-outside clients and reads of no page (a project's canvas) are unchanged. The app names them only while the page is
+write in between changes no panel. Absent, a door reads each table at its latest (the caller's open, moved there), by
+the description that fits it there (above): so read outside clients and a project's canvas. The app names them only
+while the page is
 shown (`reading.leave` as it goes), and what it holds of the dataset is keyed by the versions it was read at: the
 descriptor per (dataset, versions) (`datasetView`, `#lib/api/explore.api.ts`), the graph's, the topics' and the atlas's
 status likewise, each let go of at other versions when the page moves the dataset on (`reading.forgetOtherVersions`), and a signed media link per the versions it was signed at (`#lib/api/media-links.svelte.ts`), so a read
@@ -697,11 +777,11 @@ no version: the page's versions predate it (the dataset's description names it s
 the dataset again at its latest can answer it (the app names every table of the facts). A version older than the table's latest that it no longer holds (`cleanup_old_versions`
 removed its manifest: "Once old versions are cleaned up, time travel queries to those versions are no longer possible",
 `lance_docs/lance/guide/read_and_write.md:1512-1522`) is a 410 `about:blank#version-gone` naming the table and version
-(extensions `table`, `version`), as is a table dropped or made again while a page reads it, or one the dataset no
-longer lists. A failed open at a version is classified by asking the table's latest version alone
-(`read_at.version_failure`: `versions(limit=1, descending=True)`, one manifest read, by a listing that stops there with
-V2 manifest paths and of every version's file with V1 paths, pylance 15.0.0's docstring; one page of one from `ListTableVersions` under managed versioning,
-`lance_docs/ns_catalog/spec.yaml` § ListTableVersionsRequest), never by reading the history's manifests and never by an error's text: past
+(extensions `table`, `version`), as is a table dropped or made again while a page reads it, or one the dataset's
+namespace does not list. A failed open at a version is classified by asking the table's latest version alone
+(`read_at.version_failure`: its number, `latest_version`, from `ListTableVersions` under managed versioning, else from
+the store's listing of `_versions/`; it reads no manifest, so it is answered beside a newest version Lance cannot read),
+never by reading the history's manifests and never by an error's text: past
 it the table was made again (the version was read once), below it cleanup removed it (a passing store failure told apart
 from a removal would need every version; it costs a Refresh). The checkout and that ask are catalog calls bounded like every other (`catalog.bounded`, a 503 past it). Each panel that met
 the refusal says so in its place with the page's one Refresh (`#lib/dock/VersionGoneNote.svelte`, the status bar's
@@ -712,8 +792,8 @@ How a version is read: `checkout_version` on the caller's held open (`registry.P
 caller's `DatasetHandle`). The open checked out from is first known to be of the table as it is now
 (`DatasetHandle._held`): a lakehouse's by its uuid; any other source's moved to its latest, since an open held of a table
 made again in its place goes on answering the old manifest and pages from its caches (measured on pylance 15.0.0). A
-version checked out of it is kept, with the table's facts at that version, per (table, version, commit time), at most 64
-(`_checkouts` and `_infos_at`), and served while the held open is of the commit it came from (one met beside another is
+version checked out of it is kept, with the table's facts and stamp at that version, per (table, version, commit time),
+at most 64 (`_checkouts` and `_reads_at`), and served while the held open is of the commit it came from (one met beside another is
 dropped then), so a steady read at a version of a lakehouse's table asks the catalog only to prove the open it holds, one DescribeTable a table,
 as a read at the latest does, and never its version's `DescribeTableVersion` again (held by a test counting the stand-in
 lakehouse's requests: one, where a checkout per read is two); the first read of a version costs its checkout, on a lakehouse a
@@ -760,9 +840,12 @@ the property `rask.uuid`.
 after `ABSENT_RECHECK_S` (60 s, the interval the registry already asked a dataset holding a table with nothing to
 read again at) its namespace is listed again: one ListTables on the caller's token, no vend
 (`lance_docs/ns_catalog/spec.yaml:283-298`, the response's `tables` at `:2767-2785`). Where the catalog lists the
-tables the handle holds, the handle stands; where it lists others (a table made or dropped since), the dataset is
+tables the handle holds, and each it is held without is left out for the reason it was (not written yet, refused to the
+reader, outside its source, or one Lance cannot read), the handle stands; where it lists others (a table made or dropped
+since), or one of those can be read now, the dataset is
 opened again whole and a new table is served, its answers keyed like any other. The cost is one ListTables per caller
-and dataset per minute, and a whole open only when the listing changed. A dropped table still stops being served at
+and dataset per minute, one open of each table it is held without, and a whole open only when one of these answers
+changed. A dropped table still stops being served at
 once on its next read (the uuid check above), not at the next listing.
 
 **A vended credential is renewed before it expires.** The vend says when it lapses in `storage_options`'
@@ -780,7 +863,12 @@ Not covered:
 Pinned by `services/viewer/tests/test_a_page_learns_a_newer_version_of_its_tables_and_reads_at_it.py` (the facts and
 the versions door answer a write at once in UTC; a read at the opened version and at the newer one, each with that
 version's indexes; a table that cannot be read named and failing nothing else; a check past its deadline; a waiter past
-its wait answered 503; a check that is no read), `services/viewer/tests/test_an_answer_is_tagged_by_the_version_of_the_tables_it_read.py` (304, then a new
+its wait answered 503; a check that is no read),
+`services/viewer/tests/test_a_dataset_held_open_is_described_by_its_tables_as_they_stand.py` (what a dataset somebody
+holds open says once a column, a type or a stamp of it changed, by every read, and what each costs),
+`services/viewer/tests/test_a_table_lance_cannot_open_costs_only_itself.py` (a table named with why wherever it is met and
+the rest read; the dataset held, and the table found mended; the versions before it read),
+`services/viewer/tests/test_an_answer_is_tagged_by_the_version_of_the_tables_it_read.py` (304, then a new
 tag after a commit; a vend renewed; a table made again read as itself) and
 `packages/workbench/tests/test_one_memory_budget_keeps_the_answers_last_asked.py` (the budget, an answer past half of
 it not kept, one build shared kept or not, one failure shared and not kept),
@@ -826,8 +914,17 @@ from the page cache unless said, the host under a load of 10 to 20:
   the scan itself holds until Lance answers. It is read a million rows' fragments at a time, and stops between two steps
   once every caller waiting for it has left: a scan that finds nothing answers no batch to stop at.
 
-A plain binary column (Lance reads each value whole) and a list (one read a row) take no filter; a blob column's nulls
-read its descriptors alone.
+A plain binary column takes no filter (Lance reads each value whole). A list takes one, whether it holds a whole item
+(`array_has`: 5 reads of 1.2 MB over 200,000 rows, where its nulls took 1,179), and a JSON value whether its text, as the
+page writes it, holds the words (`json_extract`: 8.1 MB). A blob column's nulls read its descriptors alone.
+
+A ranking asks the table what it can answer first. A full-text query of one quoted phrase needs an index that keeps
+positions (`with_position`, off by default: `lance_docs/lance/format/index/scalar/fts.md`), and is refused by name where
+it keeps none. A vector with a null, a NaN or an infinity in it ranks nothing, nor does one of zeros where the metric
+compares directions (`workbench.lancekit.nearest.compared_by`, the one rule of similar rows, an item's neighbours and the
+grid's find-similar). And Lance names its score `_score` and its distance `_distance`: it cannot rank a table by words
+that holds a `_score` of its own of another type, and answers its own number in place of one of the same (measured
+2026-12-23 on pylance 15.0.0), so neither is offered there.
 
 ### A check of a dataset's keys and references (WB-223)
 
@@ -977,7 +1074,8 @@ A chunk's range counts the fragment's **live** rows, as pylance's fragment scann
 
 ### 8.2 The chunk id
 
-`sha256` over, in order: the encoding revision (`CHUNK_REVISION`), the table's identity as an answer's key names it (§6:
+`sha256` over, in order: the encoding revision (`CHUNK_REVISION`, the digest of what a few fixed rows' chunks hold, which a
+test makes again, so the ids change with what the code puts in a chunk and only then), the table's identity as an answer's key names it (§6:
 dataset, qualified table name, location), the fragment id, the fragment's marker (each data file's path, `base_id` and
 the field ids it holds; its deletion file's `read_version`, `id`, `file_type`, `num_deleted_rows`, `base_id` and `path`,
 an inline vector by its bytes' sha256, or none), the Lance fields the group reads (each column's field id, its
@@ -1017,10 +1115,10 @@ data or deletion file, with a fallback to counting where a deletion file records
 per zone of 8,192 rows with its min and max, read from the index alone (`dataset.stats.zone_statistics`); a chunk's live
 rows lie within the physical rows from its start up to its end plus its fragment's deletions, and the zones over those
 bound it (`lance_docs/lance/format/index/scalar/zonemap.md`: a zone's bounds may be wider than its values, never
-narrower). A fragment the index does not cover (appended after it was built), a zone with no bound or a bound that is not
-finite leaves the box null; measured on pylance 15.0.0, 1,230 zones of a 10,000,000-row column read in 4 to 8 ms. Where
+narrower). A fragment the index does not cover (appended after it was built), a zone with no bound or a bound that is no
+finite number (a date's) leaves the box null; measured on pylance 15.0.0, 1,230 zones of a 10,000,000-row column read in 4 to 8 ms. Where
 the manifest gives no box, each chunk says its own box in its body's metadata (`min_x`, `min_y`, `max_x`, `max_y`, the
-float16 extremes as drawn), and the page keeps what it learns for as long as it holds the manifest. A box learned from a
+extremes as drawn), and the page keeps what it learns for as long as it holds the manifest. A box learned from a
 chunk is not written back into the manifest, which is the same bytes for a table version whatever was read before it.
 
 Metadata: the atlas's `space`, `version` (the table version it was planned at, which its sample is read at), `count`
@@ -1050,7 +1148,7 @@ descriptor that changes what a group reads changes the group's columns, and so e
 
 ### 8.6 Fetch: authorized as the person, kept by the browser
 
-`GET /api/atlas/points/{chunk}?dataset&space&fragment&start&end` and `GET /api/doc-chunks/{doc}/{chunk}?dataset&fragment&start&end`
+`GET /api/atlas/points/{chunk}?dataset&space&fragment&start&end` and `GET /api/doc-chunks/{chunk}?dataset&fragment&start&end`
 open the table as the person, exactly as the manifest does (§1.0), and derive the id again from what that open lists
 (`find_fetch.require_current`): a fragment gone, a range past its rows or past a chunk, or an id that is not the range's
 answers 404, and the page finds again. Only then is the chunk read, or taken from the pod's answers, where each built

@@ -68,7 +68,7 @@ def test_a_table_declared_and_never_written_is_named_with_why_and_its_dataset_sh
 
     assert (descriptor.declared, sorted(descriptor.tables)) == (None, ["documents"])
     assert descriptor.unreadable == {"chunks": registry.LISTED_NOT_WRITTEN, "later": registry.LISTED_NOT_WRITTEN}
-    assert descriptor.problem == "its descriptor names what the dataset lacks: search 'default': row_table 'chunks' does not exist"
+    assert descriptor.problem == "its descriptor does not fit its tables: search 'default': row_table 'chunks' does not exist"
 
 
 #: How soon a table written since is seen, as the registry promises it (`ABSENT_RECHECK_S`).

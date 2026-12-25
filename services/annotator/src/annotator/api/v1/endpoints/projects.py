@@ -68,7 +68,9 @@ class CreateProjectRequest(BaseModel):
     """The create payload. `tenant` is the authz parent, so it is required and never inferred."""
 
     tenant: Annotated[Text, Field(min_length=1, max_length=256)]
-    slug: Annotated[Text, Field(min_length=1, max_length=128)]
+    #: Part of the published table's name (`annotator.projects.saga.table_id_for`), so what a table's name may hold is
+    #: refused here, not at the publish: a `$` there names another namespace, and a project keeps its slug for life.
+    slug: Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")]
     title: Annotated[Text, Field(max_length=TITLE_MAX)] = ""
     description: Annotated[Text, Field(max_length=DESCRIPTION_MAX)] = ""
     #: Annotator-facing labeling instructions (how to label) — distinct from `description` (what/why).

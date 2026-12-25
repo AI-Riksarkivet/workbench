@@ -1,19 +1,18 @@
 """The tables and columns a descriptor's capabilities are read from: the one definition the viewer's doors read them by
 and the descriptor suggestion checks a table's shape against (`workbench.lancekit.suggestion`).
 
-Each shape is a column's name and the kind of value the door reads from it: ``text``, ``integer``, ``number`` (an integer
-or a float, which the door reads as a float), or ``key`` (text or an integer, as a document key is either).
+Each shape is a column's name and the kind of column the door reads it as (`workbench.lancekit.column_kinds`).
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Final, Literal
+from typing import Final
 
 from workbench.exceptions import ValidationError
+from workbench.lancekit import column_kinds as kinds
+from workbench.lancekit.column_kinds import Kind
 
-
-type ValueKind = Literal["text", "integer", "number", "key"]
 
 #: The ``diarization`` capability names a table of speaker turns, a row per turn of one document.
 TURN_DOC: Final = "doc_id"
@@ -21,14 +20,20 @@ TURN_ID: Final = "turn_id"
 TURN_SPEAKER: Final = "speaker_label"
 TURN_START: Final = "start"
 TURN_END: Final = "end"
-TURN_COLUMNS: Final[dict[str, ValueKind]] = {TURN_DOC: "key", TURN_ID: "integer", TURN_SPEAKER: "text", TURN_START: "number", TURN_END: "number"}
+TURN_COLUMNS: Final[dict[str, Kind]] = {
+    TURN_DOC: kinds.KEY,
+    TURN_ID: kinds.WHOLE,
+    TURN_SPEAKER: kinds.TEXT,
+    TURN_START: kinds.SECONDS,
+    TURN_END: kinds.SECONDS,
+}
 
 #: The ``topics`` capability names a topic tree's table and its hierarchy column (``<table>.<column>``): one row, with
 #: how many layers the tree has and how many chunks it counts.
 TOPIC_LAYERS: Final = "layers"
 TOPIC_CHUNKS: Final = "n_chunks"
 TOPIC_HIERARCHY: Final = "hierarchy"
-TOPIC_COLUMNS: Final[dict[str, ValueKind]] = {TOPIC_LAYERS: "integer", TOPIC_CHUNKS: "integer"}
+TOPIC_COLUMNS: Final[dict[str, Kind]] = {TOPIC_LAYERS: kinds.WHOLE, TOPIC_CHUNKS: kinds.WHOLE}
 
 #: The one search filter that names no column: a topic's name, matched against every topic layer of the row table
 #: (``topic_l0`` … ``topic_lN``, broadest first).

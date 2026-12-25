@@ -77,7 +77,7 @@ RESIDENT_PER_WEIGHT: Final = (7, 4)
 #: a run's. Many times the 0.26 MB of metadata one open of a 10,000,000-row table held (above).
 OWN_SESSION_BYTES: Final = 16 * MiB
 #: The memory limit a process assumes where nothing renders one (a test, the local stack): the chart's viewer and
-#: annotator limit, 2048Mi. Every pod the chart renders is given its own.
+#: annotator limit, 2048Mi; search assumes its own (`search.core.config`). Every pod the chart renders is given its own.
 DEFAULT_LIMIT_BYTES: Final = 2048 * MiB
 
 

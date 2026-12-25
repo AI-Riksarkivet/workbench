@@ -38,8 +38,11 @@ _Avoid_: corpus (the annotator's code name for it), collection, table
 The declaration that tells the workbench a dataset's roles: which fields are a row's identity, where its media bytes
 are, what to display, how search binds to its columns. One applies, the first there is of: the deployment's file, the
 one a person set, the `lance_media.descriptor` stamp a pipeline wrote on a table. A person's over a stamp is an
-override: the workbench's own record, which leaves the stamp as it is and gives way to it when cleared.
-_Lives in_: `workbench.lancekit.descriptor`, `workbench.lancekit.registry.applying`; ADR 0014, ADR 0048.
+override: the workbench's own record, which leaves the stamp as it is and gives way to it when cleared. It applies to
+the tables at the versions they are read at: one that names a column they lack, or gives a role to a column its views
+cannot read, is refused by the role, the column and what it must be, and the dataset is a plain table.
+_Lives in_: `workbench.lancekit.descriptor`, `workbench.lancekit.column_kinds`, `workbench.lancekit.registry.applying`;
+ADR 0014, ADR 0048.
 _Avoid_: schema, metadata, config
 
 **Stamped dataset**:
@@ -225,8 +228,8 @@ _Lives in_: a task's `source` (`ItemSource`).
 _Avoid_: chunk, sample, document (a document is the media an item may belong to)
 
 **Unit**:
-The row an item names, written as a key path with one segment per identity field of the descriptor. A task's work is
-its item's first unit.
+The row an item names, written as a key path: its document's key, then one segment for each other field of the item's
+key. A task's work is its item's first unit.
 _Lives in_: `annotator.annotations.unit`; `access.work_unit`.
 _Avoid_: key (the key is how a unit is written), frame
 

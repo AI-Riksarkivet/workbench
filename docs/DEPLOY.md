@@ -506,7 +506,7 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
   (`timeouts.request`, Gateway API's extended `HTTPRouteRequestTimeout`): the annotator `route.timeoutSeconds` (330,
   refused at or under `live.streamSeconds`, which would cut every live stream, or `models.endpoint.timeoutSeconds`, which
   would cut an assist ask), the viewer `media.viewer.routeTimeoutSeconds` (180: a waveform is waited for 160 s) with none
-  on its byte-streaming doors' reads (`media.viewer.streamDoors`, `GET` only, which a media element holds open while it
+  on its byte-streaming door's reads (`media.viewer.streamDoors`, `GET` only, which a media element holds open while it
   plays), search `media.search.routeTimeoutSeconds` (130, refused at or under `media.search.modelsDeadlineSeconds`, 100:
   one search's embedding and rerank together, each given what is left, and a search past it answers 503) and the app
   `app.routeTimeoutSeconds` (30). A Gateway that does not implement the feature ignores the field: Traefik's Gateway provider (k3s's, the
@@ -571,13 +571,14 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
   of an organisation the source's `readers.orgs` names may (owner, 2026-11-30): where two organisations read one source,
   an admin of either sets the description both read. On a lakehouse's directory stand-in, which runs only with sign-in
   off, the one local person may. Whoever set a description may always clear it (`DELETE /descriptors/<dataset>`), while they may read the dataset at all, even once they may write none of its tables and others read the dataset by it (owner, 2026-11-30). A table only the
-  description's graph is read from costs, where it is gone or a reader may not open it, the graph alone; who may change
+  description's graph is read from costs, where it is gone, Lance cannot read it or a reader may not open it, the graph alone; who may change
   the description is then still who may write every table it names. A
   description naming any other table that no longer exists applies to nobody; where the workbench itself can establish that
   the table is gone (a source it reads as itself or as nobody: its own listing, read to its end, lacks the table), whoever may write the
   tables it names that remain may clear it or describe the dataset again. On a lakehouse read as the person it cannot:
   the lakehouse answers a table the asker may not see exactly as one that is not there, to the workbench's own
-  identity as to anyone, so there only the description's setter can clear it.
+  identity as to anyone, so there only the description's setter can clear it. A description naming any other table Lance
+  cannot read (§ Without rask, or beside it) applies to nobody until that table is mended, and the dataset says which and why.
 - **A description nobody can clear** (its setter gone, a named table dropped from a lakehouse read as the person): put a
   descriptor file for the dataset in `WORKBENCH_DESCRIPTOR_DIR` (`<dataset id>.json`, in git with the deployment). The
   file overrides a person's description whatever its state, for every reader, and no person can set one beside it.
@@ -704,8 +705,8 @@ token. Every other source (a `namespace` or `tables` source, and a lakehouse rea
 knows nobody, so the workbench's own OpenFGA decides: the model writer grants `reader` on `source:<name>` to exactly the
 organisations and people its `readers` names, and removes what git no longer declares. A source with no `readers` is
 read by nobody. Every read of such a source is checked as it resolves the source it reads, the default dataset included,
-whatever else the request names (the dataset list omits it; a descriptor, a page of rows, a row, a search, a page, a
-signed link's mint and its serve refuse it, 403), and a signed link stops serving once the person it was signed for is
+whatever else the request names (the dataset list omits it; a descriptor, a page of rows, a row, a search, a signed
+link's mint and its serve refuse it, 403), and a signed link stops serving once the person it was signed for is
 no longer a reader. What such a read answers is cached by the reader's own browser alone (`Cache-Control: private`). The viewer and search ask the same store as the annotator: beside such a
 source the chart gives each of them `auth.fga` (the store's settings and its pod's projected token for it), and a service that
 signs people in refuses to start beside such a source without the store, rather than let every check allow, and refuses a
@@ -736,7 +737,7 @@ outside those locations, reached through a link, not there yet or not walkable i
 does not admit table '<table>'"; a shallow clone of a
 table the source declares and a branch (under the table's own root) are read. A lakehouse's bases are rask's to
 register, and are read on the table's own store, never a local path. A file that is not where its row resolves to is a 404 "this item's media file is not at <where>". Both hold on every door that reads a blob
-(the player's signed link and its mint, the waveform, a thumbnail, a frame, a page, assist's picture), and the player
+(a signed link's mint and its serve, the waveform, the spectrogram, assist's picture), and the player
 shows the reason. Where the table names a place the media no longer is, `media` says where it is now: each entry a
 `prefix` the table names and the `location` it is read from (both absolute, normalised, with no credential), the first
 entry whose prefix holds the row's location applied. No `location` is `/`, or at, under or above `/var/run/secrets` or
@@ -761,6 +762,15 @@ table's folder or an admitted base) is read as the filesystem gives it, links in
 itself a link. So only a writer trusted not to plant a link may write a local source's volume (a claim mounted read-only
 into the workbench, written by the pipeline that produces it); a source whose storage anyone else can write is not
 confined by the workbench.
+
+**A table the workbench's Lance cannot read.** The viewer, search and the annotator read with the Lance their images carry
+(`pylance` and `lancedb` in `uv.lock`). A table whose newest version a newer Lance wrote, with a feature or a file format
+that one does not know, or whose newest manifest is damaged, is named in its dataset with that reason, on every source,
+and the rest of the dataset is read without it, unless the dataset's description needs it. Neither passes by waiting. The
+first is mended by a release of the workbench with a newer Lance, or by dropping the table and making it again with an
+older one; the second by putting the manifest back, or by dropping the table and making it again (an append and an
+overwrite both read the newest manifest first, and fail). A dataset somebody has open finds the table mended within a
+minute.
 
 **What is labelled.** A lakehouse's datasets always are. Any other source's are only when git marks it
 `annotatable: true` (owner, 2026-11-17: "Only if marked"); an unmarked one's datasets say "source '<name>' is not marked

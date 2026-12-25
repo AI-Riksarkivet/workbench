@@ -51,7 +51,6 @@ _DESCRIPTOR: Final[dict[str, Any]] = {
 _WAYS: Final[dict[str, tuple[str, dict[str, str]]]] = {
     **{mode: ("/api/search", {"q": "ship", "mode": mode}) for mode in ("fts", "semantic", "hybrid", "all", "visual", "scene_fts")},
     "browse": ("/api/search", {"topic": "sea"}),
-    "similar": ("/api/search/similar", {"key": "d1"}),
 }
 
 #: A search that no caption answers, so that there is no row to apply a filter to.
@@ -122,6 +121,8 @@ class _Embedder:
 
     def embed_text(self, texts: list[str], **_: object) -> np.ndarray:
         return np.ones((len(texts), _DIM), np.float32)
+
+    embed_image = embed_text
 
 
 def _vectors(dim: int = _DIM) -> pa.FixedSizeListArray:
@@ -240,13 +241,6 @@ def test_only_a_filter_applied_to_the_hits_may_name_their_score(mode: str, score
     assert _told(of_the_rows) == (400, f"the filter names a column that is not there: {score}")
 
 
-def test_similar_rows_are_refused_by_name_in_a_space_whose_table_lacks_what_a_hit_shows(corpus: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    with _search(corpus, monkeypatch) as client:
-        answer = client.get("/api/search/similar", params={"key": "d1", "space": "visual"})
-
-    assert _told(answer) == (400, "the rows nearest in 'visual' cannot be listed: its table 'frames' holds no column 'text'")
-
-
 @pytest.mark.parametrize("rerank", ["false", "true"])
 def test_a_search_that_finds_nothing_answers_no_row(rerank: str, corpus: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ways = _WAYS | {"no caption": ("/api/search", _NO_CAPTION)}
@@ -342,18 +336,38 @@ def test_an_empty_picture_is_no_picture(corpus: Path, monkeypatch: pytest.Monkey
     assert (_hits(with_an_empty_file), _hits(after_it)) == (20, 20)
 
 
+def _picture(kind: str, side: int) -> bytes:
+    sink = io.BytesIO()
+    Image.new("L", (side, side)).save(sink, format=kind)
+    return sink.getvalue()
+
+
+def test_a_picture_is_searched_with_though_a_table_was_given_a_column_since_the_last_search(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    chunks, _frames = _corpus(tmp_path)
+    with _search(tmp_path, monkeypatch) as client:
+
+        def found() -> int:
+            return _hits(client.post("/api/search", data={"mode": "visual"}, files={"image": ("it.png", _picture("PNG", 64), "image/png")}))
+
+        before = found()
+        chunks.add_columns({"pier": "'north'"})
+        after = found()
+
+    assert (before, after) == (20, 20)
+
+
 def test_a_file_that_is_no_picture_is_told_from_a_model_server_that_is_away(corpus: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    png = io.BytesIO()
-    Image.new("RGB", (64, 64)).save(png, format="PNG")
-    picture = png.getvalue()
+    """The picture is read first. One of 64 million pixels is a file of 100 KB: a JPEG can be read at an eighth of its size."""
+    picture = _picture("PNG", 64)
+    sent = [picture, _picture("JPEG", 8000), b"no picture", picture[: len(picture) // 2], _picture("EPS", 64), _picture("PNG", 13_400)]
     source = {"kind": "namespace", "name": "src", "impl": "dir", "properties": {"root": str(corpus)}}
     with refusing() as port:
-        away = {"WORKBENCH_SOURCES": [source], "WORKBENCH_DEFAULT_DATASET": "src~wh$corpus", "WORKBENCH_EMBED_URL": f"http://127.0.0.1:{port}"}
-        with running("search", away, monkeypatch) as client:
-            answers = [
-                client.post("/api/search", data={"mode": "visual"}, files={"image": ("it.png", sent, "image/png")})
-                for sent in (picture, b"no picture", picture[: len(picture) // 2])
-            ]
+        settings = {"WORKBENCH_SOURCES": [source], "WORKBENCH_DEFAULT_DATASET": "src~wh$corpus", "WORKBENCH_EMBED_URL": f"http://127.0.0.1:{port}"}
+        with running("search", settings, monkeypatch) as client:
+            answers = [client.post("/api/search", data={"mode": "visual"}, files={"image": ("it.png", file, "image/png")}) for file in sent]
 
-    no_picture = (400, "the file is not a picture that can be read")
-    assert [_told(answer) for answer in answers] == [(503, "embedding service unavailable"), no_picture, no_picture]
+    away = (503, "embedding service unavailable")
+    no_picture = (400, "the file is not a picture that can be read: use a JPEG, PNG, WebP, AVIF, GIF, BMP or TIFF")
+    damaged = (400, "the picture could not be read: it is damaged, or it needs more memory than a search may use. Try a smaller copy of it")
+    too_large = (400, "the picture has too many pixels to search with: make it smaller and try again")
+    assert [_told(answer) for answer in answers] == [away, away, no_picture, damaged, no_picture, too_large]

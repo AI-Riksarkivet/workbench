@@ -23,6 +23,7 @@ from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.descriptor import EmbeddingBinding
 from workbench.lancekit.predicate import and_, eq, or_
 from workbench.lancekit.registry import table_dataset
+from workbench.media.read_route import once_more
 
 
 if TYPE_CHECKING:
@@ -88,7 +89,7 @@ def units_of(corpus: Corpus, keys: list[str]) -> list[Unit]:
     return [parse_unit(corpus.declared, corpus.handle.descriptor.tables, key) for key in keys]
 
 
-def _cells(corpus: Corpus, table: str, column: str, units: list[Unit]) -> tuple[dict[str, object], int]:
+def cells_of(corpus: Corpus, table: str, column: str, units: list[Unit]) -> tuple[dict[str, object], int]:
     """``column`` of each of ``units``' rows in ``table`` that holds a value, by unit key, and the table's version."""
     ds = table_dataset(corpus.handle, table)
     found: dict[str, object] = {}
@@ -125,7 +126,7 @@ def confidences(corpus: Corpus, model: str, units: list[Unit]) -> tuple[dict[str
         return None
     if not units:
         return {}, f"{binding.table}.{binding.column}"
-    cells, version = _cells(corpus, binding.table, binding.column, units)
+    cells, version = cells_of(corpus, binding.table, binding.column, units)
     # A cell that is no number (a pipeline's NaN) scores nothing, as a null does.
     doubts = {key: doubt_of(value) for key, value in cells.items() if isinstance(value, float) and math.isfinite(value)}
     return doubts, f"{binding.table}.{binding.column} at version {version}"
@@ -135,7 +136,7 @@ def embeddings(corpus: Corpus, binding: EmbeddingBinding, units: list[Unit]) -> 
     """The embedding of each of ``units`` that has one, by unit key; a vector holding a value that is no number is none."""
     if not units:
         return {}
-    cells, _version = _cells(corpus, binding.table, binding.column, units)
+    cells, _version = cells_of(corpus, binding.table, binding.column, units)
     return {key: value for key, value in cells.items() if isinstance(value, list) and all(isinstance(x, float) and math.isfinite(x) for x in value)}
 
 
@@ -180,6 +181,7 @@ def _measure(corpus: Corpus, ask: DatasetAsk, answer: DatasetAnswer) -> None:
         )
 
 
+@once_more
 def read_dataset(state: AppState, caller: LakehouseCaller, ask: DatasetAsk) -> DatasetAnswer:
     """What ``ask.dataset`` gives sampling, read as ``caller``: the score column's doubt of each item to score, and each
     item to measure's distance from the labelled ones. A dataset the caller cannot read, or that cannot be annotated,

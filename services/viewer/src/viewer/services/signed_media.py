@@ -78,9 +78,14 @@ class SignedBlob(BaseModel):
 
     @property
     def etag(self) -> str:
-        """The strong ETag of these bytes: a table version is immutable, so (table, version, row, column) names them."""
-        digest = hashlib.sha256("\x00".join((self.source, *self.table, self.version, str(self.row), self.column)).encode()).hexdigest()
-        return f'"{digest[:32]}"'
+        """The strong ETag of bytes the table holds: a table version is immutable, so (table, version, row, column) names
+        them."""
+        return etag_of(self.source, *self.table, self.version, str(self.row), self.column)
+
+
+def etag_of(*names: str) -> str:
+    """The strong ETag of the bytes ``names`` name."""
+    return f'"{hashlib.sha256("\x00".join(names).encode()).hexdigest()[:32]}"'
 
 
 def now() -> float:

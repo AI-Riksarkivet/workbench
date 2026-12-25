@@ -10,12 +10,11 @@ columns and source table), so nothing here knows the corpus:
   and zone maps with no row read, version-keyed and revalidated by ETag.
 * ``GET /sample?space=`` — a bounded sample of the space's points, evenly spaced over
   its rows, which a page draws first where a space is past what it reads whole.
-* ``GET /points/{chunk}`` — fetch: one chunk of points by its id (f16 coords,
+* ``GET /points/{chunk}`` — fetch: one chunk of points by its id (their coordinates,
   per-point keys, ``DICTIONARY<int32, utf8>`` channels, int64 ``rowid``, per-doc
   labels in ``docFiles``), kept by the browser for good. Serialization lives in
   :mod:`viewer.services.points`.
-* ``GET /chunk/..`` / ``POST /chunks`` — full hits for one chunk / a lasso
-  selection (detail pane + playback), the latter addressed by ``_rowid``.
+* ``POST /chunks`` — full hits for a lasso selection, addressed by ``_rowid``.
 * ``POST /chunks/by-key`` — the same full hits addressed BY KEY, for callers
   that hold a descriptor key-path rather than a row address. A labelling task
   is exactly that: ``_rowid`` is only stable for the table version it was read
@@ -25,6 +24,8 @@ columns and source table), so nothing here knows the corpus:
 import json
 import logging
 from collections.abc import Callable
+from contextlib import suppress
+from decimal import Decimal
 from typing import Annotated, Final
 
 import lance
@@ -53,7 +54,7 @@ from viewer.services.find_fetch import (
     whole_fragments,
 )
 from viewer.services.plain_rows import at_version, cut_text
-from viewer.services.points import PointsChunk, encode_points, points_plan
+from viewer.services.points import PointsChunk, drawn_within, encode_points, points_plan
 from workbench.arrow_answers import (
     CLOSED_TEXT,
     arrow_answer,
@@ -66,25 +67,27 @@ from workbench.arrow_answers import (
     take_matching,
     with_metadata,
 )
-from workbench.exceptions import NotFoundError, ValidationError
+from workbench.exceptions import NotFoundError, UnprocessableError, ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit import read_summary
 from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, answer_bytes, dataset_of, keyed_reads, request_digest
+from workbench.lancekit.blobs import blobs_sized
 from workbench.lancekit.descriptor import AtlasSpace, Declared
 from workbench.lancekit.document_fields import attach_document_fields, document_only_fields
 from workbench.lancekit.introspect import TableAt, is_text_type
-from workbench.lancekit.keys import FRAME_INDEX_COLUMN, chunk_key_filter, validate_doc_key
-from workbench.lancekit.predicate import or_
+from workbench.lancekit.keys import FRAME_INDEX_COLUMN, item_filter
+from workbench.lancekit.predicate import and_, eq, one_of, or_
 from workbench.lancekit.read_at import AtParam, VersionAt
 from workbench.lancekit.read_summary import asked, columns_read, cut, scan, unmeasured
-from workbench.lancekit.registry import DatasetHandle, table_dataset
+from workbench.lancekit.registry import DatasetHandle, DescribedAnewError, table_dataset
 from workbench.media.deps import DatasetParam, StateDep
+from workbench.media.read_route import ReadRoute
 from workbench.media.state import AppState, dataset_handle
 
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/atlas", tags=["atlas"])
+router = APIRouter(prefix="/api/atlas", tags=["atlas"], route_class=ReadRoute)
 
 #: Rows per caption-attach scan when decorating a selection with frame captions.
 _FRAME_CAPTION_BATCH_SIZE = 500
@@ -118,7 +121,7 @@ def _built(ds: lance.LanceDataset, space: AtlasSpace) -> bool:
     answered. Measured on pylance 15.0.0 and the scale reading's 10M: 16 to 35 ms counted, 4 to 6 ms found."""
     if space.x not in ds.schema.names:
         return False
-    return scan(ds, columns=[], filter=f"{space.x} IS NOT NULL", limit=1, with_row_id=True).num_rows > 0
+    return scan(ds, columns=[], filter=f"`{space.x}` IS NOT NULL", limit=1, with_row_id=True).num_rows > 0
 
 
 @router.get("/status", dependencies=[READS_DATASET])
@@ -210,7 +213,7 @@ def atlas_points_chunk(
     dataset: DatasetParam = None,
     at: AtParam = None,
 ) -> Response:
-    """Fetch one chunk of a space's points by its id: one Arrow IPC stream (float16 ``x``/``y``, the identity keys,
+    """Fetch one chunk of a space's points by its id: one Arrow IPC stream (``x``/``y``, the identity keys,
     ``rowid``, the ``doc`` dictionary, the ``cluster`` codes and the channels, each dictionary the chunk's own; the doc
     labels in ``docFiles``). Sent ``private, max-age`` of a year and ``immutable``: the id fixes the bytes.
 
@@ -226,7 +229,7 @@ def atlas_points_chunk(
     plan = points_plan(declared, requested, ds.schema)
     span = Span(fragment=fragment, start=start, end=end)
     require_current(ds, table, span, plan.group, chunk)
-    built = _points_chunk(state, table, chunk, lambda: encode_points(plan, ds.schema, read_span(ds, span, plan.read, with_row_id=True)))
+    built = _points_chunk(state, table, chunk, lambda: encode_points(plan, read_span(ds, span, plan.read, with_row_id=True)))
     return arrow_bytes_answer(built.body, headers=LONG_LIVED)
 
 
@@ -247,15 +250,16 @@ def _zone_boxes(ds: lance.LanceDataset, space: AtlasSpace) -> Callable[[Span, in
     `lance_docs/lance/format/index/scalar/zonemap.md`: a zone's bounds may be wider than its values but never narrower,
     and its offsets are physical). A chunk's live rows lie in the physical rows from its start up to its end plus its
     fragment's deletions, so the zones over those bound it. A fragment no index covers (appended after it was built), a
-    zone with no bounds or a bound that is not finite gives no box. As drawn: each bound in float16, whose rounding
-    keeps the order of values. Measured on pylance 15.0.0: 1,230 zones of a 10,000,000-row column in 4 to 8 ms."""
-    zones: dict[str, dict[int, list[tuple[int, int, float | None, float | None]]]] = {}
+    zone with no bounds, or with bounds that are no number a point is drawn at (a date's), gives no box. As drawn
+    (`viewer.services.points.drawn_within`). Measured on pylance 15.0.0: 1,230 zones of a 10,000,000-row column in 4 to
+    8 ms."""
+    zones: dict[str, dict[int, list[tuple[int, int, object, object]]]] = {}
     for column in (space.x, space.y):
         named = [i for i in ds.describe_indices() if i.index_type == "ZoneMap" and i.field_names == [column]]
         if not named:
             return lambda _span, _deleted: None
         covered = {int(f) for segment in named[0].segments for f in segment.fragment_ids}
-        by_fragment: dict[int, list[tuple[int, int, float | None, float | None]]] = {}
+        by_fragment: dict[int, list[tuple[int, int, object, object]]] = {}
         unmeasured()  # The zone maps are read with no count of their bytes.
         for zone in ds.stats.zone_statistics(named[0].name).to_pylist():
             if zone["fragment_id"] in covered:
@@ -264,12 +268,9 @@ def _zone_boxes(ds: lance.LanceDataset, space: AtlasSpace) -> Callable[[Span, in
         zones[column] = by_fragment
 
     def bounds(column: str, span: Span, deleted: int) -> tuple[float, float] | None:
-        found = [(low, high) for start, end, low, high in zones[column].get(span.fragment, []) if start < span.end + deleted and span.start < end]
-        if not found or any(low is None or high is None for low, high in found):
-            return None
-        low = float(np.float16(min(float(low) for low, _ in found if low is not None)))
-        high = float(np.float16(max(float(high) for _, high in found if high is not None)))
-        return (low, high) if np.isfinite(low) and np.isfinite(high) else None
+        found = [bound for start, end, *zone in zones[column].get(span.fragment, []) if start < span.end + deleted and span.start < end for bound in zone]
+        values = [float(bound) for bound in found if isinstance(bound, int | float | Decimal)]
+        return drawn_within(min(values), max(values)) if found and len(values) == len(found) else None
 
     def box(span: Span, deleted: int) -> tuple[float, float, float, float] | None:
         x, y = bounds(space.x, span, deleted), bounds(space.y, span, deleted)
@@ -333,9 +334,9 @@ def _sample(declared: Declared, space: AtlasSpace, ds: lance.LanceDataset) -> by
         cut("points of a sample", f"{SAMPLE_POINTS:,} of {total:,}")
     unmeasured()  # A take reports no bytes.
     columns_read(plan.read)
-    read = ds.take(positions.tolist(), columns={**{c: c for c in plan.read}, "_rowid": "_rowid"})
+    read = blobs_sized(ds.take(positions.tolist(), columns={**{c: c for c in plan.read}, "_rowid": "_rowid"}))
     carried = {"fragment": pa.array(ids[at] if len(at) else [], pa.uint32()), "offset": pa.array(positions - firsts[at] if len(at) else [], pa.uint32())}
-    return encode_points(plan, ds.schema, read, carried=carried, rows=str(total)).body
+    return encode_points(plan, read, carried=carried, rows=str(total)).body
 
 
 def _read_as_caller(
@@ -386,7 +387,7 @@ def hit_columns(declared: Declared, present: set[str]) -> list[str]:
     align_col = align[1] if align is not None and align[0] == row_table else None
     filterable = declared.search.filterable if declared.search else []
     wanted = [
-        *declared.identity.key_fields,
+        *declared.identity.item_fields,
         *declared.display.title,
         *time_cols,
         DURATION_COLUMN,
@@ -494,6 +495,8 @@ def _attach_document_fields(handle: DatasetHandle, rows: pa.Table) -> pa.Table:
         # A binary detail is never read (Lance reads such a cell only whole): it is joined on as nulls (`_listed`).
         binary = [name for name in binary_columns(documents.schema) if name in fields]
         rows = attach_document_fields(documents, declared.identity.doc_key, [f for f in fields if f not in binary], rows)
+    except DescribedAnewError:
+        raise
     except Exception:
         logger.warning("document fields attach failed", exc_info=True)
         return rows
@@ -523,55 +526,24 @@ def _attach_frame_captions(handle: DatasetHandle, rows: pa.Table) -> pa.Table:
     caption_key = declared.display.caption or column
     try:
         ds = table_dataset(handle, table)
-        docs = compute("unique", rows.column(identity.doc_key).drop_null()).cast(ds.schema.field(identity.doc_key).type)
+        by = identity.doc_key if identity.doc_key in ds.schema.names else key_fields[0]
+        docs = compute("unique", rows.column(by).drop_null()).to_pylist()
         read: list[pa.Table] = []
         for start in range(0, len(docs), _FRAME_CAPTION_BATCH_SIZE):
             # One `doc IN (...)` read over the matched documents' frame-0 rows, not a per-hit OR-of-ANDs: membership is
             # a hash lookup (~2.4x faster, measured); the exact chunks are then matched by their whole key.
-            wanted = pc.field(identity.doc_key).isin(docs.slice(start, _FRAME_CAPTION_BATCH_SIZE)) & (pc.field(FRAME_INDEX_COLUMN) == 0)
+            wanted = and_(one_of(ds.schema.field(by), docs[start : start + _FRAME_CAPTION_BATCH_SIZE]), eq(FRAME_INDEX_COLUMN, 0))
             read.append(scan(ds, columns=[*key_fields, column], filter=wanted))
-        frames = pa.concat_tables(read) if read else ds.schema.empty_table().select([*key_fields, column])
+        frames = pa.concat_tables(read) if read else scan(ds, columns=[*key_fields, column], limit=0)
         captions = take_matching(rows, key_of(rows, key_fields), frames, key_of(frames, key_fields)).column(column)
+    except DescribedAnewError:
+        raise
     except Exception:
         logger.warning("frame caption attach failed", exc_info=True)
         return rows
     field = pa.field(caption_key, captions.type)
     index = rows.schema.get_field_index(caption_key)
     return rows.set_column(index, field, captions) if index >= 0 else rows.append_column(field, captions)
-
-
-@router.get("/chunk/{doc_id}/{group_id}/{chunk_id}", dependencies=[READS_DATASET])
-def atlas_chunk(
-    caller: CallerDep,
-    state: StateDep,
-    doc_id: str,
-    group_id: int,
-    chunk_id: int,
-    dataset: DatasetParam = None,
-    at: AtParam = None,
-    if_none_match: IfNoneMatch = None,
-) -> Response:
-    """Full hit for one chunk (detail pane + playback), looked up by key: one Arrow IPC stream of one row, tagged by the
-    tables read (`workbench.lancekit.answers`). The path params map positionally onto the descriptor's identity key
-    fields."""
-    handle = dataset_handle(state, dataset, caller, at=at)
-    declared = handle.declared
-    doc_id = validate_doc_key(declared, doc_id)
-    if declared.search is None:
-        raise NotFoundError("no row table declared for dataset")
-    row_table = declared.search.row_table
-    asked(f"the row {doc_id} / {group_id} / {chunk_id}")
-    opened, key = keyed_reads(handle, [row_table, *hit_tables(handle)], "atlas-chunk", doc_id, group_id, chunk_id)
-
-    def build() -> bytes:
-        ds = opened[row_table]
-        columns = hit_columns(declared, set(ds.schema.names))
-        rows = read_hits(handle, ds, columns, filter=chunk_key_filter(declared, doc_id, (group_id, chunk_id)), limit=1)
-        if rows.num_rows == 0:
-            raise NotFoundError("chunk not found")
-        return arrow_body(finalize_hits(handle, rows))
-
-    return answer_bytes(state.answers, key, if_none_match, build)
 
 
 @router.post("/chunks/by-key", dependencies=[READS_DATASET])
@@ -589,33 +561,32 @@ def atlas_chunks_by_key(caller: CallerDep, state: StateDep, body: ChunkKeys, dat
     a request per row would put 50 sequential fetches behind every page turn. Capped at the same
     1000 as the rowid door — the table render budget is the same budget.
 
-    Rows are returned UNORDERED and possibly SHORT: a key whose row was deleted, or which belongs
-    to a different dataset, simply does not come back. The caller re-associates by key and must
-    treat a missing row as "no corpus columns for this task" rather than an error — a task can
-    legitimately outlive the row it points at, and #37 already made that a first-class state.
+    Rows are returned UNORDERED and possibly SHORT: a key whose row was deleted, or which no row of this dataset can have
+    (it was sent before the dataset was described anew), simply does not come back. The caller re-associates by key and
+    must treat a missing row as "no corpus columns for this task" rather than an error — a task can legitimately outlive
+    the row it points at, and #37 already made that a first-class state.
 
-    The answer is one Arrow IPC stream whose metadata carries ``key_fields`` beside the rows. Re-associating requires
-    reading each row's own key back out of it (order cannot be trusted), which means knowing WHICH columns form the key —
-    and a caller holding a task has no reason to have fetched the descriptor.
+    The answer is one Arrow IPC stream whose metadata carries ``key_fields`` beside the rows: the columns a key's values
+    are of, in its order. Re-associating requires reading each row's own key back out of it (order cannot be trusted),
+    which means knowing WHICH columns form the key — and a caller holding a task has no reason to have fetched the
+    descriptor.
     """
     handle = dataset_handle(state, dataset, caller, at=at)
     declared = handle.declared
     if declared.search is None:
         raise NotFoundError("no row table declared for dataset")
-    key_fields = list(declared.identity.key_fields)
     wanted = body.keys[:1000]
     asked(f"{len(wanted):,} row{'' if len(wanted) == 1 else 's'} by key")
     if len(body.keys) > len(wanted):
         cut("rows one selection reads", "1,000")
     ds = table_dataset(handle, declared.search.row_table)
     columns = hit_columns(declared, set(ds.schema.names))
-    if not wanted:
-        rows = read_hits(handle, ds, columns, limit=0)
-    else:
-        # `validate_doc_key` per key, not once: the doc key is the only free-text part of the address,
-        # and it is what `chunk_key_filter` escapes into the predicate.
-        rows = read_hits(handle, ds, columns, filter=or_(*(chunk_key_filter(declared, validate_doc_key(declared, k.doc_id), k.keys) for k in wanted)))
-    return arrow_answer(with_metadata(finalize_hits(handle, rows), key_fields=key_fields), headers=UNKEPT)
+    named: list[str] = []
+    for item in wanted:
+        with suppress(UnprocessableError, ValidationError):
+            named.append(item_filter(declared, ds.schema, [item.doc_id, *item.keys]))
+    rows = read_hits(handle, ds, columns, filter=or_(*named)) if named else read_hits(handle, ds, columns, limit=0)
+    return arrow_answer(with_metadata(finalize_hits(handle, rows), key_fields=declared.identity.item_fields), headers=UNKEPT)
 
 
 @router.post("/chunks", dependencies=[READS_DATASET])

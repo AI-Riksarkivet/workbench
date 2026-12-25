@@ -31,11 +31,11 @@ class ChunkRowIds(BaseModel):
 
 
 class RowKey(BaseModel):
-    """One row addressed the way a TASK carries it: the doc key plus the remaining identity
-    fields, positional against ``descriptor.identity.key_fields`` minus the doc key."""
+    """One row addressed the way a TASK carries it: its document's key, and a value for each other field an item is named
+    by (`Identity.item_fields`), as text, which holds a 64-bit number whole."""
 
     doc_id: str
-    keys: list[int] = Field(default_factory=list)
+    keys: list[str] = Field(default_factory=list, max_length=16)
 
 
 class ChunkKeys(BaseModel):

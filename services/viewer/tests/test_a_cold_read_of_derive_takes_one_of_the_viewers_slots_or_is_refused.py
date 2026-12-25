@@ -128,7 +128,7 @@ def held(tmp_path: Path, secret_store: WorkbenchStore) -> Iterator[tuple[httpx.C
 
 
 def _doc(doc: str, read: str) -> str:
-    return f"/api/datasets/lake~wh$sound/documents/{doc}/{read}"
+    return f"/api/datasets/lake~wh$sound/documents/{read}?key={doc}"
 
 
 def test_a_cold_read_past_the_viewers_slots_is_refused_with_retry_after_and_a_kept_one_is_served(held: tuple[httpx.Client, _HeldDerive]) -> None:

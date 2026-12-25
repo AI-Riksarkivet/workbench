@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -44,7 +46,59 @@ def lakehouse(tmp_path: Path) -> Path:
     _write_lookalikes(root)
     stamp = {"identity": {"key_fields": ["doc_id"]}, "search": {"row_table": "chunks"}, "display": {"body": "text"}}
     write_table(root, ["acme", "stamped", "chunks"], pa.table({"doc_id": ["d1"], "text": ["god dag"], "start": [0.0], "end": [1.0]}), descriptor=stamp)
+    _write_places(root)
+    _write_kinds(root)
     return root
+
+
+def _write_places(root: Path) -> None:
+    """Tables whose rows have a place, each by two numbers and a group its columns' names tell more or less of."""
+    places = {
+        "letters": {"letter": ["a"], "X": [0.5], "Y": [1.5], "weight": [2.5], "cluster": pa.array([1], pa.int64())},
+        # Whole numbers, so no atlas is told by the three names alone; two columns are named as the pair's group.
+        "seats": {name: pa.array([1], pa.int32()) for name in ("plan_x", "plan_y", "plan_cluster", "cluster")},
+        "towns": {"x": [0.5], "y": [1.5], "old_x": [2.5], "old_y": [3.5]},
+        "wells": {"well": ["a"], "depth": [0.5]},
+    }
+    for name, columns in places.items():
+        write_table(root, ["acme", "places", name], pa.table(columns))
+
+
+#: What is written on one line, a column of each kind.
+ON_ONE_LINE: dict[str, pa.Array] = {
+    "word": pa.array(["a"]),
+    "count": pa.array([1], pa.uint16()),
+    "share": pa.array([0.5], pa.float32()),
+    "price": pa.array([Decimal("1.50")], pa.decimal128(9, 2)),
+    "day": pa.array([date(2026, 1, 31)]),
+    "seen": pa.array([datetime(2026, 1, 31, 12, tzinfo=UTC)], pa.timestamp("us", "UTC")),
+    "opens": pa.array([time(12)], pa.time64("us")),
+    "lasts": pa.array([timedelta(hours=1)]),
+    "open": pa.array([True]),
+}
+
+
+def _write_kinds(root: Path) -> None:
+    """A table of every kind of column, none named as an id, and two no column of which is a key, though Lance is told one
+    of them holds one."""
+    more = {
+        "words": pa.array([["a"]]),
+        "parts": pa.array([{"a": 1}]),
+        "named": pa.array([[("a", 1)]], pa.map_(pa.string(), pa.int32())),
+        "bytes": pa.array([b"a"]),
+        "place": pa.array([[0.0, 1.0]], pa.list_(pa.float32(), 2)),
+    }
+    write_table(
+        root,
+        ["acme", "kinds", "things"],
+        pa.table(
+            {**ON_ONE_LINE, **more, "scan": lance.blob_array([b"png"])},
+            schema=pa.schema([*(pa.field(name, held.type) for name, held in {**ON_ONE_LINE, **more}.items()), lance.blob_field("scan")]),
+        ),
+    )
+    write_table(root, ["acme", "keyless", "days"], pa.table({"day": ON_ONE_LINE["day"], "share": ON_ONE_LINE["share"]}))
+    dated = pa.schema([pa.field("day", pa.date32(), nullable=False, metadata={"lance-schema:unenforced-primary-key": "true"}), pa.field("no", pa.int32())])
+    write_table(root, ["acme", "dated", "days"], pa.table({"day": ON_ONE_LINE["day"], "no": [1]}, schema=dated))
 
 
 def _write_lookalikes(root: Path) -> None:
@@ -115,7 +169,8 @@ def _chunks_search() -> dict[str, object]:
         "key_fields": asked("id-column-name", "doc_id", "chunk_id"),
         "doc_key": suggested("doc_id", "shared-id-column"),
         "time": suggested({"start": "start", "end": "end"}, "start-end-names"),
-        "body": suggested("text", "full-text-column"),
+        # The text searched is the one an item is read as; any other plain text may be instead.
+        "body": {**suggested("text", "full-text-column"), "candidates": ["namn", "doc_topic"]},
         "title": asked("text-columns", "namn", "doc_topic"),
         "caption": asked("text-columns", "namn", "doc_topic"),
         "metadata": asked(
@@ -133,6 +188,10 @@ def _chunks_search() -> dict[str, object]:
             "atlas_cap_cluster",
         ),
         "alignments": ABSENT,
+        # Two atlases of the table are told by their columns' names, below: none is asked for beside them.
+        "atlas_x": ABSENT,
+        "atlas_y": ABSENT,
+        "atlas_cluster": ABSENT,
     }
 
 
@@ -174,6 +233,9 @@ def test_a_dataset_with_no_descriptor_is_suggested_one_stated_filled_in_or_asked
                 "caption": ABSENT,
                 "metadata": asked("detail-columns", "frame_idx"),
                 "alignments": ABSENT,
+                "atlas_x": asked("number-columns", "chunk_id", "frame_idx"),
+                "atlas_y": asked("number-columns", "chunk_id", "frame_idx"),
+                "atlas_cluster": asked("whole-number-columns", "chunk_id", "frame_idx"),
             },
             _chunks_search(),
         ),
@@ -217,6 +279,40 @@ def test_a_table_created_with_a_primary_key_has_its_key_stated(client: TestClien
     )
 
 
+def test_a_detail_is_offered_from_every_column_written_on_one_line_and_a_key_from_text_and_whole_numbers(client: TestClient) -> None:
+    kinds = _suggestion(client, "acme$kinds")
+    keyless, dated = (_suggestion(client, dataset)["search"]["value"] for dataset in ("acme$keyless", "acme$dated"))
+
+    items = kinds["search"]["value"]
+    assert (items["metadata"], kinds["document"]["value"]["metadata"]) == (asked("detail-columns", *ON_ONE_LINE),) * 2
+    assert (items["title"], items["caption"]) == (asked("text-columns", "word"),) * 2
+    assert (items["key_fields"], keyless["key_fields"]) == (asked("key-columns", "word", "count"), ABSENT)
+    # Lance states a key the views find no row by: any other column is the person's to name.
+    assert dated["key_fields"] == asked("key-columns", "no")
+
+
+def test_an_items_place_on_an_atlas_is_filled_in_only_where_the_columns_names_settle_it(client: TestClient) -> None:
+    options = _suggestion(client, "acme$places")["search"]["candidates"]
+
+    def filled(value: str, reason: str, *others: str) -> dict[str, object]:
+        return {**suggested(value, reason), "candidates": list(others)}
+
+    assert {option["row_table"]: [option[role] for role in ("atlas_x", "atlas_y", "atlas_cluster")] for option in options} == {
+        "letters": [
+            filled("X", "point-names", "Y", "weight", "cluster"),
+            filled("Y", "point-names", "X", "weight", "cluster"),
+            filled("cluster", "cluster-name"),
+        ],
+        "seats": [
+            filled("plan_x", "point-names", "plan_y", "plan_cluster", "cluster"),
+            filled("plan_y", "point-names", "plan_x", "plan_cluster", "cluster"),
+            asked("whole-number-columns", "plan_x", "plan_y", "plan_cluster", "cluster"),
+        ],
+        "towns": [asked("number-columns", "x", "y", "old_x", "old_y"), asked("number-columns", "x", "y", "old_x", "old_y"), ABSENT],
+        "wells": [ABSENT, ABSENT, ABSENT],
+    }
+
+
 def test_a_table_the_reader_is_refused_contributes_nothing_and_is_not_named(client: TestClient, lakehouse: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     catalog = RefusingCatalog(lakehouse)
     catalog.refused = {"chunk_frames"}
@@ -252,6 +348,9 @@ def test_a_dataset_the_deployments_file_describes_is_answered_from_it_every_role
             "caption": ABSENT,
             "metadata": ABSENT,
             "alignments": ABSENT,
+            "atlas_x": ABSENT,
+            "atlas_y": ABSENT,
+            "atlas_cluster": ABSENT,
         },
     )
 
@@ -275,6 +374,7 @@ def test_what_only_looks_like_a_role_is_asked_or_left_out_never_filled_in(client
     assert (
         segments["search"]["value"]["doc_key"],
         turns["search"]["value"]["doc_key"],
+        turns["search"]["value"]["body"],
         turns["search"]["value"]["title"],
         page["mime"],
         page["kind"]["state"],
@@ -286,6 +386,8 @@ def test_what_only_looks_like_a_role_is_asked_or_left_out_never_filled_in(client
     ) == (
         asked("id-column-name", "segment_id", "doc_id"),
         asked("id-column-name", "doc_id", "speaker_id"),
+        # Text no index finds words in is read as the item's own only once a person says so.
+        asked("written-columns", "transcript"),
         asked("text-columns", "transcript"),
         asked("not-media-types", "source_mime"),
         "asked",

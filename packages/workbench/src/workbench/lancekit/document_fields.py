@@ -11,11 +11,11 @@ from typing import Final
 
 import lance
 import pyarrow as pa
-import pyarrow.compute as pc
 
 from workbench.arrow_answers import compute, key_of, take_matching
 from workbench.lancekit.descriptor import Declared
 from workbench.lancekit.introspect import TableInfo
+from workbench.lancekit.predicate import one_of
 from workbench.lancekit.read_summary import scan
 
 
@@ -44,16 +44,15 @@ def document_only_fields(declared: Declared, tables: Mapping[str, TableInfo], ro
 def attach_document_fields(documents: lance.LanceDataset, doc_key: str, fields: Sequence[str], rows: pa.Table) -> pa.Table:
     """``rows`` with ``fields`` appended, each row's from its document's row of ``documents`` with the document table's
     own types, read ``DOCUMENTS_PER_READ`` documents at a time, never one read per row; a document not found leaves them
-    null. The keys are asked as an Arrow expression over the document table's own key type, which Lance takes as a filter
-    (pylance 15.0.0, measured 2026-12-05), so no key passes through SQL text. A read that fails raises what Lance raised.
+    null. A read that fails raises what Lance raised.
     """
     if not fields or rows.num_rows == 0 or doc_key not in rows.column_names:
         return rows
-    docs = compute("unique", rows.column(doc_key).drop_null()).cast(documents.schema.field(doc_key).type)
+    docs = compute("unique", rows.column(doc_key).drop_null()).to_pylist()
     read: list[pa.Table] = []
     for start in range(0, len(docs), DOCUMENTS_PER_READ):
-        batch = docs.slice(start, DOCUMENTS_PER_READ)
-        read.append(scan(documents, columns=[doc_key, *fields], filter=pc.field(doc_key).isin(batch)))
+        batch = docs[start : start + DOCUMENTS_PER_READ]
+        read.append(scan(documents, columns=[doc_key, *fields], filter=one_of(documents.schema.field(doc_key), batch)))
     found = pa.concat_tables(read) if read else documents.schema.empty_table().select([doc_key, *fields])
     matched = take_matching(rows, key_of(rows, [doc_key]), found, key_of(found, [doc_key]))
     for field in fields:

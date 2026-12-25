@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from typing import Protocol, cast
 from uuid import uuid4
 
+import pyarrow as pa
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
@@ -54,6 +55,7 @@ class Build(Protocol):
         searchable: bool = False,
         default_dataset: bool = False,
         vectors_apart: bool = False,
+        named_by: pa.DataType | None = None,
     ) -> TestClient: ...
 
 

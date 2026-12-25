@@ -25,7 +25,7 @@ from pydantic import AfterValidator, BaseModel, Field, model_validator
 from annotator.model_endpoint.protocol import NAME_PATTERN
 from annotator.projects.label_format import LabelFormatVersion
 from annotator.projects.ontology import LabelOntology
-from annotator.text import MAX_ID, MAX_NAME, Text
+from annotator.text import MAX_NAME, Text, UnitKeyText
 from workbench.media_time import TimeBase, Unit
 
 
@@ -120,7 +120,7 @@ class SentSource(ItemSource):
     """An item's source as a sender states it: the stored shape, held to the bounds of what comes in. A stored source is
     read as it was written, so the bounds are here only, where Pydantic names the field past one."""
 
-    keys: list[Annotated[Text, Field(max_length=MAX_ID)]] = Field(default_factory=list, max_length=MAX_SOURCE_KEYS)
+    keys: list[UnitKeyText] = Field(default_factory=list, max_length=MAX_SOURCE_KEYS)
     where: Annotated[Text, Field(max_length=MAX_NAME)] | None = None
 
 

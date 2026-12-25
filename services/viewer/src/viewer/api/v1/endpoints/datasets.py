@@ -38,7 +38,6 @@ from viewer.services.plain_rows import (
     MAX_PAGE,
     RowsQuery,
     SortOrder,
-    at_version,
     in_scan_slot,
     read_page,
     read_row,
@@ -47,7 +46,7 @@ from viewer.services.row_filters import FiltersParam, RowFilter
 from viewer.services.schema import DatasetSchema, keys_and_references
 from viewer.services.schema import dataset_schema as schema_of
 from workbench.arrow_answers import arrow_body
-from workbench.exceptions import NotFoundError, ServiceUnavailableError
+from workbench.exceptions import NotFoundError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.answers import (
     UNKEPT,
@@ -63,11 +62,10 @@ from workbench.lancekit.answers import (
     tagged,
 )
 from workbench.lancekit.descriptor import DatasetDescriptor, DeclaredBy, validate_descriptor
-from workbench.lancekit.introspect import TableAt, TableInfo, dataset_info
-from workbench.lancekit.read_at import AtParam, VersionAt
-from workbench.lancekit.read_summary import asked, opened, unmeasured
+from workbench.lancekit.introspect import TableAt, TableInfo
+from workbench.lancekit.read_at import AtParam, ReadAt, VersionAt
+from workbench.lancekit.read_summary import asked, unmeasured
 from workbench.lancekit.registry import (
-    VERSIONS_FRESH_S,
     DatasetAbsentError,
     DatasetHandle,
     DatasetRefusedError,
@@ -76,18 +74,20 @@ from workbench.lancekit.registry import (
     Survey,
     UnknownDatasetError,
     Unlisted,
+    read_of,
     reason_for,
+    undescribed,
 )
 from workbench.lancekit.suggestion import DescriptorSuggestion
 from workbench.media.deps import StateDep
+from workbench.media.read_route import ReadRoute
 from workbench.media.state import AppState, dataset_handle
 from workbench.media.suggestions import descriptor_suggestion
-from workbench.sources import require_bases_declared
 
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api", tags=["datasets"])
+router = APIRouter(prefix="/api", tags=["datasets"], route_class=ReadRoute)
 
 
 class TableFacts(BaseModel):
@@ -293,19 +293,10 @@ AsOfParam = Annotated[
 
 def current(handle: DatasetHandle, *, latest: bool) -> DatasetHandle:
     """``handle``, with every table's facts at the version its store holds now where ``latest`` asks for it
-    (`DatasetHandle.latest_versions`), so a Refresh lands on the latest whichever replica answers it; else as the
+    (`DatasetHandle.as_it_stands`), so a Refresh lands on the latest whichever replica answers it; else as the
     caller's open holds it, which a dataset opened now is at the latest already, and a page open pays no catalog call
-    for it (the page asks `/versions` once shortly after, `#lib/dock/newer-versions.svelte.ts`). A check answered
-    within `VERSIONS_FRESH_S` for this caller is not asked again (a Refresh reads the facts and the descriptor, and pays
-    for one). A table whose version could not be read keeps the facts it had, and a check another read of this caller
-    is waiting on that does not end leaves them all as they were: neither fails the read."""
-    if not latest:
-        return handle
-    try:
-        handle.latest_versions(fresh_within=VERSIONS_FRESH_S)
-    except ServiceUnavailableError:
-        logger.warning("facts of %s answered at the versions last read: a check of its latest versions did not end", handle.id)
-    return handle
+    for it (the page asks `/versions` once shortly after, `#lib/dock/newer-versions.svelte.ts`)."""
+    return handle.as_it_stands() if latest else handle
 
 
 @router.get("/datasets/{dataset_id}", dependencies=[READS_DATASET])
@@ -409,12 +400,12 @@ async def dataset_descriptor(
     """The full merged descriptor (discovered tables + declared roles), read as the caller, its tables at the versions
     ``at`` names (`workbench.lancekit.read_at`: the page's, from its facts), else at the versions the caller's open
     holds, or at each one's latest with ``latest``; 404 via the domain handler for an unknown id or one that declares no
-    descriptor, and the lakehouse's own refusal for one it will not open."""
+    descriptor it can use, with why, and the lakehouse's own refusal for one it will not open."""
     handle = await run_in_threadpool(
         lambda: current(dataset_handle(state, dataset_id, caller, known_revision=descriptor_revision, at=at), latest=latest and not at)
     )
     if handle.descriptor.declared is None:
-        raise NotFoundError(f"dataset {dataset_id!r} declares no workbench descriptor: it is shown as a plain table")
+        raise undescribed(handle.descriptor)
     return handle.descriptor
 
 
@@ -464,7 +455,7 @@ async def check_dataset(
 
     def _open() -> tuple[AnswerKey, Callable[[threading.Event], tuple[bytes, bool]]]:
         handle = dataset_handle(state, dataset_id, caller, known_revision=descriptor_revision, at=at)
-        keys, references = keys_and_references(handle.descriptor)
+        keys, references = keys_and_references(handle.described())
         tables = [*(table for table, _ in keys), *(name for r in references for name in (r.table, r.references))]
         held, answer = keyed_reads(handle, tables, "check")
         asked(f"whether {_counted(len(keys), 'key')} and {_counted(len(references), 'reference')} hold")
@@ -498,21 +489,22 @@ TableParam = Annotated[str, Path(min_length=1, max_length=256)]
 
 
 def table_at(handle: DatasetHandle, table: str, version: str | None) -> tuple[lance.LanceDataset, TableInfo]:
-    info = handle.descriptor.tables.get(table)
-    if info is None:
-        if table in handle.descriptor.unreadable:
-            # Opened again, so a table its source refuses (a storage base outside it) answers that refusal, not absence.
-            handle.dataset(table)
-        raise NotFoundError(f"table {table!r} missing from dataset {handle.id!r}")
-    ds = at_version(handle.dataset(table), table, version)
+    """``table`` of ``handle``'s dataset at ``version`` (at the one ``handle`` reads it at when none is named), and its facts
+    there. One the dataset is held without is opened all the same: what keeps it from being read is the answer, one written,
+    granted or mended since is of the dataset from now on (`DatasetHandle.sync_table_info`), and at a version named it is
+    read there, by that version's own facts.
+
+    Raises:
+        NotFoundError: The dataset holds no such table, and no version of it is named.
+        VersionGoneError: It holds none, or not the version named (`DatasetHandle.at`).
+    """
     if version is not None:
-        require_bases_declared(ds, handle.source, table)
-    if info.at != TableAt.of(ds):
-        # A read pinned at another version than the facts hold answers what that version holds: its own indices (an
-        # index made since is no search at it) and row count, read from its manifest.
-        info = dataset_info(ds, table)
-    opened(handle.qualified_table(table), int(ds.version))
-    return ds, info
+        handle = handle.at(ReadAt(versions={table: TableAt.parse(version)}))
+    elif table not in handle.descriptor.tables and table not in handle.descriptor.unreadable:
+        raise NotFoundError(f"table {table!r} missing from dataset {handle.id!r}")
+    # Opened first, so the facts are those of the version read: its own indices (one made since is no search at it), its rows.
+    ds = handle.dataset(table)
+    return ds, handle.descriptor.tables.get(table) or read_of(ds, table).info
 
 
 @router.get("/datasets/{dataset_id}/tables/{table}/rows", dependencies=[READS_DATASET])

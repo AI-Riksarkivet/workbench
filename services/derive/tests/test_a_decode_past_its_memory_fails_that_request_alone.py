@@ -17,8 +17,8 @@ def test_a_decode_past_its_memory_fails_with_the_reason_and_the_next_request_is_
 ) -> None:
     limit = {"DERIVE_DECODE_MEMORY_BYTES": str(DECODE_CAP)}
     with viewer_and_derive({**recordings, **secret_store.viewer(tmp_path)}, cluster, tmp_path, derive_env=limit) as pair:
-        heavy = pair.viewer.get(f"/api/datasets/{DATASET}/documents/heavy/peaks")
-        light = pair.viewer.get(f"/api/datasets/{DATASET}/documents/light/peaks")
+        heavy = pair.viewer.get(f"/api/datasets/{DATASET}/documents/peaks?key=heavy")
+        light = pair.viewer.get(f"/api/datasets/{DATASET}/documents/peaks?key=light")
         listed = pair.viewer.get("/api/datasets")
 
     assert (heavy.status_code, heavy.headers["content-type"], heavy.json()["detail"]) == (

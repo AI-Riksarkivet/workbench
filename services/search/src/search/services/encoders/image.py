@@ -3,21 +3,33 @@
 from __future__ import annotations
 
 import base64
-import io
+import contextlib
+import logging
+import subprocess
+import threading
+from typing import Final
 
 import numpy as np
 from numpy.typing import ArrayLike
-from PIL import Image
 
+from search.core.config import PICTURE_BYTES
+from search.services.encoders import picture
+from workbench.build_slots import BuildsBusy
+from workbench.child_process import ended, read_bounded, read_tail, spawn
 from workbench.exceptions import ValidationError
 
 
-#: The side, in pixels, of the centred square an image is cut to. A dataset's image vectors must be made from the same cut
-#: (`docs/DEPLOY.md`): the whole picture gives another vector (its cosine to its own cut was 0.93 for a 1000 by 700 picture
-#: and 0.88 for a 3000 by 4200 one, vLLM 0.35.0, 2026-12-22).
-_IMAGE_SIDE = 392
-
-_EMBED_JPEG_QUALITY = 88
+#: How long a picture may take to read. The slowest of 35 million pixels took 1.1 s (`PICTURE_BYTES`).
+_READ_SECONDS: Final = 15
+#: How long a search waits for another's picture to be read.
+_WAIT_SECONDS: Final = 5
+#: The most a process answers: a JPEG of the square is some tens of kilobytes.
+_ANSWER_BYTES: Final = 1024 * 1024
+#: The whole environment of the process: one arena, and large blocks given back, keep what it maps close to what it holds.
+_ENVIRONMENT: Final = {"LANG": "C", "MALLOC_ARENA_MAX": "1", "MALLOC_TRIM_THRESHOLD_": "131072", "MALLOC_MMAP_THRESHOLD_": "131072"}
+#: One picture is read at a time, since the pod's memory holds one (`PICTURE_BYTES`).
+_reading: Final = threading.Lock()
+log = logging.getLogger(__name__)
 
 
 def l2_normalize(vectors: ArrayLike, *, expected_dim: int) -> np.ndarray:
@@ -37,27 +49,53 @@ def l2_normalize(vectors: ArrayLike, *, expected_dim: int) -> np.ndarray:
 
 
 def image_to_data_url(encoded: bytes) -> str:
-    """Return the centred square of an image file, `_IMAGE_SIDE` pixels a side, as a JPEG ``data:`` URL.
+    """Return the centred square of a picture as a person sees it, as a JPEG ``data:`` URL, read in a process of its own
+    (`search.services.encoders.picture`), one at a time.
 
     Raises:
-        ValidationError: The file is no image that can be read, or a damaged one.
+        ValidationError: The file is no picture that can be read, or a damaged one, or one that needs more memory or time
+            than a search gives it.
+        BuildsBusy: Another picture was still being read after :data:`_WAIT_SECONDS` (503 with Retry-After).
     """
-    buf = io.BytesIO()
+    if not _reading.acquire(timeout=_WAIT_SECONDS):
+        raise BuildsBusy("picture", 1)
     try:
-        image = Image.open(io.BytesIO(encoded))
-        if image.mode not in ("RGB", "L"):
-            image = image.convert("RGB")
-        _square_crop(image).save(buf, format="JPEG", quality=_EMBED_JPEG_QUALITY)
-    except Exception as exc:  # Pillow raises whatever the decoder of the file's own kind meets.
-        raise ValidationError("the file is not a picture that can be read") from exc
-    return f"data:image/jpeg;base64,{base64.b64encode(buf.getvalue()).decode('ascii')}"
+        status, answer, stderr = _read_apart(encoded)
+    finally:
+        _reading.release()
+    if status == 0 and answer:
+        return f"data:image/jpeg;base64,{base64.b64encode(answer).decode('ascii')}"
+    if status == picture.REFUSED and answer:
+        raise ValidationError(answer.decode())
+    log.warning("picture_failed", extra={"ended": ended(status), "stderr": stderr.decode("utf-8", "replace")})
+    raise ValidationError("the picture could not be read within the memory and time a search gives it: try a smaller copy of it")
 
 
-def _square_crop(image: Image.Image) -> Image.Image:
-    w, h = image.size
-    side = min(w, h)
-    left, top = (w - side) // 2, (h - side) // 2
-    image = image.crop((left, top, left + side, top + side))
-    if image.size != (_IMAGE_SIDE, _IMAGE_SIDE):
-        image = image.resize((_IMAGE_SIDE, _IMAGE_SIDE), Image.Resampling.LANCZOS)
-    return image
+def _read_apart(encoded: bytes) -> tuple[int, bytes | None, bytes]:
+    """How the process given ``encoded`` ended, what it answered and the end of what it wrote to stderr."""
+    child = spawn("search.services.encoders.picture", [str(PICTURE_BYTES), str(_READ_SECONDS)], env=_ENVIRONMENT)
+    if child.stdin is None or child.stdout is None or child.stderr is None:
+        raise TypeError("a picture's process is started with its three pipes")
+    late = threading.Timer(_READ_SECONDS, child.kill)
+    late.start()
+    tail: list[bytes] = []
+    errors = threading.Thread(target=lambda pipe=child.stderr: tail.append(read_tail(pipe)), daemon=True)
+    errors.start()
+    try:
+        # A process that ended before it read the whole file says why by its status.
+        with contextlib.suppress(BrokenPipeError):
+            child.stdin.write(encoded)
+        with contextlib.suppress(BrokenPipeError):
+            child.stdin.close()
+        answer = read_bounded(child.stdout, _ANSWER_BYTES)
+    finally:
+        # Its answer is whole or past its bound: it ends by itself, or is ended.
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            child.wait(timeout=1)
+        child.kill()
+        status = child.wait()
+        late.cancel()
+        errors.join()
+        child.stdout.close()
+        child.stderr.close()
+    return status, answer, b"".join(tail)

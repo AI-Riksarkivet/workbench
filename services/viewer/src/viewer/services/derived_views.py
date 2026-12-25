@@ -48,7 +48,8 @@ import pyarrow.compute as pc
 from pydantic import AwareDatetime, BaseModel, Field
 
 from viewer.core.config import DERIVED_BUILD_BYTES
-from viewer.services.plain_rows import MAX_OFFSET, MAX_PAGE, ROW_ID, ColumnKind, ColumnView, cut_text, quote_column
+from viewer.services.column_kinds import ColumnKind, plain_values, value_type
+from viewer.services.plain_rows import MAX_OFFSET, MAX_PAGE, ROW_ID, ColumnView, cut_text, quote_column
 from workbench.arrow_answers import arrow_body, dictionary_encoded, part
 from workbench.arrow_ipc import decode_arrow_body, encode_arrow_stream
 from workbench.exceptions import ServiceUnavailableError, ValidationError
@@ -281,7 +282,7 @@ def read_spread(
         step = max(1, min(CHUNK_ROWS, CHUNK_BYTES // width, (bound - held - own) // width + 1))
     if cut is None and total > len(positions):
         read_summary.cut("rows of a sample", f"{cap:,} of {total:,}")
-    table = _plain_strings(pa.concat_tables(parts) if parts else _take(ds, [], wanted))
+    table = _plain(pa.concat_tables(parts) if parts else _take(ds, [], wanted))
     return table, ReadExtent(total=total, read=table.num_rows, sampled=total > len(positions) or cut is not None, cut=cut)
 
 
@@ -298,11 +299,9 @@ def _fitting(part: pa.Table, room: int) -> int:
     return low
 
 
-def _plain_strings(table: pa.Table) -> pa.Table:
-    """``table`` with each text column as plain ``string``: a cut cell (``left``) reads as ``string_view``, which some
-    Arrow kernels (``take``, ``group_by``) do not take."""
-    fields = [pa.field(f.name, pa.string()) if pa.types.is_string_view(f.type) else f for f in table.schema]
-    return table.cast(pa.schema(fields)) if fields != list(table.schema) else table
+def _plain(table: pa.Table) -> pa.Table:
+    """``table`` with each column's values as Arrow's kernels and numpy take them (`viewer.services.column_kinds`)."""
+    return pa.table({field.name: plain_values(table.column(field.name), field) for field in table.schema})
 
 
 def _call(name: str, *args: object, options: pc.FunctionOptions | None = None) -> Any:
@@ -318,6 +317,11 @@ def _count(mask: object) -> int:
 
 def _column(table: pa.Table, name: str) -> pa.Array:
     return table.column(name).combine_chunks()
+
+
+def _number(column: pa.Array) -> pa.Array:
+    """``column`` as doubles, a whole number past 2^53 as the nearest one: where it is drawn, no digit of it is lost to sight."""
+    return pc.cast(column, pa.float64(), safe=False)
 
 
 def _text(column: pa.Array, chars: int = LABEL_CHARS) -> pa.Array:
@@ -386,7 +390,7 @@ def _shown(key: str) -> str:
 
 def _finite(values: pa.Array) -> pa.Array:
     """Whether each value is a finite number (a null is not)."""
-    return _call("coalesce", _call("is_finite", values.cast(pa.float64())), pa.scalar(value=False))
+    return _call("coalesce", _call("is_finite", _number(values)), pa.scalar(value=False))
 
 
 def strict_json(model: BaseModel, *, exclude_none: bool = False) -> bytes:
@@ -483,8 +487,10 @@ def vector_cap(column: ColumnView, arrow_type: pa.DataType) -> int:
 def _colour(column: pa.Array, kind: ColumnKind) -> tuple[pa.Array, str]:
     """A colour channel: categories as a dictionary (the :data:`MAX_CATEGORIES` most frequent, the rest "other"), or a
     number per point, a missing one NaN (drawn as no value)."""
+    if pa.types.is_float16(column.type):  # of which Arrow counts no distinct values
+        column = column.cast(pa.float32())
     if kind in _NUMERIC and len(column.drop_null().unique()) > CATEGORY_LIKE:
-        numbers = column.cast(pa.float64())
+        numbers = _number(column)
         return _call("if_else", _finite(numbers), numbers, pa.scalar(math.nan)).cast(pa.float32()), "number"
     text = _text(column)
     counts = text.drop_null().value_counts().to_pylist()
@@ -520,7 +526,7 @@ def build_atlas(ds: lance.LanceDataset, columns: list[ColumnView], spec: AtlasSp
         dim = vector.dim or 0
         if dim < 2 or dim > VECTOR_MAX_DIM:
             raise ValidationError(f"column {vector.name!r} holds {dim}-value vectors; a projection reads 2 to {VECTOR_MAX_DIM}")
-        cap = vector_cap(vector, ds.schema.field(vector.name).type)
+        cap = vector_cap(vector, value_type(ds.schema.field(vector.name)))
         projection["v"] = _read_as(vector)
     else:
         x = picked(columns, spec.x or "", _NUMERIC, "x position")
@@ -537,18 +543,19 @@ def build_atlas(ds: lance.LanceDataset, columns: list[ColumnView], spec: AtlasSp
     within.check()
 
     if spec.vector is not None:
+        # The rows that hold a vector: Arrow's flatten leaves a null one out of the values.
+        table = table.filter(_column(table, "v").is_valid())
         cells = _column(table, "v")
-        dim = cells.type.list_size
-        matrix = np.asarray(cells.flatten().to_numpy(zero_copy_only=False), dtype=np.float64).reshape(len(cells), dim)
-        keep = np.asarray(cells.is_valid().to_numpy(zero_copy_only=False), dtype=bool) & np.isfinite(matrix).all(axis=1)
+        matrix = np.asarray(cells.flatten().to_numpy(zero_copy_only=False), dtype=np.float64).reshape(len(cells), cells.type.list_size)
+        keep = np.isfinite(matrix).all(axis=1)
         table, matrix = table.filter(pa.array(keep)), matrix[keep]
         xy, variance = pca_2d(matrix) if len(matrix) else (np.zeros((0, 2)), 0.0)
         xs, ys, method = xy[:, 0], xy[:, 1], ProjectionMethod.PCA
     else:
         keep_mask = _call("and", _finite(_column(table, "x")), _finite(_column(table, "y")))
         table = table.filter(keep_mask)
-        xs = _column(table, "x").cast(pa.float64()).to_numpy()
-        ys = _column(table, "y").cast(pa.float64()).to_numpy()
+        xs = _number(_column(table, "x")).to_numpy()
+        ys = _number(_column(table, "y")).to_numpy()
         variance, method = math.nan, ProjectionMethod.COLUMNS
     within.check()
 
@@ -781,7 +788,7 @@ def build_graph(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSp
     if picks.relation is not None:
         edge_cols["r"] = _text(_column(rows.table, "r")).filter(rows.complete)
     if picks.weight is not None:
-        edge_cols["w"] = _column(rows.table, "w").cast(pa.float64()).filter(rows.complete)
+        edge_cols["w"] = _number(_column(rows.table, "w")).filter(rows.complete)
     edges_table = pa.table(edge_cols)
     keys = ["s", "t", *(["r"] if picks.relation is not None else [])]
     aggregates: list[tuple[str, str]] = [("s", "count")]
@@ -883,7 +890,7 @@ def _joined(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSpec, 
     if spec.shape is GraphShape.SELF:
         # A reference to no row is no edge: there is no node for it to point at (:func:`build_graph`).
         is_edge = _call("and", is_edge, _call("is_in", rows.dst, options=pc.SetLookupOptions(value_set=rows.src.drop_null().unique())))
-    heft = _column(rows.table, "w").cast(pa.float64()) if picks.weight is not None else pa.array(np.ones(rows.table.num_rows))
+    heft = _number(_column(rows.table, "w")) if picks.weight is not None else pa.array(np.ones(rows.table.num_rows))
     held = {"s": rows.src, "t": rows.dst, "h": heft}
     if picks.relation is not None:
         held["r"] = _text(_column(rows.table, "r"))
@@ -1633,7 +1640,7 @@ def _tree_rows(ds: lance.LanceDataset, picks: _TreePicks, spec: TreeSpec, within
         table, extent = _within_keys(table, extent, ("n", "p"), f"a tree holds at most {_size(KEY_BYTES)} of ids and parents")
     sized = _finite(_column(table, "z")) if size is not None else pa.array([True] * table.num_rows, pa.bool_())
     dropped = table.num_rows - _count(sized) if size is not None else 0
-    amounts = _column(table, "z").cast(pa.float64()).to_pylist() if size is not None else [1.0] * table.num_rows
+    amounts = _number(_column(table, "z")).to_pylist() if size is not None else [1.0] * table.num_rows
     nodes: list[str | None] = []
     parents: list[str | None] = [None] * table.num_rows
     if levels is not None:
@@ -1817,7 +1824,10 @@ def name_tree(ds: lance.LanceDataset, columns: list[ColumnView], spec: TreeSpec,
     if not rowids:
         return tree
     found = scan(ds, columns={"l": _read_as(label, LABEL_CHARS), ROW_ID: ROW_ID}, filter=f"{ROW_ID} IN ({', '.join(str(r) for r in rowids)})")
-    by_row = {int(r[ROW_ID]): r["l"] for r in found.to_pylist()}
+    names = found.column("l")
+    if pa.types.is_temporal(names.type):  # Python holds no nanosecond, and no year past 9999
+        names = _call("replace_substring_regex", names.cast(pa.string()), options=pc.ReplaceSubstringOptions(r"\.0+\b", ""))
+    by_row = dict(zip(found.column(ROW_ID).to_pylist(), names.to_pylist(), strict=True))
     for here in nodes:
         name = by_row.get(here.first) if here.first is not None else None
         if name is not None:

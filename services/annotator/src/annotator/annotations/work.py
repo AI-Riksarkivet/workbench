@@ -224,7 +224,9 @@ def settle_proposals(draft: Draft | None, action: SettleAction, *, author: str, 
 
 
 def _id_type(value: str | int) -> pa.DataType:
-    return pa.string() if isinstance(value, str) else pa.int64()
+    if isinstance(value, str):
+        return pa.string()
+    return pa.int64() if value < 2**63 else pa.uint64()
 
 
 def wire_table(unit: Unit, task_id: str, draft: Draft | None, time_base: TimeBase | None) -> pa.Table:

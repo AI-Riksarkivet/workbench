@@ -37,6 +37,11 @@ MAX_NAME: Final = 512
 #: The longest id of a row, a shape, a link's end or a key a request names: one bound for every door that takes one, the
 #: save, the send and the import alike (an import carries the ids another tool minted).
 MAX_ID: Final = 4096
+#: The longest key of a unit, as it is written (percent-encoded, so a letter outside ASCII is six characters or more): one
+#: bound for every door that takes one, so that no item is sent which none can open. An item's key is indexed with its
+#: project and dataset (``tasks_one_item_per_row``), and an entry of a B-tree holds at most 2,704 bytes
+#: (https://www.postgresql.org/docs/current/btree.html § 65.1.4.1).
+MAX_UNIT_KEY: Final = 2048
 #: The longest text one annotation carries: a line's transcription, or the whole text of a text item's row.
 MAX_TEXT: Final = 1024 * 1024
 #: The longest mask one annotation carries: its run lengths in COCO's compressed string (`annotator.projects.masks`),
@@ -89,6 +94,17 @@ def storable(value: str) -> str:
 
 #: A string the store can keep.
 Text = Annotated[str, AfterValidator(storable)]
+
+
+def _indexable(key: str) -> str:
+    if len(key.encode()) > MAX_UNIT_KEY:
+        raise ValueError(f"a unit's key takes at most {MAX_UNIT_KEY} bytes")
+    return key
+
+
+#: The key of a unit a sender names, held to the bound in the bytes it is indexed as: a sender may not have
+#: percent-encoded it.
+UnitKeyText = Annotated[Text, AfterValidator(_indexable)]
 #: A name, label, class, kind, state or principal.
 Name = Annotated[Text, Field(max_length=MAX_NAME)]
 #: An id of a row, a shape, a link's end or a key.

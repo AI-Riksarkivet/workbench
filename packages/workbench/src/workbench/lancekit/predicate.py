@@ -5,8 +5,23 @@ seam's ``delete(predicate)``, and the lance-ns catalog REST wire), so this is pu
 string rendering, not an expression tree (docs/LANCEDB_SDK_AUDIT.md §2 — the SDK's
 ``Expr`` would flatten back to a string at every one of those seams). Values are
 escaped by doubling single quotes at render time; field names are trusted config
-(descriptor bindings), never user input.
+(descriptor bindings), never user input, and written in backticks, so that one that is
+no plain word is read too (``lance_docs/lance/guide/read_and_write.md`` § Filter push-down).
 """
+
+import re
+from collections.abc import Sequence
+from typing import Final
+
+import pyarrow as pa
+
+
+#: A number as SQL writes one.
+_NUMBER: Final = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?")
+
+
+#: A whole number as text; no longer than any a column holds.
+_WHOLE: Final = re.compile(r"[+-]?\d{1,20}", re.ASCII)
 
 
 def quote_literal(value: object) -> str:
@@ -21,7 +36,39 @@ def quote_literal(value: object) -> str:
 
 def eq(field: str, value: object) -> str:
     """``field = <literal>``."""
-    return f"{field} = {quote_literal(value)}"
+    return f"`{field}` = {quote_literal(value)}"
+
+
+def one_of(field: pa.Field, values: Sequence[object]) -> str:
+    """The rows whose ``field``, a key held as text or as whole numbers, is one of ``values``; of none, no row. Each value is
+    written as the column's own type takes it, since the table it was read from may hold the key in the other kind and Lance
+    compares a text with no number (pylance 15.0.0, measured 2026-12-25); one the column cannot hold is no row's. An Arrow
+    expression's ``isin`` says the same of a ``string`` column alone: Lance refuses it on large text, a dictionary and an
+    unsigned number (the same day; over 200,000 rows and 200 values this took as long)."""
+    kind = field.type
+    if pa.types.is_integer(kind):
+        lowest = 0 if pa.types.is_unsigned_integer(kind) else -(1 << (kind.bit_width - 1))
+        numbers = [int(str(value)) for value in values if _WHOLE.fullmatch(str(value))]
+        written = [str(number) for number in numbers if lowest <= number < lowest + (1 << kind.bit_width)]
+    else:
+        written = [quote_literal(str(value)) for value in values]
+    return f"`{field.name}` IN ({', '.join(written)})" if written else "FALSE"
+
+
+def holds(field: pa.Field, value: str) -> str:
+    """The rows whose ``field`` holds ``value``, text as an address carries it, written as its column's own type takes it:
+    Lance compares no number, date or time with a quoted text (pylance 15.0.0, measured 2026-12-23), and has no way to
+    write a time of day, which is compared as the text it reads as. A value the type cannot be is written as text, for
+    Lance to refuse by what the column holds."""
+    kind, text = field.type, quote_literal(value)
+    number = pa.types.is_integer(kind) or pa.types.is_floating(kind) or pa.types.is_decimal(kind)
+    if (number and _NUMBER.fullmatch(value)) or (pa.types.is_boolean(kind) and value in ("true", "false")):
+        return f"`{field.name}` = {value}"
+    if pa.types.is_date(kind) or pa.types.is_timestamp(kind):
+        return f"`{field.name}` = {'date' if pa.types.is_date(kind) else 'timestamp'} {text}"
+    if pa.types.is_time(kind):
+        return f"CAST(`{field.name}` AS STRING) = {text}"
+    return eq(field.name, value)
 
 
 def and_(*clauses: str) -> str:

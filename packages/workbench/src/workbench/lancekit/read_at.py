@@ -27,6 +27,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from workbench.exceptions import DomainError, UnprocessableError
 from workbench.lancekit.catalog import bounded
 from workbench.lancekit.introspect import VERSION_WRITTEN, TableAt
+from workbench.lancekit.unreadable import naming_unreadable
 from workbench.source_names import check_segments
 
 
@@ -130,15 +131,17 @@ def checkout(ds: lance.LanceDataset, table: str, at: TableAt) -> lance.LanceData
         CallTimeoutError: The catalog or the store did not answer in time (503).
         VersionGoneError: The table holds no such version any more: cleanup removed it, or the table was made again and
             its version of that number, if it has one, is another table's.
+        TableUnreadableError: The version is the table's newest, and Lance cannot read it.
     """
     if TableAt.of(ds) == at:
         return ds
-    try:
-        opened = bounded(lambda: ds.checkout_version(at.version))
-    except (OSError, ValueError) as exc:
-        if (why := version_failure(ds, table, at.version)) is not None:
-            raise why from exc
-        raise
+    with naming_unreadable(table):
+        try:
+            opened = bounded(lambda: ds.checkout_version(at.version))
+        except (OSError, ValueError) as exc:
+            if (why := version_failure(ds, table, at.version)) is not None:
+                raise why from exc
+            raise
     require_version(opened, table, at)
     return opened
 
@@ -157,14 +160,12 @@ def version_failure(ds: lance.LanceDataset, table: str, version: int) -> Version
     """Why an open of ``table`` at ``version`` failed, where the version is why, judged from the latest version the table
     holds now, asked of ``ds`` (an open of it at any version) once an open failed.
 
-    Only the latest is asked: ``versions(limit=1, descending=True)`` reads one manifest, and on a store with V2 manifest
-    paths stops listing ``_versions/`` once it has it (with V1 paths it lists every version's file, and still reads one:
-    installed pylance 15.0.0's ``LanceDataset.versions`` docstring), and under managed
-    versioning asks the catalog's ListTableVersions for one page of one, latest first (`lance_docs/ns_catalog/spec.yaml` §
-    ListTableVersionsRequest: ``limit``, ``descending``). No version but the latest is read: the history's size is the
-    table's, asked on any failed read anyone may make. Bounded as every catalog call, so a listing that does not answer is
-    a 503 (:class:`workbench.lancekit.catalog.CallTimeoutError`). Nothing hangs on pylance's wording, which differs by path
-    (a directory catalog's "was not found", a lakehouse's ``ValueError`` "Not found:
+    Only the latest version's number is asked (``latest_version``): under managed versioning the catalog's
+    ListTableVersions, else the store's listing of ``_versions/``. It reads no manifest, so it is answered beside a newest
+    version Lance cannot read (measured 2026-12-23 on pylance 15.0.0, a manifest cut short, overwritten or of a newer
+    Lance, where ``versions(limit=1)`` reads that manifest and fails). Bounded as every catalog call, so a listing that
+    does not answer is a 503 (:class:`workbench.lancekit.catalog.CallTimeoutError`). Nothing hangs on pylance's wording,
+    which differs by path (a directory catalog's "was not found", a lakehouse's ``ValueError`` "Not found:
     …/_versions/<n>.manifest", measured 2026-12-21 on pylance 15.0.0 against `tests.stand_in_lakehouse`).
 
     Returns:
@@ -174,12 +175,9 @@ def version_failure(ds: lance.LanceDataset, table: str, version: int) -> Version
         which reads the latest); else ``None`` (the latest itself failed to open, or could not be asked), and the open's own failure stands.
     """
     try:
-        newest = bounded(lambda: ds.versions(limit=1, descending=True))
+        latest = int(bounded(lambda: ds.latest_version))
     except (OSError, ValueError):  # Not asked: the open's own failure is what is reported.
         return None
-    if not newest:
-        return None
-    latest = int(newest[0]["version"])
     if version > latest:
         return VersionGoneError(table, version, MADE_AGAIN)
     if version == latest:

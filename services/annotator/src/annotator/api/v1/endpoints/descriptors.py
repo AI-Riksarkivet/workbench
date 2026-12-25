@@ -362,13 +362,18 @@ async def set_descriptor(
     both); and 403 when they may not write a table the record it replaces names and that still exists
     (:func:`write_scope`). The answer's
     revision is what the dataset's reads name after it."""
-    handle = await _readable(state, dataset, caller)
+    # By the tables as they stand: the caller answers what their page shows of them, which the handle held here may not.
+    handle = await run_in_threadpool((await _readable(state, dataset, caller)).as_it_stands)
     # Judged first exactly as if no record stood (422, then 403 on the new descriptor's own tables), so the answer to a
     # caller who may not save says nothing of a record they may not see; only then does the record in the way count.
     suggestion = await run_in_threadpool(descriptor_suggestion, handle)
     declared = declare(suggestion, payload.answers, handle.descriptor.stamp)
     if declared.graph is not None and (absent := declared.graph.absent(handle.descriptor.tables)):
         raise AnswerRefused("graph", f"names {', '.join(absent)}, which the dataset does not hold")
+    documents, doc_key = handle.descriptor.tables.get(declared.document.table) if declared.document is not None else None, declared.identity.doc_key
+    if documents is not None and documents.column(doc_key) is None:
+        why = f"{documents.name} has no {doc_key}"
+        raise AnswerRefused("search.doc_key", f"name the column that says which document an item is of, or leave the documents out: {why}")
     if problems := validate_descriptor(declared, handle.descriptor.tables):
         # A graph is stated whole, by its tables and columns, so what the tables contradict of it is its own to answer for.
         choice = "graph" if all(problem.startswith("graph: ") for problem in problems) else "descriptor"

@@ -27,7 +27,7 @@ from tests.openbao import WorkbenchStore
 from workbench.arrow_answers import CLOSED_TEXT
 
 
-_DOCS = "/api/datasets/lake~wh$sound/documents"
+_PLAN = "/api/datasets/lake~wh$sound/documents/spectrogram"
 _RATE = 16_000
 #: 69,000 base columns, past the 16,384 a coarse level holds, so levels 0 to 2 are built a tile at a time.
 _LONG_SECONDS, _LONG_RATE = 690, 8_000
@@ -129,9 +129,9 @@ def _cells(tile: dict[str, object]) -> np.ndarray:
 def test_a_tone_is_bright_in_its_band_and_a_click_in_its_column(served_pair: _Served) -> None:
     viewer = served_pair.viewer
 
-    answered = read_table(viewer.get(f"{_DOCS}/click/spectrogram"))
+    answered = read_table(viewer.get(f"{_PLAN}?key=click"))
     [plan] = answered.to_pylist()
-    [tile] = read_table(viewer.get(f"{_DOCS}/click/spectrogram/0/0")).to_pylist()
+    [tile] = read_table(viewer.get(f"{_PLAN}/0/0?key=click")).to_pylist()
 
     # A base column is a hundredth of a second.
     assert {k: plan[k] for k in ("sample_rate", "samples_per_column", "bands", "high_hz", "columns", "levels", "coarse_level", "audio", "cut")} == {
@@ -161,8 +161,8 @@ def test_a_tone_is_bright_in_its_band_and_a_click_in_its_column(served_pair: _Se
 def test_a_tone_in_one_of_two_channels_is_as_bright_as_the_same_tone_alone(served_pair: _Served) -> None:
     viewer = served_pair.viewer
 
-    left = _cells(read_table(viewer.get(f"{_DOCS}/left/spectrogram/0/0")).to_pylist()[0])
-    mono = _cells(read_table(viewer.get(f"{_DOCS}/mono/spectrogram/0/0")).to_pylist()[0])
+    left = _cells(read_table(viewer.get(f"{_PLAN}/0/0?key=left")).to_pylist()[0])
+    mono = _cells(read_table(viewer.get(f"{_PLAN}/0/0?key=mono")).to_pylist()[0])
 
     # A mean over the two channels would put the tone 3 dB down, which is eight cells.
     assert (int(left[100, 33]), np.array_equal(left, mono)) == (int(mono[100, 33]), True)
@@ -171,8 +171,8 @@ def test_a_tone_in_one_of_two_channels_is_as_bright_as_the_same_tone_alone(serve
 def test_media_with_no_sound_answers_a_plan_without_sound_and_no_tiles(served_pair: _Served) -> None:
     viewer = served_pair.viewer
 
-    [plan] = read_table(viewer.get(f"{_DOCS}/film/spectrogram")).to_pylist()
-    tile = viewer.get(f"{_DOCS}/film/spectrogram/0/0")
+    [plan] = read_table(viewer.get(f"{_PLAN}?key=film")).to_pylist()
+    tile = viewer.get(f"{_PLAN}/0/0?key=film")
 
     assert (plan["audio"], plan["levels"], plan["columns"], plan["duration"]) == (False, 0, 0, 1.0)
     assert (tile.status_code, tile.json()["detail"]) == (404, "the media has no sound, so its spectrogram has no tiles")
@@ -180,12 +180,12 @@ def test_media_with_no_sound_answers_a_plan_without_sound_and_no_tiles(served_pa
 
 def test_a_finer_tile_is_built_for_its_stretch_alone_and_joins_into_the_coarse_level_above_it(served_pair: _Served) -> None:
     viewer, gate = served_pair.viewer, served_pair.gate
-    [plan] = read_table(viewer.get(f"{_DOCS}/long/spectrogram")).to_pylist()
+    [plan] = read_table(viewer.get(f"{_PLAN}?key=long")).to_pylist()
     whole_read = gate.reads
 
-    coarse = _cells(read_table(viewer.get(f"{_DOCS}/long/spectrogram/3/0")).to_pylist()[0])
+    coarse = _cells(read_table(viewer.get(f"{_PLAN}/3/0?key=long")).to_pylist()[0])
     after_coarse = gate.reads
-    fine = _cells(read_table(viewer.get(f"{_DOCS}/long/spectrogram/2/1")).to_pylist()[0])
+    fine = _cells(read_table(viewer.get(f"{_PLAN}/2/1?key=long")).to_pylist()[0])
     fine_read = gate.reads - after_coarse
 
     assert (plan["columns"], plan["levels"], plan["coarse_level"]) == (69_000, 6, 3)
@@ -202,15 +202,15 @@ def test_a_cold_build_past_derives_decode_slots_is_refused_with_retry_after_and_
     viewer, gate = served_pair.viewer, served_pair.gate
     gate.close()
     held: list[httpx.Response] = []
-    first = threading.Thread(target=lambda: held.append(viewer.get(f"{_DOCS}/mono/spectrogram")))
+    first = threading.Thread(target=lambda: held.append(viewer.get(f"{_PLAN}?key=mono")))
     first.start()
     assert gate.reading.wait(30)
 
-    refused = viewer.get(f"{_DOCS}/left/spectrogram")
+    refused = viewer.get(f"{_PLAN}?key=left")
     gate.open()
     first.join(60)
     reads = gate.reads
-    again = viewer.get(f"{_DOCS}/mono/spectrogram")
+    again = viewer.get(f"{_PLAN}?key=mono")
 
     assert (refused.status_code, refused.headers["retry-after"]) == (503, "5")
     assert (held[0].status_code, again.status_code, gate.reads == reads) == (200, 200, True)
@@ -219,9 +219,9 @@ def test_a_cold_build_past_derives_decode_slots_is_refused_with_retry_after_and_
 def test_a_recording_at_a_high_sample_rate_is_transformed_within_a_decodes_memory(served_pair: _Served) -> None:
     viewer = served_pair.viewer
 
-    answered = viewer.get(f"{_DOCS}/hires/spectrogram")
+    answered = viewer.get(f"{_PLAN}?key=hires")
     [plan] = read_table(answered).to_pylist()
-    [tile] = read_table(viewer.get(f"{_DOCS}/hires/spectrogram/0/0")).to_pylist()
+    [tile] = read_table(viewer.get(f"{_PLAN}/0/0?key=hires")).to_pylist()
 
     assert (plan["columns"], plan["high_hz"], plan["cut"]) == (500, 96_000.0, None)
     assert int(_cells(tile)[250].argmax()) == _band_of(1_000, 96_000)

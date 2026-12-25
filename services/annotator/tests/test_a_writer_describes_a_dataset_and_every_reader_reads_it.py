@@ -13,12 +13,12 @@ from __future__ import annotations
 
 import json
 import threading
-from collections.abc import AsyncGenerator, Iterator
+from collections.abc import AsyncGenerator, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import lance
 import psycopg
@@ -48,8 +48,9 @@ from annotator.state.migrate import MigrationRefused
 from annotator.state.store import AnnotatorStore
 from search.core.config import SearchSettings
 from search.main import create_search_app
-from tests.arrow_answer import read_table
+from tests.arrow_answer import chunk_rows, read_by_chunks, read_table
 from tests.films import write_films, write_frames
+from tests.lance_manifests import cut_short, leave_newest
 from tests.media_catalog import RefusingCatalog, namespace_client, write_table
 from tests.openfga import OpenFgaStore
 from tests.postgres import StateDatabase
@@ -67,6 +68,10 @@ from workbench.lancekit.descriptor import GraphBinding
 from workbench.lancekit.introspect import TableAt
 from workbench.media.lifespan import make_media_state
 from workbench.media.state import AppState
+
+
+if TYPE_CHECKING:
+    from lance.dataset import AlterColumn
 
 
 FILMS = "archive~acme$films"
@@ -112,6 +117,9 @@ REELS_STAMP: dict[str, Any] = {
     ],
     "capabilities": {"frames": "chunk_frames.frame_blob"},
 }
+#: Letters, each with a place and a theme under names no rule takes for an atlas's, and a key no rule takes for one.
+LETTERS = "archive~acme$letters"
+LETTER_ROWS = pa.table({"letter": ["l1", "l2", "l3"], "text": ["salt", "grain", "rope"], "east": [0.5, 1.5, 2.5], "north": [4.0, 5.0, 6.0], "theme": [0, 1, 1]})
 #: olga's answers to what the films' suggestion asks: the chunks are the items, keyed by document and chunk.
 ANSWERS: dict[str, Any] = {
     "search": "chunks",
@@ -180,8 +188,18 @@ class _People:
         return self.viewer.get(f"/api/datasets/{dataset}").json()
 
 
+def _table(root: Path, dataset: str, table: str) -> lance.LanceDataset:
+    """A table of one of the archive's datasets, as its pipeline writes it."""
+    return lance.dataset(namespace_client=namespace_client(root / "archive"), table_id=["acme", dataset, table])
+
+
+def _rename(root: Path, dataset: str, table: str, column: str, name: str) -> None:
+    # Pylance 15.0.0 types what it takes as an iterable of these, and takes each as its own argument.
+    _table(root, dataset, table).alter_columns(cast("Iterable[AlterColumn]", {"path": column, "name": name}))
+
+
 def _reel(root: Path, table: str) -> lance.LanceDataset:
-    return lance.dataset(namespace_client=namespace_client(root / "archive"), table_id=["acme", "reels", table])
+    return _table(root, "reels", table)
 
 
 def _stamp(root: Path, stamp: dict[str, Any]) -> None:
@@ -307,7 +325,7 @@ def test_an_administrator_describes_a_plain_dataset_and_every_reader_reads_it_as
     assert (set_.json()["set_by"], set_.json()["answers"], record["declared"]["identity"], record["declared"]["document"]) == (
         "Olga Ek",
         ANSWERS,
-        {"key_fields": ["doc_id", "chunk_id"], "doc_key": "doc_id", "doc_key_pattern": r"^[A-Za-z0-9_-]{1,64}$"},
+        {"key_fields": ["doc_id", "chunk_id"], "doc_key": "doc_id", "doc_key_pattern": r"^[^\x00-\x1f\x7f]{1,1024}$"},
         {
             "table": "documents",
             "media_blob": "media_blob",
@@ -436,16 +454,35 @@ def test_reading_data_never_waits_on_the_descriptors_database_and_labelling_wait
     assert (sent_back.status_code, tagged_back.status_code) == (201, 200), (sent_back.text, tagged_back.text)
 
 
-def test_the_saver_and_every_reader_who_names_the_revision_see_a_save_and_a_clear_at_once(people: _People) -> None:
-    """The viewer holds the films as a plain table; olga's save answers its revision, and a read naming it is answered
-    with the record, before the viewer's own check is due; her clear's revision makes them plain again at once."""
-    plain = people.media(FILMS)["stamped"]
+@pytest.mark.parametrize(
+    ("gone", "problem"),
+    [
+        pytest.param(None, None, id="none-set-before"),
+        pytest.param(
+            "start",
+            "the descriptor a person set does not fit its tables: time.start 'start' is not a column of 'chunks'",
+            id="one-set-before-that-fits-no-more",
+        ),
+    ],
+)
+def test_the_saver_and_every_reader_who_names_the_revision_see_a_save_and_a_clear_at_once(
+    people: _People, tmp_path: Path, gone: str | None, problem: str | None
+) -> None:
+    """The viewer holds the films as a plain table, nobody having described them, or a column their description names
+    being gone; olga's save answers its revision, and a read naming it is answered with the record, before the viewer's
+    own check is due; her clear's revision makes them plain again at once."""
+    if gone is not None:
+        assert people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": ANSWERS}).status_code == 200
+        lance.dataset(namespace_client=namespace_client(tmp_path / "archive"), table_id=["acme", "films", "chunks"]).drop_columns([gone])
+    held = people.media(FILMS)
+    plain = held["stamped"]
     revision = people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": ANSWERS}).json()["revision"]
     unnamed = people.media(FILMS)["stamped"]
     named = people.viewer.get(f"/api/datasets/{FILMS}", params={"descriptor_revision": revision}).json()["stamped"]
     cleared = people.as_("olga").delete(f"/descriptors/{FILMS}").json()["revision"]
     after = people.viewer.get(f"/api/datasets/{FILMS}", params={"descriptor_revision": cleared}).json()["stamped"]
 
+    assert held["problem"] == problem
     assert (plain, unnamed, named, cleared > revision, after) == (False, False, True, True, False)
 
 
@@ -509,6 +546,13 @@ def _stated(graph: dict[str, Any]) -> dict[str, Any]:
             id="no-title",
         ),
         pytest.param(
+            FILMS,
+            {**ANSWERS, "search.key_fields": ["chunk_id"], "search.doc_key": None},
+            422,
+            "search.doc_key: name the column that says which document an item is of, or leave the documents out: documents has no chunk_id",
+            id="no-document-key",
+        ),
+        pytest.param(
             FILMS, {**ANSWERS, "graph": _films_graph("voyages")}, 422, "graph: names voyages, which the dataset does not hold", id="absent-graph-table"
         ),
         pytest.param(
@@ -519,6 +563,23 @@ def _stated(graph: dict[str, Any]) -> dict[str, Any]:
             id="graph-end-of-another-type",
         ),
         pytest.param(FILMS, {**ANSWERS, "graph": "kg_entities"}, 422, "graph: states its node types and the relationships between them", id="no-graph"),
+        *(
+            pytest.param(COUNTS, {"search": "items", "search.key_fields": ["item_id"], **given}, 422, detail, id=case)
+            for case, given, detail in (
+                ("atlas-x-alone", {"search.atlas_x": "weight"}, "search.atlas_y: name the column of a point's y beside its x, or leave both out"),
+                ("atlas-y-alone", {"search.atlas_y": "weight"}, "search.atlas_x: name the column of a point's x beside its y, or leave both out"),
+                (
+                    "atlas-groups-alone",
+                    {"search.atlas_cluster": "item_id"},
+                    "search.atlas_cluster: groups the points of an atlas: name their x and y, or leave it out",
+                ),
+                (
+                    "atlas-x-twice",
+                    {"search.atlas_x": "weight", "search.atlas_y": "weight"},
+                    "search.atlas_y: 'weight' is a point's x: its y is another column",
+                ),
+            )
+        ),
         # A table no text column of which could name an item is described with no title.
         pytest.param(COUNTS, {"search": "items", "search.key_fields": ["item_id"]}, 200, None, id="no-title-could-be"),
     ],
@@ -562,6 +623,64 @@ def test_a_persons_description_overrides_a_stamp_for_every_reader_until_it_is_cl
     assert described["overrides"] == {"differs": ["search.title"], "changed": False}
     assert (cleared.status_code, _declared(people), _described(people)["declared_by"]) == (200, stamped, "stamp")
     assert {table: TableAt.of(_reel(tmp_path, table)) for table in versions} == versions
+
+
+def test_the_columns_a_person_places_the_items_by_draw_every_readers_atlas_until_they_are_left_out(
+    people: _People, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """olga says which columns hold a letter's place and its theme. Each point names the letter it is, which the player
+    reads whole by that name: with no column that says which document a letter is of, it is a document of its own."""
+    monkeypatch.setattr(registry, "RECORD_RECHECK_S", 0.0)
+    write_table(tmp_path / "archive", ["acme", "letters", "letters"], LETTER_ROWS)
+    placed = {"search.atlas_x": "east", "search.atlas_y": "north"}
+    answers = {"search.key_fields": ["letter"], "search.title": ["text"], **placed, "search.atlas_cluster": "theme"}
+    of = {"dataset": LETTERS}
+
+    def described(changed: dict[str, Any]) -> None:
+        saved = people.as_("olga").put(f"/descriptors/{LETTERS}", json={"answers": {**answers, **changed}})
+        assert saved.status_code == 200, saved.text
+
+    def points() -> list[dict[str, Any]]:
+        _, chunks = read_by_chunks(people.viewer, "/api/atlas/points", of)
+        return [{name: row[name] for name in ("doc", "x", "y", "cluster") if name in row} for row in chunk_rows(chunks)]
+
+    described({})
+    grouped, answered = points(), people.as_("olga").get(f"/descriptors/{LETTERS}").json()["record"]["answers"]
+    parts, read = read_by_chunks(people.viewer, "/api/doc-chunks", {**of, "key": "l2"})
+    described({"search.atlas_cluster": None})
+    ungrouped = points()
+    described(dict.fromkeys((*placed, "search.atlas_cluster")))
+    left_out = people.viewer.get("/api/atlas/status", params=of).status_code
+
+    places = [{"doc": "l1", "x": 0.5, "y": 4.0}, {"doc": "l2", "x": 1.5, "y": 5.0}, {"doc": "l3", "x": 2.5, "y": 6.0}]
+    assert grouped == [{**place, "cluster": theme} for place, theme in zip(places, (0, 1, 1), strict=True)]
+    assert answered == answers
+    assert ([part["rows"] for part in parts.to_pylist()], [chunk.status_code for chunk in read]) == ([1], [200])
+    assert (ungrouped, left_out) == (places, 404)
+
+
+def test_a_stamps_own_atlas_is_changed_under_its_name_and_colours_and_left_out_whole(people: _People, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(registry, "RECORD_RECHECK_S", 0.0)
+    atlas = {"name": "voyage", "table": "letters", "x": "east", "y": "north", "cluster": "theme", "channels": [{"name": "word", "column": "text"}]}
+    stamp = {"identity": {"key_fields": ["letter"]}, "display": {"title": ["text"]}, "search": {"row_table": "letters"}, "atlas": [atlas]}
+    write_table(tmp_path / "archive", ["acme", "letters", "letters"], LETTER_ROWS, descriptor=stamp)
+    stamped = _declared(people, LETTERS)["atlas"]
+    form = people.viewer.get(f"/api/datasets/{LETTERS}/descriptor/suggestion").json()
+
+    def overridden(answers: dict[str, Any]) -> tuple[Any, Any]:
+        saved = people.as_("olga").put(f"/descriptors/{LETTERS}", json={"answers": answers})
+        assert saved.status_code == 200, saved.text
+        return _declared(people, LETTERS)["atlas"], _described(people, LETTERS)["overrides"]["differs"]
+
+    turned = overridden({"search.atlas_x": "north", "search.atlas_y": "east"})
+    ungrouped = overridden({"search.atlas_cluster": None})
+    left_out = overridden({"search.atlas_x": None, "search.atlas_y": None, "search.atlas_cluster": None})
+
+    chosen = {role: form["search"]["value"][role]["value"] for role in ("atlas_x", "atlas_y", "atlas_cluster")}
+    assert (chosen, form["atlas"]) == ({"atlas_x": "east", "atlas_y": "north", "atlas_cluster": "theme"}, [])
+    assert turned == ([{**stamped[0], "x": "north", "y": "east"}], ["search.atlas_x", "search.atlas_y"])
+    assert ungrouped == ([{**stamped[0], "cluster": None}], ["search.atlas_cluster"])
+    assert left_out == ([], ["atlas"])
 
 
 def test_a_record_naming_its_graph_by_the_published_contract_reads_as_the_graph_it_is(people: _People, state_database: StateDatabase, tmp_path: Path) -> None:
@@ -651,6 +770,59 @@ def test_search_and_a_send_read_by_the_override_as_the_viewer_does(people: _Peop
 
     assert (stamped, overridden) == (((200, 1), (200, 0)), ((200, 0), (200, 1)))
     assert (sent.status_code, items_of) == (201, ["archive~acme$reels$chunk_frames"]), sent.text
+
+
+def test_answers_are_judged_by_the_columns_the_tables_have_as_they_are_saved(people: _People, tmp_path: Path) -> None:
+    """The annotator holds the dataset as olga's page opened it: she answers by what its table is called since."""
+    olga = people.as_("olga")
+    olga.get(f"/descriptors/{COUNTS}")
+    _rename(tmp_path, "counts", "items", "item_id", "ref")
+
+    saved = olga.put(f"/descriptors/{COUNTS}", json={"answers": {"search": "items", "search.key_fields": ["ref"]}})
+
+    assert saved.status_code == 200, saved.text
+    assert _declared(people, COUNTS)["identity"]["key_fields"] == ["ref"]
+
+
+def test_a_persons_description_stands_at_the_versions_it_fits_and_a_refresh_says_what_newer_ones_lack(people: _People, tmp_path: Path) -> None:
+    people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": ANSWERS})
+    opened = people.media(FILMS)["tables"]
+    _rename(tmp_path, "films", "documents", "frame_num", "rate_num")
+
+    refreshed = people.viewer.get(f"/api/datasets/{FILMS}", params={"latest": "true"}).json()
+    page = {"at": [f"{name}@{table['version']}@{table['committed_at']}" for name, table in opened.items()]}
+    still_open = people.viewer.get(f"/api/datasets/{FILMS}/schema", params=page).json()["description"]
+
+    assert (still_open["declared_by"], refreshed["declared_by"], refreshed["problem"]) == (
+        "person",
+        None,
+        "the descriptor a person set does not fit its tables: document.time_base.num 'frame_num' is not a column of 'documents'",
+    )
+
+
+def test_a_send_goes_by_what_a_dataset_held_open_says_now(people: _People, tmp_path: Path) -> None:
+    """The films' frame rate is renamed while the annotator holds both datasets: the reels' pipeline stamps them anew, and
+    olga's own description of the films names what they lack."""
+    olga = people.as_("olga")
+    assert olga.put(f"/descriptors/{FILMS}", json={"answers": ANSWERS}).status_code == 200
+    for dataset in (REELS, FILMS):
+        olga.get(f"/descriptors/{dataset}")
+    for dataset in ("reels", "films"):
+        _rename(tmp_path, dataset, "documents", "frame_num", "rate_num")
+    document = {**REELS_STAMP["document"], "time_base": {"num": "rate_num", "den": "frame_den"}}
+    _stamp(tmp_path, {**REELS_STAMP, "document": document})
+
+    by_the_stamp, by_the_person = _send(olga, REELS), _send(olga, FILMS)
+
+    assert by_the_stamp.status_code == 201, by_the_stamp.text
+    (sent,) = olga.get("/projects/p1/tasks", params={"include": "details"}).json()["details"]
+    assert sent["media"]["time_base"] == {"num": 1, "den": 25}
+    assert (by_the_person.status_code, by_the_person.json()["detail"]) == (
+        409,
+        f"dataset {FILMS!r} has no descriptor it can use (the descriptor a person set does not fit its tables: document.time_base.num 'frame_num' "
+        "is not a column of 'documents'): it is shown as a plain table, and its items cannot be sent or labelled until someone who may write its tables "
+        "describes it",
+    )
 
 
 def test_a_stamp_written_anew_leaves_the_override_in_place_and_is_said_to_have_changed(people: _People, tmp_path: Path) -> None:
@@ -821,6 +993,26 @@ def test_a_table_of_a_records_graph_refused_a_reader_or_made_again_costs_them_th
     declared = _declared(people, LAKE_FILMS)
 
     assert (stated, declared["graph"], declared["display"]["title"]) == (_stated(answers["graph"]), None, ["namn"])
+
+
+def test_a_record_naming_a_table_lance_cannot_read_says_which_and_why_and_one_its_graph_alone_reads_costs_the_graph(people: _People, tmp_path: Path) -> None:
+    write_table(tmp_path / "archive", ["acme", "films", "citations"], CITATIONS)
+    answers = {**ANSWERS, "graph": _films_graph("citations", names="cited")}
+    assert people.as_("olga").put(f"/descriptors/{FILMS}", json={"answers": answers}).status_code == 200
+
+    def opened_with(damaged: str) -> dict[str, Any]:
+        _table(tmp_path, "films", damaged).update_config({"written": "again"})
+        leave_newest(tmp_path / "archive", ["acme", "films", damaged], cut_short)
+        people.viewer.app.state.resources.registry.forget(FILMS)
+        return people.media(FILMS)
+
+    of_the_graph, of_the_frames = opened_with("citations"), opened_with("chunk_frames")
+
+    assert (of_the_graph["declared_by"], of_the_graph["problem"], of_the_graph["capabilities"]) == ("person", None, ["frames"])
+    assert (of_the_frames["declared_by"], of_the_frames["problem"]) == (
+        None,
+        f"the descriptor a person set names 'chunk_frames', which cannot be read: {of_the_frames['unreadable']['chunk_frames']}",
+    )
 
 
 def test_its_setter_clears_a_record_whatever_its_tables_and_no_one_else_a_record_they_cannot_see(people: _People) -> None:

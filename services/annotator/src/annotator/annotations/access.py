@@ -29,6 +29,7 @@ from annotator.api.v1.endpoints.tasks import require_editable, require_work_read
 from annotator.audit_actions import AnnotatorAuditAction
 from annotator.projects.models import Task
 from annotator.state.store import AnnotatorStore
+from annotator.text import MAX_UNIT_KEY
 from workbench.exceptions import NotFoundError
 from workbench.media.deps import DatasetParam
 
@@ -36,7 +37,7 @@ from workbench.media.deps import DatasetParam
 #: The task whose item a unit is.
 TaskParam = Annotated[str, Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$", description="The task whose item this unit is")]
 #: A unit's key path: `<doc key>/<field>/…`, one segment per identity field (`annotator.annotations.unit`).
-UnitKey = Annotated[str, Path(min_length=1, max_length=512, description="The unit's key path, one segment per identity field")]
+UnitKey = Annotated[str, Path(min_length=1, max_length=MAX_UNIT_KEY, description="The unit's key path, one segment per identity field")]
 
 
 async def _project_task(store: AnnotatorStore, task: str, project: str, subject: str, checker: Checker) -> Task:

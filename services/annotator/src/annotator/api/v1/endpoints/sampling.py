@@ -26,14 +26,13 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from annotator.annotations.access import UnitKey, ViewedUnit, work_unit
-from annotator.annotations.unit import parse_unit
 from annotator.api.dependencies import EndpointDep, StoreDep
 from annotator.api.security import CAN_ANNOTATE, READS_DATASET, CallerDep, CheckerDep, CurrentSubject, lacking, require_view, unseen_project
 from annotator.audit_actions import AnnotatorAuditAction
 from annotator.corpus import item_dataset, resolve
 from annotator.model_endpoint import protocol
 from annotator.model_endpoint.client import ModelEndpointUnavailable, ModelRefusedAsk
-from annotator.model_endpoint.picture import picture_of
+from annotator.model_endpoint.picture import item_shown
 from annotator.people import RECORDS_PERSON
 from annotator.projects.models import AnnotationProject, SampleReason, SamplingStrategy, Task, new_id
 from annotator.sampling import (
@@ -58,11 +57,12 @@ from annotator.sampling import (
     score_answer,
 )
 from annotator.sampling_reads import DatasetAnswer, DatasetAsk, Item, confidences, diversity_binding, embeddings, held_units, read_dataset, units_of
-from annotator.text import Id, Name
+from annotator.text import MAX_UNIT_KEY, Id, Name
 from workbench.exceptions import NotFoundError
 from workbench.governed.audit import AuditOutcome, audit
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.media.deps import DatasetParam, StateDep
+from workbench.media.read_route import once_more
 from workbench.media.source_gate import require_read
 from workbench.media.state import AppState
 
@@ -78,11 +78,9 @@ ProjectId = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z
 def _ask(state: AppState, caller: LakehouseCaller, dataset: str | None, *, key: str, model: str, task: Task) -> protocol.ProposalsRequest:
     """What the sampling model is asked about the task's item: the unit's picture, read as ``caller``, with no prompt.
     Blocking (the dataset is resolved and a blob read)."""
-    corpus = resolve(state, dataset, caller)
-    unit = parse_unit(corpus.declared, corpus.handle.descriptor.tables, key)
     return protocol.ProposalsRequest(
         model=model,
-        item=protocol.Item(id=f"{corpus.id}/{unit.key}", content=picture_of(corpus, unit)),
+        item=item_shown(state, dataset, caller, key),
         prompts=protocol.Prompts(),
         classes=[c.name for c in task.ontology.classes][: protocol.MAX_CLASSES],
     )
@@ -253,10 +251,11 @@ class ProposalRequest(BaseModel):
     """The candidates of one dataset a person has in hand, and how many of them to propose."""
 
     dataset: Name
-    keys: list[Annotated[str, Field(min_length=1, max_length=512)]] = Field(min_length=1, max_length=MAX_CANDIDATES)
+    keys: list[Annotated[str, Field(min_length=1, max_length=MAX_UNIT_KEY)]] = Field(min_length=1, max_length=MAX_CANDIDATES)
     count: int = Field(ge=1, le=MAX_CANDIDATES)
 
 
+@once_more
 def _rank(state: AppState, caller: LakehouseCaller, project: AnnotationProject, ask: ProposalRequest, labelled: list[str]) -> tuple[Ranking, list[str]]:
     """What the dataset gives a proposal to rank ``ask``'s candidates by, read as ``caller``, and what it lacks, as a
     person reads it. Blocking (the dataset is resolved and scanned).

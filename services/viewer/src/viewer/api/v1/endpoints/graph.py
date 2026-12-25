@@ -33,10 +33,11 @@ from workbench.lancekit.answers import UNKEPT, IfNoneMatch, not_modified, tagged
 from workbench.lancekit.read_at import AtParam
 from workbench.lancekit.read_summary import asked, cut
 from workbench.media.deps import DatasetParam, StateDep
+from workbench.media.read_route import ReadRoute
 from workbench.media.state import dataset_handle
 
 
-router = APIRouter(prefix="/api/graph", tags=["graph"])
+router = APIRouter(prefix="/api/graph", tags=["graph"], route_class=ReadRoute)
 
 #: How long a search for paths, and for a selection's rows, may run: the derived views' deadline, so every view of a dataset
 #: waits as long.

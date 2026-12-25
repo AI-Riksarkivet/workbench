@@ -27,8 +27,10 @@ from enum import StrEnum
 from pydantic import BaseModel, Field
 
 from workbench.lancekit import capability_tables, graph_contract
-from workbench.lancekit.capability_tables import ValueKind
+from workbench.lancekit import column_kinds as kinds
+from workbench.lancekit.column_kinds import Kind
 from workbench.lancekit.descriptor import (
+    AtlasSpace,
     Declared,
     DeclaredBy,
     FtsBinding,
@@ -52,11 +54,6 @@ ALIGNMENT_SAMPLE_ROWS = 4
 #: The most columns one suggestion samples: a read per column, so the reads a suggestion makes are bounded.
 COLUMNS_SAMPLED = 32
 
-#: Arrow's JSON extension type, whose values may be JSON as a text column's may.
-_JSON_TYPE = "extension<arrow.json>"
-_FLOAT_TYPES = frozenset({"float", "double", "halffloat"})
-_INTEGER_TYPES = frozenset({"int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64"})
-_NUMBER_TYPES = _FLOAT_TYPES | _INTEGER_TYPES
 _FILTER_INDEXES = frozenset({"BTree", "Bitmap"})
 _MEDIA_KINDS: tuple[MediaKind, ...] = ("image", "audio", "video")
 
@@ -70,6 +67,8 @@ _MIME_NAME = re.compile(r"(^|_)mime$")
 _START = re.compile(r"^(?P<head>.*?)(?P<word>start|begin)(?P<tail>.*)$")
 #: The x of an atlas's points; its y and cluster share the stem (``atlas_img_x``, ``atlas_img_y``, ``atlas_img_cluster``).
 _ATLAS_X = re.compile(r"^(?P<stem>.+)_x$")
+#: The x of a point, alone or after a stem its y shares (``x`` and ``y``, ``plan_x`` and ``plan_y``).
+_POINT_X = re.compile(r"^(?P<stem>(.+_)?)x$")
 #: A column a writer stored a model's confidence in.
 _SCORE = re.compile(r"(^|_)(score|confidence)$")
 #: The numerator of a time base, its denominator named alike (``frame_num`` and ``frame_den``, ``rate_numerator`` and
@@ -106,18 +105,22 @@ class Reason(StrEnum):
     FULL_TEXT_TABLES = "full-text-tables"
     VECTOR_TABLES = "vector-tables"
     EVERY_TABLE = "every-table"
-    #: Columns named as ids; none named, every scalar column.
+    #: Columns named as ids; none named, every text and whole-number column, which is what a key is.
     ID_COLUMN_NAME = "id-column-name"
-    SCALAR_COLUMNS = "scalar-columns"
+    KEY_COLUMNS = "key-columns"
     #: An id column named alike in the row table and the document table.
     SHARED_ID_COLUMN = "shared-id-column"
     #: Two number columns named as a span's start and end.
     START_END_NAMES = "start-end-names"
     #: The full-text indexed column of the row table.
     FULL_TEXT_COLUMN = "full-text-column"
+    #: The table's plain text columns, where no one of them is the text searched: which is read as an item is a person's
+    #: to say.
+    WRITTEN_COLUMNS = "written-columns"
     #: The table's text columns: no table says which one names a row (or a document), so a person always picks it.
     TEXT_COLUMNS = "text-columns"
-    #: The table's text and number columns: which are shown beside a row (or a document) is a person's to say.
+    #: The table's columns whose values are written on one line: which are shown beside a row (or a document) is a
+    #: person's to say.
     DETAIL_COLUMNS = "detail-columns"
     #: A sample of the column's values reads as timed segments, each with its words.
     ALIGNMENT_SAMPLE = "alignment-sample"
@@ -148,6 +151,12 @@ class Reason(StrEnum):
     TIME_BASE_NAMES = "time-base-names"
     #: No two int32 columns are named so: any two may hold it, which is a person's to say.
     INT32_PAIRS = "int32-pairs"
+    #: The one pair of number columns named as a point's x and y, and the one whole-number column named as their cluster.
+    POINT_NAMES = "point-names"
+    CLUSTER_NAME = "cluster-name"
+    #: No one pair, or no one column, is named so: any two numbers may place a row, and any whole number group them.
+    NUMBER_COLUMNS = "number-columns"
+    WHOLE_NUMBER_COLUMNS = "whole-number-columns"
 
 
 class ChoiceState(StrEnum):
@@ -227,16 +236,22 @@ class SearchOption(BaseModel):
     metadata: ListChoice[MetadataField]
     #: The column of the row table holding each row's word alignments, as the ``alignments`` capability names it.
     alignments: Choice[str]
+    #: The atlas of the table's own rows: the number columns that place each, and the whole-number column its points are
+    #: grouped by. One told by its three columns' names is a :class:`AtlasOption` instead.
+    atlas_x: Choice[str]
+    atlas_y: Choice[str]
+    atlas_cluster: Choice[str]
 
 
 class AtlasOption(BaseModel):
-    """Three columns of one table naming an atlas's points: x, y and a cluster sharing one stem."""
+    """An atlas kept or left out whole: one told by its columns' names (an x, a y and a cluster sharing one stem), or one
+    a descriptor draws from another table than the items'."""
 
     name: str
     table: str
     x: str
     y: str
-    cluster: str
+    cluster: str | None = None
 
 
 class VectorFacts(BaseModel):
@@ -333,35 +348,9 @@ def _stated_list[T](values: Sequence[T], reason: Reason, *, stated_by: Origin) -
     return ListChoice(state=ChoiceState.STATED, value=list(values), stated_by=stated_by, reason=reason)
 
 
-def _scalar(column: ColumnInfo) -> bool:
-    return not column.is_blob and column.vector_dim is None
-
-
-def _of_kind(info: TableInfo, name: str, kind: ValueKind) -> bool:
-    column = info.column(name)
-    return column is not None and _is_kind(column, kind)
-
-
-def _is_kind(column: ColumnInfo, kind: ValueKind) -> bool:
-    """Whether ``column`` holds values of ``kind``: text is any Arrow text, a dictionary of names among it."""
-    match kind:
-        case "text":
-            return column.text
-        case "integer":
-            return column.arrow_type in _INTEGER_TYPES
-        case "number":
-            return column.arrow_type in _NUMBER_TYPES
-        case "key":
-            return column.text or column.arrow_type in _INTEGER_TYPES
-
-
-def _may_be_json(column: ColumnInfo) -> bool:
-    return column.text or column.arrow_type == _JSON_TYPE
-
-
-def _shaped(info: TableInfo | None, columns: Mapping[str, ValueKind]) -> bool:
+def _shaped(info: TableInfo | None, columns: Mapping[str, Kind]) -> bool:
     """Whether a table holds every column of a capability's contract, each of the kind its door reads."""
-    return info is not None and all(_of_kind(info, name, kind) for name, kind in columns.items())
+    return info is not None and all((column := info.column(name)) is not None and kind.holds(column) for name, kind in columns.items())
 
 
 def _named_mime(blob: str, texts: set[str]) -> str | None:
@@ -395,7 +384,7 @@ def _full_text_columns(info: TableInfo) -> list[str]:
 def _alignment_candidates(info: TableInfo) -> list[str]:
     """The columns of a table that could hold word alignments: text or JSON, and no key, media type or full-text column."""
     claimed = {*_identifiers(info), *_mime_pairs(info).values(), *_full_text_columns(info)}
-    return [c.name for c in info.columns if _may_be_json(c) and c.name not in claimed]
+    return [c.name for c in info.columns if kinds.JSON.holds(c) and c.name not in claimed]
 
 
 def sampled_columns(tables: Mapping[str, TableInfo]) -> list[tuple[str, str, int]]:
@@ -447,9 +436,9 @@ def _one_row_per_document(info: TableInfo) -> bool:
 
 def _kind(sample: Sequence[str] | None) -> Choice[MediaKind]:
     """The kind of media a sample of media types names; asked from every kind when there is no sample to read."""
-    named = {value.split("/", 1)[0] for value in sample or ()}
-    kinds = [kind for kind in _MEDIA_KINDS if kind in named]
-    return pick(kinds, Reason.MIME_SAMPLE) if kinds else _asked(_MEDIA_KINDS, Reason.NO_MIME_SAMPLE)
+    types = {value.split("/", 1)[0] for value in sample or ()}
+    named = [kind for kind in _MEDIA_KINDS if kind in types]
+    return pick(named, Reason.MIME_SAMPLE) if named else _asked(_MEDIA_KINDS, Reason.NO_MIME_SAMPLE)
 
 
 def _labels(info: TableInfo, aside: set[str]) -> list[str]:
@@ -459,10 +448,10 @@ def _labels(info: TableInfo, aside: set[str]) -> list[str]:
 
 
 def _details(info: TableInfo, aside: set[str]) -> list[str]:
-    """A table's text and number columns that could be shown beside a row: no key or media type column, and none in
-    ``aside``."""
+    """A table's columns that could be shown beside a row, each value on one line: no key or media type column, and none
+    in ``aside``."""
     claimed = {*_identifiers(info), *_mime_pairs(info).values(), *aside}
-    return [c.name for c in info.columns if (c.text or c.arrow_type in _NUMBER_TYPES) and c.name not in claimed]
+    return [c.name for c in info.columns if kinds.ON_ONE_LINE.holds(c) and c.name not in claimed]
 
 
 def _documents(tables: Mapping[str, TableInfo], samples: Mapping[tuple[str, str], Sequence[str]]) -> list[DocumentOption]:
@@ -509,7 +498,7 @@ def _documents(tables: Mapping[str, TableInfo], samples: Mapping[tuple[str, str]
 
 
 def _identifiers(info: TableInfo) -> list[str]:
-    return [c.name for c in info.columns if _scalar(c) and _IDENTIFIER.search(c.name.lower())]
+    return [c.name for c in info.columns if kinds.KEY.holds(c) and _IDENTIFIER.search(c.name.lower())]
 
 
 def _time_bases(info: TableInfo) -> Choice[TimeBaseColumns]:
@@ -531,7 +520,7 @@ def _time_bases(info: TableInfo) -> Choice[TimeBaseColumns]:
 
 def _spans(info: TableInfo) -> Choice[TimeBinding]:
     """A start and end pair: filled in only when both are floating point, as seconds are; an integer pair is asked."""
-    types = {c.name: c.arrow_type for c in info.columns if c.arrow_type in _NUMBER_TYPES}
+    types = {c.name: c.arrow_type for c in info.columns if kinds.SECONDS.holds(c)}
     spans: list[TimeBinding] = []
     for start in sorted(types):
         found = _START.match(start.lower())
@@ -541,7 +530,7 @@ def _spans(info: TableInfo) -> Choice[TimeBinding]:
         if end is not None:
             spans.append(TimeBinding(start=start, end=end))
     span = pick(spans, Reason.START_END_NAMES)
-    seconds = span.value is not None and {types[span.value.start], types[span.value.end]} <= _FLOAT_TYPES
+    seconds = span.value is not None and {types[span.value.start], types[span.value.end]} <= kinds.FLOAT_TYPES
     return _unless(span, seconds, Reason.INTEGER_SPAN)
 
 
@@ -577,9 +566,10 @@ def _filterable(info: TableInfo, aside: set[str]) -> ListChoice[str]:
     """The filter columns: those a BTree or Bitmap index is built on, filled in; offered beside them, every text,
     whole-number or true-or-false column but a media type's (a filter is an equality Lance answers with or without an
     index, `search.services.filters`), and the topic filter where the table has topic layers."""
-    indexed = sorted({i.columns[0] for i in info.indexes if i.index_type in _FILTER_INDEXES and len(i.columns) == 1})
+    built = {i.columns[0] for i in info.indexes if i.index_type in _FILTER_INDEXES and len(i.columns) == 1}
+    indexed = sorted(c.name for c in info.columns if c.name in built and kinds.COMPARED.holds(c))
     claimed = {*_mime_pairs(info).values(), *aside}
-    columns = [c.name for c in info.columns if (c.text or c.arrow_type in _INTEGER_TYPES or c.arrow_type == "bool") and c.name not in claimed]
+    columns = [c.name for c in info.columns if (kinds.KEY.holds(c) or c.arrow_type == "bool") and c.name not in claimed]
     if capability_tables.topic_layer_columns([c.name for c in info.columns]):
         columns.append(capability_tables.TOPIC_FILTER)
     if indexed:
@@ -587,28 +577,43 @@ def _filterable(info: TableInfo, aside: set[str]) -> ListChoice[str]:
     return _asked_list(columns, Reason.FILTER_COLUMNS)
 
 
+def _body(info: TableInfo, searched: Sequence[str], aside: Sequence[str]) -> Choice[str]:
+    """The text an item is read as: the one text searched, filled in with every other of the table beside it, and asked
+    where no one text is."""
+    claimed = {*_identifiers(info), *_mime_pairs(info).values(), *aside}
+    texts = [c.name for c in info.columns if kinds.WRITTEN.holds(c) and c.name not in claimed]
+    if len(found := [name for name in texts if name in searched]) != 1:
+        return _asked(texts, Reason.WRITTEN_COLUMNS) if texts else Choice(state=ChoiceState.ABSENT)
+    others = [name for name in texts if name not in found]
+    return Choice(state=ChoiceState.SUGGESTED, value=found[0], candidates=others, reason=Reason.FULL_TEXT_COLUMN)
+
+
 def _search(
     info: TableInfo, tables: Mapping[str, TableInfo], documents: Sequence[DocumentOption], samples: Mapping[tuple[str, str], Sequence[str]]
 ) -> SearchOption:
     fts = pick([FtsBinding(table=info.name, column=column) for column in _full_text_columns(info)], Reason.FULL_TEXT_INDEX, stated_by=Origin.LANCE)
-    if info.primary_key:
+    could = [c.name for c in info.columns if kinds.KEY.holds(c)]
+    if info.primary_key and set(info.primary_key) <= set(could):
         keys: ListChoice[str] = _stated_list(info.primary_key, Reason.PRIMARY_KEY, stated_by=Origin.LANCE)
     elif identifiers := _identifiers(info):
         keys = _asked_list(identifiers, Reason.ID_COLUMN_NAME)
     else:
-        keys = _asked_list([c.name for c in info.columns if _scalar(c)], Reason.SCALAR_COLUMNS)
-    bodies = [b.column for b in ([fts.value] if fts.value else fts.candidates)]
+        keys = _asked_list(could, Reason.KEY_COLUMNS)
+    searched = _full_text_columns(info)
     aligned = [c for c in _alignment_candidates(info) if _alignments(samples.get((info.name, c)))]
-    aside = {*bodies, *aligned}
+    body = _body(info, searched, aligned)
+    # What is read as the item is neither its name nor a detail beside it.
+    aside = {*aligned, *([body.value] if body.value is not None else [])}
     labels = _labels(info, aside)
+    atlas_x, atlas_y, atlas_cluster = _places(info)
     return SearchOption(
         row_table=info.name,
         fts=fts,
-        filterable=_filterable(info, aside),
+        filterable=_filterable(info, {*searched, *aligned}),
         key_fields=keys,
         doc_key=_doc_key(info, tables, documents),
         time=_spans(info),
-        body=pick(bodies, Reason.FULL_TEXT_COLUMN),
+        body=body,
         # No table says which column names a row: even one text column may be a body (an OCR text, a transcript).
         title=_asked_list(labels, Reason.TEXT_COLUMNS),
         # A caption is a second line a person may want or not, from the columns a title is picked from: it is asked even
@@ -616,6 +621,9 @@ def _search(
         caption=_asked(labels, Reason.TEXT_COLUMNS) if labels else Choice(state=ChoiceState.ABSENT),
         metadata=_asked_list(_details(info, aside), Reason.DETAIL_COLUMNS),
         alignments=pick(aligned, Reason.ALIGNMENT_SAMPLE),
+        atlas_x=atlas_x,
+        atlas_y=atlas_y,
+        atlas_cluster=atlas_cluster,
     )
 
 
@@ -634,8 +642,8 @@ def _atlases(tables: Mapping[str, TableInfo]) -> list[AtlasOption]:
     atlases: list[AtlasOption] = []
     for name, info in sorted(tables.items()):
         # An atlas's points are a projection's floating-point coordinates, and its clusters integers.
-        numbers = {c.name for c in info.columns if c.arrow_type in _FLOAT_TYPES}
-        integers = {c.name for c in info.columns if c.arrow_type in _INTEGER_TYPES}
+        numbers = {c.name for c in info.columns if c.arrow_type in kinds.FLOAT_TYPES}
+        integers = {c.name for c in info.columns if kinds.WHOLE.holds(c)}
         for x in (c.name for c in info.columns if c.name in numbers):
             found = _ATLAS_X.match(x)
             if found is None or f"{found['stem']}_y" not in numbers or f"{found['stem']}_cluster" not in integers:
@@ -643,6 +651,50 @@ def _atlases(tables: Mapping[str, TableInfo]) -> list[AtlasOption]:
             stem = found["stem"]
             atlases.append(AtlasOption(name=stem, table=name, x=x, y=f"{stem}_y", cluster=f"{stem}_cluster"))
     return atlases
+
+
+def _places(info: TableInfo) -> tuple[Choice[str], Choice[str], Choice[str]]:
+    """The x, the y and the groups of an atlas of the table's own rows. Any two numbers could place a row, as they may on a
+    plain table's atlas, so they are filled in only where one pair is named as a point's, and the groups only beside such
+    a pair, where one column is named as its cluster. None is offered on a table that holds an atlas told by its three
+    names (:func:`_atlases`), or fewer than two numbers."""
+    absent: Choice[str] = Choice(state=ChoiceState.ABSENT)
+    numbers = [c.name for c in info.columns if kinds.NUMBER.holds(c)]
+    whole = [c.name for c in info.columns if kinds.WHOLE.holds(c)]
+    if len(numbers) < 2 or _atlases({info.name: info}):
+        return absent, absent, absent
+
+    def named(value: str, offered: list[str], reason: Reason) -> Choice[str]:
+        return Choice(state=ChoiceState.SUGGESTED, value=value, candidates=[c for c in offered if c != value], reason=reason)
+
+    groups = _asked(whole, Reason.WHOLE_NUMBER_COLUMNS) if whole else absent
+    called = {name.lower(): name for name in numbers}
+    pairs = [(m["stem"], x, y) for name, x in called.items() if (m := _POINT_X.match(name)) and (y := called.get(f"{m['stem']}y"))]
+    if len(pairs) != 1:
+        return _asked(numbers, Reason.NUMBER_COLUMNS), _asked(numbers, Reason.NUMBER_COLUMNS), groups
+    ((stem, x, y),) = pairs
+    clusters = [name for name in whole if name.lower() in {"cluster", f"{stem}cluster"}]
+    if len(clusters) == 1:
+        groups = named(clusters[0], whole, Reason.CLUSTER_NAME)
+    return named(x, numbers, Reason.POINT_NAMES), named(y, numbers, Reason.POINT_NAMES), groups
+
+
+def place_of(declared: Declared) -> AtlasSpace | None:
+    """The atlas the items' own x, y and groups say: the first drawn from their table whose columns are not named as one
+    (:data:`_ATLAS_X`). Every other a descriptor declares is kept or left out whole (:class:`AtlasOption`)."""
+
+    def told(space: AtlasSpace) -> bool:
+        stem = found["stem"] if (found := _ATLAS_X.match(space.x)) else None
+        return stem is not None and (space.y, space.cluster) == (f"{stem}_y", f"{stem}_cluster")
+
+    items = declared.search.row_table if declared.search is not None else None
+    return next((space for space in declared.atlas if space.table == items and not told(space)), None)
+
+
+def _whole_atlases(declared: Declared) -> list[AtlasOption]:
+    """The atlases ``declared`` draws besides :func:`place_of`'s."""
+    placed = place_of(declared)
+    return [AtlasOption(name=a.name, table=a.table, x=a.x, y=a.y, cluster=a.cluster) for a in declared.atlas if a is not placed]
 
 
 def _diarization(tables: Mapping[str, TableInfo]) -> Choice[str]:
@@ -657,7 +709,7 @@ def _topics(tables: Mapping[str, TableInfo]) -> Choice[str]:
         for name, info in sorted(tables.items())
         if _shaped(info, capability_tables.TOPIC_COLUMNS)
         for c in info.columns
-        if _may_be_json(c) and c.name not in counts
+        if kinds.JSON.holds(c) and c.name not in counts
     ]
     return pick(found, Reason.TOPIC_TREE_COLUMNS)
 
@@ -693,7 +745,7 @@ def _named_graph(tables: Mapping[str, TableInfo]) -> GraphBinding | None:
     keyed: dict[str, tuple[str, ColumnInfo]] = {}
     for name, info in sorted(tables.items()):
         column = info.column(own) if (own := _own_key(info)) is not None else None
-        if column is not None and _is_kind(column, "key") and name not in _frame_tables(tables):
+        if column is not None and kinds.KEY.holds(column) and name not in _frame_tables(tables):
             keyed[name] = (column.name, column)
 
     def kind(column: ColumnInfo) -> str:
@@ -712,7 +764,7 @@ def _named_graph(tables: Mapping[str, TableInfo]) -> GraphBinding | None:
         name: [
             (c.name, node)
             for c in info.columns
-            if _is_kind(c, "key") and (name not in keyed or c.name != keyed[name][0]) and (_IDENTIFIER.search(c.name.lower()) or _END.match(c.name.lower()))
+            if kinds.KEY.holds(c) and (name not in keyed or c.name != keyed[name][0]) and (_IDENTIFIER.search(c.name.lower()) or _END.match(c.name.lower()))
             if (node := names(c, name)) is not None
         ]
         for name, info in sorted(tables.items())
@@ -805,7 +857,7 @@ def _scores(tables: Mapping[str, TableInfo]) -> Choice[ScoreOption]:
         ScoreOption(table=name, column=c.name, model=_asked([], Reason.ONLY_A_PERSON_KNOWS))
         for name, info in sorted(tables.items())
         for c in info.columns
-        if c.arrow_type in _FLOAT_TYPES and _SCORE.search(c.name.lower())
+        if c.arrow_type in kinds.FLOAT_TYPES and _SCORE.search(c.name.lower())
     ]
     # A number named as a score may as well be a feature a pipeline computed: whether it is a model's confidence from 0
     # to 1 is only the person's to say, so even one candidate is asked.
@@ -884,6 +936,7 @@ def from_declared(dataset: str, declared: Declared, tables: Mapping[str, TableIn
 
     doc_title, doc_metadata = held_by(document.table if document else None)
     row_title, row_metadata = held_by(search.row_table if search else None)
+    placed = place_of(declared)
     return DescriptorSuggestion(
         dataset=dataset,
         declared_by=declared_by,
@@ -917,9 +970,12 @@ def from_declared(dataset: str, declared: Declared, tables: Mapping[str, TableIn
                 caption=_given(display.caption),
                 metadata=row_metadata,
                 alignments=_given(alignments.partition(".")[2] if alignments else None),
+                atlas_x=_given(placed and placed.x),
+                atlas_y=_given(placed and placed.y),
+                atlas_cluster=_given(placed and placed.cluster),
             )
         ),
-        atlas=[AtlasOption(name=a.name, table=a.table, x=a.x, y=a.y, cluster=a.cluster) for a in declared.atlas],
+        atlas=_whole_atlases(declared),
         frames=_given(capabilities.get("frames")),
         diarization=_given(capabilities.get("diarization")),
         topics=_given(capabilities.get("topics")),
@@ -974,7 +1030,7 @@ def from_stamp(dataset: str, stamp: Declared, tables: Mapping[str, TableInfo], s
     stamp (`workbench.lancekit.declaring.declare`'s ``base``), it is the stamp itself.
 
     What the stamp declares and no choice covers (a semantic search, a further search, an atlas's name and colours) is
-    not here: an override keeps it. An atlas the stamp leaves out is not offered."""
+    not here: an override keeps it. An atlas told by its columns' names that the stamp leaves out is not offered."""
     offered = suggest(dataset, tables, samples)
     display, capabilities = stamp.display, stamp.capabilities
     documents = _documents(tables, samples)
@@ -1016,6 +1072,7 @@ def from_stamp(dataset: str, stamp: Declared, tables: Mapping[str, TableInfo], s
         own_search = _search(tables[row], tables, documents, samples)
         title, metadata = held(row)
         aligned = capabilities.get("alignments")
+        placed = place_of(stamp)
         search = SearchOption(
             row_table=row,
             fts=_filled(stamp.search.fts, own_search.fts),
@@ -1028,6 +1085,9 @@ def from_stamp(dataset: str, stamp: Declared, tables: Mapping[str, TableInfo], s
             caption=_filled(display.caption, own_search.caption),
             metadata=_filled_details(metadata, own_search.metadata),
             alignments=_filled(aligned.partition(".")[2] if aligned else None, own_search.alignments),
+            atlas_x=_filled(placed and placed.x, own_search.atlas_x),
+            atlas_y=_filled(placed and placed.y, own_search.atlas_y),
+            atlas_cluster=_filled(placed and placed.cluster, own_search.atlas_cluster),
         )
     sampling = stamp.sampling
     scores, embeddings = (sampling.scores, sampling.embeddings) if sampling else (None, None)
@@ -1041,7 +1101,7 @@ def from_stamp(dataset: str, stamp: Declared, tables: Mapping[str, TableInfo], s
         declared_by=DeclaredBy.STAMP,
         document=_swapped(document, offered.document, lambda a, b: (a.table, a.media_blob) == (b.table, b.media_blob)),
         search=_swapped(search, offered.search, lambda a, b: a.row_table == b.row_table),
-        atlas=[AtlasOption(name=a.name, table=a.table, x=a.x, y=a.y, cluster=a.cluster) for a in stamp.atlas],
+        atlas=_whole_atlases(stamp),
         frames=_filled(capabilities.get("frames"), offered.frames),
         diarization=_filled(capabilities.get("diarization"), offered.diarization),
         topics=_filled(capabilities.get("topics"), offered.topics),

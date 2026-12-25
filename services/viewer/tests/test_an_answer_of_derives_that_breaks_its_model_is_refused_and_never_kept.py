@@ -39,6 +39,10 @@ from viewer.main import create_viewer_app
 from workbench.derived_media import SpectrogramAsked
 
 
+#: What the page asks of the one recording the dataset holds, a second of a tone.
+_TONE = "/api/datasets/lake~wh$sound/documents/{}?key=tone"
+
+
 def _levels(buckets: int) -> str:
     return base64.b64encode(bytes(3 * buckets)).decode()
 
@@ -172,13 +176,13 @@ def test_an_answer_that_breaks_a_rule_is_a_502_naming_it_and_the_next_good_answe
     client, stand_in = asked
     stand_in.answer = {**_GOOD, **broken}
 
-    refused = client.get("/api/datasets/lake~wh$sound/documents/tone/peaks")
+    refused = client.get(_TONE.format("peaks"))
 
     assert (refused.status_code, rule in refused.json()["detail"]) == (502, True), refused.text
     assert refused.json()["detail"].startswith("derive answered something that is not a waveform: ")
 
     stand_in.answer = _GOOD
-    [served_now] = read_table(client.get("/api/datasets/lake~wh$sound/documents/tone/peaks")).to_pylist()
+    [served_now] = read_table(client.get(_TONE.format("peaks"))).to_pylist()
     assert (served_now["samples_per_bucket"], len(served_now["levels"])) == (8, 3_000)
 
 
@@ -188,18 +192,15 @@ def test_a_spectrogram_whose_cells_are_not_its_coarse_levels_is_a_502_naming_it_
     client, stand_in = asked
     stand_in.spectrogram = {**_GOOD_SPECTROGRAM, "cells": base64.b64encode(bytes(96 * 99)).decode()}
 
-    refused = client.get("/api/datasets/lake~wh$sound/documents/tone/spectrogram")
+    refused = client.get(_TONE.format("spectrogram"))
 
     assert (refused.status_code, refused.json()["detail"]) == (
         502,
         "derive answered something that is not a spectrogram: Value error, cells do not hold its coarse levels",
     )
     stand_in.spectrogram = _GOOD_SPECTROGRAM
-    [tile] = read_table(client.get("/api/datasets/lake~wh$sound/documents/tone/spectrogram/0/0")).to_pylist()
+    [tile] = read_table(client.get(_TONE.format("spectrogram/0/0"))).to_pylist()
     assert (tile["columns"], len(tile["cells"])) == (100, 9_600)
-
-
-_TILE = "/api/datasets/lake~wh$sound/documents/tone/spectrogram"
 
 
 @pytest.mark.parametrize(
@@ -224,12 +225,12 @@ def test_a_finer_tile_that_is_not_the_one_asked_for_is_a_502_naming_why_and_the_
     client, stand_in = asked
     stand_in.spectrogram, stand_in.tile = _FINER, {**_GOOD_TILE, **broken}
 
-    refused = client.get(f"{_TILE}/0/0")
+    refused = client.get(_TONE.format("spectrogram/0/0"))
 
     assert refused.status_code == 502
     assert refused.json()["detail"] == detail
     stand_in.tile = _GOOD_TILE
-    [tile] = read_table(client.get(f"{_TILE}/0/0")).to_pylist()
+    [tile] = read_table(client.get(_TONE.format("spectrogram/0/0"))).to_pylist()
     assert (tile["columns"], len(tile["cells"]), stand_in.asked) == (100, 9_600, [None, (0, 0), (0, 0)])
 
 
@@ -237,7 +238,7 @@ def test_a_finer_tile_cut_short_by_a_bound_it_names_is_served_as_cut(asked: tupl
     client, stand_in = asked
     stand_in.spectrogram, stand_in.tile = _FINER, {**_GOOD_TILE, "columns": 40, "cells": _cells(40), "cut": "time"}
 
-    [tile] = read_table(client.get(f"{_TILE}/0/0")).to_pylist()
+    [tile] = read_table(client.get(_TONE.format("spectrogram/0/0"))).to_pylist()
 
     assert (tile["columns"], tile["cut"]) == (40, "time")
 
@@ -258,7 +259,7 @@ def test_a_tile_no_spectrogram_has_is_refused_before_derive_is_asked_and_one_thi
     client, stand_in = asked
     stand_in.spectrogram = _FINER
 
-    answer = client.get(f"{_TILE}/{path}")
+    answer = client.get(_TONE.format(f"spectrogram/{path}"))
 
     assert (answer.status_code, stand_in.asked) == (status, [None] if status == 404 else [])
 
@@ -267,8 +268,8 @@ def test_a_finer_tile_kept_is_answered_without_building_the_coarse_levels_again(
     with _asked(tmp_path, secret_store, WORKBENCH_ANSWER_BYTES=1024 * 1024) as (client, stand_in):
         stand_in.spectrogram, stand_in.tile = _LONG, {**_GOOD_TILE, "columns": 4_096, "cells": _cells(4_096)}
 
-        first = client.get(f"{_TILE}/0/0")
-        again = client.get(f"{_TILE}/0/0")
+        first = client.get(_TONE.format("spectrogram/0/0"))
+        again = client.get(_TONE.format("spectrogram/0/0"))
 
     assert (first.status_code, again.status_code, again.content == first.content) == (200, 200, True)
     # The coarse levels are more than the answers keep, so they are built for the first ask alone.

@@ -48,6 +48,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from workbench.exceptions import scope_route_template
+from workbench.lancekit.blobs import blobs_sized
 
 
 #: The header every data answer says what it read in.
@@ -322,7 +323,14 @@ def _names(columns: object) -> list[str]:
 
 def scan(source: lance.LanceDataset | lance.LanceFragment, **options: Any) -> pa.Table:
     """``source`` scanned to a table with ``options`` (pylance's ``scanner``), its columns and bytes told to the
-    request's record. The one way the viewer and search read rows of a table by a scan."""
+    request's record, and each blob in its rows as its size alone (`workbench.lancekit.blobs`). The one way the viewer and
+    search read rows of a table by a scan."""
+    return blobs_sized(scan_as_held(source, **options))
+
+
+def scan_as_held(source: lance.LanceDataset | lance.LanceFragment, **options: Any) -> pa.Table:
+    """:func:`scan` with each blob as the table holds it, which says where its bytes are kept: for what opens them
+    (`workbench.lancekit.blob_reads`), and never for an answer."""
     record = _current.get()
     if record is None:
         return source.scanner(**options).to_table()
@@ -338,11 +346,11 @@ def scan_batches(source: lance.LanceDataset, **options: Any) -> Iterator[pa.Reco
     (measured on pylance 15.0.0), and what it read is not known."""
     record = _current.get()
     if record is None:
-        yield from source.scanner(**options).to_batches()
+        yield from map(blobs_sized, source.scanner(**options).to_batches())
         return
     stats: list[lance.lance.ScanStatistics] = []
     try:
-        yield from source.scanner(scan_stats_callback=stats.append, **options).to_batches()
+        yield from map(blobs_sized, source.scanner(scan_stats_callback=stats.append, **options).to_batches())
     finally:
         _measured(record, stats)
         record.add_columns(_names(options.get("columns")))

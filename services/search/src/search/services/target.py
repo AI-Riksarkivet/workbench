@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict
 from search.services.constants import DURATION_COLUMN
 from search.services.spec import SearchMode
 from workbench.exceptions import NotFoundError, ValidationError
+from workbench.lancekit import column_kinds as kinds
 from workbench.lancekit.capability_tables import topic_layer_columns
 from workbench.lancekit.descriptor import Declared, FtsBinding, VectorBinding
 from workbench.lancekit.document_fields import document_only_fields
@@ -21,21 +22,22 @@ _ALIGNMENTS_CAPABILITY = "alignments"
 
 
 def hit_columns(declared: Declared, row_info: TableInfo) -> list[str]:
-    """The columns a hit is read with: its key, its time bounds and duration, and the declared body, title and metadata.
+    """The columns a hit is read with: its key, its time bounds and duration, and the declared body, caption, title and
+    metadata.
 
-    Only columns the table holds are named, so a declared one it lacks does not fail the read.
+    Only columns the table holds are named, so a declared one it lacks does not fail the read, and none of plain bytes,
+    which a list of hits shows as nothing: read, each hit would carry its whole picture.
     """
     display = declared.display
-    wanted: list[str] = list(declared.identity.key_fields)
+    wanted = declared.identity.item_fields
     if declared.time is not None:
         wanted += [declared.time.start, declared.time.end]
     wanted.append(DURATION_COLUMN)
-    if display.body:
-        wanted.append(display.body)
+    wanted += [column for column in (display.body, display.caption) if column]
     wanted += display.title
     wanted += [m.field for m in display.metadata]
 
-    live = {c.name for c in row_info.columns}
+    live = {c.name for c in row_info.columns if not kinds.PICTURE.holds(c)}
     out: list[str] = []
     for name in wanted:
         if name in live and name not in out:
@@ -53,6 +55,7 @@ class SearchTarget(BaseModel):
     #: The search's declared name, as ``?table=`` takes it; ``row_table_name`` is the Lance table's.
     table_name: str
     row_table_name: str
+    #: The key's fields, the document's first where it is one of them (`attach_captions` narrows its read by the first).
     key_fields: list[str]
     payload_columns: list[str]
     filterable: list[str]
@@ -135,7 +138,7 @@ def resolve_target(handle: DatasetHandle, table: str | None = None) -> SearchTar
         dataset_id=handle.descriptor.id,
         table_name=search.name,
         row_table_name=search.row_table,
-        key_fields=list(declared.identity.key_fields),
+        key_fields=[field for field in declared.identity.item_fields if field in declared.identity.key_fields],
         payload_columns=hit_columns(declared, row_info),
         filterable=list(search.filterable),
         topic_columns=topic_layer_columns([c.name for c in row_info.columns]),

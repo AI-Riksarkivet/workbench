@@ -29,6 +29,7 @@ from search.services.rerank import rerank_by_text
 from search.services.spec import SearchMode, SearchSpec
 from search.services.target import SearchTarget, resolve_target
 from workbench.exceptions import ServiceUnavailableError, ValidationError
+from workbench.lancekit.blobs import blobs_sized
 from workbench.lancekit.nearest import VECTOR_MAX_NPROBES, VECTOR_NPROBES, VECTOR_REFINE_FACTOR, vector_search
 from workbench.lancekit.read_summary import columns_read, scan, unmeasured
 
@@ -369,6 +370,7 @@ def run_search(
     """
     target = resolve_target(handle, spec.table)
     where = build_where_clause(
+        schema=target.row_ds.schema,
         filters=filters or {},
         filterable=target.filterable,
         topic_columns=target.topic_columns,
@@ -393,4 +395,5 @@ def run_search(
                     image_vec=image_vec,
                 )
             )
-    return postprocess_hits(hits, target)
+    # What lancedb answered passed no scan of ours, which would have sized its blobs.
+    return postprocess_hits(blobs_sized(hits), target)

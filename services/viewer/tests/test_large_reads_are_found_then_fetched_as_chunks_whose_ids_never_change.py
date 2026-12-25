@@ -1,7 +1,7 @@
 """Large reads are found, then fetched, as chunks whose ids never change (`docs/design/data-path.md` §8).
 
-The atlas's points (`GET /api/atlas/points`, then `/points/{chunk}`) and a recording's rows (`GET /api/doc-chunks/{doc}`,
-then `/doc-chunks/{doc}/{chunk}`) are a manifest, one Arrow row per chunk, and the chunks it lists, each a run of one Lance
+The atlas's points (`GET /api/atlas/points`, then `/points/{chunk}`) and a recording's rows (`GET /api/doc-chunks`,
+then `/doc-chunks/{chunk}`) are a manifest, one Arrow row per chunk, and the chunks it lists, each a run of one Lance
 fragment's rows read as one column group. Driven over HTTP against real pylance tables:
 
 - a small table is one chunk, and the chunks hold exactly the table's rows; each chunk carries the box its points lie
@@ -14,17 +14,22 @@ fragment's rows read as one column group. Driven over HTTP against real pylance 
   its manifest read, and revalidated by its tag, with its data files gone; where x and y keep zone maps, a chunk's box is
   theirs over the physical rows it was read from (a deleted row's included), and a fragment appended after them has
   none; a chunk is sent for the browser to keep;
+- the ids change with what the code puts in a chunk, since a browser keeps one for a year;
 - a chunk id grants nothing: a caller the catalog refuses is refused whatever id it names. Driven against a REST catalog
   on a real socket that answers per bearer (``tests.vending_catalog``).
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
+import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 from urllib.parse import urlparse
 
 import lance
+import numpy as np
 import pyarrow as pa
 import pytest
 from fastapi import FastAPI
@@ -92,10 +97,10 @@ def test_the_atlas_and_a_recording_are_read_by_manifest_then_chunks_and_a_small_
     with TestClient(_app(tmp_path)) as client:
         status = client.get("/api/atlas/status", params=_DATASET).json()
         small, small_chunks = read_by_chunks(client, "/api/atlas/points", _DATASET)
-        recording, recording_chunks = read_by_chunks(client, "/api/doc-chunks/a", _DATASET)
+        recording, recording_chunks = read_by_chunks(client, "/api/doc-chunks", {**_DATASET, "key": "a"})
         monkeypatch.setattr(find_fetch, "CHUNK_ROWS", 2)
         split, split_chunks = read_by_chunks(client, "/api/atlas/points", _DATASET)
-        parts, parts_chunks = read_by_chunks(client, "/api/doc-chunks/a", _DATASET)
+        parts, parts_chunks = read_by_chunks(client, "/api/doc-chunks", {**_DATASET, "key": "a"})
         monkeypatch.setattr(atlas, "SAMPLE_POINTS", 2)
         planned = meta(read_table(client.get("/api/atlas/points", params=_DATASET)), "version")
         lance.dataset(location).delete("chunk_id = 1")
@@ -138,6 +143,80 @@ def test_the_atlas_and_a_recording_are_read_by_manifest_then_chunks_and_a_small_
     assert [r["chunk_id"] for r in chunk_rows(split_chunks)] == [0, 1, 2, 3, 4]
     assert [(r["start"], r["end"], r["t_start"], r["t_end"]) for r in parts.to_pylist()] == [(0, 2, 0.0, 1.5), (2, 3, 2.0, 2.5)]
     assert [r["text"] for r in chunk_rows(parts_chunks)] == ["part 0", "part 1", "part 2"]
+
+
+def test_a_point_has_both_its_places_a_group_or_none_and_its_key_as_wide_as_its_table_holds_it(tmp_path: Path) -> None:
+    """The columns a person names hold what they hold: a row with half a place, one of no group, a name with a space."""
+    rows = {
+        "doc_id": ["a", "a", "a", "a"],
+        "chunk_id": pa.array([2**40, 1, 2, 3], pa.int64()),
+        "how far": [0.5, None, 1.5, 2.5],
+        "north": [1, 2, None, 4],
+        "theme": [None, 0, 1, 1],
+    }
+    space = {"name": "map", "table": "chunks", "x": "how far", "y": "north", "cluster": "theme"}
+    descriptor = {"identity": {"key_fields": ["doc_id", "chunk_id"]}, "search": {"row_table": "chunks"}, "atlas": [space]}
+    for corpus, themes in (("corpus", rows["theme"]), ("wide", [2**40, 0, 1, 1])):
+        write_table(tmp_path, ["wh", corpus, "chunks"], pa.table({**rows, "theme": themes}), descriptor=descriptor)
+
+    with TestClient(_app(tmp_path)) as client:
+        status = client.get("/api/atlas/status", params=_DATASET).json()
+        _, chunks = read_by_chunks(client, "/api/atlas/points", _DATASET)
+        _, refused = read_by_chunks(client, "/api/atlas/points", {"dataset": "lake~wh$wide"})
+
+    assert status["spaces"] == {"map": True}
+    assert [(r["chunk_id"], r["x"], r["y"], r["cluster"]) for r in chunk_rows(chunks)] == [(2**40, 0.5, 1.0, -1), (3, 2.5, 4.0, 1)]
+    assert [(r.status_code, r.json()["detail"]) for r in refused] == [
+        (400, "'theme' holds a number too large to be a group: the largest an atlas colours by is 2,147,483,647")
+    ]
+
+
+def test_a_point_is_coloured_by_a_uuid_as_it_is_written(tmp_path: Path) -> None:
+    batches = [uuid.UUID(int=1), None, uuid.UUID(int=2)]
+    rows = _rows(["a", "a", "b"]).append_column("batch", pa.ExtensionArray.from_storage(pa.uuid(), pa.array([b and b.bytes for b in batches], pa.binary(16))))
+    space = {"name": "text", "x": "x", "y": "y", "cluster": "cluster", "table": "chunks", "channels": [{"name": "batch", "column": "batch"}]}
+    write_table(tmp_path, ["wh", "corpus", "chunks"], rows, descriptor={**_DESCRIPTOR, "atlas": [space]})
+
+    with TestClient(_app(tmp_path)) as client:
+        _, chunks = read_by_chunks(client, "/api/atlas/points", _DATASET)
+
+    assert [chunk.status_code for chunk in chunks] == [200]
+    assert sorted(row["batch"] for row in chunk_rows(chunks)) == ["", str(batches[0]), str(batches[2])]
+
+
+@pytest.mark.parametrize(
+    ("places", "sent"),
+    [
+        # A projection's, which half floats, half the bytes, hold.
+        (pa.array([-3.21, 4.004, 11.07], pa.float64()), pa.float16()),
+        # Metres of a national grid, past a half float's 65,504; and degrees within one town, which it does not tell apart.
+        (pa.array([674_000.5, 674_100.25, 673_900.75], pa.float64()), pa.float32()),
+        (pa.array([59.3293, 59.3601, 59.3012], pa.float64()), pa.float32()),
+        (pa.array([1_099_511, 7, 2_199_023], pa.int64()), pa.float32()),
+        # Days since 1970, whose zone map says its bounds as dates.
+        (pa.array([20_000, 20_001, 20_002], pa.int32()).cast(pa.date32()), pa.float32()),
+    ],
+    ids=["projection", "metres", "degrees", "whole", "days"],
+)
+def test_a_point_is_drawn_where_its_columns_place_it_and_in_its_chunks_box(tmp_path: Path, places: pa.Array, sent: pa.DataType) -> None:
+    rows = _rows(["a", "a", "b"]).set_column(7, "x", places)
+    ds = write_table(tmp_path, ["wh", "corpus", "chunks"], rows, descriptor=_DESCRIPTOR)
+    for column in ("x", "y"):
+        ds.create_scalar_index(column, IndexConfig(index_type="zonemap", parameters={}))
+
+    with TestClient(_app(tmp_path)) as client:
+        manifest, [chunk] = read_by_chunks(client, "/api/atlas/points", _DATASET)
+
+    points = read_table(chunk)
+    drawn = np.asarray(points["x"].to_numpy(), dtype=np.float64)
+    table = np.asarray(places.cast(pa.int32()) if pa.types.is_date32(places.type) else places, dtype=np.float64)
+    assert points.schema.field("x").type == sent
+    # Within a pixel of a map 2,048 of them wide.
+    assert np.abs(drawn - table).max() <= (table.max() - table.min()) / 2048
+    [listed] = manifest.to_pylist()
+    box = (listed["min_x"], listed["max_x"]) if listed["min_x"] is not None else (meta(points, "min_x"), meta(points, "max_x"))
+    assert box[0] <= drawn.min()
+    assert box[1] >= drawn.max()
 
 
 def test_an_append_changes_no_chunk_id_and_a_delete_or_a_swap_renews_the_chunks_it_touched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -220,6 +299,42 @@ def test_the_manifest_reads_no_row_first_or_revalidated_and_a_chunk_is_sent_to_b
         (0, 2, 0.0, -0.5, 1.0, 0.0),
         (1, 2, None, None, None, None),
     ]
+
+
+def test_the_ids_change_with_what_the_code_puts_in_a_chunk(tmp_path: Path) -> None:
+    """Red where a chunk of these rows holds anything else than it did: set `find_fetch.CHUNK_REVISION` to the digest
+    named, or a browser goes on drawing the chunks it kept."""
+    rows = {
+        "doc_id": ["a", "a", "b", "a"],
+        "letter": ["x", "y", "x", "z"],
+        "line": pa.array([2**40, 1, 2, 3], pa.int64()),
+        "start": [1.5, 0.5, 0.0, None],
+        "end": [2.0, 1.0, 1.0, 2.5],
+        "text": ["salt", "järn", "wood", None],
+        "title": ["scans/a.tif", None, None, "scans/z.tif"],
+        "words": ['[[1.5, "salt"]]', None, None, "[]"],
+        "lang": ["sv", None, "en", "sv"],
+        "x": [0.12345, 1.004, 2.5, None],
+        "y": [6_580_000.25, 6_580_100.5, 6_580_050.0, 6_580_025.75],
+        "theme": pa.array([3, None, 1, 0], pa.int32()),
+    }
+    descriptor = {
+        **_DESCRIPTOR,
+        "identity": {"key_fields": ["doc_id", "letter", "line"]},
+        "atlas": [{"name": "map", "x": "x", "y": "y", "cluster": "theme", "table": "chunks", "channels": [{"name": "lang", "column": "lang"}]}],
+        "capabilities": {"alignments": "chunks.words"},
+    }
+    write_table(tmp_path, ["wh", "corpus", "chunks"], pa.table(rows), descriptor=descriptor)
+    with TestClient(_app(tmp_path)) as client:
+        chunks = [
+            chunk
+            for door, of in (("atlas/points", {}), ("doc-chunks", {"key": "a"}))
+            for chunk in read_by_chunks(client, f"/api/{door}", {**_DATASET, **of})[1]
+        ]
+
+    held = [[[(f.name, str(f.type)) for f in t.schema], sorted((t.schema.metadata or {}).items()), t.to_pylist()] for t in map(read_table, chunks)]
+    assert [len(values) for *_, values in held] == [3, 2, 1]
+    assert hashlib.sha256(json.dumps(held, default=str).encode()).hexdigest()[:12] == find_fetch.CHUNK_REVISION
 
 
 def test_a_chunk_id_grants_nothing_to_a_caller_the_catalog_refuses(tmp_path: Path) -> None:

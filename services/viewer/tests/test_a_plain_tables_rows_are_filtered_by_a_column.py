@@ -11,8 +11,10 @@ import datetime as dt
 import decimal
 import json
 import threading
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Literal
 
 import lance
 import pyarrow as pa
@@ -48,6 +50,14 @@ def _survey() -> pa.Table:
             "place": pa.FixedSizeListArray.from_arrays(pa.array([1, 0, 0.9, 0.1, 0, 1, 0, 0], pa.float32()), 2, mask=pa.array([False, False, False, True])),
             "tags": pa.array([["a"], [], ["b"], None], pa.list_(pa.utf8())),
             "scan": lance.blob_array([b"one", b"two", b"three", None]),
+            "exact": pa.array([decimal.Decimal("1.10"), decimal.Decimal("-2.25"), decimal.Decimal(10) ** 45, None], pa.decimal256(50, 2)),
+            "hundreds": pa.array([decimal.Decimal(1200), decimal.Decimal(-300), decimal.Decimal(0), None], pa.decimal128(10, -2)),
+            "level": pa.array([10, 20, 10, None], pa.int64()).dictionary_encode(),
+            "run": pa.array([uuid.UUID(int=1).bytes, uuid.UUID(int=2).bytes, uuid.UUID(int=3).bytes, None], pa.uuid()),
+            "kept": pa.ExtensionArray.from_storage(pa.bool8(), pa.array([1, 0, 1, None], pa.int8())),
+            "extra": pa.array(['{"by": "Ada"}', '{"by": "Ida"}', "null", None], pa.json_()),
+            "ages": pa.array([[3, 4], [], [5], None], pa.list_(pa.int16())),
+            "took": pa.array([1_500_000, -1, 90_000_000, None], pa.duration("us")),
         },
     )
 
@@ -93,6 +103,23 @@ def _filters(*asked: tuple[str, ...]) -> list[str]:
         pytest.param(("at", "lte", "05:00"), [0, 1], id="time-of-day-to"),
         pytest.param(("place", "is_null"), [3], id="vector-is-null"),
         pytest.param(("scan", "not_null"), [0, 1, 2], id="blob-is-not-null"),
+        pytest.param(("exact", "eq", "1.1"), [0], id="decimal-of-256-bits-is"),
+        pytest.param(("exact", "gt", "9999999999999999999999999999999999999999"), [2], id="decimal-of-256-bits-above-what-128-hold"),
+        pytest.param(("exact", "ne", "-2.25"), [0, 2, 3], id="decimal-of-256-bits-is-not"),
+        pytest.param(("hundreds", "eq", "1200"), [0], id="decimal-of-hundreds-is"),
+        pytest.param(("hundreds", "lte", "0"), [1, 2], id="decimal-of-hundreds-to"),
+        pytest.param(("level", "eq", "10"), [0, 2], id="a-dictionary-of-numbers-is"),
+        pytest.param(("level", "gt", "10"), [1], id="a-dictionary-of-numbers-above"),
+        pytest.param(("run", "eq", "00000000-0000-0000-0000-000000000002"), [1], id="uuid-is"),
+        pytest.param(("run", "ne", "00000000-0000-0000-0000-000000000002"), [0, 2, 3], id="uuid-is-not"),
+        pytest.param(("kept", "is_true"), [0, 2], id="boolean-in-a-byte-true"),
+        pytest.param(("kept", "is_false"), [1], id="boolean-in-a-byte-false"),
+        pytest.param(("extra", "contains", "Ada"), [0], id="json-contains"),
+        pytest.param(("extra", "is_null"), [3], id="json-is-null-where-there-is-none-and-not-where-it-says-null"),
+        pytest.param(("tags", "contains", "a"), [0], id="a-list-of-texts-holds"),
+        pytest.param(("ages", "contains", "5"), [2], id="a-list-of-numbers-holds"),
+        pytest.param(("took", "eq", "1.5"), [0], id="duration-is-its-seconds"),
+        pytest.param(("took", "lt", "0"), [1], id="duration-under"),
     ],
 )
 def test_a_filter_admits_the_rows_whose_value_meets_it(client: TestClient, asked: tuple[str, ...], keys: list[int]) -> None:
@@ -106,13 +133,31 @@ def test_a_filter_admits_the_rows_whose_value_meets_it(client: TestClient, asked
     ("asked", "detail"),
     [
         pytest.param(("gone", "eq", "1"), "the table has no column 'gone' to filter by", id="no-such-column"),
-        pytest.param(("count", "eq", "300"), "column 'count' holds uint8 values, and '300' is not one", id="past-the-type"),
-        pytest.param(("price", "eq", "1.105"), "column 'price' holds decimal128(10, 2) values, and '1.105' is not one", id="finer-than-the-type"),
-        pytest.param(("reading", "gt", "nan"), "column 'reading' holds float values, and 'nan' is not one", id="not-a-number"),
-        pytest.param(("day", "gt", "May"), "column 'day' holds date32[day] values, and 'May' is not one", id="not-a-date"),
-        pytest.param(("at", "gt", "25:00"), "column 'at' holds time64[us] values, and '25:00' is not one", id="not-a-time"),
+        pytest.param(("count", "eq", "300"), "column 'count' holds whole numbers from 0 to 255, and '300' is not one", id="past-the-type"),
+        pytest.param(
+            ("price", "eq", "1.105"),
+            "column 'price' holds numbers of at most 10 digits, 2 of them after the point, and '1.105' is not one",
+            id="finer-than-the-type",
+        ),
+        pytest.param(("reading", "gt", "nan"), "column 'reading' holds numbers, and 'nan' is not one", id="not-a-number"),
+        pytest.param(("reading", "gt", "1e39"), "column 'reading' holds numbers up to 3.40282e+38, and '1e39' is not one", id="past-a-float"),
+        pytest.param(
+            ("seen", "gt", "noon"), "column 'seen' holds moments such as 2024-01-31T14:25:30, to the microsecond, and 'noon' is not one", id="not-a-moment"
+        ),
+        pytest.param(("day", "gt", "May"), "column 'day' holds dates such as 2024-01-31, and 'May' is not one", id="not-a-date"),
+        pytest.param(("at", "gt", "25:00"), "column 'at' holds times of day such as 14:25:30, to the microsecond, and '25:00' is not one", id="not-a-time"),
         pytest.param(("count", "contains", "3"), "the filter 'contains' does not apply to", id="an-operator-of-another-kind"),
-        pytest.param(("tags", "is_null"), "no filter reads it", id="a-list"),
+        pytest.param(("tags", "is_null"), "does not apply to: it takes contains", id="a-list-is-null"),
+        pytest.param(("ages", "contains", "x"), "column 'ages' holds whole numbers, and 'x' is not one", id="not-an-item-of-the-list"),
+        pytest.param(
+            ("exact", "eq", "1.105"),
+            "column 'exact' holds numbers of at most 50 digits, 2 of them after the point, and '1.105' is not one",
+            id="finer-than-256-bits-hold",
+        ),
+        pytest.param(("hundreds", "eq", "1250"), "column 'hundreds' holds multiples of 100, and '1250' is not one", id="finer-than-hundreds"),
+        pytest.param(("run", "eq", "salt"), "column 'run' holds UUIDs, and 'salt' is not one", id="not-a-uuid"),
+        pytest.param(("took", "eq", "0.0000001"), "column 'took' holds seconds, to the microsecond, and '0.0000001' is not one", id="finer-than-a-duration"),
+        pytest.param(("extra", "eq", "null"), "the filter 'eq' does not apply to: it takes contains", id="json-is"),
         pytest.param(("count", "gt"), "the filter 'gt' on column 'count' needs a value", id="no-value"),
         pytest.param(("count", "like", "3"), "a filter could not be read: op: Input should be 'eq'", id="no-such-operator"),
         pytest.param(("count", "is_null", "3"), "the filter 'is_null' on column 'count' takes no value", id="a-value-too-many"),
@@ -142,8 +187,16 @@ def test_each_column_says_which_filters_it_takes(client: TestClient) -> None:
         "seen": ordered,
         "at": ordered,
         "place": nulls,
-        "tags": [],
+        "tags": ["contains"],
         "scan": nulls,
+        "exact": ordered,
+        "hundreds": ordered,
+        "level": ordered,
+        "run": ["eq", "ne", *nulls],
+        "kept": ["is_true", "is_false", *nulls],
+        "extra": ["contains", *nulls],
+        "ages": ["contains"],
+        "took": ordered,
     }
 
 
@@ -182,26 +235,40 @@ def test_a_filter_too_wide_to_count_stops_at_its_page_and_says_that_more_rows_fo
 @pytest.mark.parametrize(
     ("bound", "detail"),
     [
-        pytest.param("FILTER_READ_BYTES", "filtering reads 'note' whole, {figure:,} bytes on disk, past the 1-byte bound a filter may read", id="read"),
-        pytest.param("FILTER_HELD_BYTES", "bytes of 'note' at once, past the 1-byte bound a filter may hold", id="held"),
+        pytest.param("FILTER_READ_BYTES", "filtering reads {column!r} whole, {figure:,} bytes on disk, past the 1-byte bound a filter may read", id="read"),
+        pytest.param("FILTER_HELD_BYTES", "bytes of {column!r} at once, past the 1-byte bound a filter may hold", id="held"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("asked", "index", "keys"),
+    [
+        pytest.param(("note", "eq", "salt and grain"), "BTREE", [2], id="text"),
+        # A list's bytes on disk are its items', which Lance counts under a field of their own.
+        pytest.param(("tags", "contains", "a"), "LABEL_LIST", [0], id="list"),
     ],
 )
 def test_a_filter_past_a_bound_is_refused_naming_it_unless_an_index_answers_it(
-    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bound: str, detail: str
+    client: TestClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    asked: tuple[str, ...],
+    index: Literal["BTREE", "LABEL_LIST"],
+    keys: list[int],
+    bound: str,
+    detail: str,
 ) -> None:
     ds = lance.dataset(str(tmp_path / "survey.lance"))
     monkeypatch.setattr(plain_rows, bound, 1)
-    asked = {"filter": _filters(("note", "eq", "salt and grain"))}
 
-    refused = client.get(ROWS, params=asked)
-    ds.create_scalar_index("note", "BTREE")
-    answered = client.get(ROWS, params=asked)
+    refused = client.get(ROWS, params={"filter": _filters(asked)})
+    ds.create_scalar_index(asked[0], index)
+    answered = client.get(ROWS, params={"filter": _filters(asked)})
     substring = client.get(ROWS, params={"filter": _filters(("note", "contains", "salt"))})
 
-    figure = plain_rows.bytes_on_disk(ds)[1]
-    assert refused.status_code == 400
-    assert detail.format(figure=figure) in refused.json()["detail"]
-    assert read_table(answered).column("key").to_pylist() == [2]
+    figure = plain_rows.bytes_on_disk(ds)[asked[0]]
+    assert (refused.status_code, figure > 1) == (400, True)
+    assert detail.format(column=asked[0], figure=figure) in refused.json()["detail"]
+    assert read_table(answered).column("key").to_pylist() == keys
     assert substring.status_code == 400
 
 

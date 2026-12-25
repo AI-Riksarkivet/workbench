@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Final
 
-from workbench.lancekit.capability_tables import ValueKind
+from workbench.lancekit.column_kinds import KEY, NUMBER, TEXT, WHOLE, Kind
 from workbench.lancekit.descriptor import Declared, GraphBinding, GraphNodes, GraphPassage, GraphRelationships
 from workbench.lancekit.introspect import TableInfo
 
@@ -35,11 +35,11 @@ _CLIP_TITLE: Final = "clip_title_column"
 _CLIP_TITLE_ANSWER: Final = "graph.clip_title"
 
 #: The columns each of the four tables is written with, and what each holds.
-SHAPES: Final[dict[str, dict[str, ValueKind]]] = {
-    ENTITIES: {"entity_id": "text", "name": "text", "entity_type": "text", "mention_count": "integer"},
-    CHUNKS: {"chunk_id": "text", "doc_id": "key", "start_s": "number", "end_s": "number", "text": "text"},
-    MENTIONS: {"source_entity_id": "text", "target_chunk_id": "text"},
-    RELATIONSHIPS: {"source_entity_id": "text", "target_entity_id": "text", "description": "text"},
+SHAPES: Final[dict[str, dict[str, Kind]]] = {
+    ENTITIES: {"entity_id": TEXT, "name": TEXT, "entity_type": TEXT, "mention_count": WHOLE},
+    CHUNKS: {"chunk_id": TEXT, "doc_id": KEY, "start_s": NUMBER, "end_s": NUMBER, "text": TEXT},
+    MENTIONS: {"source_entity_id": TEXT, "target_chunk_id": TEXT},
+    RELATIONSHIPS: {"source_entity_id": TEXT, "target_entity_id": TEXT, "description": TEXT},
 }
 
 

@@ -129,7 +129,6 @@ def test_a_version_gone_is_said_though_the_catalog_was_away_as_the_searchs_table
 DOORS = [
     pytest.param("GET", "/api/search", {"q": "zebrafinch", "mode": "fts"}, None, id="GET /api/search"),
     pytest.param("POST", "/api/search", {}, {"q": "zebrafinch", "mode": "fts"}, id="POST /api/search"),
-    pytest.param("GET", "/api/search/similar", {"key": "x"}, None, id="GET /api/search/similar"),
 ]
 
 

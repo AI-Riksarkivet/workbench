@@ -45,7 +45,7 @@ from annotator.api.v1.endpoints.tasks import TaskId, caller_facts, reads_work
 from annotator.api.v1.responses import DropReceipt, JudgeState, SamplingState, SendReceipt, SimilarTo, TaskListing
 from annotator.audit_actions import AnnotatorAuditAction
 from annotator.core.config import get_annotator_settings
-from annotator.corpus import InputTable, input_tables, item_dataset, not_annotatable, resolve, unheld_versions
+from annotator.corpus import InputTable, input_tables, item_dataset, not_annotatable, unheld_versions
 from annotator.item_time import TIMED_KINDS, UndeclaredTimeBase, doc_of, held_to, read_time_bases
 from annotator.judgement import NO_JUDGE
 from annotator.model_endpoint.client import NO_ENDPOINT, ModelEndpoint
@@ -61,7 +61,7 @@ from annotator.projects.masks import check_mask_fields
 from annotator.projects.models import AnnotationProject, Chosen, ItemSource, MediaRef, SamplingStrategy, SentSource, Shape, ShapeType, Task, TaskState, new_id
 from annotator.projects.ontology import ShapeLike, membership_violation
 from annotator.sampling import SAMPLING_OFF, SCORED, NoSuchProposal, why_unavailable
-from annotator.similar import NothingToCompare, neighbours
+from annotator.similar import neighbours
 from annotator.state.store import AnnotatorStore
 from annotator.state.task_query import (
     MAX_FILTER,
@@ -83,6 +83,7 @@ from workbench.exceptions import ConflictError, ForbiddenError, NotFoundError, S
 from workbench.governed.audit import AuditOutcome, audit
 from workbench.governed.fga import Grant
 from workbench.governed.token_exchange import LakehouseCaller
+from workbench.lancekit.nearest import NothingToCompare
 from workbench.media.deps import StateDep
 from workbench.media.source_gate import require_read
 from workbench.media.state import AppState
@@ -225,8 +226,8 @@ async def _known_time_bases(store: AnnotatorStore, state: AppState, project_id: 
         by_dataset.setdefault(item_dataset(task.source.where, state.settings.default_dataset) or "", []).append(task)
     missing: list[str] = []
     for dataset, tasks in by_dataset.items():
-        corpus = await run_in_threadpool(resolve, state, dataset or None, caller)
-        bases = await run_in_threadpool(read_time_bases, corpus, [doc for task in tasks if (doc := doc_of(task.source.keys)) is not None])
+        docs = {doc for task in tasks if (doc := doc_of(task.source.keys)) is not None}
+        bases = await run_in_threadpool(read_time_bases, state, dataset or None, caller, docs)
         for task in tasks:
             base = bases.get(doc_of(task.source.keys) or "")
             if base is None:
@@ -434,7 +435,7 @@ def _item_time_bases(state: AppState, payload: SendItemsRequest, caller: Lakehou
         dataset = item_dataset(item.source.where, state.settings.default_dataset)
         if item.media.kind in TIMED_KINDS and doc is not None and dataset is not None:
             wanted.setdefault(dataset, set()).add(doc)
-    read = {dataset: read_time_bases(resolve(state, dataset, caller), docs) for dataset, docs in wanted.items()}
+    read = {dataset: read_time_bases(state, dataset, caller, docs) for dataset, docs in wanted.items()}
     bases: list[TimeBase | None] = []
     for index, item in enumerate(payload.items):
         doc, dataset = doc_of(item.source.keys), item_dataset(item.source.where, state.settings.default_dataset)

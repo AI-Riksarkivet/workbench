@@ -8,12 +8,14 @@ on the documents table.
 """
 
 import logging
+import re
 
 import httpx
 import pyarrow as pa
 from fastapi import APIRouter, Response
 from starlette.concurrency import run_in_threadpool
 
+from viewer.api.dependencies import DocKeyParam
 from viewer.api.security import READS_DATASET, CallerDep, CheckerDep, OptionalCallerDep
 from viewer.api.v1.endpoints.chunks import alignments_binding
 from viewer.api.v1.pagination import PaginationDep, page_of, rows_asked
@@ -23,20 +25,21 @@ from workbench.exceptions import NotFoundError
 from workbench.governed.deps import ANONYMOUS_SUBJECT
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.answers import IfNoneMatch, answer_bytes, keyed_reads
+from workbench.lancekit.column_kinds import FLOAT_TYPES, WHOLE_TYPES
 from workbench.lancekit.introspect import ColumnInfo
-from workbench.lancekit.keys import validate_doc_key
-from workbench.lancekit.predicate import eq
+from workbench.lancekit.keys import key_is, validate_doc_key
 from workbench.lancekit.read_at import AtParam
 from workbench.lancekit.read_summary import asked, scan
 from workbench.lancekit.registry import DatasetHandle
 from workbench.media.deps import DatasetParam, StateDep
+from workbench.media.read_route import ReadRoute
 from workbench.media.source_gate import admit
 from workbench.media.state import AppState, dataset_handle
 
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api", tags=["system"])
+router = APIRouter(prefix="/api", tags=["system"], route_class=ReadRoute)
 
 #: A doc-level duration column, when the corpus has one (seconds). A reserved
 #: contract name for the gallery projection, not a corpus binding.
@@ -121,10 +124,8 @@ def _health(caller: LakehouseCaller, state: AppState, dataset: str | None) -> He
     )
 
 
-_NUMBERS = ("int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "halffloat", "float", "double")
-
 #: The Arrow types that a filter compares, by their name without its parameters. A duration is not one of them.
-_KINDS = dict.fromkeys(_NUMBERS, ColumnKind.number) | {
+_KINDS = dict.fromkeys((*WHOLE_TYPES, *FLOAT_TYPES, "decimal128", "decimal256"), ColumnKind.number) | {
     "bool": ColumnKind.boolean,
     "date32": ColumnKind.date,
     "date64": ColumnKind.date,
@@ -140,7 +141,7 @@ def _column_kind(column: ColumnInfo) -> ColumnKind | None:
     Text is the column's own reading of its type: a dictionary of names is text, which a filter's equality reads as its
     names.
     """
-    return ColumnKind.text if column.text else _KINDS.get(column.arrow_type.partition("[")[0])
+    return ColumnKind.text if column.text else _KINDS.get(re.split(r"[\[(]", column.arrow_type, maxsplit=1)[0])
 
 
 def _filterable(column: ColumnInfo, exclude: set[str]) -> ColumnKind | None:
@@ -214,22 +215,24 @@ def documents(
     return answer_bytes(state.answers, key, if_none_match, build)
 
 
-@router.get("/documents/{doc_id}", dependencies=[READS_DATASET])
-def document(caller: CallerDep, doc_id: str, state: StateDep, dataset: DatasetParam = None, at: AtParam = None, if_none_match: IfNoneMatch = None) -> Response:
+@router.get("/document", dependencies=[READS_DATASET])
+def document(
+    caller: CallerDep, doc: DocKeyParam, state: StateDep, dataset: DatasetParam = None, at: AtParam = None, if_none_match: IfNoneMatch = None
+) -> Response:
     """One document's display fields, as the gallery lists them: what names an item opened from a link, which carries its
     key alone. One Arrow IPC stream of one row, tagged by the document table read; 404 when the dataset declares no
     document or holds none by that key."""
     handle = dataset_handle(state, dataset, caller, at=at)
-    doc_id = validate_doc_key(handle.declared, doc_id)
+    doc = validate_doc_key(handle.declared, doc)
     shown = _document_columns(handle)
     if shown is None:
         raise NotFoundError("the dataset declares no document")
     table, columns = shown
-    asked(f"the document {doc_id}")
-    opened, key = keyed_reads(handle, [table], "document", doc_id)
+    asked(f"the document {doc}")
+    opened, key = keyed_reads(handle, [table], "document", doc)
 
     def build() -> bytes:
-        found = scan(opened[table], columns=columns, filter=eq(handle.declared.identity.doc_key, doc_id), limit=1)
+        found = scan(opened[table], columns=columns, filter=key_is(opened[table].schema, handle.declared.identity.doc_key, doc), limit=1)
         if found.num_rows == 0:
             raise NotFoundError("no document by that key")
         return arrow_body(found)

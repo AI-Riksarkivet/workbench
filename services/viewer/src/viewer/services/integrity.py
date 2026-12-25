@@ -232,7 +232,7 @@ def key_hashes(*columns: pa.Array) -> Hashes:
 def _spread(ds: lance.LanceDataset, columns: list[str]) -> tuple[int, int]:
     """The rows of ``ds``, and that one block of them in how many is read, for the bounds a check is held to."""
     rows, on_disk = ds.count_rows(), bytes_on_disk(ds)
-    read = sum(on_disk.get(field.id(), 0) for name in columns if (field := ds.lance_schema.field(name)) is not None)
+    read = sum(on_disk.get(name, 0) for name in columns)
     return rows, max(1, -(-rows // CHECK_ROWS), -(-read // FILTER_READ_BYTES))
 
 

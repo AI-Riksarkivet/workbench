@@ -68,7 +68,7 @@ def client(tmp_path: Path, secret_store: WorkbenchStore, cluster: ServiceAccount
 
 
 def test_a_quiet_and_a_loud_tone_stand_apart_on_the_decibel_scale_and_silence_is_its_floor(client: httpx.Client) -> None:
-    answered = read_table(client.get("/api/datasets/lake~wh$sound/documents/tones/peaks"))
+    answered = read_table(client.get("/api/datasets/lake~wh$sound/documents/peaks?key=tones"))
     [answer] = answered.to_pylist()
 
     # A bucket is three bytes: its negative peak, its positive peak and its RMS.
@@ -85,7 +85,7 @@ def test_a_quiet_and_a_loud_tone_stand_apart_on_the_decibel_scale_and_silence_is
 
 
 def test_a_tone_in_one_channel_of_a_surround_recording_is_answered_at_that_channels_level(client: httpx.Client) -> None:
-    [answer] = read_table(client.get("/api/datasets/lake~wh$sound/documents/surround/peaks")).to_pylist()
+    [answer] = read_table(client.get("/api/datasets/lake~wh$sound/documents/peaks?key=surround")).to_pylist()
 
     # A mean over the six channels would put the RMS 7.8 dB lower, at 184.
     packed = answer["levels"]

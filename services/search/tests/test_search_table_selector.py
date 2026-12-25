@@ -21,7 +21,7 @@ from workbench.exceptions import ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.answers import AnswerKey
 from workbench.lancekit.descriptor import DatasetDescriptor
-from workbench.lancekit.registry import DatasetHandle, DatasetRegistry
+from workbench.lancekit.registry import DatasetHandle, DatasetRegistry, DescribedAnewError
 
 
 COMMITTED = datetime(2026, 12, 5, tzinfo=UTC)
@@ -143,7 +143,7 @@ def test_a_search_fails_where_a_table_it_reads_does_not_open(table: str, tmp_pat
     for manifest in (folder / "_versions").iterdir():
         manifest.write_bytes(b"<html>502 Bad Gateway</html>")
 
-    with pytest.raises(RuntimeError, match="corrupt file"):
+    with pytest.raises(DescribedAnewError):
         resolve_target(handle, "lines")
 
 

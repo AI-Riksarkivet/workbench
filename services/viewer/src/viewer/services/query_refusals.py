@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import difflib
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from itertools import pairwise
 from typing import Final
 
@@ -369,7 +369,7 @@ _UNKNOWN: Final = re.compile(rf"(?:table '([^']+)' not found|No field named {_NA
 _NO_COUNT: Final = re.compile(r"Expected (LIMIT|OFFSET) to be an integer or null")
 
 
-def _sql_refusal(text: str, message: str) -> QueryRefused:
+def _sql_refusal(text: str, message: str, unreadable: Mapping[str, str]) -> QueryRefused:
     said = engines_words(message).replace("datafusion.public.", "").replace("datafusion.", "")
     if (parser := _PARSER.match(said)) is not None:
         said = parser[1].replace('\\"', '"')
@@ -380,7 +380,10 @@ def _sql_refusal(text: str, message: str) -> QueryRefused:
         at = place(text, start, len(token[0]) if token is not None else 1)
         said = _PARSER_PLACE.sub("", said)
     elif (unknown := _UNKNOWN.search(said)) is not None:
-        at = find_name(text, Language.SQL, next(group for group in unknown.groups() if group).replace('"', ""))
+        name = next(group for group in unknown.groups() if group).replace('"', "")
+        at = find_name(text, Language.SQL, name)
+        if unknown[1] is not None and (held := next((table for table in unreadable if table.casefold() == name.casefold()), None)) is not None:
+            return QueryRefused("table", f"Table {held} cannot be read: {unreadable[held]}.", at=at)
     elif (counted := _NO_COUNT.search(said)) is not None:
         given = [word for before, word in pairwise(words(text, Language.SQL)) if before.is_(counted[1])]
         return _refused(text, (_COUNTED.format(counted[1]), given))
@@ -389,9 +392,10 @@ def _sql_refusal(text: str, message: str) -> QueryRefused:
     return QueryRefused("plan", said_plainly(said), at=at)
 
 
-def plan_refusal(text: str, message: str, graph: GraphBinding | None) -> QueryRefused:
-    """The engine's refusal to plan ``text``, Cypher over ``graph`` or, without one, SQL."""
-    return _sql_refusal(text, message) if graph is None else _cypher_refusal(text, message, graph)
+def plan_refusal(text: str, message: str, graph: GraphBinding | None, unreadable: Mapping[str, str]) -> QueryRefused:
+    """The engine's refusal to plan ``text``, Cypher over ``graph`` or, without one, SQL, over a dataset whose tables
+    ``unreadable`` cannot be read, each with why."""
+    return _sql_refusal(text, message, unreadable) if graph is None else _cypher_refusal(text, message, graph)
 
 
 __all__ = ["at_a_cell", "engines_words", "plan_refusal", "said_plainly"]

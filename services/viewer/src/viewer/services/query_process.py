@@ -28,10 +28,7 @@ lets through, and where they stand in a list or tied in an order) the caller tel
 from __future__ import annotations
 
 import hashlib
-import os
-import random
 import re
-import resource
 import sys
 import time
 from collections.abc import Mapping
@@ -42,7 +39,8 @@ import pyarrow.compute as pc
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictStr
 
 from viewer.services.query_text import Language, at_most
-from workbench.lancekit.blobs import is_blob_field
+from workbench.child_process import confine
+from workbench.lancekit.blobs import holds_blob
 from workbench.lancekit.descriptor import GraphBinding, GraphRelationships
 from workbench.lancekit.introspect import committed_at
 
@@ -310,7 +308,7 @@ def _shown(schema: pa.Schema, media: dict[str, list[str]], planned: pa.Schema) -
     a column beyond it is one a ``*`` brought.
     """
     held = {name for names in media.values() for name in names}
-    shown = [i for i, field in enumerate(schema) if not (field.name in held and pa.types.is_struct(field.type))]
+    shown = [i for i, field in enumerate(schema) if not (field.name in held and _names_a_location(field.type))]
     if len(shown) != len(planned) or any(_names_a_location(schema.field(i).type) for i in shown):
         raise _Failed("media")
     return shown, sorted({field.name for i, field in enumerate(schema) if i not in shown})
@@ -415,7 +413,7 @@ def _shared_columns(graph: GraphBinding, relationship: GraphRelationships, schem
     if all(len(own) == len(shared) for own in held):
         return None
     # Lance reads no column whose name holds a backtick (pylance 15.0.0).
-    read = [field.name for field in shared if not is_blob_field(field) and "`" not in field.name]
+    read = [field.name for field in shared if not holds_blob(field) and "`" not in field.name]
     return [relationship.source_key, relationship.target_key, *read]
 
 
@@ -488,11 +486,13 @@ def run(job: QueryJob) -> tuple[QueryOutcome, pa.Table | None]:
             raise _Failed("gone", table.name)
         opened[table.name] = ds
     schemas = {name: ds.schema for name, ds in opened.items()}
-    media = {name: held for name, schema in schemas.items() if (held := [field.name for field in schema if is_blob_field(field)])}
+    media = {name: held for name, schema in schemas.items() if (held := [field.name for field in schema if holds_blob(field)])}
     # Planned first on tables that hold no media and no rows, so a statement that names a media column is refused at its
     # planning, what a * or a whole relationship brings is told apart from what was asked for, and how wide a row is and
     # which tables it walks are known before a row is read.
-    bare = _engine(job, {name: pa.schema([field for field in schema if not is_blob_field(field)]).empty_table() for name, schema in schemas.items()}, schemas)
+    bare = _engine(
+        job, {name: pa.Table.from_batches([], pa.schema([field for field in schema if not holds_blob(field)])) for name, schema in schemas.items()}, schemas
+    )
     try:
         planned = bare.execute_batches(job.text, job.values, timeout=job.seconds).schema
         # The engine prints the statement before its plan.
@@ -535,18 +535,9 @@ def run(job: QueryJob) -> tuple[QueryOutcome, pa.Table | None]:
     return QueryOutcome(cut=cut, left_out=left_out, graph=names), table.rename_columns([_called(schema.field(i)) for i in shown])
 
 
-def _hold_to_its_bounds(seconds: float) -> None:
-    """One core (this module's note), no file written, no core dumped, and an end of its own should nobody end it."""
-    os.sched_setaffinity(0, {random.choice(sorted(os.sched_getaffinity(0)))})  # noqa: S311 - which core, no secret
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
-    cpu = int(seconds) + 5
-    resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
-
-
 def main() -> None:
     job = QueryJob.model_validate_json(sys.stdin.buffer.read())
-    _hold_to_its_bounds(job.seconds)
+    confine(job.seconds)
     table: pa.Table | None = None
     try:
         outcome, table = run(job)

@@ -354,6 +354,10 @@ def _suggested(suggestion: DescriptorSuggestion, layout: _Layout) -> None:
         layout.play(items, Role.ITEMS, {"key": key, "document_key": [doc_key] if document else [], "full_text": [fts.column] if fts else []})
         if doc_key is not None:
             layout.link(items, [doc_key], documents, [doc_key], Link.DOCUMENT)
+        # The x and the y are filled in together or neither is.
+        if (x := _one(search.atlas_x.state, search.atlas_x.value)) is not None:
+            y, cluster = _one(search.atlas_y.state, search.atlas_y.value), _one(search.atlas_cluster.state, search.atlas_cluster.value)
+            layout.keyed(items, Role.ATLAS, {"x": [x], "y": [y], "cluster": [cluster]}, key, items)
     for space in suggestion.atlas:
         layout.keyed(space.table, Role.ATLAS, {"x": [space.x], "y": [space.y], "cluster": [space.cluster]}, key, items, name=space.name)
     if (frames := _one(suggestion.frames.state, suggestion.frames.value)) is not None:

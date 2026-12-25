@@ -61,7 +61,7 @@ async def annotations(
     404 for a revision the history does not keep, or one the work has not reached."""
     corpus = await run_in_threadpool(resolve, state, dataset, caller)
     unit = parse_unit(corpus.declared, corpus.handle.descriptor.tables, key)
-    time_base = await known_time_base(store, task, corpus)
+    time_base = await known_time_base(store, task, state, dataset, caller)
     if since is not None:
         if version is not None:
             raise ValidationError("a read names a past save or the changes since one, not both")

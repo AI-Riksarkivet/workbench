@@ -1,4 +1,4 @@
-"""The search routes: by query string, by form with a picture, and by a row already found.
+"""The search routes: by query string, and by form with a picture.
 
 A dataset's filters are parameters named after the fields its searched table declares ``filterable``.
 """
@@ -18,35 +18,30 @@ from starlette.concurrency import run_in_threadpool
 from search.api.dependencies import EmbedderFactoryDep, RerankerFactoryDep, StateDep
 from search.api.security import READS_DATASET, CallerDep, FanOut
 from search.core.rate_limit import SEARCH_LIMIT, SEARCH_SCOPE, limiter
-from search.services.answer_keys import search_key, searched_tables
+from search.services.answer_keys import search_key
 from search.services.encoders.base import Deadline
 from search.services.encoders.embedding import EmbeddingClient
 from search.services.encoders.reranker import VLLMReranker
-from search.services.filter_mistakes import mistakes_refused
-from search.services.filters import build_where_clause, extract_filters, search_in_words
+from search.services.filters import extract_filters, search_in_words
 from search.services.fuse import reciprocal_rank_fusion
-from search.services.postprocess import postprocess_hits
 from search.services.service import run_search
-from search.services.similar import KEY_SEP, SimilarSpec, drop_seed, seed_vector
 from search.services.spec import MAX_QUERY_CHARS, PostSearchSpec, SearchMode, SearchSpec
-from search.services.target import resolve_target
 from workbench.arrow_answers import arrow_answer
 from workbench.exceptions import DomainError, UnprocessableError, ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
-from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, compacted, keyed_reads, merged, moment_free, not_modified, table_bytes
+from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, compacted, merged, not_modified, table_bytes
 from workbench.lancekit.capability_tables import TOPIC_FILTER
-from workbench.lancekit.keys import row_key_filter
-from workbench.lancekit.nearest import vector_search
 from workbench.lancekit.read_at import AtParam
 from workbench.lancekit.read_summary import asked
 from workbench.lancekit.registry import DatasetHandle
+from workbench.media.read_route import ReadRoute
 from workbench.media.state import AppState, dataset_handle
 
 
 logger = logging.getLogger(__name__)
 
 
-router = APIRouter(prefix="/api", tags=["search"])
+router = APIRouter(prefix="/api", tags=["search"], route_class=ReadRoute)
 
 #: The largest picture a search takes: under `MediaSettings.max_body_bytes`, so that a refusal can name this limit.
 _MAX_IMAGE_BYTES = 25 * 1024 * 1024
@@ -219,7 +214,7 @@ def _fused_search(
     for dataset_id in dict.fromkeys(corpora):
         with _of(dataset_id):
             handle = dataset_handle(state, dataset_id, caller)
-            declared = handle.descriptor.declared
+            declared = handle.described().declared
             if declared is None or declared.search is None:
                 logger.info("fan-out: corpus %s declares no search", dataset_id)
                 continue
@@ -302,6 +297,8 @@ async def search_post(
     """Answer the hits for a form, which may carry a picture, as one Arrow IPC stream with no tag."""
     image_bytes = None
     if image is not None:
+        # From its start, since a read made once more (`ReadRoute`) reads it again.
+        await image.seek(0)
         # An empty file is no picture. One byte past the limit is enough to refuse by.
         image_bytes = await image.read(_MAX_IMAGE_BYTES + 1) or None
         if image_bytes is not None and len(image_bytes) > _MAX_IMAGE_BYTES:
@@ -321,67 +318,3 @@ async def search_post(
         return _cached_search(state, handle, spec, filters, image_bytes, get_embedder, get_reranker, key)
 
     return arrow_answer(await run_in_threadpool(_hits), headers=UNKEPT)
-
-
-def _run_similar(spec: SimilarSpec, handle: DatasetHandle, table: str | None) -> pa.Table:
-    """The hits nearest the seed row's own vector, without the seed. It blocks."""
-    target = resolve_target(handle, table)
-
-    # An unknown space is refused, since the rows nearest in another would answer another question.
-    if not target.vectors:
-        raise ValidationError(f"corpus {target.dataset_id!r} declares no vector space — there is nothing to be similar in")
-    if spec.space is not None and spec.space not in target.vectors:
-        raise ValidationError(f"unknown vector space {spec.space!r}; this corpus declares {sorted(target.vectors)}")
-    space = spec.space or next(iter(target.vectors))
-    binding = target.vectors[space]
-
-    vec_tbl = target.tables[binding.table]
-    lacking = [column for column in target.payload_columns if column not in vec_tbl.schema.names]
-    if lacking:
-        raise ValidationError(f"the rows nearest in {space!r} cannot be listed: its table {binding.table!r} holds no column {lacking[0]!r}")
-
-    seed = row_key_filter(handle.declared, vec_tbl.schema, spec.key.split(KEY_SEP))
-    vec = seed_vector(vec_tbl, where=seed, column=binding.column)
-    where = build_where_clause(filters={}, filterable=(), raw=spec.where)
-    with mistakes_refused(target.datasets[binding.table], where, written=spec.where):
-        hits = vector_search(vec_tbl, vec, binding.column, payload_columns=target.payload_columns, n=spec.fetch_n, where=where)
-    return postprocess_hits(drop_seed(hits, spec.key, target.key_fields).slice(0, spec.n), target)
-
-
-@router.get("/search/similar", dependencies=[READS_DATASET])
-@limiter.shared_limit(SEARCH_LIMIT, scope=SEARCH_SCOPE)
-async def search_similar(
-    caller: CallerDep,
-    # slowapi refuses to decorate a route that takes no `request`.
-    request: Request,
-    state: StateDep,
-    key: Annotated[str, Query(description="The seed row, its identity fields joined by '/'")],
-    n: Annotated[int, Query(ge=1, le=200, description="How many neighbours")] = 24,
-    space: Annotated[str | None, Query(description="Declared vector space (the corpus's first when omitted)")] = None,
-    where: Annotated[str | None, Query(description="Raw SQL filter, ANDed")] = None,
-    dataset: Annotated[str | None, Query(description="Dataset id (the configured default when omitted)")] = None,
-    table: Annotated[str | None, Query(description="Searchable table name (the corpus default when omitted)")] = None,
-    at: AtParam = None,
-    if_none_match: IfNoneMatch = None,
-) -> Response:
-    """Answer the rows nearest one already found, by that row's own vector, as one Arrow IPC stream of hits.
-
-    The row itself is left out, and no model is asked.
-    """
-    spec = SimilarSpec(key=key, n=n, space=space, where=where)
-    asked(f"the {n} rows nearest {key}", f"by {space}" if space else None, f"where {where}" if where else None)
-
-    def _similar() -> _Hits | Response:
-        handle = dataset_handle(state, dataset, caller, at=at)
-        tables = searched_tables(handle, table)
-        tagged_key = None
-        if tables:
-            _, answer_key = keyed_reads(handle, tables, "similar", spec.model_dump(mode="json"), table)
-            tagged_key = moment_free(answer_key, spec.where)
-        if (unchanged := not_modified(tagged_key, if_none_match)) is not None:
-            return unchanged
-        rows = state.answers.get_or_build(tagged_key, lambda: compacted(_run_similar(spec, handle, table)), table_bytes)
-        return _Hits(rows=rows, key=tagged_key)
-
-    hits = await run_in_threadpool(_similar)
-    return hits if isinstance(hits, Response) else _answered(hits, None)

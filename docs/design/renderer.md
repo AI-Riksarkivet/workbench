@@ -682,7 +682,8 @@ gives way to the points between 3 and 12 times the fit. The names of the regions
 where two would meet, each fading as its group fills the view; a group scattered over the whole map has none. A cluster
 is called by the topic at least four fifths of its points carry, where the space declares a `topic` channel, else by its
 number: no descriptor names a cluster. Where two carry the same topic, each one's number stands after it, smaller and
-in the muted colour.
+in the muted colour. A space that names no groups and no channel is drawn in one colour, with no names, no Colour by and
+no Legend.
 
 While an item's neighbours are listed (`crossFilter.near`) each is ringed and joined to the item by a spoke of a pixel and
 a half (`atlas-spokes.*`, one instance each, at most 100, under the points), the nearer the stronger, and every other

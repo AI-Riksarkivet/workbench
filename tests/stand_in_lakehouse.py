@@ -235,6 +235,8 @@ class StandInLakehouse:
         self.hold_describes: threading.Event | None = None
         #: How many of the next DescribeTables are answered 503, as by a catalog away for a moment.
         self.describes_unavailable = 0
+        #: How many of the next listings of a namespace's tables answer that the catalog is not answering.
+        self.listings_unavailable = 0
         #: How many requests are held now, and the most that ever were at once, told through :attr:`held_changed`.
         self.held_now = 0
         self.held_most = 0
@@ -299,6 +301,9 @@ class StandInLakehouse:
                 await lakehouse._held(describes)
             if lakehouse.describes_unavailable > 0 and DESCRIBE.fullmatch(path):
                 lakehouse.describes_unavailable -= 1
+                return JSONResponse({"error": "the catalog is not answering", "code": 17}, status_code=503)
+            if lakehouse.listings_unavailable > 0 and LISTING.fullmatch(path):
+                lakehouse.listings_unavailable -= 1
                 return JSONResponse({"error": "the catalog is not answering", "code": 17}, status_code=503)
             return await call_next(request)
 

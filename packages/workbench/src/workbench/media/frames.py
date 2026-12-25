@@ -7,11 +7,13 @@ resolve it here, so the picture a model is sent is the one the canvas draws.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import lance
 from pydantic import BaseModel, ConfigDict
 
 from workbench.exceptions import NotFoundError
-from workbench.lancekit.keys import FRAME_INDEX_COLUMN, chunk_key_filter, validate_doc_key
+from workbench.lancekit.keys import FRAME_INDEX_COLUMN, item_filter
 from workbench.lancekit.read_summary import scan
 from workbench.lancekit.registry import DatasetHandle, table_dataset
 
@@ -54,13 +56,9 @@ class FrameRow(BaseModel):
     mime: str
 
 
-def frame_row(handle: DatasetHandle, doc_id: str, keys: tuple[int, ...], frame_idx: int) -> FrameRow:
-    """Resolve a chunk's ``frame_idx``-th frame (0 is the representative one) in the frames table; 404 until extracted.
-
-    The key fields after the doc key map positionally onto ``keys``.
-    """
-    declared = handle.declared
-    doc_id = validate_doc_key(declared, doc_id)
+def frame_row(handle: DatasetHandle, key: Sequence[str], frame_idx: int) -> FrameRow:
+    """Resolve the ``frame_idx``-th frame (0 is the representative one) of the item ``key`` names
+    (`workbench.lancekit.keys.item_filter`) in the frames table; 404 until extracted."""
     binding = _frames_binding(handle)
     if binding is None:
         raise NotFoundError("frame not extracted yet")
@@ -75,7 +73,7 @@ def frame_row(handle: DatasetHandle, doc_id: str, keys: tuple[int, ...], frame_i
     # the identity fields in SQL and selecting frame_idx here sidesteps it; a
     # chunk has only a handful of frames, so the extra rows are negligible.
     columns = [FRAME_INDEX_COLUMN] + ([mime_column] if mime_column else [])
-    keyed = scan(ds, columns=columns, filter=chunk_key_filter(declared, doc_id, keys), with_row_id=True)
+    keyed = scan(ds, columns=columns, filter=item_filter(handle.declared, ds.schema, key), with_row_id=True)
     row = next(
         (i for i in range(keyed.num_rows) if keyed.column(FRAME_INDEX_COLUMN)[i].as_py() == int(frame_idx)),
         None,

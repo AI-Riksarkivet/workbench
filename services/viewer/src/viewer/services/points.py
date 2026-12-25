@@ -5,8 +5,8 @@ per-point keys from ``declared.identity``, the categorical colour channels from
 ``declared.search.filterable`` (those that exist on the space's table), and the
 per-doc labels (``docFiles`` metadata) from the first ``declared.display.title``
 field present on the table. Pure data path (no HTTP): a chunk's rows of the
-projected columns encoded as one Apache Arrow IPC stream (float16 coords, the keys
-and a few ``DICTIONARY<int32, utf8>`` colour columns, each dictionary the chunk's own),
+projected columns encoded as one Apache Arrow IPC stream (float16 or float32 coords, the
+keys and a few ``DICTIONARY<int32, utf8>`` colour columns, each dictionary the chunk's own),
 with what the manifest lists of it (:class:`PointsChunk`). :mod:`viewer.api.v1.endpoints.atlas`
 wires this to the ``/api/atlas`` routes and keeps each chunk by its id.
 """
@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Final
 
 import numpy as np
 import pyarrow as pa
@@ -30,6 +31,37 @@ from workbench.lancekit.descriptor import AtlasSpace, Declared
 from workbench.lancekit.read_summary import answered
 
 
+#: The most a point is moved for its chunk to go as half floats, as a share of the chunk's extent: a pixel of a map
+#: 2,048 of them wide.
+_MOVED_MOST: Final = 1 / 2048
+
+
+def _axis(column: pa.ChunkedArray) -> np.ndarray:
+    """One axis of the points, as the map draws them: float16, half the bytes on the wire, where that moves none of them
+    past :data:`_MOVED_MOST`, else float32. A projection's values go as the first; metres past float16's 65,504, or the
+    degrees within one town, which it does not tell apart, as the second."""
+    with np.errstate(over="ignore"):
+        exact = column.to_numpy(zero_copy_only=False).astype(np.float32)
+        half = exact.astype(np.float16)
+    finite = np.isfinite(exact)
+    if not finite.any():
+        return half
+    moved = np.abs(half[finite].astype(np.float32) - exact[finite]).max()
+    return half if moved <= np.ptp(exact[finite]) * _MOVED_MOST else exact
+
+
+def drawn_within(low: float, high: float) -> tuple[float, float] | None:
+    """The least and the greatest place a value from ``low`` to ``high`` is drawn at, whichever width its chunk goes as
+    (:func:`_axis`): each rounding keeps the order of values. None where float32 holds no such value."""
+    with np.errstate(over="ignore"):
+        exact = np.array([low, high], np.float32)
+        half = exact.astype(np.float16).astype(np.float32)
+    if not np.isfinite(exact).all():
+        return None
+    held = np.where(np.isfinite(half), half, exact)
+    return float(min(exact[0], held[0])), float(max(exact[1], held[1]))
+
+
 def _dictionary(column: pa.ChunkedArray) -> pa.Array:
     """Encode a column as Arrow ``DICTIONARY<int32, utf8>`` — the codes/labels
     split done natively (indices = per-point colour codes, values = labels).
@@ -38,9 +70,31 @@ def _dictionary(column: pa.ChunkedArray) -> pa.Array:
     renders that muted), so the dictionary carries no nulls. ``int32`` indices
     keep the codes in the typed-array range the JS scatter expects.
     """
+    if isinstance(column.type, pa.UuidType):  # which Arrow casts to no text
+        column = pa.chunked_array([pa.array([None if value is None else str(value) for value in column.to_pylist()], pa.string())])
     filled = pc.fill_null(column.cast(pa.string()), "")
     encoded = filled.combine_chunks().dictionary_encode()
     return encoded.cast(pa.dictionary(pa.int32(), pa.string()))
+
+
+def _key(column: pa.ChunkedArray) -> pa.Array:
+    """A key's values: whole numbers as int32, or as wide as the table holds them where one is past it, and texts as a
+    dictionary."""
+    if not pa.types.is_integer(column.type):
+        return _dictionary(column)
+    whole = column.combine_chunks()
+    try:
+        return whole.cast(pa.int32())
+    except pa.ArrowInvalid:
+        return whole
+
+
+def _groups(column: pa.ChunkedArray, name: str) -> pa.Array:
+    """The group each point is in as the int32 code the map colours by, -1 where the table names none."""
+    try:
+        return pc.fill_null(column.combine_chunks().cast(pa.int32()), -1)
+    except pa.ArrowInvalid as exc:
+        raise ValidationError(f"{name!r} holds a number too large to be a group: the largest an atlas colours by is 2,147,483,647") from exc
 
 
 def _label_field(declared: Declared, present: set[str]) -> str | None:
@@ -72,30 +126,6 @@ def _doc_labels(doc_dict: pa.Array, labels: pa.ChunkedArray | None) -> list[str]
     chosen = labels.take(pa.array(first)).to_pylist()
     by_code = {int(code): (Path(str(value)).stem if value else keys[int(code)]) for code, value in zip(present, chosen, strict=True)}
     return [by_code.get(code, str(key)) for code, key in enumerate(keys)]
-
-
-def _resolve_channels(space: AtlasSpace, present: set[str]) -> list[tuple[str, str]]:
-    """Declared atlas channels resolved to ``(output_name, source_column)`` pairs.
-
-    A ``broadest_prefix`` channel maps to the highest-numbered ``<prefix>N``
-    column present (the broadest topic layer — index is data-dependent, so no
-    layer literal lives in code). Channels whose source column is absent are
-    dropped.
-    """
-    resolved: list[tuple[str, str]] = []
-    for channel in space.channels:
-        if channel.column is not None:
-            if channel.column in present:
-                resolved.append((channel.name, channel.column))
-        elif channel.broadest_prefix is not None:
-            prefix = channel.broadest_prefix
-            layers = sorted(
-                (c for c in present if c.startswith(prefix) and c[len(prefix) :].isdigit()),
-                key=lambda c: int(c[len(prefix) :]),
-            )
-            if layers:
-                resolved.append((channel.name, layers[-1]))
-    return resolved
 
 
 class PointsPlan(BaseModel):
@@ -133,7 +163,7 @@ def points_plan(declared: Declared, space: AtlasSpace, schema: pa.Schema) -> Poi
     other_keys = tuple(k for k in identity.key_fields if k != identity.doc_key and k in present)
     label_field = _label_field(declared, present)
     cluster = space.cluster if space.cluster in present else None
-    resolved = _resolve_channels(space, present)
+    resolved = [(channel.name, column) for channel in space.channels if (column := channel.source(present)) is not None]
     if not resolved:
         filterable = declared.search.filterable if declared.search is not None else []
         resolved = [(f, f) for f in filterable if f in present and f != identity.doc_key]
@@ -159,42 +189,35 @@ def points_plan(declared: Declared, space: AtlasSpace, schema: pa.Schema) -> Poi
     )
 
 
-def encode_points(plan: PointsPlan, schema: pa.Schema, read: pa.Table, *, carried: Mapping[str, pa.Array] | None = None, **metadata: str) -> PointsChunk:
-    """Rows (``read``: the plan's columns and ``_rowid``) as the points the map draws: those with a position, float16
-    coordinates (about 3 significant digits, sub-pixel on a 2,000 px scatter, half the bytes on the wire and in the GPU's
-    vertex buffer), the stable ``_rowid`` as ``rowid``, a key of integers as int32, and the doc key, a key of texts and
-    each channel as ``DICTIONARY<int32, utf8>`` of the chunk's own values, with ``docFiles`` in the metadata aligned with the ``doc``
-    dictionary. ``carried`` columns (one value per row of ``read``) travel beside them, kept for the same points.
+def encode_points(plan: PointsPlan, read: pa.Table, *, carried: Mapping[str, pa.Array] | None = None, **metadata: str) -> PointsChunk:
+    """Rows (``read``: the plan's columns and ``_rowid``) as the points the map draws: those with both an x and a y, their
+    coordinates (:func:`_axis`), the stable ``_rowid`` as ``rowid``, the keys (:func:`_key`), the groups (:func:`_groups`),
+    and the doc key and each channel as ``DICTIONARY<int32, utf8>`` of the chunk's own values, with ``docFiles`` in the
+    metadata aligned with the ``doc`` dictionary. ``carried`` columns (one value per row of ``read``) travel beside them,
+    kept for the same points.
 
-    The metadata says the box the points lie in as drawn (``min_x``, ``min_y``, ``max_x``, ``max_y``: the float16 values'
-    extremes, absent where no point has a finite position), so a chunk's box travels with it and the page learns it from
+    The metadata says the box the points lie in as drawn (``min_x``, ``min_y``, ``max_x``, ``max_y``: the extremes of the
+    values sent, absent where no point has a finite position), so a chunk's box travels with it and the page learns it from
     the chunk itself; ``metadata`` adds to it."""
-    kept = compute("is_valid", read.column(plan.x))
+    kept = compute("and", compute("is_valid", read.column(plan.x)), compute("is_valid", read.column(plan.y)))
     tbl = read.filter(kept)
-
-    def halves(name: str) -> pa.Array:
-        arr = tbl.column(name).to_numpy(zero_copy_only=False).astype(np.float16)
-        return pa.array(arr, type=pa.float16())
-
-    def ints(name: str, dtype: pa.DataType) -> pa.Array:
-        return tbl.column(name).combine_chunks().cast(dtype)
 
     doc_dict = _dictionary(tbl.column(plan.doc_key))
     doc_files = _doc_labels(doc_dict, tbl.column(plan.label_field) if plan.label_field else None)
 
-    xs, ys = halves(plan.x), halves(plan.y)
-    arrays: list[pa.Array] = [xs, ys]
+    xs, ys = _axis(tbl.column(plan.x)), _axis(tbl.column(plan.y))
+    arrays: list[pa.Array] = [pa.array(xs), pa.array(ys)]
     names: list[str] = ["x", "y"]
     for key in plan.other_keys:
-        arrays.append(ints(key, pa.int32()) if pa.types.is_integer(schema.field(key).type) else _dictionary(tbl.column(key)))
+        arrays.append(_key(tbl.column(key)))
         names.append(key)
     # Each point's stable row id, which a selection's rows are read back by (`POST /api/atlas/chunks`).
-    arrays.append(ints("_rowid", pa.int64()))
+    arrays.append(tbl.column("_rowid").combine_chunks().cast(pa.int64()))
     names.append("rowid")
     arrays.append(doc_dict)
     names.append("doc")
     if plan.cluster is not None:
-        arrays.append(ints(plan.cluster, pa.int32()))
+        arrays.append(_groups(tbl.column(plan.cluster), plan.cluster))
         names.append("cluster")
     for out_name, source_col in plan.channels:
         arrays.append(_dictionary(tbl.column(source_col)))
@@ -203,11 +226,9 @@ def encode_points(plan: PointsPlan, schema: pa.Schema, read: pa.Table, *, carrie
         arrays.append(values.filter(kept.combine_chunks() if isinstance(kept, pa.ChunkedArray) else kept))
         names.append(name)
 
-    # The box of the positions as drawn (float16), so a view that holds a point holds the chunk it lies in.
-    fx = xs.to_numpy(zero_copy_only=False).astype(np.float32)
-    fy = ys.to_numpy(zero_copy_only=False).astype(np.float32)
-    finite = np.isfinite(fx) & np.isfinite(fy)
-    fx, fy = fx[finite], fy[finite]
+    # The box of the positions as drawn, so a view that holds a point holds the chunk it lies in.
+    finite = np.isfinite(xs) & np.isfinite(ys)
+    fx, fy = xs[finite], ys[finite]
     box = {} if fx.size == 0 else {"min_x": float(fx.min()), "min_y": float(fy.min()), "max_x": float(fx.max()), "max_y": float(fy.max())}
     described = {"count": str(tbl.num_rows), "docFiles": json.dumps(doc_files), **{k: repr(v) for k, v in box.items()}, **metadata}
     out_schema = pa.schema(

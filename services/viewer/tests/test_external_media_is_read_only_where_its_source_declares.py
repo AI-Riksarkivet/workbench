@@ -9,7 +9,7 @@ one that reaches it by a ``..`` or a percent-encoded one, or through a link as i
 way, or as a location the source declares beneath its root, and one naming a FIFO; a socket, a file nobody may read and
 a file shorter than its row records are each said to be unreadable; a row under a declared ``media`` prefix is read from
 where the declaration says the media now lives, a location that is itself reached through a link (a claim's mount)
-included; a file that is not where its row resolves to is a 404 naming that place. A table whose manifest registers a
+included, and read again once it is replaced; a file that is not where its row resolves to is a 404 naming that place. A table whose manifest registers a
 storage base outside the source (`lance_docs/lance/format/table/layout.md` § Base Path System) is refused at its rows,
 its waveform and its signed media, and one whose base lies inside the source is read. A lakehouse table in a store whose
 row names another bucket is refused before the store is asked for it.
@@ -33,11 +33,12 @@ import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
 from lance import Blob, blob_array, blob_field
+from lance_namespace import DescribeTableRequest
 
 from tests.arrow_answer import read_table
 from tests.derive_service import viewer_and_derive
 from tests.identity import ServiceAccountIssuer
-from tests.media_catalog import lakehouse_rest, write_table
+from tests.media_catalog import lakehouse_rest, namespace_client, write_table
 from tests.openbao import WorkbenchStore
 from tests.vending_catalog import VendingCatalog, keyed_store, vend
 from viewer.api import security
@@ -149,7 +150,7 @@ def client(tmp_path: Path, secret_store: WorkbenchStore, cluster: ServiceAccount
 
 def _peaks(client: httpx.Client | TestClient, doc: str, dataset: str = _DATASET) -> tuple[int, str, dict[str, object]]:
     """The waveform door's status, media type and body: its one row where it answered, its problem where it refused."""
-    answer = client.get(f"/api/datasets/{dataset}/documents/{doc}/peaks")
+    answer = client.get(f"/api/datasets/{dataset}/documents/peaks", params={"key": doc})
     body = read_table(answer).to_pylist()[0] if answer.status_code == 200 else answer.json()
     return answer.status_code, answer.headers["content-type"], body
 
@@ -180,7 +181,7 @@ def test_media_outside_every_declared_location_is_refused_by_name_and_never_read
     signed = _signed(client, doc)
 
     assert (status, kind, body["detail"]) == (403, "application/problem+json", refusal)
-    assert signed == {"url": None, "expires_at": None, "detail": refusal}
+    assert (signed["url"], signed["detail"]) == (None, refusal)
 
 
 @pytest.mark.parametrize(
@@ -199,6 +200,46 @@ def test_media_under_a_declared_prefix_is_read_where_the_source_says_it_now_live
     assert (status, body["duration"], body["cut"]) == (200, seconds, None)
     assert (whole.status_code, whole.content, whole.headers["content-type"]) == (200, clip, "audio/wav")
     assert (ranged.status_code, ranged.content) == (206, clip[4:12])
+
+
+def test_a_replaced_media_file_is_asked_for_again_and_never_joined_to_the_one_before(client: httpx.Client, tmp_path: Path) -> None:
+    """The row still names it, while a browser holds the one before by its tag, which a later version of the table leaves."""
+    clip = tmp_path / "moved" / "clip.wav"
+    before = clip.read_bytes()
+    signed = _signed(client, "moved")
+    url = str(signed["url"])
+    first = client.get(url)
+    docs = lance.dataset(namespace_client(tmp_path / "catalog").describe_table(DescribeTableRequest(id=["wh", "corpus", "docs"])).location)
+    docs.delete("doc_id = 'mounted'")
+    of_a_later_table = str(_signed(client, "moved")["url"])
+    unchanged = client.get(of_a_later_table, headers={"If-None-Match": first.headers["etag"]})
+    after = before[:44] + bytes(len(before) - 44)
+    (tmp_path / "moved" / "next.wav").write_bytes(after)
+    (tmp_path / "moved" / "next.wav").replace(clip)
+
+    replaced = client.get(url, headers={"If-None-Match": first.headers["etag"]})
+    rest_of_the_first, rest = (client.get(url, headers={"Range": "bytes=40-", "If-Range": held.headers["etag"]}) for held in (first, replaced))
+
+    assert (signed["size"], first.content, first.headers["cache-control"], unchanged.status_code) == (len(before), before, "private, no-cache", 304)
+    assert (replaced.status_code, replaced.content) == (200, after)
+    assert (rest_of_the_first.status_code, rest_of_the_first.content) == (200, after)
+    assert (rest.status_code, rest.content) == (206, after[40:])
+
+
+def test_a_waveform_and_a_spectrogram_are_of_the_media_that_is_there_now(client: httpx.Client, tmp_path: Path) -> None:
+    def asked(tag: str = "") -> list[httpx.Response]:
+        headers = {"If-None-Match": tag} if tag else {}
+        return [client.get(f"/api/datasets/{_DATASET}/documents/{made}", params={"key": "moved"}, headers=headers) for made in ("peaks", "spectrogram")]
+
+    first = asked()
+    unchanged = [asked(answer.headers["etag"])[at].status_code for at, answer in enumerate(first)]
+    (tmp_path / "moved" / "next.wav").write_bytes(_wav(4.0))
+    (tmp_path / "moved" / "next.wav").replace(tmp_path / "moved" / "clip.wav")
+    replaced = [asked(answer.headers["etag"])[at] for at, answer in enumerate(first)]
+
+    assert unchanged == [304, 304]
+    assert [answer.status_code for answer in replaced] == [200, 200]
+    assert [read_table(answers[0]).column("duration").to_pylist() for answers in (first, replaced)] == [[2.0], [4.0]]
 
 
 def test_a_platform_without_o_path_refuses_a_local_media_file_and_reads_none(client: httpx.Client, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -221,7 +262,7 @@ def test_media_that_is_there_and_cannot_be_read_is_said_so(client: httpx.Client,
     signed = _signed(client, doc)
 
     assert (status, kind, body["detail"]) == (422, "application/problem+json", refusal)
-    assert signed == {"url": None, "expires_at": None, "detail": refusal}
+    assert (signed["url"], signed["detail"]) == (None, refusal)
 
 
 def test_a_file_shorter_than_its_row_records_is_said_so(client: httpx.Client, tmp_path: Path) -> None:
@@ -243,7 +284,7 @@ def test_a_media_file_that_is_not_there_is_said_absent_where_it_was_looked_for(c
     signed = _signed(client, doc)
 
     assert (status, kind, body["detail"]) == (404, "application/problem+json", absent)
-    assert signed == {"url": None, "expires_at": None, "detail": absent}
+    assert (signed["url"], signed["detail"]) == (None, absent)
 
 
 @pytest.mark.parametrize(

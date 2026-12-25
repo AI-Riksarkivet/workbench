@@ -20,11 +20,16 @@ from fastapi.testclient import TestClient
 from annotator import main as annotator_main
 from annotator.core.config import AnnotatorSettings, get_annotator_settings
 from search import main as search_main
+from search.api import security as search_security
 from search.core.config import SearchSettings, get_search_settings
 from viewer import main as viewer_main
+from viewer.api import security as viewer_security
 from viewer.core.config import ViewerSettings, get_viewer_settings
 from workbench.governed.dpop import DEFAULT_WINDOW_SECONDS, ReplayStore
+from workbench.governed.token_exchange import LakehouseCaller
+from workbench.lancekit.registry import DatasetRegistry
 from workbench.media.config import MediaSettings
+from workbench.media.lifespan import make_media_state
 from workbench.otel import TelemetrySinks
 
 
@@ -72,3 +77,31 @@ def running(service: str, env: Mapping[str, object], monkeypatch: pytest.MonkeyP
     app = built(service, env, monkeypatch, telemetry=telemetry)
     with proofs_in_memory(app), TestClient(app) as client:
         yield client
+
+
+class Clock:
+    """A registry's clock, which a test moves."""
+
+    def __init__(self) -> None:
+        self.now = 1_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+#: Search's model servers for a test that searches by words alone: none is asked, so nothing answers at them.
+_NO_MODELS: Final = {"WORKBENCH_EMBED_URL": "http://127.0.0.1:9", "WORKBENCH_RERANK_URL": "http://127.0.0.1:9"}
+
+
+@contextmanager
+def read_as(caller: LakehouseCaller, env: Mapping[str, object], clock: Clock) -> Generator[tuple[TestClient, TestClient]]:
+    """The viewer and search over the sources ``env`` declares, every request of theirs read as ``caller`` and their
+    datasets held on ``clock``. A failure neither names is answered 500, as their pods answer it, and not raised."""
+    viewing, searching = ViewerSettings.model_validate(dict(env)), SearchSettings.model_validate({**env, **_NO_MODELS})
+    seen, searched = viewer_main.create_viewer_state(viewing), make_media_state(searching)
+    seen.registry, searched.registry = DatasetRegistry(viewing, clock=clock), DatasetRegistry(searching, clock=clock)
+    viewer, search = viewer_main.create_viewer_app(viewing, seen), search_main.create_search_app(searched, searching)
+    viewer.dependency_overrides[viewer_security._deps.lakehouse_caller] = lambda: caller
+    search.dependency_overrides[search_security._deps.lakehouse_caller] = lambda: caller
+    with TestClient(viewer, raise_server_exceptions=False) as views, TestClient(search, raise_server_exceptions=False) as searches:
+        yield views, searches

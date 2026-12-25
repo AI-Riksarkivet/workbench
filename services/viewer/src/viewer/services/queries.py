@@ -41,7 +41,7 @@ import pyarrow as pa
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from viewer.core.config import DERIVED_BUILD_BYTES
-from viewer.services.plain_rows import ColumnKind, column_kind
+from viewer.services.column_kinds import ColumnKind, column_kind, vector_dim
 from viewer.services.query_process import GraphColumn, QueryJob, QueryOutcome, SourceTable, Value
 from viewer.services.query_refusals import at_a_cell, engines_words, plan_refusal, said_plainly
 from viewer.services.query_text import (
@@ -66,7 +66,7 @@ from workbench.lancekit.descriptor import GraphBinding
 from workbench.lancekit.introspect import TableAt
 from workbench.lancekit.read_at import MADE_AGAIN, VersionGoneError
 from workbench.lancekit.read_summary import cut, unmeasured
-from workbench.lancekit.registry import DatasetHandle
+from workbench.lancekit.registry import LISTED_NOT_YOURS, DatasetHandle
 
 
 log = logging.getLogger(__name__)
@@ -196,6 +196,9 @@ class Query(BaseModel):
     key: AnswerKey
     #: What tells this run of a statement whose answer depends on the moment (``now()``, ``random()``) from the next.
     run: str | None = None
+    #: The dataset's tables that cannot be read, each with why, which a statement naming one is told: but those its caller
+    #: may not read, which to a query are not there.
+    unreadable: dict[str, str] = Field(default_factory=dict)
 
 
 def _refuse_ambient_credentials(name: str, ds: lance.LanceDataset, options: Mapping[str, str]) -> None:
@@ -226,7 +229,7 @@ def _value(name: str, given: Parameter | None, at: Place) -> Value:
 
 def _graph_of(handle: DatasetHandle) -> GraphBinding:
     """The graph a statement of Cypher asks, all of whose tables the dataset holds."""
-    declared = handle.descriptor.declared
+    declared = handle.described().declared
     if declared is None or declared.graph is None:
         raise QueryRefused("graph", "This dataset’s description declares no graph, so there is nothing to ask in Cypher.")
     if absent := [name for name in declared.graph.tables() if not handle.has_table(name)]:
@@ -261,7 +264,16 @@ def opened_query(handle: DatasetHandle, request: AnswerRequest) -> Query:
         run = run or uuid4().hex
     names = graph.tables() if graph is not None else _tables_named(handle, request.text)
     tables, key = keyed_reads(handle, names, "query", language, request.text, values, run)
-    return Query(language=language, text=without_comments(request.text, language), values=values, tables=tables, graph=graph, key=key, run=run)
+    return Query(
+        language=language,
+        text=without_comments(request.text, language),
+        values=values,
+        tables=tables,
+        graph=graph,
+        key=key,
+        run=run,
+        unreadable={name: why for name, why in handle.descriptor.unreadable.items() if why != LISTED_NOT_YOURS},
+    )
 
 
 def _job(query: Query) -> QueryJob:
@@ -406,7 +418,7 @@ def run_query(query: Query, stop: threading.Event) -> pa.Table:
             at=find_name(query.text, query.language, named) if named else None,
         )
     if outcome.failed == "plan":
-        raise plan_refusal(query.text, outcome.detail, query.graph)
+        raise plan_refusal(query.text, outcome.detail, query.graph, query.unreadable)
     if outcome.failed == "run":
         raise _run_refusal(query, outcome.detail)
     try:
@@ -418,7 +430,7 @@ def run_query(query: Query, stop: threading.Event) -> pa.Table:
     left_out_by = {"rows": QueryCut(bound="rows a query answers", value=f"{MAX_ROWS:,}"), "bytes": QueryCut(bound="size of a query's answer", value="16 MiB")}
     page = QueryPage(
         columns=[
-            ResultColumn(name=field.name, arrow_type=str(field.type), kind=(kind := column_kind(field)), dim=_dim(kind, field.type), graph=outcome.graph.get(i))
+            ResultColumn(name=field.name, arrow_type=str(field.type), kind=column_kind(field), dim=vector_dim(field), graph=outcome.graph.get(i))
             for i, field in enumerate(table.schema)
         ],
         total=table.num_rows,
@@ -432,10 +444,6 @@ def run_query(query: Query, stop: threading.Event) -> pa.Table:
     if page.cut is not None:
         cut(page.cut.bound, page.cut.value)
     return with_metadata(table, page=page.model_dump(mode="json"))
-
-
-def _dim(kind: ColumnKind, t: pa.DataType) -> int | None:
-    return t.list_size if kind is ColumnKind.VECTOR and pa.types.is_fixed_size_list(t) else None
 
 
 #: What a statement is written with so that every run of it answers the same rows (`docs/design/data-path.md` § 11).

@@ -57,7 +57,7 @@ _DESCRIPTOR = {"identity": {"key_fields": ["doc_id"], "doc_key": "doc_id"}, "sea
 _ROWS = pa.table({"doc_id": ["a", "b"]})
 URL = "http://testserver/api/datasets/lake~wh%24ns/descriptor"
 #: A read that opens the row table on the dataset's cached handle, as every row read does.
-CHUNKS = "/api/doc-chunks/a?dataset=lake~wh%24ns"
+CHUNKS = "/api/doc-chunks?key=a&dataset=lake~wh%24ns"
 
 
 class _AdmitsTheLakehousesAudience(MutableMapping[str, Any]):
@@ -374,13 +374,15 @@ def test_a_source_no_catalog_decides_for_is_read_by_its_declared_readers_alone(
                 # At the versions a page names (`workbench.lancekit.read_at`): the gate is asked first all the same.
                 sub: [
                     client.get(
-                        f"/api/datasets/src~wh%24ns/documents/a/{read}", params={"at": f"chunks@{TableAt.of(table).written}"}, headers=bearer(sub)
+                        f"/api/datasets/src~wh%24ns/documents/{read}",
+                        params={"key": "a", "at": f"chunks@{TableAt.of(table).written}"},
+                        headers=bearer(sub),
                     ).status_code
                     for read in DOCUMENT_READS
                 ]
                 for sub in ("reader", "stranger")
             }
-            unsigned = [client.get(f"/api/datasets/src~wh%24ns/documents/a/{read}").status_code for read in DOCUMENT_READS]
+            unsigned = [client.get(f"/api/datasets/src~wh%24ns/documents/{read}", params={"key": "a"}).status_code for read in DOCUMENT_READS]
             signing = {sub: client.post("/api/signed-media", json={"items": [item]}, headers=bearer(sub)) for sub in ("reader", "stranger")}
             link = str(signing["reader"].json()["urls"][0]["url"])
             served = client.get(link).status_code
@@ -399,9 +401,9 @@ def test_a_source_no_catalog_decides_for_is_read_by_its_declared_readers_alone(
 #: Reads of the default dataset, each naming something else beside it that is no dataset id the door reads, and the
 #: rows of a dataset whose items are its rows, by the default and by name.
 DEFAULT_READS = [
-    "/api/doc-chunks/a",
-    "/api/doc-chunks/a?table=junk",
-    "/api/doc-chunks/a?corpus=junk",
+    "/api/doc-chunks?key=a",
+    "/api/doc-chunks?key=a&table=junk",
+    "/api/doc-chunks?key=a&corpus=junk",
     "/api/columns?table=x",
     "/api/rows",
     "/api/rows?table=junk",

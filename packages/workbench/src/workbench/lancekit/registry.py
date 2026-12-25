@@ -31,21 +31,22 @@ until the request lets go of what it opened.
 from __future__ import annotations
 
 import contextvars
+import functools
 import json
 import logging
 import threading
 import time
 import weakref
 from collections import OrderedDict
-from collections.abc import Callable, Container, Generator, Iterator, Mapping, Sequence
+from collections.abc import Callable, Container, Generator, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import Final, Protocol
+from typing import Final, NoReturn, Protocol
 
 import lance
 import lance_namespace
@@ -68,6 +69,7 @@ from workbench.lancekit.graph_contract import answers_in, read_in
 from workbench.lancekit.introspect import TableAt, TableInfo, dataset_info
 from workbench.lancekit.read_at import MOST_TABLES, ReadAt, VersionGoneError, checkout, require_version, version_failure
 from workbench.lancekit.sessions import CallerSessions, SessionPool
+from workbench.lancekit.unreadable import TableDamagedError, TableTooNewError, TableUnreadableError, naming_unreadable
 from workbench.media.config import MediaSettings
 from workbench.media.memory import CALLER_SESSIONS
 from workbench.outage import reads_as_store_outage
@@ -180,7 +182,7 @@ VERSIONS_FAN_OUT: Final = 4
 #: ``CALL_TIMEOUT_S``.
 VERSIONS_WAIT_S: Final = VERSIONS_DEADLINE_S + 4 * CALL_TIMEOUT_S
 #: A check answered this recently (on the handle's clock) is the answer to a facts or descriptor read of the same caller
-#: and dataset that asks for the latest versions (:func:`current`'s ``fresh_within``): a Refresh reads the facts then the
+#: and dataset that asks for the latest versions (:meth:`DatasetHandle.as_it_stands`): a Refresh reads the facts then the
 #: descriptor, and pays for one check. The handle is the caller's alone, so no one else is answered from it; a write in
 #: that moment is seen by the next poll.
 VERSIONS_FRESH_S: Final = 2.0
@@ -208,6 +210,17 @@ class DatasetRefusedError(ForbiddenError):
     plain :class:`ForbiddenError` (`workbench.sources.require_admitted`)."""
 
 
+class DescribedAnewError(ServiceUnavailableError):
+    """The dataset's roles, or its tables' columns, are others now than a read of it began by: the caller's handle is the
+    dataset opened again, so the read made once more goes by what stands (`workbench.media.read_route` makes it at once)."""
+
+    def __init__(self, dataset_id: str) -> None:
+        super().__init__(
+            f"the tables of {dataset_id!r}, or its description, changed since they were last read: ask once more, and the answer goes by them as they are now",
+            headers={"Retry-After": "1"},
+        )
+
+
 #: The answers a dataset that cannot be opened is given, unopened, for :data:`ABSENT_RECHECK_S` after an open found it so.
 type Unopenable = type[DatasetAbsentError] | type[DatasetRefusedError]
 
@@ -224,9 +237,11 @@ def _open(source: RaskSource | NamespaceSource | TablesSource, client: LanceName
         lance_namespace.PermissionDeniedError: The catalog lists the table to the caller and refuses them its data
             (`_raise_if_refused`).
         OutsideDeclaredBase: The table registers a storage base outside what the source declares.
+        TableUnreadableError: Lance cannot read the table's newest version.
     """
     try:
-        ds = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id, session=session))
+        with naming_unreadable(table_id[-1]):
+            ds = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id, session=session))
     except (ValueError, OSError) as exc:
         if not reads_as_absent(exc):
             _raise_if_refused(client, table_id, exc)
@@ -235,14 +250,21 @@ def _open(source: RaskSource | NamespaceSource | TablesSource, client: LanceName
     return ds
 
 
-def open_once(source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller, table_id: list[str], session: lance.Session) -> lance.LanceDataset:
-    """``source``'s table ``table_id`` at its latest version, opened for one request as ``caller`` through the source's
+def open_once(
+    source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller, table_id: list[str], session: lance.Session, at: TableAt | None = None
+) -> lance.LanceDataset:
+    """``source``'s table ``table_id`` at ``at``, or at its latest version, opened for one request as ``caller`` through the source's
     namespace on the storage options its DescribeTable answers, its storage bases held to the source; on ``session``, the
     caller's own on that source (:meth:`DatasetRegistry.caller_sessions`), so its caches are within the pod's budget and
     never another caller's (:class:`CallerSessions` says why a session is never shared). Catalog and store failures reach
-    the caller as pylance raises them, for the door to name."""
+    the caller as pylance raises them, for the door to name, but a table Lance cannot read for what it is
+    (:class:`TableUnreadableError`)."""
     client = connect_as(source, caller)
-    ds = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id, session=session))
+    if at is not None:
+        ds = _open_version(client, table_id, at, session)
+    else:
+        with naming_unreadable(table_id[-1]):
+            ds = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id, session=session))
     require_bases_declared(ds, source, table_id[-1])
     return ds
 
@@ -253,17 +275,29 @@ def open_at(
     """``source``'s table ``table_id`` at ``at``, through the source's namespace as ``caller`` (the tokens they
     carry, with no source gate: a signed media link is its own permission, `viewer.services.signed_media`) on the storage
     options its DescribeTable answers, on ``session`` (one identity's own)."""
-    client = connect_source(source, person=caller.token, service=caller.service)
-    try:
-        ds = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id, version=at.version, session=session))
-    except (OSError, ValueError) as exc:
-        # Why, from the versions the table holds now (`read_at.version_failure`), asked of an open of it at its latest:
-        # a table gone as a whole fails that open, which the catalog says by name.
-        latest = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id, session=session))
-        if (why := version_failure(latest, table_id[-1], at.version)) is not None:
-            raise why from exc
-        raise
-    require_version(ds, table_id[-1], at)
+    return _open_version(connect_source(source, person=caller.token, service=caller.service), table_id, at, session)
+
+
+def _open_version(client: LanceNamespace, table_id: list[str], at: TableAt, session: lance.Session) -> lance.LanceDataset:
+    """One table at ``at``, opened through ``client``: that version's manifest alone is read, so one is opened beside a
+    newest version Lance cannot read. Its storage bases are the caller's to hold to the source.
+
+    Raises:
+        VersionGoneError: The table holds no such version any more.
+        TableUnreadableError: Lance cannot read that version, or, where that version is not there, the table's newest.
+    """
+    table = table_id[-1]
+    with naming_unreadable(table):
+        try:
+            ds = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id, version=at.version, session=session))
+        except (OSError, ValueError) as exc:
+            # Why, from the versions the table holds now (`read_at.version_failure`), asked of an open of it at its latest:
+            # a table gone as a whole fails that open, which the catalog says by name.
+            latest = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id, session=session))
+            if (why := version_failure(latest, table, at.version)) is not None:
+                raise why from exc
+            raise
+    require_version(ds, table, at)
     return ds
 
 
@@ -332,6 +366,25 @@ def latest_of(held: lance.LanceDataset) -> lance.LanceDataset:
     return latest
 
 
+class _TableRead(BaseModel):
+    """One version of a table as a dataset's description is judged by it: its facts, and the descriptor its writer
+    stamped on it, as the version holds it."""
+
+    info: TableInfo
+    stamp: bytes | None
+
+    def shaped_as(self, info: TableInfo, stamp: bytes | None) -> bool:
+        """Whether ``info``, with ``stamp``, is of this one's shape: the same columns with their types, the same stated key
+        and the same stamp. Rows, fragments and indexes are no part of what a description names or a read begins by, so a
+        write that changed only those leaves what is held as it was judged."""
+        return self.info.columns == info.columns and self.info.primary_key == info.primary_key and self.stamp == stamp
+
+
+def _table_read(ds: lance.LanceDataset, name: str) -> _TableRead:
+    """``ds``'s facts (:func:`dataset_info`) and stamp, from the manifest it already holds."""
+    return _TableRead(info=dataset_info(ds, name), stamp=(ds.schema.metadata or {}).get(DESCRIPTOR_METADATA_KEY) or None)
+
+
 class LatestVersions(BaseModel):
     """A dataset's tables at their latest versions, as one caller may read them now (:meth:`DatasetHandle.latest_versions`)."""
 
@@ -343,6 +396,12 @@ class LatestVersions(BaseModel):
     #: :data:`SESSION_IDLE_S`): a check asks only what the caller's own reads hold open and is no read itself, so it opens
     #: nothing; it is asked again once they read.
     held: bool = True
+
+
+def undescribed(descriptor: DatasetDescriptor) -> NotFoundError:
+    """What a read that goes by a dataset's roles is refused with where it has none, or none that can be used, with why."""
+    why = f" ({descriptor.problem})" if descriptor.problem else ""
+    return NotFoundError(f"dataset {descriptor.id!r} declares no workbench descriptor it can use{why}: it is shown as a plain table")
 
 
 class DatasetHandle(BaseModel):
@@ -360,6 +419,21 @@ class DatasetHandle(BaseModel):
     #: The registry's clock, which a reuse of an open is measured on (:func:`reusable_until`).
     clock: Callable[[], float] = time.monotonic
 
+    #: What may describe the dataset, by which its description is judged at other versions than those held, and the way
+    #: to open it again whole: the registry's, which gives both as it opens it (:meth:`DatasetRegistry._open_whole`).
+    _descriptions: _Descriptions = PrivateAttr()
+    _renew: Callable[[DatasetHandle], DatasetHandle] = PrivateAttr()
+    #: Whether a check found a table the description was not judged on (:meth:`_folded`): the dataset is opened again
+    #: whole by the next read that asks for it as it stands (:meth:`as_it_stands`, :meth:`described`), or that finds it due
+    #: a new listing.
+    _outgrown: bool = PrivateAttr(default=False)
+    #: When, on :attr:`clock`, the tables that say what describes the dataset were last looked at (:meth:`described`).
+    _looked: float = PrivateAttr(default=0.0)
+    #: The tables the dataset's namespace listed when a read named one this handle does not know, and when on
+    #: :attr:`clock` (:meth:`_lists_now`), one listing at a time.
+    _listed: tuple[float, frozenset[str]] | None = PrivateAttr(default=None)
+    #: The listing under way, whose outcome every read that needs one is given.
+    _listing: Future[frozenset[str]] | None = PrivateAttr(default=None)
     _sync_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
     _opened_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
     #: This caller's opens of this dataset's tables, by (``lance`` or ``lancedb``, table); a dataset has few tables, so
@@ -375,10 +449,13 @@ class DatasetHandle(BaseModel):
     _versions_checked: tuple[float, LatestVersions] | None = PrivateAttr(default=None)
     #: The reads at named versions (:class:`PinnedHandle`): each (table, version) checked out of the held open of the
     #: table, kept with the open it came from and served while the open held is of the same commit (one met beside
-    #: another is dropped then), and that version's facts; at most :data:`MOST_TABLES` of each, the least recently used
-    #: dropped.
+    #: another is dropped then), and that version's facts and stamp; at most :data:`MOST_TABLES` of each, the least
+    #: recently used dropped.
     _checkouts: OrderedDict[tuple[str, TableAt], tuple[lance.LanceDataset, lance.LanceDataset]] = PrivateAttr(default_factory=OrderedDict)
-    _infos_at: OrderedDict[tuple[str, TableAt], TableInfo] = PrivateAttr(default_factory=OrderedDict)
+    _reads_at: OrderedDict[tuple[str, TableAt], _TableRead] = PrivateAttr(default_factory=OrderedDict)
+
+    def model_post_init(self, _context: object) -> None:
+        self._looked = self.clock()
 
     def connection(self) -> tuple[lancedb.DBConnection, int]:
         """The lancedb connection on the same namespace client (so lancedb's opens carry the same token and trace
@@ -420,16 +497,39 @@ class DatasetHandle(BaseModel):
 
     @property
     def declared(self) -> Declared:
-        """The dataset's declared roles.
+        """The dataset's declared roles, as its tables stand (:meth:`described`).
 
         Raises:
             NotFoundError: The dataset declares none: it is shown as a plain table, and a door that needs a role refuses.
+            DescribedAnewError: As :meth:`described` raises it.
         """
-        declared = self.descriptor.declared
-        if declared is None:
-            why = f" ({self.descriptor.problem})" if self.descriptor.problem else ""
-            raise NotFoundError(f"dataset {self.id!r} declares no workbench descriptor it can use{why}: it is shown as a plain table")
-        return declared
+        descriptor = self.described()
+        if descriptor.declared is None:
+            raise undescribed(descriptor)
+        return descriptor.declared
+
+    def described(self) -> DatasetDescriptor:
+        """What the dataset says of itself, for a read that goes by its roles and names no version of its tables.
+
+        A table such a read opens is judged as it opens it (:meth:`sync_table_info`). What it would never come across is
+        looked for here, once in :data:`ABSENT_RECHECK_S`: another stamp on a table that carries one, or, on a dataset
+        nothing describes, which a read by roles is refused before it opens a table, a stamp on any. Each is asked as a
+        check asks it (:meth:`latest_versions`), and the read starts over (:meth:`_start_over`) where one says otherwise, or
+        where a check found so since.
+
+        Raises:
+            DescribedAnewError: A table of the dataset is of another shape than its description was judged on
+                (:meth:`_TableRead.shaped_as`).
+        """
+        with self._opened_lock:
+            due = self.clock() - self._looked >= ABSENT_RECHECK_S
+            if due:
+                self._looked = self.clock()
+        if due:
+            self._check_versions(self.descriptor.tables if self.descriptor.declared is None else self._descriptions.stamps)
+        if self._outgrown:
+            self._start_over()
+        return self.descriptor
 
     def qualified_table(self, table: str) -> str:
         """A table of this dataset by its qualified name (``<source>~<namespace>$<table>``)."""
@@ -445,8 +545,12 @@ class DatasetHandle(BaseModel):
 
         Raises:
             NotFoundError: The catalog holds no such table in this dataset.
+            TableUnreadableError: Lance cannot read its newest version.
+            DescribedAnewError: That version is of another shape than the description was judged on
+                (:meth:`sync_table_info`), or the table held readable is not any more (:meth:`_as_it_is_held`).
         """
-        ds = self._latest(table)
+        with self._as_it_is_held(table):
+            ds = self._latest(table)
         self.sync_table_info(table, ds)
         read_summary.opened(self.qualified_table(table), int(ds.version))
         return ds
@@ -490,11 +594,13 @@ class DatasetHandle(BaseModel):
                     headers={"Retry-After": str(OUTAGE_RETRY_AFTER_S)},
                 ) from exc
         try:
-            checked = self._check_versions()
+            checked = self._check_versions(self.descriptor.tables)
         except BaseException as exc:
             running.set_exception(exc)
             raise
         else:
+            for name, at in checked.tables.items():
+                read_summary.opened(self.qualified_table(name), at.version)
             with self._opened_lock:
                 self._versions_checked = (self.clock(), checked)
             running.set_result(checked)
@@ -503,8 +609,8 @@ class DatasetHandle(BaseModel):
             with self._opened_lock:
                 self._versions_check = None
 
-    def _check_versions(self) -> LatestVersions:
-        """Each table asked on :data:`_VERSION_ASKS`, at most :data:`VERSIONS_FAN_OUT` at once, in the caller's context
+    def _check_versions(self, names: Iterable[str]) -> LatestVersions:
+        """Each table of ``names`` asked on :data:`_VERSION_ASKS`, at most :data:`VERSIONS_FAN_OUT` at once, in the caller's context
         (its trace and token); an ask that starts once the deadline has passed asks nothing (:data:`NOT_ASKED`). Every
         ask is waited for (each bounded by its catalog calls' own) before the check answers or raises, so nothing of
         it outlives the check."""
@@ -520,7 +626,7 @@ class DatasetHandle(BaseModel):
             finally:
                 slots.release()
 
-        for name in sorted(self.descriptor.tables):
+        for name in sorted(names):
             slots.acquire()
             context = contextvars.copy_context()
             asks[name] = _VERSION_ASKS.submit(lambda name=name, context=context: context.run(ask, name))
@@ -543,20 +649,63 @@ class DatasetHandle(BaseModel):
         return LatestVersions(tables=tables, unchecked=unchecked)
 
     def _table_version(self, name: str) -> TableAt | str:
-        """``name`` at its latest version (:meth:`dataset`), or why it could not be read (:func:`reason_for`), which
-        fails no other table's ask.
+        """``name`` at its latest version, its facts folded in (:meth:`_folded`), or why it could not be read
+        (:func:`reason_for`), which fails no other table's ask. A version the description was not judged on, or one Lance
+        cannot read, only marks the handle outgrown: a check is no read, and opens no dataset.
 
         Raises:
             UnauthorizedError: The catalog did not accept the caller's credential (or another of ``_REFUSALS``).
         """
         try:
-            ds = self.dataset(name)
+            ds = self._latest(name)
         except _REFUSALS:
             raise
         except (DomainError, lance_namespace.LanceNamespaceError, ValueError, OSError) as exc:
             logger.warning("latest version of %s/%s not read", self.id, name, exc_info=True)
+            if isinstance(exc, TableUnreadableError):
+                self._outgrown = True
             return reason_for(exc)
+        if not self._folded(name, ds):
+            self._outgrown = True
         return TableAt.of(ds)
+
+    def as_it_stands(self) -> DatasetHandle:
+        """The caller's handle to read the dataset on as its tables are now, for a read that asks for that (a Refresh) and
+        for what is judged by them (a person's description of it): every table is asked for its latest version
+        (:meth:`latest_versions`; a check answered within :data:`VERSIONS_FRESH_S` for this caller is not asked again), and
+        where one is of another shape (:meth:`_TableRead.shaped_as`) the dataset is opened again whole, so what describes it
+        is judged against its tables as they stand. A table whose version could not be read keeps the facts it had, and a
+        check another read of this caller is waiting on that does not end leaves them all as they were: neither fails the
+        read.
+
+        Raises:
+            NotFoundError: The dataset is there no more.
+            UnauthorizedError: The catalog did not accept the caller's credential.
+        """
+        try:
+            self.latest_versions(fresh_within=VERSIONS_FRESH_S)
+        except ServiceUnavailableError:
+            logger.warning("%s is read at the versions last read: a check of its latest versions did not end", self.id)
+        return self._opened_again() if self._outgrown else self
+
+    def _opened_again(self) -> DatasetHandle:
+        try:
+            return self._renew(self)
+        except UnknownDatasetError as exc:
+            raise NotFoundError(str(exc)) from exc
+
+    def _start_over(self) -> NoReturn:
+        """Have the dataset opened again whole, for the read under way on this handle to be made once more on what opens. It
+        goes on by neither: it may have begun by the roles and the columns this handle holds, so what they named would be
+        looked for in tables that do not have it, or its answer kept as the new ones'
+        (`workbench.lancekit.answers.AnswerKey`).
+
+        Raises:
+            DescribedAnewError: The dataset is opened again.
+            NotFoundError: The dataset is there no more.
+        """
+        self._opened_again()
+        raise DescribedAnewError(self.id)
 
     def open_table(self, table: str) -> lancedb.table.Table:
         """One table as a lancedb table (:meth:`pinned`)."""
@@ -578,16 +727,24 @@ class DatasetHandle(BaseModel):
 
         Raises:
             ForbiddenError: The latest version registers a storage base outside the source.
+            TableUnreadableError: Lance cannot read its newest version.
+            DescribedAnewError: As :meth:`dataset` raises it.
         """
+        with self._as_it_is_held(table):
+            opened, checked = self._pinned(table)
+        self.sync_table_info(table, checked)
+        read_summary.opened(self.qualified_table(table), int(checked.version))
+        return opened, checked
+
+    def _pinned(self, table: str) -> tuple[lancedb.table.Table, lance.LanceDataset]:
         connection, generation = self.connection()
         key = ("lancedb", table)
         entry = self._still_the_table(("lancedb", table), table)
-        with translate_catalog_errors():
+        with translate_catalog_errors(), naming_unreadable(table):
             if entry is not None and isinstance(entry.table, lancedb.table.Table) and entry.checked is not None and entry.generation == generation:
                 held, pinned = entry.checked, entry.table
                 checked = self._latest_or_none(key, held)
                 if checked is not None and _same_version(checked, held):
-                    read_summary.opened(self.qualified_table(table), int(held.version))
                     return pinned, held
                 if checked is not None:
                     require_bases_declared(checked, self.source, table)
@@ -595,7 +752,6 @@ class DatasetHandle(BaseModel):
                     opened = bounded(lambda: connection.open_table(table, namespace_path=self.namespace, version=version))
                     # The credential the reuse reads on is the first open's, so its vend still bounds the entry's life.
                     self._keep(key, _Opened(table=opened, until=entry.until, checked=checked, identity=entry.identity, generation=generation))
-                    read_summary.opened(self.qualified_table(table), version)
                     return opened, checked
             identity = self.table_identity(table)
             opened = bounded(lambda: connection.open_table(table, namespace_path=self.namespace))
@@ -607,50 +763,105 @@ class DatasetHandle(BaseModel):
             require_bases_declared(checked, self.source, table)
         until = reusable_until(checked.initial_storage_options, clock=self.clock)
         self._keep(key, _Opened(table=opened, until=until, checked=checked, identity=identity, generation=generation))
-        read_summary.opened(self.qualified_table(table), int(checked.version))
         return opened, checked
 
     def at(self, read_at: ReadAt) -> PinnedHandle:
-        """This dataset as one read sees it at the versions ``read_at`` names (:class:`PinnedHandle`).
+        """This dataset as one read sees it at the versions ``read_at`` names (:class:`PinnedHandle`), described as those
+        versions are (:func:`_described_at`). One that names a table made since this handle was opened is made on the
+        dataset opened again whole.
 
         Raises:
             VersionGoneError: ``read_at`` names a table the dataset no longer holds, or a version of one that is gone.
         """
-        known = self.descriptor.tables.keys() | self.descriptor.unreadable.keys()
-        if unknown := sorted(read_at.versions.keys() - known):
+        if (unknown := self._unknown_of(read_at)) and self._lists_now(unknown):
+            return self._opened_again()._pinned_at(read_at)
+        return self._pinned_at(read_at)
+
+    def _unknown_of(self, read_at: ReadAt) -> AbstractSet[str]:
+        """The tables ``read_at`` names that this handle holds neither the facts of nor why they cannot be read."""
+        return read_at.versions.keys() - self.descriptor.tables.keys() - self.descriptor.unreadable.keys()
+
+    def _lists_now(self, tables: AbstractSet[str]) -> bool:
+        """Whether the dataset's namespace lists every one of ``tables`` now: one ListTables, whose answer every read of
+        this caller that asks within :data:`VERSIONS_FRESH_S` of it is given, and whose failure every read that waited on
+        it is, so that none asks a catalog that does not answer after another did.
+
+        Raises:
+            ServiceUnavailableError: The catalog did not answer.
+        """
+        with self._opened_lock:
+            if self._listed is not None and self.clock() - self._listed[0] <= VERSIONS_FRESH_S:
+                return tables <= self._listed[1]
+            running, owner = self._listing, self._listing is None
+            if running is None:
+                running = self._listing = Future()
+        if owner:
+            try:
+                running.set_result(self._list_now())
+            except BaseException as exc:
+                running.set_exception(exc)
+            finally:
+                with self._opened_lock:
+                    self._listing = None
+        try:
+            return tables <= running.result(timeout=VERSIONS_WAIT_S)
+        except FutureTimeoutError as exc:
+            raise ServiceUnavailableError(
+                f"the tables of {self.id!r} are being listed and the catalog has not answered", headers={"Retry-After": str(OUTAGE_RETRY_AFTER_S)}
+            ) from exc
+
+    def _list_now(self) -> frozenset[str]:
+        """The tables the dataset's namespace lists, asked of the catalog and kept."""
+        try:
+            with translate_catalog_errors():
+                names = frozenset(_tables_of(self.source, _list_tables(self.client, self.namespace).names))
+        except NotFoundError:  # The namespace is there no more, and no table of it.
+            names = frozenset()
+        self._listed = (self.clock(), names)
+        return names
+
+    def _pinned_at(self, read_at: ReadAt) -> PinnedHandle:
+        if unknown := sorted(self._unknown_of(read_at)):
             # A well-formed name the dataset no longer lists: a table dropped while a page read it at a version, which
             # the page answers with Refresh.
             raise VersionGoneError(unknown[0], read_at.versions[unknown[0]].version, "the dataset holds the table no more")
+        # As it is held at one moment: another read of this caller may fold a newer version in meanwhile (:meth:`_folded`).
+        held = self.descriptor.model_copy()
         pinned = PinnedHandle(
             base=self,
             id=self.id,
             source=self.source,
             namespace=self.namespace,
-            descriptor=self.descriptor,
+            descriptor=held,
             client=self.client,
             sessions=self.sessions,
             clock=self.clock,
             read_at=read_at,
         )
-        tables = dict(self.descriptor.tables)
+        others: dict[str, _TableRead] = {}
         for name, at in read_at.versions.items():
-            info = tables.get(name)
-            if info is not None and info.at != at:
-                tables[name] = self._info_at(pinned, name, at)
-        pinned.descriptor = self.descriptor.model_copy(update={"tables": tables})
+            if name in held.tables:
+                if held.tables[name].at != at:
+                    others[name] = self._read_at(pinned, name, at)
+            elif name in self._descriptions.lasting:
+                # What keeps it from being read is of its newest version, and the one named may be older. Where that one
+                # cannot be read either, this read is without the table, as the dataset is held.
+                with suppress(TableUnreadableError, ForbiddenError):
+                    others[name] = self._read_at(pinned, name, at)
+        pinned.descriptor = _described_at(held, self._descriptions, others)
         return pinned
 
-    def _info_at(self, pinned: PinnedHandle, table: str, at: TableAt) -> TableInfo:
-        """``table``'s facts at ``at``: those kept, asking nothing (a version's facts never change), else read from the
-        version checked out (:func:`info_at`) and kept."""
+    def _read_at(self, pinned: PinnedHandle, table: str, at: TableAt) -> _TableRead:
+        """``table``'s facts and stamp at ``at``: those kept, asking nothing (a version never changes), else read from the
+        version checked out (:func:`read_of`) and kept."""
         with self._opened_lock:
-            if (kept := self._infos_at.get((table, at))) is not None:
-                self._infos_at.move_to_end((table, at))
+            if (kept := self._reads_at.get((table, at))) is not None:
+                self._reads_at.move_to_end((table, at))
                 return kept
-        info = info_at(pinned.at_its_version(table), table)
+        read = read_of(pinned.at_its_version(table), table)
         with self._opened_lock:
-            _keep_bounded(self._infos_at, (table, at), info)
-        return info
+            _keep_bounded(self._reads_at, (table, at), read)
+        return read
 
     def _checked_out(self, table: str, at: TableAt, held: lance.LanceDataset) -> lance.LanceDataset | None:
         """``table`` at ``at`` as checked out before of an open of the same commit as ``held``, if it was."""
@@ -668,20 +879,27 @@ class DatasetHandle(BaseModel):
         with self._opened_lock:
             _keep_bounded(self._checkouts, (table, at), (held, ds))
 
-    def _held(self, table: str) -> lance.LanceDataset:
-        """An open of ``table`` known to be of the table as it is now, which a read at a named version checks out from:
+    def _held(self, table: str, at: TableAt) -> lance.LanceDataset:
+        """An open of ``table`` known to be of the table as it is now, which a read at ``at`` checks out from:
         where the source gives the table an identity, this caller's open as it holds it, whatever its version, proved by
         that identity with no listing of the table's versions; else that open moved to the table's latest, since an open held of a
         table made again in its place goes on answering the old one's manifest and pages from its caches (measured on
-        pylance 15.0.0). The version read is the caller's to hold to the source's bases, not this one."""
+        pylance 15.0.0). Where the table's newest version is one Lance cannot read, an open of it at ``at`` itself. The
+        version read is the caller's to hold to the source's bases, not this one."""
         key = ("lance", table)
         with translate_catalog_errors():
-            entry = self._still_the_table(key, table)
-            if entry is not None and isinstance(entry.table, lance.LanceDataset):
-                held = entry.table if entry.identity is not None else self._latest_or_none(key, entry.table)
-                if held is not None:
-                    return held
-        return self._latest(table)
+            try:
+                entry = self._still_the_table(key, table)
+                if entry is not None and isinstance(entry.table, lance.LanceDataset):
+                    held = entry.table if entry.identity is not None else self._latest_or_none(key, entry.table)
+                    if held is not None:
+                        return held
+                return self._latest(table)
+            except TableUnreadableError:
+                identity = self.table_identity(table)
+                opened = _open_version(self.client, self.table_id(table), at, self.sessions.lance)
+        self._keep(key, _Opened(table=opened, until=reusable_until(opened.initial_storage_options, clock=self.clock), identity=identity))
+        return opened
 
     def _kept_lancedb(self, table: str, generation: int) -> _Opened | None:
         """The lancedb table this caller holds of ``table`` on the lancedb session of ``generation``, if any."""
@@ -711,9 +929,42 @@ class DatasetHandle(BaseModel):
             return False
         return True
 
+    @contextmanager
+    def _as_it_is_held(self, table: str) -> Generator[None]:
+        """Open ``table`` at its newest version in the block. Where Lance cannot read that version of a table the dataset is
+        held with, the dataset is opened again whole, held without it, for the read made once more to go by.
+
+        Raises:
+            DescribedAnewError: The dataset was held with the table, and is not any more.
+            TableUnreadableError: It is held without the table already, or, opened again, still with it: pylance reads the
+                table and lancedb, which carries a Lance of its own, does not.
+        """
+        try:
+            yield
+        except TableUnreadableError as exc:
+            if table not in self.descriptor.tables or table in self._opened_again().descriptor.tables:
+                raise
+            raise DescribedAnewError(self.id) from exc
+
     def sync_table_info(self, table: str, ds: lance.LanceDataset) -> None:
+        """Fold the facts of ``ds``, an open of ``table`` the caller already holds, into what the handle holds of it
+        (:meth:`_folded`). A version of another shape than the description was judged on (:meth:`_TableRead.shaped_as`) opens
+        the dataset again whole, once however many reads find it (:meth:`DatasetRegistry._renewed`), and the read starts
+        over (:meth:`_start_over`).
+
+        Raises:
+            DescribedAnewError: The version is of another shape.
+            NotFoundError: The dataset is there no more.
+        """
+        if not self._folded(table, ds):
+            self._start_over()
+
+    def _folded(self, table: str, ds: lance.LanceDataset) -> bool:
         """Fold the facts of ``ds``, an open of ``table`` the caller already holds, into the cached descriptor where it
-        knows another version (a write bumped it, or the table is new or made again).
+        knows another version (a write bumped it, or the table is new or made again), and answer True; False, folding
+        nothing, where that version is of another shape than the one the description was judged on
+        (:meth:`_TableRead.shaped_as`), or is of a table the dataset is held without, so what is held stays what was
+        judged together.
 
         The facts are read from ``ds`` itself, with no second open and outside any lock, so the tables a check finds
         changed are read together; only the rebind is locked, and it is skipped where another sync of the table landed
@@ -721,17 +972,22 @@ class DatasetHandle(BaseModel):
         underneath. A failed read is logged and the cached descriptor kept: the caller already holds a good open, and a
         stale fact must not fail its request.
         """
+        if table in self.descriptor.unreadable:
+            return False
         info = self.descriptor.tables.get(table)
         if info is not None and info.at == TableAt.of(ds):
-            return
+            return True
         try:
-            fresh = dataset_info(ds, table)
+            fresh = _table_read(ds, table)
         except Exception:
             logger.warning("table info sync failed for %s/%s", self.id, table, exc_info=True)
-            return
+            return True
+        if info is not None and not fresh.shaped_as(info, self._descriptions.stamps.get(table)):
+            return False
         with self._sync_lock:
             if self.descriptor.tables.get(table) is info:
-                self.descriptor.tables = {**self.descriptor.tables, table: fresh}
+                self.descriptor.tables = {**self.descriptor.tables, table: fresh.info}
+        return True
 
     def _latest(self, table: str) -> lance.LanceDataset:
         """``table`` at its latest version, on this caller's reusable open or a new one."""
@@ -776,9 +1032,11 @@ class DatasetHandle(BaseModel):
     def _latest_or_none(self, key: tuple[str, str], held: lance.LanceDataset) -> lance.LanceDataset | None:
         """``held``'s table at its latest version (:func:`latest_of`), or ``None`` (the open forgotten) where the open
         cannot say: nothing is at its location any more, a table dropped there or made again at another one, which the
-        next open asks the catalog about again and answers for itself. A store that is not answering is raised."""
+        next open asks the catalog about again and answers for itself. A store that is not answering is raised, as is a
+        newest version Lance cannot read, which an open would only be told again."""
         try:
-            return bounded(lambda: latest_of(held))
+            with naming_unreadable(key[1]):
+                return bounded(lambda: latest_of(held))
         except (ValueError, OSError) as exc:
             if reads_as_store_outage(exc):
                 raise ServiceUnavailableError(f"the store behind {key[1]!r} is not answering") from exc
@@ -849,6 +1107,7 @@ class PinnedHandle(DatasetHandle):
         Raises:
             VersionGoneError: The read names no version of it, or that version is gone.
             ForbiddenError: That version registers a storage base outside the source.
+            TableUnreadableError: Lance cannot read that version.
         """
         ds = self.at_its_version(table)
         read_summary.opened(self.qualified_table(table), int(ds.version))
@@ -865,7 +1124,7 @@ class PinnedHandle(DatasetHandle):
                 # Asked for as a latest read asks it at most (on a lakehouse, only the DescribeTable that proves the table
                 # is the one opened); a version checked out of it before is reused, so a steady read at a version asks
                 # the source no more than a read at the latest.
-                held = base._held(table)
+                held = base._held(table, at)
         except NotFoundError as exc:  # The table as a whole: dropped while the page read it at a version.
             raise VersionGoneError(table, at.version, "the table was dropped") from exc
         with translate_catalog_errors():
@@ -887,10 +1146,16 @@ class PinnedHandle(DatasetHandle):
         if entry is not None and entry.checked is not None and _same_version(entry.checked, ds) and isinstance(entry.table, lancedb.table.Table):
             return entry.table, entry.checked
         version = int(ds.version)
-        with translate_catalog_errors():
+        # lancedb opens a table's newest version first and moves to the one named (measured on lancedb 0.42.1), so it opens
+        # none of a table whose newest version Lance cannot read.
+        with translate_catalog_errors(), naming_unreadable(table):
             opened = bounded(lambda: connection.open_table(table, namespace_path=self.namespace, version=version))
         base._keep_lancedb(table, opened, ds, generation)
         return opened, ds
+
+    def described(self) -> DatasetDescriptor:
+        """What the dataset says of itself at the versions this read names."""
+        return self.descriptor
 
     def sync_table_info(self, table: str, ds: lance.LanceDataset) -> None:
         """Nothing: this read's facts are those of the versions it names, and the handle's are the latest it read."""
@@ -900,11 +1165,11 @@ class PinnedHandle(DatasetHandle):
         return self.base.latest_versions(fresh_within=fresh_within)
 
 
-#: Each table version's facts as :func:`info_at` read them, by its location, version and commit time: a version's
-#: manifest never changes, so neither do they. Bounded, the least recently read dropped first.
-_INFO_AT: OrderedDict[tuple[str, TableAt], TableInfo] = OrderedDict()
-_INFO_AT_LOCK = threading.Lock()
-INFO_AT_ENTRIES: Final = 512
+#: Each table version's facts and stamp as :func:`read_of` read them, by its location, version and commit time: a
+#: version's manifest never changes, so neither do they. Bounded, the least recently read dropped first.
+_READ_OF: OrderedDict[tuple[str, TableAt], _TableRead] = OrderedDict()
+_READ_OF_LOCK = threading.Lock()
+READ_OF_ENTRIES: Final = 512
 
 
 def _keep_bounded[K, V](kept: OrderedDict[K, V], key: K, value: V) -> None:
@@ -915,19 +1180,19 @@ def _keep_bounded[K, V](kept: OrderedDict[K, V], key: K, value: V) -> None:
         kept.popitem(last=False)
 
 
-def info_at(ds: lance.LanceDataset, name: str) -> TableInfo:
-    """``ds``'s facts (:func:`dataset_info`), read from its manifest once per version and kept (:data:`_INFO_AT`)."""
+def read_of(ds: lance.LanceDataset, name: str) -> _TableRead:
+    """``ds``'s facts and stamp (:func:`_table_read`), read from its manifest once per version and kept (:data:`_READ_OF`)."""
     key = (ds.uri, TableAt.of(ds))
-    with _INFO_AT_LOCK:
-        if (kept := _INFO_AT.get(key)) is not None:
-            _INFO_AT.move_to_end(key)
-            return kept.model_copy(update={"name": name})
-    info = dataset_info(ds, name)
-    with _INFO_AT_LOCK:
-        _INFO_AT[key] = info
-        while len(_INFO_AT) > INFO_AT_ENTRIES:
-            _INFO_AT.popitem(last=False)
-    return info
+    with _READ_OF_LOCK:
+        if (kept := _READ_OF.get(key)) is not None:
+            _READ_OF.move_to_end(key)
+            return kept.model_copy(update={"info": kept.info.model_copy(update={"name": name})})
+    read = _table_read(ds, name)
+    with _READ_OF_LOCK:
+        _READ_OF[key] = read
+        while len(_READ_OF) > READ_OF_ENTRIES:
+            _READ_OF.popitem(last=False)
+    return read
 
 
 def table_dataset(handle: DatasetHandle, table: str) -> lance.LanceDataset:
@@ -1073,20 +1338,41 @@ _REASONS: Final = (
     (lance_namespace.NamespaceNotFoundError, "it is not there any more"),
     (ServiceUnavailableError, "the catalog or its store did not answer"),
     (DatasetAbsentError, LISTED_NOT_WRITTEN),
+    (TableTooNewError, TableTooNewError.reason),
+    (TableDamagedError, TableDamagedError.reason),
 )
 COULD_NOT_READ: Final = "it could not be read right now"
+#: What a table's own state answers whoever asks, and however often, until somebody changes it: a storage base outside its
+#: source, or a newest version Lance cannot read.
+_LASTING: Final = (OutsideDeclaredBase, TableUnreadableError)
 #: A refusal of the caller's credential, or of the source itself, which answers for every table of the dataset alike.
 _REFUSALS: Final = (UnauthorizedError, lance_namespace.UnauthenticatedError, OutsideDeclaredLocations)
 #: A refusal of one table to an accepted caller: that table's answer, not the dataset's.
 _TABLE_REFUSALS: Final = (ForbiddenError, lance_namespace.PermissionDeniedError)
-#: The reasons a cached dataset's tables are asked again for after `ABSENT_RECHECK_S`: a table with nothing to read may
-#: be written since, and a refused one granted since.
-_RECHECKED: Final = frozenset({LISTED_NOT_WRITTEN, LISTED_NOT_YOURS})
 
 
 def reason_for(exc: BaseException) -> str:
     """The reason a person reads for ``exc``."""
     return next((reason for kind, reason in _REASONS if isinstance(exc, kind)), COULD_NOT_READ)
+
+
+def _left_out(exc: Exception) -> str:
+    """Why a dataset is held without the table whose open failed with ``exc``, as a person reads it: its own state keeps
+    it from being read (:data:`_LASTING`), the caller is refused its rows, it holds no version to read, or it could not be
+    read right now.
+
+    Raises:
+        Exception: ``exc``, where it answers for the whole dataset (:data:`_REFUSALS`).
+    """
+    if isinstance(exc, OutsideDeclaredBase):
+        return str(exc)
+    if isinstance(exc, _REFUSALS):
+        raise exc
+    if isinstance(exc, _TABLE_REFUSALS):
+        return LISTED_NOT_YOURS
+    if isinstance(exc, ValueError | OSError) and reads_as_absent(exc):
+        return LISTED_NOT_WRITTEN
+    return reason_for(exc)
 
 
 def _tables_of(source: RaskSource | NamespaceSource | TablesSource, listed: list[str]) -> list[str]:
@@ -1232,46 +1518,75 @@ def shown_to(
     return declared.model_copy(update={"graph": None}) if unknown else declared
 
 
-def _person_descriptor(
+def _made_again(
     record: PersonDescriptor,
     client: LanceNamespace,
     source: RaskSource | NamespaceSource | TablesSource,
     namespace: list[str],
     tables: dict[str, TableInfo],
-    unreadable: Container[str],
-    stamp: Declared | None,
-) -> tuple[Declared | None, str | None]:
-    """The roles a person's record declares, when it applies to the tables this caller opened, with why it does not, or
-    applies without its graph, where that says nothing they could not see. A table only its graph is read from costs the
-    graph alone: one they did not open leaves it not built (:func:`shown_to`), one made again since leaves it out.
+    lasting: AbstractSet[str],
+) -> frozenset[str] | None:
+    """The tables a person's record names that were made again since it was set, of those this caller opened or that their
+    own state (``lasting``) keeps from anyone; ``None`` where the record is not this caller's to be told of: a table it
+    needs is another they did not open (refused them, hidden from their listing, or gone, which their own listing cannot
+    tell apart), or one the catalog does not show them.
 
     Raises:
         ServiceUnavailableError: The catalog did not answer whether a table it names is still the one it was.
     """
     declared = read_in(record.declared, tables)
     required = declared.tables_required()
-    if not required <= tables.keys():
-        # A table it names that this caller did not open: refused them, hidden from their listing, or gone, which their
-        # own listing cannot tell apart. They are shown a plain table, and nothing of the record.
-        return None, None
-    left_out: str | None = None
-    for name in sorted(declared.tables_named() & tables.keys()):
+    theirs = tables.keys() | lasting
+    if not required <= theirs:
+        return None
+    again: set[str] = set()
+    for name in sorted(declared.tables_named() & theirs):
         recorded = record.tables.get(name)
         try:
             identity = table_identity(client, source, [*namespace, name])
         except ServiceUnavailableError:
             raise
         except DomainError:
-            return None, None
+            return None
         if recorded is not None and identity != recorded:
+            again.add(name)
             if name in required:
-                return None, f"the descriptor a person set names {name!r}, which was made again since it was set, so it no longer applies"
-            left_out = left_out or f"its graph names {name!r}, which was made again since it was set, so it is left out"
-    if left_out is not None:
+                break
+    return frozenset(again)
+
+
+def _person_descriptor(
+    record: PersonDescriptor,
+    source: RaskSource | NamespaceSource | TablesSource,
+    tables: dict[str, TableInfo],
+    unreadable: Container[str],
+    lasting: Mapping[str, str],
+    *,
+    made_again: AbstractSet[str],
+    stamp: Declared | None,
+) -> tuple[Declared | None, str | None]:
+    """The roles a person's record declares, where it applies to ``tables``, with why it does not, or applies without its
+    graph, where that says nothing its caller could not see. A table only its graph is read from costs the graph alone:
+    one they did not open leaves it not built (:func:`shown_to`), one made again since leaves it out."""
+    declared = read_in(record.declared, tables)
+    required = declared.tables_required()
+    if again := sorted(required & made_again):
+        return None, f"the descriptor a person set names {again[0]!r}, which was made again since it was set, so it no longer applies"
+    if why := _kept_from(required, lasting):
+        return None, f"the descriptor a person set {why}"
+    left_out: str | None = None
+    if again := sorted(declared.tables_named() & made_again):
+        left_out = f"its graph names {again[0]!r}, which was made again since it was set, so it is left out"
         declared = declared.model_copy(update={"graph": None})
     if problems := validate_descriptor(declared, tables):
-        return None, "the descriptor a person set names what the dataset lacks: " + "; ".join(problems)
+        return None, "the descriptor a person set does not fit its tables: " + "; ".join(problems)
     return shown_to(declared, source, opened=tables, unreadable=unreadable, stamp=stamp), left_out
+
+
+def _kept_from(required: AbstractSet[str], lasting: Mapping[str, str]) -> str | None:
+    """What a description that needs the tables ``required`` says of those of them ``lasting`` says cannot be read, each
+    with why; ``None`` where every one can."""
+    return " and ".join(f"names {name!r}, which cannot be read: {lasting[name]}" for name in sorted(required & lasting.keys())) or None
 
 
 def _records_unreachable(dataset_id: str) -> ServiceUnavailableError:
@@ -1292,7 +1607,7 @@ def applying(*, given: Declared | None, person: Declared | None, stamp: Declared
 
 
 def _judged(
-    declared: Declared | None, tables: dict[str, TableInfo], refused: AbstractSet[str], outside: dict[str, str], *, transient: bool
+    declared: Declared | None, tables: dict[str, TableInfo], refused: AbstractSet[str], lasting: Mapping[str, str], *, transient: bool
 ) -> tuple[Declared | None, str | None, bool]:
     """``declared`` (the file's or the stamp's) where the tables this caller opened hold what it names, else why it cannot
     be used, and whether that is the caller's own answer (a table they are refused) rather than a fault in the data."""
@@ -1304,38 +1619,155 @@ def _judged(
     required = declared.tables_required()
     if needed := sorted(required & refused):
         return None, f"its descriptor names {', '.join(needed)}, which {LISTED_NOT_YOURS}", True
-    if needed := sorted(required & outside.keys()):
-        return None, "; ".join(outside[name] for name in needed), False
+    if why := _kept_from(required, lasting):
+        return None, f"its descriptor {why}", False
     if problems := validate_descriptor(declared, tables):
-        return None, "its descriptor names what the dataset lacks: " + "; ".join(problems), False
+        return None, "its descriptor does not fit its tables: " + "; ".join(problems), False
     return declared, None, False
 
 
 def _opened_tables(
     source: RaskSource | NamespaceSource | TablesSource, client: LanceNamespace, namespace: list[str], names: Sequence[str], session: lance.Session
-) -> dict[str, tuple[lance.LanceDataset, TableInfo] | Exception]:
-    """Each of ``names`` opened with its facts, or why it could not be, on :data:`_VERSION_ASKS`, at most
+) -> dict[str, _TableRead | Exception]:
+    """Each of ``names`` opened and read (:func:`_table_read`), or why it could not be, on :data:`_VERSION_ASKS`, at most
     :data:`VERSIONS_FAN_OUT` at once, in the caller's context (its trace and token): one after another, a lakehouse's
     seven tables are seven rounds of catalog calls and of a vend each. Every open is waited for (each bounded by its
     catalog calls' own), so nothing of it outlives the read."""
     slots = threading.Semaphore(VERSIONS_FAN_OUT)
 
-    def opened(name: str) -> tuple[lance.LanceDataset, TableInfo] | Exception:
+    def opened(name: str) -> _TableRead | Exception:
         try:
             check_segments([name], source.delimiter)
-            ds = _open(source, client, [*namespace, name], session)
-            return ds, dataset_info(ds, name)
+            return _table_read(_open(source, client, [*namespace, name], session), name)
         except Exception as exc:
             return exc
         finally:
             slots.release()
 
-    opens: dict[str, Future[tuple[lance.LanceDataset, TableInfo] | Exception]] = {}
+    opens: dict[str, Future[_TableRead | Exception]] = {}
     for name in names:
         slots.acquire()
         context = contextvars.copy_context()
         opens[name] = _VERSION_ASKS.submit(lambda name=name, context=context: context.run(opened, name))
     return {name: future.result() for name, future in opens.items()}
+
+
+class _Descriptions(BaseModel):
+    """What may describe a dataset as one caller reads it, whichever applies: the deployment's file, the record a person
+    set and the stamps its tables carry, with the tables the caller could not read. :meth:`judged` decides between them
+    against tables at any versions, asking nothing of anyone: what a dataset says is always said of the tables a read
+    of it opens."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    dataset_id: str
+    source: RaskSource | NamespaceSource | TablesSource
+    #: The deployment's file, the last word where there is one.
+    given: Declared | None
+    #: The record a person set, where it is this caller's to be told of, the tables of it made again since
+    #: (:func:`_made_again`), and the revision the dataset is held at whether it is or not.
+    record: PersonDescriptor | None
+    made_again: frozenset[str]
+    record_revision: int | None
+    #: Each table that carries a stamp, at the version its facts are held at.
+    stamps: dict[str, bytes]
+    unreadable: dict[str, str]
+    #: The tables of ``unreadable`` whose own state keeps them from being read, whoever asks and however often: a storage
+    #: base outside the source, or a newest version Lance cannot read.
+    lasting: frozenset[str]
+    transient: bool
+    listing_truncated: bool
+
+    def judged(self, tables: dict[str, TableInfo], stamps: Mapping[str, bytes]) -> tuple[DatasetDescriptor, bool]:
+        """The dataset as it is described at ``tables``, whose stamps are ``stamps``, and whether a description that
+        cannot be used is so by the caller's own answer (a table they are refused) rather than a fault in the data."""
+        stamped, digest, problem = _stamped(stamps)
+        unreadable = {name: reason for name, reason in self.unreadable.items() if name not in tables}
+        refused = {name for name, reason in unreadable.items() if reason == LISTED_NOT_YOURS}
+        lasting = {name: reason for name, reason in unreadable.items() if name in self.lasting}
+        # The deployment's file is the last word where there is one; else the stamp is judged here and a person's record next.
+        written = self.given if self.given is not None else stamped
+        if written is not None:
+            written = read_in(written, tables)
+        usable, why, callers_answer = _judged(written, tables, refused, lasting, transient=self.transient)
+        problem = why if written is not None else problem
+        if written is None and problem is None and lasting:
+            # The descriptor may be stamped on a table that is not read: why it was not is the dataset's answer.
+            problem = "; ".join(f"it may be stamped on {name!r}, which cannot be read: {reason}" for name, reason in lasting.items())
+        stamp = usable if self.given is None else None
+        person: Declared | None = None
+        person_problem: str | None = None
+        if self.record is not None:
+            person, person_problem = _person_descriptor(self.record, self.source, tables, unreadable, lasting, made_again=self.made_again, stamp=stamp)
+        declared, declared_by = applying(given=self.given and usable, person=person, stamp=stamp)
+        if declared is not None or person_problem is not None:
+            problem = None if declared is not None else person_problem
+            callers_answer = False
+        applied = self.record if person is not None and declared_by is DeclaredBy.PERSON else None
+        named = declared.tables_named() & tables.keys() if applied and declared else set()
+        described = DatasetDescriptor(
+            id=self.dataset_id,
+            source=self.source.name,
+            kind=self.source.kind,
+            tables=tables,
+            declared=declared,
+            declared_by=declared_by,
+            problem=problem,
+            unreadable=unreadable,
+            read_only=annotatable(self.source),
+            transient=self.transient,
+            record_revision=self.record_revision,
+            listing_truncated=self.listing_truncated,
+            stamp=stamp,
+            stamp_digest=digest if stamp is not None else None,
+            person_answers=answers_in(applied.answers, declared) if applied and declared else None,
+            # What is checked again while it is held: the tables this caller opened, of the roles they are shown.
+            person_tables={name: held for name, held in applied.tables.items() if name in named} if applied else {},
+            person_set_by=applied.set_by if applied else None,
+            person_set_at=applied.set_at if applied else None,
+            person_stamp=applied.stamp if applied else None,
+            person_problem=person_problem,
+            person_unchecked=self.record_revision == RECORD_UNREAD,
+        )
+        return described, callers_answer
+
+
+def _described_at(held: DatasetDescriptor, descriptions: _Descriptions, others: Mapping[str, _TableRead]) -> DatasetDescriptor:
+    """What ``held`` says of the dataset where ``others`` are its tables at other versions than it holds them at, or at one
+    it can be read at where it is held without it.
+
+    Where each is of the columns and stamp ``held`` was judged on, what ``held`` says stands, with their facts. Else it is
+    judged at them: the file's or the person's description where it fits them, else the one stamped on them, so a page
+    goes on reading by the description its versions carry whatever was stamped since, and one that read the dataset again
+    elsewhere is answered by the newer one here. Where none fits, versions older than those held are described as the
+    dataset is now, where something describes it, for a view that needs what they lack to say so; any other are described
+    by nothing, with why."""
+    tables = {**held.tables, **{name: read.info for name, read in others.items()}}
+    stands = held.model_copy(update={"tables": tables, "unreadable": {name: why for name, why in held.unreadable.items() if name not in others}})
+    newer, reshaped = False, False
+    for name, read in others.items():
+        info = held.tables.get(name)
+        if info is None or not read.shaped_as(info, descriptions.stamps.get(name)):
+            reshaped = True
+            newer |= info is not None and read.info.committed_at > info.committed_at
+    if not reshaped:
+        return stands
+    stamps = {name: stamp for name, stamp in descriptions.stamps.items() if name not in others}
+    stamps |= {name: read.stamp for name, read in others.items() if read.stamp is not None}
+    there, _callers_answer = descriptions.judged(tables, stamps)
+    return stands if there.declared is None and held.declared is not None and not newer else there
+
+
+def _stamped(stamps: Mapping[str, bytes]) -> tuple[Declared | None, str | None, str | None]:
+    """The descriptor its writer stamped on a dataset, the first by its table's name, with its digest
+    (:func:`workbench.lancekit.descriptor.stamp_digest`), or why that one is not read."""
+    for name, stamp in sorted(stamps.items()):
+        try:
+            written = json.loads(stamp.decode())
+            return Declared.model_validate(written), stamp_digest(written), None
+        except (ValueError, ValidationError) as exc:
+            return None, None, f"the descriptor stamped on {name!r} is not one the workbench reads: {exc}"
+    return None, None, None
 
 
 def load_dataset_descriptor(
@@ -1348,8 +1780,9 @@ def load_dataset_descriptor(
     records: DescriptorStore | None = None,
     *,
     outage_reads_plain: bool = True,
-) -> DatasetDescriptor:
-    """Discover a dataset's tables, read its declared roles, and check the one against the other.
+) -> tuple[DatasetDescriptor, _Descriptions]:
+    """Discover a dataset's tables, read its declared roles, and check the one against the other, answered with what may
+    describe it (:class:`_Descriptions`), by which a read at other versions of its tables is judged.
 
     The declared roles come from ``<descriptor_dir>/<dataset_id>.json`` when that file exists (git's word), else from
     the record a person set (``records``), which applies only once this caller opened every table it names and each still
@@ -1363,70 +1796,36 @@ def load_dataset_descriptor(
     (``transient``) and its declared roles are not judged against the tables it has.
     """
     tables: dict[str, TableInfo] = {}
+    stamps: dict[str, bytes] = {}
     unreadable: dict[str, str] = {}
-    outside: dict[str, str] = {}
+    lasting: set[str] = set()
     transient = False
-    stamped: Declared | None = None
-    stamp_found = False
-    problem: str | None = None
     listed = _list_tables(client, namespace)
     for name, opened in _opened_tables(source, client, namespace, _tables_of(source, listed.names), session).items():
-        try:
-            if isinstance(opened, Exception):
-                raise opened
-            ds, info = opened
-        except OutsideDeclaredBase as exc:
-            # One table's manifest reaching outside the source: that table is not read, the others are.
-            unreadable[name] = outside[name] = str(exc)
+        if isinstance(opened, _TableRead):
+            tables[name] = opened.info
+            if opened.stamp is not None:
+                stamps[name] = opened.stamp
             continue
-        except _REFUSALS:
-            # A credential the catalog does not accept, or a source answering outside its declared locations, answers for
-            # the whole dataset.
-            raise
-        except _TABLE_REFUSALS:
-            # The catalog listed the table to this caller and refuses them its rows: their other tables still open.
+        reason = unreadable[name] = _left_out(opened)
+        if reason == LISTED_NOT_YOURS:
             logger.info("table %s of %s is listed to the caller and its rows refused", name, dataset_id)
-            unreadable[name] = LISTED_NOT_YOURS
-            continue
-        except Exception as exc:
-            absent = isinstance(exc, ValueError | OSError) and reads_as_absent(exc)
-            if absent:
-                # An expected condition (a table declared and never written, or its data removed): one line, which names
-                # the table and not where its data was looked for.
-                logger.warning("table %s of %s is listed but holds no version to read", name, dataset_id)
-            else:
-                logger.warning("table %s of %s could not be opened", name, dataset_id, exc_info=True)
-            unreadable[name] = LISTED_NOT_WRITTEN if absent else reason_for(exc)
-            transient |= unreadable[name] == COULD_NOT_READ or isinstance(exc, ServiceUnavailableError)
-            continue
-        tables[name] = info
-        stamp = (ds.schema.metadata or {}).get(DESCRIPTOR_METADATA_KEY)
-        stamp_found |= bool(stamp)
-        if stamped is None and problem is None and stamp:
-            try:
-                stamped = Declared.model_validate(json.loads(stamp.decode()))
-            except (ValueError, ValidationError) as exc:
-                problem = f"the descriptor stamped on {name!r} is not one the workbench reads: {exc}"
+        elif reason == LISTED_NOT_WRITTEN:
+            # An expected condition (a table declared and never written, or its data removed): one line, which names the
+            # table and not where its data was looked for.
+            logger.warning("table %s of %s is listed but holds no version to read", name, dataset_id)
+        else:
+            logger.warning("table %s of %s could not be opened", name, dataset_id, exc_info=opened)
+        if isinstance(opened, _LASTING):
+            lasting.add(name)
+        transient |= reason == COULD_NOT_READ or isinstance(opened, ServiceUnavailableError)
     override = descriptor_dir / f"{dataset_id}.json"
     if override.resolve().parent != descriptor_dir.resolve():
         raise UnknownDatasetError(f"dataset id {dataset_id!r} names no file of the descriptor directory")
     given = Declared.model_validate_json(override.read_text()) if override.exists() else None
-    refused = {name for name, reason in unreadable.items() if reason == LISTED_NOT_YOURS}
-    # The deployment's file is the last word where there is one; else the stamp is judged here and a person's record next.
-    written = given if given is not None else stamped
-    digest = stamp_digest(stamped) if given is None else None
-    if written is not None:
-        written = read_in(written, tables)
-    usable, why, callers_answer = _judged(written, tables, refused, outside, transient=transient)
-    problem = why if written is not None else problem
-    if written is None and problem is None and outside:
-        # The descriptor may be stamped on a table its source refuses: why it was not read is the dataset's answer.
-        problem = "; ".join(outside.values())
-    stamp = usable if given is None else None
     record: PersonDescriptor | None = None
     record_revision: int | None = None
-    person: Declared | None = None
-    person_problem: str | None = None
+    made_again: frozenset[str] | None = None
     if given is None and not transient and records is not None:
         try:
             record = records.read(dataset_id)
@@ -1441,48 +1840,31 @@ def load_dataset_descriptor(
         if record is not None:
             record_revision = record.revision
             try:
-                person, person_problem = _person_descriptor(record, client, source, namespace, tables, unreadable, stamp)
+                made_again = _made_again(record, client, source, namespace, tables, lasting)
             except ServiceUnavailableError as exc:
                 if not outage_reads_plain:
                     raise
                 logger.warning("whether the descriptor a person set on %s applies could not be checked: %s", dataset_id, exc)
                 record_revision = RECORD_UNREAD
-    declared, declared_by = applying(given=given and usable, person=person, stamp=stamp)
-    if declared is not None:
-        problem = None
-        callers_answer = False
-    elif person_problem is not None:
-        problem = person_problem
-        callers_answer = False
-    applied = record if person is not None and declared_by is DeclaredBy.PERSON else None
-    if callers_answer:
-        logger.info("dataset %s is shown to the caller as a plain table: %s", dataset_id, problem)
-    elif problem is not None:
-        logger.warning("dataset %s is shown as a plain table: %s", dataset_id, problem)
-    return DatasetDescriptor(
-        id=dataset_id,
-        source=source.name,
-        kind=source.kind,
-        tables=tables,
-        declared=declared,
-        declared_by=declared_by,
-        problem=problem,
-        unreadable=unreadable,
-        read_only=annotatable(source),
-        transient=transient,
+    descriptions = _Descriptions(
+        dataset_id=dataset_id,
+        source=source,
+        given=given,
+        record=None if made_again is None else record,
+        made_again=made_again or frozenset(),
         record_revision=record_revision,
+        stamps=stamps,
+        unreadable=unreadable,
+        lasting=frozenset(lasting),
+        transient=transient,
         listing_truncated=listed.truncated,
-        stamp=stamp,
-        stamp_digest=digest if stamp is not None else None,
-        person_answers=answers_in(applied.answers, declared) if applied and declared else None,
-        # What is checked again while it is held: the tables this caller opened, of the roles they are shown.
-        person_tables={name: held for name, held in applied.tables.items() if name in declared.tables_named() & tables.keys()} if applied and declared else {},
-        person_set_by=applied.set_by if applied else None,
-        person_set_at=applied.set_at if applied else None,
-        person_stamp=applied.stamp if applied else None,
-        person_problem=person_problem,
-        person_unchecked=record_revision == RECORD_UNREAD,
     )
+    descriptor, callers_answer = descriptions.judged(tables, stamps)
+    if callers_answer:
+        logger.info("dataset %s is shown to the caller as a plain table: %s", dataset_id, descriptor.problem)
+    elif descriptor.problem is not None:
+        logger.warning("dataset %s is shown as a plain table: %s", dataset_id, descriptor.problem)
+    return descriptor, descriptions
 
 
 class ListedDataset(BaseModel):
@@ -1527,7 +1909,9 @@ class DatasetRegistry:
         #: until shortly before its vend's wall-clock expiry, `reusable_until`): monotonic, a test's own where it names one.
         self._clock = clock
         self._handles: OrderedDict[tuple[str, str], DatasetHandle] = OrderedDict()
-        #: When a cached handle holding a table with nothing to read is opened again, by (caller, dataset): one entry per
+        #: The whole opens under way of datasets already held, by (caller, dataset), which a read that finds the same waits on.
+        self._renewals: dict[tuple[str, str], Future[DatasetHandle]] = {}
+        #: When a cached handle's dataset is looked at again (:meth:`_still_gone`), by (caller, dataset): one entry per
         #: cached handle, dropped with it.
         self._recheck: dict[tuple[str, str], float] = {}
         #: The (caller, dataset)s found holding nothing to read, or every table of which the catalog refuses the caller,
@@ -1718,8 +2102,9 @@ class DatasetRegistry:
         """The caller's handle on ``dataset_id`` (``<source>~<namespace>``), opened on first use and cached for this caller
         alone; a dataset a table of which could not be read right now is not cached, so the next request reads it again.
         A held one's namespace is listed again after :data:`ABSENT_RECHECK_S` (:meth:`_still_gone`): where the catalog
-        lists other tables than the handle holds (one made or dropped since), or a table with nothing to read now has
-        some, the dataset is opened again whole, so a table made after it was held is served.
+        lists other tables than the handle holds (one made or dropped since), or a table it is held without can be read now,
+        the dataset is opened again whole, so a table made after it was held is served; and with no listing first where a
+        check of its versions found a table its description was not judged on.
 
         Raises:
             UnknownDatasetError: The id names no declared source, is not a namespace id the source admits, or the source
@@ -1763,19 +2148,35 @@ class DatasetRegistry:
                 return handle
         client = self.client(located.source, caller)
         sessions = self.caller_sessions(located.source.name, caller.subject)
-        if handle is not None and self._still_gone(client, located.source, located.identifier, handle.descriptor, sessions.lance):
-            # Nothing that can have changed has: the handle stands, its gone tables asked again after the next interval.
+        if handle is None:
+            return self._open_whole(key, located.source, located.identifier, client, sessions)
+        if not handle._outgrown and self._still_gone(client, located.source, located.identifier, handle.descriptor, sessions.lance):
+            # Nothing that can have changed has: the handle stands, the tables it is held without asked again after the next interval.
             with self._lock:
                 self._recheck[key] = self._clock() + ABSENT_RECHECK_S
                 self._handles.move_to_end(key)
             return handle
+        return self._renewed(key, handle)
+
+    def _open_whole(
+        self,
+        key: tuple[str, str],
+        source: RaskSource | NamespaceSource | TablesSource,
+        namespace: list[str],
+        client: LanceNamespace,
+        sessions: CallerSessions,
+    ) -> DatasetHandle:
+        """The dataset ``key`` names, for its caller, opened whole and held for them alone: its namespace listed, every
+        table of it opened, what describes it read and judged (:func:`load_dataset_descriptor`). One a table of which
+        could not be read right now is not held, nor is what was held of it. Raises as :meth:`get` does."""
+        subject, dataset_id = key
         try:
             with translate_catalog_errors():
-                descriptor = load_dataset_descriptor(
+                descriptor, descriptions = load_dataset_descriptor(
                     client,
-                    located.source,
+                    source,
                     dataset_id,
-                    located.identifier,
+                    namespace,
                     self._settings.descriptor_dir,
                     sessions.lance,
                     self._records,
@@ -1804,17 +2205,21 @@ class DatasetRegistry:
             raise _unopenable(kind, dataset_id)
         handle = DatasetHandle(
             id=dataset_id,
-            source=located.source,
-            namespace=located.identifier,
+            source=source,
+            namespace=namespace,
             descriptor=descriptor,
             client=client,
             sessions=sessions,
             clock=self._clock,
         )
+        handle._descriptions, handle._renew = descriptions, functools.partial(self._renewed, key)
         if descriptor.transient:
+            with self._lock:
+                self._handles.pop(key, None)
+                self._recheck.pop(key, None)
             return handle
         with self._lock:
-            if self._sessions.get((located.source.name, caller.subject)) is not sessions:
+            if self._sessions.get((source.name, subject)) is not sessions:
                 # The caller's sessions were dropped while this opened: served once and kept nowhere, so every pair the
                 # registry keeps alive is one the budget divides by.
                 return handle
@@ -1829,6 +2234,35 @@ class DatasetRegistry:
                 self._drop_handle(next(iter(self._handles)))
         logger.info("opened dataset %s (%d tables)", dataset_id, len(descriptor.tables))
         return handle
+
+    def _renewed(self, key: tuple[str, str], handle: DatasetHandle) -> DatasetHandle:
+        """The handle to read ``key``'s dataset on in place of ``handle``, whose tables have outgrown what it holds: the
+        one held since, where another read opened it again, else the dataset opened again whole, once however many
+        reads ask at the same time. Raises as :meth:`get` does."""
+        with self._lock:
+            held = self._handles.get(key)
+            if held is not None and held is not handle:
+                return held
+            opening = self._renewals.get(key)
+            mine = opening is None
+            if opening is None:
+                opening = self._renewals[key] = Future()
+        if not mine:
+            return opening.result()
+        try:
+            try:
+                renewed = self._open_whole(key, handle.source, handle.namespace, handle.client, handle.sessions)
+            finally:
+                # Over before anyone is answered by it: a read that finds the handle it answers outgrown too opens the next.
+                with self._lock:
+                    del self._renewals[key]
+        except BaseException as exc:
+            opening.set_exception(exc)
+            raise
+        # Every table was opened at its latest just now: the rest of the Refresh that asked for it checks none again.
+        renewed._versions_checked = (self._clock(), LatestVersions(tables={name: info.at for name, info in renewed.descriptor.tables.items()}))
+        opening.set_result(renewed)
+        return renewed
 
     def held(self, dataset_id: str, caller: LakehouseCaller) -> DatasetHandle | None:
         """The caller's handle on ``dataset_id`` as it is held now, or ``None`` where it is not; asked as no read.
@@ -1859,14 +2293,16 @@ class DatasetRegistry:
         :data:`FORCED_CHECKS` times in :data:`FORCED_WINDOW_S` for that caller and dataset, each other read stating it waiting
         on the one check while it is under way (a page's reads after a save go out together). The caller reaches this only for a dataset they
         hold open, so a stated revision asks nothing of a dataset they may not read."""
-        if self._records is None or handle.descriptor.declared_by is DeclaredBy.FILE:
+        held = handle.descriptor
+        if self._records is None or held.declared_by is DeclaredBy.FILE:
             return False
         if now - self._record_checked.get(key, now) >= RECORD_RECHECK_S:
             return True
-        if handle.descriptor.record_revision is not None and handle.descriptor.declared_by is not DeclaredBy.PERSON:
-            # A record this caller is shown nothing of: a revision they name does nothing for them.
+        if held.record_revision is not None and held.declared_by is not DeclaredBy.PERSON and held.person_problem is None:
+            # A record this caller is shown nothing of, neither its roles nor why they do not fit: a revision they name does
+            # nothing for them.
             return False
-        if known_revision is None or known_revision <= (handle.descriptor.record_revision or 0):
+        if known_revision is None or known_revision <= (held.record_revision or 0):
             return False
         forced = self._forced_at.get(key, [])
         if known_revision <= self._known.get(key, 0):
@@ -1954,30 +2390,21 @@ class DatasetRegistry:
         descriptor: DatasetDescriptor,
         session: lance.Session,
     ) -> bool:
-        """Whether a cached dataset is as it was: the catalog lists the same tables (one
-        ListTables), each gone one still holds no version and each refused one is still refused (one open each). Its
-        readable tables are not described again: they are reopened for a read when their vend runs out
+        """Whether a cached dataset is as it was: the catalog lists the same tables (one ListTables), and each it is held
+        without is left out for the reason it was (one open each: nothing written to it since, no grant given, nobody
+        mended it). Its readable tables are not described again: they are reopened for a read when their vend runs out
         (`DatasetHandle`). Any other answer, or a failure, is a change, and the dataset is opened again whole."""
-        gone = [name for name, reason in descriptor.unreadable.items() if reason in _RECHECKED]
         try:
             with translate_catalog_errors():
                 listed = set(_tables_of(source, _list_tables(client, namespace).names))
                 if listed != set(descriptor.tables) | set(descriptor.unreadable):
                     return False
-                for name in gone:
+                for name, reason in descriptor.unreadable.items():
                     try:
                         _open(source, client, [*namespace, name], session)
-                    except (ValueError, OSError) as exc:
-                        if descriptor.unreadable[name] == LISTED_NOT_WRITTEN and reads_as_absent(exc):
+                    except Exception as exc:
+                        if _left_out(exc) == reason:
                             continue
-                        return False
-                    except OutsideDeclaredLocations:
-                        return False
-                    except _TABLE_REFUSALS:
-                        if descriptor.unreadable[name] == LISTED_NOT_YOURS:
-                            continue
-                        return False
-                    # It opens: written since.
                     return False
         except DomainError:
             return False

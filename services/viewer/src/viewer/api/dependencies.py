@@ -6,7 +6,7 @@ deps live here beside them.
 
 from typing import Annotated
 
-from fastapi import Depends
+from fastapi import Depends, Query
 
 from viewer.api.security import SettingsDep
 from viewer.core.config import DERIVE_READS
@@ -42,5 +42,10 @@ async def scan_slots(state: StateDep) -> BuildSlots:
 ScanSlotsDep = Annotated[BuildSlots, Depends(scan_slots)]
 DerivedSlotsDep = Annotated[BuildSlots, Depends(derived_slots)]
 
+#: A document's key, which the dataset's identity then judges (`workbench.lancekit.keys.validate_doc_key`). In the query,
+#: never in a path: a key is any text, and a slash ends a path's segment however it is written, since a server decodes
+#: ``%2F`` before it routes and a gateway may refuse it outright (Traefik answers 404).
+DocKeyParam = Annotated[str, Query(alias="key", min_length=1, description="The document's key, as text.")]
 
-__all__ = ["DatasetParam", "DerivedSlotsDep", "ScanSlotsDep", "StateDep", "derive_slots", "derived_slots", "scan_slots"]
+
+__all__ = ["DatasetParam", "DerivedSlotsDep", "DocKeyParam", "ScanSlotsDep", "StateDep", "derive_slots", "derived_slots", "scan_slots"]

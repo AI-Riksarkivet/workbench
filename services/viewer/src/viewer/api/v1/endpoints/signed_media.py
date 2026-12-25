@@ -9,11 +9,16 @@ for as long as the signature is valid (`viewer.services.signed_media`). No perso
 serves it, and the viewer's ServiceAccount must hold a read grant on what its people may sign.
 
 Every answer is sandboxed (``Content-Security-Policy: sandbox; default-src 'none'``, ``X-Content-Type-Options:
-nosniff``), and a stored type a browser would run is served as an attachment (`media.served_media_type`). The response
-is ``Cache-Control: private, max-age=<the URL's remaining life>, immutable`` with a strong ETag of (table,
-version, row, column), and a ``Range`` is a 206. ``private`` because each serve asks again whether the person the URL was
-signed for may still read its source: a shared cache would go on serving the bytes to anyone holding the URL after that
-person stopped being a reader, and only the browser that asked keeps them.
+nosniff``), and a stored type a browser would run is served as an attachment (`media_bytes.served_media_type`). A ``Range`` is a
+206. Bytes the table holds are answered ``Cache-Control: private, max-age=<the URL's remaining life>, immutable`` with a
+strong ETag of (table, version, row, column). An external object's may change while the table's version stays, so they
+are ``no-cache``: the browser asks again before each use, by a strong ETag of what was seen of the file. A range asked
+under another ETag than the bytes have now (``If-Range``, RFC 9110 § 13.1.5) is answered by the whole of them, so no two
+halves of different files are joined. An object in a store carries no ETag, since its handle tells nothing of it: one
+replaced while it is read is told only by its size (`#lib/media/video/byte-source.ts`). ``private`` because
+each serve asks again whether the person the URL was signed for may still read its source: a shared cache would go on
+serving the bytes to anyone holding the URL after that person stopped being a reader, and only the browser that asked
+keeps them.
 
 Every cell is served here, External blobs too: presigning an External blob's URI would hand the browser a store URL,
 which needs the store reachable from browsers and a raw S3 client this repository bans. An External blob is signed and
@@ -36,43 +41,39 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from viewer.api.security import CallerDep, CheckerDep, CurrentSubject, SettingsDep
-from viewer.api.v1.endpoints.media import ByteRange, RangeVerdict, parse_range, served_media_type
-from viewer.api.v1.endpoints.pages import open_page_table, sniff_media_type
 from viewer.services import signed_media
-from viewer.services.plain_rows import at_version
+from viewer.services.media_bytes import SNIFF_BYTES, ByteRange, RangeVerdict, parse_range, served_media_type, sniff_media_type
 from viewer.services.signed_media import MediaLinks, ServiceReads, SignedBlob
 from workbench.exceptions import ForbiddenError, NotFoundError, ServiceUnavailableError
 from workbench.governed.deps import lakehouse_service_caller
 from workbench.governed.token_exchange import LakehouseCaller
-from workbench.lancekit.blob_reads import MediaFileUnreadable, open_blob
+from workbench.lancekit.absence import reads_as_absent
+from workbench.lancekit.blob_reads import MediaFileUnreadable, open_blob, open_cell
 from workbench.lancekit.blobs import is_blob_field
 from workbench.lancekit.catalog import translate_catalog_errors
 from workbench.lancekit.confined import OutsideDeclaredLocations, OutsideDeclaredMedia
 from workbench.lancekit.introspect import TableAt
-from workbench.lancekit.keys import validate_doc_key
-from workbench.lancekit.predicate import eq
+from workbench.lancekit.keys import key_is, validate_doc_key
 from workbench.lancekit.read_at import AtParam, VersionAt, VersionGoneError
 from workbench.lancekit.read_summary import scan
-from workbench.lancekit.registry import DatasetHandle, reason_for, table_dataset
+from workbench.lancekit.registry import DatasetHandle, DescribedAnewError, open_once, reason_for, table_dataset
 from workbench.media.deps import StateDep
 from workbench.media.frames import frame_row
+from workbench.media.read_route import ReadRoute
 from workbench.media.source_gate import may_read, require_read
 from workbench.media.state import AppState, dataset_handle
-from workbench.sources import NamespaceSource, RaskSource, TablesSource, require_bases_declared
+from workbench.sources import Located, NamespaceSource, RaskSource, TablesSource, require_bases_declared
 
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/signed-media", tags=["media"])
+router = APIRouter(prefix="/api/signed-media", tags=["media"], route_class=ReadRoute)
 
 #: The most URLs one batch asks for: a page of thumbnails, not a corpus.
 MAX_BATCH = 200
 _READ_CHUNK = 1 << 20
-#: How many leading bytes name an unlabelled payload's type (`pages.sniff_media_type`).
-_SNIFF_BYTES = 12
-#: The largest plain binary cell a URL is signed for. Such a cell has no take path and no length short of its bytes
-#: (`pages._page_rows` measured it), so a GET reads it whole; signing refuses one past this, and since a signed version
-#: is immutable no GET holds more. Blob cells stream in bounded ranges and have no such limit.
+#: The largest plain binary cell a URL serves. Such a cell has no take path and no length short of its bytes, so a GET
+#: reads it whole. Blob cells stream in bounded ranges and have no such limit.
 MAX_PLAIN_CELL_BYTES = 16 * 1024 * 1024
 #: What every answer of the GET door carries besides its type's own headers: a payload a writer chose is never a
 #: document that runs anything, even when opened directly (CSP Level 3 § sandbox).
@@ -87,20 +88,13 @@ class DocumentItem(BaseModel):
 
 
 class FrameItem(BaseModel):
-    """A chunk's frame, in the request's dataset: the key fields after the doc key, in the descriptor's order."""
+    """An item's frame, in the request's dataset: its document's key, and a value for each other field an item is named by
+    (`Identity.item_fields`), as text, which holds a 64-bit number whole."""
 
     role: Literal["frame"]
     doc_id: str
-    keys: list[int] = Field(default_factory=list, max_length=8)
+    keys: list[str] = Field(default_factory=list, max_length=16)
     frame_idx: int = Field(default=0, ge=0)
-
-
-class PageItem(BaseModel):
-    """A page's payload in a page table, named by its catalog id (``acme$media$pages``) and its ``id`` column."""
-
-    role: Literal["page"]
-    table: str = Field(min_length=1)
-    page_id: int = Field(ge=0)
 
 
 class CellItem(BaseModel):
@@ -114,11 +108,11 @@ class CellItem(BaseModel):
     version: VersionAt
 
 
-type MediaItem = Annotated[DocumentItem | FrameItem | PageItem | CellItem, Field(discriminator="role")]
+type MediaItem = Annotated[DocumentItem | FrameItem | CellItem, Field(discriminator="role")]
 
 
 class MediaUrlRequest(BaseModel):
-    #: The dataset documents and frames are in; a request naming only pages needs none.
+    #: The dataset documents and frames are in; a request naming only cells needs none.
     dataset: str | None = None
     items: list[MediaItem] = Field(min_length=1, max_length=MAX_BATCH)
 
@@ -128,6 +122,8 @@ class MediaUrl(BaseModel):
 
     url: str | None = None
     expires_at: int | None = None
+    #: How many bytes the URL serves, where the person's own read opened them: a blob's, never a plain binary cell's.
+    size: int | None = None
     detail: str | None = None
 
 
@@ -144,6 +140,7 @@ class _Cell(BaseModel):
     row: int
     version: str
     mime: str | None
+    size: int | None
 
 
 def _document_cell(handle: DatasetHandle, item: DocumentItem) -> _Cell:
@@ -159,11 +156,11 @@ def _document_cell(handle: DatasetHandle, item: DocumentItem) -> _Cell:
         column, mime_column, default_mime = binding.thumbnail, binding.thumbnail_mime, "image/jpeg"
     ds = table_dataset(handle, binding.table)
     columns = [mime_column] if mime_column else []
-    found = scan(ds, columns=columns, filter=eq(declared.identity.doc_key, validate_doc_key(declared, item.doc_id)), with_row_id=True, limit=1)
+    found = scan(ds, columns=columns, filter=key_is(ds.schema, declared.identity.doc_key, validate_doc_key(declared, item.doc_id)), with_row_id=True, limit=1)
     if found.num_rows == 0:
         raise NotFoundError("doc_id not found")
     row = int(found.column("_rowid")[0].as_py())
-    _require_payload(ds, column, row, "this document", handle.source)
+    size = _payload_size(ds, column, row, "this document", handle.source)
     mime = found.column(mime_column)[0].as_py() if mime_column else None
     return _Cell(
         source=handle.source.name,
@@ -172,77 +169,91 @@ def _document_cell(handle: DatasetHandle, item: DocumentItem) -> _Cell:
         row=row,
         version=TableAt.of(ds).written,
         mime=mime or default_mime,
+        size=size,
     )
 
 
 def _frame_cell(handle: DatasetHandle, item: FrameItem) -> _Cell:
-    frame = frame_row(handle, item.doc_id, tuple(item.keys), item.frame_idx)
-    _require_payload(frame.ds, frame.column, frame.row, "this frame", handle.source)
+    frame = frame_row(handle, [item.doc_id, *item.keys], item.frame_idx)
     return _Cell(
-        source=handle.source.name, table=handle.table_id(frame.table), column=frame.column, row=frame.row, version=TableAt.of(frame.ds).written, mime=frame.mime
+        source=handle.source.name,
+        table=handle.table_id(frame.table),
+        column=frame.column,
+        row=frame.row,
+        version=TableAt.of(frame.ds).written,
+        mime=frame.mime,
+        size=_payload_size(frame.ds, frame.column, frame.row, "this frame", handle.source),
     )
 
 
-def _page_cell(state: AppState, caller: LakehouseCaller, item: PageItem) -> _Cell:
-    ds = open_page_table(state, item.table, caller)
-    found = scan(ds, columns=[], filter=eq("id", item.page_id), with_row_id=True, limit=1)
-    if found.num_rows == 0:
-        raise NotFoundError(f"no page with id {item.page_id} in {item.table!r}")
-    row = int(found.column("_rowid")[0].as_py())
-    located = state.settings.sources.table_named(item.table)
-    _require_payload(ds, "payload", row, f"row {item.page_id} in {item.table!r}", located.source)
-    return _Cell(source=located.source.name, table=located.identifier, column="payload", row=row, version=TableAt.of(ds).written, mime=None)
-
-
-def _require_payload(ds: lance.LanceDataset, column: str, row: int, what: str, source: RaskSource | NamespaceSource | TablesSource) -> None:
-    """Refuse a cell that holds nothing (404), without reading its bytes: a blob cell by opening it, which refuses media
-    its source does not admit (403) and a media file that is not there (404, `workbench.lancekit.blob_reads`); a plain
-    binary cell by its row alone. Lance reads a plain binary cell only whole, even to test it for null (measured
-    2026-11-16 on pylance 13.0.0: ``IS NOT NULL`` on a 300 MiB cell peaked 634 MiB), so whether it holds bytes, and
-    whether they are few enough to serve, is answered by the serve, which has to read them anyway."""
+def _payload_size(ds: lance.LanceDataset, column: str, row: int, what: str, source: RaskSource | NamespaceSource | TablesSource) -> int | None:
+    """How many bytes a cell holds, and a refusal of one that holds nothing (404), without reading them: a blob cell by
+    opening it, which refuses media its source does not admit (403) and a media file that is not there (404,
+    `workbench.lancekit.blob_reads`); a plain binary cell by its row alone, its size not known. Lance reads such a cell
+    only whole, even to test it for null (measured 2026-11-16 on pylance 13.0.0: ``IS NOT NULL`` on a 300 MiB cell
+    peaked 634 MiB), so whether it holds bytes, and whether they are few enough to serve, is answered by the serve, which
+    has to read them anyway."""
     if is_blob_field(ds.schema.field(column)):
         blob = open_blob(ds, column, row, source)
         if blob is None:
             raise NotFoundError(f"{what} holds no {column!r} payload")
+        size = blob.size()
         blob.close()
-    elif scan(ds, columns=[], filter=f"_rowid = {int(row)}", with_row_id=True, limit=1).num_rows == 0:
+        return size
+    if scan(ds, columns=[], filter=f"_rowid = {int(row)}", with_row_id=True, limit=1).num_rows == 0:
         raise NotFoundError(f"{what} holds no {column!r} payload")
+    return None
 
 
-def _any_cell(state: AppState, caller: LakehouseCaller, item: CellItem) -> _Cell:
+def _open_table(state: AppState, caller: LakehouseCaller, located: Located, at: TableAt) -> lance.LanceDataset:
+    """The table at ``at``, opened for this request alone on the caller's own budgeted session, through its source's
+    namespace as the person, on what that namespace vends them: never by an address a request names, and never on a store
+    credential of the viewer's."""
+    session = state.registry.caller_sessions(located.source.name, caller.subject).lance
+    try:
+        with translate_catalog_errors():
+            return open_once(located.source, caller, located.identifier, session, at)
+    except (ValueError, OSError) as exc:
+        if reads_as_absent(exc):
+            raise NotFoundError(f"the catalog does not know table {located.identifier[-1]!r}") from exc
+        raise
+
+
+def _table_cell(state: AppState, caller: LakehouseCaller, item: CellItem) -> _Cell:
     """The cell, read as the person at the version named: its column must hold bytes and its row must be there
-    (`_require_payload`)."""
-    ds = at_version(open_page_table(state, item.table, caller), item.table, item.version)
-    located = state.settings.sources.table_named(item.table)
-    require_bases_declared(ds, located.source, item.table)
+    (`_payload_size`)."""
+    try:
+        located = state.settings.sources.table_named(item.table)
+    except ValueError as exc:
+        raise NotFoundError(f"no table {item.table!r}: {exc}") from exc
+    ds = _open_table(state, caller, located, TableAt.parse(item.version))
     if item.column not in ds.schema.names:
         raise NotFoundError(f"{item.table!r} has no column {item.column!r}")
     field = ds.schema.field(item.column)
     if not is_blob_field(field) and not (pa.types.is_binary(field.type) or pa.types.is_large_binary(field.type)):
         raise NotFoundError(f"column {item.column!r} of {item.table!r} holds no bytes to serve")
-    _require_payload(ds, item.column, item.row, f"row {item.row} of {item.table!r}", located.source)
-    return _Cell(source=located.source.name, table=located.identifier, column=item.column, row=item.row, version=TableAt.of(ds).written, mime=None)
+    size = _payload_size(ds, item.column, item.row, f"row {item.row} of {item.table!r}", located.source)
+    return _Cell(source=located.source.name, table=located.identifier, column=item.column, row=item.row, version=TableAt.of(ds).written, mime=None, size=size)
 
 
 def _sign_all(state: AppState, caller: LakehouseCaller, reader: str, body: MediaUrlRequest, links: MediaLinks, ttl: int, at: list[str] | None) -> MediaUrls:
     """One answer per item: a URL, or why there is none. One item that cannot be signed (absent, refused, unreadable right
     now) is that item's answer, never the batch's; the cells found are signed together, in one call to the store. A
     dataset's item is read at the versions ``at`` names (`workbench.lancekit.read_at`), and its link names the version
-    read; versions the read cannot use refuse the batch, as they refuse any read of the dataset."""
+    read; versions the read cannot use refuse the batch, as they refuse any read of the dataset, and a dataset found
+    described anew has it read once more (`workbench.media.read_route`)."""
     handle: DatasetHandle | None = None
     expires_at = math.floor(signed_media.now()) + ttl
     urls: list[MediaUrl] = []
     blobs: list[tuple[int, SignedBlob]] = []
     for item in body.items:
         try:
-            if isinstance(item, PageItem):
-                cell = _page_cell(state, caller, item)
-            elif isinstance(item, CellItem):
-                cell = _any_cell(state, caller, item)
+            if isinstance(item, CellItem):
+                cell = _table_cell(state, caller, item)
             else:
                 handle = handle or dataset_handle(state, body.dataset, caller, at=at)
                 cell = _document_cell(handle, item) if isinstance(item, DocumentItem) else _frame_cell(handle, item)
-        except VersionGoneError:
+        except (VersionGoneError, DescribedAnewError):
             raise
         except NotFoundError as exc:
             urls.append(MediaUrl(detail=exc.detail))
@@ -254,10 +265,10 @@ def _sign_all(state: AppState, caller: LakehouseCaller, reader: str, body: Media
             logger.warning("a media item could not be signed", exc_info=True)
             urls.append(MediaUrl(detail=f"this item could not be signed: {reason_for(exc)}"))
             continue
-        blobs.append((len(urls), SignedBlob(exp=expires_at, reader=reader, **cell.model_dump())))
-        urls.append(MediaUrl(url=None, expires_at=expires_at))
+        blobs.append((len(urls), SignedBlob(exp=expires_at, reader=reader, **cell.model_dump(exclude={"size"}))))
+        urls.append(MediaUrl(expires_at=expires_at, size=cell.size))
     for (place, _blob), token in zip(blobs, links.sign([blob for _place, blob in blobs]), strict=True):
-        urls[place] = MediaUrl(url=f"{router.prefix}/{token}", expires_at=expires_at)
+        urls[place] = urls[place].model_copy(update={"url": f"{router.prefix}/{token}"})
     return MediaUrls(urls=urls)
 
 
@@ -273,7 +284,7 @@ async def sign_media_urls(
 ) -> MediaUrls:
     """Short signed URLs for the cells a page shows, each resolved by the person's own read; an item naming none says why.
     A source the workbench decides for is signed only for one of its readers (403 otherwise)."""
-    named = [body.dataset or state.settings.default_dataset or "", *(item.table for item in body.items if isinstance(item, PageItem | CellItem))]
+    named = [body.dataset or state.settings.default_dataset or "", *(item.table for item in body.items if isinstance(item, CellItem))]
     await require_read(state.settings.sources, check, subject, [name for name in named if name])
     return await run_in_threadpool(_sign_all, state, caller, subject, body, media_links(state), settings.media_url_ttl_seconds, at)
 
@@ -297,12 +308,16 @@ def _service_reads(state: AppState) -> ServiceReads:
 
 
 class _OpenCell(BaseModel):
-    """The signed cell's bytes as a size, a range reader and a close, and the media type they are stored as."""
+    """The signed cell's bytes as a size, a range reader and a close, the media type they are stored as, and what names them."""
 
     size: int
     read: Callable[[int, int], bytes]
     close: Callable[[], None]
     mime: str
+    #: Whether the bytes are the table's own, which its signed version holds as they are.
+    lasting: bool
+    #: Their strong ETag; none for an external object whose store tells nothing of it.
+    etag: str | None
 
 
 def _open_cell(state: AppState, caller: LakehouseCaller, signed: SignedBlob) -> _OpenCell:
@@ -313,11 +328,14 @@ def _open_cell(state: AppState, caller: LakehouseCaller, signed: SignedBlob) -> 
         require_bases_declared(ds, source, signed.table[-1])
     if signed.column not in ds.schema.names:
         raise NotFoundError("the media URL names a column the table does not hold")
+    lasting, etag = True, signed.etag
     if is_blob_field(ds.schema.field(signed.column)):
-        blob = open_blob(ds, signed.column, signed.row, source)
-        if blob is None:
+        opened = open_cell(ds, signed.column, signed.row, source)
+        if opened is None:
             raise NotFoundError("no payload for this media URL")
-        size, read, close = blob.size(), blob.read_range, blob.close
+        size, read, close = opened.file.size(), opened.file.read_range, opened.file.close
+        if opened.external:
+            lasting, etag = False, None if opened.seen is None else signed_media.etag_of(opened.seen)
     else:
         # A plain binary column has no take path and no range: a scan of the one row, by its stable id, reads the cell
         # whole, and one past the cap is not served.
@@ -336,11 +354,11 @@ def _open_cell(state: AppState, caller: LakehouseCaller, signed: SignedBlob) -> 
             return None
 
     try:
-        mime = signed.mime or sniff_media_type(read(0, min(_SNIFF_BYTES, size)))
+        mime = signed.mime or sniff_media_type(read(0, min(SNIFF_BYTES, size)))
     except BaseException:
         close()
         raise
-    return _OpenCell(size=size, read=read, close=close, mime=mime)
+    return _OpenCell(size=size, read=read, close=close, mime=mime, lasting=lasting, etag=etag)
 
 
 def _stream(cell: _OpenCell, start: int, end: int) -> Iterator[bytes]:
@@ -363,17 +381,12 @@ async def serve_signed_media(
     settings: SettingsDep,
     check: CheckerDep,
     range_header: Annotated[str | None, Header(alias="range")] = None,
+    if_range: Annotated[str | None, Header()] = None,
     if_none_match: Annotated[str | None, Header()] = None,
 ) -> Response:
     """The one cell ``token`` names; its signature is its only credential. Refused (403) when the token is not this viewer's
     signature over what it names, or has expired."""
     signed = await run_in_threadpool(media_links(state).verify, token)
-    headers = {
-        **_SANDBOXED,
-        "ETag": signed.etag,
-        "Cache-Control": f"private, max-age={max(0, signed.exp - math.ceil(signed_media.now()))}, immutable",
-        "Accept-Ranges": "bytes",
-    }
     try:
         source = state.settings.sources.named(signed.source)
     except ValueError as exc:
@@ -381,17 +394,24 @@ async def serve_signed_media(
     if not await may_read(state.settings.sources, check, signed.reader, source.name):
         # The link is the permission only while its reader may still read the source the workbench decides for.
         raise ForbiddenError("the person this media URL was signed for may no longer read its source")
-    if if_none_match is not None and signed.etag in (tag.strip() for tag in if_none_match.split(",")):
-        return Response(status_code=304, headers=headers)
     caller = lakehouse_service_caller(request, settings)
     try:
         cell = await run_in_threadpool(_open_cell, state, caller, signed)
     except OSError as exc:
         # An External blob whose object cannot be read: absent, as the media routes answer it.
         raise NotFoundError("media not available") from exc
+    left = max(0, signed.exp - math.ceil(signed_media.now()))
+    headers = {**_SANDBOXED, "Accept-Ranges": "bytes", "Cache-Control": f"private, max-age={left}, immutable" if cell.lasting else "private, no-cache"}
+    if cell.etag is not None:
+        headers["ETag"] = cell.etag
+        if if_none_match is not None and cell.etag in (tag.strip() for tag in if_none_match.split(",")):
+            cell.close()
+            return Response(status_code=304, headers=headers)
     media_type, safety = served_media_type(cell.mime)
-    headers = {**headers, **safety}
-    rng = parse_range(range_header, cell.size) if range_header else RangeVerdict.IGNORE
+    headers |= safety
+    # A range is of the bytes the browser holds the other part of, or it is the whole.
+    joins = if_range is None or if_range.strip() == cell.etag
+    rng = parse_range(range_header, cell.size) if range_header and joins else RangeVerdict.IGNORE
     if rng is RangeVerdict.UNSATISFIABLE:
         cell.close()
         return Response(status_code=416, headers={**headers, "Content-Range": f"bytes */{cell.size}"})

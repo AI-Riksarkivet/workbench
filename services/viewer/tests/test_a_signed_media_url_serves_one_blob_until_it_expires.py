@@ -26,10 +26,12 @@ from tests.openbao import WorkbenchStore
 from tests.stand_in_lakehouse import stand_in_lakehouse
 from tests.vending_catalog import VendingCatalog
 from viewer.api import security
+from viewer.api.v1.endpoints.signed_media import MAX_PLAIN_CELL_BYTES
 from viewer.core.config import ViewerSettings, get_viewer_settings
 from viewer.main import create_viewer_app
 from viewer.services import signed_media
 from workbench.governed.token_exchange import LakehouseCaller, ServiceToken
+from workbench.lancekit.introspect import TableAt
 
 
 _DOCUMENTS = {"identity": {"key_fields": ["doc_id"]}, "document": {"table": "docs", "media_blob": "media", "mime": "mime"}}
@@ -107,35 +109,17 @@ def test_a_replica_that_never_saw_the_person_serves_the_url_as_itself(tmp_path: 
     "fields",
     [pytest.param(["doc_id", "group_id", "chunk_id"], id="three-fields"), pytest.param(["doc_id", "chunk_id"], id="two-fields")],
 )
-def test_a_chunks_frame_is_served_by_its_door_and_by_a_signed_url(tmp_path: Path, secret_store: WorkbenchStore, fields: list[str]) -> None:
-    """The frame door takes a unit's key path whatever its identity's arity; a signed URL serves the frame it names."""
+def test_an_items_frame_is_served_by_a_signed_url_however_many_fields_its_key_has(tmp_path: Path, secret_store: WorkbenchStore, fields: list[str]) -> None:
     descriptor = {"identity": {"key_fields": fields}, "capabilities": {"frames": "frames.frame"}}
     keys = {"group_id": [0, 0], "chunk_id": [1, 1]}
     schema = pa.schema([("doc_id", pa.string()), *((f, pa.int64()) for f in fields[1:]), ("frame_idx", pa.int64()), blob_field("frame")])
     frames = pa.table({"doc_id": ["d1", "d1"], **{f: keys[f] for f in fields[1:]}, "frame_idx": [0, 1], "frame": blob_array([b"first", _JPEG])}, schema=schema)
     write_table(tmp_path, ["wh", "corpus", "frames"], frames, descriptor=descriptor)
-    unit = "/".join(["d1", *(str(keys[f][0]) for f in fields[1:])])
+    named = [str(keys[f][0]) for f in fields[1:]]
 
     with TestClient(_app(tmp_path, secret_store)) as client:
-        by_door = client.get(f"/api/chunk-frame/{unit}", params={"dataset": "lake~wh$corpus"})
-        url = _sign(client, [{"role": "frame", "doc_id": "d1", "keys": [keys[f][0] for f in fields[1:]], "frame_idx": 1}])[0]["url"]
-        by_url = client.get(str(url))
-
-    # The door answers the representative frame (0); the signed URL the frame it names.
-    assert (by_door.status_code, by_door.content, by_door.headers["x-content-type-options"]) == (200, b"first", "nosniff"), by_door.text
-    assert (by_url.status_code, by_url.content, by_url.headers["content-type"]) == (200, _JPEG, "image/jpeg")
-
-
-@pytest.mark.parametrize("blob", [pytest.param(True, id="blob-v2"), pytest.param(False, id="plain-binary")])
-def test_a_pages_payload_is_served_by_a_signed_url_and_named_by_its_magic(tmp_path: Path, secret_store: WorkbenchStore, blob: bool) -> None:
-    payloads = [b"other", _JPEG]
-    payload = blob_field("payload") if blob else pa.field("payload", pa.large_binary())
-    values = blob_array(payloads) if blob else pa.array(payloads, pa.large_binary())
-    write_table(tmp_path, ["acme", "bronze", "pages"], pa.table({"id": [0, 1], "payload": values}, schema=pa.schema([("id", pa.int64()), payload])))
-
-    with TestClient(_app(tmp_path, secret_store)) as client:
-        url = _sign(client, [{"role": "page", "table": "lake~acme$bronze$pages", "page_id": 1}], dataset=None)[0]["url"]
-        served = client.get(str(url))
+        [signed] = _sign(client, [{"role": "frame", "doc_id": "d1", "keys": named, "frame_idx": 1}])
+        served = client.get(str(signed["url"]))
 
     assert (served.status_code, served.content, served.headers["content-type"]) == (200, _JPEG, "image/jpeg")
 
@@ -159,23 +143,22 @@ def test_a_type_a_browser_would_run_is_served_as_an_inert_attachment(tmp_path: P
         assert answer.headers["content-security-policy"] == "sandbox; default-src 'none'"
 
 
-def test_a_plain_payload_too_large_to_serve_whole_is_signed_unread_and_not_served(tmp_path: Path, secret_store: WorkbenchStore) -> None:
+def test_a_plain_binary_cell_is_served_named_by_its_bytes_unless_too_large_to_read_whole(tmp_path: Path, secret_store: WorkbenchStore) -> None:
     """Lance reads a plain binary cell only whole, so the signing reads none (it checks the row is there), and the serve,
     which has to read it, serves none past the cap."""
-    from viewer.api.v1.endpoints.signed_media import MAX_PLAIN_CELL_BYTES
-
-    payloads = pa.array([_JPEG + b"\x00" * MAX_PLAIN_CELL_BYTES], pa.large_binary())
-    write_table(tmp_path, ["acme", "bronze", "pages"], pa.table({"id": [0], "payload": payloads}))
+    payloads = pa.array([_JPEG, _JPEG + b"\x00" * MAX_PLAIN_CELL_BYTES], pa.large_binary())
+    pages = write_table(tmp_path, ["wh", "scans", "pages"], pa.table({"payload": payloads}))
+    cells: list[dict[str, object]] = [
+        {"role": "cell", "table": "lake~wh$scans$pages", "column": "payload", "row": row, "version": TableAt.of(pages).written} for row in (0, 1, 9)
+    ]
 
     with TestClient(_app(tmp_path, secret_store)) as client:
-        [signed, absent] = _sign(client, [{"role": "page", "table": "lake~acme$bronze$pages", "page_id": p} for p in (0, 9)], dataset=None)
-        served = client.get(str(signed["url"]))
+        small, large, absent = _sign(client, cells, dataset=None)
+        served, refused = (client.get(str(signed["url"])) for signed in (small, large))
 
-    assert (absent["detail"], served.status_code, served.json()["detail"]) == (
-        "no page with id 9 in 'lake~acme$bronze$pages'",
-        404,
-        f"this payload is plain binary over {MAX_PLAIN_CELL_BYTES} bytes, too large to serve whole",
-    )
+    assert (served.status_code, served.content, served.headers["content-type"]) == (200, _JPEG, "image/jpeg")
+    assert (refused.status_code, refused.json()["detail"]) == (404, f"this payload is plain binary over {MAX_PLAIN_CELL_BYTES} bytes, too large to serve whole")
+    assert absent["detail"] == "row 9 of 'lake~wh$scans$pages' holds no 'payload' payload"
 
 
 @pytest.mark.parametrize(
@@ -231,7 +214,8 @@ def test_a_link_signed_at_the_versions_its_page_reads_serves_the_cell_of_that_ve
     location = write_table(tmp_path, ["wh", "corpus", "docs"], _docs(), descriptor=_DOCUMENTS).uri
     with TestClient(_app(tmp_path, secret_store)) as client:
         docs = client.get("/api/datasets/lake~wh$corpus").json()["tables"]["docs"]
-        rewritten = pa.table({"doc_id": ["d1"], "media": blob_array([b"\x07" * 70_000]), "mime": ["video/mp4"]}, schema=_docs().schema)
+        stamped = _docs().schema.with_metadata(lance.dataset(location).schema.metadata)
+        rewritten = pa.table({"doc_id": ["d1"], "media": blob_array([b"\x07" * 70_000]), "mime": ["video/mp4"]}, schema=stamped)
         lance.write_dataset(rewritten, location, mode="overwrite")
         at_open = client.post(
             "/api/signed-media",

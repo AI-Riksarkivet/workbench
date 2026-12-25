@@ -20,7 +20,6 @@ same in five, +105 over 1,000,000 of 32: within the slot's reserve (`viewer.core
 
 from __future__ import annotations
 
-import math
 import threading
 from collections.abc import Sequence
 from typing import Final
@@ -35,8 +34,8 @@ from workbench.arrow_answers import compute, key_of
 from workbench.build_slots import BuildSlots
 from workbench.lancekit.descriptor import Declared, EmbeddingBinding
 from workbench.lancekit.introspect import TableInfo
-from workbench.lancekit.keys import row_key_filter
-from workbench.lancekit.nearest import vector_search
+from workbench.lancekit.keys import item_filter
+from workbench.lancekit.nearest import compared_by, vector_search
 from workbench.lancekit.read_summary import scan
 
 
@@ -63,17 +62,12 @@ class Compared(BaseModel):
 
 
 class Found(BaseModel):
-    """The rows of the vectors' table nearest an item, nearest first: the key fields it holds and ``_distance``."""
+    """The rows of the vectors' table nearest an item, nearest first: their key fields and ``_distance``."""
 
     model_config = {"arbitrary_types_allowed": True}
 
     rows: pa.Table
     compared: Compared
-
-
-def key_fields_in(declared: Declared, schema: pa.Schema) -> list[str]:
-    """The identity's fields a table names its rows by: every one, or all but the doc key."""
-    return [field for field in declared.identity.key_fields if field in schema.names]
 
 
 def nearest_to(
@@ -85,22 +79,21 @@ def nearest_to(
     n: int,
     slots: BuildSlots,
     stop: threading.Event | None = None,
-) -> Found | None:
-    """The at most ``n`` items nearest the one ``key`` names, itself left out, each once at its nearest; None where the
-    item holds no vector to compare by.
+) -> Found:
+    """The at most ``n`` items nearest the one ``key`` names, itself left out, each once at its nearest.
 
     Raises:
+        NothingToCompare: The item holds no vector others can be compared with.
         ValidationError: The vectors no index covers are more than a scan may read (`plain_rows.require_read_within`).
         BuildsBusy: They are scanned, and every scan slot is taken.
         ServiceUnavailableError: The scan ran past its time.
     """
-    fields = key_fields_in(declared, ds.schema)
-    own = row_key_filter(declared, ds.schema, key, held_only=True)
-    seed = _vector(ds, binding.column, own)
-    if seed is None:
-        return None
+    fields = declared.identity.key_fields
+    own = item_filter(declared, ds.schema, key)
     index = next((i for i in info.indexes if i.index_type == VECTOR_INDEX and i.columns == [binding.column] and i.metric), None)
     metric = index.metric if index is not None and index.metric else UNINDEXED_METRIC
+    cell = scan(ds, columns=[binding.column], filter=own, limit=1).column(binding.column)
+    seed = compared_by(cell[0].as_py() if len(cell) else None, "this item", f"{binding.table}.{binding.column}", metric=metric)
     left = info.row_count if index is None else index.unindexed_rows
     if left:
         require_read_within(ds, {binding.column: left}, doing="finding an item's neighbours", may="a scan may read", helps=_HELPS)
@@ -110,7 +103,7 @@ def nearest_to(
         return vector_search(ds, seed, binding.column, payload_columns=fields, n=n + 1, where=None, metric=metric, scan={"with_row_id": True, **SCAN_OPTIONS})
 
     ranked = in_scan_slot(slots, stop, lambda _: ask(), doing="finding an item's neighbours", helps=_HELPS) if left else ask()
-    values = dict(zip(declared.identity.key_fields, key, strict=True))
+    values = dict(zip(declared.identity.item_fields, key, strict=True))
     seen = {tuple(values[field] for field in fields)}
     keep: list[int] = []
     for i, row in enumerate(ranked.select(fields).to_pylist()):
@@ -122,15 +115,6 @@ def nearest_to(
     return Found(rows=ranked.take(pa.array(keep, pa.int64())), compared=compared)
 
 
-def _vector(ds: lance.LanceDataset, column: str, own: str) -> list[float] | None:
-    """The vector the row ``own`` admits holds, or None: no row, none stored, or one holding a value that is no number."""
-    read = scan(ds, columns=[column], filter=own, limit=1).column(column)
-    if len(read) == 0 or not read[0].is_valid:
-        return None
-    vector = [float(x) if x is not None else math.nan for x in read[0].as_py()]
-    return vector if vector and all(math.isfinite(x) for x in vector) else None
-
-
 def in_order(hits: pa.Table, found: pa.Table, fields: Sequence[str]) -> pa.Table:
     """``hits``, the rows ``found`` names, in ``found``'s order with its ``_distance``; one ``hits`` lacks is left out."""
     at = compute("index_in", key_of(found, fields).combine_chunks(), options=pc.SetLookupOptions(value_set=key_of(hits, fields).combine_chunks()))
@@ -138,4 +122,4 @@ def in_order(hits: pa.Table, found: pa.Table, fields: Sequence[str]) -> pa.Table
     return hits.take(at.filter(present)).append_column("_distance", found.column("_distance").filter(present))
 
 
-__all__ = ["MAX_NEIGHBOURS", "ROW_ID", "Compared", "Found", "in_order", "key_fields_in", "nearest_to"]
+__all__ = ["MAX_NEIGHBOURS", "ROW_ID", "Compared", "Found", "in_order", "nearest_to"]

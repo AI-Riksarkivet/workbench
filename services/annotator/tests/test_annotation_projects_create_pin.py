@@ -57,6 +57,13 @@ def test_a_tenant_member_creates_the_project_201(client: TestClient) -> None:
     assert [p["project_id"] for p in _stored(client)] == [body["project_id"]]
 
 
+@pytest.mark.parametrize("slug", ["Labels", "labels 2026", "labels$2026", "labels/2026", "-labels", "etiketter-å"])
+def test_a_slug_no_published_table_could_be_called_by_is_refused_before_anything_is_labelled(client: TestClient, slug: str) -> None:
+    r = client.post("/projects", json={**PAYLOAD, "slug": slug})
+    assert (r.status_code, [error["field"] for error in r.json()["errors"]]) == (422, ["body.slug"])
+    assert _stored(client) == []
+
+
 def test_a_non_member_is_denied_403(state_app: Callable[..., FastAPI]) -> None:
     with TestClient(_app(state_app, allow=False)) as client:
         r = client.post("/projects", json=PAYLOAD)

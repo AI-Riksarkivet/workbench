@@ -30,6 +30,7 @@ from annotator.api.v1.endpoints import tasks as task_doors
 from annotator.core.config import AnnotatorSettings
 from annotator.projects.models import Task
 from annotator.state.store import AnnotatorStore
+from services.annotator.tests.conftest import unit_path
 from tests.media_catalog import lakehouse_dir, write_table
 from tests.openfga import OpenFgaStore
 from workbench.exceptions import ServiceUnavailableError, register_handlers
@@ -191,8 +192,8 @@ def _read(door: _Door, person: str, project: str, *, task: str = "t1", unit: str
     return door.as_(person).get(f"/annotations/{unit}", params={"project": project, "task": task, "dataset": DATASET})
 
 
-def _rows(door: _Door, project: str, *, task: str = "t1", person: str = "fay") -> list[str]:
-    return sorted(pa.ipc.open_stream(_read(door, person, project, task=task).content).read_all().column("id").to_pylist())
+def _rows(door: _Door, project: str, *, task: str = "t1", person: str = "fay", unit: str = UNIT) -> list[str]:
+    return sorted(pa.ipc.open_stream(_read(door, person, project, task=task, unit=unit).content).read_all().column("id").to_pylist())
 
 
 def test_a_project_member_cannot_write_or_delete_another_projects_annotations_of_a_shared_dataset(door: _Door, openfga_store: OpenFgaStore) -> None:
@@ -348,31 +349,35 @@ def test_a_save_of_impossible_times_or_another_tasks_row_is_refused_and_writes_n
     assert rows == [{"id": "held", "label": "kept", "time_start": 25, "time_end": 50}]
 
 
-def test_a_tag_batch_tags_only_the_units_of_the_task_it_names(door: _Door, openfga_store: OpenFgaStore) -> None:
+@pytest.mark.parametrize(
+    ("doc", "written"), [pytest.param(DOC, DOC, id="a-plain-key"), pytest.param("no 2/1712", "no%202%2F1712", id="a-key-of-a-space-and-a-slash")]
+)
+def test_a_tag_batch_tags_only_the_units_of_the_task_it_names(door: _Door, openfga_store: OpenFgaStore, doc: str, written: str) -> None:
     """The tag door writes into the named task's draft, so each unit it tags is checked against the task: a batch
     naming a unit the task does not hold writes nothing. A re-tag is idempotent and a removal takes the row."""
     project = _create(door, "alice").json()["project_id"]
     openfga_store.write(("user:keycloak~fay", "annotator", f"project:{project}"))
-    _task(door, project)
+    _task(door, project, source={"kind": "chunks", "keys": [f"{written}/0/19"], "where": DATASET})
+    unit = unit_path(f"{written}/0/19")
 
     def tag(*keys: int) -> Any:
-        body = {"adds": [{"doc_id": DOC, "keys": list(keys), "labels": ["letter"]}], "removes": []}
+        body = {"adds": [{"doc_id": doc, "keys": list(keys), "labels": ["letter"]}], "removes": []}
         return door.as_("fay").post("/annotations/tags", params={"project": project, "task": "t1", "dataset": DATASET}, json=body)
 
     outside, inside, again = tag(0, 20), tag(0, 19), tag(0, 19)
 
-    assert (outside.status_code, outside.json()["detail"]) == (404, f"unit {OTHER_UNIT} of dataset {DATASET} is not this item's")
+    assert (outside.status_code, outside.json()["detail"]) == (404, f"unit {written}/0/20 of dataset {DATASET} is not this item's")
     assert (inside.status_code, again.status_code) == (200, 200), inside.text
     # A re-tag changes nothing, so it writes nothing: the work stays at the revision the first tag made.
     assert again.json()["version"] == inside.json()["version"]
-    assert _rows(door, project) == [f"tag:t1:{DOC}:0:19:letter"]
+    assert _rows(door, project, unit=unit) == [f"tag:t1:{doc}:0:19:letter"]
     removed = door.as_("fay").post(
         "/annotations/tags",
         params={"project": project, "task": "t1", "dataset": DATASET},
-        json={"adds": [], "removes": [{"doc_id": DOC, "keys": [0, 19], "labels": ["letter"]}]},
+        json={"adds": [], "removes": [{"doc_id": doc, "keys": [0, 19], "labels": ["letter"]}]},
     )
     assert removed.status_code == 200, removed.text
-    assert _rows(door, project) == []
+    assert _rows(door, project, unit=unit) == []
 
 
 def test_two_replicas_of_one_item_each_keep_their_own_work_and_only_a_reviewer_reads_both(door: _Door, openfga_store: OpenFgaStore) -> None:

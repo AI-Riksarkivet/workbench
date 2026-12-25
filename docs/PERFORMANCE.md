@@ -821,9 +821,16 @@ What it shows:
   a case's first 64 requests, which in the readers case are its page reads (56 of the table's data files and 8 listings
   of its `_versions/`, none of `_indices/`). That a full-text page is a cheap repeat once read (5.9 ms at m1, the warm
   table case's 33 requests all listings) says the first query's answer is kept, not what a new query reads.
-- **The first search after a start is still 8 to 12 s on the store** (8.3, 9.4 and 8.4 s at m1, m1f and 10M with no
-  delay, 10.8, 12.1 and 11.1 s at 20 ms), down from 12 to 16 s at `a9cff98a`, against 0.08 to 0.13 s on the disk. Which of
-  the cold table case's 881 to 3,035 requests are the search's is not named (its first 64 are the viewer's first page).
+- **The first search after a start took 8 to 12 s on the store** (8.3, 9.4 and 8.4 s at m1, m1f and 10M with no
+  delay, 10.8, 12.1 and 11.1 s at 20 ms), down from 12 to 16 s at `a9cff98a`, against 0.08 to 0.13 s on the disk, **and
+  most of it was a wait for credentials, not the search.** This store is read unsigned, and every open of a table then
+  still asks for a key wherever one may be found, last the machine's metadata service, which nobody answers here. Measured
+  2026-12-23 on the same tables at 20 ms (pylance 15.0.0, lancedb 0.42.1, a process of its own): unsigned, an open takes
+  3.3 s through Lance and 2.3 s through lancedb; with a key 0.17 s; unsigned with that service switched off
+  (`AWS_EC2_METADATA_DISABLED=true`) 0.24 s. With a key, the first search takes 0.35 s at m1 (35 requests, 4.9 MiB) and
+  0.43 s at 10M (145, 30.6 MiB), and a later one for other words 0.07 to 0.16 s. The chunk list's and the documents' first
+  reads open tables too, so they hold the same wait; they were not read again with a key. A lakehouse vends a key with
+  every table, so no read of one waits so.
 - **A warm read** that the viewer answers from its kept answers still costs one listing of the table's `_versions/`
   per table it opens, and no other request (`a9cff98a-with-90s-regression/proxy-and-io-stats.txt`, and the warm table
   case's named requests here): 33 requests and 29 KB over the m1 table case, so each repeat is the delay plus 4 to 7 ms
@@ -842,9 +849,9 @@ What it shows:
   bandwidth unbounded; a store whose bandwidth bounds it would add to the 600 MB reads.
 - What a cache of the store's bytes in front of it (foyer; not read here) could save at most, from these files: a cold
   read's cost on the store less the same read warm, or less the disk's where the warm read goes to the store again.
-  The first full-text search of m1: 8.3 s at 0 ms and 10.8 s at 20 ms (8,336 and 10,850 ms cold, 8.4 and 49 warm); the
-  10M chunk list, which the warm stack reads from the store again: 12.4 s a read at 20 ms (21,354 ms warm, against the
-  disk's warm 8,973).
+  The first full-text search of a table, once a server: about 0.3 s at 20 ms (0.35 s against a later one's 0.07 at m1,
+  0.43 against 0.12 at 10M, both with a key, above); the 10M chunk list, which the warm stack reads from the store again:
+  12.4 s a read at 20 ms (21,354 ms warm, against the disk's warm 8,973).
 - The sorted reads' memory on the store is the disk's within 21 MB, and the viewer peaks under 1.2 GB in every case of
   the reading, against the pod's 2,048 MiB.
 

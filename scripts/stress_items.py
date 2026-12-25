@@ -135,7 +135,7 @@ def media_bytes(viewer: httpx.Client, dataset: str, item: dict) -> bytes:
 
 
 def picture_size(viewer: httpx.Client, doc_id: str, keys: list[int]) -> tuple[int, int]:
-    data = media_bytes(viewer, PAGES, {"role": "frame", "doc_id": doc_id, "keys": keys})
+    data = media_bytes(viewer, PAGES, {"role": "frame", "doc_id": doc_id, "keys": [str(key) for key in keys]})
     with Image.open(io.BytesIO(data)) as image:
         return image.size
 

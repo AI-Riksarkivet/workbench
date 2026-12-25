@@ -89,7 +89,7 @@ async def open_view(view_id: ViewId, caller: CallerDep, state: StateDep, store: 
     dataset answers."""
     view = await store.shared_view(view_id)
     if view is None:
-        raise NotFoundError(f"nobody shares a view {view_id!r}: its owner may have stopped sharing it")
+        raise NotFoundError("nobody shares this view: its owner may have stopped sharing it")
     await _read(state, view.dataset, caller)
     return view
 

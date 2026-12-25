@@ -33,8 +33,8 @@ from annotator.api.dependencies import StoreDep, get_store
 from annotator.api.security import CAN_REVIEW, CallerDep, Checker, CheckerDep, CurrentSubject, SettingsDep, lacking, require_view, unseen_task
 from annotator.api.v1.responses import DraftImport, LegalEvent, TaskDetail
 from annotator.audit_actions import AnnotatorAuditAction
-from annotator.corpus import item_dataset, resolve
-from annotator.item_time import TIMED_KINDS, known_time_base
+from annotator.corpus import item_dataset
+from annotator.item_time import known_time_base
 from annotator.people import RECORDS_PERSON
 from annotator.projects.imports import shapes_from_ipc
 from annotator.projects.machines import (
@@ -346,10 +346,7 @@ async def import_annotations(
 
     # The item's time base, which every imported time is held to: kept on the task, else read from its dataset as the
     # caller, who may read it (they hold its claim).
-    time_base = current.media.time_base
-    if time_base is None and current.media.kind in TIMED_KINDS:
-        corpus = await run_in_threadpool(resolve, state, item_dataset(current.source.where, state.settings.default_dataset), caller)
-        time_base = await known_time_base(store, current, corpus)
+    time_base = await known_time_base(store, current, state, item_dataset(current.source.where, state.settings.default_dataset), caller)
 
     payload = await request.body()
     # OFF THE LOOP: the decode is synchronous CPU over a caller-sized body, and inline it would freeze every other

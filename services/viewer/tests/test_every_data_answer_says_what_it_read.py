@@ -146,12 +146,12 @@ def test_each_door_of_a_described_dataset_names_the_tables_it_read(tmp_path: Pat
         key = [str(value) for value in read_table(rows).select(["doc_id", "speech_id", "chunk_id"]).to_pylist()[0].values()]
         related = read_parts(ask("graph/subgraph"))["edges"].to_pylist()[0]
         pair = [related["source"], related["target"]]
-        points, parts = ask("atlas/points"), ask(f"doc-chunks/{key[0]}")
+        points, parts = ask("atlas/points"), ask("doc-chunks", key=key[0])
         spans = [{name: read_table(found).to_pylist()[0][name] for name in ("id", "fragment", "start", "end")} for found in (points, parts)]
         answers = {
             "rows": (rows, items),
             "documents": (ask("documents"), {"documents"}),
-            "document": (ask(f"documents/{key[0]}"), {"documents"}),
+            "document": (ask("document", key=key[0]), {"documents"}),
             "row": (ask("row", key=key), items),
             "atlas status": (ask("atlas/status"), {"chunks"}),
             "atlas points": (points, {"chunks"}),
@@ -159,7 +159,7 @@ def test_each_door_of_a_described_dataset_names_the_tables_it_read(tmp_path: Pat
             "atlas sample": (ask("atlas/sample", version=meta(read_table(points), "version")), {"chunks"}),
             "picked": (client.post("/api/atlas/chunks", params={"dataset": dataset}, json={"rowids": [0, 1]}), items),
             "parts": (parts, {"chunks"}),
-            "parts chunk": (ask(f"doc-chunks/{key[0]}/{spans[1]['id']}", **spans[1]), {"chunks"}),
+            "parts chunk": (ask(f"doc-chunks/{spans[1]['id']}", **spans[1]), {"chunks"}),
             "topics": (ask("topics"), {"topics"}),
             "graph": (ask("graph/subgraph"), graph),
             "graph search": (ask("graph/search", q="harbour"), graph),

@@ -212,7 +212,6 @@ SEARCHES: dict[str, tuple[Ask, tuple[str, ...]]] = {
         lambda c: c.post("/api/search", params=_CORPUS, data={"mode": "semantic", "n": "3"}, files={"image": ("q.png", page_image("Harbour", 0), "image/png")}),
         ("chunks", "documents"),
     ),
-    "similar": (lambda c: c.get("/api/search/similar", params={"key": "d1/0", "space": "semantic", **_CORPUS}), ("chunks", "documents", "frames")),
     "fanned-out": (
         lambda c: c.get("/api/search", params=[("q", "harbour"), ("mode", "fts"), ("corpus", "lake~wh$corpus")]),
         ("chunks", "documents", "frames"),
@@ -238,9 +237,9 @@ _EDGES = {"shape": "edges", "source": "shipped_from", "target": "shipped_to"}
 DOORS: dict[str, tuple[Ask, tuple[str, list[str], tuple[str, ...]], dict[str, str]]] = {
     "browse": (lambda c: c.get("/api/rows", params={"dataset": LETTERS}), ("lake", ["demo", "letters"], ("paragraphs",)), {}),
     "documents": (lambda c: c.get("/api/documents", params={"dataset": FILMS}), ("lake", ["demo", "films"], ("films",)), {}),
-    "document": (lambda c: c.get("/api/documents/a93e5d1f0c7b2846", params={"dataset": FILMS}), ("lake", ["demo", "films"], ("films",)), {}),
+    "document": (lambda c: c.get("/api/document", params={"dataset": FILMS, "key": "a93e5d1f0c7b2846"}), ("lake", ["demo", "films"], ("films",)), {}),
     "doc-chunks": (
-        lambda c: read_by_chunks(c, "/api/doc-chunks/c41f0e2a9b7d3e15", {"dataset": RECORDINGS})[1][0],
+        lambda c: read_by_chunks(c, "/api/doc-chunks", {"dataset": RECORDINGS, "key": "c41f0e2a9b7d3e15"})[1][0],
         ("lake", ["demo", "recordings"], ("segments",)),
         {"alignments": "alignments"},
     ),
@@ -250,11 +249,10 @@ DOORS: dict[str, tuple[Ask, tuple[str, list[str], tuple[str, ...]], dict[str, st
         {},
     ),
     "by-key": (
-        lambda c: c.post("/api/atlas/chunks/by-key", params={"dataset": PAGES}, json={"keys": [{"doc_id": "fe00cd746463ad2c", "keys": [1, 1]}]}),
+        lambda c: c.post("/api/atlas/chunks/by-key", params={"dataset": PAGES}, json={"keys": [{"doc_id": "fe00cd746463ad2c", "keys": ["1", "1"]}]}),
         ("lake", ["demo", "corpus"], ("chunks", "documents")),
         {},
     ),
-    "chunk": (lambda c: c.get("/api/atlas/chunk/fe00cd746463ad2c/1/1", params={"dataset": PAGES}), ("lake", ["demo", "corpus"], ("chunks", "documents")), {}),
     "plain-rows": (lambda c: c.get(f"/api/datasets/{SURVEY}/tables/{OBSERVATIONS}/rows"), ("archive", ARCHIVE_NAMESPACE, (OBSERVATIONS,)), {}),
     "plain-row": (lambda c: c.get(f"/api/datasets/{SURVEY}/tables/{OBSERVATIONS}/rows/0"), ("archive", ARCHIVE_NAMESPACE, (OBSERVATIONS,)), {}),
     "plain-blob-rows": (lambda c: c.get("/api/datasets/lake~demo$scans/tables/pages/rows"), ("lake", ["demo", "scans"], ("pages",)), {}),
@@ -265,8 +263,11 @@ DOORS: dict[str, tuple[Ask, tuple[str, list[str], tuple[str, ...]], dict[str, st
         {},
     ),
     "derived-graph": (lambda c: c.get(f"/api/datasets/{SURVEY}/tables/{OBSERVATIONS}/graph", params=_EDGES), ("archive", ARCHIVE_NAMESPACE, ()), {}),
-    "pages": (lambda c: c.get("/api/pages", params={"table": "lake~demo$scans$pages"}), ("lake", ["demo", "scans"], ("pages",)), {}),
-    "diarization": (lambda c: c.get("/api/diarization/c41f0e2a9b7d3e15", params={"dataset": RECORDINGS}), ("lake", ["demo", "recordings"], ("turns",)), {}),
+    "diarization": (
+        lambda c: c.get("/api/diarization", params={"dataset": RECORDINGS, "key": "c41f0e2a9b7d3e15"}),
+        ("lake", ["demo", "recordings"], ("turns",)),
+        {},
+    ),
     "graph-subgraph": (
         lambda c: c.get("/api/graph/subgraph", params={"dataset": PAGES}),
         ("lake", ["demo", "corpus"], ("kg_entities", "kg_relationships")),

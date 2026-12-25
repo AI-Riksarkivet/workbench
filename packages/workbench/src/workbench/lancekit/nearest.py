@@ -1,14 +1,15 @@
-"""A table's rows nearest a vector: one nearest-neighbour query over one vector column, which search's legs and "more
-like this", the annotator's "find similar" and the viewer's neighbours of an item all ask through; and which vectors a
-dataset's items are compared in to find the ones like another (:func:`similarity_binding`).
+"""A table's rows nearest a vector: one nearest-neighbour query over one vector column, which search's legs, the
+annotator's "find similar" and the viewer's neighbours of an item all ask through; and which vectors a dataset's items
+are compared in to find the ones like another (:func:`similarity_binding`).
 
 A query that fails raises what Lance raised.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Mapping
-from typing import Any
+from typing import Any, Final
 
 import lance
 import numpy as np
@@ -32,6 +33,33 @@ VECTOR_NPROBES = 20
 # case a full-index scan of a few ms); cap it if the corpus grows ~100x.
 VECTOR_MAX_NPROBES = 0
 VECTOR_REFINE_FACTOR = 3
+
+#: The distances that compare two vectors' directions, which one of zeros has not.
+_OF_DIRECTIONS: Final = frozenset({"cosine", "dot"})
+
+
+class NothingToCompare(Exception):
+    """A dataset declares no vectors to compare its items in, or an item holds none that others can be compared with: a
+    state of the dataset, which an answer says beside its empty list, not a refused request."""
+
+
+def compared_by(vector: object, holder: str, column: str, *, metric: str = "cosine") -> list[float]:
+    """``vector``, what ``holder`` holds in the vector column ``column`` as Python reads it, as what rows are ranked by
+    their nearness to.
+
+    Raises:
+        NothingToCompare: ``holder`` holds none, one with a value that is no number (Lance refuses to rank by it, or ranks
+            nothing), or one of zeros where ``metric`` compares directions: by cosine every distance to it is none, and by dot product
+            every row is as near.
+    """
+    if not isinstance(vector, list) or not vector:
+        raise NothingToCompare(f"{holder} holds no vector in {column} to compare by")
+    numbers = [float(value) if isinstance(value, int | float) else math.nan for value in vector]
+    if not all(math.isfinite(number) for number in numbers):
+        raise NothingToCompare(f"{holder} holds a vector in {column} with a value that is no number")
+    if metric in _OF_DIRECTIONS and not any(numbers):
+        raise NothingToCompare(f"{holder} holds a vector of zeros in {column}, which has no direction to compare by")
+    return numbers
 
 
 def vector_search(
@@ -97,18 +125,17 @@ def vector_search(
 
 def similarity_binding(declared: Declared, tables: Mapping[str, TableInfo]) -> EmbeddingBinding | None:
     """The vectors a dataset's items are compared in to find the ones like another: its search's first vector binding,
-    else its `sampling.embeddings`, where their table holds every key field but the doc key (which another table may
-    name beside them). None where it declares neither.
+    else its `sampling.embeddings`, where their table names its rows by the item's key (`keys.item_filter`). None where it
+    declares neither.
 
-    A dataset declaring both answers by the search binding, the space it declares for finding rows by likeness, so every
-    list of an item's neighbours is the one the dataset's own similar search finds."""
+    A dataset declaring both answers by the search binding, the space it declares for finding rows by likeness, so the
+    viewer's list of an item's neighbours and the annotator's are one."""
     first = next(iter(declared.search.vectors.values()), None) if declared.search else None
     binding = (
         EmbeddingBinding(table=first.table, column=first.column, model=first.model) if first else (declared.sampling.embeddings if declared.sampling else None)
     )
     info = tables.get(binding.table) if binding else None
-    identity = declared.identity
-    if binding is None or info is None or any(info.column(f) is None for f in identity.key_fields if f != identity.doc_key):
+    if binding is None or info is None or any(info.column(f) is None for f in declared.identity.key_fields):
         return None
     return binding
 
@@ -118,4 +145,13 @@ def no_vectors(dataset: str) -> str:
     return f"{dataset} declares no embeddings (no vector binding of its search, no sampling.embeddings), so no item of it can be found like another"
 
 
-__all__ = ["VECTOR_MAX_NPROBES", "VECTOR_NPROBES", "VECTOR_REFINE_FACTOR", "no_vectors", "similarity_binding", "vector_search"]
+__all__ = [
+    "VECTOR_MAX_NPROBES",
+    "VECTOR_NPROBES",
+    "VECTOR_REFINE_FACTOR",
+    "NothingToCompare",
+    "compared_by",
+    "no_vectors",
+    "similarity_binding",
+    "vector_search",
+]

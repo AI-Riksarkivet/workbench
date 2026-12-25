@@ -44,13 +44,13 @@ type Open = Callable[..., AbstractContextManager[TestClient]]
 @pytest.fixture
 def opened(tmp_path: Path) -> Open:
     """The corpus served, its vectors indexed by ``metric`` where one is named, declared unless ``declared`` is off, and in a
-    table of their own beside the pages' where they stand ``apart``."""
+    table of their own beside the pages' where they stand ``apart``; ``last`` is the last page's."""
 
     @contextmanager
-    def serve(*, metric: str | None = None, declared: bool = True, apart: bool = False) -> Generator[TestClient]:
+    def serve(*, metric: str | None = None, declared: bool = True, apart: bool = False, last: list[float] | None = None) -> Generator[TestClient]:
         corpus = pages_dataset()
         pages = corpus.tables["chunks"]
-        vectors: list[list[float] | None] = [*VECTORS, *([[-5.0, 0.0]] * (pages.num_rows - len(VECTORS) - 1)), None]
+        vectors: list[list[float] | None] = [*VECTORS, *([[-5.0, 0.0]] * (pages.num_rows - len(VECTORS) - 1)), last]
         at = pages.schema.get_field_index("embedding")
         pages = pages.set_column(at, "embedding", pa.array(vectors, pa.list_(pa.float32(), 2)))
         description = corpus.declared if declared else corpus.declared.model_copy(update={"sampling": None})
@@ -99,12 +99,13 @@ def test_an_items_neighbours_come_nearest_first_without_itself_each_with_its_cos
 
 
 def test_an_indexed_column_is_ranked_by_the_distance_its_index_was_built_for(opened: Open) -> None:
-    with opened(metric="l2") as client:
+    with opened(metric="l2", last=[0.0, 0.0]) as client:
         answer = _ask(client, *PAGES[0])
-        near = _near(answer)
+        near, near_zeros = _near(answer), _near(_ask(client, *PAGES[-1], n=1))
 
-    # Lance's l2 is the squared distance: (0.1)², then 2², then 1² + 2².
-    assert near == [(1, pytest.approx(0.01)), (2, pytest.approx(4.0)), (3, pytest.approx(5.0))]
+    # Lance's l2 is the squared distance: (0.1)², then 1², then 2². It compares places, so a vector of zeros has one.
+    assert near == [(1, pytest.approx(0.01)), (len(PAGES) - 1, pytest.approx(1.0)), (2, pytest.approx(4.0))]
+    assert near_zeros == [(0, pytest.approx(1.0))]
     said = meta(read_table(answer), "neighbours")
     assert (said["metric"], said["indexed"]) == ("l2", True)
 
@@ -112,13 +113,15 @@ def test_an_indexed_column_is_ranked_by_the_distance_its_index_was_built_for(ope
 @pytest.mark.parametrize(
     ("declared", "last", "why"),
     [
-        pytest.param(False, False, "declares no embeddings", id="no-vectors-declared"),
-        pytest.param(True, True, "holds no vector in chunks.embedding", id="an-item-with-none"),
+        pytest.param(False, [1.0, 0.0], "declares no embeddings", id="no-vectors-declared"),
+        pytest.param(True, None, "holds no vector in chunks.embedding", id="an-item-with-none"),
+        pytest.param(True, [math.nan, 1.0], "holds a vector in chunks.embedding with a value that is no number", id="no-number"),
+        pytest.param(True, [0.0, 0.0], "holds a vector of zeros in chunks.embedding", id="zeros-where-directions-are-compared"),
     ],
 )
-def test_what_has_nothing_to_compare_by_answers_no_neighbour_and_says_why(opened: Open, declared: bool, last: bool, why: str) -> None:
-    with opened(declared=declared) as client:
-        answer = _ask(client, *PAGES[-1 if last else 0])
+def test_what_has_nothing_to_compare_by_answers_no_neighbour_and_says_why(opened: Open, declared: bool, last: list[float] | None, why: str) -> None:
+    with opened(declared=declared, last=last) as client:
+        answer = _ask(client, *PAGES[-1])
 
     assert answer.status_code == 200, answer.text
     table = read_table(answer)

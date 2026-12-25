@@ -59,19 +59,19 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(
         listed = sorted(d["id"] for source in client.get("/api/datasets").json()["sources"] for d in source["datasets"])
         described = {d: client.get(f"/api/datasets/{d}/descriptor") for d in (pages, recordings, films, letters)}
         shown = {d: client.get(f"/api/datasets/{d}/summary").json()["facts"]["shown"] for d in (pages, recordings, films, letters)}
-        frame = _signed(client, pages, {"role": "frame", "doc_id": "fe00cd746463ad2c", "keys": [1, 1], "frame_idx": 0})
+        frame = _signed(client, pages, {"role": "frame", "doc_id": "fe00cd746463ad2c", "keys": ["1", "1"], "frame_idx": 0})
         cover = _signed(client, pages, {"role": "media", "doc_id": "fe00cd746463ad2c"})
         thumb = _signed(client, pages, {"role": "thumbnail", "doc_id": "fe00cd746463ad2c"})
-        sheet = _signed(client, pages, {"role": "frame", "doc_id": "c5d17e0a3f9b2864", "keys": [0, 0], "frame_idx": 0})
+        sheet = _signed(client, pages, {"role": "frame", "doc_id": "c5d17e0a3f9b2864", "keys": ["0", "0"], "frame_idx": 0})
         sheet_cover = _signed(client, pages, {"role": "media", "doc_id": "c5d17e0a3f9b2864"})
         audio = _signed(client, recordings, {"role": "media", "doc_id": "c41f0e2a9b7d3e15"})
-        chunks = chunk_rows(read_by_chunks(client, "/api/doc-chunks/c41f0e2a9b7d3e15", {"dataset": recordings})[1])
-        turns = read_table(client.get("/api/diarization/c41f0e2a9b7d3e15", params={"dataset": recordings}))
-        [sound] = read_table(client.get(f"/api/datasets/{recordings}/documents/c41f0e2a9b7d3e15/peaks")).to_pylist()
+        chunks = chunk_rows(read_by_chunks(client, "/api/doc-chunks", {"dataset": recordings, "key": "c41f0e2a9b7d3e15"})[1])
+        turns = read_table(client.get("/api/diarization", params={"dataset": recordings, "key": "c41f0e2a9b7d3e15"}))
+        [sound] = read_table(client.get(f"/api/datasets/{recordings}/documents/peaks?key=c41f0e2a9b7d3e15")).to_pylist()
         video = _signed(client, films, {"role": "media", "doc_id": "f1a07c3e9d2b4e68"})
-        shots = chunk_rows(read_by_chunks(client, "/api/doc-chunks/f1a07c3e9d2b4e68", {"dataset": films})[1])
-        [soundtrack] = read_table(client.get(f"/api/datasets/{films}/documents/f1a07c3e9d2b4e68/peaks")).to_pylist()
-        [silent_page] = read_table(client.get(f"/api/datasets/{pages}/documents/fe00cd746463ad2c/peaks")).to_pylist()
+        shots = chunk_rows(read_by_chunks(client, "/api/doc-chunks", {"dataset": films, "key": "f1a07c3e9d2b4e68"})[1])
+        [soundtrack] = read_table(client.get(f"/api/datasets/{films}/documents/peaks?key=f1a07c3e9d2b4e68")).to_pylist()
+        [silent_page] = read_table(client.get(f"/api/datasets/{pages}/documents/peaks?key=fe00cd746463ad2c")).to_pylist()
         topics = client.get("/api/topics", params={"dataset": pages}).json()
         graph = client.get("/api/graph/status", params={"dataset": pages}).json()
         [archive] = read_table(client.get("/api/graph/search", params={"dataset": pages, "q": "arkivet"})).to_pylist()
@@ -81,10 +81,10 @@ def test_the_seeded_pages_recordings_and_films_open_as_the_player_reads_them(
         paragraphs = [read_table(client.get("/api/rows", params={"dataset": letters, "page": page, "per_page": 2})) for page in (1, 2)]
         no_documents = read_table(client.get("/api/documents", params={"dataset": letters}))
         film_gallery = read_table(client.get("/api/documents", params={"dataset": films})).to_pylist()
-        one_film = client.get("/api/documents/a93e5d1f0c7b2846", params={"dataset": films})
-        no_film = client.get("/api/documents/0000000000000000", params={"dataset": films})
+        one_film = client.get("/api/document", params={"dataset": films, "key": "a93e5d1f0c7b2846"})
+        no_film = client.get("/api/document", params={"dataset": films, "key": "0000000000000000"})
         items = read_table(
-            client.post("/api/atlas/chunks/by-key", params={"dataset": pages}, json={"keys": [{"doc_id": "fe00cd746463ad2c", "keys": [1, 1]}]})
+            client.post("/api/atlas/chunks/by-key", params={"dataset": pages}, json={"keys": [{"doc_id": "fe00cd746463ad2c", "keys": ["1", "1"]}]})
         ).to_pylist()
 
     assert listed == ["lake~demo$corpus", "lake~demo$films", "lake~demo$letters", "lake~demo$recordings"]

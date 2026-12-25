@@ -154,25 +154,25 @@ def record(root: Path, store: Mapping[str, str], cluster: ServiceAccountIssuer) 
                     keys = _tree_keys(hierarchy) if isinstance(hierarchy, dict) else []
                 for key in keys:
                     ask(f"{here}/{read}/rows", {**params, "key": key, "offset": "0", "limit": "50"})
-        for (dataset, doc), keys in zip(TIMED, ([0, 1], [0, 0]), strict=True):
+        for (dataset, doc), keys in zip(TIMED, (["0", "1"], ["0", "0"]), strict=True):
             # The task's own row, as the by-key door answers it: keyed by the unit, since the door is a POST.
             rows = client.post("/api/atlas/chunks/by-key", params={"dataset": dataset}, json={"keys": [{"doc_id": doc, "keys": keys}]})
             assert rows.status_code == 200, f"by-key {dataset}: {rows.status_code}"
-            answers[answer_key("/api/atlas/chunks/by-key", {"dataset": dataset, "unit": "/".join([doc, *map(str, keys)])})] = {
+            answers[answer_key("/api/atlas/chunks/by-key", {"dataset": dataset, "unit": "/".join([doc, *keys])})] = {
                 "arrow": base64.b64encode(rows.content).decode()
             }
             ask(f"/api/datasets/{dataset}/descriptor", {})
-            parts = ask(f"/api/doc-chunks/{doc}", {"dataset": dataset})
+            parts = ask("/api/doc-chunks", {"dataset": dataset, "key": doc})
             # Found, then fetched: each chunk the manifest lists (`docs/design/data-path.md` §8).
             for chunk in streams(parts)[0].to_pylist():
                 where = {"dataset": dataset, "fragment": str(chunk["fragment"]), "start": str(chunk["start"]), "end": str(chunk["end"])}
-                ask(f"/api/doc-chunks/{doc}/{chunk['id']}", where)
-            ask(f"/api/diarization/{doc}", {"dataset": dataset})
-            ask(f"/api/datasets/{dataset}/documents/{doc}/peaks", {})
+                ask(f"/api/doc-chunks/{chunk['id']}", where)
+            ask("/api/diarization", {"dataset": dataset, "key": doc})
+            ask(f"/api/datasets/{dataset}/documents/peaks", {"key": doc})
             if dataset == TIMED[0][0]:
                 # The recording's spectrogram: its plan, and the one tile six seconds hold at every level.
-                ask(f"/api/datasets/{dataset}/documents/{doc}/spectrogram", {})
-                ask(f"/api/datasets/{dataset}/documents/{doc}/spectrogram/0/0", {})
+                ask(f"/api/datasets/{dataset}/documents/spectrogram", {"key": doc})
+                ask(f"/api/datasets/{dataset}/documents/spectrogram/0/0", {"key": doc})
         [link] = client.post("/api/signed-media", json={"dataset": TIMED[1][0], "items": [{"role": "media", "doc_id": TIMED[1][1]}]}).json()["urls"]
         served = client.get(str(link["url"]))
         assert served.status_code == 200, f"the film: {served.status_code}"

@@ -456,7 +456,6 @@ _IMPORTED_BOX = {"shape_type": "bbox", "id": "s1", "x": 1.0, "y": 1.0, "width": 
         pytest.param({"attributes": json.dumps({"k": "\ud800"})}, id="a-lone-surrogate-in-an-attribute-value"),
         pytest.param({"attributes": json.dumps({"\x00": "v"})}, id="a-nul-in-an-attribute-key"),
         pytest.param({"links": json.dumps([{"name": "r\x00", "to_shape": "s1"}])}, id="a-nul-in-a-link-name"),
-        pytest.param({"x": float("nan")}, id="a-number-json-cannot-spell"),
     ],
 )
 def test_an_import_the_store_cannot_hold_is_a_422_and_writes_nothing(cells: dict[str, Any], door: Callable[..., _Door]) -> None:
@@ -474,21 +473,21 @@ def test_an_import_the_store_cannot_hold_is_a_422_and_writes_nothing(cells: dict
 @pytest.mark.parametrize(
     "cells",
     [
-        pytest.param({"x": "left"}, id="a-coordinate"),
-        pytest.param({"char_start": "first"}, id="an-offset"),
-        pytest.param({"polygon": ["one", "two"]}, id="a-polygon-point"),
+        pytest.param({"x": float("nan")}, id="no-number"),
+        pytest.param({"width": 1e300}, id="a-number-the-table-holds-as-infinity"),
+        pytest.param({"char_start": 2**40, "char_end": 2**40 + 3}, id="an-offset-past-any-text"),
+        pytest.param({"polygon": [1.0, 2.0, 3.0]}, id="a-point-with-no-y"),
     ],
 )
-def test_an_import_row_whose_number_is_not_one_is_a_400_naming_the_row(cells: dict[str, Any], door: Callable[..., _Door]) -> None:
-    """A row's cell the caller must fix is refused like every other bad row of an import: a 400 naming the row, and no
-    draft written."""
+def test_an_import_row_no_label_can_hold_is_a_400_naming_the_row(cells: dict[str, Any], door: Callable[..., _Door]) -> None:
+    """A draft that held one would fail every read of the item, or its project's publish."""
     d = door(allow=True)
     d.seed(_task(state=TaskState.CLAIMED, assignee=SUBJECT))
 
     r = d.client.post("/tasks/t1/import", content=_ipc([{"id": "a1", "shape_type": "bbox", **cells}]))
 
     assert (r.status_code, r.json()["type"]) == (400, "about:blank#validationerror"), r.text[:300]
-    assert "row 0" in r.json()["detail"]
+    assert "row 1" in r.json()["detail"]
     assert d.draft() is None
 
 
@@ -510,10 +509,10 @@ def test_an_import_takes_another_tools_long_ids_and_refuses_by_row_what_it_canno
     kept = d.client.post("/tasks/t1/import", content=_ipc(rows))
 
     assert (unknown.status_code, "points at unknown shape" in unknown.json()["detail"]) == (400, True), unknown.text[:300]
-    assert (too_long.status_code, too_long.json()["detail"]) == (400, f"import refused — row 0 has a link end longer than {MAX_ID} characters")
+    assert (too_long.status_code, too_long.json()["detail"]) == (400, f"import refused — row 1 has a link end longer than {MAX_ID} characters")
     assert [(r.status_code, r.json()["detail"]) for r in (deep_attributes, deep_links)] == [
-        (400, f"import refused — row 0's attributes cell nests deeper than {MAX_JSON_DEPTH} levels"),
-        (400, f"import refused — row 0's links cell nests deeper than {MAX_JSON_DEPTH} levels"),
+        (400, f"import refused — row 1's attributes cell nests deeper than {MAX_JSON_DEPTH} levels"),
+        (400, f"import refused — row 1's links cell nests deeper than {MAX_JSON_DEPTH} levels"),
     ]
     assert kept.status_code == 200, kept.text[:300]
     stored = d.draft()
@@ -658,7 +657,8 @@ def test_a_tampered_arrow_body_is_refused_and_nothing_is_imported(body: bytes, d
     r = d.client.post("/tasks/t1/import", content=body)
 
     assert r.status_code == 400, r.text
-    assert "not valid Arrow IPC" in r.text, f"refused by something other than the decoder: {r.text}"
+    told = r.json()["detail"]
+    assert told.startswith(("import refused — the file could not be read: ", "import refused — the body inflates to at least ")), told
     assert d.draft() is None, "a refused import still wrote to the draft"
 
 

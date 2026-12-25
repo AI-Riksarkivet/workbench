@@ -34,7 +34,10 @@ _BODY_LIMIT = 32 * 1024 * 1024
 
 def ipc(rows: list[dict[str, object]], schema: pa.Schema | None = None) -> bytes:
     """Arrow IPC stream bytes, the way a `scripts/` converter would emit them."""
-    table = pa.Table.from_pylist(rows, schema=schema) if schema else pa.Table.from_pylist(rows)
+    return stream(pa.Table.from_pylist(rows, schema=schema) if schema else pa.Table.from_pylist(rows))
+
+
+def stream(table: pa.Table) -> bytes:
     sink = io.BytesIO()
     with pa.ipc.new_stream(sink, table.schema) as writer:
         writer.write_table(table)
@@ -184,6 +187,20 @@ def test_a_rows_links_column_becomes_typed_edges() -> None:
     assert (links[0].name, links[0].from_shape, links[0].to_shape) == ("describes", "a1", "a2")
 
 
+def test_a_row_numbered_0_is_a_row_like_any_other() -> None:
+    """As a table numbers its rows: the first is named by another as its parent, and by a link."""
+    rows: list[dict[str, object]] = [
+        {"id": 0, "shape_type": "bbox", "label": "handwriting", "parent_id": None, "links": None},
+        {"id": 1, "shape_type": "bbox", "label": "handwriting", "parent_id": 0, "links": [{"name": "continues", "to_shape": 0}]},
+    ]
+
+    labelled = ontology(classes=[LabelClass(name="handwriting")], relations=[RelationClass(name="continues")])
+    shapes, links = shapes_from_ipc(ipc(rows), ontology=labelled, max_bytes=_BODY_LIMIT)
+
+    assert [(shape.shape_id, shape.parent_id) for shape in shapes] == [("0", None), ("1", "0")]
+    assert [(link.from_shape, link.to_shape) for link in links] == [("1", "0")]
+
+
 def test_an_undeclared_relation_is_refused() -> None:
     with pytest.raises(ValidationError) as caught:
         shapes_from_ipc(
@@ -308,6 +325,51 @@ def test_an_imported_mask_is_coco_run_lengths(row: dict[str, object], schema: pa
     assert (shapes[0].mask, shapes[0].mask_height, shapes[0].mask_width) == ("4113003MN0O031OO", 5, 7)
 
 
+@pytest.mark.parametrize(
+    ("column", "values", "holds"),
+    [
+        pytest.param("difficult", pa.array(["false"]), "string, and must hold true or false", id="the-text-false-is-no-false"),
+        pytest.param("x", pa.array(["12"]), "string, and must hold numbers", id="a-number-as-text"),
+        pytest.param("label", pa.array([[1.0]]), "list<item: double>, and must hold text", id="a-list-as-a-class"),
+        pytest.param("polygon", pa.array(["12"]), "string, and must hold lists of numbers", id="text-as-points"),
+        pytest.param("mask", pa.array([[1]]), "list<item: int64>, and must hold text or bytes", id="a-list-as-a-mask"),
+        pytest.param(
+            "attributes",
+            pa.array([{"a": b"1"}]),
+            "struct<a: binary>, and must hold JSON text, or a struct of text, numbers and true or false",
+            id="bytes-in-an-attribute",
+        ),
+        pytest.param(
+            "links",
+            pa.array([["a"]]),
+            "list<item: string>, and must hold JSON text, or lists of structs of text, numbers and true or false",
+            id="names-as-links",
+        ),
+    ],
+)
+def test_a_column_of_another_kind_is_refused_by_name(column: str, values: pa.Array, holds: str) -> None:
+    with pytest.raises(ValidationError) as caught:
+        shapes_from_ipc(stream(pa.table({"shape_type": ["bbox"], column: values})), max_bytes=_BODY_LIMIT)
+
+    assert str(caught.value) == f"import refused — the column '{column}' is {holds}"
+
+
+def test_a_column_that_stands_twice_is_refused() -> None:
+    twice = pa.Table.from_arrays([pa.array(["bbox"]), pa.array(["figure"]), pa.array(["caption"])], names=["shape_type", "label", "label"])
+
+    with pytest.raises(ValidationError, match="the column 'label' stands twice"):
+        shapes_from_ipc(stream(twice), max_bytes=_BODY_LIMIT)
+
+
+def test_a_column_the_import_does_not_read_refuses_nothing() -> None:
+    """pandas writes a moment in nanoseconds, which Python's own datetime cannot hold."""
+    table = pa.table({"shape_type": ["bbox"], "created_at": pa.array([1], pa.timestamp("ns"))})
+
+    shapes, _ = shapes_from_ipc(stream(table), max_bytes=_BODY_LIMIT)
+
+    assert [s.shape_type for s in shapes] == ["bbox"]
+
+
 def test_an_empty_body_is_refused() -> None:
     with pytest.raises(ValidationError):
         shapes_from_ipc(b"", max_bytes=_BODY_LIMIT)
@@ -392,11 +454,13 @@ def test_a_text_span_imports_with_its_parent_and_range() -> None:
     It is pinned here rather than worked around because it is guidance for the `scripts/` converters
     that feed this endpoint: emit the canonical schema explicitly. A converter that lets Arrow infer
     from row one will silently drop every column its first annotation happens not to use.
+
+    The parent row's range is the -1 the wire table writes on a row that is no span.
     """
     shapes, _ = shapes_from_ipc(
         ipc(
             [
-                {"id": "a1", "shape_type": "text", "label": "figure", "text": "Gustav Vasa"},
+                {"id": "a1", "shape_type": "text", "label": "figure", "text": "Gustav Vasa", "char_start": -1, "char_end": -1},
                 {"id": "a2", "shape_type": "text", "label": "caption", "text": "Vasa", "parent_id": "a1", "char_start": 7, "char_end": 11},
             ],
             _SPAN_SCHEMA,
@@ -405,5 +469,4 @@ def test_a_text_span_imports_with_its_parent_and_range() -> None:
         max_bytes=_BODY_LIMIT,
     )
 
-    span = shapes[1]
-    assert (span.parent_id, span.char_start, span.char_end) == ("a1", 7, 11)
+    assert [(s.parent_id, s.char_start, s.char_end) for s in shapes] == [(None, None, None), ("a1", 7, 11)]

@@ -16,15 +16,13 @@ from fastapi import APIRouter
 from starlette.concurrency import run_in_threadpool
 
 from annotator.annotations.access import ReadableUnit, UnitKey
-from annotator.annotations.unit import parse_unit
 from annotator.api.dependencies import EndpointDep, StoreDep
 from annotator.api.security import CAN_REVIEW, READS_DATASET, CallerDep, CheckerDep, CurrentSubject, lacking
 from annotator.audit_actions import AnnotatorAuditAction
-from annotator.corpus import resolve
 from annotator.judgement import Flag, Judgement, NoJudge, Verdict, labels_asked
 from annotator.model_endpoint import protocol
 from annotator.model_endpoint.client import ModelEndpointUnavailable, ModelRefusedAsk
-from annotator.model_endpoint.picture import picture_of
+from annotator.model_endpoint.picture import item_shown
 from annotator.people import RECORDS_PERSON
 from annotator.projects.models import Draft, Task, TaskState
 from workbench.exceptions import ConflictError
@@ -42,11 +40,9 @@ router = APIRouter(prefix="/api", tags=["judge"], dependencies=RECORDS_PERSON)
 def _ask(state: AppState, caller: LakehouseCaller, dataset: str | None, key: str, judge: str, task: Task, draft: Draft | None) -> protocol.AssessmentRequest:
     """What the judge is asked about the task's submission: the unit's picture, read as ``caller``, and the labels of
     its work. Blocking (the dataset is resolved and a blob read)."""
-    corpus = resolve(state, dataset, caller)
-    unit = parse_unit(corpus.declared, corpus.handle.descriptor.tables, key)
     return protocol.AssessmentRequest(
         model=judge,
-        item=protocol.Item(id=f"{corpus.id}/{unit.key}", content=picture_of(corpus, unit)),
+        item=item_shown(state, dataset, caller, key),
         labels=labels_asked(draft)[: protocol.MAX_LABELS],
         classes=[c.name for c in task.ontology.classes][: protocol.MAX_CLASSES],
     )

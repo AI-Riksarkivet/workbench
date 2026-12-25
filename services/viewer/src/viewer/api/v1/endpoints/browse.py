@@ -23,15 +23,15 @@ from viewer.services.plain_rows import ROW_ID, read_row
 from workbench.arrow_answers import arrow_body, with_metadata
 from workbench.exceptions import NotFoundError
 from workbench.lancekit.answers import IfNoneMatch, answer_bytes, keyed_reads
-from workbench.lancekit.keys import doc_of_key, row_key_filter
-from workbench.lancekit.predicate import eq
+from workbench.lancekit.keys import doc_of_key, item_filter, key_is
 from workbench.lancekit.read_at import AtParam
 from workbench.lancekit.read_summary import asked, scan_batches
 from workbench.media.deps import DatasetParam, StateDep
+from workbench.media.read_route import ReadRoute
 from workbench.media.state import dataset_handle
 
 
-router = APIRouter(prefix="/api", tags=["browse"])
+router = APIRouter(prefix="/api", tags=["browse"], route_class=ReadRoute)
 
 #: The most characters of one text cell a listing answers; the item's own door (`/api/atlas/chunks/by-key`) reads it whole.
 LISTED_TEXT_CHARS: Final = 8192
@@ -71,7 +71,10 @@ def rows(
 def row(
     caller: CallerDep,
     state: StateDep,
-    key: Annotated[list[str], Query(min_length=1, max_length=16, description="The row's key values, in the descriptor's key-field order.")],
+    key: Annotated[
+        list[str],
+        Query(min_length=1, max_length=16, description="The item's key: its document's, then a value for each other key field, in the descriptor's order."),
+    ],
     table: Annotated[str | None, Query(max_length=256, description="The declared search whose rows the key names; its default when none.")] = None,
     dataset: DatasetParam = None,
     at: AtParam = None,
@@ -80,8 +83,8 @@ def row(
     """The row ``key`` names, in full: one Arrow IPC stream of one row as the plain table's row door answers it, every
     column with its Arrow type and its cell bounded as there (`viewer.services.plain_rows.read_row`), the table it is of
     named in the metadata's ``page``. It is the declared search's row by its whole key; where that table holds none, the
-    document's by the doc key, where the key holds it, which is what an item opened as a whole document (a gallery's, a
-    dataset of documents alone) names. Tagged by the tables read (`workbench.lancekit.answers`).
+    document's by the doc key, which is what an item opened as a whole document (a gallery's, a dataset of documents
+    alone) names. Tagged by the tables read (`workbench.lancekit.answers`).
 
     404 for a search the dataset does not declare, and where neither table holds a row by the key; 422 for a key of
     another shape than the descriptor's.
@@ -99,9 +102,9 @@ def row(
 
     asked(f"the row {' / '.join(key)}")
     doc = doc_of_key(declared, key)
-    wanted = [(documents, eq(declared.identity.doc_key, doc))] if documents is not None and doc is not None else []
-    if search is not None:
-        wanted.insert(0, (search.row_table, row_key_filter(declared, opened[search.row_table].schema, key)))
+    wanted = [(search.row_table, item_filter(declared, opened[search.row_table].schema, key))] if search is not None else []
+    if documents is not None:
+        wanted.append((documents, key_is(opened[documents].schema, declared.identity.doc_key, doc)))
 
     def build() -> bytes:
         for name, where in wanted:

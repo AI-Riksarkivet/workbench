@@ -24,10 +24,11 @@ from workbench.lancekit import capability_tables
 from workbench.lancekit.read_at import AtParam
 from workbench.lancekit.read_summary import asked, scan
 from workbench.media.deps import DatasetParam, StateDep
+from workbench.media.read_route import ReadRoute
 from workbench.media.state import dataset_handle
 
 
-router = APIRouter(prefix="/api/topics", tags=["topics"])
+router = APIRouter(prefix="/api/topics", tags=["topics"], route_class=ReadRoute)
 
 # Single-row writer contract of the topics capability: build_topic_tree always writes exactly one row with these two
 # columns non-null (the hierarchy column name itself comes from the capability declaration).

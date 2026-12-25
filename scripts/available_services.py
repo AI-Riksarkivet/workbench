@@ -30,11 +30,11 @@ import yaml
 SERVICES: Final = ("annotator", "viewer", "search", "app", "derive")
 REPLICAS: Final = 2
 #: Each route's rules, keyed by the path a rule matches (after the method, where it matches one), and the request timeout
-#: it carries. A media element holds the viewer's byte doors open for as long as it plays, so its reads (GET) of those
-#: carry none (`0s`); any other method there keeps the viewer's own.
+#: it carries. A media element holds the viewer's byte door open for as long as it plays, so its reads (GET) of it carry
+#: none (`0s`); any other method there keeps the viewer's own.
 ROUTE_TIMEOUTS: Final[dict[str, dict[str, str]]] = {
     "annotator": {"*": "330s"},
-    "viewer": {"/api/viewer": "180s", "GET /api/viewer/api/media": "0s", "GET /api/viewer/api/signed-media": "0s"},
+    "viewer": {"/api/viewer": "180s", "GET /api/viewer/api/signed-media": "0s"},
     "search": {"/api/search": "130s"},
     "app": {"/": "30s"},
 }

@@ -12,10 +12,12 @@ hold either: frame 269,999 of a 25 fps film is 10,799.96 s, which float32 holds 
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Generator, Iterator
+import json
+from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import quote
 
 import lance
 import pyarrow as pa
@@ -31,13 +33,17 @@ from annotator.projects import lakehouse as lakehouse_module
 from annotator.projects.lakehouse import CatalogPublisher
 from annotator.projects.models import AnnotationProject, ItemSource, MediaKind, MediaRef, Shape, Task, TaskState
 from annotator.projects.saga import run_publish
-from services.annotator.tests.conftest import WORK_DATASET, WORK_DOC, WORK_QUERY, WORK_UNIT, work_sources
+from services.annotator.tests.conftest import WORK_DATASET, WORK_DOC, WORK_QUERY, WORK_UNIT, unit_path, work_sources
 from tests.identity import ServiceAccountIssuer
-from tests.media_catalog import write_table
+from tests.media_catalog import namespace_client, write_table
 from tests.stand_in_lakehouse import StandInLakehouse, stand_in_lakehouse
 from workbench.lancekit.catalog import connect_catalog
 from workbench.media.state import AppState
 from workbench.media_time import MICROSECONDS, TimeBase
+
+
+if TYPE_CHECKING:
+    from lance.dataset import AlterColumn
 
 
 TARGET = "annotations$acme"
@@ -55,14 +61,23 @@ def lakehouse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cluster: ServiceA
         yield running
 
 
+def _description(kind: MediaKind, time_base: dict[str, str] | None) -> dict[str, object]:
+    """What `WORK_DATASET`'s pipeline stamps it with: its items' key, and its documents, whose time base the columns
+    ``time_base`` names say."""
+    document = {"table": "documents", "media_blob": "media", "kind": kind, **({"time_base": time_base} if time_base else {})}
+    return {"identity": {"key_fields": ["doc_id", "speech_id", "chunk_id"]}, "document": document}
+
+
 @contextmanager
-def _labeling(state_app: Callable[..., FastAPI], root: Path, kind: MediaKind, base: TimeBase | None, held: list[Shape]) -> Generator[TestClient]:
-    """The canvas's doors on `WORK_DATASET`, whose one document is a ``kind`` with the time base ``base`` in its row (its
-    descriptor names no time base when ``base`` is None), and task t1 of project p1 on its unit, claimed by `anon`, its
-    draft holding ``held``."""
+def _labeling(
+    state_app: Callable[..., FastAPI], root: Path, kind: MediaKind, base: TimeBase | None, held: list[Shape], doc: str = WORK_DOC
+) -> Generator[TestClient]:
+    """The canvas's doors on `WORK_DATASET`, whose one document ``doc`` is a ``kind`` with the time base ``base`` in its row
+    (its descriptor names no time base when ``base`` is None), and task t1 of project p1 on its unit, claimed by `anon`,
+    its draft holding ``held``."""
     documents = pa.table(
         {
-            "doc_id": [WORK_DOC],
+            "doc_id": [doc],
             "media": lance.blob_array([b"media"]),
             "rate_num": pa.array([base.num if base else None], pa.int32()),
             "rate_den": pa.array([base.den if base else None], pa.int32()),
@@ -70,18 +85,15 @@ def _labeling(state_app: Callable[..., FastAPI], root: Path, kind: MediaKind, ba
         schema=pa.schema([pa.field("doc_id", pa.utf8()), lance.blob_field("media"), pa.field("rate_num", pa.int32()), pa.field("rate_den", pa.int32())]),
     )
     write_table(root, ["acme", "proj1", "documents"], documents)
-    binding: dict[str, object] = {"table": "documents", "media_blob": "media", "kind": kind}
-    if base is not None:
-        binding["time_base"] = {"num": "rate_num", "den": "rate_den"}
-    chunks = pa.table({"doc_id": [WORK_DOC], "speech_id": pa.array([0], pa.int64()), "chunk_id": pa.array([19], pa.int64())})
-    write_table(root, ["acme", "proj1", "chunks"], chunks, descriptor={"identity": {"key_fields": ["doc_id", "speech_id", "chunk_id"]}, "document": binding})
+    chunks = pa.table({"doc_id": [doc], "speech_id": pa.array([0], pa.int64()), "chunk_id": pa.array([19], pa.int64())})
+    write_table(root, ["acme", "proj1", "chunks"], chunks, descriptor=_description(kind, {"num": "rate_num", "den": "rate_den"} if base else None))
     app = state_app(annotations_router, tasks.router)
     app.state.resources = AppState(settings=AnnotatorSettings.model_validate({"WORKBENCH_SOURCES": work_sources(root)}))
     with TestClient(app) as client:
         store, portal = app.state.store, client.portal
         assert portal is not None, "the client is not running the app"
         portal.call(store.create_project, AnnotationProject(project_id="p1", tenant="acme", slug="p1"))
-        source = ItemSource(kind="chunks", keys=[f"{WORK_DOC}/0/19"], where=WORK_DATASET)
+        source = ItemSource(kind="chunks", keys=[f"{quote(doc, safe='')}/0/19"], where=WORK_DATASET)
         task = Task(task_id="t1", project_id="p1", state=TaskState.CLAIMED, assignee="anon", source=source, media=MediaRef(kind=kind))
         portal.call(store.send_tasks, "p1", [task])
         if held:
@@ -120,12 +132,13 @@ def _migrated(unit: int) -> Shape:
 
 
 @pytest.mark.parametrize(
-    ("kind", "base", "label", "units", "foreign", "migrated", "nearest"),
+    ("kind", "doc", "base", "label", "units", "foreign", "migrated", "nearest"),
     [
         # A track's keyframe on frame 269,999 of a 25 fps film: 2 h 59 min 59.96 s. Its float32 seconds, migrated, are
         # 10,799,959,961 µs, a thousandth of a frame before that frame's start.
         pytest.param(
             "video",
+            WORK_DOC,
             FILM,
             {"id": "k", "shape_type": "bbox", "x": 1, "y": 2, "width": 3, "height": 4, "group": "trk-1"},
             (269_999, 269_999),
@@ -138,6 +151,7 @@ def _migrated(unit: int) -> Shape:
         # of a sample past sample 518,399,998's start.
         pytest.param(
             "audio",
+            "Tape 3/4",
             RECORDING,
             {"id": "r", "shape_type": "segment"},
             (518_352_000, 518_399_999),
@@ -153,6 +167,7 @@ def test_a_label_is_kept_in_its_items_declared_base_and_one_stated_in_another_is
     tmp_path: Path,
     lakehouse: StandInLakehouse,
     kind: MediaKind,
+    doc: str,
     base: TimeBase,
     label: dict[str, Any],
     units: tuple[int, int],
@@ -161,14 +176,15 @@ def test_a_label_is_kept_in_its_items_declared_base_and_one_stated_in_another_is
     nearest: int,
 ) -> None:
     times = {"time_start": units[0], "time_end": units[1]}
-    with _labeling(state_app, tmp_path / "media", kind, base, [_migrated(migrated)]) as client:
+    unit = f"/api/annotations/{unit_path(f'{quote(doc, safe="")}/0/19')}"
+    with _labeling(state_app, tmp_path / "media", kind, base, [_migrated(migrated)], doc) as client:
         stated = client.post(
-            WORK_UNIT,
+            unit,
             params=WORK_QUERY,
             json={"base_version": 1, "inserts": [{**label, "label": "it", **times, "time_base_num": foreign.num, "time_base_den": foreign.den}]},
         )
-        saved = client.post(WORK_UNIT, params=WORK_QUERY, json={"base_version": 1, "inserts": [{**label, "label": "it", **times}]})
-        wire = pa.ipc.open_stream(client.get(WORK_UNIT, params=WORK_QUERY).content).read_all()
+        saved = client.post(unit, params=WORK_QUERY, json={"base_version": 1, "inserts": [{**label, "label": "it", **times}]})
+        wire = pa.ipc.open_stream(client.get(unit, params=WORK_QUERY).content).read_all()
         published = _publish(client, lakehouse)
 
     assert (stated.status_code, stated.json()["type"]) == (422, "about:blank#foreign-time-base"), stated.text
@@ -193,3 +209,21 @@ def test_a_time_on_an_item_whose_dataset_declares_no_time_base_is_refused(state_
     assert "must declare" in timed.json()["detail"]
     assert tag.status_code == 200, "a label with no time is taken on such an item"
     assert b"time_base" not in (wire.schema.metadata or {}), "the canvas is told no base, so it offers no timed label"
+
+
+def test_a_label_is_timed_by_what_its_dataset_says_as_it_is_saved(state_app: Callable[..., FastAPI], tmp_path: Path) -> None:
+    """A tag on the item has the annotator hold its dataset open; then a pipeline renames the column that says its rate
+    and stamps the dataset anew, before anyone read the rate."""
+    with _labeling(state_app, tmp_path, "audio", RECORDING, []) as client:
+        client.post("/api/annotations/tags", params=WORK_QUERY, json={"adds": [{"doc_id": WORK_DOC, "keys": [0, 19], "labels": ["speech"]}]})
+        documents, chunks = (lance.dataset(namespace_client=namespace_client(tmp_path), table_id=["acme", "proj1", name]) for name in ("documents", "chunks"))
+        # Pylance 15.0.0 types what it takes as an iterable of these, and takes each as its own argument.
+        documents.alter_columns(cast("Iterable[AlterColumn]", {"path": "rate_num", "name": "unit_num"}))
+        chunks.update_schema_metadata({"lance_media.descriptor": json.dumps(_description("audio", {"num": "unit_num", "den": "rate_den"}))})
+        saved = client.post(
+            WORK_UNIT, params=WORK_QUERY, json={"base_version": 1, "inserts": [{"id": "r", "shape_type": "segment", "time_start": 0, "time_end": 9}]}
+        )
+        wire = pa.ipc.open_stream(client.get(WORK_UNIT, params=WORK_QUERY).content).read_all()
+
+    assert saved.status_code == 200, saved.text
+    assert (wire.schema.metadata or {}).get(b"time_base") == b"1/48000"

@@ -36,11 +36,13 @@ import stat
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Final, Self
 
+from lance.blob import BlobFile
 from pydantic import BaseModel, ConfigDict
 
 from workbench.exceptions import DomainError, NotFoundError
+from workbench.lancekit.blobs import EXTERNAL
 from workbench.lancekit.confined import OutsideDeclaredMedia, split_location, under
-from workbench.lancekit.read_summary import scan, unmeasured
+from workbench.lancekit.read_summary import scan_as_held, unmeasured
 from workbench.lancekit.walk import Escapes, Missing, Unreadable, open_file_beneath
 from workbench.sources import media_locations, require_bases_declared
 
@@ -49,15 +51,9 @@ if TYPE_CHECKING:
     from collections.abc import Buffer, Callable
 
     import lance
-    from lance.blob import BlobFile
 
     from workbench.sources import MediaRewrite, NamespaceSource, RaskSource, TablesSource
 
-
-#: The descriptor kind whose object a row names (`blob.md` § Descriptor Kinds). Every other kind is a file of the table
-#: itself or of a base its manifest registers: the table's open holds the base's location to the source's, and Lance reads
-#: the file there as the filesystem gives it.
-EXTERNAL: Final = 3
 
 #: How Lance renders an object that is not there (pylance 13.0.0, ``lance-io`` ``object_store.rs``): ``Not found: <path>``,
 #: raised by the take when it looks the length up and by the first read otherwise. A store's 404 for a missing bucket
@@ -188,11 +184,13 @@ class _Window(io.RawIOBase):
 
 class ExternalMediaFile(io.BufferedReader):
     """A local external blob, read from its file (as written or rewritten), with :class:`lance.blob.BlobFile`'s
-    ``size`` and ``read_range`` beside the file interface."""
+    ``size`` and ``read_range`` beside the file interface. ``seen`` tells the bytes it was opened on from any others: the
+    file's inode, its length and when it was last written, and which of its bytes they are."""
 
-    def __init__(self, window: _Window) -> None:
+    def __init__(self, window: _Window, seen: str) -> None:
         super().__init__(window, buffer_size=_BUFFER_BYTES)
         self._window = window
+        self.seen: Final = seen
 
     @classmethod
     def open(cls, place: _Place, *, roots: list[str], refused: Callable[[str], OutsideDeclaredMedia], position: int, size: int) -> Self:
@@ -225,7 +223,7 @@ class ExternalMediaFile(io.BufferedReader):
         except BaseException:
             os.close(fd)
             raise
-        return cls(_Window(fd, position, length))
+        return cls(_Window(fd, position, length), f"{found.st_ino}-{found.st_size}-{found.st_mtime_ns}-{position}-{length}")
 
     def size(self) -> int:
         return self._window.length
@@ -237,9 +235,26 @@ class ExternalMediaFile(io.BufferedReader):
 type MediaFile = BlobFile | ExternalMediaFile
 
 
+class OpenedBlob(BaseModel):
+    """A blob cell, opened to be read."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True, frozen=True)
+
+    file: BlobFile | ExternalMediaFile
+    #: Whether its bytes are an object outside its table, which "can change independently of table versions"
+    #: (`lance_docs/lance/guide/blob.md`): what was read of it once may not be what is there now.
+    external: bool
+
+    @property
+    def seen(self) -> str | None:
+        """What tells an external object's bytes from any others; None for one in a store, whose handle names neither a tag
+        nor a time (pylance 15.0.0)."""
+        return self.file.seen if isinstance(self.file, ExternalMediaFile) else None
+
+
 def _descriptor(ds: lance.LanceDataset, column: str, row: int) -> _Descriptor | None:
     """The cell's blob descriptor, read without a payload byte; ``None`` for a null cell."""
-    found = scan(ds, columns=[column], filter=f"_rowid = {int(row)}", limit=1, blob_handling="blobs_descriptions")
+    found = scan_as_held(ds, columns=[column], filter=f"_rowid = {int(row)}", limit=1, blob_handling="blobs_descriptions")
     cell = found.column(column)[0].as_py() if found.num_rows else None
     return _Descriptor.model_validate(cell) if isinstance(cell, dict) else None
 
@@ -289,6 +304,12 @@ def _taken(ds: lance.LanceDataset, column: str, row: int, place: _Place | None, 
 
 
 def open_blob(ds: lance.LanceDataset, column: str, row: int, source: RaskSource | NamespaceSource | TablesSource) -> MediaFile | None:
+    """The file of :func:`open_cell`, for a reader to whom it is the same wherever its bytes lie."""
+    opened = open_cell(ds, column, row, source)
+    return None if opened is None else opened.file
+
+
+def open_cell(ds: lance.LanceDataset, column: str, row: int, source: RaskSource | NamespaceSource | TablesSource) -> OpenedBlob | None:
     """The blob in ``column`` at stable row id ``row`` of ``ds``, a table of ``source``, as a seekable handle with
     ``size()`` and ``read_range()``; ``None`` for a null cell. Blocking: a scan for the descriptor, then the open.
 
@@ -305,16 +326,22 @@ def open_blob(ds: lance.LanceDataset, column: str, row: int, source: RaskSource 
     if descriptor.kind in MANAGED and not _canonical_relative(descriptor.blob_uri):
         raise _refused(source, f"its row names {descriptor.blob_uri!r}, not a path within its storage base")
     if descriptor.kind != EXTERNAL:
-        return _taken(ds, column, row, None, probe=False)
+        # A file of the table itself or of a base its manifest registers: the table's open holds the base's location to the
+        # source's, and Lance reads the file there as the filesystem gives it.
+        kept = _taken(ds, column, row, None, probe=False)
+        return None if kept is None else OpenedBlob(file=kept, external=False)
     written = _external_place(ds, descriptor, source)
     moved = _rewritten(written, source.media)
     place = moved or written
     reach = [*media_locations(source), ds.uri, *bases]
     if not place.under_any(reach):
         raise _refused(source, f"{place.shown} lies outside the locations it declares")
-    if place.where == "file://":
-        return ExternalMediaFile.open(place, roots=reach, refused=lambda why: _refused(source, why), position=descriptor.position, size=descriptor.size)
-    return _taken(ds, column, row, place, probe=descriptor.size > 0)
+    named = (
+        ExternalMediaFile.open(place, roots=reach, refused=lambda why: _refused(source, why), position=descriptor.position, size=descriptor.size)
+        if place.where == "file://"
+        else _taken(ds, column, row, place, probe=descriptor.size > 0)
+    )
+    return None if named is None else OpenedBlob(file=named, external=True)
 
 
-__all__ = ["EXTERNAL", "ExternalMediaFile", "MediaFile", "MediaFileMissing", "MediaFileUnreadable", "open_blob"]
+__all__ = ["ExternalMediaFile", "MediaFile", "MediaFileMissing", "MediaFileUnreadable", "OpenedBlob", "open_blob", "open_cell"]

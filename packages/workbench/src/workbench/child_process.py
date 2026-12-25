@@ -1,13 +1,17 @@
 """A piece of work in a process of its own: how a service starts one, and reads what it answers without trusting it.
 
-Two services run what they do not trust to end or to stay small in a child process: `derive` a decode of stored media
-(`derive.decodes`, ADR 0043) and the viewer a person's query (`viewer.services.queries`, ADR 0049 and 0050). Each child is one
-module of the service's own, handed its one job on stdin and read on stdout, so what it is given (a link, a table's
-credentials) is on no command line and in no environment, which other processes of the pod may read.
+Three services run what they do not trust to end or to stay small in a child process: `derive` a decode of stored media
+(`derive.decodes`, ADR 0043), the viewer a person's query (`viewer.services.queries`, ADR 0049 and 0050) and search the
+picture a person searches with (`search.services.encoders.image`). Each child is one module of the service's own, handed its
+one job on stdin and read on stdout, so what it is given (a link, a table's credentials) is on no command line and in no
+environment, which other processes of the pod may read.
 """
 
 from __future__ import annotations
 
+import os
+import random
+import resource
 import signal
 import subprocess
 import sys
@@ -43,6 +47,19 @@ def spawn(module: str, arguments: Sequence[str] = (), *, env: Mapping[str, str])
     )
 
 
+def confine(seconds: float, *, address_bytes: int | None = None) -> None:
+    """Hold the child that calls this to one core, no file written, no core dumped and an end of its own should nobody end
+    it: ``seconds`` on the processor and five more. With ``address_bytes``, also to that much address space
+    (``RLIMIT_AS``), which bounds the memory it can hold: called before a library is loaded, it counts the library's own."""
+    os.sched_setaffinity(0, {random.choice(sorted(os.sched_getaffinity(0)))})  # noqa: S311 - which core, no secret
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+    cpu = int(seconds) + 5
+    resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
+    if address_bytes is not None:
+        resource.setrlimit(resource.RLIMIT_AS, (address_bytes, address_bytes))
+
+
 def read_bounded(stream: IO[bytes], limit: int) -> bytes | None:
     """All of ``stream`` up to its end, or ``None`` once it passes ``limit`` bytes; read on a worker thread."""
     held = bytearray()
@@ -68,4 +85,4 @@ def ended(returncode: int) -> str:
     return f"with exit status {returncode}"
 
 
-__all__ = ["STDERR_BYTES", "ended", "read_bounded", "read_tail", "spawn"]
+__all__ = ["STDERR_BYTES", "confine", "ended", "read_bounded", "read_tail", "spawn"]

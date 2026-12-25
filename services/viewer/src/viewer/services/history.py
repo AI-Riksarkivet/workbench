@@ -160,7 +160,9 @@ class AskedVersion(BaseModel):
 
 
 def _opened(handle: DatasetHandle, table: str) -> lance.LanceDataset:
-    if table not in handle.descriptor.tables:
+    """``table`` at its latest version; one the dataset is held without is asked for all the same, for what keeps it from
+    being read to be the answer."""
+    if table not in handle.descriptor.tables and table not in handle.descriptor.unreadable:
         raise NotFoundError(f"dataset {handle.id!r} holds no table {table!r}")
     unmeasured()  # Versions are read from their manifests, whose bytes nothing tells.
     return handle.dataset(table)

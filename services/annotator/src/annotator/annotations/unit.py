@@ -1,28 +1,30 @@
 """One unit of a dataset, as an annotations door names it: a key path, read against the dataset's declared identity.
 
-A unit is the row a task's item names (`ItemSource.keys`), written `<doc key>/<field>/…` with one segment per identity
-field, in the descriptor's order (`Identity.key_fields`). The arity is the identity's, and each segment's type is its
-column's in the dataset's row table (the default search's), so a key a dataset cannot have is refused in plain words
+A unit is the row a task's item names (`ItemSource.keys`), written `<doc key>/<field>/…` with one percent-encoded
+segment per field an item is named by (`Identity.item_fields`). The arity is the identity's, and each segment's type is
+its column's in the dataset's row table (the default search's), so a key a dataset cannot have is refused in plain words
 before any read or write, rather than answering a 404 for a path the route shape did not foresee or matching nothing.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from http import HTTPStatus
+from urllib.parse import quote, unquote
 
 from pydantic import BaseModel
 
 from workbench.exceptions import DomainError, ValidationError
-from workbench.lancekit.descriptor import Declared, Identity
-from workbench.lancekit.introspect import TableInfo
+from workbench.lancekit.descriptor import Declared
+from workbench.lancekit.introspect import ColumnInfo, TableInfo
 from workbench.lancekit.keys import validate_doc_key
 from workbench.lancekit.predicate import and_, eq
 
 
 #: A segment of an integer identity field.
-_INTEGER = re.compile(r"^-?\d{1,19}$")
+_INTEGER = re.compile(r"^-?\d{1,20}$")
+_WHOLE = ("int", "uint")
 
 
 class UnitKeyError(DomainError):
@@ -45,8 +47,8 @@ class Unit(BaseModel):
         return and_(*(eq(field, value) for field, value in self.values.items()))
 
 
-def _column_type(declared: Declared, tables: dict[str, TableInfo], field: str) -> str | None:
-    """The arrow type of an identity field: the default search's row table's, else any of the dataset's tables that
+def _column(declared: Declared, tables: dict[str, TableInfo], field: str) -> ColumnInfo | None:
+    """The column of an identity field: the default search's row table's, else any of the dataset's tables that
     carries the field. None when no table declares it."""
     search = declared.search
     candidates = [tables.get(search.row_table)] if search is not None else []
@@ -54,53 +56,59 @@ def _column_type(declared: Declared, tables: dict[str, TableInfo], field: str) -
     for table in candidates:
         column = table.column(field) if table is not None else None
         if column is not None:
-            return column.arrow_type
+            return column
     return None
 
 
-def unit_fields(identity: Identity) -> list[str]:
-    """The identity fields a unit key names, in its order: the doc key, then the other key fields as declared."""
-    return [identity.doc_key, *(f for f in identity.key_fields if f != identity.doc_key)]
+def unit_key(values: Iterable[object]) -> str:
+    """The key of the unit whose identity fields hold ``values``, each encoded as the app's `encodeURIComponent` does, so
+    that a value holding a slash is one segment."""
+    return "/".join(quote(str(value), safe="!*'()") for value in values)
+
+
+def _whole(key: str, field: str, segment: str) -> int:
+    if not _INTEGER.fullmatch(segment):
+        raise UnitKeyError(f"unit key {key!r}: {field} is an integer, not {segment!r}")
+    return int(segment)
 
 
 def parse_unit(declared: Declared, tables: dict[str, TableInfo], key: str) -> Unit:
     """`key` read against the dataset's identity, or a `UnitKeyError` naming what does not fit."""
     identity = declared.identity
-    segments = key.split("/")
-    fields = unit_fields(identity)
+    segments = [unquote(segment) for segment in key.split("/")]
+    fields = identity.item_fields
     if len(segments) != len(fields):
         raise UnitKeyError(f"unit key {key!r} has {len(segments)} part(s), and this dataset names a unit by {len(fields)}: {'/'.join(fields)}")
     try:
         doc = validate_doc_key(declared, segments[0])
     except ValidationError as exc:
         raise UnitKeyError(f"unit key {key!r}: {segments[0]!r} is not a {identity.doc_key}") from exc
-    values: dict[str, str | int] = {identity.doc_key: doc}
+    doc_column = _column(declared, tables, identity.doc_key)
+    whole = doc_column is not None and doc_column.arrow_type.startswith(_WHOLE)
+    values: dict[str, str | int] = {identity.doc_key: _whole(key, identity.doc_key, doc) if whole else doc}
     for field, segment in zip(fields[1:], segments[1:], strict=True):
-        arrow_type = _column_type(declared, tables, field)
-        if arrow_type is None:
+        column = _column(declared, tables, field)
+        if column is None:
             raise UnitKeyError(f"unit key {key!r}: this dataset declares no type for its identity field {field}")
-        if arrow_type.startswith(("int", "uint")):
-            if not _INTEGER.fullmatch(segment):
-                raise UnitKeyError(f"unit key {key!r}: {field} is an integer, not {segment!r}")
-            values[field] = int(segment)
-        elif arrow_type in ("string", "large_string"):
-            if not re.fullmatch(identity.doc_key_pattern, segment):
-                raise UnitKeyError(f"unit key {key!r}: {segment!r} is not a {field}")
+        if column.arrow_type.startswith(_WHOLE):
+            values[field] = _whole(key, field, segment)
+        elif column.text:
+            # The dataset's pattern is its document key's alone: another part is any text.
             values[field] = segment
         else:
-            raise UnitKeyError(f"unit key {key!r}: {field} is {arrow_type}, which a unit key cannot name")
+            raise UnitKeyError(f"unit key {key!r}: {field} is {column.arrow_type}, which a unit key cannot name")
     return Unit(key=key, values=values)
 
 
 def unit_of_row(declared: Declared, tables: dict[str, TableInfo], values: Mapping[str, object]) -> Unit:
-    """The unit a row's identity values name, its key spelled as an item's is when it is sent (each part the value's
-    text: an integer in decimal, a string as it is) and read by `parse_unit`, which holds it to the same rule: so a
-    neighbour's key is the key the project's item of that row was sent with. A value no unit key can name (a float, a
-    date, a null) is a `UnitKeyError`, as it is when a key naming it is read."""
-    segments: list[str] = []
-    for field in unit_fields(declared.identity):
+    """The unit a row's identity values name, its key spelled as an item's is when it is sent (`unit_key`) and read by
+    `parse_unit`, which holds it to the same rule: so a neighbour's key is the key the project's item of that row was sent
+    with. A value no unit key can name (a float, a date, a null) is a `UnitKeyError`, as it is when a key naming it is
+    read."""
+    named: list[str | int] = []
+    for field in declared.identity.item_fields:
         value = values.get(field)
         if isinstance(value, bool) or not isinstance(value, int | str):
             raise UnitKeyError(f"{field} {value!r} is not a value a unit key can name")
-        segments.append(str(value))
-    return parse_unit(declared, tables, "/".join(segments))
+        named.append(value)
+    return parse_unit(declared, tables, unit_key(named))

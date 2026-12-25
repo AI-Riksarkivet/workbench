@@ -57,7 +57,7 @@ def meta(answer: pa.Table, key: str) -> Any:
         return raw
 
 
-def read_by_chunks(client: Any, path: str, params: dict[str, str]) -> tuple[pa.Table, list[Any]]:
+def read_by_chunks(client: Any, path: str, params: dict[str, Any]) -> tuple[pa.Table, list[Any]]:
     """Find, then fetch, as the browser does (`docs/design/data-path.md` §8): the manifest at ``path``, and each chunk it
     lists fetched by its id at ``path/<id>`` with its fragment and row range, in the manifest's order."""
     manifest = read_table(client.get(path, params=params))

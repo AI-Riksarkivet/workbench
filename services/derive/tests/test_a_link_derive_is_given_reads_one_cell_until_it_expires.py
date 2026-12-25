@@ -44,7 +44,7 @@ def _expired(pair: Pair, monkeypatch: pytest.MonkeyPatch) -> httpx.Response:
 def _expired_through_the_viewer(pair: Pair, monkeypatch: pytest.MonkeyPatch) -> httpx.Response:
     # The viewer then hands `derive` a link that has already expired.
     monkeypatch.setattr(derived_views, "DERIVE_LINK_SECONDS", -60)
-    return pair.viewer.get(f"/api/datasets/{DATASET}/documents/light/peaks")
+    return pair.viewer.get(f"/api/datasets/{DATASET}/documents/peaks?key=light")
 
 
 EXPIRED = "the media door refused this link: the media URL has expired"

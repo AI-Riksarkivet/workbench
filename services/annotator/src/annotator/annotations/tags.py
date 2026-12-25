@@ -15,7 +15,8 @@ from fastapi import APIRouter
 from starlette.concurrency import run_in_threadpool
 
 from annotator.annotations.access import EditableTask, require_task_units
-from annotator.annotations.schema import SaveResult, TagBatch, TagWrite
+from annotator.annotations.schema import SaveResult, TagBatch
+from annotator.annotations.unit import unit_key
 from annotator.api.dependencies import StoreDep
 from annotator.api.security import READS_DATASET, CallerDep, CurrentSubject
 from annotator.corpus import resolve
@@ -30,12 +31,12 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["annotate"], dependencies=RECORDS_PERSON)
 
 
-def tag_id(task: str, doc_id: str, keys: Sequence[int], label: str) -> str:
-    """Deterministic id for a TAG row — ``tag:{task}:{doc}:{keys}:{enc(label)}``.
+def tag_id(task: str, doc_id: str, keys: Sequence[int | str], label: str) -> str:
+    """Deterministic id for a TAG row — ``tag:{task}:{doc}:{enc(keys)}:{enc(label)}``.
     Idempotent (re-tagging the same unit maps to the same id, so no duplicates); the ``tag:`` prefix and the
-    percent-encoded label keep it from ever equalling a drawn shape's random id. The task is in it because two tasks may
-    hold one unit (a consensus item's replicas), each tagging it as its own work."""
-    parts = [task, doc_id, *(str(k) for k in keys), quote(label, safe="")]
+    percent-encoded keys and label keep it from ever equalling another unit's or a drawn shape's random id. The task is
+    in it because two tasks may hold one unit (a consensus item's replicas), each tagging it as its own work."""
+    parts = [task, doc_id, *(quote(str(k), safe="") for k in keys), quote(label, safe="")]
     return "tag:" + ":".join(parts)
 
 
@@ -54,10 +55,6 @@ def tagged(current: Draft | None, batch: TagBatch, *, task: str, doc_ids: dict[i
     return [s for sid, s in shapes.items() if sid not in gone], links
 
 
-def _unit_key(write: TagWrite) -> str:
-    return "/".join([write.doc_id, *(str(k) for k in write.keys)])
-
-
 @router.post("/annotations/tags", dependencies=[READS_DATASET])
 async def apply_tags(
     task: EditableTask,
@@ -73,7 +70,7 @@ async def apply_tags(
     batch reaches only the named task's draft, and every unit it tags must be that task's (`require_task_units`)."""
     corpus = await run_in_threadpool(resolve, state, dataset, caller)
     writes = [*body.adds, *body.removes]
-    require_task_units(task, [_unit_key(w) for w in writes], dataset)
+    require_task_units(task, [unit_key([w.doc_id, *w.keys]) for w in writes], dataset)
     doc_ids = {place: validate_doc_key(corpus.declared, w.doc_id) for place, w in enumerate(writes)}
 
     def change(current: Draft | None, now: datetime) -> tuple[list[Shape], list[Link]]:

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-from viewer.api.v1.endpoints import media as media_ep
+from viewer.services import media_bytes
 
 
 @pytest.mark.parametrize(
@@ -30,19 +30,19 @@ from viewer.api.v1.endpoints import media as media_ep
     ],
 )
 def test_a_satisfiable_range_is_a_typed_result_not_a_tuple(header: str, start: int, end: int) -> None:
-    rng = media_ep.parse_range(header, 100)
-    assert isinstance(rng, media_ep.ByteRange), f"expected a ByteRange, got {type(rng).__name__}"
+    rng = media_bytes.parse_range(header, 100)
+    assert isinstance(rng, media_bytes.ByteRange), f"expected a ByteRange, got {type(rng).__name__}"
     assert (rng.start, rng.end) == (start, end)
 
 
 def test_an_ignorable_header_is_a_verdict_not_a_string_sentinel() -> None:
     for header in ("pages=1-2", "bytes=0-10, 20-30", "bytes=-", "junk"):
-        outcome = media_ep.parse_range(header, 100)
+        outcome = media_bytes.parse_range(header, 100)
         assert not isinstance(outcome, str), f"{header!r} → a str sentinel again: {outcome!r}"
-        assert outcome is media_ep.RangeVerdict.IGNORE, f"{header!r} must be ignored (RFC 9110 §14.2), got {outcome!r}"
+        assert outcome is media_bytes.RangeVerdict.IGNORE, f"{header!r} must be ignored (RFC 9110 §14.2), got {outcome!r}"
 
 
 def test_an_unsatisfiable_range_is_a_verdict_not_None() -> None:
     for header, total in (("bytes=200-", 100), ("bytes=5-2", 100), ("bytes=0-10", 0)):
-        outcome = media_ep.parse_range(header, total)
-        assert outcome is media_ep.RangeVerdict.UNSATISFIABLE, f"{header!r}/{total} → {outcome!r}"
+        outcome = media_bytes.parse_range(header, total)
+        assert outcome is media_bytes.RangeVerdict.UNSATISFIABLE, f"{header!r}/{total} → {outcome!r}"

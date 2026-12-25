@@ -8,19 +8,22 @@ Driven through the real viewer app over HTTP on tables in a lance-namespace dire
 from __future__ import annotations
 
 import copy
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import httpx
+import lance
 import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
 from lance import blob_array, blob_field
+from lance_namespace import DescribeTableRequest
 
 from tests.arrow_answer import meta, read_parts, read_table
-from tests.harbour import DATASET, GRAPH, TABLES
-from tests.media_catalog import lakehouse_dir, write_table
+from tests.harbour import DATASET, GRAPH, STAMP, TABLES
+from tests.media_catalog import lakehouse_dir, namespace_client, write_table
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
 
@@ -196,11 +199,50 @@ def test_a_passage_is_found_among_the_items_however_its_table_keeps_their_docume
     assert _letters(client, "Person:1") == (["a", "b"], 2, None)
 
 
-def test_passages_of_items_that_name_no_document_are_said_to_be_found_nowhere(harbour: Callable[..., TestClient]) -> None:
+@pytest.mark.parametrize(
+    ("letters", "described", "why"),
+    [
+        pytest.param(
+            TABLES["letters"].drop_columns(["volume"]),
+            {"identity": {"key_fields": ["letter"]}},
+            "no row of the dataset holds the words of 2 of the 2 passages",
+            id="items that are each a document of their own",
+        ),
+        pytest.param(
+            TABLES["letters"],
+            {"display": {"body": "x"}},
+            "the dataset names no text of its rows a passage could be found by",
+            id="a number for an item's words",
+        ),
+    ],
+)
+def test_passages_nothing_of_an_item_tells_are_said_to_be_found_nowhere(
+    harbour: Callable[..., TestClient], letters: pa.Table, described: dict[str, Any], why: str
+) -> None:
     graph = {"nodes": [GRAPH["nodes"][0], _said("Line")], "relationships": [_said_of("Line")]}
-    client = harbour(graph, tables={**SAID, "letters": TABLES["letters"].drop_columns(["volume"])}, more={"identity": {"key_fields": ["letter"]}})
 
-    assert _letters(client, "Person:1") == ([], 2, "the dataset's rows name no document a passage could be looked for in")
+    assert _letters(harbour(graph, tables={**SAID, "letters": letters}, more=described), "Person:1") == ([], 2, why)
+
+
+def test_a_page_opened_before_its_items_named_their_documents_is_told_why_a_passage_is_found_nowhere(
+    harbour: Callable[..., TestClient], tmp_path: Path
+) -> None:
+    graph = {"nodes": [GRAPH["nodes"][0], _said("Line")], "relationships": [_said_of("Line")]}
+    client = harbour(None, tables={**SAID, "letters": TABLES["letters"].drop_columns(["volume"])})
+    letters = lance.dataset(namespace_client(tmp_path).describe_table(DescribeTableRequest(id=["wh", "harbour", "letters"])).location)
+    tables = client.get(f"/api/datasets/{DATASET}").json()["tables"]
+    opened = [f"{name}@{table['version']}@{table['committed_at']}" for name, table in tables.items()]
+    letters.add_columns({"volume": "'v1'"})
+    letters.update_schema_metadata({"lance_media.descriptor": json.dumps({**STAMP, "graph": graph})})
+    client.get(f"/api/datasets/{DATASET}", params={"latest": "true"})
+
+    answer = client.post("/api/graph/rows", params={"dataset": DATASET, "at": opened}, json={"entity_ids": ["Person:1"]})
+
+    assert (answer.status_code, read_table(answer).num_rows, (read_table(answer).schema.metadata or {}).get(b"cut", b"").decode()) == (
+        200,
+        0,
+        "the dataset's rows name no document a passage could be looked for in",
+    )
 
 
 def test_one_relationship_between_several_pairs_is_read_from_each_pairs_own_table(harbour: Callable[..., TestClient]) -> None:

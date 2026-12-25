@@ -19,6 +19,7 @@ import time
 from collections.abc import AsyncGenerator, Callable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, asynccontextmanager
 from pathlib import Path
+from urllib.parse import quote
 
 import pyarrow as pa
 import pytest
@@ -62,6 +63,12 @@ WORK_DOC = "a" * 16
 WORK_UNIT = f"/api/annotations/{WORK_DOC}/0/19"
 #: The query every call of `work_client` names: project p1, task t1, the dataset.
 WORK_QUERY = {"project": "p1", "task": "t1", "dataset": WORK_DATASET}
+
+
+def unit_path(key: str) -> str:
+    """The unit ``key`` in a path of a test's client: encoded for the path, as the app encodes it, and once more, since
+    Starlette's client takes a path's encoding off twice (httpx's ``URL.path``, then its own), a server once."""
+    return quote(quote(key))
 
 
 def work_sources(root: Path) -> list[dict[str, object]]:
@@ -200,6 +207,11 @@ def asks(running_stand_in: StandIn, endpoint: str) -> list[dict[str, object]]:
     return running_stand_in.asks
 
 
+def _keys_of(numbers: Sequence[int], kind: pa.DataType) -> pa.Array:
+    """``numbers`` as keys of ``kind``: a category is one of their texts."""
+    return pa.array(numbers).cast(pa.string()).dictionary_encode() if pa.types.is_dictionary(kind) else pa.array(numbers).cast(kind)
+
+
 @pytest.fixture
 def client_for(state_app: Callable[..., FastAPI], tmp_path: Path) -> Iterator[Build]:
     """The assist, judge, sampling, annotations, project and task doors over the store, on a dataset whose unit has a frame; project p1 holds task
@@ -212,18 +224,8 @@ def client_for(state_app: Callable[..., FastAPI], tmp_path: Path) -> Iterator[Bu
     null for a document it leaves out. With ``default_dataset`` the dataset is the deployment's default and t1 names
     none, as an item sent with no `where` does. With ``vectors_apart`` the identity's key fields leave out the doc key, the embeddings
     are a table of their own, `vectors`, naming each row by those key fields alone, and each document's unit is a chunk of
-    its own."""
+    its own. ``named_by`` is the type of the key's parts after its document, integers by default."""
     key_fields = ["doc_id", "speech_id", "chunk_id"]
-    schema = pa.schema(
-        [
-            ("doc_id", pa.string()),
-            ("speech_id", pa.int64()),
-            ("chunk_id", pa.int64()),
-            ("frame_idx", pa.int64()),
-            ("frame_mime", pa.string()),
-            blob_field("frame"),
-        ]
-    )
     token = tmp_path / "model-endpoint-token"
     clients = ExitStack()
 
@@ -243,11 +245,13 @@ def client_for(state_app: Callable[..., FastAPI], tmp_path: Path) -> Iterator[Bu
         searchable: bool = False,
         default_dataset: bool = False,
         vectors_apart: bool = False,
+        named_by: pa.DataType | None = None,
     ) -> TestClient:
         docs = [DOC, *more_docs]
         # Apart, each document's unit is a chunk of its own (19, 20, …), so the key fields name a row without the doc key.
         chunks = [19 + n if vectors_apart else 19 for n in range(len(docs))]
-        keys = {"doc_id": docs, "speech_id": pa.array([0] * len(docs), pa.int64()), "chunk_id": pa.array(chunks, pa.int64())}
+        parts = named_by or pa.int64()
+        keys = {"doc_id": docs, "speech_id": _keys_of([0] * len(docs), parts), "chunk_id": _keys_of(chunks, parts)}
         # Apart, the identity names a row by its key fields alone, the doc key beside them (`Identity.doc_key`).
         identity = {"key_fields": key_fields[1:], "doc_key": "doc_id"} if vectors_apart else {"key_fields": key_fields}
         descriptor: dict[str, object] = {"identity": identity, "capabilities": {"frames": "frames.frame"}}
@@ -279,7 +283,16 @@ def client_for(state_app: Callable[..., FastAPI], tmp_path: Path) -> Iterator[Bu
                 "frame_mime": ["image/png; charset=binary"] * len(docs),
                 "frame": blob_array([picture] * len(docs)),
             },
-            schema=schema,
+            schema=pa.schema(
+                [
+                    ("doc_id", pa.string()),
+                    ("speech_id", parts),
+                    ("chunk_id", parts),
+                    ("frame_idx", pa.int64()),
+                    ("frame_mime", pa.string()),
+                    blob_field("frame"),
+                ]
+            ),
         )
         write_table(tmp_path, ["acme", "proj1", "frames"], frames)
         token.write_text(presents + "\n")

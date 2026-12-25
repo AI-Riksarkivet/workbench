@@ -26,63 +26,56 @@ def validate_doc_key(declared: Declared, doc_id: str) -> str:
 
     The returned value is stamped into stored row identity and deterministic tag
     ids, so it must never be SQL-escaped here; escaping happens where a predicate
-    is rendered (``lancekit.predicate``). The pattern is still the first injection
-    guard for every filter that interpolates the key.
+    is rendered (``lancekit.predicate``), and is what keeps a key from being read as
+    SQL: a descriptor that states no pattern admits any text.
     """
     if not re.fullmatch(declared.identity.doc_key_pattern, doc_id):
         raise ValidationError("invalid doc_id")
     return doc_id
 
 
-def chunk_key_filter(declared: Declared, doc_id: str, rest: Sequence[int]) -> str:
-    """SQL predicate for one row keyed by (doc key, *other identity fields).
-
-    ``doc_id`` must already be validated (and is escaped here at render time);
-    ``rest`` values pair positionally with the non-doc key fields (int-cast, so
-    they can't inject).
-    """
-    identity = declared.identity
-    clauses = [eq(identity.doc_key, doc_id)]
-    others = [f for f in identity.key_fields if f != identity.doc_key]
-    # strict=False: pairs positionally, tolerating identities with fewer
-    # non-doc key fields than the legacy 3-segment route shape provides.
-    clauses.extend(eq(field, int(value)) for field, value in zip(others, rest, strict=False))
-    return and_(*clauses)
-
-
-def doc_of_key(declared: Declared, key: Sequence[str]) -> str | None:
-    """The doc key of a row's ``key`` (a value per identity key field, in the descriptor's order), validated; ``None`` where
-    the doc key is no part of it, a row being named without its document.
+def key_is(schema: pa.Schema, field: str, value: str) -> str:
+    """SQL predicate for the rows whose key ``field`` is ``value``, text as an address carries it, read as the column's own
+    type in ``schema``: an integer, else text. A number the column's type is too small for is the key of no row.
 
     Raises:
-        UnprocessableError: Another number of values than the key has fields.
+        UnprocessableError: Text for an integer.
+    """
+    held = schema.field(field).type
+    if not pa.types.is_integer(held):
+        return eq(field, value)
+    if not re.fullmatch(r"-?[0-9]{1,20}", value):
+        raise UnprocessableError(f"{field} is an integer, not {value!r}")
+    try:
+        return eq(field, pa.scalar(int(value), held).as_py())
+    except (OverflowError, pa.ArrowInvalid):
+        return "FALSE"
+
+
+def doc_of_key(declared: Declared, key: Sequence[str]) -> str:
+    """The doc key of the item ``key`` names, a value for each of ``Identity.item_fields``, validated.
+
+    Raises:
+        UnprocessableError: Another number of values than an item is named by.
         ValidationError: The doc key is not one the descriptor's pattern admits.
     """
-    fields = declared.identity.key_fields
+    fields = declared.identity.item_fields
     if len(key) != len(fields):
-        raise UnprocessableError(f"a row's key here is {', '.join(fields)}: {len(fields)} values, not {len(key)}")
-    doc = dict(zip(fields, key, strict=True)).get(declared.identity.doc_key)
-    return None if doc is None else validate_doc_key(declared, doc)
+        raise UnprocessableError(f"an item's key here is {', '.join(fields)}: {len(fields)} values, not {len(key)}")
+    return validate_doc_key(declared, key[0])
 
 
-def row_key_filter(declared: Declared, schema: pa.Schema, key: Sequence[str], *, held_only: bool = False) -> str:
-    """SQL predicate for the one row ``key`` names, each value, text as an address carries it, read as its column's own
-    type in ``schema`` (an integer, else text). ``held_only`` asks by the fields ``schema`` holds alone, for a table that
-    names its rows without the doc key (`workbench.lancekit.nearest.similarity_binding`).
+def item_filter(declared: Declared, schema: pa.Schema, key: Sequence[str]) -> str:
+    """SQL predicate for the rows of a table of ``schema`` that are the item's ``key`` names, by :func:`key_is` for each
+    value. A table names its rows by the fields of the key, the document's beside them or not; one that lacks any of the
+    key's holds no item's row.
 
     Raises:
-        UnprocessableError: Another number of values than the key has fields, or text for an integer.
+        UnprocessableError: Another number of values than an item is named by, or text for an integer.
         ValidationError: The doc key is not one the descriptor's pattern admits.
     """
     doc_of_key(declared, key)
-    clauses: list[str] = []
-    for field, value in zip(declared.identity.key_fields, key, strict=True):
-        if held_only and field not in schema.names:
-            continue
-        if not pa.types.is_integer(schema.field(field).type):
-            clauses.append(eq(field, value))
-        elif re.fullmatch(r"-?[0-9]{1,18}", value):
-            clauses.append(eq(field, int(value)))
-        else:
-            raise UnprocessableError(f"{field} is an integer, not {value!r}")
-    return and_(*clauses)
+    if any(field not in schema.names for field in declared.identity.key_fields):
+        return "FALSE"
+    named = zip(declared.identity.item_fields, key, strict=True)
+    return and_(*(key_is(schema, field, value) for field, value in named if field in schema.names))

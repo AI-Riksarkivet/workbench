@@ -99,7 +99,7 @@ def _documents(client: TestClient, at: list[str] | None) -> object:
 
 
 def _document(client: TestClient, at: list[str] | None) -> object:
-    return client.get(f"/api/documents/{NEW['doc_id']}", params=_params(at)).status_code
+    return client.get("/api/document", params={**_params(at), "key": NEW["doc_id"]}).status_code
 
 
 def _row(client: TestClient, at: list[str] | None) -> object:
@@ -107,7 +107,7 @@ def _row(client: TestClient, at: list[str] | None) -> object:
 
 
 def _pages(client: TestClient, at: list[str] | None) -> object:
-    return [row["text"] for row in chunk_rows(read_by_chunks(client, f"/api/doc-chunks/{NEW['doc_id']}", _params(at))[1])]
+    return [row["text"] for row in chunk_rows(read_by_chunks(client, "/api/doc-chunks", {**_params(at), "key": NEW["doc_id"]})[1])]
 
 
 def _neighbours(client: TestClient, at: list[str] | None) -> object:
@@ -303,6 +303,44 @@ def test_every_door_taking_at_hands_it_to_the_dataset_it_reads(corpus: Read, met
     assert "documents@0" in refused.text
 
 
+class Changing(BaseModel):
+    """The viewer over a page corpus of its own, and the catalog its tables are changed through."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    viewer: TestClient
+    catalog: Any
+
+
+@pytest.fixture(scope="module")
+def changing(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Changing]:
+    root = tmp_path_factory.mktemp("changing")
+    properties = {"root": str(root)}
+    catalog = lance_namespace.connect("dir", properties)
+    seed_dataset(catalog, lancedb.connect_namespace("dir", properties), NAMESPACE, pages_dataset())
+    with TestClient(create_viewer_app(ViewerSettings.model_validate(lakehouse_dir(root)))) as viewer:
+        yield Changing(viewer=viewer, catalog=catalog)
+
+
+@pytest.mark.parametrize(("method", "path", "values"), _doors_taking_at())
+def test_every_door_reads_a_dataset_whose_tables_changed_since_as_it_stands(changing: Changing, method: str, path: str, values: dict[str, Any]) -> None:
+    """A pipeline gives every table one more column between two reads: the second finds the dataset it was opened by
+    described anew, and is answered as the first was."""
+    address = path.format(**({name: DATASET if name == "dataset_id" else value for name, value in values.items()}))
+    query = {**{name: value for name, value in values.items() if f"{{{name}}}" not in path}, "dataset": DATASET}
+
+    def asked() -> tuple[int, str]:
+        answer = changing.viewer.request(method.upper(), address, params=query, json=BODIES.get(path))
+        return answer.status_code, "" if answer.is_success else answer.text
+
+    before = asked()
+    for name in changing.viewer.get(f"/api/datasets/{DATASET}").json()["tables"]:
+        table = lance.dataset(namespace_client=changing.catalog, table_id=[*NAMESPACE, name])
+        table.add_columns({f"more_{len(table.schema.names)}": "1"})
+
+    assert asked() == before
+
+
 def _cleaned(client: lance_namespace.LanceNamespace) -> None:
     lance.dataset(namespace_client=client, table_id=[*NAMESPACE, "documents"]).cleanup_old_versions(older_than=timedelta(0), delete_unverified=True)
 
@@ -335,7 +373,7 @@ def test_a_version_cleanup_removed_is_refused_410_by_name_on_a_directory_catalog
     [
         pytest.param("/api/documents", id="documents"),
         # A document's waveform opens its documents table at the version named before it asks `derive` anything.
-        pytest.param(f"/api/datasets/{DATASET}/documents/{OLD_DOCUMENTS[0]}/peaks", id="peaks"),
+        pytest.param(f"/api/datasets/{DATASET}/documents/peaks", id="peaks"),
     ],
 )
 def test_a_version_cleanup_removed_is_refused_410_by_name_on_a_lakehouse_that_manages_versions(tmp_path: Path, door: str) -> None:
@@ -347,7 +385,7 @@ def test_a_version_cleanup_removed_is_refused_410_by_name_on_a_lakehouse_that_ma
         old = _at(viewer.get(f"/api/datasets/{DATASET}").json())
         _written_again(directory)
         _cleaned(directory)
-        gone = viewer.get(door, params=_params(old))
+        gone = viewer.get(door, params={**_params(old), "key": OLD_DOCUMENTS[0]})
 
     _assert_gone(gone, old)
 
@@ -402,9 +440,9 @@ def test_a_table_gone_while_a_page_reads_it_at_a_version_is_refused_410_by_name(
             # A page that opened when the dataset held a table it holds no more names it still.
             at = [*at, f"letters@3@{COMMITTED}"]
         else:
-            assert viewer.get(f"/api/doc-chunks/{OLD_DOCUMENTS[0]}", params=_params(at)).status_code == 200
+            assert viewer.get("/api/doc-chunks", params={**_params(at), "key": OLD_DOCUMENTS[0]}).status_code == 200
             client.drop_table(DropTableRequest(id=[*NAMESPACE, dropped]))
-        gone = viewer.get(f"/api/doc-chunks/{OLD_DOCUMENTS[0]}", params=_params(at))
+        gone = viewer.get("/api/doc-chunks", params={**_params(at), "key": OLD_DOCUMENTS[0]})
 
     assert gone.status_code == 410, gone.text
     problem = gone.json()
@@ -421,11 +459,11 @@ def test_a_table_dropped_from_a_source_that_names_no_identity_is_refused_410_by_
     settings = {"WORKBENCH_SOURCES": [{"kind": "namespace", "name": "archive", "impl": "dir", "properties": properties}]}
     with TestClient(create_viewer_app(ViewerSettings.model_validate(settings))) as viewer:
         old = _at(viewer.get(f"/api/datasets/{dataset}").json())
-        assert viewer.get(f"/api/doc-chunks/{OLD_DOCUMENTS[0]}", params={"dataset": dataset, "at": old}).status_code == 200
+        assert viewer.get("/api/doc-chunks", params={"dataset": dataset, "key": OLD_DOCUMENTS[0], "at": old}).status_code == 200
         _written_again(client)
         new = _at(viewer.get(f"/api/datasets/{dataset}", params={"latest": "true"}).json())
         client.drop_table(DropTableRequest(id=[*NAMESPACE, "chunks"]))
-        gone = viewer.get(f"/api/doc-chunks/{OLD_DOCUMENTS[0]}", params={"dataset": dataset, "at": new})
+        gone = viewer.get("/api/doc-chunks", params={"dataset": dataset, "key": OLD_DOCUMENTS[0], "at": new})
 
     assert gone.status_code == 410, gone.text
     problem = gone.json()
@@ -435,8 +473,9 @@ def test_a_table_dropped_from_a_source_that_names_no_identity_is_refused_410_by_
 
 def _made_again(client: lance_namespace.LanceNamespace, namespace: list[str], versions: int) -> None:
     """Drop the pages table and make another under its name, of ``versions`` versions, each adding the page of a volume
-    the corpus never had."""
-    row = _pages_table([_page_row(NEW, 0, page_image(TITLE, 0), (0.5, 0.5), 0)])
+    the corpus never had, stamped as its pipeline stamped the first."""
+    stamped = lance.dataset(namespace_client=client, table_id=[*namespace, "chunks"]).schema.metadata
+    row = _pages_table([_page_row(NEW, 0, page_image(TITLE, 0), (0.5, 0.5), 0)]).replace_schema_metadata(stamped)
     client.drop_table(DropTableRequest(id=[*namespace, "chunks"]))
     lance.write_dataset(row, namespace_client=client, table_id=[*namespace, "chunks"], mode="create", data_storage_version="2.2", enable_stable_row_ids=True)
     for _ in range(versions - 1):
@@ -462,9 +501,10 @@ def test_a_table_made_again_under_its_name_is_never_read_for_the_one_a_page_open
     dataset = f"archive~{'$'.join(namespace)}"
 
     def read(viewer: TestClient, door: str, facts: dict[str, Any]) -> httpx.Response:
-        return viewer.get(door, params={"dataset": dataset, "at": _at(facts)})
+        path, _, document = door.partition("?key=")
+        return viewer.get(path, params={"dataset": dataset, "at": _at(facts), **({"key": document} if document else {})})
 
-    pages, before = f"/api/doc-chunks/{NEW['doc_id']}", f"/api/doc-chunks/{OLD_DOCUMENTS[0]}"
+    pages, before = f"/api/doc-chunks?key={NEW['doc_id']}", f"/api/doc-chunks?key={OLD_DOCUMENTS[0]}"
     with stand_in_lakehouse(tmp_path) as lakehouse:
         declared = (
             {"kind": "rask", "name": "archive", "uri": lakehouse.url}

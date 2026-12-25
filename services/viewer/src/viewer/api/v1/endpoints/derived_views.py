@@ -5,7 +5,7 @@ suggest from; ``atlas`` the points the picked columns place (one Arrow IPC strea
 the nodes and edges they link and ``tree`` the hierarchy they nest, each with what the read saw and cut;
 ``graph/check`` and ``tree/check`` what the picked columns hold in the profile's sample alone, which the form shows
 before anything is drawn; and ``graph/rows`` and ``tree/rows`` the rows one node stands for, decided by the same code
-that counted them. ``/api/datasets/{id}/documents/{doc}/peaks`` is a stamped dataset's document's waveform, and
+that counted them. ``/api/datasets/{id}/documents/peaks`` is a stamped dataset's document's waveform, and
 ``.../spectrogram`` its spectrogram's plan and ``.../spectrogram/{level}/{tile}`` its tiles, each decoded from its media
 blob by `derive` (`viewer.services.waveform`, `viewer.services.spectrogram`, ADR 0043) and kept the same way.
 
@@ -21,6 +21,7 @@ with 503 and Retry-After; a build every caller has left stops at its next check 
 
 from __future__ import annotations
 
+import contextlib
 import math
 from collections.abc import Callable
 from typing import Annotated
@@ -33,7 +34,7 @@ from fastapi import APIRouter, Path, Query, Request, Response
 from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
 
-from viewer.api.dependencies import derive_slots, derived_slots
+from viewer.api.dependencies import DocKeyParam, derive_slots, derived_slots
 from viewer.api.security import READS_DATASET, CallerDep, CurrentSubject, SettingsDep
 from viewer.api.v1.endpoints.datasets import TableParam, table_at
 from viewer.api.v1.endpoints.signed_media import media_links
@@ -85,20 +86,20 @@ from workbench.derived_media import DERIVE_LINK_SECONDS, MAX_SPECTRUM_LEVELS, MA
 from workbench.exceptions import NotFoundError, ServiceUnavailableError, UnprocessableError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.answers import AnswerKey, TableRead, dataset_of, declared_digest, not_modified, request_digest, tagged
-from workbench.lancekit.blob_reads import open_blob
+from workbench.lancekit.blob_reads import open_cell
 from workbench.lancekit.blobs import is_blob_field
 from workbench.lancekit.introspect import TableAt, TableInfo
-from workbench.lancekit.keys import validate_doc_key
-from workbench.lancekit.predicate import eq
+from workbench.lancekit.keys import key_is, validate_doc_key
 from workbench.lancekit.read_at import AtParam, VersionAt
 from workbench.lancekit.read_summary import asked, scan
 from workbench.lancekit.registry import PinnedHandle
 from workbench.media.deps import StateDep
+from workbench.media.read_route import ReadRoute
 from workbench.media.state import AppState, dataset_handle
 from workbench.sources import NamespaceSource, RaskSource, TablesSource
 
 
-router = APIRouter(prefix="/api/datasets", tags=["datasets"])
+router = APIRouter(prefix="/api/datasets", tags=["datasets"], route_class=ReadRoute)
 
 #: What a JSON answer carries where it is kept nowhere.
 _UNTAGGED = {"Cache-Control": "private, no-cache"}
@@ -449,19 +450,18 @@ class _Cell(BaseModel):
     version: str | None = None
 
 
-async def _document_cell(state: AppState, caller: LakehouseCaller, dataset_id: str, doc_id: str, at: list[str] | None) -> _Cell:
+async def _document_cell(state: AppState, caller: LakehouseCaller, dataset_id: str, doc: str, at: list[str] | None) -> _Cell:
     def located() -> _Cell:
         handle = dataset_handle(state, dataset_id, caller, at=at)
         binding = handle.declared.document
         if binding is None:
             raise NotFoundError("the dataset declares no documents table")
-        doc = validate_doc_key(handle.declared, doc_id)
         return _Cell(
             table=binding.table,
             table_id=tuple(handle.table_id(binding.table)),
             column=binding.media_blob,
             doc_key=handle.declared.identity.doc_key,
-            doc=doc,
+            doc=validate_doc_key(handle.declared, doc),
             source=handle.source,
             version=handle.version_of(binding.table).written if isinstance(handle, PinnedHandle) else None,
         )
@@ -469,20 +469,41 @@ async def _document_cell(state: AppState, caller: LakehouseCaller, dataset_id: s
     return await run_in_threadpool(located)
 
 
-def _derive_link(state: AppState, settings: ViewerSettings, subject: str, cell: _Cell, ds: lance.LanceDataset, made: str) -> tuple[Derive, str]:
-    """`derive` and a link signed for the document's one cell, once the cell is opened as the caller: media its source
-    does not admit (403), a file that is not there (404) or cannot be read (422) is refused here, by name, and `derive`
-    is never asked."""
+class _Found(BaseModel):
+    """The document's media as it is now: its row, and what tells its bytes from any that replace them."""
+
+    row: int
+    #: What an answer made of the bytes is kept and tagged under, beside the version of their table: nothing for the
+    #: table's own, which that version holds; what was seen of a file outside it; and for an object in a store, of which
+    #: nothing but its length is told (`OpenedBlob.seen`), that and which :data:`STORE_SECONDS` this is.
+    bytes_are: str
+
+
+#: How long an answer made of an object in a store outside its table stands, before the object is read again.
+STORE_SECONDS = 300
+
+
+def _find_media(cell: _Cell, ds: lance.LanceDataset, made: str) -> _Found:
+    """The document's one cell opened as the caller: media its source does not admit (403), a file that is not there (404)
+    or cannot be read (422) is refused here, by name, and `derive` is never asked."""
     if not is_blob_field(ds.schema.field(cell.column)):
         raise UnreadableMedia(f"the media column {cell.column!r} is not a blob column: {made} is decoded from a blob, read in ranges")
-    found = scan(ds, columns=[], filter=eq(cell.doc_key, cell.doc), with_row_id=True, limit=1)
+    found = scan(ds, columns=[], filter=key_is(ds.schema, cell.doc_key, cell.doc), with_row_id=True, limit=1)
     if found.num_rows == 0:
         raise NotFoundError(f"no document {cell.doc!r}")
     row = int(found.column("_rowid")[0].as_py())
-    blob = open_blob(ds, cell.column, row, cell.source)
+    blob = open_cell(ds, cell.column, row, cell.source)
     if blob is None:
         raise NotFoundError(f"document {cell.doc!r} holds no {cell.column!r} payload")
-    blob.close()
+    with contextlib.closing(blob.file):
+        if not blob.external:
+            return _Found(row=row, bytes_are="")
+        return _Found(row=row, bytes_are=blob.seen or f"{blob.file.size()} in {math.floor(signed_media.now() / STORE_SECONDS)}")
+
+
+def _derive_link(state: AppState, settings: ViewerSettings, subject: str, cell: _Cell, ds: lance.LanceDataset, made: str) -> tuple[Derive, str]:
+    """`derive` and a link signed for the document's one cell, found as the caller (:func:`_find_media`)."""
+    found = _find_media(cell, ds, made)
     if settings.derive_url is None:
         raise ServiceUnavailableError(f"this viewer names no derive to decode {made}: set VIEWER_DERIVE_URL")
     links = media_links(state)
@@ -494,7 +515,7 @@ def _derive_link(state: AppState, settings: ViewerSettings, subject: str, cell: 
                 reader=subject,
                 table=list(cell.table_id),
                 version=TableAt.of(ds).written,
-                row=row,
+                row=found.row,
                 column=cell.column,
                 mime=None,
                 exp=expires,
@@ -504,7 +525,13 @@ def _derive_link(state: AppState, settings: ViewerSettings, subject: str, cell: 
     return Derive(settings.derive_url, settings.derive_token_file), link
 
 
-@router.get("/{dataset_id}/documents/{doc_id}/peaks", dependencies=[READS_DATASET])
+async def _media_picks(cell: _Cell, opened: _Opened, made: str) -> str:
+    """The document and the bytes its media is now, as the key of an answer made of them names both."""
+    found = await run_in_threadpool(_find_media, cell, opened.ds, made)
+    return f"{cell.doc}\x00{found.bytes_are}"
+
+
+@router.get("/{dataset_id}/documents/peaks", dependencies=[READS_DATASET])
 async def document_peaks(
     request: Request,
     caller: CallerDep,
@@ -512,12 +539,12 @@ async def document_peaks(
     state: StateDep,
     settings: SettingsDep,
     dataset_id: str,
-    doc_id: Annotated[str, Path(min_length=1, max_length=256)],
+    doc: DocKeyParam,
     at: AtParam = None,
 ) -> Response:
     """The waveform of a document's sound (a recording, or a video's soundtrack): each bucket's peaks and RMS as levels on
     a decibel scale, decoded by `derive` from the document's media blob, which it reads through a link signed for that one
-    cell (`viewer.services.waveform`, ADR 0043), and kept per (dataset, documents table, version, document) under the
+    cell (`viewer.services.waveform`, ADR 0043), and kept per (dataset, documents table, version, document, bytes) under the
     levels' own key, so no answer of another format is ever served from the cache. Read as the caller like every door
     here, the document id checked against the dataset's identity, and the cell opened as the caller, before anything is
     signed. Answers one Arrow row (`viewer.services.waveform.peaks_table`), the levels a binary column; 404 for a dataset
@@ -526,10 +553,11 @@ async def document_peaks(
     and with the media door's reason when the door refused the link `derive` read with, 422 for media in a plain binary column, in no container FFmpeg reads or past the memory a decode may hold (`derive`
     says which), 502 naming the rule when `derive` answers something that is not a waveform (nothing of it kept), 503
     while `derive` is busy (its Retry-After) or where this viewer names none."""
-    cell = await _document_cell(state, caller, dataset_id, doc_id, at)
+    cell = await _document_cell(state, caller, dataset_id, doc, at)
     opened = await _open(state, caller, dataset_id, cell.table, cell.version)
     asked(f"the waveform of {cell.doc}")
-    if (unchanged := _unchanged(request, key := _key(opened, "levels-samples", cell.doc))) is not None:
+    media = await _media_picks(cell, opened, "a waveform")
+    if (unchanged := _unchanged(request, key := _key(opened, "levels-samples", media))) is not None:
         return unchanged
 
     def build(ds: lance.LanceDataset, _columns: list[ColumnView], within: Budget) -> bytes:
@@ -540,11 +568,11 @@ async def document_peaks(
             raise Abandoned from exc
 
     # The decode is `derive`'s, under its own slots and memory; this pod holds the answer as it reads it, under its own.
-    return tagged(await _answer(request, state, opened, "levels-samples", cell.doc, build, slots=await derive_slots(state)), key)
+    return tagged(await _answer(request, state, opened, "levels-samples", media, build, slots=await derive_slots(state)), key)
 
 
-async def _kept_spectrogram(request: Request, state: AppState, settings: ViewerSettings, subject: str, opened: _Opened, cell: _Cell) -> pa.Table:
-    """The document's coarse spectrogram build, kept per document version (built by `derive` once, however many ask)."""
+async def _kept_spectrogram(request: Request, state: AppState, settings: ViewerSettings, subject: str, opened: _Opened, cell: _Cell, media: str) -> pa.Table:
+    """The coarse spectrogram build of the document's ``media``, kept (built by `derive` once, however many ask)."""
 
     def build(ds: lance.LanceDataset, _columns: list[ColumnView], within: Budget) -> bytes:
         derive, link = _derive_link(state, settings, subject, cell, ds, "a spectrogram")
@@ -553,11 +581,11 @@ async def _kept_spectrogram(request: Request, state: AppState, settings: ViewerS
         except StoppedWaiting as exc:
             raise Abandoned from exc
 
-    body = await _answer(request, state, opened, "spectrogram-coarse", cell.doc, build, slots=await derive_slots(state))
+    body = await _answer(request, state, opened, "spectrogram-coarse", media, build, slots=await derive_slots(state))
     return await run_in_threadpool(decode_arrow_body, body, max_bytes=len(body), framing="stream")
 
 
-@router.get("/{dataset_id}/documents/{doc_id}/spectrogram", dependencies=[READS_DATASET])
+@router.get("/{dataset_id}/documents/spectrogram", dependencies=[READS_DATASET])
 async def document_spectrogram(
     request: Request,
     caller: CallerDep,
@@ -565,7 +593,7 @@ async def document_spectrogram(
     state: StateDep,
     settings: SettingsDep,
     dataset_id: str,
-    doc_id: Annotated[str, Path(min_length=1, max_length=256)],
+    doc: DocKeyParam,
     at: AtParam = None,
 ) -> Response:
     """How a document's spectrogram is laid out (`viewer.services.spectrogram.plan_table`): its sample rate, the samples
@@ -576,16 +604,17 @@ async def document_spectrogram(
     per document version in its one answer budget, so it is built once. Refused as the waveform's door is: 404, 403,
     422 (`derive` says why), 502 naming the rule `derive`'s answer broke, 503 with Retry-After while every decode slot
     of `derive`'s is taken or where this viewer names none. Media with no sound answers a plan with ``audio`` false."""
-    cell = await _document_cell(state, caller, dataset_id, doc_id, at)
+    cell = await _document_cell(state, caller, dataset_id, doc, at)
     opened = await _open(state, caller, dataset_id, cell.table, cell.version)
     asked(f"the spectrogram of {cell.doc}, its plan")
-    if (unchanged := _unchanged(request, key := _key(opened, "spectrogram-plan", cell.doc))) is not None:
+    media = await _media_picks(cell, opened, "a spectrogram")
+    if (unchanged := _unchanged(request, key := _key(opened, "spectrogram-plan", media))) is not None:
         return unchanged
-    kept = await _kept_spectrogram(request, state, settings, subject, opened, cell)
+    kept = await _kept_spectrogram(request, state, settings, subject, opened, cell, media)
     return tagged(arrow_body(plan_table(kept)), key)
 
 
-@router.get("/{dataset_id}/documents/{doc_id}/spectrogram/{level}/{tile}", dependencies=[READS_DATASET])
+@router.get("/{dataset_id}/documents/spectrogram/{level}/{tile}", dependencies=[READS_DATASET])
 async def document_spectrogram_tile(
     request: Request,
     caller: CallerDep,
@@ -593,7 +622,7 @@ async def document_spectrogram_tile(
     state: StateDep,
     settings: SettingsDep,
     dataset_id: str,
-    doc_id: Annotated[str, Path(min_length=1, max_length=256)],
+    doc: DocKeyParam,
     level: Annotated[int, Path(ge=0, lt=MAX_SPECTRUM_LEVELS)],
     tile: Annotated[int, Path(ge=0, le=MAX_TILE)],
     at: AtParam = None,
@@ -602,9 +631,10 @@ async def document_spectrogram_tile(
     columns' cells, ``bands`` bytes a column, column after column, as one Arrow row. A coarse level's tile is cut from
     the kept coarse build; a finer level's is `derive`'s build of that tile's stretch alone, kept on its own. 404 for a
     level or tile the plan does not hold, and refused otherwise as the plan's door is."""
-    cell = await _document_cell(state, caller, dataset_id, doc_id, at)
+    cell = await _document_cell(state, caller, dataset_id, doc, at)
     opened = await _open(state, caller, dataset_id, cell.table, cell.version)
-    picks = f"{cell.doc}\x00{level}\x00{tile}"
+    media = await _media_picks(cell, opened, "a spectrogram")
+    picks = f"{media}\x00{level}\x00{tile}"
     asked(f"the spectrogram of {cell.doc}, level {level}, tile {tile}")
     if (unchanged := _unchanged(request, key := _key(opened, "spectrogram-tile", picks))) is not None:
         return unchanged
@@ -612,7 +642,7 @@ async def document_spectrogram_tile(
     # answers since, and is not built again for it.
     if isinstance(held := state.answers.get(key), bytes):
         return tagged(held, key)
-    kept = await _kept_spectrogram(request, state, settings, subject, opened, cell)
+    kept = await _kept_spectrogram(request, state, settings, subject, opened, cell, media)
     [plan] = kept.select(["audio", "columns", "coarse_level"]).to_pylist()
     if not plan["audio"]:
         raise NotFoundError("the media has no sound, so its spectrogram has no tiles")

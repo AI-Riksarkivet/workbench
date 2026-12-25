@@ -19,14 +19,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from annotator.annotations.access import UnitKey, require_task_units
-from annotator.annotations.unit import parse_unit
 from annotator.api.dependencies import EndpointDep, StoreDep
 from annotator.api.security import CAN_ANNOTATE, READS_DATASET, CallerDep, CheckerDep, CurrentSubject, ProjectParam, lacking, unseen_task
 from annotator.audit_actions import AnnotatorAuditAction
-from annotator.corpus import resolve
 from annotator.model_endpoint import protocol
 from annotator.model_endpoint.client import NO_ENDPOINT, ModelEndpointUnavailable, ModelRefusedAsk
-from annotator.model_endpoint.picture import picture_of
+from annotator.model_endpoint.picture import item_shown
 from annotator.projects.issued import IssuedProposal
 from annotator.projects.models import ShapeType, Task
 from annotator.projects.ontology import LabelOntology
@@ -219,12 +217,9 @@ async def assist(
         raise ModelEndpointUnavailable
     if task.media.kind != "image":
         raise ModelRefusedAsk(f"assist shows a model a picture, and this item is {task.media.kind}")
-    corpus = await run_in_threadpool(resolve, state, dataset, caller)
-    unit = parse_unit(corpus.declared, corpus.handle.descriptor.tables, key)
-    picture = await run_in_threadpool(picture_of, corpus, unit)
     ask = protocol.ProposalsRequest(
         model=body.model,
-        item=protocol.Item(id=f"{corpus.id}/{unit.key}", content=picture),
+        item=await run_in_threadpool(item_shown, state, dataset, caller, key),
         prompts=protocol.Prompts(
             text=(body.prompt or "").strip() or None,
             box=protocol.Box(**body.region.model_dump()) if body.region else None,

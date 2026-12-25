@@ -22,23 +22,28 @@ provenance as a drawn one instead of appearing in the lakehouse having been seen
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+import json
+import logging
+import math
+from typing import TYPE_CHECKING, Any, Final
 
 import pyarrow as pa
 import pydantic
 
-from annotator.annotations.schema import time_base_of
+from annotator.annotations.schema import INT32_MAX, time_base_of
 from annotator.arrow_body import decode_arrow_stream_or_file
 from annotator.item_time import held_to
 from annotator.projects.masks import check_mask_fields
 from annotator.projects.models import Link, Shape
 from annotator.projects.ontology import ShapeLike, membership_violation
 from annotator.text import MAX_ID, MAX_MASK, MAX_METADATA, MAX_NAME, embedded_json
-from workbench.arrow_ipc import ArrowBodyError
+from workbench.arrow_ipc import ArrowBodyError, ArrowBodyTooLargeError
 from workbench.exceptions import ValidationError
 
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from annotator.projects.ontology import LabelOntology
     from workbench.media_time import TimeBase
 
@@ -63,12 +68,13 @@ CANONICAL_SHAPE: dict[str, str] = {
 }
 
 #: Columns read off an imported row. A row may carry the whole annotations schema — it is the
-#: canonical format, so that is the normal case — and everything outside this set is IGNORED rather
+#: canonical format, so that is the normal case — and everything outside `_COLUMNS` is IGNORED rather
 #: than refused: `created_at`, `reviewer` and the identity key fields belong to the table the draft
 #: is eventually written into, and are stamped there by the server, never accepted from a caller.
 _TEXTUAL = ("label", "text", "group", "model_version", "parent_id")
 _NUMERIC = ("x", "y", "width", "height", "rotation", "confidence")
-_INTEGER = ("char_start", "char_end", "time_start", "time_end", "mask_height", "mask_width")
+_OFFSETS = ("char_start", "char_end")
+_INTEGER = ("time_start", "time_end", "mask_height", "mask_width")
 
 #: Label format 1's time columns, float seconds. A table carrying them states its times in a format this import does not
 #: read, and taking its rows without them would land timed labels with no time.
@@ -78,11 +84,69 @@ _SECONDS = ("t_start", "t_end")
 #: with no shape type is not an annotation, it is a row.
 _REQUIRED = "shape_type"
 
+#: The largest number a published table's coordinates and scores hold (float32): a larger one is stored as infinity.
+_FLOAT32_MAX: Final = 3.4028234663852886e38
+
+
+def _values_of(data_type: pa.DataType) -> pa.DataType:
+    """The type of the values themselves: a dictionary's, and an extension type's storage."""
+    if pa.types.is_dictionary(data_type):
+        return _values_of(data_type.value_type)
+    return _values_of(data_type.storage_type) if isinstance(data_type, pa.BaseExtensionType) else data_type
+
+
+def _is_text(data_type: pa.DataType) -> bool:
+    return pa.types.is_string(data_type) or pa.types.is_large_string(data_type) or pa.types.is_string_view(data_type)
+
+
+def _is_number(data_type: pa.DataType) -> bool:
+    return pa.types.is_integer(data_type) or pa.types.is_floating(data_type) or pa.types.is_decimal(data_type)
+
+
+def _is_name(data_type: pa.DataType) -> bool:
+    """Text, or what other tools name things by: a whole number or a UUID."""
+    return _is_text(_values_of(data_type)) or pa.types.is_integer(data_type) or isinstance(data_type, pa.UuidType)
+
+
+def _is_list(data_type: pa.DataType) -> bool:
+    return pa.types.is_list(data_type) or pa.types.is_large_list(data_type) or pa.types.is_fixed_size_list(data_type)
+
+
+def _is_json(data_type: pa.DataType) -> bool:
+    """Whether every value of the type is one JSON has a form for."""
+    values = _values_of(data_type)
+    if pa.types.is_struct(values):
+        return all(_is_json(field.type) for field in values)
+    if _is_list(values):
+        return _is_json(values.value_type)
+    return _is_text(values) or _is_number(values) or pa.types.is_boolean(values) or pa.types.is_null(values)
+
+
+_NAME: Final = ("text", _is_name)
+_NUMBER: Final = ("numbers", lambda t: _is_number(_values_of(t)))
+#: Every column an import reads: what it holds, in words, and whether an Arrow type holds that. Judged before a row is
+#: read, so a column of another kind is refused by name and never read as something else (the text "false" is no false).
+#: Whole numbers may stand in a float column, which is how pandas holds an integer column with a gap.
+_COLUMNS: Final[dict[str, tuple[str, Callable[[pa.DataType], bool]]]] = {
+    **dict.fromkeys((_REQUIRED, "id", "shape_id", *_TEXTUAL), _NAME),
+    **dict.fromkeys((*_NUMERIC, *_OFFSETS, *_INTEGER, "time_base_num", "time_base_den"), _NUMBER),
+    "polygon": ("lists of numbers", lambda t: _is_list(t) and _is_number(t.value_type)),
+    "difficult": ("true or false", lambda t: pa.types.is_boolean(t) or _is_number(_values_of(t))),
+    "attributes": ("JSON text, or a struct of text, numbers and true or false", lambda t: _is_text(_values_of(t)) or (pa.types.is_struct(t) and _is_json(t))),
+    "links": (
+        "JSON text, or lists of structs of text, numbers and true or false",
+        lambda t: _is_text(_values_of(t)) or (_is_list(t) and pa.types.is_struct(t.value_type) and _is_json(t)),
+    ),
+    "mask": ("text or bytes", lambda t: _is_text(t) or pa.types.is_binary(t) or pa.types.is_large_binary(t) or pa.types.is_binary_view(t)),
+}
+
 #: Stamped onto every imported shape. The draft vocabulary has no `status` column — `status` is an
 #: ANNOTATIONS-table field, and these rows only acquire one when they are written there — so
 #: "this was not drawn here" is carried by `source` plus `Draft.origin`, and the task's own state
 #: machine is what guarantees the work is still reviewed. Import cannot skip submit or accept.
 IMPORT_SOURCE = "import"
+
+logger = logging.getLogger(__name__)
 
 
 def _cell(row: dict[str, Any], name: str) -> Any:
@@ -107,19 +171,14 @@ def shapes_from_ipc(
     be refused AT THE DOOR and named, not discovered at submit after a reviewer has already worked
     through the item.
     """
-    table = _read_table(payload, max_bytes=max_bytes)
-    if seconds := [name for name in _SECONDS if name in table.schema.names]:
-        raise ValidationError(
-            f"import refused — the table carries {seconds}, label format 1's float seconds: a time is time_start and time_end, the item's frame or "
-            "sample numbers (docs/PUBLISHED-LABELS.md § Time)"
-        )
+    table = _judged(_read_table(payload, max_bytes=max_bytes))
     taken = set(taken_ids or ())
 
     shapes: list[Shape] = []
     links: list[Link] = []
     # A string the store cannot hold (a NUL, a lone surrogate), in a cell or in JSON a cell carries, is refused where the
     # draft is written (`annotator.text.storable_json`), on the document the rows become.
-    for index, row in enumerate(table.to_pylist()):
+    for index, row in enumerate(table.to_pylist(), start=1):
         shape = _shape(row, index, taken, time_base)
         taken.add(shape.shape_id)
         shapes.append(shape)
@@ -169,18 +228,69 @@ def _read_table(payload: bytes, *, max_bytes: int) -> pa.Table:
         raise ValidationError("import refused — the request carried no data")
     try:
         return decode_arrow_stream_or_file(payload, max_bytes=max_bytes)
+    except ArrowBodyTooLargeError as exc:
+        raise ValidationError(f"import refused — {exc}") from exc
     except ArrowBodyError as exc:
-        raise ValidationError(f"import refused — the payload is not valid Arrow IPC ({exc})") from exc
+        # The reader's words are of buffers and messages, which a person who chose a file can do nothing with.
+        logger.info("an import's file is no Arrow IPC", exc_info=exc)
+        raise ValidationError("import refused — the file could not be read: an import takes an Arrow IPC file (.arrow), whole and undamaged") from exc
 
 
-def _whole(value: object, name: str) -> int:
-    """``value`` as the whole number it is; a fraction or a non-number is refused, never truncated (a time of 12.6 frames
-    names no frame)."""
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        raise ValueError(f"{name} {value!r} is not a whole number")
-    if isinstance(value, float) and not value.is_integer():
+def _judged(table: pa.Table) -> pa.Table:
+    """The columns of ``table`` an import reads (`_COLUMNS`), each once and of the kind it must be, and no other column: one
+    that is not read may hold values Python has no form for, as pandas' nanosecond timestamps, and refuses nothing.
+
+    Raises:
+        ValidationError: No column gives a row its shape type, a column stands twice or holds another kind of value, or the
+            table states its times in label format 1's seconds; each named.
+    """
+    if seconds := [name for name in _SECONDS if name in table.schema.names]:
+        raise ValidationError(
+            f"import refused — the table carries {seconds}, label format 1's float seconds: a time is time_start and time_end, the item's frame or "
+            "sample numbers (docs/PUBLISHED-LABELS.md § Time)"
+        )
+    if _REQUIRED not in table.schema.names:
+        raise ValidationError(f"import refused — the table has no {_REQUIRED} column")
+    read = [field for field in table.schema if field.name in _COLUMNS]
+    for field in read:
+        if len(table.schema.get_all_field_indices(field.name)) > 1:
+            raise ValidationError(f"import refused — the column {field.name!r} stands twice")
+        holds, admits = _COLUMNS[field.name]
+        if not (pa.types.is_null(field.type) or admits(field.type)):
+            raise ValidationError(f"import refused — the column {field.name!r} is {field.type}, and must hold {holds}")
+    return table.select([field.name for field in read])
+
+
+def _number(value: Any, name: str) -> float:
+    """``value`` as a number a published table holds: not a NaN, an infinity or one its float32 would store as infinity."""
+    number = float(value)
+    if not (math.isfinite(number) and abs(number) <= _FLOAT32_MAX):
+        raise ValueError(f"{name} {value!r} is not a number a label can hold")
+    return number
+
+
+def _whole(value: Any, name: str) -> int:
+    """``value`` as the whole number it is; a fraction is refused, never truncated (a time of 12.6 frames names no frame)."""
+    number = _number(value, name)
+    if not number.is_integer():
         raise ValueError(f"{name} {value!r} is not a whole number")
     return int(value)
+
+
+def _offset(value: Any, name: str) -> int | None:
+    """``value`` as a character of its parent's text, or ``None`` for the -1 the wire table writes on a row that is no
+    span. One past what the wire and published tables hold (int32) would fail every read of the item."""
+    offset = _whole(value, name)
+    if not -1 <= offset <= INT32_MAX:
+        raise ValueError(f"{name} {offset} is not a character of a text")
+    return None if offset == -1 else offset
+
+
+def _points(values: list[Any]) -> list[float]:
+    """A polygon's x, y pairs."""
+    if len(values) % 2:
+        raise ValueError(f"polygon holds {len(values)} numbers, which are not pairs of x and y")
+    return [_number(value, "polygon") for value in values]
 
 
 def _shape(row: dict[str, Any], index: int, taken: set[str], time_base: TimeBase | None) -> Shape:
@@ -192,8 +302,8 @@ def _shape(row: dict[str, Any], index: int, taken: set[str], time_base: TimeBase
     # The canonical schema's identity column is `id`; the draft's is `shape_id`. Accept either, and
     # mint one when neither is present — an import with no ids is perfectly reasonable, it just
     # cannot carry links.
-    supplied = _cell(row, "shape_id") or _cell(row, "id")
-    shape_id = str(supplied) if supplied else None
+    supplied = next((value for value in (_cell(row, "shape_id"), _cell(row, "id")) if value not in (None, "")), None)
+    shape_id = None if supplied is None else str(supplied)
     if shape_id is not None and len(shape_id) > MAX_ID:
         raise ValidationError(f"import refused — row {index} has a shape id longer than {MAX_ID} characters")
     if shape_id is not None and shape_id in taken:
@@ -212,14 +322,21 @@ def _shape(row: dict[str, Any], index: int, taken: set[str], time_base: TimeBase
         for name in _NUMERIC:
             value = _cell(row, name)
             if value is not None:
-                fields[name] = float(value)
+                fields[name] = _number(value, name)
+        for name in _OFFSETS:
+            value = _cell(row, name)
+            if value is not None:
+                fields[name] = _offset(value, name)
         for name in _INTEGER:
             value = _cell(row, name)
             if value is not None:
                 fields[name] = _whole(value, name)
         polygon = _cell(row, "polygon")
         if polygon is not None:
-            fields["polygon"] = [float(v) for v in polygon]
+            fields["polygon"] = _points(polygon)
+        difficult = _cell(row, "difficult")
+        if difficult is not None:
+            fields["difficult"] = _number(difficult, "difficult") != 0
         num, den = _cell(row, "time_base_num"), _cell(row, "time_base_den")
         stated = (
             None
@@ -227,15 +344,12 @@ def _shape(row: dict[str, Any], index: int, taken: set[str], time_base: TimeBase
             else time_base_of(None if num is None else _whole(num, "time_base_num"), None if den is None else _whole(den, "time_base_den"))
         )
     except (TypeError, ValueError) as exc:
-        raise ValidationError(f"import refused — row {index} holds a number that is not one ({exc})") from exc
+        raise ValidationError(f"import refused — row {index} cannot be a label ({exc})") from exc
     # The row's time is the item's frames or samples, in the base its dataset declares (`annotator.item_time`).
     if fields.get("time_start") is not None or fields.get("time_end") is not None:
         fields["time_base"] = held_to(stated, time_base, what=f"import row {index}")
     elif stated is not None:
         raise ValidationError(f"import refused — row {index} states a time base and no time")
-    difficult = _cell(row, "difficult")
-    if difficult is not None:
-        fields["difficult"] = bool(difficult)
     fields["attributes"] = _attributes(row, index)
     if (mask := _mask(_cell(row, "mask"), index)) is not None:
         fields["mask"] = mask
@@ -282,7 +396,7 @@ def _attributes(row: dict[str, Any], index: int) -> dict[str, str]:
     Values are stringified rather than refused when they arrive as numbers or booleans, because the
     ontology's own attribute types (`int`, `bool`, `enum`) are declared over string values and
     validated by parsing them — so an integer attribute written as an Arrow int is the SAME value,
-    spelled the way its writer happened to spell it.
+    spelled the way its writer happened to spell it. A list or an object is kept as the JSON it is.
     """
     raw = _cell(row, "attributes")
     if raw is None:
@@ -294,7 +408,13 @@ def _attributes(row: dict[str, Any], index: int) -> dict[str, str]:
             raise ValidationError(f"import refused — row {index}'s attributes cell {exc}") from exc
     if not isinstance(raw, dict):
         raise ValidationError(f"import refused — row {index} has attributes that are not an object")
-    return {str(k): ("" if v is None else str(v)) for k, v in raw.items()}
+    return {str(k): _attribute(v) for k, v in raw.items()}
+
+
+def _attribute(value: object) -> str:
+    if value is None:
+        return ""
+    return json.dumps(value, ensure_ascii=False, default=str) if isinstance(value, dict | list) else str(value)
 
 
 def _links(row: dict[str, Any], shape_id: str, index: int) -> list[Link]:
@@ -323,9 +443,9 @@ def _links(row: dict[str, Any], shape_id: str, index: int) -> list[Link]:
         if not isinstance(entry, dict):
             raise ValidationError(f"import refused — row {index} has a link that is not an object")
         name, to_shape = entry.get("name"), entry.get("to_shape")
-        if not name or not to_shape:
+        if name in (None, "") or to_shape in (None, ""):
             raise ValidationError(f"import refused — row {index} has a link without a name and a to_shape")
-        link = {"name": str(name), "from_shape": str(entry.get("from_shape") or shape_id), "to_shape": str(to_shape)}
+        link = {"name": str(name), "from_shape": shape_id if entry.get("from_shape") in (None, "") else str(entry["from_shape"]), "to_shape": str(to_shape)}
         if len(link["name"]) > MAX_NAME:
             raise ValidationError(f"import refused — row {index} has a link name longer than {MAX_NAME} characters")
         if any(len(link[end]) > MAX_ID for end in ("from_shape", "to_shape")):

@@ -28,6 +28,7 @@ from annotator.core.config import AnnotatorSettings, get_annotator_settings
 from annotator.projects.models import AnnotationProject, ProjectState, Task
 from annotator.state.store import AnnotatorStore
 from annotator.state.task_query import SortOrder, TaskFilter, TaskSort
+from annotator.text import MAX_UNIT_KEY
 from tests.loopback import refusing
 from tests.media_catalog import lakehouse_dir, lakehouse_rest, write_table
 from workbench.media.config import MediaSettings
@@ -124,6 +125,16 @@ def test_an_item_of_a_source_marked_annotatable_is_sent_with_its_table_and_versi
 
     assert r.status_code == 201, r.text
     assert [(t.source.where, t.source.table, t.source.dataset_version) for t in held] == [("archive~field$survey", "archive~field$survey$chunks", 1)]
+
+
+@pytest.mark.parametrize("key", [pytest.param("d" * (MAX_UNIT_KEY + 1), id="too-long"), pytest.param("港" * (MAX_UNIT_KEY // 2), id="too-many-bytes")])
+def test_an_item_whose_key_no_door_would_open_is_refused_by_its_key(state_app: Callable[..., FastAPI], catalog: MediaSettings, key: str) -> None:
+    body = _items("lake~acme$demo", "lake~acme$demo")
+    body["items"][1]["source"]["keys"] = [key]
+
+    r, held = _send(state_app, catalog, body)
+
+    assert (r.status_code, [error["field"] for error in r.json()["errors"]], held) == (422, ["body.items.1.source.keys.0"], [])
 
 
 def test_a_known_dataset_sends_normally(state_app: Callable[..., FastAPI], catalog: MediaSettings) -> None:

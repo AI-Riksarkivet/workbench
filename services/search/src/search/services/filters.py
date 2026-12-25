@@ -5,9 +5,11 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Final
 
+import pyarrow as pa
+
 from search.services.spec import SearchMode, SearchSpec
 from workbench.lancekit.capability_tables import TOPIC_FILTER
-from workbench.lancekit.predicate import eq
+from workbench.lancekit.predicate import eq, holds
 
 
 def extract_filters(params: Mapping[str, str], filterable: Sequence[str]) -> dict[str, str]:
@@ -40,12 +42,14 @@ def search_in_words(spec: SearchSpec, filters: Mapping[str, str]) -> list[str]:
 
 def build_where_clause(
     *,
+    schema: pa.Schema,
     filters: Mapping[str, str],
     filterable: Sequence[str],
     topic_columns: Sequence[str] = (),
     raw: str | None = None,
 ) -> str | None:
-    """The search's SQL filter: an equality for each field in ``filters`` and the caller's own ``raw``, ANDed together.
+    """The search's SQL filter over a table of ``schema``: an equality for each field in ``filters``, its value read as the
+    column's own type, and the caller's own ``raw``, ANDed together.
 
     ``topic`` is no column's name: it matches any of ``topic_columns``, and filters nothing where the table has none. Values
     are escaped. ``raw`` is SQL by design and goes in as it is.
@@ -60,7 +64,8 @@ def build_where_clause(
                 ors = " OR ".join(eq(col, value) for col in topic_columns)
                 clauses.append(f"({ors})")
             continue
-        clauses.append(eq(field, value))
+        # A column the table lacks is named by Lance, which refuses it.
+        clauses.append(holds(schema.field(field), value) if field in schema.names else eq(field, value))
     if raw and raw.strip():
         clauses.append(f"({raw})")
     return " AND ".join(clauses) if clauses else None

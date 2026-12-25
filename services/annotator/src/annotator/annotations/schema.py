@@ -311,11 +311,11 @@ class SaveResult(BaseModel):
 
 
 class TagWrite(BaseModel):
-    """One unit + the tag labels to set on it. ``keys`` are the NON-doc identity fields, positional — they pair with
-    ``descriptor.identity.key_fields`` minus the doc key (a chunk tag sends ``keys=[speech_id, chunk_id]``)."""
+    """One unit + the tag labels to set on it: its document's key, and a value for each other field an item is named by
+    (`Identity.item_fields`; a chunk tag sends ``keys=[speech_id, chunk_id]``)."""
 
     doc_id: Id
-    keys: list[int] = Field(default_factory=list, max_length=16)
+    keys: list[int | Id] = Field(default_factory=list, max_length=16)
     labels: list[Label] = Field(default_factory=list, max_length=MAX_SAVE_ROWS)
 
 

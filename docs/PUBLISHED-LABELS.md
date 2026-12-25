@@ -101,7 +101,7 @@ A model's proposal nobody kept, and a shape a person turned down, are not labels
 | `task_outcome` | string | `accepted` or `skipped` |
 | `item_source_kind` | string | how the item was sent: `chunks`, `scope` or `corpus` |
 | `item_dataset` | string | the dataset the item was sent from (`<source>~<namespace>`) |
-| `item_keys` | list of string | every key the send named for the item, in order: the row of `item_table` the labels belong to, by the dataset's key columns |
+| `item_keys` | list of string | every key the send named for the item, in order: the row of `item_table` the labels belong to, by the dataset's key columns, each value percent-encoded and joined with `/` |
 | `item_table` | string | the table the item's row was read from (`<source>~<id>`), null where the send captured none |
 | `item_table_version` | int64 | that table's version the item was sent from |
 | `item_table_uuid` | string | the lakehouse's identity of that table (`rask.uuid`), which a table made again under the same name does not share; null for another source |

@@ -515,9 +515,9 @@ media:
     # How long the Gateway gives one request to the viewer, its answer included. Its longest is a document's waveform,
     # which it waits 160 s for derive to decode (`viewer.services.waveform.DERIVE_SECONDS`) and the app 170 s for.
     routeTimeoutSeconds: 180
-    # The doors that stream a media cell's bytes (`/api/media/<doc>`, `/api/signed-media/<token>`): a media element holds
-    # the answer open for as long as it plays, so the Gateway gives them no request timeout.
-    streamDoors: [/api/media, /api/signed-media]
+    # The door that streams a media cell's bytes (`/api/signed-media/<token>`): a media element holds the answer open for
+    # as long as it plays, so the Gateway gives it no request timeout.
+    streamDoors: [/api/signed-media]
     # The viewer divides its memory limit into ONE budget (`workbench.media.memory`, from the limit below through the
     # downward API) and refuses to start with values that do not fit it, naming the bound. Reserved first: its own
     # ~320 MiB; `answerBytes`, the answers it keeps (the atlas's points, derived views, the knowledge graph, what a
@@ -571,10 +571,11 @@ media:
     # the table reads around the model calls, or the Gateway cuts a search the service would have answered.
     routeTimeoutSeconds: 130
     # The one byte budget of the hits search keeps (`workbench.lancekit.answers`), each a page of rows with its text.
-    # Search divides its limit as the viewer does, with no builds, sort or own session reserved: at 3Gi with two sources,
-    # (3072 - 320 - 64 - 64) x 4/7 = 1499 MiB of room, all of it one (caller, source) pair's when one is kept alone,
-    # 11.7 MiB a pair when 64 callers read each of two sources, a quarter of it the pair's lancedb session (search opens
-    # through lancedb), 2.9 MiB; 3Gi holds five sources (a lancedb session 1.13 MiB) and a sixth needs a higher limit.
+    # Search divides its limit as the viewer does, with the one picture it reads at a time reserved (480 MiB) and no
+    # builds, sort or own session: at 3Gi with two sources, (3072 - 320 - 64 - 480 - 64) x 4/7 = 1225 MiB of room, all of
+    # it one (caller, source) pair's when one is kept alone, 9.6 MiB a pair when 64 callers read each of two sources, a
+    # quarter of it the pair's lancedb session (search opens through lancedb), 2.4 MiB; 3Gi holds four sources (a lancedb
+    # session 1 MiB, the least) and a fifth needs a higher limit.
     answerBytes: 67108864
     resources:
       requests: { cpu: 100m, memory: 1Gi }

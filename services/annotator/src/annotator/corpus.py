@@ -28,6 +28,7 @@ from workbench.lancekit.absence import reads_as_absent
 from workbench.lancekit.catalog import bounded
 from workbench.lancekit.descriptor import Declared
 from workbench.lancekit.registry import TABLE_UUID_PROPERTY, DatasetHandle
+from workbench.media.read_route import once_more
 from workbench.media.state import dataset_handle
 from workbench.sources import NamespaceSource, RaskSource, TablesSource, annotatable, connect_as  # noqa: TID251 - the annotator's own reads, outside WB-157
 
@@ -61,21 +62,23 @@ class NoDescriptor(ConflictError):
     """A dataset with no descriptor: its items name no key the annotator could open them by."""
 
 
+@once_more
 def resolve(state: AppState, dataset_id: str | None, caller: LakehouseCaller) -> Corpus:
-    """One media dataset, as the caller. Blocking (catalog calls, a manifest read per table), so an async route runs it in
-    the threadpool."""
+    """One media dataset, as the caller, by what it says of itself now (`DatasetHandle.described`). Blocking (catalog calls,
+    a manifest read per table), so an async route runs it in the threadpool."""
     handle = dataset_handle(state, dataset_id, caller)
     if handle.descriptor.read_only is not None:
         # A source git does not mark annotatable (`workbench.sources.annotatable`) is never sent to a project, labelled
         # or published, so no write can follow from reading it.
         raise ConflictError(f"dataset {handle.id!r} cannot be annotated: {handle.descriptor.read_only}")
-    if handle.descriptor.declared is None:
-        why = f" ({handle.descriptor.problem})" if handle.descriptor.problem else ""
+    descriptor = handle.described()
+    if descriptor.declared is None:
+        why = f" ({descriptor.problem})" if descriptor.problem else ""
         raise NoDescriptor(
             f"dataset {handle.id!r} has no descriptor it can use{why}: it is shown as a plain table, and its items cannot be sent or labelled "
             "until someone who may write its tables describes it"
         )
-    return Corpus(id=handle.id, declared=handle.descriptor.declared, handle=handle)
+    return Corpus(id=handle.id, declared=descriptor.declared, handle=handle)
 
 
 def _table_uuid(client: lance_namespace.LanceNamespace, source: RaskSource | NamespaceSource | TablesSource, identifier: list[str]) -> str | None:

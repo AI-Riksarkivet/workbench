@@ -100,7 +100,11 @@ class Catalog:
         unwritten = write_table(root / "lake", ["acme", "letters", "drafts"], pa.table({"line": ["never read"]}))
         shutil.rmtree(Path(unwritten.uri.removeprefix("file://")) / "_versions")
         write_table(root / "lake", ["acme", "field", "documents"], _documents())
-        pages = write_table(root / "lake", ["acme", "field", "pages"], pa.table({"doc_id": ["d1", "d2"], "page": [1, 1], "text": ["salt", "grain"]}))
+        pages = write_table(
+            root / "lake",
+            ["acme", "field", "pages"],
+            pa.table({"doc_id": ["d1", "d2"], "page": [1, 1], "text": ["salt", "grain"], "x": [0.5, 1.5], "y": [2.5, 3.5]}),
+        )
         pages.create_scalar_index("text", "INVERTED")
         lance.write_dataset(pa.table({"n": [1, 2, 3]}), str(root / "loose" / "scans.lance"))
         # A wide table: a struct whose type is longer than a card shows, plain columns, and its indexed key last.
@@ -249,7 +253,10 @@ def test_an_undescribed_dataset_answers_the_roles_and_connections_its_suggestion
     assert schema["description"] == UNDESCRIBED
     assert {t["name"]: t["roles"] for t in schema["tables"]} == {
         "documents": [{"role": "documents", "name": None, "columns": {"key": ["doc_id"], "media": ["media"]}, "suggested": True}],
-        "pages": [{"role": "items", "name": None, "columns": {"document_key": ["doc_id"], "full_text": ["text"]}, "suggested": True}],
+        "pages": [
+            {"role": "items", "name": None, "columns": {"document_key": ["doc_id"], "full_text": ["text"]}, "suggested": True},
+            {"role": "atlas", "name": None, "columns": {"x": ["x"], "y": ["y"]}, "suggested": True},
+        ],
     }
     assert schema["connections"] == [
         {"table": "pages", "columns": ["doc_id"], "references": "documents", "referenced_columns": ["doc_id"], "link": "document", "suggested": True}

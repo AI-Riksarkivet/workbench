@@ -16,7 +16,8 @@ import pyarrow as pa
 from pydantic import BaseModel, Field
 
 from viewer.services.dataset_graph import GraphStructure, NodeTable, as_keys
-from viewer.services.plain_rows import SCAN_OPTIONS, quote_column
+from viewer.services.plain_rows import SCAN_OPTIONS
+from workbench.lancekit.introspect import is_text_type
 from workbench.lancekit.predicate import eq, or_
 from workbench.lancekit.read_summary import cut, scan_batches
 
@@ -116,14 +117,14 @@ def rows_of(
         for named_by, place, key in by_key:
             if named_by == column:
                 places.setdefault(key, place)
-        for batch in scan_batches(items, columns=[column], filter=or_(*(eq(quote_column(column), key) for key in places)), with_row_id=True, **SCAN_OPTIONS):
+        for batch in scan_batches(items, columns=[column], filter=or_(*(eq(column, key) for key in places)), with_row_id=True, **SCAN_OPTIONS):
             for rowid, key in zip(batch.column("_rowid").to_pylist(), batch.column(column).to_pylist(), strict=True):
                 found[rowid] = min(found.get(rowid, places[key]), places[key])
 
     keyed = {number for _, number, _ in direct}
     spoken = [(place_of[passage["number"]], passage) for passage in said.to_pylist() if passage["number"] not in keyed]
     words, key = declared.display.body, declared.identity.doc_key
-    if spoken and (words is None or words not in items.schema.names):
+    if spoken and (words is None or words not in items.schema.names or not is_text_type(items.schema.field(words).type)):
         left_out.append("the dataset names no text of its rows a passage could be found by")
     elif spoken and key not in items.schema.names:
         left_out.append("the dataset's rows name no document a passage could be looked for in")
@@ -132,7 +133,7 @@ def rows_of(
         wanted = _Said(spoken, timed=time_column is not None)
         matched: set[int] = set()
         columns = [key, words, *([time_column] if time_column is not None else [])]
-        in_them = or_(*(eq(quote_column(key), doc) for doc in wanted.documents(items.schema.field(key).type)))
+        in_them = or_(*(eq(key, doc) for doc in wanted.documents(items.schema.field(key).type)))
         for batch in scan_batches(items, columns=columns, filter=in_them, with_row_id=True, **SCAN_OPTIONS) if in_them else ():
             starts = batch.column(time_column).to_pylist() if time_column is not None else [None] * batch.num_rows
             for rowid, doc, text, start in zip(*(batch.column(name).to_pylist() for name in ("_rowid", key, words)), starts, strict=True):

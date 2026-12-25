@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import httpx
+import pyarrow as pa
 import pytest
 import ray
 import respx
@@ -106,8 +107,18 @@ def _ask(client: TestClient, model: str, **prompts: object) -> httpx.Response:
     return client.post(f"/api/assist/{UNIT}", params=QUERY, json={"model": model, "task_id": "t1", **prompts})
 
 
-def test_assist_answers_the_endpoints_proposals_with_their_model_version_and_score(client_for: Build, endpoint: str, asks: list[dict[str, object]]) -> None:
-    client = client_for(endpoint)
+@pytest.mark.parametrize(
+    "named_by",
+    [
+        pytest.param(pa.int64(), id="an-item-named-by-numbers"),
+        pytest.param(pa.string(), id="an-item-named-by-texts"),
+        pytest.param(pa.dictionary(pa.int32(), pa.string()), id="an-item-named-by-categories"),
+    ],
+)
+def test_assist_answers_the_endpoints_proposals_with_their_model_version_and_score(
+    client_for: Build, endpoint: str, asks: list[dict[str, object]], named_by: pa.DataType
+) -> None:
+    client = client_for(endpoint, named_by=named_by)
 
     answer = _ask(client, stand_in.DETECTOR, prompt="a seal", region={"x": 10, "y": 20, "width": 30, "height": 40})
 

@@ -63,12 +63,25 @@ def test_the_items_like_one_are_the_projects_items_open_to_the_person_nearest_fi
     assert (body["matched"], body["similar"]) == (2, {"task_id": "t1", "vectors": vectors, "model": EMBEDDER, "compared": 4, "reason": ""})
 
 
-def test_a_dataset_that_declares_no_embeddings_lists_no_item_and_says_why(client_for: Build) -> None:
-    client = client_for(None, more_docs=MORE_DOCS)
+@pytest.mark.parametrize(
+    ("vectors", "said"),
+    [
+        pytest.param(None, {"vectors": None, "reason": no_vectors(DATASET)}, id="none-declared"),
+        pytest.param(
+            VECTORS | {DOC: [0.0, 0.0]},
+            {"vectors": None, "reason": f"item {DOC}/0/19 of {DATASET} holds a vector of zeros in chunks.embedding, which has no direction to compare by"},
+            id="an-items-of-zeros",
+        ),
+    ],
+)
+def test_where_nothing_can_be_compared_no_item_is_listed_and_the_answer_says_why(
+    client_for: Build, vectors: dict[str, list[float]] | None, said: dict[str, str | None]
+) -> None:
+    client = client_for(None, more_docs=MORE_DOCS, vectors=vectors)
 
     similar = client.get("/projects/p1/tasks/t1/similar", params=GRID)
 
     assert similar.status_code == 200, similar.text
     body = similar.json()
     assert (body["details"], body["matched"]) == ([], 0)
-    assert body["similar"] == {"task_id": "t1", "vectors": None, "model": None, "compared": 0, "reason": no_vectors(DATASET)}
+    assert body["similar"] == {"task_id": "t1", "model": None, "compared": 0, **said}

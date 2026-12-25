@@ -47,9 +47,10 @@ if TYPE_CHECKING:
 #: document, so a recording is mostly one chunk per fragment its rows lie in.
 CHUNK_ROWS: Final = 32_768
 
-#: The revision of the code that encodes a chunk: raised when a chunk's bytes for the same rows and group change, so a
-#: chunk a browser kept under an id from before is never taken for the new one.
-CHUNK_REVISION: Final = "wb173.1"
+#: The revision of the code that encodes a chunk, in every chunk's id, so one a browser kept from before the code changed
+#: is never taken for the new one: a digest of what the chunks of a few fixed rows hold, which
+#: ``test_large_reads_are_found_then_fetched_as_chunks_whose_ids_never_change.py`` makes again and compares.
+CHUNK_REVISION: Final = "858444ee589e"
 
 #: How a chunk is sent: its id fixes its bytes, so the person's browser keeps it for a year and never asks again.
 LONG_LIVED: Final = {"Cache-Control": "private, max-age=31536000, immutable"}

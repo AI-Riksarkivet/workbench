@@ -33,10 +33,11 @@ from workbench.lancekit.read_at import AtParam
 from workbench.lancekit.read_summary import asked, cut
 from workbench.lancekit.registry import DatasetHandle
 from workbench.media.deps import StateDep
+from workbench.media.read_route import ReadRoute, once_more
 from workbench.media.state import dataset_handle
 
 
-router = APIRouter(prefix="/api/datasets", tags=["datasets"])
+router = APIRouter(prefix="/api/datasets", tags=["datasets"], route_class=ReadRoute)
 
 _LANGUAGES: Final = {Language.SQL: "SQL", Language.CYPHER: "Cypher"}
 
@@ -67,6 +68,7 @@ class _Asker:
                 ended=ended,
             )
 
+        @once_more  # Here, so that a query whose tables changed since they were last read is one query on the trail.
         def open_it() -> tuple[DatasetHandle, Query]:
             handle = dataset_handle(self.state, self.dataset_id, self.caller, at=self.at)
             return handle, opened_query(handle, body)

@@ -21,7 +21,7 @@ import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
 
-from scripts.seed_demo_corpus import pages_dataset, seed_dataset
+from scripts.seed_demo_corpus import DATASETS, PAGES, RECORDINGS, seed_dataset
 from tests.arrow_answer import meta, read_table
 from tests.media_catalog import lake, lakehouse_dir, lakehouse_rest, write_table
 from tests.stand_in_lakehouse import Provenance, stand_in_lakehouse
@@ -206,20 +206,21 @@ def test_a_table_whose_version_of_then_is_gone_is_read_at_the_last_one_kept_befo
 
 
 @pytest.mark.parametrize(
-    ("table", "column", "door", "params", "lacks"),
+    ("dataset", "table", "column", "door", "params", "lacks"),
     [
-        pytest.param("chunks", "embedding", "/api/neighbours", {"key": ["fe00cd746463ad2c", "0", "0"]}, ["chunks.embedding"], id="neighbours"),
-        pytest.param("topics", "hierarchy", "/api/topics", {}, [], id="tree"),
-        pytest.param("kg_entities", "name", "/api/graph/subgraph", {}, [], id="graph"),
+        pytest.param(PAGES, "chunks", "embedding", "/api/neighbours", {"key": ["fe00cd746463ad2c", "0", "0"]}, ["chunks.embedding"], id="neighbours"),
+        pytest.param(PAGES, "topics", "hierarchy", "/api/topics", {}, [], id="tree"),
+        pytest.param(PAGES, "kg_entities", "name", "/api/graph/subgraph", {}, [], id="graph"),
+        pytest.param(RECORDINGS, "turns", "speaker_label", "/api/diarization", {"key": "c41f0e2a9b7d3e15"}, [], id="speakers"),
     ],
 )
 def test_a_view_the_version_lacks_a_column_for_says_which_and_the_facts_name_it(
-    tmp_path: Path, table: str, column: str, door: str, params: dict[str, Any], lacks: list[str]
+    tmp_path: Path, dataset: str, table: str, column: str, door: str, params: dict[str, Any], lacks: list[str]
 ) -> None:
     """The description is of the tables as they are now; here the version read had lost a column that is there again."""
     properties = {"root": str(tmp_path)}
     catalog = lance_namespace.connect("dir", properties)
-    seed_dataset(catalog, lancedb.connect_namespace("dir", properties), ["wh", "log"], pages_dataset())
+    seed_dataset(catalog, lancedb.connect_namespace("dir", properties), ["wh", "log"], DATASETS[dataset]())
     ds = lance.dataset(namespace_client=catalog, table_id=["wh", "log", table])
     whole = ds.version
     ds.drop_columns([column])
