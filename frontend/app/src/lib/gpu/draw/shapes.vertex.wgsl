@@ -6,14 +6,15 @@
 	let xs = array<f32, 6>(-1.0, 1.0, -1.0, -1.0, 1.0, 1.0);
 	let ys = array<f32, 6>(-1.0, -1.0, 1.0, 1.0, -1.0, 1.0);
 	var kind = record.packed & 0xffu;
-	let none = Out(vec4f(2.0, 2.0, 0.0, 1.0), 0u, 0u, vec2f(0.0), vec2f(0.0), vec2f(1.0, 0.0), vec2f(0.0), vec4f(0.0), vec4f(0.0));
+	let none = Out(vec4f(2.0, 2.0, 0.0, 1.0), 0u, 0u, vec2f(0.0), vec2f(0.0), vec2f(1.0, 0.0), vec2f(0.0), vec4f(0.0), vec3f(0.0), vec4f(0.0));
 	let dpr = view.resolution.x / view.size.x;
 	var colour = sh.linkColour;
 	var halfWidth = sh.linkPx * 0.5 * dpr;
 	var extent = vec2f(sh.headLength, sh.headHalf) * dpr;
 	var fillAlpha = sh.fillAlpha;
+	// What edges the outline each side: its width and its colour, the alpha straight. A link has none.
 	var halo = 0.0;
-	var haloAlpha = sh.halo.a;
+	var edged = vec4f(0.0);
 	// A box's centre and half size, and its turn.
 	var centre = record.p0;
 	var half = record.p1;
@@ -59,26 +60,38 @@
 		fillAlpha = fillAlpha * own.a;
 		halfWidth = sh.strokePx * 0.5 * dpr;
 		extent = vec2f(0.0);
+		// How strongly it is drawn beside the default, which its edging follows.
+		let seen = own.a * select(sh.seenAlpha, 1.0, worked);
 		// A model's proposal: a thinner, lighter, opaque outline, edged each side by a dark halo, so it reads on a light
 		// picture (by its halo) and on a dark one (by its own colour). Each is kept at least a few device pixels wide, so
 		// it holds a contrast of three to one wherever its edge falls on the pixel grid.
 		if ((flags & 8u) != 0u) {
-			let seen = own.a * select(sh.proposalAlpha, 1.0, worked);
 			halfWidth = max(halfWidth * sh.proposalWidth, sh.proposalMinPx * 0.5);
 			colour = vec4f(mix(colour.rgb, vec3f(1.0), sh.proposalLight), seen);
 			halo = max(sh.haloPx * dpr, sh.haloMinPx);
-			haloAlpha = haloAlpha * seen;
+			edged = vec4f(sh.halo.rgb, sh.halo.a * seen);
+		}
+		// Under the pointer: wider and more filled, by as much as the layer says.
+		if ((flags & 4u) != 0u) {
+			halfWidth = halfWidth * sh.pointedWidth;
+			fillAlpha = fillAlpha * sh.pointedFill;
 		}
 		// Selected: opaque and wider, so it reads above the shapes drawn after it.
 		if ((flags & 2u) != 0u) {
 			halfWidth = sh.strokePx * 0.5 * dpr * sh.selectWidth;
-			halo = 0.0;
 			colour = vec4f(sh.highlight.rgb, 1.0);
+		}
+		// Every outline but a proposal's own is edged by a thin line dark or light, whichever its colour is not, so it
+		// reads on a page of its colour.
+		if ((flags & 8u) == 0u || (flags & 2u) != 0u) {
+			halo = sh.casingPx * dpr;
+			edged = vec4f(casing(colour.rgb), sh.casingAlpha * seen);
 		}
 		// Dimmed: the place a dragged shape left.
 		if ((flags & 16u) != 0u) {
 			colour = vec4f(colour.rgb, colour.a * sh.dimAlpha);
 			fillAlpha = fillAlpha * sh.dimAlpha;
+			edged.a = edged.a * sh.dimAlpha;
 		}
 	}
 	var pad = halfWidth + halo + 1.0;
@@ -116,5 +129,5 @@
 		at = a + axis * (xs[corner] * (extent.x + pad)) + normal * (ys[corner] * (extent.y + pad));
 	}
 	let clip = vec4f(at.x / view.resolution.x * 2.0 - 1.0, 1.0 - at.y / view.resolution.y * 2.0, 0.0, 1.0);
-	return Out(clip, kind, index, a, b, axis, extent, colour, vec4f(halfWidth, fillAlpha, halo, haloAlpha));
+	return Out(clip, kind, index, a, b, axis, extent, colour, vec3f(halfWidth, fillAlpha, halo), edged);
 }

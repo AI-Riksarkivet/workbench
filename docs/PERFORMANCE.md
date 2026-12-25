@@ -429,7 +429,8 @@ frame that sends every mask at once (97 MB, 70 to 94 ms, once 279). With them a 
 pyramid would buy the opening, that memory and the picture's own full size (it is drawn at 16384 × 11468), and no frame.
 
 **Whoever labels the sheet waits for the page beside the canvas**: the strip of claimed items shows its whole picture in a
-tile of 81 × 81 (#98), which the browser decodes again each time the page repaints there. A box let go of is answered,
+tile of 81 × 81, which the browser decodes again each time the page repaints there (as read then; since #98 the tile
+loads the page's thumbnail, 800 × 560 and 8 KB, and this has not been read again). A box let go of is answered,
 its class picker on screen, after 784 (752–1,624) ms, where a page of 5,000 labels answers after 24 (16–48). A pan at
 full size shows 39 (35–48) frames a second, halting for 0.75 s at a time, and the tab holds 1.3 GB, 4.8 at its most.
 
@@ -1400,3 +1401,52 @@ item's table; the others take 0.02 s. A copy peaked at 221 MiB of its 2,048.
 two for the whole page. The other half stands: each picture is still found by three reads of the store, one picture after
 another. Read on the suite's store at 20 ms and catalog at 60 ms with one question a picture (a lakehouse asks two): 24
 pictures took 3.86 s and take 1.86 s, 12 took 1.93 s and take 0.97 s.
+
+## An item's published labels (#163)
+
+What opening an item costs more while a publish's labels are shown on it, on a publish of 1,000,000 labels.
+
+    make label-readings                                        # LABEL_STORES=disk,s3 LABEL_CATALOG=<root>
+
+`scripts/label_readings.py` writes a publish of ten labels on each of 100,000 items with the annotator's own schema,
+metadata and write size, once, in two copies: as a publish leaves it, and with a `LABEL_LIST` index on `item_keys`, the
+column an item's labels are found by. It asks the viewer's doors for one item with a viewer that never opened the table
+(first), for twenty others (each a new item), for the last of them again, for the labels of three whole documents (as a
+recording or a film asks), for the list of publishes, and for the count of labels whose item is gone. On the store, a
+stand-in catalog waits 60 ms before each call and the proxy waits 0 or 20 ms before each request. The viewer runs in the
+reading's own process, so no network lies between a browser and it.
+
+Read 2026-12-25 on the shared development machine (its one-minute load from 5 to 7), three runs; the middle one, ms. On
+the store the runs lie within a sixth of it, on the disk within a half.
+
+| Where | Table | First item | Twenty others, half within | most | Again | A document's | Requests to the store, first / other / a document's | List | Labels of missing items |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| disk | as written | 162 | 61 | 67 | 6 | 85 | | 43 | 144 |
+| disk | with an index | 88 | 26 | 28 | 7 | 88 | | 34 | 175 |
+| store, 0 ms | as written | 239 | 120 | 131 | 66 | 159 | 154 / 35 / 38 | 258 | 307 |
+| store, 0 ms | with an index | 232 | 90 | 104 | 66 | 156 | 48 / 11 / 38 | 362 | 287 |
+| store, 20 ms | as written | 474 | 187 | 202 | 66 | 243 | 154 / 35 / 38 | 330 | 788 |
+| store, 20 ms | with an index | 536 | 213 | 226 | 65 | 255 | 48 / 11 / 38 | 369 | 771 |
+
+- **Going back to an item costs one call of the catalog**, 60 ms of the 66: the labels table is held open for the person
+  and their answer kept, and each request still asks once whether the table stands and is theirs to read. That call is in
+  every other number of the store's too.
+- **An item's rows are found in the publish's 29 fragments together** (`published_labels.FILES_AHEAD`). One fragment after
+  another, the same 29 requests took 690 ms on the 20 ms store, not 71, and held as much (19 and 20 MiB), its keys being
+  1 MiB. On long keys more files ahead hold more: 16 files of 293 MiB of keys in all held +66 MiB one ahead, +108 at the 3
+  they are read at and +94 at 16; of 791 MiB, +129 to +135 at the 1 they are read at and +202 at 16. So past 64 MiB of keys the files ahead are as many
+  as hold 64 MiB.
+- **Labels are read one a batch**, so no writer of a table decides what a read holds (`docs/design/data-path.md` § An item's
+  published labels). Items of 5, 50 and 1,000 labels among 18,000 others, in files of 3,000 rows, the middle of nine reads:
+  88, 121 and 193 ms on the 20 ms store in batches of growing size, and 87, 102 and 283 ms one a batch; on the disk 55, 55
+  and 74 ms, and 50, 60 and 226 ms.
+- **A publish writes no index, and none is proposed.** On the 20 ms store an index makes an item no faster (213 ms, not
+  187): it asks for less, but in more round trips one after another. On the disk and a store that answers at once it saves
+  30 to 40 ms. Lance's guide says of `LABEL_LIST` that it is "Not intended for arbitrary high-cardinality arrays"
+  (`lance_docs/lance/guide/scalar_indexing.md`), which item keys are. Where a table has one the read uses it as it stands.
+- **A whole document's labels use no index**: they are found by the start of a key, which no index of Lance's over a list
+  answers, so each read goes through the publish's keys.
+- **The count of missing items peaked at 115 MiB** over what the pod held, on 1,000,000 items labelled, half of them gone,
+  in 2.1 s from the disk; it holds 16 bytes an item, and never a key.
+
+Not measured: more than one reader at once, a publish larger than a million labels, and a real object store.

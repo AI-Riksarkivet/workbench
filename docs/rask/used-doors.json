@@ -14,7 +14,8 @@
     {"method": "post", "path": "/management/v1/table/{id}/access/my-permissions", "by": "a publish checks its inputs"},
     {"method": "post", "path": "/management/v1/access/my-permissions", "by": "the descriptor door asks which of a dataset's tables the person may write"},
     {"method": "get", "path": "/management/v1/table/{id}/provenance", "by": "a publish reads back the provenance of each version it wrote"},
-    {"method": "get", "path": "/management/v1/table/{id}/history", "by": "the viewer lists who wrote each version of a table and by which run, as the person (viewer.services.history)"}
+    {"method": "get", "path": "/management/v1/table/{id}/history", "by": "the viewer lists who wrote each version of a table and by which run, as the person (viewer.services.history)"},
+    {"method": "get", "path": "/management/v1/table/{id}/downstream", "by": "the viewer finds the labels published from a dataset, as the person (viewer.services.published_labels)"}
   ],
   "terms": ["x-lance-originator", "x-rask-run-id", "x-rask-job-namespace", "x-rask-job", "x-rask-inputs", "rask.requires_run"]
 }

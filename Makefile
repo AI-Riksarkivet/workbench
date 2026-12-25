@@ -1,4 +1,4 @@
-.PHONY: help install sync local local-stop test lint forbidden-names fmt typecheck check frontend-check frontend-fmt rask-contract rask-contract-refresh app-dev app-e2e dagger-e2e perf-readings scale-readings people-readings sql-readings image claude-bootstrap openfga openbao rustfs postgres fga-test fga-model model-protocol chart-check \
+.PHONY: help install sync local local-stop test lint forbidden-names fmt typecheck check frontend-check frontend-fmt rask-contract rask-contract-refresh app-dev app-e2e dagger-e2e perf-readings scale-readings people-readings label-readings sql-readings image claude-bootstrap openfga openbao rustfs postgres fga-test fga-model model-protocol chart-check \
 	deploy-dev undeploy-dev dev-clean-tree dev-images dev-postgres dev-openfga dev-model-stand-in dev-release dev-readback dev-live-suite \
 	dev-undeploy-release dev-undeploy-model-stand-in dev-undeploy-openfga dev-undeploy-postgres dev-undeploy-namespace
 
@@ -224,6 +224,18 @@ PEOPLE_OUT ?=
 people-readings: sync rustfs postgres openfga
 	uv run --no-sync python -m scripts.people_readings --catalog $(PEOPLE_CATALOG) --people $(PEOPLE) --visits $(PEOPLE_VISITS) \
 		$(if $(PEOPLE_CODE),--code $(abspath $(PEOPLE_CODE))) $(if $(PEOPLE_OUT),--out $(abspath $(PEOPLE_OUT)))
+
+# What an item's published labels cost (docs/PERFORMANCE.md § An item's published labels, #163): a publish of 1,000,000
+# labels, written once under LABEL_CATALOG, read through the viewer's doors on the disk and in the pinned RustFS behind a
+# proxy that waits before each request, as a publish leaves it and with an index on the items' keys
+# (`scripts/label_readings.py`), one JSON per case under LABEL_OUT (`perf-readings/<commit>/labels/`). About a minute. A
+# recording on this machine, never a gate.
+LABEL_CATALOG ?= $(or $(TMPDIR),/tmp)/workbench-label-catalog
+LABEL_STORES ?= disk,s3
+LABEL_OUT ?=
+label-readings: sync rustfs
+	uv run --no-sync python -m scripts.label_readings --catalog $(LABEL_CATALOG) --stores $(LABEL_STORES) \
+		$(if $(LABEL_OUT),--out $(abspath $(LABEL_OUT)))
 
 # What read-only SQL over a dataset's tables costs (docs/PERFORMANCE.md § Read-only SQL over a dataset's tables, #151):
 # on the scale datasets (written first where SCALE_CATALOG lacks them), each query of a fixed set on Lance's own SQL

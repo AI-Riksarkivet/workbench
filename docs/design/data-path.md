@@ -395,6 +395,7 @@ may refuse it (Traefik 3.7.8 answers 404, measured 2026-12-23).
 | `GET /api/row?key=…` | a described dataset's one row by its key (repeated: its document's key, then a value for each other field of the item's, which is how every door, link and task names an item, whatever the declared key's order: `Identity.item_fields`): the row's detail as above, from the declared search's row table, or the document's row where that holds none by the key; `page.table` names which |
 | `GET /api/datasets/{id}/history?table=…` | JSON, `no-store`: a table's versions newest first, at most 100 (25) and `next_page`, each with its commit time, rows, rows gained, operation, and on a lakehouse who wrote it, its run and job; its tags (at most 100, the rest counted); `provenance` says whether anyone keeps who wrote what (`viewer.services.history`) |
 | `GET /api/neighbours?key=…` | the items nearest one by its key (at most 100): one stream of hits as `GET /api/rows` answers them, nearest first and the item itself left out, each with `_distance` (`float32`) as Lance answers it; `neighbours` in the metadata (JSON: `vectors`, `<table>.<column>`; `model`; `metric`, what the distance is; `indexed`, whether an index ranked them; `why`, where the dataset declares no vectors or the item holds none, with no rows) |
+| `GET /api/datasets/{id}/labels/item?key=…&table=…&version=…` | one stream: the labels one publish holds of an item (`document=true`: of its whole document, for a time line), in the columns a task's work is served in (§1.7) with, beside them, the item's keys and table version and who accepted each and with which model; at most 10,000 labels and 16 MiB, a cut said in the metadata and in `X-Read-Summary`. A longer cell than any label holds is cut or left out as Lance reads it (`shortened` in the metadata says of how many labels). The table is held open for the person as a dataset's own are, at the version the list named, each request asks whether they may still read it, and the answer is kept under its tag. `…/labels` (the publishes) and `…/labels/gone` (how many labels are of items the dataset no longer has, asked for by a person, bounded and stopped when they leave) are JSON |
 | `GET /api/diarization?key=…` | one stream of the document's turns ordered by start, the turns table's own columns (`turn_id`, `speaker_label`, `start`, `end`); `built` and `doc_id` in the metadata; no columns where none is built |
 | `GET /api/datasets/{id}/documents/peaks?key=…` | one row: `duration`, `decoded`, `floor_db` (`float64`), `sample_rate` (`int32`) and `samples_per_bucket` (`int64`), the stream's samples a second and the samples one bucket spans, counted from 0 on the media's own clock (both 0 with no sound; the bucket is the fewest whole samples that keep the recording, and a second more than its header says, within 360,000 buckets, never under a millisecond's, so an hour has just under 100 buckets a second and anything under six minutes 1,000), `audio` (`bool`), `cut` (dictionary, null when whole), `levels` (`binary`, three bytes a bucket) |
 | `GET /api/graph/subgraph` | two parts, `nodes` (`id`, `<label>:<key>` as the description calls the node type; `name`, its key where none is stored; `type`, what the node type's `type` column says, else its label; `mentions`, how many relationships it has to passages, or what its `rank` column says; `videos`, the documents those passages are of) and `edges` (`source`, `target`, `description`, `type` and `weight`): an edge is every relationship from one node to another, and those that run back are another edge; `type` is what each one's `kind` column says, else its type, and `description` what each says, the first four of either a line each, and `weight` (`float64`) how many relationships the edge stands for; `built` in the metadata. A passage (a node type that is a part of a document) is not drawn. With no entity, the overview: the entities that relate most to each other, grown from the best connected one, and those that relate to nothing only where the bound leaves room |
@@ -979,6 +980,31 @@ A whole check (two keys and a reference) took 0.2 s and +18 MiB over the 1M data
   not reach; an answer time cut is not kept, and any other is, until a version of its tables changes.
 - **What it says it read** (§10) is each table and version, the key columns, their bytes, and the bound that cut it: the
   rows read of a sampled table, or its time.
+
+### An item's published labels (#163)
+
+A publish's table is one more table someone may write, so what reading one item's labels holds is bounded by nothing its
+writer says or shapes: not its cells' average width, and not its size on disk, since a repeated text compresses to nothing.
+Measured 2026-12-25 on pylance 15.0.0:
+
+- **Lance decodes a batch whole before it cuts a cell**, and `batch_size_bytes` divides a batch only once it is decoded. So
+  labels come one a batch, and at most two labels' cells are held whole: 64 labels of a 40 MiB text each, 0.25 MiB on disk,
+  held 78 MiB so and 5,155 MiB in one batch.
+- **Lance fetches all it is asked for of a file before the first batch comes**, whatever `io_buffer_size` says, and holds up
+  to 1.6 times that. A read fetches no more than its files hold, a size the manifest has, so labels are asked for together
+  only while their files take 32 MiB. Past that they are read in the pod's one scan slot (503 and Retry-After where it is
+  taken), together up to 144 MiB, and one label at a time from a file larger still. A file counts as the bytes of the
+  columns read that have no fixed width, where those are fewer.
+- **What one label can still hold is its own cells, twice over**: nothing says how long a cell is before it is read. 16 labels
+  of a 40 MiB text each, among 2,000 small ones, took +1,484 MiB and now +304 MiB, 222 of which are the answer and what
+  Lance's own session keeps within its bound.
+- **It costs a label about a tenth of a millisecond**: an item of 5 or 50 labels is as fast as in one batch or faster, for it
+  asks the store less often, and one of 1,000 takes about 90 ms more on the 20 ms store and 150 ms more on the disk
+  (`docs/PERFORMANCE.md` § An item's published labels).
+
+The labels are found by a scan of the publish's keys, 16 files at once while all the keys take 64 MiB on disk, and past that as
+many as hold 64 MiB of them, each counted as the largest. That bounds what the scan fetches; what it decodes is a batch of
+keys, as in every filter's scan (§6.1).
 
 ## 7. One budgeted Arrow store in the page, with labels as a layer (WB-158)
 

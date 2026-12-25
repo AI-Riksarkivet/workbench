@@ -33,21 +33,6 @@ const REGION_SHAPES: ReadonlySet<string> = new Set([
 	'segment',
 ]);
 
-/** Colours a class without one of its own takes, by its place in the ontology: distinct hues that read on the page's
- *  light and dark grounds alike. */
-const PALETTE = [
-	'#e6550d',
-	'#3182bd',
-	'#31a354',
-	'#c51b8a',
-	'#8c6d31',
-	'#756bb1',
-	'#17becf',
-	'#d62728',
-	'#636363',
-	'#bcbd22',
-];
-
 /** The classes a region drawn with `shape` may take: those whose tools name it or name nothing, in the ontology's
  *  order, every tag-only and text-only class left out. */
 export function classesFor(classes: readonly ClassDef[], shape: string): ClassDef[] {
@@ -59,19 +44,6 @@ export function regionClasses(classes: readonly ClassDef[]): ClassDef[] {
 	return classes.filter(
 		(c) => c.tools.length === 0 || c.tools.some((tool) => REGION_SHAPES.has(tool)),
 	);
-}
-
-/** Each class's colour: the one the person chose for it (`label-look.svelte.ts`), else its own, else the palette's at its
- *  place among the classes. A label the ontology names no class for has a colour once one was chosen for it. */
-export function classColours(
-	classes: readonly Pick<ClassDef, 'name' | 'colour'>[],
-	chosen: ReadonlyMap<string, { readonly colour?: string }> = new Map(),
-): Map<string, string> {
-	const colours = new Map(
-		classes.map((c, i) => [c.name, c.colour ?? PALETTE[i % PALETTE.length] ?? '#636363']),
-	);
-	for (const [name, { colour }] of chosen) if (colour !== undefined) colours.set(name, colour);
-	return colours;
 }
 
 /** One row as the submit check reads it. */

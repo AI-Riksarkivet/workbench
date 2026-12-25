@@ -15,15 +15,9 @@
 	import { Textarea } from '@ui-kit/core/textarea';
 	import { cn } from '@ui-kit/core/utils';
 	import type { AnnotatorController } from '../controller.svelte.ts';
-	import {
-		movedEdge,
-		segmentText,
-		spanLanes,
-		spansOf,
-		type SpanMark,
-		type TextLine,
-	} from './spans.ts';
-	import { pointAt, pointLength, toPoints } from './codepoints.ts';
+	import { movedEdge, spansOf, type SpanMark, type TextLine } from '#lib/labels/spans.ts';
+	import MarkedText from '#lib/labels/MarkedText.svelte';
+	import { pointAt, pointLength, toPoints } from '#lib/labels/codepoints.ts';
 
 	let {
 		controller,
@@ -41,7 +35,6 @@
 		testid?: string;
 	} = $props();
 
-	const LANE = 5;
 	const editing = $derived(controller.editing);
 	const colour = (label: string): string =>
 		controller.classColour.get(label) ?? 'var(--muted-foreground)';
@@ -74,7 +67,7 @@
 			const where = span.comparePoint(node, at);
 			if (where < 0) return base;
 			if (where > 0) continue;
-			// The DOM counts UTF-16 units; a span counts code points (`./codepoints.ts`).
+			// The DOM counts UTF-16 units; a span counts code points (`#lib/labels/codepoints.ts`).
 			if (node instanceof Text && stretch.contains(node)) return base + toPoints(node.data, at);
 			return base + (at > 0 ? pointLength(stretch.textContent ?? '') : 0);
 		}
@@ -182,39 +175,6 @@
 		});
 	}
 
-	/** The underlines a stretch carries: its spans' and the compared version's, one lane each, the selected span tinted. */
-	function stretchStyle(
-		covering: readonly SpanMark[],
-		ghostCovering: readonly SpanMark[],
-		lanes: ReadonlyMap<number, number>,
-		ghostLanes: ReadonlyMap<number, number>,
-		laneCount: number,
-	): { image: string; size: string; position: string } {
-		const image: string[] = [];
-		const size: string[] = [];
-		const position: string[] = [];
-		for (const m of covering) {
-			const c = colour(m.label);
-			image.push(`linear-gradient(${c}, ${c})`);
-			size.push('100% 3px');
-			position.push(`0 calc(100% - ${(lanes.get(m.index) ?? 0) * LANE}px)`);
-			if (m.index === controller.selectedIndex) {
-				image.push(
-					`linear-gradient(color-mix(in oklab, ${c} 22%, transparent), color-mix(in oklab, ${c} 22%, transparent))`,
-				);
-				size.push('100% 100%');
-				position.push('0 0');
-			}
-		}
-		for (const m of ghostCovering) {
-			const c = colour(m.label);
-			image.push(`repeating-linear-gradient(90deg, ${c} 0 4px, transparent 4px 7px)`);
-			size.push('100% 2px');
-			position.push(`0 calc(100% - ${(laneCount + (ghostLanes.get(m.index) ?? 0)) * LANE}px)`);
-		}
-		return { image: image.join(', '), size: size.join(', '), position: position.join(', ') };
-	}
-
 	/** The line being corrected, and its text as typed so far. */
 	let fixing = $state<{ key: string; text: string } | null>(null);
 
@@ -252,14 +212,6 @@
 <div class="flex flex-col gap-1" data-testid={testid} bind:this={root}>
 	{#each lines as line, n (lineKey(line))}
 		{@const marks = marksOf(line)}
-		{@const lanes = spanLanes(marks)}
-		{@const laneCount = Math.max(1, ...[...lanes.values()].map((l) => l + 1))}
-		{@const ghostMarks = ghosts.get(line.text) ?? []}
-		{@const ghostLanes = spanLanes(ghostMarks)}
-		{@const depth =
-			laneCount + (ghostMarks.length > 0 ? Math.max(...[...ghostLanes.values()]) + 1 : 0)}
-		{@const ends = new Map(marks.map((m) => [m.end, marks.filter((x) => x.end === m.end)]))}
-		{@const handled = editing ? marks.filter((m) => m.index === controller.selectedIndex) : []}
 		<div
 			class={cn(
 				'group flex items-start gap-2 px-1',
@@ -314,57 +266,27 @@
 						</div>
 					</div>
 				{:else}
-					<p
-						class={cn(
-							'break-words whitespace-pre-wrap',
-							large ? 'text-base' : 'text-sm',
-							editing ? 'cursor-text' : '',
-						)}
-						style:line-height={`${(large ? 30 : 24) + depth * LANE}px`}
+					{#snippet edge(m: SpanMark, at: 'start' | 'end')}{@render handle(line, m, at)}{/snippet}
+					<MarkedText
+						text={line.text}
+						{marks}
+						ghosts={ghosts.get(line.text)}
+						{colour}
+						selected={controller.selectedIndex}
+						{large}
+						title={(covering, compared) =>
+							[
+								...covering.map((m) => m.label || 'no class'),
+								...compared.map((g) => `${g.label || 'no class'} (compared)`),
+							].join(' · ') || undefined}
+						edge={editing ? edge : undefined}
+						class={editing ? 'cursor-text' : ''}
 						data-line={n}
 						data-testid={`${testid}-line-${n}`}
 						onpointerdown={() => (selecting = false)}
 						onselectstart={() => (selecting = true)}
 						onpointerup={(e) => onpointerup(e, line)}
-					>{#each segmentText(line.text, marks) as seg (seg.start)}{@const ghostCovering = ghostMarks.filter(
-								(g) => g.start <= seg.start && g.end >= seg.end,
-							)}{@const style = stretchStyle(
-								seg.covering,
-								ghostCovering,
-								lanes,
-								ghostLanes,
-								laneCount,
-							)}{#each handled.filter((m) => m.start === seg.start) as m (m.index)}{@render handle(
-									line,
-									m,
-									'start',
-								)}{/each}<span
-								data-offset={seg.start}
-								class={cn(seg.covering.length > 0 && 'cursor-pointer')}
-								style:background-image={style.image || undefined}
-								style:background-size={style.size || undefined}
-								style:background-position={style.position || undefined}
-								style:background-repeat="no-repeat"
-								style:padding-bottom={seg.covering.length + ghostCovering.length > 0
-									? `${depth * LANE}px`
-									: undefined}
-								title={[
-									...seg.covering.map((m) => m.label || 'no class'),
-									...ghostCovering.map((g) => `${g.label || 'no class'} (compared)`),
-								].join(' · ') || undefined}
-								data-testid={seg.covering.length > 0 ? 'span-stretch' : undefined}>{seg.text}</span
-							>{#each handled.filter((m) => m.end === seg.end) as m (m.index)}{@render handle(
-									line,
-									m,
-									'end',
-								)}{/each}{#each ends.get(seg.end) ?? [] as m (m.index)}<span
-									class="ml-0.5 px-1 align-super text-xs select-none"
-									style:color={colour(m.label)}
-									style:outline={`1px solid ${colour(m.label)}`}
-									data-span-end={m.index}
-									data-testid="span-tag"
-									aria-hidden="true">{m.label || '?'}</span
-								>{/each}{/each}</p>
+					/>
 				{/if}
 			</div>
 			{#if editing && fixing?.key !== lineKey(line)}

@@ -48,7 +48,7 @@
 	import TemporalCanvas from './temporal/TemporalCanvas.svelte';
 	import TextCanvas from './text/TextCanvas.svelte';
 	import TextLane from './text/TextLane.svelte';
-	import { textLines } from './text/spans.ts';
+	import { textLines } from '#lib/labels/spans.ts';
 	import ComparePanel from './compare/ComparePanel.svelte';
 	import type { CanvasMedia } from './media.ts';
 	import Filmstrip from './Filmstrip.svelte';

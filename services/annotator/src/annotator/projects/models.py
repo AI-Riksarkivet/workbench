@@ -23,10 +23,10 @@ from uuid import uuid4
 from pydantic import AfterValidator, BaseModel, Field, model_validator
 
 from annotator.model_endpoint.protocol import NAME_PATTERN
-from annotator.projects.label_format import LabelFormatVersion
 from annotator.projects.ontology import LabelOntology
 from annotator.text import MAX_NAME, Text, UnitKeyText
 from workbench.media_time import TimeBase, Unit
+from workbench.published_labels import LabelFormatVersion
 
 
 def new_id() -> str:

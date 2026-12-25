@@ -106,7 +106,7 @@
 			// for the files it names rather than adding to them, so each one below repeats the Arrow and typegpu restrictions.
 			//   Explore:  #lib/explore, dock, atlas, graph, plain, topics, describe, schema, gallery, read-list, query; routes/datasets.
 			//   Annotate: #lib/canvas, #lib/projects; routes/projects.
-			//   Shared:   the rest of app/: #lib/api, media, gpu, shell, identity and the modules at #lib's top (nav.ts among
+			//   Shared:   the rest of app/: #lib/api, media, gpu, labels, shell, identity and the modules at #lib's top (nav.ts among
 			//             them), the other route files (the landing, the error page, sign-in), the app's files outside src/lib
 			//             and src/routes, and the e2e and perf suites.
 			//   Root:     the three route files that assemble the halves into the one app: the root layout (the sidebar's

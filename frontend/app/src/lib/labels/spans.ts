@@ -7,8 +7,8 @@
  * offsets, never the selected substring, since a word can repeat within a line. Offsets and lengths here are code
  * points (`./codepoints.ts`).
  */
-import type { AnnoRow } from '../annotation-rows.ts';
-import { laneOf } from '../temporal/regions.ts';
+import type { AnnoRow } from './annotation-rows.ts';
+import { laneOf } from './regions.ts';
 import { pointLength, pointSlice } from './codepoints.ts';
 
 /** One line of text a span can range into: a row's own text, or the item's text before any row holds it. */
@@ -80,10 +80,14 @@ export interface Segment {
 }
 
 /** The line cut at every span edge: consecutive stretches covering the whole text, each with the spans over it. */
-export function segmentText(text: string, spans: readonly SpanMark[]): Segment[] {
+export function segmentText(
+	text: string,
+	spans: readonly SpanMark[],
+	others: readonly SpanMark[] = [],
+): Segment[] {
 	const length = pointLength(text);
 	const cuts = new Set([0, length]);
-	for (const s of spans) {
+	for (const s of [...spans, ...others]) {
 		cuts.add(Math.max(0, Math.min(length, s.start)));
 		cuts.add(Math.max(0, Math.min(length, s.end)));
 	}

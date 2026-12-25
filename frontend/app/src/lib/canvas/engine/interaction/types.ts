@@ -5,7 +5,6 @@ import type { Frame, HandlePosition } from './geometry.js';
 
 export const HANDLE_SIZE_PX = 4;
 export const VERTEX_SIZE_PX = 3;
-export const HIT_THRESHOLD_PX = 8;
 export const SNAP_THRESHOLD_PX = 12;
 export const STROKE_COLOR = 0x3b82f6;
 export const HANDLE_FILL = 0xffffff;

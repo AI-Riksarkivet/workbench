@@ -11,23 +11,6 @@ export interface Rect {
 	h: number;
 }
 
-/** A box's corners where it is drawn, `[x0, y0, x1, y1, …]` clockwise from its top left: turned by `rotation` radians
- *  about its centre, as the shader turns it (`gpu/draw/shapes.vertex.wgsl`). */
-export function boxCorners({ x, y, w, h }: Rect, rotation: number): number[] {
-	const [cx, cy] = [x + w / 2, y + h / 2];
-	const [cos, sin] = [Math.cos(rotation), Math.sin(rotation)];
-	const sides = [
-		[-1, -1],
-		[1, -1],
-		[1, 1],
-		[-1, 1],
-	] as const;
-	return sides.flatMap(([across, down]) => {
-		const [dx, dy] = [(across * w) / 2, (down * h) / 2];
-		return [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos];
-	});
-}
-
 /** Compute rect from origin + cursor, applying Shift (square) and Ctrl (center) */
 export function computeRect(
 	ox: number,

@@ -10,7 +10,7 @@
 		type RowDiff,
 	} from '@workbench/labeling/history';
 	import { fetchVersions, fetchVersionSignatures } from '#lib/api/annotations.api.ts';
-	import { shortPrincipal } from '#lib/projects/people.ts';
+	import { shortPrincipal } from '#lib/identity/subject.ts';
 	import { formatDateTime } from '#lib/dates.ts';
 	import SidebarSection from './SidebarSection.svelte';
 	import type { AnnotatorController } from './controller.svelte.ts';

@@ -18,7 +18,7 @@
 	import { personName } from '#lib/projects/people.ts';
 	import type { AnnotatorController } from '../controller.svelte.ts';
 	import type { DiffEntry, DiffKind } from './compare.ts';
-	import { pointSlice } from '../text/codepoints.ts';
+	import { pointSlice } from '#lib/labels/codepoints.ts';
 
 	let {
 		controller,

@@ -17,7 +17,7 @@
 	import { EyeOff } from '@lucide/svelte';
 	import { shapeTypeLabel } from '@workbench/labeling/shape-types';
 	import { statusTone, statusWord } from './statusStyle.ts';
-	import { provenanceOf } from './annotation-rows.ts';
+	import { provenanceOf } from '#lib/labels/annotation-rows.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
 	import TrackControls from './temporal/TrackControls.svelte';
 	import { secondsOf, type TimeBase } from '#lib/media/time/time-base.ts';

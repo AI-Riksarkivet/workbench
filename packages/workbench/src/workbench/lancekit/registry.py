@@ -2146,8 +2146,7 @@ class DatasetRegistry:
             # Every held dataset's namespace is listed again after a while, so a table made, written or granted since is
             # seen: one ListTables per caller and dataset per interval, and a whole open only where it changed.
             self._recheck[key] = self._clock() + ABSENT_RECHECK_S
-            while len(self._handles) > 1 and sum(each.weight for each in self._handles.values()) > HELD_DATASETS_BYTES:
-                self._drop_handle(next(iter(self._handles)))
+            self._let_go_past_bound()
         logger.info("opened dataset %s (%d tables)", dataset_id, len(descriptor.tables))
         return handle
 
@@ -2179,6 +2178,51 @@ class DatasetRegistry:
         renewed._versions_checked = (self._clock(), LatestVersions(tables={name: info.at for name, info in renewed.descriptor.tables.items()}))
         opening.set_result(renewed)
         return renewed
+
+    def table(self, source: RaskSource | NamespaceSource | TablesSource, table_id: list[str], caller: LakehouseCaller, at: TableAt) -> lance.LanceDataset:
+        """One table by its own name at ``at``, for a read that is of no dataset (a publish's labels), opened as ``caller`` and
+        held for them as their datasets' tables are: an open is theirs alone, reused until shortly before its vend expires,
+        and asked in each request whether the source still gives the table that identity (:meth:`DatasetHandle._ask_at`). It
+        counts in the same bound and is let go of by the same rules.
+
+        Raises:
+            ForbiddenError: The source is the workbench's to decide and the caller is not one of its readers.
+            NotFoundError: The catalog holds no such table for this caller.
+            VersionGoneError: The table holds no such version any more.
+        """
+        require_admitted(source, caller)
+        *namespace, name = table_id
+        qualified = qualify(source, table_id)
+        # No name holds a control character (`workbench.source_names`), so this is no dataset's key.
+        key = (caller.subject, f"table\x00{qualified}")
+        with self._lock:
+            self._drop_unread(self._clock())
+            handle = self._handles.get(key)
+        if handle is None:
+            handle = DatasetHandle(
+                id=qualified,
+                source=source,
+                namespace=namespace,
+                descriptor=DatasetDescriptor(id=qualified, source=source.name, kind=source.kind, tables={}, declared=None),
+                client=self.client(source, caller),
+                session=self.session(source),
+                clock=self._clock,
+            )
+        with one_read():
+            ds = handle._at(name, at)
+        read_summary.opened(qualified, int(ds.version))
+        with self._lock:
+            # Held once it has opened: a name that opens nothing is held by nobody.
+            self._handles.setdefault(key, handle)
+            self._handles.move_to_end(key)
+            self._read_at[key] = self._clock()
+            self._let_go_past_bound()
+        return ds
+
+    def _let_go_past_bound(self) -> None:
+        """Let go of the handles longest unread until what is held is within its bound; under the registry's lock."""
+        while len(self._handles) > 1 and sum(each.weight for each in self._handles.values()) > HELD_DATASETS_BYTES:
+            self._drop_handle(next(iter(self._handles)))
 
     def held(self, dataset_id: str, caller: LakehouseCaller) -> DatasetHandle | None:
         """The caller's handle on ``dataset_id`` as it is held now, or ``None`` where it is not; asked as no read.

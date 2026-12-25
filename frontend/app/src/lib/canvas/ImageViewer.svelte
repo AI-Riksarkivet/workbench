@@ -8,14 +8,10 @@
 	import ImageStage, { type ImageStageContext } from '#lib/media/image/ImageStage.svelte';
 	import type { ImageView } from '#lib/media/image/ImageView.ts';
 	import { tableFromArrays } from 'apache-arrow';
-	import {
-		AnnotationLayer,
-		InteractionManager,
-		type NameChip,
-		type EngineContext,
-	} from './engine/index.ts';
-	import NameChips from './NameChips.svelte';
-	import { chipWidth } from './chip-width.ts';
+	import { InteractionManager, type EngineContext } from './engine/index.ts';
+	import { AnnotationLayer, type NameChip } from '#lib/labels/AnnotationLayer.ts';
+	import NameChips from '#lib/labels/NameChips.svelte';
+	import { chipWidth } from '#lib/labels/chip-width.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
 	import { labelLook, styleOf } from './label-look.svelte.ts';
 	import { nextTask } from '#lib/next-task.ts';

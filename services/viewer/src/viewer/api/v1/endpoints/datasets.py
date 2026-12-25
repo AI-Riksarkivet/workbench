@@ -42,6 +42,7 @@ from viewer.services.plain_rows import (
     read_page,
     read_row,
 )
+from viewer.services.published_labels import NO_LAKEHOUSE
 from viewer.services.row_filters import FiltersParam, RowFilter
 from viewer.services.schema import DatasetSchema, keys_and_references
 from viewer.services.schema import dataset_schema as schema_of
@@ -192,6 +193,8 @@ class DatasetFacts(BaseModel):
     problem: str | None = None
     unreadable: dict[str, str] = Field(default_factory=dict)
     read_only: str | None = None
+    #: Why no published labels can be shown on its items; ``None`` where they can be asked for (`viewer.services.published_labels`).
+    labels_off: str | None = None
     setup_limits: SetupLimits = Field(default_factory=SetupLimits)
     #: The moment the tables are read as of, where the read asked for one (``asof=``): every table is at the version it
     #: was at then. ``None`` for a dataset read as its caller's open holds it.
@@ -329,6 +332,7 @@ async def dataset_facts(
         problem=descriptor.problem,
         unreadable=descriptor.unreadable,
         read_only=descriptor.read_only,
+        labels_off=NO_LAKEHOUSE if state.settings.sources.lakehouse is None else None,
         as_of=moment,
         lacks=[] if moment is None or descriptor.declared is None else validate_descriptor(descriptor.declared, descriptor.tables),
     )

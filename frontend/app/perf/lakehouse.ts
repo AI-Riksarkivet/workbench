@@ -23,6 +23,8 @@ const CATALOG = named('CATALOG_URL');
 const STORE_PORT = Number(named('STORE_PORT'));
 const STORE_DELAY = Number(named('STORE_DELAY_MS'));
 const CATALOG_DELAY = Number(named('CATALOG_DELAY_MS'));
+/** Whether a call with no token is answered, for a reading of services with sign-in off (`scripts/label_readings.py`). */
+const OPEN = env.CATALOG_OPEN === '1';
 const HOST = '127.0.0.1';
 const KEY_LASTS_MS = 3_600_000;
 
@@ -171,7 +173,7 @@ Bun.serve({
 	async fetch(request) {
 		const url = new URL(request.url);
 		const door = url.pathname.replace(/^\/v1\/(namespace|table)\/[^/]+\//, '$1/');
-		const subject = subjectOf(request);
+		const subject = subjectOf(request) ?? (OPEN ? 'nobody' : null);
 		catalog.begin();
 		const asked = await request.arrayBuffer();
 		await Bun.sleep(CATALOG_DELAY);

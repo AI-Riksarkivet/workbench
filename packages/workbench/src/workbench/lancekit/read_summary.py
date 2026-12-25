@@ -407,21 +407,31 @@ def scan_as_held(source: lance.LanceDataset | lance.LanceFragment, **options: An
     return table
 
 
+def _each_sized(batches: Iterable[pa.RecordBatch]) -> Iterator[pa.RecordBatch]:
+    """Each of one scan's ``batches``, which share a schema, with its blobs as their sizes: whether there is any is asked of the
+    first alone."""
+    blobs = True
+    for batch in batches:
+        told = blobs_sized(batch) if blobs else batch
+        blobs = told is not batch
+        yield told
+
+
 def scan_batches(source: lance.LanceDataset, **options: Any) -> Iterator[pa.RecordBatch]:
     """:func:`scan` a batch at a time, for a caller that may stop before the end: a scan stopped so reports nothing
     (measured on pylance 15.0.0), and what it read is not known. Its span lasts as long as its caller takes the
     batches."""
     record = _current.get()
     if record is None and not signals.traced():
-        yield from map(blobs_sized, source.scanner(**options).to_batches())
+        yield from _each_sized(source.scanner(**options).to_batches())
         return
     stats: list[lance.lance.ScanStatistics] = []
     rows = 0
     span = signals.open_step("lance.scan", _said_of(source))
     try:
-        for batch in source.scanner(scan_stats_callback=stats.append, **options).to_batches():
+        for batch in _each_sized(source.scanner(scan_stats_callback=stats.append, **options).to_batches()):
             rows += batch.num_rows
-            yield blobs_sized(batch)
+            yield batch
     except Exception as exc:
         signals.failed(span, exc)
         raise

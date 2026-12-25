@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 // A dock panel's two named parts (`#lib/dock/PanelFrame.svelte`): its toolbar, the group "<panel> tools", and its footer,
 // "<panel> footer", whose first status is the count of what the panel shows. The toolbar's own groups are named for
@@ -106,4 +106,64 @@ export async function dockGroups(page: Page): Promise<string[][]> {
 			.sort((a, b) => a.box.x - b.box.x || a.box.y - b.box.y)
 			.map((group) => group.tabs),
 	);
+}
+
+/** Move the dock's split between its columns `split` and `split + 1` by the keyboard until `panel` is at most
+ *  `width` pixels wide: left to narrow a panel left of it, right for one on its right. */
+export async function narrow(
+	page: Page,
+	panel: string,
+	split: number,
+	key: 'ArrowLeft' | 'ArrowRight',
+	width: number,
+): Promise<void> {
+	await drag(
+		page,
+		panel,
+		split,
+		key,
+		(drawn) => drawn <= width,
+		`${panel} narrowed to ${width} px`,
+	);
+}
+
+/** The opposite of `narrow`: move the split until `panel` is at least `width` pixels wide. */
+export async function widen(
+	page: Page,
+	panel: string,
+	split: number,
+	key: 'ArrowLeft' | 'ArrowRight',
+	width: number,
+): Promise<void> {
+	await drag(page, panel, split, key, (drawn) => drawn >= width, `${panel} widened to ${width} px`);
+}
+
+async function drag(
+	page: Page,
+	panel: string,
+	split: number,
+	key: 'ArrowLeft' | 'ArrowRight',
+	reached: (drawn: number) => boolean,
+	message: string,
+): Promise<void> {
+	const region = page.getByRole('region', { name: panel, exact: true });
+	// The split between two columns stands upright, unlike one inside a column.
+	let handle: Locator | undefined;
+	for (const candidate of await page
+		.getByRole('separator', { name: `Resize pane ${split}` })
+		.all()) {
+		const box = (await candidate.boundingBox())!;
+		if (box.height > box.width) handle = candidate;
+	}
+	await handle!.focus();
+	await expect
+		.poll(
+			async () => {
+				const drawn = (await region.boundingBox())!.width;
+				if (!reached(drawn)) await page.keyboard.press(key);
+				return reached(drawn);
+			},
+			{ message, intervals: [50] },
+		)
+		.toBe(true);
 }

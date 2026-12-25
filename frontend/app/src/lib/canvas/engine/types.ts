@@ -1,4 +1,4 @@
-import type { AnnotationLayer } from './layer/AnnotationLayer.js';
+import type { AnnotationLayer } from '#lib/labels/AnnotationLayer.ts';
 import type { ImageView } from '#lib/media/image/ImageView.ts';
 import type { InteractionManager } from './interaction/InteractionManager.js';
 
@@ -8,8 +8,6 @@ export interface EngineContext {
 	shapes: AnnotationLayer;
 	interaction: InteractionManager;
 }
-
-export type { ViewportBounds } from '#lib/media/image/ImageView.ts';
 
 export type Tool =
 	| 'select'

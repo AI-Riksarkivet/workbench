@@ -125,6 +125,7 @@
 		ticker,
 		onseek,
 		onpointer,
+		onhover,
 		label = 'Time line',
 		overlay,
 		class: className,
@@ -177,6 +178,8 @@
 			hit: StripHit,
 			event: PointerEvent,
 		) => boolean | void;
+		/** What the pointer is over with no press held, and where on the strip; null once it leaves. */
+		onhover?: (hit: StripHit | null, at: { x: number; y: number }) => void;
 		label?: string;
 		/** Drawn over the strip, inside its box: the caller's DOM over the canvas (a region's handles, its class). `view`
 		 *  is the stretch as it is drawn. */
@@ -773,7 +776,10 @@
 	}
 	function onpointermove(e: PointerEvent): void {
 		hover = point(e);
-		if (!pressed) return;
+		if (!pressed) {
+			onhover?.(hitAt(hover.x, hover.y), hover);
+			return;
+		}
 		const h = hit(e);
 		if (seeking) onseek?.(Math.min(length, Math.max(0, h.t)));
 		else onpointer?.('move', h, e);
@@ -1069,7 +1075,10 @@
 		{onpointerdown}
 		{onpointermove}
 		{onpointerup}
-		onpointerleave={() => (hover = null)}
+		onpointerleave={() => {
+			hover = null;
+			onhover?.(null, { x: 0, y: 0 });
+		}}
 		onfocus={() => (focused = true)}
 		onblur={() => (focused = false)}
 		onpointercancel={onpointerup}

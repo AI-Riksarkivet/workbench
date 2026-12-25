@@ -52,7 +52,22 @@
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
 	import { failureText, mayPass, refusesRequest, statusOf } from '#lib/failure.ts';
+	import { page as shownPage } from '$app/state';
+	import FitItem from '#lib/dock/FitItem.svelte';
+	import { fitRow, useFit } from '#lib/dock/fit.svelte.ts';
+	import { slowTime } from '#lib/dock/panel-footer.ts';
 	import SlowLoad from '#lib/dock/SlowLoad.svelte';
+	import ItemText from '#lib/explore/components/ItemText.svelte';
+	import LabelFacts from '#lib/explore/components/LabelFacts.svelte';
+	import LabelList from '#lib/explore/components/LabelList.svelte';
+	import LabelsMenu from '#lib/explore/components/LabelsMenu.svelte';
+	import LabelsOverlay from '#lib/explore/components/LabelsOverlay.svelte';
+	import { labelAt } from '#lib/explore/drawn-labels.ts';
+	import { labelsShown } from '#lib/explore/labels.svelte.ts';
+	import { LabelsOnPicture, type PointedLabel } from '#lib/explore/labels-on-picture.svelte.ts';
+	import { labelRows, labelUnder, regionRowOf } from '#lib/explore/labels-on-strip.ts';
+	import PointerCard from '#lib/gpu/PointerCard.svelte';
+	import { namedRegions } from '#lib/labels/strip-lanes.ts';
 	import VersionGoneNote from '#lib/dock/VersionGoneNote.svelte';
 	import ImageStage, {
 		type ImageStageContext,
@@ -61,10 +76,15 @@
 	import MediaTransport from '#lib/media/time/MediaTransport.svelte';
 	import TimeStrip from '#lib/media/time/TimeStrip.svelte';
 	import { presentedFrames } from '#lib/media/time/ticker.ts';
-	import { partsLabel, type StripRow } from '#lib/media/time/strip.ts';
+	import { partsLabel, type StripHit, type StripRow } from '#lib/media/time/strip.ts';
 	import { speakerSpans } from '#lib/media/time/speakers.ts';
 	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
-	import { MICROSECONDS, nearestUnit, type TimeBase } from '#lib/media/time/time-base.ts';
+	import {
+		MICROSECONDS,
+		nearestUnit,
+		unitMiddle,
+		type TimeBase,
+	} from '#lib/media/time/time-base.ts';
 	import { wholeView } from '#lib/media/time/view.ts';
 	import { documentPeaks, documentSpectrogram, spectrogramTile } from '#lib/api/timeline.api.ts';
 	import TranscriptView, { type TranscriptLine } from '#lib/media/time/TranscriptView.svelte';
@@ -350,13 +370,63 @@
 					pick: i,
 				})),
 			});
+		out.push(...labelRows(shownLabels.drawn, shownLabels.colours, stripBase));
 		return out;
+	});
+
+	// ── the labels published from the dataset, those a reader turned on, on the item open (`labels.svelte.ts`) ──
+	/** Why this dataset has no published labels to show, as its facts say. */
+	const labelsOff = $derived(
+		shownPage.data.facts?.id === view.id ? (shownPage.data.facts.labels_off ?? null) : null,
+	);
+	/** A recording or a film is one time line, so its labels are its whole document's; a page's are its own. */
+	const shownLabels = labelsShown(() =>
+		shownRow === null || gone || labelsOff !== null
+			? null
+			: {
+					dataset: view.id,
+					key: view.keyFields.map((field) => String(shownRow[field] ?? '')),
+					document: plays,
+				},
+	);
+	const onPicture = new LabelsOnPicture();
+	$effect(() => onPicture.draw(undrawn ? [] : shownLabels.drawn, shownLabels.colours));
+	/** The label the list points at. */
+	let lit = $state.raw<PointedLabel | null>(null);
+	function light(label: PointedLabel | null): void {
+		lit = label;
+		onPicture.light(label);
+	}
+	/** Go to a label's moment: to the middle of a film's frame, which no rounding of the element's clock leaves. */
+	function seekLabel(seconds: number): void {
+		const base = shownLabels.drawn[0]?.base;
+		seek(mediaKind === 'video' && base ? unitMiddle(nearestUnit(seconds, base), base) : seconds);
+	}
+	/** What the pointer is on, on the strip. */
+	let stripHover = $state.raw<{ hit: StripHit; x: number; y: number } | null>(null);
+	const stripLabel = $derived.by(() => {
+		const under = labelUnder(shownLabels.drawn, stripHover?.hit ?? null);
+		return under ? labelAt(shownLabels.drawn, under) : null;
+	});
+	const regionNames = $derived(
+		shownLabels.drawn.map((drawn, i) => ({ drawn, rowOf: regionRowOf(drawn, i) })),
+	);
+	const fit = useFit();
+	/** The room a label's card beside the strip is given, in pixels. */
+	const CARD_ROOM = 240;
+	/** The dataset holds an item's words and no media of it: the Player shows them, the hit's, else (one opened from an
+	 *  address is its keys alone) its own row's among its document's. Null until they are read. */
+	const itemText = $derived.by(() => {
+		if (hit === null || mediaKind === 'image' || plays) return null;
+		return view.body(hit) || (docChunks[hitPart] ? view.body(docChunks[hitPart]) : null);
 	});
 
 	// ── a video's frames, drawn by the shared image stage from the hidden element ──
 	let videoStage: ImageStageContext | null = null;
 	function onVideoStage(stage: ImageStageContext): () => void {
 		videoStage = stage;
+		const labelsAway = onPicture.attach(stage);
+		onPicture.at(mediaEl?.currentTime ?? 0);
 		const el = mediaEl;
 		let alive = true;
 		if (el instanceof HTMLVideoElement && 'requestVideoFrameCallback' in el) {
@@ -364,6 +434,7 @@
 				if (!alive) return;
 				stage.meter?.request(Math.min(now, meta.presentationTime));
 				stage.image.showVideoFrame();
+				onPicture.presented(meta.mediaTime);
 				el.requestVideoFrameCallback(onframe);
 			};
 			el.requestVideoFrameCallback(onframe);
@@ -371,6 +442,7 @@
 		return () => {
 			alive = false;
 			videoStage = null;
+			labelsAway();
 		};
 	}
 
@@ -451,12 +523,15 @@
 	// ── fullscreen: the whole viewer, so the transport and the captions come along ──
 	let root = $state<HTMLDivElement | null>(null);
 	let isFullscreen = $state(false);
+	/** Whether the list of the item's labels stands open: folded as the viewer fills the screen. */
+	let labelsOpen = $state(false);
 	const toggleFullscreen = () => {
 		if (document.fullscreenElement) void document.exitFullscreen();
 		else void root?.requestFullscreen();
 	};
 	const onFullscreenChange = () => {
 		isFullscreen = root !== null && document.fullscreenElement === root;
+		if (isFullscreen) labelsOpen = false;
 	};
 	/** Whether the synced views are on screen: a recording's, unless a video fills the screen. */
 	const synced = $derived(
@@ -699,8 +774,10 @@
 		{onkeydown}
 	>
 		<!-- One line: the title, and where in it the reader is, so the picture keeps the height. -->
-		<header class="flex shrink-0 items-center gap-2 py-0.5 pr-1 pl-3">
-			<div class="flex min-w-0 flex-1 items-baseline gap-2">
+		<header class="flex shrink-0 items-center gap-2 py-0.5 pr-1 pl-3" {@attach fit && fitRow(fit)}>
+			<!-- Too narrow for all of it: the button's word goes, then the title is cut, then the place in the item goes, and
+			     the title is cut shorter still. No button leaves the panel. -->
+			<FitItem id="player-title" steps="truncate:3:72,truncate:5:24">
 				<h2
 					class="min-w-0 truncate text-sm leading-5 font-medium"
 					{title}
@@ -708,24 +785,31 @@
 				>
 					{title}
 				</h2>
-				{#if pagesFailure !== null}
+			</FitItem>
+			{#if pagesFailure !== null}
+				<FitItem id="player-pages-failure" steps="truncate:4:24">
 					<p
-						class="text-destructive shrink-0 text-xs leading-4"
+						class="text-destructive min-w-0 truncate text-xs leading-4"
 						role="alert"
 						title={failureText(pagesFailure)}
 					>
 						The pages could not be listed
 					</p>
-				{:else if position}
+				</FitItem>
+			{:else if position}
+				<FitItem id="player-position" steps="hide:4">
 					<p
-						class="text-muted-foreground shrink-0 text-xs leading-4 whitespace-nowrap tabular-nums"
+						class="text-muted-foreground text-xs leading-4 whitespace-nowrap tabular-nums"
 						data-testid="viewer-position"
 					>
 						{position}
 					</p>
-				{/if}
-				<SlowLoad ms={loadMs} />
-			</div>
+				</FitItem>
+			{/if}
+			{#if slowTime(loadMs) !== null}
+				<FitItem id="player-slow" steps="hide:2"><SlowLoad ms={loadMs} /></FitItem>
+			{/if}
+			<span class="-ml-2 flex-1"></span>
 			{#if pagesFailure !== null && !refusesRequest(statusOf(pagesFailure) ?? 0)}
 				<Button
 					variant="ghost"
@@ -758,6 +842,13 @@
 					</Button>
 				</nav>
 			{/if}
+			<FitItem id="player-labels" steps="icon:1">
+				<LabelsMenu
+					dataset={view.id}
+					off={labelsOff}
+					within={isFullscreen ? (root ?? undefined) : undefined}
+				/>
+			</FitItem>
 			{@render fullscreenButton()}
 		</header>
 
@@ -788,8 +879,16 @@
 								fitPadding={12}
 								refusalNote="Pages are drawn with WebGPU. The metadata and the search work without it."
 								bind:loading={undrawn}
+								onready={(stage) => onPicture.attach(stage)}
+								onviewport={(bounds) => onPicture.moved(bounds)}
 								onerror={onStageError}
-							/>
+							>
+								<LabelsOverlay
+									picture={onPicture}
+									drawn={shownLabels.drawn}
+									colours={shownLabels.colours}
+								/>
+							</ImageStage>
 						{/if}
 						{#if !frame?.url || undrawn}{@render waiting('page')}{/if}
 					{/if}
@@ -835,8 +934,15 @@
 									refusalNote="The video's frames are drawn with WebGPU. Its sound and transcript work without it."
 									bind:loading={undrawn}
 									onready={onVideoStage}
+									onviewport={(bounds) => onPicture.moved(bounds)}
 									onerror={onStageError}
-								/>
+								>
+									<LabelsOverlay
+										picture={onPicture}
+										drawn={shownLabels.drawn}
+										colours={shownLabels.colours}
+									/>
+								</ImageStage>
 							{/key}
 						{/if}
 						{#if undrawn && mediaError === null}{@render waiting('video')}{/if}
@@ -873,6 +979,14 @@
 						</div>
 					{/if}
 				{/if}
+			{:else if itemText || shownLabels.drawn.some((one) => one.document !== null)}
+				<ItemText
+					text={itemText}
+					{title}
+					drawn={shownLabels.drawn}
+					colours={shownLabels.colours}
+					{lit}
+				/>
 			{:else}
 				<!-- The dataset declares no media for its items (`itemsHaveMedia`): nothing to play, said once. -->
 				<Empty.Root size="sm" class="media flex-1">
@@ -880,8 +994,7 @@
 						<Empty.Media variant="icon"><FileText /></Empty.Media>
 						<Empty.Title>No media</Empty.Title>
 						<Empty.Description>
-							This dataset’s items are text, with no picture or sound to play. Row shows each of its
-							values.
+							This item has no picture, sound or text to show. Row shows each of its values.
 						</Empty.Description>
 					</Empty.Header>
 				</Empty.Root>
@@ -915,7 +1028,48 @@
 						ticker={mediaEl instanceof HTMLVideoElement ? presentedFrames(mediaEl) : undefined}
 						onseek={seek}
 						label={`Time line of the ${noun}`}
-					/>
+						onhover={shownLabels.on
+							? (hit, at) => (stripHover = hit ? { hit, ...at } : null)
+							: undefined}
+					>
+						{#snippet overlay({ view: v, width, top })}
+							{#each regionNames as { drawn, rowOf } (drawn.publish.table)}
+								{#each namedRegions(drawn.regions, v, width, (i) => drawn.rows[i]?.label ?? '') as named (named.index)}
+									<span
+										class="text-foreground pointer-events-none absolute truncate px-1 text-xs leading-5"
+										style:left={`${named.left}px`}
+										style:width={`${named.width}px`}
+										style:top={`${top(rowOf(named.index)) + 1}px`}
+										data-testid="region-label">{named.label}</span
+									>
+								{/each}
+							{/each}
+							{#if stripHover && stripLabel}
+								<!-- Over the film's frame, or over a recording's transcript: never over the strip itself. -->
+								{@const above = mediaKind === 'video'}
+								<div
+									class="pointer-events-none absolute left-0 z-20"
+									style:top={above ? `${-CARD_ROOM}px` : '100%'}
+									style:width={`${width}px`}
+								>
+									<PointerCard
+										x={stripHover.x}
+										y={above ? CARD_ROOM : 0}
+										within={{ width, height: CARD_ROOM }}
+										data-testid="label-card"
+									>
+										<div class="p-2.5">
+											<LabelFacts
+												drawn={stripLabel.drawn}
+												label={stripLabel.label}
+												colours={shownLabels.colours}
+											/>
+										</div>
+									</PointerCard>
+								</div>
+							{/if}
+						{/snippet}
+					</TimeStrip>
 					{#if waveCut}
 						<p class="text-muted-foreground px-1 pb-1 text-xs" data-testid="wave-cut">{waveCut}</p>
 					{/if}
@@ -1043,6 +1197,13 @@
 			{/if}
 		</div>
 
+		<LabelList
+			shown={shownLabels}
+			media={mediaKind === 'none' ? 'text' : mediaKind}
+			bind:open={labelsOpen}
+			onpoint={light}
+			onseek={seekLabel}
+		/>
 		{#if metaRows.length && !isFullscreen}
 			<Collapsible.Root bind:open={showMeta} class="meta shrink-0 text-xs">
 				<Collapsible.Trigger

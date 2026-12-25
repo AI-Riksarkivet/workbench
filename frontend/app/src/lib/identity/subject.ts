@@ -34,3 +34,9 @@ export function subjectDisplay(subject: string): SubjectDisplay {
 	if (OPAQUE_RE.test(subject)) return { label: shorten(subject), title: subject };
 	return { label: subject, title: subject };
 }
+
+/** The principal's subject, after its idp (`dex~ada` reads `ada`), cut when it is an opaque id. */
+export function shortPrincipal(principal: string): string {
+	const subject = principal.split('~').at(-1) ?? principal;
+	return subject.length > 16 ? `${subject.slice(0, 8)}…` : subject;
+}

@@ -74,6 +74,9 @@ export interface ShapeLook {
 	fillAlpha: number;
 	/** A brush mask's alpha where it covers. */
 	maskAlpha: number;
+	/** How the row under the pointer is drawn: in the highlight colour, as something to act on, or in its own, stronger,
+	 *  where it can only be read. */
+	pointed: 'highlight' | 'own';
 }
 
 /** A keypoint's radius in CSS pixels: drawn at it, and picked within it. */
@@ -88,6 +91,12 @@ const HEAD_HALF_PX = 6;
 /** A selected or hovered row's colour (blue 500), and a selected outline's width as a share of its own. */
 const HIGHLIGHT_RGB = [0x3b / 255, 0x82 / 255, 0xf6 / 255] as const;
 const SELECT_WIDTH = 1.5;
+/** An outline's casing: its width past the stroke each side, in CSS pixels, and its alpha. */
+const CASING_PX = 1;
+const CASING_ALPHA = 0.35;
+/** A shape pointed at in its own colour: its outline's width and its fill's alpha as shares of its own, and a mask's
+ *  alpha. */
+const POINTED = { width: 1.5, fill: 2.5, mask: 0.65 } as const;
 /** A dimmed row's alpha as a share of its own: the place a dragged shape left, faint beside the shape under the
  *  pointer. */
 const DIM_ALPHA = 0.35;
@@ -271,14 +280,15 @@ export class ShapeLayer implements StageLayer {
 	}
 
 	#writeLook(on: OnDevice): void {
-		const { strokePx, strokeAlpha, fillAlpha, maskAlpha } = this.#look;
+		const { strokePx, strokeAlpha, fillAlpha, maskAlpha, pointed } = this.#look;
+		const own = pointed === 'own';
 		on.look.write({
 			linkColour: d.vec4f(...LINK_RGB, LINK_ALPHA),
 			highlight: d.vec4f(...HIGHLIGHT_RGB, 1),
 			halo: d.vec4f(...PROPOSAL.halo),
 			strokePx,
 			strokeAlpha,
-			leastStrokeAlpha: DEFAULT_ALPHA.outline,
+			leastStrokeAlpha: own ? 1 : DEFAULT_ALPHA.outline,
 			fillAlpha,
 			linkPx: LINK_PX,
 			headLength: HEAD_LENGTH_PX,
@@ -290,9 +300,14 @@ export class ShapeLayer implements StageLayer {
 			haloPx: PROPOSAL.haloPx,
 			haloMinPx: PROPOSAL.haloMinDevicePx,
 			// Opaque at the outlines' default, by which it holds its contrast, and as much fainter than that as they are.
-			proposalAlpha: Math.min(1, strokeAlpha / DEFAULT_ALPHA.outline),
+			seenAlpha: Math.min(1, strokeAlpha / DEFAULT_ALPHA.outline),
 			maskAlpha,
-			leastMaskAlpha: DEFAULT_ALPHA.masks,
+			leastMaskAlpha: own ? POINTED.mask : DEFAULT_ALPHA.masks,
+			casingPx: CASING_PX,
+			casingAlpha: CASING_ALPHA,
+			pointedOwn: own ? 1 : 0,
+			pointedWidth: own ? POINTED.width : 1,
+			pointedFill: own ? POINTED.fill : 1,
 			selectWidth: SELECT_WIDTH,
 			dimAlpha: DIM_ALPHA,
 		});

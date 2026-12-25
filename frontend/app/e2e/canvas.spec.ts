@@ -13,6 +13,8 @@ import { png, type Rgb } from './png';
 import { versionAt } from './table-at';
 import {
 	INSIDE,
+	CASING,
+	referenceCasing,
 	referenceStrokes,
 	strokeLayers,
 	strokeMismatch,
@@ -2258,7 +2260,8 @@ test('a layer with no colour of its own shows a swatch of the colour its shapes 
 	]);
 	await fitted(page);
 	await stageAlone(page);
-	// At 8 CSS pixels a unit the outline is 1.5 pixels wide: its middle column is its own colour, at its alpha.
+	// At 8 CSS pixels a unit the outline is 2 pixels wide, each its own colour, at its alpha, between the greys of its
+	// casing.
 	const view = { zoom: 8, panX: -200, panY: -200 };
 	const at = await stageView(page, view);
 	await page.getByRole('button', { name: 'Colour of layer stamp' }).click();
@@ -2271,7 +2274,8 @@ test('a layer with no colour of its own shows a swatch of the colour its shapes 
 	// The outline's colour over white at its alpha (`AnnotationLayer`'s 0.8).
 	const drawnAt = async () => {
 		const row = await pixelsIn(page, { x: x - 3, y, width: 7, height: 1 });
-		return row.reduce((a, b) => (Math.min(...b) < Math.min(...a) ? b : a));
+		const colourful = (c: number[]): number => Math.max(...c) - Math.min(...c);
+		return row.reduce((a, b) => (colourful(b) > colourful(a) ? b : a));
 	};
 	await expect.poll(async () => 255 - Math.min(...(await drawnAt()))).toBeGreaterThan(60);
 	const drawn = await drawnAt();
@@ -2981,8 +2985,8 @@ test.describe('on a display of pixel ratio 2', () => {
 	});
 });
 
-/** The edges of what the page drew inside `clip` (CSS pixels, at a pixel ratio of 1) that `before` did not show, each
- *  to a fraction of a pixel: the first and last column and row that changed, less the share of it the edge left bare. */
+/** The edges of what the page drew inside `clip` (CSS pixels, at a pixel ratio of 1) that `before` did not show: the
+ *  first and last column and row that changed, each a whole pixel, as the suite draws them. */
 async function drawnEdges(
 	page: Page,
 	clip: { x: number; y: number; width: number; height: number },
@@ -3017,7 +3021,7 @@ async function drawnEdges(
 			const span = (line: number[]) => {
 				const first = line.findIndex((v) => v > full * 0.05);
 				const last = line.findLastIndex((v) => v > full * 0.05);
-				return [first + 1 - line[first]! / full, last + line[last]! / full] as const;
+				return [first, last + 1] as const;
 			};
 			const [left, right] = span(columns);
 			const [top, bottom] = span(rows);
@@ -3095,7 +3099,7 @@ test('a list row says its status once, in words a screen reader reads, carries n
 	await expect(rejected).toHaveAttribute('aria-pressed', 'false');
 });
 
-test('the pointer over a box and a click on it reach 5 pixels past what is drawn of it on every side, and no further', async ({
+test('the pointer over a box and a click on it reach 5 pixels past its outline on every side, and no further', async ({
 	page,
 	context,
 }) => {
@@ -3132,23 +3136,23 @@ test('the pointer over a box and a click on it reach 5 pixels past what is drawn
 	};
 	// A pixel inside the band and a pixel past it, on each side: an edge's place is read to within half a pixel of what
 	// the rasterizer drew (measured 2026-12-05 on the suite's software adapter: a stroke's edges 0.2 to 0.5 px off where
-	// their geometry puts them).
+	// their geometry puts them). What is drawn ends with the outline's casing, a pixel past the outline.
 	const points: Record<string, [number, number][]> = {
 		left: [
-			[drawn.left - 4, middle.y],
-			[drawn.left - 6, middle.y],
+			[drawn.left - 3, middle.y],
+			[drawn.left - 5, middle.y],
 		],
 		right: [
-			[drawn.right + 4, middle.y],
-			[drawn.right + 6, middle.y],
+			[drawn.right + 3, middle.y],
+			[drawn.right + 5, middle.y],
 		],
 		top: [
-			[middle.x, drawn.top - 4],
-			[middle.x, drawn.top - 6],
+			[middle.x, drawn.top - 3],
+			[middle.x, drawn.top - 5],
 		],
 		bottom: [
-			[middle.x, drawn.bottom + 4],
-			[middle.x, drawn.bottom + 6],
+			[middle.x, drawn.bottom + 3],
+			[middle.x, drawn.bottom + 5],
 		],
 	};
 	const found: Record<string, [string, boolean][]> = {};
@@ -5692,9 +5696,11 @@ async function stageAlone(page: Page): Promise<void> {
 
 /** An outline's alpha and width in CSS pixels, the app's defaults (`AnnotationLayer`'s `DEFAULT_STYLE`). */
 const STROKE_ALPHA = 0.8;
-const STROKE_PX = 1.5;
+const STROKE_PX = 2;
+/** How far an outline's casing reaches past it each side, in CSS pixels (`shape-layer.ts`). */
+const CASING_PX = 1;
 
-test('a translucent outline covers each pixel within half its stroke once and none past it, at zoom 0.2, 1 and 8, as the CPU draws it: zigzags joined at 15°, 45°, 90° and 170°, strips of segments half, one and two strokes long, a closed ring, a box’s square corners and a line’s round caps', async ({
+test('a translucent outline covers each pixel within half its stroke once and none past it, its casing the pixel past that each side, at zoom 0.2, 1 and 8, as the CPU draws it: zigzags joined at 15°, 45°, 90° and 170°, strips of segments half, one and two strokes long, a closed ring, a box’s square corners and a line’s round caps', async ({
 	page,
 	context,
 }) => {
@@ -5798,27 +5804,54 @@ test('a translucent outline covers each pixel within half its stroke once and no
 		};
 		const region = { ...clip, left: pageClip.x - at.x, top: pageClip.y - at.y };
 		const reference = referenceStrokes(outlines, STROKE_PX / 2, region);
+		const casing = referenceCasing(
+			referenceStrokes(outlines, STROKE_PX / 2 + CASING_PX, region),
+			reference,
+		);
 		await expect
 			.poll(
 				async () => {
 					const read = await pixelsIn(page, pageClip);
 					// One layer's colour: the middle of what the pixels the reference puts in a stroke read, channel by channel.
-					const inside = read.filter((_, i) => reference[i] === INSIDE);
-					const single = [0, 1, 2].map((c) => {
-						const values = inside.map((rgb) => rgb[c]!).sort((x, y) => x - y);
-						return values[values.length >> 1] ?? 255;
-					}) as unknown as Rgb;
-					const layers = strokeLayers(read, [255, 255, 255], single, STROKE_ALPHA);
-					const { missing, extra, twice } = strokeMismatch(reference, layers, clip.width);
+					const middleOf = (verdicts: Uint8Array): Rgb => {
+						const inside = read.filter((_, i) => verdicts[i] === INSIDE);
+						return [0, 1, 2].map((c) => {
+							const values = inside.map((rgb) => rgb[c]!).sort((x, y) => x - y);
+							return values[values.length >> 1] ?? 255;
+						}) as unknown as Rgb;
+					};
+					const layers = strokeLayers(
+						read,
+						[255, 255, 255],
+						middleOf(reference),
+						STROKE_ALPHA,
+						middleOf(casing),
+					);
+					const few = (found: ReturnType<typeof strokeMismatch>) =>
+						Object.fromEntries(Object.entries(found).map(([k, at]) => [k, at.slice(0, 5)]));
 					return {
-						missing: missing.slice(0, 5),
-						extra: extra.slice(0, 5),
-						twice: twice.slice(0, 5),
+						stroke: few(
+							strokeMismatch(
+								reference,
+								layers.map((n) => Math.max(n, 0)),
+								clip.width,
+							),
+						),
+						casing: few(
+							strokeMismatch(
+								casing,
+								layers.map((n) => (n === CASING ? 1 : 0)),
+								clip.width,
+							),
+						),
 					};
 				},
 				{ message: `at zoom ${zoom}` },
 			)
-			.toEqual({ missing: [], extra: [], twice: [] });
+			.toEqual({
+				stroke: { missing: [], extra: [], twice: [] },
+				casing: { missing: [], extra: [], twice: [] },
+			});
 	}
 });
 
@@ -7014,8 +7047,7 @@ test('a model’s proposal is drawn with a thinner, lighter outline than an acce
 		await ready(page);
 		await fitted(page);
 		await stageAlone(page);
-		// Each box's top edge 0.2 of a pixel below a pixel's top: 1.5 pixels of stroke cover two rows, a proposal's 1.2
-		// one.
+		// Each box's top edge 0.2 of a pixel below a pixel's top: 2 pixels of stroke cover two rows, a proposal's 1.2 one.
 		const view = { zoom: 2, panX: 10, panY: 10.2 - 20 * 2 };
 		const at = await stageView(page, view);
 		const top = Math.round(at.y) + 10;

@@ -61,10 +61,9 @@ import {
 	type PickShape,
 	type PickSource,
 } from '#lib/gpu/labels/shape-index.ts';
-import type { ViewportBounds } from '../types.js';
-import { boxCorners } from '../interaction/geometry.js';
-import { HIT_THRESHOLD_PX } from '../interaction/types.js';
-import { boxAt, keyframeShown, segmentsOf, type Box, type Track } from '../../temporal/tracks.ts';
+import type { ViewportBounds } from '#lib/media/image/ImageView.ts';
+import { boxCorners, HIT_THRESHOLD_PX } from './geometry.ts';
+import { boxAt, keyframeShown, segmentsOf, type Box, type Track } from './tracks.ts';
 
 /** The colour a shape is drawn in when neither its class nor its layer has one (purple), and what the Layers panel's
  *  square shows for it (`AnnotatorController.layers`): one colour, named once. */
@@ -80,6 +79,8 @@ export interface AnnotationStyle {
 	strokeWidth: number;
 	strokeAlpha: number;
 	maskAlpha: number;
+	/** How the shape under the pointer is told from the others (`ShapeLook.pointed`). */
+	pointed: ShapeLook['pointed'];
 	/** The shape types not drawn at all, nor found by a press. */
 	without: readonly string[];
 }
@@ -159,9 +160,10 @@ const READ_CODES: Readonly<Record<string, 'label' | 'group' | 'source'>> = {
 
 const DEFAULT_STYLE: AnnotationStyle = {
 	fillAlpha: DEFAULT_ALPHA.fill,
-	strokeWidth: 1.5,
+	strokeWidth: 2,
 	strokeAlpha: DEFAULT_ALPHA.outline,
 	maskAlpha: DEFAULT_ALPHA.masks,
+	pointed: 'highlight',
 	without: [],
 };
 
@@ -438,8 +440,8 @@ export class AnnotationLayer {
 	}
 
 	private look(): ShapeLook {
-		const { strokeWidth, strokeAlpha, fillAlpha, maskAlpha } = this.style;
-		return { strokePx: strokeWidth, strokeAlpha, fillAlpha, maskAlpha };
+		const { strokeWidth, strokeAlpha, fillAlpha, maskAlpha, pointed } = this.style;
+		return { strokePx: strokeWidth, strokeAlpha, fillAlpha, maskAlpha, pointed };
 	}
 
 	/** Draw the shapes as `style` says from the next frame on: one uniform written, no row read and nothing packed again,
@@ -529,7 +531,7 @@ export class AnnotationLayer {
 
 	/** The playhead moved to unit `unit`: the tracks are drawn there from the stretches the GPU holds, and the next frame
 	 *  writes the time alone; the shapes pinned to the frame left and the one reached write their 8 bytes of style, and a
-	 *  link with an end on a track is packed again. */
+	 *  link with an end on a track is packed again. Whoever moves it moves all of these: nothing waits for a `sync`. */
 	setTime(unit: number): void {
 		if (unit === this.time) return;
 		for (const at of [this.time, unit])
@@ -544,6 +546,7 @@ export class AnnotationLayer {
 					break;
 				}
 		}
+		this.sync();
 		this.stage.requestDraw();
 	}
 

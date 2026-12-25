@@ -7,7 +7,7 @@
 	import ClassPicker from '../ClassPicker.svelte';
 	import type { AnnotatorController } from '../controller.svelte.ts';
 	import TextLines from './TextLines.svelte';
-	import type { TextLine } from './spans.ts';
+	import type { TextLine } from '#lib/labels/spans.ts';
 
 	let { controller, lines }: { controller: AnnotatorController; lines: readonly TextLine[] } =
 		$props();

@@ -10,7 +10,7 @@ import { isInside } from './even-odd.ts';
  * exactly.
  */
 
-/** How far past what is drawn of a shape, in CSS pixels, a pick still finds it. */
+/** How far past what is drawn of a shape, its outline's casing apart, in CSS pixels, a pick still finds it. */
 export const PICK_TOLERANCE_PX = 5;
 
 /** How a shape is tested: a box by its box and a polygon by its outline, each holding what is inside it; a line and a

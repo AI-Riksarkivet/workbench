@@ -11,8 +11,8 @@
 	import { classesFor } from '../classes.ts';
 	import type { AnnotatorController } from '../controller.svelte.ts';
 	import TextLines from './TextLines.svelte';
-	import { spansOf, textLines, type SpanMark, type TextLine } from './spans.ts';
-	import { pointLength } from './codepoints.ts';
+	import { spansOf, textLines, type SpanMark, type TextLine } from '#lib/labels/spans.ts';
+	import { pointLength } from '#lib/labels/codepoints.ts';
 
 	let {
 		controller,

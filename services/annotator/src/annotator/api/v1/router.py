@@ -16,6 +16,7 @@ from annotator.api.v1.endpoints.me import router as me_router
 from annotator.api.v1.endpoints.members import router as members_router
 from annotator.api.v1.endpoints.project_events import router as project_events_router
 from annotator.api.v1.endpoints.projects import router as projects_router
+from annotator.api.v1.endpoints.published import router as published_router
 from annotator.api.v1.endpoints.sampling import project_router as sampling_project_router
 from annotator.api.v1.endpoints.sampling import router as sampling_router
 from annotator.api.v1.endpoints.tasks import router as tasks_router
@@ -37,6 +38,7 @@ for r in (
     members_router,
     tasks_router,
     views_router,
+    published_router,
     descriptors_router,
 ):
     router.include_router(r)

@@ -1131,6 +1131,23 @@ const SEEDED = new Map(
 		return [seededKey(path, new URLSearchParams(query)), answer] as const;
 	}),
 );
+/** What the viewer answers of the labels published from a dataset (`tests/labels_recording.py`): its publishes, and an
+ *  item's labels or a count, none recorded for an item the recording does not hold. */
+function publishedLabels(url: URL): Response | null {
+	const [, , , id = '', labels, door] = url.pathname.split('/');
+	if (labels !== 'labels') return null;
+	const list = `/api/datasets/${id}/labels`;
+	const listed = SEEDED.get(seededKey(list, new URLSearchParams()));
+	const { publishes } = (listed && 'json' in listed ? listed.json : { publishes: [] }) as {
+		publishes: unknown[];
+	};
+	if (door === undefined) return json({ publishes, said: [] });
+	const answer = SEEDED.get(seededKey(url.pathname, url.searchParams));
+	return answer && !('bytes' in answer)
+		? recordedAnswer(answer)
+		: json({ detail: `not recorded: ${url.pathname}${url.search}` }, 404);
+}
+
 /** The recording and the film the canvas specs label: their media, served by the signed link as the viewer serves
  *  it. The film is its recorded WebM; the recording a WAV of tones of its own six seconds (the recording records the
  *  waveform the viewer decodes, `/peaks`, not the recording's bytes). */
@@ -1722,6 +1739,26 @@ function chunkTable(
 	);
 }
 
+/** Each document's rows in order, as its parts are listed: a letter's or a map's pages, a memo's lines. */
+const PARTED: readonly {
+	id: string;
+	rows: readonly Record<string, unknown>[];
+	types: Record<string, DataType>;
+}[] = [
+	...DOCS.map((doc) => ({
+		id: doc.doc_id,
+		rows: CHUNKS.filter((c) => c.doc === doc)
+			.map((c) => chunkRow(c))
+			.map((r) => ({ ...r, chunk_id: BigInt(r.chunk_id) })),
+		types: CHUNK_TYPES,
+	})),
+	...[...Map.groupBy(MEMOS, (memo) => memo.memo_id)].map(([id, rows]) => ({
+		id,
+		rows,
+		types: { line: new Int32() },
+	})),
+];
+
 /** A chunk's row in full, as the viewer's row door answers it by its key: every column with its type, the ones no hit
  *  carries among them (a vector, and a transcriber nobody named), and its picture as its size. */
 function chunkInFull(dataset: string, chunk: Chunk, version: number): Uint8Array {
@@ -2199,6 +2236,11 @@ serving({
 				200,
 				{ 'cache-control': 'no-store' },
 			);
+		}
+		const published = req.method === 'GET' ? publishedLabels(url) : null;
+		if (published) {
+			ok(published.status);
+			return published;
 		}
 		const seeded =
 			req.method === 'GET' ? SEEDED.get(seededKey(url.pathname, url.searchParams)) : undefined;
@@ -2865,23 +2907,24 @@ serving({
 		// Found, then fetched: the manifest lists the document's rows in chunks, each fetched by its id alone.
 		const chunk = /^\/api\/doc-chunks\/([0-9a-f]{32})$/.exec(url.pathname)?.[1];
 		if ((chunk || url.pathname === '/api/doc-chunks') && req.method === 'GET') {
-			const doc = DOCS.find((d) =>
+			const parts = PARTED.find(({ id, rows }) =>
 				chunk
-					? spansOf(CHUNKS.filter((c) => c.doc === d).length).some(
-							(_, i) => chunkIdOf(d.doc_id, 'parts', i) === chunk,
-						)
-					: d.doc_id === url.searchParams.get('key'),
+					? spansOf(rows.length).some((_, i) => chunkIdOf(id, 'parts', i) === chunk)
+					: id === url.searchParams.get('key'),
 			);
-			if (!doc) {
+			if (!parts) {
 				ok(404);
 				return json({ detail: 'doc_id not found' }, 404);
 			}
-			const rows = CHUNKS.filter((c) => c.doc === doc).map((c) => chunkRow(c));
+			const { id, rows, types } = parts;
 			const spans = spansOf(rows.length);
-			const idOf = (_span: unknown, i: number) => chunkIdOf(doc.doc_id, 'parts', i);
+			const idOf = (_span: unknown, i: number) => chunkIdOf(id, 'parts', i);
 			const body = (span: { start: number; end: number }) =>
 				answerBytes(
-					chunkTable(rows.slice(span.start, span.end), { doc_id: doc.doc_id, binary: '[]' }),
+					tableOf(rows.slice(span.start, span.end), {
+						types,
+						metadata: { doc_id: id, binary: '[]' },
+					}),
 				);
 			if (chunk) {
 				const span = spanAsked(url, chunk, idOf, spans);
@@ -2908,7 +2951,7 @@ serving({
 						})),
 						{
 							types: { fragment: u32, start: u32, end: u32, rows: u32, bytes: u32 },
-							metadata: { doc_id: doc.doc_id },
+							metadata: { doc_id: id },
 						},
 					),
 				),
@@ -3381,6 +3424,11 @@ Bun.serve({
 				projects: projectRolesOf(who.sub),
 				projects_truncated: false,
 			});
+		}
+		// Which tables labels of a dataset were published to: here the lineage names them all.
+		if (url.pathname === '/published' && req.method === 'GET') {
+			ok(200);
+			return json({ tables: [], more: false });
 		}
 		// A write tells the live streams of the person's world what it changed (`announcing`).
 		return req.method === 'GET' ? serve() : announcing(who.sub, serve);

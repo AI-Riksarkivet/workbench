@@ -16,7 +16,8 @@ stock ``RestNamespace`` speaks), so every row is written and read by real pylanc
 - ``managed_versioning`` on a table's describe, as rask answers it (`catalog/api/v1/endpoints/tables.py` at `dfbcf625e`),
   so a stock client commits what it writes itself (an index, a ``write_dataset``) through ``version/create``, which the
   adapter serves;
-- the provenance of each version a write made, as its run and inputs named it (`GET /management/v1/table/{id}/provenance`);
+- the provenance of each version a write made, as its run and inputs named it (`GET /management/v1/table/{id}/provenance`),
+  and the tables written from one, as those inputs link them (``.../downstream``);
   a create that kept an existing table commits nothing and is recorded nowhere;
 - what the caller may do on a table (`POST /management/v1/table/{id}/access/my-permissions`), from the tables a test
   says the writer may not read.
@@ -54,6 +55,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import unquote
 
 import httpx
 import jwt
@@ -191,10 +193,17 @@ class StandInLakehouse:
         #: The status the commit log (``history``) answers instead of its rows, and the bearer each ask of it carried.
         self.log_refused: int | None = None
         self.log_bearers: list[str | None] = []
+        #: The status the lineage (``downstream``) answers instead of its tables, and the table each ask of it named.
+        self.lineage_refused: int | None = None
+        self.lineage_asked: list[str] = []
         #: The ``Authorization`` every catalog request carried, in order (none is checked).
         self.bearers: list[str | None] = []
         #: Tables (catalog ids) the caller may not read.
         self.unreadable: set[str] = set()
+        #: Tables (catalog ids) only these people may read, by the subject of the token they present.
+        self.read_by: dict[str, set[str]] = {}
+        #: Tables (catalog ids) held in another store: the location and storage options each is described with.
+        self.elsewhere: dict[str, tuple[str, dict[str, str]]] = {}
         #: How many of the next writes on each door (``table/create``, ``table/insert``) apply and have their answer lost.
         self.lose_answers: dict[str, int] = {}
         #: Refuse every write to a table once this many have applied.
@@ -271,6 +280,13 @@ class StandInLakehouse:
         except Exception:  # noqa: BLE001 - any failure to describe is "no namespace there"
             return False
         return True
+
+    def _hides(self, table_id: str, authorization: str | None) -> bool:
+        """Whether the caller may not read ``table_id``."""
+        if (readers := self.read_by.get(table_id)) is None:
+            return table_id in self.unreadable
+        token = (authorization or "").removeprefix("Bearer ")
+        return not token or str(jwt.decode(token, options={"verify_signature": False}).get("sub")) not in readers
 
     def _admits(self, authorization: str | None) -> JSONResponse | None:
         """``None`` when the caller is admitted; the catalog's 401 when a ServiceAccount issuer is given and the bearer is
@@ -356,10 +372,41 @@ class StandInLakehouse:
                 rows.append({name: value for name, value in row.items() if value is not None})
             return JSONResponse({"table": table_id, "versions": rows, **({"page_token": str(numbers[limit - 1])} if len(numbers) > limit else {})})
 
+        @app.get("/management/v1/table/{table_id}/downstream")
+        async def downstream(table_id: str, depth: int = 20) -> JSONResponse:
+            """The tables :attr:`provenance` says were written from ``table_id``, one link deep: one the caller may not read is
+            left out with its link, and ``complete`` is false for it, as rask answers (`docs/rask/catalog-openapi.json`)."""
+            lakehouse.lineage_asked.append(table_id)
+            if lakehouse.lineage_refused is not None:
+                return JSONResponse({"error": "the lineage is not answered", "code": 17}, status_code=lakehouse.lineage_refused)
+            written: dict[str, int] = {}
+            for (table, version), held in lakehouse.provenance.items():
+                if any("$".join(entry.table) == table_id for entry in held.inputs):
+                    written[table] = max(version, written.get(table, 0))
+            seen = {table: version for table, version in written.items() if table not in lakehouse.unreadable}
+            return JSONResponse(
+                {
+                    "table": table_id,
+                    "uuid": f"uuid-{table_id}",
+                    "direction": "downstream",
+                    "depth": depth,
+                    "tables": [
+                        {"uuid": f"uuid-{table}", "name": table, "standing": lakehouse._version(table) is not None, "depth": 1, "via_hidden": False}
+                        for table in seen
+                    ],
+                    "links": [
+                        {"input": f"uuid-{table_id}", "output": f"uuid-{table}", "first_declared_at": "2026-11-30T00:00:00Z", "commit": None} for table in seen
+                    ],
+                    "complete": len(seen) == len(written),
+                }
+            )
+
         @app.api_route("/v1/{kind}/{object_id}/{door}", methods=["GET", "POST"])
         async def door(kind: str, object_id: str, door: str, request: Request) -> Response:
             body = await request.body()
             lakehouse.bearers.append(request.headers.get("authorization"))
+            if (kind, door) == ("table", "describe") and lakehouse._hides(object_id, request.headers.get("authorization")):
+                return JSONResponse({"error": f"can_get_metadata required on table:{object_id}", "code": 15}, status_code=403)
             if queued := lakehouse.refused_next.get(f"{kind}/{door}"):
                 status, code = queued.pop(0)
                 return JSONResponse({"error": f"{kind}/{door} of {object_id} refused: not in place yet", "code": code}, status_code=status)
@@ -407,6 +454,9 @@ class StandInLakehouse:
             )
         if re.fullmatch(r"/v1/table/[^/]+/describe", request.url.path) and answer.status_code == 200:
             described = answer.json()
+            if (held := self.elsewhere.get(unquote(request.url.path.split("/")[3]))) is not None:
+                # Its versions are its store's own.
+                return JSONResponse({**described, "location": held[0], "storage_options": held[1]})
             properties = {**(described.get("properties") or {}), **_identity(described.get("location"))}
             return JSONResponse({**described, "properties": properties, "managed_versioning": True})
         return Response(answer.content, status_code=answer.status_code, media_type=answer.headers.get("content-type"))

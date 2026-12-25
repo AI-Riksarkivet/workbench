@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardPlace } from './pointer-card.ts';
+import { cardClear, cardPlace } from './pointer-card.ts';
 
 const canvas = { width: 640, height: 480 };
 const card = { width: 256, height: 120 };
@@ -9,6 +9,22 @@ describe('the card beside the pointer', () => {
 		expect(cardPlace({ x: 100, y: 200 }, card, canvas, null)).toEqual({ x: 118, y: 140 });
 		expect(cardPlace({ x: 500, y: 200 }, card, canvas, null)).toEqual({ x: 226, y: 140 });
 		expect(cardPlace({ x: 100, y: 5 }, card, canvas, null)).toEqual({ x: 118, y: 8 });
+	});
+
+	it('leaves the mark under the pointer to be seen: under it, over it where there is no room below, else beside it', () => {
+		const at = { x: 300, y: 200 };
+		const mark = { left: 250, top: 180, right: 350, bottom: 220 };
+		expect(cardClear(at, card, canvas, mark)).toEqual({ x: 172, y: 228 });
+		expect(cardClear(at, card, canvas, { ...mark, bottom: 400 })).toEqual({ x: 172, y: 52 });
+		const tall = { ...mark, top: 20, bottom: 460 };
+		expect(cardClear(at, card, canvas, tall)).toEqual({ x: 358, y: 140 });
+		expect(cardClear(at, card, canvas, { ...tall, left: 290, right: 600 })).toEqual({
+			x: 26,
+			y: 140,
+		});
+		// A mark as large as the canvas: beside the pointer.
+		const all = { left: 0, top: 0, right: 640, bottom: 480 };
+		expect(cardClear(at, card, canvas, all)).toEqual(cardPlace(at, card, canvas, null));
 	});
 
 	it('lies wholly beside the line under the pointer, wherever on the canvas that is and however the line runs', () => {

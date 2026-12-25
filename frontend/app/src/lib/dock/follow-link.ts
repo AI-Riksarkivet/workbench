@@ -12,6 +12,7 @@ import { explore } from '#lib/explore/explore.svelte.ts';
 import { thumbSource, type ThumbView } from '#lib/atlas/atlas-thumbs.ts';
 import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 import { graphExplorer } from '#lib/graph/graph-explorer.svelte.ts';
+import { labels } from '#lib/explore/labels.svelte.ts';
 import { graphGate } from '#lib/explore/pane-capabilities.ts';
 import { readDockLink, type DockLink } from './link.ts';
 import { counted } from './panel-footer.ts';
@@ -77,6 +78,7 @@ export function applyLink(view: LinkedView, link: DockLink): void {
 	const entity = graphExplorer.open(view.id, link.entity) ? link.entity : null;
 	crossFilter.setPictures(view.id, link.thumbs);
 	crossFilter.picturePlacement = link.placement;
+	labels.show(view.id, link.labels);
 	if (link.q || link.topic) {
 		const mode =
 			link.mode !== null && view.hasMode(link.mode as SearchMode) ? link.mode : undefined;

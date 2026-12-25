@@ -105,7 +105,8 @@
 		type TransportHost,
 		type VideoTransport,
 	} from '#lib/media/video/transport.svelte.ts';
-	import { AnnotationLayer, InteractionManager, type EngineContext } from '../engine/index.ts';
+	import { AnnotationLayer } from '#lib/labels/AnnotationLayer.ts';
+	import { InteractionManager, type EngineContext } from '../engine/index.ts';
 	import ClassPicker from '../ClassPicker.svelte';
 	import CornerCount from '../CornerCount.svelte';
 	import type { AnnotatorController } from '../controller.svelte.ts';
@@ -114,12 +115,18 @@
 		inOrder,
 		laneOf,
 		neighbour,
-		regionsIn,
 		snapTargets,
 		snapTo,
 		type Region,
-	} from './regions.ts';
-	import { boxAt, keyframeBeside, presence } from './tracks.ts';
+	} from '#lib/labels/regions.ts';
+	import {
+		keyframeTicks,
+		lifeOf,
+		namedRegions,
+		regionRows,
+		UNCLASSED,
+	} from '#lib/labels/strip-lanes.ts';
+	import { boxAt, keyframeBeside } from '#lib/labels/tracks.ts';
 	import { offersKey, TIME_KEYS } from './time-keys.ts';
 	import { controlTakes } from '#lib/shell/key-owner.ts';
 	import { pressed as isKey } from '#lib/shell/shortcuts.svelte.ts';
@@ -568,34 +575,15 @@
 		return regions.map((r) => (r.index === d.index ? { ...r, start: d.start, end: d.end } : r));
 	});
 	const lanes = $derived(laneOf(shown));
-	const laneCount = $derived(Math.max(1, ...[...lanes.values()].map((l) => l + 1)));
 	const labels = $derived(new Map(controller.rows.map((r) => [r.index, r.label])));
 	const labelOf = (index: number): string => labels.get(index) ?? '';
 
-	/** The least width a region's class is written on it: narrower, the strip's own block or the region alone says
-	 *  it is there, and the list at the side names it. */
-	const LABEL_PX = 12;
 	/** The regions as they are saved, in order of start: found again when a region changes, never for a view. */
 	const ordered = $derived(inOrder(regions));
-	/** The regions in `v` wide enough to carry their class, each where it is on a strip `width` pixels wide: found by a
-	 *  binary search over `ordered`, with the one being dragged where the drag has it. */
-	function labelled(
-		v: TimeView,
-		width: number,
-	): { index: number; label: string; left: number; width: number }[] {
-		const out: { index: number; label: string; left: number; width: number }[] = [];
+	/** The regions in `v` wide enough to carry their class, the one being dragged where the drag has it. */
+	function labelled(v: TimeView, width: number): ReturnType<typeof namedRegions> {
 		const d = drag && drag.mode !== 'keyframe' && drag.mode !== 'create' ? drag : null;
-		const inView = regionsIn(ordered, v.start, v.end).filter((r) => r.index !== d?.index);
-		if (d) inView.push({ index: d.index, start: d.start, end: d.end });
-		for (const r of inView) {
-			if (r.end <= v.start || r.start >= v.end) continue;
-			const left = Math.max(0, xOf(v, r.start, width));
-			const wide = xOf(v, Math.min(r.end, v.end), width) - left;
-			if (wide < LABEL_PX) continue;
-			const label = labelOf(r.index);
-			if (label) out.push({ index: r.index, label, left, width: wide });
-		}
-		return out;
+		return namedRegions(ordered, v, width, labelOf, d);
 	}
 
 	/** Picks the strip draws selected whatever row is selected (`StripSpan.pick`): the selected track's lifespan, and
@@ -613,23 +601,17 @@
 	function objectsLane(): StripRow {
 		const track = controller.selectedTrack;
 		if (track) {
-			const c = colour(controller.classColour.get(track.label) ?? '#64748b');
+			const c = colour(controller.classColour.get(track.label) ?? UNCLASSED);
 			return {
 				id: 'objects',
 				label: controller.trackName(track.group),
 				height: 22,
 				edges: true,
-				spans: presence(track, toUnit(duration)).map((p, i) => ({
-					key: `${track.group}:${i}`,
-					start: p.start,
-					end: p.end,
-					colour: c,
-					pick: PICK_PRESENCE,
-				})),
+				spans: lifeOf(track, toUnit(duration), c, PICK_PRESENCE),
 				markers: track.keyframes.map((k) => ({
 					key: k.id,
 					t: drag?.mode === 'keyframe' && drag.index === k.index ? atUnit(drag.at) : k.t,
-					colour: k.outside ? colour('#64748b') : c,
+					colour: k.outside ? colour(UNCLASSED) : c,
 					pick: k.index,
 				})),
 			};
@@ -639,15 +621,11 @@
 			label: controller.tracks.length > 0 ? 'Keyframes' : 'Objects',
 			height: 22,
 			spans: [],
-			markers: controller.tracks.flatMap((t) => {
-				const c = colour(controller.classColour.get(t.label) ?? '#64748b');
-				return t.keyframes.map((k) => ({
-					key: k.id,
-					t: k.t,
-					colour: k.outside ? colour('#64748b') : c,
-					tick: true,
-				}));
-			}),
+			markers: keyframeTicks(
+				controller.tracks,
+				(track) => colour(controller.classColour.get(track.label) ?? UNCLASSED),
+				colour(UNCLASSED),
+			),
 		};
 	}
 
@@ -677,59 +655,48 @@
 				})),
 			});
 		if (kind === 'video') out.push(objectsLane());
-		for (let lane = 0; lane < laneCount; lane += 1)
-			out.push({
-				id: `regions:${lane}`,
-				label: lane === 0 ? 'Regions' : '',
-				height: 24,
-				edges: true,
-				noun: ['region', 'regions'],
-				spans: shown
-					.filter((r) => lanes.get(r.index) === lane)
-					.map((r): StripSpan => {
-						const label = r.index >= 0 ? labelOf(r.index) : '';
-						return {
-							key: `region:${r.index}`,
-							start: atUnit(r.start),
-							end: atUnit(r.end),
-							colour: colour(controller.classColour.get(label) ?? '#64748b'),
-							label,
-							pick: r.index >= 0 ? r.index : undefined,
-							hollow: !label,
-						};
-					}),
-			});
+		out.push(
+			...regionRows(
+				shown,
+				{ id: 'regions', label: 'Regions', height: 24 },
+				(r) => {
+					const label = r.index >= 0 ? labelOf(r.index) : '';
+					return {
+						key: `region:${r.index}`,
+						start: atUnit(r.start),
+						end: atUnit(r.end),
+						colour: colour(controller.classColour.get(label) ?? UNCLASSED),
+						label,
+						pick: r.index >= 0 ? r.index : undefined,
+						hollow: !label,
+					};
+				},
+				lanes,
+			),
+		);
 		// The compared version's regions where they differ from the item's own: one only it has, or one placed or
 		// classed otherwise, on lanes of their own under the item's.
 		const compared = controller.compareDiff.filter(
 			(e) => e.kind !== 'same' && e.theirs?.time && e.theirs.shape === 'segment',
 		);
 		if (compared.length > 0) {
-			const spans = compared.map((e) => ({
+			const theirs = new Map(compared.map((e) => [e.theirs?.index ?? 0, e]));
+			const regionsOf = compared.map((e) => ({
 				index: e.theirs?.index ?? 0,
 				start: e.theirs?.time?.start ?? 0,
 				end: e.theirs?.time?.end ?? 0,
 			}));
-			const comparedLanes = laneOf(spans);
-			const count = Math.max(1, ...[...comparedLanes.values()].map((l) => l + 1));
-			for (let lane = 0; lane < count; lane += 1)
-				out.push({
-					id: `compared:${lane}`,
-					label: lane === 0 ? (controller.compare?.name ?? 'Compared') : '',
-					height: 20,
-					edges: true,
-					noun: ['region', 'regions'],
-					spans: compared
-						.filter((e) => comparedLanes.get(e.theirs?.index ?? 0) === lane)
-						.map((e) => ({
-							key: `compared:${e.theirs?.index}`,
-							start: atUnit(e.theirs?.time?.start ?? 0),
-							end: atUnit(e.theirs?.time?.end ?? 0),
-							colour: colour(e.kind === 'theirs' ? '#f59e0b' : '#db2777'),
-							label: e.theirs?.label ?? '',
-							hollow: true,
-						})),
-				});
+			const name = controller.compare?.name ?? 'Compared';
+			out.push(
+				...regionRows(regionsOf, { id: 'compared', label: name, height: 20 }, (r) => ({
+					key: `compared:${r.index}`,
+					start: atUnit(r.start),
+					end: atUnit(r.end),
+					colour: colour(theirs.get(r.index)?.kind === 'theirs' ? '#f59e0b' : '#db2777'),
+					label: theirs.get(r.index)?.theirs?.label ?? '',
+					hollow: true,
+				})),
+			);
 		}
 		return out;
 	});

@@ -53,12 +53,12 @@ export default defineConfig({
 		{
 			name: 'chromium',
 			testIgnore:
-				/(webgpu|graph|canvas|player|auth|setup|temporal|film|shell|unsupported)\.spec\.ts$/,
+				/(webgpu|graph|canvas|player|auth|setup|temporal|film|shell|published|unsupported)\.spec\.ts$/,
 			use: { launchOptions: { args: SOFTWARE_ADAPTER } },
 		},
 		{
 			name: 'webgpu',
-			testMatch: /(webgpu|graph|canvas|player|auth|setup|temporal|film|shell)\.spec\.ts$/,
+			testMatch: /(webgpu|graph|canvas|player|auth|setup|temporal|film|shell|published)\.spec\.ts$/,
 			// Every frame here is drawn on the CPU, page transitions included: measured 2026-11-16 at 8 workers on a
 			// loaded host, a 0.25 s view transition took 2.4 s to finish and the labeling canvas was ready 5-6 s
 			// after the page load, past the 5 s default. An assertion in this project waits up to 10 s.

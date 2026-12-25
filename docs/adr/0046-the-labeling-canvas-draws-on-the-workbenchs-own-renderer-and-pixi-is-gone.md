@@ -17,7 +17,7 @@ without wrapping its encoder.
 - **Every canvas is a surface on the app's one device** (`#lib/gpu/core`): the atlas, the graph, the time strip and the
   image stage. The image stage draws the picture and every layer over it in one render pass a frame
   (`#lib/media/image/picture.ts`); the shapes, masks, links, the tools' previews and a video's tracks are its layers,
-  built from the label table's Arrow columns (`#lib/gpu/labels`, `#lib/gpu/draw`, `#lib/canvas/engine/layer`).
+  built from the label table's Arrow columns (`#lib/gpu/labels`, `#lib/gpu/draw`, `#lib/labels`).
 - **The pointer is taken by a plain element over the stage**, not by a canvas.
 - **pixi is not a dependency**, and `pixi.js/unsafe-eval` is gone with it. The content security policy is unchanged: it
   never allowed run-time code, and nothing in the app needs it to.

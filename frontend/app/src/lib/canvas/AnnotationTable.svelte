@@ -10,7 +10,7 @@
 	import { StatusMark } from '@ui-kit/core/status-mark';
 	import { shapeTypeLabel } from '@workbench/labeling/shape-types';
 	import { statusTone, statusWord } from './statusStyle.ts';
-	import type { AnnoRow } from './annotation-rows.ts';
+	import type { AnnoRow } from '#lib/labels/annotation-rows.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
 
 	let { controller }: { controller: AnnotatorController } = $props();

@@ -1,5 +1,5 @@
 <script lang="ts">
-	// The name chips over the labeling canvas (`docs/design/renderer.md` §2.4): pooled DOM, at most 256, chosen by the
+	// The name chips over a picture's labels (`docs/design/renderer.md` §2.4): pooled DOM, at most 256, chosen by the
 	// layer of shapes (`AnnotationLayer.nameChips`), none over another or over the selected shapes and their handles.
 	// Each sits above the top left of its box in image units, placed by the view's zoom and pan through three custom
 	// properties of the box that holds them, so a pan or a zoom writes those three and no chip. A chip is a hit target
@@ -10,7 +10,7 @@
 	// ones the layer places it by (`CHIP_HEIGHT_PX`) and `chip-width.ts` measures it at (`CHIP_FONT_PX`), its most width
 	// `chip-width.ts`'s too; the chip of a selected row is drawn selected.
 	import { ChipButton } from '@ui-kit/core/chip';
-	import { CHIP_GAP_PX, CHIP_HEIGHT_PX, type NameChip } from './engine/index.ts';
+	import { CHIP_GAP_PX, CHIP_HEIGHT_PX, type NameChip } from './AnnotationLayer.ts';
 	import { CHIP_FONT_PX } from './chip-width.ts';
 
 	let {

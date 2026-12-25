@@ -30,6 +30,7 @@ import type { LayoutConfig } from 'horizon-layout';
 import type { ApiResult } from '#lib/api/client.ts';
 import type { SharedView, SharedViewsListing } from '#lib/api/views.api.ts';
 import { readPlacement } from '#lib/atlas/atlas-thumbs.ts';
+import { readPublishIds } from '#lib/explore/published-labels.ts';
 import { parseFilters } from '#lib/plain/filters.ts';
 import { parseSetups } from '#lib/plain/setup.ts';
 import { overfull, savedOf, withQuery, type SavedQuery } from '#lib/query/saved.ts';
@@ -101,6 +102,10 @@ function readView(view: StoredView): ViewRead {
 	const queries = savedOf(view.queries);
 	if (queries === null)
 		return { status: 'unreadable', detail: 'its queries are not ones this workbench can read' };
+	// A view saved before labels were shown on the items holds none.
+	const labels = readPublishIds(Array.isArray(view.labels) ? view.labels : []);
+	if (labels.problem !== null)
+		return { status: 'unreadable', detail: `of the labels it showed, ${labels.problem}` };
 	return {
 		status: 'ok',
 		queries,
@@ -115,6 +120,7 @@ function readView(view: StoredView): ViewRead {
 			// A view saved before the atlas had pictures holds none: it draws dots.
 			thumbs: view.thumbs === true,
 			placement: readPlacement(view.placement),
+			labels: labels.ids,
 		},
 	};
 }

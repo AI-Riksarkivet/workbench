@@ -2,7 +2,8 @@
  * How a panel's toolbar line and footer fit their width (the glossary's Panel): by measurement, never by a breakpoint.
  * Each item of a row declares what it gives up when the row is too narrow, in steps, each at a priority: `icon` (its
  * words go, its icon stays, the words its tooltip), `short` (a shorter wording), `more` (it moves into the panel's
- * More), `hide` (it goes), `truncate` (it may shrink, its text cut, down to a floor). The row takes the lowest priority
+ * More), `hide` (it goes), `truncate` (it may shrink, its text cut, down to a floor;
+ * one declared again later, down to a lower one). The row takes the lowest priority
  * step left, of any item, until what is left fits; an item takes its steps in order. What the row never gives up is
  * not an item, or an item whose last step is `truncate`. Pure, so the decision is a function of the widths alone: the
  * same widths and room give the same answer, and more room gives every step back (`fit.svelte.ts` measures the row).

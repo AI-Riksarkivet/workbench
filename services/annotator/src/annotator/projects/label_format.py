@@ -26,23 +26,13 @@ a base64 PNG `data:` URL: the draft's JSON, the wire table and the published tab
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final, Literal
+from typing import TYPE_CHECKING
+
+from workbench.published_labels import FORMAT_VERSION_KEY, LABEL_FORMAT_VERSION
 
 
 if TYPE_CHECKING:
     import pyarrow as pa
-
-
-#: The label format's version: the one a draft may name (`annotator.projects.models.Draft.format_version`).
-type LabelFormatVersion = Literal[4]
-
-#: The label format's version.
-LABEL_FORMAT_VERSION: Final[LabelFormatVersion] = 4
-
-#: The schema metadata key the published table, each export's table and the wire table carry the version under. On a
-#: Lance table it is fixed by the table's create: an append's schema metadata does not replace it, and compaction keeps
-#: it (measured on pylance 15.0.0, 2026-12-08).
-FORMAT_VERSION_KEY: Final = "annotation.format_version"
 
 
 def format_metadata() -> dict[str, str]:

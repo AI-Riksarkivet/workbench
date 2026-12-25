@@ -54,6 +54,8 @@ export interface ViewSnapshot {
 	/** Whether the atlas draws its points as their pictures, and where it draws them. */
 	thumbs: boolean;
 	placement: ThumbPlacement;
+	/** The ids of the publishes of labels shown on the items. */
+	labels: readonly string[];
 }
 
 /** One saved view. `id` is stable across renames; the sidebar addresses views by it. */
@@ -76,6 +78,8 @@ export interface StoredView {
 	readonly thumbs?: unknown;
 	/** Read with `readPlacement` when applied. */
 	readonly placement?: unknown;
+	/** Read with `readPublishIds` when applied. */
+	readonly labels?: unknown;
 	/** The queries saved in it, read with `savedOf`: beside what it holds of the screen, which is saved over without them. */
 	readonly queries?: unknown;
 	/** The view the dataset opens with. */

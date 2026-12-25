@@ -17,7 +17,8 @@
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import type { Table } from 'apache-arrow';
 import type { CommitShape, GeometryUpdate, EngineContext, Tool } from './engine/index.ts';
-import { DEFAULT_LAYER_COLOUR, buildBatchTable, type ValueLook } from './engine/index.ts';
+import { buildBatchTable } from './engine/index.ts';
+import { DEFAULT_LAYER_COLOUR, type ValueLook } from '#lib/labels/AnnotationLayer.ts';
 import { labelLook, onPicture, unseen, type ClassLook } from './label-look.svelte.ts';
 import type { LabelDelta, LabelOp, LabelOutcome, Selection } from '@workbench/labeling/types';
 import { canonicalShapeType, engineToolsFor } from '@workbench/labeling/shape-types';
@@ -26,7 +27,7 @@ import type { Zoomable } from '#lib/gpu/zoom.ts';
 import { rowSignature } from '@workbench/labeling/history';
 import { remapSpans } from './span-remap.ts';
 import { proposalFields } from './proposal-rows.ts';
-import { pointLength, pointSlice } from './text/codepoints.ts';
+import { pointLength, pointSlice } from '#lib/labels/codepoints.ts';
 import {
 	type InsertRow,
 	type SavePayload,
@@ -40,7 +41,13 @@ import { moveLayer, readLayer, saveAnnotations, type Layer } from '#lib/api/anno
 import { store, type Entry } from '@workbench/explorer-api/store';
 import { readText, textAt, type TextColumn } from '#lib/gpu/labels/columns.ts';
 import { rowsListed } from '#lib/rows-read.ts';
-import { type AnnoRow, effectiveField, projectRows, rawField, timeOf } from './annotation-rows.ts';
+import {
+	type AnnoRow,
+	effectiveField,
+	projectRows,
+	rawField,
+	timeOf,
+} from '#lib/labels/annotation-rows.ts';
 import type { RegionKeys } from './temporal/time-keys.ts';
 import { declaredBase, MICROSECONDS, secondsOf, type TimeBase } from '#lib/media/time/time-base.ts';
 import {
@@ -71,22 +78,23 @@ import { ontologyTools, type TaskDetail } from '#lib/api/projects.types.ts';
 import { sentence } from '#lib/projects/presentation.ts';
 import {
 	type ClassDef,
-	classColours,
 	classesFor,
 	classForKey,
 	matchClasses,
 	regionClasses,
 	submitBlockers,
 } from './classes.ts';
+import { classColours } from '#lib/labels/class-colours.ts';
 import {
 	boxAt,
 	keyframeBeside,
 	keyframeShown,
 	newTrackId,
+	pinnedRows,
+	trackRows,
 	tracksFrom,
 	type Track,
-	type TrackRow,
-} from './temporal/tracks.ts';
+} from '#lib/labels/tracks.ts';
 import { formatFrameClock } from '#lib/media/time/timeline.ts';
 import {
 	type CompareShape,
@@ -105,7 +113,7 @@ import {
 
 type TaskOntology = TaskDetail['ontology'];
 
-export type { AnnoRow } from './annotation-rows.ts';
+export type { AnnoRow } from '#lib/labels/annotation-rows.ts';
 
 export type Mode = 'view' | 'edit';
 
@@ -1831,7 +1839,7 @@ export class AnnotatorController implements Zoomable {
 	/** Map a committed engine shape → the queued insert row (backend NewAnnotation). */
 	private _buildInsert(shape: CommitShape): InsertRow {
 		// On a video a drawn box is the first keyframe of a new track at the playhead; any other shape is pinned to the
-		// one frame it was drawn on (`./temporal/tracks.ts`).
+		// one frame it was drawn on (`#lib/labels/tracks.ts`).
 		const pinned = this._moment(this.timeCursor, this.timeCursor);
 		const temporal = !this.trackMode
 			? {}
@@ -3600,7 +3608,7 @@ export class AnnotatorController implements Zoomable {
 	/** Where the playhead is, as a unit of the media's time base: a shape drawn on a video is pinned to its frame, and its
 	 *  tracks are drawn at it. */
 	timeCursor = $state(0);
-	/** On a video the rows sharing a `group` are one object's keyframes (`./temporal/tracks.ts`): the canvas draws each
+	/** On a video the rows sharing a `group` are one object's keyframes (`#lib/labels/tracks.ts`): the canvas draws each
 	 *  track's box at the playhead, interpolated between its keyframes. Off for a still, where every row sits at 0. */
 	trackMode = $state(false);
 
@@ -3619,28 +3627,23 @@ export class AnnotatorController implements Zoomable {
 	readonly tracks = $derived.by<Track[]>(() => {
 		if (!this.trackMode) return [];
 		const t = this.table;
-		const rows: TrackRow[] = [];
-		for (const r of this.rows) {
-			if (!r.group || r.tStart === null) continue;
-			const geo = this._geoEdits.get(r.index);
-			const num = (field: string): number | null => {
-				const v = t?.getChild(field)?.get(r.index);
-				return typeof v === 'number' ? v : null;
-			};
-			rows.push({
-				id: r.id,
-				index: r.index,
-				group: r.group,
-				tStart: r.tStart,
-				x: geo ? geo.x : num('x'),
-				y: geo ? geo.y : num('y'),
-				width: geo ? geo.w : num('width'),
-				height: geo ? geo.h : num('height'),
-				label: r.label,
-				shape: r.shape,
-			});
-		}
-		return tracksFrom(rows);
+		const cell = (field: string, index: number): number | null => {
+			const v = t?.getChild(field)?.get(index);
+			return typeof v === 'number' ? v : null;
+		};
+		return tracksFrom(
+			trackRows(this.rows, (index) => {
+				const geo = this._geoEdits.get(index);
+				return geo
+					? { x: geo.x, y: geo.y, width: geo.w, height: geo.h }
+					: {
+							x: cell('x', index),
+							y: cell('y', index),
+							width: cell('width', index),
+							height: cell('height', index),
+						};
+			}),
+		);
 	});
 
 	/** Each track's number, in the order the tracks appear (`tracksFrom`): with its class, the name it goes by in the
@@ -3843,18 +3846,7 @@ export class AnnotatorController implements Zoomable {
 	private _syncTracks(): void {
 		const labels = this.ctx?.shapes;
 		if (!labels) return;
-		const pinned = new Map<number, number>();
-		if (this.trackMode) {
-			const tracked = new Set(this.tracks.flatMap((tr) => tr.keyframes.map((k) => k.index)));
-			for (const r of this.rows)
-				if (
-					!tracked.has(r.index) &&
-					r.tStart !== null &&
-					r.shape !== 'segment' &&
-					r.shape !== 'tag'
-				)
-					pinned.set(r.index, r.tStart);
-		}
+		const pinned = this.trackMode ? pinnedRows(this.rows, this.tracks) : new Map<number, number>();
 		labels.setTracks(this.tracks, this.hiddenTracks, pinned);
 		this._followPlayhead();
 	}
@@ -3865,7 +3857,6 @@ export class AnnotatorController implements Zoomable {
 		const labels = this.ctx?.shapes;
 		if (!labels) return;
 		labels.setTime(this.timeCursor);
-		labels.sync();
 		const im = this.ctx?.interaction;
 		const selected = this.selectedIndex;
 		if (selected === null) return;

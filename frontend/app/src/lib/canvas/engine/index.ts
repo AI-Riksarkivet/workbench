@@ -1,16 +1,15 @@
 /**
  * The labeling canvas's engine — public API.
  *
- * Framework-agnostic annotation + rendering engine: the shapes and the tools' previews drawn by the workbench's own
- * renderer (`#lib/gpu`), the Apache Arrow data layer, interaction/tools/editors and geometry. Imports no Svelte and no
+ * Framework-agnostic annotation engine: the tools' previews drawn by the workbench's own renderer (`#lib/gpu`) over the
+ * shapes' layer both halves draw labels with (`#lib/labels/AnnotationLayer.ts`), the Apache Arrow data layer, interaction/tools/editors and geometry. Imports no Svelte and no
  * `$app`; the canvas's Svelte binding (`#lib/canvas`) is its one consumer.
  *
  * The picture under the shapes, its stage and its view (fit, zoom, pan) are the shared image viewer's
  * (`#lib/media/image`); this engine draws over that stage, as layers of its one pass.
  */
 
-// ── Rendering (the shapes' layer + context types) ──
-export * from './layer/AnnotationLayer.js';
+// ── The context types ──
 export * from './types.js';
 
 // ── Interaction layer ──

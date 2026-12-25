@@ -32,9 +32,13 @@
 	const parsed = $derived(parseSteps(steps));
 	const stage = $derived(Math.min(fit?.stage(id) ?? 0, parsed.length));
 	const drawn = $derived(flags(parsed, stage));
-	/** The least width a truncating item keeps: its declared floor, or its own width where that is less (`fitRow`). */
+	/** The least width a truncating item keeps: the floor of the last `truncate` it took, its first's until it took one,
+	 *  or its own width where that is less (`fitRow`). */
 	const floor = $derived.by(() => {
-		const declared = parsed.find((s) => s.kind === 'truncate')?.floor;
+		const declared = (
+			parsed.slice(0, stage).findLast((s) => s.kind === 'truncate') ??
+			parsed.find((s) => s.kind === 'truncate')
+		)?.floor;
 		return declared === undefined ? null : Math.min(declared, fit?.floor(id) ?? declared);
 	});
 

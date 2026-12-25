@@ -61,6 +61,7 @@ route:
     - /views
     # the descriptor a person who may write a dataset's tables sets, and clears
     - /descriptors
+    - /published
   # The Gateway the routes attach to. Required while `enabled`.
   parentRefs: []
   # The hosts the routes answer for; empty answers every host the Gateway serves. A route naming a host wins over one

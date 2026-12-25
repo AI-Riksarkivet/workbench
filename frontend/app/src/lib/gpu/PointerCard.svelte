@@ -4,13 +4,14 @@
 	import type { Snippet } from 'svelte';
 	import type { HTMLAttributes } from 'svelte/elements';
 	import { observeSize } from '#lib/element-size.ts';
-	import { cardPlace } from './pointer-card.ts';
+	import { cardClear, cardPlace, type MarkBox } from './pointer-card.ts';
 
 	let {
 		x,
 		y,
 		within,
 		along = null,
+		mark = null,
 		children,
 		...rest
 	}: {
@@ -21,12 +22,18 @@
 		within: { width: number; height: number };
 		/** The way the line under the pointer runs, which the card then stands beside. */
 		along?: readonly [x: number, y: number] | null;
+		/** The box of the mark under the pointer, which the card then leaves to be seen. */
+		mark?: MarkBox | null;
 		children: Snippet;
 	} & HTMLAttributes<HTMLDivElement> = $props();
 
 	const WIDTH = 256;
 	let height = $state(0);
-	const place = $derived(cardPlace({ x, y }, { width: WIDTH, height }, within, along));
+	const place = $derived(
+		mark === null
+			? cardPlace({ x, y }, { width: WIDTH, height }, within, along)
+			: cardClear({ x, y }, { width: WIDTH, height }, within, mark),
+	);
 </script>
 
 <div

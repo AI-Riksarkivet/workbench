@@ -40,16 +40,12 @@ from annotator.item_time import in_item_base
 from annotator.projects.label_format import class_type, format_metadata, mask_type
 from annotator.projects.models import MODEL_SOURCE, AnnotationProject, Draft, Link, Shape, Task, TaskState, labels_of
 from workbench.arrow_ipc import encode_arrow_stream
+from workbench.published_labels import ACCEPTED_COUNT_KEY, NO_SHAPE, PROJECT_ID_KEY, PUBLISH_ID_KEY, ROW_COUNT_KEY, TASK_COUNT_KEY
 from workbench.source_names import SOURCE_SEPARATOR
 
 
 #: The only state that contributes SHAPES. Every other terminal state contributes a sentinel row.
 _SHAPES_FROM: Final[frozenset[TaskState]] = frozenset({TaskState.ACCEPTED})
-
-#: The sentinel `shape_type` for a task that produced no shapes (§7.1). A real value in the column's
-#: domain, not a null — a consumer filters `shape_type != 'none'` for shapes and reads `task_outcome`
-#: for coverage, and neither query has to reason about nullability.
-NO_SHAPE: Final[str] = "none"
 
 #: What `accepted_kind` says: a label a person stands behind, or a model's proposal accepted with no person by the
 #: project's automatic acceptance (ADR 0031, `Shape.auto_accepted`; `docs/PUBLISHED-LABELS.md`).
@@ -520,12 +516,12 @@ def table_metadata(project: AnnotationProject, plan: PublishPlan, *, batches: in
     ``annotation.format_version`` is the label format's version (`annotator.projects.label_format`), which the table's
     create fixes for every later version of it."""
     return {
-        "annotation.project_id": project.project_id,
-        "annotation.publish_id": plan.publish_id,
-        "annotation.task_count": str(len(plan.attributions)),
-        "annotation.accepted_count": str(plan.accepted_count),
+        PROJECT_ID_KEY: project.project_id,
+        PUBLISH_ID_KEY: plan.publish_id,
+        TASK_COUNT_KEY: str(len(plan.attributions)),
+        ACCEPTED_COUNT_KEY: str(plan.accepted_count),
         "annotation.skipped_count": str(plan.skipped_count),
-        "annotation.row_count": str(len(plan.rows)),
+        ROW_COUNT_KEY: str(len(plan.rows)),
         "annotation.batch_count": str(batches),
         "annotation.review_required": str(project.review_required).lower(),
         "annotation.label_classes": ",".join(sorted(c.name for c in project.ontology.classes)),

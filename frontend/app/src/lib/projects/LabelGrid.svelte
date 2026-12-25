@@ -49,7 +49,8 @@
 	import { linkWith } from '#lib/project.ts';
 	import { taskCanvasHref } from '#lib/canvas/task-stream.ts';
 	import TaskGuide from '#lib/canvas/TaskGuide.svelte';
-	import { classColours, SETTLES_PROPOSALS, unsettledProposals } from '#lib/canvas/classes.ts';
+	import { classColours } from '#lib/labels/class-colours.ts';
+	import { SETTLES_PROPOSALS, unsettledProposals } from '#lib/canvas/classes.ts';
 	import { labelLook } from '#lib/canvas/label-look.svelte.ts';
 	import { keyIsTaken } from '#lib/shell/key-owner.ts';
 	import { proposalsOf } from '#lib/canvas/proposal-rows.ts';

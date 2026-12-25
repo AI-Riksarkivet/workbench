@@ -26,6 +26,10 @@
  * selected outline opaque and wider: hovering and selecting write the row's 8 bytes of style and nothing else. A dimmed
  * row (the place a dragged shape left) is drawn by each at a share of its alpha.
  *
+ * A layer whose shapes can only be read (`ShapeLook.pointed`) draws the one under the pointer in its own colour, wider and
+ * more filled, instead of the highlight's. Every outline is edged each side by a thin casing, dark under a light colour and
+ * light under a dark one (`shapes-casing.wgsl`), in the outline's own quad, so it reads on a page of its own colour.
+ *
  * How strongly each part is drawn (the outlines, the fills, the masks) is the look's uniform, 0 for a part switched off,
  * and a layer's own opacity the alpha byte of its rows' colour, which each of the three takes its share by. Neither
  * makes what a person works on invisible: a selected outline stays opaque, and a hovered outline and a selected or
@@ -93,8 +97,16 @@ export const ShapeStyle = d.struct({
 	proposalLight: d.f32,
 	haloPx: d.f32,
 	haloMinPx: d.f32,
-	/** A proposal's outline's alpha, and its halo's share of its own. */
-	proposalAlpha: d.f32,
+	/** An outline's alpha as a share of the default's: a proposal's own alpha, and its halo's and a casing's share. */
+	seenAlpha: d.f32,
+	/** The casing either side of any other outline (`shapes-casing.wgsl`): its width in CSS pixels, and its alpha. */
+	casingPx: d.f32,
+	casingAlpha: d.f32,
+	/** How the row under the pointer is drawn: 1 in its own colour, 0 in the highlight's; and its outline's width and its
+	 *  fill's alpha, each as a share of its own. */
+	pointedOwn: d.u32,
+	pointedWidth: d.f32,
+	pointedFill: d.f32,
 	/** A brush mask's alpha where it covers, and the least a selected or hovered row's is drawn at. */
 	maskAlpha: d.f32,
 	leastMaskAlpha: d.f32,
@@ -179,6 +191,7 @@ export const program: Program<ShapePipelines> = {
 			[d.vec2u],
 			d.vec4f,
 		)(wgsl('gpu/draw/shapes-row')).$uses(bound(shapesLayout));
+		const casing = wgslFn([d.vec3f], d.vec3f)(wgsl('gpu/draw/shapes-casing'));
 		const offset = wgslFn([d.vec2u, d.vec2u, d.f32], d.f32)(wgsl('gpu/core/time-offset'));
 		const flat = {
 			kind: d.interpolate('flat', d.u32),
@@ -188,12 +201,15 @@ export const program: Program<ShapePipelines> = {
 			axis: d.interpolate('flat', d.vec2f),
 			extent: d.interpolate('flat', d.vec2f),
 			colour: d.interpolate('flat', d.vec4f),
-			line: d.interpolate('flat', d.vec4f),
+			line: d.interpolate('flat', d.vec3f),
+			edged: d.interpolate('flat', d.vec4f),
 		};
 		const vertex = vertexFn({
 			in: { vi: d.builtin.vertexIndex },
 			out: { position: d.builtin.position, ...flat },
-		})(wgsl('gpu/draw/shapes.vertex')).$uses(bound(shapesLayout, { toDevice, rowColour, offset }));
+		})(wgsl('gpu/draw/shapes.vertex')).$uses(
+			bound(shapesLayout, { toDevice, rowColour, casing, offset }),
+		);
 		const fragment = fragmentFn({ in: { position: d.builtin.position, ...flat }, out: d.vec4f })(
 			wgsl('gpu/draw/shapes.fragment'),
 		).$uses(bound(shapesLayout, { coverage, ownDistance, headDistance }));

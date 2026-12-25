@@ -20,6 +20,13 @@ export const OUTSIDE = 0;
 export const INSIDE = 1;
 export const EDGE = 2;
 
+/** The verdicts of what edges the strokes: `outer`, the strokes' reference as wide as their casing reaches, less
+ *  `strokes`, the strokes' own. */
+export const referenceCasing = (outer: Uint8Array, strokes: Uint8Array): Uint8Array =>
+	outer.map((v, i) =>
+		v === EDGE || strokes[i] === EDGE ? EDGE : strokes[i] === INSIDE ? OUTSIDE : v,
+	);
+
 /** How near a stroke's edge, in pixels, a pixel centre may lie and be counted either way: the GPU computes in 32-bit
  *  floats through a view transform, so a centre exactly on the edge may land on either side of it. */
 const EDGE_SLACK = 0.02;
@@ -84,19 +91,24 @@ export function referenceStrokes(
 	return out;
 }
 
+/** A pixel of what edges a stroke (`strokeLayers`). */
+export const CASING = -1;
+
 /** An RGB colour, each channel 0 to 255. */
 export type Rgb = readonly [number, number, number];
 
 /**
  * How many layers of a translucent stroke of alpha `alpha` each pixel of `read` shows over `background`: 0, 1, or 2 for
  * two or more, whichever colour it is nearest. `single` is one layer's colour over the background, as read, from which
- * two layers' colour is made. A fill of a few percent under a stroke stays nearest its layer count.
+ * two layers' colour is made. A fill of a few percent under a stroke stays nearest its layer count. `casing` is what
+ * edges the stroke over the background, as read: a pixel nearest to it is `CASING`.
  */
 export function strokeLayers(
 	read: readonly Rgb[],
 	background: Rgb,
 	single: Rgb,
 	alpha: number,
+	casing?: Rgb,
 ): number[] {
 	const stroke = single.map((v, k) => (v - (1 - alpha) * background[k]!) / alpha);
 	const twice = single.map((v, k) => alpha * stroke[k]! + (1 - alpha) * v);
@@ -104,6 +116,7 @@ export function strokeLayers(
 		rgb.reduce((sum, v, k) => sum + Math.abs(v - to[k]!), 0);
 	return read.map((rgb) => {
 		const d = [away(rgb, background), away(rgb, single), away(rgb, twice)];
+		if (casing !== undefined && away(rgb, casing) < Math.min(...d)) return CASING;
 		return d.indexOf(Math.min(...d));
 	});
 }

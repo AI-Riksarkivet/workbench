@@ -41,6 +41,7 @@ const snap = (layout: LayoutConfig): ViewSnapshot => ({
 	filters: [],
 	thumbs: false,
 	placement: 'grid',
+	labels: [],
 });
 
 describe('the workbench store', () => {

@@ -11,7 +11,7 @@
 	let at = toDevice(record.p0);
 	let clip = vec4f(at.x / view.resolution.x * 2.0 - 1.0, 1.0 - at.y / view.resolution.y * 2.0, 0.0, 1.0);
 	let own = rowColour(style);
-	// Dimmed: the place a dragged shape left.
-	let alpha = own.a * select(sh.fillAlpha, sh.fillAlpha * sh.dimAlpha, (flags & 16u) != 0u);
+	// Dimmed: the place a dragged shape left. Under the pointer: as much more filled as the layer says.
+	let alpha = own.a * sh.fillAlpha * select(1.0, sh.dimAlpha, (flags & 16u) != 0u) * select(1.0, sh.pointedFill, (flags & 4u) != 0u);
 	return Out(clip, vec4f(own.rgb * alpha, alpha));
 }

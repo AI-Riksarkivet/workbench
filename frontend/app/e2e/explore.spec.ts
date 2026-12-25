@@ -210,16 +210,10 @@ test('a page turned in the Player is the row Row shows, its footer saying so', a
 	await expect(shown(page, 'Row')).toHaveText('Page 1 of 1 in Player · chunks, row id 3');
 });
 
-test('a dataset whose items have no media opens the inspector on Row, its Player saying there is no media, and Row on the selected row says so', async ({
-	consoleGuard,
+test('a dataset whose items are texts opens the inspector on Row, its Player showing the text, and Row on the selected row says so', async ({
 	page,
 	context,
 }) => {
-	consoleGuard.allowRefusal(
-		404,
-		/\/api\/viewer\/api\/doc-chunks\?key=memo/,
-		'the stand-in lists no memo’s lines as a document’s parts, which the Player asks for',
-	);
 	await signIn(context, person('Ada'));
 	await page.goto('/datasets/lake~acme%24memos');
 	await page
@@ -234,9 +228,8 @@ test('a dataset whose items have no media opens the inspector on Row, its Player
 	await expect(shown(page, 'Row')).toHaveText('memos, row id 1');
 	await page.getByRole('tab', { name: /^Player/ }).click();
 	const player = page.getByRole('region', { name: 'Player' });
-	await expect(player.getByText('No media', { exact: true })).toBeVisible();
-	await expect(player).toContainText(
-		'This dataset’s items are text, with no picture or sound to play.',
+	await expect(player.getByRole('region', { name: 'Text of Memo 1' })).toHaveText(
+		'Line 2: the harbour master writes of salt and grain.',
 	);
 });
 

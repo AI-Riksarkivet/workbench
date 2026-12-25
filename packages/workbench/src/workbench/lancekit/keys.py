@@ -5,7 +5,8 @@ pattern and renders identity predicates through here, so no service imports anot
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from urllib.parse import quote
 
 import pyarrow as pa
 
@@ -32,6 +33,12 @@ def validate_doc_key(declared: Declared, doc_id: str) -> str:
     if not re.fullmatch(declared.identity.doc_key_pattern, doc_id):
         raise ValidationError("invalid doc_id")
     return doc_id
+
+
+def unit_key(values: Iterable[object]) -> str:
+    """The key of the item whose identity fields hold ``values``, each encoded as the app's `encodeURIComponent` does, so
+    that a value holding a slash is one segment: how an item is named when it is sent, and in the labels published of it."""
+    return "/".join(quote(str(value), safe="!*'()") for value in values)
 
 
 def key_is(schema: pa.Schema, field: str, value: str) -> str:

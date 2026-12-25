@@ -34,6 +34,8 @@ from tests.rask_doors import DoorLedger
 BUCKET = "media-bucket"
 #: The store's region; any value a SigV4 signature can name.
 REGION = "us-east-1"
+#: How long a read of one file alone is held, for a reader that never asks for another beside it.
+BESIDE_SECONDS = 2.0
 
 
 class KeyedStore:
@@ -46,6 +48,12 @@ class KeyedStore:
         self.paths: list[str] = []
         #: The bytes of every object body it answered.
         self.answered = 0
+        #: Whether each read of a data file is held until another file is read beside it, and whether any two were: a reader
+        #: that takes one file after another is let go after :data:`BESIDE_SECONDS`, so it ends and the test says so.
+        self.holds_until_beside = False
+        self.read_beside = False
+        self._reading: set[str] = set()
+        self._changed = threading.Condition()
         store = self
 
         class _Handler(http.server.BaseHTTPRequestHandler):
@@ -59,6 +67,8 @@ class KeyedStore:
                 if key not in store.admitted:
                     self._answer(403, b"<Error><Code>InvalidAccessKeyId</Code></Error>", {})
                     return
+                if store.holds_until_beside and self.command == "GET" and "/data/" in self.path:
+                    store._hold(self.path)
                 forwarded = {k: v for k, v in self.headers.items() if k.lower() in ("range", "content-type")}
                 request = urllib.request.Request(moto_url + self.path, data=body, method=self.command, headers=forwarded)
                 try:
@@ -90,6 +100,14 @@ class KeyedStore:
         self.url = f"http://127.0.0.1:{self._server.server_address[1]}"
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
 
+    def _hold(self, path: str) -> None:
+        with self._changed:
+            self._reading.add(path)
+            self.read_beside = self.read_beside or len(self._reading) > 1
+            self._changed.notify_all()
+            self._changed.wait_for(lambda: self.read_beside, timeout=BESIDE_SECONDS)
+            self._reading.discard(path)
+
     def close(self) -> None:
         self._server.shutdown()
 
@@ -108,9 +126,12 @@ def vend(store_url: str, access_key: str, **extra: str) -> dict[str, str]:
 
 
 @contextmanager
-def keyed_store(admitted: set[str], table: pa.Table, *, external: bool = False, indexed: str | None = None) -> Generator[tuple[KeyedStore, str]]:
+def keyed_store(
+    admitted: set[str], table: pa.Table, *, external: bool = False, indexed: str | None = None, rows_per_file: int = 1024 * 1024
+) -> Generator[tuple[KeyedStore, str]]:
     """A :class:`KeyedStore` holding ``table`` at ``s3://media-bucket/<uuid>/chunks.lance``; yields the store and that location.
-    ``indexed`` names a text column of it to index. ``external`` lets a blob of ``table`` name an object by URI outside any registered base (`lance_docs/lance/guide/blob.md`)."""
+    ``indexed`` names a text column of it to index, and each ``rows_per_file`` rows are a file of their own.
+    ``external`` lets a blob of ``table`` name an object by URI outside any registered base (`lance_docs/lance/guide/blob.md`)."""
     moto = ThreadedMotoServer(ip_address="127.0.0.1", port=0, verbose=False)
     moto.start()
     host, port = moto.get_host_and_port()
@@ -129,7 +150,9 @@ def keyed_store(admitted: set[str], table: pa.Table, *, external: bool = False, 
     # moto keeps its buckets process-wide across servers, so each store writes under a prefix of its own.
     location = f"s3://{BUCKET}/{uuid.uuid4().hex}/chunks.lance"
     seed = vend(moto_url, "seed")
-    written = lance.write_dataset(table, location, storage_options=seed, data_storage_version="2.2", allow_external_blob_outside_bases=external)
+    written = lance.write_dataset(
+        table, location, storage_options=seed, data_storage_version="2.2", allow_external_blob_outside_bases=external, max_rows_per_file=rows_per_file
+    )
     if indexed is not None:
         written.create_scalar_index(indexed, "INVERTED")
     store = KeyedStore(moto_url, admitted)

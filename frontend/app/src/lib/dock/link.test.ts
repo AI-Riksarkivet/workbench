@@ -49,6 +49,7 @@ const tree = fc.oneof(
 		)
 		.map((s) => ({ shape: 'path' as const, ...s })),
 );
+const publishId = fc.uuid().map((id) => id.replaceAll('-', ''));
 /** Every view a page can be in, as the page holds it: a moment of a document only without a row, a pictures'
  *  placement only while they are drawn. */
 const views: fc.Arbitrary<DockLink> = fc
@@ -70,6 +71,8 @@ const views: fc.Arbitrary<DockLink> = fc
 		entity: fc.option(fc.string({ unit: 'binary', minLength: 1, maxLength: 40 }), { nil: null }),
 		thumbs: fc.boolean(),
 		placement: fc.constantFrom('grid' as const, 'points' as const),
+		labels: fc.uniqueArray(publishId, { maxLength: 2 }),
+		labelsProblem: fc.constant(null),
 		panels: fc.uniqueArray(fc.constantFrom(...IDS)),
 		max: fc.option(fc.constantFrom(...IDS), { nil: null }),
 		setups: fc.record({ atlas, graph, tree }, optional),
@@ -121,6 +124,7 @@ const addresses = fc
 					'entity',
 					'thumbs',
 					'at',
+					'labels',
 					'panel',
 					'max',
 					'node',
@@ -154,6 +158,8 @@ const EMPTY: DockLink = {
 	filters: [],
 	thumbs: false,
 	placement: 'grid',
+	labels: [],
+	labelsProblem: null,
 	setupProblem: null,
 	entityProblem: null,
 };
@@ -182,6 +188,8 @@ describe('a dataset page’s link', () => {
 			],
 			thumbs: true,
 			placement: 'points',
+			labels: ['019b000000017000800000000000000a'],
+			labelsProblem: null,
 			setupProblem: null,
 			entityProblem: null,
 		};
@@ -200,6 +208,17 @@ describe('a dataset page’s link', () => {
 		);
 		const moment = writeDockLink(new URLSearchParams(), { ...EMPTY, doc: 'letter-001', t: 12 });
 		expect(moment.toString()).toBe('doc=letter-001&t=12');
+	});
+
+	it('leaves out labels it cannot read the name of, or past the two shown at once, and says why', () => {
+		const read = (...ids: string[]) =>
+			readDockLink(new URLSearchParams(ids.map((id) => ['labels', id])));
+		const misnamed = read('one', 'lake~annotations$acme$two', 'three');
+		expect(misnamed.labels).toEqual(['one', 'three']);
+		expect(unusedOf(misnamed)).toMatch(/^This link’s labels were not shown: .*not named in a way/);
+		const many = read('one', 'two', 'two', 'three');
+		expect(many.labels).toEqual(['one', 'two']);
+		expect(unusedOf(many)).toContain('3 publishes are named, and 2 can be shown at once');
 	});
 
 	it('leaves out a set-up it cannot read, or one too long for a link, and says why', () => {

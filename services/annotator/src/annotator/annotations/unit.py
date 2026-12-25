@@ -9,16 +9,16 @@ before any read or write, rather than answering a 404 for a path the route shape
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from http import HTTPStatus
-from urllib.parse import quote, unquote
+from urllib.parse import unquote
 
 from pydantic import BaseModel
 
 from workbench.exceptions import DomainError, ValidationError
 from workbench.lancekit.descriptor import Declared
 from workbench.lancekit.introspect import ColumnInfo, TableInfo
-from workbench.lancekit.keys import validate_doc_key
+from workbench.lancekit.keys import unit_key, validate_doc_key
 from workbench.lancekit.predicate import and_, eq
 
 
@@ -58,12 +58,6 @@ def _column(declared: Declared, tables: dict[str, TableInfo], field: str) -> Col
         if column is not None:
             return column
     return None
-
-
-def unit_key(values: Iterable[object]) -> str:
-    """The key of the unit whose identity fields hold ``values``, each encoded as the app's `encodeURIComponent` does, so
-    that a value holding a slash is one segment."""
-    return "/".join(quote(str(value), safe="!*'()") for value in values)
 
 
 def _whole(key: str, field: str, segment: str) -> int:

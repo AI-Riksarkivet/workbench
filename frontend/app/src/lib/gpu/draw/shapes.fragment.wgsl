@@ -3,7 +3,7 @@
 	// nothing of it: no fragment is thrown away, which costs more under overdraw than blending nothing.
 	let p = in.position.xy;
 	let halfWidth = in.line.x;
-	// A proposal's dark halo past its stroke, each side, as a count of device pixels; none for any other row.
+	// What edges the stroke each side, past it, as a count of device pixels: an outline's casing, a proposal's halo.
 	let halo = in.line.z;
 	var stroke = 0.0;
 	var ring = 0.0;
@@ -41,9 +41,9 @@
 	}
 	// The stroke over its halo over the fill, premultiplied: the halo covers what the ring holds past the stroke.
 	let s = stroke * in.colour.a;
-	let h = select(0.0, max(ring - stroke, 0.0) * in.line.w, halo > 0.0);
+	let h = select(0.0, max(ring - stroke, 0.0) * in.edged.a, halo > 0.0);
 	let edge = s + h;
 	let alpha = edge + fill * (1.0 - edge);
-	let rgb = in.colour.rgb * s + sh.halo.rgb * h + in.colour.rgb * fill * (1.0 - edge);
+	let rgb = in.colour.rgb * s + in.edged.rgb * h + in.colour.rgb * fill * (1.0 - edge);
 	return vec4f(rgb, alpha);
 }

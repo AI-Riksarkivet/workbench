@@ -118,6 +118,8 @@ const DatasetFacts = v.object({
 	problem: v.nullable(v.string()),
 	unreadable: v.record(v.string(), v.string()),
 	read_only: v.nullable(v.string()),
+	/** Why no published labels can be shown on its items, or null where they may be asked for (`./labels.api.ts`). */
+	labels_off: v.nullish(v.string(), null),
 	/** What a set-up of a table's views can name (the widest vector the viewer projects). */
 	setup_limits: v.object({ vector_max_dim: v.number() }),
 	/** The moment the tables are read as of, where the page's address names one (`?asof=`, `factsAsOf`). */

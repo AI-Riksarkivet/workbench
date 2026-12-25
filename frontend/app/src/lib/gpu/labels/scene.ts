@@ -307,7 +307,7 @@ export interface SegmentBox {
 	height: number;
 }
 
-/** A track stretch as `packSegments` takes it (`#lib/canvas/temporal/tracks.ts` `segmentsOf`): from whole unit `from`
+/** A track stretch as `packSegments` takes it (`#lib/labels/tracks.ts` `segmentsOf`): from whole unit `from`
  *  of the item's time base up to `to` (null: held from `from` on), its box moving from `a` to `b`, drawn as row `row`. */
 export interface SegmentLike {
 	row: number;

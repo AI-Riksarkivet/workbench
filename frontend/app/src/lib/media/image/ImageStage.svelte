@@ -92,7 +92,8 @@
 		reserveControls?: boolean;
 		/** The margin, in CSS pixels, a fitted picture keeps from the stage's edges. */
 		fitPadding?: number;
-		/** Once the first picture is loaded and fitted. What it returns runs before the stage is torn down. */
+		/** Once, when the stage first shows a picture, fitted: whichever that is, where another was asked for before the
+		 *  first one came. What it returns runs before the stage is torn down. */
 		onready?: (stage: ImageStageContext) => (() => void) | void;
 		onerror?: (failure: ImageStageFailure) => void;
 		onviewport?: (bounds: ViewportBounds) => void;
@@ -149,20 +150,24 @@
 		loading = awaited && refusal === null;
 	}
 
-	async function show(image: View, next: string): Promise<boolean> {
+	/** Hand the stage over (`onready`), once: set while the stage stands and has not been handed over. */
+	let handOver: (() => void) | null = null;
+
+	/** Show the picture at `next`, and hand the stage over with the first that comes. */
+	async function show(image: View, next: string): Promise<void> {
 		wanted = next;
 		awaits(true);
 		try {
 			await image.load(next);
-			if (wanted !== next) return false;
+			if (wanted !== next) return;
 			awaits(false);
-			return true;
 		} catch (err) {
-			if (wanted !== next) return false;
+			if (wanted !== next) return;
 			awaits(false);
 			onerror?.({ kind: 'load', message: err instanceof Error ? err.message : String(err) });
-			return false;
+			return;
 		}
+		handOver?.();
 	}
 
 	onMount(() => {
@@ -234,6 +239,10 @@
 			onviewport?.(bounds);
 		};
 		stageView = image;
+		handOver = () => {
+			handOver = null;
+			layerCleanup = onready?.({ picture, image, meter });
+		};
 
 		// The first picture, on the device there is or the first that comes (a refused one waits for a Try again), then
 		// the layers over it.
@@ -247,11 +256,10 @@
 					return;
 				}
 				awaits(false);
-				if (destroyed) return;
 			} else if (frames) {
 				awaits(false);
-			} else if (!(await show(image, url)) || destroyed) return;
-			layerCleanup = onready?.({ picture, image, meter });
+			} else return show(image, url);
+			handOver?.();
 		}
 		start().catch((err: unknown) => {
 			if (destroyed) return;
@@ -260,6 +268,7 @@
 
 		return () => {
 			destroyed = true;
+			handOver = null;
 			resizeObs.disconnect();
 			layerCleanup?.();
 			untrack?.();

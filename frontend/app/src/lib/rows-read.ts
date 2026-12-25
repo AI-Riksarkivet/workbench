@@ -1,6 +1,6 @@
 /**
  * How many rows of a label table the canvas reads to bring what it shows up to date, the annotation layer to draw them
- * and the panels to project them (`#lib/canvas/annotation-rows.ts`), and how many times the panels' list of rows is
+ * and the panels to project them (`#lib/labels/annotation-rows.ts`), and how many times the panels' list of rows is
  * built (`CanvasController.rows`), told to the probes the browser suite installs (`#lib/media/image/test-hooks.ts`), so
  * the suite holds a shape drawn or edited on a table of thousands to the rows it changed, and an action over thousands
  * of shapes to a list built once rather than once per shape. With no probe installed, nothing is counted.

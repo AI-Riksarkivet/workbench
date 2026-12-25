@@ -115,6 +115,21 @@ describe('a label table read as columns', () => {
 		]);
 	});
 
+	it('gives a row of points that states no box the one around them, and leaves every box stated as it is', () => {
+		const [a, b] = FIRST;
+		const table = labels([a!, { ...b!, polygon: [6, 3, 9, 1, 2, 8] }]);
+		const bare = new Table({
+			...Object.fromEntries(table.schema.fields.map((f) => [f.name, table.getChild(f.name)!])),
+			width: vectorFromArray([4, null], new Float32()),
+			height: vectorFromArray([2, null], new Float32()),
+		});
+		const { x, y, width, height } = readLabelColumns(bare);
+		expect([0, 1].map((i) => [x[i], y[i], width[i], height[i]])).toEqual([
+			[1, 2, 4, 2],
+			[2, 1, 7, 7],
+		]);
+	});
+
 	it('reads a table grown by concat (several chunks) as the same columns, a null polygon empty', () => {
 		const grown = labels(FIRST).concat(labels(SECOND));
 		const columns = readLabelColumns(grown);

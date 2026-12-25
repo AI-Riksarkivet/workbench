@@ -16,13 +16,12 @@ from starlette.concurrency import run_in_threadpool
 
 from annotator.annotations.access import EditableTask, require_task_units
 from annotator.annotations.schema import SaveResult, TagBatch
-from annotator.annotations.unit import unit_key
 from annotator.api.dependencies import StoreDep
 from annotator.api.security import READS_DATASET, CallerDep, CurrentSubject
 from annotator.corpus import resolve
 from annotator.people import RECORDS_PERSON
 from annotator.projects.models import Draft, Link, Shape, TaskState
-from workbench.lancekit.keys import validate_doc_key
+from workbench.lancekit.keys import unit_key, validate_doc_key
 from workbench.media.deps import DatasetParam, StateDep
 
 

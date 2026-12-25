@@ -143,11 +143,11 @@ class IntegrityReport(BaseModel):
 _STOPPED: Final = "the check stopped"
 
 
-class _OutOfTime(Exception):
+class OutOfTime(Exception):
     """The check's own time ran out."""
 
 
-class _Watch:
+class Watch:
     """The check's time, and whether anyone still waits for it (``check``, `plain_rows.in_scan_slot`'s)."""
 
     def __init__(self, check: Callable[[], None]) -> None:
@@ -158,7 +158,7 @@ class _Watch:
         self._check()
         if clock() >= self._until:
             cut("time of a check", f"{CHECK_SECONDS:g} s")
-            raise _OutOfTime
+            raise OutOfTime
 
     @property
     def said(self) -> str:
@@ -236,7 +236,7 @@ def _spread(ds: lance.LanceDataset, columns: list[str]) -> tuple[int, int]:
     return rows, max(1, -(-rows // CHECK_ROWS), -(-read // FILTER_READ_BYTES))
 
 
-def _batches(ds: lance.LanceDataset, columns: list[str], rows: int, step: int, watch: _Watch) -> Iterator[pa.RecordBatch]:
+def _batches(ds: lance.LanceDataset, columns: list[str], rows: int, step: int, watch: Watch) -> Iterator[pa.RecordBatch]:
     """The key columns of the rows a check reads: all of them, or every ``step``-th block."""
     projection = {name: quote_column(name) for name in columns}
     watch.look()
@@ -264,7 +264,7 @@ def _present(batch: pa.RecordBatch) -> pa.RecordBatch:
     return batch if all(column.null_count == 0 for column in batch.columns) else pa.record_batch(batch.drop_null())
 
 
-def _held(ds: lance.LanceDataset, columns: list[str], rows: int, step: int, watch: _Watch) -> _Read:
+def _held(ds: lance.LanceDataset, columns: list[str], rows: int, step: int, watch: Watch) -> _Read:
     most = rows if step == 1 else sum(min(BLOCK_ROWS, rows - start) for start in range(0, rows, BLOCK_ROWS * step))
     hashes = np.empty(most, dtype=np.uint64)
     nulls = dict.fromkeys(columns, 0)
@@ -278,7 +278,7 @@ def _held(ds: lance.LanceDataset, columns: list[str], rows: int, step: int, watc
             kept = _present(batch)
             hashes[at : at + kept.num_rows] = key_hashes(*kept.columns)
             at += kept.num_rows
-    except _OutOfTime:
+    except OutOfTime:
         if read == 0:
             raise
         stopped = True
@@ -320,7 +320,7 @@ def _shown(values: dict[str, object], rows: int) -> Example | None:
     return Example(values=texts, rows=rows) if all(len(text) <= MAX_FILTER_CHARS for text in texts.values()) else None
 
 
-def _by_value(ds: lance.LanceDataset, columns: list[str], wanted: Hashes, rows: int, step: int, watch: _Watch) -> Counter[tuple[object, ...]] | None:
+def _by_value(ds: lance.LanceDataset, columns: list[str], wanted: Hashes, rows: int, step: int, watch: Watch) -> Counter[tuple[object, ...]] | None:
     """How many of the rows read hold each of the keys that hash to one of the sorted ``wanted``, by their values; ``None``
     where time ran out first."""
     found: Counter[tuple[object, ...]] = Counter()
@@ -336,7 +336,7 @@ def _by_value(ds: lance.LanceDataset, columns: list[str], wanted: Hashes, rows: 
                 )
                 for *values, count in zip(*(column.to_pylist() for column in counted.aggregate([([], "count_all")]).columns), strict=True):
                     found[tuple(values)] += count
-    except _OutOfTime:
+    except OutOfTime:
         return None
     return found
 
@@ -358,7 +358,7 @@ def _begun(kind: Kind, table: str, columns: list[str], ds: lance.LanceDataset, o
     )
 
 
-def _read_into(finding: Finding, ds: lance.LanceDataset, step: int, watch: _Watch) -> Hashes:
+def _read_into(finding: Finding, ds: lance.LanceDataset, step: int, watch: Watch) -> Hashes:
     """``finding``'s columns read, what the read itself says written on it, and the hashes held."""
     held = _held(ds, finding.columns, finding.rows, step, watch)
     finding.read, finding.nulls, finding.sampled = held.read, held.nulls, step > 1
@@ -368,7 +368,7 @@ def _read_into(finding: Finding, ds: lance.LanceDataset, step: int, watch: _Watc
     return held.hashes
 
 
-def _key(finding: Finding, ds: lance.LanceDataset, watch: _Watch) -> None:
+def _key(finding: Finding, ds: lance.LanceDataset, watch: Watch) -> None:
     """Count the keys several of the rows read hold."""
     _, step = _spread(ds, finding.columns)
     held = _read_into(finding, ds, step, watch)
@@ -394,7 +394,7 @@ def _comparable(finding: Finding, ds: lance.LanceDataset, target: lance.LanceDat
     return None
 
 
-def _reference(finding: Finding, ds: lance.LanceDataset, target: lance.LanceDataset, watch: _Watch) -> None:
+def _reference(finding: Finding, ds: lance.LanceDataset, target: lance.LanceDataset, watch: Watch) -> None:
     """Count the values read that name no row of ``target``."""
     if (why := _comparable(finding, ds, target)) is not None:
         finding.unchecked = why
@@ -421,7 +421,7 @@ def _reference(finding: Finding, ds: lance.LanceDataset, target: lance.LanceData
                 hashes.sort()
                 at = np.minimum(np.searchsorted(held, hashes), len(held) - 1)
                 reached[at[held[at] == hashes]] = True
-    except _OutOfTime:
+    except OutOfTime:
         finding.unchecked = f"{watch.said}, before every key of {finding.references} was read"
         return
     finding.keys, finding.bad_rows, wanted = _tallied(held, reached)
@@ -437,7 +437,7 @@ def check_integrity(
 ) -> IntegrityReport:
     """What the tables ``opened`` hold of ``keys`` and ``references``, each key first, stopping where ``check`` (nobody
     waits) raises and, saying so, once :data:`CHECK_SECONDS` have passed."""
-    watch = _Watch(check)
+    watch = Watch(check)
     asked: list[tuple[Finding, Callable[[Finding], None]]] = []
     for table, columns in keys:
         ds = opened[table]
@@ -449,7 +449,7 @@ def check_integrity(
     for finding, judge in asked:
         try:
             judge(finding)
-        except _OutOfTime:
+        except OutOfTime:
             finding.unchecked = f"{watch.said}, before it was reached"
         except pa.ArrowNotImplementedError:
             finding.unchecked = "its columns hold values that have no text to compare by"
@@ -461,4 +461,4 @@ def check_integrity(
     )
 
 
-__all__ = ["Example", "Finding", "IntegrityReport", "Kind", "check_integrity", "key_hashes"]
+__all__ = ["EXAMPLES", "Example", "Finding", "IntegrityReport", "Kind", "OutOfTime", "Watch", "check_integrity", "key_hashes"]

@@ -3,7 +3,7 @@
  * dragged edge may go.
  */
 import { describe, expect, it } from 'vitest';
-import type { AnnoRow } from '../annotation-rows.ts';
+import type { AnnoRow } from './annotation-rows.ts';
 import { movedEdge, segmentText, textLines } from './spans.ts';
 
 const row = (over: Partial<AnnoRow>): AnnoRow => ({

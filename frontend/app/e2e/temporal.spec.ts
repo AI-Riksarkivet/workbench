@@ -1292,7 +1292,7 @@ test('a track’s box is drawn by the GPU where the track’s rules put it, with
 		filmBox('k12', 12, { x: 30, y: 20, width: 50, height: 60 }, 'trk-a'),
 	];
 	await serveLabels(page, keys, '1/25');
-	// Where the track's rules (`#lib/canvas/temporal/tracks.ts`) put its box on each frame read: none before its first
+	// Where the track's rules (`#lib/labels/tracks.ts`) put its box on each frame read: none before its first
 	// keyframe; on one; half way between two; held still toward an outside keyframe; none after it; held after its last.
 	const expected: [number, { x: number; y: number; width: number; height: number } | null][] = [
 		[1, null],
@@ -1488,6 +1488,51 @@ test('a time region chosen on a video draws no editor and no highlight on the pi
 		() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
 	);
 	expect(Buffer.compare(await page.screenshot({ clip }), before)).toBe(0);
+});
+
+test('an outline drawn on one frame of a video is on that frame alone, and there again when the reader comes back to it', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	const points = [20, 20, 120, 20, 120, 90];
+	const box = { x: 20, y: 20, width: 100, height: 70 };
+	await serveLabels(
+		page,
+		[{ ...filmBox('flag', 0, box, ''), shape_type: 'polygon', polygon: points }],
+		'1/25',
+	);
+	await page.goto('/projects/films/tasks/films-t1?project=films');
+	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
+	const frame = page.getByTestId('clock-frame');
+	await expect(frame).toHaveText('frame 0');
+	const picture = page.getByTestId('video-frame').getByTestId('image-stage-picture');
+	const hide = page.getByRole('button', { name: 'Hide layer cart' });
+	const show = page.getByRole('button', { name: 'Show layer cart' });
+	const pictured = async (): Promise<Buffer> => {
+		await page.mouse.move(0, 0);
+		await animationFrames(page, 2);
+		return picture.screenshot({
+			style: '[data-testid="hidden-count"] { visibility: hidden }',
+		});
+	};
+	/** Whether the outline is in the frame: whether the picture is another with its layer hidden. */
+	const outlined = async (): Promise<boolean> => {
+		const drawn = await pictured();
+		await hide.click();
+		await expect(show).toBeVisible();
+		const without = await pictured();
+		await show.click();
+		await expect(hide).toBeVisible();
+		return Buffer.compare(drawn, without) !== 0;
+	};
+	expect(await outlined()).toBe(true);
+	await page.getByRole('button', { name: 'Next frame', exact: true }).click();
+	await expect(frame).toHaveText('frame 1');
+	expect(await outlined()).toBe(false);
+	await page.getByRole('button', { name: 'Previous frame', exact: true }).click();
+	await expect(frame).toHaveText('frame 0');
+	expect(await outlined()).toBe(true);
 });
 
 test('a video with 20 tracks of 30 keyframes plays with no buffer written but the playhead’s uniforms and one render a frame; a keyframe moved rewrites its two stretches, 128 bytes; and a save that touched no track names none of its rows', async ({

@@ -1,6 +1,6 @@
 import type { Table } from 'apache-arrow';
 import type { TimeBase } from '#lib/media/time/time-base.ts';
-import { RowProjection, type AnnoRow } from './annotation-rows.ts';
+import { RowProjection, type AnnoRow } from '#lib/labels/annotation-rows.ts';
 
 /**
  * The rows the canvas's panels read, projected from its table (`RowProjection`): kept across tables that only grew, a

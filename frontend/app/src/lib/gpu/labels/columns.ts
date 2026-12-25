@@ -70,14 +70,20 @@ export function readLabelColumns(table: Table): LabelColumns {
 		const [name, fallback] = CODED[key];
 		return readCodes(table.getChild(name), numRows, fallback, name);
 	};
+	const polygon = readPolygons(table.getChild('polygon'), numRows);
 	return {
 		numRows,
-		x: readFloats(table.getChild('x'), numRows),
-		y: readFloats(table.getChild('y'), numRows),
-		width: readFloats(table.getChild('width'), numRows),
-		height: readFloats(table.getChild('height'), numRows),
+		...boxed(
+			{
+				x: readFloats(table.getChild('x'), numRows),
+				y: readFloats(table.getChild('y'), numRows),
+				width: readFloats(table.getChild('width'), numRows),
+				height: readFloats(table.getChild('height'), numRows),
+			},
+			polygon,
+		),
 		rotation: readFloats(table.getChild('rotation'), numRows),
-		polygon: readPolygons(table.getChild('polygon'), numRows),
+		polygon,
 		id: readText(table.getChild('id'), numRows, 'id'),
 		mask: readText(table.getChild('mask'), numRows, 'mask'),
 		maskHeight: readInts(table.getChild('mask_height'), numRows),
@@ -89,6 +95,38 @@ export function readLabelColumns(table: Table): LabelColumns {
 		source: coded('source'),
 		modelVersion: coded('modelVersion'),
 	};
+}
+
+type Boxes = Pick<LabelColumns, 'x' | 'y' | 'width' | 'height'>;
+
+/** `boxes`, each row of points that states no box given the one around them: the canvas writes a path's box beside it,
+ *  and a table made elsewhere may not, whose shapes are picked and named by their boxes all the same. The columns are
+ *  copied only where a row needs it. */
+function boxed(boxes: Boxes, { offsets, values }: PolygonColumn): Boxes {
+	let out = boxes;
+	for (let i = 0; i < offsets.length - 1; i += 1) {
+		const [from, to] = [offsets[i]!, offsets[i + 1]!];
+		if (to - from < 4 || boxes.width[i]! > 0 || boxes.height[i]! > 0) continue;
+		if (out === boxes)
+			out = {
+				x: boxes.x.slice(),
+				y: boxes.y.slice(),
+				width: boxes.width.slice(),
+				height: boxes.height.slice(),
+			};
+		let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity];
+		for (let k = from; k + 1 < to; k += 2) {
+			minX = Math.min(minX, values[k]!);
+			maxX = Math.max(maxX, values[k]!);
+			minY = Math.min(minY, values[k + 1]!);
+			maxY = Math.max(maxY, values[k + 1]!);
+		}
+		out.x[i] = minX;
+		out.y[i] = minY;
+		out.width[i] = maxX - minX;
+		out.height[i] = maxY - minY;
+	}
+	return out;
 }
 
 /** Whether row `i` of a chunk is null, from its validity bitmap (which counts from the chunk's own offset). */

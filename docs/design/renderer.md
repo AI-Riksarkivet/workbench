@@ -285,6 +285,13 @@ since it is what a person takes away to see the picture under it. A proposal's o
 its contrast rests on, and it and its halo fade below that as an accepted outline does. The layer of a compared version
 keeps a look of its own. The choice is kept by `#lib/canvas/label-look.svelte.ts`.
 
+*Every outline has a casing* (#163): a line of one CSS pixel at alpha 0.35 past the stroke's two each side, black where the
+outline's colour is the lighter of the two to it and white where it is the darker, by WCAG's relative luminance
+(`shapes-casing.wgsl`), so a class is seen on a page of its own colour. It is the ring a proposal's halo is, in the same
+quad: no draw call and no record more. It fades with the outline, and a proposal keeps its own halo. Where shapes can
+only be read (the Player's published labels, `ShapeLook.pointed`), the one under the pointer keeps its colour and is drawn
+wider, opaque and more filled, in place of the highlight that says something can be done to it.
+
 **Quads** (`quads.ts`), 32 B a quad in a read-only storage buffer, one draw call per layer:
 
 ```
@@ -1532,7 +1539,7 @@ under it, and an 88 MB dependency.
 *As built (#69).* The labels' canvas is gone: the pointer is taken by a plain element over the stage
 (`image-stage-pointer`), and the stage's layers draw in its one pass. A device that fails to start is the host's one
 refused state, said on the stage as the device's own failure beside a Try again (`ImageStage.svelte`; a browser with no WebGPU is still told it is required), where pixi's own init had said "No available
-renderer" with no way back. The annotation layer is `#lib/canvas/engine/layer/AnnotationLayer.ts`. The built index's
+renderer" with no way back. The annotation layer is `#lib/labels/AnnotationLayer.ts`. The built index's
 policy is byte-identical before and after.
 
 What pixi gave, and what replaces it:

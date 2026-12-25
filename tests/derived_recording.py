@@ -10,7 +10,8 @@ descriptor, parts (their manifest and each chunk it lists), waveform (`viewer.se
 spectrogram (`viewer.services.spectrogram`) and the film's own WebM bytes, as the signed link serves them
 (`{"bytes": <base64>}`), so the canvas decodes and draws a real video. `scripts/record_derived_answers.py` writes them to
 :data:`RECORDING`, and the viewer's suite holds that file to what the viewer answers now, so the browser draws what the
-server sends.
+server sends. Beside them stands what it answers of the labels published from the suite's own letters and memos
+(`tests.labels_recording`).
 
 A version is named by its commit time too, which every seed writes anew, so each is recorded as :data:`COMMITTED`.
 
@@ -43,6 +44,7 @@ from scripts.seed_demo_corpus import (
 from tests.arrow_answer import streams
 from tests.derive_service import viewer_and_derive
 from tests.identity import ServiceAccountIssuer
+from tests.labels_recording import record_labels
 from tests.tones import toned
 
 
@@ -75,9 +77,9 @@ SETUPS: dict[tuple[str, str], dict[str, dict[str, str]]] = {
 }
 
 
-def answer_key(path: str, params: dict[str, str]) -> str:
-    """An answer's key: its path, and its query with the parameters sorted."""
-    return f"{path}?{urlencode(sorted(params.items()))}" if params else path
+def answer_key(path: str, params: Mapping[str, str | list[str]]) -> str:
+    """An answer's key: its path, and its query with the parameters sorted, the values of a repeated one in their order."""
+    return f"{path}?{urlencode(sorted(params.items()), doseq=True)}" if params else path
 
 
 def _tree_keys(node: dict[str, object]) -> list[str]:
@@ -176,12 +178,18 @@ def record(root: Path, store: Mapping[str, str], cluster: ServiceAccountIssuer) 
         served = client.get(str(link["url"]))
         assert served.status_code == 200, f"the film: {served.status_code}"
         answers[f"/__media/{TIMED[1][1]}"] = {"bytes": base64.b64encode(served.content).decode()}
-    return _committed_alike(answers)
+    labelled = root / "labelled"
+    labelled.mkdir()
+    return _committed_alike({**answers, **record_labels(labelled)})
 
 
 def _commit_times(value: object) -> set[str]:
     if isinstance(value, dict):
-        return {str(v) for k, v in value.items() if k == "committed_at"}.union(*(_commit_times(v) for v in value.values()))
+        # A publish names its version as a read does, its commit time after the ``@`` (`TableAt.written`).
+        times = {str(v).rpartition("@")[2] for k, v in value.items() if k in {"committed_at", "at"} and v}
+        # When a count of labels was made (`GoneLabels`), which is no commit's.
+        counted = {str(v) for k, v in value.items() if k == "made_at" and "gone" in value}
+        return (times | counted).union(*(_commit_times(v) for v in value.values()))
     return set().union(*(_commit_times(v) for v in value)) if isinstance(value, list) else set()
 
 

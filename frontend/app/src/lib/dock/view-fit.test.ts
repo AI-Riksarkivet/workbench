@@ -20,6 +20,7 @@ const view: ViewSnapshot = {
 	],
 	thumbs: false,
 	placement: 'grid',
+	labels: [],
 };
 
 describe('a view held against the dataset it opens on', () => {
@@ -59,6 +60,7 @@ describe('a view held against the dataset it opens on', () => {
 			filters: [],
 			thumbs: false,
 			placement: 'grid',
+			labels: [],
 		});
 		expect(fitted.missing).toEqual([
 			'This view names the table observations, which this dataset no longer holds: its set-ups, search and filters were left out.',
@@ -78,6 +80,7 @@ describe('a view held against the dataset it opens on', () => {
 			filters: [],
 			thumbs: false,
 			placement: 'grid',
+			labels: [],
 		});
 		expect(fitted.missing).toEqual([
 			`This view names the table observations, which you cannot read here (${refused}): its set-ups, search and filters were left out.`,

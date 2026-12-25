@@ -274,6 +274,12 @@ row whose `parent_id` names that row's `annotation_id`, with `char_start` and `c
 
 ## Reading it
 
+In the workbench, a dataset's Player shows them on the items they were made on (its Labels control), read as the person:
+the tables come from the lakehouse's lineage and from the annotator, which knows of those no lineage has (a dataset outside
+the lakehouse, an item sent with no version of its table). A table counts as labels by its schema metadata alone, so one
+renamed is still found; one of a later format, or without a column its format has, is named with why and not drawn. An
+item's rows are those whose `item_dataset` is the dataset and whose `item_keys` hold its key.
+
 `scripts/read_published.py` reads a published table with stock pylance, signed in as a person:
 
 ```bash

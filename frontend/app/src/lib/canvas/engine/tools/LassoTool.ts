@@ -7,7 +7,7 @@ import {
 	STROKE_COLOR,
 	type Tool,
 } from '../interaction/types.js';
-import type { AnnotationLayer } from '../layer/AnnotationLayer.js';
+import type { AnnotationLayer } from '#lib/labels/AnnotationLayer.ts';
 
 const MIN_DIST_SQ = 9; // 3px² — minimum squared distance between sampled points
 

@@ -1,4 +1,5 @@
 import type { Draft } from '#lib/gpu/draw/draft.ts';
+import { HIT_THRESHOLD_PX } from '#lib/labels/geometry.ts';
 import { isInside } from '#lib/gpu/labels/even-odd.ts';
 import { boundsFromPolygon, distance } from '../interaction/geometry.js';
 import {
@@ -8,7 +9,6 @@ import {
 	type GeometryUpdate,
 	HANDLE_FILL,
 	type HandleId,
-	HIT_THRESHOLD_PX,
 	type InteractionContext,
 	MIDPOINT_FILL,
 	MIDPOINT_STROKE,

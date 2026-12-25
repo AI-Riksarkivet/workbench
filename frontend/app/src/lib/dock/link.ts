@@ -11,6 +11,7 @@
  * - `thumbs`: `1` while the atlas draws its points as their pictures (`crossFilter.picturesOn`), and beside it
  *   `at`: `points` while those pictures are drawn at their points rather than on the grid, absent (and any other
  *   value read) for the grid (`crossFilter.picturePlacement`);
+ * - `labels`, once per publish whose labels are shown on the items (`#lib/explore/published-labels.ts`): its id;
  * - `panel`, once per panel shown, each brought in front when the link is opened; `max`: the panel maximized;
  * - a table nobody stamped: the Atlas, Graph and Tree set-ups (`#lib/plain/setup.ts`, `ax`, `gs`, `tn`, …), so a
  *   link draws what its sender drew on a browser that never saved it, and `node` with `nodeof` (`graph` or
@@ -30,6 +31,7 @@
 import { readSetups, SETUP_PARAMS, writeSetups, type Setups } from '#lib/plain/setup.ts';
 import { FILTER_PARAM, readFilters, writeFilters } from '#lib/plain/filters.ts';
 import type { RowFilter } from '#lib/api/row-filters.ts';
+import { LABELS_PARAM, readPublishIds } from '#lib/explore/published-labels.ts';
 import { readPlacement, type ThumbPlacement } from '#lib/atlas/atlas-thumbs.ts';
 import { isPanelId, type PanelId } from './layout.ts';
 
@@ -56,6 +58,8 @@ export interface DockLink {
 	thumbs: boolean;
 	/** Where those pictures are drawn; written only while they are. */
 	placement: ThumbPlacement;
+	/** The ids of the publishes of labels shown on the items. */
+	labels: readonly string[];
 	panels: PanelId[];
 	max: PanelId | null;
 	setups: Setups;
@@ -68,6 +72,8 @@ export interface DockLink {
 	entityProblem?: string | null;
 	/** Why the row a link names was left out; never written. */
 	rowProblem?: string;
+	/** Why a publish of labels a link names was left out; never written. */
+	labelsProblem?: string | null;
 }
 
 /** The parameters this module owns; every other one is left as it is. */
@@ -81,6 +87,7 @@ const OWNED = [
 	'entity',
 	'thumbs',
 	'at',
+	LABELS_PARAM,
 	'panel',
 	'max',
 	'node',
@@ -113,6 +120,7 @@ export function readDockLink(params: Pick<URLSearchParams, 'get' | 'getAll' | 'h
 	const where = readFilters(params);
 	const node = params.get('node');
 	const nodeOf = params.get('nodeof');
+	const labels = readPublishIds(params.getAll(LABELS_PARAM));
 	return {
 		q: text(params.get('q')),
 		mode: text(params.get('mode')),
@@ -123,6 +131,8 @@ export function readDockLink(params: Pick<URLSearchParams, 'get' | 'getAll' | 'h
 		entity: readEntity(params.get('entity')),
 		thumbs: params.get('thumbs') === '1',
 		placement: readPlacement(params.get('at')),
+		labels: labels.ids,
+		labelsProblem: labels.problem,
 		panels: [...new Set(panels)],
 		max: max !== null && isPanelId(max) ? max : null,
 		setups,
@@ -144,6 +154,7 @@ export function unusedOf(link: DockLink): string | null {
 		link.entityProblem
 			? `This link’s node of the graph was not selected: ${link.entityProblem}.`
 			: null,
+		link.labelsProblem ? `This link’s labels were not shown: ${link.labelsProblem}.` : null,
 	].filter((why) => why !== null);
 	return said.length > 0 ? said.join(' ') : null;
 }
@@ -164,6 +175,7 @@ export function writeDockLink(params: URLSearchParams, link: DockLink): URLSearc
 	set('entity', link.entity);
 	set('thumbs', link.thumbs ? '1' : null);
 	set('at', link.thumbs && link.placement === 'points' ? 'points' : null);
+	for (const id of link.labels) out.append(LABELS_PARAM, id);
 	for (const panel of link.panels) out.append('panel', panel);
 	set('max', link.max);
 	writeSetups(out, link.setups);

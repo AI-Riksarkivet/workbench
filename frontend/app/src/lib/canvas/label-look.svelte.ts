@@ -14,7 +14,7 @@
  * valid.
  */
 import { DEFAULT_ALPHA } from '#lib/gpu/draw/default-alpha.ts';
-import type { AnnotationStyle } from './engine/index.ts';
+import type { AnnotationStyle } from '#lib/labels/AnnotationLayer.ts';
 
 const LOOK_KEY = 'workbench-label-look';
 const CLASS_KEY = 'workbench-class-look';

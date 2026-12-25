@@ -17,7 +17,7 @@
  *    exists, and a clamped guess would keep a confident-looking span on characters nobody labelled.
  */
 import { diffChars } from 'diff';
-import { toPoints, toUnits } from './text/codepoints.ts';
+import { toPoints, toUnits } from '#lib/labels/codepoints.ts';
 
 export interface SpanRange {
 	index: number;
@@ -64,7 +64,7 @@ export function editedRegions(oldText: string, newText: string): EditedRegion[] 
 }
 
 /** Remap every span for the `oldText → newText` edit. Pure; the caller applies the results. Span offsets are code
- *  points (`./text/codepoints.ts`), the diff's are UTF-16 units: converted on the way in and out. */
+ *  points (`#lib/labels/codepoints.ts`), the diff's are UTF-16 units: converted on the way in and out. */
 export function remapSpans(
 	oldText: string,
 	newText: string,

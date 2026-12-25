@@ -19,6 +19,7 @@
  *
  * Pure: no engine, no DOM, no clock, so every rule is checked without a decoded video.
  */
+import type { AnnoRow } from './annotation-rows.ts';
 
 /** One keyframe of a track. */
 export interface Keyframe {
@@ -209,4 +210,35 @@ export function keyframeBeside(track: Track, t: number, direction: -1 | 1): Keyf
  */
 export function newTrackId(random: () => number = Math.random): string {
 	return `trk-${Math.floor(random() * 0x100000000).toString(36)}`;
+}
+
+/** The rows as `tracksFrom` reads them: every row of a group with a time, its box where `boxOf` says. */
+export function trackRows(
+	rows: readonly AnnoRow[],
+	boxOf: (index: number) => Pick<TrackRow, 'x' | 'y' | 'width' | 'height'>,
+): TrackRow[] {
+	return rows
+		.filter((r) => r.group && r.tStart !== null)
+		.map((r) => ({
+			id: r.id,
+			index: r.index,
+			group: r.group,
+			tStart: r.tStart,
+			...boxOf(r.index),
+			label: r.label,
+			shape: r.shape,
+		}));
+}
+
+/** The shapes of a film no track holds, each with the one frame it is drawn on (a polygon, a point). */
+export function pinnedRows(
+	rows: readonly AnnoRow[],
+	tracks: readonly Track[],
+): Map<number, number> {
+	const tracked = new Set(tracks.flatMap((track) => track.keyframes.map((k) => k.index)));
+	const pinned = new Map<number, number>();
+	for (const r of rows)
+		if (!tracked.has(r.index) && r.tStart !== null && r.shape !== 'segment' && r.shape !== 'tag')
+			pinned.set(r.index, r.tStart);
+	return pinned;
 }

@@ -8,7 +8,7 @@ import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
 import { editedRegions, remapSpans } from './span-remap.ts';
-import { pointLength } from './text/codepoints.ts';
+import { pointLength } from '#lib/labels/codepoints.ts';
 
 /** The gate's inputs are the same on every run. */
 const RUNS = { seed: 20_261_220, numRuns: 300 };

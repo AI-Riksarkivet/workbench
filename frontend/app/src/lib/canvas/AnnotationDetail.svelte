@@ -20,7 +20,7 @@
 	import { shapeTypeLabel } from '@workbench/labeling/shape-types';
 	import { STATUS_MEANING, statusVariant, statusWord } from './statusStyle.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
-	import { provenanceOf } from './annotation-rows.ts';
+	import { provenanceOf } from '#lib/labels/annotation-rows.ts';
 	import TrackControls from './temporal/TrackControls.svelte';
 
 	let { controller }: { controller: AnnotatorController } = $props();

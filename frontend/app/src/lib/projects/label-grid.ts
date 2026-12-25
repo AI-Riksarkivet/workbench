@@ -10,7 +10,7 @@
  * whose attribute is required cannot be satisfied by a tag that answers none, so it is labelled on the canvas as well.
  */
 import type { AssistAnswer, AssistModel } from '#lib/api/assist.api.ts';
-import { ACCEPTED_BY_MODEL } from '#lib/canvas/annotation-rows.ts';
+import { ACCEPTED_BY_MODEL } from '#lib/labels/annotation-rows.ts';
 import type { ClassDef } from '#lib/canvas/classes.ts';
 import { ontologyTools, type TaskDetail } from '#lib/api/projects.types.ts';
 import { shapeTypeLabel, toolsTake } from '@workbench/labeling/shape-types';

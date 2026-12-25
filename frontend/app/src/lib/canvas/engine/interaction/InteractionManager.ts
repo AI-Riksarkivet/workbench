@@ -1,5 +1,5 @@
 import { DraftLayer } from '#lib/gpu/draw/draft-layer.ts';
-import type { AnnotationLayer, ShapeStage } from '../layer/AnnotationLayer.js';
+import type { AnnotationLayer, ShapeStage } from '#lib/labels/AnnotationLayer.ts';
 import type { Tool as ToolType } from '../types.js';
 import { RectEditor } from '../editors/RectEditor.js';
 import { PolygonEditor } from '../editors/PolygonEditor.js';

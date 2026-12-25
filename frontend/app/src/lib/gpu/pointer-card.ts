@@ -1,12 +1,21 @@
 /**
  * Where the card beside the pointer stands (`./PointerCard.svelte`): to its right, or to its left where there is no room;
- * and for a line the pointer is on, beside that line, which the card would else lie over with what it joins. Pure.
+ * for a line the pointer is on, beside that line, which the card would else lie over with what it joins; and for a mark
+ * with a box, clear of the box. Pure.
  */
 import type { Spot } from './map-pointer.svelte.ts';
 
 interface Size {
 	readonly width: number;
 	readonly height: number;
+}
+
+/** A mark's box on the canvas, CSS px. */
+export interface MarkBox {
+	readonly left: number;
+	readonly top: number;
+	readonly right: number;
+	readonly bottom: number;
 }
 
 /** The card's distance from the pointer and from a line, and from the canvas's edge, CSS px. */
@@ -53,4 +62,20 @@ export function cardPlace(
 	});
 	const [best] = places.sort((a, b) => a.off - b.off);
 	return best ? inside(best.x, best.y) : inside(right, at.y - OFF - card.height);
+}
+
+/** The top left of a card that leaves `mark`, the box the pointer at `at` is in, to be seen: under it, else over it,
+ *  else beside it, and beside the pointer where the mark leaves no room on the canvas. */
+export function cardClear(at: Spot, card: Size, within: Size, mark: MarkBox): Spot {
+	const most = { x: within.width - card.width - EDGE, y: within.height - card.height - EDGE };
+	const over = (v: number, max: number): number => Math.max(EDGE, Math.min(max, v));
+	const x = over(at.x - card.width / 2, most.x);
+	const below = mark.bottom + EDGE;
+	if (below <= most.y) return { x, y: below };
+	const above = mark.top - EDGE - card.height;
+	if (above >= EDGE) return { x, y: above };
+	const y = over(at.y - card.height / 2, most.y);
+	if (mark.right + EDGE <= most.x) return { x: mark.right + EDGE, y };
+	const left = mark.left - EDGE - card.width;
+	return left >= EDGE ? { x: left, y } : cardPlace(at, card, within, null);
 }

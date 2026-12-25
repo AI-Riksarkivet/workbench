@@ -39,6 +39,7 @@ const FIT: LayoutFit = {
 		reads: null,
 	},
 };
+const LABELS = '019b000000017000800000000000000a';
 const ATLAS = { place: 'vector', vector: 'embedding', color: 'site' } as const;
 
 /** The views' state model over a store, with what is on screen in `live`. */
@@ -50,11 +51,13 @@ async function viewsOver(storage: Storage, dataset = D, door: SharedViewsDoor | 
 		setups: ViewSnapshot['setups'];
 		thumbs: boolean;
 		placement: ViewSnapshot['placement'];
+		labels: string[];
 	} = {
 		layout: defaultLayout(),
 		setups: {},
 		thumbs: false,
 		placement: 'grid',
+		labels: [],
 		view: () => ({
 			layout: live.layout,
 			table: null,
@@ -65,6 +68,7 @@ async function viewsOver(storage: Storage, dataset = D, door: SharedViewsDoor | 
 			filters: [],
 			thumbs: live.thumbs,
 			placement: live.placement,
+			labels: live.labels,
 		}),
 	};
 	const views = new DockViews(
@@ -118,16 +122,18 @@ describe('the named views', () => {
 		});
 	});
 
-	it('keeps a plain table’s set-ups and the atlas’s pictures switch with the view, also when shared, marks a changed set-up modified, and one view of a dataset default', async () => {
+	it('keeps a plain table’s set-ups the atlas’s pictures switch and the labels shown with the view, also when shared, marks a changed set-up modified, and one view of a dataset default', async () => {
 		const storage = memoryStorage();
 		const { views, live } = await viewsOver(storage);
 		live.setups = { atlas: ATLAS };
 		live.thumbs = true;
 		live.placement = 'points';
+		live.labels = [LABELS];
 		await views.saveAs('By site');
 		live.setups = {};
 		live.thumbs = false;
 		live.placement = 'grid';
+		live.labels = [];
 		expect(views.dirty).toBe(true);
 		await views.saveAs('Plain');
 		const [plainId, siteId] = views.views.map((v) => v.id);
@@ -138,10 +144,10 @@ describe('the named views', () => {
 		const other = (await viewsOver(storage, 'scans~')).views;
 		expect(reopened.select(siteId ?? '')).toMatchObject({
 			status: 'ok',
-			view: { setups: { atlas: ATLAS }, thumbs: true, placement: 'points' },
+			view: { setups: { atlas: ATLAS }, thumbs: true, placement: 'points', labels: [LABELS] },
 		});
 		expect(reopened.select(plainId ?? '')).toMatchObject({
-			view: { thumbs: false, placement: 'grid' },
+			view: { thumbs: false, placement: 'grid', labels: [] },
 		});
 		expect([reopened.defaultId, other.views]).toEqual([plainId, []]);
 
@@ -165,12 +171,13 @@ describe('the named views', () => {
 		expect(await (await viewsOver(storage, D, door)).views.share(siteId ?? '')).toBe(true);
 		expect(kept && readSharedView(kept)).toMatchObject({
 			status: 'ok',
-			view: { thumbs: true, placement: 'points' },
+			view: { thumbs: true, placement: 'points', labels: [LABELS] },
 		});
 	});
 
 	it.each([
 		['set-up', { setups: { atlas: { place: 'columns', x: '' } } }, 'its set-up'],
+		['labels', { labels: ['../secrets'] }, 'of the labels it showed'],
 		['query', { queries: [{ name: 'Count', asked: { text: 'SELECT 1' } }] }, 'its queries'],
 	])(
 		'refuses to apply a stored view whose %s does not read, and says why',

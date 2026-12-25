@@ -31,7 +31,7 @@ export class FitState {
 		return this.#stages.get(id) ?? 0;
 	}
 
-	/** The width a truncating item keeps: its declared floor, or its own width where that is less. */
+	/** The width of a truncating item before it is cut: it keeps this where its declared floor is more. */
 	floor(id: string): number | undefined {
 		return this.#floors.get(id);
 	}
@@ -130,7 +130,7 @@ function measure(row: HTMLElement): Measured {
 		const floors = new Map<string, number>();
 		items.forEach((it, i) => {
 			const k = all[i]!.steps.findIndex((s) => s.kind === 'truncate');
-			if (k >= 0) floors.set(it.id, it.widths[k + 1]!);
+			if (k >= 0) floors.set(it.id, it.widths[k]!);
 		});
 		return { fixed: natural - items.reduce((sum, it) => sum + it.widths[0]!, 0), items, floors };
 	} finally {

@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+	CASING,
 	contrast,
 	EDGE,
 	INSIDE,
 	OUTSIDE,
 	proposalCrossSection,
+	referenceCasing,
 	referenceStrokes,
 	strokeLayers,
 	strokeMismatch,
@@ -84,6 +86,23 @@ describe('the outline reference', () => {
 		expect(() => strokeMismatch(solid, [], 4)).toThrow(TypeError);
 	});
 
+	it('tells what edges a stroke from the stroke and the page', () => {
+		const line = { kind: 'path' as const, points: [0, 4, 9, 4], closed: false };
+		const region = { left: 2, top: 0, width: 1, height: 8 };
+		const [strokes, outer] = [0.75, 1.75].map((half) => referenceStrokes([line], half, region));
+		expect(picture(referenceCasing(outer!, strokes!), 1).join('')).toBe('..#..#..');
+		const [white, purple, grey]: Rgb[] = [
+			[255, 255, 255],
+			[162, 125, 248],
+			[128, 128, 128],
+		];
+		expect(strokeLayers([white!, grey!, purple!], white!, purple!, 0.8, grey)).toEqual([
+			0,
+			CASING,
+			1,
+		]);
+	});
+
 	it('reads how many layers of a translucent stroke a pixel shows, a faint fill under it or not', () => {
 		const white: Rgb = [255, 255, 255];
 		// Blue at 0.8 over white, once and twice; a fill of 8 % of it alone, and under one layer.
@@ -117,7 +136,7 @@ describe('a proposal’s outline', () => {
 
 	it('reads past 3:1 over white and over black, feathered, wherever its edge falls on the pixel grid, at a device pixel ratio of 1 and 2', () => {
 		const worst: Record<string, number> = {};
-		// Outlines of 1 to 2 CSS pixels, the canvas's 1.5 among them.
+		// Outlines of 1 to 2 CSS pixels, the canvas's 2 among them.
 		for (const strokePx of [1, 1.5, 2])
 			for (const dpr of [1, 2])
 				for (const background of [WHITE, BLACK])

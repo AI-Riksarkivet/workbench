@@ -1758,6 +1758,22 @@ class AnnotatorStore:
             ).fetchall()
             return [str(row[0]) for row in rows]
 
+    async def published_from(self, dataset: str, *, default: str | None, among: Collection[str] | None, limit: int) -> list[str]:
+        """The tables that projects holding items of ``dataset`` published to, the latest published first, at most
+        ``limit``: of the projects ``among`` names, or of every one with ``None``. An item sent naming no dataset is one of
+        the deployment's ``default`` dataset, as a send reads it."""
+        async with self._transaction() as conn:
+            rows = await (
+                await conn.execute(
+                    "SELECT document #>> '{published,table_id}' FROM projects p WHERE document #>> '{published,table_id}' IS NOT NULL "
+                    "AND (%s::text[] IS NULL OR project_id = ANY(%s::text[])) "
+                    "AND EXISTS (SELECT 1 FROM tasks t WHERE t.project_id = p.project_id AND (t.dataset = %s OR (%s::boolean AND t.dataset IS NULL))) "
+                    "ORDER BY (document #>> '{published,published_at}')::timestamptz DESC, project_id LIMIT %s",
+                    (among if among is None else sorted(among), among if among is None else sorted(among), dataset, dataset == default, limit),
+                )
+            ).fetchall()
+            return [str(row[0]) for row in rows]
+
     async def keep_proposal(self, proposal: Proposal) -> None:
         """Keep what sampling proposed, drop the project's proposals more than a day old, and of this person's on the
         project keep the latest `KEPT_PROPOSALS`: asking again and again grows nothing."""

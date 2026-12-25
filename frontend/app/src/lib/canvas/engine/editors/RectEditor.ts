@@ -1,4 +1,5 @@
 import type { Draft } from '#lib/gpu/draw/draft.ts';
+import { HIT_THRESHOLD_PX } from '#lib/labels/geometry.ts';
 import {
 	handleCursor,
 	type HandlePosition,
@@ -13,7 +14,6 @@ import {
 	HANDLE_FILL,
 	HANDLE_SIZE_PX,
 	type HandleId,
-	HIT_THRESHOLD_PX,
 	type InteractionContext,
 	STROKE_COLOR,
 } from '../interaction/types.js';

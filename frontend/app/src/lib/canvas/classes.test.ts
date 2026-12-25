@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-	classColours,
 	classesFor,
 	classForKey,
 	matchClasses,
@@ -35,21 +34,6 @@ describe('the classes a region may take', () => {
 
 	it('leave a whole-item tag class out of the picker', () => {
 		expect(regionClasses(ONTOLOGY).map((x) => x.name)).toEqual(['seal', 'line', 'any']);
-	});
-
-	it('take the colour a person chose for them, else their own, else the palette’s at their place', () => {
-		const classes = [c('a', [], { colour: '#123456' }), c('b'), c('c', [], { colour: '#654321' })];
-		const chosen = new Map([
-			['c', { colour: '#abcdef' }],
-			['b', { opacity: 0.5 }],
-			['unnamed', { colour: '#00ff00' }],
-		]);
-		expect([...classColours(classes, chosen)]).toEqual([
-			['a', '#123456'],
-			['b', '#3182bd'],
-			['c', '#abcdef'],
-			['unnamed', '#00ff00'],
-		]);
 	});
 });
 

@@ -80,6 +80,7 @@
 	import { sharedViewsOf } from '#lib/dock/shared-views.ts';
 	import { plain } from '#lib/plain/plain.svelte.ts';
 	import { explore } from '#lib/explore/explore.svelte.ts';
+	import { labels } from '#lib/explore/labels.svelte.ts';
 	import { graphGate, itemsHaveMedia, panelGates } from '#lib/explore/pane-capabilities.ts';
 	import { serviceHealth } from '#lib/explore/service-health.svelte.ts';
 	import { graphExplorer } from '#lib/graph/graph-explorer.svelte.ts';
@@ -219,6 +220,7 @@
 			filters: isPlain ? $state.snapshot(plain.rows.filters) : [],
 			thumbs: canShowPictures && crossFilter.picturesOn(id),
 			placement: crossFilter.picturePlacement,
+			labels: isPlain ? [] : labels.shown(id),
 		};
 	}
 
@@ -233,6 +235,7 @@
 		link.topic !== null ||
 		link.row !== null ||
 		link.entity !== null ||
+		link.labels.length > 0 ||
 		(link.thumbs && canShowPictures);
 
 	const store = $derived(session?.store ?? null);
@@ -427,6 +430,7 @@
 		if (view !== null) {
 			crossFilter.setPictures(id, held.thumbs && canShowPictures);
 			crossFilter.picturePlacement = held.placement;
+			labels.show(id, held.labels);
 		}
 		arrange(openedAs(held.layout));
 		return [...missing, ...gone];
@@ -560,6 +564,7 @@
 			entity: isPlain ? null : graphExplorer.selectedId,
 			thumbs: picturesShown,
 			placement: crossFilter.picturePlacement,
+			labels: isPlain ? [] : labels.shown(id),
 			panels: shownPanels(shown).filter(named),
 			max: named(shown.maximizedView) ? shown.maximizedView : null,
 		});
