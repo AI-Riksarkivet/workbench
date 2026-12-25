@@ -614,6 +614,23 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
   the publish completes as it would have. The development fixture has one instance and no backup.
 - **Routes:** `route.parentRefs` and `route.hostnames`; `networkPolicy.enabled` for the release's own policies.
 
+### Logs
+
+A failure is written in two places, matched by the trace id both carry (what is written outside a request, as at a
+start or by a poll, has none: by its time, its logger and its message):
+
+- **The pod's own log** (`kubectl logs`, or whatever collects the cluster's logs) holds the whole record: the error's
+  words, its traceback and every value the code named. Those can quote what a person typed, a document's key or where a
+  table lies, so reading pods' logs is the more trusted right, given to those who run the service.
+- **What `otel.enabled` exports** holds that it happened and where: the message as the code has it, with its values left
+  out, the error's class (`exception.type`), its frames (`exception.stacktrace`, the code's lines and never the error's
+  words), the route, the status and the trace. A library's own finished message is left out whole. Nothing else is
+  exported (`workbench.otel`), so the monitoring system may be open to more people.
+
+The audit trail is apart from both: it names people on purpose, on the scope `workbench.audit`, which the platform's
+gateway routes to a store of its own. A platform that collects its pods' logs into the same monitoring system brings the
+errors' words there itself, and decides there who reads them.
+
 ### Alerts and the dashboard
 
 With `otel.enabled`, two ConfigMaps are the platform's to ask for, and neither is rendered unasked:

@@ -98,7 +98,7 @@ def _health(caller: LakehouseCaller, state: AppState, dataset: str | None) -> He
             r = http.get(f"{url}/health", timeout=1.5)
             return VllmPing(ok=r.status_code == 200)
         except (httpx.HTTPError, httpx.InvalidURL) as e:
-            logger.info("health: %s did not answer (%s: %s)", url, type(e).__name__, str(e).split("\n")[0][:200])
+            logger.info("health: %s did not answer: %r", url, e)
             return VllmPing(ok=False)
 
     # Pinged FIRST and unconditionally: encoder reachability is what the search-mode gating reads and it
@@ -112,7 +112,7 @@ def _health(caller: LakehouseCaller, state: AppState, dataset: str | None) -> He
         # NotFoundError (unknown id / missing-or-invalid descriptor) is the expected case on an
         # un-loaded corpus; anything else (a broken S3 endpoint, a corrupt manifest) is equally a
         # "no db facts" answer and equally not a reason to fail the probe.
-        logger.info("health: no dataset resolved (%s: %s)", type(e).__name__, e)
+        logger.info("health: no dataset resolved: %r", e)
         return HealthResponse(db=None, db_error="no dataset could be read", embed=embed, rerank=rerank)
 
     declared = handle.declared

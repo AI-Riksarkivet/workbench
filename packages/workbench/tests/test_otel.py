@@ -199,3 +199,19 @@ def test_neither_an_errors_words_nor_an_address_asked_is_in_a_span(gateway: type
     assert failed.status_code == 500
     assert (spans["SERVER"].status.status_code.name, spans["CLIENT"].name) == ("ERROR", "POST")
     assert [span.name for span in spans.values() if "marked-a91c" in span.to_json()] == []
+
+
+def test_an_error_raised_from_a_thousand_others_is_logged_and_never_raises_into_the_code_that_logs_it() -> None:
+    raised: Exception = ValueError("first")
+    for _ in range(1500):
+        try:
+            raise RuntimeError("again") from raised
+        except RuntimeError as exc:
+            raised = exc
+    sinks = MemorySinks()
+    app = make_service_app(title="svc-test", settings=Settings.model_validate({"WORKBENCH_OTEL_ENABLED": True}), telemetry=sinks.sinks)
+    with TestClient(app):
+        logging.getLogger("workbench.probe").error("a long chain", exc_info=raised)
+
+    placed = [str((record.log_record.attributes or {})["exception.stacktrace"]) for record in sinks.finished_logs() if record.log_record.body == "a long chain"]
+    assert [(text.count("\nRuntimeError\n"), text.startswith("ValueError\n")) for text in placed] == [(1500, True)]

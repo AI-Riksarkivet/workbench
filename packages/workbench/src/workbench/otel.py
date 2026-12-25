@@ -17,6 +17,7 @@ import logging
 import os
 import threading
 import time
+import traceback
 from collections.abc import Iterable, Mapping
 from contextlib import suppress
 from pathlib import Path
@@ -39,6 +40,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from workbench import signals
 from workbench.config import Settings
+from workbench.governed.audit import AUDIT_LOGGER
 
 
 if TYPE_CHECKING:
@@ -113,7 +115,7 @@ class _NoText(SpanProcessor):
     table, and a query what was asked. The address called stands beside it (`server.address`, `server.port`). And what
     an exception says, which the SDK records on the span it left as an event with its message and traceback and as the
     status's description: Lance's name a store's location, a refused call's the URL. The error's class stands
-    (`error.type`), and the log record written where it was handled carries the rest under the same trace.
+    (`error.type`), and the pod's log line written where it was handled carries the rest under the same trace.
     """
 
     def __init__(self, sink: SpanProcessor) -> None:
@@ -260,6 +262,75 @@ class _NotTheSdksOwn(logging.Filter):
         return not record.name.startswith("opentelemetry")
 
 
+#: The packages whose log messages are fixed sentences, their values apart in the record's arguments (ruff's
+#: `G` rules refuse one formatted at the call).
+_OWN_LOGGERS: Final = frozenset({"workbench", "viewer", "search", "annotator", "derive"})
+#: The fields of a record that are exported: each a number, a route's template or a word of a closed set. Every other
+#: one stands in the pod's log alone, so a field added tomorrow is kept back until somebody names it here.
+_EXPORTED_FIELDS: Final = frozenset({"method", "route", "status", "code", "complete", "duration_ms", "waited_s", "waited_seconds", "ended", "error_class"})
+#: The methods a request is named by; a caller may send any word as one, which is exported as the HTTP conventions' own
+#: word for it.
+_METHODS: Final = frozenset({"GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH", "QUERY"})
+#: What a record that is a library's own finished text says in its place.
+_KEPT_BACK: Final = "a library's message, in the pod's log"
+
+
+def _class_of(error: BaseException) -> str:
+    kind = type(error)
+    return kind.__qualname__ if kind.__module__ == "builtins" else f"{kind.__module__}.{kind.__qualname__}"
+
+
+def _where_raised(error: BaseException, seen: set[int]) -> str:
+    """The frames of ``error``, of what it was raised from and of the errors it groups, each under its class alone."""
+    chain: list[BaseException] = []
+    link: BaseException | None = error
+    while link is not None and id(link) not in seen:
+        seen.add(id(link))
+        chain.append(link)
+        link = link.__cause__ or (None if link.__suppress_context__ else link.__context__)
+    parts: list[str] = []
+    for one in reversed(chain):
+        parts.append(f"{''.join(traceback.format_tb(one.__traceback__))}{_class_of(one)}\n")
+        if isinstance(one, BaseExceptionGroup):
+            parts += [_where_raised(member, seen) for member in one.exceptions if id(member) not in seen]
+    return "\n".join(parts)
+
+
+class _WithoutText(logging.Handler):
+    """Hands each record on to the OTLP handler without what an error, a person or a store put into it.
+
+    An error's text quotes what it was about: Lance's a table's location, a filter's what a person typed, PostgreSQL's a
+    row. What is exported says that it happened and where: the message as the code has it, its values left out
+    (``"table %s could not be opened"``), the error's class and frames, and :data:`_EXPORTED_FIELDS`. The pod's own log
+    holds the whole record under the same trace id, and reading that is the more trusted right (docs/DEPLOY.md § Logs).
+    The audit trail names people on purpose, on a route of its own, and is handed on whole. An error a record carries as
+    a value, not as its ``exc_info``, is named by its class too.
+    """
+
+    def __init__(self, exporter: logging.Handler) -> None:
+        super().__init__()
+        self._exporter = exporter
+
+    @override
+    def emit(self, record: logging.LogRecord) -> None:
+        self._exporter.handle(record if record.name == AUDIT_LOGGER else self._stripped(record))
+
+    @staticmethod
+    def _stripped(record: logging.LogRecord) -> logging.LogRecord:
+        fields = {name: value for name, value in vars(record).items() if name in _EXPORTED_FIELDS}
+        if "method" in fields and fields["method"] not in _METHODS:
+            fields["method"] = "_OTHER"
+        fixed = isinstance(record.msg, str) and (bool(record.args) or record.name.partition(".")[0] in _OWN_LOGGERS)
+        error = record.exc_info[1] if record.exc_info else None
+        if error is None:
+            values = record.args.values() if isinstance(record.args, Mapping) else record.args or ()
+            error = next((value for value in (*values, *vars(record).values()) if isinstance(value, BaseException)), None)
+        if error is not None:
+            fields |= {"exception.type": _class_of(error), "exception.stacktrace": _where_raised(error, set())}
+        kept = {name: getattr(record, name) for name in ("name", "levelno", "levelname", "created")}
+        return logging.makeLogRecord({**kept, "msg": record.msg if fixed else _KEPT_BACK, **fields})
+
+
 class _OncePerInterval(logging.Filter):
     """Lets one warning or worse through per ``seconds``, across every logger it is on; lesser records pass."""
 
@@ -381,7 +452,7 @@ def setup_otel(app: FastAPI, service_name: str, settings: Settings, sinks: Telem
 
     # The logs reach THIS provider: the instrumentation's own handler would bind to the process-wide one, which the SDK
     # sets once per process.
-    handler = LoggingHandler(logger_provider=logger_provider)
+    handler = _WithoutText(LoggingHandler(logger_provider=logger_provider))
     handler.addFilter(_NotTheSdksOwn())
     logging.getLogger().addHandler(handler)
     # A refused or unreachable gateway: one line per `EXPORT_FAILURE_REPORT_S`, not one per failed export.

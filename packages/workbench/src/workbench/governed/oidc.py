@@ -560,10 +560,10 @@ class OIDCVerifier:
             # The message names the LOCATION rather than the exception: an operator reading a 503
             # needs to know which URL this deployment could not use, and a split-horizon override is
             # precisely the setting most likely to be the one that is wrong.
-            log.warning("oidc_discovery_unreachable", extra={"discovery_base": discovery_base, "error": str(exc)})
+            log.warning("oidc_discovery_unreachable", extra={"discovery_base": discovery_base, "error": exc})
             raise ProviderUnavailableError(f"The OIDC issuer could not be reached at {discovery_base}{_DISCOVERY_SUFFIX}") from exc
         except ValidationError as exc:
-            log.warning("oidc_discovery_malformed", extra={"discovery_base": discovery_base, "error": str(exc)})
+            log.warning("oidc_discovery_malformed", extra={"discovery_base": discovery_base, "error": exc})
             raise ProviderUnavailableError(f"The OIDC discovery document at {discovery_base}{_DISCOVERY_SUFFIX} is not a discovery document") from exc
 
         # The discovery document's own ``issuer`` is authoritative for token validation;
@@ -626,7 +626,7 @@ class OIDCVerifier:
             # The refresher must outlive anything a refresh raises, BaseException-derived ones included: a refresher
             # that died would leave every request on a set that only ages.
             except BaseException as exc:
-                log.error("oidc_refresher_error", extra={"error": repr(exc)})
+                log.error("oidc_refresher_error", extra={"error": exc})
             self._wake.wait(REFRESHER_TICK_SECONDS)
             self._wake.clear()
 
@@ -735,7 +735,7 @@ class OIDCVerifier:
             outcome.append((provider, None, str(exc)))
         # Whatever else an attempt raises (BaseException-derived ones too) is a failed attempt, never a dead refresher.
         except BaseException as exc:
-            log.error("oidc_refresh_error", extra={"issuer": configured, "error": repr(exc)})
+            log.error("oidc_refresh_error", extra={"issuer": configured, "error": exc})
             outcome.append((provider, None, "The OIDC issuer could not be read"))
 
     def warm(self) -> list[tuple[str, str]]:
@@ -803,7 +803,7 @@ class OIDCVerifier:
         try:
             body = _read_document(uri, self._credential, deadline)
         except (httpx.HTTPError, OSError) as exc:
-            log.warning("oidc_jwks_unreachable", extra={"jwks_uri": uri, "error": str(exc)})
+            log.warning("oidc_jwks_unreachable", extra={"jwks_uri": uri, "error": exc})
             raise ProviderUnavailableError(f"The OIDC key set could not be reached at {uri}") from exc
         try:
             data = json.loads(body)
@@ -815,7 +815,7 @@ class OIDCVerifier:
             return keys
         # Classified by author, not by type — see this docstring.
         except Exception as exc:
-            log.warning("oidc_jwks_malformed", extra={"jwks_uri": uri, "error": str(exc)})
+            log.warning("oidc_jwks_malformed", extra={"jwks_uri": uri, "error": exc})
             raise ProviderUnavailableError(f"The OIDC key set at {uri} holds no usable signing key") from exc
 
     # ── a request ──────────────────────────────────────────────────────────────────────────────────

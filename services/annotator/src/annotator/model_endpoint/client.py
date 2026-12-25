@@ -161,7 +161,7 @@ class ModelEndpoint(BaseModel):
         except (TimeoutError, httpx.TimeoutException) as exc:
             raise ModelEndpointTimeout(f"the model endpoint did not answer within {timeout:g} s") from exc
         except httpx.HTTPError as exc:
-            logger.warning("the model endpoint could not be reached: %s", type(exc).__name__)
+            logger.warning("the model endpoint could not be reached: %r", exc)
             raise ModelEndpointFailed("the model endpoint could not be reached") from exc
 
     async def _call(self, method: str, path: str, *, timeout: float, body: BaseModel | None = None) -> bytes:

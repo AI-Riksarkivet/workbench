@@ -86,15 +86,14 @@ class DiagnosticFormatter(logging.Formatter):
     """Render the fields a caller passed in ``extra=`` after the message.
 
     A call site records a failure's cause in ``extra=`` and names only the event in the message, so a stdout line
-    without the fields would read as a bare event with no cause, while the OTLP copy carries them.
+    without the fields would read as a bare event with no cause, and this line is the only place that holds them: the
+    exported copy leaves out every field that could quote a person, a document or a store (`workbench.otel`).
 
-    ``repr`` rather than ``str`` for the values: the commonest diagnostic is
-    ``error=str(exc)``, and an unquoted exception string runs straight into the next field — or, when
-    it spans lines, into what looks like a separate log record.
+    ``repr`` rather than ``str`` for the values: the commonest diagnostic is ``error=exc``, and an unquoted exception
+    string runs straight into the next field — or, when it spans lines, into what looks like a separate log record.
 
     NOTHING IS TRUNCATED: a cap would silently drop entries, and the formatter cannot know which call site can afford
-    it. A call site whose diagnostic is unbounded bounds it there, where the meaning is known; the OTLP copy carries the
-    whole value either way, so a cap here would only make the two tiers disagree.
+    it. A call site whose diagnostic is unbounded bounds it there, where the meaning is known.
 
     Secrets are the standing hazard of a tail like this, and the rule that keeps them out is the same
     one that governs `extra=` itself: a secret's NAME may be recorded, never its value.

@@ -227,7 +227,7 @@ async def _guarded[T](operation: Callable[[], Awaitable[T]], *, event: str) -> T
         # A store that refuses what this one request asked is there.
         there = isinstance(exc, ApiException) and exc.status == HTTPStatus.BAD_REQUEST
         POLLS.add(poll=Poll.AUTHORIZATION_STORE, outcome=Polled.ANSWERED if there else Polled.FAILED)
-        log.error(event, exc_info=True)
+        log.exception(event)
         raise ServiceUnavailableError("authorization service unavailable") from exc
     except ServiceUnavailableError:
         POLLS.add(poll=Poll.AUTHORIZATION_STORE, outcome=Polled.FAILED)

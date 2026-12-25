@@ -104,7 +104,7 @@ def install_problem_handlers(app: FastAPI, log: logging.Logger) -> None:
 
 
 def _store_unavailable(log: logging.Logger, request: Request, exc: Exception) -> JSONResponse:
-    log.warning("object_store_unavailable", extra={"method": request.method, "route": route_template(request), "error": str(exc)[:300]})
+    log.warning("object_store_unavailable", extra={"method": request.method, "route": route_template(request), "error": exc})
     return JSONResponse(
         status_code=503,
         content=problem_body(ErrorCode.SERVICE_UNAVAILABLE, status=503, title="ServiceUnavailable", detail="Service Unavailable"),

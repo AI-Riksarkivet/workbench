@@ -229,7 +229,8 @@ async def run_export(
     except Exception as exc:
         # A step the annotator's database did not take: it was not done, and what the run wrote before it stands.
         reason = _UNTAKEN if isinstance(exc, PoolBusy | StatementCancelled) else session.scrub(str(exc) or type(exc).__name__)
-        logger.warning("export %s of project %s failed: %s", export.export_id, project.project_id, reason)
+        # Its class alone beside the reason: the error itself may hold what `scrub` took out.
+        logger.warning("export %s of project %s failed: %s", export.export_id, project.project_id, reason, extra={"error_class": type(exc).__name__})
         # Unless the failure is on its record, the export is held for this run until the lease lapses.
         again, wait = f"resume it in {lease_seconds} s, once this run's hold on it has lapsed", lease_seconds
         with contextlib.suppress(Exception):

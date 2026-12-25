@@ -54,7 +54,7 @@ sql-readings = [
 line-length = 160
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B", "S", "C4", "SIM", "RUF", "C901", "RET", "PERF", "FURB", "A", "ANN"]
+select = ["E", "F", "W", "I", "UP", "B", "S", "C4", "SIM", "RUF", "C901", "RET", "PERF", "FURB", "A", "ANN", "G"]
 ignore = ["S101", "S104", "ANN001", "ANN003", "ANN204", "RET504"]
 extend-select = ["TID251", "FAST001"]
 

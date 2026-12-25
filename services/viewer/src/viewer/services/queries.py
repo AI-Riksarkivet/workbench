@@ -422,7 +422,7 @@ def run_query(query: Query, stop: threading.Event) -> pa.Table:
     try:
         table = decode_arrow_body(body, max_bytes=MAX_BYTES + 2 * MiB, framing="stream")
     except ArrowBodyError as exc:
-        log.warning("query_answer_unreadable", extra={"error": type(exc.__cause__ or exc).__name__})
+        log.warning("query_answer_unreadable", extra={"error_class": type(exc.__cause__ or exc).__name__})
         raise QueryRefused("ended", "The query answered values the workbench cannot show. Cast them to text or to numbers.") from exc
     digest = hashlib.sha256(body).hexdigest()[:32]
     left_out_by = {"rows": QueryCut(bound="rows a query answers", value=f"{MAX_ROWS:,}"), "bytes": QueryCut(bound="size of a query's answer", value="16 MiB")}
