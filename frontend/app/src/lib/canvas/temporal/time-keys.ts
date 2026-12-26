@@ -22,7 +22,8 @@ export interface TimedItem {
 }
 
 /** A key of the time canvas: `onVideo` says what it does on a video where that differs, `only` that it is one kind's
- *  alone, `edits` that it edits a track, `region` that it is about a region of time, and what it asks to do with one. */
+ *  alone, `edits` that it is of use only where time is edited, `region` that it is about a region of time, and what it
+ *  asks to do with one. */
 export interface TimeKey extends Shortcut {
 	readonly onVideo?: string;
 	readonly only?: TimedItem['kind'];
@@ -50,11 +51,7 @@ export const TIME_KEYS = {
 		region: 'edit',
 	},
 	end: { press: [']'], does: 'End it at the playhead', region: 'edit' },
-	letGo: {
-		press: ['Escape'],
-		does: 'Give up what is being dragged, or a start marked with [',
-		region: 'edit',
-	},
+	letGo: { press: ['Escape'], does: 'Give up what is being dragged or marked', edits: true },
 	nudgeStart: {
 		press: [',', '.'],
 		does: 'Move the selected region’s start 10 ms; Alt 100 ms',
