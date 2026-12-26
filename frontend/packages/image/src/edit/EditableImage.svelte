@@ -6,6 +6,7 @@
 	 * together itself (the package's README).
 	 */
 	import { pressed } from '@workbench/keys';
+	import { sameRow } from '@workbench/arrow/same-row';
 	import type { Table } from 'apache-arrow';
 	import { untrack, type ComponentProps } from 'svelte';
 	import { AnnotationLayer, type NameChip } from '../labels/AnnotationLayer.ts';
@@ -17,7 +18,6 @@
 	import { leastSide } from './interaction/geometry.ts';
 	import { InteractionManager } from './interaction/InteractionManager.ts';
 	import type { CommitShape, GeometryUpdate } from './interaction/types.ts';
-	import { sameRow } from './same-row.ts';
 	import type { Tool } from './types.ts';
 
 	type Taken = 'canPan' | 'current' | 'frames' | 'keyboard' | 'onkey' | 'saysFailure' | 'video';

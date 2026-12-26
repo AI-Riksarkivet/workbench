@@ -77,7 +77,13 @@
 		type ImageStageContext,
 		type ImageStageFailure,
 	} from '@workbench/image';
-	import { MediaTransport, presentedFrames, soundNotes, TimeStrip } from '@workbench/timeline';
+	import {
+		MediaTransport,
+		presentedFrames,
+		soundNotes,
+		TimeStrip,
+		StripNotes,
+	} from '@workbench/timeline';
 	import { partsLabel, type StripHit, type StripRow } from '@workbench/timeline/strip';
 	import { speakerSpans } from '#lib/media/time/speakers.ts';
 	import { themeRgba } from '@workbench/gpu/theme-colours';
@@ -90,10 +96,8 @@
 	import { wholeView } from '@workbench/timeline/view';
 	import { documentPeaks, documentSpectrogram, spectrogramTile } from '#lib/api/timeline.api.ts';
 	import TranscriptView, { type TranscriptLine } from '#lib/media/time/TranscriptView.svelte';
-	import { formatClock, mediaLength, spanAt, type Span } from '@workbench/timeline/clock';
+	import { mediaLength, spanAt, type Span } from '@workbench/timeline/clock';
 	import { seekThrough } from '@workbench/timeline/seek';
-	import { cutNote } from '@workbench/timeline/waveform';
-	import { spectrogramCutNote } from '@workbench/timeline/spectrogram';
 	import { spectrogramChoice } from '#lib/media/spectrogram-choice.ts';
 	import { on } from 'svelte/events';
 
@@ -331,11 +335,6 @@
 			: (level: number, tile: number, signal: AbortSignal) =>
 					spectrogramTile(dataset, doc, level, tile, signal);
 	});
-	const spectrogramCut = $derived(
-		spectrogram ? spectrogramCutNote(spectrogram, formatClock) : null,
-	);
-	/** Said under the strip when the waveform's decode stopped short of the recording. */
-	const waveCut = $derived(wave ? cutNote(wave, formatClock) : null);
 	let stripView = $state(wholeView(0));
 	/** The strip, which shows a place the playhead is put at. */
 	let strip = $state<ReturnType<typeof TimeStrip> | null>(null);
@@ -1060,19 +1059,13 @@
 							{/if}
 						{/snippet}
 					</TimeStrip>
-					{#if waveCut}
-						<p class="text-muted-foreground px-1 pb-1 text-xs" data-testid="wave-cut">{waveCut}</p>
-					{/if}
-					{#if spectrogramCut}
-						<p class="text-muted-foreground px-1 pb-1 text-xs" data-testid="spectrogram-cut">
-							{spectrogramCut}
-						</p>
-					{/if}
-					{#if tilesNote}
-						<p class="text-muted-foreground px-1 pb-1 text-xs" data-testid="spectrogram-tiles-note">
-							{tilesNote}
-						</p>
-					{/if}
+					<StripNotes
+						waveform={wave}
+						spectrogram={mediaKind === 'audio' ? spectrogram : null}
+						{tilesNote}
+						whose="the viewer's"
+						class="px-1 pb-1"
+					/>
 				</div>
 				<div class="transport-row shrink-0">
 					<MediaTransport

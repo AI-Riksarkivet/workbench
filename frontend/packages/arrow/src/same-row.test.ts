@@ -1,6 +1,6 @@
 import { Field, Float32, List, Table, Utf8, vectorFromArray } from 'apache-arrow';
 import { expect, test } from 'vitest';
-import { sameRow } from './same-row.ts';
+import { sameRow } from './same-row';
 
 const tableOf = (names: string[], outline = [0, 0, 5, 5]) =>
 	new Table({

@@ -9,5 +9,6 @@ What a page does with Arrow answers, for any app: it draws nothing and names no 
   those the view wants, a few bytes at a time, giving up those that left it. Say what the chunks are `of`: a chunk's id
   is unique only within that.
 - `rows`: a row of an answer as plain values.
+- `same-row`: whether a row is the one it was in the table before, for a hand that held it while another came.
 
 It needs `apache-arrow`, a peer: the app has the one copy, and the workspace patches it (`patches/README.md`).

@@ -1,6 +1,6 @@
 /**
- * A recording's waveform as the viewer answers it (`viewer.services.waveform`, decoded by `derive`) and as the time
- * strip draws it (`docs/design/renderer.md` §5.1). Per bucket three levels on a decibel scale, the magnitude of its
+ * A recording's waveform as it is handed to a time line (the workbench's is decoded by `derive`) and as the time strip
+ * draws it (`docs/design/renderer.md` §5.1). Per bucket three levels on a decibel scale, the magnitude of its
  * most negative sample, its most positive sample and its RMS, each a byte over `floor_db`..0 dBFS. A bucket is a whole
  * number of the stream's samples (`samples_per_bucket` at `sample_rate`), counted from 0 on the media's own clock,
  * so a bucket's edges are sample numbers. How many samples is the recording's own: `derive` gives the finest buckets
@@ -21,7 +21,7 @@ import type { Rows } from '@workbench/arrow/rows';
 export type PeaksCut = 'bytes' | 'length' | 'time';
 const CUTS: readonly string[] = ['bytes', 'length', 'time'];
 
-/** The viewer's peaks answer: one row (`docs/design/data-path.md` §5), its levels a `binary` cell of `LEVELS` bytes a
+/** The waveform as it is handed over: one row (`docs/design/data-path.md` §5), its levels a `binary` cell of `LEVELS` bytes a
  *  bucket. */
 export interface PeaksAnswer {
 	duration: number;
@@ -108,11 +108,15 @@ export interface Waveform {
 }
 
 /** What to say of a waveform whose decode stopped short, so the shaded stretch past it is not read as silence; null
- *  for one that covers its recording. `clock` writes a length. */
-export function cutNote(waveform: Waveform, clock: (seconds: number) => string): string | null {
+ *  for one that covers its recording. `clock` writes a length, and `whose` names what the bound is of. */
+export function cutNote(
+	waveform: Waveform,
+	clock: (seconds: number) => string,
+	whose = 'its',
+): string | null {
 	if (waveform.cut === null) return null;
 	const bound = { time: 'time', bytes: 'byte', length: 'length' }[waveform.cut];
-	return `The waveform covers ${clock(waveform.covered)} of ${clock(waveform.duration)}: its read stopped at the viewer's ${bound} bound.`;
+	return `The waveform covers ${clock(waveform.covered)} of ${clock(waveform.duration)}: its read stopped at ${whose} ${bound} bound.`;
 }
 
 /** The power each level byte stands for, by the scale's floor; none at 0, which stands for anything quieter. */

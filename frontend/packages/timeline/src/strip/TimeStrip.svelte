@@ -109,6 +109,7 @@
 		currentTime,
 		view = $bindable(wholeView(0)),
 		closest = $bindable(false),
+		whole = $bindable(true),
 		base = MICROSECONDS,
 		waveform,
 		waveNote = null,
@@ -139,6 +140,8 @@
 		/** Whether the view is the closest the strip shows, for a holder's own zoom control to say: the strip's to
 		 *  write, never its holder's. */
 		closest?: boolean;
+		/** Whether the view is the whole recording, for the same; the strip's to write. */
+		whole?: boolean;
 		/** What the rows' times are whole numbers of (`time-base.ts`): the item's samples or frames. */
 		base?: TimeBase;
 		/** The waveform, once read; null while it is read or when there is none. */
@@ -732,9 +735,14 @@
 		if (known) view = zoomAt(shown, at, factor, length, shortest);
 	}
 
-	// Whether this is the closest the strip shows, told to its holder (`closest`).
+	/** The seconds `px` CSS pixels of the time axis last, at the view as it is drawn. */
+	export const secondsIn = (px: number): number => px * pixelSeconds;
+
+	const zoomed = $derived(known && shown.end - shown.start < length - axis.columnSeconds);
+	// Whether this is the closest the strip shows, or the whole recording, told to its holder (`closest`, `whole`).
 	$effect(() => {
 		closest = known && width > 0 && closestOf(axis, width, grid, shortest);
+		whole = !zoomed;
 	});
 
 	/** A block's own stretch in the middle of the view, a twentieth of it clear on each side (the shortest the strip
@@ -919,7 +927,6 @@
 
 	const tickLabels = $derived(width > 0 && known ? ticks(shown, width) : []);
 	const rowTops = $derived(new Map(index.map(({ top, row }) => [row.id, top])));
-	const zoomed = $derived(known && shown.end - shown.start < length - axis.columnSeconds);
 
 	// The holder's view is kept the stretch as it is drawn (held to the recording, to the zoom's bound and to whole
 	// columns), so what it computes from its view (a zoom of its own, a handle's place) starts from what is seen.

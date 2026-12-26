@@ -27,6 +27,7 @@
 		"fmt:check": "rsvelte-fmt --check ."
 	},
 	"dependencies": {
+		"@workbench/arrow": "workspace:*",
 		"@workbench/gpu": "workspace:*",
 		"@workbench/keys": "workspace:*",
 		"earcut": "^3.2.4",
@@ -35,7 +36,6 @@
 	"devDependencies": {
 		"@sveltejs/vite-plugin-svelte": "^7.3.3",
 		"@webgpu/types": "^0.1.74",
-		"@workbench/arrow": "workspace:*",
 		"@workbench/config": "workspace:*",
 		"svelte": "^5.60.2",
 		"svelte-check": "^4.8.0",

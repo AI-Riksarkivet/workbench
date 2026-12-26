@@ -48,7 +48,6 @@
 	import {
 		CopyPlus,
 		Diamond,
-		Expand,
 		LogIn,
 		LogOut,
 		Magnet,
@@ -58,19 +57,26 @@
 		SkipForward,
 		StepBack,
 		StepForward,
-		ZoomIn,
-		ZoomOut,
 	} from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { Input } from '@ui-kit/core/input';
-	import { Spinner } from '@ui-kit/core/spinner';
 	import { readLayer } from '#lib/api/annotations.api.ts';
 	import { documentPeaks, documentSpectrogram, spectrogramTile } from '#lib/api/timeline.api.ts';
 	import { perfOpen } from '@workbench/gpu/perf';
-	import { AnnotationLayer, ImageStage, boxAt, type ImageStageContext } from '@workbench/image';
+	import { AnnotationLayer, boxAt, type ImageStageContext } from '@workbench/image';
 	import type { MediaLink } from '#lib/api/media-links.svelte.ts';
 	import { keepServing, sourceRenewal } from '#lib/media/media-source.ts';
-	import { MediaTransport, presentedFrames, soundNotes, TimeStrip } from '@workbench/timeline';
+	import {
+		ElementTransport,
+		MediaTransport,
+		Playback,
+		presentedFrames,
+		soundNotes,
+		Sound,
+		StripNotes,
+		StripZoom,
+		TimeStrip,
+	} from '@workbench/timeline';
 	import TranscriptView from '#lib/media/time/TranscriptView.svelte';
 	import {
 		layout,
@@ -82,39 +88,24 @@
 	} from '@workbench/timeline/strip';
 	import {
 		clockDecimals,
-		formatClock,
 		formatClockRange,
 		formatClockTo,
 		mediaLength,
 	} from '@workbench/timeline/clock';
-	import { cutNote } from '@workbench/timeline/waveform';
-	import { spectrogramCutNote } from '@workbench/timeline/spectrogram';
 	import { spectrogramChoice } from '#lib/media/spectrogram-choice.ts';
 	import { seekThrough } from '@workbench/timeline/seek';
 	import { follow, wholeView, xOf, type TimeView } from '@workbench/timeline/view';
 	import { rgba } from '@workbench/gpu/css-color';
 	import { themeRgba } from '@workbench/gpu/theme-colours';
 	import { speakerSpans } from '#lib/media/time/speakers.ts';
-	import { openFilm } from '@workbench/timeline/film';
-	import {
-		DecodedTransport,
-		ElementTransport,
-		type TransportHost,
-		type VideoTransport,
-	} from '@workbench/timeline/film';
+	import { begun, dragged, taken, type Drag, type DragField } from '@workbench/timeline/drag';
+	import { FilmPicture } from '@workbench/timeline/film';
 	import { InteractionManager, type EngineContext } from '@workbench/image/edit';
 	import ClassPicker from '../ClassPicker.svelte';
 	import CornerCount from '../CornerCount.svelte';
 	import type { AnnotatorController } from '../controller.svelte.ts';
 	import { labelLook, styleOf } from '../label-look.svelte.ts';
-	import {
-		inOrder,
-		laneOf,
-		neighbour,
-		snapTargets,
-		snapTo,
-		type Region,
-	} from '@workbench/timeline/regions';
+	import { inOrder, laneOf, neighbour, type Region } from '@workbench/timeline/regions';
 	import { keyframeTicks, lifeOf, UNCLASSED } from '#lib/labels/strip-lanes.ts';
 	import { namedRegions, regionRows } from '@workbench/timeline/region-rows';
 	import { keyframeBeside } from '#lib/labels/tracks.ts';
@@ -166,20 +157,25 @@
 	const noun = $derived(kind === 'video' ? 'video' : 'recording');
 
 	// ── the element's own state, bound ──
-	let media = $state<HTMLMediaElement | null>(null);
-	let currentTime = $state(0);
-	/** The element's own word on its length; `duration`, below, is the recording's. A source swapped for a fresh link
-	 *  states none until it has read its metadata (`durationchange` to NaN): the last length stated stands meanwhile, so
-	 *  the strip does not lose its span. */
-	let elementDuration = $state(0);
-	function stated(e: Event & { currentTarget: HTMLMediaElement }): void {
-		const d = e.currentTarget.duration;
-		if (d > 0) elementDuration = d;
-	}
-	let paused = $state(true);
-	let volume = $state(1);
-	let muted = $state(false);
-	let playbackRate = $state(1);
+	/** What the item is played by: its element's state and how the playhead moves (`@workbench/timeline`). */
+	const playback = new Playback({
+		base: () => controller.clockBase,
+		cursor: () => controller.timeCursor,
+		setCursor: (unit) => controller.setTimeCursor(unit),
+		clamp: (seconds) => clampT(seconds),
+		declared: () => controller.timeBase !== null,
+		stayPaused: () => renewSource.stayPaused(),
+	});
+	playback.onplaced = (seconds, stopped) => {
+		keepPlace(seconds);
+		// An element that has not read its media tells of no jump: the clock and what is drawn go there now.
+		if (!opened) playback.currentTime = seconds;
+		strip?.reveal(seconds, stopped);
+	};
+	const { media, currentTime, paused, transport } = $derived(playback);
+	/** Which way a video plays, as its picture says it. */
+	let path = $state<'opening' | 'decoded' | 'element'>('opening');
+	if (untrack(() => kind) === 'audio') playback.transport = new ElementTransport(playback, 'audio');
 	let mediaError = $state<string | null>(null);
 
 	// The element keeps the link it was given while it serves: paused, a fresh one takes its place when it falls due;
@@ -212,111 +208,6 @@
 		});
 	}
 
-	// ── how it plays: a video's own decoder (path A′), or the element's path for a file it does not take, and a
-	// recording's element ──
-	/** What the transport asks of this canvas. */
-	const host: TransportHost = {
-		element: () => media,
-		base: () => controller.clockBase,
-		cursor: () => controller.timeCursor,
-		setCursor: (unit) => controller.setTimeCursor(unit),
-		clamp: (seconds) => clampT(seconds),
-		declared: () => controller.timeBase !== null,
-		stayPaused: () => renewSource.stayPaused(),
-		placed: (seconds, stopped) => {
-			keepPlace(seconds);
-			// An element that has not read its media tells of no jump: the clock and what is drawn go there now.
-			if (!opened) currentTime = seconds;
-			strip?.reveal(seconds, stopped);
-		},
-	};
-	/** Why a video's frames are approximate: the reason its own decoder does not draw them, in an annotator's words, the
-	 *  library's or the browser's own words for it (the note's tooltip), and whether the browser has no decoder for its
-	 *  picture at all (`openFilm`'s `undecodable`). */
-	interface Approximate {
-		reason: string;
-		detail: string | null;
-		undecodable: boolean;
-	}
-	/** Which path plays it: a video's being decided, the app's own decoder, or the element's (a recording's always). */
-	type Playback =
-		| { path: 'opening' }
-		| { path: 'decoded'; transport: DecodedTransport }
-		| { path: 'element'; transport: ElementTransport; approximate?: Approximate };
-	let playback = $state.raw<Playback>(
-		untrack(() => kind) === 'video'
-			? { path: 'opening' }
-			: { path: 'element', transport: new ElementTransport(host, 'audio') },
-	);
-	const transport: VideoTransport | null = $derived(
-		playback.path === 'opening' ? null : playback.transport,
-	);
-	const elementPath = $derived(playback.path === 'element' ? playback : null);
-	/** The `<video>` element the stage copies its frames from, on the element's path, once it is bound. */
-	const stageVideo = $derived(elementPath && media instanceof HTMLVideoElement ? media : null);
-
-	/** The app's decoder gave the video up after it opened (its decoder failed, a read of the file failed, its frames are
-	 *  larger than this GPU's textures): the element's path takes it from the frame it was on, and says why. */
-	function decoderFailed(reason: string, resumeAt: number | null): void {
-		if (!alive) return;
-		playback = {
-			path: 'element',
-			transport: new ElementTransport(host, 'video', { resumeAt }),
-			approximate: { reason, detail: null, undecodable: false },
-		};
-	}
-
-	onMount(() => {
-		if (kind !== 'video') return;
-		let gone = false;
-		let made: DecodedTransport | null = null;
-		void openFilm({
-			serving: async () => (await currentMedia())?.url ?? null,
-			renew: async () => (await renewMedia())?.url ?? null,
-		}).then(async (result) => {
-			if (gone) {
-				if (result.ok) result.film.dispose();
-				return;
-			}
-			if (!result.ok) {
-				playback = {
-					path: 'element',
-					transport: new ElementTransport(host, 'video'),
-					approximate: {
-						reason: result.reason,
-						detail: result.detail,
-						undecodable: result.undecodable,
-					},
-				};
-				return;
-			}
-			const t = await DecodedTransport.open(result.film, host, decoderFailed);
-			if (gone) {
-				t.close();
-				return;
-			}
-			made = t;
-			playback = { path: 'decoded', transport: t };
-			// The first frame is the app's to draw, without waiting on the clock element: the one the playhead opens on, else
-			// the film's first. The clock is put inside it again once the element has read its media (`opened`).
-			t.open(place ?? untrack(() => focus)?.start ?? 0);
-		});
-		return () => {
-			gone = true;
-			made?.close();
-		};
-	});
-
-	// The element was paused or played: on path A′, playing, each animation frame the smoothed clock names the frame
-	// drawn; paused, the frame being heard is shown.
-	$effect(() => {
-		const t = transport;
-		const el = media;
-		const now = paused;
-		if (!t || !el) return;
-		return untrack(() => t.paused(now));
-	});
-
 	let view = $state<TimeView>(wholeView(0));
 	/** Whether the strip shows no closer than it does now: its own word, which the zoom-in control says. */
 	let closest = $state(false);
@@ -334,8 +225,7 @@
 	const peaks = $derived(peaksRead.current);
 	const waveform = $derived(peaks?.ok ? peaks.data : null);
 	/** How long the recording is (`mediaLength`): what the strip spans, the view opens on and every edit is clamped to. */
-	const duration = $derived(mediaLength(elementDuration, waveform));
-	const cut = $derived(waveform ? cutNote(waveform, formatClock) : null);
+	const duration = $derived(mediaLength(playback.stated, waveform));
 	// ── a recording's spectrogram, under its waveform while the person shows it: its plan, then the tiles its view
 	// wants ──
 	const spectrogramRead = $derived(
@@ -346,9 +236,6 @@
 	const notes = $derived(soundNotes(peaks, spectrogramRead ? spectrogramAnswer : null, noun));
 	/** What the strip says of its spectrogram's tiles. */
 	let tilesNote = $state<string | null>(null);
-	const spectrogramCut = $derived(
-		spectrogram ? spectrogramCutNote(spectrogram, formatClock) : null,
-	);
 	const readTile = (level: number, tile: number, signal: AbortSignal) =>
 		spectrogramTile(dataset, docId, level, tile, signal);
 
@@ -413,7 +300,7 @@
 	let place = keptPlace();
 	// The playhead stands where it opens before the element has read its media, so a jump made meanwhile goes on from
 	// there, and is where it opens then.
-	currentTime = place ?? untrack(() => focus)?.start ?? 0;
+	playback.currentTime = place ?? untrack(() => focus)?.start ?? 0;
 	function keptPlace(): number | null {
 		try {
 			const kept = sessionStorage.getItem(placeKey);
@@ -441,7 +328,7 @@
 	// person stepped or sought to already stays.
 	let opened = $state(false);
 	$effect(() => {
-		if (untrack(() => opened) || !(elementDuration > 0)) return;
+		if (untrack(() => opened) || !(playback.stated > 0)) return;
 		if (place !== null && place > duration && peaks === undefined && !peaksRead.error) return;
 		opened = true;
 		untrack(() => transport?.open(opensAt(duration)));
@@ -458,7 +345,7 @@
 	// metadata, still gives the part's whole stretch.
 	let viewOpened = false;
 	$effect(() => {
-		if (viewOpened || !(elementDuration > 0) || peaks === undefined) return;
+		if (viewOpened || !(playback.stated > 0) || peaks === undefined) return;
 		viewOpened = true;
 		untrack(() => {
 			if (clip) view = follow(clip, opensAt(duration), duration);
@@ -470,7 +357,7 @@
 	let labelLayer: AnnotationLayer | undefined;
 
 	function onstage(ready: ImageStageContext): () => void {
-		/** What plays the frames this stage draws: the stage is made again when that changes (`playback`). */
+		/** What plays the frames this stage draws: the stage is made again when that changes. */
 		const playing = transport;
 		const { image, meter, picture } = ready;
 		const shapes = new AnnotationLayer(image, picture, { style: styleOf(labelLook.look) });
@@ -518,12 +405,10 @@
 		const readWork = () => void read();
 		controller.readWork = readWork;
 		if (!drawn) readWork();
-		const detach = playing?.attach(ready);
 		if (drawn) playing?.shapesLoaded(ready);
 		return () => {
 			gone = true;
 			if (controller.readWork === readWork) controller.readWork = null;
-			detach?.();
 			// The controller lets go of these shapes before they are destroyed: the stage is put away before this canvas's
 			// own teardown runs, and a track drawn at the playhead must not be synced onto a destroyed layer. A canvas
 			// mounted again in its place has attached its own, which is left alone.
@@ -574,16 +459,11 @@
 	const hiddenOnFrame = $derived(controller.hiddenShapes.size - hiddenRegions);
 
 	/** A region being drawn, resized or moved, before it is let go. */
-	let drag = $state<
-		| { mode: 'create'; from: number; start: number; end: number }
-		| { mode: 'start' | 'end' | 'move'; index: number; offset: number; start: number; end: number }
-		| { mode: 'keyframe'; index: number; at: number }
-		| null
-	>(null);
+	let drag = $state<Drag | null>(null);
 
 	const shown = $derived.by<Region[]>(() => {
 		const d = drag;
-		if (!d || d.mode === 'keyframe') return drawnRegions;
+		if (!d || d.mode === 'moment') return drawnRegions;
 		if (d.mode === 'create') return [...drawnRegions, { index: -1, start: d.start, end: d.end }];
 		return drawnRegions.map((r) =>
 			r.index === d.index ? { ...r, start: d.start, end: d.end } : r,
@@ -597,7 +477,7 @@
 	const ordered = $derived(inOrder(drawnRegions));
 	/** The regions in `v` wide enough to carry their class, the one being dragged where the drag has it. */
 	function labelled(v: TimeView, width: number): ReturnType<typeof namedRegions> {
-		const d = drag && drag.mode !== 'keyframe' && drag.mode !== 'create' ? drag : null;
+		const d = drag && drag.mode !== 'moment' && drag.mode !== 'create' ? drag : null;
 		return namedRegions(ordered, v, width, labelOf, d);
 	}
 
@@ -625,7 +505,7 @@
 				spans: lifeOf(track, toUnit(duration), c, PICK_PRESENCE),
 				markers: track.keyframes.map((k) => ({
 					key: k.id,
-					t: drag?.mode === 'keyframe' && drag.index === k.index ? atUnit(drag.at) : k.t,
+					t: drag?.mode === 'moment' && drag.index === k.index ? atUnit(drag.at) : k.t,
 					colour: k.outside ? colour(UNCLASSED) : c,
 					pick: k.index,
 				})),
@@ -717,14 +597,15 @@
 	});
 
 	// ── pointer on the strip ──
-	/** Pixels on the strip's time axis as seconds at the view as it is: the axis is the strip less its names' gutter. */
-	const pxToSeconds = (px: number): number => {
-		const axis =
-			stripBox?.querySelector<HTMLElement>('[data-testid="time-strip"]')?.clientWidth ?? 0;
-		return (px / Math.max(1, axis)) * (view.end - view.start);
-	};
-	const snap = (t: number, moving: number | null): number =>
-		snapping ? snapTo(t, snapTargets(drawnRegions, moving, currentTime), pxToSeconds(8)) : t;
+	/** Pixels on the strip's time axis as seconds at the view as it is. */
+	const pxToSeconds = (px: number): number => strip?.secondsIn(px) ?? 0;
+	const field = (): DragField => ({
+		regions: drawnRegions,
+		playhead: currentTime,
+		tolerance: snapping ? pxToSeconds(8) : 0,
+		duration,
+		unit: unitSeconds,
+	});
 	const clampT = (t: number): number => Math.max(0, duration > 0 ? Math.min(t, duration) : t);
 
 	function onpointer(kindOf: 'down' | 'move' | 'up', hit: StripHit, e: PointerEvent): boolean {
@@ -738,7 +619,7 @@
 					controller.select(index);
 					seekUnit(hit.marker.t);
 					if (!ticked && controller.canEditTime)
-						drag = { mode: 'keyframe', index, at: toSeconds(hit.marker.t) };
+						drag = { mode: 'moment', index, at: toSeconds(hit.marker.t) };
 				}
 				return true;
 			}
@@ -752,44 +633,20 @@
 				if (!controller.canEditTime) return true;
 				const r = regions.find((x) => x.index === index);
 				if (!r) return true;
-				drag = {
-					mode: hit.edge ?? 'move',
-					index,
-					offset: t - r.start,
-					start: r.start,
-					end: r.end,
-				};
+				drag = taken(r, t, hit.edge, field());
 				return true;
 			}
 			const onRegionLane = hit.area === 'row' && hit.row.startsWith('regions:');
 			if ((hit.area === 'wave' || onRegionLane) && controller.canMarkTime && !e.shiftKey) {
-				const from = snap(t, null);
-				drag = { mode: 'create', from, start: from, end: from };
+				drag = begun(t, field());
 				return true;
 			}
 			return false;
 		}
 		const d = drag;
 		if (!d) return false;
-		const t = clampT(hit.t);
 		if (kindOf === 'move') {
-			if (d.mode === 'create') {
-				const at = snap(t, null);
-				drag = { ...d, start: Math.min(d.from, at), end: Math.max(d.from, at) };
-			} else if (d.mode === 'start')
-				drag = { ...d, start: Math.min(snap(t, d.index), d.end - unitSeconds) };
-			else if (d.mode === 'end')
-				drag = { ...d, end: Math.max(snap(t, d.index), d.start + unitSeconds) };
-			else if (d.mode === 'move') {
-				const length = d.end - d.start;
-				let start = clampT(t - d.offset);
-				const snapped = snap(start, d.index);
-				const snappedEnd = snap(start + length, d.index);
-				if (snapped !== start) start = snapped;
-				else if (snappedEnd !== start + length) start = snappedEnd - length;
-				start = Math.min(Math.max(0, start), Math.max(0, duration - length));
-				drag = { ...d, start, end: start + length };
-			} else if (d.mode === 'keyframe') drag = { ...d, at: t };
+			drag = dragged(d, hit.t, field());
 			return true;
 		}
 		drag = null;
@@ -797,7 +654,7 @@
 			// A press with no drag is a click: it seeks rather than making a region nobody can see.
 			if (d.end - d.start < pxToSeconds(4)) seek(d.from);
 			else controller.addSegment(atUnit(d.start), atUnit(d.end));
-		} else if (d.mode === 'keyframe') controller.retimeKeyframe(d.index, atUnit(d.at));
+		} else if (d.mode === 'moment') controller.retimeKeyframe(d.index, atUnit(d.at));
 		else controller.updateSegmentTime(d.index, atUnit(d.start), atUnit(d.end));
 		return true;
 	}
@@ -1180,129 +1037,44 @@
 	data-kind={kind}
 	data-ready={controller.table !== null && opened ? 'true' : 'false'}
 	aria-busy={(controller.table === null && !controller.withheld) || !opened}
-	data-path={kind === 'video' ? playback.path : null}
+	data-path={kind === 'video' ? path : null}
 	{onkeydown}
 >
 	<p id="temporal-keys" class="sr-only">{keysSaid}</p>
 	{#if kind === 'video'}
-		<!-- The frame, drawn by the shared image stage: from the app's own decoder (path A′), the hidden `<audio>` element
-		     its sound and clock; or, for a file that decoder does not take, from the hidden `<video>` element. -->
-		<div
-			class="bg-muted/40 relative min-h-40 flex-1"
-			data-testid="video-frame"
-			data-path={playback.path}
+		<!-- The frame, drawn by the shared image stage: from the app's own decoder (path A′), a hidden `<audio>` element its
+		     sound and clock; or, for a file that decoder does not take, from a hidden `<video>` element. -->
+		<FilmPicture
+			{playback}
+			src={source}
+			link={{
+				serving: async () => (await currentMedia())?.url ?? null,
+				renew: async () => (await renewMedia())?.url ?? null,
+			}}
+			bind:path
+			opensAt={() => place ?? focus?.start ?? 0}
+			label={itemName}
+			perfName="labeling canvas (video)"
+			perfRebuilds
+			canPan={() => interaction?.currentTool === 'pan'}
+			onready={onstage}
+			{onmediaerror}
+			onerror={(failure) => {
+				// No device is the stage's own to say, beside its Try again: the item did not fail to load.
+				if (failure.kind === 'load') onerror?.(failure.message);
+			}}
+			onviewport={(bounds) => {
+				labelLayer?.setViewport(bounds);
+				interaction?.updateHandles();
+			}}
+			class="min-h-40 flex-1"
 		>
-			{#if playback.path === 'decoded'}
-				<audio
-					bind:this={media}
-					bind:currentTime
-					ondurationchange={stated}
-					bind:paused
-					bind:volume
-					bind:muted
-					bind:playbackRate
-					src={source}
-					preload="auto"
-					class="hidden"
-					data-testid="film-clock"
-					onseeking={() => transport?.seeking()}
-					onerror={onmediaerror}
-				></audio>
-			{:else if elementPath}
-				<video
-					bind:this={media}
-					bind:currentTime
-					ondurationchange={stated}
-					bind:paused
-					bind:volume
-					bind:muted
-					bind:playbackRate
-					src={source}
-					crossorigin="anonymous"
-					playsinline
-					preload="auto"
-					class="hidden"
-					onseeking={() => transport?.seeking()}
-					onseeked={() => elementPath?.transport.seeked()}
-					onloadedmetadata={(e) => elementPath?.transport.metadata(e.currentTarget)}
-					onerror={onmediaerror}
-				>
-					<track kind="captions" />
-				</video>
-			{/if}
-			{#if playback.path === 'decoded' || stageVideo}
-				<!-- Made again when what plays its frames changes: the decoder's, then the element's once it gave up. -->
-				{#key transport}
-					<ImageStage
-						video={stageVideo}
-						frames={playback.path === 'decoded'}
-						label={itemName}
-						controls
-						fitPadding={8}
-						perfName="labeling canvas (video)"
-						perfRebuilds
-						canPan={() => interaction?.currentTool === 'pan'}
-						onready={onstage}
-						onerror={(failure) => {
-							// No device is the stage's own to say, beside its Try again: the item did not fail to load.
-							if (failure.kind === 'load') onerror?.(failure.message);
-						}}
-						onviewport={(bounds) => {
-							labelLayer?.setViewport(bounds);
-							interaction?.updateHandles();
-						}}
-					/>
-				{/key}
-			{/if}
-			{#if playback.path === 'decoded' && playback.transport.waiting}
-				<Spinner
-					showLabel
-					size="sm"
-					label="Decoding the frame…"
-					class="bg-card/85 absolute top-2 left-2 z-20 gap-1 rounded-sm px-2 py-1 text-xs"
-					data-testid="frame-waiting"
-				/>
-			{:else if elementPath?.transport.noPicture}
-				<p
-					class="bg-card/85 text-muted-foreground absolute top-2 left-2 z-20 max-w-[80%] rounded-sm px-2 py-1 text-xs"
-					role="status"
-					data-testid="no-picture"
-					title={elementPath.approximate?.detail}
-				>
-					This {noun}’s picture cannot be shown in this browser{elementPath.approximate?.undecodable
-						? `: ${elementPath.approximate.reason}`
-						: ''}. Its sound plays.
-				</p>
-			{:else if elementPath?.approximate}
-				<p
-					class="bg-card/85 text-muted-foreground absolute top-2 left-2 z-20 max-w-[80%] rounded-sm px-2 py-1 text-xs"
-					role="status"
-					data-testid="frames-approximate"
-					title={elementPath.approximate.detail}
-				>
-					Frames are approximate for this {noun}: {elementPath.approximate.reason}.
-				</p>
-			{/if}
 			{#if hiddenOnFrame > 0}
 				<CornerCount text="{hiddenOnFrame} hidden" data-testid="hidden-count" />
 			{/if}
-		</div>
+		</FilmPicture>
 	{:else}
-		<audio
-			bind:this={media}
-			bind:currentTime
-			ondurationchange={stated}
-			bind:paused
-			bind:volume
-			bind:muted
-			bind:playbackRate
-			src={source}
-			preload="auto"
-			class="hidden"
-			onseeking={() => transport?.seeking()}
-			onseeked={() => elementPath?.transport.seeked()}
-			onerror={onmediaerror}
-		></audio>
+		<Sound {playback} src={source} onerror={onmediaerror} />
 	{/if}
 
 	<div
@@ -1365,32 +1137,7 @@
 					<Repeat class="size-3.5" /> Loop
 				</Button>
 			{/if}
-			<Button
-				variant="ghost"
-				size="icon-xs"
-				aria-label={closest
-					? 'Zoom in on the time line: this is the closest zoom'
-					: 'Zoom in on the time line'}
-				title={closest ? 'This is the closest zoom' : 'Zoom in (+, or Ctrl with the wheel)'}
-				aria-disabled={closest}
-				class={closest ? 'opacity-50' : ''}
-				data-testid="temporal-zoom-in"
-				onclick={() => strip?.zoomBy(1.5, currentTime)}><ZoomIn class="size-3.5" /></Button
-			>
-			<Button
-				variant="ghost"
-				size="icon-xs"
-				aria-label="Zoom out on the time line"
-				title="Zoom out (−)"
-				onclick={() => strip?.zoomBy(1 / 1.5, currentTime)}><ZoomOut class="size-3.5" /></Button
-			>
-			<Button
-				variant="ghost"
-				size="icon-xs"
-				aria-label="Show the whole time line"
-				title="The whole recording (0)"
-				onclick={() => strip?.showWhole()}><Expand class="size-3.5" /></Button
-			>
+			<StripZoom {strip} {closest} at={currentTime} data-testid="temporal-zoom-in" />
 		</div>
 		<!-- The lanes scroll inside the time line's share of the canvas, so the picture keeps its place. -->
 		<div class="min-h-0 shrink overflow-y-auto px-2" onwheelcapture={lanesTakeWheel}>
@@ -1434,19 +1181,7 @@
 				{/snippet}
 			</TimeStrip>
 		</div>
-		{#if cut}
-			<p class="text-muted-foreground px-3 text-xs" data-testid="wave-cut">{cut}</p>
-		{/if}
-		{#if spectrogramCut}
-			<p class="text-muted-foreground px-3 text-xs" data-testid="spectrogram-cut">
-				{spectrogramCut}
-			</p>
-		{/if}
-		{#if tilesNote}
-			<p class="text-muted-foreground px-3 text-xs" data-testid="spectrogram-tiles-note">
-				{tilesNote}
-			</p>
-		{/if}
+		<StripNotes {waveform} {spectrogram} {tilesNote} whose="the viewer's" class="px-3" />
 		{#if selectedRow && controller.offersTranscription(selectedRow.label) && controller.classDefs.length > 0}
 			<label class="flex items-center gap-2 px-3 py-1 text-xs" data-testid="region-transcription">
 				<span class="text-muted-foreground shrink-0">Transcription</span>
@@ -1470,10 +1205,10 @@
 		<MediaTransport
 			bind:this={bar}
 			{currentTime}
-			bind:paused
-			bind:volume
-			bind:muted
-			bind:playbackRate
+			bind:paused={playback.paused}
+			bind:volume={playback.volume}
+			bind:muted={playback.muted}
+			bind:playbackRate={playback.playbackRate}
 			{duration}
 			{noun}
 			{clip}

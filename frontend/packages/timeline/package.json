@@ -10,8 +10,10 @@
 	"exports": {
 		".": "./src/index.ts",
 		"./clock": "./src/clock.ts",
+		"./drag": "./src/edit/drag.ts",
+		"./edit": "./src/edit/index.ts",
 		"./film": "./src/film/index.ts",
-		"./keys": "./src/strip/strip-keys.ts",
+		"./keys": "./src/keys.ts",
 		"./region-rows": "./src/strip/region-rows.ts",
 		"./regions": "./src/strip/regions.ts",
 		"./seek": "./src/transport/seek.ts",

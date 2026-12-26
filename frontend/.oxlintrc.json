@@ -389,7 +389,7 @@
 								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
-								"regex": "^@workbench/(graph|image|explorer-api|labeling)(/|$)",
+								"regex": "^@workbench/(graph|image|timeline|explorer-api|labeling)(/|$)",
 								"message": "The canvases' packages know nothing of the workbench's services nor of each other: take the points, the pictures and the names as props"
 							}
 						]
@@ -435,7 +435,7 @@
 								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
-								"regex": "^@workbench/(atlas|image|explorer-api|labeling)(/|$)",
+								"regex": "^@workbench/(atlas|image|timeline|explorer-api|labeling)(/|$)",
 								"message": "The canvases' packages know nothing of the workbench's services nor of each other: take the graph and what grows it as props"
 							}
 						]
@@ -486,8 +486,109 @@
 								"message": "What only shows a picture imports nothing of drawing on one: an app that leaves @workbench/image/edit out builds none of it"
 							},
 							{
-								"regex": "^@workbench/(atlas|graph|explorer-api|labeling)(/|$)",
+								"regex": "^@workbench/(atlas|graph|timeline|explorer-api|labeling)(/|$)",
 								"message": "The canvases' packages know nothing of the workbench's services nor of each other: take the picture and its labels as props"
+							}
+						]
+					}
+				]
+			}
+		},
+		{
+			// The time line of a recording or a video, for any app that has one: over the WebGPU core and the keys. Its marks and
+			// the sound's levels are Arrow tables it is handed, so it decodes none.
+			"files": ["packages/timeline/**"],
+			"rules": {
+				"no-restricted-imports": [
+					"error",
+					{
+						"paths": [
+							{
+								"name": "apache-arrow",
+								"importNames": [
+									"tableFromIPC",
+									"RecordBatchReader",
+									"RecordBatchStreamReader",
+									"RecordBatchFileReader",
+									"AsyncRecordBatchStreamReader",
+									"AsyncRecordBatchFileReader",
+									"MessageReader",
+									"AsyncMessageReader",
+									"Message"
+								],
+								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/arrow/store"
+							}
+						],
+						"patterns": [
+							{
+								"group": ["typegpu", "typegpu/*"],
+								"message": "typegpu is imported only under packages/gpu/src/core: use @workbench/gpu/shaders"
+							},
+							{
+								"regex": "^([#$]lib|[$]app|[$]env|@sveltejs/kit)(/|$)|(^|/)app/src/",
+								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
+							},
+							{
+								"regex": "^\\.{1,2}/(.*/)?[\\w-]+/(.*/)?src(/|$)",
+								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
+							},
+							{
+								"regex": "/(edit|film)(/|$)",
+								"message": "What only shows a time line imports nothing of changing its marks nor of a film's decoder: an app that leaves @workbench/timeline/edit and /film out builds none of them"
+							},
+							{
+								"regex": "^@workbench/(atlas|graph|image|explorer-api|labeling)(/|$)",
+								"message": "The canvases' packages know nothing of the workbench's services nor of each other: take the media and its marks as props. The film's picture alone stands on @workbench/image"
+							}
+						]
+					}
+				]
+			}
+		},
+		{
+			// The film's picture, which the image stage draws.
+			"files": ["packages/timeline/src/film/**"],
+			"rules": {
+				"no-restricted-imports": [
+					"error",
+					{
+						"paths": [
+							{
+								"name": "apache-arrow",
+								"importNames": [
+									"tableFromIPC",
+									"RecordBatchReader",
+									"RecordBatchStreamReader",
+									"RecordBatchFileReader",
+									"AsyncRecordBatchStreamReader",
+									"AsyncRecordBatchFileReader",
+									"MessageReader",
+									"AsyncMessageReader",
+									"Message"
+								],
+								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/arrow/store"
+							}
+						],
+						"patterns": [
+							{
+								"group": ["typegpu", "typegpu/*"],
+								"message": "typegpu is imported only under packages/gpu/src/core: use @workbench/gpu/shaders"
+							},
+							{
+								"regex": "^([#$]lib|[$]app|[$]env|@sveltejs/kit)(/|$)|(^|/)app/src/",
+								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
+							},
+							{
+								"regex": "^\\.{1,2}/(.*/)?[\\w-]+/(.*/)?src(/|$)",
+								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
+							},
+							{
+								"regex": "/edit(/|$)",
+								"message": "What only shows a time line imports nothing of changing its marks: an app that leaves @workbench/timeline/edit out builds none of it"
+							},
+							{
+								"regex": "^@workbench/(atlas|graph|explorer-api|labeling)(/|$)",
+								"message": "The canvases' packages know nothing of the workbench's services nor of each other: take the media and its marks as props."
 							}
 						]
 					}
@@ -532,7 +633,7 @@
 								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
-								"regex": "^@workbench/(arrow|atlas|graph|image|keys|explorer-api|labeling)(/|$)",
+								"regex": "^@workbench/(arrow|atlas|graph|image|timeline|keys|explorer-api|labeling)(/|$)",
 								"message": "The canvases' shared parts (@workbench/gpu) stand under every canvas and import none, nor what one draws"
 							}
 						]
@@ -574,7 +675,7 @@
 								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
-								"regex": "^@workbench/(arrow|atlas|graph|image|keys|explorer-api|labeling)(/|$)",
+								"regex": "^@workbench/(arrow|atlas|graph|image|timeline|keys|explorer-api|labeling)(/|$)",
 								"message": "The canvases' shared parts (@workbench/gpu) stand under every canvas and import none, nor what one draws"
 							}
 						]
@@ -620,7 +721,7 @@
 								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
-								"regex": "^@workbench/(arrow|gpu|atlas|graph|image|explorer-api|labeling)(/|$)",
+								"regex": "^@workbench/(arrow|gpu|atlas|graph|image|timeline|explorer-api|labeling)(/|$)",
 								"message": "The keys (@workbench/keys) stand under every surface worked by them and import none"
 							}
 						]
@@ -666,7 +767,7 @@
 								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
-								"regex": "^@workbench/(gpu|atlas|graph|image|keys|explorer-api|labeling)(/|$)",
+								"regex": "^@workbench/(gpu|atlas|graph|image|timeline|keys|explorer-api|labeling)(/|$)",
 								"message": "The page's Arrow store (@workbench/arrow) stands under every reader of it and imports none"
 							}
 						]
@@ -695,7 +796,7 @@
 								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
-								"regex": "^@workbench/(gpu|atlas|graph|image|keys|explorer-api|labeling)(/|$)",
+								"regex": "^@workbench/(gpu|atlas|graph|image|timeline|keys|explorer-api|labeling)(/|$)",
 								"message": "The page's Arrow store (@workbench/arrow) stands under every reader of it and imports none"
 							}
 						]
@@ -753,7 +854,8 @@
 				"packages/atlas/**",
 				"packages/gpu/**",
 				"packages/graph/**",
-				"packages/image/**"
+				"packages/image/**",
+				"packages/timeline/**"
 			],
 			"rules": {
 				"no-restricted-globals": [
