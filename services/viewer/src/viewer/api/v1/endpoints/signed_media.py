@@ -48,7 +48,7 @@ from workbench.exceptions import ForbiddenError, NotFoundError, ServiceUnavailab
 from workbench.governed.deps import lakehouse_service_caller
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.absence import reads_as_absent
-from workbench.lancekit.blob_reads import MediaFileUnreadable, open_blob, open_cell
+from workbench.lancekit.blob_reads import MediaFileUnreadable, OpenedBlob, open_blob
 from workbench.lancekit.blobs import is_blob_field
 from workbench.lancekit.catalog import translate_catalog_errors
 from workbench.lancekit.confined import OutsideDeclaredLocations, OutsideDeclaredMedia
@@ -318,24 +318,31 @@ class _OpenCell(BaseModel):
     lasting: bool
     #: Their strong ETag; none for an external object whose store tells nothing of it.
     etag: str | None
+    #: Whether an earlier range left it open, so nothing has asked the store for it since.
+    kept: bool = False
 
 
 def _open_cell(state: AppState, caller: LakehouseCaller, signed: SignedBlob) -> _OpenCell:
     """Exactly the signed cell, at the signed version, as the viewer's own identity."""
     source = state.settings.sources.named(signed.source)
-    ds: lance.LanceDataset = _service_reads(state).dataset(source, caller, signed.table, signed.version)
+    reads = _service_reads(state)
+    ds: lance.LanceDataset = reads.dataset(source, caller, signed.table, signed.version)
     with translate_catalog_errors():
         require_bases_declared(ds, source, signed.table[-1])
     if signed.column not in ds.schema.names:
         raise NotFoundError("the media URL names a column the table does not hold")
-    lasting, etag = True, signed.etag
+    lasting, etag, kept = True, signed.etag, None
     if is_blob_field(ds.schema.field(signed.column)):
-        opened = open_cell(ds, signed.column, signed.row, source)
+        kept = reads.kept(signed)
+        opened = OpenedBlob(file=kept.file, external=False) if kept is not None else reads.open_cell(ds, signed, source)
         if opened is None:
             raise NotFoundError("no payload for this media URL")
         size, read, close = opened.file.size(), opened.file.read_range, opened.file.close
         if opened.external:
             lasting, etag = False, None if opened.seen is None else signed_media.etag_of(opened.seen)
+        else:
+            # Other ranges may be reading the same handle: it closes when the last of them lets go of it.
+            read, close = _forgotten_when_it_fails(reads, signed, read), _nothing
     else:
         # A plain binary column has no take path and no range: a scan of the one row, by its stable id, reads the cell
         # whole, and one past the cap is not served.
@@ -351,21 +358,54 @@ def _open_cell(state: AppState, caller: LakehouseCaller, signed: SignedBlob) -> 
         def read(offset: int, length: int) -> bytes:
             return payload.slice(offset, length).to_pybytes()
 
-        def close() -> None:
-            return None
+        close = _nothing
 
     try:
-        mime = signed.mime or sniff_media_type(read(0, min(SNIFF_BYTES, size)))
+        mime = signed.mime or (kept.sniffed if kept is not None else None)
+        if mime is None:
+            mime = sniff_media_type(read(0, min(SNIFF_BYTES, size)))
+            reads.sniffed(signed, mime)
     except BaseException:
         close()
         raise
-    return _OpenCell(size=size, read=read, close=close, mime=mime, lasting=lasting, etag=etag)
+    return _OpenCell(size=size, read=read, close=close, mime=mime, lasting=lasting, etag=etag, kept=kept is not None)
 
 
-def _stream(cell: _OpenCell, start: int, end: int) -> Iterator[bytes]:
-    """The inclusive ``[start, end]`` byte range, in bounded reads; the cell is closed when the stream ends or is dropped."""
+def _nothing() -> None:
+    return None
+
+
+def _forgotten_when_it_fails(reads: ServiceReads, signed: SignedBlob, read: Callable[[int, int], bytes]) -> Callable[[int, int], bytes]:
+    """``read``, after whose failure the next range of ``signed`` opens its cell again."""
+
+    def reading(offset: int, length: int) -> bytes:
+        try:
+            return read(offset, length)
+        except BaseException:
+            reads.forget(signed)
+            raise
+
+    return reading
+
+
+def _begun(state: AppState, caller: LakehouseCaller, signed: SignedBlob, cell: _OpenCell, start: int, end: int) -> tuple[_OpenCell, bytes]:
+    """The cell and the first bytes of ``[start, end]``, read before any is promised: a kept cell's opening says nothing of
+    whether the store still answers for it. One that fails is opened again, once."""
+    length = min(_READ_CHUNK, end - start + 1)
     try:
-        offset = start
+        return cell, cell.read(start, length)
+    except (OSError, ValueError):
+        cell = _open_cell(state, caller, signed)
+        return cell, cell.read(start, length)
+
+
+def _stream(cell: _OpenCell, start: int, end: int, first: bytes = b"") -> Iterator[bytes]:
+    """The inclusive ``[start, end]`` byte range, in bounded reads, ``first`` its bytes read already; the cell is closed when
+    the stream ends or is dropped."""
+    try:
+        if first:
+            yield first
+        offset = start + len(first)
         while offset <= end:
             length = min(_READ_CHUNK, end - offset + 1)
             yield cell.read(offset, length)
@@ -416,11 +456,18 @@ async def serve_signed_media(
     if rng is RangeVerdict.UNSATISFIABLE:
         cell.close()
         return Response(status_code=416, headers={**headers, "Content-Range": f"bytes */{cell.size}"})
+    start, end = (rng.start, rng.end) if isinstance(rng, ByteRange) else (0, cell.size - 1)
+    first = b""
+    if cell.kept and end >= start:
+        try:
+            cell, first = await run_in_threadpool(_begun, state, caller, signed, cell, start, end)
+        except OSError as exc:
+            raise NotFoundError("media not available") from exc
     if isinstance(rng, ByteRange):
         return StreamingResponse(
-            _stream(cell, rng.start, rng.end),
+            _stream(cell, start, end, first),
             status_code=206,
             media_type=media_type,
             headers={**headers, "Content-Length": str(rng.end - rng.start + 1), "Content-Range": f"bytes {rng.start}-{rng.end}/{cell.size}"},
         )
-    return StreamingResponse(_stream(cell, 0, cell.size - 1), media_type=media_type, headers={**headers, "Content-Length": str(cell.size)})
+    return StreamingResponse(_stream(cell, start, end, first), media_type=media_type, headers={**headers, "Content-Length": str(cell.size)})

@@ -10,12 +10,15 @@ signed and verified by a real OpenBao's transit key (``tests.openbao``), which t
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 
+import httpx
 import lance
 import pyarrow as pa
 import pytest
@@ -26,7 +29,7 @@ from lance import blob_array, blob_field
 from tests.media_catalog import lakehouse_dir, lakehouse_rest, write_table
 from tests.openbao import WorkbenchStore
 from tests.stand_in_lakehouse import stand_in_lakehouse
-from tests.vending_catalog import VendingCatalog
+from tests.vending_catalog import KeyedStore, VendingCatalog, keyed_store, vend
 from viewer.api import security
 from viewer.api.v1.endpoints.signed_media import MAX_PLAIN_CELL_BYTES
 from viewer.core.config import ViewerSettings, get_viewer_settings
@@ -34,6 +37,7 @@ from viewer.main import create_viewer_app
 from viewer.services import signed_media
 from workbench.governed.token_exchange import LakehouseCaller, ServiceToken
 from workbench.lancekit.introspect import TableAt
+from workbench.lancekit.registry import UNEXPIRING_OPEN_TTL_S
 
 
 _DOCUMENTS = {"identity": {"key_fields": ["doc_id"]}, "document": {"table": "docs", "media_blob": "media", "mime": "mime"}}
@@ -81,6 +85,74 @@ def test_a_signed_url_streams_its_blob_with_range(tmp_path: Path, secret_store: 
     assert whole.headers["etag"] == ranged.headers["etag"]
     assert whole.headers["cache-control"].startswith("private, max-age=")
     assert whole.headers["cache-control"].endswith(", immutable")
+
+
+@pytest.fixture
+def on_a_store(tmp_path: Path, secret_store: WorkbenchStore) -> Iterator[tuple[KeyedStore, Callable[..., httpx.Response]]]:
+    """A store that lists what it is asked, and a read of 1,000 bytes from a place in ``d1``'s media there, by one link: the
+    document's, which states the media type its row does, or the cell's, which states none."""
+    own_token = tmp_path / "token"
+    own_token.write_text("viewer\n")
+    described = {**_DOCUMENTS, "document": {**_DOCUMENTS["document"], "table": "chunks"}}
+    with keyed_store({"KEY"}, _docs().replace_schema_metadata({"lance_media.descriptor": json.dumps(described)})) as (store, location):
+        catalog = VendingCatalog(location, {"viewer": vend(store.url, "KEY")})
+        app = _app(tmp_path, secret_store, lakehouse_rest(catalog.url))
+        app.dependency_overrides[security._deps.lakehouse_caller] = lambda: LakehouseCaller(subject="keycloak~ada", token=lambda: "viewer")
+        app.state.service_token = ServiceToken(path=own_token)
+        try:
+            with TestClient(app, raise_server_exceptions=False) as client:
+                docs = client.get("/api/datasets/lake~wh$corpus").json()["tables"]["chunks"]
+                cell = {"role": "cell", "table": "lake~wh$corpus$chunks", "column": "media", "row": 0}
+                signed = _sign(client, [{"role": "media", "doc_id": "d1"}, {**cell, "version": f"{docs['version']}@{docs['committed_at']}"}])
+                urls = dict(zip(("media", "cell"), (str(answer["url"]) for answer in signed), strict=True))
+                yield store, lambda start, link="media": client.get(urls[link], headers={"Range": f"bytes={start}-{start + 999}"})
+        finally:
+            catalog.close()
+
+
+@pytest.mark.parametrize("link", [pytest.param("media", id="a link stating its type"), pytest.param("cell", id="a link stating none")])
+def test_a_second_range_of_a_cell_asks_the_store_for_its_bytes_alone(on_a_store: tuple[KeyedStore, Callable[..., httpx.Response]], link: str) -> None:
+    store, ranged = on_a_store
+    asked = []
+    for start in (0, 100_000, 5_000):
+        store.paths.clear()
+        answer = ranged(start, link)
+        assert (answer.status_code, answer.content) == (206, _PAYLOADS["d1"][start : start + 1000])
+        asked.append([Path(path).suffix for path in store.paths])
+
+    assert ".lance" in asked[0]
+    assert asked[1:] == [[".blob"], [".blob"]]
+
+
+def test_a_range_after_its_tables_open_was_replaced_opens_the_cell_again(
+    on_a_store: tuple[KeyedStore, Callable[..., httpx.Response]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, ranged = on_a_store
+    ranged(100)
+    lapsed = signed_media.elapsed() + UNEXPIRING_OPEN_TTL_S + 1
+    monkeypatch.setattr(signed_media, "elapsed", lambda: lapsed)
+    store.paths.clear()
+    answer = ranged(100)
+
+    assert (answer.status_code, answer.content) == (206, _PAYLOADS["d1"][100:1100])
+    assert ".lance" in [Path(path).suffix for path in store.paths]
+
+
+def test_a_range_the_store_refuses_is_refused_before_a_byte_is_promised_and_the_next_opens_the_cell_again(
+    on_a_store: tuple[KeyedStore, Callable[..., httpx.Response]],
+) -> None:
+    store, ranged = on_a_store
+    before = ranged(100)
+    store.admitted.clear()
+    refused = ranged(100)
+    store.admitted.add("KEY")
+    store.paths.clear()
+    after = ranged(100)
+
+    # As a cell no range had opened is answered, never a 206 that ends short.
+    assert (before.status_code, refused.status_code, after.status_code) == (206, 500, 206), refused.text
+    assert before.content == after.content == _PAYLOADS["d1"][100:1100]
+    assert ".lance" in {Path(path).suffix for path in store.paths}
 
 
 def test_a_replica_that_never_saw_the_person_serves_the_url_as_itself(tmp_path: Path, secret_store: WorkbenchStore, monkeypatch: pytest.MonkeyPatch) -> None:

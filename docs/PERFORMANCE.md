@@ -1512,3 +1512,78 @@ the disk and of 12 on the store of `scripts/scale_store.py` at 20 ms a request; 
 - **The words a graph's passages are looked for in** take about 15 ms more for 1,000 rows of the named documents: 166 ms, not 20, for 10,000.
 
 Not measured: many readers at once, and a real object store.
+
+## A film read in ranges (#105)
+
+Each range of a film, a recording or a picture that a table holds asked the store three times in a row: twice to find the
+cell, once for its bytes. The viewer keeps the cell's handle now, and asks for the bytes alone. Read 2026-12-26 on pylance
+15.0.0: the signed media door in one process, over a 96 MiB blob in the pinned RustFS behind the proxy of
+`scripts/scale_store.py`, 30 ranges a figure, the middle one, in milliseconds. By hand, not by a command.
+
+| A store request waits | a 1-byte range, before | now | a 1 MiB range, before | now |
+| --- | --- | --- | --- | --- |
+| 0 ms | 7.6 | 6.2 | 11.6 | 7.4 |
+| 5 ms | 26 | 11 | 28 | 13 |
+| 20 ms | 72 | 27 | 74 | 28 |
+| 50 ms | 164 | 57 | 164 | 58 |
+
+- **A jump in a film** makes about one such request on the film #105 read (`frontend/app/perf/films.ts`' far jumps), where
+  the jump took 450 to 550 ms, mostly decoding: at 20 ms about 45 of them are saved. No jump was timed again with the handle
+  kept.
+- **A waveform or a spectrogram** gains more: `derive` reads the whole recording through this door, 1 MiB after another. The
+  96 MiB took 7.1 s at 20 ms and takes 2.7 (291 store requests, now 97); at no delay 1.0 and 0.7 s.
+- **What it holds**: 4.5 KiB a kept cell, 2,000 of them measured, each read once.
+- **On the development estate it is not felt.** The viewer's own requests there take 0.74 ms on average (2,053 GETs in seven
+  days, 99.9% under 5 ms, by Lance's `lance_object_store_request_duration_seconds`). By the viewer's traces of the same days
+  a page picture took this door 9.9 ms (the middle of 172), of which the lookup now spared was 2.4 (`lance.scan`) and 1.1
+  (`lance.blob`).
+
+Not measured: many people playing at once, and a real store across a network.
+
+## A cache on disk, or a read service in Rust (#158)
+
+What either could save, read before anything is built. Read 2026-12-26 on pylance 15.0.0 and lance-csr 0.20.0, by hand:
+the scale datasets' `chunks` in the pinned RustFS behind a proxy that waits 20 ms a request, each case three new processes,
+the middle one. **No disk cache was built.** One already filled is stood in for by a proxy that does not wait for the files
+it would hold: the index's alone, or every file but the `_versions/` that say which version is the newest. Its bytes still
+cross the loopback, so a real one may be a little faster or slower.
+
+| Milliseconds | As today | The index on disk | Every file on disk |
+| --- | --- | --- | --- |
+| first text search, 1M rows | 355 | 105 | 46 |
+| a later one for another word | 76 | 34 | 12 |
+| first text search, 10M rows | 449 | 196 | 145 |
+| a later one | 130 | 68 | 45 |
+| first read of 50 rows, from row 100,000: 1M rows, 10M | 75, 73 | not read | 13, 14 |
+| another 50, from row 300,000: 1M, 10M | 24, 24 | not read | 3, 3 |
+| first 50 rows sorted by a number, 1M and 10M | 37, 175 | not read | 17, 138 |
+
+SQL over 10M rows by the engine the Query panel uses, the first run and the second, by the processors it may use (above, a
+search was given two and a page of rows one):
+
+| Milliseconds | 1 | 4 | 8 | 1, every file on disk | Most MiB held |
+| --- | --- | --- | --- | --- | --- |
+| 20 groups | 341, 285 | 166, 103 | 356, 220 (the host was busy) | 293, 268 | 245 |
+| count of distinct documents | 236, 189 | 130, 79 | 109, 54 | 186, 173 | 185 |
+| the 100 largest | 217, 161 | 155, 102 | 126, 72 | 163, 143 | 245 |
+| count of texts that hold a word (`LIKE`) | 1,325, 1,219 | 669, 584 | 519, 410 | 1,276, 1,242 | 837 |
+
+- **Four processors make SQL 1.4 to 2.8 times faster than one, and today's engine uses them already.** A query runs on one
+  because the viewer holds its process to one (`viewer.services.query_process`), so that the same statement answers the same
+  rows in the same order, and because the pod has one. That is a decision and a chart value, and needs no Rust.
+- **The slowest query is refused for its memory, not its time**: `LIKE` over the text holds 837 MiB, and the door stops a
+  query at 336.
+- **Opening the table is in none of these.** It took 1.02 to 1.07 s in every case, 1.02 with no delay at all, so next to none
+  of it is the store's; why was not looked into.
+- The one-minute load was 2 to 3 for the first table, 3 to 11 for the second.
+
+**What pylance 15.0.0 lets a caller plug in.** `lance.Session(index_cache_backend=…, metadata_cache_backend=…)` takes a
+backend by its kind, and the wheel knows one, `moka`, in memory; `foyer`, `disk`, `file` and `quick` are each "unknown cache
+backend kind", so another needs a pylance built with it. A session also takes a `store_registry`: a provider of object stores
+from a wheel of one's own, handed over by `_ObjectStoreProvider.from_capsule`, whose docstring names "an on-node NVMe cache" as
+its use. That needs no pylance of our own, and sees every file, rows too. A provider registered for `s3` was asked both by an
+open by location and by one through a namespace client (measured with the built-in memory provider). The names are private
+(`lance.lance._…`), the wheel must be built in step with each pylance release, and a provider written in Python is refused.
+
+Not measured: such a wheel, foyer itself, a disk shared by several readers, a Rust service, vector search, and what of the
+viewer's processor time at 100 people is Python's.

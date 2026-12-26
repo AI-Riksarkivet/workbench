@@ -156,7 +156,11 @@ a new table version refetches only the chunks of the fragments it changed (§8).
 3. Browser holds only `{url, expiresAt, renewAt}` per key; it never holds bytes or a store address.
 4. `<img>`/`<video>`/`fetch` → viewer `GET /api/signed-media/{token}`: no bearer; the signature verified against the
    key's public versions, OpenFGA asked again for the reader the link names, and the cell read as the viewer's own
-   ServiceAccount at the signed version; 1 MiB chunks, Range → 206, a strong ETag, `private, immutable`, sandboxed. An
+   ServiceAccount at the signed version; 1 MiB chunks, Range → 206, a strong ETag, `private, immutable`, sandboxed. Of a
+   blob the table holds, the first range asks the store three things in a row (the cell's descriptor, Lance's take of it,
+   the bytes) and every later one for the bytes alone: the viewer keeps the cell's handle beside its own open of the table
+   (`ServiceReads`, 512 of them), as Lance says to (`lance_docs/lance/guide/blob.md` § Read through handles you already
+   hold). The checks above are made at every range all the same (`docs/PERFORMANCE.md` § A film read in ranges). An
    external object "can change independently of table versions" (`lance_docs/lance/guide/blob.md`), so it is answered
    `private, no-cache` under a tag of the file as it stands (its inode, length and time of writing; none where a store
    tells nothing of the object), and a range asked under another tag (`If-Range`) by the whole of it.

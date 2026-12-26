@@ -35,12 +35,14 @@ from typing import Final
 import lance
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from lance import BlobFile
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from viewer.core.config import SERVICE_OPENS
+from viewer.core.config import SERVICE_CELLS, SERVICE_OPENS
 from workbench.exceptions import ForbiddenError, ServiceUnavailableError
 from workbench.governed.secret_store import SecretStore, SecretStoreError, SecretStoreUnanswered
 from workbench.governed.token_exchange import LakehouseCaller
+from workbench.lancekit.blob_reads import OpenedBlob, open_cell
 from workbench.lancekit.catalog import translate_catalog_errors
 from workbench.lancekit.introspect import TableAt
 from workbench.lancekit.read_at import VersionAt
@@ -88,6 +90,11 @@ def etag_of(*names: str) -> str:
 def now() -> float:
     """The clock a URL's expiry is measured on."""
     return time.time()
+
+
+def elapsed() -> float:
+    """The clock an open's reuse is measured on."""
+    return time.monotonic()
 
 
 def _b64(data: bytes) -> str:
@@ -246,16 +253,42 @@ class _Open(BaseModel):
     until: float
 
 
+#: A signed table at a version, as :class:`ServiceReads` holds it open: its source, its id and the version.
+type _Table = tuple[str, tuple[str, ...], str]
+
+
+def _table_of(signed: SignedBlob) -> _Table:
+    return signed.source, tuple(signed.table), signed.version
+
+
+class _Kept(BaseModel):
+    """A blob cell held open, and the media type its first bytes name, once a link that states none has had them read."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    file: BlobFile
+    sniffed: str | None = None
+
+
 class ServiceReads:
-    """The viewer's own opens of signed tables, one per (table, version), each reused until shortly before its vend expires.
+    """The viewer's own opens of signed tables, one per (table, version), each reused until shortly before its vend expires,
+    and the blob cells read of them.
 
     Each is on its source's session, so what a page's own reads brought in serves its pictures too. A signed GET then costs no DescribeTable while its table's open lasts,
     however many cells of the table a page shows.
+
+    A film is read in many ranges, and looking a cell up asks the store twice, one after the other, before its first byte
+    (its descriptor, then Lance's own take). So a cell's handle is kept beside the open it was taken from, as
+    `lance_docs/lance/guide/blob.md` § Read through handles you already hold says, and serves that version alone. Nothing
+    is decided by it: the door checks the link and its reader at every range, whatever is held. It goes with its open,
+    after a read of it that failed, or unread past `SERVICE_CELLS`. Only bytes the table holds are kept: an object outside
+    it may be another by the next range.
     """
 
     def __init__(self, registry: DatasetRegistry) -> None:
         self._lock = threading.Lock()
-        self._opens: OrderedDict[tuple[str, tuple[str, ...], str], _Open] = OrderedDict()
+        self._opens: OrderedDict[_Table, _Open] = OrderedDict()
+        self._cells: OrderedDict[tuple[_Table, str, int], _Kept] = OrderedDict()
         self._registry = registry
 
     def dataset(self, source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller, table: list[str], version: str) -> lance.LanceDataset:
@@ -264,14 +297,59 @@ class ServiceReads:
         key = (source.name, tuple(table), version)
         with self._lock:
             cached = self._opens.get(key)
-            if cached is not None and cached.until > time.monotonic():
+            if cached is not None and cached.until > elapsed():
                 self._opens.move_to_end(key)
                 return cached.ds
         with translate_catalog_errors():
             ds = open_at(source, caller, table, TableAt.parse(version), self._registry.session(source))
         with self._lock:
-            self._opens[key] = _Open(ds=ds, until=reusable_until(ds.initial_storage_options))
+            self._drop_cells(key)
+            self._opens[key] = _Open(ds=ds, until=reusable_until(ds.initial_storage_options, clock=elapsed))
             self._opens.move_to_end(key)
             while len(self._opens) > SERVICE_OPENS:
-                self._opens.popitem(last=False)
+                self._drop_cells(self._opens.popitem(last=False)[0])
         return ds
+
+    def _drop_cells(self, table: _Table) -> None:
+        """Let go of ``table``'s cells, which hold its open; under the lock."""
+        for key in [key for key in self._cells if key[0] == table]:
+            del self._cells[key]
+
+    def kept(self, signed: SignedBlob) -> _Kept | None:
+        """The cell ``signed`` names, where an earlier range left it open. Many ranges may read it at once, so nobody
+        closes it: the last to let go of it does."""
+        key = (_table_of(signed), signed.column, signed.row)
+        with self._lock:
+            if key not in self._cells:
+                return None
+            self._cells.move_to_end(key)
+            return self._cells[key]
+
+    def open_cell(self, ds: lance.LanceDataset, signed: SignedBlob, source: RaskSource | NamespaceSource | TablesSource) -> OpenedBlob | None:
+        """The cell ``signed`` names (`workbench.lancekit.blob_reads.open_cell`), kept for the next range while ``ds`` is
+        the open held of its table."""
+        opened = open_cell(ds, signed.column, signed.row, source)
+        if opened is not None and isinstance(opened.file, BlobFile) and not opened.external:
+            table = _table_of(signed)
+            with self._lock:
+                if (held := self._opens.get(table)) is not None and held.ds is ds:
+                    self._cells[table, signed.column, signed.row] = _Kept(file=opened.file)
+                    while len(self._cells) > SERVICE_CELLS:
+                        self._cells.popitem(last=False)
+        return opened
+
+    def sniffed(self, signed: SignedBlob, mime: str) -> None:
+        """Keep beside the cell ``signed`` names the media type its bytes name, so its next range reads none to tell it."""
+        with self._lock:
+            if (held := self._cells.get((_table_of(signed), signed.column, signed.row))) is not None:
+                held.sniffed = mime
+
+    def forget(self, signed: SignedBlob) -> None:
+        """Let go of the cell ``signed`` names, a read of which failed."""
+        with self._lock:
+            self._cells.pop((_table_of(signed), signed.column, signed.row), None)
+
+    def close(self) -> None:
+        with self._lock:
+            self._cells.clear()
+            self._opens.clear()

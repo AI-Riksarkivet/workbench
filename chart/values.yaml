@@ -545,11 +545,11 @@ media:
     # waveform or a spectrogram's coarse levels as JSON, validated and made Arrow, 16 MB at the largest, measured
     # 2026-12-14); 256 MiB for the one sorted page read at a time; and 256 MiB for the datasets held open for the people
     # reading (`workbench.media.memory.HELD_DATASETS_BYTES`: each person's own opens of a dataset's tables, weighed by its
-    # tables and columns, the longest unread let go first: 150 of seven tables, 330 of three); and 12 MiB for the 64 tables kept open for signed
-    # media links. What remains, divided by 7/4
+    # tables and columns, the longest unread let go first: 150 of seven tables, 330 of three); and 14.5 MiB for the 64 tables and 512 of their
+    # cells kept open for signed media links. What remains, divided by 7/4
     # (what a cache holds resident for each byte of its weight, `RESIDENT_PER_WEIGHT`, measured with the caches filled), is
     # divided evenly among the sources, one Lance session each, shared by everyone who reads it (ADR 0051). At 2048Mi:
-    # (2048 - 320 - 192 - 256 - 352 - 48 - 256 - 12) x 4/7 = 349 MiB, 174 for each of two sources, half of it for indexes (a
+    # (2048 - 320 - 192 - 256 - 352 - 48 - 256 - 14.5) x 4/7 = 348 MiB, 174 for each of two sources, half of it for indexes (a
     # 10,000,000-row table's full-text index is 83 MB). At least 32 MiB a source is required: 2048Mi holds ten.
     # `derivedBuilds` is 1: a second build (352 MiB) leaves two sources 74 MiB each.
     answerBytes: 201326592

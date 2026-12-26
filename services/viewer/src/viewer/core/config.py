@@ -34,6 +34,11 @@ DERIVE_READ_BYTES: Final = 24 * MiB
 SORT_SLOT_BYTES: Final = 256 * MiB
 #: How many (table, version) opens the viewer keeps for signed reads, least recently used dropped first.
 SERVICE_OPENS: Final = 64
+#: How many blob cells of those tables the viewer keeps open for the next range of the same link, least recently read
+#: dropped first, and what each weighs. Measured 2026-12-26 on pylance 15.0.0 with the media image's allocator settings:
+#: 2,000 cells of one table on an S3 store, each read once, held 8.8 MiB.
+SERVICE_CELLS: Final = 512
+HELD_CELL_BYTES: Final = 5 * 1024
 
 
 class ViewerSettings(GovernedMediaSettings):
@@ -74,13 +79,13 @@ class ViewerSettings(GovernedMediaSettings):
 
     def reserved_memory(self) -> dict[str, int]:
         """The media plane's parts, the derived builds and reads of `derive`'s answers that may run at once, the one sort
-        slot, and the opens kept for signed reads."""
+        slot, and the opens and cells kept for signed reads."""
         return {
             **super().reserved_memory(),
             "derived builds": self.derived_builds * DERIVED_BUILD_BYTES,
             "derive answers": DERIVE_READS * DERIVE_READ_BYTES,
             "sort": SORT_SLOT_BYTES,
-            "signed reads": SERVICE_OPENS * HELD_OPEN_BYTES,
+            "signed reads": SERVICE_OPENS * HELD_OPEN_BYTES + SERVICE_CELLS * HELD_CELL_BYTES,
         }
 
     @model_validator(mode="after")

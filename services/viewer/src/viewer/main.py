@@ -49,13 +49,13 @@ def create_viewer_state(settings: MediaSettings) -> AppState:
     return state
 
 
-#: `closes` names the resources THIS service opens and must therefore close: the media plane's HTTP pool. The model
-#: client slots of `AppState` are search's, which the viewer never fills.
+#: `closes` names the resources THIS service opens and must therefore close: the media plane's HTTP pool, and the tables
+#: and cells held open for signed links. The model client slots of `AppState` are search's, which the viewer never fills.
 lifespan = make_media_lifespan(
     _settings,
     service="viewer",
     make_state=create_viewer_state,
-    closes=lambda state: (state.http,),
+    closes=lambda state: (state.http, state.service_reads),
 )
 
 
