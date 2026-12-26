@@ -73,6 +73,16 @@ to rask's installs, three of values, each for one of rask's releases, and one of
   dev-postgres` runs after this file is carried, or its Job fails until it is). Until the Job has created the issuer and
   the `openfga` login, the store's seed reports the static role unconverged and writes it on a later pass.
 
+  **A new, empty database under a store that lives on** (only the fixture's volume was replaced) needs two acts of the
+  estate's administrator after `make dev-postgres`, or OpenFGA does not start and `make dev-openfga` ends at its limit.
+  A new estate, whose store is new too, needs neither past the first copy of the CA:
+
+  1. The store's copy of the fixture's CA is the old database's until its next round (10 minutes), though it says
+     `SecretSynced`: ask for it with `kubectl annotate externalsecret <the copy> external-secrets.io/force-sync=<now>`.
+  2. The store holds the static role `openfga` as set and changes its password at the next hourly rotation only, so the
+     new login has none ("User openfga has no password assigned"): `bao write -f
+     clients/workbench/database/rotate-role/openfga` sets it.
+
   **Moving an estate from the leased `openfga` role to the static one** (an estate installed before this file declared
   `staticRoles`) runs in this order, so OpenFGA is refused new connections for seconds, not minutes:
 
