@@ -4,20 +4,26 @@ import { noHitsOf, noRowsOf } from './nothing-found.ts';
 it.each([
 	[
 		'by words, with vectors and a filter',
-		{ mode: 'fts' },
-		{ meaning: true, narrowed: true, besideTitles: 'text' },
-		'Keyword searches “text”, not the titles. Try Vector, which matches by meaning, a fuzzy match style under More, Settings, or removing a filter.',
+		{ q: 'oak', mode: 'fts' },
+		{ meaning: true, narrowed: true, untitled: true },
+		'Keyword reads the text, not the titles. Try Vector, which matches by meaning, a fuzzy match style under More, Settings, or removing a filter.',
 	],
 	[
 		'by words, fuzzily, with nothing else to try',
-		{ mode: 'fts', fuzziness: 2 },
-		{ meaning: false, narrowed: false, besideTitles: null },
+		{ q: 'oak', mode: 'fts', fuzziness: 2 },
+		{ meaning: false, narrowed: false, untitled: false },
 		null,
 	],
 	[
 		'by meaning',
-		{ mode: 'semantic' },
-		{ meaning: true, narrowed: true, besideTitles: 'text' },
+		{ q: 'oak', mode: 'semantic' },
+		{ meaning: true, narrowed: true, untitled: true },
+		'Try removing a filter.',
+	],
+	[
+		'of a topic with a filter and no words',
+		{ q: '', mode: 'fts' },
+		{ meaning: true, narrowed: true, untitled: true },
 		'Try removing a filter.',
 	],
 ] as const)(

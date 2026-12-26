@@ -22,24 +22,24 @@ export function noRowsOf(selection: { of: 'atlas' | 'graph'; cut: string | null 
 }
 
 /** Of a search: `meaning` where the dataset has vectors of its text to search by and their model answers, `narrowed`
- *  where filters leave rows out, `besideTitles` the column a search by words reads where that leaves the titles out: the
- *  titles are what a reader sees in the list, so a word of one that is not found reads as a fault unless it is said. */
+ *  where filters leave rows out, `untitled` where a search by words leaves the titles out: they are what a reader sees
+ *  in the list, so a word of one that is not found reads as a fault unless it is said. With no words typed (a topic or a
+ *  filter alone), nothing about words is said. */
 export function noHitsOf(
-	spec: Pick<SearchSpec, 'mode' | 'fuzziness'>,
-	offers: { meaning: boolean; narrowed: boolean; besideTitles: string | null },
+	spec: Pick<SearchSpec, 'q' | 'mode' | 'fuzziness'>,
+	offers: { meaning: boolean; narrowed: boolean; untitled: boolean },
 ): Nothing {
-	const words = spec.mode === 'fts';
+	const typed = spec.q.trim() !== '';
+	const words = typed && spec.mode === 'fts';
 	const ways = [
 		...(words && offers.meaning ? ['Vector, which matches by meaning'] : []),
-		...((words || spec.mode === 'hybrid') && spec.fuzziness !== 2
+		...((words || (typed && spec.mode === 'hybrid')) && spec.fuzziness !== 2
 			? ['a fuzzy match style under More, Settings']
 			: []),
 		...(offers.narrowed ? ['removing a filter'] : []),
 	];
 	const said = [
-		...(words && offers.besideTitles !== null
-			? [`Keyword searches “${offers.besideTitles}”, not the titles.`]
-			: []),
+		...(words && offers.untitled ? ['Keyword reads the text, not the titles.'] : []),
 		...(ways.length > 0
 			? [`Try ${new Intl.ListFormat('en', { type: 'disjunction' }).format(ways)}.`]
 			: []),

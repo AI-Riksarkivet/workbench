@@ -78,7 +78,8 @@ to Sjöbod's installs, three of values, each for one of Sjöbod's releases, and 
   A new estate, whose store is new too, needs neither past the first copy of the CA:
 
   1. The store's copy of the fixture's CA is the old database's until its next round (10 minutes), though it says
-     `SecretSynced`: ask for it with `kubectl annotate externalsecret <the copy> external-secrets.io/force-sync=<now>`.
+     `SecretSynced`: ask for it with `kubectl -n <its namespace> annotate
+     --overwrite externalsecret <the copy> external-secrets.io/force-sync=<now>`.
   2. The store holds the static role `openfga` as set and changes its password at the next hourly rotation only, so the
      new login has none ("User openfga has no password assigned"): `bao write -f
      clients/workbench/database/rotate-role/openfga` sets it.

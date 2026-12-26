@@ -12,7 +12,7 @@ import { storeReadings } from '#lib/store-readings.ts';
 
 /**
  * Before the first component renders: a browser that cannot run the app is shown the page that says so, and the app
- * never starts (ADR 0018). The GPU adapter is asked once, through the probe every canvas reads, so the app and its
+ * never starts (ADR 0018). The GPU adapter is asked for through the one probe every canvas reads, so the app and its
  * canvases agree; an answer later than `ADAPTER_WAIT_MS` lets the app start, and the canvases refuse plainly if no
  * adapter comes. The performance readout's switch is read from the address the app started at (`@workbench/gpu/perf`).
  *

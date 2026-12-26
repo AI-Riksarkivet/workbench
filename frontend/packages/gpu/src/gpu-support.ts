@@ -22,7 +22,7 @@ let probe: Promise<string | null> | null = null;
 /**
  * The browser's adapter, asked for once more where the first answer is none. When the graphics process ends (a driver
  * that failed, a machine short of it), Chromium answers the ask in flight with none and starts the process again only
- * for the next one. Measured by ending it under a page that keeps asking (Chromium, an NVIDIA GB10): one ask answered
+ * for the next one. Measured by ending it under a page that asks again at once (Chromium, an NVIDIA GB10): one ask answered
  * none, and the next had an adapter within 0.65 s. A browser that has none says so again in about 10 ms, and one that
  * has stopped offering graphics to the page after several such ends does too, so nothing is asked a third time.
  */

@@ -1,6 +1,6 @@
 import * as v from 'valibot';
-import { describe, expect, it } from 'vitest';
-import { DatasetDescriptorSchema, DatasetView } from './descriptor';
+import { describe, expect, it, onTestFinished } from 'vitest';
+import { DatasetDescriptorSchema, DatasetView, setActiveTable } from './descriptor';
 import type { Row } from '@workbench/arrow/rows';
 
 // A transcripts-shaped descriptor (3-part identity, time axis, media, all modes).
@@ -239,6 +239,25 @@ describe('DatasetView — structurally different corpus (acid-test shape)', () =
 			expect(view({ ...IMAGES, declared }).hasPreview).toBe(pictured);
 		},
 	);
+
+	it.each([
+		{ of: 'the text, on a search of its own', on: 'lines', title: ['name'], out: true },
+		{ of: 'the title itself, on the default search', on: null, title: ['name'], out: false },
+		{ of: 'text of items that declare no title', on: 'lines', title: [], out: false },
+		{ of: 'nothing, by a search with no words', on: 'faces', title: ['name'], out: false },
+	])('a search by words of $of leaves the titles out: $out', ({ on, title, out }) => {
+		const search = (name: string, column: string | null) => ({
+			name,
+			row_table: 'pages',
+			fts: column === null ? null : { table: 'pages', column },
+		});
+		const searches = [search('names', 'name'), search('lines', 'body'), search('faces', null)];
+		const display = { ...IMAGES.declared.display, title };
+		const declared = { ...IMAGES.declared, display, search: searches[0], searches };
+		setActiveTable(on);
+		onTestFinished(() => setActiveTable(null));
+		expect(view({ ...IMAGES, declared }).leavesTitlesOut).toBe(out);
+	});
 
 	it('handles a single-field identity', () => {
 		expect(v.rowKey({ item_id: 'i9' } as Row)).toBe('i9');

@@ -5,7 +5,8 @@ import { ADAPTER_WAIT_MS } from '../src/lib/browser-support.ts';
  * Make the browser's GPU adapter answer late: after `ms`, with the adapter it has, or with none (`none`), as a browser
  * whose GPU is slow to start, or whose GPU goes away after the page has started, does. The app waits a bounded time for
  * that answer before it starts (`ADAPTER_WAIT_MS`, `#lib/browser-support.ts`), so a late answer of none reaches the
- * canvases' own refusals rather than the unsupported-browser page. Every document of the page waits, a sign-in's round
+ * canvases' own refusals rather than the unsupported-browser page. An answer of none is asked for a second time
+ * (`askAdapter`, `@workbench/gpu/gpu-support`), so a refusal comes after twice `ms`. Every document of the page waits, a sign-in's round
  * trip included, so a test that uses it is marked slow.
  */
 export async function adapterAnswersLate(page: Page, ms: number, none = false): Promise<void> {

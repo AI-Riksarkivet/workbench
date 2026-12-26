@@ -501,18 +501,16 @@ export class DatasetView {
 		return this.declared.search?.fts != null;
 	}
 
-	/** The one column a search by words reads where that is not one of the titles, so a word that stands in a title alone
-	 *  is not found; null where the titles are what is searched, or none is declared. */
-	get searchedBesideTitles(): string | null {
-		const column = this.declared.search?.fts?.column ?? null;
-		return column === null || this.titleFields.length === 0 || this.titleFields.includes(column)
-			? null
-			: column;
+	/** Whether a search by words leaves the titles out: it reads one column of the search the page is on, and that is none
+	 *  of them, so a word that stands in a title alone is not found. */
+	get leavesTitlesOut(): boolean {
+		const fts = this.searchTable(activeTable())?.fts;
+		return fts != null && this.titleFields.length > 0 && !this.titleFields.includes(fts.column);
 	}
 
 	/** Whether a phrase can be searched for: a text index that keeps no word positions cannot find one. */
 	get findsPhrases(): boolean {
-		const fts = this.declared.search?.fts;
+		const fts = this.searchTable(activeTable())?.fts;
 		if (fts == null) return false;
 		const indexes = this.descriptor.tables[fts.table]?.indexes ?? [];
 		return !indexes.some((i) => i.columns.includes(fts.column) && i.positions === false);
