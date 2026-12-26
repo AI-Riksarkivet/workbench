@@ -48,10 +48,12 @@
 	import { nameOpacity, type MapName } from './atlas-names.ts';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { Button } from '@ui-kit/core/button';
+	import { rested } from '@workbench/gpu/rests';
 	import { perfMeter } from '@workbench/gpu/perf';
 	import PerfReadout from '@workbench/gpu/PerfReadout.svelte';
 	import { pointInPolygon, type Pt } from './atlas-geometry.ts';
 	import { ThumbLayer, type DrawnThumb } from './atlas-thumb-layer.ts';
+	import { tellDrawn } from './drawn.ts';
 	import { ThumbLoader, type ThumbsInput, type Picture } from './atlas-thumb-loader.ts';
 	import {
 		cellGrid,
@@ -499,32 +501,27 @@
 			meter.count('picture tiles held', lru?.size ?? 0);
 			meter.calls(calls + (pictures > 0 ? 1 : 0));
 		}
-		// Test hook: expose how many instanced points and pictures the last frame drew, and with which camera, so an
-		// e2e check can assert the WebGPU scatter actually rendered (pointsDrawn > 0), which pictures it drew, and wait
-		// for a gesture to have reached the camera.
-		if (typeof window !== 'undefined') {
-			(window as unknown as { __atlasStats?: AtlasStats }).__atlasStats = {
-				pointsDrawn: drawn,
-				thumbsDrawn: thumbLayer?.count ?? 0,
-				thumbsWanted: cells.length,
-				thumbsFailed: failedShown,
-				thumbPlacement: placementNow,
-				thumbsOffCentre: offCentre,
-				camera: camera.now,
-				names: written,
-				density: shaded,
-				pointSize: pointSize > 0 ? pointSize : drawnAs.size,
-				marker: marker ? [camera.left(marker.x), camera.top(marker.y)] : null,
-				hovered: hovered ? [camera.left(hovered.x), camera.top(hovered.y)] : null,
-				near: (near?.marks ?? []).map((mark) => [camera.left(mark.x), camera.top(mark.y)]),
-				spokes,
-				get still() {
-					const place = gpuCanvas?.parentElement;
-					const filled = place?.clientWidth === width && place.clientHeight === height;
-					return filled && surface?.idle === true && !camera.easing;
-				},
-			};
-		}
+		tellDrawn(() => ({
+			pointsDrawn: drawn,
+			thumbsDrawn: thumbLayer?.count ?? 0,
+			thumbsWanted: cells.length,
+			thumbsFailed: failedShown,
+			thumbPlacement: placementNow,
+			thumbsOffCentre: offCentre,
+			camera: camera.now,
+			names: written,
+			density: shaded,
+			pointSize: pointSize > 0 ? pointSize : drawnAs.size,
+			marker: marker ? [camera.left(marker.x), camera.top(marker.y)] : null,
+			hovered: hovered ? [camera.left(hovered.x), camera.top(hovered.y)] : null,
+			near: (near?.marks ?? []).map((mark) => [camera.left(mark.x), camera.top(mark.y)]),
+			spokes,
+			get still() {
+				const place = gpuCanvas?.parentElement;
+				const filled = place?.clientWidth === width && place.clientHeight === height;
+				return filled && surface?.idle === true && !camera.easing;
+			},
+		}));
 	}
 
 	/** Make the density again if what it is of changed since. */
@@ -684,28 +681,6 @@
 		a.every((v, i) => v === b[i]);
 
 	// ── pictures (#45): laid out at rest, fetched by the loader, drawn by the thumbnail layer ─────────
-	type AtlasStats = {
-		pointsDrawn: number;
-		thumbsDrawn: number;
-		thumbsWanted: number;
-		thumbsFailed: number;
-		/** Where the pictures drawn are placed, and how many of them away from their cell's centre. */
-		thumbPlacement: ThumbPlacement;
-		thumbsOffCentre: number;
-		camera: Camera;
-		/** The names drawn, whether the density was, and how large a point is, CSS px. */
-		names: string[];
-		density: boolean;
-		pointSize: number;
-		/** Where the active and the hovered point's rings are drawn, CSS px from the canvas's top left. */
-		marker: [number, number] | null;
-		hovered: [number, number] | null;
-		/** Where the listed neighbours' rings are, nearest first, and how many spokes join them to their item. */
-		near: [number, number][];
-		spokes: number;
-		/** Whether nothing is on its way as it is asked: the camera, a frame, or the canvas to the size of its place. */
-		readonly still: boolean;
-	};
 	/** A quad drawn, with where it is drawn and the centre of the cell whose points it stands for (both data units). */
 	type DrawnPicture = DrawnThumb & {
 		rep: number;
@@ -734,15 +709,6 @@
 	let offCentre = 0;
 	/** How many laid-out cells have a picture that failed, for the test hook. */
 	let failedShown = 0;
-	/** Told of each rest that laid the cells out, in a build for the browser suite or for development only
-	 *  (`@workbench/gpu/test-hooks`, `__workbenchRests`): a test waits for the next rest after a gesture before it
-	 *  reads what the rest decided, rather than for the rest's delay. */
-	let rested: (() => void) | undefined;
-	if (import.meta.env.DEV || import.meta.env.MODE === 'e2e') {
-		void import('@workbench/gpu/test-hooks').then((hooks) => {
-			rested = hooks.rested;
-		});
-	}
 	/** The cell grid of the last layout, for the cover the dot pass reads; null when nothing is laid out. */
 	let coverGrid: CellGrid | null = null;
 	/** The cover as last written for the dot pass (its grid, side and bits); null while it reads none. */
@@ -853,7 +819,7 @@
 		const wants = cells.map((cell) => input.want(cell.rep));
 		cellKeys = wants.map((w) => w?.key ?? null);
 		loader.want(wants.filter((w): w is Picture => w !== null));
-		rested?.();
+		rested();
 		markThumbs();
 	}
 

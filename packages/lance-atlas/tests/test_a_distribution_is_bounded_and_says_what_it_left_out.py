@@ -141,6 +141,7 @@ def test_numbers_at_the_ends_of_what_a_float_holds_are_counted(tmp_path: Path) -
 
     far, one, whole = (atlas.distribution(column) for column in ("far", "most", "whole"))
 
+    assert (far.whole, whole.whole) == (False, True)
     assert (far.edges[0], far.edges[16], far.edges[-1], len(far.edges)) == (-1e308, 0.0, 1e308, 33)
     assert (far.counts[0], far.counts[16], far.counts[-1], far.others) == (1, 1, 1, 0)
     assert (one.edges, one.counts) == ((most, most), (3,))

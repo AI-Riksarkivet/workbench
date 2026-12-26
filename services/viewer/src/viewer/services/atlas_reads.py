@@ -67,11 +67,13 @@ _CUTS: Final = {
 _ROWS: Final = {True: ("rows one selection reads", f"{SELECTED_ROWS:,}"), False: ("rows a table's names are read at", f"{NAMES_ROWS:,}")}
 
 
-def counted(atlas: Atlas, column: str, check: Callable[[], None], *, rowids: Sequence[int] | None = None, like: Distribution | None = None) -> Distribution:
-    """How ``column`` is spread over ``atlas``'s table, or over ``rowids``, until ``check`` says nobody waits; each bound
+def counted(
+    atlas: Atlas, column: str, check: Callable[[], None], *, rowids: Sequence[int] | None = None, of: int | None = None, like: Distribution | None = None
+) -> Distribution:
+    """How ``column`` is spread over ``atlas``'s table, or over ``rowids`` of a selection of ``of``, until ``check`` says nobody waits; each bound
     that cut it told to the request's summary."""
     with as_problems():
-        found = atlas.distribution(column, rowids=rowids, like=like, check=check)
+        found = atlas.distribution(column, rowids=rowids, of=of, like=like, check=check)
     for bound in found.cut:
         cut(*(_ROWS[rowids is not None] if bound == "rows" else _CUTS[bound]))
     return found

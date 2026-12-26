@@ -15,12 +15,29 @@ What every canvas here stands on, and nothing one canvas alone uses.
   ```
 
   `wgsl`'s `sharedWgsl` gives the helpers any renderer may draw with. A suite compiles every shader through `test-hooks`, handed
-  the pipelines each package lists.
+  every `*.pipeline.ts` and every `.wgsl` file there is, found by `import.meta.glob` (`app/src/lib/programs.ts`): one no
+  package registered fails it by name.
 
 - **A flat map's parts**: `map-camera`, `map-pointer`, `over-canvas` (what lies over a map, which no name is written
   under), `text/*` (names on the GPU), `categorical` and `theme-colours`, `PointerCard.svelte`, `ZoomControls.svelte`.
-- **What a canvas costs**: `perf`, `frame` and `PerfReadout.svelte`, off until `startPerf` is told otherwise. What the page
-  adds to a reading it hands to `startPerf`.
+- **What a canvas costs**: `perf`, `frame` and `PerfReadout.svelte`, off until the address says
+  `perf=1`. The app hands `startPerf` the key it is kept under for the tab, and what it adds to a reading.
 - `styles.css`: the look of what lies over a canvas, and the classes these components use.
 
 It needs what `@workbench/atlas` needs (its README). It imports nothing of any app: `frontend/.oxlintrc.json` holds it.
+
+## A canvas as a package
+
+`@workbench/atlas` is the first. The next is made the same way:
+
+- It takes a **source**, an object with a `name` that tells it from every other on the page, and functions that answer
+  Arrow and take an `AbortSignal`. It fetches nothing itself and names no service, no dataset and no store.
+- What the reader did is a **state object an app makes**, one a canvas. Nothing is kept in a module but the page's Arrow
+  store and the GPU device.
+- It says what happened by plain callbacks (`onselection`, `onhover`, `onpress`, `onfacts`) in terms of the data's own
+  keys. It draws no toolbar.
+- The app owns the one copy of what a page may have once: `svelte`, `@ui-kit/core`, `apache-arrow` are **peers**.
+- An **example** under `frontend/examples` uses the package alone, over a Lance table its own small server opens
+  (`examples/`), and the browser suite runs it (`app/e2e/example.spec.ts`).
+- Its README says, in this order: what it draws, the smallest use, what it needs, the data and its columns, what the
+  reader did, the rest.

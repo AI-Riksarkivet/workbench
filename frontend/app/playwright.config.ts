@@ -1,5 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 import {
+	ATLAS_EXAMPLE_PORT,
+	ATLAS_TABLE_PORT,
 	EDGE,
 	EDGE_PORT,
 	MOCK_ANNOTATOR_PORT,
@@ -24,6 +26,11 @@ const SOFTWARE_ADAPTER = [
 	'--use-webgpu-adapter=swiftshader',
 	'--use-angle=swiftshader',
 ];
+
+/** The server of the atlas example's table (`examples/atlas/app.py`): one given, as the gate's container is, or one the
+ *  suite starts over a table it writes first (1.5 s). It answers the table's million points by a sample, since the CPU's
+ *  adapter takes seconds a frame to draw them all. */
+const ATLAS_APP = process.env.ATLAS_APP ?? '';
 
 export default defineConfig({
 	testDir: './e2e',
@@ -53,7 +60,7 @@ export default defineConfig({
 		{
 			name: 'chromium',
 			testIgnore:
-				/(webgpu|graph|canvas|player|auth|setup|temporal|film|shell|published|unsupported)\.spec\.ts$/,
+				/(example|webgpu|graph|canvas|player|auth|setup|temporal|film|shell|published|unsupported)\.spec\.ts$/,
 			use: { launchOptions: { args: SOFTWARE_ADAPTER } },
 		},
 		{
@@ -62,6 +69,13 @@ export default defineConfig({
 			// Every frame here is drawn on the CPU, page transitions included: measured 2026-11-16 at 8 workers on a
 			// loaded host, a 0.25 s view transition took 2.4 s to finish and the labeling canvas was ready 5-6 s
 			// after the page load, past the 5 s default. An assertion in this project waits up to 10 s.
+			expect: { timeout: 10_000 },
+			use: { channel: 'chromium', launchOptions: { args: SOFTWARE_ADAPTER } },
+		},
+		// An app outside the workbench, on `@workbench/atlas` alone, with a server of its own.
+		{
+			name: 'example',
+			testMatch: /example\.spec\.ts$/,
 			expect: { timeout: 10_000 },
 			use: { channel: 'chromium', launchOptions: { args: SOFTWARE_ADAPTER } },
 		},
@@ -95,5 +109,23 @@ export default defineConfig({
 			port: MOCK_VIEWER_PORT,
 			reuseExistingServer: !process.env.CI,
 		},
+		{
+			command: `bun x vite preview --port ${ATLAS_EXAMPLE_PORT} --strictPort`,
+			cwd: '../examples/atlas',
+			port: ATLAS_EXAMPLE_PORT,
+			reuseExistingServer: !process.env.CI,
+			env: { ATLAS_APP: ATLAS_APP || `http://127.0.0.1:${ATLAS_TABLE_PORT}` },
+		},
+		...(ATLAS_APP
+			? []
+			: [
+					{
+						command: `bash examples/atlas/serve.sh frontend/app/e2e/atlas-table ${ATLAS_TABLE_PORT} --whole 100000 --detail 40000`,
+						cwd: '../..',
+						port: ATLAS_TABLE_PORT,
+						reuseExistingServer: !process.env.CI,
+						timeout: 60_000,
+					},
+				]),
 	],
 });

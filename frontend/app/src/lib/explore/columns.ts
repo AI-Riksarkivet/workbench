@@ -239,3 +239,27 @@ export function documentColumns(view: DatasetView): DocumentColumn[] {
 			: []),
 	];
 }
+
+/** The types a map's points are counted by steps of (`lance_atlas.Distribution`). */
+const COUNTED = /^(u?int\d+|halffloat|float|double)$/;
+
+/** The numbers the points of the map `space` can be counted by, each with what it is called: those the description shows
+ *  of an item, and how long it lasts, that the map's own table holds. The viewer counts a column of that table alone, by
+ *  the same rule (`hit_columns` of its atlas doors); one joined from the documents' table is no column of a point. */
+export function numberColumns(view: DatasetView, space: string): { name: string; label: string }[] {
+	const { tables } = view.descriptor;
+	const held = new Map(
+		tables[view.atlasSpace(space)?.table ?? '']?.columns.map((c) => [c.name, c.arrow_type]),
+	);
+	const declared = [
+		...view.metadataFields.map(({ field, label }) => ({ name: field, label })),
+		...view.filterFields.map((field) => ({ name: field, label: humanize(field) })),
+		{ name: 'duration', label: 'Length' },
+	];
+	const seen = new Set<string>(view.keyFields);
+	return declared.filter(({ name }) => {
+		if (seen.has(name) || !COUNTED.test(held.get(name) ?? '')) return false;
+		seen.add(name);
+		return true;
+	});
+}

@@ -81,16 +81,19 @@ class Distribution(BaseModel):
     Attributes:
         column: The column.
         kind: Whether it is counted over a number's range or by category.
+        whole: Whether the column holds whole numbers, so that a step up to 8 ends with 7. The column's type says it: the
+            edges of another's steps may be whole too.
         edges: A number's steps: one more than ``counts``, each step from its edge up to the next, the last with both, and
             none where no row holds a number. Numbers and edges are 64-bit floats: whole ones past 2^53 are rounded, and two
             edges there may be one number.
+        least: The least number read, and ``greatest`` the greatest; None where none was.
         categories: The categories counted, the most frequent first, a value as text. A text is counted by its first
             :data:`NAME_CHARS` characters and named by them alone, so two that begin alike that far are one category.
         counts: How many values lie in each step, or are each category.
         others: The values in no step or category counted here.
         missing: The rows with no value (a null, or a number that is not finite).
         read: The rows counted.
-        rows: The rows asked of: the table's, or the different ones a selection names.
+        rows: The rows asked of: the table's, or the selection's.
         gone: The selected rows that were looked for and the table does not hold.
         cut: Each bound that left rows out, neither read nor looked for.
     """
@@ -99,7 +102,10 @@ class Distribution(BaseModel):
 
     column: str
     kind: Literal["number", "category"]
+    whole: bool = False
     edges: tuple[FiniteFloat, ...] = Field(default=(), max_length=STEPS + 1)
+    least: FiniteFloat | None = None
+    greatest: FiniteFloat | None = None
     categories: tuple[Annotated[str, StringConstraints(max_length=NAME_CHARS)], ...] = Field(default=(), max_length=CATEGORIES)
     counts: tuple[int, ...]
     others: int
@@ -124,6 +130,7 @@ class _Column(BaseModel):
 
     name: str
     number: bool
+    whole: bool
     text: bool
 
 
@@ -166,11 +173,23 @@ def _places(live: dict[int, int], size: int) -> list[Span]:
 
 
 def over_rows(
-    ds: lance.LanceDataset, column: str, rowids: Sequence[int], reads: Reads, *, like: Distribution | None, grouped: bool, check: Callable[[], None]
+    ds: lance.LanceDataset,
+    column: str,
+    rowids: Sequence[int],
+    reads: Reads,
+    *,
+    of_rows: int | None,
+    like: Distribution | None,
+    grouped: bool,
+    check: Callable[[], None],
 ) -> Distribution:
-    """The distribution of ``column`` over the rows ``rowids`` name, each once, or over as many as the bounds admit."""
+    """The distribution of ``column`` over the rows ``rowids`` name, each once, or over as many as the bounds admit;
+    ``of_rows`` is how many they were picked from, where they are not all."""
     of = _column(ds, column, grouped, like)
     asked = _named(rowids)
+    selected = len(asked) if of_rows is None else of_rows
+    if selected < len(asked):
+        raise RangeError(f"{len(asked):,} rows cannot be picked from a selection of {selected:,}")
     chosen = asked if len(asked) <= SELECTED_ROWS else asked[(np.arange(SELECTED_ROWS, dtype=np.int64) * len(asked)) // SELECTED_ROWS]
 
     def scan(ids: np.ndarray, options: dict[str, Any]) -> pa.Table:
@@ -182,7 +201,7 @@ def over_rows(
     order = _spread(len(steps))
     held, bound = _read(of, (scan(steps[at], options) for at in order), len(steps), check)
     looked_for = sum(len(steps[at]) for at in order[: len(held)])
-    return _counted(of, held, like, rows=len(asked), looked_for=looked_for, cut=((("rows",) if len(chosen) < len(asked) else ()) + bound))
+    return _counted(of, held, like, rows=selected, looked_for=looked_for, cut=((("rows",) if len(chosen) < selected else ()) + bound))
 
 
 def _named(rowids: Sequence[int]) -> np.ndarray:
@@ -242,7 +261,8 @@ def _column(ds: lance.LanceDataset, column: str, grouped: bool, like: Distributi
         raise SpaceError(f"{column!r} holds {kind}, whose values are neither numbers nor names")
     if text and "`" in column:
         raise SpaceError(f"{column!r} cannot be read: Lance's expressions name no column with a backtick in its name")
-    of = _Column(name=column, number=counted and not grouped, text=text)
+    number = counted and not grouped
+    of = _Column(name=column, number=number, whole=number and pa.types.is_integer(kind), text=text)
     if like is not None and (like.column, like.kind) != (column, "number" if of.number else "category"):
         raise SpaceError(f"a distribution of {column!r} is counted like another of it, not like one of {like.column!r} by {like.kind}")
     return of
@@ -256,26 +276,29 @@ def _spread(blocks: int) -> list[int]:
 
 
 def _counted(of: _Column, held: list[pa.Table], like: Distribution | None, *, rows: int, looked_for: int | None = None, cut: tuple[Bound, ...]) -> Distribution:
-    found = _numbers(of.name, held, like, rows) if of.number else _names(of.name, held, like, rows)
+    found = _numbers(of, held, like, rows) if of.number else _names(of.name, held, like, rows)
     return found.model_copy(update={"gone": 0 if looked_for is None else looked_for - found.read, "cut": cut})
 
 
-def _numbers(column: str, held: list[pa.Table], like: Distribution | None, rows: int) -> Distribution:
+def _numbers(of: _Column, held: list[pa.Table], like: Distribution | None, rows: int) -> Distribution:
     # A step at a time as 64-bit floats, so what is held is the values as the table holds them.
-    extent, read, known, whole = [], 0, 0, True
+    extent, read, known = [], 0, 0
     for part in held:
-        exact = _finite(part.column(column))
-        read, known, whole = read + part.num_rows, known + len(exact), whole and pa.types.is_integer(part.schema.field(column).type)
+        exact = _finite(part.column(of.name))
+        read, known = read + part.num_rows, known + len(exact)
         extent += [float(exact.min()), float(exact.max())] if len(exact) else []
-    edges = np.asarray(like.edges) if like is not None else _steps(min(extent), max(extent), whole=whole) if extent else np.zeros(0)
+    edges = np.asarray(like.edges) if like is not None else _steps(min(extent), max(extent), whole=of.whole) if extent else np.zeros(0)
     counts = np.zeros(max(0, len(edges) - 1), dtype=np.int64)
     if len(edges):
         for part in held:
-            counts += np.histogram(_finite(part.column(column)), edges)[0]
+            counts += np.histogram(_finite(part.column(of.name)), edges)[0]
     return Distribution(
-        column=column,
+        column=of.name,
         kind="number",
+        whole=of.whole,
         edges=tuple(edges.tolist()),
+        least=min(extent, default=None),
+        greatest=max(extent, default=None),
         counts=tuple(counts.tolist()),
         others=known - int(counts.sum()),
         missing=read - known,

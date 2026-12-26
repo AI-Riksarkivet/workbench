@@ -24,6 +24,7 @@
 		"./perf": "./src/perf.ts",
 		"./pipelines": "./src/core/pipelines.ts",
 		"./pointer-card": "./src/pointer-card.ts",
+		"./rests": "./src/core/rests.ts",
 		"./shaders": "./src/core/shaders.ts",
 		"./styles.css": "./src/styles.css",
 		"./surface": "./src/core/surface.ts",

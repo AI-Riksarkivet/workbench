@@ -392,7 +392,11 @@ const table = (name: string, rows: number, version: number, columns: string[]) =
 	name,
 	row_count: rows,
 	...tableAt(version),
-	columns: columns.map((column) => ({ name: column, arrow_type: 'string', nullable: true })),
+	columns: columns.map((column) => ({
+		name: column,
+		arrow_type: column === 'duration' ? 'float' : column === 'n_chunks' ? 'int32' : 'string',
+		nullable: true,
+	})),
 	indexes: [],
 });
 
@@ -482,7 +486,7 @@ const DATASETS = {
 	'lake~acme$letters': {
 		tables: {
 			documents: table('documents', DOCS.length, 3, ['doc_id', 'title', 'collection', 'mime']),
-			chunks: table('chunks', CHUNK_ROWS, 3, ['doc_id', 'chunk_id', 'title', 'text']),
+			chunks: table('chunks', CHUNK_ROWS, 3, ['doc_id', 'chunk_id', 'title', 'text', 'duration']),
 			kg_entities: table('kg_entities', 6, 1, ['entity_id', 'name', 'entity_type']),
 			kg_chunks: table('kg_chunks', 4, 1, ['chunk_id', 'doc_id', 'text', 'title']),
 			kg_mentions: table('kg_mentions', 11, 1, ['source_entity_id', 'target_chunk_id']),
@@ -539,14 +543,19 @@ const DATASETS = {
 	// zoomed into one shows none of the other: the atlas's pictures are asked for only for what is in view.
 	'lake~acme$reels': {
 		tables: {
-			documents: table('documents', 1, 2, ['doc_id', 'title', 'collection', 'mime']),
+			documents: table('documents', 1, 2, ['doc_id', 'title', 'collection', 'mime', 'n_chunks']),
 			chunks: table('chunks', 32, 2, ['doc_id', 'chunk_id', 'title', 'text']),
 		},
 		capabilities: ['search', 'atlas'],
 		declared: {
 			identity: { doc_key: 'doc_id', key_fields: ['doc_id', 'chunk_id'] },
 			document: { table: 'documents', media_blob: 'media', mime: 'mime', thumbnail: 'thumb' },
-			display: { title: ['title'], body: 'text', metadata: [] },
+			// How many chunks a reel has is the documents' alone, so no number of the map's.
+			display: {
+				title: ['title'],
+				body: 'text',
+				metadata: [{ field: 'n_chunks', label: 'Chunks' }],
+			},
 			atlas: [{ name: 'umap', x: 'x', y: 'y', cluster: 'topic', table: 'chunks' }],
 			search: { row_table: 'chunks', fts: { table: 'chunks', column: 'text' } },
 			capabilities: { frames: 'chunks.frame' },
@@ -934,8 +943,8 @@ function plainAtlas(params: URLSearchParams): Uint8Array {
 	};
 	if (color) {
 		columns.color = vectorFromArray(
-			plainCells.map((r) => String(r[color])),
-			new Dictionary(new Utf8(), new Int32()),
+			plainCells.map((r) => (color === 'n' ? r[color] : String(r[color]))),
+			color === 'n' ? new Float32() : new Dictionary(new Utf8(), new Int32()),
 		);
 	}
 	if (label) {
@@ -953,7 +962,7 @@ function plainAtlas(params: URLSearchParams): Uint8Array {
 		sampled: 'false',
 		method: params.get('vector') ? 'pca' : 'columns',
 		...(params.get('vector') ? { variance: '0.9100' } : {}),
-		...(color ? { color_kind: 'category' } : {}),
+		...(color ? { color_kind: color === 'n' ? 'number' : 'category' } : {}),
 	})) {
 		meta.set(key, value);
 	}
@@ -1340,6 +1349,60 @@ function spanAsked(
 		: null;
 }
 
+/** How long the item of a point lasts, seconds: longer the later its cluster, so a selection differs from the whole. */
+const durationOf = (point: Point, i: number): number =>
+	20 + (point.cluster ?? 0) * 30 + ((i * 37) % 50);
+
+/** Whether the viewer counts `column` of `dataset`'s map: one its description shows of an item, or how long it lasts, that
+ *  the map's own table holds (`hit_columns` of the viewer's atlas doors). */
+function shownOnMap(dataset: string | null, column: string): boolean {
+	const { tables, declared } = DATASETS[dataset as keyof typeof DATASETS];
+	const map = 'atlas' in declared ? declared.atlas[0]! : null;
+	const held = Object.values(tables).find(({ name }) => name === map?.table);
+	const metadata: readonly { field: string }[] =
+		'display' in declared && 'metadata' in declared.display ? declared.display.metadata : [];
+	return (
+		[...metadata.map(({ field }) => field), 'duration'].includes(column) &&
+		(held?.columns ?? []).some(({ name }) => name === column)
+	);
+}
+
+/** How the points' durations are spread, as the viewer's `atlas_distribution` answers: over all of them in 32 steps, or
+ *  over the ones `selected` in the steps the page was given. */
+function durationsSpread(
+	points: Point[],
+	selected: { rowids: number[]; of: number; like: { edges: number[] } } | null,
+) {
+	const values = points.map(durationOf);
+	const [low, high] = [Math.min(...values), Math.max(...values)];
+	const edges =
+		selected?.like.edges ?? Array.from({ length: 33 }, (_, i) => low + ((high - low) * i) / 32);
+	const rows = selected === null ? values : selected.rowids.flatMap((id) => values[id] ?? []);
+	const counts = edges
+		.slice(1)
+		.map(
+			(to, i) =>
+				rows.filter((v) => v >= edges[i]! && (v < to || (i === edges.length - 2 && v === to)))
+					.length,
+		);
+	return {
+		column: 'duration',
+		kind: 'number',
+		whole: false,
+		edges,
+		least: rows.length > 0 ? Math.min(...rows) : null,
+		greatest: rows.length > 0 ? Math.max(...rows) : null,
+		categories: [],
+		counts,
+		others: rows.length - counts.reduce((n, c) => n + c, 0),
+		missing: 0,
+		read: rows.length,
+		rows: selected?.of ?? rows.length,
+		gone: (selected?.rowids.length ?? rows.length) - rows.length,
+		cut: selected !== null && selected.of > selected.rowids.length ? ['rows'] : [],
+	};
+}
+
 /** The table version every stand-in space's manifest is planned at. */
 const MOCK_POINTS_VERSION = versionAt(7);
 
@@ -1426,7 +1489,7 @@ const axisOf = (values: number[]) =>
 /** The points as the viewer's `encode_points` writes a chunk of them: `x`/`y` (`axisOf`), each non-doc key field as `key:<field>`, the
  *  stable `rowid` (`first` the first's, or each `sampled` position's), the `doc` dictionary and, where the space groups
  *  them, the `cluster` codes, with `count`, `space`, `docFiles` and the box they lie in (`min_x` … `max_y`); a sample's
- *  points carry their `fragment` and `offset`, and it says its `rows`. */
+ *  points carry their `fragment` and `offset`, and it says its `rows` and how many of them `each` stands for. */
 function pointsStream(points: Point[], first = 0, sampled?: number[], rows?: number): Uint8Array {
 	const table = new Table({
 		x: axisOf(points.map((p) => p.x)),
@@ -1461,7 +1524,10 @@ function pointsStream(points: Point[], first = 0, sampled?: number[], rows?: num
 				}
 			: {}),
 	});
-	if (rows !== undefined) table.schema.metadata.set('rows', String(rows));
+	if (rows !== undefined) {
+		table.schema.metadata.set('rows', String(rows));
+		table.schema.metadata.set('each', String(rows / points.length));
+	}
 	if (points.length > 0) {
 		const box = {
 			min_x: Math.min(...points.map((p) => p.x)),
@@ -3024,6 +3090,28 @@ serving({
 					),
 				),
 			);
+		}
+		if (url.pathname === '/api/atlas/distribution') {
+			const points = pointsOf(
+				faultOf(who.sub, '/api/atlas/points') === CROWDED ? CROWDED : dataset,
+			);
+			const column = url.searchParams.get('column') ?? '';
+			if (!shownOnMap(dataset, column)) {
+				ok(400);
+				return json(
+					{
+						detail: `the dataset's description shows no column '${column}' of the items of the map 'umap'`,
+						status: 400,
+					},
+					400,
+				);
+			}
+			const selected =
+				req.method === 'POST'
+					? ((await req.json()) as { rowids: number[]; of: number; like: { edges: number[] } })
+					: null;
+			ok(200);
+			return json(durationsSpread(points, selected));
 		}
 		if (url.pathname === '/api/atlas/chunks' && req.method === 'POST') {
 			const { rowids } = (await req.json()) as { rowids: number[] };

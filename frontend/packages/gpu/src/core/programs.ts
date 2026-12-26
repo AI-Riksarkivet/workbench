@@ -24,7 +24,7 @@ export interface ShaderReport {
 }
 
 export interface ShaderCheck {
-	/** Every shader in the registry. */
+	/** Every shader in the registry, and every one asked about that is not in it. */
 	shaders: ShaderReport[];
 	/** Validation errors the builds raised, and a build that threw (a pipeline whose module did not compile is one). */
 	errors: string[];
@@ -36,8 +36,11 @@ const OWN = Object.values(
 );
 
 /** Build every one of `programs`, and this package's own, on the app's device and compile every shader module they
- *  make. */
-export async function checkShaders(programs: readonly Program<unknown>[]): Promise<ShaderCheck> {
+ *  make. A shader of `files` no package put in the registry is reported with no module. */
+export async function checkShaders(
+	programs: readonly Program<unknown>[],
+	files: readonly string[] = [],
+): Promise<ShaderCheck> {
 	const gpu = await acquireGpu();
 	if ('reason' in gpu) throw new Error(gpu.reason);
 	const { device, root, format } = gpu;
@@ -70,7 +73,7 @@ export async function checkShaders(programs: readonly Program<unknown>[]): Promi
 	const scoped = await device.popErrorScope();
 	if (scoped) errors.push(scoped.message);
 	const reports = new Map<string, ShaderReport>(
-		shaderNames().map((name) => [name, { name, modules: 0, messages: [] }]),
+		[...shaderNames(), ...files].map((name) => [name, { name, modules: 0, messages: [] }]),
 	);
 	for (const { taken, modules } of builds) {
 		const messages = (await Promise.all(modules.map((m) => m.getCompilationInfo()))).flatMap(

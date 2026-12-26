@@ -12,7 +12,14 @@ import { describe, expect, it } from 'vitest';
 
 import { cellText, PAGE_CHARS } from '#lib/plain/cells.ts';
 
-import { documentColumns, hitColumns, standingHitColumns, standingIn, telling } from './columns.ts';
+import {
+	documentColumns,
+	hitColumns,
+	numberColumns,
+	standingHitColumns,
+	standingIn,
+	telling,
+} from './columns.ts';
 import { HitTableView } from './hit-table.svelte.ts';
 import { listedCsv } from './listed-csv.ts';
 
@@ -254,4 +261,27 @@ describe('the details of a dataset, of every kind a line is written of', () => {
 		table.toggleSort(by);
 		expect(table.listed([more, less], details, details)).toEqual([less, more]);
 	});
+});
+
+it('offers for a map’s statistics the numbers its own table holds, and none of the documents’ alone', () => {
+	const { declared, tables } = FILMS.descriptor;
+	const mapped = new DatasetView({
+		...FILMS.descriptor,
+		tables: {
+			...tables,
+			shots: {
+				...tables['shots']!,
+				columns: [
+					...tables['shots']!.columns,
+					{ ...column('words', 'int32'), vector_dim: null, is_blob: false },
+				],
+			},
+		},
+		declared: {
+			...declared,
+			atlas: [{ name: 'text', x: 'x', y: 'y', cluster: null, table: 'shots', channels: [] }],
+			search: { ...declared.search!, filterable: ['doc_id', 'words'] },
+		},
+	});
+	expect(numberColumns(mapped, 'text')).toEqual([{ name: 'words', label: 'Words' }]);
 });

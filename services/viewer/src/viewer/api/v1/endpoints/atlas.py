@@ -284,7 +284,6 @@ async def atlas_selection_distribution(
     response: Response,
     caller: CallerDep,
     state: StateDep,
-    settings: SettingsDep,
     slots: ScanSlotsDep,
     body: SelectedPoints,
     column: ColumnParam,
@@ -297,16 +296,18 @@ async def atlas_selection_distribution(
     than the page's where a time bound cut it.
 
     The points are named as ``POST /chunks`` takes them, by the ``rowid`` each was sent with, at the version ``at`` names: one
-    the table does not hold there matches no row and is counted ``gone``. As many as a page reads whole
-    (``VIEWER_ATLAS_WHOLE_POINTS``), else 422; of more than a distribution reads, that many evenly spaced. Kept nowhere."""
-    if len(body.rowids) > settings.atlas_whole_points:
-        raise UnprocessableError(f"a selection names at most {settings.atlas_whole_points:,} points, not {len(body.rowids):,}")
+    the table does not hold there matches no row and is counted ``gone``. At most as many as a distribution reads
+    (``lance_atlas.SELECTED_ROWS``), else 422: of a larger selection the page sends that many, evenly spaced, and how many
+    there are (``of``). Kept nowhere."""
+    selected = len(body.rowids) if body.of is None else body.of
     response.headers.update(UNKEPT)
     atlas, key = await run_in_threadpool(_shown_column, state, caller, space, dataset, at, column)
-    asked(f"how “{column}” is spread over {len(body.rowids):,} selected point{'' if len(body.rowids) == 1 else 's'}")
+    asked(f"how “{column}” is spread over {selected:,} selected point{'' if selected == 1 else 's'}")
 
     def build(stop: threading.Event) -> Distribution:
-        return in_scan_slot(slots, stop, lambda check: counted(atlas, column, check, rowids=body.rowids, like=body.like), doing=_COUNTING, helps=_AGAIN)
+        return in_scan_slot(
+            slots, stop, lambda check: counted(atlas, column, check, rowids=body.rowids, of=body.of, like=body.like), doing=_COUNTING, helps=_AGAIN
+        )
 
     # Of this request alone, built through the answers for the stop they set once its caller has left.
     mine = key.model_copy(update={"request": uuid.uuid4().hex})

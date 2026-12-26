@@ -28,7 +28,7 @@ COPY frontend/package.json frontend/bun.lock ./
 COPY frontend/.oxlintrc.json frontend/.oxfmtrc.json ./
 # patchedDependencies: bun install --frozen-lockfile resolves these relative to the workspace root.
 COPY frontend/patches patches
-COPY --parents frontend/./*/package.json frontend/./packages/*/package.json /src/
+COPY --parents frontend/./*/package.json frontend/./packages/*/package.json frontend/./examples/*/package.json /src/
 
 # `--ignore-scripts`: a member's `prepare` (`svelte-kit sync`) needs its sources, which are not here yet;
 # `vite build` syncs the app itself. Patches are applied by the install, not by a script.

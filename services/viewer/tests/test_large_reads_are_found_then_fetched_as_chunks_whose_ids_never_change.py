@@ -136,7 +136,8 @@ def test_the_atlas_and_a_recording_are_read_by_manifest_then_chunks_and_a_small_
     # Two of the five, at live positions 0 and 2 (5 * i // 2): after row 1's delete, rows 0 and 3 of the fragment.
     assert [(r["key:chunk_id"], r["fragment"], r["offset"]) for r in sampled_before.to_pylist()] == [(0, 0, 0), (2, 0, 2)]
     assert [(r["key:chunk_id"], r["fragment"], r["offset"]) for r in sample.to_pylist()] == [(0, 0, 0), (3, 0, 2)]
-    assert [meta(sample, k) for k in ("count", "rows")] == [2, 4]
+    # Each stands for as many live rows as lie between two of them.
+    assert [[meta(read, k) for k in ("count", "rows", "each")] for read in (sampled_before, sample)] == [[2, 5, 2.5], [2, 4, 2.0]]
     assert [(r["rows"], r["t_start"], r["t_end"]) for r in recording.to_pylist()] == [(3, 0.0, 2.5)]
     assert [r["text"] for r in chunk_rows(recording_chunks)] == ["part 0", "part 1", "part 2"]
     assert [(r["start"], r["end"], r["rows"]) for r in split.to_pylist()] == [(0, 2, 2), (2, 4, 2), (4, 5, 1)]

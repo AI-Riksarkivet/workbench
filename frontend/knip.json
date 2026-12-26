@@ -24,9 +24,21 @@
 			],
 			"ignore": [
 				"scripts/gen-corner-fixture.ts"
+			],
+			"ignoreDependencies": [
+				"@workbench/example-atlas"
 			]
 		},
 		"packages/{gpu,atlas}": {
+			"ignoreDependencies": [
+				"@ui-kit/core"
+			]
+		},
+		"examples/*": {
+			"entry": [
+				"src/main.ts",
+				"suite/main.ts"
+			],
 			"ignoreDependencies": [
 				"@ui-kit/core"
 			]

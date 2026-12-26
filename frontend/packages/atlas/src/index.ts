@@ -5,11 +5,18 @@ export {
 	type Hovered,
 	type MapFacts,
 	type MapPoint,
+	type Undrawn,
 } from './AtlasMap.svelte';
+export { default as Gallery } from './Gallery.svelte';
 export { default as PointCard } from './PointCard.svelte';
-export { AtlasState } from './atlas-state.svelte.ts';
+export { default as Statistics } from './Statistics.svelte';
+export { AtlasState, type ColorBy } from './atlas-state.svelte.ts';
 export { DIM_ALPHA } from './atlas-colors.ts';
 export { channelLabel } from './atlas-legend.ts';
+export type { Picture, PictureLink } from './atlas-thumb-loader.ts';
 export type { ThumbPlacement } from './atlas-thumbs.ts';
+export { httpAtlas, type HttpAtlas } from './http-atlas.ts';
 export { keyOf, type Identity, type Points } from './points.ts';
 export type { PointSource } from './source.ts';
+export { spreadHeld } from './statistics.ts';
+export type { Bound, Distribution, ReadDistribution } from './statistics.ts';

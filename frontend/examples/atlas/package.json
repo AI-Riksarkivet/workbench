@@ -1,0 +1,40 @@
+{
+	"name": "@workbench/example-atlas",
+	"version": "0.0.0",
+	"private": true,
+	"license": "Apache-2.0",
+	"type": "module",
+	"scripts": {
+		"build": "vite build",
+		"check": "svelte-check --tsconfig ./tsconfig.json",
+		"lint": "oxlint .",
+		"fmt": "rsvelte-fmt .",
+		"fmt:check": "rsvelte-fmt --check ."
+	},
+	"dependencies": {
+		"@lucide/svelte": "^1.91.0",
+		"@workbench/arrow": "workspace:*",
+		"@workbench/atlas": "workspace:*",
+		"apache-arrow": "^21.2.0",
+		"svelte": "^5.60.2"
+	},
+	"devDependencies": {
+		"@internationalized/date": "^3.12.4",
+		"@sveltejs/vite-plugin-svelte": "^7.3.3",
+		"@tailwindcss/vite": "^4.3.5",
+		"@webgpu/types": "^0.1.74",
+		"@workbench/config": "workspace:*",
+		"bits-ui": "^2.24.1",
+		"svelte-check": "^4.8.0",
+		"tailwindcss": "^4.3.5",
+		"vite": "^8.4.2"
+	},
+	"peerDependencies": {
+		"@ui-kit/core": "*"
+	},
+	"peerDependenciesMeta": {
+		"@ui-kit/core": {
+			"optional": true
+		}
+	}
+}

@@ -169,8 +169,9 @@ class Atlas:
     def sample(self, points: int = SAMPLE_POINTS) -> Answer:
         """The points at ``points`` evenly spaced live rows (every one where the table holds no more), encoded as a chunk
         is, each with the ``fragment`` and live-row ``offset`` that say which chunk holds it; the metadata's ``rows`` are the
-        rows it was drawn from. What a page draws first of a space past what it reads whole. Read through Lance's random
-        read (Lance's documentation, `guide/read_and_write.md` § Random read)."""
+        live rows it was drawn from, and ``each`` how many of them one of its points stands for. What a page draws first of
+        a space past what it reads whole. Read through Lance's random read (Lance's documentation,
+        `guide/read_and_write.md` § Random read)."""
         fragments = self._table.get_fragments()
         live = np.array([live_rows(f) for f in fragments], dtype=np.int64)
         total = int(live.sum())
@@ -180,15 +181,22 @@ class Atlas:
         ids = np.array([f.fragment_id for f in fragments], dtype=np.int64)
         read = self._reads.take(self._table, positions.tolist(), self._plan.read)
         carried = {"fragment": pa.array(ids[at] if len(at) else [], pa.uint32()), "offset": pa.array(positions - firsts[at] if len(at) else [], pa.uint32())}
-        return encode_points(self._plan, read, carried=carried, rows=str(total))
+        return encode_points(self._plan, read, carried=carried, rows=str(total), each=repr(total / max(1, len(positions))))
 
     def distribution(
-        self, column: str, *, rowids: Sequence[int] | None = None, like: Distribution | None = None, check: Callable[[], None] = _never
+        self,
+        column: str,
+        *,
+        rowids: Sequence[int] | None = None,
+        of: int | None = None,
+        like: Distribution | None = None,
+        check: Callable[[], None] = _never,
     ) -> Distribution:
         """How the values of ``column``, any of the table's, are spread: a number's over equal steps of its range, any
         other's (and the space's cluster's) by its most frequent values. Over the whole table, or over the rows ``rowids``
-        (the points' own) name; ``like`` counts them in the steps or categories of another, so a selection's bars stand
-        beside the whole's.
+        (the points' own) name; ``of`` says how many were selected where those are only some of them, evenly spaced, as a page
+        sends of a selection past :data:`~lance_atlas.SELECTED_ROWS`, which are all that is read of one. ``like`` counts them
+        in the steps or categories of another, so a selection's bars stand beside the whole's.
 
         Bounded (:mod:`lance_atlas.distribution`): what is read is spread evenly over what was asked of, ``read`` of
         ``rows`` says how much of it that was, and ``cut`` which bound stopped it.
@@ -198,12 +206,12 @@ class Atlas:
 
         Raises:
             SpaceError: The table has no such column, or it holds neither numbers nor names.
-            RangeError: A row id is no whole number from 0 to 2^64-1.
+            RangeError: A row id is no whole number from 0 to 2^64-1, or more are named than ``of``.
         """
         grouped = column == self._space.cluster
         if rowids is None:
             return over_table(self._table, column, self._reads, like=like, grouped=grouped, check=check)
-        return over_rows(self._table, column, rowids, self._reads, like=like, grouped=grouped, check=check)
+        return over_rows(self._table, column, rowids, self._reads, of_rows=of, like=like, grouped=grouped, check=check)
 
     def _zone_boxes(self) -> Callable[[Span], Box | None]:
         """Each chunk's box from the table's zone maps of the space's x and y, where it keeps both: one row per zone of

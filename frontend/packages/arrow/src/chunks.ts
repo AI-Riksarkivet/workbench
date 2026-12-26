@@ -6,8 +6,8 @@
  * chunk's time). The page then fetches only the chunks its view needs, a few bytes at a time, and gives up those that
  * leave the view before they arrive ({@link ChunkReader}).
  *
- * A chunk's id fixes its bytes, so it is an entry of the page's store under that id (kind, the id as its address and as
- * its version): a chunk the store holds is never asked for again, and one it evicted is asked of the browser's HTTP
+ * A chunk's id fixes its bytes among the chunks of one source, so it is an entry of the page's store under both (its
+ * address what the chunks are of and the id, its version the id): a chunk the store holds is never asked for again, and one it evicted is asked of the browser's HTTP
  * cache, which keeps it (`Cache-Control: private, max-age` of a year) and answers with no request.
  */
 import type { Rows } from './rows';
@@ -112,10 +112,12 @@ export type FetchChunk = (ref: ChunkRef, signal: AbortSignal) => Promise<Uint8Ar
  * The chunks one view reads: those it wants ({@link ChunkReader.want}) fetched within {@link IN_FLIGHT_BYTES}, those it
  * stopped wanting given up while in flight, and each arrived chunk handed to `onChunk` as a store entry the reader holds
  * until it is disposed or the chunk is {@link ChunkReader.release}d. A chunk `has` says its caller already has (its
- * values copied out of the entry) is neither taken nor fetched.
+ * values copied out of the entry) is neither taken nor fetched. `of` says what the chunks are of (a source's name, a
+ * manifest's address): two readers share what the store holds only where it is the same.
  */
 export class ChunkReader {
 	readonly #kind: string;
+	readonly #of: string;
 	readonly #refs: readonly ChunkRef[];
 	readonly #fetch: FetchChunk;
 	readonly #onChunk: (ref: ChunkRef, entry: Entry) => void;
@@ -131,6 +133,7 @@ export class ChunkReader {
 
 	constructor(
 		kind: string,
+		of: string,
 		refs: readonly ChunkRef[],
 		fetch: FetchChunk,
 		onChunk: (ref: ChunkRef, entry: Entry) => void,
@@ -141,6 +144,7 @@ export class ChunkReader {
 		}: { limit?: number; has?: (id: string) => boolean } = {},
 	) {
 		this.#kind = kind;
+		this.#of = of;
 		this.#refs = refs;
 		this.#fetch = fetch;
 		this.#onChunk = onChunk;
@@ -162,7 +166,7 @@ export class ChunkReader {
 		}
 		for (const ref of this.#wanted) {
 			if (this.#held.has(ref.id)) continue;
-			const entry = store.latest(this.#kind, ref.id);
+			const entry = store.latest(this.#kind, this.#address(ref));
 			if (entry) this.#take(ref, entry);
 		}
 		this.#pump();
@@ -184,6 +188,11 @@ export class ChunkReader {
 		this.#held.clear();
 	}
 
+	/** Where the store holds a chunk: its id is unique only among those of what it is `of`. */
+	#address(ref: ChunkRef): string {
+		return `${this.#of}\u0000${ref.id}`;
+	}
+
 	#take(ref: ChunkRef, entry: Entry): void {
 		this.#held.set(ref.id, store.hold(entry));
 		this.#onChunk(ref, entry);
@@ -203,7 +212,7 @@ export class ChunkReader {
 					if (this.#inFlight.get(ref.id)?.abort !== abort) return;
 					this.#inFlight.delete(ref.id);
 					if (this.#disposed) return;
-					this.#take(ref, store.admit(this.#kind, ref.id, ref.id, bytes));
+					this.#take(ref, store.admit(this.#kind, this.#address(ref), ref.id, bytes));
 					this.#pump();
 				},
 				(error: unknown) => {
@@ -224,6 +233,7 @@ export class ChunkReader {
  *  held until `release` is called. */
 export function readAllChunks(
 	kind: string,
+	of: string,
 	refs: readonly ChunkRef[],
 	fetch: FetchChunk,
 ): Promise<{ entries: Entry[]; release: () => void }> {
@@ -231,6 +241,7 @@ export function readAllChunks(
 		const got = new Map<string, Entry>();
 		const reader = new ChunkReader(
 			kind,
+			of,
 			refs,
 			fetch,
 			(ref, entry) => {

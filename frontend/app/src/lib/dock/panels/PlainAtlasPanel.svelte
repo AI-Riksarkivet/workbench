@@ -19,13 +19,18 @@
 	 * sample, and the panel's footer says so. A set-up naming a column the table no longer holds is reported, with
 	 * the way to set it up again, and nothing is read for it.
 	 */
-	import { Hand, Lasso, List as ListIcon, Rows3, Settings2, Waves } from '@lucide/svelte';
+	import { Hand, Lasso, List as ListIcon, Settings2, Waves } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { Spinner } from '@ui-kit/core/spinner';
-	import { AtlasMap, type AtlasTool, type MapFacts, type PointSource } from '@workbench/atlas';
+	import { AtlasMap, spreadHeld, Statistics } from '@workbench/atlas';
+	import type { AtlasTool, MapFacts, PointSource } from '@workbench/atlas';
 	import { derivedPoints, tableProfile } from '#lib/api/derived.api.ts';
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 	import MapPanes from '#lib/atlas/MapPanes.svelte';
+	import OpenSelection from '#lib/atlas/OpenSelection.svelte';
+	import SelectionSwitch from '#lib/atlas/SelectionSwitch.svelte';
+	import { selectionPane } from '#lib/atlas/selection-pane.svelte.ts';
+	import StatisticsButton from '#lib/atlas/StatisticsButton.svelte';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import PointerCard from '@workbench/gpu/PointerCard.svelte';
 	import { gpuUnsupportedReason } from '@workbench/gpu/gpu-support';
@@ -105,6 +110,19 @@
 		};
 	});
 
+	/** The number its points are coloured by, for the statistics of a selection. The columns they are placed by are no
+	 *  part of it: the page holds their places on the map, not their values. */
+	const numbers = $derived.by(() => {
+		if (!pts || !setup?.color || pts.color?.kind !== 'number') return null;
+		return {
+			of: `${key}\u0000${args?.version ?? ''}`,
+			columns: [{ name: setup.color, label: setup.color }],
+			read: spreadHeld(pts.rowid, pts.color.values),
+		};
+	});
+	/** Whether there is anything to say of a selection. */
+	const describes = $derived((pts?.color ?? null) !== null);
+
 	const maximized = $derived(dockControl.maximized === 'atlas');
 	let mode = $state<AtlasTool>('lasso');
 	/** Whether the legend shows on a narrow map, where it is a toggle (always shown when wide). */
@@ -112,9 +130,8 @@
 	/** What the map says of itself, for the toolbar. */
 	let drawn = $state.raw<MapFacts | null>(null);
 	const opened = $derived(plain.opened);
-	// What the maximized map's panes show, until the reader closes one: the row open, and the rows selected.
+	/** The row open that the reader closed the maximized map's pane on. */
 	let closedRow = $state.raw<typeof plain.opened>(null);
-	let closedRows = $state.raw<ReadonlySet<number> | null>(null);
 	const rowOpen = $derived(opened !== null && opened.table === table && opened !== closedRow);
 	/** The most selected rows listed at once. */
 	const LISTED = 500;
@@ -244,13 +261,6 @@
 {/snippet}
 
 {#snippet filters()}
-	{#if maximized && closedRows === selected}
-		<FitItem id="plain-atlas-rows" steps="icon:2">
-			<Button variant="ghost" size="xs" aria-label="List rows" onclick={() => (closedRows = null)}
-				><Rows3 /><span data-fit-word>List rows</span></Button
-			>
-		</FitItem>
-	{/if}
 	<FitItem id="plain-atlas-selection" steps="truncate:6:76">
 		<FilterChip
 			label="{n(selected.size)} selected"
@@ -259,6 +269,10 @@
 			onclear={() => atlas.clearSelection()}
 		/>
 	</FitItem>
+	{#if !maximized && describes}
+		<StatisticsButton bind:open={selectionPane.docked} />
+	{/if}
+	{#if maximized && !selectionPane.maximized}<OpenSelection id="plain-atlas-rows" />{/if}
 {/snippet}
 
 {#snippet action()}
@@ -297,8 +311,14 @@
 	<RowPanel plain />
 {/snippet}
 
+{#snippet selectionTools()}
+	<SelectionSwitch bind:shows={selectionPane.shows} items="Rows" />
+{/snippet}
+
 {#snippet selection()}
-	{#if pts}
+	{#if describes && (selectionPane.shows === 'statistics' || !maximized)}
+		<Statistics {atlas} {numbers} channelName={() => setup?.color ?? ''} />
+	{:else if pts}
 		<!-- The selected rows as the map read them: what they are called and coloured by, each opening in full. -->
 		<table class="w-full text-left text-xs">
 			<thead class="text-muted-foreground border-border bg-card sticky top-0 border-b">
@@ -395,24 +415,22 @@
 			<Spinner showLabel label="Placing the points…" class="m-auto" />
 		{:else}
 			<div class="min-h-0 flex-1">
-				{#if maximized}
-					<MapPanes
-						{map}
-						storageKey="workbench-plain-atlas-pane"
-						beside={rowOpen
-							? { title: 'Row', content: row, onclose: () => (closedRow = opened) }
-							: null}
-						under={selected.size > 0 && !(closedRows === selected)
-							? {
-									title: 'Selection',
-									content: selection,
-									onclose: () => (closedRows = selected),
-								}
-							: null}
-					/>
-				{:else}
-					{@render map()}
-				{/if}
+				<MapPanes
+					{map}
+					storageKey="workbench-plain-atlas-pane"
+					beside={maximized && rowOpen
+						? { title: 'Row', content: row, onclose: () => (closedRow = opened) }
+						: null}
+					under={selected.size > 0 &&
+					(maximized ? selectionPane.maximized : selectionPane.docked && describes)
+						? {
+								title: maximized ? 'Selection' : 'Statistics',
+								content: selection,
+								tools: maximized && describes ? selectionTools : undefined,
+								onclose: () => (selectionPane[maximized ? 'maximized' : 'docked'] = false),
+							}
+						: null}
+				/>
 			</div>
 		{/if}
 	</div>

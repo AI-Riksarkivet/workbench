@@ -40,12 +40,18 @@ export interface Points {
 	/** Each point's cluster, below 0 for none. */
 	cluster?: Int32Array;
 	/** The categories the points may be coloured by, by name; an empty label is no category. */
-	channels: Record<string, DictColumn>;
+	channels?: Record<string, DictColumn>;
 	/** The numbers they may be coloured by, by name; one that is not finite is drawn as no category is. */
 	numbers?: Record<string, Float32Array>;
 	/** One byte a point, set where it has arrived; absent where every point has. One not yet arrived has no position, no
 	 *  identity and no codes, and is not drawn. */
 	loaded?: Uint8Array;
+	/** Where the points are drawn from a sample: how many of the first are the sample's, and how many of the source's rows
+	 *  each of those stands for. One is drawn no more (`loaded`) while the rows round it are held themselves, each of which
+	 *  stands for itself. */
+	sample?: { count: number; each: number };
+	/** The state of the source they are of, where it has one: what is read beside them is read again for another. */
+	version?: string;
 	/** Whether they are grouped, said where `cluster` may be yet to arrive. */
 	clustered?: boolean;
 	/** What names point `i`; null where it has not arrived. */
@@ -70,11 +76,19 @@ export function extentOf({ x, y, count }: Points): Box {
 	return Number.isFinite(box.minX) ? box : { minX: -1, minY: -1, maxX: 1, maxY: 1 };
 }
 
+/** How many of the source's rows each point stands for: 0 for one not drawn, so whatever part of a sampled source is held
+ *  whole, a count by these leans to none of it. */
+export function standsOf({ count, loaded, sample }: Points): Float32Array {
+	const stands = new Float32Array(count).fill(1);
+	if (sample) stands.fill(sample.each, 0, sample.count);
+	if (loaded) for (let i = 0; i < count; i++) if (loaded[i] !== 1) stands[i] = 0;
+	return stands;
+}
+
 /** The points of a space as {@link AtlasAssembly} holds them. */
 export interface AtlasPoints extends Points {
-	/** Where the space is drawn from its sample: how many of the arrays' first points are the sample's. */
-	sample?: number;
 	space?: string;
+	channels: Record<string, DictColumn>;
 	docs: string[];
 	doc: Int32Array;
 	rowid?: number[];
@@ -86,8 +100,9 @@ export interface AtlasPoints extends Points {
 export interface PointShape {
 	/** The fields of a point's key, in order. */
 	identity: readonly string[];
-	/** The one of them the points are grouped by (a document), sent as the column `doc`; the rest are `key:<field>`. */
-	document: string;
+	/** The one of them the points are grouped by (a document, a film), sent as the column `doc`; the rest are
+	 *  `key:<field>`. Left out where they are grouped by nothing: every field is a `key:` then. */
+	document?: string;
 	/** Whether its answers group it (`cluster`), known before the first of them arrives. */
 	clustered: boolean;
 	/** The channels it may be coloured by, each sent as `channel:<name>`. */
@@ -160,7 +175,7 @@ function decodeAtlasPoints(table: Rows['table'], shape: PointShape): Omit<AtlasP
 	const spaceMeta = md.get('space');
 
 	const doc = dictColumn(table.getChild('doc'));
-	if (!doc) throw new MalformedPoints('no doc column');
+	if (!doc && shape.document !== undefined) throw new MalformedPoints('no doc column');
 
 	// Non-doc identity key columns, by field name, each sent as `key:<field>`.
 	const keys: Record<string, KeyColumn> = {};
@@ -179,8 +194,8 @@ function decodeAtlasPoints(table: Rows['table'], shape: PointShape): Omit<AtlasP
 
 	const data: Omit<AtlasPoints, 'identity'> = {
 		count,
-		docs: doc.labels,
-		doc: doc.codes,
+		docs: doc?.labels ?? [],
+		doc: doc?.codes ?? new Int32Array(count).fill(-1),
 		x: axisColumn(table.getChild('x')),
 		y: axisColumn(table.getChild('y')),
 		keys,
@@ -301,6 +316,9 @@ export class AtlasAssembly {
 	/** Whether the space is drawn from its sample first. */
 	readonly sampled: boolean;
 	readonly #shape: PointShape;
+	readonly #sample: Entry | null;
+	/** Whether a map draws it now. */
+	#drawn = false;
 	readonly #order = new Map<string, number>();
 	/** Where each placed chunk lies: its first index and the indices it may take. */
 	readonly #placed = new Map<string, { at: number; size: number }>();
@@ -331,12 +349,16 @@ export class AtlasAssembly {
 	constructor(manifest: AtlasManifest, shape: PointShape, sample: Entry | null = null) {
 		this.manifest = manifest;
 		this.#shape = shape;
+		this.#sample = sample;
 		this.sampled = sample !== null;
 		manifest.chunks.forEach((chunk, i) => this.#order.set(chunk.id, i));
 		const sampleTable = sample?.rows.table ?? null;
 		this.#sampleCount = sampleTable
 			? Number(sampleTable.schema.metadata.get('count') ?? sampleTable.numRows)
 			: 0;
+		const each = Number(sampleTable?.schema.metadata.get('each') ?? Number.NaN);
+		if (sampleTable && !(each >= 1))
+			throw new MalformedPoints('the sample does not say how many rows a point stands for');
 		let n: number;
 		if (this.sampled) {
 			this.#slot = Math.max(1, ...manifest.chunks.map((chunk) => chunk.rows));
@@ -369,10 +391,27 @@ export class AtlasAssembly {
 			keys: {},
 			channels,
 			loaded: new Uint8Array(n),
-			...(this.sampled ? { sample: this.#sampleCount } : {}),
+			...(this.sampled ? { sample: { count: this.#sampleCount, each } } : {}),
+			...(manifest.version === null ? {} : { version: manifest.version }),
 			...(manifest.space ? { space: manifest.space } : {}),
 		};
 		if (sampleTable) this.#addSample(sampleTable);
+	}
+
+	/**
+	 * The assembly one map draws, until it calls {@link leave}: this one, with the points it already holds, or, while another
+	 * map draws it, an empty one of the same manifest, whose chunks come from the page's store. A map writes the chunks its
+	 * own view wants and lets the rest go, so two maps on one would each miss what the other wrote and lose what it let go.
+	 */
+	take(): AtlasAssembly {
+		if (this.#drawn) return new AtlasAssembly(this.manifest, this.#shape, this.#sample).take();
+		this.#drawn = true;
+		return this;
+	}
+
+	/** The map that took it draws it no more. */
+	leave(): void {
+		this.#drawn = false;
 	}
 
 	/** The bytes its arrays hold (counted with the manifest's entry), a text key's own characters apart. */
@@ -562,11 +601,12 @@ export class AtlasAssembly {
 
 	/** The key's values of the point `i`, from the columns they are held in; null for one that has not arrived. */
 	#identity(i: number): (number | string)[] | null {
-		const { docs, doc, keys } = this.#points;
+		const { docs, doc, keys, loaded } = this.#points;
 		const own = docs[doc[i] ?? -1];
-		if (own === undefined) return null;
+		// Points grouped by nothing have no document to tell one that has arrived by.
+		if (this.#shape.document === undefined ? loaded![i] !== 1 : own === undefined) return null;
 		return this.#shape.identity.map((field) =>
-			field === this.#shape.document ? own : (keys[field]?.[i] ?? ''),
+			field === this.#shape.document ? own! : (keys[field]?.[i] ?? ''),
 		);
 	}
 
@@ -657,7 +697,8 @@ export class AtlasAssembly {
 }
 
 /** The assembly of the points of the manifest `entry` (and of its `sample`, where the space is drawn from one), read by
- *  `shape`: one per manifest and `name`, shared by every view of it and counted with its entry. */
+ *  `shape`: one per manifest and `name`, counted with its entry, which each map {@link AtlasAssembly.take}s
+ *  for itself. */
 export function atlasAssemblyOf(
 	entry: Entry,
 	name: string,

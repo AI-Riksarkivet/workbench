@@ -12,6 +12,7 @@
  */
 import type { Program } from './pipelines.ts';
 import { checkShaders } from './programs.ts';
+import { listenForRests } from './rests.ts';
 import { Surface } from './surface.ts';
 
 /** One surface's view, read back. */
@@ -36,17 +37,16 @@ function readViews(): Promise<ViewReading[]> {
 	);
 }
 
-let rests = 0;
-
-/** A view came to rest and its rest's work was done. */
-export function rested(): void {
-	rests += 1;
-}
-
-/** Install them for a page that draws with `programs` beside this package's own. */
-export function installTestHooks(programs: readonly Program<unknown>[]): void {
+/** Install them for a page that draws with `programs` beside this package's own. `files` names every shader file there
+ *  is, as the registry would (`<set>/<path>`): one the registry lacks is answered for as drawn with by nothing. */
+export function installTestHooks(
+	programs: readonly Program<unknown>[],
+	files: readonly string[] = [],
+): void {
+	let rests = 0;
+	listenForRests(() => (rests += 1));
 	Object.assign(globalThis, {
-		__workbenchShaders: () => checkShaders(programs),
+		__workbenchShaders: () => checkShaders(programs, files),
 		__workbenchViews: readViews,
 		__workbenchRests: () => rests,
 	});

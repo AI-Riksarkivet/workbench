@@ -45,7 +45,7 @@ import {
 
 export type { CanvasReading, FrameMeter } from './frame.ts';
 
-const STORAGE_KEY = 'workbench.perf';
+let storageKey: string | null = null;
 
 let enabled = false;
 
@@ -75,13 +75,20 @@ let also: () => object = () => ({});
 
 /** Read the readout's switch from the address the app started at, or from this tab's earlier choice. `more` is read with
  *  every reading of the page and copied beside the canvases'. */
-export function startPerf(url: URL, more: () => object = () => ({})): void {
+export function startPerf(
+	url: URL,
+	{ key = null, more = () => ({}) }: { key?: string | null; more?: () => object } = {},
+): void {
 	also = more;
+	storageKey = key;
 	const asked = url.searchParams.get('perf');
 	try {
-		if (asked === '1') sessionStorage.setItem(STORAGE_KEY, '1');
-		else if (asked === '0') sessionStorage.removeItem(STORAGE_KEY);
-		enabled = asked === '1' || (asked !== '0' && sessionStorage.getItem(STORAGE_KEY) === '1');
+		if (storageKey !== null) {
+			if (asked === '1') sessionStorage.setItem(storageKey, '1');
+			else if (asked === '0') sessionStorage.removeItem(storageKey);
+		}
+		const kept = storageKey !== null && sessionStorage.getItem(storageKey) === '1';
+		enabled = asked === '1' || (asked !== '0' && kept);
 	} catch {
 		// Storage refused (a private window, blocked site data): the address alone decides.
 		enabled = asked === '1';

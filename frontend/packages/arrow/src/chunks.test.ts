@@ -39,6 +39,7 @@ describe('ChunkReader', () => {
 		const failed: string[] = [];
 		const reader = new ChunkReader(
 			'test-chunk',
+			'a source',
 			[chunk('gone', 5), chunk('next', 5)],
 			(ref) => {
 				asked.push(ref.id);
@@ -63,6 +64,7 @@ describe('ChunkReader', () => {
 		const kept = new Set<string>();
 		const reader = new ChunkReader(
 			'test-chunk-kept',
+			'a source',
 			[chunk('a', 5), chunk('b', 5), chunk('c', 5)],
 			(ref) => {
 				asked.push(ref.id);
@@ -79,5 +81,27 @@ describe('ChunkReader', () => {
 		await expect.poll(() => [...kept]).toEqual(['a', 'b', 'c']);
 		expect(asked).toEqual(['a', 'b', 'c']);
 		reader.dispose();
+	});
+
+	it('takes a chunk another reader of the same source holds, and reads one of the same id of another source', async () => {
+		const asked: string[] = [];
+		const read = (of: string): Promise<void> =>
+			new Promise((resolve) => {
+				new ChunkReader(
+					'test-chunk-of',
+					of,
+					[chunk('0', 5)],
+					() => {
+						asked.push(of);
+						return Promise.resolve(new Uint8Array());
+					},
+					() => resolve(),
+					() => {},
+				).want(() => true);
+			});
+		await read('one server');
+		await read('one server');
+		await read('another server');
+		expect(asked).toEqual(['one server', 'another server']);
 	});
 });

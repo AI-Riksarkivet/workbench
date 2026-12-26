@@ -24,3 +24,4 @@ perf-readings/
 .claude/handoff/
 local.mk
 frontend/app/e2e/films/
+frontend/app/e2e/atlas-table/

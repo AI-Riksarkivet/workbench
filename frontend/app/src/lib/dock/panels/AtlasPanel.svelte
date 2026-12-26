@@ -6,8 +6,9 @@
 	 *
 	 * Maximized, the map fills the panel (`#lib/atlas/MapPanes.svelte`): a point opened plays in a pane beside it, which
 	 * lists the items most like it in the Player's place when asked (`#lib/dock/NeighboursList.svelte`), and
-	 * a selection (a lasso, or a legend's cluster or category) lists its rows in one under it, each with a close. Docked
-	 * or maximized, what the map has selected is sent to a project whole from the panel's footer, which says how many it
+	 * a selection (a lasso, or a legend's cluster or category) has one under it, its rows or its statistics
+	 * (`#lib/atlas/SelectionStatistics.svelte`), each with a close. Docked, that pane is the statistics alone, opened when asked for: the rows
+	 * are the Results panel's to list there. Docked or maximized, what the map has selected is sent to a project whole from the panel's footer, which says how many it
 	 * sends. A row a link opened (`row=`, `explore.openLinked`) is centred on once, when its point arrives
 	 * (`explore.centreOn`). The selection and the colour choice are the map's store's
 	 * (`#lib/atlas/cross-filter.svelte.ts`), so maximizing and restoring keeps them.
@@ -15,11 +16,14 @@
 	import type { Hit } from '@workbench/explorer-api';
 	import { activeView } from '@workbench/explorer-api/descriptor';
 	import { Button } from '@ui-kit/core/button';
-	import { Rows3 } from '@lucide/svelte';
 	import { GatedAction } from '@ui-kit/core/gated-action';
 	import NeighboursList from '#lib/dock/NeighboursList.svelte';
-	import FitItem from '#lib/dock/FitItem.svelte';
+	import OpenSelection from '#lib/atlas/OpenSelection.svelte';
 	import MapPanes from '#lib/atlas/MapPanes.svelte';
+	import SelectionSwitch from '#lib/atlas/SelectionSwitch.svelte';
+	import { selectionPane } from '#lib/atlas/selection-pane.svelte.ts';
+	import StatisticsButton from '#lib/atlas/StatisticsButton.svelte';
+	import SelectionStatistics from '#lib/atlas/SelectionStatistics.svelte';
 	import AtlasTools from '#lib/atlas/AtlasTools.svelte';
 	import type { AtlasMapState } from '#lib/atlas/atlas-tools.ts';
 	import DatasetMap from '#lib/atlas/DatasetMap.svelte';
@@ -77,10 +81,9 @@
 	/** How far the toolbar's line gave way: what it folded into More, the tools draw there. */
 	const fit = new FitState();
 
-	// What the maximized map's panes show: the item open and the selection, until the reader closes a pane, which hides
-	// it and lets go of neither; the next point or selection opens it again.
+	// The pane beside the maximized map shows the item open until the reader closes it, which lets go of nothing; the next
+	// point opens it again. The one under it stands as they left it (`selectionPane`).
 	let closedPlayer = $state.raw<Hit | null>(null);
-	let closedRows = $state(false);
 	/** Whether the pane beside the maximized map lists the open item's neighbours in place of playing it. */
 	let listsNear = $state(false);
 	const playing = $derived(explore.active !== null && explore.active !== closedPlayer);
@@ -112,7 +115,6 @@
 		onSelectionHits={(hits, total) => {
 			rows = hits.objects();
 			selected = total;
-			closedRows = false;
 		}}
 		bind:this={atlas}
 		bind:mode
@@ -143,13 +145,10 @@
 {#snippet scope()}{@render tools('scope')}{/snippet}
 {#snippet filters()}
 	{@render tools('filters')}
-	{#if maximized && closedRows}
-		<FitItem id="atlas-rows" steps="icon:2">
-			<Button variant="ghost" size="xs" aria-label="List rows" onclick={() => (closedRows = false)}
-				><Rows3 /><span data-fit-word>List rows</span></Button
-			>
-		</FitItem>
+	{#if !maximized}
+		<StatisticsButton bind:open={selectionPane.docked} />
 	{/if}
+	{#if maximized && !selectionPane.maximized}<OpenSelection id="atlas-rows" />{/if}
 {/snippet}
 {#snippet modes()}{@render tools('modes')}{/snippet}
 {#snippet more()}{@render tools('more')}{/snippet}
@@ -173,12 +172,21 @@
 	</GatedAction>
 {/snippet}
 
-{#snippet columns()}
-	<ColumnsMenu columns={cols.offered} shown={cols.shownKeys} ontoggle={(key) => cols.toggle(key)} />
+{#snippet selectionTools()}
+	{#if selectionPane.shows === 'items'}
+		<ColumnsMenu
+			columns={cols.offered}
+			shown={cols.shownKeys}
+			ontoggle={(key) => cols.toggle(key)}
+		/>
+	{/if}
+	<SelectionSwitch bind:shows={selectionPane.shows} items="Items" />
 {/snippet}
 
 {#snippet selection()}
-	{#if rows.length > 0}
+	{#if selectionPane.shows === 'statistics' || !maximized}
+		<SelectionStatistics />
+	{:else if rows.length > 0}
 		<HitTable
 			hits={rows}
 			active={explore.active}
@@ -222,28 +230,24 @@
 	footer={mapState?.footer ?? undefined}
 	action={mapState?.drawing && !listed ? action : undefined}
 >
-	{#if maximized}
-		<MapPanes
-			{map}
-			storageKey="workbench-atlas-pane"
-			beside={playing
-				? {
-						title: listsNear ? 'Nearest items' : 'Player',
-						content: listsNear ? near : player,
-						tools: besideTools,
-						onclose: () => (closedPlayer = explore.active),
-					}
-				: null}
-			under={holds && !closedRows
-				? {
-						title: 'Selection',
-						content: selection,
-						tools: columns,
-						onclose: () => (closedRows = true),
-					}
-				: null}
-		/>
-	{:else}
-		{@render map()}
-	{/if}
+	<MapPanes
+		{map}
+		storageKey="workbench-atlas-pane"
+		beside={maximized && playing
+			? {
+					title: listsNear ? 'Nearest items' : 'Player',
+					content: listsNear ? near : player,
+					tools: besideTools,
+					onclose: () => (closedPlayer = explore.active),
+				}
+			: null}
+		under={holds && (maximized ? selectionPane.maximized : selectionPane.docked)
+			? {
+					title: maximized ? 'Selection' : 'Statistics',
+					content: selection,
+					tools: maximized ? selectionTools : undefined,
+					onclose: () => (selectionPane[maximized ? 'maximized' : 'docked'] = false),
+				}
+			: null}
+	/>
 </PanelFrame>

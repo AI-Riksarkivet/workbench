@@ -58,6 +58,27 @@ function payload(
 	return tableToIPC(table, 'stream');
 }
 
+/** A sample of two points of a space of two chunks of three, the first of each. */
+function samplePayload(): Uint8Array {
+	const sample = new Table({
+		x: vectorFromArray([0.5, -2], new Float16()),
+		y: vectorFromArray([1, 0.25], new Float16()),
+		'key:chunk_id': vectorFromArray([0, 0], new Int32()),
+		rowid: vectorFromArray([0n, 5n], new Int64()),
+		doc: vectorFromArray(['a', 'b'], new Dictionary(new Utf8(), new Int32())),
+		cluster: vectorFromArray([0, 1], new Int32()),
+		'channel:collection': vectorFromArray(
+			['Letters', 'Maps'],
+			new Dictionary(new Utf8(), new Int32()),
+		),
+		fragment: vectorFromArray([0, 0], new Uint32()),
+		offset: vectorFromArray([0, 5], new Uint32()),
+	});
+	sample.schema.metadata.set('count', '2');
+	sample.schema.metadata.set('each', '3');
+	return tableToIPC(sample, 'stream');
+}
+
 /** One chunk of three points, as its manifest lists it. */
 const chunk = (id: string) => ({
 	id,
@@ -118,6 +139,54 @@ describe('AtlasAssembly', () => {
 		expect(points.channels.collection!.labels).toEqual(['Maps', 'Letters']);
 	});
 
+	it('is one map’s at a time: a second map’s takes a chunk the first holds, and what either lets go stays the other’s', () => {
+		const store = new ArrowStore();
+		const sample = store.admit('atlas-sample', 'all', 'all', samplePayload());
+		const manifest: AtlasManifest = {
+			count: 3,
+			chunks: [chunk('only')],
+			box: null,
+			whole: 1,
+			detail: 3,
+			version: null,
+		};
+		const entry = store.admit('atlas-chunk', 'only', 'only', payload('3'));
+		const assembly = new AtlasAssembly(manifest, SHAPE, sample);
+		const [first, second] = [assembly.take(), assembly.take()];
+		expect(first.add(chunk('only'), entry)).not.toBeNull();
+		expect(second.add(chunk('only'), entry)).not.toBeNull();
+		first.release('only');
+		expect([first.has('only'), second.has('only')]).toEqual([false, true]);
+		// Once the first map is gone, the next draws what it left.
+		first.leave();
+		expect(assembly.take()).toBe(first);
+	});
+
+	it('reads points that belong to no document, each named by its key alone once it has arrived', () => {
+		const table = new Table({
+			x: vectorFromArray([0.5, 1.5, -2], new Float32()),
+			y: vectorFromArray([1, -1, 0.25], new Float32()),
+			'key:chunk_id': vectorFromArray([0, 1, 0], new Int32()),
+		});
+		const assembly = new AtlasAssembly(
+			{
+				count: 6,
+				chunks: [chunk('late'), chunk('here')],
+				box: null,
+				whole: 6,
+				detail: 0,
+				version: null,
+			},
+			{ identity: ['chunk_id'], clustered: false, channels: [] },
+		);
+		assembly.add(
+			chunk('here'),
+			new ArrowStore().admit('atlas-chunk', 'here', 'here', tableToIPC(table, 'stream')),
+		);
+		const points = assembly.points();
+		expect([0, 3, 4].map((i) => points.identity(i))).toEqual([null, [0], [1]]);
+	});
+
 	it('names a point by the digits of a key no number holds, as its row is named', () => {
 		const chunks = vectorFromArray([0n, 9007199254740993n, 2n], new Int64());
 		const points = decodeAtlasPoints(payload('3', { chunks }), SHAPE);
@@ -149,21 +218,6 @@ describe('AtlasAssembly', () => {
 
 	it('draws a sampled space’s sample first, holds the chunks that fill the view in its arena, and gives their room back', () => {
 		const store = new ArrowStore();
-		const sample = new Table({
-			x: vectorFromArray([0.5, -2], new Float16()),
-			y: vectorFromArray([1, 0.25], new Float16()),
-			'key:chunk_id': vectorFromArray([0, 0], new Int32()),
-			rowid: vectorFromArray([0n, 5n], new Int64()),
-			doc: vectorFromArray(['a', 'b'], new Dictionary(new Utf8(), new Int32())),
-			cluster: vectorFromArray([0, 1], new Int32()),
-			'channel:collection': vectorFromArray(
-				['Letters', 'Maps'],
-				new Dictionary(new Utf8(), new Int32()),
-			),
-			fragment: vectorFromArray([0, 0], new Uint32()),
-			offset: vectorFromArray([0, 5], new Uint32()),
-		});
-		sample.schema.metadata.set('count', '2');
 		// As the viewer lists a table with no zone map: no chunk's box is known until it arrives, and until then the box its
 		// sample points lie in stands for it.
 		const near = chunk('near');
@@ -171,7 +225,7 @@ describe('AtlasAssembly', () => {
 		const assembly = new AtlasAssembly(
 			{ count: 6, chunks: [near, far], box: null, whole: 4, detail: 3, version: null },
 			SHAPE,
-			store.admit('atlas-sample', 's', 's', tableToIPC(sample, 'stream')),
+			store.admit('atlas-sample', 's', 's', samplePayload()),
 		);
 		expect([assembly.points().count, Array.from(assembly.points().loaded!)]).toEqual([
 			5,
@@ -225,6 +279,7 @@ describe('AtlasAssembly', () => {
 				...more,
 			} as never);
 			table.schema.metadata.set('count', String(n));
+			table.schema.metadata.set('each', '9');
 			return tableToIPC(table, 'stream');
 		};
 		const ref = (id: string, rows: number, start: number, far = false) => ({

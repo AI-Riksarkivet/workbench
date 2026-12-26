@@ -14,6 +14,9 @@
  * Rows: a selection's or a point's rows by their stable `_rowid` (`POST /api/atlas/chunks`), which every
  * dataset's points carry whatever its identity key, so a point opens on any dataset. A selection is a
  * gesture, not a read anyone holds again, so it is a call on the same transport, not a cached read.
+ *
+ * Spreads: how a column's values are spread over a space's table, or over the points selected of it
+ * (`/api/atlas/distribution`), for the statistics of a selection.
  */
 import * as v from 'valibot';
 import {
@@ -23,6 +26,7 @@ import {
 	type AtlasAssembly,
 	type PointShape,
 } from '@workbench/atlas/points';
+import type { Distribution, ReadDistribution } from '@workbench/atlas';
 import { getAtlasChunks, getAtlasStatus } from '@workbench/explorer-api';
 import type { ChunkRef } from '@workbench/arrow/chunks';
 import type { DatasetView } from '@workbench/explorer-api/descriptor';
@@ -30,7 +34,7 @@ import type { Rows } from '@workbench/arrow/rows';
 import { query, stored } from '#lib/reads.svelte.ts';
 import { orFail } from './datasets.api.ts';
 import { heldView } from './explore.api.ts';
-import { answerEntry, readBytes } from './client.ts';
+import { answerEntry, readBytes, readJSON } from './client.ts';
 import { forgetOtherVersions, reading } from './reading.ts';
 import { serviceUrl } from './services.ts';
 
@@ -98,4 +102,42 @@ export const atlasStatus = ({ dataset, space }: { dataset: string; space: string
 /** The rows of the points whose stable row ids are `rowids` (the viewer answers at most 1000), as columns. */
 export function atlasRows(rowids: number[]): Promise<Rows> {
 	return getAtlasChunks(rowids);
+}
+
+const count = v.pipe(v.number(), v.integer(), v.minValue(0));
+const DistributionAnswer: v.GenericSchema<unknown, Distribution> = v.object({
+	column: v.string(),
+	kind: v.picklist(['number', 'category']),
+	whole: v.boolean(),
+	edges: v.array(v.number()),
+	least: v.nullable(v.number()),
+	greatest: v.nullable(v.number()),
+	categories: v.array(v.string()),
+	counts: v.array(count),
+	others: count,
+	missing: count,
+	read: count,
+	rows: count,
+	gone: count,
+	cut: v.array(v.picklist(['rows', 'bytes', 'seconds'])),
+});
+
+/** How a column of the items of `dataset`'s map `space` is spread, over all of them or over some by their row ids: a
+ *  read sent again where the viewer is busy, the one over a selection too, which changes nothing. */
+export function atlasDistribution(dataset: string, space: string): ReadDistribution {
+	return async (column, selected, signal) => {
+		const query = new URLSearchParams({ dataset, space, column });
+		const init =
+			selected === null
+				? { signal }
+				: {
+						method: 'POST',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify(selected),
+						repeatable: true,
+						signal,
+					};
+		const url = serviceUrl('viewer', `/api/atlas/distribution?${query}`);
+		return orFail(await readJSON(url, DistributionAnswer, 'the viewer', init));
+	};
 }

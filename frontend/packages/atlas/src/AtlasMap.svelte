@@ -139,6 +139,7 @@
 		centreOn = null,
 		oncentred,
 		onselection,
+		onhover,
 		onpress,
 		pictures = null,
 		placement = 'grid',
@@ -167,6 +168,8 @@
 		oncentred?: (seq: number) => void;
 		/** Told the selection is another (`atlas.selectedIds`), or is of points just shown. */
 		onselection?: () => void;
+		/** Told the point under the pointer each time it is another; null for none. */
+		onhover?: (point: MapPoint | null) => void;
 		/** Told the point pressed. */
 		onpress?: (point: MapPoint) => void;
 		/** A point's picture, drawn in its place where there is room; null draws dots alone. */
@@ -357,6 +360,15 @@
 
 	/** The assembly the map shows, while it shows one, and its universe. */
 	let shown: AtlasAssembly | null = null;
+	/** The assembly this map took, and the read of a manifest under way: each given back when another load begins. */
+	let taken: AtlasAssembly | null = null;
+	let opening: AbortController | null = null;
+	function letGo(): void {
+		taken?.leave();
+		taken = null;
+		opening?.abort();
+		opening = null;
+	}
 	let shownUniverse = '';
 
 	/** A sampled space follows the view: the chunks it no longer wants are let go (their room given back, their sample
@@ -410,6 +422,7 @@
 		reader?.dispose();
 		reader = null;
 		shown = null;
+		letGo();
 		if (arrivalTask !== null) clearTimeout(arrivalTask);
 		arrivalTask = null;
 		if (detailTask !== null) clearTimeout(detailTask);
@@ -430,12 +443,16 @@
 			return;
 		}
 		try {
-			const assembly = await from.open(again);
+			const asked = new AbortController();
+			opening = asked;
+			const opened = await from.open(asked.signal, again);
 			// Its decoding (the manifest, the sample) and the first showing are tasks apart, so no one frame holds both:
 			// measured on 10M points, one task of 112 ms, 50 of them decoding and 35 showing.
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			// A later load started while this one waited: it owns the map.
 			if (seq !== loadSeq) return;
+			const assembly = opened.take();
+			taken = assembly;
 			const universe = from.name;
 			// The extent is the manifest's where its chunks have boxes (a table with zone maps of the space), so the camera
 			// is fitted once, before any point arrives; else the sample's, or what the points bound as they arrive, refitted
@@ -454,6 +471,7 @@
 			onselection?.();
 			const next = new ChunkReader(
 				'atlas-chunk',
+				universe,
 				assembly.manifest.chunks,
 				// The read is timed from the first fetch it starts, not from when the view moved: a pan that wants no new
 				// chunk starts no read, and one that does is timed from its first fetch to its last arrival shown.
@@ -559,6 +577,7 @@
 		reader?.dispose();
 		reader = null;
 		shown = null;
+		letGo();
 		if (arrivalTask !== null) clearTimeout(arrivalTask);
 		if (detailTask !== null) clearTimeout(detailTask);
 	});
@@ -601,9 +620,10 @@
 	 *  is fitted against a border; and what the legend covers at the map's side, with that margin. */
 	const MARGIN = 20;
 	const LEGEND_PX = 240;
-	const right = $derived(
-		clearOfLegend && legendBeside && colouredBy !== 'none' ? LEGEND_PX : MARGIN,
+	const legendDrawn = $derived.by(
+		() => colouredBy !== 'none' && (pts?.numbers?.[colouredBy] === undefined || range !== null),
 	);
+	const right = $derived(clearOfLegend && legendBeside && legendDrawn ? LEGEND_PX : MARGIN);
 	const fitInsets = $derived({ top: MARGIN, right, bottom: MARGIN, left: MARGIN });
 
 	// Colour math (hexToRgb / hueRgb / hueCss / buildHuePalette) is in
@@ -636,7 +656,7 @@
 	 *  `cluster`/`none` are NOT channels (cluster carries its own noise/#id/hide semantics). */
 	function channelFor(p: Points | null, mode: ColorBy): CategoryChannel | null {
 		if (!p || mode === 'cluster' || mode === 'none') return null;
-		return p.channels[mode] ?? null;
+		return p.channels?.[mode] ?? null;
 	}
 
 	// Membership state enum bytes (must match the WGSL fragment + the old alphaFor
@@ -733,6 +753,14 @@
 	/** The codes of the categories hidden in the colour mode shown: a hidden category is kept by its label
 	 *  (`atlas-state.svelte.ts`), and its code is this assembly's. */
 	const hiddenCodes = $derived(hiddenCodesOf(atlas.hiddenIn(colouredBy), modeLabels));
+	// The selection holds what is seen: what the reader hides leaves it, and a lasso passes it over.
+	$effect(() => {
+		atlas.colouredBy = colouredBy;
+		void hiddenCodes;
+		untrack(() => {
+			if (atlas.dropHidden()) onselection?.();
+		});
+	});
 
 	const memberState = $derived.by((): Uint8Array | null => {
 		const p = pts;
@@ -818,7 +846,7 @@
 	 *  on one, else its number (`atlas-names.ts`). The legend and the hover card say the same. */
 	const clusterCalled = $derived(
 		pts?.cluster
-			? clusterNames(pts.cluster, pts.channels['topic'] ?? null)
+			? clusterNames(pts.cluster, pts.channels?.['topic'] ?? null)
 			: new Map<number, GroupName>(),
 	);
 	/** Each colour group's name at the middle of its points: a cluster's, or a channel's value. */
@@ -959,19 +987,28 @@
 		over?.index ?? pickIndex(x, y, covered);
 	// hover → nearest index → tooltip (anchored at cursor)
 	function onScatterHover(on: Pointed): void {
-		hoverIndex = pointOf(on);
+		hoverOn(pointOf(on));
 		hoverStandsFor = on.over?.count ?? 1;
 		if (hoverIndex !== null) hoverAt = on.at;
 	}
-	function onScatterHoverEnd(): void {
-		hoverIndex = null;
+	const onScatterHoverEnd = (): void => hoverOn(null);
+	function hoverOn(index: number | null): void {
+		if (index === hoverIndex) return;
+		hoverIndex = index;
+		onhover?.(index === null ? null : named(index));
+	}
+
+	/** The point `index` as the app is told of it; null for one that names nothing. */
+	function named(index: number): MapPoint | null {
+		const identity = pts?.identity(index);
+		if (!identity) return null;
+		return { index, key: keyOf(identity), identity, rowid: pts?.rowid?.[index] ?? null };
 	}
 
 	function onScatterPick(on: Pointed): void {
 		const index = pointOf(on);
-		const identity = index === null ? null : pts?.identity(index);
-		if (index === null || !identity) return;
-		onpress?.({ index, key: keyOf(identity), identity, rowid: pts?.rowid?.[index] ?? null });
+		const point = index === null ? null : named(index);
+		if (point !== null) onpress?.(point);
 	}
 
 	/** Select what the lasso holds, every point of it. */
@@ -992,14 +1029,21 @@
 	function pickCluster(id: number): void {
 		const cl = pts?.cluster;
 		if (!cl) return;
+		showAgain(id);
 		atlas.selectCluster(id, cl);
 		onselection?.();
+	}
+
+	/** A category picked is one to see: hidden, it is shown again. */
+	function showAgain(code: number): void {
+		if (hiddenCodes.has(code)) atlas.toggleHidden(colouredBy, hiddenLabelOf(code, modeLabels));
 	}
 
 	/** Select a whole category, picked in the legend. */
 	function pickCategory(code: number): void {
 		const ch = channelFor(pts, colouredBy);
 		if (!ch) return;
+		showAgain(code);
 		const idx: number[] = [];
 		for (let i = 0; i < ch.codes.length; i++) if (ch.codes[i] === code) idx.push(i);
 		atlas.setSelectedIndices(idx);
@@ -1070,7 +1114,7 @@
 			{@render undrawn({ kind: 'unsupported', reason: gpuReason })}
 		{:else if loading || !x || !y || !pts || !baseRgb || !pointState}
 			<div class="grid h-full place-items-center">
-				<Spinner showLabel label="Loading embedding map…" />
+				<Spinner showLabel label="Loading the map…" />
 			</div>
 		{:else}
 			{#if mapW > 0 && mapH > 0}

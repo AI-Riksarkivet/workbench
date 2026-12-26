@@ -1,4 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
+import { atlasAtRest, atlasStats, lassoBetween, type AtlasStats } from './atlas-map';
 import {
 	backingRatio,
 	dotWidth,
@@ -541,6 +542,174 @@ test('in the dock, a map selection becomes the results, and a search afterwards 
 	await expect(page.getByText('Atlas selection: 20 points')).toHaveCount(0);
 });
 
+test('a selection’s statistics open under the docked atlas, each bar saying its numbers to the pointer, the keyboard and a screen reader, and stand beside its items once maximized, where they are as the reader left them; and what is hidden is selected no more', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Ada'));
+	await page.goto('/datasets/lake~acme%24letters');
+	await expect(shown(page, 'Atlas')).toContainText('60 points');
+	await expect(page.getByRole('button', { name: 'Statistics' })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Legend' }).click();
+	await page.getByRole('button', { name: 'Select cluster #1, 20 points' }).click();
+	await page.getByRole('button', { name: 'Statistics' }).click();
+
+	const pane = page.getByRole('region', { name: 'Statistics', exact: true });
+	await expect(pane.getByRole('radiogroup')).toHaveCount(0);
+	const clusters = pane.getByRole('region', { name: 'Cluster' });
+	await expect(clusters.getByRole('listitem').first()).toHaveText(
+		/20 selected \(100 %\), 33 % of all points$/,
+	);
+	// The second cluster's letters last from 50 to 99 s, of 20 to 129 in all.
+	const length = pane.getByRole('region', { name: 'Length' });
+	await expect(length).toHaveAttribute('aria-busy', 'false');
+	const rows = length.getByRole('table').getByRole('row');
+	await expect(rows.nth(1)).toHaveText(/^20 to \S+\s*0 selected \(0 %\)\s*\d+ \(\d+ %\)$/);
+	const chart = length.getByRole('group');
+	const said = /^\S+ to \S+: \d+ selected \((<1|\d+) %\), (<1|\d+) % of all points$/;
+	const says = length.getByRole('status').filter({ hasText: 'selected' });
+	await chart.focus();
+	await page.keyboard.press('End');
+	await expect(says).toHaveText(said);
+	const atTheEnd = await says.textContent();
+	await page.keyboard.press('ArrowLeft');
+	await expect(says).not.toHaveText(atTheEnd!);
+	const box = (await chart.boundingBox())!;
+	await page.mouse.move(box.x + box.width - 3, box.y + 20);
+	await expect(says).toHaveText(atTheEnd!);
+	await expect(chart.locator('[data-pointed]')).toBeVisible();
+	// What it says fits its card.
+	expect(await says.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
+	await pane.getByRole('button', { name: 'Close Statistics' }).click();
+	await expect(pane).toHaveCount(0);
+	await page.getByRole('button', { name: 'Maximize Atlas' }).click();
+	const selection = page.getByRole('region', { name: 'Selection', exact: true });
+	await expect(selection.getByRole('table')).toBeVisible();
+	await selection.getByRole('radio', { name: 'Statistics' }).click();
+	await expect(selection.getByRole('region', { name: 'Length' })).toBeVisible();
+
+	await page.reload();
+	const select = page.getByRole('button', { name: 'Select cluster #1, 20 points' });
+	await select.click();
+	await expect(selection.getByRole('region', { name: 'Length' })).toBeVisible();
+	await selection.getByRole('button', { name: 'Close Selection' }).click();
+	await select.click();
+	await expect(shown(page, 'Atlas')).toContainText('20 selected');
+	await expect(selection).toHaveCount(0);
+
+	// Hidden, the cluster leaves the selection, and a lasso over the whole map passes it by.
+	await page.getByRole('button', { name: 'Hide cluster #1' }).click();
+	await expect(shown(page, 'Atlas')).not.toContainText('selected');
+	await lassoBetween(page, 0.02, 0.98);
+	await page.getByRole('button', { name: 'Statistics', exact: true }).click();
+	const taken = selection.getByRole('region', { name: 'Cluster' }).getByRole('listitem');
+	await expect(taken.filter({ hasText: '#0' })).toHaveText(/[1-9]\d* selected/);
+	await expect(taken.filter({ hasText: '#1' })).toHaveCount(0);
+});
+
+test('a selection’s statistics follow it while a column is read, wait for a busy viewer, and say what has no value and what was left out', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(503, /\/api\/atlas\/distribution/, 'the test makes the viewer busy');
+	await signIn(context, person('Ada'));
+	/** What the next read over a selection meets, and what each asked. */
+	let next: 'answer' | 'hold' | 'busy' | 'refuse' = 'hold';
+	let change: Record<string, unknown> = {};
+	const asked: { rowids: number[]; url: string }[] = [];
+	let wholeAt: string[] = [];
+	let allNull = false;
+	const held = Promise.withResolvers<void>();
+	const answered = Promise.withResolvers<void>();
+	const refusal = (headers: Record<string, string>) => ({
+		status: 503,
+		headers,
+		contentType: 'application/problem+json',
+		body: JSON.stringify({ detail: 'The viewer is counting for others.', status: 503 }),
+	});
+	await page.route(/\/api\/atlas\/distribution/, async (route) => {
+		const request = route.request();
+		if (request.method() === 'GET') {
+			wholeAt = new URL(request.url()).searchParams.getAll('at');
+			if (!allNull) return route.continue();
+			const whole = await route.fetch();
+			const none = { edges: [], counts: [], missing: 60 };
+			return route.fulfill({ response: whole, json: { ...(await whole.json()), ...none } });
+		}
+		asked.push({ rowids: request.postDataJSON().rowids, url: request.url() });
+		const [met, changed] = [next, change];
+		if (met === 'busy') {
+			next = 'answer';
+			return route.fulfill(refusal({ 'Retry-After': '1' }));
+		}
+		if (met === 'refuse') return route.fulfill(refusal({}));
+		if (met === 'hold') {
+			next = 'answer';
+			await held.promise;
+		}
+		const answer = await route.fetch();
+		// A read given up while it was held has nobody to answer.
+		await route
+			.fulfill({ response: answer, json: { ...(await answer.json()), ...changed } })
+			.catch(() => {});
+		if (met === 'hold') answered.resolve();
+	});
+	await page.goto('/datasets/lake~acme%24letters');
+	await expect(shown(page, 'Atlas')).toContainText('60 points');
+	await lassoBetween(page, 0.02, 0.5);
+	await page.getByRole('button', { name: 'Statistics' }).click();
+	const length = page.getByRole('region', { name: 'Length' });
+	const counted = length.getByRole('table');
+	await expect.poll(() => asked.length).toBe(1);
+
+	// Another selection while the first is being counted: the first's answer, come late, is not drawn.
+	await lassoBetween(page, 0.5, 0.98);
+	await expect(length).toHaveAttribute('aria-busy', 'false');
+	const ofSecond = await counted.textContent();
+	held.resolve();
+	expect(asked).toHaveLength(2);
+	expect(new Set(asked[0]!.rowids).isDisjointFrom(new Set(asked[1]!.rowids))).toBe(true);
+	// Each is counted at the versions the page reads.
+	expect(asked.every(({ url }) => new URL(url).searchParams.has('at'))).toBe(true);
+	await answered.promise;
+	expect(await counted.textContent()).toBe(ofSecond);
+
+	// A viewer busy for a second is asked again; one that says no time is said, with a way to ask again.
+	next = 'busy';
+	await lassoBetween(page, 0.02, 0.5);
+	await expect.poll(() => asked.length).toBe(4);
+	await expect(length).toHaveAttribute('aria-busy', 'false');
+	await expect(length.getByRole('alert')).toHaveCount(0);
+	next = 'refuse';
+	await lassoBetween(page, 0.02, 0.98);
+	await expect(length.getByRole('alert')).toContainText('The viewer is counting for others.');
+	next = 'answer';
+	change = { read: 12, cut: ['rows'], missing: 5, gone: 3 };
+	await length.getByRole('button', { name: 'Try again' }).click();
+	await expect(length).toContainText(
+		`Selection: 12 of ${asked.at(-1)!.rowids.length} were counted. 5 selected have no value. 3 selected are no longer in the table.`,
+	);
+
+	// The dataset as it was at a tag: counted at that version, where the column held nothing yet.
+	allNull = true;
+	change = { edges: [], counts: [], missing: 60 };
+	const latest = wholeAt;
+	await page.goto('/datasets/lake~acme%24letters?asof=documents%40first-delivery');
+	await expect(shown(page, 'Atlas')).toContainText('60 points');
+	await lassoBetween(page, 0.02, 0.98);
+	await expect(length).toContainText('No row has a value here.');
+	expect(wholeAt).not.toEqual(latest);
+
+	// A number the documents alone hold is none of the map's points, so it is not asked for.
+	await page.goto('/datasets/lake~acme%24reels');
+	await expect(shown(page, 'Atlas')).toContainText('32 points');
+	await lassoBetween(page, 0.02, 0.98);
+	await expect(page.getByRole('region', { name: 'Cluster' })).toBeVisible();
+	await expect(page.getByRole('region', { name: 'Chunks' })).toHaveCount(0);
+});
+
 test('the graph draws its entities under the CSP, and a node’s panel leads to its neighbours', async ({
 	page,
 	context,
@@ -703,7 +872,7 @@ test('another dataset’s atlas draws that dataset’s points, read for it', asy
 		await route.continue().catch(() => {});
 	});
 	await gotoInPage(page, '/datasets/lake~acme%24maps?panel=atlas');
-	await expect(page.getByText('Loading embedding map…')).toBeVisible();
+	await expect(page.getByText('Loading the map…')).toBeVisible();
 	await gotoInPage(page, '/datasets/lake~acme%24letters?panel=atlas');
 	await expect(shown(page, 'Atlas')).toContainText('60 points');
 	const mapsAnswered = page.waitForEvent('requestfinished', (request) =>
@@ -908,38 +1077,9 @@ test('a space past what the page reads whole draws its sample at once, marked wi
 	await expect(footer(page, 'Atlas')).toContainText('Drawn from a sample of 32 points');
 });
 
-type AtlasStats = {
-	pointsDrawn: number;
-	thumbsDrawn: number;
-	thumbsWanted: number;
-	thumbsFailed: number;
-	thumbPlacement: 'grid' | 'points';
-	thumbsOffCentre: number;
-	/** The camera the frame was drawn with: device pixels per data unit, among the rest. */
-	camera: { x: number; y: number; scale: number };
-	/** The names written on the map, whether the density was drawn, and where the active point is ringed, CSS px. */
-	names: string[];
-	density: boolean;
-	pointSize: number;
-	marker: [number, number] | null;
-	hovered: [number, number] | null;
-	/** Where the listed neighbours are ringed, nearest first, and how many spokes join them to their item. */
-	near: [number, number][];
-	spokes: number;
-	/** Whether nothing is on its way: the camera, a frame, or the canvas to the size of its place. */
-	still: boolean;
-};
 /** How many times a canvas's view came to rest and its rest's work was done (`@workbench/gpu/test-hooks`). */
 const rests = (page: Page): Promise<number> =>
 	page.evaluate(() => (window as unknown as { __workbenchRests: () => number }).__workbenchRests());
-const atlasStats = (page: Page): Promise<AtlasStats | undefined> =>
-	page.evaluate(() => (window as unknown as { __atlasStats?: AtlasStats }).__atlasStats);
-/** Resolve once the page and the atlas stand still: its first frame may be drawn before its panel has its height, and the
- *  camera then eases to the fit of the height it gets, under a place read meanwhile. */
-async function atlasAtRest(page: Page): Promise<void> {
-	await entered(page);
-	await expect.poll(async () => (await atlasStats(page))?.still).toBe(true);
-}
 
 test('the atlas’s pictures switch draws the points in view as their frames, says so in the address, and a frame that fails leaves its point a dot', async ({
 	consoleGuard,
@@ -2206,7 +2346,7 @@ test('every shader in the app’s registry compiles on the browser’s own WGSL 
 	await page.goto('/datasets/lake~acme%24letters?max=atlas');
 	await expect(shown(page, 'Atlas')).toContainText('60 points');
 	// The app builds every render pipeline it has on its device and answers for every shader in its registry
-	// (`@workbench/gpu/programs`): the list is the app's, so a shader added anywhere is compiled here.
+	// (`@workbench/gpu/test-hooks`): the list is the app's, so a shader added anywhere is compiled here.
 	const check = await page.evaluate(() =>
 		(
 			globalThis as unknown as {

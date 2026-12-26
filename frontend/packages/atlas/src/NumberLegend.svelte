@@ -1,8 +1,10 @@
 <script lang="ts">
 	/** The scale of the number the points are coloured by. */
-	import { SCALE, type Range } from './atlas-numbers.ts';
+	import { numberWords, SCALE, type Range } from './atlas-numbers.ts';
 
 	let { title, range }: { title: string; range: Range } = $props();
+	const { lo, hi } = $derived(range);
+	const words = $derived(numberWords((hi - lo) / 32, Math.max(Math.abs(lo), Math.abs(hi))));
 </script>
 
 <div
@@ -13,6 +15,6 @@
 	<span class="text-muted-foreground font-medium">{title}</span>
 	<span class="block h-2 w-40 rounded-full" style:background={SCALE}></span>
 	<span class="text-muted-foreground flex justify-between tabular-nums"
-		><span>{range.lo.toLocaleString()}</span><span>{range.hi.toLocaleString()}</span></span
+		><span>{words(lo)}</span><span>{words(hi)}</span></span
 	>
 </div>

@@ -14,12 +14,13 @@
 		"fmt": "rsvelte-fmt .",
 		"fmt:check": "rsvelte-fmt --check ."
 	},
-	"dependencies": {
-		"apache-arrow": "^21.2.0"
-	},
 	"devDependencies": {
 		"@workbench/config": "workspace:*",
+		"apache-arrow": "^21.2.0",
 		"typescript": "^6.0.3",
 		"vitest": "^5.1.2"
+	},
+	"peerDependencies": {
+		"apache-arrow": "^21.2.0"
 	}
 }

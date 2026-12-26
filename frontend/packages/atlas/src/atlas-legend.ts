@@ -126,7 +126,7 @@ export function buildCategoryLegend(
 				count,
 				empty,
 				frac: count / max,
-				label: empty ? '(ej klustrad)' : raw,
+				label: empty ? 'No cluster' : raw,
 				color: empty ? noiseCss : code < distinct ? hueCss(code, isDark) : grey,
 			};
 		})

@@ -377,7 +377,7 @@
 		},
 		{
 			// The packages the app shares: typegpu stays in its one folder, and none imports the app.
-			"files": ["packages/**"],
+			"files": ["packages/**", "examples/**"],
 			"rules": {
 				"no-restricted-imports": [
 					"error",
@@ -407,6 +407,10 @@
 							{
 								"regex": "^([#$]lib|[$]app|[$]env|@sveltejs/kit)(/|$)|(^|/)app/src/",
 								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
+							},
+							{
+								"regex": "^\\.{1,2}/(.*/)?[\\w-]+/(.*/)?src(/|$)",
+								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							}
 						]
 					}
@@ -446,6 +450,10 @@
 							{
 								"regex": "^([#$]lib|[$]app|[$]env|@sveltejs/kit)(/|$)|(^|/)app/src/",
 								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
+							},
+							{
+								"regex": "^\\.{1,2}/(.*/)?[\\w-]+/(.*/)?src(/|$)",
+								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
 								"regex": "^@workbench/(explorer-api|labeling)(/|$)",
@@ -490,6 +498,10 @@
 								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
 							},
 							{
+								"regex": "^\\.{1,2}/(.*/)?[\\w-]+/(.*/)?src(/|$)",
+								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
+							},
+							{
 								"regex": "^@workbench/(arrow|atlas|explorer-api|labeling)(/|$)",
 								"message": "The canvases' shared parts (@workbench/gpu) stand under every canvas and import none, nor what one draws"
 							}
@@ -526,6 +538,10 @@
 							{
 								"regex": "^([#$]lib|[$]app|[$]env|@sveltejs/kit)(/|$)|(^|/)app/src/",
 								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
+							},
+							{
+								"regex": "^\\.{1,2}/(.*/)?[\\w-]+/(.*/)?src(/|$)",
+								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
 								"regex": "^@workbench/(arrow|atlas|explorer-api|labeling)(/|$)",
@@ -570,6 +586,10 @@
 								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
 							},
 							{
+								"regex": "^\\.{1,2}/(.*/)?[\\w-]+/(.*/)?src(/|$)",
+								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
+							},
+							{
 								"regex": "^@workbench/(gpu|atlas|explorer-api|labeling)(/|$)",
 								"message": "The page's Arrow store (@workbench/arrow) stands under every reader of it and imports none"
 							}
@@ -593,6 +613,10 @@
 							{
 								"regex": "^([#$]lib|[$]app|[$]env|@sveltejs/kit)(/|$)|(^|/)app/src/",
 								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
+							},
+							{
+								"regex": "^\\.{1,2}/(.*/)?[\\w-]+/(.*/)?src(/|$)",
+								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
 								"regex": "^@workbench/(gpu|atlas|explorer-api|labeling)(/|$)",

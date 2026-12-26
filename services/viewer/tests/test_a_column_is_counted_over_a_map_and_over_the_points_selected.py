@@ -22,7 +22,7 @@ from tests.arrow_answer import meta, read_by_chunks, read_table
 from tests.media_catalog import lakehouse_dir, lakehouse_rest, write_table
 from tests.vending_catalog import VendingCatalog
 from viewer.api import security
-from viewer.core.config import ViewerSettings, get_viewer_settings
+from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
 from viewer.services import plain_rows
 from viewer.services.atlas_reads import SummarisedReads
@@ -107,7 +107,10 @@ def test_a_selection_is_counted_in_the_steps_of_the_whole_which_alone_is_kept(vi
     assert first.json() == {
         "column": "minutes",
         "kind": "number",
+        "whole": True,
         "edges": [2.0 * i for i in range(33)],
+        "least": 0.0,
+        "greatest": 63.0,
         "categories": [],
         "counts": [2] * 32,
         "others": 0,
@@ -119,7 +122,7 @@ def test_a_selection_is_counted_in_the_steps_of_the_whole_which_alone_is_kept(vi
     }
     assert (again.content, "kept" in _summary(first), "kept" in _summary(again), unchanged.status_code) == (first.content, False, True, 304)
     for selection in selections:
-        assert selection.json() == {**first.json(), "counts": [0, 0, 2, 2, *[0] * 28], "read": 4, "rows": 4}
+        assert selection.json() == {**first.json(), "least": 4.0, "greatest": 7.0, "counts": [0, 0, 2, 2, *[0] * 28], "read": 4, "rows": 4}
         assert (selection.headers["cache-control"], selection.headers.get("etag"), "kept" in _summary(selection)) == ("no-store", None, False)
     assert (genres.json()["categories"], genres.json()["counts"], genre["counts"]) == (["crime", "comedy"], [48, 16], [3, 1])
 
@@ -148,18 +151,16 @@ def test_a_column_the_description_does_not_show_is_refused_as_one_that_is_not_th
     assert shown == [200] * 7
 
 
-def test_a_selection_of_as_many_points_as_a_page_reads_whole_is_counted_and_one_past_it_refused(tmp_path: Path, location: str) -> None:
-    settings = ViewerSettings.model_validate({**lakehouse_dir(str(tmp_path)), "VIEWER_ATLAS_WHOLE_POINTS": SELECTED_ROWS + 1})
-    app = create_viewer_app(settings)
-    app.dependency_overrides[get_viewer_settings] = lambda: settings
-    with TestClient(app) as client:
-        whole = _whole(client, "minutes")
-        most, past = (_selected(client, whole, list(range(rows))) for rows in (SELECTED_ROWS + 1, SELECTED_ROWS + 2))
+def test_a_selection_past_what_is_read_of_one_is_sent_as_some_of_its_points_and_how_many_there_are(viewer: TestClient) -> None:
+    whole = _whole(viewer, "minutes")
+    some = viewer.post(DOOR, params={**_DATASET, "column": "minutes"}, json={"rowids": [0, 32, 63], "of": 300_000, "like": whole.json()})
+    all_sent = _selected(viewer, whole, list(range(SELECTED_ROWS + 1)))
+    fewer = viewer.post(DOOR, params={**_DATASET, "column": "minutes"}, json={"rowids": [0, 1], "of": 1, "like": whole.json()})
 
-    found = most.json()
-    assert (found["read"], found["gone"], found["rows"], found["cut"]) == (64, SELECTED_ROWS - 64, SELECTED_ROWS + 1, ["rows"])
-    assert _summary(most)["cut"] == [{"bound": "rows one selection reads", "value": f"{SELECTED_ROWS:,}"}]
-    assert (past.status_code, past.json()["detail"]) == (422, f"a selection names at most {SELECTED_ROWS + 1:,} points, not {SELECTED_ROWS + 2:,}")
+    found = some.json()
+    assert (found["read"], found["gone"], found["rows"], found["cut"]) == (3, 0, 300_000, ["rows"])
+    assert _summary(some)["cut"] == [{"bound": "rows one selection reads", "value": f"{SELECTED_ROWS:,}"}]
+    assert (all_sent.status_code, fewer.status_code) == (422, 400)
 
 
 def test_a_selection_that_names_no_rows_or_no_steps_of_the_column_is_refused(viewer: TestClient) -> None:

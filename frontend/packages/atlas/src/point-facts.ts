@@ -17,7 +17,7 @@ export function pointFacts(
 ): PointFacts {
 	return {
 		cluster: clusterOf(points.cluster?.[index], names),
-		channels: Object.entries(points.channels).flatMap(([name, { codes, labels }]) => {
+		channels: Object.entries(points.channels ?? {}).flatMap(([name, { codes, labels }]) => {
 			const value = labels[codes[index] ?? -1] ?? '';
 			return value === '' ? [] : [{ name: channelName(name), value }];
 		}),

@@ -10,7 +10,7 @@
  * A point left out of either set is dimmed, so a lasso after a search shows the hits inside it and a search after a
  * lasso the selection's hits. A key is the text {@link keyOf} makes of a point's identity.
  */
-import { keyOf, type Points } from './points.ts';
+import { keyOf, standsOf, type DictColumn, type Identity, type Points } from './points.ts';
 
 /** Colour channel for the scatter (legend + per-point recolour). `cluster` and
  *  `none` are special; any other value names one of the points' channels or numbers. */
@@ -104,6 +104,39 @@ export function hiddenLabelOf(code: number, labels: readonly string[] | null): s
 	return labels === null ? String(code) : (labels[code] ?? '');
 }
 
+/**
+ * The points picked, as they were when they were: what a selection is counted from. A map drawn from a sample holds other
+ * points as its view moves, and a selection's numbers are not to move with it.
+ */
+export interface Picked {
+	/** How many of the source's rows each stands for. */
+	stands: Float32Array;
+	/** Their row ids; null where they carry none. */
+	rowids: number[] | null;
+	cluster: Int32Array | null;
+	channels: Record<string, DictColumn>;
+}
+
+/** Those of `from`'s points that `places` names. */
+function pickOf(
+	from: Omit<Picked, 'rowids'> & { rowids: ArrayLike<number> | null },
+	places: ArrayLike<number>,
+): Picked {
+	const of = (codes: Int32Array): Int32Array => Int32Array.from(places, (i) => codes[i]!);
+	const { rowids, cluster } = from;
+	return {
+		stands: Float32Array.from(places, (i) => from.stands[i]!),
+		rowids: rowids && Array.from(places, (i) => rowids[i]!),
+		cluster: cluster && of(cluster),
+		channels: Object.fromEntries(
+			Object.entries(from.channels).map(([name, { codes, labels }]) => [
+				name,
+				{ codes: of(codes), labels },
+			]),
+		),
+	};
+}
+
 /** Shared sentinel for colour modes with nothing hidden. The store always
  *  reassigns the Map (never this Set), so a plain frozen-by-contract empty Set
  *  is safe to hand out — callers only ever read `.size` / `.has`. */
@@ -117,6 +150,8 @@ export class AtlasState {
 	points = $state.raw<Points | null>(null);
 	/** Point indices the user picked on the map (untruncated — drives dimming). */
 	selectedIds = $state.raw<Set<number>>(new Set());
+	/** What was picked, as it was then; null while nothing is, or no points are shown. */
+	picked = $state.raw<Picked | null>(null);
 	/** Point indices of the current search+facet results; null ⇒ no active filter. */
 	filteredIds = $state.raw<Set<number> | null>(null);
 	/** The item whose neighbours are listed and theirs, nearest first, by key: the map
@@ -126,6 +161,8 @@ export class AtlasState {
 	/** What the reader chose to colour the points by, kept from one set of points to the next: a map whose points hold none of it
 	 *  colours them by the first it offers (`AtlasMap.svelte`). */
 	colorBy = $state<ColorBy>('cluster');
+	/** What the map colours its points by now, told by the map. */
+	colouredBy = $state<ColorBy>('none');
 	/** Per-colour-mode hidden categories, by their label (a cluster's id as text, `-1` its noise; a channel's value), not
 	 *  their code: a channel's codes are given in the order its labels arrive, which differs between two assemblies of
 	 *  the same points (chunks arriving in another order), so a code would name another category in the next. Keyed by
@@ -166,26 +203,101 @@ export class AtlasState {
 		this.filteredIds = null;
 	}
 
-	/** Replace the map selection with an explicit FULL index set (no truncation). */
+	/** Replace the map selection with an explicit FULL index set (no truncation), but for the points not seen: those that
+	 *  have not arrived, and those of a category hidden. */
 	setSelectedIndices(idx: readonly number[]): void {
+		const { points } = this;
+		const loaded = points?.loaded;
+		const hidden = points && this.#hiddenAmong(points.cluster ?? null, points.channels ?? {});
+		const seen = idx.filter((i) => (!loaded || loaded[i] === 1) && !hidden?.(i));
 		this.#selectedKeys = null;
-		this.selectedIds = new Set(idx);
+		this.selectedIds = new Set(seen);
+		this.#pickedIds = this.selectedIds;
+		this.picked =
+			points && seen.length > 0
+				? pickOf(
+						{
+							stands: standsOf(points),
+							rowids: points.rowid ?? null,
+							cluster: points.cluster ?? null,
+							channels: points.channels ?? {},
+						},
+						seen,
+					)
+				: null;
+	}
+
+	/** Take the points of the categories hidden now out of the selection, which holds what is seen alone; whether any
+	 *  was. */
+	dropHidden(): boolean {
+		const { points, picked } = this;
+		if (!points || picked === null) return false;
+		const gone = this.#hiddenAmong(picked.cluster, picked.channels);
+		if (gone === null) return false;
+		// A point is judged by the codes it was picked with, which a sample's has no more once its chunk is drawn; one of a
+		// selection laid out afresh, by those it has now.
+		const hidden = new Set<number>();
+		const kept: number[] = [];
+		if (this.#pickedIds === null) {
+			const now = this.#hiddenAmong(points.cluster ?? null, points.channels ?? {});
+			for (const i of this.selectedIds) if (now?.(i)) hidden.add(i);
+		} else {
+			let row = 0;
+			for (const i of this.#pickedIds) {
+				if (gone(row++)) hidden.add(i);
+				else kept.push(i);
+			}
+		}
+		const rows = Array.from(picked.stands.keys()).filter((row) => !gone(row));
+		const left = [...this.selectedIds].filter((i) => !hidden.has(i));
+		if (rows.length === picked.stands.length && left.length === this.selectedIds.size) return false;
+		this.#selectedKeys = null;
+		this.selectedIds = new Set(left);
+		this.picked = left.length > 0 ? pickOf(picked, rows) : null;
+		if (this.#pickedIds !== null) this.#pickedIds = new Set(kept);
+		return true;
+	}
+
+	/** Which of points with these codes are of a category hidden in the colours drawn; null where none is. */
+	#hiddenAmong(
+		cluster: Int32Array | null,
+		channels: Record<string, DictColumn>,
+	): ((i: number) => boolean) | null {
+		const mode = this.colouredBy;
+		const labels = this.hiddenIn(mode);
+		if (labels.size === 0) return null;
+		const channel = mode === 'cluster' ? null : (channels[mode] ?? null);
+		const codes = mode === 'cluster' ? cluster : (channel?.codes ?? null);
+		if (codes === null) return null;
+		const hidden = hiddenCodesOf(labels, channel?.labels ?? null);
+		return (i) => hidden.has(codes[i]!);
 	}
 
 	clearSelection(): void {
 		this.#selectedKeys = null;
+		this.picked = null;
 		if (this.selectedIds.size > 0) this.selectedIds = new Set();
 	}
 
 	/** Select every point in a cluster — a first-class lasso-equivalent.
 	 *  `clusters` is `ArrayLike<number>` (an `Int32Array` from the points payload). */
 	selectCluster(clusterId: number, clusters: ArrayLike<number>): void {
-		this.#selectedKeys = null;
-		const next = new Set<number>();
-		for (let i = 0; i < clusters.length; i++) {
-			if (clusters[i] === clusterId) next.add(i);
+		const next: number[] = [];
+		for (let i = 0; i < clusters.length; i++) if (clusters[i] === clusterId) next.push(i);
+		this.setSelectedIndices(next);
+	}
+
+	/** What names the points selected, the first `most` of them. An index names a point only while the map holds it (a
+	 *  table drawn from its sample gives one to another point as the view moves), so a selection that is kept, sent or
+	 *  compared is kept as these. */
+	selectedIdentities(most = Infinity): Identity[] {
+		const named: Identity[] = [];
+		for (const i of this.selectedIds) {
+			if (named.length >= most) break;
+			const identity = this.points?.identity(i);
+			if (identity) named.push(identity);
 		}
-		this.selectedIds = next;
+		return named;
 	}
 
 	/** The row ids of the points selected, the first `most` of them; null where the points carry none. */
@@ -196,7 +308,7 @@ export class AtlasState {
 		for (const i of this.selectedIds) {
 			if (ids.length >= most) break;
 			const id = rowids[i];
-			if (id !== undefined) ids.push(id);
+			if (id !== undefined && Number.isFinite(id)) ids.push(id);
 		}
 		return ids;
 	}
@@ -235,6 +347,8 @@ export class AtlasState {
 
 	/** Which points the selection indexes, so the same points loaded again keep it. */
 	#universe: string | null = null;
+	/** The indices `picked` was made of, row by row; null once the points are laid out afresh. */
+	#pickedIds: Set<number> | null = null;
 	/** The assembly the indices are of: another one of the same universe (a table version found again, a manifest the
 	 *  store let go and read again) lays the same rows at other indices. */
 	#layout: object | null = null;
@@ -255,6 +369,7 @@ export class AtlasState {
 			// The same rows laid out afresh: the selection is carried by their keys, not their old indices.
 			if (layout !== this.#layout && this.#selectedKeys === null && this.selectedIds.size > 0)
 				this.#selectedKeys = before.keysOf(this.selectedIds);
+			if (layout !== this.#layout) this.#pickedIds = null;
 			this.#layout = layout;
 			if (this.#selectedKeys !== null) {
 				const next = new Set<number>();
@@ -272,6 +387,7 @@ export class AtlasState {
 		this.#layout = layout;
 		this.#selectedKeys = null;
 		this.selectedIds = new Set();
+		this.picked = null;
 		this.#filter = null;
 		this.filteredIds = null;
 		this.hiddenByMode = new Map();

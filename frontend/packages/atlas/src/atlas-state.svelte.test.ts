@@ -58,6 +58,7 @@ function part(
 			: {}),
 	});
 	table.schema.metadata.set('count', String(n));
+	if (offsets) table.schema.metadata.set('each', '6');
 	return tableToIPC(table, 'stream');
 }
 
@@ -115,14 +116,14 @@ it('hides the same category and selects the same rows in two assemblies whose ch
 	const state = new AtlasState();
 	const first = assembled(['a', 'b']);
 	state.resetForSpace(first.keys, 'acme$letters/umap', first.assembly);
-	const labels = first.points.channels.collection!.labels;
+	const labels = first.points.channels!.collection!.labels;
 	state.toggleHidden('collection', hiddenLabelOf(labels.indexOf('Letters'), labels));
 	const picked = [1, 5].map((rowid) => first.points.rowid!.lastIndexOf(rowid));
 	state.setSelectedIndices(picked);
 
 	const second = assembled(['b', 'a']);
 	state.resetForSpace(second.keys, 'acme$letters/umap', second.assembly);
-	const again = second.points.channels.collection!.labels;
+	const again = second.points.channels!.collection!.labels;
 	expect(again).not.toEqual(labels);
 	expect(
 		[...hiddenCodesOf(state.hiddenIn('collection'), again)].map((code) => again[code]),

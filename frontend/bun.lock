@@ -57,6 +57,7 @@
         "@types/d3-force": "^3.0.10",
         "@types/d3-hierarchy": "^3.1.7",
         "@webgpu/types": "^0.1.74",
+        "@workbench/example-atlas": "workspace:*",
         "fast-check": "5.0.1",
         "svelte": "^5.60.2",
         "svelte-check": "^4.8.0",
@@ -64,16 +65,45 @@
         "vitest": "^5.1.2",
       },
     },
+    "examples/atlas": {
+      "name": "@workbench/example-atlas",
+      "version": "0.0.0",
+      "dependencies": {
+        "@lucide/svelte": "^1.91.0",
+        "@workbench/arrow": "workspace:*",
+        "@workbench/atlas": "workspace:*",
+        "apache-arrow": "^21.2.0",
+        "svelte": "^5.60.2",
+      },
+      "devDependencies": {
+        "@internationalized/date": "^3.12.4",
+        "@sveltejs/vite-plugin-svelte": "^7.3.3",
+        "@tailwindcss/vite": "^4.3.5",
+        "@webgpu/types": "^0.1.74",
+        "@workbench/config": "workspace:*",
+        "bits-ui": "^2.24.1",
+        "svelte-check": "^4.8.0",
+        "tailwindcss": "^4.3.5",
+        "vite": "^8.4.2",
+      },
+      "peerDependencies": {
+        "@ui-kit/core": "*",
+      },
+      "optionalPeers": [
+        "@ui-kit/core",
+      ],
+    },
     "packages/arrow": {
       "name": "@workbench/arrow",
       "version": "0.0.0",
-      "dependencies": {
-        "apache-arrow": "^21.2.0",
-      },
       "devDependencies": {
         "@workbench/config": "workspace:*",
+        "apache-arrow": "^21.2.0",
         "typescript": "^6.0.3",
         "vitest": "^5.1.2",
+      },
+      "peerDependencies": {
+        "apache-arrow": "^21.2.0",
       },
     },
     "packages/atlas": {
@@ -82,7 +112,6 @@
       "dependencies": {
         "@workbench/arrow": "workspace:*",
         "@workbench/gpu": "workspace:*",
-        "apache-arrow": "^21.2.0",
         "d3-scale-chromatic": "^3.1.1",
       },
       "devDependencies": {
@@ -90,6 +119,7 @@
         "@types/d3-scale-chromatic": "^3.1.0",
         "@webgpu/types": "^0.1.74",
         "@workbench/config": "workspace:*",
+        "apache-arrow": "^21.2.0",
         "svelte": "^5.60.2",
         "svelte-check": "^4.8.0",
         "typescript": "^6.0.3",
@@ -99,6 +129,7 @@
       "peerDependencies": {
         "@lucide/svelte": "^1.91.0",
         "@ui-kit/core": "*",
+        "apache-arrow": "^21.2.0",
         "svelte": "^5.60.2",
         "tailwindcss": "^4.3.5",
       },
@@ -557,6 +588,8 @@
     "@workbench/atlas": ["@workbench/atlas@workspace:packages/atlas"],
 
     "@workbench/config": ["@workbench/config@workspace:packages/config"],
+
+    "@workbench/example-atlas": ["@workbench/example-atlas@workspace:examples/atlas"],
 
     "@workbench/explorer-api": ["@workbench/explorer-api@workspace:packages/explorer-api"],
 

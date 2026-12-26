@@ -14,7 +14,7 @@ atlas.manifest().body                       # Arrow IPC: one row per chunk (id, 
 atlas.chunk(ChunkRef(id=…, fragment=0, start=0, end=32768)).body   # its points
 atlas.at(version).sample().body             # `version` from the manifest's metadata
 whole = atlas.distribution("minutes")       # counts over the table
-atlas.distribution("minutes", rowids=selected, like=whole)   # the selection, in the same steps
+atlas.distribution("minutes", rowids=selected, like=whole)   # the selection, in the same steps; of=1_200_000 where only some of it is sent
 ```
 
 - **Your app opens the table and decides who may read it.** The library holds no credential, authorizes nothing, keeps
@@ -25,7 +25,9 @@ atlas.distribution("minutes", rowids=selected, like=whole)   # the selection, in
   and `SpaceError` (a column that is not there or cannot be what it is named as, or two keys or two channels of one name),
   all `AtlasError`.
 - **A distribution is bounded and says so**: `read` of `rows`, `gone` (selected rows the table no longer holds) and `cut`,
-  each bound that left rows out (`rows`, `bytes`, `seconds`). A text counts by its first 200 characters, and 64 texts
+  each bound that left rows out (`rows`, `bytes`, `seconds`). At most `SELECTED_ROWS` (65,536) selected rows are read: send no
+  more, spread evenly over a larger selection, and say how many it holds as `of`. `whole` says that the column holds whole
+  numbers, `least` and `greatest` the ends of the values read. A text counts by its first 200 characters, and 64 texts
   are decoded at once. Of a table of more than 2,097,152 rows, a text column is read at that many, in places spread evenly over
   it, and `cut` says `rows`. `check=` is called
   between the steps of the read: raise in it to end one nobody waits for. A `Distribution` is a
@@ -68,4 +70,5 @@ A key or a channel may so be called anything, `rowid` and `x` included. Each dic
 in order), and the points' box as `min_x`, `min_y`, `max_x`, `max_y` where there is one.
 
 **A sample** is a chunk with two more columns, `fragment` and `offset` (`uint32`): the point lies in the chunk of that fragment
-whose range holds that offset. Its metadata's `rows` are the rows it was drawn from.
+whose range holds that offset. Its metadata's `rows` are the rows it was drawn from, and `each` how many of them a point stands
+for, which a page weighs its counts by.

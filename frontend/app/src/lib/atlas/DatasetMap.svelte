@@ -112,7 +112,8 @@
 		const at = { dataset: view.id, space };
 		return {
 			name: `${at.dataset}\u0000${at.space}`,
-			open: async (again) => {
+			// The manifest is one read of the page, which its other readers may be waiting on, so no map's going gives it up.
+			open: async (_signal, again) => {
 				const read = atlasManifest(at);
 				if (again) await read.refresh().catch(() => {});
 				return await read;

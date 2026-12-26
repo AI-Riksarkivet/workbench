@@ -1198,10 +1198,11 @@ kept answers and tags, the read summary, and its problems. A recording's chunks 
 
 **The browser half is a package, `@workbench/atlas`** (`frontend/packages/atlas`, #94): the map, its points put together
 from the manifest, the chunks and the sample, and what the reader did to it. It takes a point source, an Arrow manifest
-and chunks or points in memory, and gives back the selection and the point pressed; it fetches nothing but what the source
+and chunks or points in memory, and gives back the selection and the point pressed; beside the map it lists a selection
+(`Gallery`) and sets it beside all the points (`Statistics`, §8.10); it fetches nothing but what the source
 gives and names no service, no dataset and no Lance (its README lists the columns; `frontend/.oxlintrc.json` holds the
 boundary). It stands on `@workbench/arrow`, the page's store and the chunk reader (§7, §8.7), and `@workbench/gpu`, what
-every canvas shares. The workbench adds what is its own in `app/atlas/DatasetMap.svelte`: the doors, which projections
+every canvas shares. The workbench adds what is its own in `frontend/app/src/lib/atlas/DatasetMap.svelte`: the doors, which projections
 are built, the rows of a selection, items' names and pictures, and the panel's words. A plain table's atlas is the same
 map over points in memory.
 
@@ -1435,12 +1436,17 @@ copied; "a space past what the page reads whole draws its sample at once …").
 
 ### 8.10 A selection's numbers
 
-A page counts a selection's documents, clusters and channels from the chunks it holds, and names each selected item from
+A page counts a selection's documents, clusters and channels from the points it holds, and names each selected item from
 them too (its keys and its document's label), so neither asks the server anything. Two things it cannot count: a column
-no chunk carries (a duration, a year), and the whole of a space it drew only a sample of. `Atlas.distribution` answers
-both in one shape: a number's column in 32 equal steps of its range (whole numbers in steps of whole numbers), any other
+no chunk carries (a duration, a year), and rows it drew only a sample of. Of the second it says a share: a map past the
+points a page reads whole holds a sample over all of it and, in the view, chunks whole (§8.9), so a sample's point is
+weighed by the rows it stands for (`each`, the live rows over the sample's points, which the sample says of itself), and by
+nothing where its own chunk is held, whose rows count one each (`standsOf`, `@workbench/atlas`). A selection keeps the
+weights its points had when they were picked, so neither side's shares move with the view. On a table of 40,000 rows with
+known shares, one in twenty sampled, every share stays within 0.01 of the whole's truth and 0.02 of a selection's across
+the edge of a chunk held whole (`statistics.test.ts`). `Atlas.distribution` answers a column's spread: a number's column in 32 equal steps of its range (whole numbers in steps of whole numbers), any other
 by its 50 most frequent values, over the whole table or over the selected points' row ids, the selection counted in the
-steps or categories of the whole (`like`) so the two are drawn beside each other. What lies past those is counted
+steps or categories of the whole (`like`) so the two are drawn beside each other. It says whether the column holds whole numbers (`whole`) and the least and the greatest value met. What lies past those is counted
 (`others`), as are rows with no value (`missing`); `read` of `rows` says how much was read, `gone` how many selected rows
 the table does not hold, and `cut` each bound that left rows out: 65,536 selected points, 2,097,152 rows of a table's names (texts), 64 MiB of numbers or 16 MiB of
 distinct names, 5 s. A read is made in steps whose every beginning is spread over what was asked of, and the bounds and the
@@ -1474,17 +1480,25 @@ of 1,000 rows and 0.01 % of the table, have no most frequent ones, and the 50 an
 0.05 % each.
 
 The viewer's door is `/api/atlas/distribution?dataset&space&column&at`. `GET` answers the whole table's. `POST` answers the
-selected points' alone: its body is their `rowids` and `like`, the whole's answer the page has and draws them beside, so no whole
-is read for a selection, and one its time bound cut keeps the steps the page shows. It takes as many points as a page reads
-whole (`atlasWholePoints`, 1,048,576; past it 422), of which 65,536 evenly spaced are read and `cut` says so. That many ids are
-8 MiB of JSON as stable row ids of a table of 10,000,000, 17 MiB as row addresses and 21 MiB at their widest, under the
-service's 32 MiB, and parsed in under 0.25 s. A column is one the description shows of the map's items (a hit's fields, the
+selected points' alone: its body is their `rowids`, `of` and `like`, the whole's answer the page has and draws them beside, so no
+whole is read for a selection, and one its time bound cut keeps the steps the page shows. At most 65,536 ids are read of a
+selection, so no more are sent (past it 422): the page spreads them evenly over a larger one, `of` says how many it holds, and
+`cut` says `rows`. A selection of rows held whole and of a sample's points is two reads, each part's shares then weighed by the
+rows it stands for. A column is one the description shows of the map's items (a hit's fields, the
 space's axes, cluster and channels); any other is a 400 in the same words whether or not the table holds it. Both open the table
 as the person, at the version `at` names, where a row id of another version matches nothing and is counted `gone`; both read in
 the pod's scan slot (503 with Retry-After while it is taken) and end once nobody waits. The whole is kept and tagged by its
 table's version, unless its time bound cut it; a selection is kept nowhere. Read by the viewer over 10,000,000 rows,
 the host's load at 7: 360 ms for a 32-bit number, 1.0 s for a topic, 1.4 s for a title and 0.3 s for the first of the bodies; 3 ms
-once kept; and 1.3 s for a selection of 1,048,576 points, its JSON read included.
+once kept.
+
+The page shows them with the package's `Statistics`: the groups from the points held, and one number at a time through this door,
+the whole read once a column and version, the selection anew each time, a read given up when the selection changes. A busy
+slot is waited for as `Retry-After` says; `cut`, `missing` and `gone` are words under the chart, and how many are selected is said only where each point stands for
+itself. The numbers offered are those the description shows of an item that the map's own table holds (`numberColumns`), the
+viewer's own rule. A plain table asks nothing: the
+page holds the column its points are coloured by (`spreadHeld`), and not those they are placed by, whose values the answer
+scales to the map.
 
 Pinned by `packages/lance-atlas/tests/test_a_distribution_is_bounded_and_says_what_it_left_out.py` and
 `services/viewer/tests/test_a_column_is_counted_over_a_map_and_over_the_points_selected.py`.

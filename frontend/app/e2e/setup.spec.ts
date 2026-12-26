@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { answerBytes, tablesOf } from './arrow-answer';
+import { lassoBetween } from './atlas-map';
 import { drawnPixels, drawnPixelsClearOf } from './canvas-pixels';
 import { expect, test, callsOf, person, signIn, watchCsp } from './session';
 import { graphDrawn } from './graph-drawn';
@@ -164,6 +165,44 @@ test('a tree nests the rows by their path, and choosing a node lists the rows at
 			`node=${encodeURIComponent(JSON.stringify({ path: ['Sverige', 'Gotland', 'Visby'] }))}&nodeof=tree`,
 		),
 	);
+});
+
+test('a set-up atlas says of a selection how the column it is coloured by is spread, reading nothing more, and offers no statistics where nothing colours it', async ({
+	page,
+	context,
+}) => {
+	const who = person('Dorothy');
+	await signIn(context, who);
+	// One row of the four, by a category.
+	await page.goto(`${DATASET}?panel=atlas&av=embedding&ac=site&max=atlas`);
+	const legend = page.getByRole('region', { name: 'Legend' });
+	await legend.getByRole('button', { name: /^Select.*Uppsala/ }).click();
+	const selection = page.getByRole('region', { name: 'Selection', exact: true });
+	await selection.getByRole('radio', { name: 'Statistics' }).click();
+	await expect(
+		selection.getByRole('region', { name: 'site' }).getByRole('listitem').first(),
+	).toHaveText(/^Uppsala.*1 selected \(100 %\), 25 % of all points$/);
+
+	// All four, by a number whose values are 1 to 4.
+	await page.goto(`${DATASET}?panel=atlas&av=embedding&ac=n`);
+	await lassoBetween(page, 0.02, 0.98, 0.98);
+	const button = toolbar(page, 'Atlas').getByRole('button', { name: 'Statistics' });
+	await button.click();
+	const pane = page.getByRole('region', { name: 'Statistics', exact: true });
+	await expect(pane.getByRole('radiogroup')).toHaveCount(0);
+	await expect(
+		pane.getByRole('region', { name: 'n' }).getByRole('table').getByRole('row').nth(1),
+	).toHaveText(/^1\s*1 selected \(25 %\)\s*1 \(25 %\)$/);
+	// Of one row, at one end of the map, the card says the value itself.
+	await lassoBetween(page, 0.02, 0.3, 0.98);
+	await expect(toolbar(page, 'Atlas')).toContainText('1 selected');
+	await expect(pane.getByRole('region', { name: 'n' }).locator('header')).toHaveText(/^n\s*[1-4]$/);
+	expect((await callsOf(page, who)).filter((c) => c.path.includes('distribution'))).toEqual([]);
+
+	await page.goto(`${DATASET}?panel=atlas&av=embedding`);
+	await lassoBetween(page, 0.02, 0.98, 0.98);
+	await expect(toolbar(page, 'Atlas')).toContainText('4 selected');
+	await expect(button).toHaveCount(0);
 });
 
 test('a view keeps the set-ups and opens with the dataset, a link draws them in a browser that never saved them, and a missing column, a missing table or a stamped dataset is reported', async ({

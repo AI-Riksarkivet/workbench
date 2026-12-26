@@ -94,9 +94,10 @@ test('the list carries the same facts and is read, folded and opened with the ke
 
 	await expect(mode).toHaveAttribute('aria-pressed', 'true');
 	const rows = list(page).getByRole('row');
-	// Its heading, and each table's heading and its fields: four of each of the letters' two, 12 of their graph's four.
-	await expect(rows).toHaveCount(27);
-	await expect(rows.nth(1)).toContainText(/chunks\s*Items, Atlas points\s*4 rows · v3 · 4 fields/);
+	// Its heading, and each table's heading and its fields: five of the letters' chunks, four of their
+	// documents, 12 of their graph's four.
+	await expect(rows).toHaveCount(28);
+	await expect(rows.nth(1)).toContainText(/chunks\s*Items, Atlas points\s*4 rows · v3 · 5 fields/);
 	await expect(rows.nth(2).getByRole('cell')).toHaveText([
 		'string',
 		'Key, Names its document',
@@ -182,7 +183,7 @@ test('the tables nothing connects are listed under the diagram, those past the b
 
 	await expect(panel(page).getByRole('article')).toHaveCount(6);
 	const rest = panel(page).getByRole('region', { name: 'Not connected' });
-	await expect(rest.getByRole('listitem')).toHaveText(/ledger\s*4 rows · 16 fields/);
+	await expect(rest.getByRole('listitem')).toHaveText(/ledger\s*4 rows · 17 fields/);
 	await expect(panel(page).getByRole('region', { name: /2 more tables/ })).toContainText(
 		'old_a, old_b',
 	);
@@ -192,8 +193,8 @@ test('the tables nothing connects are listed under the diagram, those past the b
 
 	const fields = card(page, 'chunks').getByRole('list', { name: 'Fields of chunks' });
 	await expect(fields.getByRole('listitem')).toHaveCount(12);
-	await card(page, 'chunks').getByRole('button', { name: '4 more' }).click();
-	await expect(fields.getByRole('listitem')).toHaveCount(16);
+	await card(page, 'chunks').getByRole('button', { name: '5 more' }).click();
+	await expect(fields.getByRole('listitem')).toHaveCount(17);
 });
 
 test('that nothing describes a dataset is said while its schema is read, once it could not be, and beside an open row in a small window', async ({

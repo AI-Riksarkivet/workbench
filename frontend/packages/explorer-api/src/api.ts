@@ -247,6 +247,7 @@ export async function getDocChunks(
 	const chunks = chunksOf(manifest.rows);
 	const { entries, release } = await readAllChunks(
 		'doc-rows-chunk',
+		url,
 		chunks,
 		async (ref, signal) => {
 			const where = new URLSearchParams({

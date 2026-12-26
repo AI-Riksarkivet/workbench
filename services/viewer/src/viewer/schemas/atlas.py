@@ -6,7 +6,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, Field
 
-from lance_atlas import Distribution
+from lance_atlas import SELECTED_ROWS, Distribution
 
 
 class AtlasStatusResponse(BaseModel):
@@ -35,9 +35,11 @@ class ChunkRowIds(BaseModel):
 
 
 class SelectedPoints(BaseModel):
-    """The selected points, by the ``rowid`` each was sent with, and the whole's distribution they are counted like."""
+    """The selected points, by the ``rowid`` each was sent with, and the whole's distribution they are counted like. Of a
+    selection past what is read of one, that many of them, evenly spaced, and ``of`` how many there are."""
 
-    rowids: list[Annotated[int, Field(ge=0, lt=2**64)]]
+    rowids: list[Annotated[int, Field(ge=0, lt=2**64)]] = Field(max_length=SELECTED_ROWS)
+    of: int | None = Field(default=None, ge=0)
     like: Distribution
 
 
