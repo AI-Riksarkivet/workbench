@@ -6,4 +6,4 @@ description: >-
   PostgreSQL (`deploy/fixtures/postgres`). A platform's OpenFGA replaces it.
 type: application
 version: 0.1.0
-appVersion: "v1.18.3"
+appVersion: "v1.23.1"

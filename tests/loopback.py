@@ -7,8 +7,8 @@ already listening (:func:`listening`), held from its bind to the end of the bloc
 the test needs it: in this process under uvicorn (:func:`served`), or inherited by a uvicorn process of its own
 (``--fd=<n>`` with the descriptor in ``pass_fds``; uvicorn serves on the socket it is handed).
 
-A binary that takes only a port number (PostgreSQL, OpenFGA, OpenBao, RustFS; given port 0, OpenFGA 1.18.3 and OpenBao
-2.2.0 name neither the port they bound, measured 2026-12-20) is started on :func:`free_port`'s port and counted as
+A binary that takes only a port number (PostgreSQL, OpenFGA, OpenBao, RustFS; given port 0, OpenBao 2.2.0 does
+not name the port it bound, nor OpenFGA 1.23.1 its HTTP one, measured 2026-12-26) is started on :func:`free_port`'s port and counted as
 started only once it is known to be the listener: :func:`listens` finds that very process listening on it (PostgreSQL,
 OpenFGA), or it answers as itself (OpenBao to its own root token, RustFS to its own root keys), so an answer from another
 worker's server that took the port first is never mistaken for its own; a process that found the port taken ends, and

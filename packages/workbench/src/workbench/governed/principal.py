@@ -28,7 +28,7 @@ SERVICE_ACCOUNT_IDP: Final = "kubernetes"
 CLIENT_IDP_SUFFIX: Final = "-client"
 #: The idp-id grammar: it holds no `~`, so the first `~` ends it.
 _IDP_ID: Final = re.compile(r"[a-z0-9-]+")
-#: OpenFGA's ceiling on a tuple's `user` (`TupleKey.user`, `max_bytes: 512` in openfga.proto, v1.18.3). A principal
+#: OpenFGA's ceiling on a tuple's `user` (`TupleKey.user`, `max_bytes: 512` in openfga.proto, v1.23.1). A principal
 #: whose `user` would not fit is refused when it forms, so it is never authenticated and then refused at its first check.
 FGA_USER_MAX_BYTES: Final = 512
 

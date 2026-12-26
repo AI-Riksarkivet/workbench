@@ -61,7 +61,7 @@ _RETRY_BACKOFF_SECONDS: Final = 0.2
 _RETRY_MAX_BACKOFF_SECONDS: Final = 2.0
 #: One logical call's retries may not pin a request for longer than this.
 _RETRY_BUDGET_SECONDS: Final = 15.0
-#: OpenFGA v1.18.3 serves at most 100 models, stores or tuples per page.
+#: OpenFGA v1.23.1 serves at most 100 models, stores or tuples per page.
 _PAGE_SIZE: Final = 100
 #: The most tuples one OpenFGA write may carry (`maxTuplesPerWrite`, 100 by default); the server refuses a larger one.
 MAX_TUPLES_PER_WRITE: Final = 100
@@ -132,7 +132,7 @@ _NAMED_MAPS: Final = frozenset({"conditions", "parameters", "relations"})
 def _without_defaults(value: Any, *, named: bool = False) -> Any:
     """Drop the empty values OpenFGA fills into a model it stores, keeping an empty message.
 
-    The store does not hand back the body it was given: OpenFGA v1.18.3 fills `module: ""`, `source_info: null`,
+    The store does not hand back the body it was given: OpenFGA v1.23.1 fills `module: ""`, `source_info: null`,
     `directly_related_user_types: []` and the like, so a body is compared with those removed.
     """
     if isinstance(value, dict):

@@ -1,6 +1,6 @@
 # The OpenFGA server: the version the workbench's offline suite evaluates its model on (`.dagger/main.go`'s
 # `OpenfgaImage`).
-image: openfga/openfga:v1.18.3
+image: openfga/openfga:v1.23.1
 port: 8080
 replicas: 1
 resources:
@@ -29,7 +29,7 @@ secretStore:
   credentials: clients/workbench/database/static-creds/openfga
   pollSeconds: 30
 # The issuer mirror (`templates/mirror.yaml`, `scripts/issuer_mirror.py` in the workbench's media image): the k3s API
-# server answers its discovery document and key set only to a bearer (401 to anyone else), and OpenFGA v1.18.3 fetches
+# server answers its discovery document and key set only to a bearer (401 to anyone else), and OpenFGA v1.23.1 fetches
 # both with no credential and will not start without them. The mirror fetches them with its own pod's token for the API
 # server's audience and the cluster's CA, and serves them unauthenticated. A platform's cluster whose issuer serves
 # discovery to anyone needs none: its OpenFGA names that issuer.

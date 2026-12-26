@@ -51,8 +51,8 @@ IN_MEMORY: Final = (
 
 
 class OpenFgaServer:
-    """One OpenFGA process. OpenFGA takes only port numbers (given port 0 it names neither port it bound, measured on
-    1.18.3), so it is started on two free ones and counted as started once that very process listens on both
+    """One OpenFGA process. OpenFGA takes only port numbers (given port 0 it names its gRPC port and not its HTTP one,
+    measured on 1.23.1), so it is started on two free ones and counted as started once that very process listens on both
     (`tests.loopback`): a server that found a port taken by another process ends, and is started again on two others, at
     most three times."""
 

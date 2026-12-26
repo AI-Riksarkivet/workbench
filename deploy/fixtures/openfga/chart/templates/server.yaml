@@ -1,7 +1,7 @@
 {{- $selector := include "openfga.labels" . | fromYaml }}
 {{- $store := .Values.secretStore }}
 {{- if not $store.address }}{{ fail "secretStore.address: the secret store that rotates the server's database password" }}{{ end }}
-{{- /* Each pod migrates the schema in its init container, and OpenFGA v1.18.3's migrate takes no lock (goose's package
+{{- /* Each pod migrates the schema in its init container, and OpenFGA v1.23.1's migrate takes no lock (goose's package
 API, `goose.Up` on a plain connection: pkg/storage/migrate/migrate.go), so two pods starting together would migrate at
 once. One replica, rolled one pod at a time (a surge of one), migrates once per rollout. */ -}}
 {{- if ne (int .Values.replicas) 1 }}{{ fail "replicas: 1, since each pod migrates the schema at its start and OpenFGA's migrate takes no lock" }}{{ end }}

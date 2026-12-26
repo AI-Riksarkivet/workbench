@@ -34,7 +34,7 @@ const (
 	PlaywrightImage = "mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe"
 	// The OpenFGA server the offline suite asserts authorization outcomes against (tests/openfga.py), and its CLI for the
 	// model's own tests. `make openfga` exports the server binary from the same image for a developer box.
-	OpenfgaImage = "openfga/openfga:v1.18.3"
+	OpenfgaImage = "openfga/openfga:v1.23.1"
 	FgaCliImage  = "openfga/cli:v0.6.4"
 	// The PostgreSQL the annotator's state runs on in the offline suite (tests/postgres.py) and the local stack: its
 	// server tree, assembled in the image by scripts/postgres-server.sh. `make postgres` exports the same tree for a

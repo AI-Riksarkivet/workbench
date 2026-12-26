@@ -3,7 +3,7 @@
 # pod's native sidecar; `tests/deploy/test_the_workbench_logs_in_to_its_database_only_on_logins_the_store_issues.py`
 # runs it against the pinned store and PostgreSQL).
 #
-# OpenFGA v1.18.3 connects as one user fixed at its start, and reads its password from the PostgreSQL password file
+# OpenFGA v1.23.1 connects as one user fixed at its start, and reads its password from the PostgreSQL password file
 # that `PGPASSFILE` names at every new connection (pkg/storage/postgres/postgres.go, `createBeforeConnect`; a file
 # readable by group or others is ignored, so it is written 0600). MEASURED 2026-12-03: after the role's password
 # changed and the file was rewritten, the running server's new connections logged in, with no restart; with the file
