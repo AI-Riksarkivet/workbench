@@ -107,7 +107,7 @@
 	} from './event-words.ts';
 	import { taskTileUrl } from './task-media.ts';
 	import { reauth } from '#lib/reauth.svelte.ts';
-	import { personName } from './people.ts';
+	import { personName } from '#lib/identity/people.ts';
 	import JudgeQuestion from './JudgeQuestion.svelte';
 	import SamplingReason from './SamplingReason.svelte';
 	import { diverse, samplingLine, unaskedLine } from './sampling.ts';

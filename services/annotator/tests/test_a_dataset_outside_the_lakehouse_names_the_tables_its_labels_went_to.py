@@ -1,5 +1,6 @@
 """The annotator names the tables the labels of a dataset's items were published to, to a reader of both the dataset and
-the project: what the viewer asks where no lineage could say (`viewer.services.published_labels`).
+the project, with the names of who worked on them: what the viewer asks where no lineage could say
+(`viewer.services.published_labels`).
 
 Driven over HTTP on the real state store, the dataset in a source outside the lakehouse.
 """
@@ -38,6 +39,8 @@ class _Views:
 
 
 async def _seed(store: AnnotatorStore) -> None:
+    """Each project's item was held and released by one person, then annotated and reviewed by two others, each of whom has
+    a kept name but ``new``'s reviewer, who never signed in."""
     for project_id, dataset, published in (
         ("old", DATASET, 0),
         ("new", DATASET, 1),
@@ -52,13 +55,27 @@ async def _seed(store: AnnotatorStore) -> None:
                 table_id=table, namespace="annotations$acme", version=1, publish_id="0" * 32, published_at=NOW + timedelta(days=published), published_by="gina"
             )
         await store.create_project(AnnotationProject(project_id=project_id, tenant="acme", slug=project_id, published=record))
+        annotator, reviewer = f"dex~{project_id}-annotator", f"dex~{project_id}-reviewer"
+        released = f"dex~{project_id}-released"
+        await store.remember_person(released, f"Hal of {project_id}")
+        await store.remember_person(annotator, f"Ann of {project_id}")
+        if project_id != "new":
+            await store.remember_person(reviewer, f"Rev of {project_id}")
         source = ItemSource(kind="chunks", keys=["doc0"], where=dataset)
-        await store.send_tasks(
-            project_id, [Task(task_id=f"t-{project_id}", project_id=project_id, state=TaskState.ACCEPTED, source=source, media=MediaRef(kind="image"))]
+        task = Task(
+            task_id=f"t-{project_id}",
+            project_id=project_id,
+            state=TaskState.ACCEPTED,
+            source=source,
+            media=MediaRef(kind="image"),
+            holders=[released, annotator],
+            submitted_by=annotator,
+            reviewed_by=reviewer,
         )
+        await store.send_tasks(project_id, [task])
 
 
-def test_the_tables_of_the_projects_a_reader_may_view_are_named_the_latest_published_first(state_app: Callable[..., FastAPI], tmp_path: Path) -> None:
+def test_a_reader_is_told_the_tables_of_the_projects_they_may_view_and_who_worked_on_those_alone(state_app: Callable[..., FastAPI], tmp_path: Path) -> None:
     write_table(tmp_path, ["acme", "demo", "chunks"], pa.table({"doc_id": ["doc0"]}), descriptor={"identity": {"key_fields": ["doc_id"]}})
     settings = AnnotatorSettings.model_validate(
         {
@@ -88,6 +105,11 @@ def test_the_tables_of_the_projects_a_reader_may_view_are_named_the_latest_publi
             who["subject"] = subject
             answers[subject] = client.get("/published", params={"dataset": DATASET})
 
-    assert answers["gina"].json() == {"tables": ["lake~annotations$acme$new_0", "lake~annotations$acme$old_0"], "more": False}
-    assert answers["ida"].json() == {"tables": ["lake~annotations$acme$old_0"], "more": False}
+    old = {"dex~old-released": "Hal of old", "dex~old-annotator": "Ann of old", "dex~old-reviewer": "Rev of old"}
+    assert answers["gina"].json() == {
+        "tables": ["lake~annotations$acme$new_0", "lake~annotations$acme$old_0"],
+        "more": False,
+        "people": {"dex~new-released": "Hal of new", "dex~new-annotator": "Ann of new", **old},
+    }
+    assert answers["ida"].json() == {"tables": ["lake~annotations$acme$old_0"], "more": False, "people": old}
     assert (answers["hal"].status_code, answers["hal"].json()["detail"]) == (403, "hal may not read source 'scans'")

@@ -26,7 +26,7 @@
 	import type { Judgement, TaskDetail } from '#lib/api/projects.types.ts';
 	import JudgeQuestion from '#lib/projects/JudgeQuestion.svelte';
 	import JudgeVerdict from '#lib/projects/JudgeVerdict.svelte';
-	import PersonName from '#lib/projects/PersonName.svelte';
+	import PersonName from '#lib/identity/PersonName.svelte';
 	import SendBackDialog from '#lib/projects/SendBackDialog.svelte';
 	import { SETTLES_PROPOSALS, submittable, unsettledProposals } from './classes.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';

@@ -317,7 +317,7 @@ export type ProjectList = v.InferOutput<typeof ProjectListSchema>;
 
 /** Each principal an answer names → the name they last wrote under in the annotator, where one is kept: shown in
  *  place of the principal, the principal its tooltip (`PersonName.svelte`). */
-const PeopleSchema = v.optional(v.record(v.string(), v.string()), {});
+export const PeopleSchema = v.optional(v.record(v.string(), v.string()), {});
 
 /** Whether this deployment can export a project's labels (ADR 0039), and the locations it was granted: the publish
  *  screen offers a target only under one of them, and offers none with no store. */

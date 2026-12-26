@@ -8,7 +8,7 @@
  * manager's table and its quick view read too. The door still decides.
  */
 import { standsBehind } from '#lib/projects/auto-accept.ts';
-import { personName as nameIn } from '#lib/projects/people.ts';
+import { personName as nameIn } from '#lib/identity/people.ts';
 import { sentence, VERDICTS } from '#lib/projects/presentation.ts';
 import type { TaskDetail } from '#lib/api/projects.types.ts';
 
@@ -46,7 +46,7 @@ export function panelState(
 	me: string | null,
 	{ browsing = false }: { browsing?: boolean } = {},
 ): PanelState {
-	// People by the name they last wrote under, where the annotator keeps one (`#lib/projects/people.ts`).
+	// People by the name they last wrote under, where the annotator keeps one (`#lib/identity/people.ts`).
 	const personName = (principal: string | null | undefined): string =>
 		nameIn(principal, task.people);
 	const notes = task.review_notes.filter((n) => n.message);

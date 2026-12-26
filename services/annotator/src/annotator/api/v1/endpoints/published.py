@@ -2,9 +2,12 @@
 
 A lakehouse's lineage names the tables a publish wrote from a dataset's, and the viewer asks it. Items of any other source
 are in no lineage, and neither is one of the lakehouse's that was sent with no version of its table
-(`annotator.projects.publish.publish_inputs`). So the app asks here for every dataset. This names the tables alone, to a
-reader of the dataset and of the project: whether they may read the labels in one is the lakehouse's to say, when the
-viewer opens it as them (`viewer.services.published_labels`).
+(`annotator.projects.publish.publish_inputs`). So the app asks here for every dataset. This names the tables to a reader
+of the dataset and of the project: whether they may read the labels in one is the lakehouse's to say, when the viewer
+opens it as them (`viewer.services.published_labels`).
+
+A label says who accepted it by their principal, so the kept names of the people who worked on those projects' items are
+answered beside the tables (`annotator.people`): the reader may view each project, whose pages show them the same names.
 """
 
 from __future__ import annotations
@@ -35,6 +38,8 @@ class PublishedTables(BaseModel):
     tables: list[str]
     #: Whether more were published than are answered.
     more: bool = False
+    #: The kept names of who held, submitted or reviewed the items of the projects these tables are from, by principal.
+    people: dict[str, str] = {}
 
 
 @router.get("")
@@ -56,5 +61,10 @@ async def published_from(
     if authz is not None:
         held = await authz.list_objects(user=subject, relation="can_view", object_type="project")
         seen = [obj.removeprefix("project:") for obj in held]
-    tables = await store.published_from(handle.id, default=state.settings.default_dataset, among=seen, limit=MAX_TABLES + 1)
-    return PublishedTables(tables=[f"{lakehouse.name}{SOURCE_SEPARATOR}{table}" for table in tables[:MAX_TABLES]], more=len(tables) > MAX_TABLES)
+    found = await store.published_from(handle.id, default=state.settings.default_dataset, among=seen, limit=MAX_TABLES + 1)
+    named = found[:MAX_TABLES]
+    return PublishedTables(
+        tables=[f"{lakehouse.name}{SOURCE_SEPARATOR}{table}" for _, table in named],
+        more=len(found) > MAX_TABLES,
+        people=await store.names_of_workers([project_id for project_id, _ in named]),
+    )

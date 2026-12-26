@@ -13,7 +13,7 @@
 	import { indexRows, rowFor, rowKeysFor } from './corpus-rows.ts';
 	import AutoMark from './AutoMark.svelte';
 	import { itemName } from '#lib/item-name.ts';
-	import PersonName from './PersonName.svelte';
+	import PersonName from '#lib/identity/PersonName.svelte';
 	import ItemThumb from './ItemThumb.svelte';
 	import StateWord from './StateWord.svelte';
 	import type { People, TaskDetail } from '#lib/api/projects.types.ts';

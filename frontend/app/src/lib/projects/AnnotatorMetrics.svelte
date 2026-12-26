@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Who is doing the work, and how it is landing: each person's part over every item of the project, counted by the
 	// annotator (`include=contributors`), never from the one page the browser holds.
-	import PersonName from './PersonName.svelte';
+	import PersonName from '#lib/identity/PersonName.svelte';
 	import { acceptRate } from './accept-rate.ts';
 	import type { Contributor, People } from '#lib/api/projects.types.ts';
 

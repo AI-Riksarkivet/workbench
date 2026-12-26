@@ -18,7 +18,7 @@
 		type DrawnLabels,
 		type ListedLabel,
 	} from '#lib/explore/drawn-labels.ts';
-	import { shortPrincipal } from '#lib/identity/subject.ts';
+	import PersonName from '#lib/identity/PersonName.svelte';
 	import MarkedText from '#lib/labels/MarkedText.svelte';
 	import { UNCLASSED } from '#lib/labels/strip-lanes.ts';
 
@@ -77,7 +77,7 @@
 		{#if accepted.byModel}
 			Accepted from a model, with no person’s review{accepted.at ? `, ${accepted.at}` : ''}
 		{:else if accepted.by}
-			Accepted by <span title={accepted.by}>{shortPrincipal(accepted.by)}</span>{accepted.at
+			Accepted by <PersonName principal={accepted.by} people={drawn.people} />{accepted.at
 				? `, ${accepted.at}`
 				: ''}
 		{:else}

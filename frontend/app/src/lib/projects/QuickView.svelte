@@ -22,7 +22,7 @@
 	import StateWord from './StateWord.svelte';
 	import { neighbours } from './quick-view.ts';
 	import { taskTileUrl } from './task-media.ts';
-	import PersonName from './PersonName.svelte';
+	import PersonName from '#lib/identity/PersonName.svelte';
 	import SamplingReason from './SamplingReason.svelte';
 	import type { People, SamplingStrategy, TaskDetail } from '#lib/api/projects.types.ts';
 

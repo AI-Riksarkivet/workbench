@@ -511,8 +511,9 @@ Two language-pure planes, as in rask; never blur them.
     asked of in every request (`DatasetRegistry.table`). A lakehouse's lineage names the tables written from the dataset's
     (`/management/v1/table/{id}/downstream`), but none for an item sent with no version of its table, nor for any other
     source's, so the app asks the annotator too, for every dataset (`GET /published`, those of projects the caller may
-    view), and names those to the viewer; one publish is listed once, by its id. A table is labels only by its own schema
-    metadata, and one the person may not read is left out with no word, an incomplete lineage answer too (logged alone),
+    view, with the names of who worked on them), and names those to the viewer; one publish is listed once, by its id.
+    A table is labels only by its own schema metadata, and one the person may not read is left out with no word, an
+    incomplete lineage answer too (logged alone),
     since saying so would tell of it. One of a format this release does not read, or that lacks a column its format has, is
     named with why and not drawn. No index is written by a publish; one on `item_keys` answers one item's labels where it
     is, and none answers a whole document's, which a recording or a film asks for (`docs/PERFORMANCE.md` § An item's

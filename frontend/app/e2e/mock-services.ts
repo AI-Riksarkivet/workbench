@@ -3425,10 +3425,10 @@ Bun.serve({
 				projects_truncated: false,
 			});
 		}
-		// Which tables labels of a dataset were published to: here the lineage names them all.
+		// Which tables labels of a dataset were published to, and who worked on them: here the lineage names every table.
 		if (url.pathname === '/published' && req.method === 'GET') {
 			ok(200);
-			return json({ tables: [], more: false });
+			return json({ tables: [], more: false, people: { 'dex~carol': 'Carol Lind' } });
 		}
 		// A write tells the live streams of the person's world what it changed (`announcing`).
 		return req.method === 'GET' ? serve() : announcing(who.sub, serve);

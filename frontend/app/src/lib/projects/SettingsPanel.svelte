@@ -17,7 +17,7 @@
 	import { updateProjectSettings, type ProjectSettings } from '#lib/api/projects.api.ts';
 	import { percent } from './auto-accept.ts';
 	import { edited } from './edits.ts';
-	import { personName } from './people.ts';
+	import { personName } from '#lib/identity/people.ts';
 	import { sentence } from './presentation.ts';
 	import { STRATEGY_LABELS } from './sampling.ts';
 	import type { People, Project, SamplingStrategy } from '#lib/api/projects.types.ts';

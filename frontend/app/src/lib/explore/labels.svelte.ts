@@ -196,6 +196,7 @@ export function labelsShown(
 					{
 						name: nameBeside(publish, drawable.find((_, j) => j !== i)?.publish ?? null),
 						outlined: i > 0,
+						people: labels.listing(item?.dataset ?? '')?.people ?? {},
 					},
 					(met) => labels.coloursOf(publish, met),
 				),

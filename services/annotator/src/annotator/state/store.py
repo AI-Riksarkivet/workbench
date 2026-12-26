@@ -1431,6 +1431,23 @@ class AnnotatorStore:
             rows = await (await conn.execute("SELECT principal, name FROM people WHERE principal = ANY(%s)", (wanted,))).fetchall()
         return {str(p): str(n) for p, n in rows}
 
+    async def names_of_workers(self, project_ids: Collection[str]) -> dict[str, str]:
+        """The kept name of each person who held, submitted or reviewed an item of ``project_ids``: a shape names who
+        saved it, which may be someone who released the item and never submitted it."""
+        if not project_ids:
+            return {}
+        wanted = sorted(project_ids)
+        async with self._transaction() as conn:
+            rows = await (
+                await conn.execute(
+                    "SELECT principal, name FROM people WHERE principal IN (SELECT submitted_by FROM tasks WHERE project_id = ANY(%s) "
+                    "UNION SELECT reviewed_by FROM tasks WHERE project_id = ANY(%s) "
+                    "UNION SELECT jsonb_array_elements_text(holders) FROM tasks WHERE project_id = ANY(%s))",
+                    (wanted, wanted, wanted),
+                )
+            ).fetchall()
+        return {str(p): str(n) for p, n in rows}
+
     async def newest_of_tenant(self, tenant: str, project_ids: Iterable[str], *, limit: int) -> list[str]:
         """Of ``project_ids``, those of ``tenant``, newest first, at most ``limit``: a bounded read of one indexed column
         (`projects_of_tenant`), no document and no count."""
@@ -1761,21 +1778,21 @@ class AnnotatorStore:
             ).fetchall()
             return [str(row[0]) for row in rows]
 
-    async def published_from(self, dataset: str, *, default: str | None, among: Collection[str] | None, limit: int) -> list[str]:
-        """The tables that projects holding items of ``dataset`` published to, the latest published first, at most
+    async def published_from(self, dataset: str, *, default: str | None, among: Collection[str] | None, limit: int) -> list[tuple[str, str]]:
+        """The projects holding items of ``dataset`` that published, each with its table, the latest published first, at most
         ``limit``: of the projects ``among`` names, or of every one with ``None``. An item sent naming no dataset is one of
         the deployment's ``default`` dataset, as a send reads it."""
         async with self._transaction() as conn:
             rows = await (
                 await conn.execute(
-                    "SELECT document #>> '{published,table_id}' FROM projects p WHERE document #>> '{published,table_id}' IS NOT NULL "
+                    "SELECT project_id, document #>> '{published,table_id}' FROM projects p WHERE document #>> '{published,table_id}' IS NOT NULL "
                     "AND (%s::text[] IS NULL OR project_id = ANY(%s::text[])) "
                     "AND EXISTS (SELECT 1 FROM tasks t WHERE t.project_id = p.project_id AND (t.dataset = %s OR (%s::boolean AND t.dataset IS NULL))) "
                     "ORDER BY (document #>> '{published,published_at}')::timestamptz DESC, project_id LIMIT %s",
                     (among if among is None else sorted(among), among if among is None else sorted(among), dataset, dataset == default, limit),
                 )
             ).fetchall()
-            return [str(row[0]) for row in rows]
+            return [(str(project_id), str(table)) for project_id, table in rows]
 
     async def keep_proposal(self, proposal: Proposal) -> None:
         """Keep what sampling proposed, drop the project's proposals more than a day old, and of this person's on the

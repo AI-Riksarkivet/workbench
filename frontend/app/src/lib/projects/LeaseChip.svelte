@@ -6,7 +6,7 @@
 
 	import { wallClock } from './clock.svelte.ts';
 	import { leaseView, formatLease } from './lease.ts';
-	import { personName } from './people.ts';
+	import { personName } from '#lib/identity/people.ts';
 	import type { People, TaskDetail } from '#lib/api/projects.types.ts';
 
 	let {

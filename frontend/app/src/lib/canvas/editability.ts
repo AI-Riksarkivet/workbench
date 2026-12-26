@@ -7,7 +7,7 @@
  * `can_review` (a fix before `fix_and_accept`). Everyone else reads.
  */
 import { standsBehind } from '#lib/projects/auto-accept.ts';
-import { personName } from '#lib/projects/people.ts';
+import { personName } from '#lib/identity/people.ts';
 import type { People } from '#lib/api/projects.types.ts';
 
 export interface EditableTask {

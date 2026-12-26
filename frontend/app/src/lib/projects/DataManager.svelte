@@ -89,8 +89,8 @@
 	import SendBackDialog from './SendBackDialog.svelte';
 	import { afterVerdict } from './quick-view.ts';
 	import LeaseChip from './LeaseChip.svelte';
-	import PersonName from './PersonName.svelte';
-	import { personName } from './people.ts';
+	import PersonName from '#lib/identity/PersonName.svelte';
+	import { personName } from '#lib/identity/people.ts';
 	import { itemNameParts } from '#lib/item-name.ts';
 	import {
 		ANNOTATOR_HINT,

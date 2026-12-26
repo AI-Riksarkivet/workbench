@@ -103,7 +103,8 @@ test('labels published from a picture are drawn where they were made, say what t
 	await expect(card(page)).toContainText('flag red');
 	// Its class stands under another, and has a colour of its own.
 	await expect(card(page).getByTestId('label-path')).toHaveText('In vessel');
-	await expect(card(page)).toContainText(/Accepted by carol, .*2026/);
+	await expect(card(page)).toContainText(/Accepted by Carol Lind, .*2026/);
+	await expect(card(page).getByText('Carol Lind')).toHaveAttribute('title', 'dex~carol');
 	await expect(card(page)).toContainText(/Harbour pages, published .*2026/);
 	// It is still seen under the pointer, the card clear of it, in its class's colour, which the card shows too.
 	const [left, top] = await onPage(page, 20, 20);
@@ -142,7 +143,9 @@ test('labels published from a picture are drawn where they were made, say what t
 	await ship.focus();
 	await page.keyboard.press('Enter');
 	await expect(ship).toHaveAttribute('aria-expanded', 'true');
-	await expect(foot(page).getByTestId('label-facts')).toContainText(/flag red\s*Accepted by carol/);
+	await expect(foot(page).getByTestId('label-facts')).toContainText(
+		/flag red\s*Accepted by Carol Lind/,
+	);
 	// The words of the line, and the span marked in them.
 	await foot(page).getByRole('button', { name: /^line/ }).click();
 	await expect(foot(page).getByTestId('span-stretch')).toHaveText('ships');

@@ -8,8 +8,8 @@
 	import { Card } from '@ui-kit/core/card';
 
 	import { adjudicate, clearAdjudication, pageTasks } from '#lib/api/projects.api.ts';
-	import PersonName from './PersonName.svelte';
-	import { personName } from './people.ts';
+	import PersonName from '#lib/identity/PersonName.svelte';
+	import { personName } from '#lib/identity/people.ts';
 	import StateWord from './StateWord.svelte';
 	import type { Adjudication, People, TaskDetail } from '#lib/api/projects.types.ts';
 

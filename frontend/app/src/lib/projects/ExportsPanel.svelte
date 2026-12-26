@@ -19,7 +19,7 @@
 		removeExportTarget,
 		resumeExport,
 	} from '#lib/api/projects.api.ts';
-	import PersonName from './PersonName.svelte';
+	import PersonName from '#lib/identity/PersonName.svelte';
 	import type {
 		ExportKind,
 		ExportReach,

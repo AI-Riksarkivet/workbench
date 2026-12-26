@@ -18,8 +18,8 @@
 	import { Rocket, RotateCcw } from '@lucide/svelte';
 
 	import { fireProjectEvent } from '#lib/api/projects.api.ts';
-	import PersonName from './PersonName.svelte';
-	import { personName } from './people.ts';
+	import PersonName from '#lib/identity/PersonName.svelte';
+	import { personName } from '#lib/identity/people.ts';
 	import type { Contributor, People, Project, TaskListing } from '#lib/api/projects.types.ts';
 
 	let {

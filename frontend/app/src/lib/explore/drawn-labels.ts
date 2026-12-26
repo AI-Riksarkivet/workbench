@@ -12,6 +12,7 @@ import {
 	type MediaKind,
 } from '@workbench/labeling/shape-types';
 import type { GoneLabels, ItemLabels, Publish } from '#lib/api/labels.api.ts';
+import type { People } from '#lib/api/projects.types.ts';
 import { inWords } from '#lib/dataset-label.ts';
 import { formatDateTime } from '#lib/dates.ts';
 import { counted } from '#lib/dock/panel-footer.ts';
@@ -37,6 +38,8 @@ export interface DrawnLabels extends Pick<
 	name: string;
 	/** Whether it is the second of two, drawn as outlines. */
 	outlined: boolean;
+	/** The names of who worked on the project, where the annotator tells the reader them. */
+	people: People;
 	/** Each class's colour, as the publish's own project draws it: two publishes may each have a class of one name. */
 	colours: ReadonlyMap<string, string>;
 	rows: readonly AnnoRow[];
@@ -68,7 +71,7 @@ export function nameBeside(publish: Publish, other: Publish | null): string {
 export function drawnLabels(
 	publish: Publish,
 	labels: ItemLabels,
-	{ name, outlined }: Pick<DrawnLabels, 'name' | 'outlined'>,
+	{ name, outlined, people }: Pick<DrawnLabels, 'name' | 'outlined' | 'people'>,
 	coloursOf: (met: readonly string[]) => ReadonlyMap<string, string>,
 ): DrawnLabels {
 	const { table } = labels;
@@ -104,6 +107,7 @@ export function drawnLabels(
 		publish,
 		name,
 		outlined,
+		people,
 		colours: coloursOf(rows.map((row) => row.label)),
 		rows,
 		base,

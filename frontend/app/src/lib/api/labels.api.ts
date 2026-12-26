@@ -13,6 +13,7 @@ import { labelFormatRefusal } from '@workbench/labeling/label-format';
 import { stored } from '#lib/reads.svelte.ts';
 import { answerEntry, readBytes, readJSON, type ApiResult } from './client.ts';
 import { descriptorRevisionQuery } from './descriptor-revision.ts';
+import { PeopleSchema, type People } from './projects.types.ts';
 import { reading, withVersions } from './reading.ts';
 import { serviceUrl } from './services.ts';
 
@@ -49,9 +50,16 @@ const ListingSchema = v.object({
 	publishes: v.array(PublishSchema),
 	said: v.array(v.string()),
 });
-export type PublishListing = v.InferOutput<typeof ListingSchema>;
+export interface PublishListing extends v.InferOutput<typeof ListingSchema> {
+	/** The names of who worked on the publishes' projects, of those the reader may view (`annotator.people`). */
+	people: People;
+}
 
-const PublishedTables = v.object({ tables: v.array(v.string()), more: v.boolean() });
+const PublishedTables = v.object({
+	tables: v.array(v.string()),
+	more: v.boolean(),
+	people: PeopleSchema,
+});
 
 /** How long a list is waited for: it opens each table the lineage names, on a lakehouse that may be slow. */
 const LIST_TIMEOUT_MS = 30_000;
@@ -91,7 +99,14 @@ export async function publishedLabels(
 			? ['Only the tables published last are listed']
 			: []
 		: [`Not every publish may be listed: ${told.detail}`];
-	return { ok: true, data: { ...listed.data, said: [...listed.data.said, ...more] } };
+	return {
+		ok: true,
+		data: {
+			...listed.data,
+			said: [...listed.data.said, ...more],
+			people: told.ok ? told.data.people : {},
+		},
+	};
 }
 
 const Facts = v.object({

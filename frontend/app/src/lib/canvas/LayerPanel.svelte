@@ -10,7 +10,7 @@
 	import EyeButton from './EyeButton.svelte';
 	import SidebarSection from './SidebarSection.svelte';
 	import type { People } from '#lib/api/projects.types.ts';
-	import { personName } from '#lib/projects/people.ts';
+	import { personName } from '#lib/identity/people.ts';
 	import { classColours } from '#lib/labels/class-colours.ts';
 	import { statusWord } from './statusStyle.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';

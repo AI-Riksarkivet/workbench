@@ -14,8 +14,8 @@
 	import { store, type Entry } from '@workbench/explorer-api/store';
 	import { annotationsUrl, readLayer } from '#lib/api/annotations.api.ts';
 	import type { TaskDetail } from '#lib/api/projects.types.ts';
-	import PersonName from '#lib/projects/PersonName.svelte';
-	import { personName } from '#lib/projects/people.ts';
+	import PersonName from '#lib/identity/PersonName.svelte';
+	import { personName } from '#lib/identity/people.ts';
 	import type { AnnotatorController } from '../controller.svelte.ts';
 	import type { DiffEntry, DiffKind } from './compare.ts';
 	import { pointSlice } from '#lib/labels/codepoints.ts';

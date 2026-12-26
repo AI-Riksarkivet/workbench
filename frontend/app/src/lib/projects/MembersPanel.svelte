@@ -20,7 +20,7 @@
 		grantMember,
 		revokeMember,
 	} from '#lib/api/projects.api.ts';
-	import PersonName from './PersonName.svelte';
+	import PersonName from '#lib/identity/PersonName.svelte';
 	import { roleLabel } from './presentation.ts';
 	import { shortPrincipal } from '#lib/identity/subject.ts';
 	import type { People } from '#lib/api/projects.types.ts';
