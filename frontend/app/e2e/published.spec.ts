@@ -101,6 +101,8 @@ test('labels published from a picture are drawn where they were made, say what t
 	await page.mouse.move(...inside);
 	await expect(card(page)).toContainText('ship');
 	await expect(card(page)).toContainText('flag red');
+	// Its class stands under another, and has a colour of its own.
+	await expect(card(page).getByTestId('label-path')).toHaveText('In vessel');
 	await expect(card(page)).toContainText(/Accepted by carol, .*2026/);
 	await expect(card(page)).toContainText(/Harbour pages, published .*2026/);
 	// It is still seen under the pointer, the card clear of it, in its class's colour, which the card shows too.
@@ -116,6 +118,7 @@ test('labels published from a picture are drawn where they were made, say what t
 		.locator('[data-slot="class-mark"]')
 		.evaluate((el) => getComputedStyle(el).backgroundColor);
 	const colour = swatch.match(/\d+/g)!.slice(0, 3).map(Number);
+	expect(colour).toEqual([47, 111, 219]);
 	await expect
 		.poll(async () => {
 			const drawn = await pixelAt(page, left, (top + bottom) / 2);
@@ -193,6 +196,9 @@ test('two publishes at once are told apart by their line, and what is shown come
 			.locator('[data-slot="class-mark"]')
 			.evaluate((el) => getComputedStyle(el).backgroundColor);
 	const ship = await colour();
+	// The same name in the other project is a class of its own, in that project's colour.
+	expect(ship).not.toBe('rgb(47, 111, 219)');
+	await expect(card(page).getByTestId('label-path')).toHaveCount(0);
 	// Each class is in the colour it was, though the second's labels are the first to come this time.
 	let answered = (): void => {};
 	const second = new Promise<void>((done) => (answered = done));

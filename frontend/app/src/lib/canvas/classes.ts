@@ -6,10 +6,11 @@
  * labelled yet has no labels, and a picker built from them offers nothing.
  */
 import type { NamedItem } from '#lib/item-link.ts';
+import { branchOf, pathText, type DeclaredClass, type Place } from '#lib/labels/class-tree.ts';
 import { toolsTake } from '@workbench/labeling/shape-types';
 
-/** One class of the task's ontology, as the canvas needs it. */
-export interface ClassDef {
+/** One class of the task's ontology, as the canvas needs it: with what it takes from the ones above it (`standing`). */
+export interface ClassDef extends DeclaredClass {
 	name: string;
 	/** The ontology's own colour (`#rrggbb`), or null to take one from the palette. */
 	colour: string | null;
@@ -18,6 +19,8 @@ export interface ClassDef {
 	required: boolean;
 	/** What it means and when to use it; empty where the task says nothing. */
 	meaning: string;
+	/** The class whose words `meaning` is, where it is not its own. */
+	meaningOf?: string | null;
 	/** An item that shows it, or null. */
 	example: NamedItem | null;
 }
@@ -34,15 +37,15 @@ const REGION_SHAPES: ReadonlySet<string> = new Set([
 ]);
 
 /** The classes a region drawn with `shape` may take: those whose tools name it or name nothing, in the ontology's
- *  order, every tag-only and text-only class left out. */
+ *  order, every tag-only and text-only class left out, and every class that only groups others. */
 export function classesFor(classes: readonly ClassDef[], shape: string): ClassDef[] {
-	return classes.filter((c) => toolsTake(c.tools, shape));
+	return classes.filter((c) => !c.group && toolsTake(c.tools, shape));
 }
 
 /** The classes any region may take: those that may be drawn with a region shape. */
 export function regionClasses(classes: readonly ClassDef[]): ClassDef[] {
 	return classes.filter(
-		(c) => c.tools.length === 0 || c.tools.some((tool) => REGION_SHAPES.has(tool)),
+		(c) => !c.group && (c.tools.length === 0 || c.tools.some((tool) => REGION_SHAPES.has(tool))),
 	);
 }
 
@@ -66,7 +69,7 @@ const marks = (r: CheckedRow): boolean =>
 export interface SubmitBlockers {
 	/** Regions and text spans that carry no class, while the task's ontology names classes. */
 	unlabelled: number[];
-	/** Required classes no row carries. */
+	/** Required classes of which no row carries one, nor one under them. */
 	missing: string[];
 	/** The ontology names classes and no row was drawn, which it refuses unless it allows an empty item. */
 	empty: boolean;
@@ -109,7 +112,9 @@ export function submitBlockers(
 	const present = new Set(labels.map((r) => r.label).filter(Boolean));
 	return {
 		unlabelled: labels.filter((r) => marks(r) && !r.label).map((r) => r.index),
-		missing: classes.filter((c) => c.required && !present.has(c.name)).map((c) => c.name),
+		missing: classes
+			.filter((c) => c.required && branchOf(classes, c.name).isDisjointFrom(present))
+			.map((c) => c.name),
 		empty: labels.length === 0 && !allowEmpty,
 		proposals,
 	};
@@ -125,13 +130,12 @@ export function classForKey(classes: readonly ClassDef[], key: string): ClassDef
 	return classes[Number(key) - 1] ?? null;
 }
 
-/** The classes whose name starts with `typed` (any case), then those that contain it: the picker's type-ahead. */
-export function matchClasses(classes: readonly ClassDef[], typed: string): ClassDef[] {
-	const q = typed.trim().toLowerCase();
-	if (!q) return [...classes];
-	const starts = classes.filter((c) => c.name.toLowerCase().startsWith(q));
-	const contains = classes.filter(
-		(c) => !c.name.toLowerCase().startsWith(q) && c.name.toLowerCase().includes(q),
-	);
-	return [...starts, ...contains];
+/** What a class's button says of it on being pointed at: the classes it stands under, and what it means. */
+export function classTitle(
+	c: Pick<ClassDef, 'name' | 'meaning' | 'meaningOf'>,
+	places: ReadonlyMap<string, Place>,
+): string | undefined {
+	const path = places.get(c.name)?.path ?? [];
+	const meaning = c.meaningOf ? `${c.meaningOf}: ${c.meaning}` : c.meaning;
+	return [path.length > 1 ? pathText(path) : '', meaning].filter(Boolean).join('\n') || undefined;
 }

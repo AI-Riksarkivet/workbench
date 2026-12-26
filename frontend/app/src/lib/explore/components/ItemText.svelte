@@ -18,14 +18,12 @@
 		text,
 		title,
 		drawn,
-		colours,
 		lit,
 	}: {
 		/** The item's words, or null while they are not read: then no word is said of whether they changed. */
 		text: string | null;
 		title: string;
 		drawn: readonly DrawnLabels[];
-		colours: ReadonlyMap<string, string>;
 		/** The label the list beside the text points at. */
 		lit: PointedLabel | null;
 	} = $props();
@@ -68,7 +66,10 @@
 		}
 		return out;
 	});
-	const colour = (label: string): string => colours.get(label) ?? UNCLASSED;
+	const colourIn =
+		(of: Line['solid']) =>
+		(label: string): string =>
+			of?.drawn.colours.get(label) ?? UNCLASSED;
 
 	let host = $state<HTMLDivElement | null>(null);
 	let pointed = $state.raw<(PointedLabel & { x: number; y: number; mark: MarkBox }) | null>(null);
@@ -134,7 +135,8 @@
 					marks={line.solid?.marks ?? []}
 					ghosts={line.dashed?.marks ?? []}
 					ghostTags
-					{colour}
+					colour={colourIn(line.solid)}
+					ghostColour={colourIn(line.dashed)}
 					selected={litOn(line)}
 					large
 					class="max-w-prose [&_[data-offset]]:cursor-text"
@@ -151,7 +153,7 @@
 			within={{ width: host.clientWidth, height: host.clientHeight }}
 			data-testid="label-card"
 		>
-			<div class="p-2.5"><LabelFacts drawn={said.drawn} label={said.label} {colours} /></div>
+			<div class="p-2.5"><LabelFacts drawn={said.drawn} label={said.label} /></div>
 		</PointerCard>
 	{/if}
 </div>

@@ -40,7 +40,17 @@ from annotator.item_time import in_item_base
 from annotator.projects.label_format import class_type, format_metadata, mask_type
 from annotator.projects.models import MODEL_SOURCE, AnnotationProject, Draft, Link, Shape, Task, TaskState, labels_of
 from workbench.arrow_ipc import encode_arrow_stream
-from workbench.published_labels import ACCEPTED_COUNT_KEY, NO_SHAPE, PROJECT_ID_KEY, PUBLISH_ID_KEY, ROW_COUNT_KEY, TASK_COUNT_KEY
+from workbench.published_labels import (
+    ACCEPTED_COUNT_KEY,
+    CLASSES_KEY,
+    NO_SHAPE,
+    PROJECT_ID_KEY,
+    PUBLISH_ID_KEY,
+    ROW_COUNT_KEY,
+    TASK_COUNT_KEY,
+    PublishedClass,
+    classes_said,
+)
 from workbench.source_names import SOURCE_SEPARATOR
 
 
@@ -110,6 +120,10 @@ PUBLISHED_LABELS_SCHEMA: Final[pa.Schema] = pa.schema(
         ("mask_width", pa.int32()),
         # The class, a dictionary of its names (`annotator.projects.label_format.class_type`).
         ("label", class_type()),
+        # The class and every class it stands under, by name from the top, in the ontology its item was sent under: null
+        # where the row has no label. A plain list of strings, so `array_has(label_path, 'Letter')` finds a whole branch
+        # and a reader may index it (Lance's LABEL_LIST; `docs/PUBLISHED-LABELS.md` § Class).
+        ("label_path", pa.list_(pa.string())),
         ("text", pa.string()),
         # The TEXTUAL facet — a span INTO another published row's `text` (token classification,
         # the value half of KIE). Published with its anchors: substrings without them are not a dataset a trainer can
@@ -305,6 +319,7 @@ def _row(
         "mask_height": shape.mask_height if shape else None,
         "mask_width": shape.mask_width if shape else None,
         "label": shape.label if shape else None,
+        "label_path": task.ontology.path(shape.label) if shape and shape.label else None,
         "text": shape.text if shape else None,
         "parent_id": shape.parent_id if shape else None,
         "char_start": shape.char_start if shape else None,
@@ -524,7 +539,7 @@ def table_metadata(project: AnnotationProject, plan: PublishPlan, *, batches: in
         ROW_COUNT_KEY: str(len(plan.rows)),
         "annotation.batch_count": str(batches),
         "annotation.review_required": str(project.review_required).lower(),
-        "annotation.label_classes": ",".join(sorted(c.name for c in project.ontology.classes)),
+        CLASSES_KEY: classes_said([PublishedClass(name=c.name, colour=c.colour, parent=c.parent, group=c.group) for c in project.ontology.classes]),
         # §7.1: a downstream consumer must know what SHAPE of labels this table holds. `kind` is a
         # free string now (aligned with Hugging Face pipeline ids by convention), so an empty one is
         # a real answer — an unconstrained project genuinely has no task type, and inventing

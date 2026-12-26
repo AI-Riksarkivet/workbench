@@ -862,6 +862,69 @@ function seed(sub: string): World {
 			media: { kind: 'text', image_url: null, media_url: null },
 		}),
 	);
+	// Classes under classes, three levels deep: a letter only groups the kinds of it, which take its tools.
+	// The reader holds a picture, a recording and a text of it, and nobody holds the pages its grid labels.
+	const estateOntology = {
+		kind: '',
+		classes: [
+			{
+				name: 'Letter',
+				group: true,
+				colour: '#2f6fdb',
+				meaning: 'One person writes to another.',
+				tools: ['bbox', 'segment', 'text', 'tag'],
+				required: false,
+				attributes: [],
+			},
+			...(
+				[
+					['Private letter', 'Letter', 'Between people who know each other.'],
+					['Love letter', 'Private letter', ''],
+					['Official letter', 'Letter', 'From or to an office.'],
+				] as const
+			).map(([name, parent, meaning]) => ({
+				name,
+				parent,
+				group: false,
+				meaning,
+				tools: [],
+				required: false,
+				attributes: [],
+			})),
+			...['Map', 'Seal'].map((name) => ({
+				name,
+				parent: null,
+				group: false,
+				meaning: '',
+				tools: ['bbox', 'segment', 'text', 'tag'],
+				required: false,
+				attributes: [],
+			})),
+		],
+		relations: [],
+		allow_empty: false,
+	};
+	projects.set('estate', project('estate', { title: 'Estate papers', ontology: estateOntology }));
+	for (const [id, key, where, kind] of [
+		['estate-page', 'letter-001/0', 'lake~acme$letters', 'image'],
+		['estate-sound', 'c41f0e2a9b7d3e15/0/1', 'lake~demo$recordings', 'audio'],
+		['estate-text', 'letter-001/0', 'lake~acme$letters', 'text'],
+	] as const)
+		tasks.set(
+			id,
+			task('estate', id, 'claimed', key, {
+				assignee: sub,
+				lease_expires_at: later(),
+				ontology: estateOntology,
+				source: { kind: 'chunks', keys: [key], where, dataset_version: 1 },
+				media: { kind, image_url: null, media_url: null },
+			}),
+		);
+	for (const [i, key] of ['letter-001/1', 'letter-002/0', 'map-003/0'].entries())
+		tasks.set(
+			`estate-${i}`,
+			task('estate', `estate-${i}`, 'unassigned', key, { ontology: estateOntology }),
+		);
 	// A project a reviewer judges one item at a time: three items in review, each another annotator's, and one already
 	// accepted, for browsing. Every item holds the two boxes of `PAGE_ROWS`, a figure and a caption, but one claimed and
 	// never drawn on (`judging-e`), which a browse of the labeled work leaves out. The caption is a model's proposal its
@@ -1881,7 +1944,10 @@ export async function projectsDoor(
 					t.assignee === holder ||
 					t.submitted_by === holder ||
 					(t.holders ?? []).includes(holder)) &&
-				(q.get('label') === null || labelsOf(t).includes(q.get('label') ?? '')) &&
+				(q.get('label') === null ||
+					labelsOf(t).some((label) =>
+						pathOf(world.projects.get(id)?.ontology ?? {}, label).includes(q.get('label')!),
+					)) &&
 				(q.get('dataset') === null || t.source.where === q.get('dataset')) &&
 				(q.get('group') === null || t.replica_of === q.get('group')) &&
 				(q.get('replicas') !== 'true' || t.replica_of !== null) &&
@@ -3064,6 +3130,13 @@ export async function samplingDoor(
 	world.samplings.set(id, score);
 	return answer(score);
 }
+
+/** A class and the ones it stands under, as an ontology says (`LabelOntology.path`). */
+const pathOf = (ontology: Record<string, unknown>, name: string): string[] => {
+	const classes = (ontology.classes ?? []) as { name: string; parent?: string | null }[];
+	const parent = classes.find((c) => c.name === name)?.parent;
+	return parent ? [...pathOf(ontology, parent), name] : [name];
+};
 
 /** The names of a task's classes, as its captured ontology lists them. */
 const classNames = (t: Task): string[] => {

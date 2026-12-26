@@ -1,6 +1,6 @@
 <script lang="ts">
-	// Right inspector pane: what the person is doing with the item (`head`, the task panel), then its annotations as a
-	// list or the one selected, the layers and the history. Controlled by the controller.
+	// Right inspector pane: what the person is doing with the item (`head`, the task panel), how to label it (`guide`), its
+	// annotations as a list or the one selected, the layers and the history. Controlled by the controller.
 	import type { Snippet } from 'svelte';
 	import { ChevronLeft, List, Table } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
@@ -19,16 +19,29 @@
 	let {
 		controller,
 		head,
+		guide,
 		people,
 	}: {
 		controller: AnnotatorController;
 		head?: Snippet;
+		guide?: Snippet;
 		/** The names of the people the item names. */
 		people?: People;
 	} = $props();
 
 	// browse mode when nothing is selected: compact list vs full sortable table
 	let view = $state<'list' | 'table'>('list');
+
+	/** The one annotation open in place of the list. */
+	const one = $derived(
+		controller.table !== null && !controller.multiSelect && controller.selected !== null,
+	);
+	/** The room the list asks for: its filter and its entries up to five. */
+	const listRoom = $derived(
+		controller.listEntries.length > 0
+			? `${3 + 2.5 * Math.min(5, controller.listEntries.length)}rem`
+			: 'auto',
+	);
 
 	const summary = $derived.by(() => {
 		const counts = new Map<string, number>();
@@ -37,16 +50,25 @@
 	});
 </script>
 
-<aside class="bg-card flex h-full w-full min-w-0 flex-col" data-testid="annotation-sidebar">
-	<!-- The list keeps the height the sidebar has left, never less than room for five entries: its own scroller holds
-	     that least height (`AnnotationList.svelte`), so the bulk actions and the filter above it, in every state, add to
-	     it rather than eat it, and the box holding them is never shorter than they are. What is
-	     above it (the task's panel, which grows with a refusal or a proposals notice) and the sections below it shrink
-	     first, each scrolling its own content, so a short window squeezes them and not the list; the sections below
-	     shrink well before the task's panel, whose actions are what the person came to press, down to their headings. -->
+<!-- In a short window what is in here gives way in this order, each scrolling its own content: the Layers and the History
+     to their headings, the annotations to about three entries (`AnnotationList.svelte`) or the open one to its least
+     height, then the guide to its heading. The task's panel gives nothing and stays at the top: its actions are what the
+     person came to press. Where even that is more than the window holds, all under the panel scrolls. -->
+<aside
+	class="bg-card cut-lines cut-fade flex h-full w-full min-w-0 flex-col overflow-y-auto"
+	data-testid="annotation-sidebar"
+>
 	{#if head}
-		<div class="cut-lines min-h-0 shrink-[0.25] overflow-y-auto" data-testid="sidebar-head">
+		<div class="bg-card sticky top-0 z-30 shrink-0" data-testid="sidebar-head">
 			{@render head()}
+		</div>
+	{/if}
+	{#if guide}
+		<div
+			class="cut-lines cut-fade shrink overflow-y-auto has-[section]:min-h-9"
+			data-testid="sidebar-guide"
+		>
+			{@render guide()}
 		</div>
 	{/if}
 	<header class="flex shrink-0 items-center gap-2 px-3 pt-2.5">
@@ -58,38 +80,52 @@
 				data-testid="shape-count">{controller.shapes.length}</span
 			>
 		{/if}
-		<ToggleGroup.Root
-			label="Show as"
-			size="sm"
-			class="ml-auto"
-			value={view}
-			onValueChange={(next) => (view = next === 'table' ? 'table' : 'list')}
-		>
-			<ToggleGroup.Item value="list" aria-label="List" title="List"><List /></ToggleGroup.Item>
-			<ToggleGroup.Item value="table" aria-label="Table" title="Table"><Table /></ToggleGroup.Item>
-		</ToggleGroup.Root>
+		{#if one}
+			<Button variant="ghost" size="sm" class="ml-auto" onclick={() => controller.select(null)}>
+				<ChevronLeft class="size-3.5" /> Back to list
+			</Button>
+		{:else}
+			<ToggleGroup.Root
+				label="Show as"
+				size="sm"
+				class="ml-auto"
+				value={view}
+				onValueChange={(next) => (view = next === 'table' ? 'table' : 'list')}
+			>
+				<ToggleGroup.Item value="list" aria-label="List" title="List"><List /></ToggleGroup.Item>
+				<ToggleGroup.Item value="table" aria-label="Table" title="Table"><Table /></ToggleGroup.Item
+				>
+			</ToggleGroup.Root>
+		{/if}
 	</header>
 
-	<!-- Each shape's own status, worded so it is not read as the item's review (the panel above says that). -->
-	<div
-		class={[
-			'flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-3',
-			summary.length > 0 ? 'pt-1 pb-2' : 'pb-1',
-		]}
-		title={STATUS_MEANING}
-		data-testid="shape-status"
-	>
-		{#if summary.length > 0}<span class="sr-only">Shapes</span>{/if}
-		{#each summary as [status, n] (status)}
-			<span class="text-muted-foreground flex items-center gap-1.5 text-xs">
-				<StatusMark tone={statusTone(status)} />
-				<span class="text-foreground tabular-nums">{n}</span>
-				{statusWord(status)}
-			</span>
-		{/each}
-	</div>
+	<!-- Each shape's own status, worded so it is not read as the item's review (the panel above says that); the open one
+	     says its own. -->
+	{#if !one}
+		<div
+			class={[
+				'flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-3',
+				summary.length > 0 ? 'pt-1 pb-2' : 'pb-1',
+			]}
+			title={STATUS_MEANING}
+			data-testid="shape-status"
+		>
+			{#if summary.length > 0}<span class="sr-only">Shapes</span>{/if}
+			{#each summary as [status, n] (status)}
+				<span class="text-muted-foreground flex items-center gap-1.5 text-xs">
+					<StatusMark tone={statusTone(status)} />
+					<span class="text-foreground tabular-nums">{n}</span>
+					{statusWord(status)}
+				</span>
+			{/each}
+		</div>
+	{/if}
 
-	<div class="flex flex-[1_0_0] flex-col">
+	<div
+		class={['flex flex-col', one && 'cut-lines cut-fade min-h-60 overflow-y-auto']}
+		style:flex="1 60 {one ? 'auto' : listRoom}"
+		data-testid="sidebar-annotations"
+	>
 		{#if controller.table === null}
 			<!-- Nobody knows what is on it: nothing is said of it while it is read, and why it is not once that failed. -->
 			{#if controller.opening === 'failed'}
@@ -106,14 +142,7 @@
 				<AnnotationList {controller} />
 			</div>
 		{:else if controller.selected}
-			<div class="border-border border-b px-2 py-1.5">
-				<Button variant="ghost" size="sm" onclick={() => controller.select(null)}>
-					<ChevronLeft class="size-3.5" /> Back to list
-				</Button>
-			</div>
-			<div class="h-60 flex-[1_0_auto] overflow-y-auto">
-				<AnnotationDetail {controller} />
-			</div>
+			<AnnotationDetail {controller} />
 		{:else if view === 'table'}
 			<AnnotationTable {controller} />
 		{:else}
@@ -122,7 +151,7 @@
 	</div>
 
 	<!-- Never less than its sections' own headings, so the Layers and the History are always there to open. -->
-	<div class="max-h-[40%] min-h-19 shrink-[8] overflow-y-auto">
+	<div class="max-h-[40%] min-h-19 shrink-[4000] overflow-y-auto">
 		<LayerPanel {controller} {people} />
 		<VersionHistoryPanel {controller} />
 	</div>

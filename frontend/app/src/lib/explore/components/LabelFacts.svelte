@@ -8,6 +8,7 @@
 	import { formatDateTime } from '#lib/dates.ts';
 	import {
 		acceptedOf,
+		classesOver,
 		fieldsOf,
 		marksOn,
 		nameOf,
@@ -24,18 +25,17 @@
 	let {
 		drawn,
 		label,
-		colours,
 		named = true,
 	}: {
 		drawn: DrawnLabels;
 		label: Pick<ListedLabel, 'row' | 'track'>;
-		colours: ReadonlyMap<string, string>;
 		/** Whether to say the class and the time: the list's entry has said them. */
 		named?: boolean;
 	} = $props();
 
 	const row = $derived(label.row);
-	const colourOf = (name: string): string => colours.get(name) ?? UNCLASSED;
+	const colourOf = (name: string): string => drawn.colours.get(name) ?? UNCLASSED;
+	const over = $derived(classesOver(drawn, row));
 	const time = $derived(timeText(drawn, label));
 	const words = $derived(wordsOf(drawn, row));
 	const line = $derived(drawn.lines.find((one) => one.index === row.index) ?? null);
@@ -53,6 +53,9 @@
 				<span class="text-muted-foreground ml-auto shrink-0 text-xs tabular-nums">{time}</span>
 			{/if}
 		</p>
+	{/if}
+	{#if over}
+		<p class="text-muted-foreground" data-testid="label-path">In {over}</p>
 	{/if}
 	{#if line && marks.length > 0}
 		<MarkedText

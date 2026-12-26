@@ -19,6 +19,9 @@
 	import { Select } from '@ui-kit/core/select';
 	import { shapeTypeLabel } from '@workbench/labeling/shape-types';
 	import { STATUS_MEANING, statusVariant, statusWord } from './statusStyle.ts';
+	import { buttonsOf, isTree } from '#lib/labels/class-tree.ts';
+	import ClassMenu from './ClassMenu.svelte';
+	import { classTitle } from './classes.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
 	import { provenanceOf } from '#lib/labels/annotation-rows.ts';
 	import TrackControls from './temporal/TrackControls.svelte';
@@ -26,6 +29,8 @@
 	let { controller }: { controller: AnnotatorController } = $props();
 
 	const row = $derived(controller.selected);
+	/** The classes it may carry; where classes stand under others, all of them are in one list beside the first nine. */
+	const offered = $derived(row ? controller.classesForRow(row.index) : []);
 	/** The links touching THIS shape — the only place a relation is visible per-annotation. */
 	const links = $derived(row ? controller.linksFor(row.id) : []);
 	/** The link's other end from this shape, by its id. */
@@ -52,7 +57,7 @@
 </script>
 
 {#if row}
-	<div class="flex flex-col gap-3 p-3" data-testid="annotation-detail">
+	<div class="flex shrink-0 flex-col gap-3 p-3" data-testid="annotation-detail">
 		<div class="flex items-center gap-2">
 			<span class="min-w-0 truncate text-sm" data-testid="detail-name"
 				>{#if track}{controller.trackName(track.group)} · track · {track.keyframes.length} keyframe{track
@@ -143,15 +148,17 @@
 
 		{#if controller.classDefs.length > 0}
 			<!-- A task with classes: the class is one of them, picked by its button or its number key, never typed. -->
+			{@const buttons = buttonsOf(offered, isTree(controller.classDefs), [row.label])}
 			<div class="flex flex-col gap-1.5 text-xs" role="group" aria-labelledby="detail-class">
 				<span id="detail-class" class="text-muted-foreground">Class</span>
 				<div class="flex flex-wrap gap-1" data-testid="class-chips">
-					{#each controller.classesForRow(row.index) as c, i (c.name)}
+					{#each buttons as c (c.name)}
+						{@const i = offered.indexOf(c)}
 						<Button
 							variant={row.label === c.name ? 'secondary' : 'outline'}
 							size="xs"
 							disabled={readOnly}
-							title={controller.heldHint ?? (c.meaning || undefined)}
+							title={controller.heldHint ?? classTitle(c, controller.classPlaces)}
 							aria-pressed={row.label === c.name}
 							aria-keyshortcuts={i < 9 ? String(i + 1) : undefined}
 							onclick={() => controller.pickClass(c.name)}
@@ -165,6 +172,16 @@
 							{#if i < 9}<Kbd class="h-4 min-w-4 px-1">{i + 1}</Kbd>{/if}
 						</Button>
 					{/each}
+					{#if buttons.length < offered.length}
+						<ClassMenu
+							classes={controller.classDefs}
+							{offered}
+							colours={controller.classColour}
+							current={row.label}
+							disabled={readOnly}
+							onpick={(name) => controller.pickClass(name)}
+						/>
+					{/if}
 				</div>
 				{#if !row.label}<span class="text-destructive"
 						>No class yet: pick one to submit the item.</span

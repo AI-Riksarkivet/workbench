@@ -199,6 +199,8 @@
 	<CircleAlert class="text-warning mt-px size-3.5 shrink-0" aria-hidden="true" />
 {/snippet}
 
+<!-- It stands whole whatever the window's height, so what may be long (a note, a judge's words, what blocks a submit, a
+     refusal) scrolls within itself past a few lines. -->
 <section
 	class="border-border flex flex-col gap-2.5 border-b px-3 py-3"
 	aria-labelledby="task-panel-title"
@@ -222,14 +224,17 @@
 	</div>
 
 	{#if panel.note}
-		<blockquote class="bg-warning/10 rounded-md px-3 py-2 text-xs" data-testid="review-note">
+		<blockquote
+			class="max-h-24 overflow-y-auto bg-warning/10 rounded-md px-3 py-2 text-xs"
+			data-testid="review-note"
+		>
 			<PersonName principal={panel.note.by} people={task.people} />:
 			{panel.note.message}
 		</blockquote>
 	{/if}
 
 	{#if verdict && (panel.mode === 'reviewing' || panel.mode === 'waiting')}
-		<div data-testid="task-judge">
+		<div class="max-h-32 overflow-y-auto" data-testid="task-judge">
 			<JudgeVerdict
 				judgement={verdict}
 				shapeName={(id) => rowOf(id)?.label || null}
@@ -243,7 +248,7 @@
 
 	{#if panel.mode === 'annotating' && controller.table !== null && (controller.classDefs.length > 0 || blockers.proposals > 0)}
 		<ul
-			class="flex flex-col gap-1.5 text-xs"
+			class="flex max-h-28 flex-col gap-1.5 overflow-y-auto text-xs *:shrink-0"
 			data-testid="submit-check"
 			aria-label="Before submitting"
 		>
@@ -377,7 +382,13 @@
 		</div>
 	{/if}
 	{#if failure}
-		<p class="text-destructive text-xs" role="alert" data-testid="task-failure">{failure}</p>
+		<p
+			class="text-destructive cut-lines cut-fade max-h-20 shrink-0 overflow-y-auto text-xs break-words"
+			role="alert"
+			data-testid="task-failure"
+		>
+			{failure}
+		</p>
 	{/if}
 </section>
 

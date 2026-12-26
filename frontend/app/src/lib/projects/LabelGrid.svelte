@@ -50,6 +50,15 @@
 	import { taskCanvasHref } from '#lib/canvas/task-stream.ts';
 	import TaskGuide from '#lib/canvas/TaskGuide.svelte';
 	import { classColours } from '#lib/labels/class-colours.ts';
+	import {
+		buttonsOf,
+		choosable,
+		isTree,
+		pathText,
+		placesOf,
+		standing,
+	} from '#lib/labels/class-tree.ts';
+	import ClassMenu from '#lib/canvas/ClassMenu.svelte';
 	import { SETTLES_PROPOSALS, unsettledProposals } from '#lib/canvas/classes.ts';
 	import { labelLook } from '#lib/canvas/label-look.svelte.ts';
 	import { keyIsTaken } from '#lib/shell/key-owner.ts';
@@ -170,10 +179,12 @@
 		/** The project's classes: which a grid labels, and which are labelled on the canvas. */
 		classes: readonly {
 			name: string;
+			parent?: string | null;
+			group?: boolean;
 			colour?: string | null;
 			tools?: string[];
 			required?: boolean;
-			attributes?: { required?: boolean }[];
+			attributes?: { name: string; required?: boolean }[];
 			meaning: string;
 			example?: NamedItem | null;
 		}[];
@@ -228,12 +239,34 @@
 	// THE CLASSES: the grid's labels with their digits, and the ones the canvas labels.
 	const colours = $derived(
 		classColours(
-			classes.map((c) => ({ name: c.name, colour: c.colour ?? null })),
+			classes.map((c) => ({ name: c.name, colour: c.colour ?? null, parent: c.parent })),
 			labelLook.classes(projectId),
 		),
 	);
-	const split = $derived(gridClasses(classes, colours));
+	/** The classes with what each takes from the ones above it. */
+	const defs = $derived(
+		standing(classes).map((c) => ({
+			...c,
+			colour: c.colour ?? null,
+			required: c.required ?? false,
+			example: c.example ?? null,
+		})),
+	);
+	const split = $derived(gridClasses(choosable(defs), colours));
 	const labels = $derived(split.labels);
+	const tree = $derived(isTree(classes));
+	const places = $derived(placesOf(classes));
+	/** The labels the list offers, where classes stand under others: every one the grid applies. */
+	const listed = $derived(defs.filter((c) => gridNames.has(c.name)));
+	/** Those with a button of their own. */
+	const buttons = $derived(buttonsOf(labels, tree));
+	let choosing = $state(false);
+	/** The grid's keys: the list's among them where there is one. */
+	const keys = $derived(
+		Object.entries(GRID_KEYS)
+			.filter(([name]) => name !== 'choose' || (tree && labels.length > 0))
+			.map(([, key]) => key),
+	);
 	const gridNames = $derived(new Set(labels.map((c) => c.name)));
 	const mayReview = $derived(permissions.includes('can_review'));
 	const mayAnnotate = $derived(permissions.includes('can_annotate'));
@@ -953,16 +986,12 @@
 			const target = labels.find((c) => c.key === digit);
 			if (!target) return;
 			e.preventDefault();
-			const single = selection.size === 0;
-			label(targetIds(), {
-				kind: pressed(e, GRID_KEYS.add) ? 'toggle' : 'set',
-				label: target.name,
-			});
-			// One item labelled from the focus moves on to the next, so a run of items is labelled key after key.
-			if (single && focusAt < tasks.length - 1) {
-				anchor = focusAt + 1;
-				focusCell(focusAt + 1);
-			}
+			labelOn(target.name, pressed(e, GRID_KEYS.add));
+			return;
+		}
+		if (tree && labels.length > 0 && pressed(e, GRID_KEYS.choose)) {
+			e.preventDefault();
+			choosing = true;
 			return;
 		}
 		// Redo first: its press is undo's with Shift.
@@ -1117,6 +1146,17 @@
 		cells.get(focusAt)?.focus();
 	}
 
+	/** A label by the keys: on the selection, or on the item in focus, which then moves on to the next, so a run of items is
+	 *  labelled key after key. */
+	function labelOn(name: string, beside: boolean): void {
+		const single = selection.size === 0;
+		label(targetIds(), { kind: beside ? 'toggle' : 'set', label: name });
+		if (single && focusAt < tasks.length - 1) {
+			anchor = focusAt + 1;
+			focusCell(focusAt + 1);
+		}
+	}
+
 	// LAYOUT: as many columns as fit, measured, so Up and Down move by a row the person sees.
 	const CELL_MIN = 208;
 	const GAP = 12;
@@ -1254,20 +1294,22 @@
 	);
 
 	/** The grid's keys in a sentence each, as its description says them to a screen reader. */
-	const spoken = Object.values(GRID_KEYS)
-		.map(
-			(key) =>
-				`${printed(key)
-					.map((caps) => caps.join(' '))
-					.join(' or ')}: ${key.does}`,
-		)
-		.join('. ');
+	const spoken = $derived(
+		keys
+			.map(
+				(key) =>
+					`${printed(key)
+						.map((caps) => caps.join(' '))
+						.join(' or ')}: ${key.does}`,
+			)
+			.join('. '),
+	);
 	$effect(() =>
 		shortcuts.offer(() => [
 			{
 				heading: 'The Label grid',
 				note: 'On the selected items, or the one in focus where none is selected.',
-				items: Object.values(GRID_KEYS),
+				items: keys,
 			},
 		]),
 	);
@@ -1383,7 +1425,7 @@
 
 	<TaskGuide
 		class="bg-muted overflow-hidden rounded-lg"
-		classes={classes.map((c) => ({ ...c, example: c.example ?? null }))}
+		classes={defs}
 		{colours}
 		{instructions}
 		project={projectId}
@@ -1411,7 +1453,7 @@
 					class="text-muted-foreground flex flex-wrap gap-x-5 gap-y-1.5 pr-8 text-xs"
 					aria-hidden="true"
 				>
-					{#each Object.values(GRID_KEYS) as key (key.does)}
+					{#each keys as key (key.does)}
 						<li class="flex items-center gap-1.5"><Keycaps shortcut={key} />{key.does}</li>
 					{/each}
 				</ul>
@@ -1518,13 +1560,15 @@
 				aria-label="Labels"
 				data-testid="grid-palette"
 			>
-				{#each labels as c (c.name)}
+				{#each buttons as c (c.name)}
 					<Button
 						variant="secondary"
 						size="sm"
 						data-testid="grid-label-{c.name}"
 						aria-keyshortcuts={c.key === null ? undefined : String(c.key)}
-						title="Label the selection {c.name} (Alt adds it beside its other labels)"
+						title="Label the selection {pathText(
+							places.get(c.name)?.path ?? [c.name],
+						)} (Alt adds it beside its other labels)"
 						onclick={(e: MouseEvent) => pick(e, c.name)}
 					>
 						{#if c.key !== null}{@render keyHint(String(c.key))}{/if}
@@ -1533,6 +1577,19 @@
 						{c.name}
 					</Button>
 				{/each}
+				{#if tree}
+					<ClassMenu
+						bind:open={choosing}
+						at={buttons.length < labels.length ? undefined : () => cells.get(focusAt)}
+						classes={defs}
+						offered={listed}
+						{colours}
+						size="sm"
+						foot="Enter labels it · Alt adds it"
+						onpick={labelOn}
+						onclose={() => cells.get(focusAt)?.focus()}
+					/>
+				{/if}
 				<Button
 					variant="ghost"
 					size="sm"

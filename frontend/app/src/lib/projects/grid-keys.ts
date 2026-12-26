@@ -7,6 +7,7 @@ import type { Shortcut } from '#lib/shell/shortcuts.svelte.ts';
 export const GRID_KEYS = {
 	label: { press: ['Digit'], does: 'Label it, and go to the next' },
 	add: { press: ['Alt+Digit'], does: 'Add a label beside the others' },
+	choose: { press: ['C'], does: 'Choose a label from the list, and go to the next' },
 	clear: { press: ['Delete', 'Backspace'], does: 'Clear its labels' },
 	along: {
 		press: ['Shift+ArrowLeft', 'Shift+ArrowUp', 'Shift+ArrowRight', 'Shift+ArrowDown'],

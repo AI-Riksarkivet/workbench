@@ -257,9 +257,14 @@ def test_a_replayed_publish_produces_an_identical_plan() -> None:
 
 def test_table_metadata_is_strings_naming_the_ontology_and_how_many_rows_make_the_table_whole() -> None:
     """Schema metadata is a string map, so the numbers are rendered here; `annotation.row_count` is how a pipeline tells
-    a whole publish from one whose later batches are not committed yet, the ontology says what shape of labels it
-    holds, and `annotation.format_version` which label format its rows are."""
-    project = _project(ontology=LabelOntology(kind="reading-order", classes=[LabelClass(name="ship"), LabelClass(name="person")]))
+    a whole publish from one whose later batches are not committed yet, the classes are the project's tree in its
+    order, the ontology says what shape of labels it holds, and `annotation.format_version` which label format its rows are."""
+    project = _project(
+        ontology=LabelOntology(
+            kind="reading-order",
+            classes=[LabelClass(name="tug", parent="ship"), LabelClass(name="ship", colour="#aa0000", group=True), LabelClass(name="person")],
+        )
+    )
     plan = _plan([(_task("t0", TaskState.ACCEPTED), _draft("t0", 2)), (_task("t1", TaskState.SKIPPED), None)], project)
 
     metadata = table_metadata(project, plan, batches=3)
@@ -271,9 +276,10 @@ def test_table_metadata_is_strings_naming_the_ontology_and_how_many_rows_make_th
         "annotation.row_count": "3",
         "annotation.batch_count": "3",
         "annotation.review_required": "true",
-        "annotation.label_classes": "person,ship",
+        "annotation.classes": '[{"name":"ship","colour":"#aa0000","parent":null,"group":true},'
+        '{"name":"tug","colour":null,"parent":"ship","group":false},{"name":"person","colour":null,"parent":null,"group":false}]',
         "annotation.task_kind": "reading-order",
-        "annotation.format_version": "4",
+        "annotation.format_version": "5",
     }
 
 

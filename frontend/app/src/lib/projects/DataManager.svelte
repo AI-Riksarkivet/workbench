@@ -12,6 +12,7 @@
 	//
 	// SAMPLING (ADR 0034): while the project's strategy is on, the table is in its order unless the address names another
 	// sort (a column's header), and each item says why it stands where it does and who chose it to be sent.
+	import { classOptions, type DeclaredClass } from '#lib/labels/class-tree.ts';
 	import { onMount } from 'svelte';
 	import { DATE_LOCALE, formatDay } from '#lib/dates.ts';
 	import { goto } from '$app/navigation';
@@ -142,7 +143,7 @@
 		permissions: readonly string[];
 		me: string | null;
 		/** The project's classes, for the filter by class. */
-		classes?: readonly string[];
+		classes?: readonly DeclaredClass[];
 		/** Each person's part in the project (the annotator's count over every item), for the filters by person. */
 		contributors?: readonly Contributor[];
 		/** The names of those people. */
@@ -1023,10 +1024,7 @@
 					value={query.label ?? ''}
 					ariaLabel="Filter by class"
 					onValueChange={(v) => show({ ...query, label: v || null })}
-					options={[
-						{ value: '', label: 'Any class' },
-						...classes.map((c) => ({ value: c, label: c })),
-					]}
+					options={[{ value: '', label: 'Any class' }, ...classOptions(classes)]}
 				/>
 			{/if}
 			{#if holders.length > 0 || query.assignee}

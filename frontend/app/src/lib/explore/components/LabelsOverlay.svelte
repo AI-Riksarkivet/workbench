@@ -12,11 +12,9 @@
 	let {
 		picture,
 		drawn,
-		colours,
 	}: {
 		picture: LabelsOnPicture;
 		drawn: readonly DrawnLabels[];
-		colours: ReadonlyMap<string, string>;
 	} = $props();
 
 	const pointed = $derived(picture.pointed);
@@ -44,6 +42,6 @@
 		within={picture.view}
 		data-testid="label-card"
 	>
-		<div class="p-2.5"><LabelFacts drawn={said.drawn} label={said.label} {colours} /></div>
+		<div class="p-2.5"><LabelFacts drawn={said.drawn} label={said.label} /></div>
 	</PointerCard>
 {/if}

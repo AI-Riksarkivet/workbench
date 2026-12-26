@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -32,14 +33,14 @@ NAMESPACE = "annotations$acme"
 REVIEWED = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
 
 
-def project(slug: str = "ports", *, classes: tuple[str, ...] = ("ship", "person")) -> AnnotationProject:
+def project(slug: str = "ports", *, classes: Sequence[str | LabelClass] = ("ship", "person")) -> AnnotationProject:
     return AnnotationProject.model_validate(
         {
             "project_id": f"p-{slug}",
             "tenant": "acme",
             "slug": slug,
             "review_required": True,
-            "ontology": LabelOntology(classes=[LabelClass(name=name) for name in classes]),
+            "ontology": LabelOntology(classes=[LabelClass(name=each) if isinstance(each, str) else each for each in classes]),
         }
     )
 
@@ -70,6 +71,7 @@ def labelled(
             "reviewed_by": "dex~carol",
             "reviewed_at": REVIEWED,
             "review_action": "accepted",
+            "ontology": of.ontology,
         }
     )
     draft = Draft(

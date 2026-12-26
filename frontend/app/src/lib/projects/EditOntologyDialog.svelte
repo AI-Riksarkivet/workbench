@@ -23,10 +23,23 @@
 		open?: boolean;
 		onsaved: () => void;
 	} = $props();
+
+	let content = $state<HTMLElement | null>(null);
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="sm:max-w-xl" data-testid="edit-ontology">
+	<Dialog.Content
+		bind:ref={content}
+		class="sm:max-w-xl"
+		data-testid="edit-ontology"
+		onOpenAutoFocus={(e) => {
+			// The first field, not what stands before it on its line: a class's menu, or whether it is a group.
+			const field = content?.querySelector<HTMLElement>('input, [role="combobox"]');
+			if (!field) return;
+			e.preventDefault();
+			field.focus();
+		}}
+	>
 		<Dialog.Title>Edit the labeling task</Dialog.Title>
 		<Dialog.Description>
 			The classes annotators may use, and the geometry they may draw. Enforced at submit.

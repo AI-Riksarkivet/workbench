@@ -846,19 +846,19 @@ const SEGMENT = {
 };
 
 /** The task's classes as its captured ontology names them; an entry that names no class is not one. */
-function classesOf(task: Task): { name: string; tools: string[] }[] {
+function classesOf(task: Task): { name: string; tools: string[]; group: boolean }[] {
 	const classes = task.ontology?.classes;
 	if (!Array.isArray(classes)) return [];
 	return classes.flatMap((c: unknown) => {
 		if (!c || typeof c !== 'object' || !('name' in c) || typeof c.name !== 'string') return [];
 		const tools = 'tools' in c && Array.isArray(c.tools) ? c.tools.map(String) : [];
-		return [{ name: c.name, tools }];
+		return [{ name: c.name, tools, group: 'group' in c && c.group === true }];
 	});
 }
 
 /** The proposals the task's classes can take, and what was refused of the rest, as the annotator settles them
  *  (`assist._within_the_task`): a shape of a type no class takes is refused and said, and a label that is none of the
- *  task's classes is not carried. */
+ *  task's classes, or one that only groups others, is not carried. */
 function withinTheTask(
 	found: Record<string, unknown>[],
 	task: Task,
@@ -868,7 +868,7 @@ function withinTheTask(
 	const allowed = classes.some((c) => c.tools.length === 0)
 		? new Set<string>()
 		: new Set(classes.flatMap((c) => c.tools));
-	const names = new Set(classes.map((c) => c.name));
+	const names = new Set(classes.filter((c) => !c.group).map((c) => c.name));
 	const refused = new Map<string, number>();
 	const kept: Record<string, unknown>[] = [];
 	for (const p of found) {
@@ -881,7 +881,7 @@ function withinTheTask(
 		kept.push({
 			...p,
 			id: crypto.randomUUID(),
-			label: names.size === 0 || names.has(String(p.label)) ? p.label : '',
+			label: classes.length === 0 || names.has(String(p.label)) ? p.label : '',
 		});
 	}
 	const takes = [...allowed].sort().join(', ');

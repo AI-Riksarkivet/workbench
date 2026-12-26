@@ -146,7 +146,7 @@ in label format version {LABEL_FORMAT_VERSION} (`{FORMAT_VERSION_KEY}` in the ta
 
 - **The item**: `item_dataset`, `item_table` and `item_table_version` (the table and version it was read from) and
   `item_keys` (its row there).
-- **The label**: `label`, `shape_type` and its geometry (`x`, `y`, `width`, `height`, a `bbox`'s `rotation`, `polygon`),
+- **The label**: `label`, `label_path` (its class with the classes it stands under, from the top down), `shape_type` and its geometry (`x`, `y`, `width`, `height`, a `bbox`'s `rotation`, `polygon`),
   a brush mask as its run lengths (`mask`, COCO's compressed counts, with `mask_height` and `mask_width`), its
   time on a recording or a film (`time_start` and `time_end`, its first and last frame or sample counted from 0, in the
   item's time base of `time_base_num / time_base_den` seconds a unit), `text` and a span's `parent_id`, `char_start`

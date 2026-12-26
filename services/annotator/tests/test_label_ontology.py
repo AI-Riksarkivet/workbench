@@ -8,6 +8,8 @@ without which KIE and DocVQA are not expressible at all, at any level of attribu
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from annotator.projects.ontology import (
@@ -184,6 +186,78 @@ def test_DocVQA_binds_a_question_to_the_region_that_answers_it() -> None:
 def test_duplicate_class_names_are_refused() -> None:
     with pytest.raises(ValueError, match="duplicate class names"):
         LabelOntology(classes=[LabelClass(name="a"), LabelClass(name="a")])
+
+
+@pytest.mark.parametrize(
+    ("classes", "says"),
+    [
+        pytest.param([LabelClass(name="memo", parent="letter")], "class 'memo' stands under 'letter', which is not a class of this list", id="no-such-parent"),
+        pytest.param([LabelClass(name="a", parent="b"), LabelClass(name="b", parent="a")], "class 'a' stands under itself", id="above-itself"),
+        pytest.param(
+            [LabelClass(name=str(n), parent=str(n - 1) if n > 1 else None) for n in range(1, 7)],
+            "class '6' stands 6 levels deep, and classes go 5 levels deep at most",
+            id="a-sixth-level",
+        ),
+        pytest.param([LabelClass(name="letter", group=True)], "class 'letter' only groups classes, and none stands under it", id="groups-nothing"),
+    ],
+)
+def test_classes_that_make_no_tree_are_refused_by_name(classes: list[LabelClass], says: str) -> None:
+    with pytest.raises(ValueError, match=re.escape(says)):
+        LabelOntology(classes=classes)
+
+
+#: Three levels: what each says of itself, and what it takes from above.
+BRANCHES = LabelOntology(
+    classes=[
+        LabelClass(name="Private letter", parent="Letter", attributes=[OutputAttr(name="hand", type="int")]),
+        LabelClass(name="Document", group=True, tools=["bbox"], attributes=[OutputAttr(name="hand"), OutputAttr(name="lang", required=True)]),
+        LabelClass(name="Seal", tools=["polygon"]),
+        LabelClass(name="Letter", parent="Document", required=True),
+        LabelClass(name="Official letter", parent="Letter", tools=["mask"]),
+    ],
+    relations=[RelationClass(name="seals", from_classes=["Seal"], to_classes=["Letter"])],
+)
+
+
+def test_a_class_is_held_to_what_the_classes_above_it_say_but_for_what_it_says_itself() -> None:
+    assert [c.name for c in BRANCHES.classes] == ["Document", "Letter", "Private letter", "Official letter", "Seal"], "not in the tree's order"
+    assert BRANCHES.tools == ["bbox", "mask", "polygon"]
+    private = _shape(label="Private letter", lang="sv", hand="2")
+    assert validate_against_ontology(BRANCHES, [private]) is None, "a label under Letter does not meet Letter's being required"
+    assert [
+        validate_against_ontology(BRANCHES, [shape])
+        for shape in (
+            _shape(label="Private letter", shape_type="polygon", lang="sv"),
+            _shape(label="Private letter", hand="2"),
+            _shape(label="Private letter", lang="sv", hand="left"),
+            _shape(label="Official letter", lang="sv"),
+            _shape(label="Seal", shape_type="polygon"),
+        )
+    ] == [
+        "class 'Private letter' allows tools ['bbox'] — shape s1 is polygon",
+        "class 'Private letter' requires attribute 'lang' — shape s1 lacks it",
+        "attribute 'hand' must be an integer — shape s1 carries 'left'",
+        "class 'Official letter' allows tools ['mask'] — shape s1 is bbox",
+        "classes ['Letter'] are required — no submitted annotation carries them",
+    ]
+
+
+def test_what_the_classes_come_to_is_worked_out_once_and_again_for_a_copy_with_others() -> None:
+    ontology = LabelOntology(classes=[LabelClass(name="letter"), LabelClass(name="page", parent="letter", tools=["bbox"])])
+    held = ontology.offered
+
+    copied = ontology.model_copy(update={"classes": [LabelClass(name="page")]})
+
+    assert ontology.offered is held, "worked out again for every shape asked of"
+    assert (ontology.path("page"), copied.path("page"), list(copied.offered)) == (["letter", "page"], ["page"], ["page"])
+    assert LabelOntology.model_validate(ontology.model_dump()) == ontology, "what was worked out is no part of the ontology"
+
+
+def test_a_relation_that_names_a_class_takes_what_stands_under_it() -> None:
+    shapes = [_shape("seal", "polygon", "Seal"), _shape("letter", label="Private letter", lang="sv")]
+    assert validate_against_ontology(BRANCHES, shapes, [LinkLike(name="seals", from_shape="seal", to_shape="letter")]) is None
+    wrong = validate_against_ontology(BRANCHES, shapes, [LinkLike(name="seals", from_shape="letter", to_shape="seal")])
+    assert wrong == "relation 'seals' allows ['Seal'] at its source — shape letter is 'Private letter'"
 
 
 def test_duplicate_attribute_names_within_a_class_are_refused() -> None:

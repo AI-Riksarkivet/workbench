@@ -8,7 +8,8 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { readLayer } from '#lib/api/annotations.api.ts';
 	import ClassPicker from '../ClassPicker.svelte';
-	import { classesFor } from '../classes.ts';
+	import { classesFor, classTitle } from '../classes.ts';
+	import { buttonsOf, isTree } from '#lib/labels/class-tree.ts';
 	import type { AnnotatorController } from '../controller.svelte.ts';
 	import TextLines from './TextLines.svelte';
 	import { spansOf, textLines, type SpanMark, type TextLine } from '#lib/labels/spans.ts';
@@ -140,10 +141,10 @@
 				class="bg-background/95 sticky top-0 z-10 flex flex-wrap items-center gap-1.5 py-2 backdrop-blur"
 				data-testid="text-classes"
 			>
-				{#each classes as c, i (c.name)}
+				{#each buttonsOf(classes, isTree(controller.classDefs)) as c, i (c.name)}
 					<span
 						class="bg-card inline-flex items-center gap-1.5 rounded-sm border px-2 py-1 text-xs"
-						title={c.meaning || undefined}
+						title={classTitle(c, controller.classPlaces)}
 					>
 						<span
 							class="size-2.5 rounded-2xs"
@@ -154,6 +155,9 @@
 						{c.name}
 					</span>
 				{/each}
+				{#if isTree(controller.classDefs) && classes.length > 9}
+					<span class="text-muted-foreground text-xs">and {classes.length - 9} more</span>
+				{/if}
 				{#if controller.table !== null}
 					<span class="text-muted-foreground ml-auto text-xs" data-testid="text-span-count"
 						>{spanCount} span{spanCount === 1 ? '' : 's'}{controller.editing && lines.length > 0

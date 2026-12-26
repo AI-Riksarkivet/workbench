@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from annotator.projects.issued import IssuedProposal
 from annotator.projects.models import MODEL_SOURCE, Shape
+from annotator.projects.ontology import LabelClass
 
 
 SOURCE = "scans"
@@ -56,6 +57,7 @@ class Build(Protocol):
         default_dataset: bool = False,
         vectors_apart: bool = False,
         named_by: pa.DataType | None = None,
+        classes: Sequence[LabelClass] | None = None,
     ) -> TestClient: ...
 
 

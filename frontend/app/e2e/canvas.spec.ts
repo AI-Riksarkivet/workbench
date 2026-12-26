@@ -786,22 +786,18 @@ test('a save that lands while the read of its rows after it is refused shows wha
 	expect(body.edits).toEqual([{ id: drawn, label: 'caption' }]);
 });
 
-test('at 1280 by 720 the list of annotations keeps room for five entries with proposals to settle and with more than one picked', async ({
-	page,
-	context,
-}) => {
-	await page.setViewportSize({ width: 1280, height: 720 });
-	await as(context, 'Annotator');
-	const rows: Row[] = Array.from({ length: 20 }, (_, k) =>
+/** Thirty labels of `classes` and three proposals, on whatever item of the unit is opened next. */
+async function holdMany(page: Page, classes: readonly string[]): Promise<void> {
+	const rows: Row[] = Array.from({ length: 33 }, (_, k) =>
 		shape({
 			id: `r${k}`,
 			shape_type: 'bbox',
-			x: 10 + (k % 5) * 30,
-			y: 10 + Math.floor(k / 5) * 30,
-			width: 20,
-			height: 20,
-			label: k % 2 ? 'figure' : 'caption',
-			...(k < 5
+			x: 10 + (k % 6) * 25,
+			y: 10 + Math.floor(k / 6) * 20,
+			width: 15,
+			height: 12,
+			label: classes[k % classes.length]!,
+			...(k < 3
 				? {
 						status: 'prediction',
 						source: 'model:stand-in-detector',
@@ -811,20 +807,99 @@ test('at 1280 by 720 the list of annotations keeps room for five entries with pr
 				: {}),
 		}),
 	);
-	await openHolding(page, () => rows);
-	const scroller = page.getByRole('region', { name: "The item's annotations" });
+	await holding(page, () => rows);
+}
+
+/** What the person came to press stands whole, and the annotations keep room for three of them, `seen` of it in the
+ *  window. */
+async function pressable(page: Page, buttons: readonly string[], seen = 1): Promise<void> {
+	for (const id of buttons) await expect(page.getByTestId(id)).toBeInViewport({ ratio: 1 });
+	const room = page.getByTestId('annotation-list-scroller');
+	await expect(room).toBeInViewport({ ratio: seen });
+	const [entry, all] = await room.evaluate((el) => [
+		Math.min(...[...el.querySelectorAll('li')].map((one) => one.offsetHeight)),
+		el.clientHeight,
+	]);
+	expect(all).toBeGreaterThanOrEqual(3 * entry!);
+}
+
+test('at 1280 by 720 the task’s buttons and a refusal stand whole over thirty labels, and the list keeps room for three of them with more than one picked too', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await as(context, 'Annotator');
+	const events = /\/tasks\/estate-page\/events/;
+	consoleGuard.allowRefusal(409, events, 'the test refuses the submit');
+	const detail = `The item cannot be submitted: ${'class Seal may be on it once, and it is there six times; '.repeat(6)}`;
+	await page.route(events, (route) =>
+		route.fulfill({ status: 409, contentType: 'application/problem+json', json: { detail } }),
+	);
+	await holdMany(page, ['Map', 'Seal']);
+	await page.goto('/projects/estate/tasks/estate-page?project=estate');
+	await ready(page);
+	await expect(page.getByTestId('guide-classes')).toBeVisible();
+	await pressable(page, ['keep-all-proposals', 'remove-all-proposals', 'task-release']);
+	// The guide gives way until the rest is in the window, and keeps its heading.
+	expect(
+		await page
+			.getByTestId('annotation-sidebar')
+			.evaluate((el) => el.scrollHeight - el.clientHeight),
+	).toBe(0);
+	await expect(
+		page.getByTestId('task-guide').getByRole('button', { name: 'How to label' }),
+	).toBeInViewport({ ratio: 1 });
+
 	const entries = page.getByTestId('annotation-list').getByRole('listitem');
-	await expect(entries.first()).toBeVisible();
-	const entry = (await entries.first().boundingBox())!.height;
-	const room = async () => scroller.evaluate((el) => el.clientHeight);
-	expect(await room()).toBeGreaterThanOrEqual(5 * entry);
-	for (const k of [6, 7])
+	for (const k of [0, 1])
 		await entries
 			.nth(k)
 			.getByRole('button')
+			.first()
 			.click({ modifiers: ['Control'] });
 	await expect(page.getByTestId('bulk-actions')).toContainText('2 selected');
-	expect(await room()).toBeGreaterThanOrEqual(5 * entry);
+	// The actions on both are in there too, and the end of the list is then a scroll away.
+	await pressable(page, ['keep-all-proposals', 'remove-all-proposals', 'task-release'], 0.7);
+	await page.keyboard.press('Escape');
+
+	await page.getByTestId('keep-all-proposals').click();
+	await page.getByTestId('task-submit').click();
+	const refusal = page.getByTestId('task-failure');
+	await expect(refusal).toContainText('The item cannot be submitted');
+	await expect(refusal).toBeInViewport({ ratio: 1 });
+	expect((await refusal.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+	await pressable(page, ['task-submit', 'task-release']);
+});
+
+test('at 1280 by 720 a reviewer’s buttons stand whole over thirty labels, and an open one keeps its room before the Layers', async ({
+	page,
+	context,
+}) => {
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await as(context, 'Reviewer');
+	await holdMany(page, ['figure', 'caption']);
+	await page.goto('/projects/judging/tasks/judging-a?project=judging&pass=review');
+	await ready(page);
+	const buttons = ['task-accept', 'task-fix_and_accept', 'task-request_changes'];
+	await expect(page.getByTestId('annotation-list')).toBeVisible();
+	await pressable(page, buttons);
+	await page.getByTestId('keep-all-proposals').click();
+
+	await page
+		.getByTestId('annotation-list')
+		.getByRole('listitem')
+		.nth(4)
+		.getByRole('button')
+		.first()
+		.click();
+	await expect(page.getByTestId('annotation-detail')).toBeVisible();
+	const room = page.getByTestId('sidebar-annotations');
+	expect((await room.boundingBox())!.height).toBeGreaterThanOrEqual(240);
+	for (const id of buttons) await expect(page.getByTestId(id)).toBeInViewport({ ratio: 1 });
+	await expect(
+		page.getByTestId('layer-panel').getByRole('button', { name: 'Layers' }),
+	).toBeInViewport({ ratio: 1 });
 });
 
 test('a shape selected before an autosave stays selected after it lands, and a digit then relabels it in the next save', async ({
@@ -3038,9 +3113,9 @@ async function drawnEdges(
 }
 
 /** Open the item with the rows `holding()` answers at each load, and wait until its picture is still. */
-async function openHolding(
+async function holding(
 	page: Page,
-	holding: () => Row[],
+	held: () => Row[],
 	links: Parameters<typeof ipc>[1] = [],
 ): Promise<void> {
 	let version = 1;
@@ -3051,13 +3126,22 @@ async function openHolding(
 			return route.fulfill({ json: { saved: 1, version: ++version } });
 		if (route.request().method() !== 'GET') return route.fallback();
 		await route.fulfill({
-			body: Buffer.from(ipc(holding(), links)),
+			body: Buffer.from(ipc(held(), links)),
 			headers: {
 				'content-type': 'application/vnd.apache.arrow.stream',
 				'x-annotations-version': String(version),
 			},
 		});
 	});
+}
+
+/** `held` on the item, and it opened. */
+async function openHolding(
+	page: Page,
+	held: () => Row[],
+	links: Parameters<typeof ipc>[1] = [],
+): Promise<void> {
+	await holding(page, held, links);
 	await openItem(page);
 }
 
@@ -3729,7 +3813,7 @@ test('a task’s work in a label format this page does not read is refused on th
 	await page.goto('/projects/pages/tasks/pages-t1?project=pages');
 
 	await expect(page.getByTestId('canvas-failure')).toHaveText(
-		'Could not load: the annotator answered a table that is label format 999, and this page reads label format 4: reload the page',
+		'Could not load: the annotator answered a table that is label format 999, and this page reads label format 5: reload the page',
 	);
 	await expect(page.getByTestId('canvas-readonly')).toBeVisible();
 });
@@ -4101,6 +4185,7 @@ test('a drawn box opens the class picker at the shape: its keys class it, Escape
 
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
 	// The shapes' own status is worded as theirs, under the item's state, which is still "Labeling".
+	await page.getByRole('button', { name: 'Back to list' }).click();
 	await expect(page.getByTestId('shape-status')).toHaveText(/^Shapes\s*2 kept\s*1 proposed$/);
 	// A model's proposal nobody kept or removed keeps the item from being submitted, counted in the annotator's words.
 	await expect(panel.getByTestId('submit-check-proposals')).toHaveText(
@@ -4782,6 +4867,8 @@ test('a model asked from the canvas proposes shapes, each naming its model, vers
 	await expect(list.getByTestId('annotation-made-by')).toHaveCount(3);
 	await expect(panelHead.getByTestId('keep-all-proposals')).toHaveCount(0);
 	await page.keyboard.press('Control+z');
+	// What the undo gave back is open: its count is the list's.
+	await page.getByRole('button', { name: 'Back to list' }).click();
 	await expect(shapes).toHaveText(/1 kept\s*3 proposed/);
 	// Remove all is one action too, and one undo.
 	const count = page.getByTestId('shape-count');
@@ -4789,6 +4876,7 @@ test('a model asked from the canvas proposes shapes, each naming its model, vers
 	await expect(count).toHaveText('1');
 	await page.keyboard.press('Control+z');
 	await expect(count).toHaveText('4');
+	await page.getByRole('button', { name: 'Back to list' }).click();
 	await expect(shapes).toHaveText(/1 kept\s*3 proposed/);
 
 	// The proposals the canvas made are saved as proposals that say what made them.
@@ -4818,9 +4906,7 @@ test('a model asked from the canvas proposes shapes, each naming its model, vers
 	expect(body.inserts.every((i) => issued.has(i.id))).toBe(true);
 	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 
-	// R turns a proposal down: it is no label, and both the list and its detail say it is not published. The save kept
-	// what was selected; back to the list.
-	await page.getByRole('button', { name: 'Back to list' }).click();
+	// R turns a proposal down: it is no label, and both the list and its detail say it is not published.
 	await list.getByRole('button', { name: /stand-in-segmenter/ }).click();
 	await page.keyboard.press('r');
 	await page.getByRole('button', { name: 'Back to list' }).click();

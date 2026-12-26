@@ -14,6 +14,7 @@
  * server-side, where a denial is a 403, not a disabled button.
  */
 import * as v from 'valibot';
+import { choosable, standing } from '#lib/labels/class-tree.ts';
 
 export const ProjectStateSchema = v.picklist([
 	'draft',
@@ -144,16 +145,20 @@ const OutputAttrSchema = v.object({
 /** One class in the taxonomy — and the ONLY place its tools and attributes are declared. */
 const LabelClassSchema = v.object({
 	name: v.string(),
+	/** The class it stands under. What a class says nothing of it takes from there (`#lib/labels/class-tree.ts`). */
+	parent: v.nullish(v.string()),
+	/** Whether it only holds the ones under it, and is no label itself. */
+	group: v.optional(v.boolean()),
 	colour: v.nullish(v.string()),
 	/** What the class means and when to use it, read beside it wherever it is picked; empty says none. */
 	meaning: v.optional(v.string(), ''),
 	/** One item of a dataset that shows it. */
 	example: v.nullish(v.object({ dataset: v.string(), key: v.string() })),
-	/** Which primitives this class may be drawn with. Empty = any. */
+	/** Which primitives this class may be drawn with. Empty = its parent's, or any. */
 	tools: v.optional(v.array(v.string()), []),
 	/** This class's regions carry TRANSCRIBED TEXT (the row's `text` facet) — the inspector
 	 *  offers transcription editing per this declaration once any class declares. */
-	transcribe: v.optional(v.boolean(), false),
+	transcribe: v.nullish(v.boolean()),
 	attributes: v.optional(v.array(OutputAttrSchema), []),
 	/** At-least-once, declared per class: a project-wide list would make every class mandatory the moment
 	 *  it named them all. */
@@ -201,8 +206,9 @@ type LabelOntology = v.InferOutput<typeof LabelOntologySchema>;
  */
 export function ontologyTools(ontology: LabelOntology | undefined): string[] {
 	if (!ontology || (ontology.classes.length === 0 && ontology.relations.length === 0)) return [];
-	if (ontology.classes.some((c) => c.tools.length === 0)) return [];
-	return [...new Set(ontology.classes.flatMap((c) => c.tools))];
+	const classes = choosable(standing(ontology.classes));
+	if (classes.some((c) => c.tools.length === 0)) return [];
+	return [...new Set(classes.flatMap((c) => c.tools))];
 }
 
 /** Consensus v1's merge step: the manager's canonical PICK for one replica group. */

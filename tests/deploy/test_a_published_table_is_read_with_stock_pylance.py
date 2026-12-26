@@ -20,15 +20,19 @@ from pathlib import Path
 import httpx
 import jwt
 import lance
+import lance_namespace
 import pyarrow.parquet as pq
 import pytest
 from lance_namespace import CreateNamespaceRequest
 
 from annotator.projects.lakehouse import CatalogPublisher
+from annotator.projects.models import Shape
+from annotator.projects.ontology import LabelClass
 from annotator.projects.publish import PUBLISHED_LABELS_SCHEMA, encode_batch
 from annotator.projects.saga import PublishRun
 from tests.identity import LAKEHOUSE_AUDIENCE, READER_SUBJECT, Provider
 from tests.loopback import free_port
+from tests.published import labelled, project, publish
 from tests.stand_in_lakehouse import StandInLakehouse, stand_in_lakehouse
 from workbench.lancekit.catalog import connect_catalog
 
@@ -97,3 +101,20 @@ def test_a_person_signs_in_with_pkce_and_reads_a_whole_publish(lakehouse: StandI
     assert (reader.returncode, stdout.splitlines()[0]) == (0, f"{TABLE} version 1: 2 rows (whole)"), stderr
     assert (claims["sub"], LAKEHOUSE_AUDIENCE in claims["aud"]) == (READER_SUBJECT, True), "the catalog was read as the person, for its audience"
     assert pq.read_table(out).column("item_keys").to_pylist() == [["k0"], ["k1"]]
+
+
+def test_every_label_under_a_class_is_read_with_one_filter(tmp_path: Path) -> None:
+    """The one question `docs/PUBLISHED-LABELS.md` gives for a branch, asked by a reader with stock pylance alone."""
+    letter = LabelClass(name="Letter", parent="Document")
+    of = project(classes=[LabelClass(name="Document", group=True), letter, LabelClass(name="Private letter", parent="Letter"), LabelClass(name="Seal")])
+    items = [labelled(of, "lake~acme$pages", label, [Shape(shape_type="tag", label=label)]) for label in ("Letter", "Private letter", "Seal", "")]
+    with stand_in_lakehouse(tmp_path) as running:
+        table = publish(running, of, items, publish_id="0123456789ab70008000000000000000").partition("~")[2]
+
+        published = lance.dataset(namespace_client=lance_namespace.connect("rest", {"uri": running.url}), table_id=table.split("$"))
+        found = published.to_table(columns=["label", "label_path"], filter="array_has(label_path, 'Letter')")
+
+    assert found.to_pylist() == [
+        {"label": "Letter", "label_path": ["Document", "Letter"]},
+        {"label": "Private letter", "label_path": ["Document", "Letter", "Private letter"]},
+    ]

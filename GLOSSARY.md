@@ -222,9 +222,21 @@ _Avoid_: label schema, template, taxonomy
 
 **Class**:
 One entry of the ontology: a name a shape is labelled with, what it means and an item that shows it, its colour, and the
-tools it may be drawn with. Its keys on
-the canvas and in the Label grid are the digits 1 to 9 in the ontology's order.
+tools it may be drawn with. A class may stand under another, at most five levels deep, and takes from it what it does not
+say itself: its tools, transcription and meaning. It has the attributes of every class above it beside its own, its own in
+place of one of the same name, and a colour of its own, set or the app's by its place. Its keys on the canvas and in the Label grid are the
+digits 1 to 9, given to the first nine classes that may be chosen, in the ontology's order.
+_Lives in_: `annotator.projects.ontology.LabelClass`; the app's `#lib/labels/class-tree.ts`.
 _Avoid_: label (a label is a class given to a shape), category
+
+**Class that groups**:
+A class that only holds the ones under it: it is never offered, and no label may carry it.
+_Avoid_: folder, abstract class, supercategory
+
+**Branch**:
+A class and every class under it, at any level. Filtering items by a class, hiding one on the canvas, requiring one and
+naming one at an end of a relation all mean its branch.
+_Avoid_: subtree, hierarchy
 
 ### Items and work
 

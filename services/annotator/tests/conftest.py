@@ -224,7 +224,8 @@ def client_for(state_app: Callable[..., FastAPI], tmp_path: Path) -> Iterator[Bu
     null for a document it leaves out. With ``default_dataset`` the dataset is the deployment's default and t1 names
     none, as an item sent with no `where` does. With ``vectors_apart`` the identity's key fields leave out the doc key, the embeddings
     are a table of their own, `vectors`, naming each row by those key fields alone, and each document's unit is a chunk of
-    its own. ``named_by`` is the type of the key's parts after its document, integers by default."""
+    its own. ``named_by`` is the type of the key's parts after its document, integers by default. ``classes`` are the
+    project's in place of those two."""
     key_fields = ["doc_id", "speech_id", "chunk_id"]
     token = tmp_path / "model-endpoint-token"
     clients = ExitStack()
@@ -246,6 +247,7 @@ def client_for(state_app: Callable[..., FastAPI], tmp_path: Path) -> Iterator[Bu
         default_dataset: bool = False,
         vectors_apart: bool = False,
         named_by: pa.DataType | None = None,
+        classes: Sequence[LabelClass] | None = None,
     ) -> TestClient:
         docs = [DOC, *more_docs]
         # Apart, each document's unit is a chunk of its own (19, 20, …), so the key fields name a row without the doc key.
@@ -312,7 +314,7 @@ def client_for(state_app: Callable[..., FastAPI], tmp_path: Path) -> Iterator[Bu
         store, portal = app.state.store, client.portal
         assert portal is not None, "the client is not running the app"
         ontology = LabelOntology(
-            classes=[LabelClass.model_validate({"name": name, "tools": list((tools_of or {}).get(name, tools))}) for name in ("seal", "stamp")]
+            classes=classes or [LabelClass.model_validate({"name": name, "tools": list((tools_of or {}).get(name, tools))}) for name in ("seal", "stamp")]
         )
         portal.call(store.create_project, AnnotationProject(project_id="p1", tenant="acme", slug="p1", ontology=ontology, judge_model=judge))
         task = Task(

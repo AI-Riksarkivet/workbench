@@ -21,6 +21,7 @@
 	import { Button } from '@ui-kit/core/button';
 	import { Checkbox } from '@ui-kit/core/checkbox';
 	import * as ToggleGroup from '@ui-kit/core/toggle-group';
+	import { choosable, classOptions, standing } from '#lib/labels/class-tree.ts';
 	import { shapeTypeLabel, toolsTake } from '@workbench/labeling/shape-types';
 	import * as Collapsible from '@ui-kit/core/collapsible';
 	import { Dialog } from '@ui-kit/core/dialog';
@@ -88,7 +89,7 @@
 							name: `${p.title || p.slug} (${org})`,
 							classes: p.ontology.classes,
 							samples: p.sampling !== 'off',
-							cannot: cannotMark(p.ontology.classes, from.mediaKind),
+							cannot: cannotMark(choosable(standing(p.ontology.classes)), from.mediaKind),
 						}))
 				: [],
 		),
@@ -119,8 +120,9 @@
 	/** The chosen project's labels a whole item may carry, to send the selection as one of them: the door refuses a send
 	 *  under a class that is only drawn. */
 	const labels = $derived(
-		(into?.classes ?? []).filter((c) => toolsTake(c.tools, 'tag')).map((c) => c.name),
+		choosable(standing(into?.classes ?? [])).filter((c) => toolsTake(c.tools, 'tag')),
 	);
+	const paths = $derived(classOptions(into?.classes ?? []));
 	/** The label to send as, one of the chosen project's: a new choice of project starts with none. */
 	let label = $derived.by((): string => {
 		void chosen;
@@ -382,7 +384,7 @@
 								ariaLabel="Label every item as"
 								options={[
 									{ value: '', label: 'No label: send them blank' },
-									...labels.map((name) => ({ value: name, label: name })),
+									...paths.filter(({ value }) => labels.some((c) => c.name === value)),
 								]}
 							/>
 						</label>

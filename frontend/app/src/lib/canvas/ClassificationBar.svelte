@@ -6,13 +6,20 @@
 	// validator's job at submit, not the bar's.
 	import { Check } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
+	import { buttonsOf, isTree } from '#lib/labels/class-tree.ts';
+	import ClassMenu from './ClassMenu.svelte';
+	import { classTitle } from './classes.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
 
 	let { controller }: { controller: AnnotatorController } = $props();
 
-	const classes = $derived(controller.tagClasses);
 	const active = $derived(controller.activeTags);
-	const meanings = $derived(new Map(controller.classDefs.map((c) => [c.name, c.meaning])));
+	const tree = $derived(isTree(controller.classDefs));
+	const offered = $derived.by(() => {
+		const tags = new Set(controller.tagClasses);
+		return controller.classDefs.filter((c) => tags.has(c.name));
+	});
+	const classes = $derived(buttonsOf(offered, tree, active));
 </script>
 
 {#if classes.length > 0}
@@ -23,13 +30,14 @@
 		data-testid="classification-bar"
 	>
 		<span id="classify-item" class="text-muted-foreground mr-1 text-sm">Classify the item</span>
-		{#each classes as c (c)}
+		{#each classes as def (def.name)}
+			{@const c = def.name}
 			<Button
 				variant={active.has(c) ? 'secondary' : 'outline'}
 				size="sm"
 				aria-pressed={active.has(c)}
 				disabled={!controller.editing}
-				title={controller.heldHint ?? (meanings.get(c) || undefined)}
+				title={controller.heldHint ?? classTitle(def, controller.classPlaces)}
 				data-testid={`classify-${c}`}
 				onclick={() => controller.toggleTag(c)}
 			>
@@ -37,5 +45,16 @@
 				{c}
 			</Button>
 		{/each}
+		{#if classes.length < offered.length}
+			<ClassMenu
+				classes={controller.classDefs}
+				{offered}
+				colours={controller.classColour}
+				size="sm"
+				disabled={!controller.editing}
+				foot="Enter sets it, or takes it off"
+				onpick={(name) => controller.toggleTag(name)}
+			/>
+		{/if}
 	</div>
 {/if}

@@ -311,6 +311,23 @@ END
 $$do$$;
 UPDATE drafts SET document = jsonb_set(document, '{format_version}', '4') WHERE document ->> 'format_version' = '3';
 
+-- Label format 5 publishes each label's path of classes beside its class; a draft holds a shape's class as its name, as in
+-- format 4, so a draft of format 4 is one of format 5 with its version named.
+UPDATE drafts SET document = jsonb_set(document, '{format_version}', '5') WHERE document ->> 'format_version' = '4';
+
+-- A class may stand under another and take from it whether it carries text, where it says nothing itself. An earlier
+-- release wrote a class that said nothing as one that carries none (`transcribe: false`), and wrote no `parent`: such a
+-- class says nothing again, in every project and in every item's captured copy.
+CREATE OR REPLACE FUNCTION annotator_classes_say_only_what_was_said(classes jsonb) RETURNS jsonb
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$fn$$
+    SELECT coalesce(jsonb_agg(CASE WHEN NOT c ? 'parent' AND c -> 'transcribe' = 'false'::jsonb THEN c - 'transcribe' ELSE c END ORDER BY n), '[]'::jsonb)
+    FROM jsonb_array_elements(classes) WITH ORDINALITY AS e(c, n)
+$$fn$$;
+UPDATE projects SET document = jsonb_set(document, '{ontology,classes}', annotator_classes_say_only_what_was_said(document #> '{ontology,classes}'))
+    WHERE jsonb_path_exists(document, '$$.ontology.classes[*] ? (@.transcribe == false && !exists(@.parent))');
+UPDATE tasks SET document = jsonb_set(document, '{ontology,classes}', annotator_classes_say_only_what_was_said(document #> '{ontology,classes}'))
+    WHERE jsonb_path_exists(document, '$$.ontology.classes[*] ? (@.transcribe == false && !exists(@.parent))');
+
 -- An ontology names no kind of media: what an item can be marked with is its own media's to say, held against the classes
 -- when it is sent (`annotator.projects.ontology.unmarkable`). An earlier release stored one, `modality`, which nothing
 -- read, and an ontology with a field its model does not know is refused whole, so it goes from every project and from

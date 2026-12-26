@@ -31,8 +31,9 @@ class Labels {
 	#failure = $state.raw<string | null>(null);
 	#asking = $state(false);
 	#counts = $state.raw<ReadonlyMap<string, GoneCount>>(new Map());
-	/** The classes met on the dataset's items, in the order met: a class keeps its colour while the dataset is open. */
-	#classes: string[] = [];
+	/** The labels met of each publish that its project declares no class for, in the order met: each keeps its colour while
+	 *  the dataset is open. */
+	#undeclared = new Map<string, string[]>();
 	#round = 0;
 
 	#open(dataset: string): void {
@@ -45,7 +46,7 @@ class Labels {
 		this.#failure = null;
 		this.#asking = false;
 		this.#counts = new Map();
-		this.#classes = [];
+		this.#undeclared = new Map();
 		this.#round += 1;
 	}
 
@@ -125,11 +126,15 @@ class Labels {
 		this.#counts = next;
 	}
 
-	/** Each class's colour, `met` among those met before. */
-	coloursOf(met: Iterable<string>): Map<string, string> {
-		for (const name of met)
-			if (name !== '' && !this.#classes.includes(name)) this.#classes.push(name);
-		return classColours(this.#classes.map((name) => ({ name, colour: null })));
+	/** The colours of `publish`'s classes, as its project draws them, and of the labels `met` that it declares no class
+	 *  for (a project may name none). */
+	coloursOf({ publish_id: id, classes }: Publish, met: readonly string[]): Map<string, string> {
+		const names = new Set(classes.map((c) => c.name));
+		const others = this.#undeclared.get(id) ?? [];
+		for (const name of met.toSorted())
+			if (name !== '' && !names.has(name) && !others.includes(name)) others.push(name);
+		this.#undeclared.set(id, others);
+		return classColours([...classes, ...others.map((name) => ({ name, colour: null }))]);
 	}
 }
 
@@ -152,7 +157,6 @@ export interface LabelsShown {
 	/** Whether any publish is on. */
 	readonly on: boolean;
 	readonly drawn: readonly DrawnLabels[];
-	readonly colours: ReadonlyMap<string, string>;
 	readonly notDrawn: readonly NotDrawn[];
 	readonly reading: boolean;
 }
@@ -183,20 +187,22 @@ export function labelsShown(
 		const drawable = reads.filter(({ read }) => read !== null && read.current?.ok !== false);
 		for (const [i, { publish, read }] of drawable.entries()) {
 			const answer = read?.current;
-			// In their own order, whichever answers first, so a class is met, and coloured, the same on every load.
+			// In their own order, whichever answers first: the first is the one drawn filled.
 			if (publish === null || !answer?.ok) break;
 			out.push(
-				drawnLabels(publish, answer.data, {
-					name: nameBeside(publish, drawable.find((_, j) => j !== i)?.publish ?? null),
-					outlined: i > 0,
-				}),
+				drawnLabels(
+					publish,
+					answer.data,
+					{
+						name: nameBeside(publish, drawable.find((_, j) => j !== i)?.publish ?? null),
+						outlined: i > 0,
+					},
+					(met) => labels.coloursOf(publish, met),
+				),
 			);
 		}
 		return out;
 	});
-	const colours = $derived(
-		labels.coloursOf(drawn.flatMap((one) => one.rows.map((row) => row.label).toSorted())),
-	);
 	const notDrawn = $derived.by(() => {
 		if (item === null) return [];
 		const { dataset } = item;
@@ -230,9 +236,6 @@ export function labelsShown(
 		},
 		get drawn() {
 			return drawn;
-		},
-		get colours() {
-			return colours;
 		},
 		get notDrawn() {
 			return notDrawn;

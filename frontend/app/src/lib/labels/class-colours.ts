@@ -15,8 +15,9 @@ const PALETTE = [
 	'#bcbd22',
 ];
 
-/** Each class's colour: the one the person chose for it (`#lib/canvas/label-look.svelte.ts`), else its own, else the palette's at its
- *  place among the classes. A label the ontology names no class for has a colour once one was chosen for it. */
+/** Each class's colour: the one the person chose for it (`#lib/canvas/label-look.svelte.ts`), else its own, else the
+ *  palette's at its place among the classes, never that of a class above it: a branch in one colour could not be told
+ *  apart on a picture. A label the ontology names no class for has a colour once one was chosen for it. */
 export function classColours(
 	classes: readonly { readonly name: string; readonly colour: string | null }[],
 	chosen: ReadonlyMap<string, { readonly colour?: string }> = new Map(),

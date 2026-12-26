@@ -11,6 +11,7 @@
 	 * What the reader may do comes with the project's read (`permissions`, from the workbench's store): an action the
 	 * reader's role does not allow is not offered, and the door refuses it regardless.
 	 */
+	import { isTree, placesOf, standing } from '#lib/labels/class-tree.ts';
 	import { page } from '$app/state';
 	import { linkWith } from '#lib/project.ts';
 	import { Badge } from '@ui-kit/core/badge';
@@ -73,7 +74,9 @@
 	const authorizationOff = $derived(
 		membersRead?.current?.ok ? membersRead.current.data.authorization_off : false,
 	);
-	const classNames = $derived((detail?.project.ontology.classes ?? []).map((c) => c.name));
+	/** The classes with what each takes from the ones above it, and where it stands. */
+	const classes = $derived(standing(detail?.project.ontology.classes ?? []));
+	const places = $derived(placesOf(classes));
 
 	// The open tab's panel, which holds its own reads (a page of items, a list), read again with the page's.
 	let manager = $state<DataManager | undefined>();
@@ -288,7 +291,7 @@
 							{projectId}
 							permissions={detail.permissions}
 							droppable={stillMutable && held.has('can_manage')}
-							classes={classNames}
+							{classes}
 							contributors={contributors?.contributors ?? []}
 							contributorPeople={contributors?.people ?? {}}
 							{me}
@@ -322,7 +325,7 @@
 							{projectId}
 							permissions={detail.permissions}
 							{me}
-							classes={classNames}
+							{classes}
 							consensusN={project.consensus_n ?? 1}
 						/>
 					</div>
@@ -362,18 +365,25 @@
 							{/if}
 							{#if project.ontology.classes.length > 0}
 								<div
-									class="flex flex-wrap items-center gap-1.5 text-sm"
+									class={[
+										'flex gap-1.5 text-sm',
+										isTree(classes) ? 'flex-col items-start' : 'flex-wrap items-center',
+									]}
 									data-testid="label-taxonomy"
 								>
-									{#each project.ontology.classes as labelClass (labelClass.name)}
+									{#each classes as labelClass (labelClass.name)}
+										{@const level = (places.get(labelClass.name)?.path.length ?? 1) - 1}
 										<!-- A class's name as its owner wrote it, what draws it and whether it is required beside it,
 										     muted. -->
 										<span
 											class="border-border bg-card inline-flex items-baseline gap-1 rounded-xs border px-1.5 py-0.5"
+											style:margin-left={level > 0 ? `${level * 1.25}rem` : undefined}
 										>
 											<span class={labelClass.required ? 'font-medium' : ''}>{labelClass.name}</span
 											>
-											{#if labelClass.tools.length > 0}
+											{#if labelClass.group}
+												<span class="text-muted-foreground text-xs">· only groups</span>
+											{:else if labelClass.tools.length > 0}
 												<span class="text-muted-foreground text-xs"
 													>· {labelClass.tools.map(shapeTypeLabel).join('/')}</span
 												>

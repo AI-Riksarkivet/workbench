@@ -44,7 +44,7 @@ def _ask(state: AppState, caller: LakehouseCaller, dataset: str | None, key: str
         model=judge,
         item=item_shown(state, dataset, caller, key),
         labels=labels_asked(draft)[: protocol.MAX_LABELS],
-        classes=[c.name for c in task.ontology.classes][: protocol.MAX_CLASSES],
+        classes=list(task.ontology.offered)[: protocol.MAX_CLASSES],
     )
 
 
@@ -52,9 +52,10 @@ def _takeable(suggested: str, label_id: str | None, task: Task, draft: Draft | N
     """``suggested`` where the task's classes let the flagged label's shape take it, else nothing: a model is told the
     classes but not which shapes each takes, so it can suggest one the label cannot carry, which a reviewer could never
     choose. The rule is the one assist keeps a proposal's class by (`LabelOntology.class_takes`). A flag on the whole
-    item names no label, and its suggestion is kept as it is."""
+    item names no label, and its suggestion is kept as it is, unless the class only groups others, which no label
+    carries."""
     if not suggested or label_id is None:
-        return suggested
+        return "" if task.ontology.only_groups(suggested) else suggested
     shape = next((s for s in (draft.shapes if draft else []) if s.shape_id == label_id), None)
     return suggested if shape is not None and task.ontology.class_takes(suggested, shape.shape_type) else ""
 

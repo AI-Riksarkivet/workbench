@@ -5,6 +5,7 @@
 	// read-only, with next and previous (`?pass=browse`, its filter in the address). The canvas reads each item's work
 	// at the annotator's door, which decides on its own who may read it (a replica's work is its annotator's and its
 	// reviewers').
+	import { classOptions, type DeclaredClass } from '#lib/labels/class-tree.ts';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { Button } from '@ui-kit/core/button';
@@ -37,7 +38,7 @@
 		projectId: string;
 		permissions: readonly string[];
 		me: string | null;
-		classes?: readonly string[];
+		classes?: readonly DeclaredClass[];
 		consensusN?: number;
 	} = $props();
 
@@ -79,10 +80,7 @@
 				value={query.label ?? ''}
 				ariaLabel="Browse by class"
 				onValueChange={(v) => show({ ...query, label: v || null })}
-				options={[
-					{ value: '', label: 'Any class' },
-					...classes.map((c) => ({ value: c, label: c })),
-				]}
+				options={[{ value: '', label: 'Any class' }, ...classOptions(classes)]}
 			/>
 		{/if}
 		<Select

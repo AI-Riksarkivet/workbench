@@ -10,6 +10,7 @@
 	import { observeSize } from '#lib/element-size.ts';
 	import { itemHref } from '#lib/item-link.ts';
 	import { firstShowing } from './guide-read.ts';
+	import { placesOf } from '#lib/labels/class-tree.ts';
 	import SidebarSection from './SidebarSection.svelte';
 	import type { ClassDef } from './classes.ts';
 
@@ -23,7 +24,10 @@
 		class: className,
 	}: {
 		/** The classes labelled with: an item's own, as it was sent, or the project's. */
-		classes: readonly Pick<ClassDef, 'name' | 'meaning' | 'example'>[];
+		classes: readonly Pick<
+			ClassDef,
+			'name' | 'parent' | 'group' | 'meaning' | 'meaningOf' | 'example'
+		>[];
 		colours: ReadonlyMap<string, string>;
 		/** The project's instructions as they are now; empty where it has none. */
 		instructions: string;
@@ -35,7 +39,15 @@
 		class?: string;
 	} = $props();
 
-	const explained = $derived(classes.filter((c) => c.meaning || c.example));
+	/** What a class says itself: one that says nothing means what the class above it does, said there. */
+	const own = (c: (typeof classes)[number]): string => (c.meaningOf ? '' : c.meaning);
+	const places = $derived(placesOf(classes));
+	/** The classes that say something, each under the ones it stands under. */
+	const explained = $derived.by(() => {
+		const say = classes.filter((c) => own(c) || c.example);
+		const lead = new Set(say.flatMap((c) => places.get(c.name)?.path ?? c.name));
+		return classes.filter((c) => lead.has(c.name));
+	});
 	const something = $derived(instructions.trim() !== '' || explained.length > 0);
 
 	let open = $state(false);
@@ -85,7 +97,8 @@
 			{#if explained.length > 0}
 				<dl class="flex max-w-prose flex-col gap-2" data-testid="guide-classes">
 					{#each explained as c (c.name)}
-						<div>
+						{@const level = (places.get(c.name)?.path.length ?? 1) - 1}
+						<div style:padding-left={level > 0 ? `${level * 1.125}rem` : undefined}>
 							<dt class="flex items-center gap-2">
 								<span
 									class="size-2.5 shrink-0 rounded-2xs"
@@ -106,8 +119,8 @@
 									<!-- eslint-enable svelte/no-navigation-without-resolve -->
 								{/if}
 							</dt>
-							{#if c.meaning}
-								<dd class="text-muted-foreground pl-4.5 break-words">{c.meaning}</dd>
+							{#if own(c)}
+								<dd class="text-muted-foreground pl-4.5 break-words">{own(c)}</dd>
 							{/if}
 						</div>
 					{/each}

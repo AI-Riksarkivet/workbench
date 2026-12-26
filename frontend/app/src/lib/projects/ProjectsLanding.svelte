@@ -40,16 +40,25 @@
 	import { ProjectNaming, SHORT_NAME, SHORT_NAME_RULE } from '#lib/short-name.svelte.ts';
 	import { told } from '#lib/told.ts';
 	import { PROJECT_TEMPLATES, templateById } from './templates.ts';
+	import ClassGroupCheck from './ClassGroupCheck.svelte';
 	import ClassMeaning from './ClassMeaning.svelte';
+	import ClassRowMenu from './ClassRowMenu.svelte';
+	import { levelOf, parentOf } from './class-outline.ts';
+	import { onNameTab } from './name-tab.ts';
 	import TaskPreview from './TaskPreview.svelte';
 	import {
 		DRAW_TOOLS,
 		type DraftClass,
 		type TaskDraft,
-		draftClassFromWire,
+		draftClasses,
+		draftFaults,
+		draftStanding,
+		withTool,
+		withTranscribe,
 		draftToOntology,
 		draftToYaml,
-		emptyClass,
+		newClass,
+		rearranged,
 		parseTaskYaml,
 	} from './task-yaml.ts';
 
@@ -198,7 +207,7 @@
 		const t = templateById(next);
 		draft = {
 			kind: t?.ontology.kind ?? '',
-			classes: (t?.ontology.classes ?? []).map(draftClassFromWire),
+			classes: draftClasses(t?.ontology.classes ?? []),
 			relations: (t?.ontology.relations ?? []).map((r) => ({
 				name: r.name,
 				from: [...r.from_classes],
@@ -212,7 +221,7 @@
 	}
 	function showYaml(): void {
 		yamlText = draftToYaml(draft);
-		yamlErrors = [];
+		yamlErrors = parseTaskYaml(yamlText).errors;
 		editorView = 'yaml';
 	}
 	/** Every valid parse lands in the draft at once; an invalid one shows its errors and leaves
@@ -224,9 +233,16 @@
 		yamlErrors = errors;
 		if (errors.length === 0) draft = parsed;
 	}
-	function toggleDraw(row: DraftClass, tool: string): void {
-		row.draw = row.draw.includes(tool) ? row.draw.filter((t) => t !== tool) : [...row.draw, tool];
-	}
+	/** What stands in the way of the task as it is on screen; none can be created while it does. */
+	const faults = $derived.by(() => {
+		if (templateId === 'custom') return [];
+		return editorView === 'yaml' ? yamlErrors : draftFaults(draft.classes);
+	});
+	/** Each class with what it takes from the ones above it, row for row. */
+	const whole = $derived(draftStanding(draft.classes));
+	const rearrange = (classes: readonly DraftClass[]): void => {
+		draft.classes = rearranged(draft.classes, classes);
+	};
 	/** The surviving relations, live — edges whose endpoints were renamed or removed are dropped
 	 *  at payload time, and the editor says so instead of letting the server refuse the create. */
 	const liveRelations = $derived.by(() => {
@@ -278,9 +294,9 @@
 		`${resolve('/projects/[project]', { project: encodeURIComponent(id) })}?${new URLSearchParams({ project: id })}`;
 
 	async function create(): Promise<void> {
-		// Unparseable YAML blocks create: the draft holds the LAST VALID state, and sending it
-		// while the screen shows something newer would be a silent divergence.
-		if (!tenant || !naming.short || creating || yamlErrors.length > 0) return;
+		// A fault blocks create: of YAML the draft holds the LAST VALID state, and of the form's rows not all would be
+		// sent, so either would make something else than is on screen.
+		if (!tenant || !naming.short || creating || faults.length > 0) return;
 		creating = true;
 		createError = '';
 		const result = await createProject({
@@ -562,6 +578,41 @@
 	</ul>
 {/snippet}
 
+<!-- One mark of a class: filled where the class itself says it, an outline where it takes it from the one above. -->
+{#snippet mark({
+	said,
+	on,
+	from,
+	about,
+	id,
+	press,
+}: {
+	said: string;
+	on: boolean;
+	/** The class whose it is, where this one says nothing. */
+	from: string | null;
+	about?: string;
+	id: string;
+	press: () => void;
+})}
+	{@const taken = on && from !== null}
+	<Button
+		variant={on && !taken ? 'secondary' : 'ghost'}
+		size="xs"
+		class={[
+			'h-5 px-1.5 text-xs',
+			taken &&
+				'border-border-strong aria-pressed:text-muted-foreground aria-pressed:bg-transparent',
+		]}
+		aria-pressed={on}
+		title={[about, taken ? `As ${from}` : ''].filter(Boolean).join('. ') || undefined}
+		data-testid={id}
+		onclick={press}
+	>
+		{said}
+	</Button>
+{/snippet}
+
 {#snippet createTaskPanel()}
 	<form
 		class="grid min-h-0 flex-1 grid-rows-[1fr_auto] grid-cols-[minmax(15rem,2fr)_3fr] items-start gap-x-8 gap-y-4 overflow-y-auto px-4 pb-4"
@@ -692,126 +743,124 @@
 							data-testid="task-yaml"
 							oninput={(e) => onYamlInput(e.currentTarget.value)}
 						/>
-						{#if yamlErrors.length}
-							<ul class="text-destructive flex flex-col gap-0.5" data-testid="task-yaml-errors">
-								{#each yamlErrors as err, i (`${i}:${err}`)}<li>{err}</li>{/each}
-							</ul>
-						{:else}
+						{#if faults.length === 0}
 							<p class="text-muted-foreground text-xs">
 								draw = geometry on the canvas · span = ranges in the text · tag = whole-item choice
-								· transcribe = regions carry transcribed text · fields = typed extras per region
+								· transcribe = regions carry transcribed text · fields = typed extras per region ·
+								parent = the label it stands under · group = only holds the ones under it
 							</p>
 						{/if}
 					{:else}
-						{#each draft.classes as row, i (i)}
-							<div
-								class="border-border/60 flex flex-col gap-1 border-b pb-1.5 last:border-b-0"
-								data-testid="template-class-row"
-							>
-								<div class="flex flex-wrap items-center gap-1.5">
-									<Input
-										size="xs"
-										class="w-36"
-										bind:value={row.name}
-										aria-label="Class name"
-										placeholder="class name"
-									/>
-									<label class="text-muted-foreground flex items-center gap-1 text-xs">
-										<Checkbox
-											bind:checked={row.required}
-											aria-label="Required on every item"
-											class="size-3"
-										/>
-										required
-									</label>
-									<span class="flex-1"></span>
-									<Button
-										variant="ghost"
-										size="icon-xs"
-										title="Remove this label"
-										data-testid={`remove-class-${i}`}
-										onclick={() => (draft.classes = draft.classes.filter((_, j) => j !== i))}
-									>
-										✕
-									</Button>
-								</div>
-								<div class="flex flex-wrap items-center gap-1">
-									<span class="text-muted-foreground w-14 shrink-0 text-xs">drawn as</span>
-									{#each DRAW_TOOLS as tool (tool)}
-										<Button
-											variant={row.draw.includes(tool) ? 'secondary' : 'ghost'}
+						<div class="flex flex-col gap-2" data-class-rows>
+							{#each draft.classes as row, i (i)}
+								{@const level = levelOf(row)}
+								{@const over =
+									draft.classes[parentOf(draft.classes, i)]?.name.trim() || 'the class above'}
+								{@const all = whole[i]!}
+								{@const as = level > 0 && row.draw.length === 0 && !row.span && !row.tag}
+								{@const inherited = all.fields.filter(
+									(f) => !row.fields.some((own) => own.name === f.name),
+								)}
+								<div
+									class="border-border/60 flex flex-col gap-1 border-b pb-1.5 last:border-b-0"
+									style:margin-left={level > 0 ? `${level * 1.25}rem` : undefined}
+									data-testid="template-class-row"
+								>
+									<div class="flex flex-wrap items-center gap-1.5">
+										<Input
 											size="xs"
-											class="h-5 px-1.5 text-xs"
-											aria-pressed={row.draw.includes(tool)}
-											data-testid={`class-${i}-tool-${tool}`}
-											onclick={() => toggleDraw(row, tool)}
-										>
-											{shapeTypeLabel(tool)}
-										</Button>
-									{/each}
-									<span class="text-muted-foreground px-0.5">·</span>
-									<Button
-										variant={row.transcribe ? 'secondary' : 'ghost'}
-										size="xs"
-										class="h-5 px-1.5 text-xs"
-										aria-pressed={row.transcribe}
-										title="Each region of this label carries transcribed text"
-										data-testid={`class-${i}-cap-transcribe`}
-										onclick={() => (row.transcribe = !row.transcribe)}
-									>
-										Transcribe
-									</Button>
-									<Button
-										variant={row.span ? 'secondary' : 'ghost'}
-										size="xs"
-										class="h-5 px-1.5 text-xs"
-										aria-pressed={row.span}
-										title="Marks character ranges in the text (NER)"
-										data-testid={`class-${i}-cap-span`}
-										onclick={() => (row.span = !row.span)}
-									>
-										Span
-									</Button>
-									<Button
-										variant={row.tag ? 'secondary' : 'ghost'}
-										size="xs"
-										class="h-5 px-1.5 text-xs"
-										aria-pressed={row.tag}
-										title="A whole-item choice — the classification chip bar"
-										data-testid={`class-${i}-cap-tag`}
-										onclick={() => (row.tag = !row.tag)}
-									>
-										Tag
-									</Button>
-								</div>
-								<ClassMeaning
-									name={row.name}
-									bind:meaning={row.meaning}
-									bind:example={row.example}
-								/>
-								{#if row.fields.length}
-									<div class="flex flex-wrap items-center gap-1">
-										<span class="text-muted-foreground w-14 shrink-0 text-xs">fields</span>
-										{#each row.fields as field (field.name)}
-											{@const detail = `${field.options.length ? field.options.join(' | ') : field.type}${field.required ? ' · required' : ''}`}
-											<span
-												class="border-border bg-background inline-flex items-center gap-1 rounded-xs border px-1.5 py-0.5 text-xs"
-												title="A typed per-region field — edit in the YAML view"
-											>
-												{field.name}
-												<span class="text-muted-foreground">{detail}</span>
-											</span>
-										{/each}
+											class="w-36"
+											bind:value={row.name}
+											aria-label="Class name"
+											placeholder="class name"
+											data-class-name
+											onkeydown={(e) => onNameTab(e, draft.classes, i, rearrange)}
+										/>
+										<label class="text-muted-foreground flex items-center gap-1 text-xs">
+											<Checkbox
+												bind:checked={row.required}
+												aria-label="Required on every item"
+												class="size-3"
+											/>
+											required
+										</label>
+										<ClassGroupCheck rows={draft.classes} {i} onchange={rearrange} />
+										<span class="flex-1"></span>
+										<ClassRowMenu rows={draft.classes} {i} onchange={rearrange} />
 									</div>
-								{/if}
-							</div>
-						{/each}
+									<div class="flex flex-wrap items-center gap-1">
+										<span class="text-muted-foreground w-14 shrink-0 text-xs">drawn as</span>
+										{#each DRAW_TOOLS as tool (tool)}
+											{@render mark({
+												said: shapeTypeLabel(tool),
+												on: all.draw.includes(tool),
+												from: as ? over : null,
+												id: `class-${i}-tool-${tool}`,
+												press: () => (draft.classes[i] = withTool(draft.classes, i, tool)),
+											})}
+										{/each}
+										<span class="text-muted-foreground px-0.5">·</span>
+										{@render mark({
+											said: 'Transcribe',
+											on: all.transcribe,
+											from: level > 0 && row.transcribe === null ? over : null,
+											about: 'Each region of this label carries transcribed text',
+											id: `class-${i}-cap-transcribe`,
+											press: () => (draft.classes[i] = withTranscribe(draft.classes, i)),
+										})}
+										{@render mark({
+											said: 'Span',
+											on: all.span,
+											from: as ? over : null,
+											about: 'Marks character ranges in the text (NER)',
+											id: `class-${i}-cap-span`,
+											press: () => (draft.classes[i] = withTool(draft.classes, i, 'text')),
+										})}
+										{@render mark({
+											said: 'Tag',
+											on: all.tag,
+											from: as ? over : null,
+											about: 'A whole-item choice — the classification chip bar',
+											id: `class-${i}-cap-tag`,
+											press: () => (draft.classes[i] = withTool(draft.classes, i, 'tag')),
+										})}
+									</div>
+									<ClassMeaning
+										name={row.name}
+										bind:meaning={row.meaning}
+										bind:example={row.example}
+										inherited={all.meaningOf ? `${all.meaningOf}: ${all.meaning}` : ''}
+									/>
+									{#if all.fields.length}
+										<div class="flex flex-wrap items-center gap-1">
+											<span class="text-muted-foreground w-14 shrink-0 text-xs">fields</span>
+											{#each [...inherited, ...row.fields] as field, f (f)}
+												{@const detail = `${field.options.length ? field.options.join(' | ') : field.type}${field.required ? ' · required' : ''}`}
+												<span
+													class={[
+														'border-border inline-flex items-center gap-1 rounded-xs border px-1.5 py-0.5 text-xs',
+														inherited.includes(field) ? 'text-muted-foreground' : 'bg-background',
+													]}
+													title={inherited.includes(field)
+														? 'From a class above it'
+														: 'A typed per-region field — edit in the YAML view'}
+												>
+													{field.name}
+													<span class="text-muted-foreground">{detail}</span>
+												</span>
+											{/each}
+										</div>
+									{/if}
+								</div>
+							{/each}
+						</div>
 						<div class="flex items-center justify-between gap-2">
 							<Button
 								variant="secondary"
 								size="xs"
 								data-testid="add-class"
-								onclick={() => (draft.classes = [...draft.classes, emptyClass(['bbox'])])}
+								data-class-add
+								onclick={() => (draft.classes = [...draft.classes, newClass()])}
 							>
 								+ Add label
 							</Button>
@@ -819,6 +868,11 @@
 								>typed fields &amp; relations: the YAML view</span
 							>
 						</div>
+					{/if}
+					{#if faults.length}
+						<ul class="text-destructive flex flex-col gap-0.5" data-testid="task-faults">
+							{#each faults as fault, f (f)}<li>{fault}</li>{/each}
+						</ul>
 					{/if}
 					{#if draft.relations.length}
 						<p class="text-muted-foreground" data-testid="template-relations">
@@ -890,7 +944,7 @@
 				<p class="text-destructive mr-auto text-sm">{createError}</p>
 			{/if}
 			<Button type="button" variant="secondary" onclick={() => (createOpen = false)}>Cancel</Button>
-			<Button type="submit" disabled={creating || yamlErrors.length > 0}>
+			<Button type="submit" disabled={creating || faults.length > 0}>
 				{creating ? 'Creating…' : 'Create project'}
 			</Button>
 		</div>

@@ -101,20 +101,12 @@ export class LabelsOnPicture {
 
 	/** Draw `all`, each class in its colour. Called in an effect: of its own state it depends on the stage alone, so a
 	 *  stage set up later draws them. */
-	draw(all: readonly DrawnLabels[], colours: ReadonlyMap<string, string>): void {
+	draw(all: readonly DrawnLabels[]): void {
 		const stage = this.#stage;
-		if (stage !== null) untrack(() => this.#draw(stage, all, colours));
+		if (stage !== null) untrack(() => this.#draw(stage, all));
 	}
 
-	#draw(
-		stage: ImageStageContext,
-		all: readonly DrawnLabels[],
-		colours: ReadonlyMap<string, string>,
-	): void {
-		const classes = new Map([
-			['', { colour: wordOf(UNCLASSED) }],
-			...[...colours].map(([name, css]) => [name, { colour: wordOf(css) }] as const),
-		]);
+	#draw(stage: ImageStageContext, all: readonly DrawnLabels[]): void {
 		const kept = this.#slots;
 		const slots = all.map((drawn, i): Slot => {
 			const suffix = drawn.outlined ? ` · ${drawn.name}` : '';
@@ -126,6 +118,10 @@ export class LabelsOnPicture {
 				layer.setTracks(drawn.tracks, new Set(), drawn.pinned);
 				layer.setLinks([...drawn.links]);
 			}
+			const classes = new Map([
+				['', { colour: wordOf(UNCLASSED) }],
+				...[...drawn.colours].map(([name, css]) => [name, { colour: wordOf(css) }] as const),
+			]);
 			layer.setLayerConfig({ classes, column: 'label', layers: new Map() });
 			return { layer, drawn, chips: was?.layer === layer ? was.chips : [], suffix };
 		});

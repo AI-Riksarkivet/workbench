@@ -59,7 +59,7 @@
 	const fmt = (n: number | null): string => (n == null ? '—' : n.toFixed(2));
 </script>
 
-<div class="flex h-60 flex-[1_0_auto] flex-col overflow-auto" data-testid="annotation-table">
+<div class="flex h-40 flex-[1_0_auto] flex-col overflow-auto" data-testid="annotation-table">
 	<Table.Root class="text-xs">
 		<Table.Header class="bg-muted/70 sticky top-0 z-10 backdrop-blur">
 			<Table.Row class="hover:bg-transparent">

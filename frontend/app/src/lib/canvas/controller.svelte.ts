@@ -80,11 +80,12 @@ import {
 	type ClassDef,
 	classesFor,
 	classForKey,
-	matchClasses,
 	regionClasses,
 	submitBlockers,
 } from './classes.ts';
+import { ClassChoice } from './class-choice.svelte.ts';
 import { classColours } from '#lib/labels/class-colours.ts';
+import { branchOf, choosable, isTree, placesOf, standing } from '#lib/labels/class-tree.ts';
 import {
 	boxAt,
 	keyframeBeside,
@@ -219,6 +220,11 @@ const valueLook = ({ colour, ...look }: LayerLook): ValueLook => ({
 export interface LayerRow extends Required<Omit<LayerLook, 'colour'>> {
 	readonly name: string;
 	readonly count: number;
+	/** Where classes stand under others: how deep this one stands (0 at the top), whether it only groups others, and how
+	 *  many stand under it, which are hidden with it. */
+	readonly level: number;
+	readonly group: boolean;
+	readonly under: number;
 	/** Whether the picture draws any of them, or would: only then may it be hidden, or have an opacity. */
 	readonly drawn: boolean;
 	/** The colours its shapes are drawn in (`#rrggbb`): its own, or each of their classes'. */
@@ -494,7 +500,7 @@ export class AnnotatorController implements Zoomable {
 	});
 
 	/** Each layer's annotations, by name: how many (a track counts once, not once per keyframe), of which classes, and of
-	 *  which the ones the picture draws. */
+	 *  which the ones the picture draws. By name in order, or, where classes stand under others, in the project's. */
 	private readonly _layerRows = $derived.by(() => {
 		const column = this.groupByColumn;
 		const layers = new Map<string, { count: number; classes: Set<string>; drawn: Set<string> }>();
@@ -505,11 +511,10 @@ export class AnnotatorController implements Zoomable {
 		};
 		// Every class of the project, held by the item or not: its colour is chosen before the first shape of it is drawn.
 		if (column === 'label' && this.table !== null)
-			for (const { name, tools } of this.classDefs) {
+			for (const { name } of this.classDefs) {
 				const layer = layerAt(name);
 				layer.classes.add(name);
-				if (this.ctx !== null && (tools.length === 0 || tools.some(onPicture)))
-					layer.drawn.add(name);
+				if (this.ctx !== null && this._drawnClasses.has(name)) layer.drawn.add(name);
 			}
 		for (const r of this.shapes) {
 			const layer = layerAt(layerOf(r, column));
@@ -517,8 +522,22 @@ export class AnnotatorController implements Zoomable {
 			layer.classes.add(r.label);
 			if (onPicture(r.shape)) layer.drawn.add(r.label);
 		}
-		return [...layers].sort(([a], [b]) => byName(a, b));
+		if (column !== 'label' || !isTree(this.classDefs))
+			return [...layers].sort(([a], [b]) => byName(a, b));
+		const at = new Map(this.classDefs.map((c, i) => [c.name, i]));
+		const place = (name: string) => at.get(name) ?? at.size;
+		return [...layers].sort(([a], [b]) => place(a) - place(b) || byName(a, b));
 	});
+
+	/** The classes the picture draws labels of, or of a class under them. */
+	private readonly _drawnClasses = $derived.by(
+		() =>
+			new Set(
+				choosable(this.classDefs)
+					.filter((c) => c.tools.length === 0 || c.tools.some(onPicture))
+					.flatMap((c) => this.classPlaces.get(c.name)?.path ?? c.name),
+			),
+	);
 
 	/** The layers, as the person sees them. */
 	readonly layers = $derived.by<LayerRow[]>(() => {
@@ -527,6 +546,7 @@ export class AnnotatorController implements Zoomable {
 			? labelLook.classes(this._project)
 			: this._layerLooks;
 		const hiddenClasses = labelLook.hidden(this._project);
+		const only = new Set(this.classDefs.filter((c) => c.group).map((c) => c.name));
 		return this._layerRows.map(([name, { count, classes, drawn }]) => {
 			const { colour, opacity, hidden = false } = looks.get(name) ?? {};
 			const colours = [...classes].map(
@@ -535,6 +555,9 @@ export class AnnotatorController implements Zoomable {
 			return {
 				name,
 				count,
+				level: byClass ? (this.classPlaces.get(name)?.path.length ?? 1) - 1 : 0,
+				group: byClass && only.has(name),
+				under: byClass ? branchOf(this.classDefs, name).size - 1 : 0,
 				drawn: drawn.size > 0,
 				hidden: drawn.size > 0 && (byClass ? hiddenClasses.has(name) : hidden),
 				colours: colour === undefined ? [...new Set(colours)] : [colour],
@@ -698,6 +721,8 @@ export class AnnotatorController implements Zoomable {
 	/** Each class's colour, the one the person chose for it, its own or the palette's: the canvas's shapes, the picker
 	 *  and the lists draw with it. */
 	readonly classColour = $derived(classColours(this.classDefs, labelLook.classes(this._project)));
+	/** Where each class stands among them. */
+	readonly classPlaces = $derived(placesOf(this.classDefs));
 	/** A region may stay unlabelled only on a canvas whose ontology names no class; the submit refuses one otherwise
 	 *  (`submitBlockers`, and the annotator's own check). */
 	readonly allowsUnlabelled = $derived(this.classDefs.length === 0);
@@ -752,69 +777,33 @@ export class AnnotatorController implements Zoomable {
 		}));
 	}
 
-	/** What has been typed into the open picker: the classes it narrows to. */
-	pickerQuery = $state('');
-	/** Which of the classes the typed text narrows to Enter picks. */
-	pickerHighlight = $state(0);
-	/** The classes the open picker shows: its row's, narrowed by what was typed. */
-	readonly pickerShown = $derived(
-		this.picker ? matchClasses(this.classesForRow(this.picker.index), this.pickerQuery) : [],
-	);
+	/** What is typed, opened and reached in the open picker: its row's classes. */
+	readonly choice = new ClassChoice(() => ({
+		classes: this.classDefs,
+		offered: this.picker ? this.classesForRow(this.picker.index) : [],
+	}));
 
 	/** Open the picker over a row: after it is drawn, or to change its class. It starts on the row's own class, else the
 	 *  one picked last. */
 	openPicker(index: number, reason: ClassPicker['reason'] = 'relabel'): void {
 		if (!this.editing) return;
-		const offered = this.classesForRow(index);
-		if (offered.length === 0) return;
-		const own = this.rows.find((r) => r.index === index)?.label || this.lastClass;
-		this.pickerQuery = '';
-		this.pickerHighlight = Math.max(
-			0,
-			offered.findIndex((c) => c.name === own),
-		);
+		if (this.classesForRow(index).length === 0) return;
 		this.picker = { index, reason };
+		this.choice.start(this.rows.find((r) => r.index === index)?.label || this.lastClass);
 	}
 
 	/** A key while the picker is open, wherever the focus is (a key pressed the moment a shape is drawn may arrive before
-	 *  the picker's field has it): a digit picks its class, a letter narrows the list, the arrows move through it, Enter
-	 *  picks, Escape closes it. True when the picker took the key. */
+	 *  the picker's field has it): one of its list's (`ClassChoice.key`), or Escape, which closes it. True when the picker
+	 *  took the key. */
 	pickerKey(key: string): boolean {
-		const open = this.picker;
-		if (!open) return false;
-		const offered = this.classesForRow(open.index);
-		const shown = this.pickerShown;
-		if (/^[1-9]$/.test(key) && this.pickerQuery === '') {
-			const c = offered[Number(key) - 1];
-			if (c) this.pickClass(c.name);
-			return true;
-		}
-		if (key === 'ArrowDown' || key === 'ArrowUp') {
-			if (shown.length > 0)
-				this.pickerHighlight =
-					(this.pickerHighlight + (key === 'ArrowDown' ? 1 : shown.length - 1)) % shown.length;
-			return true;
-		}
-		if (key === 'Enter') {
-			const c = shown[Math.min(this.pickerHighlight, shown.length - 1)];
-			if (c) this.pickClass(c.name);
-			return true;
-		}
+		if (!this.picker) return false;
 		if (key === 'Escape') {
 			this.dismissPicker();
 			return true;
 		}
-		if (key === 'Backspace') {
-			this.pickerQuery = this.pickerQuery.slice(0, -1);
-			this.pickerHighlight = 0;
-			return true;
-		}
-		if (key.length === 1 && key !== ' ') {
-			this.pickerQuery += key;
-			this.pickerHighlight = 0;
-			return true;
-		}
-		return false;
+		const chosen = this.choice.key(key);
+		if (chosen !== null && chosen !== 'moved') this.pickClass(chosen.name);
+		return chosen !== null;
 	}
 
 	/** Give the picker's row (or the selection, from the keys) a class, and remember it as the next default. */
@@ -3389,14 +3378,15 @@ export class AnnotatorController implements Zoomable {
 	/** Take the open task's rules from its captured ontology, and how the person sees its project's classes. */
 	configure(ontology: TaskOntology | undefined, project = ''): void {
 		this._project = project;
-		const classes = ontology?.classes ?? [];
+		const classes = standing(ontology?.classes ?? []);
+		const offered = choosable(classes);
 		this.allowedShapeTypes = ontologyTools(ontology);
 		const [output] = this.brushOutputs;
 		if (output !== undefined && !this.brushOutputs.includes(this.brushOptions.output))
 			this.setBrushOptions({ output });
 		this.relationNames = (ontology?.relations ?? []).map((r) => r.name);
-		this.textSpanClasses = classes.filter((c) => c.tools.includes('text')).map((c) => c.name);
-		this.tagClasses = classes.filter((c) => c.tools.includes('tag')).map((c) => c.name);
+		this.textSpanClasses = offered.filter((c) => c.tools.includes('text')).map((c) => c.name);
+		this.tagClasses = offered.filter((c) => c.tools.includes('tag')).map((c) => c.name);
 		this.classAttributes = Object.fromEntries(
 			classes
 				.filter((c) => c.attributes.length > 0)
@@ -3417,7 +3407,10 @@ export class AnnotatorController implements Zoomable {
 			tools: c.tools,
 			required: c.required,
 			meaning: c.meaning,
+			meaningOf: c.meaningOf,
 			example: c.example ?? null,
+			parent: c.parent ?? null,
+			group: c.group,
 		}));
 		this.allowEmpty = ontology?.allow_empty ?? false;
 		// The shapes are coloured by their class: the layers group by `label` as the canvas opens.
@@ -4352,11 +4345,12 @@ export class AnnotatorController implements Zoomable {
 		this._layerLooks.clear();
 		this._syncLayers();
 	}
-	/** Hide layer `name`, or show it again. */
+	/** Hide layer `name`, or show it again: a class with every one under it. */
 	toggleLayer(name: string): void {
-		if (this.groupByColumn === 'label')
-			labelLook.setHidden(this._project, name, !labelLook.hidden(this._project).has(name));
-		else {
+		if (this.groupByColumn === 'label') {
+			const hide = !labelLook.hidden(this._project).has(name);
+			labelLook.setHidden(this._project, branchOf(this.classDefs, name), hide);
+		} else {
 			const look = this._layerLooks.get(name);
 			this._layerLooks.set(name, { ...look, hidden: !look?.hidden });
 		}
@@ -4367,7 +4361,7 @@ export class AnnotatorController implements Zoomable {
 		const hidden = labelLook.hidden(this._project);
 		const shown = new Set(names.filter((name) => hidden.has(name)));
 		if (shown.size === 0) return;
-		for (const name of shown) labelLook.setHidden(this._project, name, false);
+		labelLook.setHidden(this._project, shown, false);
 		this._syncLayers();
 	}
 	/** Draw layer `name` in a colour (`#rrggbb`) or at an opacity (0 to 1, a share of what each part of its shapes is drawn

@@ -15,6 +15,7 @@
 		ghosts = [],
 		ghostTags = false,
 		colour,
+		ghostColour = colour,
 		selected = null,
 		large = false,
 		title,
@@ -29,6 +30,8 @@
 		/** Whether a dashed span carries its class at its end too. */
 		ghostTags?: boolean;
 		colour: (label: string) => string;
+		/** The ghosts' colours, where a class of theirs may have another. */
+		ghostColour?: (label: string) => string;
 		/** The row whose span is tinted. */
 		selected?: number | null;
 		/** Read at a document's size, not a lane's. */
@@ -74,7 +77,7 @@
 			}
 		}
 		for (const m of ghostCovering) {
-			const c = colour(m.label);
+			const c = ghostColour(m.label);
 			image.push(`repeating-linear-gradient(90deg, ${c} 0 4px, transparent 4px 7px)`);
 			size.push('100% 2px');
 			position.push(`0 calc(100% - ${(laneCount + (ghostLanes.get(m.index) ?? 0)) * LANE}px)`);
@@ -111,8 +114,8 @@
 				aria-hidden="true">{m.label || '?'}</span
 			>{/each}{#each ghostEnds.get(seg.end) ?? [] as m (m.index)}<span
 				class="ml-0.5 px-1 align-super text-xs select-none"
-				style:color={colour(m.label)}
-				style:outline={`1px dashed ${colour(m.label)}`}
+				style:color={ghostColour(m.label)}
+				style:outline={`1px dashed ${ghostColour(m.label)}`}
 				data-testid="ghost-tag"
 				aria-hidden="true">{m.label || '?'}</span
 			>{/each}{/each}</p>

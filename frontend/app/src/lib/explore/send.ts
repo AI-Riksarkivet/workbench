@@ -73,7 +73,7 @@ const ONE_OF: Record<MediaKind, string> = {
 	text: 'a text',
 };
 
-/** Why items of this media cannot be labelled with a project's `classes`, as it reads after the project's name, or null
+/** Why items of this media cannot be labelled with `classes`, a project's that may be chosen, as it reads after the project's name, or null
  *  when one of them can mark such an item: the annotator's own rule (`annotator.projects.ontology.unmarkable`), said
  *  before a send is made. */
 export function cannotMark(

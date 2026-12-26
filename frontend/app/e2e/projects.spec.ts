@@ -424,6 +424,7 @@ test('a manager edits the labels while labeling, is told of labels the form cann
 	);
 	// What a class means can still be said, and a save of it keeps the rest of the definition.
 	const editor = page.getByTestId('edit-ontology');
+	await expect(editor.getByLabel('What figure means')).toBeFocused();
 	await editor.getByLabel('What figure means').fill('A drawing or a print.');
 	const example = editor.getByLabel('An example of figure');
 	await example.fill('the first letter');
@@ -1079,7 +1080,7 @@ test('task YAML that does not parse names each error once and blocks the create'
 		.getByRole('textbox', { name: /YAML/i })
 		.fill('labels:\n  - name: a\n    draw: [nope, nope]\n');
 
-	const errors = page.getByTestId('task-yaml-errors').getByRole('listitem');
+	const errors = page.getByTestId('task-faults').getByRole('listitem');
 	await expect(errors).toHaveText([
 		'labels[0].draw: `nope` is not one of bbox, polygon, mask, segment',
 	]);

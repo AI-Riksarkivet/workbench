@@ -66,13 +66,17 @@
 			{#each controller.layers as layer (layer.name)}
 				{@const name = layerName(layer.name)}
 				{@const [one = '', ...more] = layer.colours}
-				<li class="hover:bg-muted/50 flex min-h-6 items-center gap-1.5 rounded-sm pr-1">
+				<li
+					class="hover:bg-muted/50 flex min-h-6 items-center gap-1.5 rounded-sm pr-1"
+					style:padding-left={layer.level > 0 ? `${layer.level * 0.875}rem` : undefined}
+				>
 					<!-- What the picture draws none of (a tag, a region of time, a span of text) has its class's colour and nothing
 					     else of these. -->
 					{#if layer.drawn}
 						<EyeButton
-							what="layer {name}"
+							what="layer {name}{layer.under > 0 ? ` and the ${layer.under} under it` : ''}"
 							shown={!layer.hidden}
+							title={layer.under > 0 ? `${name} and the ${layer.under} under it` : ''}
 							onclick={() => controller.toggleLayer(layer.name)}
 						/>
 					{:else if eyes}
@@ -81,7 +85,7 @@
 					{#if layer.drawn || byClass}
 						<ColorPicker
 							label="Colour of layer {name}"
-							title={layer.drawn ? 'Colour and opacity' : 'Colour'}
+							title={layer.drawn && !layer.group ? 'Colour and opacity' : 'Colour'}
 							swatches={ready}
 							mix={layer.colours}
 							bind:value={
@@ -89,7 +93,7 @@
 								(colour) => controller.setLayerLook(layer.name, { colour })
 							}
 							bind:alpha={
-								() => (layer.drawn ? layer.opacity : undefined),
+								() => (layer.drawn && !layer.group ? layer.opacity : undefined),
 								(opacity) => controller.setLayerLook(layer.name, { opacity })
 							}
 						>
@@ -108,14 +112,16 @@
 					<span
 						class={cn(
 							'flex-1 truncate text-xs',
-							(layer.hidden || layer.count === 0) && 'text-muted-foreground',
+							(layer.hidden || (layer.count === 0 && !layer.group)) && 'text-muted-foreground',
 							layer.hidden && 'line-through',
 						)}
 						title={byPerson && layer.name ? layer.name : name}
 					>
 						{name}
 					</span>
-					<span class="text-muted-foreground text-xs tabular-nums">{layer.count}</span>
+					{#if !layer.group}
+						<span class="text-muted-foreground text-xs tabular-nums">{layer.count}</span>
+					{/if}
 				</li>
 			{/each}
 		</ul>

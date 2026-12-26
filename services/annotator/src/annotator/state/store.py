@@ -129,7 +129,7 @@ from annotator.state.task_query import (
 )
 from annotator.text import storable_json, storable_text
 from workbench.descriptors import PersonDescriptor
-from workbench.exceptions import ConflictError, DomainError, NotFoundError, ServiceUnavailableError
+from workbench.exceptions import ConflictError, DomainError, NotFoundError, ServiceUnavailableError, UnprocessableError
 from workbench.governed.pooled import atransaction, watched
 from workbench.governed.secret_store import CONNECTION_LIFETIME_SECONDS, PoolLogins
 from workbench.media_time import TimeBase
@@ -1311,6 +1311,9 @@ class AnnotatorStore:
         async with self._connection() as conn:
             await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             index = await _task_index(conn, project_id)
+            if filters.label is not None:
+                held = await (await conn.execute("SELECT document FROM projects WHERE project_id = %s", (project_id,))).fetchone()
+                filters = filters.model_copy(update={"labels": _project(held[0]).ontology.branch(filters.label) if held else [filters.label]})
             page = await page_of(conn, project_id, filters, sort=sort, order=order, limit=limit, offset=offset, around=around)
             # The documents' lapsed claims are released on the snapshot's own clock (`now()`), the one the page's filters
             # and counts read a lapse by, so an item counted unassigned is answered unassigned.
@@ -1930,6 +1933,7 @@ class AnnotatorStore:
         if shapes == (current.shapes if current else []) and links == (current.links if current else []):
             # A change that changes nothing writes nothing: no revision, no history slot, no renewed lease.
             return current or Draft(task_id=task_id, project_id=task.project_id, author=author, revision=0, format_version=LABEL_FORMAT_VERSION)
+        _refuse_grouping(task.ontology, current, shapes)
         shapes, answered, returning = await _admit_proposals(conn, task, current, shapes, now)
         acceptance = None
         task.auto_refused = None
@@ -2138,6 +2142,19 @@ async def _update_unstarted(conn: Connection, project_id: str, fields: dict[str,
         (_stored("the project's settings", fields), project_id),
     )
     await _announce(conn, "items", project_id)
+
+
+def _refuse_grouping(ontology: LabelOntology, current: Draft | None, shapes: list[Shape]) -> None:
+    """Refuse a label this change gives that only groups other classes. Any other label no class has is refused where the
+    work is submitted, since a draft may hold what is still to be settled; this one no picker offers.
+
+    Raises:
+        UnprocessableError: Such a label is given, named with what to choose instead.
+    """
+    held = {s.shape_id: s.label for s in current.shapes} if current else {}
+    for label in {s.label for s in shapes if held.get(s.shape_id) != s.label}:
+        if (refused := ontology.only_groups(label)) is not None:
+            raise UnprocessableError(refused)
 
 
 def _captured(project: AnnotationProject, tasks: list[Task]) -> list[Task]:

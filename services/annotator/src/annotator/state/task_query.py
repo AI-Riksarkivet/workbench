@@ -177,8 +177,10 @@ class TaskFilter(BaseModel):
     #: Items open to this person's labeling now: their live claims, and the items nobody holds (unassigned, or sent back
     #: and so claimable again). It narrows the listing only: what they may fire on each item is its `legal_events`.
     open_to: str | None = Field(default=None, min_length=1, max_length=MAX_FILTER)
-    #: A class on the item: on a shape of its work, or proposed for it at send.
+    #: A class on the item, or one under it: on a shape of its work, or proposed for it at send.
     label: str | None = Field(default=None, min_length=1, max_length=MAX_FILTER)
+    #: `label` and every class under it, as the project's classes stand when the listing is read: the store's to fill.
+    labels: list[str] = Field(default_factory=list)
     dataset: str | None = Field(default=None, min_length=1, max_length=MAX_FILTER)
     #: One consensus group's replicas.
     group: str | None = Field(default=None, min_length=1, max_length=MAX_FILTER)
@@ -219,12 +221,11 @@ class TaskFilter(BaseModel):
             parts.append(sql.SQL("(holders @> jsonb_build_array({0}::text) OR submitted_by = {0})").format(sql.Literal(self.holder)))
         if self.open_to is not None:
             parts.append(sql.SQL("(state IN ('unassigned', 'changes_requested') OR (state = 'claimed' AND assignee = {}))").format(sql.Literal(self.open_to)))
-        if self.label is not None:
+        if self.labels:
             parts.append(
-                sql.SQL(
-                    "(predicted @> jsonb_build_array({0}::text) "
-                    "OR EXISTS (SELECT 1 FROM drafts d WHERE d.task_id = items.task_id AND d.labels @> jsonb_build_array({0}::text)))"
-                ).format(sql.Literal(self.label))
+                sql.SQL("(predicted ?| {0}::text[] OR EXISTS (SELECT 1 FROM drafts d WHERE d.task_id = items.task_id AND d.labels ?| {0}::text[]))").format(
+                    sql.Literal(self.labels)
+                )
             )
         if self.has_work is not None:
             worked = sql.SQL("EXISTS (SELECT 1 FROM drafts d WHERE d.task_id = items.task_id AND d.has_work)")

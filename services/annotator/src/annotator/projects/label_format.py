@@ -22,6 +22,11 @@ Version 4 holds a brush mask as its run lengths (`annotator.projects.masks`: COC
 compressed string) with its own height and width beside them (`mask`, `mask_height`, `mask_width`), where version 3 held
 a base64 PNG `data:` URL: the draft's JSON, the wire table and the published table hold the same string
 (:func:`mask_type`), which `pycocotools.mask.decode` reads as it is (`docs/PUBLISHED-LABELS.md` § Masks).
+
+Version 5 publishes a label's path beside its class (`label_path`, the names from the top class to the label's own), since
+a project's classes may stand under one another, and names the project's classes in the published table's metadata as
+their tree (`workbench.published_labels.PublishedClass`), where version 4 held their names alone. The draft's JSON and the
+wire table hold a label by its class's name, as they did.
 """
 
 from __future__ import annotations

@@ -82,7 +82,7 @@ def _ask(state: AppState, caller: LakehouseCaller, dataset: str | None, *, key: 
         model=model,
         item=item_shown(state, dataset, caller, key),
         prompts=protocol.Prompts(),
-        classes=[c.name for c in task.ontology.classes][: protocol.MAX_CLASSES],
+        classes=list(task.ontology.offered)[: protocol.MAX_CLASSES],
     )
 
 

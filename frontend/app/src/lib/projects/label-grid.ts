@@ -11,6 +11,7 @@
  */
 import type { AssistAnswer, AssistModel } from '#lib/api/assist.api.ts';
 import { ACCEPTED_BY_MODEL } from '#lib/labels/annotation-rows.ts';
+import { choosable, standing } from '#lib/labels/class-tree.ts';
 import type { ClassDef } from '#lib/canvas/classes.ts';
 import { ontologyTools, type TaskDetail } from '#lib/api/projects.types.ts';
 import { shapeTypeLabel, toolsTake } from '@workbench/labeling/shape-types';
@@ -21,8 +22,9 @@ export interface GridClass extends Omit<ClassDef, 'meaning' | 'example'> {
 	key: number | null;
 }
 
-/** The project's classes, split: those a grid label applies, in the ontology's order with their digits, and the rest
- *  with what they are drawn with (the canvas labels them). */
+/** The project's classes that a label may carry (`choosable`, each with what it takes from the ones above it), split:
+ *  those a grid label applies, in the ontology's order with their digits, and the rest with what they are drawn with (the
+ *  canvas labels them). */
 export function gridClasses(
 	classes: readonly {
 		name: string;
@@ -197,7 +199,7 @@ export function claimOrigin(answer: Pick<TaskDetail, 'transitions'>): 'open' | '
 /** Whether ``label`` is one the whole item may take: a class of its own that takes a tag, its own being those it was
  *  sent with (its captured ontology), which its submit is judged by. An item sent with no classes takes any. */
 export function itemTakes(task: TaskDetail, label: string): boolean {
-	const classes = task.ontology?.classes ?? [];
+	const classes = choosable(standing(task.ontology?.classes ?? []));
 	return classes.length === 0 || classes.some((c) => c.name === label && toolsTake(c.tools, 'tag'));
 }
 

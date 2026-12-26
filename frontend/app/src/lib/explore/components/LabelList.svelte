@@ -136,7 +136,7 @@
 												if (time !== null) onseek(time.start);
 											}}
 										>
-											<ClassMark colour={row.label ? shown.colours.get(row.label) : undefined} />
+											<ClassMark colour={row.label ? drawn.colours.get(row.label) : undefined} />
 											<span class="shrink-0">{nameOf(row)}</span>
 											{#if words}
 												<span class="text-muted-foreground min-w-0 truncate">{words}</span>
@@ -149,7 +149,7 @@
 										</button>
 										{#if opened === entry.key}
 											<div class="pt-0.5 pr-3 pb-2 pl-7.5">
-												<LabelFacts {drawn} label={entry} colours={shown.colours} named={false} />
+												<LabelFacts {drawn} label={entry} named={false} />
 											</div>
 										{/if}
 									</li>

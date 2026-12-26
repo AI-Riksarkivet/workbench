@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
 	classesFor,
 	classForKey,
-	matchClasses,
 	regionClasses,
 	submitBlockers,
 	submittable,
@@ -46,11 +45,6 @@ describe('the picker’s keys', () => {
 			classForKey(nine, '0'),
 		]).toEqual(['k1', 'k9', null]);
 		expect(classForKey(ONTOLOGY.slice(0, 2), '3')).toBeNull();
-	});
-
-	it('narrow by a typed prefix first, then by what a name contains', () => {
-		const names = matchClasses([c('stamp'), c('seal'), c('postscript'), c('signature')], 'st');
-		expect(names.map((x) => x.name)).toEqual(['stamp', 'postscript']);
 	});
 });
 

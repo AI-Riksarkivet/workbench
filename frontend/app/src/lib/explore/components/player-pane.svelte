@@ -370,7 +370,7 @@
 					pick: i,
 				})),
 			});
-		out.push(...labelRows(shownLabels.drawn, shownLabels.colours, stripBase));
+		out.push(...labelRows(shownLabels.drawn, stripBase));
 		return out;
 	});
 
@@ -390,7 +390,7 @@
 				},
 	);
 	const onPicture = new LabelsOnPicture();
-	$effect(() => onPicture.draw(undrawn ? [] : shownLabels.drawn, shownLabels.colours));
+	$effect(() => onPicture.draw(undrawn ? [] : shownLabels.drawn));
 	/** The label the list points at. */
 	let lit = $state.raw<PointedLabel | null>(null);
 	function light(label: PointedLabel | null): void {
@@ -883,11 +883,7 @@
 								onviewport={(bounds) => onPicture.moved(bounds)}
 								onerror={onStageError}
 							>
-								<LabelsOverlay
-									picture={onPicture}
-									drawn={shownLabels.drawn}
-									colours={shownLabels.colours}
-								/>
+								<LabelsOverlay picture={onPicture} drawn={shownLabels.drawn} />
 							</ImageStage>
 						{/if}
 						{#if !frame?.url || undrawn}{@render waiting('page')}{/if}
@@ -937,11 +933,7 @@
 									onviewport={(bounds) => onPicture.moved(bounds)}
 									onerror={onStageError}
 								>
-									<LabelsOverlay
-										picture={onPicture}
-										drawn={shownLabels.drawn}
-										colours={shownLabels.colours}
-									/>
+									<LabelsOverlay picture={onPicture} drawn={shownLabels.drawn} />
 								</ImageStage>
 							{/key}
 						{/if}
@@ -980,13 +972,7 @@
 					{/if}
 				{/if}
 			{:else if itemText || shownLabels.drawn.some((one) => one.document !== null)}
-				<ItemText
-					text={itemText}
-					{title}
-					drawn={shownLabels.drawn}
-					colours={shownLabels.colours}
-					{lit}
-				/>
+				<ItemText text={itemText} {title} drawn={shownLabels.drawn} {lit} />
 			{:else}
 				<!-- The dataset declares no media for its items (`itemsHaveMedia`): nothing to play, said once. -->
 				<Empty.Root size="sm" class="media flex-1">
@@ -1059,11 +1045,7 @@
 										data-testid="label-card"
 									>
 										<div class="p-2.5">
-											<LabelFacts
-												drawn={stripLabel.drawn}
-												label={stripLabel.label}
-												colours={shownLabels.colours}
-											/>
+											<LabelFacts drawn={stripLabel.drawn} label={stripLabel.label} />
 										</div>
 									</PointerCard>
 								</div>

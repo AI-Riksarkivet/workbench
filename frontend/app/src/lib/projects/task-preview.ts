@@ -9,7 +9,7 @@
  * quietly diverge from the draft it claims to show.
  */
 
-import type { DraftField, TaskDraft } from './task-yaml.ts';
+import { draftStanding, type DraftField, type TaskDraft } from './task-yaml.ts';
 
 export interface PreviewInspector {
 	class: string;
@@ -35,7 +35,10 @@ export interface TaskPreviewModel {
 }
 
 export function previewModel(draft: TaskDraft): TaskPreviewModel {
-	const named = draft.classes.filter((c) => c.name.trim() !== '');
+	const whole = draftStanding(draft.classes);
+	const named = draft.classes
+		.map((c, i) => ({ ...c, ...whole[i]! }))
+		.filter((c) => c.name.trim() !== '' && !c.group);
 	const draw = [...new Set(named.flatMap((c) => c.draw))];
 	const labels = named
 		.filter((c) => c.draw.length > 0)
@@ -49,7 +52,7 @@ export function previewModel(draft: TaskDraft): TaskPreviewModel {
 			transcribe: c.transcribe,
 			fields: c.fields.filter((f) => f.name.trim() !== ''),
 		}));
-	const names = new Set(named.map((c) => c.name.trim()));
+	const names = new Set(draft.classes.map((c) => c.name.trim()).filter(Boolean));
 	const relations = draft.relations
 		.filter((r) => [...r.from, ...r.to].every((n) => names.has(n)))
 		.map((r) => ({ name: r.name, from: r.from, to: r.to }));

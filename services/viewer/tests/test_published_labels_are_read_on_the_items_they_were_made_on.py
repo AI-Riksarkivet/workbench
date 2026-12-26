@@ -21,6 +21,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from annotator.projects.models import AnnotationProject, Draft, Link, Shape, Task
+from annotator.projects.ontology import LabelClass, LabelOntology
 from scripts.seed_demo_corpus import DATASETS, PAGES, RECORDINGS, seed_archive, seed_dataset
 from tests.arrow_answer import meta, read_table
 from tests.held import peak_of
@@ -119,6 +120,20 @@ def test_an_items_labels_are_read_from_the_publish_the_lineage_names_as_the_canv
     assert published["table"] in {table["table"] for table in summary["tables"]}
 
 
+def test_a_label_is_read_with_its_path_and_a_publish_with_its_projects_classes(estate: Estate) -> None:
+    ports = project(classes=[LabelClass(name="vessel", colour="#aa0000", group=True), LabelClass(name="ship", parent="vessel")])
+    item = estate.on_page(ports, 0, [_box(), _box("")])
+    # Moved since the item was sent: its label keeps the path it was made under.
+    now = ports.model_copy(update={"ontology": LabelOntology(classes=[LabelClass(name="ship"), LabelClass(name="vessel")])})
+    publish(estate.lakehouse, now, [item], publish_id=FIRST)
+
+    (published,) = estate.listed()["publishes"]
+    drawn = read_table(estate.item(published, estate.pages[0]))
+
+    assert published["classes"] == [{"name": name, "colour": None, "parent": None, "group": False} for name in ("ship", "vessel")]
+    assert {row["label"]: row["label_path"] for row in drawn.to_pylist()} == {"ship": ["vessel", "ship"], "": None}
+
+
 def test_a_publish_is_listed_under_its_project_newest_first_and_a_lookalike_is_none(estate: Estate) -> None:
     ports, crews = project(), project("crews")
     for of, publish_id, days in ((ports, FIRST, 0), (crews, SECOND, 1), (ports, THIRD, 2)):
@@ -150,16 +165,25 @@ def test_a_reader_with_no_right_to_the_labels_is_told_what_one_of_a_dataset_neve
     assert estate.listed(PAGES_ID, table, sought=FIRST) == never
 
 
-def test_labels_of_an_unknown_format_are_named_and_never_drawn(estate: Estate) -> None:
+@pytest.mark.parametrize(
+    ("said", "why"),
+    [
+        pytest.param({"annotation.format_version": "4"}, "its labels are of format 4, which this version of the workbench cannot draw", id="another-format"),
+        pytest.param(
+            {"annotation.classes": "ship,person"}, "its table does not name its project's classes, as labels of format 5 do", id="classes-that-cannot-be-read"
+        ),
+    ],
+)
+def test_labels_whose_table_says_what_cannot_be_read_are_named_and_never_drawn(estate: Estate, said: dict[str, str], why: str) -> None:
     ports = project()
-    publish(estate.lakehouse, ports, [estate.on_page(ports, 0, [_box()])], publish_id=FIRST, said={"annotation.format_version": "9"})
+    publish(estate.lakehouse, ports, [estate.on_page(ports, 0, [_box()])], publish_id=FIRST, said=said)
 
     (published,) = estate.listed()["publishes"]
     answer = estate.item(published, estate.pages[0])
 
-    assert (published["project"], published["undrawn"]) == ("ports", "its labels are of format 9, which this version of the workbench cannot draw")
+    assert (published["project"], published["undrawn"]) == ("ports", why)
     assert answer.status_code == 422
-    assert "format 9" in answer.json()["detail"]
+    assert why in answer.json()["detail"]
 
 
 @pytest.mark.parametrize(
@@ -201,6 +225,19 @@ def test_a_cell_that_is_not_what_its_column_holds_costs_its_label_that_field_alo
         (10.0, [], {}),
         (10.0, [{"name": "names", "to_shape": "x"}], {"flag": "red"}),
     ]
+
+
+def test_what_is_no_path_of_classes_is_left_out_of_its_label(estate: Estate) -> None:
+    ports = project()
+    table = publish(estate.lakehouse, ports, [estate.on_page(ports, 0, [_box() for _ in range(5)])], publish_id=FIRST)
+    five = ["vessel", "ship", "sail", "brig", "snow"]
+    cells = [five, [*five, "x"], ["vessel", None], [""] * 100_000, ["a" * 5000]]
+    estate.rewritten(table, lambda held: held.set_column(held.schema.get_field_index("label_path"), "label_path", pa.array(cells, pa.list_(pa.string()))))
+    (published,) = estate.listed()["publishes"]
+
+    drawn = read_table(estate.item(published, estate.pages[0]))
+
+    assert drawn.column("label_path").to_pylist() == [five, None, None, None, None]
 
 
 def test_a_cell_longer_than_any_label_holds_is_cut_and_the_answer_says_so(estate: Estate) -> None:

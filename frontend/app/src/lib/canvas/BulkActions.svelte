@@ -4,6 +4,9 @@
 	// all through the controller's picked LabelOp seam.
 	import { Check, X } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
+	import { buttonsOf, isTree } from '#lib/labels/class-tree.ts';
+	import ClassMenu from './ClassMenu.svelte';
+	import { regionClasses } from './classes.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
 
 	let { controller }: { controller: AnnotatorController } = $props();
@@ -33,13 +36,23 @@
 		</Button>
 	</div>
 	{#if controller.labelClasses.length}
+		{@const offered = regionClasses(controller.classDefs)}
+		{@const buttons = buttonsOf(offered, isTree(controller.classDefs))}
 		<!-- Same quick-label buttons as the detail pane, so the two ways to relabel look alike. -->
 		<div class="flex flex-wrap gap-1" title="Apply label to all selected">
-			{#each controller.labelClasses as lc (lc)}
+			{#each isTree(controller.classDefs) ? buttons.map((c) => c.name) : controller.labelClasses as lc (lc)}
 				<Button variant="secondary" size="xs" onclick={() => controller.applyLabel(lc)}>
 					{lc}
 				</Button>
 			{/each}
+			{#if buttons.length < offered.length}
+				<ClassMenu
+					classes={controller.classDefs}
+					{offered}
+					colours={controller.classColour}
+					onpick={(name) => controller.applyLabel(name)}
+				/>
+			{/if}
 		</div>
 	{/if}
 </div>

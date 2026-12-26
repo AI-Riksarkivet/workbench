@@ -31,6 +31,15 @@ const PublishSchema = v.object({
 	rows: v.number(),
 	/** The rows the whole publish has: more than `rows` while it is being written, or was given up. */
 	of_rows: v.nullable(v.number()),
+	/** The project's classes as it had them when it published, each after the one it stands under. */
+	classes: v.array(
+		v.object({
+			name: v.string(),
+			colour: v.nullable(v.string()),
+			parent: v.nullable(v.string()),
+			group: v.boolean(),
+		}),
+	),
 	/** Why this release cannot draw its labels, or null where it draws them. */
 	undrawn: v.nullable(v.string()),
 });

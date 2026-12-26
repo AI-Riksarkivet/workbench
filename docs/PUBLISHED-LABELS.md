@@ -64,7 +64,7 @@ The schema's metadata also carries `annotation.project_id`, `annotation.publish_
 
 ## The format's version
 
-The rows below are **label format version 4**, named in the schema's metadata as `annotation.format_version` (`"4"`, as
+The rows below are **label format version 5**, named in the schema's metadata as `annotation.format_version` (`"5"`, as
 schema metadata is a string map). The number moves with any change to what the rows say, and it is the same number the
 workbench's draft of each item and the wire table its canvas reads name (`annotator.projects.label_format`). A table's
 create fixes it: a later insert does not replace a Lance table's schema metadata and compaction keeps it (measured on
@@ -72,7 +72,7 @@ pylance 15.0.0), so every version of a published table names the format it was c
 same way, and a `huggingface` export's card says it too.
 
 ```python
-assert ds.schema.metadata[b"annotation.format_version"] == b"4"
+assert ds.schema.metadata[b"annotation.format_version"] == b"5"
 ```
 
 A table with no `annotation.format_version` key predates versioning and is test data: nothing is published before
@@ -80,7 +80,8 @@ production, and no reader is kept for it. Inside the workbench, every draft name
 holds each to one (the release's migration, schema revision 4, moves every draft to version 2: a time on an audio or a
 video item becomes whole microseconds in the time base 1/1000000, and a time on any other item is dropped; revision 5
 moves it to version 3, whose drafts hold what version 2's do, § Class; revision 6 moves it to version 4, turning each
-brush mask held as a PNG picture into its run lengths, § Masks), its store refuses a draft naming none or another, by
+brush mask held as a PNG picture into its run lengths, § Masks; revision 8 moves it to version 5, whose drafts hold what
+version 4's do), its store refuses a draft naming none or another, by
 name, and the app refuses a wire table or a draft that does.
 
 ## The rows
@@ -117,6 +118,7 @@ A model's proposal nobody kept, and a shape a person turned down, are not labels
 | `annotation_id` | string | the label's id, which `parent_id` and `links` refer to; `''` on a `none` row |
 | `shape_type` | string | `bbox`, `polygon`, `mask`, `keypoint`, `polyline`, `segment`, `tag`, `text`, or `none` |
 | `label` | dictionary (int32, string) | its class, a dictionary of the class names (§ Class) |
+| `label_path` | list of string | that class with the classes it stands under, from the top down and itself last, as the item's project had them when it was sent (§ Classes under classes); null on a row with no label |
 | `attributes` | JSON | the class's typed attributes as the ontology declares them (`{}` for none), filterable with `json_get_*` |
 | `links` | JSON | the relations leaving this label, `[{"name", "to"}]`, `to` an `annotation_id` of the same publish |
 | `group` | string | a group the label belongs to: a video track's id |
@@ -268,6 +270,32 @@ scalar or full-text index on a dictionary column (BITMAP, BTREE and INVERTED are
 2026-12-09), so a filter on `label` scans the column rather than an index; at a published table's sizes that scan is the
 1.3 ms read above. The draft inside the workbench keeps the name on each shape.
 
+### Classes under classes
+
+A project's class can stand under another ("Private letter" under "Letter", at most five levels), and `label` names the
+one class the label was given. `label_path` holds the whole way to it, `['Letter', 'Private letter']`, so one filter
+reads a class with everything under it, at any level:
+
+```python
+letters = ds.to_table(filter="array_has(label_path, 'Letter')")
+```
+
+`tests/deploy/test_a_published_table_is_read_with_stock_pylance.py` runs this on a table published through the lakehouse's
+doors. A class under no other has a path of itself alone, so the filter asks the same of every project. A class name is
+one class of its project wherever it stands, so a name in a path is never two classes.
+
+The table's metadata holds the project's classes too, `annotation.classes`: a JSON list in the project's order, each
+`{"name", "parent", "group", "colour"}`, `parent` null at the top, `group` true for a class that only holds the ones under
+it and labels nothing, and `colour` null where the project set none.
+
+The publish builds no index. A reader that asks this often of a large table of its own can build one, which Lance answers
+the filter from exactly (rask's `lance_docs`, `lance/format/index/scalar/label_list.md`; on pylance 15.0.0 the plan of
+this filter became a `ScalarIndexQuery` on it and answered the same rows, measured on 200,000 rows, 2026-12-26):
+
+```python
+ds.create_scalar_index("label_path", "LABEL_LIST")
+```
+
 **Text spans** (`shape_type` `text`): a row with `text` and no `parent_id` is a line or an item's own text; a span is a
 row whose `parent_id` names that row's `annotation_id`, with `char_start` and `char_end` the span's offsets into its
 `text` in Unicode code points, the end exclusive. A tag on a whole item is a `tag` row with its `label`.
@@ -306,7 +334,7 @@ A reader needs `reader` on their organisation's namespace (§ Who reads it).
 
 Besides the lakehouse, a project's accepted labels can be exported to an S3 location the workbench was granted (ADR
 0039), from the project's Publish screen: a manager names a target, a publisher exports to it once the project is frozen.
-The rows are the ones above, column for column; `publish_id` and `published_at` are the export's own.
+The rows are the ones above, column for column, `label_path` and `annotation.classes` among them; `publish_id` and `published_at` are the export's own.
 
 - **`lance`**: a Lance table, `<location>/<name>_<export id, 12>.lance`, `<name>` the project's slug reduced to
   lowercase letters, digits and hyphens.
@@ -326,7 +354,8 @@ train = load_dataset("lance", data_files={"train": "s3://<bucket>/<prefix>/<fold
 Measured with `datasets` 5.2.0 and pylance 15.0.0 against RustFS 1.0.3 (2026-12-03): from S3 only the streaming load
 reads a Lance table (the other fetches each of its files alone and reads none as a table), and the path ends `/**` (a
 bare directory matches no file). A copy of the folder on disk loads with `load_dataset("<folder>", split="train")`, by
-its card. `services/annotator/tests/test_exports.py` loads every export this way.
+its card. The card names `label_path` as a column like any other; the project's classes with their colours are in the
+table's metadata, which is read with Lance (`lance.dataset(...).schema.metadata`). `services/annotator/tests/test_exports.py` loads every export this way.
 
 A location outside the deployment's grant (`ANNOTATOR_EXPORT_GRANTS`) is refused before anything is written, and one the
 store refuses is answered in the same words: "the workbench was not granted <location>: …". The project read's

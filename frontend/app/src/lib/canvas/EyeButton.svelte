@@ -7,12 +7,15 @@
 	let {
 		what,
 		shown,
+		title = '',
 		word = '',
 		onclick,
 	}: {
 		/** What it hides, as its name says it after "Hide". */
 		what: string;
 		shown: boolean;
+		/** What its tooltip says after "Hide", where that is more than what stands beside it. */
+		title?: string;
 		/** The word beside the eye, pressed with it; empty where what it names stands beside it already. */
 		word?: string;
 		onclick: () => void;
@@ -25,7 +28,7 @@
 	variant="ghost"
 	size={word ? 'xs' : 'icon-xs'}
 	class={cn(word && 'justify-start gap-2.75 px-1')}
-	title={act}
+	title={title ? `${act} ${title}` : act}
 	aria-label="{act} {what}"
 	{onclick}
 >

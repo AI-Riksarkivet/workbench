@@ -19,3 +19,14 @@ it('classes take the colour a person chose for them, else their own, else the pa
 		['unnamed', '#00ff00'],
 	]);
 });
+
+it('a class under another has a colour of its own, whatever that one is set or chosen to be', () => {
+	const classes = [
+		{ name: 'letter', colour: '#123456' },
+		{ name: 'private', colour: null, parent: 'letter' },
+	];
+	const chosen = new Map([['letter', { colour: '#abcdef' }]]);
+	expect(
+		[classColours(classes), classColours(classes, chosen)].map((c) => c.get('private')),
+	).toEqual(['#3182bd', '#3182bd']);
+});

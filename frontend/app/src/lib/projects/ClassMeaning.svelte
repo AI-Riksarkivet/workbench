@@ -9,11 +9,14 @@
 		name,
 		meaning = $bindable(),
 		example = $bindable(),
+		inherited = '',
 	}: {
 		/** The class, for the fields' names. */
 		name: string;
 		meaning: string;
 		example: NamedItem | null;
+		/** What it means while it says nothing itself: the class above it, and what that one means. */
+		inherited?: string;
 	} = $props();
 	const uid = $props.id();
 
@@ -39,7 +42,8 @@
 		bind:value={meaning}
 		maxlength={1000}
 		aria-label="What {name || 'the class'} means"
-		placeholder="What it means, and when to use it"
+		placeholder={inherited || 'What it means, and when to use it'}
+		title={meaning === '' && inherited ? inherited : undefined}
 	/>
 	<div class="flex flex-[2] flex-col gap-1">
 		<Input

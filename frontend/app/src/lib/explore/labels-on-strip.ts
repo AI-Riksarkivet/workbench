@@ -20,15 +20,11 @@ const regionsRow = (i: number): string => `labels-${i}`;
 const keyframesRow = (i: number): string => `labels-${i}-keyframes`;
 
 /** The rows of every publish in `all`, their times in `base`, the strip's own. */
-export function labelRows(
-	all: readonly DrawnLabels[],
-	colours: ReadonlyMap<string, string>,
-	base: TimeBase,
-): StripRow[] {
+export function labelRows(all: readonly DrawnLabels[], base: TimeBase): StripRow[] {
 	const out: StripRow[] = [];
 	for (const [i, drawn] of all.entries()) {
 		const name = all.length > 1 ? drawn.name : 'Labels';
-		const colour = (label: string) => rgba(colours.get(label) ?? UNCLASSED);
+		const colour = (label: string) => rgba(drawn.colours.get(label) ?? UNCLASSED);
 		const own = drawn.base;
 		if (own === null) continue;
 		const at = (seconds: number): number => nearestUnit(seconds, base);

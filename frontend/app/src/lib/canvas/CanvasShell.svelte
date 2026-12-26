@@ -815,7 +815,11 @@
 		{explore}
 		onchanged={ontaskchange}
 	/>
+{/snippet}
+
+{#snippet guide()}
 	<TaskGuide
+		class=""
 		classes={controller.classDefs}
 		colours={controller.classColour}
 		{instructions}
@@ -848,7 +852,7 @@
 					{@render viewer()}
 				{/snippet}
 				{#snippet right()}
-					<AnnotationSidebar {controller} people={task.people} head={taskPanel} />
+					<AnnotationSidebar {controller} people={task.people} head={taskPanel} {guide} />
 				{/snippet}
 			</ResizableSplit>
 		</div>

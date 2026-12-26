@@ -71,7 +71,7 @@ from workbench.lancekit.predicate import and_, eq, or_, quote_literal
 from workbench.lancekit.read_summary import cut, opened, scan, scan_batches
 from workbench.lancekit.registry import DatasetHandle, open_once
 from workbench.media.state import AppState
-from workbench.published_labels import FORMAT_VERSION_KEY, NO_SHAPE, AboutLabels, about
+from workbench.published_labels import FORMAT_VERSION_KEY, MAX_LEVELS, NO_SHAPE, AboutLabels, PublishedClass, about
 from workbench.sources import Located, RaskSource, SourceIdentity
 
 
@@ -144,6 +144,7 @@ _AS_DRAWN: Final[dict[str, str]] = {
             "char_start",
             "char_end",
             "label",
+            "label_path",
             "source",
             "confidence",
             "model_version",
@@ -191,7 +192,7 @@ _HOLDS: Final[dict[str, tuple[_Judge, tuple[str, ...]]]] = {
     "yes or no": (pa.types.is_boolean, ("difficult",)),
     "times": (pa.types.is_timestamp, ("annotated_at", "reviewed_at")),
     "JSON": (_is_json, ("attributes", "links")),
-    "lists of text": (_is_list(is_text_type), ("item_keys",)),
+    "lists of text": (_is_list(is_text_type), ("item_keys", "label_path")),
     "lists of numbers": (_is_list(pa.types.is_floating), ("polygon",)),
 }
 
@@ -201,6 +202,8 @@ def _undrawn(said: AboutLabels, schema: pa.Schema) -> str | None:
     this release does not read, or the table is not of the format it names."""
     if not said.readable:
         return f"its labels are of format {said.format_version}, which this version of the workbench cannot draw"
+    if said.classes is None:
+        return f"its table does not name its project's classes, as labels of format {said.format_version} do"
     for holds, (judge, names) in _HOLDS.items():
         for name in names:
             if schema.get_field_index(name) < 0 or not judge(schema.field(name).type):
@@ -224,6 +227,8 @@ class Publish(BaseModel):
     #: The rows the table holds now, and those the whole publish does: fewer while it is being written, or was given up.
     rows: int
     of_rows: int | None = None
+    #: The project's classes in its order, which its labels are coloured by.
+    classes: tuple[PublishedClass, ...] = ()
     #: Why this release cannot draw the labels, or ``None`` where it draws them.
     undrawn: str | None = None
 
@@ -365,6 +370,7 @@ def _told(state: AppState, caller: LakehouseCaller, qualified: str) -> Publish |
         items=said.items,
         rows=bounded(ds.count_rows),
         of_rows=said.rows,
+        classes=said.classes or (),
         undrawn=_undrawn(said, ds.schema),
     )
 
@@ -482,11 +488,19 @@ def _cells(schema: pa.Schema) -> dict[str, str]:
 
 def _held_short(read: pa.Table) -> tuple[pa.Table, int]:
     """``read`` with no cell past its bound, and how many of its labels had one: a text ends there, and a mask, an outline,
-    the fields or the links, of which a part says nothing, are left out. A name's end is cut with no word."""
+    the fields or the links, of which a part says nothing, are left out. A name's end is cut with no word, and what is no
+    path of classes (longer than a name may be, more names than classes go levels deep, or one of them missing) is left out
+    with none, since its class is named beside it."""
     for name in read.column_names:
         if name not in _LONGEST and is_text_type(read.schema.field(name).type):
             names = compute("utf8_slice_codeunits", read.column(name), options=pc.SliceOptions(start=0, stop=NAME_CHARS))
             read = read.set_column(read.schema.get_field_index(name), name, names)
+    paths = read.column("label_path").cast(pa.list_(pa.string()))
+    # The joined names are null where one of them is.
+    short = compute("less_equal", compute("utf8_length", compute("binary_join", paths, "")), NAME_CHARS)
+    path = compute("and", compute("less_equal", compute("list_value_length", paths), MAX_LEVELS), compute("coalesce", short, pa.scalar(False)))
+    paths = compute("if_else", path, paths, pa.scalar(None, paths.type))
+    read = read.set_column(read.schema.get_field_index("label_path"), "label_path", paths)
     past = pa.array(np.zeros(read.num_rows, dtype=bool))
     for name, most in _LONGEST.items():
         column = read.column(name)

@@ -300,11 +300,12 @@ export class LabelLookChoice {
 		return this.#hidden.get(project) ?? NONE_HIDDEN;
 	}
 
-	/** Hide class `name` of `project` in this tab, or show it again. */
-	setHidden(project: string, name: string, hidden: boolean): void {
+	/** Hide class `of` of `project` in this tab, or each of several, or show them again. */
+	setHidden(project: string, of: string | ReadonlySet<string>, hidden: boolean): void {
 		const names = new Set(this.hidden(project));
-		if (hidden) names.add(name);
-		else names.delete(name);
+		for (const name of typeof of === 'string' ? [of] : of)
+			if (hidden) names.add(name);
+			else names.delete(name);
 		const next = new Map(this.#hidden);
 		if (names.size > 0) next.set(project, names);
 		else next.delete(project);

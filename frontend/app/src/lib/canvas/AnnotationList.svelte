@@ -63,6 +63,9 @@
 	/** An entry's height before it is measured, until some are: one line of text and its padding. */
 	const ESTIMATE = 36;
 
+	/** The entries the list keeps room for in the shortest window. */
+	const LEAST = 3;
+
 	let scroller = $state<HTMLDivElement | null>(null);
 	let top = $state(0);
 	// The view's height before it is measured: as tall as a sidebar usually is, so the first drawing fills it.
@@ -75,9 +78,12 @@
 	/** Whether the view was last scrolled to the end of the list: kept there as its entries are measured. */
 	let atEnd = false;
 
+	const estimate = $derived.by(() => {
+		void measured;
+		return heights.size > 0 ? measuredTotal / heights.size : ESTIMATE;
+	});
 	const offsets = $derived.by(() => {
 		void measured;
-		const estimate = heights.size > 0 ? measuredTotal / heights.size : ESTIMATE;
 		return offsetsOf(queue.length, (i) => heights.get(heightKey(queue[i]!)) ?? estimate);
 	});
 	const shown = $derived(windowOf(offsets, top, viewHeight, OVERSCAN));
@@ -210,12 +216,16 @@
 
 	<!-- The entries not drawn are the list's padding, inside the box that scrolls: padding on the scrolling box itself
 	     would be its least height, and a flex box cannot shrink below it. -->
-	<!-- At least room for five entries, whatever is above it (`AnnotationSidebar.svelte`): its height is that least
-	     height and it grows past it, so the boxes holding it are never shorter than that, and never as tall as every
-	     entry (a least height alone would leave the boxes holding it as tall as their content). It takes the focus when
-	     the entry holding it scrolls out of the drawn window. -->
+	<!-- At least room for three entries, or for the item's own where they are fewer, whatever is above it
+	     (`AnnotationSidebar.svelte`): its height is that least height and it grows past it, so the boxes holding it are
+	     never shorter than that, and never as tall as every entry (a least height alone would leave the boxes holding it as
+	     tall as their content). The filter leaves it as it is, so what is above stands still while one is typed. It takes
+	     the focus when the entry holding it scrolls out of the drawn window. -->
 	<div
-		class="focus-visible:ring-ring h-60 flex-[1_0_auto] overflow-y-auto outline-none focus-visible:ring-2"
+		class="focus-visible:ring-ring flex-[1_0_auto] overflow-y-auto outline-none focus-visible:ring-2"
+		style:height={controller.listEntries.length > 0
+			? `${Math.min(LEAST, controller.listEntries.length) * estimate + 8}px`
+			: undefined}
 		tabindex="-1"
 		role="region"
 		aria-label="The item's annotations"

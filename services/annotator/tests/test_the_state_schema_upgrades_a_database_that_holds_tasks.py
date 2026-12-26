@@ -55,6 +55,11 @@ SUBMITTED = "2026-11-10T09:30:00Z"
 LONG_ID = "y" * (MAX_ID + 904)
 
 
+#: Classes as the earlier release wrote them, in a project and in the copy each of its items captured. Past every bound a
+#: request is now held to (a class's colour), as that release took them: a stored document is read as it was written.
+CLASSES = [{"name": "seal", "colour": "c" * 100, "transcribe": False}, {"name": "line", "transcribe": True}]
+
+
 def _task(task_id: str, state: str, **over: Any) -> dict[str, Any]:
     """A task document as the previous release wrote it: every field its model held, and no `sent_at`."""
     return {
@@ -67,7 +72,7 @@ def _task(task_id: str, state: str, **over: Any) -> dict[str, Any]:
         "media": {"kind": "image", "width": None, "height": None},
         "review_required": True,
         "lease_seconds": 1800,
-        "ontology": {"kind": "", "modality": "image", "classes": [], "relations": [], "allow_empty": False},
+        "ontology": {"kind": "", "modality": "image", "classes": CLASSES, "relations": [], "allow_empty": False},
         "prediction": [],
         "replica_of": None,
         "holders": [],
@@ -113,9 +118,8 @@ def _fill_as_the_previous_release(database: StateDatabase, previous: Path) -> No
     schema = Template(previous.read_text()).substitute(
         project_states=", ".join(f"'{s}'" for s in ProjectState), task_states=", ".join(f"'{s}'" for s in TaskState)
     )
-    # Past every bound a request is now held to (a class's colour, a source's keys, a shape id, a link's name), as an
-    # earlier release took them: a stored document is read as it was written.
-    ontology = {"modality": "video", "classes": [{"name": "seal", "colour": "c" * 100}]}
+    # Past every bound a request is now held to (a source's keys, a shape id, a link's name), as `CLASSES` is.
+    ontology = {"modality": "video", "classes": CLASSES}
     project = {"project_id": "p1", "tenant": "acme", "warehouse": "", "slug": "vasa", "state": "labeling", "consensus_n": 1, "ontology": ontology}
     claim = {"at": "2026-11-10T09:00:00Z", "by": "dex~ann", "event": "claim", "from": "unassigned", "to": "claimed"}
     submit = {"at": SUBMITTED, "by": "dex~ann", "event": "submit", "from": "claimed", "to": "in_review"}
@@ -313,7 +317,9 @@ def test_a_database_the_previous_release_filled_is_upgraded_twice_and_listed_cou
     assert (len(untouched["source"]["keys"]), len(untouched["source"]["where"])) == (70, 600)
     assert (listed.status_code, read.status_code) == (200, 200), (listed.text[:200], read.text[:200])
     assert [p["ontology"]["classes"][0]["colour"] for p in listed.json()["projects"]] == ["c" * 100]
-    assert read.json()["project"]["ontology"]["classes"][0]["colour"] == "c" * 100
+    # The earlier release wrote a class that said nothing of carrying text as one that carries none.
+    for held in (read.json()["project"], *whole["details"]):
+        assert [(c["colour"], c["transcribe"]) for c in held["ontology"]["classes"]] == [("c" * 100, None), (None, True)]
     assert [(link["from_shape"], link["to_shape"], len(link["name"])) for link in draft["links"]] == [("s1", LONG_ID, 600)]
 
 

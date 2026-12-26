@@ -10,7 +10,7 @@ opens. So what the browser draws is what a publish wrote and the viewer read.
 from __future__ import annotations
 
 import base64
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -19,6 +19,7 @@ import pyarrow as pa
 from fastapi.testclient import TestClient
 
 from annotator.projects.models import Shape
+from annotator.projects.ontology import LabelClass
 from tests.media_catalog import lake, lakehouse_rest, write_table
 from tests.published import REVIEWED, labelled, project, publish
 from tests.stand_in_lakehouse import StandInLakehouse, stand_in_lakehouse
@@ -105,15 +106,29 @@ def _publishes(lakehouse: StandInLakehouse) -> None:
     """The letters' five publishes, one of a format no release here reads, and the memos' two, each made on a day
     of its own."""
 
-    def send(slug: str, table: str, key: tuple[str, ...], shapes: list[Shape], day: int, *, base: TimeBase | None = None, said: dict[str, str] | None = None):
-        of = project(slug, classes=tuple(dict.fromkeys(shape.label for shape in shapes if shape.label)))
+    def send(
+        slug: str,
+        table: str,
+        key: tuple[str, ...],
+        shapes: list[Shape],
+        day: int,
+        *,
+        base: TimeBase | None = None,
+        said: dict[str, str] | None = None,
+        above: Sequence[LabelClass] = (),
+    ):
+        placed = {klass.name for klass in above}
+        used = dict.fromkeys(shape.label for shape in shapes if shape.label and shape.label not in placed)
+        of = project(slug, classes=(*above, *used))
         items = [
             labelled(of, lake(table.rpartition("$")[0]), unit_key(key), shapes, base=base, table=lake(table), dataset_version=lakehouse.table(table).version)
         ]
         publish(lakehouse, of, items, publish_id=f"{day:012d}70008000000000000000", at=REVIEWED + timedelta(days=day), said=said)
 
     chunks, page = f"{LETTERS}$chunks", (LETTER, "0")
-    send("harbour-pages", chunks, page, _on_the_page(), 7)
+    # The ship stands under a class that only groups, each with a colour of its own.
+    vessels = (LabelClass(name="vessel", group=True, colour="#2a7f62"), LabelClass(name="ship", parent="vessel", colour="#2f6fdb"))
+    send("harbour-pages", chunks, page, _on_the_page(), 7, above=vessels)
     send("second-look", chunks, page, [_box("again", "ship", 24, 26, 60, 40)], 6)
     send("harbour-calls", chunks, page, _in_the_recording(), 5, base=SAMPLE)
     send("harbour-films", chunks, page, _in_the_film(), 4, base=FRAME)

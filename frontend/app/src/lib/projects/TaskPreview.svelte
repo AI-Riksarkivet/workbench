@@ -4,7 +4,7 @@
 	// ontology drives: the drawing rail, the quick-label chips, the classification bar, the
 	// span keymap, the inspector's transcription/typed fields, the link rail. It previews the
 	// CONTROL surfaces, not the canvas — pixels come from the item, and the contract is what a
-	// template decides.
+	// template decides. Its lists are told by their place: while a draft is typed two of its names may be the same.
 	import { Badge } from '@ui-kit/core/badge';
 	import { Chip } from '@ui-kit/core/chip';
 	import { Kbd } from '@ui-kit/core/kbd';
@@ -50,7 +50,7 @@
 		{#if model.labels.length}
 			<div class="flex flex-wrap items-center gap-1" data-testid="preview-labels">
 				<span class="text-muted-foreground w-16 shrink-0 text-xs">labels</span>
-				{#each model.labels as label (label.name)}
+				{#each model.labels as label, i (i)}
 					<Badge variant="outline">
 						{label.name}{#if label.required}<span
 								class="text-destructive"
@@ -63,7 +63,7 @@
 		{#if model.tags.length}
 			<div class="flex flex-wrap items-center gap-1" data-testid="preview-tags">
 				<span class="text-muted-foreground w-16 shrink-0 text-xs">item tags</span>
-				{#each model.tags as tag (tag)}
+				{#each model.tags as tag, i (i)}
 					<Chip label={tag} />
 				{/each}
 			</div>
@@ -71,7 +71,7 @@
 		{#if model.spans.length}
 			<div class="flex flex-wrap items-center gap-1" data-testid="preview-spans">
 				<span class="text-muted-foreground w-16 shrink-0 text-xs">text spans</span>
-				{#each model.spans.slice(0, 9) as span, i (span)}
+				{#each model.spans.slice(0, 9) as span, i (i)}
 					<span
 						class="border-border bg-background inline-flex items-center gap-1 rounded-xs border px-1.5 py-0.5"
 					>
@@ -81,14 +81,14 @@
 				{/each}
 			</div>
 		{/if}
-		{#each model.inspectors as row (row.class)}
+		{#each model.inspectors as row, i (i)}
 			<div class="flex flex-wrap items-center gap-1" data-testid="preview-inspector">
 				<span class="text-muted-foreground w-16 shrink-0 text-xs">inspector</span>
 				{row.class}:
 				{#if row.transcribe}
 					<Badge variant="outline">Transcription</Badge>
 				{/if}
-				{#each row.fields as field (field.name)}
+				{#each row.fields as field, i (i)}
 					<span class="border-border bg-background rounded-xs border px-1.5 py-0.5">
 						{field.name}
 						<span class="text-muted-foreground">
@@ -103,7 +103,7 @@
 		{#if model.relations.length}
 			<div class="flex flex-wrap items-center gap-1" data-testid="preview-relations">
 				<span class="text-muted-foreground w-16 shrink-0 text-xs">relations</span>
-				{#each model.relations as rel (rel.name)}
+				{#each model.relations as rel, i (i)}
 					<span
 						class="border-border bg-background inline-flex items-center gap-1 rounded-xs border px-1.5 py-0.5"
 					>

@@ -4,6 +4,7 @@
  * links between shapes. Which publish is which is told by more than colour: the first is drawn filled, the second as an
  * outline, a hollow span or a dashed line, and named wherever both are drawn. Pure.
  */
+import { Vector } from 'apache-arrow';
 import {
 	canonicalShapeType,
 	MARKS_OF,
@@ -16,6 +17,7 @@ import { formatDateTime } from '#lib/dates.ts';
 import { counted } from '#lib/dock/panel-footer.ts';
 import type { LinkEdge } from '#lib/gpu/labels/link-path.ts';
 import { RowProjection, type AnnoRow } from '#lib/labels/annotation-rows.ts';
+import { pathText } from '#lib/labels/class-tree.ts';
 import { pointLength, pointSlice } from '#lib/labels/codepoints.ts';
 import { inOrder, type OrderedRegions } from '#lib/labels/regions.ts';
 import { spansOf, textLines, type SpanMark, type TextLine } from '#lib/labels/spans.ts';
@@ -35,6 +37,8 @@ export interface DrawnLabels extends Pick<
 	name: string;
 	/** Whether it is the second of two, drawn as outlines. */
 	outlined: boolean;
+	/** Each class's colour, as the publish's own project draws it: two publishes may each have a class of one name. */
+	colours: ReadonlyMap<string, string>;
 	rows: readonly AnnoRow[];
 	/** What a film's or a recording's times are counted in: the first timed row's, as every row of an item is. */
 	base: TimeBase | null;
@@ -65,6 +69,7 @@ export function drawnLabels(
 	publish: Publish,
 	labels: ItemLabels,
 	{ name, outlined }: Pick<DrawnLabels, 'name' | 'outlined'>,
+	coloursOf: (met: readonly string[]) => ReadonlyMap<string, string>,
 ): DrawnLabels {
 	const { table } = labels;
 	const read = RowProjection.of(table, null).all(new Map());
@@ -99,6 +104,7 @@ export function drawnLabels(
 		publish,
 		name,
 		outlined,
+		colours: coloursOf(rows.map((row) => row.label)),
 		rows,
 		base,
 		tracks,
@@ -144,6 +150,12 @@ export function wordsOf(drawn: DrawnLabels, row: AnnoRow): string {
 	if (row.parentId === '' || row.charStart === null || row.charEnd === null) return row.text;
 	const parent = [drawn.document, ...drawn.lines].find((line) => line?.id === row.parentId);
 	return parent ? pointSlice(parent.text, row.charStart, row.charEnd) : row.text;
+}
+
+/** The classes a label's own stands under, from the top; empty where it stands under none. */
+export function classesOver(drawn: Pick<DrawnLabels, 'table'>, row: AnnoRow): string {
+	const path: unknown = drawn.table.getChild('label_path')?.get(row.index);
+	return path instanceof Vector ? pathText((path.toArray() as string[]).slice(0, -1)) : '';
 }
 
 /** A label's own fields, each a name and its value. */

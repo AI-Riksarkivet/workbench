@@ -21,13 +21,15 @@ lives in the classes and relations below.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from typing import Annotated, Final, Literal
+from collections.abc import Iterator, Mapping, Sequence
+from functools import cached_property
+from typing import Annotated, Any, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from annotator.text import MAX_NAME, MAX_UNIT_KEY, Text
 from workbench.media_time import TimeBase
+from workbench.published_labels import MAX_LEVELS
 
 
 #: The drawable primitives. A class declares which of these it may be drawn with, so "allowed tools"
@@ -105,6 +107,11 @@ class ClassExample(BaseModel):
 class LabelClass(BaseModel):
     """One class in the taxonomy — and the ONLY place its tools and attributes are declared.
 
+    A class may stand under another (`parent`), and what it does not say itself it takes from there: its tools, its
+    attributes beside its own, whether it carries text and its meaning. So nothing asks a class for its own `tools` or
+    `attributes` to judge a shape: `LabelOntology.offered` answers what holds. Its colour it never takes from there: a
+    branch in one colour could not be told apart on a picture.
+
     `required` is EXPLICIT here, per class. A taxonomy is an ALLOWED set; being mandatory is a separate, per-class
     property, so adding a class never makes another one mandatory. None of the five researched products conflates
     them.
@@ -112,26 +119,32 @@ class LabelClass(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    #: Unique over the whole ontology, whatever class it stands under: a label, a saved draft and a model's proposal name a
+    #: class by this alone.
     name: Annotated[Text, Field(min_length=1, max_length=128)]
-    #: Rendered by the canvas and the sidebar. Optional.
+    #: The class it stands under, by name; none at the top.
+    parent: Text | None = None
+    #: It only groups the classes under it: no label carries it.
+    group: bool = False
+    #: Rendered by the canvas and the sidebar. None: one of the app's own, by its place in the list.
     colour: Text | None = None
     #: What the class means and when to use it, in the words of whoever set the task: read beside the class wherever it is
-    #: picked. Part of the item's captured copy, so a person labels by the meaning the item was sent under. Empty says none.
+    #: picked. Part of the item's captured copy, so a person labels by the meaning the item was sent under. Empty: its
+    #: parent's, else none.
     meaning: Text = ""
     #: One item that shows it, or none.
     example: ClassExample | None = None
-    #: Which primitives this class may be drawn with. Empty = any (an unconstrained class).
+    #: Which primitives this class may be drawn with. Empty: its parent's, else any (an unconstrained class).
     tools: list[ShapeType] = Field(default_factory=list)
     #: This class's regions CARRY TRANSCRIBED TEXT (the row's `text` facet) — an OCR paragraph
     #: does, a detection box does not. It is neither a tool (a span INTO text is; this is text ON a region)
     #: nor an attribute (typed side-fields; this is the primary content column). Like `colour`,
     #: it configures the workspace rather than gating submit: the inspector offers transcription
-    #: only where it is declared, once an ontology declares classes at all.
-    transcribe: bool = False
-    #: Per-class typed fields. Replaces the project-level attribute list, which could not say WHICH
-    #: class an attribute belonged to.
+    #: only where it is declared, once an ontology declares classes at all. None: as its parent does, else not.
+    transcribe: bool | None = None
+    #: Per-class typed fields, beside its parent's: one of the same name takes the place of the parent's.
     attributes: Sequence[OutputAttr] = Field(default_factory=list)
-    #: At-least-once: a completed item must carry this class on some shape.
+    #: At-least-once: a completed item must carry this class, or one under it, on some shape.
     required: bool = False
 
     @model_validator(mode="after")
@@ -141,6 +154,25 @@ class LabelClass(BaseModel):
         if dupes:
             raise ValueError(f"class {self.name!r}: duplicate attribute names {dupes}")
         return self
+
+
+class OfferedClass(BaseModel):
+    """A class a label may carry, with what holds for it (`LabelOntology.offered`)."""
+
+    name: str
+    #: Empty: any.
+    tools: Sequence[ShapeType]
+    attributes: Sequence[OutputAttr]
+
+
+class _Standing(BaseModel):
+    """What an ontology's classes come to once each stands under the ones above it."""
+
+    #: The class each stands under, by its name.
+    parents: dict[str, str | None]
+    offered: dict[str, OfferedClass]
+    tools: list[ShapeType]
+    allowed: frozenset[str]
 
 
 class RelationClass(BaseModel):
@@ -155,7 +187,7 @@ class RelationClass(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: Annotated[Text, Field(min_length=1, max_length=64)]
-    #: Class names permitted at each end. Empty = any declared class.
+    #: Class names permitted at each end, each with every class under it. Empty = any declared class.
     from_classes: list[Text] = Field(default_factory=list)
     to_classes: list[Text] = Field(default_factory=list)
     #: A link is directed unless this says otherwise (key→value is directed; "same-entity" is not).
@@ -170,14 +202,19 @@ class LabelOntology(BaseModel):
     There is no `enforce` boolean: a document-wide switch would let one flag void every declaration a project
     authored. The ontology IS the contract: an ontology with no classes constrains nothing, and every declaration
     that IS present is applied. Nothing is declared and ignored.
+
+    It is not changed once made: what its classes come to is worked out at the first ask and kept (`_standing`), since a
+    publish, a model's answer and a submit ask it again for every shape.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     #: A shared VOCABULARY, not an enforced type — align with Hugging Face pipeline ids by
     #: convention (`object-detection`, `document-question-answering`, `token-classification`, …).
     #: Free-form on purpose: a new task type must not require editing Python and a redeploy.
     kind: Annotated[Text, Field(max_length=64)] = ""
+    #: One flat list, each class naming the one it stands under, held in the order it is shown in: a class, then what
+    #: stands under it, siblings as they were listed (`_stand_as_a_tree`).
     #: Sequences, read-only to every reader, so the request ontology may narrow their items to its bounded classes.
     classes: Sequence[LabelClass] = Field(default_factory=list)
     relations: Sequence[RelationClass] = Field(default_factory=list)
@@ -200,6 +237,7 @@ class LabelOntology(BaseModel):
         if dupes:
             raise ValueError(f"duplicate class names {dupes}")
 
+        self._stand_as_a_tree()
         declared = set(names)
         for relation in self.relations:
             unknown = sorted((set(relation.from_classes) | set(relation.to_classes)) - declared)
@@ -212,40 +250,108 @@ class LabelOntology(BaseModel):
             raise ValueError(f"duplicate relation names {rel_dupes}")
         return self
 
+    def _stand_as_a_tree(self) -> None:
+        """Refuse parents that make no tree of at most `MAX_LEVELS`, then put the classes in its order. What groups holds
+        something, or it is a class nobody could ever label with."""
+        held = {c.name: c for c in self.classes}
+        under: dict[str | None, list[LabelClass]] = {}
+        for klass in self.classes:
+            if klass.parent is not None and klass.parent not in held:
+                raise ValueError(f"class {klass.name!r} stands under {klass.parent!r}, which is not a class of this list")
+            under.setdefault(klass.parent, []).append(klass)
+        for klass in self.classes:
+            above = [klass.name]
+            parent = klass.parent
+            while parent is not None:
+                if parent in above:
+                    raise ValueError(f"class {parent!r} stands under itself")
+                above.append(parent)
+                parent = held[parent].parent
+            if len(above) > MAX_LEVELS:
+                raise ValueError(f"class {klass.name!r} stands {len(above)} levels deep, and classes go {MAX_LEVELS} levels deep at most")
+            if klass.group and klass.name not in under:
+                raise ValueError(f"class {klass.name!r} only groups classes, and none stands under it")
+
+        def walk(parent: str | None) -> Iterator[LabelClass]:
+            for klass in under.get(parent, []):
+                yield klass
+                yield from walk(klass.name)
+
+        # The one write there is, while the ontology is being made.
+        self.__dict__["classes"] = list(walk(None))
+
     @property
     def constrains(self) -> bool:
         """True when this ontology says anything at all. Replaces the `enforce` flag."""
         return bool(self.classes or self.relations)
 
-    @property
-    def tools(self) -> list[ShapeType]:
-        """The union of every class's tools — DERIVED, so it cannot disagree with the taxonomy.
+    def model_copy(self, *, update: Mapping[str, Any] | None = None, deep: bool = False) -> Self:
+        """A copy works out its own standing: it may be given other classes."""
+        copied = super().model_copy(update=update, deep=deep)
+        copied.__dict__.pop("_standing", None)
+        return copied
 
-        An empty list means unconstrained: either no class declared tools, or there are no classes.
-        """
-        if any(not c.tools for c in self.classes):
-            return []
-        out: list[ShapeType] = []
+    @cached_property
+    def _standing(self) -> _Standing:
+        holds: dict[str | None, OfferedClass] = {}
         for klass in self.classes:
-            for tool in klass.tools:
-                if tool not in out:
-                    out.append(tool)
-        return out
-
-    def klass(self, name: str | None) -> LabelClass | None:
-        return next((c for c in self.classes if c.name == name), None)
+            # In tree order, so what holds above it is known.
+            above = holds.get(klass.parent)
+            attributes = {a.name: a for a in [*(above.attributes if above else []), *klass.attributes]}
+            holds[klass.name] = OfferedClass(name=klass.name, tools=klass.tools or (above.tools if above else []), attributes=list(attributes.values()))
+        offered = {klass.name: holds[klass.name] for klass in self.classes if not klass.group}
+        any_tool = any(not c.tools for c in offered.values())
+        tools = [] if any_tool else list(dict.fromkeys(tool for c in offered.values() for tool in c.tools))
+        return _Standing(parents={c.name: c.parent for c in self.classes}, offered=offered, tools=tools, allowed=frozenset(tools))
 
     @property
-    def allowed_shapes(self) -> set[str]:
+    def offered(self) -> Mapping[str, OfferedClass]:
+        """The classes a label may carry, by name in their order: all but those that only group. Each with the tools and
+        the attributes that hold for it, its own or those of the classes above it."""
+        return self._standing.offered
+
+    @property
+    def tools(self) -> Sequence[ShapeType]:
+        """The union of the tools of every class a label may carry — DERIVED, so it cannot disagree with the taxonomy.
+
+        An empty list means unconstrained: either such a class takes any, or there are no classes.
+        """
+        return self._standing.tools
+
+    def path(self, label: str) -> list[str]:
+        """The names from the top to the class ``label``; the label alone where the ontology names no such class."""
+        parents = self._standing.parents
+        names = [label]
+        while (parent := parents.get(names[-1])) is not None:
+            names.append(parent)
+        return names[::-1]
+
+    def branch(self, name: str) -> list[str]:
+        """The class ``name`` and every class under it; the name alone where the ontology names no such class."""
+        held = [name]
+        for klass in self.classes:
+            if klass.parent in held:
+                held.append(klass.name)
+        return held
+
+    def only_groups(self, label: str | None) -> str | None:
+        """Why no label may carry the class ``label``, with what to choose instead, or None: it only groups others."""
+        offered = self.offered
+        if label is None or label in offered or label not in self._standing.parents:
+            return None
+        return f"{label} only groups classes: choose one under it, such as {next(name for name in self.branch(label) if name in offered)}"
+
+    @property
+    def allowed_shapes(self) -> frozenset[str]:
         """The shape types the classes take; empty when they hold shapes to no type."""
-        return set(self.tools) if self.constrains else set()
+        return self._standing.allowed
 
     def class_takes(self, label: str, shape_type: ShapeType) -> bool:
         """Whether a class carries ``label`` on a ``shape_type``: the ontology names no class, or the label is a class of
-        its own that takes the shape (a class with no tools takes any)."""
+        its own that a label may carry and that takes the shape (one with no tools takes any)."""
         if not self.classes:
             return True
-        klass = self.klass(label)
+        klass = self.offered.get(label)
         return klass is not None and (not klass.tools or shape_type in klass.tools)
 
     def takes(self, label: str, shape_type: ShapeType) -> bool:
@@ -450,7 +556,7 @@ def _unlabelled(ontology: LabelOntology, shapes: list[ShapeLike]) -> str | None:
         return None
     named = ", ".join(ids[:NAMED_IN_A_REFUSAL])
     more = f" and {len(ids) - NAMED_IN_A_REFUSAL} more" if len(ids) > NAMED_IN_A_REFUSAL else ""
-    return f"{len(ids)} shape(s) carry no class: {named}{more}; this task's classes are {sorted(c.name for c in ontology.classes)}"
+    return f"{len(ids)} shape(s) carry no class: {named}{more}; this task's classes are {sorted(ontology.offered)}"
 
 
 def membership_violation(ontology: LabelOntology, shapes: list[ShapeLike]) -> str | None:
@@ -473,16 +579,18 @@ def membership_violation(ontology: LabelOntology, shapes: list[ShapeLike]) -> st
     if not ontology.constrains:
         return None
 
-    declared = {c.name: c for c in ontology.classes}
+    offered = ontology.offered
 
     for shape in shapes:
         # THE CLOSED SET. This is the check that could not exist before: the taxonomy was never
         # carried onto the task, so the one property a class list is FOR — that a label is a member
         # of it — went unenforced, and `label="asdf"` published.
-        if shape.label is not None and shape.label != "" and shape.label not in declared:
-            return f"label {shape.label!r} is not in the taxonomy {sorted(declared)} — shape {shape.shape_id}"
+        if (grouping := ontology.only_groups(shape.label)) is not None:
+            return f"{grouping} — shape {shape.shape_id}"
+        if shape.label is not None and shape.label != "" and shape.label not in offered:
+            return f"label {shape.label!r} is not in the taxonomy {sorted(offered)} — shape {shape.shape_id}"
 
-        klass = declared.get(shape.label or "")
+        klass = offered.get(shape.label or "")
         if klass is None:
             continue
 
@@ -558,7 +666,8 @@ def validate_against_ontology(
     if unlabelled is not None:
         return unlabelled
 
-    present = {s.label for s in shapes if s.label}
+    # A label is one of its class and of every class above it.
+    present = {name for label in {s.label for s in shapes if s.label} for name in ontology.path(label)}
     missing = [c.name for c in ontology.classes if c.required and c.name not in present]
     if missing:
         return f"classes {missing} are required — no submitted annotation carries them"
@@ -571,7 +680,7 @@ def validate_against_ontology(
         for end, shape_id in (("from", link.from_shape), ("to", link.to_shape)):
             if shape_id not in by_id:
                 return f"relation {rel.name!r} points at unknown shape {shape_id!r} ({end})"
-        allowed_from, allowed_to = rel.from_classes, rel.to_classes
+        allowed_from, allowed_to = ([name for end in ends for name in ontology.branch(end)] for ends in (rel.from_classes, rel.to_classes))
         src, dst = by_id[link.from_shape], by_id[link.to_shape]
         if allowed_from and src.label not in allowed_from:
             return f"relation {rel.name!r} allows {sorted(allowed_from)} at its source — shape {src.shape_id} is {src.label!r}"

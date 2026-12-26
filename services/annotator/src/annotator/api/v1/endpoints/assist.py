@@ -225,7 +225,7 @@ async def assist(
             box=protocol.Box(**body.region.model_dump()) if body.region else None,
             points=[protocol.Point(**point.model_dump()) for point in body.points],
         ),
-        classes=[c.name for c in task.ontology.classes][: protocol.MAX_CLASSES],
+        classes=list(task.ontology.offered)[: protocol.MAX_CLASSES],
         requested_by=subject,
     )
     answer = await endpoint.proposals(ask)

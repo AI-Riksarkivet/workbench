@@ -94,7 +94,8 @@
 }
 
 /* A box that scrolls in a panel is told from what stands above and under it by a line at an edge that more lies past, so
-   a row cut there never runs into the words beyond it, and by none where nothing is cut. For a box laid out as a block. */
+   a row cut there never runs into the words beyond it, and by none where nothing is cut. For a box laid out as a block or
+   as a column, whose room the lines take no part of. */
 .cut-lines {
 	container-type: scroll-state;
 }
@@ -105,6 +106,7 @@
 	left: 0;
 	z-index: 5;
 	display: block;
+	flex: none;
 	height: 1px;
 	pointer-events: none;
 }
@@ -126,5 +128,13 @@
 @container scroll-state(scrollable: bottom) {
 	.cut-lines::after {
 		background: var(--border);
+	}
+	/* What is cut between two of its lines looks whole over a hairline, so the last of it fades: there is more. No taller
+	   than half a button, which would look switched off under it. */
+	.cut-fade::after {
+		height: 1rem;
+		margin-top: -1rem;
+		border-bottom: 1px solid var(--border);
+		background: linear-gradient(transparent, var(--card) 90%);
 	}
 }
