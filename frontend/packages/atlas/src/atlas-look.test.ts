@@ -21,4 +21,10 @@ describe('how large and how solid a point is drawn', () => {
 		expect(sizes[2]!).toBeGreaterThan(sizes[0]!);
 		expect(sizes.at(-1)).toBe(pointLook(3, AREA, 1).size);
 	});
+
+	it('draws those that stand back fainter than the rest in a crowd, and as strong once each is read by itself', () => {
+		expect(pointLook(100_000, AREA, 1).back).toBeLessThan(0.5);
+		expect(pointLook(100_000, AREA, 16).back).toBe(1);
+		expect(pointLook(60, AREA, 1).back).toBe(1);
+	});
 });

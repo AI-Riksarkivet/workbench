@@ -11,12 +11,19 @@
 		over: { index: number; count: number } | null;
 		/** Whether a place of the data lies in a cell whose dots are left out under its picture: none is there to find. */
 		covered: (x: number, y: number) => boolean;
+		/** How far off a point is still under the pointer, in data units: a dot's own radius, and a little for the hand. */
+		reach: number;
 	}
 </script>
 
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { vertexBufferWith, writeBytes, type VertexBuffer } from '@workbench/gpu/buffers';
+	import {
+		storageBufferWith,
+		vertexBufferWith,
+		writeBytes,
+		type VertexBuffer,
+	} from '@workbench/gpu/buffers';
 	import { d, type RenderPipeline } from '@workbench/gpu/shaders';
 	import { Surface, type SurfaceGpu } from '@workbench/gpu/surface';
 	import { pipelinesCompiled, pipelinesOf } from '@workbench/gpu/pipelines';
@@ -70,15 +77,18 @@
 		type ThumbPlacement,
 	} from './atlas-thumbs.ts';
 	import {
-		colourLayout,
+		COLOUR,
 		COVER_WORDS,
+		orderLayout,
 		pointsInputs,
 		pointsLayout,
-		positionLayout,
+		POSITION,
 		program,
-		stateLayout,
+		type ColourBuffer,
 		type PointsInputs,
+		type PositionBuffer,
 	} from './atlas-points.pipeline.ts';
+	import { drawOrder } from './atlas-order.ts';
 	/**
 	 * gpu-scatter — a self-contained WebGPU point-scatter renderer for the atlas.
 	 *
@@ -95,8 +105,8 @@
 	 *   • x/y         — each point's position, in the data's own units;
 	 *   • baseRgb     — per-point category hue (rebuilt only on colorBy/theme);
 	 *   • state       — 1 byte/point membership enum (rebuilt only on filter/
-	 *                   selection/hidden); 0=NORMAL 1=NOISE 2=DIMMED 3=HIDDEN;
-	 *   • filterAlpha/noiseAlpha — uniforms the shader applies per state.
+	 *                   selection/hidden, `atlas-order.ts`), which says the order they are drawn in;
+	 *   • filterAlpha — a uniform the shader applies to the dimmed.
 	 * A slider drag writes the uniforms only, never a vertex buffer.
 	 *
 	 * Drawn in one pass, in this order: the spokes to an item's listed neighbours, the points, sized and faded by how many
@@ -123,6 +133,8 @@
 	/** The least radius a marked point is drawn at, and a listed neighbour, CSS px: neighbours crowd where they are near. */
 	const MARK_RADIUS = 4;
 	const NEAR_RADIUS = 2.5;
+	/** The least a point is under the pointer from, CSS px. */
+	const REACH = 5;
 
 	type Mode = 'lasso' | 'pan';
 	type Insets = { top: number; right: number; bottom: number; left: number };
@@ -136,7 +148,6 @@
 		// aliased: a bare `state` binding shadows the `$state` rune (svelte error).
 		state: pointState,
 		filterAlpha,
-		noiseAlpha,
 		pointSize,
 		width,
 		height,
@@ -168,7 +179,6 @@
 		baseRgb: Uint8Array; // length 4*count, each point's hue; the fourth byte is unused
 		state: Uint8Array; // length count, membership enum (0 NORMAL / 1 NOISE / 2 DIMMED / 3 HIDDEN)
 		filterAlpha: number; // 0..120 byte-scale opacity of DIMMED points (slider)
-		noiseAlpha: number; // 0..255 byte-scale opacity of NOISE points (const)
 		pointSize: number; // CSS px diameter, drawn at the canvas's ratio; 0 sizes them by how many share the view
 		width: number; // css px
 		height: number; // css px
@@ -263,11 +273,19 @@
 	let opened = false;
 	// Each vertex buffer is reused across recolours/repositions (a write only) and replaced ONLY when the data
 	// outgrows it (`vertexBufferWith`). The hot path (a filterAlpha slider tick) touches NO vertex buffer at all, it
-	// writes the uniform, and a selection change re-uploads only the state buffer.
-	let posBuffer: VertexBuffer<typeof positionLayout> | null = null;
-	let colorBuffer: VertexBuffer<typeof colourLayout> | null = null;
-	let stateBuffer: VertexBuffer<typeof stateLayout> | null = null;
+	// writes the uniform, and a selection change writes the order alone.
+	let posBuffer: PositionBuffer | null = null;
+	let colorBuffer: ColourBuffer | null = null;
+	let orderBuffer: VertexBuffer<typeof orderLayout> | null = null;
+	/** The dot pipeline reading those two; null until both are there, and once either is another. */
+	let dots: RenderPipeline | null = null;
 	let count = 0;
+	/** How large a dot was last drawn, CSS px across. */
+	let dotSize = 0;
+	/** How many points are drawn, and whether which they are or their states changed since: put in order in the next
+	 *  frame, once however many arrivals and selections it holds. */
+	let ordered = 0;
+	let orderStale = true;
 	let text: TextLayer | null = null;
 	let marksPipeline: RenderPipeline | null = null;
 	let marksBuffer: VertexBuffer<typeof marksLayout> | null = null;
@@ -282,20 +300,15 @@
 	// identity tracking so we re-upload only when a prop's buffer actually swaps
 	let lastXs: Float32Array | null = null;
 	let lastBaseRgb: Uint8Array | null = null;
-	let lastState: Uint8Array | null = null;
 
 	type GpuHandles = PointsInputs & { on: SurfaceGpu; pipeline: RenderPipeline };
 
-	/** The map's own inputs, and the device's dot pipeline reading them and the surface's view through a bind group. */
-	function initGpu(on: SurfaceGpu, dots: RenderPipeline): GpuHandles {
-		const inputs = pointsInputs(on);
-		const group = on.root.createBindGroup(pointsLayout, {
-			u: inputs.uniforms,
-			view: on.view,
-			cv: inputs.cover,
-			bits: inputs.coverBits,
-		});
-		return { on, pipeline: dots.with(group), ...inputs };
+	/** The dot pipeline reading this map's inputs, its points and the surface's view through a bind group. */
+	function dotsOf(from: GpuHandles, places: PositionBuffer, colours: ColourBuffer): RenderPipeline {
+		const { on, uniforms: u, cover: cv, coverBits: bits } = from;
+		return from.pipeline.with(
+			on.root.createBindGroup(pointsLayout, { u, view: on.view, cv, bits, places, colours }),
+		);
 	}
 
 	/** Run `work`'s uploads, made outside a frame, as this canvas's own (`@workbench/gpu/frame`). */
@@ -317,13 +330,9 @@
 	function uploadPositions(): void {
 		if (!gpu) return;
 		count = Math.min(xs.length, ys.length);
-		posBuffer = vertexBufferWith(
-			gpu.on.root,
-			positionLayout,
-			posBuffer,
-			count,
-			interleaved(0, count),
-		);
+		const was = posBuffer;
+		posBuffer = storageBufferWith(gpu.on.root, POSITION, posBuffer, count, interleaved(0, count));
+		if (posBuffer !== was) dots = null;
 	}
 
 	/** The x and y of the points of `[from, to)`, pair by pair, as the GPU reads them. */
@@ -339,24 +348,17 @@
 	/** Upload the points' hues: the bytes as they are, the shader reading r, g and b of the four. */
 	function uploadBase(): void {
 		if (!gpu) return;
-		colorBuffer = vertexBufferWith(gpu.on.root, colourLayout, colorBuffer, count, baseRgb);
+		const was = colorBuffer;
+		colorBuffer = storageBufferWith(gpu.on.root, COLOUR, colorBuffer, count, baseRgb);
+		if (colorBuffer !== was) dots = null;
 	}
 
-	/** Upload the per-point state enum. The source is one byte per point; the
-	 *  GPU attribute is uint8x4 (a vertex buffer's stride is a multiple of 4), so
-	 *  each byte is expanded into `.x` with the rest zero. */
-	function uploadState(): void {
-		if (!gpu) return;
-		const n = count;
-		// The whole number's lowest byte is the first of the four.
-		const padded = Uint32Array.from(pointState);
-		stateBuffer = vertexBufferWith(
-			gpu.on.root,
-			stateLayout,
-			stateBuffer,
-			n,
-			new Uint8Array(padded.buffer),
-		);
+	/** Put the points of `runs` in the order they are drawn, those that stand back first. */
+	function writeOrder({ on }: GpuHandles, runs: readonly (readonly [number, number])[]): void {
+		const order = drawOrder(pointState, runs);
+		ordered = order.length;
+		orderBuffer = vertexBufferWith(on.root, orderLayout, orderBuffer, ordered, order);
+		orderStale = false;
 	}
 
 	const NOWHERE: Extent = { minX: 0, minY: 0, maxX: 1, maxY: 1 };
@@ -397,13 +399,14 @@
 			meter?.withdraw();
 			return;
 		}
-		const { pipeline, uniforms } = gpu;
+		const { uniforms } = gpu;
 		const runs = (spans ?? [[0, count] as const])
 			.map(([from, to]) => [from, Math.min(to, count)] as const)
 			.filter(([from, to]) => to > from);
 		const held = runs.reduce((sum, [from, to]) => sum + to - from, 0);
 		const zoomed = camera.zoom.scale;
 		const drawnAs = pointLook(held, width * height, zoomed);
+		dotSize = pointSize > 0 ? Math.max(1.5, pointSize) : drawnAs.size;
 		meter?.begin();
 		s.resize(width, height, camera.ratio);
 
@@ -414,16 +417,18 @@
 			center: d.vec2f(...camera.center),
 			scale: camera.scale,
 			ratio: camera.ratio,
-			pointSize: (pointSize > 0 ? Math.max(1.5, pointSize) : drawnAs.size) * camera.ratio,
+			pointSize: dotSize * camera.ratio,
 			opacity: drawnAs.opacity,
 			// Under a few joined points the rest is the ground they are read against, not points to pick from.
 			filterAlpha: (filterAlpha / 255) * (near ? NEAR_DIMS : 1),
-			noiseAlpha: noiseAlpha / 255,
+			back: drawnAs.back,
 			page: d.vec4f(...page),
 			near: hovered
 				? d.vec4f(hovered.rgb[0] / 255, hovered.rgb[1] / 255, hovered.rgb[2] / 255, 1)
 				: d.vec4f(0, 0, 0, 0),
 		});
+		if (orderStale) writeOrder(gpu, runs);
+		if (dots === null && posBuffer && colorBuffer) dots = dotsOf(gpu, posBuffer, colorBuffer);
 		const marked = writeMarks(gpu);
 		const spokes = writeSpokes(gpu);
 		const written = text ? writeNames(text) : [];
@@ -434,24 +439,15 @@
 			rebuildThumbs();
 		}
 
-		let drawn = 0;
 		let calls = 0;
 		s.render(page, (pass) => {
 			if (spokes > 0 && spokesPipeline && spokesBuffer) {
 				spokesPipeline.with(spokesLayout, spokesBuffer).with(pass).draw(6, spokes);
 				calls += 1;
 			}
-			if (count > 0 && posBuffer && colorBuffer && stateBuffer) {
-				const points = pipeline
-					.with(positionLayout, posBuffer)
-					.with(colourLayout, colorBuffer)
-					.with(stateLayout, stateBuffer)
-					.with(pass);
-				for (const [from, to] of runs) {
-					points.draw(6, to - from, 0, from);
-					drawn += to - from;
-					calls += 1;
-				}
+			if (ordered > 0 && dots && orderBuffer) {
+				dots.with(orderLayout, orderBuffer).with(pass).draw(6, ordered);
+				calls += 1;
 			}
 			thumbLayer?.draw(pass);
 			if (marked > 0 && marksPipeline && marksBuffer) {
@@ -464,7 +460,7 @@
 		if (!drawnOnce) drawnOnce = true;
 		if (meter) {
 			const pictures = thumbLayer?.count ?? 0;
-			meter.count('points', drawn);
+			meter.count('points', ordered);
 			meter.count('pictures', pictures);
 			meter.count('names', written.length);
 			meter.count('names budget', MAP_NAMES);
@@ -474,7 +470,7 @@
 			meter.calls(calls + (pictures > 0 ? 1 : 0));
 		}
 		tellDrawn(() => ({
-			pointsDrawn: drawn,
+			pointsDrawn: ordered,
 			thumbsDrawn: thumbLayer?.count ?? 0,
 			thumbsWanted: cells.length,
 			thumbsFailed: failedShown,
@@ -482,7 +478,7 @@
 			thumbsOffCentre: offCentre,
 			camera: camera.now,
 			names: written,
-			pointSize: pointSize > 0 ? pointSize : drawnAs.size,
+			pointSize: dotSize,
 			marker: marker ? [camera.left(marker.x), camera.top(marker.y)] : null,
 			hovered: hovered ? [camera.left(hovered.x), camera.top(hovered.y)] : null,
 			near: (near?.marks ?? []).map((mark) => [camera.left(mark.x), camera.top(mark.y)]),
@@ -916,7 +912,7 @@
 		if (release) {
 			posBuffer?.destroy();
 			colorBuffer?.destroy();
-			stateBuffer?.destroy();
+			orderBuffer?.destroy();
 			held?.uniforms.buffer.destroy();
 			held?.cover.buffer.destroy();
 			held?.coverBits.buffer.destroy();
@@ -932,7 +928,9 @@
 		drawnOnce = false;
 		posBuffer = null;
 		colorBuffer = null;
-		stateBuffer = null;
+		orderBuffer = null;
+		dots = null;
+		orderStale = true;
 	}
 
 	$effect(() => {
@@ -949,9 +947,9 @@
 			ready: (on) => {
 				gpuError = null;
 				pipelinesCompiled(on, program).then(
-					(dots) => {
+					(pipeline) => {
 						// Closed, lost or set up again on another device while it compiled.
-						if (opening.gpu === on) setUp(on, dots);
+						if (opening.gpu === on) setUp(on, pipeline);
 					},
 					(error: unknown) => {
 						if (opening.gpu === on)
@@ -962,8 +960,8 @@
 			lost: () => dropGpu(false),
 		});
 		/** What `ready` does once the dot pipeline is there. */
-		function setUp(on: SurfaceGpu, dots: RenderPipeline): void {
-			gpu = initGpu(on, dots);
+		function setUp(on: SurfaceGpu, pipeline: RenderPipeline): void {
+			gpu = { on, pipeline, ...pointsInputs(on) };
 			text = new TextLayer(on, camera.ratio, requestDraw);
 			marksPipeline = pipelinesOf(on, marksProgram).with(
 				on.root.createBindGroup(markLayout, { u: gpu.uniforms, view: on.view }),
@@ -975,11 +973,9 @@
 			upload(() => {
 				uploadPositions();
 				uploadBase();
-				uploadState();
 			});
 			lastXs = xs;
 			lastBaseRgb = baseRgb;
-			lastState = pointState;
 			if (!opened) {
 				fit();
 				lastFit = fitBounds;
@@ -1078,21 +1074,18 @@
 		requestDraw();
 	});
 
-	// Re-upload the membership state only when it swaps identity (filter /
-	// selection / hidden change) — n bytes, 8× smaller than the old RGBA buffer.
+	// Which points are drawn, or how, changed (a chunk arrived or was let go; a filter, a selection, what is hidden).
 	$effect(() => {
 		void pointState;
-		if (!ready || pointState === lastState) return;
-		upload(uploadState);
-		lastState = pointState;
-		requestDraw();
+		void spans;
+		orderStale = true;
+		if (ready) requestDraw();
 	});
 
-	// A filterAlpha (or noiseAlpha) slider tick: draw() reads it into the uniform
-	// every frame, so just request a redraw — ZERO 145k JS, ZERO buffer upload.
+	// A filterAlpha slider tick: draw() reads it into the uniform every frame, so
+	// just request a redraw — ZERO 145k JS, ZERO buffer upload.
 	$effect(() => {
 		void filterAlpha;
-		void noiseAlpha;
 		if (ready) requestDraw();
 	});
 
@@ -1107,11 +1100,6 @@
 		void near;
 		void names;
 		void appearance.resolved;
-		if (ready) requestDraw();
-	});
-	// Which points are drawn changed (a chunk arrived, or was let go).
-	$effect(() => {
-		void spans;
 		if (ready) requestDraw();
 	});
 
@@ -1180,7 +1168,8 @@
 	});
 	function pointedAt(at: Spot): Pointed {
 		const [x, y] = camera.dataAt(at.x, at.y);
-		return { x, y, at, over: thumbAt(x, y), covered: coveredAt };
+		const reach = (Math.max(REACH, dotSize / 2) * camera.ratio) / camera.scale;
+		return { x, y, at, over: thumbAt(x, y), covered: coveredAt, reach };
 	}
 
 	/** A lasso drawn from `from`: what lies inside it is picked once it is let go. */

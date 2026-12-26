@@ -33,18 +33,15 @@ function oklchToRgb(l: number, c: number, h: number): Rgb {
  * the grey of the points past the ranked hues (`other`), and the grey of the clustering's noise. One place, read by the
  * WebGPU scatter (which takes bytes, not CSS) and by the legend, so a swatch and its points cannot disagree.
  *
- * On the panel's dark ground (`--card`) each is a graphic that must clear WCAG 2.2 1.4.11's 3:1, by the sRGB
- * relative-luminance formula (`atlas-colors.test.ts`). None is decorative: a click on any point, a noise point included, opens its row, so each
- * is drawn as solid as any other point (`NOISE_ALPHA`), and the noise is told apart by being grey, not by fading. Where
- * so many points share the view that they overlap, all are drawn fainter alike (`atlas-look.ts`).
+ * Each hue, and the noise's grey, clears WCAG 2.2 1.4.11's 3:1 on the panel's ground (`--card`) as it is drawn where a
+ * point is read by itself, by the sRGB relative-luminance formula (`atlas-colors.test.ts`): a press on any point, one of no
+ * group included, opens its row. At the fit of a crowded map no single point is read: all are drawn fainter there, those
+ * of no group the most and under the rest (`atlas-look.ts`, `atlas-order.ts`), and a zoom brings each to its full strength.
  */
 export const ATLAS_PALETTE = {
-	light: { tail: [0.56, 0.46], other: GREY.light, noise: '#cccccc' },
+	light: { tail: [0.56, 0.46], other: GREY.light, noise: '#8e8e96' },
 	dark: { tail: [0.72, 0.6], other: GREY.dark, noise: '#6b6b73' },
 } as const;
-
-/** The opacity, out of 255, the scatter draws noise points at beside every other point: as solid, so their grey keeps its 3:1. */
-export const NOISE_ALPHA = 255;
 
 /**
  * The opacity, out of 255, the scatter draws a dimmed point at (one outside the search's hits, or outside the map's

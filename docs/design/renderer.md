@@ -684,7 +684,14 @@ and 245 edges, 2026-12-22, an NVIDIA GB10: main thread about 1.2 ms a frame at t
 without).
 
 **The atlas** (`@workbench/atlas`). A point's size and opacity follow how many share the view (`atlas-look.ts`): 11 CSS px and
-whole for a few, 1.8 px and faint at a million, so a crowd reads darker than a scattering.
+whole for a few, 2.2 px and faint at a million, so a crowd reads darker than a scattering. Those that stand back, of no
+group or left out by a filter or a selection, are drawn under the rest, and in a crowd fainter still, up to the size at
+which each is read by itself; there they are as strong. The order is a number a point drawn, its index with its state in
+the two bits above it (`atlas-order.ts`), made again when a filter, a selection or an arrival changes it, and each point's
+place and colour are read by that index: one draw, no vertex for a point that is hidden or has not arrived, and the GPU's
+time what it was with the points in their own order (1,000,000 points at the fit, an NVIDIA GB10, 1600 × 1000, median:
+0.86 → 0.88 ms at a ratio of 1, 1.13 → 1.11 at 2; the points drawn twice, a layer each, took 1.40 and 1.63). The pointer
+finds the point on top of those under it.
 The names of the regions are at most 64, the larger group's
 where two would meet, each fading as its group fills the view; a group scattered over the whole map has none. A cluster
 is called by the topic at least four fifths of its points carry, where the space declares a `topic` channel, else by its

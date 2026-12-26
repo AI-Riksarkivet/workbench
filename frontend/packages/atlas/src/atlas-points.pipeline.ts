@@ -3,6 +3,7 @@
  * sprite with a feathered edge, its opacity from its membership state and how many share the view, and left out where a picture stands for its cell
  * (`atlas-points.*.wgsl`).
  */
+import type { StorageBuffer } from '@workbench/gpu/buffers';
 import type { PipelineGpu, Program } from '@workbench/gpu/pipelines';
 import {
 	bindGroupLayout,
@@ -22,13 +23,15 @@ import { wgsl } from './shaders.ts';
 import { View } from '@workbench/gpu/view';
 import { ScatterUniforms } from './scatter-uniforms.ts';
 
-// One instance per point, each attribute in a buffer of its own so each is re-uploaded alone.
-/** Position: x and y, in the data's own units. */
-export const positionLayout = vertexLayout(d.arrayOf(d.vec2f), 'instance');
-/** Base colour: the category RGB (alpha byte unused); the shader applies the state's alpha itself. */
-export const colourLayout = vertexLayout(d.disarrayOf(d.unorm8x4), 'instance');
-/** State: the membership enum in `.x`, its one byte padded to the four a vertex attribute takes. */
-export const stateLayout = vertexLayout(d.disarrayOf(d.uint8x4), 'instance');
+/** One instance a point drawn, in the order they are drawn: its index and, in the two bits above it, its state
+ *  (`atlas-order.ts`). Its place and its colour are read by that index, each from a buffer of its own, so a filter or a
+ *  selection writes the order alone. */
+export const orderLayout = vertexLayout(d.arrayOf(d.u32), 'instance');
+/** A point's position, x and y in the data's own units, and its colour, the category's as three bytes and one unused. */
+export const POSITION = d.vec2f;
+export const COLOUR = d.u32;
+export type PositionBuffer = StorageBuffer<typeof POSITION>;
+export type ColourBuffer = StorageBuffer<typeof COLOUR>;
 
 /** The cells a picture is drawn in, whose dots the dot pass leaves out (#45): the laid-out cell grid (its first
  *  cell and its size, in units of `side` from the data origin) and a bit per cell. A rest writes these few KiB;
@@ -60,12 +63,14 @@ export function pointsInputs({ root }: PipelineGpu): PointsInputs {
 	};
 }
 
-/** What the dot pipeline reads: the map's uniforms and its picture cells, and the surface's view. */
+/** What the dot pipeline reads: the map's uniforms, its points and its picture cells, and the surface's view. */
 export const pointsLayout = bindGroupLayout({
 	u: { uniform: ScatterUniforms },
 	view: { uniform: View },
 	cv: { uniform: Cover },
 	bits: { storage: CoverBits, access: 'readonly' },
+	places: { storage: d.arrayOf(POSITION), access: 'readonly' },
+	colours: { storage: d.arrayOf(COLOUR), access: 'readonly' },
 });
 
 /** The dot pipeline, compiled ahead of its first draw (`gpu-scatter.svelte` waits on `pipelinesCompiled`). */
@@ -73,7 +78,7 @@ export const program: Program<RenderPipeline> = {
 	name: 'atlas points',
 	build: ({ root, format }, compile) => {
 		const vertex = vertexFn({
-			in: { vi: d.builtin.vertexIndex, iPos: d.vec2f, iColor: d.vec4f, iState: d.vec4u },
+			in: { vi: d.builtin.vertexIndex, iPoint: d.u32 },
 			out: {
 				pos: d.builtin.position,
 				rgb: d.vec3f, // per-point category hue
@@ -88,11 +93,7 @@ export const program: Program<RenderPipeline> = {
 		})(wgsl('atlas-points.fragment')).$uses(bound(pointsLayout, { coverage }));
 		const pipeline = root
 			.createRenderPipeline({
-				attribs: {
-					iPos: positionLayout.attrib,
-					iColor: colourLayout.attrib,
-					iState: stateLayout.attrib,
-				},
+				attribs: { iPoint: orderLayout.attrib },
 				vertex,
 				fragment,
 				targets: premultipliedTarget(format),

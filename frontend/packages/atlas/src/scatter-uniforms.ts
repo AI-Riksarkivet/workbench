@@ -9,7 +9,7 @@ export const ScatterUniforms = d.struct({
 	pointSize: d.f32, // point diameter, device px: the CSS size times the canvas's ratio
 	opacity: d.f32, // 0..1 opacity of a point in view, by how many share it (`atlas-look.ts`)
 	filterAlpha: d.f32, // 0..1 opacity for DIMMED points (slider)
-	noiseAlpha: d.f32, // 0..1 opacity for NOISE points
+	back: d.f32, // 0..1 how strong a point that stands back is drawn beside the rest (`atlas-look.ts`)
 	page: d.vec4f, // the page's colour, the rim between points that overlap
 	near: d.vec4f, // the hovered point's colour, whose group stays lit while the rest dims; w 0 while none is hovered
 });

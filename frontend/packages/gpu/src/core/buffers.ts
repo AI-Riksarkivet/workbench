@@ -2,7 +2,14 @@
  * Vertex buffers a renderer grows and writes. The schema and the layout stay TypeGPU's; the bytes go straight through
  * the device's queue.
  */
-import { d, type TgpuBuffer, type TgpuRoot, type TgpuVertexLayout, type VertexFlag } from 'typegpu';
+import {
+	d,
+	type StorageFlag,
+	type TgpuBuffer,
+	type TgpuRoot,
+	type TgpuVertexLayout,
+	type VertexFlag,
+} from 'typegpu';
 
 /** Upload `data` into a buffer (a vertex buffer, or a storage buffer a renderer holds) from byte `at` (its start by
  *  default), byte for byte, straight through the device's queue. TypeGPU's own `write` first copies into a host-side
@@ -35,6 +42,28 @@ export function vertexBufferWith<T extends d.WgslArray | d.Disarray>(
 	const fits = current !== null && d.sizeOf(current.dataType) >= d.sizeOf(schema);
 	if (!fits) current?.destroy();
 	const buffer = fits ? current : vertexBuffer(root, schema);
+	if (data.byteLength > 0) writeBytes(root, buffer, data);
+	return buffer;
+}
+
+/** A storage buffer of `T`s, which a shader reads by index. */
+export type StorageBuffer<T extends d.AnyWgslData> = TgpuBuffer<d.WgslArray<T>> & StorageFlag;
+
+/** `data` in a storage buffer with room for `count` of `element`: `current` while it is large enough, else a new one
+ *  (and `current` destroyed), which a bind group must then be made for. */
+export function storageBufferWith<T extends d.AnyWgslData>(
+	root: TgpuRoot,
+	element: T,
+	current: StorageBuffer<T> | null,
+	count: number,
+	data: ArrayBufferView,
+): StorageBuffer<T> {
+	const schema = d.arrayOf(element, Math.max(1, count));
+	const fits = current !== null && d.sizeOf(current.dataType) >= d.sizeOf(schema);
+	if (!fits) current?.destroy();
+	const buffer = fits
+		? current
+		: (root.createBuffer<d.AnyData>(schema).$usage('storage') as StorageBuffer<T>);
 	if (data.byteLength > 0) writeBytes(root, buffer, data);
 	return buffer;
 }

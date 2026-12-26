@@ -97,14 +97,8 @@
 	} from './atlas-state.svelte.ts';
 	import { gpuUnsupportedReason } from '@workbench/gpu/gpu-support';
 	import { addToGrid, buildGrid, nearestIndex, type SpatialGrid } from './atlas-grid.ts';
-	import {
-		ATLAS_PALETTE,
-		NOISE_ALPHA,
-		DIM_ALPHA,
-		hexToRgb,
-		buildHuePalette,
-		type Rgb,
-	} from './atlas-colors.ts';
+	import { ATLAS_PALETTE, DIM_ALPHA, hexToRgb, buildHuePalette, type Rgb } from './atlas-colors.ts';
+	import { ST_DIMMED, ST_HIDDEN, ST_NOISE, ST_NORMAL, standsBack } from './atlas-order.ts';
 	import { indicesInPolygon, type Pt } from './atlas-geometry.ts';
 	import { indicesInCells, type ThumbPlacement } from './atlas-thumbs.ts';
 	import type { Picture, ThumbsInput } from './atlas-thumb-loader.ts';
@@ -634,15 +628,6 @@
 		return p.channels?.[mode] ?? null;
 	}
 
-	// Membership state enum bytes (must match the WGSL fragment + the old alphaFor
-	// priority): 0=NORMAL (full), 1=NOISE (noiseAlpha), 2=DIMMED (filterAlpha),
-	// 3=HIDDEN (discard). DIMMED outranks NOISE — a filtered-out/unselected noise
-	// point dims to filterAlpha, exactly as the old alphaFor did.
-	const ST_NORMAL = 0;
-	const ST_NOISE = 1;
-	const ST_DIMMED = 2;
-	const ST_HIDDEN = 3;
-
 	/** The least and the greatest of the numbers shown as colours; null where none are. */
 	const range = $derived(numberRange(pts?.numbers?.[colouredBy]));
 
@@ -908,24 +893,25 @@
 	}
 	/** The dot nearest data `(qx, qy)`; none where the position lies under a cell's picture (its dots are not drawn,
 	 *  and the picture itself, where it reaches, is found before this), and never a dot left out under one. */
-	function pickIndex(qx: number, qy: number, covered: Covered): number | null {
+	function pickIndex(qx: number, qy: number, covered: Covered, reach: number): number | null {
 		const xs = x;
 		const ys = y;
 		if (!grid || !xs || !ys || covered(qx, qy)) return null;
 		const loaded = pts?.loaded;
-		return nearestIndex(
-			grid,
-			xs,
-			ys,
-			qx,
-			qy,
-			(i) => (loaded !== undefined && loaded[i] !== 1) || covered(xs[i]!, ys[i]!),
-		);
+		const states = pointState;
+		return nearestIndex(grid, xs, ys, qx, qy, {
+			skip: (i) =>
+				(loaded !== undefined && loaded[i] !== 1) ||
+				states?.[i] === ST_HIDDEN ||
+				covered(xs[i]!, ys[i]!),
+			back: (i) => standsBack(states?.[i] ?? ST_NORMAL),
+			reach,
+		});
 	}
 
 	// ── GpuScatter callbacks ──────────────────────────────────────────────────
-	const pointOf = ({ x, y, over, covered }: Pointed): number | null =>
-		over?.index ?? pickIndex(x, y, covered);
+	const pointOf = ({ x, y, over, covered, reach }: Pointed): number | null =>
+		over?.index ?? pickIndex(x, y, covered, reach);
 	// hover → nearest index → tooltip (anchored at cursor)
 	function onScatterHover(on: Pointed): void {
 		hoverOn(pointOf(on));
@@ -1063,7 +1049,6 @@
 					{baseRgb}
 					state={pointState}
 					{filterAlpha}
-					noiseAlpha={NOISE_ALPHA}
 					{pointSize}
 					width={mapW}
 					height={mapH}

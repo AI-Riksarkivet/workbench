@@ -1,18 +1,12 @@
 /**
- * The atlas's points are graphics a reader must make out on the dark theme: WCAG 2.2 1.4.11 asks 3:1 of each against
- * what is behind it, the panel's ground (`--card` of the theme a first visit gets, as the browser paints it).
+ * The atlas's points are graphics a reader must make out: WCAG 2.2 1.4.11 asks 3:1 of each against what is behind it, the
+ * panel's ground (`--card` of the theme a first visit gets in each mode, as the browser paints it).
  */
 import { describe, expect, it } from 'vitest';
-import {
-	ATLAS_PALETTE,
-	DIM_ALPHA,
-	NOISE_ALPHA,
-	hexToRgb,
-	hueRgb,
-	type Rgb,
-} from './atlas-colors.ts';
+import { ATLAS_PALETTE, DIM_ALPHA, hexToRgb, hueRgb, type Rgb } from './atlas-colors.ts';
 
 const DARK_GROUND: Rgb = { r: 21, g: 22, b: 25 };
+const LIGHT_GROUND: Rgb = { r: 252, g: 253, b: 254 };
 
 function luminance({ r, g, b }: Rgb): number {
 	const [lr = 0, lg = 0, lb = 0] = [r, g, b].map((c) => {
@@ -27,27 +21,21 @@ const contrast = (a: Rgb, b: Rgb): number => {
 	return ((hi ?? 0) + 0.05) / ((lo ?? 0) + 0.05);
 };
 
-describe('the dark atlas palette', () => {
-	it('draws every hue and both greys, the noise as it lands, at 3:1 or more on the dark ground', () => {
-		const hues = Array.from({ length: 360 }, (_, rank) => hueRgb(rank, true));
-		// Noise is drawn at `NOISE_ALPHA` over the ground, so its grey is judged as it lands.
-		const noise = hexToRgb(ATLAS_PALETTE.dark.noise);
-		const a = NOISE_ALPHA / 255;
-		const landed: Rgb = {
-			r: a * noise.r + (1 - a) * DARK_GROUND.r,
-			g: a * noise.g + (1 - a) * DARK_GROUND.g,
-			b: a * noise.b + (1 - a) * DARK_GROUND.b,
-		};
-		const greys = [hexToRgb(ATLAS_PALETTE.dark.other), landed];
+describe('the atlas’s palette', () => {
+	it('gives every hue and the points of no group 3:1 or more where each is read by itself', () => {
+		const inDark = Array.from({ length: 360 }, (_, rank) => hueRgb(rank, true));
+		inDark.push(hexToRgb(ATLAS_PALETTE.dark.other), hexToRgb(ATLAS_PALETTE.dark.noise));
+		const inLight = Array.from({ length: 360 }, (_, rank) => hueRgb(rank, false));
+		inLight.push(hexToRgb(ATLAS_PALETTE.light.noise));
 
-		const lowest = Math.min(...[...hues, ...greys].map((rgb) => contrast(rgb, DARK_GROUND)));
-
-		expect(lowest).toBeGreaterThanOrEqual(3);
+		expect(Math.min(...inDark.map((rgb) => contrast(rgb, DARK_GROUND)))).toBeGreaterThanOrEqual(3);
+		expect(Math.min(...inLight.map((rgb) => contrast(rgb, LIGHT_GROUND)))).toBeGreaterThanOrEqual(
+			3,
+		);
 	});
 });
 
 describe('a dimmed point', () => {
-	const LIGHT_GROUND: Rgb = { r: 252, g: 253, b: 254 };
 	const landed = (rgb: Rgb, background: Rgb, alpha: number): Rgb => ({
 		r: alpha * rgb.r + (1 - alpha) * background.r,
 		g: alpha * rgb.g + (1 - alpha) * background.g,

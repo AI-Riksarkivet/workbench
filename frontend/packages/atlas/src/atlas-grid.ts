@@ -77,16 +77,26 @@ export function addToGrid(
 	}
 }
 
+/** What {@link nearestIndex} is told of the points besides their places. */
+export interface PickedAmong {
+	/** Whether a point is not drawn, and so never found. */
+	skip?: (i: number) => boolean;
+	/** Whether a point is drawn under the rest. */
+	back?: (i: number) => boolean;
+	/** How far off a point is still under the pointer, in data units. */
+	reach?: number;
+}
+
 /** Nearest point index to data `(qx, qy)`: scan the target cell + widening
- *  neighbour rings until a hit within the pick radius; `null` past it. A point
- *  `skip` names (one not drawn) is never found. */
+ *  neighbour rings until a hit within the pick radius; `null` past it. Of the
+ *  points under the pointer, one drawn over the others is found before them. */
 export function nearestIndex(
 	grid: SpatialGrid,
 	xs: Float32Array,
 	ys: Float32Array,
 	qx: number,
 	qy: number,
-	skip: (i: number) => boolean = () => false,
+	{ skip = () => false, back = () => false, reach = 0 }: PickedAmong = {},
 ): number | null {
 	const g = grid;
 	const unit = 1 / Math.max(g.invW, g.invH); // ~one grid cell in data units
@@ -95,6 +105,9 @@ export function nearestIndex(
 	const cy = Math.min(g.rows - 1, Math.max(0, ((qy - g.minY) * g.invH) | 0));
 	let best = -1;
 	let bestD = Infinity;
+	// The nearest of those drawn on top, while it is under the pointer.
+	let top = -1;
+	let topD = reach * reach;
 	for (let r = 0; r < g.cols; r++) {
 		const x0 = Math.max(0, cx - r);
 		const x1 = Math.min(g.cols - 1, cx + r);
@@ -105,21 +118,27 @@ export function nearestIndex(
 				if (r > 0 && gx > x0 && gx < x1 && gy > y0 && gy < y1) continue; // interior already scanned
 				const bucket = g.cells[gy * g.cols + gx]!;
 				for (const i of bucket) {
-					if (skip(i)) continue;
 					const dx = xs[i]! - qx;
 					const dy = ys[i]! - qy;
 					const d = dx * dx + dy * dy;
+					if ((d >= bestD && d > topD) || skip(i)) continue;
 					if (d < bestD) {
 						bestD = d;
 						best = i;
+					}
+					if (d <= topD && !back(i)) {
+						topD = d;
+						top = i;
 					}
 				}
 			}
 		}
 		const ringEdge = r / Math.max(g.invW, g.invH);
-		if (best >= 0 && ringEdge * ringEdge > bestD) break;
+		// Nothing past this ring is nearer than the nearest, nor on top and under the pointer.
+		if (best >= 0 && ringEdge * ringEdge > Math.max(bestD, topD)) break;
 		if (ringEdge > maxR) break;
 	}
+	if (top >= 0) return top;
 	if (best < 0 || Math.sqrt(bestD) > maxR) return null;
 	return best;
 }

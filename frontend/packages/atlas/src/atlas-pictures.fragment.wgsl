@@ -1,9 +1,9 @@
 {
-	// The state's opacity, as a dot's: HIDDEN is never drawn, DIMMED and NOISE take their uniforms.
+	// The state's opacity, as a dot's: HIDDEN is never drawn, DIMMED takes its uniform. One of no group is as
+	// solid as any other: a picture is drawn only where each is read by itself.
 	if (in.state == 3u) { discard; }
 	var a : f32 = 1.0;
 	if (in.state == 2u) { a = u.filterAlpha; }
-	else if (in.state == 1u) { a = u.noiseAlpha; }
 	var rgb = textureSampleLevel(tiles, smp, in.local * in.uvMax, in.tile, 0.0).rgb;
 	let px = in.local * in.size;
 	let b = t.border;
