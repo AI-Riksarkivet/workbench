@@ -63,9 +63,8 @@ async function readings(page: Page): Promise<WorkbenchReadings | { error: string
 	}
 }
 
-/** Ten wheel steps in, a pan of twenty steps (a drag with Shift held: the atlas's plain drag draws a lasso) and the
- *  same back, ten wheel steps out, as a person explores the map, each given time to come to rest; `mark` is called as
- *  each of them starts. */
+/** Ten wheel steps in, a pan of twenty steps and the same back, ten wheel steps out, as a person explores the map, each
+ *  given time to come to rest; `mark` is called as each of them starts. */
 async function explore(
 	page: Page,
 	mark: (step: 'in' | 'away' | 'back' | 'out') => void,
@@ -88,7 +87,6 @@ async function explore(
 	}
 	await page.waitForTimeout(1500);
 	mark('away');
-	await page.keyboard.down('Shift');
 	await page.mouse.down();
 	for (let step = 1; step <= 20; step += 1) {
 		await page.mouse.move(x + step * 15, y + step * 8);
@@ -104,7 +102,6 @@ async function explore(
 		await page.waitForTimeout(100);
 	}
 	await page.mouse.up();
-	await page.keyboard.up('Shift');
 	await page.waitForTimeout(1500);
 	mark('out');
 	for (let step = 0; step < 10; step += 1) {

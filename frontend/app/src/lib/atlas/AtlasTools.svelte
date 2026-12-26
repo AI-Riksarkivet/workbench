@@ -41,7 +41,7 @@
 		mode: AtlasTool;
 		pointSize: number;
 		filterAlpha: number;
-		legendOpen: boolean;
+		legendOpen: boolean | null;
 		/** How far the panel's lines gave way: the pictures and the colouring folded into More are drawn there. */
 		fit: FitState;
 		onspace: (space: AtlasSpace) => void;
@@ -49,6 +49,7 @@
 		onclear: () => void;
 	} = $props();
 
+	const id = $props.id();
 	const view = activeView();
 	const PLACEMENTS: readonly { value: ThumbPlacement; label: string; title: string }[] = [
 		{ value: 'grid', label: 'Grid', title: 'Each picture at its cell’s centre, in a tidy grid' },
@@ -61,15 +62,14 @@
 	const colorValues = $derived(new Set(mapState.colorOptions.map((o) => o.value)));
 	/** Whether the points can be coloured by more than nothing, so there is a choice and a legend of it. */
 	const colours = $derived(mapState.colorOptions.length > 1);
-	const gestures = $derived([
-		colours
-			? 'Drag to lasso a region, or click a legend entry to select its points.'
-			: 'Drag to lasso a region and select its points.',
-		colours
-			? 'Click a point to play it; point at one to light its group.'
-			: 'Click a point to play it.',
-		'Scroll to zoom; with Pan, or a shift- or middle-drag, move the map.',
-	]);
+	const gestures = $derived(
+		[
+			'Drag to move the map, and scroll to zoom.',
+			'Hold Shift and drag round some points to select them; with Lasso on, a drag alone does.',
+			colours ? 'Click a name, or its row in the legend, to go to that part of the map.' : null,
+			'Click a point to play it.',
+		].filter((line) => line !== null),
+	);
 </script>
 
 {#snippet pictures()}
@@ -151,11 +151,11 @@
 		{#snippet control(props)}
 			<Button
 				{...props}
-				variant={legendOpen ? 'secondary' : 'ghost'}
+				variant={mapState.legendShown ? 'secondary' : 'ghost'}
 				size="xs"
 				aria-label="Legend"
-				aria-pressed={legendOpen}
-				onclick={() => (legendOpen = !legendOpen)}
+				aria-pressed={mapState.legendShown}
+				onclick={() => (legendOpen = !mapState.legendShown)}
 			>
 				<ListIcon /><span data-fit-word>Legend</span>
 			</Button>
@@ -164,7 +164,8 @@
 {/snippet}
 
 {#if part === 'scope'}
-	<div class="flex items-center gap-0.5" role="group" aria-label="Projection">
+	<div class="flex items-center gap-0.5" role="group" aria-labelledby="{id}-maps">
+		<span id="{id}-maps" class="text-muted-foreground mr-1 shrink-0">Map by</span>
 		{#each mapState.spaceTabs as t (t.value)}
 			<Button
 				variant={crossFilter.space === t.value ? 'secondary' : 'ghost'}
@@ -195,11 +196,11 @@
 {:else if part === 'modes'}
 	<FitItem id="atlas-tool" steps="icon:1">
 		<div class="flex items-center gap-0.5" role="group" aria-label="Tool">
-			{@render tool('lasso', 'Lasso', 'Lasso: drag to select a region')}
+			{@render tool('pan', 'Pan', 'Drag to move the map; with Shift, to select')}
 			{@render tool(
-				'pan',
-				'Pan',
-				'Pan: drag to move (or shift- or middle-drag in any mode; scroll to zoom)',
+				'lasso',
+				'Lasso',
+				'Drag round points to select them; with Shift, to move the map',
 			)}
 		</div>
 	</FitItem>
@@ -207,14 +208,12 @@
 	{#if colours}
 		<FitItem id="atlas-colour" steps="icon:1,more:3">{@render colour()}</FitItem>
 	{/if}
-	<!-- The legend, behind a toggle where the map is too narrow to hold it beside its points (the map's own layout). An
-	     item drawn or not, never hidden by the panel's width: its measured width must not depend on the row's. -->
-	{#if colours && !mapState.legendBeside}
+	{#if colours}
 		<FitItem id="atlas-legend" steps="icon:1,more:4">{@render legend()}</FitItem>
 	{/if}
 {:else}
 	{#if fit.stage('atlas-seed') >= 2}{@render seed()}{/if}
-	{#if colours && !mapState.legendBeside && fit.stage('atlas-legend') >= 2}{@render legend()}{/if}
+	{#if colours && fit.stage('atlas-legend') >= 2}{@render legend()}{/if}
 	{#if fit.stage('atlas-pictures') >= 2}{@render pictures()}{/if}
 	{#if colours && fit.stage('atlas-colour') >= 2}<div class="px-2 py-1">
 			{@render colour()}

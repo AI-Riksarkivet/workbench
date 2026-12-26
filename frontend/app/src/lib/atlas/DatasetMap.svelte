@@ -36,10 +36,10 @@
 		onCentred,
 		onSeedSearch,
 		onSelectionHits,
-		mode = $bindable('lasso'),
+		mode = $bindable('pan'),
 		pointSize = $bindable(0),
 		filterAlpha = $bindable(DIM_ALPHA),
-		legendOpen = $bindable(false),
+		legendOpen = $bindable(null),
 		onstate,
 	}: {
 		/** The item open, whose point is ringed and named. */
@@ -59,7 +59,7 @@
 		mode?: AtlasTool;
 		pointSize?: number;
 		filterAlpha?: number;
-		legendOpen?: boolean;
+		legendOpen?: boolean | null;
 		/** Told what the panel's toolbar and footer say of the map, as a value, each time it changes; null once the map
 		 *  is gone. */
 		onstate?: (state: AtlasMapState | null) => void;
@@ -288,7 +288,7 @@
 			picturesOn,
 			selectionCount,
 			selectionRows: rowsReading ? 'reading' : rowsError === null ? 'read' : 'failed',
-			legendBeside: facts?.legendBeside ?? false,
+			legendShown: facts?.legendShown ?? false,
 			footer: drawing && facts !== null ? footerOf(facts, selectionCount) : null,
 		};
 	});
@@ -362,7 +362,7 @@
 			{#if refused}
 				<div
 					class="pointer-events-none absolute top-2 right-2 left-2 z-10 flex"
-					class:right-64={facts?.legendBeside}
+					class:right-64={facts?.legendShown}
 				>
 					<div class={NOTE} data-over-canvas>
 						<span class="text-destructive min-w-0" role="alert"

@@ -177,6 +177,11 @@ export class MapCamera {
 		this.ratio = ratio;
 	}
 
+	/** The reader asked for a part of the map: ease to it. */
+	go(to: Camera): void {
+		this.#moved();
+		this.ease(to);
+	}
 	/** The reader dragged the map this far, CSS px. */
 	pan(x: number, y: number): void {
 		const unit = this.ratio / this.scale;

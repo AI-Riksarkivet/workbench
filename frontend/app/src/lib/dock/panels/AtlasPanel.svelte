@@ -73,10 +73,11 @@
 	// the map drawn now (`atlas`), which is none while it is gone.
 	let atlas = $state<ReturnType<typeof DatasetMap> | null>(null);
 	let mapState = $state.raw<AtlasMapState | null>(null);
-	let mode = $state<AtlasTool>('lasso');
+	let mode = $state<AtlasTool>('pan');
 	let pointSize = $state(0);
 	let filterAlpha = $state(DIM_ALPHA);
-	let legendOpen = $state(false);
+	/** Whether the legend shows, once the reader has said; until then a wide map shows it (`AtlasMap`). */
+	let legendOpen = $state<boolean | null>(null);
 
 	/** How far the toolbar's line gave way: what it folded into More, the tools draw there. */
 	const fit = new FitState();
@@ -210,8 +211,8 @@
 		from={{ dataset: view.id, version: view.rowTableVersion, mediaKind: view.mediaKind }}
 		origin="atlas"
 		empty={mapState && mapState.colorOptions.length > 1
-			? 'Lasso a region, or pick a cluster in the legend, to select the items to send.'
-			: 'Lasso a region to select the items to send.'}
+			? 'Hold Shift and drag round some points, or select a group in the legend, to choose the items to send.'
+			: 'Hold Shift and drag round some points to choose the items to send.'}
 		busy={mapState?.selectionRows === 'reading'
 			? 'The selection’s rows are still being read.'
 			: mapState?.selectionRows === 'failed'

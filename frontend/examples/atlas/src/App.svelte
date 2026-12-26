@@ -15,7 +15,7 @@
 	const { source, read } = httpAtlas('/atlas', shape);
 
 	let facts = $state.raw<MapFacts | null>(null);
-	let mode = $state<AtlasTool>('lasso');
+	let mode = $state<AtlasTool>('pan');
 	let pressed = $state.raw<{ key: string; name: string } | null>(null);
 	const selected = $derived(atlas.selectedIds.size);
 
@@ -66,7 +66,7 @@
 				</p>
 			{/if}
 			<div class="ml-auto flex items-center gap-1" role="group" aria-label="Tool">
-				{#each ['lasso', 'pan'] as const as tool (tool)}
+				{#each ['pan', 'lasso'] as const as tool (tool)}
 					<Button
 						variant={mode === tool ? 'secondary' : 'ghost'}
 						size="xs"
@@ -101,7 +101,7 @@
 		>
 			{#if selected === 0}
 				<p class="text-muted-foreground m-auto max-w-56 text-center">
-					Draw round some points to see what they are.
+					Hold Shift and drag round some points to see what they are.
 				</p>
 			{:else}
 				<h2 class="px-3 pt-2 font-medium">Selection</h2>

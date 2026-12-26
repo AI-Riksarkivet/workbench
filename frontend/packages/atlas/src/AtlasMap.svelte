@@ -5,7 +5,7 @@
 	import type { Points } from './points.ts';
 
 	/** What a drag on the map does. */
-	export type AtlasTool = 'lasso' | 'pan';
+	export type AtlasTool = 'pan' | 'lasso';
 
 	/** A point of the map: its index, and what names it. */
 	export interface MapPoint {
@@ -59,7 +59,7 @@
 		colours: readonly { value: ColorBy; label: string }[];
 		colouredBy: ColorBy;
 		/** The map is wide enough to hold its legend beside its points; a narrower one shows it by `legendOpen`. */
-		legendBeside: boolean;
+		legendShown: boolean;
 	}
 </script>
 
@@ -81,13 +81,15 @@
 	import { program as dotProgram } from './atlas-points.pipeline.ts';
 	import { compileAhead } from '@workbench/gpu/pipelines';
 	import { ChunkReader, overlaps, type Box, type ChunkRef } from '@workbench/arrow/chunks';
-	import { extentOf, keyOf, type AtlasAssembly, type Identity } from './points.ts';
+	import { extentOf, keyOf, standsOf, type AtlasAssembly, type Identity } from './points.ts';
+	import { openingBox } from './atlas-opening.ts';
 	import type { PointSource } from './source.ts';
 	import { untrack } from 'svelte';
 	import { themeRgba } from '@workbench/gpu/theme-colours';
-	import { packed, paint, tally } from './codes.ts';
+	import { packed, paint } from './codes.ts';
 	import { Arrivals } from './arrivals.ts';
-	import { clusterNames, groupPlaces, type MapName } from './atlas-names.ts';
+	import { clusterNames, type MapName } from './atlas-names.ts';
+	import { groupPlaces, type GroupPlace } from './atlas-regions.ts';
 	import {
 		AtlasState,
 		buildKeyIndex,
@@ -113,8 +115,10 @@
 		buildCategoryLegend,
 		channelLabel,
 		type CategoryChannel,
-		type ClusterRanking,
+		type Ranking,
+		Ranks,
 	} from './atlas-legend.ts';
+	import { CATEGORICAL } from '@workbench/gpu/categorical';
 	import { Button } from '@ui-kit/core/button';
 	import { Spinner } from '@ui-kit/core/spinner';
 	import { appearance } from '@ui-kit/core/appearance';
@@ -122,8 +126,9 @@
 	/** Whether a data position lies in a cell whose dots are left out under its picture. */
 	type Covered = (x: number, y: number) => boolean;
 
-	/** How wide the map must be to hold its legend beside its points, CSS px. */
-	const LEGEND_BESIDE_PX = 672;
+	/** How wide the map is from which its legend stands open until the reader says otherwise, CSS px: narrower, it takes a
+	 *  quarter of the map and more from the points. */
+	const LEGEND_OPEN_PX = 960;
 
 	let {
 		source,
@@ -137,11 +142,10 @@
 		pictures = null,
 		placement = 'grid',
 		channelName = channelLabel,
-		clearOfLegend = false,
-		mode = $bindable('lasso'),
+		mode = $bindable('pan'),
 		pointSize = $bindable(0),
 		filterAlpha = $bindable(DIM_ALPHA),
-		legendOpen = $bindable(false),
+		legendOpen = $bindable(null),
 		card,
 		instead,
 		over,
@@ -170,16 +174,14 @@
 		placement?: ThumbPlacement;
 		/** What a channel or a number is called on screen. */
 		channelName?: (name: string) => string;
-		/** Whether the points are fitted beside the legend where it stands at the map's side, rather than under it. */
-		clearOfLegend?: boolean;
-		/** What a drag does. */
+		/** What a drag does: `pan` moves the map, `lasso` selects what it is drawn round. Shift held does the other. */
 		mode?: AtlasTool;
 		/** The points' size, 0 for the map's own. */
 		pointSize?: number;
 		/** How visible the points a filter or a selection leaves out are, 0 to 160. */
 		filterAlpha?: number;
-		/** Whether the legend shows on a narrow map, where it is a toggle (always shown when wide). */
-		legendOpen?: boolean;
+		/** Whether the legend shows, as the reader chose; null while they have not, when a wide map shows it. */
+		legendOpen?: boolean | null;
 		/** The card beside the pointer, in place of the map's own; drawn all the while the map is, so it may keep what
 		 *  it read. */
 		card?: Snippet<[Hovered]>;
@@ -193,6 +195,10 @@
 
 	/** How many distinct hues the categories take, the largest first; the rest share one grey. */
 	const MAX_DISTINCT = 512;
+	/** How many of them are told apart by colour alone (`@workbench/gpu/categorical`). */
+	const CHECKED_HUES = CATEGORICAL.dark.length;
+
+	let scatter = $state<GpuScatter | null>(null);
 
 	/** What the map's last read threw; null while none failed. */
 	let error = $state.raw<unknown>(null);
@@ -200,12 +206,11 @@
 	let pts = $state.raw<Points | null>(null);
 	let x = $state.raw<Float32Array | null>(null);
 	let y = $state.raw<Float32Array | null>(null);
-	let fitBounds = $state.raw<{ minX: number; minY: number; maxX: number; maxY: number }>({
-		minX: 0,
-		minY: 0,
-		maxX: 1,
-		maxY: 1,
-	});
+	/** The box every point known lies in. */
+	let extent = $state.raw<Box>({ minX: 0, minY: 0, maxX: 1, maxY: 1 });
+	/** What the camera opens on and a fit goes back to: the points of the source `of` but for the strays, once enough of
+	 *  them are in to tell (`atlas-opening.ts`). */
+	let home = $state.raw<{ of: string; box: Box } | null>(null);
 	let grid = $state.raw<SpatialGrid | null>(null); // uniform bucket index for hover
 
 	// hover popover
@@ -216,7 +221,7 @@
 
 	// scatter size
 	let mapW = $state(0);
-	const legendBeside = $derived(mapW >= LEGEND_BESIDE_PX);
+	const legendShown = $derived(legendOpen ?? mapW >= LEGEND_OPEN_PX);
 	let mapH = $state(0);
 
 	// theme follows the app's theme button (toggles `.dark` on <html>)
@@ -230,8 +235,6 @@
 	let reader: ChunkReader | null = null;
 	/** The box of data the canvas shows, as the scatter last told it; null before it has drawn. */
 	let viewBox = $state.raw<Box | null>(null);
-	/** The universe (the name of a source) the camera was last fitted to. */
-	let fittedUniverse: string | null = null;
 	/** Which load is current: a load superseded while it waited lets go of everything it started. */
 	let loadSeq = 0;
 	/** What arrived of the points and is not shown yet. */
@@ -246,9 +249,12 @@
 
 	/** The runs of points the scatter draws, `[from, to)` in order: those arrived, none of the rest. */
 	let spans = $state.raw<[number, number][] | null>(null);
-	/** Whether the camera's extent is what the points arrived so far bound (a manifest with no boxes), refitted to as
-	 *  more arrive until the reader moves it. */
-	let fitGrows = $state(false);
+	/** How many of the space's points have arrived (a sum over the drawn runs): all of them once every chunk in view
+	 *  has. */
+	const arrived = $derived(
+		spans ? spans.reduce((n, [from, to]) => n + to - from, 0) : (pts?.count ?? 0),
+	);
+
 	/** When the read behind what the map shows began: a space's load (its manifest, then its chunks), or the first
 	 *  fetch of chunks a moved view wants, kept until the last of those arrives and is shown; null while none is out.
 	 *  `readMs` is how long that read took to the latest arrival shown, for the panel's footer. */
@@ -288,6 +294,23 @@
 		return merged;
 	}
 
+	/** Have the camera open on `box` of the source `of`; the same box again changes nothing. */
+	function openOn(of: string, box: Box): void {
+		if (home?.of !== of || !sameBox(home.box, box)) home = { of, box };
+	}
+
+	/** Open on what `assembly` holds but for the strays: a sampled space's sample tells them from the start; a whole one's
+	 *  points once every one is in, since a camera closing in on the first of them would never ask for the rest. */
+	function openOnPoints(assembly: AtlasAssembly, universe: string, p: Points): void {
+		if (assembly.sampled) {
+			if (home?.of !== universe)
+				openOn(universe, openingBox(p.x, p.y, assembly.box, null, p.sample?.count));
+		} else if (arrived >= (p.total ?? p.count))
+			openOn(universe, openingBox(p.x, p.y, assembly.box, p.loaded));
+		else if (home?.of !== universe || assembly.manifest.box === null)
+			openOn(universe, assembly.box);
+	}
+
 	/** The points shown, here and to whoever holds the map's state. */
 	function place(p: Points): void {
 		pts = p;
@@ -318,21 +341,22 @@
 	): void {
 		const p = assembly.points();
 		const keys = atlas.keyToIndex;
-		// Where the extent grows with the points, the hover's buckets are laid over it afresh when it does: the points
-		// bound most of it once the first chunks are in, so it is laid again while few have arrived.
-		const grown = fitGrows && !sameBox(assembly.box, fitBounds);
-		if (grown) fitBounds = assembly.box;
+		// Where the manifest bounds no chunk the extent grows with the points, and the hover's buckets are laid over it afresh
+		// when it does: the points bound most of it once the first chunks are in, so it is laid again while few have arrived.
+		const grown = !assembly.sampled && !sameBox(assembly.box, extent);
+		if (grown) extent = assembly.box;
 		for (const [from, to] of ranges) {
 			if (grid && !grown) addToGrid(grid, p.x, p.y, from, to);
 			keys.add(p, from, to);
 		}
-		if (grown) grid = buildGrid(p.x, p.y, fitBounds);
+		if (grown) grid = buildGrid(p.x, p.y, extent);
 		arrivals = { seq: (arrivals?.seq ?? 0) + 1, ranges };
 		// A sampled space hides the sample points a chunk holds, so its runs are read again from what is drawn (a few
 		// hundred thousand flags at most); a whole one only gains runs.
 		spans = assembly.sampled ? spansOf(p.loaded) : withRanges(spans ?? [], ranges);
 		place(p);
 		atlas.resetForSpace(keys, universe, assembly);
+		openOnPoints(assembly, universe, p);
 	}
 
 	/** Whether a chunk lies in the view (every chunk, before the canvas has told its view). */
@@ -411,14 +435,12 @@
 		detailTask = null;
 		if ('points' in from) {
 			const { points, name } = from;
-			const box = extentOf(points);
-			if (name !== fittedUniverse || !sameBox(box, fitBounds)) fitBounds = box;
-			fittedUniverse = name;
-			fitGrows = false;
+			extent = extentOf(points);
+			openOn(name, openingBox(points.x, points.y, extent, points.loaded));
 			askedAt = null;
 			readMs = null;
 			sampledOf = null;
-			show(points, points, name, box);
+			show(points, points, name, extent);
 			loading = false;
 			onselection?.();
 			return;
@@ -436,16 +458,12 @@
 			taken = assembly;
 			const universe = from.name;
 			// The extent is the manifest's where its chunks have boxes (a table with zone maps of the space), so the camera
-			// is fitted once, before any point arrives; else the sample's, or what the points bound as they arrive, refitted
-			// to until the reader moves the camera. The same universe found afresh leaves the camera where the reader put it.
-			const box = assembly.box;
-			const grows = assembly.manifest.box === null && !assembly.sampled;
-			if (universe !== fittedUniverse || (!grows && !sameBox(box, fitBounds))) {
-				fitBounds = box;
-				fittedUniverse = universe;
-			}
-			fitGrows = grows;
-			show(assembly.points(), assembly, universe, box);
+			// opens before any point arrives; else the sample's, or what the points bound as they arrive. It settles once on
+			// all but the strays, until the reader moves it. The same universe found afresh leaves it where the reader put it.
+			extent = assembly.box;
+			const held = assembly.points();
+			show(held, assembly, universe, extent);
+			openOnPoints(assembly, universe, held);
 			if (askedAt !== null) readMs = performance.now() - askedAt;
 			sampledOf = assembly.sampled ? assembly.manifest.count : null;
 			// A selection the same points kept is told again; a new universe starts with none.
@@ -570,15 +588,19 @@
 		untrack(() => void load(from));
 	});
 
-	/** What the points can be coloured by: their cluster where they are grouped, then each channel and each number they
-	 *  carry, then nothing. */
+	/** The channels that say what the points are about, the broadest first. */
+	const topics = $derived(pts?.topics ?? []);
+	/** What the points can be coloured by: their topics, their cluster where they are grouped, each other channel and each
+	 *  number they carry, then nothing. */
 	const colours = $derived.by((): { value: ColorBy; label: string }[] => {
-		const named = [...Object.keys(pts?.channels ?? {}), ...Object.keys(pts?.numbers ?? {})];
+		const said = [...Object.keys(pts?.channels ?? {}), ...Object.keys(pts?.numbers ?? {})];
+		const option = (name: string) => ({ value: name, label: channelName(name) });
 		return [
+			...topics.map(option),
 			...((pts?.clustered ?? pts?.cluster !== undefined)
 				? [{ value: 'cluster', label: 'Cluster' }]
 				: []),
-			...named.map((name) => ({ value: name, label: channelName(name) })),
+			...said.filter((name) => !topics.includes(name)).map(option),
 			{ value: 'none', label: 'None' },
 		];
 	});
@@ -594,7 +616,11 @@
 	const legendDrawn = $derived.by(
 		() => colouredBy !== 'none' && (pts?.numbers?.[colouredBy] === undefined || range !== null),
 	);
-	const right = $derived(clearOfLegend && legendBeside && legendDrawn ? LEGEND_PX : MARGIN);
+	/** The least width the points are fitted in beside the legend: on a narrower map it lies over them. */
+	const FREE_PX = 300;
+	const right = $derived(
+		legendShown && legendDrawn && mapW - LEGEND_PX >= FREE_PX ? LEGEND_PX : MARGIN,
+	);
 	const fitInsets = $derived({ top: MARGIN, right, bottom: MARGIN, left: MARGIN });
 
 	// Colour math (hexToRgb / hueRgb / hueCss / buildHuePalette) is in
@@ -606,19 +632,22 @@
 		const [r, g, b] = themeRgba('--primary', '#6a7fd4');
 		return { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255) };
 	});
-	/**
-	 * THEME-INDEPENDENT size ranking. `slotOf` maps clusterId → its dense rank
-	 * (0..distinct-1, or -1 for the small-cluster tail beyond MAX_DISTINCT).
-	 * `distinct` is how many distinct cluster hues we emit.
-	 */
-	const clusterRanking = $derived.by((): ClusterRanking | null => {
-		const cl = pts?.cluster;
-		if (!cl) return null;
-		const ranked = [...tally(cl)].filter(([id]) => id >= 0).sort((a, b) => b[1] - a[1]);
-		const distinct = Math.min(ranked.length, MAX_DISTINCT);
-		const slotOf = new Map<number, number>();
-		ranked.forEach(([id], rank) => slotOf.set(id, rank < MAX_DISTINCT ? rank : -1));
-		return { slotOf, distinct };
+	const ranks = new Ranks();
+	/** Which hue each group of the colour mode shown takes: a cluster by its id, a channel's value by its code. The topics
+	 *  take the checked ones alone, since their names say which is which; the rest go on past them. */
+	const ranking = $derived.by((): Ranking => {
+		const p = pts;
+		const groups = groupsOf(p, colouredBy);
+		if (!p || !groups) return { slotOf: new Map(), hues: 0 };
+		const { codes, labels } = groups;
+		const slotOf = ranks.read(
+			p.x.buffer,
+			colouredBy,
+			codes,
+			(code) => code < 0 || (labels !== null && !labels[code]),
+			{ stands: p.sample ? standsOf(p) : null, settled },
+		);
+		return { slotOf, hues: topics.includes(colouredBy) ? CHECKED_HUES : MAX_DISTINCT };
 	});
 
 	/** The factorized (codes, labels) pair backing a categorical colour mode, read by name from `points.channels`.
@@ -627,33 +656,37 @@
 		if (!p || mode === 'cluster' || mode === 'none') return null;
 		return p.channels?.[mode] ?? null;
 	}
+	/** The groups a colour mode puts the points in: their codes, and what each is called where that is not its number; null
+	 *  where it groups nothing. */
+	function groupsOf(
+		p: Points | null,
+		mode: ColorBy,
+	): { codes: ArrayLike<number>; labels: readonly string[] | null } | null {
+		if (mode === 'cluster') return p?.cluster ? { codes: p.cluster, labels: null } : null;
+		return channelFor(p, mode);
+	}
 
 	/** The least and the greatest of the numbers shown as colours; null where none are. */
 	const range = $derived(numberRange(pts?.numbers?.[colouredBy]));
 
 	/**
 	 * Each point's hue, the category's colour alone: the shader applies the alpha its state derives. Made again only when
-	 * the HUE changes (what they are coloured by, the theme, the points, the clusters' ranking), NOT on the filterAlpha
+	 * the HUE changes (what they are coloured by, the theme, the points, their groups' order), NOT on the filterAlpha
 	 * slider and NOT on a selection. A hidden point is the state's to leave out, so `hidden` is no part of it.
 	 */
 	const colours32 = $derived.by((): Uint32Array | null => {
 		const p = pts;
 		if (!p) return null;
 		const [noise, other] = [packed(NOISE_RGB), packed(OTHER_RGB)];
-		if (colouredBy === 'cluster' && p.cluster) {
-			if (!clusterRanking) return null;
-			const { slotOf, distinct } = clusterRanking;
-			const palette = buildHuePalette(distinct, isDark).map(packed);
-			return paint(p.cluster, (id) => (id < 0 ? noise : (palette[slotOf.get(id) ?? -1] ?? other)));
-		}
-		const channel = channelFor(p, colouredBy);
-		if (channel) {
-			const { codes, labels } = channel;
-			const palette = buildHuePalette(Math.min(MAX_DISTINCT, labels.length), isDark).map(packed);
-			// A point with no label (unclustered, noise) is a muted grey.
-			return paint(codes, (code) =>
-				(labels[code] ?? '') === '' ? noise : (palette[code] ?? other),
-			);
+		const groups = groupsOf(p, colouredBy);
+		if (groups) {
+			const { slotOf, hues } = ranking;
+			const palette = buildHuePalette(Math.min(hues, slotOf.size), isDark).map(packed);
+			// One of no group has no place in the order: it is a muted grey.
+			return paint(groups.codes, (code) => {
+				const slot = slotOf.get(code);
+				return slot === undefined ? noise : (palette[slot] ?? other);
+			});
 		}
 		const values = p.numbers?.[colouredBy];
 		if (values) {
@@ -761,36 +794,90 @@
 		);
 	});
 
-	/** How many of the space's points have arrived (a sum over the drawn runs): all of them once every chunk in view
-	 *  has. */
-	const arrived = $derived(
-		spans ? spans.reduce((n, [from, to]) => n + to - from, 0) : (pts?.count ?? 0),
+	/** Whether every point there is to tell the groups by is in: a sampled map's sample, else all of them. */
+	const settled = $derived(
+		pts !== null &&
+			(pts.loaded === undefined || pts.sample !== undefined || arrived >= (pts.total ?? pts.count)),
 	);
 
 	// ── the regions' names and the marked points ─────────────────────────────
-	/** What each cluster is called: its topic, where they carry a `topic` channel and the cluster's points agree
-	 *  on one, else its number (`atlas-names.ts`). The legend and the hover card say the same. */
+	/** What each cluster is called: its topic, where the cluster's points agree on one, else its number
+	 *  (`atlas-names.ts`). The legend and the hover card say the same. */
 	const clusterCalled = $derived(
 		pts?.cluster
-			? clusterNames(pts.cluster, pts.channels?.['topic'] ?? null)
+			? clusterNames(pts.cluster, pts.channels?.[topics[0] ?? ''] ?? null)
 			: new Map<number, GroupName>(),
 	);
-	/** Each colour group's name at the middle of its points: a cluster's, or a channel's value. */
-	const mapNames = $derived.by((): MapName[] => {
-		const [p, xs, ys, rgb] = [pts, x, y, baseRgb];
-		if (!p || !xs || !ys || !rgb) return [];
-		const channel = channelFor(p, colouredBy);
-		const codes = colouredBy === 'cluster' ? p.cluster : channel?.codes;
-		if (!codes) return [];
-		return [...groupPlaces(codes, xs, ys, p.loaded ?? null)].flatMap(([code, place]) => {
-			const called = channel
-				? { text: channel.labels[code] ?? '', number: null }
+	/** The groupings the regions are named by, the broadest first: the topics, from the one shown in colour on; another
+	 *  channel's own values where they are what is shown; the clusters where there are no topics. */
+	const namedBy = $derived.by((): ColorBy[] => {
+		if (topics.includes(colouredBy)) return topics.slice(topics.indexOf(colouredBy));
+		if (channelFor(pts, colouredBy)) return [colouredBy];
+		if (topics.length > 0) return [...topics];
+		return colouredBy === 'cluster' ? ['cluster'] : [];
+	});
+	/** Where the groups of each grouping lie, found once every point is in or none has come for a while: over a million
+	 *  points it is too much to do again at each arrival. A sampled map's are the sample's, whatever is read since. */
+	let regions = $state.raw<ReadonlyMap<ColorBy, ReadonlyMap<number, GroupPlace>>>(new Map());
+	let regionsOf: { points: unknown; within: Box; arrived: number } | null = null;
+	const REGIONS_WAIT_MS = 250;
+	$effect(() => {
+		const [p, xs, ys, within] = [pts, x, y, home?.box];
+		const wanted = groupsOf(pts, colouredBy) ? [...new Set([...namedBy, colouredBy])] : namedBy;
+		if (!p || !xs || !ys || !within) return;
+		const find = (): void => {
+			const now = { points: p.x.buffer, within, arrived: p.sample ? 0 : arrived };
+			const same =
+				regionsOf?.points === now.points &&
+				regionsOf.within === now.within &&
+				regionsOf.arrived === now.arrived;
+			const held = same ? regions : new Map<ColorBy, ReadonlyMap<number, GroupPlace>>();
+			const missing = wanted.filter((mode) => !held.has(mode));
+			regionsOf = now;
+			if (missing.length === 0) return;
+			const stands = p.loaded ? standsOf(p) : null;
+			const found = missing.flatMap((mode) => {
+				const groups = groupsOf(p, mode);
+				if (!groups) return [];
+				const places = groupPlaces(groups.codes, xs, ys, within, stands);
+				// Those that carry no value are no group, wherever they lie.
+				for (const code of places.keys())
+					if (groups.labels && !groups.labels[code]) places.delete(code);
+				return [[mode, places] as const];
+			});
+			regions = new Map([...held, ...found]);
+		};
+		if (settled) return untrack(find);
+		const waiting = setTimeout(find, REGIONS_WAIT_MS);
+		return () => clearTimeout(waiting);
+	});
+	/** The regions' names, a level each of `namedBy`. */
+	const mapNames = $derived(namedBy.map(namesOf));
+	function namesOf(mode: ColorBy): MapName[] {
+		const [groups, places, rgb, states] = [
+			groupsOf(pts, mode),
+			regions.get(mode),
+			baseRgb,
+			memberState,
+		];
+		if (!groups || !places || !rgb || !states) return [];
+		return [...places].flatMap(([code, place]) => {
+			const called = groups.labels
+				? { text: groups.labels[code] ?? '', number: null }
 				: clusterCalled.get(code);
-			const i = place.first;
-			if (!called || called.text === '' || hiddenCodes.has(code)) return [];
+			const i = place.nearest;
+			if (!called || called.text === '' || states[i] === ST_HIDDEN) return [];
 			return [{ ...place, ...called, rgb: [rgb[i * 4]!, rgb[i * 4 + 1]!, rgb[i * 4 + 2]!] }];
 		});
-	});
+	}
+	/** Where the groups shown in colour lie: a row of the legend goes to its own. */
+	const shownRegions = $derived(regions.get(colouredBy));
+	function goTo(code: number): void {
+		const place = shownRegions?.get(code);
+		if (!place) return;
+		showAgain(code);
+		scatter?.goTo(place.box);
+	}
 	/** The point `i` as the scatter marks it. */
 	const markAt = (i: number): { x: number; y: number; rgb: [number, number, number] } | null => {
 		const [mx, my] = [x?.[i], y?.[i]];
@@ -809,7 +896,15 @@
 		});
 		return { of: near.of === null ? null : markAt(near.of), marks };
 	});
-	const hoveredMark = $derived(hoverIndex === null ? null : markAt(hoverIndex));
+	/** The hovered point, and whether its colour is its group's own: only then is the rest of the map dimmed beside that
+	 *  group, since a grey is many groups' or none's. */
+	const hoveredMark = $derived.by(() => {
+		const mark = hoverIndex === null ? null : markAt(hoverIndex);
+		if (mark === null || hoverIndex === null) return null;
+		const code = groupsOf(pts, colouredBy)?.codes[hoverIndex];
+		const slot = code === undefined ? undefined : ranking.slotOf.get(code);
+		return { ...mark, grouped: slot !== undefined && slot < ranking.hues };
+	});
 
 	// ── pictures ─────────────────────────────────────────────────────────
 	/** The scatter's input while the app gives pictures: each point's is found from what names it. */
@@ -871,16 +966,16 @@
 	);
 	const legendFiltered = $derived(visible !== null);
 	const clusterRows = $derived(
-		pts?.cluster && clusterRanking
-			? buildClusterLegend(pts.cluster, clusterRanking, visible, isDark)
+		pts?.cluster && colouredBy === 'cluster'
+			? buildClusterLegend(pts.cluster, ranking, visible, isDark)
 			: [],
 	);
 	const clusterStatsValue = $derived(buildClusterStats(pts?.cluster, visible));
 	const categoryChannel = $derived(channelFor(pts, colouredBy));
-	const categoryRows = $derived(
-		buildCategoryLegend(categoryChannel, visible, isDark, MAX_DISTINCT),
+	const categoryRows = $derived(buildCategoryLegend(categoryChannel, ranking, visible, isDark));
+	const categoryTotal = $derived(
+		categoryChannel?.labels.filter((label) => label !== '').length ?? 0,
 	);
-	const categoryTotal = $derived(categoryChannel?.labels.length ?? 0);
 
 	// Pure geometry/grid helpers live in ./atlas-geometry + ./atlas-grid; these
 	// thin wrappers bind them to the component's currently-loaded points/grid.
@@ -994,7 +1089,7 @@
 			ms: readMs,
 			colours,
 			colouredBy,
-			legendBeside,
+			legendShown,
 		};
 	});
 	$effect(() => onfacts?.(facts));
@@ -1040,12 +1135,12 @@
 				<Spinner showLabel label="Loading the map…" />
 			</div>
 		{:else}
-			{#if mapW > 0 && mapH > 0}
+			{#if mapW > 0 && mapH > 0 && home}
 				<GpuScatter
+					bind:this={scatter}
 					{x}
 					{y}
-					{fitBounds}
-					{fitGrows}
+					{home}
 					{baseRgb}
 					state={pointState}
 					{filterAlpha}
@@ -1090,7 +1185,7 @@
 			{@render over?.()}
 
 			<!-- legend / distribution (clickable → select); on a narrow map only when asked for -->
-			<div class={legendOpen || legendBeside ? 'contents' : 'hidden'}>
+			<div class={legendShown ? 'contents' : 'hidden'}>
 				{#if range}
 					<NumberLegend title={channelName(colouredBy)} {range} />
 				{/if}
@@ -1103,8 +1198,11 @@
 					categoryTitle={channelName(colouredBy)}
 					{categoryTotal}
 					{legendFiltered}
+					noneCalled={topics.includes(colouredBy) ? 'No topic' : 'No value'}
 					hidden={hiddenCodes}
 					{isDark}
+					regions={shownRegions}
+					onGo={goTo}
 					onPickCluster={pickCluster}
 					onPickCategory={pickCategory}
 					onToggleHidden={(code) => atlas.toggleHidden(colouredBy, hiddenLabelOf(code, modeLabels))}

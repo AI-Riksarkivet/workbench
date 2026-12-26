@@ -32,7 +32,19 @@ export async function atlasAtRest(page: Page): Promise<void> {
 	await expect.poll(async () => (await atlasStats(page))?.still).toBe(true);
 }
 
-/** Draw a lasso between `left` and `right` and down to `bottom`, shares of the canvas. */
+/** Where a frame drawn with `camera` puts data (x, y) on the page (the map draws at one device px per css px), of the map
+ *  whose canvas is `box`. */
+export const placeOf = (
+	box: { x: number; y: number; width: number; height: number },
+	camera: AtlasStats['camera'],
+	x: number,
+	y: number,
+): { x: number; y: number } => ({
+	x: box.x + box.width / 2 + (x - camera.x) * camera.scale,
+	y: box.y + box.height / 2 + (y - camera.y) * camera.scale,
+});
+
+/** Draw a lasso, a drag with Shift held, between `left` and `right` and down to `bottom`, shares of the canvas. */
 export async function lassoBetween(
 	page: Page,
 	left: number,
@@ -43,8 +55,10 @@ export async function lassoBetween(
 	const box = (await page.getByTestId('atlas-canvas').boundingBox())!;
 	const at = (x: number, y: number) => [box.x + box.width * x, box.y + box.height * y] as const;
 	await page.mouse.move(...at(left, 0.02));
+	await page.keyboard.down('Shift');
 	await page.mouse.down();
 	for (const corner of [at(right, 0.02), at(right, bottom), at(left, bottom)])
 		await page.mouse.move(...corner, { steps: 4 });
 	await page.mouse.up();
+	await page.keyboard.up('Shift');
 }

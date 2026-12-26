@@ -75,12 +75,13 @@
 		const channels = points.channels ?? {};
 		const made: Card[] = [];
 		if (points.cluster && picked.cluster) {
-			const names = clusterNames(points.cluster, channels['topic'] ?? null);
+			const topic = channels[points.topics?.[0] ?? ''];
+			const names = clusterNames(points.cluster, topic ?? null);
 			// Clusters that are the topics under another number are not said twice.
 			const topics = [...names].every(
 				([id, { text, number }]) => number === null && text !== `#${id}`,
 			);
-			if (channels['topic'] === undefined || !topics)
+			if (topic === undefined || !topics)
 				made.push({
 					name: 'cluster',
 					title: 'Cluster',

@@ -52,7 +52,6 @@ test('the example draws a table of a million points from its sample, pans, and a
 	await expect(page.getByText('1,000,000 points')).toBeVisible();
 	await atRest(page);
 	const before = (await drawn(page))!.camera;
-	await page.getByRole('button', { name: 'Pan' }).click();
 	await drag(page, canvas, [
 		[0.5, 0.5],
 		[0.6, 0.5],
@@ -60,7 +59,9 @@ test('the example draws a table of a million points from its sample, pans, and a
 	await expect.poll(async () => (await drawn(page))!.camera.x).toBeLessThan(before.x);
 	await atRest(page);
 
-	await expect(page.getByText('Draw round some points to see what they are.')).toBeVisible();
+	await expect(
+		page.getByText('Hold Shift and drag round some points to see what they are.'),
+	).toBeVisible();
 	await page.getByRole('button', { name: 'Lasso' }).click();
 	await drag(page, canvas, [
 		[0.4, 0.3],
@@ -91,7 +92,9 @@ test('the example draws a table of a million points from its sample, pans, and a
 	await expect(seconds).toHaveAttribute('aria-busy', 'false');
 	await expect(seconds.getByRole('group')).toBeVisible();
 	await page.keyboard.press('Escape');
-	await expect(page.getByText('Draw round some points to see what they are.')).toBeVisible();
+	await expect(
+		page.getByText('Hold Shift and drag round some points to see what they are.'),
+	).toBeVisible();
 });
 
 test('two maps of one source each draw its points, one goes on drawing once the other is gone, and each says what is pointed at and picked by its key', async ({

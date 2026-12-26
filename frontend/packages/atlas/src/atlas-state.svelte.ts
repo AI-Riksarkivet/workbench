@@ -158,9 +158,9 @@ export class AtlasState {
 	 *  joins them to it and dims every other point, over whatever the filter and the selection leave lit. Null while no
 	 *  list of neighbours is in front. */
 	near = $state.raw<{ of: string; keys: readonly string[] } | null>(null);
-	/** What the reader chose to colour the points by, kept from one set of points to the next: a map whose points hold none of it
-	 *  colours them by the first it offers (`AtlasMap.svelte`). */
-	colorBy = $state<ColorBy>('cluster');
+	/** What the reader chose to colour the points by, kept from one set of points to the next; null while they chose none. A
+	 *  map whose points hold none of it colours them by the first it offers (`AtlasMap.svelte`). */
+	colorBy = $state<ColorBy | null>(null);
 	/** What the map colours its points by now, told by the map. */
 	colouredBy = $state<ColorBy>('none');
 	/** Per-colour-mode hidden categories, by their label (a cluster's id as text, `-1` its noise; a channel's value), not

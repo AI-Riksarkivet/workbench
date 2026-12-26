@@ -44,6 +44,7 @@ const shapeOf = (view: DatasetView, space: string): PointShape => ({
 	document: view.docKeyField,
 	clustered: Boolean(view.atlasSpace(space)?.cluster),
 	channels: view.atlasChannels(space),
+	topics: view.atlasSpace(space)?.topics ?? [],
 });
 
 const AtlasInput = v.object({ dataset: v.string(), space: v.string() });

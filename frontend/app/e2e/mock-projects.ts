@@ -1676,6 +1676,7 @@ const FAULTS = [
 	'left-review',
 	'sampled',
 	'crowded',
+	'topical',
 	'both-ways',
 	'stopped',
 	'other-format',

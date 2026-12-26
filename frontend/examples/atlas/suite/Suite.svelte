@@ -31,7 +31,6 @@
 						{source}
 						atlas={states[i]!}
 						mode="lasso"
-						clearOfLegend={numbers}
 						onhover={(point) => (under = point)}
 						onselection={() =>
 							(picked = states[i]!.selectedIdentities().map((identity) => String(identity[0])))}

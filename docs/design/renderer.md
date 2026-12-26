@@ -692,12 +692,29 @@ place and colour are read by that index: one draw, no vertex for a point that is
 time what it was with the points in their own order (1,000,000 points at the fit, an NVIDIA GB10, 1600 × 1000, median:
 0.86 → 0.88 ms at a ratio of 1, 1.13 → 1.11 at 2; the points drawn twice, a layer each, took 1.40 and 1.63). The pointer
 finds the point on top of those under it.
-The names of the regions are at most 64, the larger group's
-where two would meet, each fading as its group fills the view; a group scattered over the whole map has none. A cluster
-is called by the topic at least four fifths of its points carry, where the space declares a `topic` channel, else by its
-number: no descriptor names a cluster. Where two carry the same topic, each one's number stands after it, smaller and
-in the muted colour. A space that names no groups and no channel is drawn in one colour, with no names, no Colour by and
-no Legend.
+
+**What its regions are called.** Where the description says which columns hold what a point is about (an atlas space's
+`topics`, channels of it, the broadest first), the regions are named by them and the points coloured by the broadest: at the
+fit by that one, from 1.8 times closer by the next and from twice that by the one after (`levelAt`, `atlas-names.ts`), and
+from the level the reader colours by on. The seven largest have the checked hues, the rest grey. A value that says nothing
+("None", an empty one) is no topic and stands back. A space with no topics is named by its clusters, each by its number,
+smaller and in the muted colour, or by the channel the reader colours by. A name stands at the middle of where most of its
+points crowd with few of another group's (`atlas-regions.ts`), never at their mean, which may lie on another group or on
+nothing; a group scattered over the map has none, and a few points are named beside them. It is found once the points are in,
+from 160,000 of them at the most (38 to 45 ms a level at 1,000,000 points, where all of them took 137 to 219; bun,
+2026-12-26). At most 24 names are drawn, the larger group's where two would meet, each fading as its group fills the view.
+Pressed, a name or its row in the legend is gone to: the camera eases to its region. The row's own buttons select its points
+and hide them.
+
+**What it opens on.** A projection leaves a few points far from every other, and a camera that shows them all shows the rest
+as a blot. The camera opens on, and a fit goes back to, the box of all but the strays (`atlas-opening.ts`): of 400 points or
+more, those in no part that holds a fiftieth of them, and only where they make the map a third wider or higher; two groups far
+apart are two parts. While points arrive the box is that of the manifest, or of what has arrived, and is eased to the better
+one once, never after the reader has moved. Every point is still reached by zooming out.
+
+**Its gestures.** A drag moves the map and with Shift held draws a lasso; Lasso in the toolbar has the two the other way.
+The legend stands open from 960 CSS px of map and closed below, until the reader opens or closes it; open, the camera keeps
+the points clear of it wherever at least 300 px are left beside it.
 
 While an item's neighbours are listed (`crossFilter.map.near`) each is ringed and joined to the item by a spoke of a pixel and
 a half (`atlas-spokes.*`, one instance each, at most 100, under the points), the nearer the stronger, and every other

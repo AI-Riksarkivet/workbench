@@ -22,8 +22,8 @@ export interface AtlasMapState {
 	/** How many points are selected, and whether their rows are being read, are, or could not be. */
 	selectionCount: number;
 	selectionRows: 'reading' | 'read' | 'failed';
-	/** The map is wide enough to hold its legend beside its points: no Legend toggle is offered. */
-	legendBeside: boolean;
+	/** The map's legend shows: by the reader's own choice, or else by its width. */
+	legendShown: boolean;
 	/** What the footer says of the map; null while it draws nothing. */
 	footer: FooterFields | null;
 }

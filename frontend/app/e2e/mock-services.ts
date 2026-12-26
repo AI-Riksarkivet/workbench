@@ -1242,7 +1242,13 @@ const chunkRow = ({ doc, chunk_id }: Chunk, score?: number) => ({
 
 // ── the atlas ───────────────────────────────────────────────────────────────────────────────────
 
-type Point = Chunk & { cluster: number | null; x: number; y: number };
+type Point = Chunk & {
+	cluster: number | null;
+	x: number;
+	y: number;
+	/** What it is about, by a channel's name. */
+	channels?: Record<string, string>;
+};
 
 /** The `umap` space's points: in `lake~acme$letters` sixty, every chunk first, then further passages, in
  *  three clusters; in `lake~acme$maps` twenty-four, in none. */
@@ -1253,7 +1259,9 @@ const pointsOf = (dataset: string | null): Point[] =>
 			? REEL_POINTS
 			: dataset === CROWDED
 				? CROWDED_POINTS
-				: POINTS;
+				: dataset === TOPICAL
+					? TOPICAL_POINTS
+					: POINTS;
 
 const REELS = 'lake~acme$reels';
 /** The reels' points: chunks 0 to 15 on a grid one unit apart about x = -40, chunks 100 to 115 about x = 40. */
@@ -1308,6 +1316,36 @@ const CROWDED_POINTS: Point[] = Array.from({ length: 480 }, (_, i) => {
 	};
 });
 
+/** The points a person's atlas answers with once a test asks for a `topical` one: 720 in two broad topics far apart, each
+ *  of three finer ones side by side, the middle one the densest, a tenth of them about nothing said ('None') between, and two strays far from all. */
+const TOPICAL = 'topical';
+const TOPICAL_POINTS: Point[] = Array.from({ length: 720 }, (_, i) => {
+	const about = i % 10 === 9 ? null : [0, 1, 1, 1, 2, 3, 4, 4, 5][i % 10]!;
+	const turn = i * 2.399;
+	const reach = 0.9 * Math.sqrt(((i * 7) % 100) / 100);
+	const [x, y] =
+		i < 2
+			? [i === 0 ? 400 : -400, 300]
+			: about === null
+				? [Math.cos(turn) * 3, Math.sin(turn) * 3]
+				: [
+						(about < 3 ? -12 : 12) + ((about % 3) - 1) * 2.2 + Math.cos(turn) * reach,
+						Math.sin(turn) * reach,
+					];
+	return {
+		doc: DOCS[i % DOCS.length]!,
+		chunk_id: 3000 + i,
+		cluster: null,
+		x,
+		y,
+		channels: {
+			detail:
+				about === null ? 'None' : ['Ropes', 'Sails', 'Anchors', 'Wheat', 'Barley', 'Rye'][about]!,
+			subject: about === null ? 'None' : about < 3 ? 'Shipping' : 'Farming',
+		},
+	};
+});
+
 /** Placed in metres of a national grid, as a map's points are: past what half a float holds. */
 const MAP_POINTS: Point[] = Array.from({ length: 24 }, (_, i) => ({
 	doc: DOCS[2]!,
@@ -1318,6 +1356,12 @@ const MAP_POINTS: Point[] = Array.from({ length: 24 }, (_, i) => ({
 }));
 
 const pointsEtag = (dataset: string): string => `"points-${dataset.replace('$', '-')}-umap-v6"`;
+
+/** Which other points than its dataset's a person's atlas was asked to answer with. */
+function otherPoints(sub: string): string | null {
+	const fault = faultOf(sub, '/api/atlas/points');
+	return fault === CROWDED || fault === TOPICAL ? fault : null;
+}
 
 /** The most rows one of the stand-in's chunks holds: small, so a dataset's points are several chunks. */
 const MOCK_CHUNK_ROWS = 16;
@@ -1514,6 +1558,15 @@ function pointsStream(points: Point[], first = 0, sampled?: number[], rows?: num
 					),
 				}
 			: {}),
+		...Object.fromEntries(
+			Object.keys(points[0]?.channels ?? {}).map((name) => [
+				`channel:${name}`,
+				vectorFromArray(
+					points.map((p) => p.channels![name]!),
+					new Dictionary(new Utf8(), new Int32()),
+				),
+			]),
+		),
 		...(sampled
 			? {
 					fragment: vectorFromArray(
@@ -3092,9 +3145,7 @@ serving({
 			);
 		}
 		if (url.pathname === '/api/atlas/distribution') {
-			const points = pointsOf(
-				faultOf(who.sub, '/api/atlas/points') === CROWDED ? CROWDED : dataset,
-			);
+			const points = pointsOf(otherPoints(who.sub) ?? dataset);
 			const column = url.searchParams.get('column') ?? '';
 			if (!shownOnMap(dataset, column)) {
 				ok(400);
@@ -3358,7 +3409,7 @@ serving({
 			});
 		}
 		const sampled = faultOf(who.sub, '/api/atlas/points') === 'sampled';
-		const held = faultOf(who.sub, '/api/atlas/points') === CROWDED ? CROWDED : (dataset ?? '');
+		const held = otherPoints(who.sub) ?? dataset ?? '';
 		if (
 			(url.pathname === '/api/atlas/points' ||
 				url.pathname === '/api/atlas/sample' ||

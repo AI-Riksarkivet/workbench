@@ -892,13 +892,11 @@ async function middleOf(canvas: Locator): Promise<{ x: number; y: number }> {
 
 /**
  * Pan the canvas the readout `name` is on, then zoom it: `PANS` drag steps out and back, then `ZOOMS` wheel steps in and
- * out, each 100 ms apart and each one frame asked for by its own event. Shift is held through the drag, with which the
- * atlas pans (its plain drag draws a lasso); the graph pans with or without it.
+ * out, each 100 ms apart and each one frame asked for by its own event.
  */
 async function panAndZoom(page: Page, name: string): Promise<void> {
 	const from = await middleOf(canvasOf(page, name));
 	await page.mouse.move(from.x, from.y);
-	await page.keyboard.down('Shift');
 	await page.mouse.down();
 	for (let step = 1; step <= PANS; step += 1) {
 		const along = step <= PANS / 2 ? step : PANS - step;
@@ -906,7 +904,6 @@ async function panAndZoom(page: Page, name: string): Promise<void> {
 		await page.waitForTimeout(100);
 	}
 	await page.mouse.up();
-	await page.keyboard.up('Shift');
 	for (let step = 1; step <= ZOOMS; step += 1) {
 		await page.mouse.wheel(0, step <= ZOOMS / 2 ? -120 : 120);
 		await page.waitForTimeout(100);
@@ -926,9 +923,7 @@ for (const panel of ['atlas', 'graph']) {
 		const reading = await copyReadings(page);
 		const canvas = canvasOf(page, panel);
 		const from = await middleOf(canvas);
-		await page.keyboard.down('Shift');
 		const pan = await panHeld(page, canvas, from);
-		await page.keyboard.up('Shift');
 		await page.mouse.move(from.x, from.y);
 		const zoom = [
 			await paceOf(page, canvas, () => zoomHeld(page, 4)),

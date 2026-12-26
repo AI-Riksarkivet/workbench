@@ -45,12 +45,13 @@ selection and what is hidden; another starts afresh. The map loads each `source`
 it; hand it a new one to read the points again.
 
 **In memory**, `points`: `count`, `x` and `y` (`Float32Array`), and `identity(i)`, the values that name point `i`.
-Optional: `rowid` (a stable row id each), `cluster` (`Int32Array`, below 0 for none), `channels` (categories: `codes` into `labels`), `numbers`
+Optional: `rowid` (a stable row id each), `cluster` (`Int32Array`, below 0 for none), `channels` (categories: `codes` into `labels`),
+`topics` (those of the channels that say what a point is about, the broadest first: they name and colour the map's regions), `numbers`
 (`Float32Array` each), `version` (which data they are of, so that what was read of a column is read again when it changes).
 
 **In chunks**, `open(signal, again)` and `chunk(ref, signal)`: for more points than a page should read at once. The signal
 gives up a read the map no longer waits for. `chunk` answers one chunk's bytes. `open` answers an `AtlasAssembly`: admit the manifest's bytes to the page's store, and put it together
-with a `PointShape`, which says which columns name and colour the points, and, where `isSampled` says so, a sample:
+with a `PointShape`, which says which columns name and colour the points (its `topics` as above), and, where `isSampled` says so, a sample:
 
 ```ts
 const manifest = store.admit('atlas-manifest', url, version, bytes); // @workbench/arrow/store
@@ -110,8 +111,11 @@ moves, which changes no statistic. A number needs the points' `rowid`.
 
 - `active` rings and names a point; `centreOn` brings one into view, once a number.
 - `pictures(identity)` answers a point's picture, a `key` and a `sign()` that gives its link when it is wanted.
+- A drag moves the map, and with Shift held selects the points it is drawn round; `mode` `lasso` has the two the other way.
+- A name on the map, or its row in the legend, goes to its region when pressed; the row's own buttons select its points and
+  hide them.
 - `mode`, `pointSize`, `filterAlpha`, `legendOpen`, `placement` are for your own toolbar, and `onfacts` tells
-  it, as plain values, what may be said and offered. The map draws no toolbar.
+  it, as plain values, what may be said and offered. `legendOpen` null has the legend open where the map is wide. The map draws no toolbar.
 - `card`, `instead` and `over` put your own words beside the pointer, in the map's place and over it.
 - `@workbench/atlas/test-hooks` has a page you test tell what its map drew (`installTestHooks`, `__atlasStats`); no other
   page does.

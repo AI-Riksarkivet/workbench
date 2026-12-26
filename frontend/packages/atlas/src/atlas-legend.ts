@@ -22,7 +22,49 @@ export type CategoryLegendRow = {
 // `codes` is `ArrayLike<number>` (not `readonly number[]`) so an `Int32Array`
 // from the points payload satisfies it — consumers only index + read `.length`.
 export type CategoryChannel = { codes: ArrayLike<number>; labels: readonly string[] };
-export type ClusterRanking = { slotOf: Map<number, number>; distinct: number };
+/** The order groups take their hues in, by their code: 0 the first, up to `hues` of them; the rest share a grey. */
+export type Ranking = { slotOf: ReadonlyMap<number, number>; hues: number };
+
+/**
+ * Which group takes which hue: the largest the first, told once from every point there is to tell from and kept, so no
+ * group changes its colour as a sampled map reads more of what the reader looks at.
+ */
+export class Ranks {
+	#of: object | null = null;
+	readonly #held = new Map<string, Map<number, number>>();
+
+	/** The order of the groups `codes` puts the points in, under `mode`, of the points held in `of`; a code `isNone` says
+	 *  names no group has no place. `stands` is how many rows each point stands for (one each where it is null), and
+	 *  `settled` whether these are all the points there will be to tell by. */
+	read(
+		of: object,
+		mode: string,
+		codes: ArrayLike<number>,
+		isNone: (code: number) => boolean,
+		{ stands = null, settled }: { stands?: Float32Array | null; settled: boolean },
+	): ReadonlyMap<number, number> {
+		if (this.#of !== of) {
+			this.#of = of;
+			this.#held.clear();
+		}
+		const counts = stands === null ? tally(codes) : weighed(codes, stands);
+		const held = new Map(this.#held.get(mode));
+		[...counts]
+			.filter(([code, n]) => n > 0 && !held.has(code) && !isNone(code))
+			.sort((a, b) => b[1] - a[1] || a[0] - b[0])
+			.forEach(([code]) => held.set(code, held.size));
+		if (settled) this.#held.set(mode, held);
+		return held;
+	}
+}
+
+/** How many rows the points of each code stand for. */
+function weighed(codes: ArrayLike<number>, stands: Float32Array): Map<number, number> {
+	const counts = new Map<number, number>();
+	for (let i = 0; i < codes.length; i++)
+		if (stands[i]! > 0) counts.set(codes[i]!, (counts.get(codes[i]!) ?? 0) + stands[i]!);
+	return counts;
+}
 
 /** Intersection of the search-filter set and the map-selection set (null ⇒ all points). */
 export function visibleIds(
@@ -51,18 +93,17 @@ function maxCount(values: Iterable<number>): number {
  *  that the points have a `cluster` column and `ranking` is resolved. */
 export function buildClusterLegend(
 	cluster: ArrayLike<number>,
-	ranking: ClusterRanking,
+	{ slotOf, hues }: Ranking,
 	visible: Set<number> | null,
 	isDark: boolean,
 ): ClusterLegendRow[] {
-	const { slotOf } = ranking;
 	const rows = [...tally(cluster, visible).entries()].filter(([id]) => id >= 0);
 	const max = maxCount(rows.map(([, count]) => count));
 	return rows
 		.map(([id, count]) => {
-			const rank = slotOf.get(id) ?? -1;
-			const color =
-				rank < 0 ? (isDark ? ATLAS_PALETTE.dark : ATLAS_PALETTE.light).other : hueCss(rank, isDark);
+			const rank = slotOf.get(id) ?? hues;
+			const { other } = isDark ? ATLAS_PALETTE.dark : ATLAS_PALETTE.light;
+			const color = rank < hues ? hueCss(rank, isDark) : other;
 			return { id, color, count, frac: count / max };
 		})
 		.sort((a, b) => b.count - a.count);
@@ -88,30 +129,30 @@ export function clusterStats(
  *  doc_topic) — same hues the map uses, clickable to select that category. */
 export function buildCategoryLegend(
 	channel: CategoryChannel | null,
+	{ slotOf, hues }: Ranking,
 	visible: Set<number> | null,
 	isDark: boolean,
-	maxDistinct: number,
 ): CategoryLegendRow[] {
 	if (!channel) return [];
 	const { codes, labels } = channel;
-	const distinct = Math.min(maxDistinct, labels.length);
 	const { other: grey, noise: noiseCss } = isDark ? ATLAS_PALETTE.dark : ATLAS_PALETTE.light;
 	const counts = tally(codes, visible);
-	const max = maxCount(counts.values());
+	const max = maxCount([...counts].filter(([code]) => labels[code]).map(([, n]) => n));
 	return [...counts.entries()]
 		.map(([code, count]) => {
 			const raw = labels[code] ?? '';
 			const empty = raw === '';
+			const rank = slotOf.get(code) ?? hues;
 			return {
 				code,
 				count,
 				empty,
-				frac: count / max,
-				label: empty ? 'No cluster' : raw,
-				color: empty ? noiseCss : code < distinct ? hueCss(code, isDark) : grey,
+				frac: empty ? 0 : count / max,
+				label: empty ? 'No value' : raw,
+				color: empty ? noiseCss : rank < hues ? hueCss(rank, isDark) : grey,
 			};
 		})
-		.sort((a, b) => b.count - a.count);
+		.sort((a, b) => Number(a.empty) - Number(b.empty) || b.count - a.count);
 }
 
 /** Humanize a channel's or a column's name for a menu, tab or legend label, in sentence case as every control

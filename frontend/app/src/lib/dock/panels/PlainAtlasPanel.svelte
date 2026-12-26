@@ -123,9 +123,9 @@
 	const describes = $derived((pts?.color ?? null) !== null);
 
 	const maximized = $derived(dockControl.maximized === 'atlas');
-	let mode = $state<AtlasTool>('lasso');
-	/** Whether the legend shows on a narrow map, where it is a toggle (always shown when wide). */
-	let legendOpen = $state(false);
+	let mode = $state<AtlasTool>('pan');
+	/** Whether the legend shows, once the reader has said; until then a wide map shows it (`AtlasMap`). */
+	let legendOpen = $state<boolean | null>(null);
 	/** What the map says of itself, for the toolbar. */
 	let drawn = $state.raw<MapFacts | null>(null);
 	const opened = $derived(plain.opened);
@@ -190,13 +190,14 @@
 	});
 
 	const GESTURES = [
-		'Drag to lasso a region, or pick a category in the legend, to select its points.',
+		'Drag to move the map, and scroll to zoom.',
+		'Hold Shift and drag round some points to select them; with Lasso on, a drag alone does.',
+		'Click a name, or its row in the legend, to go to that part of the map.',
 		'Click a point to open its row.',
-		'Scroll to zoom; with Pan, or a shift- or middle-drag, move the map.',
 	];
 </script>
 
-{#snippet tool(value: 'lasso' | 'pan', word: string, title: string)}
+{#snippet tool(value: AtlasTool, word: string, title: string)}
 	<FitTip tip={title}>
 		{#snippet control(props)}
 			<Button
@@ -216,23 +217,26 @@
 {#snippet modes()}
 	<FitItem id="plain-atlas-tool" steps="icon:1">
 		<div class="flex items-center gap-0.5" role="group" aria-label="Tool">
-			{@render tool('lasso', 'Lasso', 'Lasso: drag to select a region')}
-			{@render tool('pan', 'Pan', 'Pan: drag to move; scroll to zoom')}
+			{@render tool('pan', 'Pan', 'Drag to move the map; with Shift, to select')}
+			{@render tool(
+				'lasso',
+				'Lasso',
+				'Drag round points to select them; with Shift, to move the map',
+			)}
 		</div>
 	</FitItem>
-	{#if pts?.color && drawn && !drawn.legendBeside}
-		<!-- The legend, behind a toggle where the map is too narrow to hold it beside its points (the map's own layout):
-		     drawn or not, never hidden by the panel's width, since its measured width must not depend on the row's. -->
+	{#if pts?.color && drawn}
+		{@const shown = drawn.legendShown}
 		<FitItem id="plain-atlas-legend" steps="icon:1">
 			<FitTip tip="Legend">
 				{#snippet control(props)}
 					<Button
 						{...props}
-						variant={legendOpen ? 'secondary' : 'ghost'}
+						variant={shown ? 'secondary' : 'ghost'}
 						size="xs"
 						aria-label="Legend"
-						aria-pressed={legendOpen}
-						onclick={() => (legendOpen = !legendOpen)}
+						aria-pressed={shown}
+						onclick={() => (legendOpen = !shown)}
 						><ListIcon /><span data-fit-word>Legend</span></Button
 					>
 				{/snippet}
@@ -274,7 +278,6 @@
 		{active}
 		onpress={({ index }) => openPoint(index)}
 		channelName={() => setup?.color ?? ''}
-		clearOfLegend
 		bind:mode
 		bind:legendOpen
 		onfacts={(next) => (drawn = next)}

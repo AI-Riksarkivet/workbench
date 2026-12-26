@@ -3,12 +3,13 @@
 	 * AtlasLegend — presentational legend / distribution panel for AtlasMap.
 	 *
 	 * One row a cluster, or a category of the channel the points are coloured by: its colour, its name and how many
-	 * points it has over a quiet bar of that size, the largest first. Past {@link FILTER_FROM} rows a box finds one by
+	 * points it has over a quiet bar of that size, the largest first. A press goes to where its points lie; under the
+	 * pointer or the focus it also offers to select them and to hide them. Past {@link FILTER_FROM} rows a box finds one by
 	 * its name, and the list fades at an edge there is more past. Pure props-in / callbacks-out: it does NO data
 	 * computation and never touches the map's state directly — AtlasMap computes the rows (via ./atlas-legend)
 	 * and threads the click/toggle handlers through, so the component stays dumb + testable.
 	 */
-	import { Eye, EyeOff } from '@lucide/svelte';
+	import { Eye, EyeOff, SquareDashedMousePointer } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core';
 	import { SearchInput } from '@ui-kit/core/search-input';
 	import { observeSize } from '@ui-kit/core/element-size';
@@ -26,8 +27,11 @@
 		categoryTitle,
 		categoryTotal,
 		legendFiltered,
+		noneCalled,
+		regions,
 		hidden,
 		isDark,
+		onGo,
 		onPickCluster,
 		onPickCategory,
 		onToggleHidden,
@@ -42,8 +46,13 @@
 		categoryTitle: string;
 		categoryTotal: number;
 		legendFiltered: boolean;
+		/** What the points no category names are called. */
+		noneCalled: string;
+		/** Those of the rows' codes whose points lie together somewhere to go to; the rest are scattered. */
+		regions: ReadonlyMap<number, unknown> | undefined;
 		hidden: ReadonlySet<number>;
 		isDark: boolean;
+		onGo: (code: number) => void;
 		onPickCluster: (id: number) => void | Promise<void>;
 		onPickCategory: (code: number) => void | Promise<void>;
 		onToggleHidden: (code: number) => void;
@@ -61,7 +70,8 @@
 		frac: number;
 		/** Said fainter: the points no category names, or the clustering's noise. */
 		faint: boolean;
-		/** What its two buttons are called. */
+		/** What its buttons are called. */
+		go: string;
 		select: string;
 		hide: string;
 		pick: () => void;
@@ -76,15 +86,19 @@
 	);
 	const entries = $derived.by((): Entry[] => {
 		if (!clusters)
-			return categoryRows.map((c) => ({
-				...c,
-				text: c.label,
-				number: null,
-				faint: c.empty,
-				select: `Select ${c.label}, ${points(c.count)}`,
-				hide: `Hide ${c.label} on the map`,
-				pick: () => void onPickCategory(c.code),
-			}));
+			return categoryRows.map((c) => {
+				const text = c.empty ? noneCalled : c.label;
+				return {
+					...c,
+					text,
+					number: null,
+					faint: c.empty,
+					go: `Go to ${text}, ${points(c.count)}`,
+					select: `Select ${text}, ${points(c.count)}`,
+					hide: `Hide ${text} on the map`,
+					pick: () => void onPickCategory(c.code),
+				};
+			});
 		const rows = clusterRows.map((c): Entry => {
 			const own = `#${c.id}`;
 			const name = clusterNames?.get(c.id) ?? { text: own, number: null };
@@ -96,6 +110,7 @@
 				...name,
 				code: c.id,
 				faint: false,
+				go: `Go to ${called}, ${points(c.count)}`,
 				select: `Select ${called}, ${points(c.count)}`,
 				hide: `Hide ${called} on the map`,
 				pick: () => void onPickCluster(c.id),
@@ -110,6 +125,7 @@
 				count: clusterStats.noise,
 				frac: 0,
 				faint: true,
+				go: '',
 				select: `Select the unclustered points, ${clusterStats.noise.toLocaleString()}`,
 				hide: 'Hide the unclustered points on the map',
 				pick: () => void onPickCluster(-1),
@@ -121,6 +137,10 @@
 		const total = categoryTotal.toLocaleString();
 		return `${categoryTitle} · ${legendFiltered ? `${categoryRows.length} of ${total}` : total}`;
 	});
+
+	const titleOf = (e: Entry): string => (e.number ? `${e.text} ${e.number}` : e.text);
+	const ACT =
+		'text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 shrink-0 rounded-md p-1 outline-none focus-visible:ring-2';
 
 	let wanted = $state('');
 	const filtered = $derived.by(() => {
@@ -144,6 +164,37 @@
 		edges();
 	});
 </script>
+
+{#snippet row(e: Entry, isHidden: boolean)}
+	<span
+		class="size-2 shrink-0 rounded-full border"
+		style:border-color={e.color}
+		style:background={isHidden ? 'transparent' : e.color}
+	></span>
+	<span class="flex min-w-0 flex-1 items-baseline gap-1">
+		<span
+			class={[
+				'truncate',
+				e.faint || isHidden ? 'text-muted-foreground' : 'text-foreground',
+				{ 'line-through': isHidden },
+			]}>{e.text}</span
+		>
+		{#if e.number}<span class="text-muted-foreground shrink-0 text-xs">{e.number}</span>{/if}
+	</span>
+	<!-- How many, over a bar of that share of the largest: the eye compares lengths down the column. -->
+	<span
+		class={[
+			'relative w-14 shrink-0 py-0.5 pr-1 text-right font-mono group-focus-within:invisible group-hover:invisible',
+			{ invisible: isHidden },
+		]}
+	>
+		<span
+			class="bg-foreground/10 absolute inset-y-0.5 right-0 rounded-2xs"
+			style:width="{(e.frac * 100).toFixed(1)}%"
+		></span>
+		<span class="text-muted-foreground relative">{e.count.toLocaleString()}</span>
+	</span>
+{/snippet}
 
 {#if entries.length > 0}
 	<section
@@ -180,52 +231,45 @@
 		>
 			{#each filtered as e (e.code)}
 				{@const isHidden = hidden.has(e.code)}
-				<li class="group hover:bg-muted/60 flex items-center rounded-md">
-					<button
-						type="button"
-						class="focus-visible:ring-ring/50 flex min-w-0 flex-1 items-center gap-2 rounded-sm px-1.5 py-0.5 text-left outline-none focus-visible:ring-2"
-						onclick={e.pick}
-						title={e.number ? `${e.text} ${e.number}` : e.text}
-						aria-label={e.select}
-					>
-						<span
-							class="size-2 shrink-0 rounded-full border"
-							style:border-color={e.color}
-							style:background={isHidden ? 'transparent' : e.color}
-						></span>
-						<span class="flex min-w-0 flex-1 items-baseline gap-1">
-							<span
-								class={[
-									'truncate',
-									e.faint || isHidden ? 'text-muted-foreground' : 'text-foreground',
-									{ 'line-through': isHidden },
-								]}>{e.text}</span
-							>
-							{#if e.number}<span class="text-muted-foreground shrink-0 text-xs">{e.number}</span
-								>{/if}
-						</span>
-						<!-- How many, over a bar of that share of the largest: the eye compares lengths down the column. -->
-						<span class="relative w-18 shrink-0 py-0.5 pr-1 text-right font-mono">
-							<span
-								class="bg-foreground/10 absolute inset-y-0.5 right-0 rounded-2xs"
-								style:width="{(e.frac * 100).toFixed(1)}%"
-							></span>
-							<span class="text-muted-foreground relative">{e.count.toLocaleString()}</span>
-						</span>
-					</button>
-					<button
-						type="button"
-						class={[
-							'text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 shrink-0 rounded-md p-1 outline-none focus-visible:opacity-100 focus-visible:ring-2',
-							isHidden ? '' : 'opacity-40 group-hover:opacity-100',
-						]}
-						onclick={() => onToggleHidden(e.code)}
-						title={isHidden ? 'Show on map' : 'Hide on map'}
-						aria-label={e.hide}
-						aria-pressed={isHidden}
-					>
-						{#if isHidden}<EyeOff class="size-3.5" />{:else}<Eye class="size-3.5" />{/if}
-					</button>
+				<li class="group hover:bg-muted/60 relative flex items-center rounded-md">
+					{#if regions?.has(e.code)}
+						<button
+							type="button"
+							class="focus-visible:ring-ring/50 flex min-w-0 flex-1 items-center gap-2 rounded-sm px-1.5 py-0.5 text-left outline-none focus-visible:ring-2"
+							onclick={() => onGo(e.code)}
+							title={titleOf(e)}
+							aria-label={e.go}>{@render row(e, isHidden)}</button
+						>
+					{:else}
+						<div class="flex min-w-0 flex-1 items-center gap-2 px-1.5 py-0.5" title={titleOf(e)}>
+							{@render row(e, isHidden)}
+						</div>
+					{/if}
+					<!-- In place of the count while the row is pointed at or worked by the keyboard, so a name keeps its room. -->
+					<div class="absolute right-0 flex items-center">
+						<button
+							type="button"
+							class={[ACT, 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100']}
+							onclick={e.pick}
+							title="Select its points"
+							aria-label={e.select}><SquareDashedMousePointer class="size-3.5" /></button
+						>
+						<button
+							type="button"
+							class={[
+								ACT,
+								{
+									'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100': !isHidden,
+								},
+							]}
+							onclick={() => onToggleHidden(e.code)}
+							title={isHidden ? 'Show on map' : 'Hide on map'}
+							aria-label={e.hide}
+							aria-pressed={isHidden}
+						>
+							{#if isHidden}<EyeOff class="size-3.5" />{:else}<Eye class="size-3.5" />{/if}
+						</button>
+					</div>
 				</li>
 			{:else}
 				<li class="text-muted-foreground px-1.5 py-1">None is called that.</li>

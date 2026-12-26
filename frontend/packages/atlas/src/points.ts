@@ -41,6 +41,9 @@ export interface Points {
 	cluster?: Int32Array;
 	/** The categories the points may be coloured by, by name; an empty label is no category. */
 	channels?: Record<string, DictColumn>;
+	/** Those of the channels that say what the points are about, the broadest first: the map names its regions by them, the
+	 *  finer ones as the reader comes closer. */
+	topics?: readonly string[];
 	/** The numbers they may be coloured by, by name; one that is not finite is drawn as no category is. */
 	numbers?: Record<string, Float32Array>;
 	/** One byte a point, set where it has arrived; absent where every point has. One not yet arrived has no position, no
@@ -107,7 +110,12 @@ export interface PointShape {
 	clustered: boolean;
 	/** The channels it may be coloured by, each sent as `channel:<name>`. */
 	channels: readonly string[];
+	/** Those of them that are topics, the broadest first; none where it is left out. */
+	topics?: readonly string[];
 }
+
+/** What a table says of a point of no topic where it does not leave it empty: a null written as the word. */
+const NO_TOPIC = /^\s*(none|null|nan)?\s*$/i;
 
 /** An answer whose columns disagree with its own count or manifest: nothing of it is drawn. */
 class MalformedPoints extends Error {
@@ -591,6 +599,7 @@ export class AtlasAssembly {
 			loaded: p.loaded!.subarray(0),
 			channels,
 			clustered: this.#shape.clustered,
+			topics: this.#shape.topics ?? [],
 			identity: (i) => this.#identity(i),
 		};
 		if (!this.#hasRowid) delete out.rowid;
@@ -682,7 +691,9 @@ export class AtlasAssembly {
 			const index = this.#labelIndex[name];
 			if (!into || !index) continue;
 			this.#seen.add(name);
-			const codeOf = column.labels.map((label) => {
+			const topics = this.#shape.topics?.includes(name) ?? false;
+			const codeOf = column.labels.map((said) => {
+				const label = topics && NO_TOPIC.test(said) ? '' : said;
 				let code = index.get(label);
 				if (code === undefined) {
 					code = into.labels.length;

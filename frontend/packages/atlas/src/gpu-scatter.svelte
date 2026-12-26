@@ -31,7 +31,7 @@
 	import { MapCamera, type Extent } from '@workbench/gpu/map-camera';
 	import { MapPointer, type MapDrag } from '@workbench/gpu/map-pointer';
 	import { boxesOver, type Box } from '@workbench/gpu/over-canvas';
-	import { LabelPlacer } from '@workbench/gpu/text/placement';
+	import { LabelPlacer, type PlacedLabel } from '@workbench/gpu/text/placement';
 	import { RASTER_BYTES } from '@workbench/gpu/text/text-atlas';
 	import { TextLayer, type Drawn } from '@workbench/gpu/text/text-layer';
 	import { themeRgba } from '@workbench/gpu/theme-colours';
@@ -50,7 +50,7 @@
 		type Mark,
 		type NearMarks,
 	} from './atlas-spokes.pipeline.ts';
-	import { nameOpacity, type MapName } from './atlas-names.ts';
+	import { levelAt, nameOpacity, type MapName } from './atlas-names.ts';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { Button } from '@ui-kit/core/button';
 	import { rested } from '@workbench/gpu/rests';
@@ -136,14 +136,13 @@
 	/** The least a point is under the pointer from, CSS px. */
 	const REACH = 5;
 
-	type Mode = 'lasso' | 'pan';
+	type Mode = 'pan' | 'lasso';
 	type Insets = { top: number; right: number; bottom: number; left: number };
 
 	let {
 		x: xs,
 		y: ys,
-		fitBounds,
-		fitGrows = false,
+		home,
 		baseRgb,
 		// aliased: a bare `state` binding shadows the `$state` rune (svelte error).
 		state: pointState,
@@ -172,10 +171,9 @@
 	}: {
 		x: Float32Array; // length count
 		y: Float32Array; // length count
-		fitBounds: Extent; // data extent for fit()
-		/** Whether `fitBounds` is the extent of the points arrived so far, which grows as more arrive: refitted to while
-		 *  the reader has not moved the camera, never after. */
-		fitGrows?: boolean;
+		/** What a fit shows, and which points it is of: another box of the same points (more of them arrived) is eased to
+		 *  while the reader has not moved the camera, never after. */
+		home: { of: string; box: Extent };
 		baseRgb: Uint8Array; // length 4*count, each point's hue; the fourth byte is unused
 		state: Uint8Array; // length count, membership enum (0 NORMAL / 1 NOISE / 2 DIMMED / 3 HIDDEN)
 		filterAlpha: number; // 0..120 byte-scale opacity of DIMMED points (slider)
@@ -191,12 +189,12 @@
 		/** The active point, ringed in the accent, and its name beside it; and the hovered one, ringed in the text's
 		 *  colour, whose group stays lit while the rest dims. */
 		marker?: (Mark & { name: string }) | null;
-		hovered?: Mark | null;
+		hovered?: (Mark & { grouped: boolean }) | null;
 		/** The listed neighbours of a point: each ringed in the accent and joined to it by a spoke, the nearer the
 		 *  stronger. */
 		near?: NearMarks | null;
-		/** The regions' names, any order. */
-		names?: readonly MapName[];
+		/** The regions' names, a level each of how fine they are, the broadest first; those of a level in any order. */
+		names?: readonly (readonly MapName[])[];
 		/** A point to centre the camera on once, in DATA coords, numbered so each request moves the camera once. */
 		focus?: { seq: number; x: number; y: number } | null;
 		/** Told the request it moved the camera for. */
@@ -257,9 +255,11 @@
 	let gpuError = $state<string | null>(null);
 
 	/** The most names drawn on the regions, their size, CSS px, and how long one is drawn, in characters. */
-	const MAP_NAMES = 64;
+	const MAP_NAMES = 24;
 	const MAP_NAME_PX = 13;
 	const MAP_NUMBER_PX = 10;
+	/** A cluster called by nothing but its number says little: it is written smaller, and in the muted colour. */
+	const UNNAMED_PX = 11;
 	/** How much of the room around a name and its number is shared, CSS px, so they stand a space apart. */
 	const NUMBER_OVERLAP = 3;
 	const MAP_NAME_CHARS = 36;
@@ -361,10 +361,8 @@
 		orderStale = false;
 	}
 
-	const NOWHERE: Extent = { minX: 0, minY: 0, maxX: 1, maxY: 1 };
-	/** The camera that shows every point in the middle of what the overlays leave free. */
-	const fitCamera = (): Camera =>
-		camera.around(Number.isFinite(fitBounds.minX) ? fitBounds : NOWHERE, insets, { share: 0.9 });
+	/** The camera that shows the map in the middle of what the overlays leave free. */
+	const fitCamera = (): Camera => camera.around(home.box, insets, { share: 0.92 });
 
 	function fit(eased = false): void {
 		const to = fitCamera();
@@ -373,6 +371,17 @@
 		centred = false;
 		if (eased) camera.ease(to);
 		else camera.jump(to);
+	}
+
+	/** How much of the view a region the reader goes to fills, and how much closer than the fit that may be. */
+	const REGION_SHARE = 0.5;
+	const REGION_CLOSEST = 12;
+	/** Go to the part of the map that `box` is, never farther off than the whole of it. */
+	export function goTo(box: Extent): void {
+		const whole = fitCamera();
+		const closest = (whole.scale / camera.ratio) * REGION_CLOSEST;
+		const to = camera.around(box, insets, { share: REGION_SHARE, closest });
+		camera.go(to.scale > whole.scale ? to : whole);
 	}
 
 	/** Centre the camera on data `(x, y)`: the point at the canvas's middle, which lies inside the area the overlays leave
@@ -423,7 +432,7 @@
 			filterAlpha: (filterAlpha / 255) * (near ? NEAR_DIMS : 1),
 			back: drawnAs.back,
 			page: d.vec4f(...page),
-			near: hovered
+			near: hovered?.grouped
 				? d.vec4f(hovered.rgb[0] / 255, hovered.rgb[1] / 255, hovered.rgb[2] / 255, 1)
 				: d.vec4f(0, 0, 0, 0),
 		});
@@ -548,6 +557,7 @@
 		for (const box of boxesOver(gpuCanvas)) placer.hold(box);
 		const list: Drawn[] = [];
 		const written: string[] = [];
+		placedNames = [];
 		if (marker && marker.name !== '') {
 			const name = short(marker.name);
 			const at = { x: camera.left(marker.x), y: camera.top(marker.y) };
@@ -567,24 +577,28 @@
 				written.push(name);
 			}
 		}
-		const regions = names
+		const near = camera.scale / camera.fitScale;
+		const regions = (names[levelAt(near, names.length)] ?? [])
 			.map((name) => {
-				const reach = (name.spread * camera.scale) / camera.ratio;
-				return { name, reach, opacity: nameOpacity(reach * 4, Math.min(width, height)) };
+				const px = camera.scale / camera.ratio;
+				const { minX, minY, maxX, maxY } = name.box;
+				// A few points are named beside them: a name over their middle would cover them.
+				const few = name.count < NAMED_OVER;
+				const across = few ? Math.max(maxX - minX, maxY - minY) : name.spread * 4;
+				return { name, few, px, opacity: nameOpacity(across * px, Math.min(width, height)) };
 			})
 			.filter(({ opacity }) => opacity > 0)
 			.sort((a, b) => b.name.count - a.name.count);
 		// A number that only tells two clusters of one name apart stands after it, smaller and quieter.
-		const asks = regions.map(({ name, reach }) => {
-			const word = layer.measure(short(name.text), MAP_NAME_PX);
+		const asks = regions.map(({ name, few, px }) => {
+			const word = layer.measure(short(name.text), sizeOf(name));
 			const mark = name.number ? layer.measure(name.number, MAP_NUMBER_PX) : null;
 			return {
-				x: camera.left(name.x),
-				y: camera.top(name.y),
+				x: camera.left(few ? (name.box.minX + name.box.maxX) / 2 : name.x),
+				y: camera.top(few ? (name.box.minY + name.box.maxY) / 2 : name.y),
 				width: word.width + (mark ? mark.width - NUMBER_OVERLAP : 0),
 				height: word.height,
-				// A few points are named beside them: a name over their middle would cover them.
-				gap: name.count < NAMED_OVER ? reach * 1.3 + 8 : 0,
+				gap: few ? ((name.box.maxY - name.box.minY) / 2) * px + 8 : 0,
 				word,
 				mark,
 			};
@@ -598,7 +612,7 @@
 			for (const placed of placer.place(group, { sides, budget: MAP_NAMES - written.length })) {
 				const ask = group[placed.ask]!;
 				const { name, opacity } = regions[asks.indexOf(ask)]!;
-				const alpha = opacity * (hovered !== null && !sameColour(name.rgb, hovered.rgb) ? 0.35 : 1);
+				const alpha = opacity * (hovered?.grouped && !sameColour(name.rgb, hovered.rgb) ? 0.35 : 1);
 				const y = placed.top + placed.height / 2;
 				const faded = ([r, g, b, a]: readonly number[]) => [r!, g!, b!, a! * alpha] as const;
 				if (ask.mark && name.number)
@@ -615,15 +629,26 @@
 					x: placed.left + ask.word.width / 2,
 					y,
 					what: { text: short(name.text) },
-					px: MAP_NAME_PX,
-					ink: faded(ink),
+					px: sizeOf(name),
+					ink: faded(unnamed(name) ? quiet : ink),
 					halo: faded(halo),
 				});
+				placedNames.push({ ...placed, name });
 				written.push(name.number ? `${name.text} ${name.number}` : name.text);
 			}
 		layer.set(list, camera.ratio);
 		return written;
 	}
+
+	const unnamed = (name: MapName): boolean => name.text.startsWith('#') && name.number === null;
+	const sizeOf = (name: MapName): number => (unnamed(name) ? UNNAMED_PX : MAP_NAME_PX);
+	/** The names as they were last drawn. */
+	let placedNames: (PlacedLabel & { name: MapName })[] = [];
+	const nameAt = ({ x, y }: Spot): MapName | null =>
+		placedNames.find(
+			({ left, top, width, height }) =>
+				x >= left && x <= left + width && y >= top && y <= top + height,
+		)?.name ?? null;
 
 	const sameColour = (a: readonly number[], b: readonly number[]): boolean =>
 		a.every((v, i) => v === b[i]);
@@ -978,7 +1003,7 @@
 			lastBaseRgb = baseRgb;
 			if (!opened) {
 				fit();
-				lastFit = fitBounds;
+				lastFit = home;
 			}
 			opened = true;
 			gpuGeneration += 1;
@@ -1014,16 +1039,16 @@
 		requestDraw();
 	});
 
-	// Refit when the extent swaps (other points): the manifest gives it before any point arrives, so the
-	// camera stays where the reader put it while the points come in.
-	let lastFit: Extent | null = null;
+	// Refit where there are other points, or more of them say better where the map lies: that one is eased to, and leaves a
+	// camera the reader moved where it is.
+	let lastFit: { of: string } | null = null;
 	$effect(() => {
-		void fitBounds;
-		if (!ready || fitBounds === lastFit) return;
-		const grown = fitGrows && lastFit !== null;
-		lastFit = fitBounds;
-		if (grown && camera.moved) return;
-		untrack(() => fit());
+		const to = home;
+		if (!ready || to === lastFit) return;
+		const same = lastFit?.of === to.of;
+		lastFit = to;
+		if (same && camera.moved) return;
+		untrack(() => fit(same));
 		requestDraw();
 	});
 
@@ -1158,13 +1183,23 @@
 	const panning: MapDrag = { move: (_, by) => camera.pan(by.x, by.y) };
 	const pointer = new MapPointer({
 		canvas: () => gpuCanvas,
-		hover: (at) => (at === null ? onHoverEnd() : onHover(pointedAt(at))),
+		hover: (at) => {
+			// A name lies over the points: what is under the pointer is its region then.
+			overName = at !== null && nameAt(at) !== null;
+			if (at === null || overName) onHoverEnd();
+			else onHover(pointedAt(at));
+		},
 		press: (at, e) => {
 			camera.stop();
-			if (e.button === 1 || (e.button === 0 && (e.shiftKey || mode === 'pan'))) return panning;
-			return e.button === 0 ? lasso(at) : null;
+			if (e.button === 1) return panning;
+			if (e.button !== 0) return null;
+			return toolWith(e.shiftKey) === 'pan' ? panning : lasso(at);
 		},
-		click: (at) => onPick(pointedAt(at)),
+		click: (at) => {
+			const name = nameAt(at);
+			if (name === null) onPick(pointedAt(at));
+			else goTo(name.box);
+		},
 	});
 	function pointedAt(at: Spot): Pointed {
 		const [x, y] = camera.dataAt(at.x, at.y);
@@ -1231,7 +1266,17 @@
 		c?.getContext('2d')?.clearRect(0, 0, c.width, c.height);
 	}
 
-	const cursor = $derived(mode === 'pan' ? 'grab' : 'crosshair');
+	/** What a drag does with Shift held or not: Shift is the other of the two. */
+	const toolWith = (shift: boolean): Mode => ((mode === 'pan') === shift ? 'lasso' : 'pan');
+	/** Whether the pointer rests on a region's name, which a press goes to. */
+	let overName = $state(false);
+	/** Whether Shift was held where the pointer last moved. */
+	let shifted = $state(false);
+	const cursor = $derived.by(() => {
+		if (pointer.dragging) return toolWith(shifted) === 'lasso' ? 'crosshair' : 'grabbing';
+		if (toolWith(shifted) === 'lasso' && !overName) return 'crosshair';
+		return hovered === null && !overName ? 'grab' : 'pointer';
+	});
 </script>
 
 <!-- The canvas stays while there is no device, so Try again (or another canvas's) sets it up on the one that comes.
@@ -1248,7 +1293,10 @@
 	style:cursor
 	data-ready={drawnOnce ? 'true' : 'false'}
 	onpointerdown={pointer.down}
-	onpointermove={pointer.move}
+	onpointermove={(event) => {
+		if (!pointer.dragging) shifted = event.shiftKey;
+		pointer.move(event);
+	}}
 	onpointerup={pointer.up}
 	onpointerleave={pointer.leave}
 	onpointercancel={pointer.cancel}
