@@ -25,7 +25,7 @@ from pydantic import SecretStr
 
 from annotator.annotations import save, tags, versions, wire
 from annotator.api.security import authenticate, current_subject, get_authorizer
-from annotator.api.v1.endpoints import me, members, projects
+from annotator.api.v1.endpoints import me, members, project_events, projects
 from annotator.api.v1.endpoints import tasks as task_doors
 from annotator.core.config import AnnotatorSettings
 from annotator.projects.models import Task
@@ -101,6 +101,7 @@ def door(openfga_store: OpenFgaStore, state_settings: AnnotatorSettings, tmp_pat
     app.include_router(wire.router)
     app.include_router(me.router)
     app.include_router(task_doors.router)
+    app.include_router(project_events.router)
     app.dependency_overrides[current_subject] = lambda: who[0]
     app.dependency_overrides[authenticate] = lambda: Caller(
         principal=Principal.parse(who[0]),
@@ -383,7 +384,8 @@ def test_a_tag_batch_tags_only_the_units_of_the_task_it_names(door: _Door, openf
 def test_two_replicas_of_one_item_each_keep_their_own_work_and_only_a_reviewer_reads_both(door: _Door, openfga_store: OpenFgaStore) -> None:
     """A consensus item is two tasks over one unit, each an annotator's own: fay's and rita's saves land in their own
     task's draft, and each task's read, save and delete reach only its own rows. Fay may view rita's task, as everyone on
-    the project may, and is still refused rita's rows; rex, a reviewer, reads both versions apart."""
+    the project may, and is still refused rita's rows; rex, a reviewer, reads both versions apart. Each is told so with
+    the task (``work_readable``), alone and in a listing, so a page asks for no work its reader is refused."""
     project = _create(door, "alice").json()["project_id"]
     openfga_store.write(
         ("user:keycloak~fay", "annotator", f"project:{project}"),
@@ -405,6 +407,12 @@ def test_two_replicas_of_one_item_each_keep_their_own_work_and_only_a_reviewer_r
     assert _rows(door, project, task="g1-r2", person="rex") == ["rita-box"]
     refusal = "you may not read this replica's work: only its annotator, or someone who may review it"
     assert (peeked_rows.status_code, peeked_rows.json()["detail"]) == (403, refusal)
+    told = {}
+    for person in ("fay", "rita", "rex"):
+        listed = door.as_(person).get(f"/projects/{project}/tasks", params={"include": "details"}).json()["details"]
+        alone = [door.as_(person).get(f"/tasks/{task}").json() for task in ("g1-r1", "g1-r2")]
+        told[person] = [[t["work_readable"] for t in tasks] for tasks in (alone, sorted(listed, key=lambda t: t["task_id"]))]
+    assert told == {"fay": [[True, False]] * 2, "rita": [[False, True]] * 2, "rex": [[True, True]] * 2}
     assert across.status_code == 404, across.text
     assert across.json()["detail"] == "annotation(s) ['fay-box'] are not this task's rows of its unit"
 

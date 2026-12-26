@@ -105,16 +105,17 @@ export function panelState(
 				actions: [],
 				note: null,
 			};
-		case 'changes_requested':
+		case 'changes_requested': {
+			const actions = offered(task, ['claim']);
+			const by = `${sentBack ? personName(sentBack.by) : 'A reviewer'} sent it back.`;
 			return {
 				mode: 'changes',
 				title: 'Changes requested',
-				detail: sentBack
-					? `${personName(sentBack.by)} sent it back. Claim it to make the changes.`
-					: 'A reviewer sent it back. Claim it to make the changes.',
-				actions: offered(task, ['claim']),
+				detail: actions.length > 0 ? `${by} Claim it to make the changes.` : by,
+				actions,
 				note: sentBack,
 			};
+		}
 		case 'accepted':
 			return {
 				mode: 'accepted',
@@ -131,14 +132,16 @@ export function panelState(
 				actions: [],
 				note: null,
 			};
-		default:
+		default: {
+			const actions = offered(task, ['claim']);
 			return {
 				mode: 'unclaimed',
 				title: 'Not claimed',
-				detail: 'Claim the item to label it.',
-				actions: offered(task, ['claim']),
+				detail: actions.length > 0 ? 'Claim the item to label it.' : 'Nobody is labeling it yet.',
+				actions,
 				note: null,
 			};
+		}
 	}
 }
 

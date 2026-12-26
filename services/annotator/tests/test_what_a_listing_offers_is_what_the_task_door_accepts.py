@@ -1,7 +1,7 @@
 """What a listing offers a person on an item is exactly what the task door accepts from them, on the real store.
 
 The data manager, its quick view and the canvas's panel offer the actions a task's ``legal_events`` names, and the
-listing answers them per caller (`tasks.events_for`, by the one rule `machines.event_refusal` the door refuses by). This
+listing answers them per caller (`tasks.caller_facts`, by the one rule `machines.event_refusal` the door refuses by). This
 walks the whole table: each role of the model's ladder, against every principal event, on an item in each situation that
 changes the answer (nobody's, the caller's claim, another's claim, another's claim whose lease lapsed, the caller's own
 submission, another's, sent back, accepted, skipped, a replica of a group the caller worked another replica of, one

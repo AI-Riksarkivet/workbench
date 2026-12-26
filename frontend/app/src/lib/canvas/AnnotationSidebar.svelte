@@ -128,7 +128,11 @@
 	>
 		{#if controller.table === null}
 			<!-- Nobody knows what is on it: nothing is said of it while it is read, and why it is not once that failed. -->
-			{#if controller.opening === 'failed'}
+			{#if controller.withheld}
+				<p class="text-muted-foreground px-3 py-2 text-sm" data-testid="annotations-withheld">
+					Only the item’s annotator and its reviewers see its annotations.
+				</p>
+			{:else if controller.opening === 'failed'}
 				<p class="text-muted-foreground px-3 py-2 text-sm" data-testid="annotations-unread">
 					The item could not be opened, so its annotations are not listed.
 				</p>
@@ -150,9 +154,15 @@
 		{/if}
 	</div>
 
-	<!-- Never less than its sections' own headings, so the Layers and the History are always there to open. -->
-	<div class="max-h-[40%] min-h-19 shrink-[4000] overflow-y-auto">
+	<!-- Never less than its sections' own headings, so each is always there to open: the Layers, and the History where
+	     the reader may read the item's work. -->
+	<div
+		class={[
+			'max-h-[40%] shrink-[4000] overflow-y-auto',
+			controller.mayRead ? 'min-h-19' : 'min-h-10',
+		]}
+	>
 		<LayerPanel {controller} {people} />
-		<VersionHistoryPanel {controller} />
+		{#if controller.mayRead}<VersionHistoryPanel {controller} />{/if}
 	</div>
 </aside>

@@ -1058,6 +1058,70 @@ export class AnnotatorController implements Zoomable {
 		}
 	}
 
+	/** Whether the reader may read the item's work now, as the annotator says with the task (`work_readable`): a
+	 *  consensus replica's is its annotator's and its reviewers'. While they may not, nothing of it is asked for: no
+	 *  rows, no history, no look at whether it moved. */
+	mayRead = $state(false);
+	private _granted = Promise.withResolvers<void>();
+	/** Settled once the reader may read the work: what a viewer waits for before it asks for the rows. */
+	get granted(): Promise<void> {
+		return this._granted.promise;
+	}
+	/** Whether the work is kept from the reader, and none of it is here. */
+	readonly withheld = $derived(!this.mayRead && this.table === null);
+
+	setMayRead(may: boolean): void {
+		if (may === this.mayRead) return;
+		this.mayRead = may;
+		if (!may) {
+			this._granted = Promise.withResolvers();
+			return;
+		}
+		this._granted.resolve();
+		// The reader's again after a while it was not: whoever held it meanwhile may have changed it, untold here.
+		if (this.table !== null) void this.remoteChange(null);
+	}
+
+	/** How the viewer open now reads the item's rows, once the reader may (`granted`), and attaches them: set by the
+	 *  viewer, and asked again by `letGoOfWork`. */
+	readWork: (() => void) | null = null;
+
+	/** Let go of an item's work the reader may no longer read, and that holds nothing unsaved: its rows, what is drawn of
+	 *  them, the selection and the undo steps. The engine stays, so the picture stands as it is, and the viewer reads the
+	 *  work again once the reader may. */
+	letGoOfWork(): void {
+		const { table } = this;
+		if (table === null) return;
+		this.clearSelection();
+		this._undo = [];
+		this._redo = [];
+		this._resetOverlays();
+		this._saveUrl = null;
+		this._version = null;
+		this._behind = false;
+		this._unreadLater = null;
+		this.autosaveHalted = null;
+		this.saveError = null;
+		this.failedSave = null;
+		this.table = null;
+		this._holdLayer(null);
+		this._readRows = 0;
+		this.count = 0;
+		this.links = [];
+		this._savedLinkRevision = this._linkRevision;
+		const shapes = this.ctx?.shapes;
+		if (shapes) {
+			shapes.clearOverrides();
+			shapes.clearDeleted();
+			shapes.load(buildBatchTable(table.schema, []));
+			this._pushLinksToCanvas();
+			this._syncTracks();
+			shapes.sync();
+		}
+		this.opening = 'loading';
+		this.readWork?.();
+	}
+
 	/** Make drawing follow `readOnly`, which was `was`. */
 	private _editability(was: string | null): void {
 		if (this.readOnly === null) {
@@ -1083,7 +1147,42 @@ export class AnnotatorController implements Zoomable {
 		this._version = saveUrl === undefined ? null : layer.version;
 		this._holdLayer(layer);
 		this._adoptLinks(table);
+		this.attachEngine(ctx);
+	}
 
+	/** Called by a spatial viewer whose stage was made again (a video's, once its decoder gave the film up): draw the rows
+	 *  held here on its engine, unsaved edits, links and selection as they stand. Nothing is read, since a new stage is no
+	 *  news of the work, and rows read now would lack what is not saved. False when no rows are held yet: the viewer reads
+	 *  them. */
+	attachAgain(ctx: EngineContext): boolean {
+		const { table } = this;
+		if (table === null) return false;
+		const { shapes } = ctx;
+		// The layer writes a field over the codes of the rows it has read, so it reads them first.
+		shapes.load(table);
+		shapes.sync();
+		for (const [index, geo] of this._geoEdits)
+			shapes.setOverride(index, { ...geo, polygon: geo.polygon ?? [] });
+		for (const [key, value] of this._overrides) {
+			const sep = key.indexOf(':');
+			shapes.setFieldOverride(Number(key.slice(0, sep)), key.slice(sep + 1), value);
+		}
+		for (const id of this._deletes) {
+			const index = this._indexOf(id);
+			if (index !== undefined) shapes.setDeleted(index);
+		}
+		shapes.sync();
+		this.ctx = ctx;
+		this._pushLinksToCanvas();
+		this.attachEngine(ctx);
+		return true;
+	}
+
+	/** Hook this canvas to the engine that draws its rows, with the tool, the mode and the selection in hand. A viewer
+	 *  calls it itself while the item's work is withheld (`mayRead`), so the picture alone is zoomed and moved as ever. */
+	attachEngine(ctx: EngineContext): void {
+		this._detachViewport?.();
+		this.ctx = ctx;
 		const im = ctx.interaction;
 		im.setEditMode(this.mode === 'edit');
 		im.setTool(this.activeTool);
@@ -1165,19 +1264,30 @@ export class AnnotatorController implements Zoomable {
 			img.onViewportChange = prev;
 		};
 		this.scale = img.scale;
+		// The one selected goes last: it is the one the engine then holds the handles of.
+		const one = this.selectedIndex;
+		const chosen = [...this.selectedSet].filter((i) => i !== one);
+		for (const i of one === null ? chosen : [...chosen, one]) im.select(i, true);
 		this._syncLayers();
 		this._syncTracks();
 	}
 
-	/** Undo `attach()` — every hook it installed, not just the viewport chain.
+	/** Let go of the engine and of the rows it draws. */
+	detach(): void {
+		this.detachEngine();
+		this.detachTable();
+	}
+
+	/** Let go of the engine alone, the rows and what is unsaved on them kept for the next (`attachAgain`): every hook
+	 *  `attachEngine` installed, not just the viewport chain.
 	 *
-	 *  `attach` hands the engine EIGHT closures that capture `this`: seven InteractionManager
+	 *  It hands the engine EIGHT closures that capture `this`: seven InteractionManager
 	 *  callbacks and the chained `image.onViewportChange`. Clearing only the viewport left the
 	 *  other seven live, so an engine event after teardown still wrote this controller's `$state`
 	 *  and re-evaluated its deriveds from a destroyed effect — which is precisely what Svelte
 	 *  reports as `derived_inert`. Release them all, and release them BEFORE `ctx` is nulled
 	 *  (they are reached through it). */
-	detach(): void {
+	detachEngine(): void {
 		this._detachViewport?.();
 		this._detachViewport = null;
 		const im = this.ctx?.interaction;
@@ -1191,8 +1301,6 @@ export class AnnotatorController implements Zoomable {
 			im.onRefuse = undefined;
 		}
 		this.ctx = null;
-		this.table = null;
-		this._holdLayer(null);
 	}
 
 	// ── toolbar / mode ──
@@ -3007,7 +3115,7 @@ export class AnnotatorController implements Zoomable {
 	 */
 	async remoteChange(revision: number | null): Promise<void> {
 		const url = this._saveUrl;
-		if (!url || this._version === null) return;
+		if (!this.mayRead || !url || this._version === null) return;
 		if (this._reading !== null) {
 			// One read at a time: a second answer landing after an edit made between them would put the rows of before it
 			// back. A change told of while one is in flight is judged once it is in.
@@ -3474,6 +3582,8 @@ export class AnnotatorController implements Zoomable {
 		// flushed overlays. An unreachable one throws to save()'s catch, which keeps the pending edits
 		// and the version for a retry.
 		const loaded = await this._readNow(url);
+		// The work was let go of while it was read (`letGoOfWork`).
+		if (this._saveUrl === null) return false;
 		if (!loaded.ok) {
 			if (loaded.status === 0) throw new Error(loaded.detail);
 			return false;
@@ -3531,7 +3641,7 @@ export class AnnotatorController implements Zoomable {
 		this._adoptLinks(table);
 	}
 
-	/** Release what `attachTable` took. */
+	/** Let go of the rows, unless an engine draws them. */
 	detachTable(): void {
 		if (this.ctx !== null) return;
 		this.table = null;

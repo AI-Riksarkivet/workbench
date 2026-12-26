@@ -29,7 +29,6 @@ from starlette.concurrency import run_in_threadpool
 from annotator.annotations.access import work_unit
 from annotator.api.dependencies import EndpointDep, PublishRunnerDep, StoreDep
 from annotator.api.security import (
-    CAN_REVIEW,
     READS_DATASET,
     AuthorizerDep,
     CallerDep,
@@ -41,7 +40,7 @@ from annotator.api.security import (
     unseen_project,
     unseen_task,
 )
-from annotator.api.v1.endpoints.tasks import TaskId, caller_facts, reads_work
+from annotator.api.v1.endpoints.tasks import TaskId, caller_facts, work_readable
 from annotator.api.v1.responses import DropReceipt, JudgeState, SamplingState, SendReceipt, SimilarTo, TaskListing
 from annotator.audit_actions import AnnotatorAuditAction
 from annotator.core.config import get_annotator_settings
@@ -632,15 +631,14 @@ def _sampling_of(project: AnnotationProject | None, endpoint: ModelEndpoint, cou
     )
 
 
-def _details(tasks: list[Task], facts: list[CallerFacts], page: TaskPage, *, subject: str, includes: set[TaskInclude]) -> list[dict[str, Any]]:
+def _details(tasks: list[Task], facts: list[CallerFacts], page: TaskPage, *, includes: set[TaskInclude]) -> list[dict[str, Any]]:
     """Each listed item as the listing answers it: its document, what the caller may fire on it, and what ``includes``
     asks beside it."""
     details: list[dict[str, Any]] = []
     for task, mine in zip(tasks, facts, strict=True):
-        detail = {**task.model_dump(mode="json"), "legal_events": caller_events(task, mine)}
-        # The work doors' own rule (`tasks.reads_work`), `can_review` read off the facts: a task's relations are its
-        # project's. A verdict says what the item's labels are, so it is read by who reads the work and no one else.
-        readable = reads_work(task, subject, may_review=CAN_REVIEW in mine.held)
+        # A verdict says what the item's labels are, so it is read by who reads the work and no one else.
+        readable = work_readable(task, mine)
+        detail = {**task.model_dump(mode="json"), "legal_events": caller_events(task, mine), "work_readable": readable}
         if TaskInclude.WORK in includes:
             # An item with no draft yet is at revision 0 with no tags.
             work = page.work.get(task.task_id, ItemWork(revision=0, tags=[], tags_cut=False, proposals=0))
@@ -751,7 +749,7 @@ async def _listing(
         # (the rows moving before the click) and an `assign` whose recipient worked another replica are still the door's.
         project = await store.get_project(project_id)
         facts = await caller_facts(store, checker, subject, project, tasks)
-        details = _details(tasks, facts, page, subject=subject, includes=includes)
+        details = _details(tasks, facts, page, includes=includes)
         found = {d["task_id"] for d in details}
         listing |= {
             "details": details,

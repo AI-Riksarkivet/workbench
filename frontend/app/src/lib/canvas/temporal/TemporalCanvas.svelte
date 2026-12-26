@@ -363,15 +363,17 @@
 	// ── the annotations: a recording's rows are read here; a video's with its frame, through the stage ──
 	let alive = true;
 	/** What this canvas attached the controller to: a canvas mounted again (the task page keys it on its task) may attach
-	 *  its own before this one is destroyed, and this one must not take that away. A video's shapes are let go of by the
-	 *  stage that drew them (`onstage`), before they are destroyed. */
+	 *  its own before this one is destroyed, and this one must not take that away. A video's engine is let go of by the
+	 *  stage that drew with it (`onstage`), before it is destroyed. */
 	let attachedTable: unknown = null;
 	onDestroy(() => {
 		alive = false;
 		if (controller.timeKeys === timeKey) controller.timeKeys = null;
 		if (controller.seekTime === seekUnit) controller.seekTime = null;
 		if (controller.timeGesture === holdsRegion) controller.timeGesture = null;
-		if (kind === 'audio' && controller.table !== null && controller.table === attachedTable)
+		// A video's rows outlive the stage that drew them, for the one made after it, and go with this canvas: its stage
+		// let go of the engine before this runs, and rows another canvas's engine draws are left alone (`detachTable`).
+		if (kind === 'video' || (controller.table !== null && controller.table === attachedTable))
 			controller.detachTable();
 	});
 
@@ -386,7 +388,9 @@
 
 	onMount(() => {
 		if (kind !== 'audio') return;
-		void (async () => {
+		const read = async (): Promise<void> => {
+			await controller.granted;
+			if (!alive) return;
 			const loaded = await readLayer(annotationsUrl);
 			if (!alive) return;
 			if (!loaded.ok) {
@@ -396,7 +400,13 @@
 			controller.attachTable(loaded.data, annotationsUrl);
 			attachedTable = controller.table;
 			onload?.();
-		})();
+		};
+		const readWork = () => void read();
+		controller.readWork = readWork;
+		readWork();
+		return () => {
+			if (controller.readWork === readWork) controller.readWork = null;
+		};
 	});
 
 	/** The task's own stretch with a little of what is around it: what the view opens on and the scrubber spans. */
@@ -486,7 +496,9 @@
 		im.onGestureStart = () => playing?.holdFrame();
 		/** The stage was put away: its shapes are destroyed, and a load that lands after it attaches nothing. */
 		let gone = false;
-		void (async () => {
+		const read = async (): Promise<void> => {
+			await controller.granted;
+			if (!alive || gone) return;
 			const loaded = await readLayer(
 				annotationsUrl,
 				undefined,
@@ -508,18 +520,22 @@
 			controller.setTrackMode(true);
 			playing?.shapesLoaded(ready);
 			onload?.();
-		})();
+		};
+		// A stage made again draws the rows the canvas holds, unsaved edits and all.
+		const drawn = controller.attachAgain(ctx);
+		const readWork = () => void read();
+		controller.readWork = readWork;
+		if (!drawn) readWork();
 		const detach = playing?.attach(ready);
+		if (drawn) playing?.shapesLoaded(ready);
 		return () => {
 			gone = true;
+			if (controller.readWork === readWork) controller.readWork = null;
 			detach?.();
 			// The controller lets go of these shapes before they are destroyed: the stage is put away before this canvas's
 			// own teardown runs, and a track drawn at the playhead must not be synced onto a destroyed layer. A canvas
 			// mounted again in its place has attached its own, which is left alone.
-			if (controller.ctx === ctx) {
-				controller.detach();
-				controller.setTrackMode(false);
-			}
+			if (controller.ctx === ctx) controller.detachEngine();
 			im.destroy();
 			shapes.destroy();
 			interaction = undefined;
@@ -1171,7 +1187,7 @@
 	data-testid="temporal-canvas"
 	data-kind={kind}
 	data-ready={controller.table !== null && opened ? 'true' : 'false'}
-	aria-busy={controller.table === null || !opened}
+	aria-busy={(controller.table === null && !controller.withheld) || !opened}
 	data-path={kind === 'video' ? playback.path : null}
 	{onkeydown}
 >

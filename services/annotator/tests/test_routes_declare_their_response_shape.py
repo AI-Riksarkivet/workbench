@@ -95,7 +95,7 @@ def test_a_stored_document_that_has_drifted_does_not_reach_the_client(client: Te
         ]
     ]
     sent_at = body.pop("sent_at")
-    assert body == {**_full_task().model_dump(mode="json", exclude={"sent_at"}), "legal_events": events, "people": {}}
+    assert body == {**_full_task().model_dump(mode="json", exclude={"sent_at"}), "legal_events": events, "work_readable": True, "people": {}}
     assert isinstance(sent_at, str), "the send stamps when the item was sent"
 
 

@@ -74,11 +74,13 @@ class ProjectDetail(BaseModel):
 class TaskDetail(Task):
     """One task as the queue UI reads it: the document plus its own legal edges.
 
-    Inherits `Task` rather than restating it — the extra key is the only difference, and a
-    hand-copied twin of a 25-field document is a drift waiting to happen.
+    Inherits `Task` rather than restating it: a hand-copied twin of a 25-field document is a drift waiting to happen.
     """
 
     legal_events: list[LegalEvent] = Field(default_factory=list)
+    #: Whether the caller may read the task's work now, by the rule its doors refuse by (`tasks.reads_work`): a page asks
+    #: for no rows, history or live look they would answer 403.
+    work_readable: bool
     #: Each principal the task names → the name they last wrote under, where one is kept (`annotator.people`). A single
     #: task's read carries it; a listing's details share the listing's `people` instead.
     people: dict[str, str] = Field(default_factory=dict)

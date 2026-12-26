@@ -41,6 +41,8 @@ export function readOnlyReason(
 		return null;
 	}
 	if (task.state === 'unassigned' || task.state === 'changes_requested')
-		return 'Claim this item in the queue to label it: the canvas is read-only.';
+		return permissions.includes('can_annotate')
+			? 'This item is not claimed: the canvas is read-only.'
+			: 'You view this project: the canvas is read-only.';
 	return `This item is ${task.state.replace('_', ' ')}: the canvas is read-only.`;
 }

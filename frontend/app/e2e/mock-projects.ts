@@ -2220,6 +2220,7 @@ export async function projectsDoor(
 							details: pageOf.map((t) => ({
 								...t,
 								legal_events: callerEvents(t, sub, perms, frozen),
+								work_readable: mayReadWork(t, sub, perms),
 								...(include.includes('work') ? { work: workOf(t) } : {}),
 								...(include.includes('judge')
 									? { judgement: mayReadWork(t, sub, perms) ? (verdictOf(t) ?? null) : null }
@@ -2864,6 +2865,7 @@ export async function projectsDoor(
 		return answer({
 			...t,
 			legal_events: callerEvents(t, sub, perms, frozen),
+			work_readable: mayReadWork(t, sub, perms),
 			people: namesOf(principalsOf(t)),
 		});
 	}
@@ -2979,6 +2981,7 @@ export async function projectsDoor(
 		return answer({
 			...t,
 			legal_events: callerEvents(t, sub, perms, false),
+			work_readable: mayReadWork(t, sub, perms),
 			people: namesOf(principalsOf(t)),
 		});
 	}

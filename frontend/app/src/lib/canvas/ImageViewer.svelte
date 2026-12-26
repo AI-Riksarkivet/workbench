@@ -133,8 +133,15 @@
 		im.setImageSource(image.imageElement);
 		// A box is kept within the picture it is drawn on.
 		im.frameOf = () => ({ width: image.imageWidth, height: image.imageHeight });
-		void loadLayer(ctx);
+		if (!controller.mayRead) {
+			controller.attachEngine(ctx);
+			attached = ctx;
+		}
+		const read = () => void loadLayer(ctx);
+		controller.readWork = read;
+		read();
 		return () => {
+			if (controller.readWork === read) controller.readWork = null;
 			im.destroy();
 			shapes.destroy();
 			compared.destroy();
@@ -149,6 +156,8 @@
 
 	async function loadLayer(ctx: EngineContext): Promise<void> {
 		try {
+			await controller.granted;
+			if (!alive || labelLayer !== ctx.shapes) return;
 			// With the readout on, the item's opening is timed from the table's bytes arriving, and its first frame waits
 			// from then.
 			const { meter, opening } = ctx.shapes;

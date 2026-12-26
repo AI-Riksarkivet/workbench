@@ -44,7 +44,9 @@
 	});
 
 	onMount(() => {
-		void (async () => {
+		const read = async (): Promise<void> => {
+			await controller.granted;
+			if (!alive) return;
 			const loaded = await readLayer(annotationsUrl);
 			if (!alive) return;
 			if (!loaded.ok) {
@@ -55,7 +57,13 @@
 			attached = controller.table;
 			onload?.();
 			region?.focus();
-		})();
+		};
+		const readWork = () => void read();
+		controller.readWork = readWork;
+		readWork();
+		return () => {
+			if (controller.readWork === readWork) controller.readWork = null;
+		};
 	});
 
 	/** The document's text: the row holding it once there is one, else the dataset's. Then any other row's text. */
@@ -132,7 +140,7 @@
 	tabindex="0"
 	data-testid="text-canvas"
 	data-ready={controller.table !== null ? 'true' : 'false'}
-	aria-busy={controller.table === null}
+	aria-busy={controller.table === null && !controller.withheld}
 >
 	<p id="text-canvas-keys" class="sr-only">
 		Select text and release, or press Enter, to mark a span and pick its class; with text selected,

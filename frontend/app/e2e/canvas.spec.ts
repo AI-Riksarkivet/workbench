@@ -4743,27 +4743,49 @@ test('another replica’s work that cannot be read is said in the compare panel,
 	await expect(page.getByTestId('compare-summary')).toHaveCount(0);
 });
 
-test('a consensus replica whose work the reader may not read until they claim it is read again once they claim it, and takes their edits', async ({
-	consoleGuard,
+/** Every read of an item's work the page has asked for (its rows, its history, a past save). */
+function workAsked(page: Page): () => string[] {
+	const asked: string[] = [];
+	page.on('request', (r) => {
+		if (r.method() === 'GET' && r.url().includes('/api/annotations/')) asked.push(r.url());
+	});
+	return () => asked;
+}
+
+test('a consensus replica nobody has claimed shows its picture and asks for no work until the reader claims it, takes their edits then, and lets go of it once they put it back, but for what they had not saved', async ({
 	page,
 	context,
 }) => {
-	consoleGuard.allowRefusal(
-		403,
-		/\/api\/annotator\/api\/annotations\/letter-001\/0\?.*task=pairs-g2-r2/,
-		'the replica’s work is not the reader’s to read before the claim',
+	const asked = workAsked(page);
+	const who = await as(context, 'Annotator');
+	await servePicture(
+		page,
+		png(SIZE, SIZE, () => [255, 255, 255]),
 	);
-	await as(context, 'Annotator');
 	await page.goto('/projects/pairs/tasks/pairs-g2-r2');
-	await expect(page.getByTestId('canvas-failure')).toContainText(
-		"you may not read this replica's work",
-	);
-	await expect(page.getByTestId('canvas-readonly')).toBeVisible();
-	await page.getByTestId('task-panel').getByTestId('task-claim').click();
-	// Claimed, the replica is the reader's: its work is read, and the canvas takes edits.
-	await ready(page);
+	// The picture stands, and the side panel alone says what the reader can do about it, beside its button; its zoom
+	// answers.
+	await expect(page.getByTestId('image-stage')).toHaveAttribute('aria-busy', 'false');
+	await expect(page.getByTestId('task-panel')).toContainText('Claim the item to label it.');
+	await expect(page.getByTestId('canvas-read-only')).toHaveCount(0);
 	await expect(page.getByTestId('canvas-readonly')).toHaveCount(0);
+	await expect(page.getByTestId('annotations-withheld')).toHaveText(
+		'Only the item’s annotator and its reviewers see its annotations.',
+	);
+	await expect(page.getByTestId('version-history')).toHaveCount(0);
+	const zoom = page.getByRole('status', { name: 'Zoom level' });
+	const fit = await zoom.textContent();
+	await page.getByRole('button', { name: 'Zoom in', exact: true }).click();
+	await expect(zoom).not.toHaveText(fit ?? '');
+	await expect(page.getByTestId('canvas-failure')).toHaveCount(0);
+	expect(asked()).toEqual([]);
+
+	// Claimed, the replica is the reader's: its work is read, once, and the canvas takes edits.
+	await page.getByTestId('task-panel').getByTestId('task-claim').click();
+	await ready(page);
+	await expect(page.getByTestId('canvas-read-only')).toHaveCount(0);
 	await expect(page.getByTestId('annotate-count')).toContainText('1 annotation');
+	expect(asked()).toHaveLength(1);
 	await page
 		.getByTestId('annotation-list')
 		.getByRole('button', { name: /^figure/ })
@@ -4775,6 +4797,121 @@ test('a consensus replica whose work the reader may not read until they claim it
 	expect(new URL(request.url()).searchParams.get('task')).toBe('pairs-g2-r2');
 	const body = request.postDataJSON() as SaveBody;
 	expect(body.edits.map((e) => [e.id, e.label])).toEqual([['g2-fig', 'caption']]);
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
+
+	// Put back, its work is not the reader's to read: the history they had open goes, and the rows, from the list and
+	// from the picture, as on a page opened now.
+	const at = await stageView(page, { zoom: 2, panX: 40, panY: 40 });
+	await stageAlone(page);
+	await page.keyboard.press('Escape');
+	/** How dark the picture's pixel on the figure's left edge is: it is white under it. */
+	const inked = async () =>
+		255 - Math.min(...(await pixelAt(page, Math.round(at.x) + 60, Math.round(at.y) + 100)));
+	await expect.poll(inked).toBeGreaterThan(100);
+	await page.getByTestId('version-history').getByRole('button', { name: 'History' }).click();
+	await expect(page.getByTestId('version-history')).toContainText('current');
+	const before = asked().length;
+	await page.getByTestId('task-release').click();
+	await expect(page.getByTestId('task-claim')).toBeVisible();
+	await expect(page.getByTestId('version-history')).toHaveCount(0);
+	await expect(page.getByTestId('annotations-withheld')).toBeVisible();
+	await expect(page.getByTestId('shape-count')).toHaveCount(0);
+	await expect(page.getByTestId('annotate-count')).toHaveCount(0);
+	await expect.poll(inked).toBe(0);
+	expect(asked()).toHaveLength(before);
+
+	// Claimed again, it is read once, on the picture as it stood; and someone else taking it leaves what was not saved,
+	// which is nowhere else, with the work it is on.
+	await page.getByTestId('task-panel').getByTestId('task-claim').click();
+	await expect(page.getByTestId('shape-count')).toHaveText('1');
+	await expect.poll(inked).toBeGreaterThan(100);
+	expect(asked()).toHaveLength(before + 1);
+	await page
+		.getByTestId('annotation-list')
+		.getByRole('button', { name: /^caption/ })
+		.click();
+	await page.keyboard.press('1');
+	const taken = await page.request.post(
+		`${EDGE}/api/viewer/__taken?${new URLSearchParams({ sub: who.sub, task: 'pairs-g2-r2' })}`,
+	);
+	expect(taken.ok()).toBe(true);
+	await expect(page.getByTestId('canvas-notice')).toContainText('cannot be saved');
+	await expect(page.getByTestId('annotations-withheld')).toHaveCount(0);
+	await expect(page.getByTestId('shape-count')).toHaveText('1');
+	await expect(page.getByTestId('version-history')).toHaveCount(0);
+	expect(asked()).toHaveLength(before + 1);
+});
+
+test('a recording, a film and a text whose work the reader may not read are shown and ask for none of it, read it once when they may, and let go of it when they may no longer', async ({
+	page,
+	context,
+}) => {
+	const asked = workAsked(page);
+	const who = await as(context, 'Annotator');
+	let readable = false;
+	await page.route('**/api/annotator/tasks/*', async (route) => {
+		const answer = await route.fetch();
+		const task = (await answer.json()) as Record<string, unknown>;
+		await route.fulfill({ json: { ...task, replica_of: 'g', work_readable: readable } });
+	});
+	for (const [project, shown] of [
+		['sounds', page.getByTestId('time-strip')],
+		['films', page.getByTestId('image-stage').and(page.locator('[aria-busy=false]'))],
+		['notes', page.getByTestId('text-canvas').getByText('harbour')],
+	] as const) {
+		const withheld = page.getByTestId('annotations-withheld');
+		const count = page.getByTestId('shape-count');
+		/** The item changes hands, so the page reads it again and is told whether its work may be read. */
+		const turn = async (may: boolean): Promise<void> => {
+			readable = may;
+			const told = await page.request.post(
+				`${EDGE}/api/viewer/__reclaim?${new URLSearchParams({ sub: who.sub, task: `${project}-t1` })}`,
+			);
+			expect(told.ok()).toBe(true);
+		};
+		readable = false;
+		const before = asked().length;
+		await page.goto(`/projects/${project}/tasks/${project}-t1`);
+		await expect(shown.first()).toBeVisible();
+		await expect(withheld).toBeVisible();
+		await expect(page.getByText('Live updates connected')).toBeVisible();
+		expect(asked()).toHaveLength(before);
+		await turn(true);
+		await expect(count).toBeVisible();
+		expect(asked()).toHaveLength(before + 1);
+		await turn(false);
+		await expect(withheld).toBeVisible();
+		await expect(count).toHaveCount(0);
+		await expect(shown.first()).toBeVisible();
+		await turn(true);
+		await expect(count).toBeVisible();
+		await expect(withheld).toHaveCount(0);
+		await expect(page.getByTestId('canvas-failure')).toHaveCount(0);
+		expect(asked()).toHaveLength(before + 2);
+	}
+});
+
+test('a read of the work that failed is made again once the item is claimed', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		503,
+		/\/api\/annotations\//,
+		'the test fails the first read of the work',
+	);
+	await as(context, 'Annotator');
+	await page.route(
+		'**/api/annotator/api/annotations/**',
+		(route) => route.fulfill({ status: 503, json: { detail: 'the annotator is restarting' } }),
+		{ times: 1 },
+	);
+	await page.goto('/projects/letters/tasks/letters-t1');
+	await expect(page.getByTestId('canvas-failure')).toContainText('the annotator is restarting');
+	await page.getByTestId('task-panel').getByTestId('task-claim').click();
+	await ready(page);
+	await expect(page.getByTestId('canvas-failure')).toHaveCount(0);
 });
 
 /** Every assist call the page sends, as the browser sent it. */

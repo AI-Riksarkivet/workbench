@@ -148,6 +148,19 @@
 	$effect.pre(() => {
 		controller.setReadOnly(readOnly);
 	});
+	// Whose the item's work is to read follows the task too: a replica claimed is read, one put back is asked for no more.
+	$effect.pre(() => {
+		const may = task.work_readable;
+		untrack(() => controller.setMayRead(may));
+	});
+	// Work the reader may no longer read is let go of, as a page opened now would not have it; what they had not saved
+	// keeps it here, since it is nowhere else.
+	$effect(() => {
+		if (controller.mayRead || controller.table === null || controller.dirty || controller.saving)
+			return;
+		loaded = false;
+		untrack(() => controller.letGoOfWork());
+	});
 	/** The item's work was saved elsewhere, its draft now at `revision` (null: look whether it was): the page calls it
 	 *  with what the project's live feed told, and on the reader's return while that feed is stopped. */
 	export function remoteChange(revision: number | null): void {
@@ -340,18 +353,17 @@
 	let failure = $state('');
 	let refusal = $state<string | null>(null);
 
-	// A read refused under one standing of the item may be granted under the next: a claim of a replica makes the reader
-	// its annotator, who may read its work (the door's `require_work_readable`). The item's state and holder are what a
-	// transition changes, so a failed read is made again, with the viewer anew, once either differs from what it was
-	// read under; a read that failed under the same standing stays failed. Only an item never loaded here is read anew:
-	// one that loaded and failed later (its picture read again) holds the person's work, which a remount would drop.
+	// The item's state and holder are what a transition changes, so a read that failed is made again, with the viewer
+	// anew, once either differs from what it was read under; one that failed under the same standing stays failed. Only
+	// an item never loaded here is read anew: one that loaded and failed later (its picture read again) holds the
+	// person's work, which a remount would drop.
 	const standing = $derived(`${task.state}\u0000${task.assignee ?? ''}`);
 	let readUnder = untrack(() => standing);
 	/** The viewer's mount: a new one reads the item's media and annotations again. */
 	let reading = $state(0);
 	$effect(() => {
 		if (controller.opening !== 'failed' || standing === readUnder) return;
-		if (loaded || controller.dirty) return;
+		if (loaded || controller.dirty || !controller.mayRead) return;
 		readUnder = standing;
 		controller.opening = 'loading';
 		failure = '';
@@ -367,10 +379,14 @@
 		return `${count} annotation${count === 1 ? '' : 's'}${hidden > 0 ? ` · ${hidden} hidden` : ''}`;
 	});
 
+	const claimOffered = $derived(
+		!walk.browsing && task.legal_events.some((e) => e.event === 'claim'),
+	);
 	$effect(() =>
 		onsaid({
 			notice: controller.notice,
-			readOnly: controller.readOnly,
+			// An item the reader can claim is said by the side panel, beside its Claim button.
+			readOnly: claimOffered ? null : controller.readOnly,
 			save: controller.saveSaid,
 			announce: controller.announce,
 			failure: controller.opening === 'failed' ? failure : null,
@@ -742,7 +758,7 @@
 						aria-roledescription="drawing canvas"
 						tabindex="0"
 						data-testid="canvas-region"
-						aria-busy={!ready}
+						aria-busy={!ready && !controller.withheld}
 						data-ready={ready ? 'true' : 'false'}
 						data-pressed={pressed ? 'true' : 'false'}
 						onfocus={onCanvasFocus}
@@ -791,7 +807,7 @@
 			{#if pickerAnchor}
 				<ClassPicker {controller} anchor={pickerAnchor} onclose={refocus} />
 			{/if}
-			{#if media.kind === 'image' && controller.opening !== 'failed'}
+			{#if media.kind === 'image' && controller.opening !== 'failed' && !controller.withheld}
 				<CornerCount text={countText} data-testid="annotate-count" />
 			{/if}
 			<TaskStreamNav {stream} label={walk.label} />

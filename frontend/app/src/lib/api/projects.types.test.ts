@@ -59,6 +59,7 @@ describe('TaskListingSchema', () => {
 					source: { kind: 'chunks', keys: ['doc/0/1'] },
 					media: { kind: 'image', image_url: 's3://b/x.jpg' },
 					legal_events: [{ event: 'submit', to: 'in_review', permission: 'can_annotate' }],
+					work_readable: true,
 				},
 			],
 			missing: ['ghost'],

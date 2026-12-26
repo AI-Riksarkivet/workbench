@@ -31,7 +31,7 @@ from starlette.concurrency import run_in_threadpool
 
 from annotator.api.dependencies import StoreDep, get_store
 from annotator.api.security import CAN_REVIEW, CallerDep, Checker, CheckerDep, CurrentSubject, SettingsDep, lacking, require_view, unseen_task
-from annotator.api.v1.responses import DraftImport, LegalEvent, TaskDetail
+from annotator.api.v1.responses import DraftImport, TaskDetail
 from annotator.audit_actions import AnnotatorAuditAction
 from annotator.corpus import item_dataset
 from annotator.item_time import known_time_base
@@ -227,7 +227,7 @@ async def fire_task_event(
     )
 
     audit(AnnotatorAuditAction.TASK_TRANSITION, AuditOutcome.SUCCESS, event=payload.event, subject=subject, resource=task_id)
-    return await with_legal_events(store, updated, checker, subject)
+    return await as_detail(store, updated, checker, subject)
 
 
 def _identity_fields(task: Task) -> dict[str, str]:
@@ -235,7 +235,7 @@ def _identity_fields(task: Task) -> dict[str, str]:
     return {"task": task.task_id} | ({"holder": task.assignee} if task.assignee else {})
 
 
-#: The project permissions a task's edges are gated on (`TASK_EDGES`): what `events_for` asks the checker for.
+#: The project permissions a task's edges are gated on (`TASK_EDGES`): what `caller_facts` asks the checker for.
 _EDGE_PERMISSIONS: Final[tuple[str, ...]] = tuple(sorted({permission for _target, permission in TASK_EDGES.values() if permission is not None}))
 
 
@@ -281,28 +281,34 @@ def _refused(refusal: Refusal, task: Task, facts: CallerFacts, event: str) -> Do
             return ConflictError(refusal.reason)
 
 
-async def events_for(store: AnnotatorStore, checker: Checker, subject: str, project: AnnotationProject | None, tasks: Sequence[Task]) -> list[list[LegalEvent]]:
-    """What ``subject`` may fire on each of ``tasks`` (one project's) now, in order: the edges out of each task's state
-    the one rule refuses them nothing (`machines.caller_events`, the rule the door refuses by), read from the facts of
-    `caller_facts`. Every surface offers exactly these. An `assign` is offered to who may distribute work; its RECIPIENT
-    is judged when named, and refused 409, per item, when they hold, held or worked another replica of it."""
-    facts = await caller_facts(store, checker, subject, project, tasks)
-    return [[LegalEvent.model_validate(e) for e in caller_events(task, mine)] for task, mine in zip(tasks, facts, strict=True)]
+def work_readable(task: Task, caller: CallerFacts) -> bool:
+    """Whether the caller may read the task's work (`reads_work`), from the facts a page of tasks is answered by: a
+    task's relations are its project's, so `can_review` is read off them."""
+    return reads_work(task, caller.subject, may_review=CAN_REVIEW in caller.held)
 
 
-async def with_legal_events(store: AnnotatorStore, task: Task, checker: Checker, subject: str) -> TaskDetail:
-    """The task with what the caller may fire on it now (`events_for`), as the queue's details carry them."""
-    [events] = await events_for(store, checker, subject, await store.get_project(task.project_id), [task])
+async def as_detail(store: AnnotatorStore, task: Task, checker: Checker, subject: str) -> TaskDetail:
+    """The task as the queue's details carry it: with what the caller may fire on it now, the edges out of its state the
+    one rule refuses them nothing (`machines.caller_events`, the rule the door refuses by), and whether they may read its
+    work. An `assign` is offered to who may distribute work; its RECIPIENT is judged when named, and refused 409 when
+    they hold, held or worked another replica of it."""
+    [facts] = await caller_facts(store, checker, subject, await store.get_project(task.project_id), [task])
+    document = task.model_dump(mode="json")
     return TaskDetail.model_validate(
-        {**task.model_dump(), "legal_events": events, "people": await store.names_of(principals_in([task.model_dump(mode="json")]))}
+        {
+            **task.model_dump(),
+            "legal_events": caller_events(task, facts),
+            "work_readable": work_readable(task, facts),
+            "people": await store.names_of(principals_in([document])),
+        }
     )
 
 
 @router.get("/{task_id}")
 async def get_task(task_id: TaskId, checker: CheckerDep, subject: CurrentSubject, store: StoreDep) -> TaskDetail:
-    """Read one task, with what the caller may fire on it now. The task is fetched FIRST to learn which project to
+    """Read one task, with what the caller may fire on it now and whether they may read its work. The task is fetched FIRST to learn which project to
     authorize against, then the check runs before anything is returned — the fetch is not the disclosure, the return is."""
-    return await with_legal_events(store, await viewed_task(store, task_id, checker, subject), checker, subject)
+    return await as_detail(store, await viewed_task(store, task_id, checker, subject), checker, subject)
 
 
 @router.post("/{task_id}/import", status_code=status.HTTP_200_OK)

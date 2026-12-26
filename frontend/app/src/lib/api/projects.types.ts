@@ -534,6 +534,9 @@ export const TaskDetailSchema = v.object({
 	),
 	sent_at: v.nullish(v.string()),
 	legal_events: v.optional(v.array(LegalEventSchema), []),
+	/** Whether this reader may read the item's work now, by the rule the annotator's doors refuse by: where it is false,
+	 *  the page asks for none of it. */
+	work_readable: v.boolean(),
 	/** A single task's read names its people here; a listing's details share the listing's `people`. */
 	people: PeopleSchema,
 	// The ontology CAPTURED onto this item at send. The server has always sent the capture —

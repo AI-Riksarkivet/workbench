@@ -100,6 +100,20 @@ describe('the canvas’s side panel', () => {
 		expect([again.mode, again.note?.message]).toEqual(['annotating', 'Box the seal too.']);
 	});
 
+	it('says to claim the item only to a reader who may', () => {
+		const claim = [{ event: 'claim', to: 'claimed', permission: 'can_claim' }];
+		const words = (state: TaskDetail['state'], legal_events: typeof claim) =>
+			panelState(task(state, { legal_events }), [], 'dex~ada').detail;
+		expect([words('unassigned', claim), words('unassigned', [])]).toEqual([
+			'Claim the item to label it.',
+			'Nobody is labeling it yet.',
+		]);
+		expect([words('changes_requested', claim), words('changes_requested', [])]).toEqual([
+			'A reviewer sent it back. Claim it to make the changes.',
+			'A reviewer sent it back.',
+		]);
+	});
+
 	it('is done once accepted, naming who accepted it and how, as the data manager words it', () => {
 		const accepted = panelState(
 			task('accepted', { reviewed_by: 'dex~bo', review_action: 'accepted' }),

@@ -1,5 +1,7 @@
 import type { Page } from '@playwright/test';
+import { pixelAt } from './canvas-pixels';
 import {
+	AT,
 	drawnNumber,
 	drawnOffTheClock,
 	FILM_TASK,
@@ -29,6 +31,8 @@ import { expect, test, person, signIn, watchCsp } from './session';
 // carries its frame number in its pixels (`scripts/test_films.py`), so what is drawn is read off the stage and held
 // to what FFmpeg presents of the file (`<film>.json`). What a film costs (how near the clock the picture is, a step's
 // time, the long and the large films, a refill) is read by `perf/films.ts`, never gated on.
+
+type Rgb = [number, number, number];
 
 /** The sound's loudest frequency, the element's time and the audio context's own clock, as the page reads them. */
 type Pitch = { hz: number; at: number; heard: number };
@@ -327,58 +331,6 @@ test('a file the browser says it has no decoder for keeps the element’s path, 
 	);
 	await expect(frame(page).getByTestId('no-picture')).toHaveCount(0);
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
-});
-
-test('a read of the work that fails once the item loaded, taken by someone else meanwhile, opens nothing anew and keeps the unsaved box', async ({
-	consoleGuard,
-	page,
-	context,
-}) => {
-	consoleGuard.allowRefusal(
-		503,
-		/\/api\/annotations\//,
-		'the test fails the work’s read the stage makes again',
-	);
-	const who = person('Annotator');
-	await signIn(context, who);
-	await open(page, 'broken.mp4', '1/30');
-	const box = await frame(page).boundingBox();
-	if (!box) throw new Error('the frame has no box');
-	await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
-	await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.35);
-	await page.mouse.down();
-	await page.mouse.move(box.x + box.width * 0.45, box.y + box.height * 0.55, { steps: 4 });
-	await page.mouse.up();
-	await page.keyboard.press('2');
-	const objects = page.getByTestId('time-strip').locator('[data-row="objects"]');
-	await expect(objects).toHaveAttribute('data-markers', '1');
-
-	// Someone else takes the item: the page reads it again, and the canvas keeps the unsaved box.
-	const taken = await page.request.post(
-		`${EDGE}/api/viewer/__taken?${new URLSearchParams({ sub: who.sub, task: 'films-t1' })}`,
-	);
-	expect(taken.ok()).toBe(true);
-	await expect(page.getByText('the ones you had not saved cannot be saved')).toBeVisible();
-	await expect(objects).toHaveAttribute('data-markers', '1');
-
-	// The decoder gives up two seconds on: the stage is made again for the element's path, and its read of the work
-	// fails.
-	let reads = 0;
-	await page.route('**/api/annotations/**', (route) => {
-		if (route.request().method() !== 'GET') return route.fallback();
-		reads += 1;
-		return route.fulfill({ status: 503, json: { detail: 'the annotator is restarting' } });
-	});
-	await page.keyboard.press('Shift+ArrowRight');
-	await page.keyboard.press('Shift+ArrowRight');
-	await expect(frame(page)).toHaveAttribute('data-path', 'element');
-	await expect(page.getByTestId('canvas-failure')).toContainText('the annotator is restarting');
-	// Read once, by the stage made again: the item, which loaded, is not opened anew (a read more) under the box the
-	// person has not saved, which the canvas still holds. The half second is the time a remount would take to read.
-	// oxlint-disable-next-line no-restricted-properties -- proves no second read follows: an absence no event marks
-	await page.waitForTimeout(500);
-	expect(reads).toBe(1);
-	await expect(page.getByText('the ones you had not saved cannot be saved')).toBeVisible();
 });
 
 test('a lost GPU device draws the frame shown again on a new one, with no reload', async ({
@@ -970,7 +922,7 @@ test('a read the link cannot be signed again for says so on the stage, and the e
 	);
 });
 
-test('a frame the decoder never gives is passed by playing after at most two restarts, and a step onto it gives up after two, saying so', async ({
+test('a frame the decoder never gives is passed by playing after at most two restarts, and a step onto it gives up after two, saying so, every edit not yet saved drawn on the new stage and saved from it', async ({
 	page,
 	context,
 }) => {
@@ -997,7 +949,23 @@ test('a frame the decoder never gives is passed by playing after at most two res
 			}
 		};
 	});
-	await open(page, 'bframes.mp4', '1/30');
+	const saved = (id: string, x: number): ReturnType<typeof labelRow> =>
+		labelRow({
+			id,
+			x,
+			y: 50,
+			width: 40,
+			height: 40,
+			label: 'boat',
+			time_start: 70,
+			time_end: 70,
+			time_base_den: 30,
+		});
+	await open(page, 'bframes.mp4', '1/30', undefined, [
+		saved('classed', 20),
+		saved('moved', 80),
+		saved('removed', 160),
+	]);
 	for (let i = 0; i < 3; i += 1) await page.keyboard.press('Shift+ArrowRight');
 	await expect.poll(() => drawnNumber(page)).toBe(90);
 	await settled(page);
@@ -1012,17 +980,151 @@ test('a frame the decoder never gives is passed by playing after at most two res
 	await page.keyboard.press(' ');
 	expect((await configured()) - before).toBeLessThanOrEqual(2);
 	expect((await filmState(page)).failure).toBeNull();
-	// Paused, a step onto it waits for it: two restarts, then the film is shown by the element from there.
+	// Paused at frame 70, everything a person can do to a shape is done and left unsaved: a saved box given another class,
+	// one moved, one removed, and one drawn.
 	for (let i = 0; i < 2; i += 1) await page.keyboard.press('Shift+ArrowLeft');
 	await settled(page);
-	const at = (await drawnNumber(page)) ?? 0;
+	await step(page, 70 - ((await drawnNumber(page)) ?? 0));
+	expect(await drawnNumber(page)).toBe(70);
+	/** The page's pixel of the picture's pixel (x, y): `drawnNumber` leaves the picture unscaled, `AT` into its canvas. */
+	const at = async (x: number, y: number): Promise<{ x: number; y: number }> => {
+		const box = await frame(page).getByTestId('image-stage-picture').boundingBox();
+		if (!box) throw new Error('the picture has no box');
+		return { x: Math.round(box.x) + AT.x + x, y: Math.round(box.y) + AT.y + y };
+	};
+	const drag = async (x0: number, y0: number, x1: number, y1: number): Promise<void> => {
+		const from = await at(x0, y0);
+		const to = await at(x1, y1);
+		await page.mouse.move(from.x, from.y);
+		await page.mouse.down();
+		await page.mouse.move(to.x, to.y, { steps: 4 });
+		await page.mouse.up();
+	};
+	const press = async (x: number, y: number): Promise<void> => {
+		const p = await at(x, y);
+		await page.mouse.click(p.x, p.y);
+	};
+	const draw = async (x: number): Promise<void> => {
+		await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
+		await drag(x, 120, x + 30, 160);
+		await page.keyboard.press('2');
+		await page.getByRole('button', { name: 'Back to list' }).click();
+	};
+	/** What the picture shows on the left edge of each box, where it was read and where it was put, nothing selected. */
+	const edges = async (): Promise<Record<string, Rgb>> => {
+		await page.mouse.move(0, 0);
+		const read: Record<string, Rgb> = {};
+		for (const [name, x, y] of [
+			['classed', 20, 70],
+			['moved from', 80, 70],
+			['moved to', 90, 80],
+			['removed', 160, 70],
+			['drawn', 20, 140],
+		] as const) {
+			const p = await at(x, y);
+			read[name] = await pixelAt(page, p.x, p.y);
+		}
+		return read;
+	};
+	const apart = (a: Rgb, b: Rgb): number => Math.max(...a.map((c, i) => Math.abs(c - b[i]!)));
+	const far = (a: Record<string, Rgb>, b: Record<string, Rgb>): string[] =>
+		Object.keys(a).filter((name) => apart(a[name]!, b[name]!) > 40);
+	const read = await edges();
+	await press(35, 70);
+	await page.keyboard.press('2');
+	await page.keyboard.press('Escape');
+	await press(95, 70);
+	await drag(95, 70, 105, 80);
+	await page.keyboard.press('Escape');
+	await press(175, 70);
+	await page.keyboard.press('Delete');
+	await draw(20);
+	await expect.poll(async () => far(read, await edges())).toEqual(Object.keys(read));
+	const edited = await edges();
+	const keyframes = page.getByTestId('time-strip').locator('[data-row="objects"]');
+	await expect(keyframes).toHaveAttribute('data-markers', '1');
+	let reads = 0;
+	page.on('request', (r) => {
+		if (r.method() === 'GET' && r.url().includes('/api/annotations/')) reads += 1;
+	});
+	// A step onto the frame that never comes waits for it: two restarts, then the film is shown by the element from there.
 	before = await configured();
-	for (let i = at; i < 100; i += 1) await page.keyboard.press('ArrowRight');
+	for (let i = 70; i < 100; i += 1) await page.keyboard.press('ArrowRight');
 	await expect(frame(page)).toHaveAttribute('data-path', 'element', { timeout: 10_000 });
 	await expect(frame(page).getByTestId('frames-approximate')).toHaveText(
 		'Frames are approximate for this video: the frame at 3.333 s did not come out of the decoder.',
 	);
 	expect((await configured()) - before).toBeLessThanOrEqual(2);
+	// The stage is made again for the element, on the frame it was on, the work not read again, and takes a box as the
+	// one before it did.
+	await expect(frame(page).getByTestId('image-stage')).toHaveAttribute('aria-busy', 'false');
+	await expect(page.getByTestId('clock-frame')).toHaveText('frame 100');
+	await expect(keyframes).toHaveAttribute('data-markers', '1');
+	await expect.poll(() => drawnNumber(page)).toBe(100);
+	await draw(200);
+	// Back on frame 70, the new stage draws each of them as it was left.
+	await page.keyboard.press('Shift+ArrowLeft');
+	await expect.poll(() => drawnNumber(page)).toBe(70);
+	await expect.poll(async () => far(edited, await edges())).toEqual([]);
+	expect(reads).toBe(0);
+	const save = page.waitForRequest(
+		(r) => r.method() === 'POST' && r.url().includes('/api/annotations/'),
+	);
+	await page.keyboard.press('Control+s');
+	const body = (await save).postDataJSON() as {
+		inserts: { time_start: number }[];
+		edits: { id: string }[];
+		geometry: { id: string }[];
+		deletes: string[];
+	};
+	expect(body.inserts.map((r) => r.time_start)).toEqual([70, 100]);
+	expect(body.edits.map((e) => e.id)).toEqual(['classed']);
+	expect(body.geometry.map((g) => g.id)).toEqual(['moved']);
+	expect(body.deletes).toEqual(['removed']);
+});
+
+test('a film that fails after it loaded, its item taken by someone else then, is not opened anew: the box not yet saved stays, and the work is not read again', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(403, /\/api\/signed-media\//, 'the test refuses the element its film');
+	const who = person('Annotator');
+	await signIn(context, who);
+	await open(page, 'broken.mp4', '1/30');
+	const box = await frame(page).boundingBox();
+	if (!box) throw new Error('the frame has no box');
+	await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
+	await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.35);
+	await page.mouse.down();
+	await page.mouse.move(box.x + box.width * 0.45, box.y + box.height * 0.55, { steps: 4 });
+	await page.mouse.up();
+	await page.keyboard.press('2');
+	const objects = page.getByTestId('time-strip').locator('[data-row="objects"]');
+	await expect(objects).toHaveAttribute('data-markers', '1');
+	let reads = 0;
+	page.on('request', (r) => {
+		if (r.method() === 'GET' && r.url().includes('/api/annotations/')) reads += 1;
+	});
+	// Its decoder gives up two seconds on, and the element that takes over is refused the file.
+	await page.route('**/api/viewer/api/signed-media/*', (route) =>
+		route.request().resourceType() === 'media'
+			? route.fulfill({ status: 403, json: { detail: 'the media URL expired' } })
+			: route.fallback(),
+	);
+	await page.keyboard.press('Shift+ArrowRight');
+	await page.keyboard.press('Shift+ArrowRight');
+	await expect(frame(page)).toHaveAttribute('data-path', 'element');
+	await expect(page.getByTestId('canvas-failure')).toBeVisible();
+
+	const taken = await page.request.post(
+		`${EDGE}/api/viewer/__taken?${new URLSearchParams({ sub: who.sub, task: 'films-t1' })}`,
+	);
+	expect(taken.ok()).toBe(true);
+	await expect(page.getByText('the ones you had not saved cannot be saved')).toBeVisible();
+	await expect(page.getByTestId('canvas-failure')).toBeVisible();
+	await expect(objects).toHaveAttribute('data-markers', '1');
+	expect(reads).toBe(0);
 });
 
 test('open groups: a jump decodes from where the browser can start, and the leading frames before a keyframe are their own', async ({

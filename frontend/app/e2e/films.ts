@@ -127,7 +127,7 @@ export async function serveTestFilm(
 
 /** The stage's view: one picture pixel a CSS pixel, the picture's origin `at` CSS pixels into the canvas, clear of the
  *  stage's overlays at its top left. */
-const AT = { x: 64, y: 72 };
+export const AT = { x: 64, y: 72 };
 
 /** The bytes a 320 × 180 test film's frame holds in the ring, copied as RGBA (`slotBytes`): what a test sizes a ring of
  *  so many frames by. */

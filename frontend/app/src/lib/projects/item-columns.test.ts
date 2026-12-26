@@ -47,6 +47,7 @@ describe('the prediction must SURVIVE the wire schema', () => {
 		const decoded = v.parse(TaskDetailSchema, {
 			task_id: 't1',
 			project_id: 'p1',
+			work_readable: true,
 			state: 'unassigned',
 			source: { kind: 'chunks', keys: ['doc/1/1'] },
 			media: { kind: 'image' },
@@ -62,6 +63,7 @@ describe('the prediction must SURVIVE the wire schema', () => {
 		const decoded = v.parse(TaskDetailSchema, {
 			task_id: 't1',
 			project_id: 'p1',
+			work_readable: true,
 			state: 'unassigned',
 			source: { kind: 'chunks', keys: ['k'] },
 			media: { kind: 'image' },
