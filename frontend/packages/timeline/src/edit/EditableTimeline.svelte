@@ -53,7 +53,7 @@
 		ondraw: (mark: MarkTime & { lane: string }) => void;
 		/** The mark of `row` was moved, or given another start or end. */
 		onchange: (row: number, to: MarkTime) => void;
-		/** A mark was pressed, or null for a press beside them all. */
+		/** A mark was pressed, or null for a press on a lane beside them all. */
 		onselect: (row: number | null) => void;
 		/** The selected mark's key to remove it was pressed; without this there is none. */
 		onremove?: (row: number) => void;
@@ -66,17 +66,18 @@
 	export const zoomBy = (factor: number): void => line?.zoomBy(factor);
 	export const showWhole = (): void => line?.showWhole();
 
+	/** Which recording it is: what the hand holds and what the keys began are of one, and let go of with it. */
+	const src = $derived(shown.src);
+	const playback = $derived(shown.playback);
+	const recording = $derived(playback?.recording);
 	/** What the hand holds: the drag, the lane it is on, and the table it began on, which is the one drawn until it is let
 	 *  go of. */
-	let held = $state.raw<{ drag: Drag; lane: string; table: Table; moved: boolean } | null>(null);
-	/** Where a stretch being marked from the keyboard starts, in units; let go of when the recording or its table is
-	 *  another. */
-	let begunAt = $derived.by<number | null>(() => {
-		void shown.src;
-		void shown.playback;
-		return null;
-	});
-	const base = $derived(shown.playback?.base() ?? shown.base ?? MICROSECONDS);
+	let held = $derived.by<{ drag: Drag; lane: string; table: Table; moved: boolean } | null>(
+		() => (void [src, playback, recording], null),
+	);
+	/** Where a stretch being marked from the keyboard starts, in units. */
+	let begunAt = $derived.by<number | null>(() => (void [src, playback, recording], null));
+	const base = $derived(playback?.base() ?? shown.base ?? MICROSECONDS);
 
 	const field = (at: HandAt): DragField => ({
 		regions: at.marks.map(({ row, start, end }): Region => ({
@@ -121,11 +122,9 @@
 			held = { drag, lane: mark.lane, table: marks, moved: false };
 			return true;
 		}
+		if (hit.area === 'row') onselect(null);
 		const onLane = at.laneOf(hit);
-		if (draw === null || e.shiftKey || (hit.area !== 'wave' && onLane === null)) {
-			if (hit.area === 'row') onselect(null);
-			return false;
-		}
+		if (draw === null || e.shiftKey || (hit.area !== 'wave' && onLane === null)) return false;
 		const lane = onLane ?? lanes[0] ?? at.marks[0]?.lane ?? '';
 		const drag: Drag =
 			draw === 'moment' ? { mode: 'moment', index: -1, at: hit.t } : begun(hit.t, field(at));
@@ -140,13 +139,11 @@
 		const to = timeOf(drag);
 		if (drag.mode === 'create') {
 			// A press with no drag is a click, by what it is on the screen: it seeks.
-			if (drag.end - drag.start < at.secondsIn(DRAWN_PX) || to.end === to.start) {
-				onselect(null);
-				line?.goTo(drag.from);
-			} else ondraw({ ...to, lane });
+			if (drag.end - drag.start < at.secondsIn(DRAWN_PX) || to.end === to.start) at.goTo(drag.from);
+			else ondraw({ ...to, lane });
 		} else if (drag.index < 0) ondraw({ ...to, lane });
 		else if (!moved) {
-			if (drag.mode === 'moment') line?.goTo(drag.at);
+			if (drag.mode === 'moment') at.goTo(drag.at);
 		}
 		// The row held may be another's by now, or no one's, in a table that came meanwhile.
 		else if (table === marks || sameRow(table, marks, drag.index)) onchange(drag.index, to);

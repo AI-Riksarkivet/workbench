@@ -59,8 +59,9 @@ second. So a mark is on the sample or the frame it was put on, whatever the zoom
 
 `Timeline` takes:
 
-- `src`, the recording's address, with its `base`; or `playback`, for media of your own (below). The address is asked for as
-  it stands, with no header of yours, by an `<audio>` element. A server that answers byte ranges lets a long one be sought.
+- `src`, the recording's address, with its `base`; or `playback`, for media of your own (below): one or the other, for as
+  long as the time line stands. The address is asked for as it stands, with no header of yours, by an `<audio>` element. A
+  server that answers byte ranges lets a long one be sought.
 - `marks`: an Arrow table, a row a mark:
 
   | Column       | Holds                                                                            |
@@ -72,9 +73,10 @@ second. So a mark is on the sample or the frame it was put on, whatever the zoom
 
   `colours` gives each label its colour, any CSS colour; the empty name's is that of a label without one.
 
-- `selected`, the row of the mark selected, which is yours to say. `onpick(row)` tells you which was pressed, or reached by
-  its key, or null for a press beside them all; the one drawn selected stays the one you say. Without `onpick` none is
-  selected by a press.
+- `selected`, the row of the mark selected, which is yours to say. `onpick(row)` tells you which was pressed, or reached
+  by its key, or null for a press on a lane beside them all; a press on the waveform, the spectrogram or the ruler moves
+  the playhead and tells nothing here. The one drawn selected stays the one you say. Without `onpick` none is selected by
+  a press.
 - `onpoint(row)`: the mark under the pointer, or null. A `said` snippet, handed that mark, is shown in a card under the time
   line.
 - `ontime(unit)`: where the playhead is, as it plays and wherever the reader puts it.
@@ -82,7 +84,8 @@ second. So a mark is on the sample or the frame it was put on, whatever the zoom
   the reader's own. `new SpectrogramChoice('my-key')` keeps it in their browser under that key.
 - `noun`, what the media is called in the names of its controls ("recording"), and `label`, the time line's own name.
 
-Bound with `bind:this`, it takes `seek(unit)`, which `ontime` does not tell you of again, `play()`, `pause()`,
+Bound with `bind:this`, it takes `seek(unit)`, whose arrival `ontime` does not tell you of (unless it plays, or a film
+shows a frame on the way there, which you are told of, and then of the one it stops on), `play()`, `pause()`,
 `zoomBy(factor)` and `showWhole()`.
 
 A row is one of the table you hand over, so the marks on the time line are hidden from the keyboard but for N and P: a list
@@ -93,7 +96,7 @@ the one before is dropped, and its marks, its waveform and its length go at once
 
 **Who says what failed.** The time line, in plain words and with a Try again: the recording, the waveform, the spectrogram
 and marks that it fetches through a function of yours. Of those it says the words of the error you throw. What you fetch
-yourself and hand over as a table is yours to say.
+yourself is yours to say, but for a table that lacks the columns it is read by, which the time line says.
 
 **The keys**, while the focus is anywhere in it: `TIMELINE_KEYS` (Space plays, the arrows move the playhead, N and P go to the
 next mark and the one before, M mutes) and `STRIP_KEYS` (+, − and 0 zoom). Both are tables, from `@workbench/timeline/keys`,
@@ -159,12 +162,14 @@ none of it.
   them yet, and one drawn on the waveform is on the first of them.
 - The marks stay yours. One drawn, changed or to be removed is told, and drawn from the next `marks` you hand over: a change
   you do not keep is not drawn. Undo, saving, and what a class allows are your app's.
-- `selected` is yours as well. A press asks for another through `onselect`, and only the mark you then say is selected is
-  taken by the pointer: by an edge, which snaps to the playhead and to other marks' edges (`snapping={false}` stops that),
-  or by its body.
-- A `row` is one of the `marks` you hand over at the time you are told. You may hand over others at any time: during a drag
-  they are drawn once the mark is let go, and where the row dragged is another mark in them by then, or none, the drag
-  changes nothing. A row is the same mark where every column of it says the same.
+- `selected` is yours as well. A press asks for another through `onselect`, by the same rule as `onpick`, so the playhead
+  is put elsewhere by a press on the waveform and the mark selected is still there for `[` and `]`. Only the mark you then
+  say is selected is taken by the pointer: by an edge, which snaps to the playhead and to other marks' edges
+  (`snapping={false}` stops that), or by its body.
+- A `row` is one of the `marks` you hand over at the time you are told. You may hand over others at any time: during a
+  drag they are drawn once the mark is let go, and where the row dragged is another mark in them by then, or none, the
+  drag changes nothing. A row is the same mark where every column of it says the same. Another recording lets go of what
+  is being drawn or moved.
 - The keys (`EDIT_KEYS`): `[` and `]` start and end the selected mark at the playhead, or a new one where none is selected;
   Escape lets go of what is being drawn or moved, then of the selection; Delete removes, with `onremove`.
 
@@ -203,7 +208,12 @@ parent with a height, an address that answers byte ranges, and WebM or MP4.
 ```
 
 A film the browser cannot decode is shown by an element instead, and the picture says that its frames are approximate, and
-why. An address that stops serving is what `link` is for: `serving()` answers the one that serves now, `renew()` a fresh one.
+why. Another `src` is another film, which waits on its first frame until it is played.
+
+An address that stops serving is what `link` is for: `serving()` answers the one that serves now, `renew()` a fresh one.
+With a `link` another `src` is a fresh address of the same film. For another film then, make the `Playback` and what shows
+it anew: put them in a component of their own, in a `{#key}` on the film.
+
 `onready(stage)` hands you the image stage to draw over (`@workbench/image`'s README); then call
 `playback.transport?.shapesLoaded(stage)` once what you draw is there.
 

@@ -8,6 +8,7 @@
  */
 import { frameIn } from '@ui-kit/core/element-size';
 import { untrack } from 'svelte';
+import { clampTo } from '../clock.ts';
 import { nearestUnit, unitAt, type TimeBase } from '../time-base.ts';
 import { ElementTransport } from './element-transport.svelte.ts';
 import type { TransportHost, VideoTransport } from './transport.ts';
@@ -32,6 +33,8 @@ export class Playback implements TransportHost {
 	/** How long the recording is, in seconds, which may be longer than its element states (`mediaLength`): the time line's
 	 *  to say. Seeks and steps stay within it. */
 	length = $state(0);
+	/** How many recordings it has begun: what is held of one is let go of when this changes. */
+	recording = $state(0);
 	/** Whether its element could not play its source; `retry` asks for it again. */
 	failed = $state(false);
 	/** Told where the playhead is put by a jump or a step, or by a stop (`stopped`): the time line's to show. */
@@ -52,8 +55,10 @@ export class Playback implements TransportHost {
 		});
 	}
 
-	/** The unit of the base the playhead is on. */
+	/** The unit of the base the playhead is on: the app's own, where it keeps it (`cursor`). */
 	get unit(): number {
+		const kept = this.#given.cursor?.();
+		if (kept !== undefined) return kept;
 		if (this.framed) return this.#frame;
 		const base = this.base();
 		return this.media instanceof HTMLVideoElement
@@ -69,7 +74,7 @@ export class Playback implements TransportHost {
 		return this.#given.base();
 	}
 	cursor(): number {
-		return this.#given.cursor?.() ?? this.unit;
+		return this.unit;
 	}
 	setCursor(unit: number): void {
 		if (this.#given.setCursor) this.#given.setCursor(unit);
@@ -77,7 +82,7 @@ export class Playback implements TransportHost {
 	}
 	clamp(seconds: number): number {
 		if (this.#given.clamp) return this.#given.clamp(seconds);
-		return Math.max(0, this.length > 0 ? Math.min(seconds, this.length) : seconds);
+		return clampTo(seconds, this.length);
 	}
 	declared(): boolean {
 		return this.#given.declared?.() ?? true;
@@ -89,8 +94,10 @@ export class Playback implements TransportHost {
 		this.onplaced?.(seconds, stopped);
 	}
 
-	/** Another recording: nothing the last one said of itself stands. */
+	/** Another recording: nothing the last one said of itself stands, and it does not play on by itself. */
 	begin(): void {
+		this.recording += 1;
+		this.paused = true;
 		this.stated = 0;
 		this.currentTime = 0;
 		this.#frame = 0;
@@ -138,7 +145,11 @@ export class Playback implements TransportHost {
 		on('play timeupdate seeked emptied', time);
 		on('durationchange', this.tellLength);
 		on('seeking', () => transport.seeking());
-		on('loadstart', () => this.begin());
+		on('loadstart', () => {
+			this.begin();
+			// The app may have asked for it to play already.
+			state();
+		});
 		on('error', () => (this.failed = true));
 		if (el.duration > 0) this.stated = el.duration;
 		this.failed = el.error !== null;

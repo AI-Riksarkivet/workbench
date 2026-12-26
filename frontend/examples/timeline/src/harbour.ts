@@ -1,5 +1,6 @@
 /** The marks of the three pages, all made up, and how they are handed to the time line: an Arrow table, a row a mark. */
-// An app of its own decodes its few small files itself; the page's store is for many large answers.
+// These pages stand for an app that has nothing of the workbench but the time line, which asks for an Arrow table and not
+// for the page's store: they decode their files as such an app does.
 // oxlint-disable-next-line no-restricted-imports
 import { Int64, Table, tableFromIPC, Utf8, vectorFromArray } from 'apache-arrow';
 
@@ -52,6 +53,11 @@ export const CROSSING: readonly Mark[] = [
 	mark('Cue', 'The mast is in', 11, null),
 	mark('Gull', 'Two calls', 65, 98),
 	mark('Bell', 'Bell again', 110, 145),
+];
+
+export const RETURN: readonly Mark[] = [
+	mark('Horn', 'The ferry gives way', 10, 55),
+	mark('Gull', 'One call', 80, 95),
 ];
 
 /** The marks as the columns the time line reads, a lane for each kind. */

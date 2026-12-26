@@ -4,6 +4,7 @@
  * holder says what is pressed, draws what is held and keeps what is let go. Times are seconds, as the strip's own pointer
  * is; whole units are made of them when a drag ends.
  */
+import { clampTo } from '../clock.ts';
 import { snapTargets, snapTo, type Region } from '../strip/regions.ts';
 
 export type Drag =
@@ -24,9 +25,6 @@ export interface DragField {
 	unit: number;
 }
 
-const within = (t: number, { duration }: DragField): number =>
-	Math.max(0, duration > 0 ? Math.min(t, duration) : t);
-
 const snapped = (t: number, moving: number | null, field: DragField): number =>
 	field.tolerance > 0
 		? snapTo(t, snapTargets(field.regions, moving, field.playhead), field.tolerance)
@@ -34,7 +32,7 @@ const snapped = (t: number, moving: number | null, field: DragField): number =>
 
 /** A new stretch begun at `t`. */
 export function begun(t: number, field: DragField): Drag {
-	const from = snapped(within(t, field), null, field);
+	const from = snapped(clampTo(t, field.duration), null, field);
 	return { mode: 'create', from, start: from, end: from };
 }
 
@@ -47,14 +45,14 @@ export const taken = (
 ): Drag => ({
 	mode: edge ?? 'move',
 	index: region.index,
-	offset: within(t, field) - region.start,
+	offset: clampTo(t, field.duration) - region.start,
 	start: region.start,
 	end: region.end,
 });
 
 /** `drag` with the pointer at `moment`. */
 export function dragged(drag: Drag, moment: number, field: DragField): Drag {
-	const t = within(moment, field);
+	const t = clampTo(moment, field.duration);
 	switch (drag.mode) {
 		case 'create': {
 			const at = snapped(t, null, field);
@@ -72,7 +70,7 @@ export function dragged(drag: Drag, moment: number, field: DragField): Drag {
 			};
 		case 'move': {
 			const length = drag.end - drag.start;
-			let start = within(t - drag.offset, field);
+			let start = clampTo(t - drag.offset, field.duration);
 			const at = snapped(start, drag.index, field);
 			const end = snapped(start + length, drag.index, field);
 			if (at !== start) start = at;

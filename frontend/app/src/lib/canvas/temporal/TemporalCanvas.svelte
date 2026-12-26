@@ -88,6 +88,7 @@
 	} from '@workbench/timeline/strip';
 	import {
 		clockDecimals,
+		clampTo,
 		formatClockRange,
 		formatClockTo,
 		mediaLength,
@@ -162,7 +163,7 @@
 		base: () => controller.clockBase,
 		cursor: () => controller.timeCursor,
 		setCursor: (unit) => controller.setTimeCursor(unit),
-		clamp: (seconds) => clampT(seconds),
+		clamp: (seconds): number => clampTo(seconds, duration),
 		declared: () => controller.timeBase !== null,
 		stayPaused: () => renewSource.stayPaused(),
 	});
@@ -606,11 +607,10 @@
 		duration,
 		unit: unitSeconds,
 	});
-	const clampT = (t: number): number => Math.max(0, duration > 0 ? Math.min(t, duration) : t);
 
 	function onpointer(kindOf: 'down' | 'move' | 'up', hit: StripHit, e: PointerEvent): boolean {
 		if (kindOf === 'down') {
-			const t = clampT(hit.t);
+			const t = clampTo(hit.t, duration);
 			if (hit.area === 'row' && hit.marker) {
 				const index = Number(controller.rows.find((r) => r.id === hit.marker?.key)?.index);
 				if (Number.isFinite(index)) {
@@ -661,7 +661,7 @@
 
 	// ── playback ──
 	function seek(t: number): void {
-		transport?.seek(clampT(t));
+		transport?.seek(clampTo(t, duration));
 	}
 
 	/** `seconds` on from where the playhead is, or is on its way to, or back. */

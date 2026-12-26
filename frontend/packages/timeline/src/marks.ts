@@ -21,8 +21,9 @@ export interface Mark {
 	lane: string;
 }
 
-/** The marks of `rows`: a row with no start is none. */
-export function marksOf(rows: Rows): Mark[] {
+/** The marks of `rows`: a row with no start is none, and a table with no column of them is not one of marks. */
+export function marksOf(rows: Rows): Mark[] | null {
+	if (!rows.has('time_start')) return null;
 	const [starts, ends] = [rows.numbers('time_start'), rows.numbers('time_end')];
 	const [labels, lanes] = [rows.texts('label'), rows.texts('lane')];
 	const out: Mark[] = [];

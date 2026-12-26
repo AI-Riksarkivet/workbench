@@ -17,9 +17,25 @@ export function refused(error: unknown): Answer<never> {
 
 /** What `made` makes of a table; `lacking` says of one it makes nothing of. */
 const read = <T>(table: Table, made: (rows: Rows) => T | null, lacking: string): Answer<T> => {
-	const data = made(new Rows(table));
-	return data === null ? { ok: false, status: 502, detail: lacking } : { ok: true, data };
+	try {
+		const data = made(new Rows(table));
+		return data === null ? { ok: false, status: 502, detail: lacking } : { ok: true, data };
+	} catch (error) {
+		return refused(error);
+	}
 };
+
+/** What the app's function answers, or why it did not. It is called at once, so that what it reads is followed. */
+export const answered = <T>(
+	from: (signal: AbortSignal) => Promise<Table>,
+	signal: AbortSignal,
+	made: (rows: Rows) => T | null,
+	lacking: string,
+): Promise<Answer<T>> =>
+	new Promise<Table>((resolve) => resolve(from(signal))).then(
+		(table) => read(table, made, lacking),
+		refused,
+	);
 
 /**
  * What the app's `source` answers, read again when that changes, when another recording is asked for (`source` reads which)
@@ -43,13 +59,9 @@ export function reading<T>(
 			return;
 		}
 		const ask = new AbortController();
-		const settle = (answer: () => Answer<T>): void => {
-			if (!ask.signal.aborted) current = answer();
-		};
-		from(ask.signal).then(
-			(table) => settle(() => read(table, made, lacking)),
-			(error: unknown) => settle(() => refused(error)),
-		);
+		void answered(from, ask.signal, made, lacking).then((answer) => {
+			if (!ask.signal.aborted) current = answer;
+		});
 		return () => ask.abort();
 	});
 	return {

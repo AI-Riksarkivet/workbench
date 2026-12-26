@@ -22,6 +22,10 @@ const lengthOf = (seconds: number | undefined): number =>
 export const mediaLength = (element: number, waveform: { duration: number } | null): number =>
 	Math.max(lengthOf(element), lengthOf(waveform?.duration));
 
+/** `seconds` within a recording `length` long, as far as its length is known (0 while it is not). */
+export const clampTo = (seconds: number, length: number): number =>
+	Math.max(0, length > 0 ? Math.min(seconds, length) : seconds);
+
 /** Seconds as a clock reads: `m:ss`, or `h:mm:ss` from an hour on. */
 export function formatClock(seconds: number): string {
 	const total = Math.max(0, Math.round(Number.isFinite(seconds) ? seconds : 0));

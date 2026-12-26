@@ -62,8 +62,18 @@ test('a recording is played, scrolled, zoomed until a sample is seen, and its ma
 	await page.mouse.click(horn.x, horn.y);
 	await expect(markOf(page, 'The ferry leaves')).toHaveAttribute('aria-pressed', 'true');
 	await expect(now).toHaveText(/^(8\.99|9\.0\d) s: The ferry leaves$/);
-	await page.mouse.move(horn.x, 900);
+	// Another recording under a still pointer: its mark of the same row is not pointed at.
+	const stroke = await placeOf(page, 3, 'Bell');
+	await page.mouse.move(stroke.x, stroke.y);
+	await expect(page.getByTestId('mark-card')).toContainText('Bell, second stroke');
+	const byKey = (name: string) =>
+		page.getByRole('button', { name }).evaluate((el: HTMLElement) => el.click());
+	await byKey('Evening');
+	await expect(line.getByTestId('mark-name')).toHaveText(['Horn', 'Gull', 'Bell']);
 	await expect(page.getByTestId('mark-card')).toHaveCount(0);
+	await byKey('Morning');
+	await expect(line.getByTestId('mark-name')).toHaveCount(5);
+	await ready(page);
 
 	// The page's own list sends the playhead to a mark's first sample.
 	await markOf(page, 'A long call').click();
@@ -102,11 +112,23 @@ test('an answer that comes after another recording was asked for is not that one
 	consoleGuard.allowRefusal(503, /evening-waveform/, 'the test refuses the evening’s waveform');
 	consoleGuard.allowRefusal('ERR_FAILED', /evening\.flac/, 'the test cuts the evening’s sound off');
 	const [morning, evening] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
-	// Its own fetch tells nobody it was given up, as an app's may not.
+	// Its own fetch tells nobody it was given up, as an app's may not; the page says when the morning's body has been read
+	// and all that follows from it done.
 	await page.addInitScript(() => {
 		window.fetch = new Proxy(window.fetch, {
-			apply: (real, self, [input, init]: Parameters<typeof fetch>) =>
-				Reflect.apply(real, self, [input, { ...init, signal: null }]),
+			apply: async (real, self, [input, init]: Parameters<typeof fetch>) => {
+				const answer: Response = await Reflect.apply(real, self, [
+					input,
+					{ ...init, signal: null },
+				]);
+				if (!answer.url.endsWith('morning-waveform.arrow')) return answer;
+				const body = await answer.arrayBuffer();
+				answer.arrayBuffer = () => {
+					setTimeout(() => (document.documentElement.dataset['late'] = 'read'));
+					return Promise.resolve(body);
+				};
+				return answer;
+			},
 		});
 	});
 	await page.route('**/morning-waveform.arrow', async (route) => {
@@ -128,14 +150,8 @@ test('an answer that comes after another recording was asked for is not that one
 	const alert = line.getByRole('alert');
 	await expect(alert).toContainText('The recording could not be played.');
 	await expect(line.getByTestId('mark-name')).toHaveCount(0);
-	const late = page.waitForEvent('requestfinished', (r) =>
-		r.url().endsWith('morning-waveform.arrow'),
-	);
 	morning.resolve();
-	await late;
-	await page.evaluate(
-		() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-	);
+	await expect(page.locator('html')).toHaveAttribute('data-late', 'read');
 	await expect(line).toContainText('Reading the waveform…');
 	await expect(line.getByTestId('mark-name')).toHaveCount(0);
 
@@ -194,12 +210,31 @@ test('a mark is drawn, taken by its edge and by its body, given up with Escape, 
 	await stripOf(page).press('Delete');
 	await expect(markOf(page, 'Bell 3')).toHaveCount(0);
 
-	// A press with no drag draws nothing: it moves the playhead.
+	// A press that wavers by less than 4 pixels draws nothing. On the waveform it moves the playhead and the mark selected
+	// stays so; on a lane beside every mark none is.
+	const list = page.getByRole('list', { name: 'Marks' }).getByRole('button');
+	const rows = await list.count();
+	const bell = markOf(page, 'Bell, first stroke');
+	await bell.click();
 	await page.getByRole('button', { name: 'Mark a gull' }).click();
-	const rows = await page.getByRole('list', { name: 'Marks' }).getByRole('button').count();
 	const spot = await at(13);
-	await page.mouse.click(spot.x, spot.y);
-	await expect(page.getByRole('list', { name: 'Marks' }).getByRole('button')).toHaveCount(rows);
+	await drag(page, spot, { x: spot.x + 3, y: spot.y });
+	await expect(line.getByTestId('clock')).toHaveText(/^0:13/);
+	await expect(list).toHaveCount(rows);
+	await expect(bell).toHaveAttribute('aria-pressed', 'true');
+	await page.getByRole('button', { name: 'Mark a gull' }).click();
+	const beside = await at(12, 'Gull');
+	await page.mouse.click(beside.x, beside.y);
+	await expect(bell).toHaveAttribute('aria-pressed', 'false');
+
+	// A selection the page declines takes no mark: it stays where it is under the drag, and after.
+	await page.getByRole('button', { name: 'Lock the marks' }).click();
+	const call = line.getByTestId('mark-name').filter({ hasText: 'Gull' });
+	const stood = await call.boundingBox();
+	await drag(page, await at(6.8, 'Gull'), await at(3, 'Gull'), async () =>
+		expect(await call.boundingBox()).toEqual(stood),
+	);
+	expect(await timesOf(page, 'A long call')).toEqual([6.5, 7.2]);
 });
 
 test('a film is shown frame by frame with its time line: a step, a mark pressed and a play move both', async ({
@@ -221,4 +256,56 @@ test('a film is shown frame by frame with its time line: a step, a mark pressed 
 	await expect(now).toHaveText(/^Frame (1[5-9]|[2-9]\d)/);
 	await stripOf(page).press('Space');
 	await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+});
+
+test('another film stands still until it is played, and nothing begun on the one before is drawn on it', async ({
+	page,
+}) => {
+	await page.goto(`${EXAMPLE}/film.html`);
+	const picture = page.getByTestId('video-frame');
+	const line = page.getByTestId('timeline');
+	const names = line.getByTestId('mark-name');
+	const now = page.getByTestId('now');
+	const shown = async (marks: string[]) => {
+		await expect(names).toHaveText(marks);
+		await expect(picture).toHaveAttribute('data-path', 'decoded');
+		await ready(page);
+	};
+	const out = ['Bell', 'Bell', 'Gull'];
+	const back = ['Horn', 'Gull'];
+	/** Pressed without the pointer, which may be holding something. */
+	const turnTo = (name: string) =>
+		page.getByRole('button', { name }).evaluate((el: HTMLElement) => el.click());
+	await shown(out);
+
+	// The page's own button moves it a frame on from where the page itself sent it, which it is told of.
+	await page.getByRole('button', { name: 'First mark' }).click();
+	await expect(line.getByTestId('clock')).toHaveText(/^0:00\.80/);
+	await page.getByRole('button', { name: 'Next frame' }).click();
+	await expect(now).toHaveText('Frame 21');
+
+	// A stretch held, and one begun with a key, when the other film comes.
+	const [from, to] = [await placeOf(page, 1), await placeOf(page, 3)];
+	await drag(page, from, to, async () => {
+		await turnTo('The way back');
+		await shown(back);
+	});
+	await stripOf(page).press('[');
+	const begun = page.getByRole('status').filter({ hasText: 'A mark starts at' });
+	await expect(begun).toBeVisible();
+	await turnTo('The way out');
+	await shown(out);
+	await expect(begun).toHaveCount(0);
+	await stripOf(page).press('Shift+ArrowRight');
+	await expect(now).toHaveText('Frame 25');
+	await stripOf(page).press(']');
+	await expect(names).toHaveText(out);
+
+	// Playing, and then the other: it waits on its first frame for the reader.
+	await stripOf(page).press('Space');
+	await expect(now).toHaveText(/^Frame ([3-9]\d)/);
+	await turnTo('The way back');
+	await shown(back);
+	await expect(line.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+	await expect(now).toHaveText('Frame 0');
 });

@@ -17,6 +17,8 @@
 		/** The mark under a place, by its row, and the lane a place is on. */
 		markAt: (hit: StripHit) => number | null;
 		laneOf: (hit: StripHit) => string | null;
+		/** Puts the playhead at so many seconds, as a press that is no mark's does. */
+		goTo: (seconds: number) => void;
 	}
 
 	/** What a press and a key do beside reading: `EditableTimeline`'s (`./edit`), which draws and changes marks. */
@@ -65,6 +67,7 @@
 	import TimeStrip from './strip/TimeStrip.svelte';
 	import { wholeView } from './strip/view.ts';
 	import { MICROSECONDS, nearestUnit, unitAt } from './time-base.ts';
+	import { Telling } from './telling.ts';
 	import { TIMELINE_KEYS } from './timeline-keys.ts';
 	import { ElementTransport } from './transport/element-transport.svelte.ts';
 	import MediaTransport from './transport/MediaTransport.svelte';
@@ -95,7 +98,8 @@
 		src?: string;
 		/** What the marks' times, and the time told, are whole numbers of; `playback` says its own. */
 		base?: TimeBase;
-		/** What plays the media, where the app has its element or its film's picture elsewhere on the page. */
+		/** What plays the media, where the app has its element or its film's picture elsewhere on the page. This or `src`, for
+		 *  as long as the time line stands. */
 		playback?: Playback;
 		/** The waveform's levels (the README says the columns), or what fetches them; without one there is no lane. */
 		waveform?: Source | null;
@@ -110,7 +114,7 @@
 		colours?: ReadonlyMap<string, string>;
 		/** The row of the mark selected: the app's to say. */
 		selected?: number | null;
-		/** A mark was pressed or reached by its key, or null for a press beside them all; without this none can be. */
+		/** A mark was pressed or reached by its key, or null for a press on a lane beside them all; without this none can be. */
 		onpick?: (row: number | null) => void;
 		/** The row of the mark pointed at, null once there is none. */
 		onpoint?: (row: number | null) => void;
@@ -128,13 +132,15 @@
 		class?: string;
 	} = $props();
 
-	const own = new Playback({ base: () => base });
-	own.transport = new ElementTransport(own, 'audio');
-	const playing = $derived(playback ?? own);
+	/** What plays the media when the time line is made: the app's, or one of its own for `src`. */
+	const standing = untrack(() => playback) ?? new Playback({ base: () => base });
+	const owned = standing !== untrack(() => playback);
+	if (owned) standing.transport = new ElementTransport(standing, 'audio');
+	const playing = $derived(playback ?? standing);
 	const units = $derived(playing.base());
 	$effect(() => {
 		void src;
-		untrack(() => own.begin());
+		if (owned) untrack(() => standing.begin());
 	});
 
 	// ── what the app gives ──
@@ -151,7 +157,11 @@
 		planOf,
 		'it is no spectrogram this time line can draw',
 	);
-	const markRead = reading(() => (void src, marks), marksOf, 'they are no marks');
+	const markRead = reading(
+		() => (void src, marks),
+		marksOf,
+		'their table has no column time_start',
+	);
 	const good = <T>(answer: Answer<T> | undefined): T | null => (answer?.ok ? answer.data : null);
 	const wave = $derived(good(waveRead.current));
 	const plan = $derived(good(planRead.current));
@@ -231,7 +241,12 @@
 		}),
 	);
 	const labels = $derived(new Map(drawn.map((mark) => [mark.row, mark.label])));
-	let hover = $state.raw<{ row: number; x: number } | null>(null);
+	/** The row under the pointer, of these marks on this recording: another's of that number is not pointed at. */
+	let hover = $derived.by<{ row: number; x: number } | null>(() => {
+		void markRead.current;
+		void playing.recording;
+		return null;
+	});
 	const pointed = $derived(
 		hover === null ? null : (drawn.find(({ row }) => row === hover?.row) ?? null),
 	);
@@ -245,29 +260,20 @@
 	});
 
 	// ── the time ──
-	/** Where the app itself sent the playhead, until it has been there: it is not told of that. */
-	let sent: number | null = null;
-	let toldTime = 0;
+	const telling = new Telling();
 	$effect(() => {
-		const { unit } = playing;
-		if (sent !== null && Math.abs(unit - sent) <= 1) {
-			toldTime = unit;
-			return;
-		}
-		if (unit === toldTime) return;
-		toldTime = unit;
-		if (sent !== null && !playing.paused) sent = null;
-		untrack(() => ontime?.(unit));
+		const { unit, paused } = playing;
+		if (telling.at(unit, paused)) untrack(() => ontime?.(unit));
 	});
 
 	/** The reader puts the playhead at `seconds`: the app is told. */
-	export function goTo(seconds: number): void {
-		sent = null;
+	function goTo(seconds: number): void {
+		telling.moved();
 		playing.transport?.seek(playing.clamp(seconds));
 	}
 	/** Puts the playhead on `unit` of the base. */
 	export function seek(unit: number): void {
-		sent = unit;
+		telling.send(unit);
 		playing.transport?.seekUnit(unit);
 	}
 	export function play(): void {
@@ -294,9 +300,10 @@
 		secondsIn: (px) => strip?.secondsIn(px) ?? 0,
 		markAt: lanes.markAt,
 		laneOf: (hit) => (hit.area === 'row' ? lanes.laneOf(hit.row) : null),
+		goTo,
 	});
 	function onpointer(kind: 'down' | 'move' | 'up', hit: StripHit, event: PointerEvent): boolean {
-		if (kind === 'down') sent = null;
+		if (kind === 'down') telling.moved();
 		if (hand?.onpointer(kind, hit, event, now())) return true;
 		if (kind !== 'down') return false;
 		const row = lanes.markAt(hit);
@@ -315,7 +322,7 @@
 		if (duration === 0) return;
 		const back = e.key === 'ArrowLeft' ? -1 : 1;
 		const by = (seconds: number): void => {
-			sent = null;
+			telling.moved();
 			playing.transport?.skip(seconds);
 		};
 		if (pressed(e, STRIP_KEYS.zoomIn)) zoomBy(1.5);
@@ -328,7 +335,7 @@
 		else if (pressed(e, TIMELINE_KEYS.second)) by(back);
 		else if (pressed(e, TIMELINE_KEYS.step)) {
 			if (video) {
-				sent = null;
+				telling.moved();
 				playing.transport?.step(back);
 			} else by(back / 10);
 		} else if (pressed(e, TIMELINE_KEYS.next) || pressed(e, TIMELINE_KEYS.previous)) {
@@ -340,7 +347,7 @@
 			);
 			if (next === null) return;
 			onpick?.(next.row);
-			sent = null;
+			telling.moved();
 			playing.transport?.seekUnit(next.start);
 		} else return;
 		e.preventDefault();
@@ -356,8 +363,8 @@
 	data-testid="timeline"
 	{onkeydown}
 >
-	{#if !playback && src !== undefined}
-		<Sound playback={own} {src} />
+	{#if owned && src !== undefined}
+		<Sound playback={standing} {src} />
 	{/if}
 	<div class="relative">
 		<TimeStrip
@@ -438,7 +445,7 @@
 		fps={video ? units.den / units.num : null}
 		onseek={goTo}
 		onskip={(seconds) => {
-			sent = null;
+			telling.moved();
 			playing.transport?.skip(seconds);
 		}}
 	>

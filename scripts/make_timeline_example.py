@@ -1,4 +1,4 @@
-"""Make the recordings and the film of the timeline package's example, with what a time line draws under them.
+"""Make the recordings and the films of the timeline package's example, with what a time line draws under them.
 
     uv run python -m scripts.make_timeline_example
 
@@ -30,6 +30,8 @@ SECONDS = 14
 #: What sounds when, in seconds: the example's marks (`src/harbour.ts`) are these, in samples.
 MORNING = [("bell", 1.0, 1.4), ("bell", 2.5, 1.4), ("gull", 4.6, 0.5), ("gull", 5.4, 0.5), ("gull", 6.5, 0.7), ("horn", 8.5, 2.5)]
 EVENING = [("horn", 0.8, 2.0), ("gull", 4.0, 0.6), ("bell", 6.0, 1.4), ("bell", 7.5, 1.4), ("bell", 9.0, 1.4), ("horn", 11.0, 2.0)]
+CROSSING = [("bell", 0.8, 1.4), ("gull", 2.6, 0.5), ("gull", 3.4, 0.5), ("bell", 4.4, 1.4)]
+RETURN = [("horn", 0.4, 1.8), ("gull", 3.2, 0.6)]
 
 
 def _voice(name: str, seconds: float) -> np.ndarray:
@@ -70,11 +72,11 @@ def _flac(samples: np.ndarray) -> bytes:
     return held.getvalue()
 
 
-def _film() -> bytes:
-    """Six seconds of a boat crossing the harbour, 25 frames a second, with the morning's bell and gulls."""
+def _film(played: list[tuple[str, float, float]], seed: int, *, back: bool) -> bytes:
+    """Six seconds of a boat crossing the harbour, or on its way `back`, 25 frames a second."""
     held = io.BytesIO()
     width, height, fps = 640, 360, 25
-    samples = _sound([("bell", 0.8, 1.4), ("gull", 2.6, 0.5), ("gull", 3.4, 0.5), ("bell", 4.4, 1.4)], 2)[: 6 * RATE]
+    samples = _sound(played, seed)[: 6 * RATE]
     y, x = np.mgrid[0:height, 0:width]
     with av.open(held, "w", format="webm") as container:
         picture = container.add_stream("libvpx-vp9", rate=fps, options={"crf": "34", "b:v": "0"})
@@ -89,7 +91,7 @@ def _film() -> bytes:
             left = -90 + n * 5
             image[(y > 178) & (y < 214) & (x > left + (y - 178) // 2) & (x < left + 120 - (y - 178) // 2)] = (176, 48, 52)
             image[(y > 96) & (y <= 178) & (x > left + 56) & (x < left + 56 + (y - 96) * 0.7)] = (246, 244, 236)
-            frame = av.VideoFrame.from_ndarray(image, format="rgb24")
+            frame = av.VideoFrame.from_ndarray(np.ascontiguousarray(image[:, ::-1]) if back else image, format="rgb24")
             frame.pts, frame.time_base = n, Fraction(1, fps)
             container.mux(picture.encode(frame))
         container.mux(picture.encode(None))
@@ -122,9 +124,9 @@ def main() -> None:
             columns = -(-row["columns"] // 2**level)
             for tile in range(-(-columns // TILE_COLUMNS)):
                 _write(f"{name}-spectrogram-{level}-{tile}.arrow", coarse_tile(kept, level, tile))
-    film = _film()
-    (PUBLIC / "crossing.webm").write_bytes(film)
-    _write("crossing-waveform.arrow", peaks_table(peaks_of(io.BytesIO(film))))
+    for name, film in {"crossing": _film(CROSSING, 2, back=False), "return": _film(RETURN, 3, back=True)}.items():
+        (PUBLIC / f"{name}.webm").write_bytes(film)
+        _write(f"{name}-waveform.arrow", peaks_table(peaks_of(io.BytesIO(film))))
 
 
 if __name__ == "__main__":

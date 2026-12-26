@@ -7,7 +7,7 @@
 	 */
 	import { ImageStage, type ImageStageContext, type ImageStageFailure } from '@workbench/image';
 	import { Spinner } from '@ui-kit/core/spinner';
-	import { onMount, untrack, type ComponentProps, type Snippet } from 'svelte';
+	import { untrack, type ComponentProps, type Snippet } from 'svelte';
 	import { ElementTransport } from '../transport/element-transport.svelte.ts';
 	import type { Playback } from '../transport/playback.svelte.ts';
 	import Sound from '../transport/Sound.svelte';
@@ -80,7 +80,6 @@
 	);
 	const transport = $derived(way.path === 'opening' ? null : way.transport);
 
-	let gone = false;
 	function play(next: Way): void {
 		way = next;
 		path = next.path;
@@ -94,7 +93,7 @@
 		});
 
 	/** Another address without a `link` is another film; with one, the same film's fresh address, which the decoder asks
-	 *  `link` for itself. */
+	 *  `link` for itself: another film is then another of this component, on another `Playback`. */
 	const film = $derived(link ? null : src);
 	$effect(() => {
 		const address = film;
@@ -129,12 +128,8 @@
 		return () => {
 			left = true;
 			made?.close();
-			if (!gone) untrack(() => play({ path: 'opening' }));
+			untrack(() => play({ path: 'opening' }));
 		};
-	});
-	onMount(() => () => {
-		gone = true;
-		playback.transport = null;
 	});
 
 	function onstage(ready: ImageStageContext): () => void {
