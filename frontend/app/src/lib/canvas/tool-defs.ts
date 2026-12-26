@@ -16,7 +16,7 @@ import {
 	Square,
 } from '@lucide/svelte';
 import { COMMITS_SHAPE } from '@workbench/labeling/shape-types';
-import type { Tool } from './engine/index.ts';
+import type { Tool } from '@workbench/image/edit';
 
 export interface ToolDef {
 	tool: Tool;

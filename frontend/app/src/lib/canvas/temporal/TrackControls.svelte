@@ -6,7 +6,8 @@
 	import { Button } from '@ui-kit/core/button';
 	import { cn } from '@ui-kit/core/utils';
 	import type { AnnotatorController } from '../controller.svelte.ts';
-	import { boxAt, type Track } from '#lib/labels/tracks.ts';
+	import { boxAt } from '@workbench/image';
+	import type { Track } from '#lib/labels/tracks.ts';
 
 	let {
 		controller,

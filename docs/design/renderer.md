@@ -130,7 +130,7 @@ a table shaped like the stress item (5,000 rows, 1,525 polygons, 42,441 vertices
 
 Also: a u8 min/max/RMS pyramid over 1,080,000 buckets (3 h at 100 a second) takes 2.5 ms for all levels; one level of
 today's float `halve()` with `pow`/`log10` takes 17 ms. Decoding 748 masks of 48 × 48 from COCO's compressed counts
-(`#lib/gpu/labels/mask-rle.ts`) into RGBA takes 2.6 to 5.4 ms (bun, five runs, 2026-12-10); the atlas as built paints
+(`frontend/packages/image/src/labels/mask-rle.ts`) into RGBA takes 2.6 to 5.4 ms (bun, five runs, 2026-12-10); the atlas as built paints
 them into R8 texels (`mask-paint.ts`), a quarter of those bytes, so this bounds its decode from above.
 
 What this settles: bulk Arrow reads are 15–35× cheaper but the per-vertex read was only a few ms, so **the 139 ms
@@ -206,19 +206,20 @@ packages/gpu/src/core/  (@workbench/gpu, under frontend/)
                                  it out on (`device-pixel-content-box`) and takes its frames from that window
                     frame.ts     the phases every frame is timed in (§6)
                     buffers.ts   growable buffers, dirty-range writes
-#lib/gpu/draw/      quads.ts     SDF quads from a storage buffer: rect, rotated rect, circle, diamond, handle, tick
+packages/image/src/ labels/      the picture's labels (`@workbench/image`)
+                    columns.ts   Arrow table -> typed columns, codes, kind partition
+                    style.ts     the row style table
+                    scene.ts     base batch + delta batch + preview; what an edit touches
+                    shape-index.ts  flatbush picking, lasso, cull
+                    quads.ts     SDF quads from a storage buffer: rect, rotated rect, circle, diamond, handle, tick
                     strokes.ts   polylines and outlines from the shared points buffer
                     fills.ts     indexed triangles over the same points buffer
                     masks.ts     R8 atlas pages, one draw
-                    image.ts     mipmapped or tiled picture, external (video) variant, colour adjustments
-                    draft.ts     the immediate-mode builder tools and editors draw previews with
+                    stage/picture.ts  mipmapped or tiled picture, external (video) variant, colour adjustments
+                    edit/draft.ts  the immediate-mode builder tools and editors draw previews with
 packages/gpu/src/   core/page-light.wgsl  the opacity that gives a pixel the light of what it holds (§2.10)
                     map-camera.svelte.ts  map-pointer.svelte.ts  over-canvas.ts
                                  a flat map's camera and pointer, and what the page lays over it (the atlas, the graph)
-#lib/gpu/labels/    columns.ts   Arrow table -> typed columns, codes, kind partition
-                    style.ts     the row style table
-                    scene.ts     base batch + delta batch + preview; what an edit touches
-                    index.ts     flatbush picking, lasso, cull
 #lib/gpu/time/      timebase.ts  an item's time base: timescale, offset, frame and sample numbers, 64-bit words
                     timeline.ts  the time-axis surface: lanes, merged blocks, markers, playhead
                     waveform.ts  data texture + anchored pyramid + ladder shader
@@ -271,7 +272,7 @@ written; the confidence colouring brings them back with the shader that reads th
 
 *How a shape is drawn* is a person's to set, at two places. In the bar's Display popover stand the parts every shape is
 drawn in, the shape layer's one uniform (`ShapeLook`): an outline at alpha 0.8, a fill at 0.08 and a brush mask at 0.45
-(`#lib/gpu/draw/default-alpha.ts`) until a slider is moved, and 0 for a part switched off, so a step of a slider is one
+(`frontend/packages/image/src/labels/default-alpha.ts`) until a slider is moved, and 0 for a part switched off, so a step of a slider is one
 uniform written and the picture's one pass drawn, with no row read and nothing packed again (`canvas.spec.ts`). Beside
 them stand the kinds of shape left out whole (every polygon), which are their rows' hidden flag. In the side panel's
 Layers stand each class's colour and opacity, or each layer's where the shapes are grouped by another column: its rows'
@@ -400,7 +401,7 @@ into a storage buffer); where this document says "instance" below it means one s
 Upload: the `mask` column is the mask's run lengths, COCO's compressed counts, beside `mask_height` and `mask_width`
 (label format 4, `docs/PUBLISHED-LABELS.md` § Masks), read as it is.
 
-*As built (#67).* `#lib/gpu/labels/masks.ts` holds which masks are on which page; `mask-pages.ts` packs them, next-fit
+*As built (#67).* `frontend/packages/image/src/labels/masks.ts` holds which masks are on which page; `mask-pages.ts` packs them, next-fit
 shelves with no gutter (the fragment reads no nearer a slot's edge than a texel's centre, so linear filtering never
 reaches a neighbour); a mask larger than a page is drawn at the least whole-number scale that fits it, any covered pixel
 marking its texel. The masks within reach of the view that are not on a page are placed at once and their run lengths
@@ -421,7 +422,7 @@ would become a class-id page with a palette texture, as Rerun does; none is buil
 **Links** between two shapes (today `linkPath` drawn into a pixi `Graphics`) are strokes whose last point carries an
 arrowhead: a quad of kind `arrow`, sized in pixels and turned along the last segment. `linkPath` stays the one
 definition of the path. A link is in the delta batch while either endpoint is being dragged. *As built (#84)*: a link
-is one record of its own kind (`#lib/gpu/labels/link-path.ts`), its line and its head drawn by one fragment as the
+is one record of its own kind (`frontend/packages/image/src/labels/link-path.ts`), its line and its head drawn by one fragment as the
 larger of their coverages, so the two never blend twice; the links are a small batch of their own, packed again when
 they change or a row at either end of one does, so a dragged endpoint carries its links.
 
@@ -576,7 +577,7 @@ It writes into the preview batch's quad and point arrays. The calls the tools ma
 few lines and its logic, already pixi-free, is untouched. A polygon preview is triangulated on each move (one polygon:
 microseconds).
 
-*As built (#68).* `#lib/gpu/draw/draft.ts` is the builder: a draft is 40-byte records (a segment of a path, a box, a
+*As built (#68).* `frontend/packages/image/src/edit/draft.ts` is the builder: a draft is 40-byte records (a segment of a path, a box, a
 circle) and earcut's fill indices into their ends, with widths and a handle's size in CSS pixels (so a handle is one
 size on screen at every zoom) unless a record says image units (the brush's strokes). `draft-layer.ts` is one layer of
 the image stage after the shapes, every tool's and editor's draft in one storage buffer each, written from the first
@@ -717,7 +718,7 @@ and memory beside their budgets.
 
 ## 3. Image
 
-Built by R4 (#65): `frontend/app/src/lib/media/image/picture.ts` (the stage), `picture.pipeline.ts` and its four
+Built by R4 (#65): `frontend/packages/image/src/stage/picture.ts` (the stage), `picture.pipeline.ts` and its four
 `picture*.wgsl` files, on the shared device (§2.3).
 
 - **The size check comes first.** The picture's width and height are read from the loaded `<img>` (`naturalWidth`,
@@ -752,7 +753,7 @@ Built by R4 (#65): `frontend/app/src/lib/media/image/picture.ts` (the stage), `p
   texels and its `fwidth` on both axes: how many texels one screen pixel spans, from both screen directions. Rerun
   tests the x derivative alone, which holds only for an unturned picture. A span under 0.5 on both axes (magnified
   past 2×) selects the magnification filter below; otherwise the sampler with mips. No control turns the view; the
-  browser suite's hook (`#lib/media/image/test-hooks.ts`) turns the picture's drawing alone, and the checker test
+  browser suite's hook (`@workbench/image/test-hooks`) turns the picture's drawing alone, and the checker test
   reads it turned a quarter at 0.3, where a span taken per axis reads the footprint as nothing and samples unfiltered.
 - **When magnified past 2×: antialiased nearest** ("sharp bilinear": texel centres snapped, edges feathered over one
   screen pixel), so a labeler sees real pixels with clean edges; under the deterministic-coverage switch (§6.1) the
@@ -813,7 +814,7 @@ fn adjust(c: vec3f) -> vec3f {
   contrast draw as before. **Saturation uses Rec.709's weights** (owner, 2026-12-06), not pixi's equal thirds, so a
   desaturated picture changes slightly. A slider step is one uniform write and the picture's one pass; the labels'
   canvas above is not drawn again (a test counts both).
-- **The stage's layer contract** (`#lib/gpu/stage.ts` `StageLayer`). The stage is one pass on the shared device:
+- **The stage's layer contract** (`frontend/packages/image/src/stage/layer.ts` `StageLayer`). The stage is one pass on the shared device:
   the canvas cleared, the picture (a still's texture or a video frame's), then each layer's `record(pass)` in the order
   added, submitted once. A layer's `ready(gpu)` runs on each device it is given (the first, and the one after a loss)
   and `lost()` when one goes; there is no `present()`, since no layer draws on a canvas of its own. A layer is added
@@ -1540,7 +1541,7 @@ under it, and an 88 MB dependency.
 *As built (#69).* The labels' canvas is gone: the pointer is taken by a plain element over the stage
 (`image-stage-pointer`), and the stage's layers draw in its one pass. A device that fails to start is the host's one
 refused state, said on the stage as the device's own failure beside a Try again (`ImageStage.svelte`; a browser with no WebGPU is still told it is required), where pixi's own init had said "No available
-renderer" with no way back. The annotation layer is `#lib/labels/AnnotationLayer.ts`. The built index's
+renderer" with no way back. The annotation layer is `frontend/packages/image/src/labels/AnnotationLayer.ts`. The built index's
 policy is byte-identical before and after.
 
 What pixi gave, and what replaces it:

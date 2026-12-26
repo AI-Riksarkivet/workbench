@@ -22,12 +22,10 @@
 				"src/lib/**/*.pipeline.ts",
 				"perf/pick-bench.entry.ts"
 			],
-			"ignore": [
-				"scripts/gen-corner-fixture.ts"
-			],
 			"ignoreDependencies": [
 				"@workbench/example-atlas",
-				"@workbench/example-graph"
+				"@workbench/example-graph",
+				"@workbench/example-image"
 			]
 		},
 		"packages/{gpu,atlas,graph,keys}": {
@@ -35,9 +33,18 @@
 				"@ui-kit/core"
 			]
 		},
+		"packages/image": {
+			"ignore": [
+				"scripts/gen-corner-fixture.ts"
+			],
+			"ignoreDependencies": [
+				"@ui-kit/core"
+			]
+		},
 		"examples/*": {
 			"entry": [
 				"src/main.ts",
+				"src/look.ts",
 				"suite/main.ts"
 			],
 			"ignoreDependencies": [

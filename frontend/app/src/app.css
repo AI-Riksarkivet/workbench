@@ -6,6 +6,7 @@
 /* The canvases' parts, the atlas and the graph (`frontend/packages`): the look of what lies over a canvas, and a scan of their sources. */
 @import '@workbench/atlas/styles.css';
 @import '@workbench/graph/styles.css';
+@import '@workbench/image/styles.css';
 @import '@workbench/keys/styles.css';
 
 /* The dock: horizon-layout's structural sheet, then the design system's palette for it, both under `base` so the

@@ -1,3 +1,14 @@
+/** How far out and in a picture may be zoomed: the least and the most CSS pixels one of its own takes. */
+export const PICTURE_ZOOM = { least: 0.05, most: 50 } as const;
+
+/** The zoom `factor` times `zoom`, held within `PICTURE_ZOOM`. One already past an end, as the fit of a picture very large
+ *  or very small is, goes no further that way, and is not brought back by asking for more of it. */
+export function zoomedBy(zoom: number, factor: number): number {
+	const least = Math.min(PICTURE_ZOOM.least, zoom);
+	const most = Math.max(PICTURE_ZOOM.most, zoom);
+	return Math.max(least, Math.min(most, zoom * factor));
+}
+
 /**
  * What the zoom controls drive: a view that can be zoomed and fitted and, where it is of a still, shown at its own size.
  * Each canvas hands its own to the same controls.

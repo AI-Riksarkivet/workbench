@@ -2,7 +2,8 @@
  * A dataset page's keys, as tables its handlers ask and the sheet of shortcuts lists
  * (`#lib/shell/shortcuts.svelte.ts`): the page's own, and the Player's while it has the focus.
  */
-import { STAGE_KEYS, STRIP_KEYS, STRIP_WHEEL } from '#lib/media/media-keys.ts';
+import { STAGE_KEYS } from '@workbench/image';
+import { STRIP_KEYS, STRIP_WHEEL } from '#lib/media/media-keys.ts';
 import type { Shortcut } from '@workbench/keys';
 import type { ShortcutGroup } from '#lib/shell/shortcuts.svelte.ts';
 

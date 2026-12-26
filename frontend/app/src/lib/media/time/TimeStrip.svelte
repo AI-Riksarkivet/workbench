@@ -27,7 +27,7 @@
 	import { STRIP_KEYS } from '../media-keys.ts';
 	import { pressed as isKey } from '@workbench/keys';
 	import { observeSize } from '@ui-kit/core/element-size';
-	import { textWidth } from '#lib/text-width.ts';
+	import { textWidth } from '@workbench/gpu/text-width';
 	import { onMount, untrack, type Snippet } from 'svelte';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { Button } from '@ui-kit/core/button';

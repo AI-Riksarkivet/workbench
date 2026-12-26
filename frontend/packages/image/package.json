@@ -1,0 +1,58 @@
+{
+	"name": "@workbench/image",
+	"version": "0.0.0",
+	"private": true,
+	"license": "Apache-2.0",
+	"type": "module",
+	"sideEffects": [
+		"**/*.css"
+	],
+	"exports": {
+		".": "./src/index.ts",
+		"./columns": "./src/labels/columns.ts",
+		"./edit": "./src/edit/index.ts",
+		"./even-odd": "./src/labels/even-odd.ts",
+		"./mask-rle": "./src/labels/mask-rle.ts",
+		"./outline-reference": "./src/labels/outline-reference.ts",
+		"./rows-read": "./src/rows-read.ts",
+		"./shape-index": "./src/labels/shape-index.ts",
+		"./styles.css": "./src/styles.css",
+		"./test-hooks": "./src/test-hooks.ts"
+	},
+	"scripts": {
+		"check": "svelte-check --tsconfig ./tsconfig.json",
+		"test": "vitest run",
+		"lint": "oxlint .",
+		"fmt": "rsvelte-fmt .",
+		"fmt:check": "rsvelte-fmt --check ."
+	},
+	"dependencies": {
+		"@workbench/gpu": "workspace:*",
+		"@workbench/keys": "workspace:*",
+		"earcut": "^3.2.4",
+		"flatbush": "^4.9.0"
+	},
+	"devDependencies": {
+		"@sveltejs/vite-plugin-svelte": "^7.3.3",
+		"@webgpu/types": "^0.1.74",
+		"@workbench/arrow": "workspace:*",
+		"@workbench/config": "workspace:*",
+		"svelte": "^5.60.2",
+		"svelte-check": "^4.8.0",
+		"typescript": "^6.0.3",
+		"vite": "^8.4.2",
+		"vitest": "^5.1.2"
+	},
+	"peerDependencies": {
+		"@lucide/svelte": "^1.91.0",
+		"@ui-kit/core": "*",
+		"apache-arrow": "^21.2.0",
+		"svelte": "^5.60.2",
+		"tailwindcss": "^4.3.5"
+	},
+	"peerDependenciesMeta": {
+		"@ui-kit/core": {
+			"optional": true
+		}
+	}
+}

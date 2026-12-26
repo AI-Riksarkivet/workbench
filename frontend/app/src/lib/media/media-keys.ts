@@ -1,19 +1,8 @@
 /**
- * The keys of the shared viewers, as tables their handlers ask and the sheet of shortcuts lists
- * (`#lib/shell/shortcuts.svelte.ts`): the image stage's, where its holder has it take keys, and the time strip's.
+ * The keys of the time strip, as the table its handler asks and the sheet of shortcuts lists
+ * (`#lib/shell/shortcuts.svelte.ts`). The image stage's are its package's (`STAGE_KEYS`, `@workbench/image`).
  */
 import type { Shortcut } from '@workbench/keys';
-
-export const STAGE_KEYS = {
-	pan: {
-		press: ['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'],
-		does: 'Move over a picture larger than its frame; Shift faster',
-	},
-	zoomIn: { press: ['+', '='], does: 'Zoom in' },
-	zoomOut: { press: ['-', '_'], does: 'Zoom out' },
-	fit: { press: ['0'], does: 'Fit the picture' },
-	actual: { press: ['1'], does: 'Show it at its own size' },
-} as const satisfies Record<string, Shortcut>;
 
 export const STRIP_KEYS = {
 	zoomIn: { press: ['+', '='], does: 'Zoom in on the time line' },

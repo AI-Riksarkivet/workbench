@@ -146,7 +146,7 @@ The canvases draw on demand, not continuously. A frame is one draw the canvas wa
   is one draw call a frame, and each layer of shapes over it gives its own: its base and delta records, its links and
   track stretches, its mask atlas's size and its draw calls, with the shapes past the culling by kind and their polygon
   vertices. The stage gives no draw-call count of its own.
-- **Masks** (#67, `frontend/app/src/lib/gpu/labels/masks.ts`): every brush mask of an item is drawn from one mask
+- **Masks** (#67, `frontend/packages/image/src/labels/masks.ts`): every brush mask of an item is drawn from one mask
   atlas, pages of 2048 × 2048 texels at one byte a texel (4 MiB a page), the layers of one texture array, in one draw
   call. The masks within reach of the view (the view and a quarter of its size beyond each edge) are placed on the pages
   at once and painted from their run lengths by a worker (`mask-paint.ts`), which answers with the texels of at most
@@ -159,7 +159,7 @@ The canvases draw on demand, not continuously. A frame is one draw the canvas wa
   `masks being painted`, `mask pages`, `mask budget MiB`, `mask atlas MiB` (the texture array's bytes), `masks painted`
   and `masks painted again` (a shape painted before, by its id).
 - **Picks**: the labeling canvas finds the shapes under the pointer through a spatial index over the rows' boxes
-  (`frontend/app/src/lib/gpu/labels/shape-index.ts`). The readout gives `picks`, how many the layer was asked since it
+  (`frontend/packages/image/src/labels/shape-index.ts`). The readout gives `picks`, how many the layer was asked since it
   was made (a hover asks one a pointer move, a click one), and `picks ms`, their time in all, each pick timed by
   `performance.now()` around it. A page that is not cross-origin isolated reads that clock in steps of 100 µs, with
   jitter, so one pick (a few microseconds) mostly reads 0 and now and then one step; their sum over many picks is the
@@ -290,7 +290,7 @@ so the rise of 19 % one run a side once showed for the strip is not borne out.
 ## A task's labels read as columns, and a pick through an index (#64)
 
 When the labeling canvas moved to reading its label table as columns and finding a pick through an index
-(`#lib/gpu/labels`), both sides were read on the same machine on 2026-12-05 with the same gestures, on the NVIDIA GB10 in
+(`frontend/packages/image/src/labels`), both sides were read on the same machine on 2026-12-05 with the same gestures, on the NVIDIA GB10 in
 headless Chromium over ANGLE and Vulkan, 1600 × 1000, device pixel ratio 1, on the item of 5,000 shapes and 748 masks.
 The change's readings (`394bee34`, nothing uncommitted) are in
 `docs/perf-baselines/2026-12-05-labels-as-columns/change/`, one JSON per case, with `loads.txt` giving the one-minute
@@ -433,6 +433,16 @@ asked for only then, and all 10,000 stand with their fills and masks 0.2 s after
 frame that sends every mask at once (97 MB, 70 to 94 ms, once 279). With them a frame costs the GPU 0.5 ms in place of
 0.04. The tab holds 1.0 GB, 3.3 while the picture is decoded, and the GPU 1.3 by its driver's count. A server's tile
 pyramid would buy the opening, that memory and the picture's own full size (it is drawn at 16384 × 11468), and no frame.
+
+**The sheet read before and after the viewer became a package (#165).** The build before the move and the one after, read in
+turn on 26 December, three times each (the median of the three, their range in brackets). The picture is drawn after 5.4
+(5.3–5.5) then 5.4 (5.3–5.4) s and all settled after 5.9 (5.7–5.9) then 5.8 (5.7–5.8). A frame of a pan or a zoom is 0.2 to
+0.3 ms at the median and 0.3 to 0.4 at the 95th percentile on both, at 60 a second. A drag's end is 14.5 (14.5–14.6) then
+14.6 (14.1–14.7) ms. A new shape read 1.4 ms later at the median, 16.8 (15.2–17.1) then 18.2 (16.9–18.4). The first sweep of
+1,000 picks read 17 (16–18.1) then 17.4 (16.3–19.9) ms, the second 2.4 ms more at the median, 13.1 (12.7–14.4) then 15.5
+(10.4–16.5). Three readings do not tell those two differences from noise. Both builds read above the table's rows for a new
+shape (15.3) and for picks (13.6 and 11). In some openings the host's graphics driver refused the browser a device; the
+cases that timed out, of either build, were taken again.
 
 **Whoever labels the sheet waits for the page beside the canvas**: the strip of claimed items shows its whole picture in a
 tile of 81 × 81, which the browser decodes again each time the page repaints there (as read then; since #98 the tile

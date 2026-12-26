@@ -4,7 +4,7 @@
 	import { Maximize, ZoomIn, ZoomOut } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { cn } from '@ui-kit/core/utils';
-	import type { Zoomable } from './zoom.ts';
+	import { PICTURE_ZOOM, type Zoomable } from './zoom.ts';
 
 	let {
 		target,
@@ -19,6 +19,12 @@
 	} = $props();
 
 	const key = (k: string): string => (keys ? ` (${k})` : '');
+
+	/** A picture at an end of its zoom goes no further that way. The button says so and keeps the focus, which one that was
+	 *  taken out of use would drop, and the stage's keys with it. */
+	const picture = $derived(target.actualSize !== undefined);
+	const furthest = $derived(picture && target.scale <= PICTURE_ZOOM.least);
+	const closest = $derived(picture && target.scale >= PICTURE_ZOOM.most);
 
 	const percent = $derived(`${Math.round(target.scale * 100)}%`);
 </script>
@@ -38,6 +44,7 @@
 		size="icon-xs"
 		title={`Zoom out${key('−')}`}
 		aria-label="Zoom out"
+		aria-disabled={furthest || undefined}
 		onclick={() => target.zoomOut()}
 	>
 		<ZoomOut class="size-4" />
@@ -52,6 +59,7 @@
 		size="icon-xs"
 		title={`Zoom in${key('+')}`}
 		aria-label="Zoom in"
+		aria-disabled={closest || undefined}
 		onclick={() => target.zoomIn()}
 	>
 		<ZoomIn class="size-4" />

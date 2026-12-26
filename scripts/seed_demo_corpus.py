@@ -1600,7 +1600,7 @@ def _seed_page_query_vectors(client: LanceNamespace, namespace: list[str]) -> st
 
 #: The page corpus's large picture: a document of one sheet, a chart in the corpus's own shipping topic. 20000 x 14000 is
 #: wider than the GB10's `maxTextureDimension2D` (16384), and its texels with their mipmaps (20000 x 14000 x 4 x 4/3,
-#: about 1.49 GB) pass the image stage's 1 GiB (`frontend/app/src/lib/media/image/picture.ts`, `PICTURE_BYTES`), so the
+#: about 1.49 GB) pass the image stage's 1 GiB (`frontend/packages/image/src/stage/picture.ts`, `PICTURE_BYTES`), so the
 #: stage must decode it smaller, to 16384 x 11468, and say "Shown at 16384 x 11468 of 20000 x 14000 pixels": both of its
 #: checks refuse it at once. It is also the size #65's readings opened (`docs/PERFORMANCE.md`), so the live sheet and
 #: those readings are the same case. One sheet is enough: a picture under 16384 a side but past 1 GiB would exercise the

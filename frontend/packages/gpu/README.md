@@ -22,22 +22,26 @@ What every canvas here stands on, and nothing one canvas alone uses.
   under), `text/*` (names on the GPU), `categorical` and `theme-colours`, `PointerCard.svelte`, `ZoomControls.svelte`.
 - **What a canvas costs**: `perf`, `frame` and `PerfReadout.svelte`, off until the address says
   `perf=1`. The app hands `startPerf` the key it is kept under for the tab, and what it adds to a reading.
+- `next-task` (a task of its own between two pieces of work) and `text-width` (how wide a text is in the page's font).
 - `styles.css`: the look of what lies over a canvas, and the classes these components use.
 
 It needs what `@workbench/atlas` needs (its README). It imports nothing of any app: `frontend/.oxlintrc.json` holds it.
 
 ## A canvas as a package
 
-`@workbench/atlas` is the first, `@workbench/graph` the second. The next is made the same way:
+`@workbench/atlas` is the first, `@workbench/graph` the second, `@workbench/image` the third. The next is made the same way:
 
-- It takes a **source**, an object of functions that take an `AbortSignal`, and a `name` that tells it from every other
-  on the page where what they answer is kept in the page's Arrow store. What cannot be asked is not offered. It fetches nothing itself and names no service, no dataset and no store.
+- It is handed its data and names no service, no dataset and no store. What it must ask for as the reader goes is a
+  **source**, an object of functions that take an `AbortSignal`, and a `name` that tells it from every other on the page
+  where what they answer is kept in the page's Arrow store; what cannot be asked is not offered. It asks for nothing
+  itself, with one exception: `@workbench/image` asks for the picture's address, when it is given one.
 - What the reader did is a **state object an app makes**, one a canvas. Nothing is kept in a module but the page's Arrow
   store and the GPU device.
 - It says what happened by plain callbacks (`onselection`, `onhover`, `onpress`, `onselect`) in terms of the data's own
   keys. It draws no toolbar.
 - The app owns the one copy of what a page may have once: `svelte`, `@ui-kit/core`, `apache-arrow` are **peers**.
 - An **example** under `frontend/examples` uses the package alone, over Lance tables its own small server opens
-  (`examples/`), and the browser suite runs it (`app/e2e/example.spec.ts`, `graph-example.spec.ts`).
+  (`examples/`), or static files where a picture is all it needs, and the browser suite runs it (`app/e2e/example.spec.ts`,
+  `graph-example.spec.ts`, `image-example.spec.ts`).
 - Its README says, in this order: what it draws, the smallest use, what it needs, the data and its columns, what the
   reader did, the rest.

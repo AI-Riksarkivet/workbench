@@ -11,7 +11,7 @@ import {
 	type TemporalEdit as TimeEdit,
 	sameFieldValue,
 } from '@workbench/labeling/annotations-client';
-import type { GeometryUpdate } from './engine/index.ts';
+import type { GeometryUpdate } from '@workbench/image/edit';
 
 /** The fields of a row an edit sets: those the sidebar edits inline, and the kind of shape it is, which a box made a
  *  polygon changes. */

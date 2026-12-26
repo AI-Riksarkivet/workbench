@@ -1,5 +1,5 @@
 /** What the workbench adds to the performance readout's readings (`@workbench/gpu/perf`, `perf=1`): its page's Arrow
- *  store, which a chip of its own shows on every page (`#lib/gpu/StoreReadout.svelte`). */
+ *  store, which a chip of its own shows on every page (`#lib/shell/StoreReadout.svelte`). */
 import { store, type StoreStats } from '@workbench/arrow/store';
 import type { PageReadings } from '@workbench/gpu/perf';
 

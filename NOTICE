@@ -13,6 +13,6 @@ mediabunny 1.66.7 (https://github.com/Vanilagy/mediabunny)
 earcut 3.2.4 (https://github.com/mapbox/earcut)
   Copyright (c) 2026, Mapbox.
   Licensed under the ISC License, unmodified.
-  It cuts a polygon's interior into triangles for the labeling canvas's fills (#lib/gpu/labels/scene.ts) and for the
-  shape being drawn (#lib/gpu/draw/draft.ts). Its source is the npm package earcut, at ^3.2.4 in
-  frontend/app/package.json and 3.2.4 as frontend/bun.lock pins it.
+  It cuts a polygon's interior into triangles (frontend/packages/image/src/labels/even-odd.ts) for the labels' fills
+  (labels/scene.ts there) and for the shape being drawn (edit/draft.ts). Its source is the npm package earcut, at
+  ^3.2.4 in frontend/packages/image/package.json and 3.2.4 as frontend/bun.lock pins it.

@@ -13,8 +13,7 @@
  * Every access is guarded: where storage is refused a choice lasts the page, and what is kept is read as far as it is
  * valid.
  */
-import { DEFAULT_ALPHA } from '#lib/gpu/draw/default-alpha.ts';
-import type { AnnotationStyle } from '#lib/labels/AnnotationLayer.ts';
+import { DEFAULT_ALPHA, type AnnotationStyle } from '@workbench/image';
 
 const LOOK_KEY = 'workbench-label-look';
 const CLASS_KEY = 'workbench-class-look';

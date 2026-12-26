@@ -2,7 +2,7 @@
  * The canvas's controller — the reactive facade the toolbar, sidebar, layers and zoom bind to.
  *
  * The engine (`InteractionManager`, `AnnotationLayer`, `ImageView`) is framework-agnostic: the picture's
- * view is the shared image stage's (`#lib/media/image`), the shapes and tools are the layer `ImageViewer`
+ * view is the shared image stage's (`@workbench/image`), the shapes and tools are the layer `ImageViewer`
  * adds over it, and all three are reachable only from the context `ImageViewer` builds. This class is the
  * Svelte 5 runes layer over it, one per open unit:
  *   1. it captures the engine handle (`attach`),
@@ -16,9 +16,15 @@
  */
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import type { Table } from 'apache-arrow';
-import type { CommitShape, GeometryUpdate, EngineContext, Tool } from './engine/index.ts';
-import { buildBatchTable } from './engine/index.ts';
-import { DEFAULT_LAYER_COLOUR, type ValueLook } from '#lib/labels/AnnotationLayer.ts';
+import {
+	buildBatchTable,
+	type CommitShape,
+	type EngineContext,
+	type GeometryUpdate,
+	leastSide,
+	type Tool,
+} from '@workbench/image/edit';
+import { DEFAULT_LAYER_COLOUR, boxAt, keyframeShown, type ValueLook } from '@workbench/image';
 import { hideable, labelLook, onPicture, unseen, type ClassLook } from './label-look.svelte.ts';
 import type { LabelDelta, LabelOp, LabelOutcome, Selection } from '@workbench/labeling/types';
 import { canonicalShapeType, engineToolsFor } from '@workbench/labeling/shape-types';
@@ -39,8 +45,8 @@ import {
 } from '@workbench/labeling/annotations-client';
 import { moveLayer, readLayer, saveAnnotations, type Layer } from '#lib/api/annotations.api.ts';
 import { store, type Entry } from '@workbench/arrow/store';
-import { readText, textAt, type TextColumn } from '#lib/gpu/labels/columns.ts';
-import { rowsListed } from '#lib/rows-read.ts';
+import { readText, textAt, type TextColumn } from '@workbench/image/columns';
+import { rowsListed } from '#lib/rows-listed.ts';
 import {
 	type AnnoRow,
 	effectiveField,
@@ -87,9 +93,7 @@ import { ClassChoice } from './class-choice.svelte.ts';
 import { classColours } from '#lib/labels/class-colours.ts';
 import { branchOf, choosable, isTree, placesOf, standing } from '#lib/labels/class-tree.ts';
 import {
-	boxAt,
 	keyframeBeside,
-	keyframeShown,
 	newTrackId,
 	pinnedRows,
 	trackRows,
@@ -168,10 +172,6 @@ export interface ImageAdjust {
 }
 
 const NEUTRAL_ADJUST: ImageAdjust = { brightness: 1, contrast: 1, saturation: 1 };
-
-/** A drawn rect below this (5×5 px) is an accidental click, not an annotation. Judged here rather than
- *  in the tool, because what a click means is the canvas's to say. */
-const MANUAL_MIN_AREA = 25;
 
 /** One typed per-class attribute, as the ontology declares it (`OutputAttr` server-side). */
 export interface AttrSpec {
@@ -1121,11 +1121,15 @@ export class AnnotatorController implements Zoomable {
 			if (this.trackMode) this._syncTracks();
 		};
 		im.onCommit = (shape) => {
+			// The tools commit every gesture, clicks included. A box with a side too short on the screen to be dragged to is a
+			// click that slipped: judged here rather than in the tool, because what a click means is the canvas's to say.
+			const slipped =
+				shape.type === 'rect' && Math.min(shape.width, shape.height) < leastSide(ctx.image.zoom);
 			// An armed assist model takes the gesture as its prompt: a click is a segmenter's point, a drawn box the region
 			// it looks in. Nothing is drawn by hand while it is armed.
 			const armed = this.assistModel;
 			if (armed !== null) {
-				const click = shape.type !== 'rect' || shape.width * shape.height <= MANUAL_MIN_AREA;
+				const click = shape.type !== 'rect' || slipped;
 				if (click && takes(armed, 'points'))
 					this.addAssistPoint(shape.x + shape.width / 2, shape.y + shape.height / 2);
 				else if (!click && takes(armed, 'box')) {
@@ -1142,8 +1146,7 @@ export class AnnotatorController implements Zoomable {
 					};
 				return;
 			}
-			// The tools commit every gesture, clicks included; a sub-5×5 rect is an accidental click.
-			if (shape.type !== 'rect' || shape.width * shape.height > MANUAL_MIN_AREA) {
+			if (!slipped) {
 				const index = this._appendInsert(this._buildInsert(shape));
 				if (index >= 0) this.openPicker(index, 'drawn');
 			}

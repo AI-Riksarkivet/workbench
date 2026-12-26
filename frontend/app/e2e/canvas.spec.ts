@@ -12,16 +12,16 @@ import { pixelAt, pixelsIn } from './canvas-pixels';
 import { png, type Rgb } from './png';
 import { versionAt } from './table-at';
 import {
-	INSIDE,
 	CASING,
+	INSIDE,
+	PROPOSAL,
 	referenceCasing,
 	referenceStrokes,
 	strokeLayers,
 	strokeMismatch,
 	type ReferenceOutline,
-} from '../src/lib/gpu/draw/outline-reference.ts';
-import { PROPOSAL } from '../src/lib/gpu/draw/proposal-look.ts';
-import { encodeMask } from '../src/lib/gpu/labels/mask-rle.ts';
+} from '@workbench/image/outline-reference';
+import { encodeMask } from '@workbench/image/mask-rle';
 
 // The labeling canvas on the built app, drawn by the workbench's WebGPU renderer on Chromium's software adapter (the
 // `webgpu` project in `playwright.config.ts`) under the app's real CSP. The item is `pages-t1` of the seeded `pages` project
@@ -484,20 +484,31 @@ test('a box drawn with the mouse is saved and read back after a reload, and the 
 	const history = page.getByTestId('version-history');
 	await history.getByRole('button', { name: 'History' }).click();
 	await expect(history.getByRole('button', { name: /^v\d/ })).toHaveCount(1);
-	await drawBox(page, { x: 100, y: 20 }, { x: 140, y: 60 });
-	await expect(page.getByTestId('annotation-list').getByRole('button')).toHaveCount(3);
+	const listed = page.getByTestId('annotation-list').getByRole('button');
+	// What is no box is one a pixel high on the screen, however long; one of 4 by 4 of the picture's pixels is seen well.
+	await page.keyboard.press('b');
+	const slip = await onScreen(page, { x: 10, y: 150 });
+	const end = await onScreen(page, { x: 150, y: 150 });
+	await page.mouse.move(slip.x, slip.y);
+	await page.mouse.down();
+	await page.mouse.move(end.x, end.y + 1, { steps: 4 });
+	await page.mouse.up();
+	await drawBox(page, { x: 100, y: 20 }, { x: 104, y: 24 });
+	await expect(listed).toHaveCount(3);
+	await drawBox(page, { x: 100, y: 40 }, { x: 140, y: 80 });
+	await expect(listed).toHaveCount(4);
 
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
 	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 	// The open panel reads the history again once the save lands: the new save is the current one, and who made it.
 	await expect(history.getByRole('button', { name: /^v\d/ })).toHaveText([
-		/^v2.*· current.+3$/,
+		/^v2.*· current.+4$/,
 		/^v1.*2$/,
 	]);
 	await history.getByRole('button', { name: /^v1/ }).click();
-	await expect(history).toContainText('vs current: +1 −0 ~0');
+	await expect(history).toContainText('vs current: +2 −0 ~0');
 	await page.reload();
-	await expect(page.getByTestId('annotate-count')).toContainText('3 annotations');
+	await expect(page.getByTestId('annotate-count')).toContainText('4 annotations');
 });
 
 test('the item’s labels are one layer of the page’s store: an unsaved box is drawn over it, and a save moves it to the revision it wrote from the rows that changed, never reading the rest again', async ({
@@ -2196,7 +2207,7 @@ test('removing or keeping every proposal, and undoing and redoing either, builds
 	const shapes = page.getByTestId('annotate-count');
 	await expect(shapes).toContainText('3000 annotations');
 	const keepAll = page.getByTestId('keep-all-proposals');
-	// How many times the canvas built its panels' list of rows (`#lib/rows-read.ts`).
+	// How many times the canvas built its panels' list of rows (`#lib/rows-listed.ts`).
 	const listed = () =>
 		page.evaluate(() =>
 			(globalThis as unknown as { __workbenchRowsListed: () => number }).__workbenchRowsListed(),
@@ -5468,7 +5479,7 @@ async function servePicture(page: Page, picture: Uint8Array): Promise<void> {
 	);
 }
 
-/** Set the image stage's view (`#lib/media/image/test-hooks.ts`): image pixels per CSS pixel, where the picture's
+/** Set the image stage's view (`@workbench/image/test-hooks`): image pixels per CSS pixel, where the picture's
  *  origin is on the stage's canvas in CSS pixels, and a turn in radians of the picture's drawing alone; with the pointer
  *  off the canvas, so no hover is drawn. Answers where the stage's canvas is on the page. */
 async function stageView(
@@ -5490,7 +5501,7 @@ async function stageView(
 }
 
 /** Run the work the label layers leave to an idle moment (the chips' choice, an edit's fold) now, rather than wait for
- *  an idle moment the suite cannot see (`#lib/media/image/test-hooks.ts`); answers how much ran. */
+ *  an idle moment the suite cannot see (`@workbench/image/test-hooks`); answers how much ran. */
 async function runIdle(page: Page): Promise<number> {
 	return page.evaluate(() =>
 		(globalThis as unknown as { __workbenchRunIdle: () => number }).__workbenchRunIdle(),
@@ -7465,7 +7476,7 @@ test('at 5,000 shapes the opening uploads the shapes in at most 6 writes and dra
 			size?: number,
 		) {
 			const bytes = size ?? data.byteLength - (dataOffset ?? 0);
-			// The tools' previews and the editors' handles (`#lib/gpu/draw/draft-layer.ts`), apart from the shapes'.
+			// The tools' previews and the editors' handles (`edit/draft-layer.ts` of `@workbench/image`), apart from the shapes'.
 			if (buffer.label === 'draft records') seen.draftWrites.push(bytes);
 			else if (buffer.usage & GPUBufferUsage.STORAGE) {
 				seen.storageCalls += 1;
@@ -7504,7 +7515,7 @@ test('at 5,000 shapes the opening uploads the shapes in at most 6 writes and dra
 		atlasBytes: number;
 		draws: [number, number][];
 	};
-	// With the rows the canvas reads to bring what it shows up to date, its layers and its panels (`#lib/rows-read.ts`).
+	// With the rows the canvas reads to bring what it shows up to date, its layers and its panels (`@workbench/image/rows-read`).
 	const rowsRead = () =>
 		page.evaluate(() =>
 			(globalThis as unknown as { __workbenchRowsRead: () => number }).__workbenchRowsRead(),

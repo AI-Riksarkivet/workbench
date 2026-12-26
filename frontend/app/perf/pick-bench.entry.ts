@@ -1,12 +1,12 @@
 import { ArrowStore } from '@workbench/arrow/store';
-import { readLabelColumns } from '../src/lib/gpu/labels/columns.ts';
+import { readLabelColumns } from '@workbench/image/columns';
 import {
 	PICK_TOLERANCE_PX,
 	pickAt,
 	ShapeIndex,
 	type PickShape,
 	type PickSource,
-} from '../src/lib/gpu/labels/shape-index.ts';
+} from '@workbench/image/shape-index';
 
 // The pick benchmark the `pick benchmark p5000` case runs in the browser (`gestures.ts`): the canvas's own column reader
 // and index over an item's label table, asked for picks back to back with nothing between them. Bundled by that case

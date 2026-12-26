@@ -6,6 +6,7 @@ import {
 	EDGE_PORT,
 	GRAPH_EXAMPLE_PORT,
 	GRAPH_TABLES_PORT,
+	IMAGE_EXAMPLE_PORT,
 	MOCK_ANNOTATOR_PORT,
 	MOCK_OIDC_PORT,
 	MOCK_SEARCH_PORT,
@@ -77,7 +78,7 @@ export default defineConfig({
 			use: { channel: 'chromium', launchOptions: { args: SOFTWARE_ADAPTER } },
 		},
 		// Apps outside the workbench, one on `@workbench/atlas` alone and one on `@workbench/graph`, each with a server of its
-		// own.
+		// own, and one on `@workbench/image`, which needs none.
 		{
 			name: 'example',
 			testMatch: /example\.spec\.ts$/,
@@ -150,5 +151,11 @@ export default defineConfig({
 						timeout: 60_000,
 					},
 				]),
+		{
+			command: `bun x vite preview --port ${IMAGE_EXAMPLE_PORT} --strictPort`,
+			cwd: '../examples/image',
+			port: IMAGE_EXAMPLE_PORT,
+			reuseExistingServer: !process.env.CI,
+		},
 	],
 });

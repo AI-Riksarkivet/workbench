@@ -10,7 +10,7 @@
 	import CommandPalette from '#lib/shell/command-palette.svelte';
 	import ShortcutSheet from '#lib/shell/shortcut-sheet.svelte';
 	import SessionPrompt from '#lib/shell/session-prompt.svelte';
-	import StoreReadout from '#lib/gpu/StoreReadout.svelte';
+	import StoreReadout from '#lib/shell/StoreReadout.svelte';
 	import { perfEnabled } from '@workbench/gpu/perf';
 	import { auth, RENEW_MARGIN_SECONDS, renewSession } from '#lib/auth.svelte.ts';
 	import { sessionEnded } from '#lib/reauth.svelte.ts';

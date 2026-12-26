@@ -1,6 +1,6 @@
 import { Float64, Int32, Table, Utf8, vectorFromArray } from 'apache-arrow';
 import { describe, expect, it } from 'vitest';
-import { probeRowsRead } from '#lib/rows-read.ts';
+import { probeRowsRead } from '@workbench/image/rows-read';
 import { RowProjection } from './annotation-rows.ts';
 
 type Cell = string | null;

@@ -31,14 +31,13 @@
         "@workbench/explorer-api": "workspace:*",
         "@workbench/gpu": "workspace:*",
         "@workbench/graph": "workspace:*",
+        "@workbench/image": "workspace:*",
         "@workbench/keys": "workspace:*",
         "@workbench/labeling": "workspace:*",
         "apache-arrow": "^21.2.0",
         "bits-ui": "^2.24.1",
         "d3-hierarchy": "^3.1.3",
         "diff": "9.0.0",
-        "earcut": "^3.2.4",
-        "flatbush": "^4.9.0",
         "gsap": "^3.15.1",
         "horizon-layout": "2.1.1",
         "layerchart": "^2.16.0",
@@ -59,6 +58,7 @@
         "@webgpu/types": "^0.1.74",
         "@workbench/example-atlas": "workspace:*",
         "@workbench/example-graph": "workspace:*",
+        "@workbench/example-image": "workspace:*",
         "fast-check": "5.0.1",
         "svelte": "^5.60.2",
         "svelte-check": "^4.8.0",
@@ -99,6 +99,33 @@
       "version": "0.0.0",
       "dependencies": {
         "@workbench/graph": "workspace:*",
+        "svelte": "^5.60.2",
+      },
+      "devDependencies": {
+        "@internationalized/date": "^3.12.4",
+        "@sveltejs/vite-plugin-svelte": "^7.3.3",
+        "@tailwindcss/vite": "^4.3.5",
+        "@webgpu/types": "^0.1.74",
+        "@workbench/config": "workspace:*",
+        "bits-ui": "^2.24.1",
+        "svelte-check": "^4.8.0",
+        "tailwindcss": "^4.3.5",
+        "vite": "^8.4.2",
+      },
+      "peerDependencies": {
+        "@ui-kit/core": "*",
+      },
+      "optionalPeers": [
+        "@ui-kit/core",
+      ],
+    },
+    "examples/image": {
+      "name": "@workbench/example-image",
+      "version": "0.0.0",
+      "dependencies": {
+        "@lucide/svelte": "^1.91.0",
+        "@workbench/image": "workspace:*",
+        "apache-arrow": "^21.2.0",
         "svelte": "^5.60.2",
       },
       "devDependencies": {
@@ -221,6 +248,37 @@
         "@sveltejs/vite-plugin-svelte": "^7.3.3",
         "@types/d3-force": "^3.0.10",
         "@webgpu/types": "^0.1.74",
+        "@workbench/config": "workspace:*",
+        "svelte": "^5.60.2",
+        "svelte-check": "^4.8.0",
+        "typescript": "^6.0.3",
+        "vite": "^8.4.2",
+        "vitest": "^5.1.2",
+      },
+      "peerDependencies": {
+        "@lucide/svelte": "^1.91.0",
+        "@ui-kit/core": "*",
+        "apache-arrow": "^21.2.0",
+        "svelte": "^5.60.2",
+        "tailwindcss": "^4.3.5",
+      },
+      "optionalPeers": [
+        "@ui-kit/core",
+      ],
+    },
+    "packages/image": {
+      "name": "@workbench/image",
+      "version": "0.0.0",
+      "dependencies": {
+        "@workbench/gpu": "workspace:*",
+        "@workbench/keys": "workspace:*",
+        "earcut": "^3.2.4",
+        "flatbush": "^4.9.0",
+      },
+      "devDependencies": {
+        "@sveltejs/vite-plugin-svelte": "^7.3.3",
+        "@webgpu/types": "^0.1.74",
+        "@workbench/arrow": "workspace:*",
         "@workbench/config": "workspace:*",
         "svelte": "^5.60.2",
         "svelte-check": "^4.8.0",
@@ -670,11 +728,15 @@
 
     "@workbench/example-graph": ["@workbench/example-graph@workspace:examples/graph"],
 
+    "@workbench/example-image": ["@workbench/example-image@workspace:examples/image"],
+
     "@workbench/explorer-api": ["@workbench/explorer-api@workspace:packages/explorer-api"],
 
     "@workbench/gpu": ["@workbench/gpu@workspace:packages/gpu"],
 
     "@workbench/graph": ["@workbench/graph@workspace:packages/graph"],
+
+    "@workbench/image": ["@workbench/image@workspace:packages/image"],
 
     "@workbench/keys": ["@workbench/keys@workspace:packages/keys"],
 

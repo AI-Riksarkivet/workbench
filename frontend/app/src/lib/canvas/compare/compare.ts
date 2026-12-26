@@ -9,7 +9,7 @@
  * choices by their class. Each shape is matched at most once, best overlap first, and only at an overlap
  * of at least {@link MATCH}: below it they are two shapes, one in each version.
  */
-import { Bands, crossingLevels, edgesOf, levelsOf, type Edge } from '#lib/gpu/labels/even-odd.ts';
+import { Bands, crossingLevels, edgesOf, levelsOf, type Edge } from '@workbench/image/even-odd';
 
 /** A mask's pixels: `covered[row * cols + col]` is 1 where the mask covers. */
 export interface MaskBits {

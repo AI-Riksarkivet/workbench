@@ -242,14 +242,18 @@ test('labels published from a recording are on its time line, each opening at it
 	await expect(strip).toHaveAttribute('data-ready', 'true');
 	await expect(strip.getByTestId('region-label')).toHaveText(['bell', 'voice']);
 	// The bell is from 1 s to 2.5 s: its name begins where the strip's own axis has 1 s.
-	const [from, pixel] = await Promise.all(
-		['data-from', 'data-pixel-seconds'].map(async (name) => Number(await strip.getAttribute(name))),
-	);
-	const left = await strip
-		.getByTestId('region-label')
-		.first()
-		.evaluate((el) => Number.parseFloat((el as HTMLElement).style.left));
-	expect(Math.abs(from! + left * pixel! - 1)).toBeLessThan(0.05);
+	// Both are read in one go: a moment after it is ready the strip's axis goes from 6 s to 30 s, and the name with it.
+	await expect
+		.poll(() =>
+			strip.evaluate((el: HTMLElement) => {
+				const name = el.querySelector<HTMLElement>('[data-testid="region-label"]')!;
+				const { from, pixelSeconds } = el.dataset;
+				return Math.abs(
+					Number(from) + Number.parseFloat(name.style.left) * Number(pixelSeconds) - 1,
+				);
+			}),
+		)
+		.toBeLessThan(0.05);
 
 	await entered(page);
 	const bell = (await strip.getByTestId('region-label').first().boundingBox())!;

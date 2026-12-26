@@ -23,8 +23,7 @@
  * - **Lost with the device**: the ring's slots are gone; on the new device a ring is made and the frame shown is decoded
  *   again.
  */
-import type { ImageView } from '#lib/media/image/ImageView.ts';
-import type { FrameSlot, PictureStage } from '#lib/media/image/picture.ts';
+import type { FrameSlot, ImageView, PictureStage } from '@workbench/image';
 import { rebase, type TimeBase } from '#lib/media/time/time-base.ts';
 import { SmoothedClock } from './clock.ts';
 import { FilmDecoder, type DecoderProbe } from './decoder.ts';

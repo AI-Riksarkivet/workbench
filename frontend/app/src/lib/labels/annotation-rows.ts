@@ -11,8 +11,8 @@ import {
 	textAt,
 	type Codes,
 	type TextColumn,
-} from '#lib/gpu/labels/columns.ts';
-import { rowsRead } from '#lib/rows-read.ts';
+} from '@workbench/image/columns';
+import { rowsRead } from '@workbench/image/rows-read';
 import { rebase, type TimeBase } from '#lib/media/time/time-base.ts';
 
 /** One annotation row projected into the flat shape the sidebar/list render.
@@ -144,7 +144,7 @@ const CODED = {
 	metadata: ['metadata', '{}'],
 } as const;
 
-/** The columns of a run of a table's record batches, read once in bulk (`#lib/gpu/labels/columns.ts`): the text a row
+/** The columns of a run of a table's record batches, read once in bulk (`@workbench/image/columns`): the text a row
  *  shows as codes, so a word many rows hold is decoded once, and the numbers as the vectors they are read from. */
 interface RunColumns {
 	coded: { [K in keyof typeof CODED]: Codes };
@@ -262,7 +262,7 @@ function numberAt(column: Numbers, i: number): number | null {
  * bulk, once per run of record batches, and only when a row of that run is first asked for; a table that is another
  * one with rows appended (`Table.concat`, as a shape drawn on the canvas is) keeps that one's rows and reads only the
  * rows appended. A row a pending edit changed is projected again once forgotten (`forget`). How many rows the columns and
- * the projections read is told to the browser suite's probe (`#lib/rows-read.ts`).
+ * the projections read is told to the browser suite's probe (`@workbench/image/rows-read`).
  */
 export class RowProjection {
 	readonly table: Table;

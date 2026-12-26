@@ -1,20 +1,24 @@
 <script lang="ts">
-	// One image unit on the labeling canvas: the shared still viewer (`#lib/media/image`) shows the picture, fits,
+	// One image unit on the labeling canvas: the shared still viewer (`@workbench/image`) shows the picture, fits,
 	// zooms and pans it; this adds the annotation layer over it (the Arrow shapes and the interaction tools), then
 	// the annotations, then the controller attached to both. Remounted per unit by the shell's `{#key}`.
 	import { onDestroy } from 'svelte';
 	import { readLayer } from '#lib/api/annotations.api.ts';
 	import { perfOpen } from '@workbench/gpu/perf';
-	import ImageStage, { type ImageStageContext } from '#lib/media/image/ImageStage.svelte';
-	import type { ImageView } from '#lib/media/image/ImageView.ts';
+	import {
+		AnnotationLayer,
+		ImageStage,
+		NameChips,
+		chipWidth,
+		type ImageStageContext,
+		type ImageView,
+		type NameChip,
+	} from '@workbench/image';
 	import { tableFromArrays } from 'apache-arrow';
-	import { InteractionManager, type EngineContext } from './engine/index.ts';
-	import { AnnotationLayer, type NameChip } from '#lib/labels/AnnotationLayer.ts';
-	import NameChips from '#lib/labels/NameChips.svelte';
-	import { chipWidth } from '#lib/labels/chip-width.ts';
+	import { InteractionManager, type EngineContext } from '@workbench/image/edit';
 	import type { AnnotatorController } from './controller.svelte.ts';
 	import { labelLook, styleOf } from './label-look.svelte.ts';
-	import { nextTask } from '#lib/next-task.ts';
+	import { nextTask } from '@workbench/gpu/next-task';
 
 	let {
 		imageUrl,
@@ -182,7 +186,7 @@
 </script>
 
 <ImageStage
-	url={imageUrl}
+	src={imageUrl}
 	controls={false}
 	perfName="labeling canvas"
 	perfRebuilds

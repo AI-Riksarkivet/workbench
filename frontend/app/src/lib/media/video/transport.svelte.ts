@@ -16,7 +16,7 @@
  */
 import { frameIn } from '@ui-kit/core/element-size';
 import type { FrameMeter } from '@workbench/gpu/frame';
-import type { ImageView } from '#lib/media/image/ImageView.ts';
+import type { ImageView } from '@workbench/image';
 import { seekThrough } from '#lib/media/time/seek.ts';
 import {
 	nearestUnit,

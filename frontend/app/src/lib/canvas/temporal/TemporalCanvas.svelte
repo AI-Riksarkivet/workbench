@@ -67,7 +67,7 @@
 	import { readLayer } from '#lib/api/annotations.api.ts';
 	import { documentPeaks, documentSpectrogram, spectrogramTile } from '#lib/api/timeline.api.ts';
 	import { perfOpen } from '@workbench/gpu/perf';
-	import ImageStage, { type ImageStageContext } from '#lib/media/image/ImageStage.svelte';
+	import { AnnotationLayer, ImageStage, boxAt, type ImageStageContext } from '@workbench/image';
 	import type { MediaLink } from '#lib/api/media-links.svelte.ts';
 	import { keepServing, sourceRenewal } from '#lib/media/media-source.ts';
 	import MediaTransport from '#lib/media/time/MediaTransport.svelte';
@@ -105,8 +105,7 @@
 		type TransportHost,
 		type VideoTransport,
 	} from '#lib/media/video/transport.svelte.ts';
-	import { AnnotationLayer } from '#lib/labels/AnnotationLayer.ts';
-	import { InteractionManager, type EngineContext } from '../engine/index.ts';
+	import { InteractionManager, type EngineContext } from '@workbench/image/edit';
 	import ClassPicker from '../ClassPicker.svelte';
 	import CornerCount from '../CornerCount.svelte';
 	import type { AnnotatorController } from '../controller.svelte.ts';
@@ -126,7 +125,7 @@
 		regionRows,
 		UNCLASSED,
 	} from '#lib/labels/strip-lanes.ts';
-	import { boxAt, keyframeBeside } from '#lib/labels/tracks.ts';
+	import { keyframeBeside } from '#lib/labels/tracks.ts';
 	import { offersKey, TIME_KEYS } from './time-keys.ts';
 	import { controlTakes } from '@workbench/keys/owner';
 	import { pressed as isKey } from '@workbench/keys';

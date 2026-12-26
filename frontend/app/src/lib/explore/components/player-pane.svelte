@@ -64,7 +64,6 @@
 	import LabelFacts from '#lib/explore/components/LabelFacts.svelte';
 	import LabelList from '#lib/explore/components/LabelList.svelte';
 	import LabelsMenu from '#lib/explore/components/LabelsMenu.svelte';
-	import LabelsOverlay from '#lib/explore/components/LabelsOverlay.svelte';
 	import { labelAt } from '#lib/explore/drawn-labels.ts';
 	import { labelsShown } from '#lib/explore/labels.svelte.ts';
 	import { LabelsOnPicture, type PointedLabel } from '#lib/explore/labels-on-picture.svelte.ts';
@@ -72,10 +71,12 @@
 	import PointerCard from '@workbench/gpu/PointerCard.svelte';
 	import { namedRegions } from '#lib/labels/strip-lanes.ts';
 	import VersionGoneNote from '#lib/dock/VersionGoneNote.svelte';
-	import ImageStage, {
+	import {
+		LabelledImage,
+		type PointedLabel as LabelUnder,
 		type ImageStageContext,
 		type ImageStageFailure,
-	} from '#lib/media/image/ImageStage.svelte';
+	} from '@workbench/image';
 	import MediaTransport from '#lib/media/time/MediaTransport.svelte';
 	import TimeStrip from '#lib/media/time/TimeStrip.svelte';
 	import { presentedFrames } from '#lib/media/time/ticker.ts';
@@ -428,7 +429,6 @@
 	let videoStage: ImageStageContext | null = null;
 	function onVideoStage(stage: ImageStageContext): () => void {
 		videoStage = stage;
-		const labelsAway = onPicture.attach(stage);
 		onPicture.at(mediaEl?.currentTime ?? 0);
 		const el = mediaEl;
 		let alive = true;
@@ -445,7 +445,6 @@
 		return () => {
 			alive = false;
 			videoStage = null;
-			labelsAway();
 		};
 	}
 
@@ -753,6 +752,11 @@
 	</div>
 {/snippet}
 
+{#snippet saidOf({ key, row }: LabelUnder)}
+	{@const at = labelAt(shownLabels.drawn, { table: key, row })}
+	{#if at}<LabelFacts drawn={at.drawn} label={at.label} />{/if}
+{/snippet}
+
 {#snippet failure(what: string, detail: string, status = 0)}
 	<div class="flex h-full min-h-0 items-center justify-center overflow-auto">
 		<LoadFailure {what} {detail} {status} onretry={retryAll} />
@@ -881,19 +885,17 @@
 						{@render failure("This item's media could not be loaded.", pictureFailure)}
 					{:else}
 						{#if frame?.url}
-							<ImageStage
-								url={frame.url}
+							<LabelledImage
+								src={frame.url}
 								label={pictureLabel}
 								keyboard
 								fitPadding={12}
 								refusalNote="Pages are drawn with WebGPU. The metadata and the search work without it."
 								bind:loading={undrawn}
-								onready={(stage) => onPicture.attach(stage)}
-								onviewport={(bounds) => onPicture.moved(bounds)}
+								labels={onPicture.labels}
+								said={saidOf}
 								onerror={onStageError}
-							>
-								<LabelsOverlay picture={onPicture} drawn={shownLabels.drawn} />
-							</ImageStage>
+							/>
 						{/if}
 						{#if !frame?.url || undrawn}{@render waiting('page')}{/if}
 					{/if}
@@ -930,7 +932,7 @@
 						{#if mediaEl instanceof HTMLVideoElement}
 							<!-- Remounted per source: another video's frame size is another sprite. -->
 							{#key mediaSrc}
-								<ImageStage
+								<LabelledImage
 									video={mediaEl}
 									label={title}
 									keyboard
@@ -939,11 +941,10 @@
 									refusalNote="The video's frames are drawn with WebGPU. Its sound and transcript work without it."
 									bind:loading={undrawn}
 									onready={onVideoStage}
-									onviewport={(bounds) => onPicture.moved(bounds)}
+									labels={onPicture.labels}
+									said={saidOf}
 									onerror={onStageError}
-								>
-									<LabelsOverlay picture={onPicture} drawn={shownLabels.drawn} />
-								</ImageStage>
+								/>
 							{/key}
 						{/if}
 						{#if undrawn && mediaError === null}{@render waiting('video')}{/if}
