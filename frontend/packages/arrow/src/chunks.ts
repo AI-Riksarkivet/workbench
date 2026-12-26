@@ -172,6 +172,13 @@ export class ChunkReader {
 		this.#pump();
 	}
 
+	/** Whether a chunk wanted is still to arrive; one that failed is not. */
+	get outstanding(): boolean {
+		return this.#wanted.some(
+			({ id }) => !this.#held.has(id) && !this.#failed.has(id) && !this.#has(id),
+		);
+	}
+
 	/** Let go of the chunk `id`: its entry is the store's to evict, and the chunk is taken again when it is wanted and
 	 *  its caller no longer has it, from the store while it keeps it and else from the browser's cache. */
 	release(id: string): void {

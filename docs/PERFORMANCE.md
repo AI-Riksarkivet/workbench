@@ -680,6 +680,28 @@ What it shows:
   1,633 / 1,557 ms after the navigation (run-2: 1,697 / 1,640), 4 frames of 157 to 170 ms as before, held heap 46 MB.
   The slotted arena, the label- and key-carried cross-filter and the versioned sample cost nothing measurable.
 
+### After #94: the points shown as they arrive
+
+The atlas's view became a package (#94), and its readings at 1M points were slower than #93's from the atlas's ask to all the
+points. The package was not the cause: the code before it (`0e73795a`) read the same. Points that arrive are shown on a beat of
+250 ms, and each showing read every point held again several times over (the clusters counted in a map per use, the colours
+written as three bytes and copied to four, and, since #93, the names on the map), so the last chunk missed a beat and waited
+for the next. The counts are typed arrays made once, the colours are written as they are drawn, and the last chunk is shown
+as soon as it is there (`arrivals.ts`).
+
+Two readings of each, taken under a one-minute load of 6 on the machine and the datasets of the tables above, on 2026-12-26; #93's code was
+read again the same day. Milliseconds from the page's ask for the manifest: first point / all points.
+
+| Reading | #93, read again | before | after |
+|---|---|---|---|
+| 1M, server cold | 349 / 880 | 373 / 1,129; 376 / 1,136 | 246 / 604; 235 / 591 |
+| 1M, server warm | 305 / 857 | 374 / 1,142; 373 / 1,137 | 234 / 583; 227 / 516 |
+| 10M, server cold, first point | 219 (its `run-3/`) | 191; 199 | 224; 178 |
+| 10M, server warm, first point | 88 (its `run-3/`) | 107; 103 | 102; 98 |
+
+From the navigation, all points of 1M: 1,426 and 1,414 cold, 1,274 and 1,184 warm, against 1,985 and 1,943, 1,822 and 1,807
+before, and 1,663 cold and 1,545 warm of #93's code the same day.
+
 ### Before #90, with its regression, after its fix
 
 Three readings of the same datasets on the same machine (NVIDIA GB10, 20 cores, pylance 15.0.0, headless Chromium

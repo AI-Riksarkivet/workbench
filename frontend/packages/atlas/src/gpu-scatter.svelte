@@ -168,7 +168,7 @@
 		/** Whether `fitBounds` is the extent of the points arrived so far, which grows as more arrive: refitted to while
 		 *  the reader has not moved the camera, never after. */
 		fitGrows?: boolean;
-		baseRgb: Uint8Array; // length 3*count or 4*count, per-point category RGB hue
+		baseRgb: Uint8Array; // length 4*count, each point's hue; the fourth byte is unused
 		state: Uint8Array; // length count, membership enum (0 NORMAL / 1 NOISE / 2 DIMMED / 3 HIDDEN)
 		filterAlpha: number; // 0..120 byte-scale opacity of DIMMED points (slider)
 		noiseAlpha: number; // 0..255 byte-scale opacity of NOISE points (const)
@@ -346,26 +346,11 @@
 		return pairs;
 	}
 
-	/** Upload the per-point base RGB (the category hue). Always unorm8x4 on the
-	 *  GPU (the shader reads .rgb; the alpha byte is unused). Accepts a packed
-	 *  3-byte/point source and expands, or a 4-byte/point source uploaded as-is.
-	 *  Rebuilt rarely (colorBy / theme change), so the expand cost is negligible. */
+	/** Upload the points' hues: the bytes as they are, the shader reading r, g and b of the four. */
 	function uploadBase(): void {
 		densityStale = true;
 		if (!gpu) return;
-		const n = count;
-		let rgba4: Uint8Array;
-		if (baseRgb.length >= n * 4) {
-			rgba4 = baseRgb.subarray(0, n * 4);
-		} else {
-			rgba4 = new Uint8Array(n * 4);
-			for (let i = 0; i < n; i++) {
-				rgba4[i * 4] = baseRgb[i * 3] ?? 0;
-				rgba4[i * 4 + 1] = baseRgb[i * 3 + 1] ?? 0;
-				rgba4[i * 4 + 2] = baseRgb[i * 3 + 2] ?? 0;
-			}
-		}
-		colorBuffer = vertexBufferWith(gpu.on.root, colourLayout, colorBuffer, n, rgba4);
+		colorBuffer = vertexBufferWith(gpu.on.root, colourLayout, colorBuffer, count, baseRgb);
 	}
 
 	/** Upload the per-point state enum. The source is one byte per point; the
@@ -375,9 +360,15 @@
 		densityStale = true;
 		if (!gpu) return;
 		const n = count;
-		const padded = new Uint8Array(n * 4);
-		for (let i = 0; i < n; i++) padded[i * 4] = pointState[i] ?? 0;
-		stateBuffer = vertexBufferWith(gpu.on.root, stateLayout, stateBuffer, n, padded);
+		// The whole number's lowest byte is the first of the four.
+		const padded = Uint32Array.from(pointState);
+		stateBuffer = vertexBufferWith(
+			gpu.on.root,
+			stateLayout,
+			stateBuffer,
+			n,
+			new Uint8Array(padded.buffer),
+		);
 	}
 
 	const NOWHERE: Extent = { minX: 0, minY: 0, maxX: 1, maxY: 1 };
@@ -897,8 +888,7 @@
 			if (!held || lru?.use(key) === undefined) return;
 			const wide = held.uvW >= held.uvH;
 			const half = cell.half;
-			const stride = baseRgb.length >= count * 4 ? 4 : 3;
-			const o = cell.rep * stride;
+			const o = cell.rep * 4;
 			if (cell.drawX !== cell.x || cell.drawY !== cell.y) away += 1;
 			next.push({
 				x: cell.drawX,

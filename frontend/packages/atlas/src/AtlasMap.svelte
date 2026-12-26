@@ -87,6 +87,8 @@
 	import type { PointSource } from './source.ts';
 	import { untrack } from 'svelte';
 	import { themeRgba } from '@workbench/gpu/theme-colours';
+	import { packed, paint, tally } from './codes.ts';
+	import { Arrivals } from './arrivals.ts';
 	import { clusterNames, groupPlaces, type MapName } from './atlas-names.ts';
 	import { DENSITY_FROM } from './atlas-look.ts';
 	import {
@@ -244,18 +246,11 @@
 	let fittedUniverse: string | null = null;
 	/** Which load is current: a load superseded while it waited lets go of everything it started. */
 	let loadSeq = 0;
-	/** The ranges of points that arrived since they were last shown, shown together in the next task. A task, not an
-	 *  animation frame: a frame waits on the one before it, and the map's first frame (its pipelines built) took 1 to 2.6 s
-	 *  on SwiftShader under load (measured 2026-12-06), so points in hand waited on it. */
-	let arrivedRanges: [number, number][] = [];
-	let arrivalTask: ReturnType<typeof setTimeout> | null = null;
-	/** The least time between two showings of a whole space's arrived points, and when they were last shown. Each showing
-	 *  recolours and re-flags every point held (a million in a space read whole, about 150 ms on a workstation), so chunks arriving one at a time are shown a few at once.
-	 *  A sampled space holds few points and is shown one chunk a task, however many landed together (from the browser's
-	 *  cache they land at once: eleven chunks of 10M points keyed and written in one task of 88 ms), so no
-	 *  showing grows past one chunk's work. */
+	/** What arrived of the points and is not shown yet. */
+	let arriving: Arrivals | null = null;
+	/** The least time between two showings of a whole space's arrived points, while more are on their way: a showing of a
+	 *  million points takes some 100 ms on a workstation. */
 	const ARRIVALS_EVERY_MS = 250;
-	let lastArrivalShown = Number.NEGATIVE_INFINITY;
 	/** The ranges the scatter writes to its buffers alone, numbered so each arrival is written once. */
 	let arrivals = $state.raw<{ seq: number; ranges: readonly (readonly [number, number])[] } | null>(
 		null,
@@ -423,11 +418,9 @@
 		reader = null;
 		shown = null;
 		letGo();
-		if (arrivalTask !== null) clearTimeout(arrivalTask);
-		arrivalTask = null;
+		arriving?.stop();
 		if (detailTask !== null) clearTimeout(detailTask);
 		detailTask = null;
-		arrivedRanges = [];
 		if ('points' in from) {
 			const { points, name } = from;
 			const box = extentOf(points);
@@ -469,6 +462,15 @@
 			sampledOf = assembly.sampled ? assembly.manifest.count : null;
 			// A selection the same points kept is told again; a new universe starts with none.
 			onselection?.();
+			const showing = new Arrivals(
+				(ranges, last) => {
+					showArrived(assembly, universe, ranges);
+					if (askedAt !== null) readMs = performance.now() - askedAt;
+					if (last && fetching === 0) askedAt = null;
+				},
+				{ every: ARRIVALS_EVERY_MS, oneATime: assembly.sampled },
+			);
+			arriving = showing;
 			const next = new ChunkReader(
 				'atlas-chunk',
 				universe,
@@ -502,26 +504,7 @@
 						if (assembly.sampled && !assembly.has(ref.id)) next.release(ref.id);
 						return;
 					}
-					arrivedRanges.push(range);
-					// A whole space's chunks landing before the next task are shown together, and at most every
-					// ARRIVALS_EVERY_MS: each showing recolours every point held, so chunks that arrive one at a time are not
-					// each paid for. A sampled space's are shown one a task.
-					const showNext = (): void => {
-						arrivalTask = null;
-						const ranges = assembly.sampled ? arrivedRanges.splice(0, 1) : arrivedRanges.splice(0);
-						if (reader !== next || ranges.length === 0) return;
-						lastArrivalShown = performance.now();
-						showArrived(assembly, universe, ranges);
-						if (askedAt !== null) readMs = lastArrivalShown - askedAt;
-						if (arrivedRanges.length > 0) arrivalTask = setTimeout(showNext, 0);
-						else if (fetching === 0) askedAt = null;
-					};
-					arrivalTask ??= setTimeout(
-						showNext,
-						assembly.sampled
-							? 0
-							: Math.max(0, lastArrivalShown + ARRIVALS_EVERY_MS - performance.now()),
-					);
+					showing.add(range, next.outstanding);
 				},
 				(_ref, e) => {
 					if (reader !== next) return;
@@ -578,7 +561,7 @@
 		reader = null;
 		shown = null;
 		letGo();
-		if (arrivalTask !== null) clearTimeout(arrivalTask);
+		arriving?.stop();
 		if (detailTask !== null) clearTimeout(detailTask);
 	});
 
@@ -643,9 +626,7 @@
 	const clusterRanking = $derived.by((): ClusterRanking | null => {
 		const cl = pts?.cluster;
 		if (!cl) return null;
-		const counts = new Map<number, number>();
-		for (const c of cl) if (c >= 0) counts.set(c, (counts.get(c) ?? 0) + 1);
-		const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+		const ranked = [...tally(cl)].filter(([id]) => id >= 0).sort((a, b) => b[1] - a[1]);
 		const distinct = Math.min(ranked.length, MAX_DISTINCT);
 		const slotOf = new Map<number, number>();
 		ranked.forEach(([id], rank) => slotOf.set(id, rank < MAX_DISTINCT ? rank : -1));
@@ -672,73 +653,39 @@
 	const range = $derived(numberRange(pts?.numbers?.[colouredBy]));
 
 	/**
-	 * Per-point base RGB hue (length 3*count) — the category colour ONLY, no
-	 * alpha. The shader applies the state-derived alpha. Rebuilt only when the
-	 * HUE changes: colouredBy / theme (isDark) / space (pts) / clusterRanking — NOT
-	 * on the filterAlpha slider, NOT on selection. (hidden points are handled by
-	 * the state buffer, so `hidden` is intentionally not a dep here.)
+	 * Each point's hue, the category's colour alone: the shader applies the alpha its state derives. Made again only when
+	 * the HUE changes (what they are coloured by, the theme, the points, the clusters' ranking), NOT on the filterAlpha
+	 * slider and NOT on a selection. A hidden point is the state's to leave out, so `hidden` is no part of it.
 	 */
-	const baseRgb = $derived.by((): Uint8Array | null => {
+	const colours32 = $derived.by((): Uint32Array | null => {
 		const p = pts;
 		if (!p) return null;
-		const n = p.count;
-		const colorBy = colouredBy;
-		const buf = new Uint8Array(n * 3);
-
-		const write = (i: number, col: Rgb): void => {
-			const o = i * 3;
-			buf[o] = col.r;
-			buf[o + 1] = col.g;
-			buf[o + 2] = col.b;
-		};
-
-		if (colorBy === 'cluster' && p.cluster) {
-			const r = clusterRanking;
-			if (!r) return null;
-			const { slotOf, distinct } = r;
-			const palette = buildHuePalette(distinct, isDark); // distinct hues once, not per point
-			const cl = p.cluster;
-			const noise = NOISE_RGB;
-			const other = OTHER_RGB;
-			for (let i = 0; i < n; i++) {
-				const c = cl[i]!;
-				if (c < 0) {
-					write(i, noise);
-				} else {
-					const rank = slotOf.get(c) ?? -1;
-					write(i, rank < 0 ? other : palette[rank]!);
-				}
-			}
-			return buf;
+		const [noise, other] = [packed(NOISE_RGB), packed(OTHER_RGB)];
+		if (colouredBy === 'cluster' && p.cluster) {
+			if (!clusterRanking) return null;
+			const { slotOf, distinct } = clusterRanking;
+			const palette = buildHuePalette(distinct, isDark).map(packed);
+			return paint(p.cluster, (id) => (id < 0 ? noise : (palette[slotOf.get(id) ?? -1] ?? other)));
 		}
-
-		const channel = channelFor(p, colorBy);
+		const channel = channelFor(p, colouredBy);
 		if (channel) {
 			const { codes, labels } = channel;
-			const distinct = Math.min(MAX_DISTINCT, labels.length);
-			const palette = buildHuePalette(distinct, isDark); // distinct hues once, not per point
-			const other = OTHER_RGB;
-			const noise = NOISE_RGB;
-			for (let i = 0; i < n; i++) {
-				const code = codes[i] ?? 0;
-				const empty = (labels[code] ?? '') === ''; // unclustered/noise → muted grey
-				write(i, empty ? noise : code < distinct ? palette[code]! : other);
-			}
-			return buf;
+			const palette = buildHuePalette(Math.min(MAX_DISTINCT, labels.length), isDark).map(packed);
+			// A point with no label (unclustered, noise) is a muted grey.
+			return paint(codes, (code) =>
+				(labels[code] ?? '') === '' ? noise : (palette[code] ?? other),
+			);
 		}
-
-		const values = p.numbers?.[colorBy];
+		const values = p.numbers?.[colouredBy];
 		if (values) {
 			const colour = numberColours(range);
-			for (let i = 0; i < n; i++) write(i, colour(values[i]!) ?? NOISE_RGB);
-			return buf;
+			return Uint32Array.from(values, (v) => packed(colour(v) ?? NOISE_RGB));
 		}
-
-		// colorBy === 'none' (or the channel's data is absent): one accent hue.
-		const accent = ACCENT_RGB;
-		for (let i = 0; i < n; i++) write(i, accent);
-		return buf;
+		// Coloured by nothing, or by a channel whose values are not there: one accent hue.
+		return new Uint32Array(p.count).fill(packed(ACCENT_RGB));
 	});
+	/** The same as the bytes the GPU reads, four a point. */
+	const baseRgb = $derived(colours32 === null ? null : new Uint8Array(colours32.buffer));
 
 	/**
 	 * Per-point membership state (length count, 1 byte/point). Rebuilt only on
@@ -862,14 +809,14 @@
 				: clusterCalled.get(code);
 			const i = place.first;
 			if (!called || called.text === '' || hiddenCodes.has(code)) return [];
-			return [{ ...place, ...called, rgb: [rgb[i * 3]!, rgb[i * 3 + 1]!, rgb[i * 3 + 2]!] }];
+			return [{ ...place, ...called, rgb: [rgb[i * 4]!, rgb[i * 4 + 1]!, rgb[i * 4 + 2]!] }];
 		});
 	});
 	/** The point `i` as the scatter marks it. */
 	const markAt = (i: number): { x: number; y: number; rgb: [number, number, number] } | null => {
 		const [mx, my] = [x?.[i], y?.[i]];
 		if (mx === undefined || my === undefined || !baseRgb) return null;
-		return { x: mx, y: my, rgb: [baseRgb[i * 3]!, baseRgb[i * 3 + 1]!, baseRgb[i * 3 + 2]!] };
+		return { x: mx, y: my, rgb: [baseRgb[i * 4]!, baseRgb[i * 4 + 1]!, baseRgb[i * 4 + 2]!] };
 	};
 	/** The neighbours' marks, each fainter than the one nearer, and the point they are joined to. */
 	const nearMarks = $derived.by((): NearMarks | null => {

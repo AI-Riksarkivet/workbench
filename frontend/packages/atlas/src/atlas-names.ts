@@ -3,6 +3,7 @@
  * and how it fades once the reader is inside it. `gpu-scatter.svelte` draws them.
  */
 import type { CategoryChannel } from './atlas-legend.ts';
+import { tally, tallyPairs } from './codes.ts';
 
 /** Where a group of points lies, in data units. */
 export interface GroupPlace {
@@ -95,18 +96,11 @@ export function clusterNames(
 	cluster: ArrayLike<number>,
 	topics: CategoryChannel | null,
 ): Map<number, GroupName> {
-	const counts = new Map<number, number>();
-	// How many of a cluster's points carry each topic, by the two together as one number: a map of a million points is
-	// read through one lookup a point.
+	const counts = tally(cluster);
+	for (const id of counts.keys()) if (id < 0) counts.delete(id);
+	// How many of a cluster's points carry each topic, by the two together as one number.
 	const span = topics?.labels.length ?? 0;
-	const carried = new Map<number, number>();
-	for (let i = 0; i < cluster.length; i++) {
-		const id = cluster[i]!;
-		if (id < 0) continue;
-		counts.set(id, (counts.get(id) ?? 0) + 1);
-		const code = topics?.codes[i];
-		if (code !== undefined) carried.set(id * span + code, (carried.get(id * span + code) ?? 0) + 1);
-	}
+	const carried = topics ? tallyPairs(cluster, topics.codes, span) : new Map<number, number>();
 	const topicOf = new Map<number, string>();
 	const shared = new Map<string, number>();
 	for (const [both, n] of carried) {

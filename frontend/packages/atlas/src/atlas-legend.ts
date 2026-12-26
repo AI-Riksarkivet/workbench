@@ -7,6 +7,7 @@
  * SAME `hueCss` hues the WebGPU scatter uses, so a swatch can never disagree
  * with its points. Every function here is single-responsibility + unit-testable.
  */
+import { tally } from './codes.ts';
 import { ATLAS_PALETTE, hueCss } from './atlas-colors.ts';
 
 export type ClusterLegendRow = { id: number; color: string; count: number; frac: number };
@@ -37,26 +38,6 @@ export function visibleIds(
 		return both;
 	}
 	return f ?? s ?? null;
-}
-
-/** Tally code[i] over the visible indices (or every point when null). `codes`
- *  is `ArrayLike<number>` (an `Int32Array` from the points payload), so the
- *  no-`visible` path uses an index loop, not `for…of` (a TypedArray iterates
- *  fine, but `ArrayLike` carries no iterator in the type). */
-function tally(codes: ArrayLike<number>, visible: Set<number> | null): Map<number, number> {
-	const counts = new Map<number, number>();
-	if (visible) {
-		for (const i of visible) {
-			const code = codes[i];
-			if (code !== undefined) counts.set(code, (counts.get(code) ?? 0) + 1);
-		}
-	} else {
-		for (let i = 0; i < codes.length; i++) {
-			const code = codes[i]!;
-			counts.set(code, (counts.get(code) ?? 0) + 1);
-		}
-	}
-	return counts;
 }
 
 /** Largest value (≥1) — normalises the distribution bars. */
