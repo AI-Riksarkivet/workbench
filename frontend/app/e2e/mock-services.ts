@@ -1342,6 +1342,7 @@ const TOPICAL_POINTS: Point[] = Array.from({ length: 720 }, (_, i) => {
 			detail:
 				about === null ? 'None' : ['Ropes', 'Sails', 'Anchors', 'Wheat', 'Barley', 'Rye'][about]!,
 			subject: about === null ? 'None' : about < 3 ? 'Shipping' : 'Farming',
+			year: about === null ? 'None' : `${1700 + about * 2 + (i % 20 < 10 ? 0 : 1)}`,
 		},
 	};
 });

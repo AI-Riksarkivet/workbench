@@ -53,11 +53,11 @@ export function clusterNames(
 	);
 }
 
-/** How strongly a group's name is drawn where the group reaches `across` px of a view `view` px wide: whole while it is
- *  a part of the view, fading as it fills it, gone once the reader is inside it. */
+/** How strongly a group's name is drawn where the group reaches `across` px of a view `view` px wide: whole until
+ *  it fills the view, as a broad one may at the fit already, then fading, and gone once the reader is well inside it. */
 export function nameOpacity(across: number, view: number): number {
 	const share = across / Math.max(1, view);
-	return Math.min(1, Math.max(0, (1 - share) / 0.3));
+	return Math.min(1, Math.max(0, (1.3 - share) / 0.3));
 }
 
 /** How much closer than the fit the reader is where the second level of names takes the first's place; each further one

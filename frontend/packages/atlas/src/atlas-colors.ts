@@ -30,7 +30,7 @@ function oklchToRgb(l: number, c: number, h: number): Rgb {
 
 /**
  * The atlas's colour tokens per theme: the lightnesses of the hues past the categorical order's seven (`@workbench/gpu/categorical`),
- * the grey of the points past the ranked hues (`other`), and the grey of the clustering's noise. One place, read by the
+ * the grey of the groups past the most that take a hue (`other`), and the grey of the clustering's noise. One place, read by the
  * WebGPU scatter (which takes bytes, not CSS) and by the legend, so a swatch and its points cannot disagree.
  *
  * Each hue, and the noise's grey, clears WCAG 2.2 1.4.11's 3:1 on the panel's ground (`--card`) as it is drawn where a
@@ -59,8 +59,8 @@ const paletteOf = (dark: boolean) => (dark ? ATLAS_PALETTE.dark : ATLAS_PALETTE.
 const GOLDEN = 137.508;
 
 /** The hue of the category ranked `rank` (0 the largest): the categorical order's own for the first seven, then hues a
- *  golden angle apart at two lightnesses. Past the seven, colour tells neighbours apart and the names on the map say
- *  which is which. */
+ *  golden angle apart at two lightnesses. Past the seven, colour tells most neighbours apart and the names on the map say
+ *  which is which. By rank and by nothing on the map, so a topic has one colour on every map of a dataset and in its Tree. */
 export function hueRgb(rank: number, dark: boolean): Rgb {
 	const order = CATEGORICAL[dark ? 'dark' : 'light'];
 	const own = order[rank];

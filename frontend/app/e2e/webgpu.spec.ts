@@ -1448,8 +1448,8 @@ test('a map whose description says its topics opens on all but its strays, named
 		const answer = await route.fetch();
 		const described = await answer.json();
 		const [space] = described.declared.atlas;
-		space.channels = ['detail', 'subject'].map((name) => ({ name, column: name }));
-		space.topics = ['subject', 'detail'];
+		space.channels = ['year', 'detail', 'subject'].map((name) => ({ name, column: name }));
+		space.topics = ['subject', 'detail', 'year'];
 		await route.fulfill({ response: answer, json: described });
 	});
 	await page.goto('/datasets/lake~acme%24letters?max=atlas');
@@ -1487,6 +1487,17 @@ test('a map whose description says its topics opens on all but its strays, named
 	await legend.getByRole('button', { name: /^Go to Shipping, / }).click();
 	await expect.poll(names).toEqual(['Anchors', 'Ropes', 'Sails']);
 	await expect(legend.getByRole('button', { name: /^Go to / })).toHaveCount(2);
+
+	// A colour each, however many topics there are, and grey for the points of none alone.
+	await tools(page, 'Atlas').getByRole('combobox', { name: 'Colour by Subject' }).click();
+	await page.getByRole('option', { name: 'Year', exact: true }).click();
+	await expect(legend).toContainText('Year · 12');
+	const swatches = await legend
+		.getByRole('listitem')
+		.evaluateAll((rows) => rows.map((row) => row.querySelector('span')!.style.background));
+	expect(swatches).toHaveLength(13);
+	expect(new Set(swatches).size).toBe(13);
+
 	await legend.getByRole('button', { name: 'Select No topic, 72 points' }).click();
 	await expect(shown(page, 'Atlas')).toHaveText('720 points · 72 selected');
 });

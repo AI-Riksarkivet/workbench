@@ -696,13 +696,15 @@ finds the point on top of those under it.
 **What its regions are called.** Where the description says which columns hold what a point is about (an atlas space's
 `topics`, channels of it, the broadest first), the regions are named by them and the points coloured by the broadest: at the
 fit by that one, from 1.8 times closer by the next and from twice that by the one after (`levelAt`, `atlas-names.ts`), and
-from the level the reader colours by on. The seven largest have the checked hues, the rest grey. A value that says nothing
+from the level the reader colours by on. The seven largest have the checked
+hues and the rest the hues that follow them (`hueRgb`), by size alone, so a topic has one colour on every map of the
+dataset; the names say which is which. Grey is for the points of no topic. A value that says nothing
 ("None", an empty one) is no topic and stands back. A space with no topics is named by its clusters, each by its number,
 smaller and in the muted colour, or by the channel the reader colours by. A name stands at the middle of where most of its
 points crowd with few of another group's (`atlas-regions.ts`), never at their mean, which may lie on another group or on
 nothing; a group scattered over the map has none, and a few points are named beside them. It is found once the points are in,
 from 160,000 of them at the most (38 to 45 ms a level at 1,000,000 points, where all of them took 137 to 219; bun,
-2026-12-26). At most 24 names are drawn, the larger group's where two would meet, each fading as its group fills the view.
+2026-12-26). At most 24 names are drawn, the larger group's where two would meet, each fading once its group fills more than the view.
 Pressed, a name or its row in the legend is gone to: the camera eases to its region. The row's own buttons select its points
 and hide them.
 

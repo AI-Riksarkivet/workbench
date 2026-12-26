@@ -768,7 +768,7 @@ Two language-pure planes, as in Sjöbod; never blur them.
     nothing are packed under the connected ones (`force-layout.ts`); it is laid out for the shape of the canvas it opens
     in, and again when the reader asks for a fit once that has changed. The viewer's overview picks the entities that relate
     to each other. The atlas sizes and fades its points by how many share the view, and names its regions
-    by the topics its description names (an atlas's `topics`, the broadest first; the finer ones once zoomed in, each where its points crowd, `atlas-regions.ts`), which also colour it, else by its clusters' numbers; points of no group lie under the rest and fainter in a crowd;
+    by the topics its description names (an atlas's `topics`, the broadest first; the finer ones once zoomed in, each where its points crowd, `atlas-regions.ts`), which also colour it, each topic in the hue of its rank and grey only for the points of none, else by its clusters' numbers; points of no group lie under the rest and fainter in a crowd;
     it opens on all but its strays (`atlas-opening.ts`); a drag moves it and with Shift selects; a name pressed, or its row in the legend, is gone to. The Tree washes each topic in the atlas's hue of its rank, its
     name in the page's own ink (`#lib/topics/topic-colours.ts`).
     The datasets page (`/datasets`, `#lib/gallery`) is a gallery: under each

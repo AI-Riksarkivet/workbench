@@ -23,11 +23,11 @@ describe('a cluster’s name', () => {
 });
 
 describe('a name’s opacity', () => {
-	it('is whole while the group is a part of the view, and gone once the view is inside the group', () => {
-		expect(nameOpacity(80, 1000)).toBe(1);
-		expect(nameOpacity(1200, 1000)).toBe(0);
-		expect(nameOpacity(850, 1000)).toBeGreaterThan(0);
-		expect(nameOpacity(850, 1000)).toBeLessThan(1);
+	it('is whole until the group fills the view, and gone once the view is well inside the group', () => {
+		expect(nameOpacity(950, 1000)).toBe(1);
+		expect(nameOpacity(1300, 1000)).toBe(0);
+		expect(nameOpacity(1150, 1000)).toBeGreaterThan(0);
+		expect(nameOpacity(1150, 1000)).toBeLessThan(1);
 	});
 });
 

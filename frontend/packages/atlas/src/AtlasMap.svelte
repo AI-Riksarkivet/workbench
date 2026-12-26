@@ -118,7 +118,6 @@
 		type Ranking,
 		Ranks,
 	} from './atlas-legend.ts';
-	import { CATEGORICAL } from '@workbench/gpu/categorical';
 	import { Button } from '@ui-kit/core/button';
 	import { Spinner } from '@ui-kit/core/spinner';
 	import { appearance } from '@ui-kit/core/appearance';
@@ -195,8 +194,6 @@
 
 	/** How many distinct hues the categories take, the largest first; the rest share one grey. */
 	const MAX_DISTINCT = 512;
-	/** How many of them are told apart by colour alone (`@workbench/gpu/categorical`). */
-	const CHECKED_HUES = CATEGORICAL.dark.length;
 
 	let scatter = $state<GpuScatter | null>(null);
 
@@ -633,8 +630,7 @@
 		return { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255) };
 	});
 	const ranks = new Ranks();
-	/** Which hue each group of the colour mode shown takes: a cluster by its id, a channel's value by its code. The topics
-	 *  take the checked ones alone, since their names say which is which; the rest go on past them. */
+	/** Which hue each group of the colour mode shown takes: a cluster by its id, a channel's value by its code. */
 	const ranking = $derived.by((): Ranking => {
 		const p = pts;
 		const groups = groupsOf(p, colouredBy);
@@ -647,7 +643,7 @@
 			(code) => code < 0 || (labels !== null && !labels[code]),
 			{ stands: p.sample ? standsOf(p) : null, settled },
 		);
-		return { slotOf, hues: topics.includes(colouredBy) ? CHECKED_HUES : MAX_DISTINCT };
+		return { slotOf, hues: MAX_DISTINCT };
 	});
 
 	/** The factorized (codes, labels) pair backing a categorical colour mode, read by name from `points.channels`.
