@@ -233,6 +233,7 @@
 			: noHitsOf(explore.spec, {
 					meaning: ds.hasMode('semantic') && serviceHealth.canEmbed,
 					narrowed: filterPills(explore.spec, ds).length > 0,
+					besideTitles: ds.searchedBesideTitles,
 				}),
 	);
 

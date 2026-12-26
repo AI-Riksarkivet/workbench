@@ -22,10 +22,11 @@ export function noRowsOf(selection: { of: 'atlas' | 'graph'; cut: string | null 
 }
 
 /** Of a search: `meaning` where the dataset has vectors of its text to search by and their model answers, `narrowed`
- *  where filters leave rows out. */
+ *  where filters leave rows out, `besideTitles` the column a search by words reads where that leaves the titles out: the
+ *  titles are what a reader sees in the list, so a word of one that is not found reads as a fault unless it is said. */
 export function noHitsOf(
 	spec: Pick<SearchSpec, 'mode' | 'fuzziness'>,
-	offers: { meaning: boolean; narrowed: boolean },
+	offers: { meaning: boolean; narrowed: boolean; besideTitles: string | null },
 ): Nothing {
 	const words = spec.mode === 'fts';
 	const ways = [
@@ -35,11 +36,13 @@ export function noHitsOf(
 			: []),
 		...(offers.narrowed ? ['removing a filter'] : []),
 	];
-	return {
-		title: 'No results',
-		next:
-			ways.length === 0
-				? null
-				: `Try ${new Intl.ListFormat('en', { type: 'disjunction' }).format(ways)}.`,
-	};
+	const said = [
+		...(words && offers.besideTitles !== null
+			? [`Keyword searches “${offers.besideTitles}”, not the titles.`]
+			: []),
+		...(ways.length > 0
+			? [`Try ${new Intl.ListFormat('en', { type: 'disjunction' }).format(ways)}.`]
+			: []),
+	];
+	return { title: 'No results', next: said.length === 0 ? null : said.join(' ') };
 }

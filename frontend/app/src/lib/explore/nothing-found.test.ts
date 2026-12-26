@@ -5,16 +5,21 @@ it.each([
 	[
 		'by words, with vectors and a filter',
 		{ mode: 'fts' },
-		{ meaning: true, narrowed: true },
-		'Try Vector, which matches by meaning, a fuzzy match style under More, Settings, or removing a filter.',
+		{ meaning: true, narrowed: true, besideTitles: 'text' },
+		'Keyword searches “text”, not the titles. Try Vector, which matches by meaning, a fuzzy match style under More, Settings, or removing a filter.',
 	],
 	[
 		'by words, fuzzily, with nothing else to try',
 		{ mode: 'fts', fuzziness: 2 },
-		{ meaning: false, narrowed: false },
+		{ meaning: false, narrowed: false, besideTitles: null },
 		null,
 	],
-	['by meaning', { mode: 'semantic' }, { meaning: true, narrowed: true }, 'Try removing a filter.'],
+	[
+		'by meaning',
+		{ mode: 'semantic' },
+		{ meaning: true, narrowed: true, besideTitles: 'text' },
+		'Try removing a filter.',
+	],
 ] as const)(
 	'a search %s names only the other ways this dataset offers',
 	(_, spec, offers, next) => {
