@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 
-/** What the last frame of the graph's canvas drew (`#lib/graph/test-hooks.ts`). */
+/** What the last frame of the graph's canvas drew (`@workbench/graph/test-hooks`). */
 export type GraphDrawn = {
 	nodes: number;
 	edges: number;
@@ -20,6 +20,5 @@ export const graphDrawn = (page: Page): Promise<GraphDrawn | null> =>
 	page.evaluate(
 		// Installed as the app starts: the page may still be on its way through sign-in.
 		() =>
-			(window as unknown as { __workbenchGraph?: () => GraphDrawn | null }).__workbenchGraph?.() ??
-			null,
+			(window as unknown as { __graphDrawn?: () => GraphDrawn | null }).__graphDrawn?.() ?? null,
 	);

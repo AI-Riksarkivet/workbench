@@ -40,7 +40,7 @@ import {
 	type ViewUpdate,
 } from '@codemirror/view';
 import type { Language, QueryPlace } from '#lib/api/query.api.ts';
-import { pressed, type Shortcut } from '#lib/shell/shortcuts.svelte.ts';
+import { pressed, type Shortcut } from '@workbench/keys';
 import { KEYWORDS, suggestedAt, type Suggestion } from './completions.ts';
 import { columnPut, type Nameable } from './scope.ts';
 import { selectionOf } from './sql-text.ts';

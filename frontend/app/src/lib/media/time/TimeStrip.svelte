@@ -25,7 +25,7 @@
 	// time, the pitch and the level there. Whether it is shown, its contrast and its colour map are the reader's
 	// (`spectrogram/choice.svelte.ts`), in the lane's own menu; hidden, it folds to a strip that offers to show it.
 	import { STRIP_KEYS } from '../media-keys.ts';
-	import { pressed as isKey } from '#lib/shell/shortcuts.svelte.ts';
+	import { pressed as isKey } from '@workbench/keys';
 	import { observeSize } from '@ui-kit/core/element-size';
 	import { textWidth } from '#lib/text-width.ts';
 	import { onMount, untrack, type Snippet } from 'svelte';

@@ -6,9 +6,10 @@
 	 */
 	import * as Sheet from '@ui-kit/core/sheet';
 	import { SearchInput } from '@ui-kit/core/search-input';
-	import Keycaps from './keycaps.svelte';
-	import { keyIsTaken } from './key-owner.ts';
-	import { EVERYWHERE, pressed, printed, shortcuts, type Shortcut } from './shortcuts.svelte.ts';
+	import Keycaps from '@workbench/keys/Keycaps.svelte';
+	import { keyIsTaken } from '@workbench/keys/owner';
+	import { pressed, printed, type Shortcut } from '@workbench/keys';
+	import { EVERYWHERE, shortcuts } from './shortcuts.svelte.ts';
 
 	let term = $state('');
 

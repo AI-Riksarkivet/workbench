@@ -9,12 +9,10 @@ import {
 	getGraphEntity,
 	getGraphStatus,
 	getGraphSubgraph,
-	graphEdgesOf,
-	graphNodesOf,
 	searchGraphEntities,
-	type GraphEdges,
-	type GraphNodes,
 } from '@workbench/explorer-api';
+import type { FoundPaths, GraphPart, Grown } from '@workbench/graph';
+import { edgesOf, nodesOf } from '@workbench/graph/arrow';
 import type { Rows } from '@workbench/arrow/rows';
 import type { Entry } from '@workbench/arrow/store';
 import { query, stored } from '#lib/reads.svelte.ts';
@@ -51,34 +49,6 @@ export const graphMatches = stored(
 	({ q }) => searchGraphEntities(q),
 );
 
-/** A graph, or a part of one, as an answer holds it. */
-export interface GraphPart {
-	nodes: GraphNodes;
-	edges: GraphEdges;
-}
-
-/** What one read adds to a graph drawn, and how many further neighbours the node has, not answered. */
-export interface Grown {
-	part: GraphPart;
-	more: number;
-}
-
-/** The shortest paths between two nodes, as they were found. */
-export interface FoundPaths {
-	from: string;
-	to: string;
-	/** The nodes on the paths, and every edge among those. */
-	part: GraphPart;
-	/** Each path's nodes, in order, the most related first. */
-	routes: readonly (readonly string[])[];
-	/** How many there are in all, and how many steps each takes: null where none joins the two within `mostSteps`. */
-	total: number;
-	steps: number | null;
-	mostSteps: number;
-	/** Why the search stopped short of an answer. */
-	cut: string | null;
-}
-
 /** What a graph answer says on its first part, checked where it is read. */
 const GrownMeta = v.object({ more: v.number() });
 const PathsMeta = v.object({
@@ -91,24 +61,35 @@ const PathsMeta = v.object({
 export function partsOf(entry: Entry, door: string): { nodes: Rows; part: GraphPart } {
 	const [nodes, edges] = [entry.part('nodes'), entry.part('edges')];
 	if (!nodes || !edges) throw new Error(`${door} did not answer nodes and edges`);
-	return { nodes, part: { nodes: graphNodesOf(nodes), edges: graphEdgesOf(edges) } };
+	return { nodes, part: { nodes: nodesOf(nodes, 'mentions'), edges: edgesOf(edges) } };
 }
 
 /** A read that grows a graph: a POST, for it names every node drawn. */
-export async function grownFrom(url: string, body: unknown): Promise<Grown> {
+export async function grownFrom(url: string, body: unknown, signal: AbortSignal): Promise<Grown> {
 	const json = JSON.stringify(body);
 	const read = await readBytes(url, 'the viewer', {
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
 		body: json,
+		signal,
 	});
 	const entry = answerEntry('graph-neighbours', `${url} ${json}`, orFail(read));
 	const { nodes, part } = partsOf(entry, 'the graph’s neighbours');
 	return { part, more: v.parse(GrownMeta, { more: nodes.metaJson('more') }).more };
 }
 
+/** A read of the paths between two nodes: given up by `signal`, as the reader moves on. */
+export async function pathsFrom(url: string, signal: AbortSignal): Promise<FoundPaths> {
+	const entry = answerEntry(
+		'graph-paths',
+		url,
+		orFail(await readBytes(url, 'the viewer', { signal })),
+	);
+	return entry.derive('graph-paths', () => pathsOf(entry));
+}
+
 /** The paths an answer holds, read from its `paths` part: a row per node of each, in order. */
-export function pathsOf(entry: Entry, from: string, to: string): FoundPaths {
+function pathsOf(entry: Entry): FoundPaths {
 	const { nodes, part } = partsOf(entry, 'the graph’s paths');
 	const said = v.parse(
 		PathsMeta,
@@ -119,7 +100,7 @@ export function pathsOf(entry: Entry, from: string, to: string): FoundPaths {
 	const routes: string[][] = [];
 	rows?.numbers('path').forEach((path, i) => (routes[path] ??= []).push(ids[i] ?? ''));
 	const { total, steps, most_steps: mostSteps } = said;
-	return { from, to, part, routes, total, steps, mostSteps, cut: nodes.meta('cut') };
+	return { part, routes, total, steps, mostSteps, cut: nodes.meta('cut') };
 }
 
 /** An entity's neighbours past those `shown` (`POST /api/graph/neighbours`): asked again each time, for what is shown
@@ -129,25 +110,25 @@ export const graphNeighbours = (
 	entityId: string,
 	shown: readonly string[],
 	limit: number,
+	signal: AbortSignal,
 ): Promise<Grown> =>
-	grownFrom(serviceUrl('viewer', `/api/graph/neighbours?${new URLSearchParams({ dataset })}`), {
-		entity_id: entityId,
-		shown,
-		limit,
-	});
+	grownFrom(
+		serviceUrl('viewer', `/api/graph/neighbours?${new URLSearchParams({ dataset })}`),
+		{ entity_id: entityId, shown, limit },
+		signal,
+	);
 
 /** The shortest paths between two entities (`GET /api/graph/paths`). */
-export const graphPaths = stored(
-	v.object({ dataset: v.string(), at: v.string(), from: v.string(), to: v.string() }),
-	async ({ dataset, from, to }) => {
-		const url = serviceUrl(
-			'viewer',
-			`/api/graph/paths?${new URLSearchParams({ dataset, from, to })}`,
-		);
-		const entry = answerEntry('graph-paths', url, orFail(await readBytes(url, 'the viewer')));
-		return entry.derive('graph-paths', () => pathsOf(entry, from, to));
-	},
-);
+export const graphPaths = (
+	dataset: string,
+	from: string,
+	to: string,
+	signal: AbortSignal,
+): Promise<FoundPaths> =>
+	pathsFrom(
+		serviceUrl('viewer', `/api/graph/paths?${new URLSearchParams({ dataset, from, to })}`),
+		signal,
+	);
 
 /** The dataset's rows a selection of entities is mentioned in, by their row ids (`POST /api/graph/rows`), and how many
  *  passages of the graph mention them. */

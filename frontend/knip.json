@@ -29,7 +29,7 @@
 				"@workbench/example-atlas"
 			]
 		},
-		"packages/{gpu,atlas}": {
+		"packages/{gpu,atlas,graph,keys}": {
 			"ignoreDependencies": [
 				"@ui-kit/core"
 			]

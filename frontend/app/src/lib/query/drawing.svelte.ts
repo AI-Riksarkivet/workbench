@@ -11,13 +11,8 @@ import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 import { dockRail } from '#lib/dock/dock-rail.svelte.ts';
 import { counted } from '#lib/dock/panel-footer.ts';
 import { explore } from '#lib/explore/explore.svelte.ts';
-import {
-	graphExplorer,
-	graphReads,
-	listRowsOf,
-	type ListedNodes,
-} from '#lib/graph/graph-explorer.svelte.ts';
-import { GraphSteps, NO_GRAPH } from '#lib/graph/graph-steps.svelte.ts';
+import { graphExplorer, graphSource, listRowsOf } from '#lib/graph/graph-explorer.svelte.ts';
+import { GraphState, NO_GRAPH, type Named } from '@workbench/graph';
 import { failureOf, type Failure } from './failure-words.ts';
 
 /** Whether an answer that names nodes is shown drawn, or as its rows: what the reader chose, for every dataset. */
@@ -28,7 +23,7 @@ export const ANSWER = 'the query’s answer';
 
 export class Drawing {
 	readonly #dataset: string;
-	readonly steps: GraphSteps;
+	readonly steps: GraphState;
 	#asking = $state.raw<AbortController | null>(null);
 	/** What the answer names, drawn or not; null while none is. */
 	answer = $state.raw<DrawnAnswer | null>(null);
@@ -36,26 +31,23 @@ export class Drawing {
 	failure = $state.raw<Failure | null>(null);
 	/** How long the read of what is drawn took. */
 	ms = $state(0);
-	/** The node picked last. */
-	selected = $state<string | null>(null);
 	/** Whether the reader asked for rows from here: a maximized panel lists them beside the drawing only then. */
 	listing = $state(false);
 	/** Whether the rows listed last as {@link ANSWER} are this one's, and not those of another console's answer. */
 	#lists = $state(false);
 	/** The nodes whose rows were last listed from here; null for the answer's own. */
-	#listedNodes: ListedNodes | null = null;
+	#listedNodes: Named | null = null;
 
 	constructor(dataset: string) {
 		this.#dataset = dataset;
-		this.steps = new GraphSteps(
-			graphReads(() => dataset),
-			graphExplorer.steps.met,
+		this.steps = new GraphState(
+			graphSource(() => dataset),
+			graphExplorer.steps.types,
 		);
 		this.steps.beside = () => {
-			const { selected, listing } = this;
+			const { listing } = this;
 			const listed = this.#listedNodes;
 			return () => {
-				this.selected = selected;
 				this.listing = listing;
 				if (listed === this.#listedNodes) return;
 				this.#listedNodes = listed;
@@ -105,7 +97,7 @@ export class Drawing {
 		this.#asking = null;
 		this.answer = null;
 		this.failure = null;
-		this.selected = null;
+		this.steps.selected = null;
 		this.listing = false;
 		this.#listedNodes = null;
 		this.steps.open(NO_GRAPH);
@@ -157,20 +149,5 @@ export class Drawing {
 		listRowsOf(this.#dataset, ids, what);
 		this.listing = true;
 		if (dockControl.maximized !== 'query') dockControl.reveal('results');
-	}
-
-	/** A node picked: where a path waits for its other end it is that, else its rows are listed. */
-	async pick(id: string): Promise<void> {
-		if (this.steps.pathFrom === null) {
-			if (id !== this.selected) this.steps.selecting(id);
-			this.selected = id;
-			this.listRows([id], this.steps.nameOf(id));
-		} else if (await this.steps.pathTo(id)) this.follow(0);
-	}
-
-	/** Follow one of the paths found, and list the rows along it. */
-	follow(index: number): void {
-		const followed = this.steps.follow(index);
-		if (followed !== null) this.listRows(followed.route, followed.what);
 	}
 }

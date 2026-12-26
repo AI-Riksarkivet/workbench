@@ -5,7 +5,7 @@
  */
 import { untrack } from 'svelte';
 import type { IconComponent } from './nav-config.ts';
-import type { Shortcut } from './shortcuts.svelte.ts';
+import type { Shortcut } from '@workbench/keys';
 
 export interface PageAction {
 	/** Its identity among the page's. */

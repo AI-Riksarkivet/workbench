@@ -84,7 +84,7 @@ _Avoid_: pane, widget, tab (a tab is a panel's handle)
 
 **Expansion**:
 The neighbours of a graph's node added to the graph drawn, in place, by expanding the node; collapsing it takes them away.
-_Lives in_: `#lib/graph/graph-steps.svelte.ts`; `POST /api/graph/neighbours`.
+_Lives in_: `frontend/packages/graph/src/graph-state.svelte.ts`; `POST /api/graph/neighbours`.
 _Avoid_: drill-down, subgraph
 
 **Graph (of a dataset)**:

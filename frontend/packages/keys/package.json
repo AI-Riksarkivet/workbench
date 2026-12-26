@@ -1,0 +1,40 @@
+{
+	"name": "@workbench/keys",
+	"version": "0.0.0",
+	"private": true,
+	"license": "Apache-2.0",
+	"type": "module",
+	"sideEffects": [
+		"**/*.css"
+	],
+	"exports": {
+		".": "./src/keys.ts",
+		"./Keycaps.svelte": "./src/Keycaps.svelte",
+		"./owner": "./src/owner.ts",
+		"./styles.css": "./src/styles.css"
+	},
+	"scripts": {
+		"check": "svelte-check --tsconfig ./tsconfig.json",
+		"test": "vitest run",
+		"lint": "oxlint .",
+		"fmt": "rsvelte-fmt .",
+		"fmt:check": "rsvelte-fmt --check ."
+	},
+	"devDependencies": {
+		"@workbench/config": "workspace:*",
+		"svelte": "^5.60.2",
+		"svelte-check": "^4.8.0",
+		"typescript": "^6.0.3",
+		"vitest": "^5.1.2"
+	},
+	"peerDependencies": {
+		"@ui-kit/core": "*",
+		"svelte": "^5.60.2",
+		"tailwindcss": "^4.3.5"
+	},
+	"peerDependenciesMeta": {
+		"@ui-kit/core": {
+			"optional": true
+		}
+	}
+}

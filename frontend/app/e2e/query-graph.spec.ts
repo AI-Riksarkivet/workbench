@@ -208,6 +208,17 @@ test('an example waits for its value, which is found by the graph’s own search
 	await expect(
 		footer(page, 'Query').getByRole('button', { name: '1 neighbour not shown' }),
 	).toBeVisible();
+
+	// Shown again with its graph drawn, the panel's own act comes before its graph's, as it did when it was first drawn.
+	await page.getByRole('tab', { name: 'Atlas' }).click();
+	await page.getByRole('tab', { name: 'Query' }).click();
+	await expect(panel(page).getByTestId('graph-canvas')).toHaveAttribute('data-ready', 'true');
+	await page.keyboard.press('Control+k');
+	const acts = page
+		.getByRole('dialog', { name: 'Go to' })
+		.getByRole('option', { name: /the query’s rows as CSV|the answer’s graph/ });
+	await expect(acts.filter({ hasText: 'Go back a step' })).toBeVisible();
+	await expect(acts.first()).toContainText('Download the query’s rows as CSV');
 });
 
 /** Write `table` of the letters again at `version`, for `who`'s reads alone. */

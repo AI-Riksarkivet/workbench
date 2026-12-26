@@ -128,8 +128,8 @@
 	} from '#lib/labels/strip-lanes.ts';
 	import { boxAt, keyframeBeside } from '#lib/labels/tracks.ts';
 	import { offersKey, TIME_KEYS } from './time-keys.ts';
-	import { controlTakes } from '#lib/shell/key-owner.ts';
-	import { pressed as isKey } from '#lib/shell/shortcuts.svelte.ts';
+	import { controlTakes } from '@workbench/keys/owner';
+	import { pressed as isKey } from '@workbench/keys';
 	import { nearestUnit, secondsOf, unitAt, unitsIn } from '#lib/media/time/time-base.ts';
 	import type { Part } from '../media.ts';
 

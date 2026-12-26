@@ -2,7 +2,7 @@
 	/**
 	 * The dataset's knowledge graph as a dock panel, with a search of its entities. Picking one opens its detail:
 	 * properties, the passages that mention it (each opens in the Player panel at that moment) and the related and
-	 * co-occurring entities. The graph grows and narrows by the reader's steps (`#lib/graph/GraphCanvas.svelte`): a node
+	 * co-occurring entities. The graph grows and narrows by the reader's steps (`@workbench/graph`): a node
 	 * expanded in place, a node's neighbours alone, the paths between two. Picking an entity also lists the rows that
 	 * mention it in the Results panel, which the Atlas lights up (`#lib/graph/graph-explorer.svelte.ts`, which holds what
 	 * must survive the dock remounting the panel). What none of these answers is asked in Cypher, in the Query panel.
@@ -10,7 +10,7 @@
 	 * Narrow (the panel's own width, a container query), the detail stands under the graph and not beside it.
 	 */
 	import { untrack } from 'svelte';
-	import { House, SquareTerminal } from '@lucide/svelte';
+	import { House, ScanSearch, SquareTerminal } from '@lucide/svelte';
 	import FitItem from '#lib/dock/FitItem.svelte';
 	import FitTip from '#lib/dock/FitTip.svelte';
 	import { Button } from '@ui-kit/core';
@@ -18,14 +18,13 @@
 	import { Input } from '@ui-kit/core/input';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { graphStatus } from '#lib/api/graph.api.ts';
-	import GraphActs from '#lib/graph/GraphActs.svelte';
-	import GraphAside from '#lib/graph/GraphAside.svelte';
-	import GraphNeighbours from '#lib/graph/GraphNeighbours.svelte';
-	import GraphPaths from '#lib/graph/GraphPaths.svelte';
-	import GraphView from '#lib/graph/GraphView.svelte';
+	import DrawnGraph from '#lib/graph/DrawnGraph.svelte';
+	import { theirRows } from '#lib/graph/graph-rows.ts';
+	import { GraphActs, GraphAside, GraphNeighbours, GraphPaths } from '@workbench/graph';
+	import { told } from '@workbench/graph/words';
 	import { drawnLabels } from '#lib/graph/graph-declared.ts';
-	import { drawnWords, told, unshownCut } from '#lib/graph/graph-words.ts';
-	import { typeColours, typeLook } from '#lib/graph/type-icons.ts';
+	import { drawnWords, unshownCut } from '#lib/graph/graph-footer.ts';
+	import { typeLook } from '#lib/graph/node-types.ts';
 	import { graphExplorer as g } from '#lib/graph/graph-explorer.svelte.ts';
 	import { cssOf } from '@workbench/gpu/categorical';
 	import { consoles } from '#lib/query/query.svelte.ts';
@@ -112,7 +111,6 @@
 
 	/** The entities the one open relates to, each in its type's look, with what the relationships between the two say. */
 	const related = $derived.by(() => {
-		const colourOf = typeColours(g.steps.types, appearance.dark);
 		const self = g.detail?.entity?.name ?? '';
 		return (g.detail?.neighbors ?? []).map((nb) => {
 			const out = nb.direction === 'out';
@@ -123,7 +121,7 @@
 				out,
 				...told(nb.relation, nb.description, { from, to }),
 				icon: typeLook(nb.entity_type).icon,
-				color: cssOf(colourOf(nb.entity_type)),
+				color: cssOf(g.steps.types.colourOf(nb.entity_type, appearance.dark)),
 			};
 		});
 	});
@@ -314,13 +312,20 @@
 								/>
 							</div>
 						{:else}
-							<GraphView
-								steps={g.steps}
+							<DrawnGraph
+								graph={g.steps}
+								look={typeLook}
 								empty={g.loading ? 'Reading the graph…' : 'No entities.'}
-								instead="Each entity’s detail works without it."
-								selected={g.selectedId}
-								onselect={(id) => g.pick(id)}
-								onaround={(id) => void g.selectEntity(id, { around: true })}
+								undrawn="The graph is drawn with WebGPU. Each entity’s detail works without it."
+								searched
+								acts={[
+									{
+										title: 'Draw the graph around it',
+										icon: ScanSearch,
+										run: (id) => void g.selectEntity(id, { around: true }),
+									},
+								]}
+								onselect={(id) => void g.selectEntity(id)}
 								onrows={(ids, what) => g.listRows(ids, what)}
 							/>
 						{/if}
@@ -330,7 +335,7 @@
 				<!-- ── entity panel: beside the graph when the panel is wide, below it when narrow, so the graph and
 		     its marked node stay in view ───── -->
 				{#if g.steps.paths}
-					<GraphPaths steps={g.steps} onfollow={(index) => g.followPath(index)} />
+					<GraphPaths graph={g.steps} onfollow={(ids, what) => g.listRows(ids, what)} />
 				{:else if g.detailOpen && g.detail?.entity}
 					{@const e = g.detail.entity}
 					<GraphAside
@@ -342,14 +347,14 @@
 						behind={g.loading}
 						onclose={() => (g.detailOpen = false)}
 					>
-						<GraphActs steps={g.steps} id={e.entity_id} />
+						<GraphActs graph={g.steps} id={e.entity_id} />
 
 						<GraphNeighbours
 							heading="Related"
 							neighbours={related}
 							more={g.detail.more.neighbors}
 							onpick={({ id }) => void g.selectEntity(id)}
-							onrows={(ids) => g.listRows(ids, `related to ${e.name}`)}
+							group={theirRows(`related to ${e.name}`, (ids, what) => g.listRows(ids, what))}
 						/>
 
 						<!-- Maximized, the rows beside are those passages'. -->

@@ -1,0 +1,53 @@
+{
+	"name": "@workbench/graph",
+	"version": "0.0.0",
+	"private": true,
+	"license": "Apache-2.0",
+	"type": "module",
+	"sideEffects": [
+		"**/*.css"
+	],
+	"exports": {
+		".": "./src/index.ts",
+		"./arrow": "./src/graph-arrow.ts",
+		"./test-hooks": "./src/test-hooks.ts",
+		"./words": "./src/graph-words.ts",
+		"./styles.css": "./src/styles.css"
+	},
+	"scripts": {
+		"check": "svelte-check --tsconfig ./tsconfig.json",
+		"test": "vitest run",
+		"lint": "oxlint .",
+		"fmt": "rsvelte-fmt .",
+		"fmt:check": "rsvelte-fmt --check ."
+	},
+	"dependencies": {
+		"@workbench/arrow": "workspace:*",
+		"@workbench/gpu": "workspace:*",
+		"@workbench/keys": "workspace:*",
+		"d3-force": "^3.0.1"
+	},
+	"devDependencies": {
+		"@sveltejs/vite-plugin-svelte": "^7.3.3",
+		"@types/d3-force": "^3.0.10",
+		"@webgpu/types": "^0.1.74",
+		"@workbench/config": "workspace:*",
+		"svelte": "^5.60.2",
+		"svelte-check": "^4.8.0",
+		"typescript": "^6.0.3",
+		"vite": "^8.4.2",
+		"vitest": "^5.1.2"
+	},
+	"peerDependencies": {
+		"@lucide/svelte": "^1.91.0",
+		"@ui-kit/core": "*",
+		"apache-arrow": "^21.2.0",
+		"svelte": "^5.60.2",
+		"tailwindcss": "^4.3.5"
+	},
+	"peerDependenciesMeta": {
+		"@ui-kit/core": {
+			"optional": true
+		}
+	}
+}

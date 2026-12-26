@@ -3,7 +3,8 @@
  * (`#lib/shell/shortcuts.svelte.ts`): the page's own, and the Player's while it has the focus.
  */
 import { STAGE_KEYS, STRIP_KEYS, STRIP_WHEEL } from '#lib/media/media-keys.ts';
-import type { Shortcut, ShortcutGroup } from '#lib/shell/shortcuts.svelte.ts';
+import type { Shortcut } from '@workbench/keys';
+import type { ShortcutGroup } from '#lib/shell/shortcuts.svelte.ts';
 
 export const DATASET_KEYS = {
 	search: { press: ['/'], does: 'Search this dataset' },

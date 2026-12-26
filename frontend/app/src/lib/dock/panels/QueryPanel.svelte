@@ -39,7 +39,7 @@
 	import { bothCuts, type FooterFields } from '#lib/dock/panel-footer.ts';
 	import type { DockViews } from '#lib/dock/views.svelte.ts';
 	import { download } from '#lib/csv.ts';
-	import { drawnWords, unshownCut } from '#lib/graph/graph-words.ts';
+	import { drawnWords, unshownCut } from '#lib/graph/graph-footer.ts';
 	import { afterClosing } from '#lib/query/after-closing.ts';
 	import { drawnFooter, rowsFooter } from '#lib/query/answer-words.ts';
 	import { answers } from '#lib/query/drawing.svelte.ts';
@@ -53,7 +53,8 @@
 	import { resultCsv } from '#lib/query/result-csv.ts';
 	import { LANGUAGES } from '#lib/query/words.ts';
 	import { pageActions } from '#lib/shell/page-actions.svelte.ts';
-	import { ariaKeys, keyText, pressed, shortcuts } from '#lib/shell/shortcuts.svelte.ts';
+	import { ariaKeys, keyText, pressed } from '@workbench/keys';
+	import { shortcuts } from '#lib/shell/shortcuts.svelte.ts';
 
 	/** `views`: the dataset's saved views, which hold queries by name. */
 	let { views }: { views: DockViews } = $props();

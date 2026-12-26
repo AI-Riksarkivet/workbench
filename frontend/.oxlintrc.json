@@ -456,8 +456,54 @@
 								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
-								"regex": "^@workbench/(explorer-api|labeling)(/|$)",
-								"message": "The canvases' packages know nothing of the workbench's services: take the points, the pictures and the names as props"
+								"regex": "^@workbench/(graph|explorer-api|labeling)(/|$)",
+								"message": "The canvases' packages know nothing of the workbench's services nor of each other: take the points, the pictures and the names as props"
+							}
+						]
+					}
+				]
+			}
+		},
+		{
+			// The graph, for any app that has one: over the same, and over no other canvas.
+			"files": ["packages/graph/**"],
+			"rules": {
+				"no-restricted-imports": [
+					"error",
+					{
+						"paths": [
+							{
+								"name": "apache-arrow",
+								"importNames": [
+									"tableFromIPC",
+									"RecordBatchReader",
+									"RecordBatchStreamReader",
+									"RecordBatchFileReader",
+									"AsyncRecordBatchStreamReader",
+									"AsyncRecordBatchFileReader",
+									"MessageReader",
+									"AsyncMessageReader",
+									"Message"
+								],
+								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/arrow/store"
+							}
+						],
+						"patterns": [
+							{
+								"group": ["typegpu", "typegpu/*"],
+								"message": "typegpu is imported only under packages/gpu/src/core: use @workbench/gpu/shaders"
+							},
+							{
+								"regex": "^([#$]lib|[$]app|[$]env|@sveltejs/kit)(/|$)|(^|/)app/src/",
+								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
+							},
+							{
+								"regex": "^\\.{1,2}/(.*/)?[\\w-]+/(.*/)?src(/|$)",
+								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
+							},
+							{
+								"regex": "^@workbench/(atlas|explorer-api|labeling)(/|$)",
+								"message": "The canvases' packages know nothing of the workbench's services nor of each other: take the graph and what grows it as props"
 							}
 						]
 					}
@@ -502,7 +548,7 @@
 								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
-								"regex": "^@workbench/(arrow|atlas|explorer-api|labeling)(/|$)",
+								"regex": "^@workbench/(arrow|atlas|graph|keys|explorer-api|labeling)(/|$)",
 								"message": "The canvases' shared parts (@workbench/gpu) stand under every canvas and import none, nor what one draws"
 							}
 						]
@@ -544,8 +590,54 @@
 								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
-								"regex": "^@workbench/(arrow|atlas|explorer-api|labeling)(/|$)",
+								"regex": "^@workbench/(arrow|atlas|graph|keys|explorer-api|labeling)(/|$)",
 								"message": "The canvases' shared parts (@workbench/gpu) stand under every canvas and import none, nor what one draws"
+							}
+						]
+					}
+				]
+			}
+		},
+		{
+			// The keys a page is worked by, under every canvas and the app's own surfaces.
+			"files": ["packages/keys/**"],
+			"rules": {
+				"no-restricted-imports": [
+					"error",
+					{
+						"paths": [
+							{
+								"name": "apache-arrow",
+								"importNames": [
+									"tableFromIPC",
+									"RecordBatchReader",
+									"RecordBatchStreamReader",
+									"RecordBatchFileReader",
+									"AsyncRecordBatchStreamReader",
+									"AsyncRecordBatchFileReader",
+									"MessageReader",
+									"AsyncMessageReader",
+									"Message"
+								],
+								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/arrow/store"
+							}
+						],
+						"patterns": [
+							{
+								"group": ["typegpu", "typegpu/*"],
+								"message": "typegpu is imported only under packages/gpu/src/core: use @workbench/gpu/shaders"
+							},
+							{
+								"regex": "^([#$]lib|[$]app|[$]env|@sveltejs/kit)(/|$)|(^|/)app/src/",
+								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
+							},
+							{
+								"regex": "^\\.{1,2}/(.*/)?[\\w-]+/(.*/)?src(/|$)",
+								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
+							},
+							{
+								"regex": "^@workbench/(arrow|gpu|atlas|graph|explorer-api|labeling)(/|$)",
+								"message": "The keys (@workbench/keys) stand under every surface worked by them and import none"
 							}
 						]
 					}
@@ -590,7 +682,7 @@
 								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
-								"regex": "^@workbench/(gpu|atlas|explorer-api|labeling)(/|$)",
+								"regex": "^@workbench/(gpu|atlas|graph|keys|explorer-api|labeling)(/|$)",
 								"message": "The page's Arrow store (@workbench/arrow) stands under every reader of it and imports none"
 							}
 						]
@@ -619,7 +711,7 @@
 								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
-								"regex": "^@workbench/(gpu|atlas|explorer-api|labeling)(/|$)",
+								"regex": "^@workbench/(gpu|atlas|graph|keys|explorer-api|labeling)(/|$)",
 								"message": "The page's Arrow store (@workbench/arrow) stands under every reader of it and imports none"
 							}
 						]
@@ -676,7 +768,8 @@
 				"app/src/lib/gpu/**",
 				"app/src/lib/explore/**",
 				"packages/atlas/**",
-				"packages/gpu/**"
+				"packages/gpu/**",
+				"packages/graph/**"
 			],
 			"rules": {
 				"no-restricted-globals": [

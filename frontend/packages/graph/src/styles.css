@@ -1,0 +1,4 @@
+/* The classes the graph's components use, with those of the canvas parts and the keys it stands on. */
+@import '@workbench/gpu/styles.css';
+@import '@workbench/keys/styles.css';
+@source '.';

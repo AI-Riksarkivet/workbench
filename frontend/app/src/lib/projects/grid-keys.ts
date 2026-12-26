@@ -2,7 +2,7 @@
  * The Label grid's keys, as one table: the grid's handler asks it which key was pressed, the grid's own Help and the
  * description a screen reader is given list it, and so does the sheet of shortcuts (`#lib/shell/shortcuts.svelte.ts`).
  */
-import type { Shortcut } from '#lib/shell/shortcuts.svelte.ts';
+import type { Shortcut } from '@workbench/keys';
 
 export const GRID_KEYS = {
 	label: { press: ['Digit'], does: 'Label it, and go to the next' },

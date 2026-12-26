@@ -28,6 +28,7 @@
 	},
 	"dependencies": {
 		"@workbench/arrow": "workspace:*",
+		"@workbench/graph": "workspace:*",
 		"apache-arrow": "^21.2.0",
 		"valibot": "^1.6.0"
 	},

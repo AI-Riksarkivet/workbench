@@ -3,7 +3,7 @@
  * swatches share (so a swatch can never disagree with its points). Pure (no Svelte/DOM): unit-testable and kept out of
  * AtlasMap's hot path.
  */
-import { CATEGORICAL, cssOf, hexToRgb, type Rgb } from '@workbench/gpu/categorical';
+import { CATEGORICAL, cssOf, GREY, hexToRgb, type Rgb } from '@workbench/gpu/categorical';
 
 export { hexToRgb, type Rgb };
 
@@ -39,8 +39,8 @@ function oklchToRgb(l: number, c: number, h: number): Rgb {
  * so many points share the view that they overlap, all are drawn fainter alike (`atlas-look.ts`).
  */
 export const ATLAS_PALETTE = {
-	light: { tail: [0.56, 0.46], other: '#a1a1aa', noise: '#cccccc' },
-	dark: { tail: [0.72, 0.6], other: '#71717a', noise: '#6b6b73' },
+	light: { tail: [0.56, 0.46], other: GREY.light, noise: '#cccccc' },
+	dark: { tail: [0.72, 0.6], other: GREY.dark, noise: '#6b6b73' },
 } as const;
 
 /** The opacity, out of 255, the scatter draws noise points at beside every other point: as solid, so their grey keeps its 3:1. */

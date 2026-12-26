@@ -43,8 +43,9 @@
 		WORK_KEYS,
 		canvasShortcuts,
 	} from './canvas-keys.ts';
-	import { controlTakes } from '#lib/shell/key-owner.ts';
-	import { pressed as isKey, shortcuts } from '#lib/shell/shortcuts.svelte.ts';
+	import { controlTakes } from '@workbench/keys/owner';
+	import { pressed as isKey } from '@workbench/keys';
+	import { shortcuts } from '#lib/shell/shortcuts.svelte.ts';
 	import TemporalCanvas from './temporal/TemporalCanvas.svelte';
 	import TextCanvas from './text/TextCanvas.svelte';
 	import TextLane from './text/TextLane.svelte';

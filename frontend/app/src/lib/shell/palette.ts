@@ -1,4 +1,5 @@
-import { EVERYWHERE, keycaps, pressed } from './shortcuts.svelte.ts';
+import { keycaps, pressed } from '@workbench/keys';
+import { EVERYWHERE } from './shortcuts.svelte.ts';
 
 /** The command palette's keys, as the header's button shows them: the platform's own modifier. */
 export const PALETTE_KEYS = keycaps(EVERYWHERE.palette.press[0]).join(' ');

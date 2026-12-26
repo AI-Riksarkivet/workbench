@@ -9,7 +9,7 @@ import type {
 	GraphRelationshipsDecl,
 } from '@workbench/explorer-api/descriptor';
 import { drawnTypes } from '#lib/graph/graph-declared.ts';
-import { relationName } from '#lib/graph/graph-words.ts';
+import { relationName } from '@workbench/graph/words';
 import { answerable, unread, type Example, type QueryTable } from './sql-text.ts';
 
 /** `name` as Cypher takes it: a plain word as it is, anything else between backticks, a backtick doubled. */

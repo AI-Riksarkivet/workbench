@@ -28,13 +28,13 @@ It needs what `@workbench/atlas` needs (its README). It imports nothing of any a
 
 ## A canvas as a package
 
-`@workbench/atlas` is the first. The next is made the same way:
+`@workbench/atlas` is the first, `@workbench/graph` the second. The next is made the same way:
 
-- It takes a **source**, an object with a `name` that tells it from every other on the page, and functions that answer
-  Arrow and take an `AbortSignal`. It fetches nothing itself and names no service, no dataset and no store.
+- It takes a **source**, an object of functions that take an `AbortSignal`, and a `name` that tells it from every other
+  on the page where what they answer is kept in the page's Arrow store. What cannot be asked is not offered. It fetches nothing itself and names no service, no dataset and no store.
 - What the reader did is a **state object an app makes**, one a canvas. Nothing is kept in a module but the page's Arrow
   store and the GPU device.
-- It says what happened by plain callbacks (`onselection`, `onhover`, `onpress`, `onfacts`) in terms of the data's own
+- It says what happened by plain callbacks (`onselection`, `onhover`, `onpress`, `onselect`) in terms of the data's own
   keys. It draws no toolbar.
 - The app owns the one copy of what a page may have once: `svelte`, `@ui-kit/core`, `apache-arrow` are **peers**.
 - An **example** under `frontend/examples` uses the package alone, over a Lance table its own small server opens

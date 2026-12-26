@@ -20,7 +20,7 @@ import {
 import { CANCELLED } from '#lib/api/read-log.svelte.ts';
 import { versionsOf } from '#lib/api/reading.ts';
 import { graphGate } from '#lib/explore/pane-capabilities.ts';
-import type { Shortcut } from '#lib/shell/shortcuts.svelte.ts';
+import type { Shortcut } from '@workbench/keys';
 import { questionsOf } from './cypher-text.ts';
 import { answers, Drawing } from './drawing.svelte.ts';
 import { failureOf, tooLarge, type Failure } from './failure-words.ts';

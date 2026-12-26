@@ -16,7 +16,7 @@
 	import { listProjects } from '#lib/api/projects.api.ts';
 	import type { IconComponent, PageNav, PageNavLeaf } from './nav-config.ts';
 	import { asksForPalette, matching } from './palette.ts';
-	import Keycaps from './keycaps.svelte';
+	import Keycaps from '@workbench/keys/Keycaps.svelte';
 	import { pageActions } from './page-actions.svelte.ts';
 	import { EVERYWHERE, shortcuts } from './shortcuts.svelte.ts';
 	import type { Recent } from './recents.ts';

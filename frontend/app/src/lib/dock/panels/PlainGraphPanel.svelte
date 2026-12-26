@@ -6,8 +6,7 @@
 	 * drawn.
 	 *
 	 * The viewer answers the heaviest edges and the best-connected nodes in the shape the stamped graph lays
-	 * out, drawn by the same d3-force layout and WebGPU renderer (`#lib/graph/force-layout.ts`,
-	 * `#lib/graph/gpu-graph.svelte`). Picking a node opens its detail (its group, how much of the rows
+	 * out, drawn by the same package (`@workbench/graph`). Picking a node opens its detail (its group, how much of the rows
 	 * or of their weight names it, its neighbours, each of which re-centres the selection) and lists the rows that name it in the Rows panel,
 	 * by the set-up's own columns (`plain.pickNode`). What the read left out is said in the panel's footer.
 	 */
@@ -20,17 +19,19 @@
 	import { derivedGraph, tableProfile } from '#lib/api/derived.api.ts';
 	import { buildHuePalette } from '@workbench/atlas/colours';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
-	import { gpuUnsupportedReason } from '@workbench/gpu/gpu-support';
-	import { shapeOf } from '#lib/graph/force-layout.ts';
-	import GraphActs from '#lib/graph/GraphActs.svelte';
-	import GraphAside from '#lib/graph/GraphAside.svelte';
-	import GraphCanvas from '#lib/graph/GraphCanvas.svelte';
-	import GraphNeighbours from '#lib/graph/GraphNeighbours.svelte';
-	import GraphPaths from '#lib/graph/GraphPaths.svelte';
-	import { typeCounts } from '#lib/graph/type-icons.ts';
+	import DrawnGraph from '#lib/graph/DrawnGraph.svelte';
+	import { theirRows } from '#lib/graph/graph-rows.ts';
+	import {
+		GraphActs,
+		GraphAside,
+		GraphNeighbours,
+		GraphPaths,
+		neighboursOf,
+		typeCounts,
+		type TypeLook,
+	} from '@workbench/graph';
 	import { plainSteps } from '#lib/plain/graph-steps.svelte.ts';
-	import GraphLegend from '#lib/graph/GraphLegend.svelte';
-	import { relationName, told, unshownCut } from '#lib/graph/graph-words.ts';
+	import { unshownCut } from '#lib/graph/graph-footer.ts';
 	import NoTable from '#lib/plain/NoTable.svelte';
 	import SetupForm from '#lib/plain/SetupForm.svelte';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
@@ -71,119 +72,60 @@
 	);
 	const graph = $derived(read?.current ?? null);
 	const steps = plainSteps;
-	/** The panel's own size: what the graph is laid out for as it is first drawn, and again when the reader asks for a fit
-	 *  once the canvas has taken another shape. */
+	/** The panel's own size: what the graph is laid out for as it is first drawn. */
 	let panelSize = $state.raw({ width: 0, height: 0 });
-	steps.measure = () => (gh > 0 ? shapeOf(gw, gh) : shapeOf(panelSize.width, panelSize.height));
 	// Another answer is another graph; the one held is drawn as the reader left it, wherever the dock mounts the panel.
 	$effect.pre(() => {
 		const answered = graph;
-		if (answered) untrack(() => steps.of(answered));
+		if (answered) untrack(() => steps.of(answered, panelSize));
 	});
 	const drawn = $derived(steps.shown);
 	const laid = $derived(steps.laid);
-	const relations = $derived(
-		Array.from(laid.edgeRow, (e) => relationName('', drawn.edges.description[e] ?? '')),
-	);
-	const weights = $derived(Float64Array.from(laid.edgeRow, (e) => drawn.edges.weight[e] ?? 1));
 	const weighed = (weight: number): string =>
 		setup?.weight ? `${setup.weight} ${n(weight)}` : counted(weight, 'row');
 
-	let gpuReason = $state<string | null | undefined>(undefined);
-	void gpuUnsupportedReason().then((reason) => (gpuReason = reason));
-
-	/** The groups, most common first, each with its hue. */
-	const groups = $derived.by(() => {
-		if (!graph) return [];
+	/** The groups, the most common first, each in the hue of its rank. */
+	const groups = $derived.by((): ReadonlyMap<string, TypeLook> => {
 		const ranked = typeCounts(drawn.nodes.type);
 		const palette = buildHuePalette(Math.max(1, ranked.length), appearance.dark);
-		return ranked.map(([name, count], i) => ({ name, count, rgb: palette[i]! }));
+		return new Map(ranked.map(([name], i) => [name, { name, colour: palette[i]! }]));
 	});
-	const nodeRgb = $derived.by(() => {
-		if (!graph) return new Uint8Array(0);
-		const hue = Object.fromEntries(groups.map((g) => [g.name, g.rgb]));
-		const rgb = new Uint8Array(drawn.nodes.length * 3);
-		drawn.nodes.type.forEach((type, i) => {
-			const c = hue[type];
-			if (c) rgb.set([c.r, c.g, c.b], i * 3);
-		});
-		return rgb;
-	});
-	const shown = $derived(
-		steps.isolated === null
-			? null
-			: Uint8Array.from(drawn.nodes.type, (type) => (type === steps.isolated ? 1 : 0)),
-	);
-
-	/** The node at `index` of the layout, built from the nodes' columns for the one place that shows it. */
-	function nodeAt(
-		index: number | null,
-	): { id: string; name: string; type: string; mentions: number } | null {
-		const { nodes } = drawn;
-		if (index === null || index < 0 || index >= nodes.length) return null;
-		return {
-			id: nodes.id[index] ?? '',
-			name: nodes.name[index] ?? '',
-			type: nodes.type[index] ?? '',
-			mentions: nodes.mentions[index] ?? 0,
-		};
-	}
 
 	/** The most neighbours a node's detail lists. */
 	const MOST_LINKED = 60;
 	const chosen = $derived(plain.linked?.of === 'graph' ? plain.linked.id : null);
-	const detail = $derived.by(() => {
-		if (!graph || chosen === null) return null;
-		const node = nodeAt(laid.idToIdx.get(chosen) ?? null);
-		if (!node) return null;
-		const name = (id: string): string => nodeAt(laid.idToIdx.get(id) ?? null)?.name ?? id;
-		// Each neighbour once a direction, with every relation the edges between the two carry.
-		const linked: Record<string, { id: string; name: string; out: boolean; says: string[] }> = {};
-		const { source, target, description } = drawn.edges;
-		for (let e = 0; e < drawn.edges.length; e++) {
-			const out = source[e] === chosen;
-			if (!out && target[e] !== chosen) continue;
-			const other = (out ? target[e] : source[e]) ?? '';
-			const key = `${out ? '>' : '<'}${other}`;
-			linked[key] ??= { id: other, name: name(other), out, says: [] };
-			linked[key].says.push(description[e] ?? '');
-		}
-		const every = Object.values(linked);
-		const neighbours = every
-			.slice(0, MOST_LINKED)
-			.map(({ says, ...nb }) => ({ ...nb, ...told('', says.join('\n')) }));
-		return { node, neighbours, more: every.length - neighbours.length };
+	// It may be let go or named anew from beside the graph: by its detail, the Rows panel, a link.
+	$effect.pre(() => {
+		steps.selected = chosen;
 	});
-
-	let gw = $state(0);
-	let gh = $state(0);
+	const detail = $derived.by(() => {
+		const i = chosen === null ? undefined : laid.idToIdx.get(chosen);
+		if (!graph || chosen === null || i === undefined) return null;
+		const { name, type, weight } = drawn.nodes;
+		return {
+			id: chosen,
+			name: name[i] ?? '',
+			type: type[i] ?? '',
+			mentions: weight?.[i] ?? 0,
+			...neighboursOf(drawn, chosen, MOST_LINKED),
+		};
+	});
 
 	/** Maximized, the panel lists the node's rows itself, as a page of its own would. */
 	const maximized = $derived(dockControl.maximized === 'graph');
 	/** The panel's own width: the rows stand beside it only where both fit. */
 	const beside = $derived(maximized && panelSize.width >= 768);
 
-	function pick(id: string, name: string): void {
-		if (id !== chosen) steps.selecting(id);
+	/** List the rows naming `id`, the node selected. */
+	function listRowsOf(id: string, name: string): void {
 		plain.pickNode('graph', id, name);
-		if (dockControl.maximized !== 'graph') dockControl.reveal('results');
-	}
-
-	/** A node picked in the graph: the other end of the paths asked for, else the one whose rows are listed. */
-	async function onselect(id: string): Promise<void> {
-		if (steps.pathFrom === null) pick(id, steps.nameOf(id));
-		else if (await steps.pathTo(id)) follow(0);
+		if (!maximized) dockControl.reveal('results');
 	}
 
 	/** List the rows naming any of `ids`. */
 	function listRows(ids: readonly string[], what: string): void {
 		plain.pickNodes(ids, what);
 		if (!maximized) dockControl.reveal('results');
-	}
-
-	function follow(index: number): void {
-		const followed = steps.follow(index);
-		if (followed) listRows(followed.route, followed.what);
 	}
 
 	const n = (v: number): string => v.toLocaleString();
@@ -297,59 +239,22 @@
 		{:else}
 			<div class="@container flex min-h-0 flex-1">
 				<div class="flex min-h-0 min-w-0 flex-1 flex-col @2xl:flex-row">
-					<div
-						class="relative min-h-60 flex-1"
-						{@attach observeSize((w, h) => ([gw, gh] = [w, h]))}
-					>
-						{#if gpuReason}
-							<div
-								class="flex h-full flex-col items-center justify-center gap-1 px-6 text-center text-sm"
-							>
-								<span class="text-destructive">{gpuReason}</span>
-								<span class="text-muted-foreground"
-									>The graph draws with WebGPU; the rows work without it.</span
-								>
-							</div>
-						{:else if gpuReason === null && gw > 0 && gh > 0 && drawn.nodes.length > 0}
-							<GraphCanvas
-								{steps}
-								typeOf={(type) => type}
-								{relations}
-								{weights}
-								{weighed}
-								{nodeRgb}
-								{shown}
-								width={gw}
-								height={gh}
-								selected={chosen}
-								onselect={(id) => void onselect(id)}
-								onrows={listRows}
-							>
-								{#snippet legend()}
-									{#if groups.length > 1 || (groups[0]?.name ?? '') !== ''}
-										<GraphLegend
-											entries={groups.map(({ name, count, rgb }) => ({
-												type: name,
-												name: name || '(none)',
-												count,
-												color: `rgb(${rgb.r} ${rgb.g} ${rgb.b})`,
-											}))}
-											isolated={steps.isolated}
-											onisolate={(group) => (steps.isolated = group)}
-										/>
-									{/if}
-								{/snippet}
-							</GraphCanvas>
-						{:else if graph.nodes.length === 0}
-							<p class="text-muted-foreground grid h-full place-items-center text-sm">
-								These columns link no rows.
-							</p>
-						{/if}
+					<div class="relative min-h-60 flex-1">
+						<DrawnGraph
+							graph={steps}
+							look={(type) => groups.get(type) ?? { name: type }}
+							legend={groups.size > 1 || !groups.has('')}
+							{weighed}
+							empty="These columns link no rows."
+							undrawn="The graph draws with WebGPU; the rows work without it."
+							onselect={(id) => listRowsOf(id, steps.nameOf(id))}
+							onrows={listRows}
+						/>
 					</div>
 					{#if steps.paths}
-						<GraphPaths {steps} onfollow={follow} />
+						<GraphPaths graph={steps} onfollow={listRows} />
 					{:else if detail}
-						{@const { id, name, type, mentions } = detail.node}
+						{@const { id, name, type, mentions } = detail}
 						<!-- Its value in the column, without the two characters before it that say the column's kind. -->
 						{@const key = id.slice(2)}
 						<GraphAside
@@ -361,13 +266,16 @@
 							]}
 							onclose={() => plain.reset()}
 						>
-							<GraphActs {steps} {id} />
+							<GraphActs graph={steps} {id} />
 							<GraphNeighbours
 								heading="Linked"
 								neighbours={detail.neighbours}
 								more={detail.more}
-								onpick={(nb) => pick(nb.id, nb.name)}
-								onrows={(ids) => listRows(ids, `linked to ${name}`)}
+								onpick={(nb) => {
+									steps.select(nb.id);
+									listRowsOf(nb.id, nb.name);
+								}}
+								group={theirRows(`linked to ${name}`, listRows)}
 							/>
 						</GraphAside>
 					{/if}

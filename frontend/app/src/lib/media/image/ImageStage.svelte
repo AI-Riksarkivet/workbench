@@ -1,6 +1,6 @@
 <script lang="ts" module>
 	import { STAGE_KEYS } from '../media-keys.ts';
-	import { pressed } from '#lib/shell/shortcuts.svelte.ts';
+	import { pressed } from '@workbench/keys';
 	import type { FrameMeter } from '@workbench/gpu/frame';
 	import type { ImageView, ViewportBounds } from './ImageView.ts';
 	import type { PictureStage } from './picture.ts';

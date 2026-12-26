@@ -5,8 +5,8 @@
 	// middle-clickable, copyable and restorable by reload — the canvas is URL-driven throughout.
 	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
 	import { goto } from '$app/navigation';
-	import { keyIsTaken } from '#lib/shell/key-owner.ts';
-	import { pressed } from '#lib/shell/shortcuts.svelte.ts';
+	import { keyIsTaken } from '@workbench/keys/owner';
+	import { pressed } from '@workbench/keys';
 	import { WALK_KEYS } from './canvas-keys.ts';
 	import { Button } from '@ui-kit/core/button';
 
@@ -16,7 +16,7 @@
 		$props();
 
 	/** Page Up and Page Down step to the previous and next item, from anywhere but a control that takes them
-	 *  (`key-owner.ts`). */
+	 *  (`@workbench/keys/owner`). */
 	function onKeydown(e: KeyboardEvent): void {
 		const on = pressed(e, WALK_KEYS.next);
 		if ((!on && !pressed(e, WALK_KEYS.previous)) || e.defaultPrevented) return;

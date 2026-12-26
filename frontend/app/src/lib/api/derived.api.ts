@@ -15,13 +15,9 @@ import { query, stored } from '#lib/reads.svelte.ts';
 import { answerEntry, readBytes, readJSON } from './client.ts';
 import { orFail, plainPageOf, type PlainPage } from './datasets.api.ts';
 import { axisColumn } from '@workbench/arrow/columns';
-import {
-	graphEdgesOf,
-	graphNodesOf,
-	type GraphEdges,
-	type GraphNodes,
-} from '@workbench/explorer-api';
-import { grownFrom, pathsOf, type Grown } from './graph.api.ts';
+import type { FoundPaths, GraphEdges, GraphNodes, Grown } from '@workbench/graph';
+import { edgesOf, nodesOf } from '@workbench/graph/arrow';
+import { grownFrom, pathsFrom } from './graph.api.ts';
 import { serviceUrl } from './services.ts';
 import { setupQuery, type AtlasSetup, type GraphSetup, type TreeSetup } from './setups.ts';
 
@@ -199,8 +195,12 @@ export const derivedGraph = stored('unchecked', async (args: TableArgs & { setup
 		}
 		return {
 			built: nodes.meta('built') !== 'false',
-			nodes: { ...graphNodesOf(nodes), rows: nodes.numbers('rows'), first: nodes.numbers('first') },
-			edges: graphEdgesOf(edges),
+			nodes: {
+				...nodesOf(nodes, 'mentions'),
+				rows: nodes.numbers('rows'),
+				first: nodes.numbers('first'),
+			},
+			edges: edgesOf(edges),
 			diagnostics: diagnostics.output,
 		};
 	});
@@ -213,6 +213,7 @@ export const derivedNeighbours = (
 	key: string,
 	shown: readonly string[],
 	limit: number,
+	signal: AbortSignal,
 ): Promise<Grown> =>
 	grownFrom(
 		serviceUrl(
@@ -220,22 +221,21 @@ export const derivedNeighbours = (
 			`${tablePath(args, 'graph/neighbours')}?${withVersion(new URLSearchParams(), args.version)}`,
 		),
 		{ ...Object.fromEntries(setupQuery(args.setup)), key, shown, limit },
+		signal,
 	);
 
-export const derivedPaths = stored(
-	'unchecked',
-	async (args: TableArgs & { setup: GraphSetup; from: string; to: string }) => {
-		const params = setupQuery(args.setup);
-		params.set('start', args.from);
-		params.set('end', args.to);
-		const url = serviceUrl(
-			'viewer',
-			`${tablePath(args, 'graph/paths')}?${withVersion(params, args.version)}`,
-		);
-		const entry = answerEntry('graph-paths', url, orFail(await readBytes(url, 'the viewer')));
-		return entry.derive('graph-paths', () => pathsOf(entry, args.from, args.to));
-	},
-);
+export function derivedPaths(
+	args: TableArgs & { setup: GraphSetup; from: string; to: string },
+	signal: AbortSignal,
+): Promise<FoundPaths> {
+	const params = setupQuery(args.setup);
+	params.set('start', args.from);
+	params.set('end', args.to);
+	return pathsFrom(
+		serviceUrl('viewer', `${tablePath(args, 'graph/paths')}?${withVersion(params, args.version)}`),
+		signal,
+	);
+}
 
 export const derivedTree = query('unchecked', async (args: TableArgs & { setup: TreeSetup }) => {
 	const url = serviceUrl(

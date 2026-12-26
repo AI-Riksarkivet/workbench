@@ -9,7 +9,7 @@
 	// items of the page no judge has read are asked about here, a few at once, and the list read again; a judge that
 	// fails is said once and asked no more, and the list works as it does without one.
 	import { REVIEW_KEYS, WALK_KEYS } from '#lib/canvas/canvas-keys.ts';
-	import Keycaps from '#lib/shell/keycaps.svelte';
+	import Keycaps from '@workbench/keys/Keycaps.svelte';
 	import { Button } from '@ui-kit/core/button';
 	import * as Empty from '@ui-kit/core/empty';
 	import { CircleCheck, Play } from '@lucide/svelte';

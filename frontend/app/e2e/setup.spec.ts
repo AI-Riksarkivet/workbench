@@ -419,13 +419,30 @@ test('a set-up graph joins two of its nodes by the shortest path between them, f
 		const box = (await canvas.boundingBox())!;
 		await page.mouse.click(box.x + places[i]![0], box.y + places[i]![1], { button });
 	};
-	await press(2, 'right');
 	const menu = page.getByRole('menu', { name: 'Acts on Uppsala' });
-	await menu.getByRole('menuitem', { name: 'Paths from here…' }).click();
-	// The page takes the pointer again a moment after its menu is gone.
-	await expect(menu).toBeHidden();
-	await expect(page.locator('body')).toHaveCSS('pointer-events', 'auto');
-	await press(1, 'left');
+	const findPaths = async (): Promise<void> => {
+		await press(2, 'right');
+		await menu.getByRole('menuitem', { name: 'Paths from here…' }).click();
+		// The page takes the pointer again a moment after its menu is gone.
+		await expect(menu).toBeHidden();
+		await expect(page.locator('body')).toHaveCSS('pointer-events', 'auto');
+		await press(1, 'left');
+	};
+	// One given up is ended at the viewer, and nothing is said of it.
+	await page.route('**/graph/paths?*', () => {});
+	const asked = page.waitForRequest('**/graph/paths?*');
+	await findPaths();
+	await asked;
+	const ended = page.waitForEvent('requestfailed', {
+		predicate: (request) => request.url().includes('/graph/paths?'),
+		// Sooner than the app itself gives a read up (8 s).
+		timeout: 5_000,
+	});
+	await page.getByRole('button', { name: 'Cancel' }).click();
+	expect((await ended).failure()?.errorText).toBe('net::ERR_ABORTED');
+	await expect(page.getByText('could not be searched')).toHaveCount(0);
+	await page.unroute('**/graph/paths?*');
+	await findPaths();
 	const paths = page.getByRole('complementary', { name: 'Uppsala to Lübeck' });
 	await expect(paths.getByRole('status')).toHaveText('1 shortest path, 2 steps.');
 	await expect(paths.getByRole('button', { name: /^Path 1: / })).toHaveText(

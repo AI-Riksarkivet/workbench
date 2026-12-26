@@ -14,6 +14,7 @@ import * as v from 'valibot';
 import { chunksOf, readAllChunks } from '@workbench/arrow/chunks';
 import { Rows, type Row } from '@workbench/arrow/rows';
 import { store, type Entry } from '@workbench/arrow/store';
+import { edgesOf, nodesOf, type GraphPart } from '@workbench/graph/arrow';
 
 import { apiFetch, apiUrl, type Fetcher } from './base';
 import { activeTable, activeView, type DatasetView, type SearchMode } from './descriptor';
@@ -776,63 +777,8 @@ function graphEntityOf(parts: Entry): GraphEntityResponse {
 	};
 }
 
-/** A graph's nodes as columns, one entry per node in each: what the layout and the GPU read. */
-export interface GraphNodes {
-	length: number;
-	id: readonly string[];
-	name: readonly string[];
-	type: readonly string[];
-	mentions: Float64Array;
-	/** How many videos mention each node; zeros for a graph that counts none. */
-	videos: Float64Array;
-}
-
-/** A graph's edges as columns. */
-export interface GraphEdges {
-	length: number;
-	source: readonly string[];
-	target: readonly string[];
-	description: readonly string[];
-	/** The kind of relationship each edge is (`WORKS_AT`), empty where the graph holds none. */
-	type: readonly string[];
-	/** How much each edge stands for: its summed weight, or how many rows join its two ends. */
-	weight: Float64Array;
-}
-
-const texts = (rows: Rows, name: string): string[] => rows.texts(name).map((t) => t ?? '');
-const counts = (rows: Rows, name: string): Float64Array =>
-	rows.has(name)
-		? rows.numbers(name).map((n) => (Number.isNaN(n) ? 0 : n))
-		: new Float64Array(rows.length);
-
-/** The `nodes` part of a graph answer as columns. */
-export function graphNodesOf(rows: Rows): GraphNodes {
-	return {
-		length: rows.length,
-		id: texts(rows, 'id'),
-		name: texts(rows, 'name'),
-		type: texts(rows, 'type'),
-		mentions: counts(rows, 'mentions'),
-		videos: counts(rows, 'videos'),
-	};
-}
-
-/** The `edges` part of a graph answer as columns. */
-export function graphEdgesOf(rows: Rows): GraphEdges {
-	return {
-		length: rows.length,
-		source: texts(rows, 'source'),
-		target: texts(rows, 'target'),
-		description: texts(rows, 'description'),
-		type: rows.has('type') ? texts(rows, 'type') : new Array<string>(rows.length).fill(''),
-		weight: counts(rows, 'weight'),
-	};
-}
-
-export interface GraphSubgraphResponse {
+export interface GraphSubgraphResponse extends GraphPart {
 	built: boolean;
-	nodes: GraphNodes;
-	edges: GraphEdges;
 }
 
 export async function getGraphSubgraph(
@@ -849,7 +795,7 @@ export async function getGraphSubgraph(
 	const entry = await answerOf('graph-subgraph', await fetcher(url), url);
 	return entry.derive('graph-subgraph', (parts) => ({
 		built: builtOf(parts),
-		nodes: graphNodesOf(partOf(parts, 'nodes', door)),
-		edges: graphEdgesOf(partOf(parts, 'edges', door)),
+		nodes: nodesOf(partOf(parts, 'nodes', door), 'mentions'),
+		edges: edgesOf(partOf(parts, 'edges', door)),
 	}));
 }

@@ -19,7 +19,8 @@
 	import { rememberOpen, rememberedOpen, type RailKind } from './sidebar-memory.ts';
 	import { crumbNames } from './crumb-names.svelte.ts';
 	import { PALETTE_KEYS } from './palette.ts';
-	import { EVERYWHERE, ariaKeys } from './shortcuts.svelte.ts';
+	import { ariaKeys } from '@workbench/keys';
+	import { EVERYWHERE } from './shortcuts.svelte.ts';
 
 	// Subtle content settle-in. Runs once when the shell MOUNTS — i.e. on a fresh
 	// document load, which is every full-page landing — so the page gently

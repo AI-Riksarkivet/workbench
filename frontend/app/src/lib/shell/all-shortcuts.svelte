@@ -1,7 +1,7 @@
 <script lang="ts">
 	/** The way from a panel's own Help to the page's one sheet of keyboard shortcuts. `onopen` closes the Help. */
 	import { Button } from '@ui-kit/core/button';
-	import Keycaps from './keycaps.svelte';
+	import Keycaps from '@workbench/keys/Keycaps.svelte';
 	import { EVERYWHERE, shortcuts } from './shortcuts.svelte.ts';
 
 	let { onopen }: { onopen?: () => void } = $props();

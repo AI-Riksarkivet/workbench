@@ -23,7 +23,8 @@
 	import { bandsOf, hasPicture, offeredTools } from './tool-defs.ts';
 	import ToolButton from './ToolButton.svelte';
 	import { pageActions } from '#lib/shell/page-actions.svelte.ts';
-	import { EVERYWHERE, ariaKeys, keyText } from '#lib/shell/shortcuts.svelte.ts';
+	import { ariaKeys, keyText } from '@workbench/keys';
+	import { EVERYWHERE } from '#lib/shell/shortcuts.svelte.ts';
 	import { ANNOTATION_KEYS, WORK_KEYS } from './canvas-keys.ts';
 	import AssistPanel from './AssistPanel.svelte';
 	import DisplayPanel from './DisplayPanel.svelte';

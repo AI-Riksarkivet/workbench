@@ -2520,7 +2520,7 @@ test('a label that would replace what another label carries is asked about once,
 	await page.getByTestId('grid-ask-replace').click();
 	await expect(labelsOf(page, 'sorting-20')).toHaveText('map');
 	await expect(cellOf(page, 'sorting-20').getByTestId('grid-cell-details')).toHaveCount(0);
-	// A key belongs to the question while it is on the page (`key-owner.ts`), so the undo waits for it to go.
+	// A key belongs to the question while it is on the page (`@workbench/keys/owner`), so the undo waits for it to go.
 	await expect(page.getByTestId('grid-ask')).toHaveCount(0);
 	await page.keyboard.press('Control+z');
 	await expect(labelsOf(page, 'sorting-20')).toHaveText('letter');

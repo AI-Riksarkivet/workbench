@@ -37,7 +37,8 @@
 	import { FileText, Search } from '@lucide/svelte';
 	import { pageActions } from '#lib/shell/page-actions.svelte.ts';
 	import { DATASET_KEYS } from '#lib/explore/dataset-keys.ts';
-	import { pressed, shortcuts } from '#lib/shell/shortcuts.svelte.ts';
+	import { pressed } from '@workbench/keys';
+	import { shortcuts } from '#lib/shell/shortcuts.svelte.ts';
 	import { onDestroy, onMount, tick, untrack, type ComponentProps } from 'svelte';
 	import type { LayoutConfig } from '@ui-kit/core/dock';
 	import { maximizePanel, shownPanels } from '@ui-kit/core/dock/layout';

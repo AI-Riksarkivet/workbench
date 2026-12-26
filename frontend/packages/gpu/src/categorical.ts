@@ -39,6 +39,9 @@ export const CATEGORICAL: Readonly<Record<'dark' | 'light', readonly Rgb[]>> = {
 	light: HEX.light.map(hexToRgb),
 };
 
+/** What is past the hues, for the page's mode. */
+export const GREY = { light: '#a1a1aa', dark: '#71717a' } as const;
+
 const linear = (byte: number): number => {
 	const v = byte / 255;
 	return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;

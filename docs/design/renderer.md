@@ -626,7 +626,7 @@ so no name covers another; a pinned one (the hovered and the selected node's, an
 What the page lays over a canvas (its legend, its zoom controls: whatever carries `data-over-canvas`,
 `frontend/packages/gpu/src/over-canvas.ts`) is held against every name, the pinned ones too.
 
-**The graph** (`#lib/graph`: `graph-layer.ts` draws it, `graph-writing.ts` says what is written where). One pass: the
+**The graph** (`@workbench/graph`: `graph-layer.ts` draws it, `graph-writing.ts` says what is written where). One pass: the
 edges, their names, the nodes, their icons, their names.
 
 | What | Bound | When |
@@ -664,7 +664,7 @@ keyboard and a screen reader find it. The types' colours are one order of seven 
 checked for contrast and colour-blind readers (`frontend/packages/gpu/src/categorical.ts`), which the atlas's clusters share, and a type
 always carries its icon too. A dimmed node is mixed toward the page rather than faded, so no edge shows through it.
 
-**The steps on a graph** (`graph-steps.svelte.ts`, `GraphCanvas.svelte`). A node expanded brings its neighbours in
+**The steps on a graph** (`graph-state.svelte.ts`, `GraphCanvas.svelte`). A node expanded brings its neighbours in
 place: those drawn already stay exactly where they are (`layoutAround` lays out the new ones alone, about the nodes they
 grow out of, in some sixty ticks: 46 ms for 100 around one of 120 nodes, 313 ms among 1,900), save one that related to
 nothing until this step, which leaves the rows under the graph for a place by what it now relates to, and each new one

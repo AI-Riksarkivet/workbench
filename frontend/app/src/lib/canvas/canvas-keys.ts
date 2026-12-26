@@ -3,7 +3,8 @@
  * key was pressed, and the sheet of shortcuts lists it (`#lib/shell/shortcuts.svelte.ts`). The tools' keys are the tools'
  * own (`tool-defs.ts`), and those of an item with time `temporal/time-keys.ts`'s.
  */
-import type { Shortcut, ShortcutGroup } from '#lib/shell/shortcuts.svelte.ts';
+import type { Shortcut } from '@workbench/keys';
+import type { ShortcutGroup } from '#lib/shell/shortcuts.svelte.ts';
 import { hasPicture, offeredTools } from './tool-defs.ts';
 import { TIME_LETTERS, timeShortcuts, type RegionKeys } from './temporal/time-keys.ts';
 

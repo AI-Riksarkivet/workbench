@@ -1,5 +1,5 @@
 <script lang="ts">
-	import Keycaps from './keycaps.svelte';
+	import Keycaps from '@workbench/keys/Keycaps.svelte';
 	import { EVERYWHERE, shortcuts } from './shortcuts.svelte.ts';
 	import { Avatar, AvatarFallback } from '@ui-kit/core/avatar';
 	import * as DropdownMenu from '@ui-kit/core/dropdown-menu';

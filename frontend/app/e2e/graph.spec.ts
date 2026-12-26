@@ -26,6 +26,9 @@ async function placeOf(page: Page, i: number): Promise<[number, number]> {
 	return [box.x + x, box.y + y];
 }
 
+/** Sooner than the app itself gives a read up (8 s), so that what is seen is the reader's doing. */
+const BEFORE_TIMEOUT = { timeout: 5_000 };
+
 type At = readonly [x: number, y: number];
 /** Press at one place of the page, and let go at another; settled once what the drop left is drawn, so a check of the
  *  frame drawn last is not of one drawn while the button was down. */
@@ -906,6 +909,79 @@ test('the keys of a graph are on the page’s one sheet, which ? opens with the 
 	await page.keyboard.press('Control+k');
 	await offered(/^Go back a step on the graph/).click();
 	await expect(shown(page, 'Graph')).toHaveText('6 entities and 6 relationships');
+});
+
+test('a graph offers its keys and its acts for as long as it is drawn, and none while it is read', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Barbara'));
+	const answer = Promise.withResolvers<void>();
+	await page.route('**/api/graph/subgraph?*', async (route) => {
+		await answer.promise;
+		await route.continue();
+	});
+	await page.goto('/datasets/lake~acme%24letters?max=graph');
+	await expect(page.getByRole('status').filter({ hasText: 'Reading the graph…' })).toBeVisible();
+	const sheet = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+	const keys = sheet.getByRole('region', { name: 'The Graph' });
+	const palette = page.getByRole('dialog', { name: 'Go to' });
+	const back = palette.getByRole('option', { name: /^Go back a step on the graph/ });
+	await page.keyboard.press('?');
+	// Until it has the focus, a key is the dock's.
+	await expect(sheet.getByRole('searchbox')).toBeFocused();
+	await expect(keys).toHaveCount(0, BEFORE_TIMEOUT);
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('Control+k');
+	await expect(palette.getByRole('combobox')).toBeFocused();
+	await expect(back).toHaveCount(0);
+
+	// The palette open lists them as the graph is drawn.
+	answer.resolve();
+	await expect(back).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(palette).toHaveCount(0);
+	await page.keyboard.press('?');
+	await expect(keys).toBeVisible();
+});
+
+test('a read of the graph the reader has moved on from is ended, nothing is said of it, and the same one asked again is answered', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Barbara'));
+	await open(page, 'panel=results&panel=graph');
+	const ended = (path: string) =>
+		page.waitForEvent('requestfailed', {
+			predicate: (request) => request.url().includes(`/api/graph/${path}`),
+			...BEFORE_TIMEOUT,
+		});
+	const failed = page.getByText(/could not be (read|searched)/);
+	for (const path of ['paths', 'neighbours']) await page.route(`**/api/graph/${path}?*`, () => {});
+
+	const searched = page.waitForRequest('**/api/graph/paths?*');
+	await findPaths(page, 'The harvest', 'The fleet');
+	await searched;
+	const search = ended('paths');
+	await page.getByRole('button', { name: 'Cancel' }).click();
+	expect((await search).failure()?.errorText).toBe('net::ERR_ABORTED');
+
+	const grown = page.waitForRequest('**/api/graph/neighbours?*');
+	await page.getByRole('button', { name: 'Expand', exact: true }).click();
+	await grown;
+	const growth = ended('neighbours');
+	await nodes(page).focus();
+	await page.keyboard.press('n');
+	expect((await growth).failure()?.errorText).toBe('net::ERR_ABORTED');
+	await expect(page.getByText(/^Only The harvest/)).toBeVisible();
+	await expect(failed).toHaveCount(0);
+
+	await page.unrouteAll();
+	await page.getByRole('button', { name: 'Show all' }).click();
+	await findPaths(page, 'The harvest', 'The fleet');
+	await expect(
+		page.getByRole('complementary', { name: 'The harvest to The fleet' }).getByRole('status'),
+	).toHaveText('1 shortest path, 3 steps.');
 });
 
 test('the paths between two entities are listed in words, one is followed over the dimmed rest with its nodes numbered, and its rows are listed', async ({

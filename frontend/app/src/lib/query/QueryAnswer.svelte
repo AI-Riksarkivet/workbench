@@ -4,7 +4,7 @@
 	 * reader has it drawn, the graph they name (`./drawing.svelte.ts`), whose nodes are picked, expanded and walked between
 	 * as the Graph panel's are. Else why there is no answer, or what to do for one.
 	 */
-	import { CircleStop, RotateCw, SearchX, SquareTerminal } from '@lucide/svelte';
+	import { CircleStop, Network, RotateCw, SearchX, SquareTerminal } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import * as Empty from '@ui-kit/core/empty';
 	import type { Asked, QueryPlace } from '#lib/api/query.api.ts';
@@ -14,8 +14,9 @@
 	import SearchRowsPanel from '#lib/explore/components/search-rows-panel.svelte';
 	import { explore } from '#lib/explore/explore.svelte.ts';
 	import { graphExplorer } from '#lib/graph/graph-explorer.svelte.ts';
-	import GraphPaths from '#lib/graph/GraphPaths.svelte';
-	import GraphView from '#lib/graph/GraphView.svelte';
+	import DrawnGraph from '#lib/graph/DrawnGraph.svelte';
+	import { typeLook } from '#lib/graph/node-types.ts';
+	import { GraphPaths } from '@workbench/graph';
 	import { ANSWER } from './drawing.svelte.ts';
 	import { headed, type Failure } from './failure-words.ts';
 	import type { QueryConsole } from './query.svelte.ts';
@@ -124,18 +125,21 @@
 						<div class="@container flex min-w-0 flex-1">
 							<div class="flex min-w-0 flex-1 flex-col @2xl:flex-row">
 								<div class="relative min-h-72 min-w-0 flex-1">
-									<GraphView
-										steps={drawing.steps}
+									<DrawnGraph
+										graph={drawing.steps}
+										look={typeLook}
 										what="the answer’s graph"
 										empty="The answer names nothing to draw."
-										instead="Its rows are shown as a table."
-										selected={drawing.selected}
-										onselect={(id) => void drawing.pick(id)}
-										onopen={openInGraph}
+										undrawn="The graph is drawn with WebGPU. Its rows are shown as a table."
+										acts={[{ title: 'Open in the Graph panel', icon: Network, run: openInGraph }]}
+										onselect={(id) => drawing.listRows([id], drawing.steps.nameOf(id))}
 										onrows={(ids, what) => drawing.listRows(ids, what)}
 									/>
 								</div>
-								<GraphPaths steps={drawing.steps} onfollow={(index) => drawing.follow(index)} />
+								<GraphPaths
+									graph={drawing.steps}
+									onfollow={(ids, what) => drawing.listRows(ids, what)}
+								/>
 							</div>
 						</div>
 						{#if listed !== null}

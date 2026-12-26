@@ -61,7 +61,7 @@
 	import ClassMenu from '#lib/canvas/ClassMenu.svelte';
 	import { SETTLES_PROPOSALS, unsettledProposals } from '#lib/canvas/classes.ts';
 	import { labelLook } from '#lib/canvas/label-look.svelte.ts';
-	import { keyIsTaken } from '#lib/shell/key-owner.ts';
+	import { keyIsTaken } from '@workbench/keys/owner';
 	import { proposalsOf } from '#lib/canvas/proposal-rows.ts';
 	import {
 		annotationsUrl,
@@ -144,8 +144,9 @@
 	import { GRID_KEYS } from './grid-keys.ts';
 	import { pageActions } from '#lib/shell/page-actions.svelte.ts';
 	import AllShortcuts from '#lib/shell/all-shortcuts.svelte';
-	import Keycaps from '#lib/shell/keycaps.svelte';
-	import { ariaKeys, pressed, printed, shortcuts } from '#lib/shell/shortcuts.svelte.ts';
+	import Keycaps from '@workbench/keys/Keycaps.svelte';
+	import { ariaKeys, pressed, printed } from '@workbench/keys';
+	import { shortcuts } from '#lib/shell/shortcuts.svelte.ts';
 	import {
 		applyIntent,
 		askEach,
@@ -965,7 +966,7 @@
 	}
 	let sendBackOpen = $state(false);
 
-	// KEYS, while the focus is in the grid and not on a field, a menu or a dialog (`key-owner.ts`).
+	// KEYS, while the focus is in the grid and not on a field, a menu or a dialog (`@workbench/keys/owner`).
 	function onkeydown(e: KeyboardEvent): void {
 		if (keyIsTaken(e)) return;
 		const ctrl = e.ctrlKey || e.metaKey;

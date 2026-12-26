@@ -32,8 +32,8 @@
 	import type { AnnotatorController } from './controller.svelte.ts';
 	import { panelState } from './task-panel.ts';
 	import { ANNOTATION_KEYS, REVIEW_KEYS } from './canvas-keys.ts';
-	import { ariaKeys, pressed } from '#lib/shell/shortcuts.svelte.ts';
-	import { keyIsTaken } from '#lib/shell/key-owner.ts';
+	import { ariaKeys, pressed } from '@workbench/keys';
+	import { keyIsTaken } from '@workbench/keys/owner';
 
 	let {
 		controller,

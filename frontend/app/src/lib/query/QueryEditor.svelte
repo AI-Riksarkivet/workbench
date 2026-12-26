@@ -9,7 +9,7 @@
 	import { Button } from '@ui-kit/core/button';
 	import type { Attachment } from 'svelte/attachments';
 	import type { QueryPlace } from '#lib/api/query.api.ts';
-	import { ariaKeys } from '#lib/shell/shortcuts.svelte.ts';
+	import { ariaKeys } from '@workbench/keys';
 	import type { CodeEditor } from './code-editor.ts';
 	import { QUERY_KEYS, type QueryConsole } from './query.svelte.ts';
 	import { LANGUAGES } from './words.ts';

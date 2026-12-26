@@ -12,7 +12,8 @@ import type { Rows } from '@workbench/arrow/rows';
 import type { Entry } from '@workbench/arrow/store';
 import { COLUMN_KINDS } from './datasets.api.ts';
 import { answerEntry, readBytes, type ApiResult } from './client.ts';
-import { partsOf, type GraphPart } from './graph.api.ts';
+import type { GraphPart } from '@workbench/graph';
+import { partsOf } from './graph.api.ts';
 import { withVersions } from './reading.ts';
 import { serviceUrl } from './services.ts';
 

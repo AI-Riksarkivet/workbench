@@ -6,7 +6,8 @@
  * tool.
  */
 import { STRIP_WHEEL } from '#lib/media/media-keys.ts';
-import type { Shortcut, ShortcutGroup } from '#lib/shell/shortcuts.svelte.ts';
+import type { Shortcut } from '@workbench/keys';
+import type { ShortcutGroup } from '#lib/shell/shortcuts.svelte.ts';
 
 /** What can be done with regions of time on an item: `edit` where one can be marked, or one it has be moved; `read` where
  *  it has some to go to and play; `none` where it has none and none can be marked, as on a project of boxes alone. */

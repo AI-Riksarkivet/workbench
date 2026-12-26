@@ -2,7 +2,7 @@
  * The keys of the shared viewers, as tables their handlers ask and the sheet of shortcuts lists
  * (`#lib/shell/shortcuts.svelte.ts`): the image stage's, where its holder has it take keys, and the time strip's.
  */
-import type { Shortcut } from '#lib/shell/shortcuts.svelte.ts';
+import type { Shortcut } from '@workbench/keys';
 
 export const STAGE_KEYS = {
 	pan: {

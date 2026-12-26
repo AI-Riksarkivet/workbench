@@ -8,7 +8,7 @@
  * (`#lib/dock/Dock.svelte`'s panel rule): a maximized graph shows the entity it showed docked. `open` starts
  * another dataset afresh.
  *
- * The graph drawn and the steps made on it (a node expanded in place, a focus, paths, back) are `./graph-steps.svelte.ts`;
+ * The graph drawn and the steps made on it (a node expanded in place, a focus, paths, back) are the graph package's `GraphState`;
  * a step back gives back the entity selected, its detail and the rows listed with the drawing (`#beside`).
  *
  * THE SELECTION IS SHARED, by one rule: the rows of an entity, or of several (those along a path, an expansion's or a
@@ -19,13 +19,17 @@
  * load writes the state, so an answer for an entity the reader has left is dropped.
  */
 import { tick } from 'svelte';
-import {
-	type GraphEdges,
-	type GraphEntityResponse,
-	type GraphMatch,
-	type GraphNodes,
-} from '@workbench/explorer-api';
+import type { GraphEntityResponse, GraphMatch } from '@workbench/explorer-api';
 import { activeView } from '@workbench/explorer-api/descriptor';
+import {
+	GraphState,
+	NO_GRAPH,
+	TypesMet,
+	type GiveBack,
+	type GraphPart,
+	type GraphSource,
+	type Named,
+} from '@workbench/graph';
 import {
 	graphEntity,
 	graphMatches,
@@ -39,26 +43,18 @@ import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
 import { timedRead } from '#lib/reads.svelte.ts';
 import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 import { explore } from '#lib/explore/explore.svelte.ts';
-import { GraphSteps, NO_GRAPH, type GiveBack, type GraphReads } from './graph-steps.svelte.ts';
 import { labelTypes } from './graph-declared.ts';
-import { typesMet } from './type-icons.ts';
+import { hueOf } from './node-types.ts';
 
 /** The reads that grow a drawing of `dataset`'s knowledge graph. */
-export const graphReads = (dataset: () => string): GraphReads => ({
-	neighbours: (id, shown, limit) => graphNeighbours(dataset(), id, shown, limit),
-	paths: async (from, to) =>
-		await graphPaths({ dataset: dataset(), at: reading.at(dataset()), from, to }),
+export const graphSource = (dataset: () => string): GraphSource => ({
+	expand: ({ id, shown, limit }, signal) => graphNeighbours(dataset(), id, shown, limit, signal),
+	paths: ({ from, to }, signal) => graphPaths(dataset(), from, to, signal),
 });
 
 /** List the rows `ids` are mentioned in as the results, called `what`, which the Atlas lights and a project can be sent. */
 export function listRowsOf(dataset: string, ids: readonly string[], what: string): void {
 	void explore.showSelection({ of: 'graph', what }, () => graphRows(dataset, ids));
-}
-
-/** The rows listed for a graph: those its nodes `ids` are mentioned in, and what they are called. */
-export interface ListedNodes {
-	ids: readonly string[];
-	what: string;
 }
 
 class GraphExplorer {
@@ -80,12 +76,21 @@ class GraphExplorer {
 	detail = $state.raw<GraphEntityResponse | null>(null);
 	/** Whether the selected entity's panel is open; closing it keeps the selection. */
 	detailOpen = $state(false);
-	selectedId = $state<string | null>(null);
 
 	/** The graph drawn, and the reader's steps on it: a node expanded, the graph narrowed to one, paths found, back. */
-	readonly steps = new GraphSteps(graphReads(() => this.dataset ?? ''));
+	readonly steps = new GraphState(
+		graphSource(() => this.dataset ?? ''),
+		new TypesMet(hueOf),
+	);
+	/** The entity selected, drawn or not. */
+	get selectedId(): string | null {
+		return this.steps.selected;
+	}
+	set selectedId(id: string | null) {
+		this.steps.selected = id;
+	}
 	/** The rows last listed from here. */
-	listed = $state.raw<ListedNodes | null>(null);
+	listed = $state.raw<Named | null>(null);
 
 	#loadSeq = 0;
 	#searchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -110,7 +115,6 @@ class GraphExplorer {
 			this.failure = null;
 			this.unnamed = null;
 			this.readMs = readMs;
-			this.selectedId = selectedId;
 			this.detail = detail;
 			this.detailOpen = detailOpen;
 			if (listed !== this.listed) this.#list(listed);
@@ -150,7 +154,7 @@ class GraphExplorer {
 		this.selectedId = entity;
 		this.listed = null;
 		// The types the description states by their labels first, so each has one colour whichever node a link opens on.
-		this.steps.met.list = typesMet([], labelTypes(activeView().graph));
+		this.steps.types.start(labelTypes(activeView().graph));
 		this.steps.open(NO_GRAPH);
 		return entity !== null;
 	}
@@ -184,12 +188,12 @@ class GraphExplorer {
 
 	/** The reader asked for the overview: the graph's selection goes with the graph it was made on. */
 	showOverview(): void {
-		const giveBack = this.#beside();
+		const giveBack = this.steps.standing();
 		this.#list(null);
 		void this.loadOverview(giveBack);
 	}
 
-	async loadOverview(giveBack = this.#beside()): Promise<void> {
+	async loadOverview(giveBack = this.steps.standing()): Promise<void> {
 		const dataset = this.dataset;
 		if (dataset === null) return;
 		const mine = ++this.#loadSeq;
@@ -229,10 +233,9 @@ class GraphExplorer {
 		const mine = ++this.#loadSeq;
 		this.#lastLoad = () => this.selectEntity(id, { list, around });
 		const inPlace = !around && this.steps.has(id);
-		const giveBack = this.#beside();
+		const giveBack = this.steps.standing();
 		if (inPlace) {
-			if (id !== this.selectedId) this.steps.selecting(id);
-			this.selectedId = id;
+			this.steps.select(id);
 			if (list) this.listRows([id], this.steps.nameOf(id));
 		}
 		this.dropdownOpen = false;
@@ -274,30 +277,21 @@ class GraphExplorer {
 		}
 	}
 
-	/** A node picked in the graph: where a path is waiting for its other end it is that, else it is selected. */
-	pick(id: string, name?: string): void {
-		if (this.steps.pathFrom === null) void this.selectEntity(id);
-		else void this.pathTo(id, name);
-	}
-
-	/** A node found by the search, which calls it `name`, is picked: the search has answered, and is empty again. */
+	/** A node found by the search, which calls it `name`, is picked: where a path is waiting for its other end it is that, else
+	 *  it is selected. The search has answered, and is empty again. */
 	pickFound({ entity_id, name }: GraphMatch): void {
 		clearTimeout(this.#searchTimer);
 		this.dropdownOpen = false;
 		this.searchQ = '';
 		this.matches = [];
-		this.pick(entity_id, name);
+		if (this.steps.pathFrom === null) void this.selectEntity(entity_id);
+		else void this.#pathTo(entity_id, name);
 	}
 
 	/** Find the paths to `id`, and list the rows along the first. */
-	async pathTo(id: string, name?: string): Promise<void> {
-		if (await this.steps.pathTo(id, name)) this.followPath(0);
-	}
-
-	/** Follow one of the paths found: it is lit, and the rows its entities are mentioned in are the panels' selection. */
-	followPath(index: number): void {
-		const followed = this.steps.follow(index);
-		if (followed !== null) this.listRows(followed.route, followed.what);
+	async #pathTo(id: string, name: string): Promise<void> {
+		const followed = await this.steps.pathTo(id, name);
+		if (followed !== null) this.listRows(followed.ids, followed.what);
 	}
 
 	/** List the rows `ids` are mentioned in, called `what`, and bring them in front of the reader. */
@@ -308,7 +302,7 @@ class GraphExplorer {
 	}
 
 	/** List the rows of `listed`, or with null the graph's no more. */
-	#list(listed: ListedNodes | null): void {
+	#list(listed: Named | null): void {
 		this.listed = listed;
 		if (listed !== null) listRowsOf(this.dataset ?? '', listed.ids, listed.what);
 		else if (explore.mapSelection?.of === 'graph') explore.dismissMapSelection();
@@ -319,7 +313,7 @@ class GraphExplorer {
 	listEntity(id: string): void {
 		const { dataset } = this;
 		if (dataset === null) return;
-		const listed: ListedNodes = $state({ ids: [id], what: 'an entity' });
+		const listed: Named = $state({ ids: [id], what: 'an entity' });
 		this.listed = listed;
 		void explore.showSelection({ of: 'graph', what: listed.what }, async () => {
 			const [rows, { entity, why }] = await Promise.all([
@@ -411,7 +405,7 @@ class GraphExplorer {
 	 *  beside the graph and takes some of its width, so the panel is let draw that first. */
 	async #place(
 		mine: number,
-		{ nodes, edges }: { nodes: GraphNodes; edges: GraphEdges },
+		{ nodes, edges }: GraphPart,
 		did: string,
 		giveBack: GiveBack,
 	): Promise<void> {

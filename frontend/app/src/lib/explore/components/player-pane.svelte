@@ -17,7 +17,8 @@
 	 * a document's pages and segments, the signed links, the speakers, the failures and how to ask again.
 	 */
 	import { FULLSCREEN, PAGE_KEYS, PLAY_KEYS, playerShortcuts } from '../dataset-keys.ts';
-	import { pressed, shortcuts } from '#lib/shell/shortcuts.svelte.ts';
+	import { pressed } from '@workbench/keys';
+	import { shortcuts } from '#lib/shell/shortcuts.svelte.ts';
 	import { onDestroy, untrack } from 'svelte';
 	import {
 		type Hit,

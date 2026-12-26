@@ -1,10 +1,10 @@
 /**
- * The reader's steps on the graph a plain table was set up to draw (`#lib/graph/graph-steps.svelte.ts`): its reads are
+ * The reader's steps on the graph a plain table was set up to draw (`GraphState`): its reads are
  * the set-up's own, at the version the page reads the table at. A module, as every state of the dock's panels is.
  */
 import { derivedNeighbours, derivedPaths, type DerivedGraph } from '#lib/api/derived.api.ts';
 import { writtenVersion } from '#lib/api/reading.ts';
-import { GraphSteps } from '#lib/graph/graph-steps.svelte.ts';
+import { GraphState } from '@workbench/graph';
 import { plain } from './plain.svelte.ts';
 
 /** The table and the set-up the graph is drawn from now. */
@@ -15,20 +15,23 @@ function drawnFrom() {
 	return { dataset: facts.id, table, version: writtenVersion(info), setup: setups.graph };
 }
 
-class PlainSteps extends GraphSteps {
+class PlainSteps extends GraphState {
 	#answered: DerivedGraph | null = null;
 
-	/** Draw `graph`, an answer of the set-up's: afresh where it is another than the one drawn. */
-	of(graph: DerivedGraph): void {
+	/** Draw `graph`, an answer of the set-up's, for a panel of `room`: afresh where it is another than the one drawn. */
+	of(graph: DerivedGraph, room: { width: number; height: number }): void {
 		if (this.#answered === graph) return;
 		this.#answered = graph;
+		// It is drawn before its view stands to be measured.
+		if (this.measure() === undefined) this.measure = () => room;
 		this.open({ nodes: graph.nodes, edges: graph.edges });
 	}
 }
 
 export const plainSteps = new PlainSteps({
-	neighbours: (id, shown, limit) => derivedNeighbours(drawnFrom(), id, shown, limit),
-	paths: async (from, to) => await derivedPaths({ ...drawnFrom(), from, to }),
+	expand: ({ id, shown, limit }, signal) =>
+		derivedNeighbours(drawnFrom(), id, shown, limit, signal),
+	paths: ({ from, to }, signal) => derivedPaths({ ...drawnFrom(), from, to }, signal),
 });
 // What is selected is the node whose rows are listed.
 plainSteps.beside = () => {
