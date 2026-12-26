@@ -69,7 +69,7 @@
 	import { LabelsOnPicture, type PointedLabel } from '#lib/explore/labels-on-picture.svelte.ts';
 	import { labelRows, labelUnder, regionRowOf } from '#lib/explore/labels-on-strip.ts';
 	import PointerCard from '@workbench/gpu/PointerCard.svelte';
-	import { namedRegions } from '#lib/labels/strip-lanes.ts';
+	import { namedRegions } from '@workbench/timeline/region-rows';
 	import VersionGoneNote from '#lib/dock/VersionGoneNote.svelte';
 	import {
 		LabelledImage,
@@ -77,10 +77,8 @@
 		type ImageStageContext,
 		type ImageStageFailure,
 	} from '@workbench/image';
-	import MediaTransport from '#lib/media/time/MediaTransport.svelte';
-	import TimeStrip from '#lib/media/time/TimeStrip.svelte';
-	import { presentedFrames } from '#lib/media/time/ticker.ts';
-	import { partsLabel, type StripHit, type StripRow } from '#lib/media/time/strip.ts';
+	import { MediaTransport, presentedFrames, soundNotes, TimeStrip } from '@workbench/timeline';
+	import { partsLabel, type StripHit, type StripRow } from '@workbench/timeline/strip';
 	import { speakerSpans } from '#lib/media/time/speakers.ts';
 	import { themeRgba } from '@workbench/gpu/theme-colours';
 	import {
@@ -88,16 +86,15 @@
 		nearestUnit,
 		unitMiddle,
 		type TimeBase,
-	} from '#lib/media/time/time-base.ts';
-	import { wholeView } from '#lib/media/time/view.ts';
+	} from '@workbench/timeline/time-base';
+	import { wholeView } from '@workbench/timeline/view';
 	import { documentPeaks, documentSpectrogram, spectrogramTile } from '#lib/api/timeline.api.ts';
 	import TranscriptView, { type TranscriptLine } from '#lib/media/time/TranscriptView.svelte';
-	import { formatClock, mediaLength, spanAt, type Span } from '#lib/media/time/timeline.ts';
-	import { seekThrough } from '#lib/media/time/seek.ts';
-	import { cutNote } from '#lib/media/time/waveform/peaks.ts';
-	import { spectrogramCutNote } from '#lib/media/time/spectrogram/spectrogram.ts';
-	import { spectrogramChoice } from '#lib/media/time/spectrogram/choice.svelte.ts';
-	import { soundNotes } from '#lib/media/time/sound-notes.ts';
+	import { formatClock, mediaLength, spanAt, type Span } from '@workbench/timeline/clock';
+	import { seekThrough } from '@workbench/timeline/seek';
+	import { cutNote } from '@workbench/timeline/waveform';
+	import { spectrogramCutNote } from '@workbench/timeline/spectrogram';
+	import { spectrogramChoice } from '#lib/media/spectrogram-choice.ts';
 	import { on } from 'svelte/events';
 
 	type Props = {
@@ -1016,6 +1013,7 @@
 						spectrogram={mediaKind === 'audio' ? spectrogram : null}
 						spectrogramNote={notes.spectrogram}
 						spectrogramHeight={mediaKind === 'audio' ? spectrogramChoice.height : 0}
+						choice={spectrogramChoice}
 						{readTile}
 						bind:tilesNote
 						rows={stripRows}

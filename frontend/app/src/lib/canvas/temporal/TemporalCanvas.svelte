@@ -1,13 +1,13 @@
 <script lang="ts">
 	// A recording's or a video's labeling canvas: on a video its frame on top, drawn through the shared image stage so
-	// zoom, pan and every image tool work on it; under it ONE time strip (`#lib/media/time/TimeStrip.svelte`) carrying
+	// zoom, pan and every image tool work on it; under it ONE time strip (`@workbench/timeline`) carrying
 	// the waveform, the speakers, the document's segments, the regions drawn here and each track's keyframes; then the
 	// shared transport. One playhead for picture and sound, as Label Studio's.
 	//
 	// REGIONS. Drag on the waveform or an empty region lane to make one; drag an edge to resize it, its body to move it;
 	// edges snap to the playhead and to other regions' edges while snapping is on. A new region opens the class picker.
 	// Each is a `segment` row in the item's annotations, its time whole samples of the recording (`time_start`,
-	// `time_end`, in the time base its dataset declares, `#lib/media/time/time-base.ts`), saved through the same door, draft and versions as a drawn shape, every
+	// `time_end`, in the time base its dataset declares, `@workbench/timeline/time-base`), saved through the same door, draft and versions as a drawn shape, every
 	// change on the canvas's one undo stack.
 	//
 	// TRACKS (video). A box drawn on a frame is a track's first keyframe; moved at another moment it gains one there, and
@@ -28,7 +28,7 @@
 	// start as a float holds it (a frame's own time, a time drawn at a unit and let go) is read as the unit whose start is
 	// nearest (`atUnit`).
 	//
-	// A VIDEO'S FRAMES are the app's own (path A′, ADR 0045, `#lib/media/video`): read from the file by mediabunny,
+	// A VIDEO'S FRAMES are the app's own (path A′, ADR 0045, `@workbench/timeline/film`): read from the file by mediabunny,
 	// decoded by WebCodecs, copied into a ring of textures on the image stage and drawn from there, playing and paused.
 	// The sound and the clock are a hidden `<audio>` element playing the same file. Paused, the playhead is a frame of the
 	// file's own sample table, not a time: a step goes to the frame beside it, a seek to the frame the time falls in, and a
@@ -70,8 +70,7 @@
 	import { AnnotationLayer, ImageStage, boxAt, type ImageStageContext } from '@workbench/image';
 	import type { MediaLink } from '#lib/api/media-links.svelte.ts';
 	import { keepServing, sourceRenewal } from '#lib/media/media-source.ts';
-	import MediaTransport from '#lib/media/time/MediaTransport.svelte';
-	import TimeStrip from '#lib/media/time/TimeStrip.svelte';
+	import { MediaTransport, presentedFrames, soundNotes, TimeStrip } from '@workbench/timeline';
 	import TranscriptView from '#lib/media/time/TranscriptView.svelte';
 	import {
 		layout,
@@ -80,31 +79,29 @@
 		type StripRow,
 		type StripSpan,
 		type Rgba,
-	} from '#lib/media/time/strip.ts';
+	} from '@workbench/timeline/strip';
 	import {
 		clockDecimals,
 		formatClock,
 		formatClockRange,
 		formatClockTo,
 		mediaLength,
-	} from '#lib/media/time/timeline.ts';
-	import { cutNote } from '#lib/media/time/waveform/peaks.ts';
-	import { spectrogramCutNote } from '#lib/media/time/spectrogram/spectrogram.ts';
-	import { spectrogramChoice } from '#lib/media/time/spectrogram/choice.svelte.ts';
-	import { soundNotes } from '#lib/media/time/sound-notes.ts';
-	import { seekThrough } from '#lib/media/time/seek.ts';
-	import { follow, wholeView, xOf, type TimeView } from '#lib/media/time/view.ts';
+	} from '@workbench/timeline/clock';
+	import { cutNote } from '@workbench/timeline/waveform';
+	import { spectrogramCutNote } from '@workbench/timeline/spectrogram';
+	import { spectrogramChoice } from '#lib/media/spectrogram-choice.ts';
+	import { seekThrough } from '@workbench/timeline/seek';
+	import { follow, wholeView, xOf, type TimeView } from '@workbench/timeline/view';
 	import { rgba } from '@workbench/gpu/css-color';
 	import { themeRgba } from '@workbench/gpu/theme-colours';
 	import { speakerSpans } from '#lib/media/time/speakers.ts';
-	import { presentedFrames } from '#lib/media/time/ticker.ts';
-	import { openFilm } from '#lib/media/video/film.ts';
+	import { openFilm } from '@workbench/timeline/film';
 	import {
 		DecodedTransport,
 		ElementTransport,
 		type TransportHost,
 		type VideoTransport,
-	} from '#lib/media/video/transport.svelte.ts';
+	} from '@workbench/timeline/film';
 	import { InteractionManager, type EngineContext } from '@workbench/image/edit';
 	import ClassPicker from '../ClassPicker.svelte';
 	import CornerCount from '../CornerCount.svelte';
@@ -117,19 +114,14 @@
 		snapTargets,
 		snapTo,
 		type Region,
-	} from '#lib/labels/regions.ts';
-	import {
-		keyframeTicks,
-		lifeOf,
-		namedRegions,
-		regionRows,
-		UNCLASSED,
-	} from '#lib/labels/strip-lanes.ts';
+	} from '@workbench/timeline/regions';
+	import { keyframeTicks, lifeOf, UNCLASSED } from '#lib/labels/strip-lanes.ts';
+	import { namedRegions, regionRows } from '@workbench/timeline/region-rows';
 	import { keyframeBeside } from '#lib/labels/tracks.ts';
 	import { offersKey, TIME_KEYS } from './time-keys.ts';
 	import { controlTakes } from '@workbench/keys/owner';
 	import { pressed as isKey } from '@workbench/keys';
-	import { nearestUnit, secondsOf, unitAt, unitsIn } from '#lib/media/time/time-base.ts';
+	import { nearestUnit, secondsOf, unitAt, unitsIn } from '@workbench/timeline/time-base';
 	import type { Part } from '../media.ts';
 
 	let {
@@ -1417,6 +1409,7 @@
 				{spectrogram}
 				spectrogramNote={notes.spectrogram}
 				{spectrogramHeight}
+				choice={spectrogramChoice}
 				{readTile}
 				bind:tilesNote
 				playing={!paused}

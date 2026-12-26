@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { Binary, Bool, Float64, Int32, Int64, Utf8 } from 'apache-arrow';
-import { BANDS, TILE_COLUMNS } from '../src/lib/media/time/spectrogram/spectrogram.ts';
+import { BANDS, TILE_COLUMNS } from '@workbench/timeline/spectrogram';
 import { answerBytes, tableOf } from './arrow-answer';
 
 // A recording's spectrogram as the viewer's doors answer it (`viewer.services.spectrogram`): its plan, and its tiles of

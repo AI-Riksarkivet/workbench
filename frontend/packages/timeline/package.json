@@ -1,0 +1,63 @@
+{
+	"name": "@workbench/timeline",
+	"version": "0.0.0",
+	"private": true,
+	"license": "Apache-2.0",
+	"type": "module",
+	"sideEffects": [
+		"**/*.css"
+	],
+	"exports": {
+		".": "./src/index.ts",
+		"./clock": "./src/clock.ts",
+		"./film": "./src/film/index.ts",
+		"./keys": "./src/strip/strip-keys.ts",
+		"./region-rows": "./src/strip/region-rows.ts",
+		"./regions": "./src/strip/regions.ts",
+		"./seek": "./src/transport/seek.ts",
+		"./spectrogram": "./src/spectrogram/spectrogram.ts",
+		"./strip": "./src/strip/strip.ts",
+		"./styles.css": "./src/styles.css",
+		"./test-hooks": "./src/film/test-hooks.ts",
+		"./time-base": "./src/time-base.ts",
+		"./view": "./src/strip/view.ts",
+		"./waveform": "./src/waveform/peaks.ts"
+	},
+	"scripts": {
+		"check": "svelte-check --tsconfig ./tsconfig.json",
+		"test": "vitest run",
+		"lint": "oxlint .",
+		"fmt": "rsvelte-fmt .",
+		"fmt:check": "rsvelte-fmt --check ."
+	},
+	"dependencies": {
+		"@workbench/arrow": "workspace:*",
+		"@workbench/gpu": "workspace:*",
+		"@workbench/image": "workspace:*",
+		"@workbench/keys": "workspace:*",
+		"mediabunny": "1.66.7"
+	},
+	"devDependencies": {
+		"@sveltejs/vite-plugin-svelte": "^7.3.3",
+		"@webgpu/types": "^0.1.74",
+		"@workbench/config": "workspace:*",
+		"fast-check": "5.0.1",
+		"svelte": "^5.60.2",
+		"svelte-check": "^4.8.0",
+		"typescript": "^6.0.3",
+		"vite": "^8.4.2",
+		"vitest": "^5.1.2"
+	},
+	"peerDependencies": {
+		"@lucide/svelte": "^1.91.0",
+		"@ui-kit/core": "*",
+		"apache-arrow": "^21.2.0",
+		"svelte": "^5.60.2",
+		"tailwindcss": "^4.3.5"
+	},
+	"peerDependenciesMeta": {
+		"@ui-kit/core": {
+			"optional": true
+		}
+	}
+}

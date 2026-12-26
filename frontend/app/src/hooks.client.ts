@@ -23,7 +23,7 @@ import { storeReadings } from '#lib/store-readings.ts';
  *
  * The browser suite's hooks into the GPU layer (`@workbench/gpu/test-hooks`), the atlas
  * (`@workbench/atlas/test-hooks`), the graph (`@workbench/graph/test-hooks`), the image stage
- * (`@workbench/image/test-hooks`), a film's decoder (`#lib/media/video/test-hooks.ts`), an editor's autosave
+ * (`@workbench/image/test-hooks`), a film's decoder (`@workbench/timeline/test-hooks`), an editor's autosave
  * (`#lib/autosave-hooks.ts`) and the canvas's list of rows (`#lib/rows-listed.ts`) are installed only in a build for the
  * suite (`vite build --mode e2e`, its `test:e2e`) or for development: the condition is the build's own constant, so a
  * production build leaves the branch and the module it imports out.
@@ -35,7 +35,7 @@ export const init: ClientInit = async () => {
 		(await import('@workbench/atlas/test-hooks')).installTestHooks();
 		(await import('@workbench/graph/test-hooks')).installTestHooks();
 		(await import('@workbench/image/test-hooks')).installTestHooks();
-		(await import('#lib/media/video/test-hooks.ts')).installTestHooks();
+		(await import('@workbench/timeline/test-hooks')).installTestHooks();
 		(await import('#lib/autosave-hooks.ts')).installTestHooks();
 		(await import('#lib/rows-listed.ts')).installTestHooks();
 	}

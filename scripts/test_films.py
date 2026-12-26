@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Write the browser suite's test films (`frontend/app/e2e/films/`): every frame carries its own number in its pixels.
 
-The labeling canvas decodes a video's frames itself (`#lib/media/video`, issue #72): these films are what its tests read
+The labeling canvas decodes a video's frames itself (`@workbench/timeline/film`, issue #72): these films are what its tests read
 the drawn frame's number from. Each film is written by PyAV, then, where a test needs what PyAV's muxer does not write,
 its MP4 boxes are rewritten here (an edit list that trims the first frames, a leading empty edit, two frames at one
 time). Beside each film a JSON file says what every frame is: its number and its presentation time on the timeline a

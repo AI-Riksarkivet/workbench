@@ -1,15 +1,13 @@
 /**
  * Whether the person shows the spectrogram lane, and how it looks (its colour map and the levels drawn as its darkest
- * and its brightest colour), kept beside their appearance choice: in this browser's `localStorage`, under
- * `workbench-spectrogram`, read once as the app loads and written at each change. Every access is guarded: where
- * storage is refused, the choice lasts the page.
+ * and its brightest colour), kept in this browser's `localStorage` under the app's own name for it, read once and
+ * written at each change. Every access is guarded: where storage is refused, the choice lasts the page.
  *
  * Hidden, the lane folds to a strip that says so and offers to show it, and its holder asks for no plan: opening a
  * recording then decodes its waveform alone (`docs/design/renderer.md` §5.2).
  */
 import { COLOUR_MAPS, DEFAULT_LOOK, type SpectrogramLook } from './spectrogram.ts';
 
-const KEY = 'workbench-spectrogram';
 /** The lane's height when shown, and folded. */
 const SHOWN_HEIGHT = 96;
 const HIDDEN_HEIGHT = 24;
@@ -18,18 +16,18 @@ const LOWEST_DB = -100;
 export const LOOK_GAP_DB = 5;
 
 /** What is kept. */
-export interface SpectrogramChoice {
+interface Kept {
 	shown: boolean;
 	look: SpectrogramLook;
 }
 
-const DEFAULT_CHOICE: SpectrogramChoice = { shown: true, look: DEFAULT_LOOK };
+const DEFAULT_CHOICE: Kept = { shown: true, look: DEFAULT_LOOK };
 
 const level = (value: unknown): value is number =>
 	typeof value === 'number' && Number.isInteger(value) && value >= LOWEST_DB && value <= 0;
 
 /** The choice `raw` keeps, or the default for what it does not hold or holds no valid value of. */
-export function keptChoice(raw: string | null): SpectrogramChoice {
+export function keptChoice(raw: string | null): Kept {
 	let kept: unknown;
 	try {
 		kept = raw === null ? null : JSON.parse(raw);
@@ -55,15 +53,20 @@ export function keptChoice(raw: string | null): SpectrogramChoice {
 	};
 }
 
-class Choice {
+export class SpectrogramChoice {
 	// Two states, so a change of the look reaches nothing that reads whether the lane is shown: its holders read the
 	// plan by that alone, and a new read of it would upload every tile again.
 	#shown = $state(DEFAULT_CHOICE.shown);
 	#look = $state.raw<SpectrogramLook>(DEFAULT_CHOICE.look);
 
-	constructor() {
+	readonly #key: string | null;
+
+	/** The choice kept in `localStorage` under `key`, or, without one, for as long as this lives. */
+	constructor(key: string | null = null) {
+		this.#key = key;
+		if (key === null) return;
 		try {
-			const kept = keptChoice(localStorage.getItem(KEY));
+			const kept = keptChoice(localStorage.getItem(key));
 			this.#shown = kept.shown;
 			this.#look = kept.look;
 		} catch {
@@ -100,14 +103,12 @@ class Choice {
 	}
 
 	#keep(): void {
-		const choice: SpectrogramChoice = { shown: this.#shown, look: this.#look };
+		if (this.#key === null) return;
+		const choice: Kept = { shown: this.#shown, look: this.#look };
 		try {
-			localStorage.setItem(KEY, JSON.stringify(choice));
+			localStorage.setItem(this.#key, JSON.stringify(choice));
 		} catch {
 			// Storage refused (a private window, blocked site data, a full quota): the choice lasts the page.
 		}
 	}
 }
-
-/** The person's choice, one for the app. */
-export const spectrogramChoice = new Choice();

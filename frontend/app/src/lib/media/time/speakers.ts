@@ -8,8 +8,8 @@
  * palette that repeated instead would draw the first and the ninth speaker as one block where they meet.
  */
 import type { DiarTurns } from '@workbench/explorer-api';
-import type { Rgba, StripSpan } from './strip.ts';
-import { nearestUnit, type TimeBase } from './time-base.ts';
+import type { Rgba, StripSpan } from '@workbench/timeline/strip';
+import { nearestUnit, type TimeBase } from '@workbench/timeline/time-base';
 
 /** How many speakers have a colour of their own. */
 const SPEAKER_HUES = 7;

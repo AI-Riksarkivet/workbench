@@ -26,7 +26,7 @@ import { labelRow } from './labels';
 import { EDGE } from './ports';
 import { expect, test, person, signIn, watchCsp } from './session';
 
-// A video on path A′ (ADR 0045, `#lib/media/video`): its frames read from the file by mediabunny, decoded by WebCodecs
+// A video on path A′ (ADR 0045, `@workbench/timeline/film`): its frames read from the file by mediabunny, decoded by WebCodecs
 // and drawn by the image stage from a ring of textures; a hidden `<audio>` is its sound and clock. Each test film
 // carries its frame number in its pixels (`scripts/test_films.py`), so what is drawn is read off the stage and held
 // to what FFmpeg presents of the file (`<film>.json`). What a film costs (how near the clock the picture is, a step's

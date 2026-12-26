@@ -12,7 +12,7 @@ import {
 import { answerBytes, tablesOf } from '../e2e/arrow-answer';
 import { copyReadings } from '../e2e/readings';
 import { serveSpectrogram } from '../e2e/spectrogram';
-import { BANDS } from '../src/lib/media/time/spectrogram/spectrogram.ts';
+import { BANDS } from '@workbench/timeline/spectrogram';
 import { memoryHeld } from './memory.ts';
 import { countFrames, hold, paceOf, paceOfFilm, sweep, type Pace } from './pace.ts';
 import { caseBegan, OUT, write } from './reading.ts';
@@ -636,7 +636,7 @@ test('video playing', async ({ page, request }) => {
 				else el.addEventListener('ended', answer, { once: true });
 			}),
 	);
-	// On the decoder's path, what its probe saw (`#lib/media/video/test-hooks.ts`), where the build carries it (one for
+	// On the decoder's path, what its probe saw (`packages/timeline/src/film/test-hooks.ts`), where the build carries it (one for
 	// the suite or for development): the frames drawn while playing, those the clock passed undrawn, and those it named
 	// before they were decoded. The element's own count on its path.
 	const frames = await page.evaluate(() => {

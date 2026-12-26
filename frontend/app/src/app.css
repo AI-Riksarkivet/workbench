@@ -7,6 +7,7 @@
 @import '@workbench/atlas/styles.css';
 @import '@workbench/graph/styles.css';
 @import '@workbench/image/styles.css';
+@import '@workbench/timeline/styles.css';
 @import '@workbench/keys/styles.css';
 
 /* The dock: horizon-layout's structural sheet, then the design system's palette for it, both under `base` so the

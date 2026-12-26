@@ -15,7 +15,7 @@
 		SCRUB_STEPS,
 		scrubPosition,
 		scrubTime,
-	} from './timeline.ts';
+	} from '../clock.ts';
 
 	let {
 		currentTime = 0,

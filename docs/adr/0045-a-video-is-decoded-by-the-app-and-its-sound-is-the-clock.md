@@ -46,7 +46,7 @@ own decoder took 80 ms at 1080p and 230-300 ms at 4K, a warm decoder 6-7 ms a fr
   seek to the frame a time falls in, and the clock is put a quarter of the way into the frame shown, so playing again
   starts on it. A label's time is the unit of the item's declared base whose start is nearest the frame's start
   (`atUnit`, #95).
-- **Feeding follows fixed rules** (`#lib/media/video/feed.ts`, `decoder.ts`): go on past the wanted frame until it comes
+- **Feeding follows fixed rules** (`packages/timeline/src/film/feed.ts`, `decoder.ts`): go on past the wanted frame until it comes
   out; cross into the next group, never stop at a group's end; never flush on a step, only once when the file's last
   sample is fed; no chunk while the decoder's queue holds 4, resumed on its `dequeue`; restart at the wanted frame's
   keyframe otherwise, a keyframe the browser can start from (mediabunny's `verifyKeyPackets`: an open group's
@@ -78,7 +78,7 @@ own decoder took 80 ms at 1080p and 230-300 ms at 4K, a warm decoder 6-7 ms a fr
 - With a sample table, nothing assumes a rate: the 25 fps fallback, the middle-of-frame seek and the half-frame
   tolerance are not used on a decoded file. They remain only on the element's path.
 - The app reads the same file twice, once for the sound and once for the frames; the second is byte ranges of the
-  sample table and the groups it decodes, by the app's own byte source (`#lib/media/video/byte-source.ts`): a read
+  sample table and the groups it decodes, by the app's own byte source (`packages/timeline/src/film/byte-source.ts`): a read
   nothing held or on its way covers starts its own closed-range request at once, a read-ahead follows a film read on
   from one place, and 24 MiB of recent ranges are held (`docs/design/renderer.md` §4.1).
 - Every video's frames cost one copy each, playing too. The owner's measurements put that well inside a frame at 1080p.

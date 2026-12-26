@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	import type { Span } from './timeline.ts';
+	import type { Span } from '@workbench/timeline/clock';
 
 	/** A word of a transcript line, timed. */
 	export type TranscriptWord = Span & { text: string };
@@ -20,7 +20,7 @@
 	// The marks are derived from the time the holder passes (the element's own `currentTime`), so nothing here listens
 	// to the element. The current word is the design system's primary pair (`bg-primary` under
 	// `text-primary-foreground`), whose contrast the tokens hold in both themes.
-	import { formatClock, spanAt } from './timeline.ts';
+	import { formatClock, spanAt } from '@workbench/timeline/clock';
 	import { cn } from '@ui-kit/core/utils';
 
 	let {

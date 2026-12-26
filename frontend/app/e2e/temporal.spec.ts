@@ -5,11 +5,7 @@ import { labelRow, serveLabels } from './labels';
 import type { Row } from './mock-projects';
 import { canvasReading, rebuildsOf } from './readings';
 import { LATE_SOUND, seededFilm, serveFilm, serveLateSound } from './recording';
-import {
-	bandOf,
-	BANDS,
-	type SpectrogramPlan,
-} from '../src/lib/media/time/spectrogram/spectrogram.ts';
+import { bandOf, BANDS, type SpectrogramPlan } from '@workbench/timeline/spectrogram';
 import { railState, slid } from './rail';
 import { animationFrames, expect, test, person, signIn, watchCsp } from './session';
 
@@ -989,7 +985,7 @@ const film = (page: Page) => page.getByTestId('film-clock');
 /** The `<video>` element of a video the app's decoder does not draw (`frames-approximate`). */
 const elementFilm = (page: Page) => page.getByTestId('video-frame').locator('video');
 
-/** The demo’s film made to keep the element’s path: the browser said to have no decoder for it (`#lib/media/video/film.ts`). */
+/** The demo’s film made to keep the element’s path: the browser said to have no decoder for it (`packages/timeline/src/film/film.ts`). */
 async function onTheElementsPath(page: Page): Promise<void> {
 	await page.addInitScript(() => {
 		VideoDecoder.isConfigSupported = async (config) => ({ supported: false, config });

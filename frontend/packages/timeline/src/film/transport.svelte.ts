@@ -17,14 +17,8 @@
 import { frameIn } from '@ui-kit/core/element-size';
 import type { FrameMeter } from '@workbench/gpu/frame';
 import type { ImageView } from '@workbench/image';
-import { seekThrough } from '#lib/media/time/seek.ts';
-import {
-	nearestUnit,
-	secondsOf,
-	unitAt,
-	unitMiddle,
-	type TimeBase,
-} from '#lib/media/time/time-base.ts';
+import { seekThrough } from '../transport/seek.ts';
+import { nearestUnit, secondsOf, unitAt, unitMiddle, type TimeBase } from '../time-base.ts';
 import type { Film } from './film.ts';
 import type { Frame } from './frames.ts';
 import { FilmPlayer, type PlayerOptions } from './player.svelte.ts';

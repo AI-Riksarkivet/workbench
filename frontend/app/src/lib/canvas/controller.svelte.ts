@@ -55,7 +55,12 @@ import {
 	timeOf,
 } from '#lib/labels/annotation-rows.ts';
 import type { RegionKeys } from './temporal/time-keys.ts';
-import { declaredBase, MICROSECONDS, secondsOf, type TimeBase } from '#lib/media/time/time-base.ts';
+import {
+	declaredBase,
+	MICROSECONDS,
+	secondsOf,
+	type TimeBase,
+} from '@workbench/timeline/time-base';
 import {
 	isEmpty,
 	type LinkChanges,
@@ -100,7 +105,7 @@ import {
 	tracksFrom,
 	type Track,
 } from '#lib/labels/tracks.ts';
-import { formatFrameClock } from '#lib/media/time/timeline.ts';
+import { formatFrameClock } from '@workbench/timeline/clock';
 import {
 	type CompareShape,
 	type DiffEntry,
@@ -3649,7 +3654,7 @@ export class AnnotatorController implements Zoomable {
 	}
 
 	/** What one unit of the item's time lasts, as its dataset declares it and the annotator names it with the rows
-	 *  (`#lib/media/time/time-base.ts` `declaredBase`): a frame on a video, a sample on a recording. One source for what
+	 *  (`@workbench/timeline/time-base` `declaredBase`): a frame on a video, a sample on a recording. One source for what
 	 *  the canvas draws and what a save keeps, so the two cannot disagree. Null where the dataset declares none: no time
 	 *  is edited then. */
 	readonly timeBase = $derived<TimeBase | null>(declaredBase(this.table?.schema.metadata));

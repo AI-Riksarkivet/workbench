@@ -10,7 +10,7 @@ import {
 	scrubTime,
 	SCRUB_STEPS,
 	spanAt,
-} from './timeline.ts';
+} from './clock.ts';
 
 const spans = [
 	{ start: 1, end: 2 },

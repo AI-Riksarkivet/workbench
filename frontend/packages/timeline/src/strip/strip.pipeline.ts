@@ -26,11 +26,11 @@ import {
 	wgslFn,
 } from '@workbench/gpu/shaders';
 import { sharedWgsl } from '@workbench/gpu/wgsl';
-import { wgsl } from '#lib/shaders.ts';
+import { wgsl } from '../shaders.ts';
 import { View } from '@workbench/gpu/view';
 import { DENSE_ROWS, DENSITY_COLUMNS } from './strip.ts';
-import { MAX_WAVE_LEVELS, TEXELS_WIDE } from './waveform/peaks.ts';
-import { BANDS, COLOUR_MAPS, DRAWN_TILES, TILE_COLUMNS } from './spectrogram/spectrogram.ts';
+import { MAX_WAVE_LEVELS, TEXELS_WIDE } from '../waveform/peaks.ts';
+import { BANDS, COLOUR_MAPS, DRAWN_TILES, TILE_COLUMNS } from '../spectrogram/spectrogram.ts';
 
 /** One instance, as `strip.ts` packs it (`INSTANCE_WORDS` words, no padding in an unstruct). */
 const Instance = d.unstruct({
@@ -178,9 +178,9 @@ export const program: Program<StripPipelines> = {
 		const waveVertex = vertexFn({
 			in: { vi: d.builtin.vertexIndex },
 			out: { position: d.builtin.position, px: d.vec2f },
-		})(wgsl('media/time/strip-wave.vertex')).$uses(bound(stripLayout));
+		})(wgsl('strip/strip-wave.vertex')).$uses(bound(stripLayout));
 		const waveFragment = fragmentFn({ in: { px: d.vec2f }, out: d.vec4f })(
-			wgsl('media/time/strip-wave.fragment'),
+			wgsl('strip/strip-wave.fragment'),
 		).$uses(bound(stripLayout));
 		const wave = root
 			.createRenderPipeline({
@@ -210,7 +210,7 @@ export const program: Program<StripPipelines> = {
 				colour: d.interpolate('flat', d.vec4f),
 				what: d.interpolate('flat', d.u32),
 			},
-		})(wgsl('media/time/strip-marks.vertex')).$uses(bound(stripLayout, { offset }));
+		})(wgsl('strip/strip-marks.vertex')).$uses(bound(stripLayout, { offset }));
 		const marksFragment = fragmentFn({
 			in: {
 				near: d.vec2f,
@@ -219,7 +219,7 @@ export const program: Program<StripPipelines> = {
 				what: d.interpolate('flat', d.u32),
 			},
 			out: d.vec4f,
-		})(wgsl('media/time/strip-marks.fragment')).$uses(bound(stripLayout));
+		})(wgsl('strip/strip-marks.fragment')).$uses(bound(stripLayout));
 		const marks = root
 			.createRenderPipeline({
 				attribs: instanceLayout.attrib,

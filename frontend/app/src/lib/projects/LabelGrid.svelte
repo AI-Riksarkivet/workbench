@@ -84,7 +84,7 @@
 	import { datasetView } from '#lib/api/explore.api.ts';
 	import { requestAssist, type AssistModel, type AssistUnit } from '#lib/api/assist.api.ts';
 	import { onceNear } from '#lib/in-view.ts';
-	import { formatClock } from '#lib/media/time/timeline.ts';
+	import { formatClock } from '@workbench/timeline/clock';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import { bulkActions, targetsFor } from './bulk-events.ts';
 	import { indexRows, rowFor, rowKeysFor } from './corpus-rows.ts';

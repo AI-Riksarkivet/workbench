@@ -20,11 +20,11 @@ import type { LinkEdge } from '@workbench/image';
 import { RowProjection, type AnnoRow } from '#lib/labels/annotation-rows.ts';
 import { pathText } from '#lib/labels/class-tree.ts';
 import { pointLength, pointSlice } from '#lib/labels/codepoints.ts';
-import { inOrder, type OrderedRegions } from '#lib/labels/regions.ts';
+import { inOrder, type OrderedRegions } from '@workbench/timeline/regions';
 import { spansOf, textLines, type SpanMark, type TextLine } from '#lib/labels/spans.ts';
 import { pinnedRows, trackRows, tracksFrom, type Track } from '#lib/labels/tracks.ts';
-import { secondsOf, type TimeBase } from '#lib/media/time/time-base.ts';
-import { formatClockRange, formatClockTo } from '#lib/media/time/timeline.ts';
+import { secondsOf, type TimeBase } from '@workbench/timeline/time-base';
+import { formatClockRange, formatClockTo } from '@workbench/timeline/clock';
 
 /** The rows a whole-item label is, which has no place on the item. */
 const isWhole = (row: Pick<AnnoRow, 'shape'>): boolean => row.shape === 'tag';

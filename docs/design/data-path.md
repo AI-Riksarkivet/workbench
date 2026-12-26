@@ -182,7 +182,7 @@ viewer) → each presented frame copied to a texture. Audio's waveform: `derive`
 signed link, streams the blob through PyAV and reduces it to three bytes a bucket (`derive/peaks.py`, ADR 0043), answered to the viewer as JSON with the bytes
 base64-encoded in `levels`; the viewer answers the browser one Arrow row whose `levels` is a `binary` cell (§5), which
 the app copies once into the texels of the strip's one texture, every coarser level after them
-(`app/media/time/waveform/peaks.ts`).
+(`packages/timeline/src/waveform/peaks.ts`).
 
 ### 1.7 A label: Postgres → Arrow → the canvas → a save back
 

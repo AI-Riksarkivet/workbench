@@ -4,7 +4,7 @@
  */
 import { ImageLabels, type AnnotationStyle, type LabelSet } from '@workbench/image';
 import { UNCLASSED } from '#lib/labels/strip-lanes.ts';
-import { nearestUnit, unitAt, type TimeBase } from '#lib/media/time/time-base.ts';
+import { nearestUnit, unitAt, type TimeBase } from '@workbench/timeline/time-base';
 import type { DrawnLabels } from './drawn-labels.ts';
 
 /** A label by its publish's table and its row there. */

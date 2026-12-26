@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { speakerSpans } from './speakers.ts';
-import { MICROSECONDS } from './time-base.ts';
+import { MICROSECONDS } from '@workbench/timeline/time-base';
 
 describe('a row of speaker turns', () => {
 	// Nine speakers, S0 to S8, each speaking one second straight after the one before: more speakers than hues.

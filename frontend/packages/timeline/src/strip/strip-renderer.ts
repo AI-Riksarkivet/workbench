@@ -56,9 +56,9 @@ import {
 	type SpectrogramLook as Look,
 	type SpectrogramTile,
 	type TileKey,
-} from './spectrogram/spectrogram.ts';
+} from '../spectrogram/spectrogram.ts';
 import { DENSITY_COLUMNS, INSTANCE_WORDS, NO_PICK, type Instances, type Rgba } from './strip.ts';
-import { MAX_WAVE_LEVELS, type Waveform } from './waveform/peaks.ts';
+import { MAX_WAVE_LEVELS, type Waveform } from '../waveform/peaks.ts';
 
 /** The axis as the shaders are given it: `StripAxis` less the waveform's own levels, which the renderer adds. */
 export interface AxisUniform {

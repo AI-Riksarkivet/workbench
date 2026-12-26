@@ -183,7 +183,7 @@ export async function drawnNumber(page: Page): Promise<number | null> {
 	);
 }
 
-/** What the suite's hooks say of the film open now (`#lib/media/video/test-hooks.ts`). */
+/** What the suite's hooks say of the film open now (`packages/timeline/src/film/test-hooks.ts`). */
 export interface FilmState {
 	resolution: number;
 	width: number;

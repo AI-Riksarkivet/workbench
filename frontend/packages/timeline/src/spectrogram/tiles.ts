@@ -20,7 +20,7 @@
  * read succeeds; a tile cut short by a bound is said too (`cut`); and while a finer tile is decoded, that it is
  * (`readingFiner`).
  */
-import type { ApiResult } from '#lib/api/client.ts';
+import type { Answer } from '../answer.ts';
 import {
 	tileKey,
 	TILE_LAYERS,
@@ -39,7 +39,7 @@ export type ReadTile = (
 	level: number,
 	tile: number,
 	signal: AbortSignal,
-) => Promise<ApiResult<SpectrogramTile>>;
+) => Promise<Answer<SpectrogramTile>>;
 
 /** Whether a failed read is worth asking again: a busy or unreachable service (a 429 among them), never a refusal or
  *  a broken answer. */
@@ -150,7 +150,7 @@ export class TileReads {
 		}
 	}
 
-	#settled(name: string, abort: AbortController, answer: ApiResult<SpectrogramTile>): void {
+	#settled(name: string, abort: AbortController, answer: Answer<SpectrogramTile>): void {
 		if (this.#reading.get(name)?.abort !== abort) return;
 		this.#reading.delete(name);
 		if (answer.ok) {

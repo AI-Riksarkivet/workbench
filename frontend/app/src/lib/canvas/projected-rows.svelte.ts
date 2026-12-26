@@ -1,5 +1,5 @@
 import type { Table } from 'apache-arrow';
-import type { TimeBase } from '#lib/media/time/time-base.ts';
+import type { TimeBase } from '@workbench/timeline/time-base';
 import { RowProjection, type AnnoRow } from '#lib/labels/annotation-rows.ts';
 
 /**

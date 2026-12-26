@@ -1,7 +1,7 @@
 import { Rows } from '@workbench/arrow/rows';
 import { Binary, Bool, Float64, Int32, Int64, Table, Utf8, vectorFromArray } from 'apache-arrow';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ApiResult } from '#lib/api/client.ts';
+import type { Answer } from '../answer.ts';
 import {
 	bandUnder,
 	bandOf,
@@ -212,7 +212,7 @@ describe('a pitch’s band', () => {
 function reader() {
 	const asked: string[] = [];
 	const aborted: string[] = [];
-	const answers = new Map<string, (answer: ApiResult<SpectrogramTile>) => void>();
+	const answers = new Map<string, (answer: Answer<SpectrogramTile>) => void>();
 	const read: ReadTile = (level, tile, signal) =>
 		new Promise((done) => {
 			const name = `${level}/${tile}`;
@@ -220,12 +220,12 @@ function reader() {
 			signal.addEventListener('abort', () => aborted.push(name));
 			answers.set(name, done);
 		});
-	const tileOk = (name: string, cut: SpectrogramTile['cut'] = null): ApiResult<SpectrogramTile> => {
+	const tileOk = (name: string, cut: SpectrogramTile['cut'] = null): Answer<SpectrogramTile> => {
 		const [level = 0, tile = 0] = name.split('/').map(Number);
 		return { ok: true, data: { level, tile, columns: 0, cells: new Uint8Array(0), cut } };
 	};
 	/** Answers the read of `name` and lets its settling run. */
-	const answer = async (name: string, given: ApiResult<SpectrogramTile> = tileOk(name)) => {
+	const answer = async (name: string, given: Answer<SpectrogramTile> = tileOk(name)) => {
 		answers.get(name)?.(given);
 		for (let i = 0; i < 3; i += 1) await Promise.resolve();
 	};

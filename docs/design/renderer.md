@@ -87,7 +87,7 @@ Three things found while reading the app:
 | Picking is a linear scan with two `Map.get` per row | `getAllAnnotationsAtPoint` |
 | Masks: run lengths (COCO's compressed counts, label format 4) in a **string** column with `mask_height`, `mask_width` int32; painted to RGBA on the main thread, `createImageBitmap(ImageData)` each; one texture each; 8 B/px counted | `mask-residency.ts` (`decodedBytes`), `takeArrived` (:914), `UPLOADS_AT_REST = Infinity` |
 | The image is one texture from one `ImageBitmap`, no mipmaps; filters are a `ColorMatrixFilter` (an extra pass) | `ImagePlugin.ts` `showStill`, `setImageAdjustments` |
-| Video: a hidden `<video>`; each `requestVideoFrameCallback` copies the frame to a texture (`copyExternalImageToTexture` through pixi's `ImageSource`); seeking is `currentTime =`; the frame rate is the time base the item's dataset declares, which the annotator names with the rows, and a keyframe is on a frame when their numbers are equal | `ImagePlugin.attachVideo/showVideoFrame`, `TemporalCanvas.svelte`, `media/time/time-base.ts` |
+| Video: a hidden `<video>`; each `requestVideoFrameCallback` copies the frame to a texture (`copyExternalImageToTexture` through pixi's `ImageSource`); seeking is `currentTime =`; the frame rate is the time base the item's dataset declares, which the annotator names with the rows, and a keyframe is on a frame when their numbers are equal | `ImagePlugin.attachVideo/showVideoFrame`, `TemporalCanvas.svelte`, `@workbench/timeline/time-base` |
 | Audio: the viewer answers ≤ 360,000 buckets of 3 bytes (100 a second up to an hour, so a 3-hour file gets 33 a second), base64 inside JSON; the app builds the pyramid in floats with `pow`/`log10`; every draw rebuilds every rectangle into a `number[]`. (Replaced by WB-151, #70: §5.1 and §5.3 as built) | `waveform/peaks.ts`, `strip.ts` `stripRects`, CLAUDE.md § viewer peaks, all at `ea01e1fc` |
 | There is no spectrogram anywhere today | grep of `frontend/app/src`, `docs`, CLAUDE.md |
 | Each TypeGPU canvas makes and destroys its own device. (No longer: every canvas is a surface on the app's one device, `gpu/core`) | `gpu/webgpu.ts` `acquireGpuCanvas`, `rects.ts` `destroy`, at `ea01e1fc` |
@@ -225,7 +225,7 @@ packages/gpu/src/   core/page-light.wgsl  the opacity that gives a pixel the lig
                     waveform.ts  data texture + anchored pyramid + ladder shader
                     spectrogram.ts  tile cache + colour map
                     tracks.ts    keyframe-segment instances, interpolated in the vertex shader
-#lib/media/video/   film.ts      opening a file with mediabunny, the gate, the link renewed (§4.1)
+@workbench/timeline/film   film.ts      opening a file with mediabunny, the gate, the link renewed (§4.1)
                     frames.ts    the sample table read one group at a time; a frame is (pts, seq)
                     feed.ts      decoder.ts   the feeding rules and the decoder that runs them (§4.2)
                     ring.ts      the byte-bounded ring of textures (§4.2)
@@ -481,7 +481,7 @@ inspector name it, and a chip chosen at every selection would read the rows in v
 Times: `time_start`/`time_end` are whole units of the row's time base (`time_base_num`/`time_base_den` seconds a
 unit; a frame on a film, a sample on a recording, `docs/PUBLISHED-LABELS.md` § Time), read as they are stored. A row in
 another base than its item's (a migrated one, in microseconds) is rebased once at load in integer arithmetic
-(`media/time/time-base.ts`), and the renderers use only the item's units.
+(`@workbench/timeline/time-base`), and the renderers use only the item's units.
 
 ### 2.6 Incremental edits
 
@@ -836,7 +836,7 @@ fn adjust(c: vec3f) -> vec3f {
 
 ## 4. Video
 
-One path draws a video (path A′, ADR 0045, `#lib/media/video`): the app's own. mediabunny reads the file's sample
+One path draws a video (path A′, ADR 0045, `@workbench/timeline/film`): the app's own. mediabunny reads the file's sample
 table, a WebCodecs `VideoDecoder` decodes it, each decoded frame is copied once into a ring of textures on the image
 stage (#65's `PictureStage`) and its `VideoFrame` closed in the same callback, and the stage draws from the ring,
 playing and paused. A hidden `<audio>` element playing the same file is the sound and the clock. There is no external
@@ -857,7 +857,7 @@ of a hand-over between two clocks counting from two zeros. WebAudio was not take
 ### 4.1 Reading the file
 
 **The demuxer** is mediabunny (`mediabunny`, pinned exactly, MPL-2.0 unmodified, `NOTICE`), reading the signed link by
-byte ranges through the app's own source (`#lib/media/video/byte-source.ts`, a mediabunny `CustomSource`, mediabunny's
+byte ranges through the app's own source (`packages/timeline/src/film/byte-source.ts`, a mediabunny `CustomSource`, mediabunny's
 own prefetch off and its cache empty). A read that none of the bytes held or on their way covers starts its own
 closed-range GET at its first byte at once, whatever else is in flight, and is answered as its bytes arrive; a read
 inside a range on its way waits for that range's bytes. A request at a place no recent request reached asks 1 MiB, one

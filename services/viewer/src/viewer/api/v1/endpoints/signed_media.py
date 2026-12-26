@@ -15,7 +15,7 @@ strong ETag of (table, version, row, column). An external object's may change wh
 are ``no-cache``: the browser asks again before each use, by a strong ETag of what was seen of the file. A range asked
 under another ETag than the bytes have now (``If-Range``, RFC 9110 § 13.1.5) is answered by the whole of them, so no two
 halves of different files are joined. An object in a store carries no ETag, since its handle tells nothing of it: one
-replaced while it is read is told only by its size (`#lib/media/video/byte-source.ts`). ``private`` because
+replaced while it is read is told only by its size (`packages/timeline/src/film/byte-source.ts`). ``private`` because
 each serve asks again whether the person the URL was signed for may still read its source: a shared cache would go on
 serving the bytes to anyone holding the URL after that person stopped being a reader, and only the browser that asked
 keeps them.

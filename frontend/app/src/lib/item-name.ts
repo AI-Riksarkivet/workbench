@@ -3,7 +3,7 @@
  * view): its document's title and where in it the item is, read off the dataset's own declaration of its rows, never
  * its key.
  */
-import { formatClock } from '#lib/media/time/timeline.ts';
+import { formatClock } from '@workbench/timeline/clock';
 
 /** Set on a row that stands for its whole document, opened from its start: the keys after its document's are no part the
  *  reader chose. */

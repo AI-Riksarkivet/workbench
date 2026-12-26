@@ -5,10 +5,10 @@
  * neither is left empty with no reason beside it. A sound stream that is silent is not this: its lanes are drawn, flat
  * and dark, as the data is.
  */
-import type { ApiResult } from '#lib/api/client.ts';
+import type { Answer } from './answer.ts';
 
 /** What either lane's read answers that its note is decided by. */
-type SoundRead = ApiResult<{ audio: boolean }> | undefined;
+type SoundRead = Answer<{ audio: boolean }> | undefined;
 
 export interface SoundNotes {
 	wave: string | null;

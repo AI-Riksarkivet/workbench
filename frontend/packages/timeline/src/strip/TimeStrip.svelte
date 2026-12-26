@@ -24,7 +24,7 @@
 	// the finest held one under each column; its pitch scale is named at its left, and the pointer over it reads the
 	// time, the pitch and the level there. Whether it is shown, its contrast and its colour map are the reader's
 	// (`spectrogram/choice.svelte.ts`), in the lane's own menu; hidden, it folds to a strip that offers to show it.
-	import { STRIP_KEYS } from '../media-keys.ts';
+	import { STRIP_KEYS } from './strip-keys.ts';
 	import { pressed as isKey } from '@workbench/keys';
 	import { observeSize } from '@ui-kit/core/element-size';
 	import { textWidth } from '@workbench/gpu/text-width';
@@ -51,8 +51,8 @@
 	} from './axis.ts';
 	import { words } from '@workbench/gpu/words';
 	import { StripRenderer, type AxisUniform, type CountsRow } from './strip-renderer.ts';
-	import { clockDecimals, formatClockRange, formatClockTo } from './timeline.ts';
-	import { MICROSECONDS, secondsOf, unitAt, type TimeBase } from './time-base.ts';
+	import { clockDecimals, formatClockRange, formatClockTo } from '../clock.ts';
+	import { MICROSECONDS, secondsOf, unitAt, type TimeBase } from '../time-base.ts';
 	import {
 		blockLabel,
 		counted,
@@ -86,7 +86,7 @@
 		type StripRow,
 	} from './strip.ts';
 	import { clampView, follow, panBy, wholeView, zoomAt, type TimeView } from './view.ts';
-	import type { Waveform } from './waveform/peaks.ts';
+	import type { Waveform } from '../waveform/peaks.ts';
 	import {
 		cellAt,
 		levelFor,
@@ -100,9 +100,9 @@
 		COLOUR_MAPS,
 		type SpectrogramPlan,
 		type TileKey,
-	} from './spectrogram/spectrogram.ts';
-	import { LOOK_GAP_DB, spectrogramChoice } from './spectrogram/choice.svelte.ts';
-	import { TileReads, type ReadTile } from './spectrogram/tiles.ts';
+	} from '../spectrogram/spectrogram.ts';
+	import { LOOK_GAP_DB, SpectrogramChoice } from '../spectrogram/choice.svelte.ts';
+	import { TileReads, type ReadTile } from '../spectrogram/tiles.ts';
 
 	let {
 		duration,
@@ -116,6 +116,7 @@
 		spectrogram = null,
 		spectrogramNote = null,
 		spectrogramHeight = 0,
+		choice = new SpectrogramChoice(),
 		readTile,
 		tilesNote = $bindable(null),
 		rows = [],
@@ -150,9 +151,11 @@
 		spectrogram?: SpectrogramPlan | null;
 		/** What to say in the spectrogram's lane instead of drawing it (loading, no sound, a failure), or null. */
 		spectrogramNote?: string | null;
-		/** The spectrogram lane's height in pixels, under the waveform (`spectrogramChoice.height`: shown, or folded);
+		/** The spectrogram lane's height in pixels, under the waveform (the `choice`'s `height`: shown, or folded);
 		 *  0 draws none. */
 		spectrogramHeight?: number;
+		/** Whether the lane is shown and how it looks, the reader's to change in its menu. */
+		choice?: SpectrogramChoice;
 		/** Reads one of the spectrogram's tiles. */
 		readTile?: ReadTile;
 		/** What the strip says of its spectrogram's tiles, for its holder to say under it beside its cut notes: the last
@@ -439,7 +442,6 @@
 	});
 
 	// ── the spectrogram ──
-	const choice = spectrogramChoice;
 	/** The plan the lane draws: none without a lane, hidden, or without sound. */
 	const plan = $derived(specLane > 0 && choice.shown && spectrogram?.audio ? spectrogram : null);
 	/** The reads of the plan's tiles, made again for another plan. */

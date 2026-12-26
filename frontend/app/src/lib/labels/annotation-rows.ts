@@ -13,7 +13,7 @@ import {
 	type TextColumn,
 } from '@workbench/image/columns';
 import { rowsRead } from '@workbench/image/rows-read';
-import { rebase, type TimeBase } from '#lib/media/time/time-base.ts';
+import { rebase, type TimeBase } from '@workbench/timeline/time-base';
 
 /** One annotation row projected into the flat shape the sidebar/list render.
  *  Identity is the engine's ROW INDEX (the engine is index-based); `id` is just
@@ -35,7 +35,7 @@ export interface AnnoRow {
 	modelVersion: string | null;
 	/** Accepted by its model with no person (`auto_accepted`, ADR 0031): the project's automatic acceptance took it. */
 	autoAccepted: boolean;
-	/** Where the row is in its media's time, as whole units of `timeBase` (`#lib/media/time/time-base.ts`): a frame or a
+	/** Where the row is in its media's time, as whole units of `timeBase` (`@workbench/timeline/time-base`): a frame or a
 	 *  sample. Null on a row with no time. */
 	tStart: number | null;
 	tEnd: number | null;

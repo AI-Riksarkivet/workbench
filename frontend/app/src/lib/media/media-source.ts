@@ -14,7 +14,7 @@
  * The labeling canvas holds its element both ways; the dataset's player renews on the error alone.
  */
 import { MIN_LIFETIME_S, RETRY_AFTER_S, type MediaLink } from '#lib/api/media-links.svelte.ts';
-import { seekThrough, type SeekableMedia } from './time/seek.ts';
+import { seekThrough, type SeekableMedia } from '@workbench/timeline/seek';
 
 /** What of a media element a swap of its source keeps: its speed. */
 interface Speeded {

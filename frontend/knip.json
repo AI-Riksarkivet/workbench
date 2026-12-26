@@ -19,7 +19,6 @@
 				"perf/gestures.ts",
 				"perf/lakehouse.ts",
 				"perf/people.ts",
-				"src/lib/**/*.pipeline.ts",
 				"perf/pick-bench.entry.ts"
 			],
 			"ignoreDependencies": [
@@ -28,7 +27,7 @@
 				"@workbench/example-image"
 			]
 		},
-		"packages/{gpu,atlas,graph,keys}": {
+		"packages/{gpu,atlas,graph,keys,timeline}": {
 			"ignoreDependencies": [
 				"@ui-kit/core"
 			]

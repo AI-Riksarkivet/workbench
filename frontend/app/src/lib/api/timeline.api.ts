@@ -10,13 +10,13 @@
 import * as v from 'valibot';
 import { ApiError, getDocChunks, turnsOf, type DiarTurns } from '@workbench/explorer-api';
 import type { Rows } from '@workbench/arrow/rows';
-import { peaksOf, waveformOf, type Waveform } from '#lib/media/time/waveform/peaks.ts';
+import { peaksOf, waveformOf, type Waveform } from '@workbench/timeline/waveform';
 import {
 	planOf,
 	tileOf,
 	type SpectrogramPlan,
 	type SpectrogramTile,
-} from '#lib/media/time/spectrogram/spectrogram.ts';
+} from '@workbench/timeline/spectrogram';
 import { stored } from '#lib/reads.svelte.ts';
 import { answerEntry, readBytes, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';

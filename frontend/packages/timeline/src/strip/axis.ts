@@ -24,7 +24,7 @@
  *
  * Pure: no element, no GPU.
  */
-import type { TimeBase } from './time-base.ts';
+import type { TimeBase } from '../time-base.ts';
 import type { TimeView } from './view.ts';
 
 /** What a waveform's buckets are counted in: the stream's samples a second, and the samples one bucket spans. */

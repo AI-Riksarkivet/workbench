@@ -1,14 +1,15 @@
 /**
  * The published labels of a recording or a film on the Player's time strip, by the same rows the labeling canvas draws
- * (`#lib/labels/strip-lanes.ts`): a publish's regions on lanes of their own and its tracks' keyframes on one, named by
+ * (`@workbench/timeline/region-rows`, `#lib/labels/strip-lanes.ts`): a publish's regions on lanes of their own and its tracks' keyframes on one, named by
  * the publish where two are shown, the second's regions drawn hollow. Read only: no row has ends to take, and none is
  * selected. Pure.
  */
 import { rgba } from '@workbench/gpu/css-color';
-import { laneOf } from '#lib/labels/regions.ts';
-import { keyframeTicks, regionRows, UNCLASSED } from '#lib/labels/strip-lanes.ts';
-import type { StripHit, StripRow } from '#lib/media/time/strip.ts';
-import { nearestUnit, type TimeBase } from '#lib/media/time/time-base.ts';
+import { laneOf } from '@workbench/timeline/regions';
+import { regionRows } from '@workbench/timeline/region-rows';
+import { keyframeTicks, UNCLASSED } from '#lib/labels/strip-lanes.ts';
+import type { StripHit, StripRow } from '@workbench/timeline/strip';
+import { nearestUnit, type TimeBase } from '@workbench/timeline/time-base';
 import type { DrawnLabels } from './drawn-labels.ts';
 import type { PointedLabel } from './labels-on-picture.svelte.ts';
 

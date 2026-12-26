@@ -20,8 +20,8 @@
 	import { provenanceOf } from '#lib/labels/annotation-rows.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
 	import TrackControls from './temporal/TrackControls.svelte';
-	import { secondsOf, type TimeBase } from '#lib/media/time/time-base.ts';
-	import { formatClockRange } from '#lib/media/time/timeline.ts';
+	import { secondsOf, type TimeBase } from '@workbench/timeline/time-base';
+	import { formatClockRange } from '@workbench/timeline/clock';
 	import { tick, untrack } from 'svelte';
 	import type { Attachment } from 'svelte/attachments';
 	import { offsetsOf, windowOf } from './list-window.ts';

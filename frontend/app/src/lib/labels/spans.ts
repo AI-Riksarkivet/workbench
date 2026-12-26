@@ -8,7 +8,7 @@
  * points (`./codepoints.ts`).
  */
 import type { AnnoRow } from './annotation-rows.ts';
-import { laneOf } from './regions.ts';
+import { laneOf } from '@workbench/timeline/regions';
 import { pointLength, pointSlice } from './codepoints.ts';
 
 /** One line of text a span can range into: a row's own text, or the item's text before any row holds it. */

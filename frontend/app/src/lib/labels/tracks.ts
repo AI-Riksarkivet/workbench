@@ -6,7 +6,7 @@
  * marks the object where its motion changes and the frames between are computed. The annotation schema carries all of it
  * (`group`, `time_start`, the box), so a track needs no schema change.
  *
- * FRAMES, NOT SECONDS. Every moment here is a frame's number at the film's own frame rate (`#lib/media/time/time-base.ts`), so a
+ * FRAMES, NOT SECONDS. Every moment here is a frame's number at the film's own frame rate (`@workbench/timeline/time-base`), so a
  * keyframe is on the frame the playhead is on exactly when the two numbers are equal: no tolerance decides it.
  *
  * LIFESPAN. A track appears at its first keyframe and stays until an OUTSIDE keyframe: one whose box has no area, which

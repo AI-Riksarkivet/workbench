@@ -3,7 +3,7 @@
  * (`#lib/shell/shortcuts.svelte.ts`): the page's own, and the Player's while it has the focus.
  */
 import { STAGE_KEYS } from '@workbench/image';
-import { STRIP_KEYS, STRIP_WHEEL } from '#lib/media/media-keys.ts';
+import { STRIP_KEYS, STRIP_WHEEL } from '@workbench/timeline/keys';
 import type { Shortcut } from '@workbench/keys';
 import type { ShortcutGroup } from '#lib/shell/shortcuts.svelte.ts';
 

@@ -5,7 +5,7 @@
  * wheel over the time line; the picture of a video zooms and pans with its own buttons, the wheel over it and the Pan
  * tool.
  */
-import { STRIP_WHEEL } from '#lib/media/media-keys.ts';
+import { STRIP_WHEEL } from '@workbench/timeline/keys';
 import type { Shortcut } from '@workbench/keys';
 import type { ShortcutGroup } from '#lib/shell/shortcuts.svelte.ts';
 

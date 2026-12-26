@@ -24,7 +24,7 @@
  *   again.
  */
 import type { FrameSlot, ImageView, PictureStage } from '@workbench/image';
-import { rebase, type TimeBase } from '#lib/media/time/time-base.ts';
+import { rebase, type TimeBase } from '../time-base.ts';
 import { SmoothedClock } from './clock.ts';
 import { FilmDecoder, type DecoderProbe } from './decoder.ts';
 import { errorText, type Film } from './film.ts';

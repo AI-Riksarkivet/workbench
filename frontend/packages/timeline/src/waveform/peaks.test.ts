@@ -1,7 +1,7 @@
 import { Rows } from '@workbench/arrow/rows';
 import { Binary, Bool, Float64, Int32, Int64, Table, Utf8, vectorFromArray } from 'apache-arrow';
 import { describe, expect, it } from 'vitest';
-import { COUNTS_BYTES } from '../strip.ts';
+import { COUNTS_BYTES } from '../strip/strip.ts';
 import { bucketAt, peaksOf, waveformOf, type PeaksAnswer } from './peaks.ts';
 
 /** The viewer's peaks answer for a second of sound in one bucket, on a scale whose floor is `floorDb`. */
