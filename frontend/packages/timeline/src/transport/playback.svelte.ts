@@ -9,7 +9,7 @@
 import { frameIn } from '@ui-kit/core/element-size';
 import { untrack } from 'svelte';
 import { clampTo } from '../clock.ts';
-import { nearestUnit, unitAt, type TimeBase } from '../time-base.ts';
+import { frameShown, nearestUnit, type TimeBase } from '../time-base.ts';
 import { ElementTransport } from './element-transport.svelte.ts';
 import type { TransportHost, VideoTransport } from './transport.ts';
 
@@ -62,7 +62,7 @@ export class Playback implements TransportHost {
 		if (this.framed) return this.#frame;
 		const base = this.base();
 		return this.media instanceof HTMLVideoElement
-			? unitAt(this.currentTime, base)
+			? frameShown(this.currentTime, this.stated, base)
 			: nearestUnit(this.currentTime, base);
 	}
 

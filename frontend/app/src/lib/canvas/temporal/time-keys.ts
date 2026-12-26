@@ -50,7 +50,11 @@ export const TIME_KEYS = {
 		region: 'edit',
 	},
 	end: { press: [']'], does: 'End it at the playhead', region: 'edit' },
-	letGo: { press: ['Escape'], does: 'Let go of a start marked with [', region: 'edit' },
+	letGo: {
+		press: ['Escape'],
+		does: 'Give up what is being dragged, or a start marked with [',
+		region: 'edit',
+	},
 	nudgeStart: {
 		press: [',', '.'],
 		does: 'Move the selected region’s start 10 ms; Alt 100 ms',

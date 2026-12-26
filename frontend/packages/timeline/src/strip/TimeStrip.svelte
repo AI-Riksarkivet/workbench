@@ -195,9 +195,10 @@
 		 *  it does not seek. A press on a block of merged spans that zooms to it is the strip's own and is not passed
 		 *  on; where the strip can show the block no closer, the press is passed on as one on the span of it nearest
 		 *  the pointer. A press taken and held past the strip's edge scrolls it, and is told of as a move at that edge, for
-		 *  as long as its moves are taken. */
+		 *  as long as its moves are taken. A press taken ends in one 'up', or in a 'cancel' where the browser took the
+		 *  pointer away, which nobody let go of. */
 		onpointer?: (
-			kind: 'down' | 'move' | 'up',
+			kind: 'down' | 'move' | 'up' | 'cancel',
 			hit: StripHit,
 			event: PointerEvent,
 		) => boolean | void;
@@ -510,7 +511,10 @@
 		tilesNote = tileFailure
 			? {
 					said: `Part of the spectrogram could not be read: ${tileFailure}`,
-					again: () => reads?.retry(),
+					again: () => {
+						reads?.retry();
+						focus();
+					},
 				}
 			: tileCut && !plan?.cut
 				? {
@@ -748,6 +752,11 @@
 		return hitAt(x, y);
 	}
 
+	/** Puts the focus on the strip: where a press of Try again leaves it, whose button goes with what it said. */
+	export function focus(): void {
+		host?.focus();
+	}
+
 	/** Brings the playhead, put at `t`, into view where its line would be drawn outside it, at the zoom the view has;
 	 *  where playing left it there (`stopped`), only when the reader has not taken the view elsewhere. The strip's own
 	 *  length bounds it, which is known from the waveform before the media element has read its own. While a press on the
@@ -820,37 +829,45 @@
 		const { x, y } = point(e);
 		return hitAt(Math.min(width, Math.max(0, x)), y);
 	};
-	/** Stops the scroll of a press held past the strip's edge; null while there is none. */
-	let stopPan: (() => void) | null = null;
+	/** Where a press held past the strip's edge is, its last move, and what stops the scroll that makes; null within. */
+	let outside: { past: number; e: PointerEvent; stop: () => void } | null = null;
+	function stopPan(): void {
+		outside?.stop();
+		outside = null;
+	}
 	/** Scrolls the view along while the press `e` moved last is held past the strip's edge, and tells its holder of the
-	 *  move that makes, until it is back within the strip, let go of, or its holder takes no more of it. */
+	 *  move that makes, until it is back within the strip, let go of, or its holder takes no more of it. One scroll a
+	 *  press: a hand is never still, and each move changes only how fast it goes. */
 	function panHeld(e: PointerEvent): void {
-		stopPan?.();
-		stopPan = null;
 		const { x } = point(e);
 		const past = x < 0 ? x : Math.max(0, x - width);
-		if (past === 0) return;
+		if (past === 0) return stopPan();
+		if (outside) {
+			outside = { ...outside, past, e };
+			return;
+		}
 		let last: number | null = null;
 		// Whole pixels alone: the view stands on whole columns, and would drop the part of one a slow scroll moves a frame.
 		let owed = 0;
 		const each = (now: number): void => {
-			owed += (edgeSpeed(past) * (now - (last ?? now))) / 1000;
+			if (!outside) return;
+			owed += (edgeSpeed(outside.past) * (now - (last ?? now))) / 1000;
 			last = now;
 			const pixels = Math.trunc(owed);
 			owed -= pixels;
 			if (pixels !== 0) {
 				away = true;
 				view = panBy(shown, pixels * pixelSeconds, length);
-				if (!onpointer?.('move', heldHit(e), e)) {
-					stopPan = null;
+				if (!onpointer?.('move', heldHit(outside.e), outside.e)) {
+					outside = null;
 					return;
 				}
 			}
-			stopPan = frameIn(host, each);
+			outside.stop = frameIn(host, each);
 		};
-		stopPan = frameIn(host, each);
+		outside = { past, e, stop: frameIn(host, each) };
 	}
-	onMount(() => () => stopPan?.());
+	onMount(() => stopPan);
 	function onpointerdown(e: PointerEvent): void {
 		if (!known || e.button !== 0) return;
 		let h = hit(e);
@@ -886,16 +903,17 @@
 		}
 		if (seeking) onseek?.(Math.min(length, Math.max(0, hit(e).t)));
 		else if (onpointer?.('move', heldHit(e), e)) panHeld(e);
+		else stopPan();
 	}
+	/** The press ended: let go of, or, on any other event, taken away by the browser. */
 	function onpointerup(e: PointerEvent): void {
 		if (!pressed) return;
 		pressed = false;
 		gripped = null;
-		stopPan?.();
-		stopPan = null;
+		stopPan();
 		if (host?.hasPointerCapture(e.pointerId)) host.releasePointerCapture(e.pointerId);
 		if (seeking) seeking = false;
-		else onpointer?.('up', heldHit(e), e);
+		else onpointer?.(e.type === 'pointerup' ? 'up' : 'cancel', heldHit(e), e);
 	}
 
 	// Every turn of the wheel over the strip is the strip's, so nothing around it scrolls. A zoom and a scroll start from
@@ -1206,6 +1224,7 @@
 		onfocus={() => (focused = true)}
 		onblur={() => (focused = false)}
 		onpointercancel={onpointerup}
+		onlostpointercapture={onpointerup}
 		{onwheel}
 		{onkeydown}
 	>
@@ -1218,7 +1237,14 @@
 				onpointerdown={(e) => e.stopPropagation()}
 			>
 				<p class="text-muted-foreground text-xs" role="status">{failure}.</p>
-				<Button variant="secondary" size="sm" onclick={() => renderer?.retry()}>Try again</Button>
+				<Button
+					variant="secondary"
+					size="sm"
+					onclick={() => {
+						renderer?.retry();
+						focus();
+					}}>Try again</Button
+				>
 			</div>
 		{/if}
 		<!-- The ruler's times. -->

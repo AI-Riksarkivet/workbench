@@ -6,7 +6,12 @@ export { default as MediaTransport } from './transport/MediaTransport.svelte';
 export { default as Sound } from './transport/Sound.svelte';
 export { ElementTransport } from './transport/element-transport.svelte.ts';
 export { Playback, type PlaybackOptions } from './transport/playback.svelte.ts';
-export type { TransportHost, TransportStage, VideoTransport } from './transport/transport.ts';
+export {
+	startOver,
+	type TransportHost,
+	type TransportStage,
+	type VideoTransport,
+} from './transport/transport.ts';
 export { default as StripNotes } from './strip/StripNotes.svelte';
 export { default as StripZoom } from './strip/StripZoom.svelte';
 export { default as TimeStrip } from './strip/TimeStrip.svelte';

@@ -12,7 +12,7 @@
  * before the pointer was let go.
  */
 import type { FrameMeter } from '@workbench/gpu/frame';
-import type { TimeBase } from '../time-base.ts';
+import { lastUnit, unitAt, type TimeBase } from '../time-base.ts';
 
 /** What a transport asks of what holds it (`Playback`, `./playback.svelte.ts`). */
 export interface TransportHost {
@@ -89,8 +89,14 @@ export function start(el: HTMLMediaElement): void {
 	});
 }
 
-/** Played on a film's last frame, `el` starts over, as it does by itself once it has ended: its clock stands inside that
- *  frame, which would be over at once. `rest` is the most, in seconds, that is left to play there. */
-export function startOver(el: HTMLMediaElement, rest: number): void {
-	if (el.duration - el.currentTime < rest) el.currentTime = 0;
+/** What a film's frames are taken to last where nothing says: the longest that is usual, so its last is never missed. */
+const USUAL_FRAME: TimeBase = { num: 1, den: 24 };
+
+/** Played on its last frame, a film starts over, as an element does by itself once it has ended: its clock stands inside
+ *  that frame, which would be over at once. `base` is one frame of it. */
+export function startOver(
+	el: Pick<HTMLMediaElement, 'currentTime' | 'duration'>,
+	base: TimeBase = USUAL_FRAME,
+): void {
+	if (unitAt(el.currentTime, base) >= lastUnit(el.duration, base)) el.currentTime = 0;
 }

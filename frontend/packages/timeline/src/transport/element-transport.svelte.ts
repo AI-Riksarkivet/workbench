@@ -1,4 +1,4 @@
-import { nearestUnit, secondsOf, unitAt, unitMiddle } from '../time-base.ts';
+import { frameShown, nearestUnit, secondsOf, unitAt, unitMiddle } from '../time-base.ts';
 import { seekThrough } from './seek.ts';
 import {
 	start,
@@ -122,9 +122,8 @@ export class ElementTransport implements VideoTransport {
 	paused(paused: boolean): undefined {
 		if (paused && this.#playedSince) this.#host.placed(this.moment(), true);
 		const el = this.#host.element();
-		// A frame and a half: a step puts the clock in the middle of the last one.
 		if (!paused && el && this.#kind === 'video')
-			startOver(el, 1.5 * secondsOf(1, this.#host.base()));
+			startOver(el, this.#host.declared() ? this.#host.base() : undefined);
 		this.#playedSince = !paused;
 	}
 
@@ -158,8 +157,16 @@ export class ElementTransport implements VideoTransport {
 	}
 
 	shapesLoaded({ image }: TransportStage): void {
-		this.#host.setCursor(unitAt(this.#host.element()?.currentTime ?? 0, this.#host.base()));
+		this.#host.setCursor(this.#shown());
 		image.showVideoFrame();
+	}
+
+	/** The unit of what the element shows: the one its clock is anywhere in, and at a film's very end its last frame. */
+	#shown(): number {
+		const el = this.#host.element();
+		const base = this.#host.base();
+		const at = el?.currentTime ?? 0;
+		return this.#kind === 'video' ? frameShown(at, el?.duration ?? 0, base) : unitAt(at, base);
 	}
 
 	/** A seek that goes elsewhere than the held frame (a step, a press on the strip) ends the hold: the playhead follows
@@ -172,12 +179,11 @@ export class ElementTransport implements VideoTransport {
 	 *  presented after it refines it to that frame's own time), or, for the seek that holds a frame, that frame's own
 	 *  time. A paused seek presents no frame to watch on every browser, so this does not wait for one. */
 	seeked(): void {
-		const at = this.#host.element()?.currentTime ?? 0;
 		const held = this.#heldFrame;
 		this.#heldFrame = null;
-		const base = this.#host.base();
-		// The held frame is a unit's start; the element's clock is anywhere in the frame it shows.
-		const unit = held !== null && this.#holds(held) ? nearestUnit(held, base) : unitAt(at, base);
+		// The held frame is a unit's start.
+		const unit =
+			held !== null && this.#holds(held) ? nearestUnit(held, this.#host.base()) : this.#shown();
 		const stage = this.#stage;
 		if (stage) stage.image.showVideoFrame(() => this.#host.setCursor(unit));
 		else this.#host.setCursor(unit);

@@ -101,7 +101,14 @@
 	import { rgba } from '@workbench/gpu/css-color';
 	import { themeRgba } from '@workbench/gpu/theme-colours';
 	import { speakerSpans } from '#lib/media/time/speakers.ts';
-	import { begun, dragged, taken, type Drag, type DragField } from '@workbench/timeline/drag';
+	import {
+		begun,
+		dragged,
+		edgeAt,
+		taken,
+		type Drag,
+		type DragField,
+	} from '@workbench/timeline/drag';
 	import { FilmPicture } from '@workbench/timeline/film';
 	import { InteractionManager, type EngineContext } from '@workbench/image/edit';
 	import ClassPicker from '../ClassPicker.svelte';
@@ -623,7 +630,11 @@
 		return hit.edge ? 'ew-resize' : 'grab';
 	}
 
-	function onpointer(kindOf: 'down' | 'move' | 'up', hit: StripHit, e: PointerEvent): boolean {
+	function onpointer(
+		kindOf: 'down' | 'move' | 'up' | 'cancel',
+		hit: StripHit,
+		e: PointerEvent,
+	): boolean {
 		if (kindOf === 'down') {
 			const t = clampTo(hit.t, duration);
 			if (hit.area === 'row' && hit.marker) {
@@ -665,6 +676,8 @@
 			return true;
 		}
 		drag = null;
+		// A pointer the browser took away let go of nothing: what it held stays as it was.
+		if (kindOf === 'cancel') return true;
 		if (d.mode === 'create') {
 			// A press with no drag is a click: it seeks rather than making a region nobody can see.
 			if (d.end - d.start < pxToSeconds(DRAWN_PX)) seek(d.from);
@@ -734,6 +747,15 @@
 		controller.updateSegmentTime(r.index, start, end);
 	}
 
+	/** Put the selected region's `edge` at `unit`, the playhead's, or say why it cannot be there. */
+	function putEdge(edge: 'start' | 'end', unit: number): void {
+		const r = selectedRow;
+		if (!r || r.tStart === null || r.tEnd === null) return;
+		const to = edgeAt({ start: r.tStart, end: r.tEnd }, edge, unit, 'region');
+		if (typeof to === 'string') controller.notice = { tone: 'error', text: to };
+		else controller.updateSegmentTime(r.index, to.start, to.end);
+	}
+
 	/** `seconds` of the keyboard's nudge as whole units of the item: a frame's own step is one. */
 	const unitsOf = (seconds: number): number => unitsIn(seconds, controller.clockBase);
 
@@ -752,6 +774,13 @@
 	/** The time keys (`time-keys.ts`), from the strip or, through the page's handler, from anywhere on the item (the
 	 *  frame a box was just drawn on included). True when the key was one of them. */
 	function timeKey(e: KeyboardEvent): boolean {
+		// What the pointer holds is given up first, whatever else Escape would let go of: it stays as it was.
+		if (drag !== null && isKey(e, TIME_KEYS.letGo)) {
+			e.preventDefault();
+			e.stopPropagation();
+			drag = null;
+			return true;
+		}
 		// An open class picker takes the keys (the page's handler hands them to it).
 		if (controller.picker || e.ctrlKey || e.metaKey || controlTakes(e)) return false;
 		const t = media?.currentTime ?? 0;
@@ -791,12 +820,12 @@
 			// the cursor that follows the element has caught up. On path A′ the frame being reached or shown: its unit.
 			case 'start':
 				handled();
-				if (selectedRow?.tStart != null) nudge('start', markUnit(t) - selectedRow.tStart);
+				if (selectedRow?.tStart != null) putEdge('start', markUnit(t));
 				else if (controller.canMarkTime) markedStart = markUnit(t);
 				return true;
 			case 'end':
 				handled();
-				if (selectedRow?.tEnd != null) nudge('end', markUnit(t) - selectedRow.tEnd);
+				if (selectedRow?.tEnd != null) putEdge('end', markUnit(t));
 				else if (markedStart !== null) {
 					const at = markUnit(t);
 					controller.addSegment(Math.min(markedStart, at), Math.max(markedStart, at));

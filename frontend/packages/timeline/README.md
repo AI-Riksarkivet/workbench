@@ -98,9 +98,10 @@ of them beside it is how a screen reader reaches them, as the example has.
 **The next recording.** Hand over its `src`, `marks`, `waveform` and `spectrogram` together. What was still on its way for
 the one before is dropped, and its marks, its waveform and its length go at once.
 
-**Who says what failed.** The time line, in plain words and with a Try again: the recording, the waveform, the spectrogram
-and marks that it fetches through a function of yours. Of those it says the words of the error you throw. What you fetch
-yourself is yours to say, but for a table that lacks the columns it is read by, which the time line says.
+**Who says what failed.** The time line, in plain words and with a Try again, which leaves the focus on the time line: the
+recording, the waveform, the spectrogram and marks that it fetches through a function of yours. Of those it says the words
+of the error you throw. What you fetch yourself is yours to say, but for a table that lacks the columns it is read by,
+which the time line says.
 
 **The keys**, while the focus is anywhere in it: `TIMELINE_KEYS` (Space plays, the arrows move the playhead, N and P go to the
 next mark and the one before, M mutes) and `STRIP_KEYS` (+, − and 0 zoom). Both are tables, from `@workbench/timeline/keys`,

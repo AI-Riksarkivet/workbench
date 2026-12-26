@@ -81,6 +81,7 @@
 		MediaTransport,
 		presentedFrames,
 		soundNotes,
+		startOver,
 		TimeStrip,
 		StripNotes,
 	} from '@workbench/timeline';
@@ -720,6 +721,7 @@
 			return;
 		}
 		if (!el.paused) return;
+		if (mediaKind === 'video') startOver(el);
 		el.play().catch((err: unknown) => {
 			if (err instanceof DOMException && err.name === 'AbortError') return;
 			paused = el.paused;

@@ -27,7 +27,7 @@
 		drawn: (marks: readonly Mark[]) => readonly Mark[];
 		/** Whether it took the press; what it did not is read as ever. */
 		onpointer: (
-			kind: 'down' | 'move' | 'up',
+			kind: 'down' | 'move' | 'up' | 'cancel',
 			hit: StripHit,
 			event: PointerEvent,
 			at: HandAt,
@@ -320,7 +320,11 @@
 		laneOf: (hit) => (hit.area === 'row' ? lanes.laneOf(hit.row) : null),
 		goTo,
 	});
-	function onpointer(kind: 'down' | 'move' | 'up', hit: StripHit, event: PointerEvent): boolean {
+	function onpointer(
+		kind: 'down' | 'move' | 'up' | 'cancel',
+		hit: StripHit,
+		event: PointerEvent,
+	): boolean {
 		if (kind === 'down') telling.moved();
 		if (hand?.onpointer(kind, hit, event, now())) return true;
 		if (kind !== 'down') return false;
@@ -461,8 +465,13 @@
 			<span class="text-destructive">
 				{failed.flatMap(({ said }) => said ?? []).join(' ') || 'Not all of it could be read.'}
 			</span>
-			<Button size="xs" variant="outline" onclick={() => failed.forEach(({ again }) => again())}
-				>Try again</Button
+			<Button
+				size="xs"
+				variant="outline"
+				onclick={() => {
+					failed.forEach(({ again }) => again());
+					strip?.focus();
+				}}>Try again</Button
 			>
 		</div>
 	{/if}

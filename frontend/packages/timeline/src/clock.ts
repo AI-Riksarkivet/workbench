@@ -2,6 +2,7 @@
  * The time axis a recording's viewers share: its clock, its spans (segments, transcript lines, words) and
  * which span the playhead is in. Pure, and named in no dataset's terms.
  */
+import { lastUnit } from './time-base.ts';
 
 /** A stretch of a recording, in seconds. */
 export interface Span {
@@ -78,11 +79,16 @@ export function formatClockRange(start: number, end: number, unit = 0, least = 0
  * Seconds to the frame, as a labeling transport reads them: the frame shown at `seconds`, its number counted from 0 at
  * `fps` (`frameAt`), and the clock at that frame's start with hundredths (`m:ss.cc`, `h:mm:ss.cc`), which tell apart
  * every frame up to 50 a second. A frame's start is what identifies it, wherever in the frame the element's clock is (a
- * step seeks to a frame's middle). Without a rate (`fps` 0) the number is 0 and the clock is `seconds`.
+ * step seeks to a frame's middle). At the end of a film of `length` seconds it is the last frame. Without a rate (`fps` 0) the number is 0 and the clock is `seconds`.
  */
-export function formatFrameClock(seconds: number, fps: number): { clock: string; frame: number } {
+export function formatFrameClock(
+	seconds: number,
+	fps: number,
+	length = Infinity,
+): { clock: string; frame: number } {
 	const t = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
-	const frame = fps > 0 ? frameAt(t, fps) : 0;
+	const last = lastUnit(length, { num: 1, den: fps });
+	const frame = fps > 0 ? Math.min(frameAt(t, fps), last) : 0;
 	const hundredths = Math.round((fps > 0 ? frame / fps : t) * 100);
 	const whole = Math.floor(hundredths / 100);
 	const clock = `${formatClock(whole)}.${String(hundredths % 100).padStart(2, '0')}`;

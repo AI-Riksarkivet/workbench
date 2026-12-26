@@ -812,6 +812,17 @@ test('a video whose link stops serving plays on from a renewed link, which the c
 	expect(await page.evaluate(() => (window as unknown as { emptied: string[] }).emptied)).toEqual(
 		[],
 	);
+
+	// Stopped inside its last frame, Play starts the film over.
+	const playback = player(page).getByRole('group', { name: 'Playback' });
+	await element.evaluate((el: HTMLVideoElement) => el.pause());
+	const clock = () => element.evaluate((el: HTMLVideoElement) => el.currentTime);
+	const last = (await element.evaluate((el: HTMLVideoElement) => el.duration)) - 0.02;
+	await element.evaluate((el: HTMLVideoElement, at) => (el.currentTime = at), last);
+	await expect.poll(clock).toBeCloseTo(last, 3);
+	await playback.getByRole('button', { name: 'Play', exact: true }).click();
+	await expect.poll(clock).toBeLessThan(last / 2);
+	await expect.poll(clock).toBeGreaterThan(0.1);
 });
 
 for (const kind of ['audio', 'video'] as const)

@@ -15,7 +15,7 @@
 	import { MICROSECONDS, nearestUnit, secondsOf } from '../time-base.ts';
 	import { EDIT_KEYS } from '../timeline-keys.ts';
 	import Timeline, { type Hand, type HandAt } from '../Timeline.svelte';
-	import { begun, dragged, taken, type Drag, type DragField } from './drag.ts';
+	import { begun, dragged, edgeAt, taken, type Drag, type DragField } from './drag.ts';
 
 	/** Where a mark is: whole units of the base, with no end for a moment. */
 	export interface MarkTime {
@@ -26,7 +26,6 @@
 	/** How near an edge snaps, and the least a stretch is drawn, or made by an edge, in pixels of the screen. */
 	const SNAP_PX = 8;
 	const DRAWN_PX = 4;
-	const ENDS_EARLY = 'The mark cannot end here: it starts after the playhead.';
 
 	let {
 		marks,
@@ -159,9 +158,7 @@
 
 	const hand: Hand = {
 		grip(hit, at) {
-			const row = at.markAt(hit);
-			if (row === null) return null;
-			if (row !== selected) return 'pointer';
+			if (at.markAt(hit) === null) return null;
 			return hit.area === 'row' && hit.edge ? 'ew-resize' : 'grab';
 		},
 		drawn(all) {
@@ -177,7 +174,7 @@
 			if (held === null) return false;
 			if (kind === 'move')
 				held = { ...held, drag: dragged(held.drag, hit.t, field(at)), moved: true };
-			else if (e.type === 'pointercancel') held = null;
+			else if (kind === 'cancel') held = null;
 			else letGo(at);
 			return true;
 		},
@@ -196,9 +193,9 @@
 			const unit = at.unitOf(at.playhead);
 			if (pressed(e, EDIT_KEYS.start)) {
 				if (mark) {
-					if (mark.end === null || unit < mark.end)
-						onchange(mark.row, { start: unit, end: mark.end });
-					else refusal = 'The mark cannot start here: it ends before the playhead.';
+					const to = edgeAt(mark, 'start', unit);
+					if (typeof to === 'string') refusal = to;
+					else onchange(mark.row, to);
 				} else if (draw === 'moment') ondraw({ start: unit, end: null, lane: laneOfNew(at) });
 				else if (draw === 'stretch') begunAt = unit;
 				else return false;
@@ -206,16 +203,16 @@
 			}
 			if (pressed(e, EDIT_KEYS.end)) {
 				if (begunAt !== null) {
-					if (unit <= begunAt) {
-						refusal = ENDS_EARLY;
-						return true;
+					const to = edgeAt({ start: begunAt, end: null }, 'end', unit);
+					if (typeof to === 'string') refusal = to;
+					else {
+						begunAt = null;
+						ondraw({ ...to, lane: laneOfNew(at) });
 					}
-					const start = begunAt;
-					begunAt = null;
-					ondraw({ start, end: unit, lane: laneOfNew(at) });
 				} else if (mark && mark.end !== null) {
-					if (unit > mark.start) onchange(mark.row, { start: mark.start, end: unit });
-					else refusal = ENDS_EARLY;
+					const to = edgeAt(mark, 'end', unit);
+					if (typeof to === 'string') refusal = to;
+					else onchange(mark.row, to);
 				} else return false;
 				return true;
 			}

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import type { Locator, Page, Request, Route } from '@playwright/test';
 import { drawnPixels, pixelAt, pixelsIn } from './canvas-pixels';
 import { labelRow, serveLabels } from './labels';
+import { scrollsWhileMoved } from './hand';
 import type { Row } from './mock-projects';
 import { canvasReading, rebuildsOf } from './readings';
 import { LATE_SOUND, seededFilm, serveFilm, serveLateSound } from './recording';
@@ -2254,6 +2255,145 @@ test('the toolbar zooms in to where a sample is 24 pixels wide and then says it 
 	};
 	expect(body.temporal.map((t) => [t.id, t.time_start, t.time_end])).toEqual([['r2', 8004, 8007]]);
 	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
+});
+
+/** The 8 kHz recording open on one region from 2.5 to 3.5 s, the view closed in on 3 s, where its edges are in it. */
+async function openOnRegion(page: Page) {
+	await serveLabels(
+		page,
+		[
+			labelRow({
+				id: 'r1',
+				shape_type: 'segment',
+				label: 'question',
+				time_start: 20_000,
+				time_end: 28_000,
+				time_base_den: 8000,
+			}),
+		],
+		'1/8000',
+	);
+	// The suite's annotator holds no such row: a save is answered here, and what the canvas sent is what is read.
+	const saves: { id: string; time_start: number; time_end: number }[] = [];
+	await page.route('**/api/annotations/**', async (route) => {
+		if (route.request().method() !== 'POST') return route.fallback();
+		saves.push(...(route.request().postDataJSON().temporal ?? []));
+		await route.fulfill({ json: { saved: 1, version: 1 } });
+	});
+	await page.goto('/projects/sounds/tasks/sounds-t1');
+	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
+	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
+	const box = await strip(page).boundingBox();
+	if (!box) throw new Error('the time strip has no box');
+	await strip(page).focus();
+	const closeIn = async (): Promise<void> => {
+		await page.locator('audio').evaluate((el: HTMLMediaElement) => (el.currentTime = 3));
+		await page.keyboard.press('0');
+		await expect.poll(async () => (await stretch(page)).from).toBe(0);
+		for (let i = 0; i < 3; i += 1) await page.keyboard.press('+');
+		await expect.poll(async () => (await stretch(page)).from).toBeGreaterThan(1.5);
+	};
+	await closeIn();
+	/** Where `seconds` is in the regions' lane: under the ruler (18 px), the waveform (144), the spectrogram (96), the
+	 *  speakers (16) and the parts (22). */
+	const at = async (seconds: number) => {
+		const { from, pixelSeconds } = await stretch(page);
+		return { x: box.x + (seconds - from) / pixelSeconds, y: box.y + 18 + 144 + 96 + 16 + 22 + 12 };
+	};
+	const hold = async (from: number, to: number): Promise<void> => {
+		const [taken, held] = [await at(from), await at(to)];
+		await page.mouse.move(taken.x, taken.y);
+		await page.mouse.down();
+		await page.mouse.move(held.x, held.y, { steps: 4 });
+	};
+	return { box, saves, at, hold, closeIn, said: page.getByTestId('temporal-status') };
+}
+
+test('a region’s edge is taken past the time strip’s own edge and past its other edge, each saved as it was let go and undone at once; [ and ] where they would leave it no length change nothing and say why', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	const { box, saves, at, hold, closeIn, said } = await openOnRegion(page);
+	for (const [seconds, cursor] of [
+		[3, 'grab'],
+		[3.5, 'ew-resize'],
+		[2.5, 'ew-resize'],
+	] as const) {
+		const { x, y } = await at(seconds);
+		await page.mouse.move(x, y);
+		await expect(strip(page)).toHaveCSS('cursor', cursor);
+	}
+	const save = async () => {
+		const before = saves.length;
+		await page.keyboard.press('Control+s');
+		await expect.poll(() => saves.length).toBe(before + 1);
+		return saves.at(-1);
+	};
+
+	// Held past the right by a hand that is never still, the view goes along and the edge with it.
+	await hold(3.5, 3.6);
+	const { to } = await stretch(page);
+	const outside = { x: box.x + box.width + 60, y: (await at(3)).y };
+	await scrollsWhileMoved(page, outside, async () =>
+		expect((await stretch(page)).to).toBeGreaterThan(to + 0.5),
+	);
+	await page.mouse.up();
+	const end = (await stretch(page)).to * 8000;
+	const far = await save();
+	expect(far).toMatchObject({ id: 'r1', time_start: 20_000 });
+	expect(Math.abs((far?.time_end ?? 0) - end)).toBeLessThan(80);
+	await page.keyboard.press('Control+z');
+	await expect(said).toContainText('0:02.5–0:03.5');
+
+	// Its end past its start: as short as can still be taken, 4 pixels.
+	await closeIn();
+	await hold(3.5, 2.2);
+	await page.mouse.up();
+	const least = 4 * (await stretch(page)).pixelSeconds * 8000;
+	const short = await save();
+	expect(short).toMatchObject({ id: 'r1', time_start: 20_000 });
+	expect(Math.abs((short?.time_end ?? 0) - 20_000 - least)).toBeLessThan(2);
+	await page.keyboard.press('Control+z');
+	await expect(said).toContainText('0:02.5–0:03.5');
+
+	for (const [seconds, key, why] of [
+		[4, '[', 'The region cannot start here: it ends before the playhead.'],
+		[1, ']', 'The region cannot end here: it starts after the playhead.'],
+	] as const) {
+		await page
+			.locator('audio')
+			.evaluate((el: HTMLMediaElement, to) => (el.currentTime = to), seconds);
+		await page.keyboard.press(key);
+		await expect(page.getByText(why)).toBeVisible();
+		await expect(said).toContainText('0:02.5–0:03.5');
+	}
+});
+
+test('a region held on the time strip is given up with Escape, which leaves it selected, and when the browser takes the pointer away: it stays as it was, with nothing to save', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	const { hold, said } = await openOnRegion(page);
+	const taken = {
+		escape: () => page.keyboard.press('Escape'),
+		cancelled: () =>
+			strip(page).evaluate((el) =>
+				el.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, bubbles: true })),
+			),
+		'capture lost': () => strip(page).evaluate((el) => el.releasePointerCapture(1)),
+	};
+	for (const [how, take] of Object.entries(taken)) {
+		await hold(3.5, 3.7);
+		await expect(said, how).toContainText('· question');
+		await take();
+		const { x, y } = (await strip(page).boundingBox()) ?? { x: 0, y: 0 };
+		await page.mouse.move(x + 300, y + 308);
+		await page.mouse.up();
+		await expect(said, how).toContainText('0:02.5–0:03.5');
+		await expect(page.getByRole('button', { name: /^Undo/ }), how).toBeDisabled();
+	}
 });
 
 test('a recording whose own length the element has not read yet is zoomed, stepped through with N and shown whole on the length its waveform states', async ({

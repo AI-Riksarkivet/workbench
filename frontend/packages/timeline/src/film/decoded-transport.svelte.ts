@@ -9,12 +9,7 @@ import { frameIn } from '@ui-kit/core/element-size';
 import type { ImageStageContext } from '@workbench/image';
 import { unitAt, unitMiddle } from '../time-base.ts';
 import { seekThrough } from '../transport/seek.ts';
-import {
-	start,
-	startOver,
-	type TransportHost,
-	type VideoTransport,
-} from '../transport/transport.ts';
+import { start, type TransportHost, type VideoTransport } from '../transport/transport.ts';
 import type { Film } from './film.ts';
 import type { Frame } from './frames.ts';
 import { FilmPlayer, type PlayerOptions } from './player.svelte.ts';
@@ -233,7 +228,7 @@ export class DecodedTransport implements VideoTransport {
 			return undefined;
 		}
 		this.#toJump(el);
-		if (p.onLast) startOver(el, LAST_REST);
+		if (p.onLast && el.duration - el.currentTime < LAST_REST) el.currentTime = 0;
 		p.play(el.currentTime, performance.now(), el.playbackRate, outputLatency());
 		this.#playedSince = true;
 		this.#moved = true;

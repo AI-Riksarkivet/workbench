@@ -35,6 +35,22 @@ export interface DragField {
 	least: number;
 }
 
+/** `mark` with its `edge` put at `unit`, or, where that leaves it no length, why it is not, of a `noun`. */
+export function edgeAt<End extends number | null>(
+	mark: { start: number; end: End },
+	edge: 'start' | 'end',
+	unit: number,
+	noun = 'mark',
+): { start: number; end: End | number } | string {
+	if (edge === 'end')
+		return unit > mark.start
+			? { start: mark.start, end: unit }
+			: `The ${noun} cannot end here: it starts after the playhead.`;
+	return mark.end === null || unit < mark.end
+		? { start: unit, end: mark.end }
+		: `The ${noun} cannot start here: it ends before the playhead.`;
+}
+
 const snapped = (t: number, moving: number | null, field: DragField): number =>
 	field.tolerance > 0
 		? snapTo(t, snapTargets(field.regions, moving, field.playhead), field.tolerance)

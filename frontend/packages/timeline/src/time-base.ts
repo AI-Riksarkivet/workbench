@@ -36,6 +36,20 @@ export const MICROSECONDS: TimeBase = { num: 1, den: 1_000_000 };
 export const unitAt = (seconds: number, base: TimeBase): number =>
 	Math.max(0, Math.floor((Math.max(0, seconds) * base.den) / base.num));
 
+/** How much of a unit a media's stated length may be short of a whole number of them: containers round it, to the
+ *  millisecond at the coarsest. */
+const LENGTH_SLACK = 0.1;
+/** The last whole unit of a media `length` seconds long: what is left over, less than a unit, is what its sound goes on
+ *  past its last frame. No unit is the last while the length is not known. */
+export const lastUnit = (length: number, { num, den }: TimeBase): number =>
+	Number.isFinite(length) && length > 0
+		? Math.max(0, Math.floor((length * den) / num + LENGTH_SLACK) - 1)
+		: Infinity;
+
+/** The frame a film of `length` seconds shows at the moment `seconds`: at its very end, its last. */
+export const frameShown = (seconds: number, length: number, base: TimeBase): number =>
+	Math.min(unitAt(seconds, base), lastUnit(length, base));
+
 /** The unit whose start is nearest the moment `seconds`. For a moment that is a unit's start as a float holds it: a
  *  presented frame's own time (`mediaTime`, which carries the decoder's rounding, a hair either side of the frame's
  *  start), or the seconds a unit was drawn at and is now let go at. Flooring such a moment just below a start names the

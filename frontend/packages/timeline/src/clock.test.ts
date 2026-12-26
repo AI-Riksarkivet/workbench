@@ -113,6 +113,14 @@ describe('formatFrameClock', () => {
 		expect(formatFrameClock(2170.86, 25)).toEqual({ clock: '36:10.84', frame: 54271 });
 		expect(formatFrameClock(600, 30000 / 1001)).toEqual({ clock: '10:00.00', frame: 17982 });
 	});
+	it('at the end of a film reads its last frame, a hair of a millisecond and a sound’s padding past it too', () => {
+		const last = { clock: '0:01.97', frame: 59 };
+		expect([2, 1.9995, 2.02].map((length) => formatFrameClock(length, 30, length))).toEqual([
+			last,
+			last,
+			last,
+		]);
+	});
 	it('carries a rounding into the seconds and from an hour on reads hours', () => {
 		expect(formatFrameClock(59.996, 25)).toEqual({ clock: '0:59.96', frame: 1499 });
 		expect(formatFrameClock(5.996, 0)).toEqual({ clock: '0:06.00', frame: 0 });

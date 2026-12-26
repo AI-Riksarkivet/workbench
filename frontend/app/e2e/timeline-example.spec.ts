@@ -3,6 +3,7 @@
  * and no service of anyone's. One page only shows two recordings, one draws and changes marks, and one shows a film.
  */
 import type { Locator, Page } from '@playwright/test';
+import { scrollsWhileMoved } from './hand';
 import { TIMELINE_EXAMPLE_PORT } from './ports';
 import { expect, test } from './session';
 
@@ -186,8 +187,9 @@ test('an answer that comes after another recording was asked for is not that one
 	await line.getByRole('button', { name: 'Play', exact: true }).click();
 	await expect(line.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
 	await page.unroute('**/evening.flac');
-	await again.click();
+	await again.press('Enter');
 	await expect(alert).toHaveCount(0);
+	await expect(stripOf(page)).toBeFocused();
 
 	// A tile the server fails on is said, and asked for again when the reader asks.
 	consoleGuard.allowRefusal(500, /morning-spectrogram-/, 'the test refuses the morning’s tiles');
@@ -196,8 +198,10 @@ test('an answer that comes after another recording was asked for is not that one
 	const part = line.getByText('Part of the spectrogram could not be read: the server answered 500');
 	await expect(part).toBeVisible();
 	await page.unroute('**/morning-spectrogram-*.arrow');
-	await line.getByRole('button', { name: 'Try again' }).click();
+	// By its key, the focus goes to the strip, where the button it was on is gone.
+	await line.getByRole('button', { name: 'Try again' }).press('Enter');
 	await expect(part).toHaveCount(0);
+	await expect(stripOf(page)).toBeFocused();
 	await expect(stripOf(page)).toHaveAttribute('data-spectrogram', 'drawn');
 });
 
@@ -227,14 +231,16 @@ test('a mark is drawn, taken by its edge and by its body, given up with Escape, 
 	};
 	await over(12.4, 'Horn', 'grab');
 	await over(11.4, 'Horn', 'ew-resize');
-	await over(9, 'Horn', 'pointer');
+	// One not selected is taken by the same press.
+	await over(9, 'Horn', 'grab');
+	await over(8.5, 'Horn', 'ew-resize');
 
 	// Its end past its start: as short as can still be taken, and so taken again.
 	await drag(page, await at(13.4, 'Horn'), await at(3, 'Horn'));
 	await expect.poll(async () => (await timesOf(page, 'Horn 2'))[1]).toBeLessThan(11.5);
 	await drag(page, await at((await timesOf(page, 'Horn 2'))[1] ?? 0, 'Horn'), await at(13, 'Horn'));
 	await expect.poll(() => timesOf(page, 'Horn 2')).toEqual(near([11.4, 13]));
-	// Closer, and its end held past the strip's: the view goes along until the pointer comes back.
+	// Closer, and its start held past the strip's by a hand that is never still: the view goes along.
 	for (let i = 0; i < 4; i += 1) await stripOf(page).press('+');
 	for (const pressed of ['false', 'true']) {
 		await markOf(page, 'Horn 2').click();
@@ -245,7 +251,9 @@ test('a mark is drawn, taken by its edge and by its body, given up with Escape, 
 	const start = await at(11.4, 'Horn');
 	const left = (await viewOf(page)).from;
 	await drag(page, start, { x: (box?.x ?? 0) - 60, y: start.y }, () =>
-		expect.poll(async () => (await viewOf(page)).from).toBeLessThan(left - 0.5),
+		scrollsWhileMoved(page, { x: (box?.x ?? 0) - 60, y: start.y }, async () =>
+			expect((await viewOf(page)).from).toBeLessThan(left - 0.5),
+		),
 	);
 	const [begins = 0] = await timesOf(page, 'Horn 2');
 	expect(begins).toBeCloseTo((await viewOf(page)).from, 1);
