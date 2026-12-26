@@ -12,6 +12,7 @@
  * rows through it instead of hardcoding field names.
  */
 
+import type { Row } from '@workbench/arrow/rows';
 import * as v from 'valibot';
 
 // ─────────────────────────────────────────────────────────────────────
@@ -235,19 +236,6 @@ export const AlignmentSchema = v.object({
 	words: v.optional(v.array(WordSchema)),
 });
 export type Alignment = v.InferOutput<typeof AlignmentSchema>;
-
-/** A search or browse result row as a list builds it from the answer's columns (`./arrow.ts`): each column's
- *  value, a null cell left out. Only the ranking signals the service adds are named; every other column is the
- *  corpus's, read through {@link DatasetView}. */
-export type Row = {
-	/** A fused ordering's score (search's reciprocal-rank fusion: an `all` search, or one across several
-	 *  datasets): the one relevance comparable across its legs, which each row's own `_score` or `_distance` is
-	 *  not. */
-	_rrf?: number;
-	_score?: number;
-	_distance?: number;
-	_relevance_score?: number;
-} & Record<string, unknown>;
 
 /** `value` with its null members left out, at any depth: in the word timings a table holds, a null is a value not given. */
 const withoutNulls = (value: unknown): unknown => {

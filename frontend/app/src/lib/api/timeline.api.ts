@@ -8,13 +8,8 @@
  * Read as the person.
  */
 import * as v from 'valibot';
-import {
-	ApiError,
-	getDocChunks,
-	turnsOf,
-	type DiarTurns,
-	type Rows,
-} from '@workbench/explorer-api';
+import { ApiError, getDocChunks, turnsOf, type DiarTurns } from '@workbench/explorer-api';
+import type { Rows } from '@workbench/arrow/rows';
 import { peaksOf, waveformOf, type Waveform } from '#lib/media/time/waveform/peaks.ts';
 import {
 	planOf,

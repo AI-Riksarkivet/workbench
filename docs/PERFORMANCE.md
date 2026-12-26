@@ -3,7 +3,7 @@
 Every canvas the workbench draws (the atlas, the knowledge graph, a recording's time strip, the image stage of the
 player, and the labeling canvas over it) can show what its frames cost. The readout is opt-in and costs nothing when it
 is off: no timer, no allocation and no timestamp query, and the GPU device is requested exactly as it is without it
-(`frontend/app/src/lib/gpu/perf.ts`).
+(`frontend/packages/gpu/src/perf.ts`).
 
 ## Taking a reading
 
@@ -81,7 +81,7 @@ The canvases draw on demand, not continuously. A frame is one draw the canvas wa
 
 - **Frames a second**: the rate frames were produced at over the last second they were being produced. A canvas that is
   still shows **idle**, not zero and not sixty.
-- **The six phases**, the same on every canvas, timed by one wrapper (`frontend/app/src/lib/gpu/frame.ts`), each with
+- **The six phases**, the same on every canvas, timed by one wrapper (`frontend/packages/gpu/src/frame.ts`), each with
   its own distribution:
   - **wait**: from the request for the frame to its work beginning. The request is a pointer or wheel event's own time
     on the image stage, the time a video frame was presented, the label table's bytes arriving, or the moment a draw was
@@ -101,7 +101,7 @@ The canvases draw on demand, not continuously. A frame is one draw the canvas wa
     its creation to its unmap. Given as milliseconds on the main thread, calls
     and bytes, a frame and in all. An external image (a video frame) is counted at 4 bytes a texel.
     The GPU's own time covers render passes only, so this is the only account of what an upload costs.
-    The atlas, the graph, the time strip and the image stage share the app's one device (`#lib/gpu/core`), so
+    The atlas, the graph, the time strip and the image stage share the app's one device (`frontend/packages/gpu/src/core`), so
     a write to it is counted for the canvas whose frame was open when it was made, or whose upload outside a frame it was
     (data arriving, a picture placed: a still's bands of rows, each its own task); one made by neither is counted for no
     canvas. Writes made between two of a canvas's frames are all counted on the later one, so a still's bands, made while
@@ -168,7 +168,7 @@ The canvases draw on demand, not continuously. A frame is one draw the canvas wa
   benchmark and 15 ms in the app (owner, 2026-12-05). The benchmark is judged on its warm rounds, the third to the
   fifth: the first round is the page's first pick, with cold caches, and the app reading covers picks as people make
   them (owner, 2026-12-05).
-- **The atlas's pictures** (#45, `frontend/app/src/lib/atlas/atlas-thumbs.ts`): with the pictures switch on, the atlas
+- **The atlas's pictures** (#45, `frontend/packages/atlas/src/atlas-thumbs.ts`): with the pictures switch on, the atlas
   holds one texture array of 256 tiles of 128 × 128 RGBA texels, **16 MiB** whatever the dataset's size, made when the
   switch goes on and destroyed when it goes off or the panel closes (the browser suite counts it). The least recently
   used picture not on the screen gives its tile to a new one. A picture is asked for only at rest (150 ms after the
@@ -259,7 +259,7 @@ wait, so this is read from the code and the counts, not seen frame by frame.
 
 ## One device for the atlas, the graph and the time strip (#63)
 
-When the atlas, the graph and the time strip moved from a device each onto the app's one device (`#lib/gpu/core`), with
+When the atlas, the graph and the time strip moved from a device each onto the app's one device (`frontend/packages/gpu/src/core`), with
 their pipelines built once on it, both sides were read on the same machine in one session on 2026-12-05 with the same
 gestures, three runs a side, base and change taking turns: the base is the app built at `d3e8c101` (the code before the
 change), served by its own edge in front of the same local stack's services; the change is the app built from the tree

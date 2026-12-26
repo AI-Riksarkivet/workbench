@@ -16,8 +16,8 @@
  * Nothing re-reads on its own when the lakehouse changes: the reader searches again, or pages, to see
  * newer rows.
  */
+import { Rows } from '@workbench/arrow/rows';
 import {
-	Rows,
 	activeView,
 	search,
 	type Document,

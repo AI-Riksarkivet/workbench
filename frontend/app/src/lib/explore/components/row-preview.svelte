@@ -4,7 +4,8 @@
 	 * draws none): its image (`previewUrl`), else an icon of the dataset's media kind, so a row without one is no empty box.
 	 */
 	import { AudioLines, FileText, Film, Image } from '@lucide/svelte';
-	import { viewForHit, type Row } from '@workbench/explorer-api';
+	import { viewForHit } from '@workbench/explorer-api';
+	import type { Row } from '@workbench/arrow/rows';
 	import SignedImage from '#lib/explore/components/signed-image.svelte';
 	import { previewUrl } from '#lib/explore/media.ts';
 	import { cn } from '#lib/explore/utils.ts';

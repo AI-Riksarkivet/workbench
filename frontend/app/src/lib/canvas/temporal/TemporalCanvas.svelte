@@ -66,7 +66,7 @@
 	import { Spinner } from '@ui-kit/core/spinner';
 	import { readLayer } from '#lib/api/annotations.api.ts';
 	import { documentPeaks, documentSpectrogram, spectrogramTile } from '#lib/api/timeline.api.ts';
-	import { perfOpen } from '#lib/gpu/perf.ts';
+	import { perfOpen } from '@workbench/gpu/perf';
 	import ImageStage, { type ImageStageContext } from '#lib/media/image/ImageStage.svelte';
 	import type { MediaLink } from '#lib/api/media-links.svelte.ts';
 	import { keepServing, sourceRenewal } from '#lib/media/media-source.ts';
@@ -94,8 +94,8 @@
 	import { soundNotes } from '#lib/media/time/sound-notes.ts';
 	import { seekThrough } from '#lib/media/time/seek.ts';
 	import { follow, wholeView, xOf, type TimeView } from '#lib/media/time/view.ts';
-	import { rgba } from '#lib/gpu/css-color.ts';
-	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
+	import { rgba } from '@workbench/gpu/css-color';
+	import { themeRgba } from '@workbench/gpu/theme-colours';
 	import { speakerSpans } from '#lib/media/time/speakers.ts';
 	import { presentedFrames } from '#lib/media/time/ticker.ts';
 	import { openFilm } from '#lib/media/video/film.ts';

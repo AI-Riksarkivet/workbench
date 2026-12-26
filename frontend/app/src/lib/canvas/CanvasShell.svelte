@@ -54,7 +54,7 @@
 	import Filmstrip from './Filmstrip.svelte';
 	import ImageViewer from './ImageViewer.svelte';
 	import TaskStreamNav from './TaskStreamNav.svelte';
-	import ZoomControls from '#lib/media/image/ZoomControls.svelte';
+	import ZoomControls from '@workbench/gpu/ZoomControls.svelte';
 	import { dropPendingEdits, isEmpty, keepPendingEdits, keptPendingEdits } from './pending.ts';
 	import { canvasSettings } from '#lib/config.ts';
 	import type { StreamPosition } from './task-stream.ts';

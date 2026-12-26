@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * The dock's atlas: the dataset's embedding map (`#lib/atlas/AtlasMap.svelte`), linked both ways to the
+	 * The dock's atlas: the dataset's embedding map (`#lib/atlas/DatasetMap.svelte`), linked both ways to the
 	 * Results panel through `explore`. The search's hits light up on the map and the rest dims; a point
 	 * clicked opens in the inspector; a lasso or a legend pick can be shown as the results.
 	 *
@@ -20,10 +20,10 @@
 	import NeighboursList from '#lib/dock/NeighboursList.svelte';
 	import FitItem from '#lib/dock/FitItem.svelte';
 	import MapPanes from '#lib/atlas/MapPanes.svelte';
-	import AtlasMap from '#lib/atlas/AtlasMap.svelte';
 	import AtlasTools from '#lib/atlas/AtlasTools.svelte';
-	import type { AtlasMapState, AtlasTool } from '#lib/atlas/atlas-tools.ts';
-	import { DIM_ALPHA } from '#lib/atlas/atlas-colors.ts';
+	import type { AtlasMapState } from '#lib/atlas/atlas-tools.ts';
+	import DatasetMap from '#lib/atlas/DatasetMap.svelte';
+	import { DIM_ALPHA, type AtlasTool } from '@workbench/atlas';
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import { dockRail } from '#lib/dock/dock-rail.svelte.ts';
@@ -50,7 +50,7 @@
 	$effect(() => {
 		const hits = explore.hits;
 		if (!explore.browsing && hits.length > 0) crossFilter.setFilteredFromHits(hits);
-		else crossFilter.clearFilter();
+		else crossFilter.map.clearFilter();
 	});
 
 	/** The selection's rows the map read (its first thousand), and how many points it holds. */
@@ -67,7 +67,7 @@
 	// The map's tools are this panel's, drawn in its toolbar from what the map hands up (`state`), and what they set is
 	// held here, so it outlives the map's remounts (docked, maximized, narrow); what they ask of the map is a call on
 	// the map drawn now (`atlas`), which is none while it is gone.
-	let atlas = $state<ReturnType<typeof AtlasMap> | null>(null);
+	let atlas = $state<ReturnType<typeof DatasetMap> | null>(null);
 	let mapState = $state.raw<AtlasMapState | null>(null);
 	let mode = $state<AtlasTool>('lasso');
 	let pointSize = $state(0);
@@ -99,7 +99,7 @@
 </script>
 
 {#snippet map()}
-	<AtlasMap
+	<DatasetMap
 		active={explore.active}
 		onopen={(hit) => explore.openItem(hit)}
 		centreOn={explore.centreOn}
@@ -133,7 +133,7 @@
 			bind:filterAlpha
 			bind:legendOpen
 			{fit}
-			onspace={(space) => void atlas?.switchSpace(space)}
+			onspace={(space) => atlas?.switchSpace(space)}
 			onseed={() => atlas?.seedSearch()}
 			onclear={() => atlas?.clearSelection()}
 		/>

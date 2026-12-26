@@ -12,7 +12,8 @@
  * One packed apart, as it relates to nothing, stands beside those a step joins it to for as long as one does. Nothing is
  * written anywhere.
  */
-import { graphNodesOf, Rows } from '@workbench/explorer-api';
+import { graphNodesOf } from '@workbench/explorer-api';
+import { Rows } from '@workbench/arrow/rows';
 import type { FoundPaths, GraphPart, Grown } from '#lib/api/graph.api.ts';
 import {
 	fitOf,

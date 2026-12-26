@@ -929,7 +929,7 @@ type AtlasStats = {
 	/** Whether nothing is on its way: the camera, a frame, or the canvas to the size of its place. */
 	still: boolean;
 };
-/** How many times a canvas's view came to rest and its rest's work was done (`#lib/gpu/core/test-hooks.ts`). */
+/** How many times a canvas's view came to rest and its rest's work was done (`@workbench/gpu/test-hooks`). */
 const rests = (page: Page): Promise<number> =>
 	page.evaluate(() => (window as unknown as { __workbenchRests: () => number }).__workbenchRests());
 const atlasStats = (page: Page): Promise<AtlasStats | undefined> =>
@@ -1871,7 +1871,7 @@ test('an atlas selection is sent to a project whole, each item from the dataset 
 });
 
 /** Each open surface's view as its shaders read it, read back from the GPU, by the test id of its canvas or of the
- *  nearest element around it that has one (the suite's hook, `#lib/gpu/core/test-hooks.ts`). */
+ *  nearest element around it that has one (the suite's hook, `@workbench/gpu/test-hooks`). */
 function views(page: Page): Promise<{ canvas: string | null; deterministic: number }[]> {
 	return page.evaluate(() =>
 		(
@@ -2206,7 +2206,7 @@ test('every shader in the app’s registry compiles on the browser’s own WGSL 
 	await page.goto('/datasets/lake~acme%24letters?max=atlas');
 	await expect(shown(page, 'Atlas')).toContainText('60 points');
 	// The app builds every render pipeline it has on its device and answers for every shader in its registry
-	// (`#lib/gpu/core/programs.ts`): the list is the app's, so a shader added anywhere is compiled here.
+	// (`@workbench/gpu/programs`): the list is the app's, so a shader added anywhere is compiled here.
 	const check = await page.evaluate(() =>
 		(
 			globalThis as unknown as {

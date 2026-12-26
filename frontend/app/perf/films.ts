@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import type { CopiedCanvas } from '../src/lib/gpu/perf.ts';
+import type { CopiedCanvas } from '@workbench/gpu/perf';
 import {
 	FILM_TASK,
 	filmFrame,

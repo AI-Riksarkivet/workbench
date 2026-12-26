@@ -119,10 +119,10 @@ Form: Arrow → dicts → Arrow (types lost) → IPC → Arrow → JS objects. T
 5. Browser decode: each chunk is an entry of the page's store under its id; `AtlasAssembly` (`xapi/api.ts`) writes its
    points into arrays sized to the manifest's rows, at the chunk's place in the manifest's order, or, past what a page
    reads whole, after the sample in an arena of bounded size (§8.9).
-6. Browser → GPU (`app/atlas/gpu-scatter.svelte`): positions interleaved as float32, colours expanded to RGBA, state
+6. Browser → GPU (`frontend/packages/atlas/src/gpu-scatter.svelte`): positions interleaved as float32, colours expanded to RGBA, state
    padded, each through `writeBytes`, a raw `device.queue.writeBuffer` (`app/gpu/webgpu.ts`).
 7. Thumbnails: signed media links in batches of 48 (a chunk's frame thumbnail where the dataset declares one, §1.6), `createImageBitmap(blob, {resizeWidth: 128})`, copied into one
-   128×128×256 `texture_2d_array`, an LRU of tiles (`app/atlas/atlas-thumb-loader.ts`, `atlas-thumb-layer.ts`).
+   128×128×256 `texture_2d_array`, an LRU of tiles (`frontend/packages/atlas/src/atlas-thumb-loader.ts`, `atlas-thumb-layer.ts`).
 
 Form: Arrow (Lance) → Arrow (wire) → typed-array views → one repack → GPU: "columns in, memcpy out", a chunk at a time;
 a new table version refetches only the chunks of the fragments it changed (§8).
@@ -378,7 +378,7 @@ Common rules:
 - **What the answer is about rides in the schema's metadata**, as UTF-8 strings (a JSON value where noted).
 - **Several tables in one answer** are consecutive IPC streams in one body, each named by its schema's `part`, in a fixed
   order. The browser splits the body at each stream's end-of-stream marker and reads each with `tableFromIPC`
-  (`@workbench/explorer-api`'s `arrow.ts`): arrow-js 21.2.0's `RecordBatchReader.readAll` merges a stream with no
+  (`@workbench/arrow`'s `rows.ts`): arrow-js 21.2.0's `RecordBatchReader.readAll` merges a stream with no
   record batch into the one after it.
 - **Text is cut at the read**, never after it: a listing's text cell is read through Lance's `left()` to the cut it names.
 - **A binary cell is never read** by a listing: the column is answered as nulls of its own type and named in the
@@ -429,7 +429,7 @@ reads', and stops between its queries once nobody waits. Measured 2026-12-22 (aa
 to build, at most +57 MiB. A set-up table of 1,000,000 rows and 300,000 nodes: its read 0.4 to 0.6 s, its paths about
 0.3 s and an expansion 0.2 s, +278 MiB at the most, inside the slot's 352 MiB; so a plain table's graph offers both.
 
-The browser decodes each answer with arrow-js (`@workbench/explorer-api`'s `arrow.ts`). A panel reads columns; a panel
+The browser decodes each answer with arrow-js (`@workbench/arrow`'s `rows.ts`). A panel reads columns; a panel
 that lists rows as DOM builds an object for each row it shows, from the columns it shows. A cell becomes plain
 JavaScript by its column's type (`cellValue`): a decimal as its digits with their point, a duration as seconds, a time of
 day as `hh:mm:ss[.ffffff]`, a timestamp as ISO 8601 text to the microsecond, a date as `YYYY-MM-DD`, as the JSON answers
@@ -1087,7 +1087,7 @@ keys, as in every filter's scan (§6.1).
 
 ## 7. One budgeted Arrow store in the page, with labels as a layer (WB-158)
 
-Every data answer the page reads (§5) is decoded once, by one module, `frontend/packages/explorer-api/src/store.ts`, into
+Every data answer the page reads (§5) is decoded once, by one module, `frontend/packages/arrow/src/store.ts`, into
 an **entry**; panels, canvases and the GPU read entries and nothing else. The oxlint rule in `frontend/.oxlintrc.json`
 refuses apache-arrow's IPC readers (`tableFromIPC`, the `RecordBatch*Reader`s, `MessageReader`, `Message`) in every file
 of `app/` and `packages/` but that one. JSON control answers stay outside it (`query` in `#lib/reads.svelte.ts`).
@@ -1132,14 +1132,14 @@ page's store): the heaviest page read, tv2~'s explore page with its atlas, held 
 1.65 MiB; the budget keeps about 25 such pages read back without a request. Past it the store evicts the entries no view
 holds, the least recently used first (`store.ts:443-451`; a read through `latest` or `admit` is a use), and never one a
 view holds: a page whose held entries alone exceed the budget is over it until they are released. `perf=1` reports the
-budget, the bytes, the entries (held, and of each kind), the decodes and the evictions (`#lib/gpu/perf.ts`, the chip
+budget, the bytes, the entries (held, and of each kind), the decodes and the evictions (`frontend/packages/gpu/src/perf.ts`, the chip
 `StoreReadout.svelte` on every page).
 
 **GPU buffers are derived from held entries and rebuilt through the same path.** A canvas's GPU buffers are uploaded
 from props that come from entries its panel holds (the atlas's points, `atlasPointsOf` through `Entry.derive`; the
 labeling canvas's columns from its label layer). A canvas sets its GPU work up in `ready`, at open and again on the
-device made after a loss (`#lib/gpu/core/surface.ts:133-158`; the atlas's `ready` uploads from its props,
-`#lib/atlas/gpu-scatter.svelte:713-728`). An entry a view holds is never evicted, so a rebuild after a device loss reads
+device made after a loss (`frontend/packages/gpu/src/core/surface.ts:133-158`; the atlas's `ready` uploads from its props,
+`frontend/packages/atlas/src/gpu-scatter.svelte:713-728`). An entry a view holds is never evicted, so a rebuild after a device loss reads
 the same entry; an entry evicted after its view let go is read again (a request, revalidated) when a view asks for it,
 and its buffers are uploaded again through the same `ready` path.
 
@@ -1174,7 +1174,7 @@ Not covered:
 - Gesture answers (the lasso, an image search, a person's own query) have no ETag, so each is an entry of its own, held
   while shown.
 
-Pinned by `frontend/packages/explorer-api/src/store.test.ts` (the eviction order; an admitted entry kept until its first
+Pinned by `frontend/packages/arrow/src/store.test.ts` (the eviction order; an admitted entry kept until its first
 hold or its claim lapses; a layer moved with no row copied), `frontend/app/src/lib/reads.test.ts` (a failed read no view
 watches is not kept), `frontend/app/e2e/plain.spec.ts` ("the page’s store holds one copy of a page …, and a revalidated
 read of it decodes nothing again"), `frontend/app/e2e/canvas.spec.ts`
@@ -1185,7 +1185,7 @@ read of it decodes nothing again"), `frontend/app/e2e/canvas.spec.ts`
 
 The atlas's points and a recording's rows are read in two steps, option C of §2 over Lance's own fragments. **Find**
 answers a manifest, one Arrow row per chunk; **fetch** answers one chunk by its id. The page fetches the chunks its view
-needs, within a byte limit, and gives up those that leave the view (`@workbench/explorer-api`'s `chunks.ts`).
+needs, within a byte limit, and gives up those that leave the view (`@workbench/arrow`'s `chunks.ts`).
 
 **The server half is a library, `lance_atlas`** (`packages/lance-atlas`, #94): over a Lance dataset its caller opened and
 the columns of a space, `Atlas` plans the manifest, checks an id and reads its chunk, reads the sample at a version, and
@@ -1196,7 +1196,16 @@ serves the same atlas over a table it opens itself (`examples/atlas`). The viewe
 kept answers and tags, the read summary, and its problems. A recording's chunks stand on the same
 `lance_atlas.chunks`; what they read and encode is the viewer's (`viewer/api/v1/endpoints/chunks.py`).
 
-It is Python, by measurement (2026-12-26, pylance 15.0.0, the scale reading's datasets on the disk with their files dropped
+**The browser half is a package, `@workbench/atlas`** (`frontend/packages/atlas`, #94): the map, its points put together
+from the manifest, the chunks and the sample, and what the reader did to it. It takes a point source, an Arrow manifest
+and chunks or points in memory, and gives back the selection and the point pressed; it fetches nothing but what the source
+gives and names no service, no dataset and no Lance (its README lists the columns; `frontend/.oxlintrc.json` holds the
+boundary). It stands on `@workbench/arrow`, the page's store and the chunk reader (§7, §8.7), and `@workbench/gpu`, what
+every canvas shares. The workbench adds what is its own in `app/atlas/DatasetMap.svelte`: the doors, which projections
+are built, the rows of a selection, items' names and pictures, and the panel's words. A plain table's atlas is the same
+map over points in memory.
+
+The library is Python, by measurement (2026-12-26, pylance 15.0.0, the scale reading's datasets on the disk with their files dropped
 from the page cache, the code run once before; medians of 5, on a machine under a load of about 9):
 
 | | 1M rows, 1 fragment | 1M, 500 fragments | 10M, 10 fragments |
@@ -1403,7 +1412,7 @@ scale reading's machine, past the page's 8 s read timeout), and the page's array
   page renders meanwhile waits on it), the sample's decoding and the first showing in one task (112 ms), and the chunks
   that land together from the browser's cache keyed and written in one task (88 ms). So the device is asked for as the
   app starts (`hooks.client.ts`), the dot pipeline is compiled off the frame (`createRenderPipelineAsync`) when the atlas
-  begins to read (`#lib/gpu/core/pipelines.ts` `compileAhead`), the decoding and the first showing are tasks apart, a
+  begins to read (`frontend/packages/gpu/src/core/pipelines.ts` `compileAhead`), the decoding and the first showing are tasks apart, a
   sampled space's chunks are shown one a task, and a point's identity key is made only when one is first looked up
   (`KeyIndex`: a search's hits, a selection, the ringed point). Measured after: no frame over 100 ms from the atlas's
   request at 10,000,000 points, cold or warm, the longest 79 to 87 ms. Whether a space is built (`/api/atlas/status`,
@@ -1416,10 +1425,10 @@ Pinned by `services/viewer/tests/test_large_reads_are_found_then_fetched_as_chun
 then chunks, a small table one chunk, the sample's spaced rows and their places at its manifest's version; an append
 keeps every id, a delete renews its fragment's; the manifest of a table with no zone map read with every data file gone,
 and its revalidation; boxes from zone maps over a fragment's physical rows and none for an appended fragment; the cache
-headers; a refused caller), `frontend/packages/explorer-api/src/chunks.test.ts` and `atlas-points.test.ts` (which chunks
+headers; a refused caller), `frontend/packages/arrow/src/chunks.test.ts` and `frontend/packages/atlas/src/points.test.ts` (which chunks
 start, and past those its caller has; a chunk written at its place; a sampled space's arena, its boxes from the sample
 and then from each chunk, and a wanted chunk finding a slot whatever sizes held the arena before),
-`frontend/app/src/lib/atlas/cross-filter.svelte.test.ts` (what is hidden and selected carried across two assemblies of
+`frontend/packages/atlas/src/atlas-state.svelte.test.ts` (what is hidden and selected carried across two assemblies of
 the same points; a range let go dropped unkeyed), and `frontend/app/e2e/webgpu.spec.ts` ("the atlas draws its points …
 keeps its chunks"; "the atlas fetches only the chunks in view …", whose chunk the store keeps and no view holds once
 copied; "a space past what the page reads whole draws its sample at once …").

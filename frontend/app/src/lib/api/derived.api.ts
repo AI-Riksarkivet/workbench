@@ -10,12 +10,12 @@
  */
 import * as v from 'valibot';
 import type { Vector } from 'apache-arrow';
-import type { Entry } from '@workbench/explorer-api/store';
+import type { Entry } from '@workbench/arrow/store';
 import { query, stored } from '#lib/reads.svelte.ts';
 import { answerEntry, readBytes, readJSON } from './client.ts';
 import { orFail, plainPageOf, type PlainPage } from './datasets.api.ts';
+import { axisColumn } from '@workbench/arrow/columns';
 import {
-	axisColumn,
 	graphEdgesOf,
 	graphNodesOf,
 	type GraphEdges,

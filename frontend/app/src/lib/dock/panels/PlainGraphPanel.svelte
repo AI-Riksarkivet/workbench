@@ -18,9 +18,9 @@
 	import { Spinner } from '@ui-kit/core/spinner';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { derivedGraph, tableProfile } from '#lib/api/derived.api.ts';
-	import { buildHuePalette } from '#lib/atlas/atlas-colors.ts';
+	import { buildHuePalette } from '@workbench/atlas/colours';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
-	import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
+	import { gpuUnsupportedReason } from '@workbench/gpu/gpu-support';
 	import { shapeOf } from '#lib/graph/force-layout.ts';
 	import GraphActs from '#lib/graph/GraphActs.svelte';
 	import GraphAside from '#lib/graph/GraphAside.svelte';

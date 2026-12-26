@@ -1,5 +1,6 @@
-import type { Rows } from '@workbench/explorer-api';
-import { activeView, type Row } from '@workbench/explorer-api/descriptor';
+import type { Rows } from '@workbench/arrow/rows';
+import { activeView } from '@workbench/explorer-api/descriptor';
+import type { Row } from '@workbench/arrow/rows';
 
 /** shadcn-svelte's standard `cn` helper: clsx for conditionals, twMerge for conflicts. */
 export { cn } from '@ui-kit/core/utils';

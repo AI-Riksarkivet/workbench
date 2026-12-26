@@ -3,9 +3,9 @@
  * relationships' names, under the nodes; the icon of its type in each node large enough for one; and the nodes' names.
  * Which names, and where each stands, is `./graph-names.ts`'s to say.
  */
-import { inkOn } from '#lib/gpu/categorical.ts';
-import type { Drawn, TextLayer } from '#lib/gpu/text/text-layer.ts';
-import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
+import { inkOn } from '@workbench/gpu/categorical';
+import type { Drawn, TextLayer } from '@workbench/gpu/text/text-layer';
+import { themeRgba } from '@workbench/gpu/theme-colours';
 import { EDGE, NODE, type Look } from './graph-look.ts';
 import {
 	EDGE_NAMES_FROM,

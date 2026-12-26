@@ -85,7 +85,7 @@
 	import { serviceHealth } from '#lib/explore/service-health.svelte.ts';
 	import { graphExplorer } from '#lib/graph/graph-explorer.svelte.ts';
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
-	import { thumbSource } from '#lib/atlas/atlas-thumbs.ts';
+	import { thumbSource } from '#lib/atlas/pictures.ts';
 	import { titleOf } from '#lib/nav.ts';
 	import { datasetName } from '#lib/dataset-label.ts';
 	import { describing } from '#lib/describe/describe.svelte.ts';

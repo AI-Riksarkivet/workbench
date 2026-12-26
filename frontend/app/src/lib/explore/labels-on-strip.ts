@@ -4,7 +4,7 @@
  * the publish where two are shown, the second's regions drawn hollow. Read only: no row has ends to take, and none is
  * selected. Pure.
  */
-import { rgba } from '#lib/gpu/css-color.ts';
+import { rgba } from '@workbench/gpu/css-color';
 import { laneOf } from '#lib/labels/regions.ts';
 import { keyframeTicks, regionRows, UNCLASSED } from '#lib/labels/strip-lanes.ts';
 import type { StripHit, StripRow } from '#lib/media/time/strip.ts';

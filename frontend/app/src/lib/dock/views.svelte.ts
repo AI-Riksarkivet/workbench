@@ -29,7 +29,7 @@
 import type { LayoutConfig } from '@ui-kit/core/dock';
 import type { ApiResult } from '#lib/api/client.ts';
 import type { SharedView, SharedViewsListing } from '#lib/api/views.api.ts';
-import { readPlacement } from '#lib/atlas/atlas-thumbs.ts';
+import { readPlacement } from '#lib/atlas/pictures.ts';
 import { readPublishIds } from '#lib/explore/published-labels.ts';
 import { parseFilters } from '#lib/plain/filters.ts';
 import { parseSetups } from '#lib/plain/setup.ts';

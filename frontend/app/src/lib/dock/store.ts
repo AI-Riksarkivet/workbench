@@ -24,7 +24,7 @@
  * person resets it.
  */
 import type { LayoutConfig, LayoutRead, LayoutStore } from '@ui-kit/core/dock';
-import type { ThumbPlacement } from '#lib/atlas/atlas-thumbs.ts';
+import type { ThumbPlacement } from '@workbench/atlas';
 import type { Setups } from '#lib/plain/setup.ts';
 import type { RowFilter } from '#lib/api/row-filters.ts';
 import { personKey } from '#lib/person-key.ts';

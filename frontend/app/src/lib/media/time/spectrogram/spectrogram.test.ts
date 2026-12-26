@@ -1,4 +1,4 @@
-import { Rows } from '@workbench/explorer-api';
+import { Rows } from '@workbench/arrow/rows';
 import { Binary, Bool, Float64, Int32, Int64, Table, Utf8, vectorFromArray } from 'apache-arrow';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApiResult } from '#lib/api/client.ts';

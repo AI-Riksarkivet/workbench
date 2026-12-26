@@ -25,6 +25,11 @@
 			"ignore": [
 				"scripts/gen-corner-fixture.ts"
 			]
+		},
+		"packages/{gpu,atlas}": {
+			"ignoreDependencies": [
+				"@ui-kit/core"
+			]
 		}
 	}
 }

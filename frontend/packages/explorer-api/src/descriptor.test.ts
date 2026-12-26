@@ -1,6 +1,7 @@
 import * as v from 'valibot';
 import { describe, expect, it } from 'vitest';
-import { DatasetDescriptorSchema, DatasetView, type Row } from './descriptor';
+import { DatasetDescriptorSchema, DatasetView } from './descriptor';
+import type { Row } from '@workbench/arrow/rows';
 
 // A transcripts-shaped descriptor (3-part identity, time axis, media, all modes).
 const TRANSCRIPTS = {

@@ -2,7 +2,7 @@
  * The hits, rows or documents Results lists, as a CSV file (`#lib/csv.ts`): the columns of its table, each value as the
  * table writes it, a number the dataset holds as its digits, and a value the row lacks as an empty field. Pure.
  */
-import type { Row } from '@workbench/explorer-api';
+import type { Row } from '@workbench/arrow/rows';
 import { csvOf, type CsvField } from '#lib/csv.ts';
 
 /** One column of the file: its head, its text of a row, the row's field it shows as it is, where it shows one, and

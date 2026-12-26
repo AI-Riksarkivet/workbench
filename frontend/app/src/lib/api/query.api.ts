@@ -8,8 +8,8 @@
  * nobody waits for.
  */
 import * as v from 'valibot';
-import type { Rows } from '@workbench/explorer-api';
-import type { Entry } from '@workbench/explorer-api/store';
+import type { Rows } from '@workbench/arrow/rows';
+import type { Entry } from '@workbench/arrow/store';
 import { COLUMN_KINDS } from './datasets.api.ts';
 import { answerEntry, readBytes, type ApiResult } from './client.ts';
 import { partsOf, type GraphPart } from './graph.api.ts';

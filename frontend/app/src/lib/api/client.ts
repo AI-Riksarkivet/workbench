@@ -18,7 +18,7 @@
 // module holds no token and no key, and stays testable without a browser.
 import { GATEWAY_WAITS_MS, gatewayAnswered } from './gateway-waits.ts';
 import * as v from 'valibot';
-import { store, type Entry } from '@workbench/explorer-api/store';
+import { store, type Entry } from '@workbench/arrow/store';
 import type { WriteKey } from '../write-key.svelte.ts';
 import { readLog } from './read-log.svelte.ts';
 import { versionGone } from './version-gone.svelte.ts';

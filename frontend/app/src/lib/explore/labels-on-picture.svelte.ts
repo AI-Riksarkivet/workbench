@@ -12,7 +12,7 @@ import {
 	type AnnotationStyle,
 	type NameChip,
 } from '#lib/labels/AnnotationLayer.ts';
-import type { MarkBox } from '#lib/gpu/pointer-card.ts';
+import type { MarkBox } from '@workbench/gpu/pointer-card';
 import { chipWidth } from '#lib/labels/chip-width.ts';
 import { UNCLASSED } from '#lib/labels/strip-lanes.ts';
 import { nearestUnit, unitAt, type TimeBase } from '#lib/media/time/time-base.ts';

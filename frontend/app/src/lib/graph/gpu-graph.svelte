@@ -1,8 +1,8 @@
 <script lang="ts">
 	/**
 	 * gpu-graph — a self-contained WebGPU node-link renderer for the graphs the panels lay out
-	 * (`./force-layout.ts`), a surface on the app's one device (`#lib/gpu/core`): the camera and the pointer are the
-	 * atlas's too (`#lib/gpu/map-camera.svelte.ts`, `map-pointer.svelte.ts`), and a frame is one pass that draws, in this
+	 * (`./force-layout.ts`), a surface on the app's one device (`@workbench/gpu`): the camera and the pointer are the
+	 * atlas's too (`@workbench/gpu/map-camera`, `map-pointer.svelte.ts`), and a frame is one pass that draws, in this
 	 * order, the edges (instanced ribbons, thicker by weight and fainter by length, the lit ones over the rest; an
 	 * arrowhead on each that is long enough for one, of a graph of many edges at rest only from HEADS_FROM on), their
 	 * names, the nodes (instanced discs sized by their degree), their types' icons, and their names. The edges and the
@@ -25,7 +25,7 @@
 	 * nodes ease from the node they grow out of to their own places, as the camera eases, and at once under reduced
 	 * motion.
 	 *
-	 * A lost device is restored by the app (`#lib/gpu/core/host.ts`): the pipelines and the buffers are made again on the
+	 * A lost device is restored by the app (`@workbench/gpu/host`): the pipelines and the buffers are made again on the
 	 * new one from the props this holds, with the camera where the reader left it.
 	 */
 	import { appearance } from '@ui-kit/core/appearance';
@@ -33,20 +33,20 @@
 	import { untrack, type Snippet } from 'svelte';
 	import { on } from 'svelte/events';
 	import { ownWindow } from '@ui-kit/core/element-size';
-	import { eased, type Camera } from '#lib/gpu/camera-ease.ts';
-	import { d } from '#lib/gpu/core/shaders.ts';
-	import { Surface } from '#lib/gpu/core/surface.ts';
-	import { INSIDE, MapCamera, type Extent } from '#lib/gpu/map-camera.svelte.ts';
-	import { MapPointer, SLOP, type MapDrag, type Spot } from '#lib/gpu/map-pointer.svelte.ts';
-	import { boxesOver } from '#lib/gpu/over-canvas.ts';
-	import type { graphDrawn } from '#lib/gpu/core/test-hooks.ts';
-	import { perfMeter } from '#lib/gpu/perf.ts';
-	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
-	import PointerCard from '#lib/gpu/PointerCard.svelte';
-	import { RASTER_BYTES } from '#lib/gpu/text/text-atlas.ts';
-	import { TextLayer } from '#lib/gpu/text/text-layer.ts';
-	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
-	import ZoomControls from '#lib/media/image/ZoomControls.svelte';
+	import { eased, type Camera } from '@workbench/gpu/camera-ease';
+	import { d } from '@workbench/gpu/shaders';
+	import { Surface } from '@workbench/gpu/surface';
+	import { INSIDE, MapCamera, type Extent } from '@workbench/gpu/map-camera';
+	import { MapPointer, SLOP, type MapDrag, type Spot } from '@workbench/gpu/map-pointer';
+	import { boxesOver } from '@workbench/gpu/over-canvas';
+	import type { graphDrawn } from './test-hooks.ts';
+	import { perfMeter } from '@workbench/gpu/perf';
+	import PerfReadout from '@workbench/gpu/PerfReadout.svelte';
+	import PointerCard from '@workbench/gpu/PointerCard.svelte';
+	import { RASTER_BYTES } from '@workbench/gpu/text/text-atlas';
+	import { TextLayer } from '@workbench/gpu/text/text-layer';
+	import { themeRgba } from '@workbench/gpu/theme-colours';
+	import ZoomControls from '@workbench/gpu/ZoomControls.svelte';
 	import { FOOT, type LaidOut } from './force-layout.ts';
 	import { GraphLayer, type Places } from './graph-layer.ts';
 	import {
@@ -162,7 +162,7 @@
 	/** The room a graph narrowed to a few leaves at the canvas's head, CSS px. */
 	const HEAD = 48;
 
-	/** The performance readout's meter, only while `perf=1` is on (`#lib/gpu/perf.ts`); null costs a check a frame. */
+	/** The performance readout's meter, only while `perf=1` is on (`@workbench/gpu/perf`); null costs a check a frame. */
 	const meter = perfMeter('graph');
 	$effect(() => () => meter?.dispose());
 
@@ -218,13 +218,13 @@
 	/** Told what each frame drew, in a build for the browser suite or for development only. */
 	let told: typeof graphDrawn | undefined;
 	if (import.meta.env.DEV || import.meta.env.MODE === 'e2e') {
-		void import('#lib/gpu/core/test-hooks.ts').then((hooks) => {
+		void import('./test-hooks.ts').then((hooks) => {
 			told = hooks.graphDrawn;
 			requestDraw();
 		});
 	}
 
-	/** Run `work`'s uploads, made outside a frame, as this canvas's own (`#lib/gpu/frame.ts`). */
+	/** Run `work`'s uploads, made outside a frame, as this canvas's own (`@workbench/gpu/frame`). */
 	function upload(work: () => void): void {
 		if (surface) surface.uploading(work);
 	}

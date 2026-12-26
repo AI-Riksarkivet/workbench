@@ -4,7 +4,8 @@
  * view names; `undefined` until the viewer answered, and when it named no link (the answer then says why,
  * through `mediaLink`).
  */
-import { viewForHit, type Row } from '@workbench/explorer-api';
+import { viewForHit } from '@workbench/explorer-api';
+import type { Row } from '@workbench/arrow/rows';
 import { mediaLinks } from '#lib/api/media.api.ts';
 import type { MediaItem, MediaLink } from '#lib/api/media-links.svelte.ts';
 

@@ -9,7 +9,7 @@ import {
 	tableToIPC,
 	vectorFromArray,
 } from 'apache-arrow';
-import { ArrowStore } from '@workbench/explorer-api/store';
+import { ArrowStore } from '@workbench/arrow/store';
 import { describe, expect, it } from 'vitest';
 import { appendLabelColumns, readLabelColumns, textAt, type Codes } from './columns.ts';
 

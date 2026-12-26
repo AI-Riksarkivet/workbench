@@ -68,7 +68,7 @@
 			}
 		},
 		{
-			// Arrow IPC is decoded in one module, the page's store (`packages/explorer-api/src/store.ts`,
+			// Arrow IPC is decoded in one module, the page's store (`packages/arrow/src/store.ts`,
 			// docs/design/data-path.md §7): every panel and canvas reads the store's entries, so an answer is held once,
 			// counted against the budget and evicted by it.
 			"files": ["app/**", "packages/**"],
@@ -90,7 +90,7 @@
 									"AsyncMessageReader",
 									"Message"
 								],
-								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/explorer-api/store"
+								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/arrow/store"
 							}
 						]
 					}
@@ -98,7 +98,7 @@
 			}
 		},
 		{
-			// TypeGPU is imported in one folder, `#lib/gpu/core` (docs/design/renderer.md §2.1): a release of it that breaks
+			// TypeGPU is imported in one folder, `packages/gpu/src/core` (docs/design/renderer.md §2.1): a release of it that breaks
 			// something breaks it there, and every renderer declares its GPU work through that folder.
 			//
 			// Explore and Annotate are two halves of one app (ADR 0002), kept apart by this rule: each half imports the shared
@@ -133,13 +133,13 @@
 									"AsyncMessageReader",
 									"Message"
 								],
-								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/explorer-api/store"
+								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/arrow/store"
 							}
 						],
 						"patterns": [
 							{
 								"group": ["typegpu", "typegpu/*"],
-								"message": "typegpu is imported only under app/src/lib/gpu/core: use #lib/gpu/core/shaders.ts"
+								"message": "typegpu is imported only under packages/gpu/src/core: use @workbench/gpu/shaders"
 							},
 							{
 								"regex": "(^|/)\\+(layout|page|error|server)(\\.[^/]*)?$",
@@ -191,13 +191,13 @@
 									"AsyncMessageReader",
 									"Message"
 								],
-								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/explorer-api/store"
+								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/arrow/store"
 							}
 						],
 						"patterns": [
 							{
 								"group": ["typegpu", "typegpu/*"],
-								"message": "typegpu is imported only under app/src/lib/gpu/core: use #lib/gpu/core/shaders.ts"
+								"message": "typegpu is imported only under packages/gpu/src/core: use @workbench/gpu/shaders"
 							},
 							{
 								"regex": "(^|/)\\+(layout|page|error|server)(\\.[^/]*)?$",
@@ -241,13 +241,13 @@
 									"AsyncMessageReader",
 									"Message"
 								],
-								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/explorer-api/store"
+								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/arrow/store"
 							}
 						],
 						"patterns": [
 							{
 								"group": ["typegpu", "typegpu/*"],
-								"message": "typegpu is imported only under app/src/lib/gpu/core: use #lib/gpu/core/shaders.ts"
+								"message": "typegpu is imported only under packages/gpu/src/core: use @workbench/gpu/shaders"
 							},
 							{
 								"regex": "(^|/)\\+(layout|page|error|server)(\\.[^/]*)?$",
@@ -291,13 +291,13 @@
 									"AsyncMessageReader",
 									"Message"
 								],
-								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/explorer-api/store"
+								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/arrow/store"
 							}
 						],
 						"patterns": [
 							{
 								"group": ["typegpu", "typegpu/*"],
-								"message": "typegpu is imported only under app/src/lib/gpu/core: use #lib/gpu/core/shaders.ts"
+								"message": "typegpu is imported only under packages/gpu/src/core: use @workbench/gpu/shaders"
 							},
 							{
 								"regex": "(^|/)\\+(layout|page|error|server)(\\.[^/]*)?$",
@@ -310,7 +310,7 @@
 		},
 		{
 			// `#lib/gpu` is shared and below the media viewers: it imports neither half and none of `#lib/media`, so the shape
-			// renderers depend on no part of a viewer. typegpu stays `#lib/gpu/core`'s alone (the override after this one).
+			// renderers depend on no part of a viewer.
 			"files": ["app/src/lib/gpu/**"],
 			"rules": {
 				"no-restricted-imports": [
@@ -330,21 +330,21 @@
 									"AsyncMessageReader",
 									"Message"
 								],
-								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/explorer-api/store"
+								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/arrow/store"
 							}
 						],
 						"patterns": [
 							{
 								"group": ["typegpu", "typegpu/*"],
-								"message": "typegpu is imported only under app/src/lib/gpu/core: use #lib/gpu/core/shaders.ts"
+								"message": "typegpu is imported only under packages/gpu/src/core: use @workbench/gpu/shaders"
 							},
 							{
 								"regex": "^[#$]lib/media(/|$)",
-								"message": "The renderers (#lib/gpu) import none of the media viewers (#lib/media): the viewers import them, and what the two share is #lib/gpu/core/stage.ts"
+								"message": "The renderers (#lib/gpu) import none of the media viewers (#lib/media): the viewers import them, and what the two share is #lib/gpu/stage.ts"
 							},
 							{
 								"regex": "^\\.{1,2}/(.*/)?media/",
-								"message": "The renderers (#lib/gpu) import none of the media viewers (#lib/media): the viewers import them, and what the two share is #lib/gpu/core/stage.ts"
+								"message": "The renderers (#lib/gpu) import none of the media viewers (#lib/media): the viewers import them, and what the two share is #lib/gpu/stage.ts"
 							},
 							{
 								"regex": "(^|/)\\+(layout|page|error|server)(\\.[^/]*)?$",
@@ -376,8 +376,8 @@
 			}
 		},
 		{
-			// `#lib/gpu/core` is shared: the one folder that imports typegpu, and it imports neither half.
-			"files": ["app/src/lib/gpu/core/**"],
+			// The packages the app shares: typegpu stays in its one folder, and none imports the app.
+			"files": ["packages/**"],
 			"rules": {
 				"no-restricted-imports": [
 					"error",
@@ -396,41 +396,17 @@
 									"AsyncMessageReader",
 									"Message"
 								],
-								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/explorer-api/store"
+								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/arrow/store"
 							}
 						],
 						"patterns": [
 							{
-								"regex": "^[#$]lib/media(/|$)",
-								"message": "The renderers (#lib/gpu) import none of the media viewers (#lib/media): the viewers import them, and what the two share is #lib/gpu/core/stage.ts"
+								"group": ["typegpu", "typegpu/*"],
+								"message": "typegpu is imported only under packages/gpu/src/core: use @workbench/gpu/shaders"
 							},
 							{
-								"regex": "^\\.{1,2}/(.*/)?media/",
-								"message": "The renderers (#lib/gpu) import none of the media viewers (#lib/media): the viewers import them, and what the two share is #lib/gpu/core/stage.ts"
-							},
-							{
-								"regex": "(^|/)\\+(layout|page|error|server)(\\.[^/]*)?$",
-								"message": "No module imports a route file (+layout, +page, +error): SvelteKit loads them, and the root's imports of both halves stay in the root"
-							},
-							{
-								"regex": "(^|/)routes/",
-								"message": "Code outside src/routes imports nothing from src/routes: a page imports the modules, never the reverse"
-							},
-							{
-								"regex": "^[#$]lib/(explore|dock|atlas|graph|plain|topics|describe|schema|gallery|read-list|query)(/|$)",
-								"message": "A shared module imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe, schema, gallery, read-list, query): Explore imports it, never the reverse"
-							},
-							{
-								"regex": "^\\.{1,2}/(.*/)?(explore|dock|atlas|graph|plain|topics|describe|schema|gallery|read-list|query|datasets)/",
-								"message": "A shared module imports no Explore code (#lib/explore, dock, atlas, graph, plain, topics, describe, schema, gallery, read-list, query): Explore imports it, never the reverse"
-							},
-							{
-								"regex": "^[#$]lib/(canvas|projects)(/|$)",
-								"message": "A shared module imports no Annotate code (#lib/canvas, #lib/projects): Annotate imports it, never the reverse"
-							},
-							{
-								"regex": "^\\.{1,2}/(.*/)?(canvas|projects)/",
-								"message": "A shared module imports no Annotate code (#lib/canvas, #lib/projects): Annotate imports it, never the reverse"
+								"regex": "^([#$]lib|[$]app|[$]env|@sveltejs/kit)(/|$)|(^|/)app/src/",
+								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
 							}
 						]
 					}
@@ -438,9 +414,193 @@
 			}
 		},
 		{
-			"files": ["packages/explorer-api/src/store.ts"],
+			// The map, for any app that has points: over the canvases' parts and the page's Arrow store, and nothing of the
+			// workbench's own.
+			"files": ["packages/atlas/**"],
 			"rules": {
-				"no-restricted-imports": "off"
+				"no-restricted-imports": [
+					"error",
+					{
+						"paths": [
+							{
+								"name": "apache-arrow",
+								"importNames": [
+									"tableFromIPC",
+									"RecordBatchReader",
+									"RecordBatchStreamReader",
+									"RecordBatchFileReader",
+									"AsyncRecordBatchStreamReader",
+									"AsyncRecordBatchFileReader",
+									"MessageReader",
+									"AsyncMessageReader",
+									"Message"
+								],
+								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/arrow/store"
+							}
+						],
+						"patterns": [
+							{
+								"group": ["typegpu", "typegpu/*"],
+								"message": "typegpu is imported only under packages/gpu/src/core: use @workbench/gpu/shaders"
+							},
+							{
+								"regex": "^([#$]lib|[$]app|[$]env|@sveltejs/kit)(/|$)|(^|/)app/src/",
+								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
+							},
+							{
+								"regex": "^@workbench/(explorer-api|labeling)(/|$)",
+								"message": "The canvases' packages know nothing of the workbench's services: take the points, the pictures and the names as props"
+							}
+						]
+					}
+				]
+			}
+		},
+		{
+			// The WebGPU core and what several canvases share, under all of them.
+			"files": ["packages/gpu/**"],
+			"rules": {
+				"no-restricted-imports": [
+					"error",
+					{
+						"paths": [
+							{
+								"name": "apache-arrow",
+								"importNames": [
+									"tableFromIPC",
+									"RecordBatchReader",
+									"RecordBatchStreamReader",
+									"RecordBatchFileReader",
+									"AsyncRecordBatchStreamReader",
+									"AsyncRecordBatchFileReader",
+									"MessageReader",
+									"AsyncMessageReader",
+									"Message"
+								],
+								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/arrow/store"
+							}
+						],
+						"patterns": [
+							{
+								"group": ["typegpu", "typegpu/*"],
+								"message": "typegpu is imported only under packages/gpu/src/core: use @workbench/gpu/shaders"
+							},
+							{
+								"regex": "^([#$]lib|[$]app|[$]env|@sveltejs/kit)(/|$)|(^|/)app/src/",
+								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
+							},
+							{
+								"regex": "^@workbench/(arrow|atlas|explorer-api|labeling)(/|$)",
+								"message": "The canvases' shared parts (@workbench/gpu) stand under every canvas and import none, nor what one draws"
+							}
+						]
+					}
+				]
+			}
+		},
+		{
+			// The one folder that imports typegpu.
+			"files": ["packages/gpu/src/core/**"],
+			"rules": {
+				"no-restricted-imports": [
+					"error",
+					{
+						"paths": [
+							{
+								"name": "apache-arrow",
+								"importNames": [
+									"tableFromIPC",
+									"RecordBatchReader",
+									"RecordBatchStreamReader",
+									"RecordBatchFileReader",
+									"AsyncRecordBatchStreamReader",
+									"AsyncRecordBatchFileReader",
+									"MessageReader",
+									"AsyncMessageReader",
+									"Message"
+								],
+								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/arrow/store"
+							}
+						],
+						"patterns": [
+							{
+								"regex": "^([#$]lib|[$]app|[$]env|@sveltejs/kit)(/|$)|(^|/)app/src/",
+								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
+							},
+							{
+								"regex": "^@workbench/(arrow|atlas|explorer-api|labeling)(/|$)",
+								"message": "The canvases' shared parts (@workbench/gpu) stand under every canvas and import none, nor what one draws"
+							}
+						]
+					}
+				]
+			}
+		},
+		{
+			// The page's Arrow store and what reads it by the column, under everything that holds an answer.
+			"files": ["packages/arrow/**"],
+			"rules": {
+				"no-restricted-imports": [
+					"error",
+					{
+						"paths": [
+							{
+								"name": "apache-arrow",
+								"importNames": [
+									"tableFromIPC",
+									"RecordBatchReader",
+									"RecordBatchStreamReader",
+									"RecordBatchFileReader",
+									"AsyncRecordBatchStreamReader",
+									"AsyncRecordBatchFileReader",
+									"MessageReader",
+									"AsyncMessageReader",
+									"Message"
+								],
+								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/arrow/store"
+							}
+						],
+						"patterns": [
+							{
+								"group": ["typegpu", "typegpu/*"],
+								"message": "typegpu is imported only under packages/gpu/src/core: use @workbench/gpu/shaders"
+							},
+							{
+								"regex": "^([#$]lib|[$]app|[$]env|@sveltejs/kit)(/|$)|(^|/)app/src/",
+								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
+							},
+							{
+								"regex": "^@workbench/(gpu|atlas|explorer-api|labeling)(/|$)",
+								"message": "The page's Arrow store (@workbench/arrow) stands under every reader of it and imports none"
+							}
+						]
+					}
+				]
+			}
+		},
+		{
+			// The one module that decodes Arrow IPC.
+			"files": ["packages/arrow/src/store.ts"],
+			"rules": {
+				"no-restricted-imports": [
+					"error",
+					{
+						"patterns": [
+							{
+								"group": ["typegpu", "typegpu/*"],
+								"message": "typegpu is imported only under packages/gpu/src/core: use @workbench/gpu/shaders"
+							},
+							{
+								"regex": "^([#$]lib|[$]app|[$]env|@sveltejs/kit)(/|$)|(^|/)app/src/",
+								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
+							},
+							{
+								"regex": "^@workbench/(gpu|atlas|explorer-api|labeling)(/|$)",
+								"message": "The page's Arrow store (@workbench/arrow) stands under every reader of it and imports none"
+							}
+						]
+					}
+				]
 			}
 		},
 		{
@@ -490,7 +650,9 @@
 				"app/src/lib/query/**",
 				"app/src/lib/media/**",
 				"app/src/lib/gpu/**",
-				"app/src/lib/explore/**"
+				"app/src/lib/explore/**",
+				"packages/atlas/**",
+				"packages/gpu/**"
 			],
 			"rules": {
 				"no-restricted-globals": [
@@ -501,7 +663,7 @@
 					},
 					{
 						"name": "devicePixelRatio",
-						"message": "Read the ratio of the canvas's own window, which its surface follows: Surface.ratio (#lib/gpu/core/surface.ts)"
+						"message": "Read the ratio of the canvas's own window, which its surface follows: Surface.ratio (@workbench/gpu/surface)"
 					},
 					{
 						"name": "requestAnimationFrame",
@@ -522,7 +684,7 @@
 					{
 						"object": "window",
 						"property": "devicePixelRatio",
-						"message": "Read the ratio of the canvas's own window, which its surface follows: Surface.ratio (#lib/gpu/core/surface.ts)"
+						"message": "Read the ratio of the canvas's own window, which its surface follows: Surface.ratio (@workbench/gpu/surface)"
 					},
 					{
 						"object": "globalThis",
@@ -532,7 +694,7 @@
 					{
 						"object": "globalThis",
 						"property": "devicePixelRatio",
-						"message": "Read the ratio of the canvas's own window, which its surface follows: Surface.ratio (#lib/gpu/core/surface.ts)"
+						"message": "Read the ratio of the canvas's own window, which its surface follows: Surface.ratio (@workbench/gpu/surface)"
 					},
 					{
 						"object": "self",
@@ -542,7 +704,7 @@
 					{
 						"object": "self",
 						"property": "devicePixelRatio",
-						"message": "Read the ratio of the canvas's own window, which its surface follows: Surface.ratio (#lib/gpu/core/surface.ts)"
+						"message": "Read the ratio of the canvas's own window, which its surface follows: Surface.ratio (@workbench/gpu/surface)"
 					},
 					{
 						"object": "window",

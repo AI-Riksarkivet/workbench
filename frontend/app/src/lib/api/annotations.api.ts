@@ -11,13 +11,13 @@
  * table that moved under the reader answers 409, and the canvas reloads. The save takes no `Idempotency-Key`; the
  * version is what makes a resend safe, since a resend of a save that landed meets a moved version and is refused.
  *
- * The rows are a LAYER of the page's store (`@workbench/explorer-api/store`, `docs/design/data-path.md` §7): one entry
+ * The rows are a LAYER of the page's store (`@workbench/arrow/store`, `docs/design/data-path.md` §7): one entry
  * per (unit's door, revision). A save, or another person's, moves the layer to the revision it wrote from the rows that
  * changed since the one held (`?since=`), never reading the whole work again; the canvas's unsaved edits are its own
  * delta over it.
  */
 import type { Table } from 'apache-arrow';
-import { store, type Entry } from '@workbench/explorer-api/store';
+import { store, type Entry } from '@workbench/arrow/store';
 import * as v from 'valibot';
 import { parseVersions, signaturesOf, type AnnotationVersion } from '@workbench/labeling/history';
 import type { SavePayload } from '@workbench/labeling/annotations-client';

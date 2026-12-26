@@ -22,7 +22,7 @@
 	if (kind == 4u) {
 		// A track's stretch, as its start's record (its end's draws nothing): its box at the playhead, moving along a
 		// straight line from the start's box to the end's over the units [begins, ends), and none outside them. The times
-		// are subtracted as whole numbers before anything is a float (`#lib/gpu/core/time-offset.wgsl`). No comment of this body may
+		// are subtracted as whole numbers before anything is a float (`@workbench/gpu`). No comment of this body may
 		// hold the bare word that names the vertex's input: TypeGPU reads it as that external.
 		if (index % 2u == 1u) {
 			return none;

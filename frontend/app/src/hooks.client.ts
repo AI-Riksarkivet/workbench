@@ -5,22 +5,23 @@ import {
 	missingAtOnce,
 	showUnsupported,
 } from '#lib/browser-support.ts';
-import { acquireGpu } from '#lib/gpu/core/host.ts';
-import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
-import { startPerf } from '#lib/gpu/perf.ts';
+import { acquireGpu } from '@workbench/gpu/host';
+import { gpuUnsupportedReason } from '@workbench/gpu/gpu-support';
+import { startPerf } from '@workbench/gpu/perf';
+import { storeReadings } from '#lib/store-readings.ts';
 
 /**
  * Before the first component renders: a browser that cannot run the app is shown the page that says so, and the app
  * never starts (ADR 0018). The GPU adapter is asked once, through the probe every canvas reads, so the app and its
  * canvases agree; an answer later than `ADAPTER_WAIT_MS` lets the app start, and the canvases refuse plainly if no
- * adapter comes. The performance readout's switch is read from the address the app started at (`#lib/gpu/perf.ts`).
+ * adapter comes. The performance readout's switch is read from the address the app started at (`@workbench/gpu/perf`).
  *
- * The app's device, which every canvas draws on (`#lib/gpu/core/host.ts`), is asked for as the app starts, not by the
+ * The app's device, which every canvas draws on (`@workbench/gpu/host`), is asked for as the app starts, not by the
  * first canvas: making it holds the GPU process, and every frame the page renders meanwhile waits on it. Measured on
  * the scale reading's machine (`make scale-readings`, an NVIDIA GB10): `requestDevice` held the GPU process 170 ms,
  * and asked by the atlas's canvas it held the frame that drew the first points 191 ms.
  *
- * The browser suite's hooks into the GPU layer (`#lib/gpu/core/test-hooks.ts`), the image stage
+ * The browser suite's hooks into the GPU layer (`@workbench/gpu/test-hooks`), the image stage
  * (`#lib/media/image/test-hooks.ts`), a film's decoder (`#lib/media/video/test-hooks.ts`) and an editor's autosave
  * (`#lib/autosave-hooks.ts`) are installed only in a build for the
  * suite (`vite build --mode e2e`, its `test:e2e`) or for development: the condition is the build's own constant, so a
@@ -28,12 +29,13 @@ import { startPerf } from '#lib/gpu/perf.ts';
  */
 export const init: ClientInit = async () => {
 	if (import.meta.env.DEV || import.meta.env.MODE === 'e2e') {
-		(await import('#lib/gpu/core/test-hooks.ts')).installTestHooks();
+		const { programs } = await import('#lib/programs.ts');
+		(await import('@workbench/gpu/test-hooks')).installTestHooks(programs);
 		(await import('#lib/media/image/test-hooks.ts')).installTestHooks();
 		(await import('#lib/media/video/test-hooks.ts')).installTestHooks();
 		(await import('#lib/autosave-hooks.ts')).installTestHooks();
 	}
-	startPerf(new URL(location.href));
+	startPerf(new URL(location.href), storeReadings);
 	const reason = missingAtOnce() ?? (await answerWithin(gpuUnsupportedReason(), ADAPTER_WAIT_MS));
 	if (reason === null) {
 		void acquireGpu();

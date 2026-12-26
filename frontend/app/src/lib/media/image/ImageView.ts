@@ -1,4 +1,4 @@
-import type { FrameMeter } from '#lib/gpu/frame.ts';
+import type { FrameMeter } from '@workbench/gpu/frame';
 import type { FrameEvents, PictureStage } from './picture.ts';
 
 /** The part of the picture the view shows, in image pixels. */
@@ -58,7 +58,7 @@ export class ImageView {
 	private _imageElement: HTMLImageElement | null = null;
 
 	onViewportChange?: (bounds: ViewportBounds) => void;
-	/** The performance readout's meter (`#lib/gpu/frame.ts`): a redraw of the stage is timed from its top. Null while the
+	/** The performance readout's meter (`@workbench/gpu/frame`): a redraw of the stage is timed from its top. Null while the
 	 *  readout is off, which adds nothing. */
 	meter: FrameMeter | null = null;
 	/** Called with the canvas's size each time the picture is fitted to it. */

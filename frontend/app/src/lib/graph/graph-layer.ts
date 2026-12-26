@@ -3,10 +3,10 @@
  * (`./graph.pipeline.ts`) with this canvas's own uniform, and a buffer for each thing that changes on its own, written
  * again only when it does.
  */
-import { vertexBufferWith, type VertexBuffer } from '#lib/gpu/core/buffers.ts';
-import { pipelinesOf } from '#lib/gpu/core/pipelines.ts';
-import type { d, RenderPipeline, Root, Uniform } from '#lib/gpu/core/shaders.ts';
-import type { RenderPass, SurfaceGpu } from '#lib/gpu/core/surface.ts';
+import { vertexBufferWith, type VertexBuffer } from '@workbench/gpu/buffers';
+import { pipelinesOf } from '@workbench/gpu/pipelines';
+import type { d, RenderPipeline, Root, Uniform } from '@workbench/gpu/shaders';
+import type { RenderPass, SurfaceGpu } from '@workbench/gpu/surface';
 import type { Look } from './graph-look.ts';
 import {
 	colourLayout,

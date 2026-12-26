@@ -23,7 +23,7 @@
  * separator escaped and the query stays as `URLSearchParams` writes it.
  *
  * Every other parameter (`project`, `table`) is the page's own and is kept as it is. So is `perf`, the performance
- * readout's switch (`#lib/gpu/perf.ts`): read once when the app starts, it is not a part of the view, so it is never
+ * readout's switch (`@workbench/gpu/perf`): read once when the app starts, it is not a part of the view, so it is never
  * read here, never written into a saved view (which keeps a `DockLink`) or a shared view's link (which names the view
  * alone), and never stripped from the address it was typed into. Pure, so the round trip is testable without a
  * browser.
@@ -32,7 +32,8 @@ import { readSetups, SETUP_PARAMS, writeSetups, type Setups } from '#lib/plain/s
 import { FILTER_PARAM, readFilters, writeFilters } from '#lib/plain/filters.ts';
 import type { RowFilter } from '#lib/api/row-filters.ts';
 import { LABELS_PARAM, readPublishIds } from '#lib/explore/published-labels.ts';
-import { readPlacement, type ThumbPlacement } from '#lib/atlas/atlas-thumbs.ts';
+import type { ThumbPlacement } from '@workbench/atlas';
+import { readPlacement } from '#lib/atlas/pictures.ts';
 import { isPanelId, type PanelId } from './layout.ts';
 
 /** The node a plain table's rows are filtered to: picked in its graph or drilled in its tree. */

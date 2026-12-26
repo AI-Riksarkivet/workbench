@@ -5,28 +5,29 @@
  *   the levels' texture, and the spectrogram from its tiles' texture array through a colour map (`strip-wave.*.wgsl`);
  * - `marks`: one instanced quad per span, marker, lane rule, block and the playhead (`strip-marks.*.wgsl`). A time
  *   reaches it as two 32-bit words in the strip's own units, and the view's origin is subtracted there in whole
- *   numbers (`#lib/gpu/core/time-offset.wgsl`).
+ *   numbers (`@workbench/gpu`).
  *
  * Both read one bind group: the surface's view, the axis (`StripAxis`, written when the view, the selection or the
  * colours change), the playhead (`StripPlayhead`, the one write of a playing frame), the levels, a crowded lane's
  * counts, the spectrogram's place on the view (`SpectrogramPlace`), the tiles it is drawn from (`SpectrogramTiles`), their
  * texture and the colour maps, and how it is drawn (`SpectrogramLook`, written when its contrast or colour map changes).
  */
-import type { Program } from '#lib/gpu/core/pipelines.ts';
+import type { Program } from '@workbench/gpu/pipelines';
 import {
 	bindGroupLayout,
 	bound,
 	d,
 	fragmentFn,
 	premultipliedTarget,
-	vertexFn,
-	vertexLayout,
-	wgsl,
-	wgslFn,
 	type RenderPipeline,
 	type Root,
-} from '#lib/gpu/core/shaders.ts';
-import { View } from '#lib/gpu/core/view.ts';
+	vertexFn,
+	vertexLayout,
+	wgslFn,
+} from '@workbench/gpu/shaders';
+import { sharedWgsl } from '@workbench/gpu/wgsl';
+import { wgsl } from '#lib/shaders.ts';
+import { View } from '@workbench/gpu/view';
 import { DENSE_ROWS, DENSITY_COLUMNS } from './strip.ts';
 import { MAX_WAVE_LEVELS, TEXELS_WIDE } from './waveform/peaks.ts';
 import { BANDS, COLOUR_MAPS, DRAWN_TILES, TILE_COLUMNS } from './spectrogram/spectrogram.ts';
@@ -191,7 +192,7 @@ export const program: Program<StripPipelines> = {
 			.$name('time strip waveform');
 		compile(wave);
 
-		const offset = wgslFn([d.vec2u, d.vec2u, d.f32], d.f32)(wgsl('gpu/core/time-offset'));
+		const offset = wgslFn([d.vec2u, d.vec2u, d.f32], d.f32)(sharedWgsl('time-offset'));
 		const marksVertex = vertexFn({
 			in: {
 				vi: d.builtin.vertexIndex,

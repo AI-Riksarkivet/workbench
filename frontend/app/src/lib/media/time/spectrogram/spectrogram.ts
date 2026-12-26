@@ -16,7 +16,7 @@
  *
  * Pure: no fetch, no GPU.
  */
-import type { Rows } from '@workbench/explorer-api';
+import type { Rows } from '@workbench/arrow/rows';
 
 /** Why a build stopped short of the whole recording, where it did. */
 export type SpectrogramCut = 'bytes' | 'length' | 'time';

@@ -1,10 +1,11 @@
 import type { Page } from '@playwright/test';
-import type { CopiedCanvas, PageReadings } from '../src/lib/gpu/perf.ts';
+import type { WorkbenchReadings } from '../src/lib/store-readings.ts';
+import type { CopiedCanvas } from '@workbench/gpu/perf';
 
 /** What "Copy readings" of the performance readout copies (`perf=1`), taken as a person takes it with the panel shut:
  *  Alt and a click on the chip of one of the page's canvases, with the clipboard standing in for theirs. The click is
  *  dispatched to the chip, so neither the focus nor the pointer moves and nothing opens over the canvas. */
-export async function copyReadings(page: Page, chip = 'perf-readout'): Promise<PageReadings> {
+export async function copyReadings(page: Page, chip = 'perf-readout'): Promise<WorkbenchReadings> {
 	await page.evaluate(() => {
 		const held = window as unknown as { __copied: string | null };
 		held.__copied = null;
@@ -17,7 +18,7 @@ export async function copyReadings(page: Page, chip = 'perf-readout'): Promise<P
 	const copied = await page.waitForFunction(
 		() => (window as unknown as { __copied: string | null }).__copied,
 	);
-	return JSON.parse(String(await copied.jsonValue())) as PageReadings;
+	return JSON.parse(String(await copied.jsonValue())) as WorkbenchReadings;
 }
 
 /** One canvas's part of the page's readings, by the name its readout carries. */
@@ -36,6 +37,6 @@ export function rebuildsOf(reading: CopiedCanvas): number {
 
 /** The page's Arrow store as its readings carry it, copied from the store's own chip, which every page shows with
  *  `perf=1`, a canvas or none. */
-export async function storeReading(page: Page): Promise<PageReadings['store']> {
+export async function storeReading(page: Page): Promise<WorkbenchReadings['store']> {
 	return (await copyReadings(page, 'store-readout')).store;
 }

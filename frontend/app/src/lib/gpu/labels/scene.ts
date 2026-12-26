@@ -28,7 +28,7 @@
  * translucent, each pixel by the one segment nearest to it (`shapes.fragment.wgsl`), which finds its neighbours by
  * them. A polygon's fill is triangles over the same records (`cutInsides`): segment `k` starts at point `k`.
  */
-import { words as words64 } from '#lib/gpu/core/words.ts';
+import { words as words64 } from '@workbench/gpu/words';
 import { insideOf } from './even-odd.ts';
 
 /** How a row is drawn: not at all by this renderer (a mask, a row with no geometry), a box, a keypoint, an open path

@@ -15,7 +15,7 @@
  * before the pointer was let go.
  */
 import { frameIn } from '@ui-kit/core/element-size';
-import type { FrameMeter } from '#lib/gpu/frame.ts';
+import type { FrameMeter } from '@workbench/gpu/frame';
 import type { ImageView } from '#lib/media/image/ImageView.ts';
 import { seekThrough } from '#lib/media/time/seek.ts';
 import {

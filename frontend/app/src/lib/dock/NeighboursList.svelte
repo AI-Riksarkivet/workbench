@@ -5,7 +5,7 @@
 	 * Similar tab and by a maximized Atlas's pane, one place each in front at a time.
 	 *
 	 * Mounted, it asks: of the item the inspector is about, and again when that changes to one the list does not hold
-	 * (`neighbours.svelte.ts`). While it lists any, the Atlas joins them to their item (`crossFilter.near`); gone, the
+	 * (`neighbours.svelte.ts`). While it lists any, the Atlas joins them to their item (`crossFilter.map.near`); gone, the
 	 * Atlas is as it was. A neighbour chosen is the item the inspector is about, so Player and Row follow it, and the list
 	 * stays where it is with a button that asks of the new one.
 	 */
@@ -68,10 +68,10 @@
 	$effect(() => {
 		if (!of || !answer || answer.rows.length === 0) return;
 		const lit = { of: hitKey(of), keys: rowKeysOf(answer.rows) };
-		crossFilter.near = lit;
+		crossFilter.map.near = lit;
 		return () => {
 			// Mounted again elsewhere, the list lit them anew before this one went.
-			if (crossFilter.near === lit) crossFilter.near = null;
+			if (crossFilter.map.near === lit) crossFilter.map.near = null;
 		};
 	});
 </script>

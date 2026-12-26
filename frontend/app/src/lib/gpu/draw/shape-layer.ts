@@ -17,19 +17,19 @@
  * CPU, at the first frame after the new device is ready; the masks' texels are not kept on the CPU, so the holder is told
  * (`masksLost`) and paints them again.
  */
-import { writeBytes } from '#lib/gpu/core/buffers.ts';
+import { writeBytes } from '@workbench/gpu/buffers';
 import { DEFAULT_ALPHA } from './default-alpha.ts';
 import { PROPOSAL } from './proposal-look.ts';
-import { compileAhead, pipelinesCompiled } from '#lib/gpu/core/pipelines.ts';
-import type { RenderPass } from '#lib/gpu/core/surface.ts';
-import { d, type RenderPipeline, type Uniform } from '#lib/gpu/core/shaders.ts';
-import type { FrameMeter } from '#lib/gpu/frame.ts';
+import { compileAhead, pipelinesCompiled } from '@workbench/gpu/pipelines';
+import type { RenderPass } from '@workbench/gpu/surface';
+import { d, type RenderPipeline, type Uniform } from '@workbench/gpu/shaders';
+import type { FrameMeter } from '@workbench/gpu/frame';
 import { MASK_WORDS, type MaskFrame } from '#lib/gpu/labels/masks.ts';
 import { PAGE_TEXELS } from '#lib/gpu/labels/mask-pages.ts';
 import { PRIM_WORDS, type Packed } from '#lib/gpu/labels/scene.ts';
-import { words } from '#lib/gpu/core/words.ts';
+import { words } from '@workbench/gpu/words';
 import { changedRuns, STYLE_WORDS } from '#lib/gpu/labels/style.ts';
-import type { StageGpu, StageLayer } from '#lib/gpu/core/stage.ts';
+import type { StageGpu, StageLayer } from '#lib/gpu/stage.ts';
 import {
 	maskAtlas,
 	maskRecords,

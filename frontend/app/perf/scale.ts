@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type Page } from '@playwright/test';
-import type { PageReadings } from '../src/lib/gpu/perf.ts';
+import type { WorkbenchReadings } from '../src/lib/store-readings.ts';
 import { copyReadings } from '../e2e/readings';
 
 // The atlas of one large dataset in the browser (`make scale-readings`, `docs/PERFORMANCE.md` § The data path at scale):
@@ -55,7 +55,7 @@ const heapMB = (page: Page): Promise<number | null> =>
 
 /** The page's readings, copied from the store's chip, which every page shows with `perf=1` whether its atlas drew or
  *  not; `{ error }` with the reason when the page could not answer. */
-async function readings(page: Page): Promise<PageReadings | { error: string }> {
+async function readings(page: Page): Promise<WorkbenchReadings | { error: string }> {
 	try {
 		return await copyReadings(page, 'store-readout');
 	} catch (error) {

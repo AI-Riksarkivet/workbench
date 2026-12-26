@@ -3,8 +3,8 @@
 	// page's Arrow store holds, its entries and its evictions, on every page, a canvas or none. A click (or Alt and a
 	// click, as on a canvas's chip) copies the page's readings, which carry the store's whole reading. Read four times a
 	// second while it is shown.
-	import { store, type StoreStats } from '@workbench/explorer-api/store';
-	import { pageReadings } from './perf.ts';
+	import { store, type StoreStats } from '@workbench/arrow/store';
+	import { pageReadings } from '@workbench/gpu/perf';
 
 	let reading = $state.raw<StoreStats>(store.stats());
 	let copied = $state<'copied' | 'refused' | null>(null);

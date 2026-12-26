@@ -27,7 +27,7 @@
 	import { drawnWords, told, unshownCut } from '#lib/graph/graph-words.ts';
 	import { typeColours, typeLook } from '#lib/graph/type-icons.ts';
 	import { graphExplorer as g } from '#lib/graph/graph-explorer.svelte.ts';
-	import { cssOf } from '#lib/gpu/categorical.ts';
+	import { cssOf } from '@workbench/gpu/categorical';
 	import { consoles } from '#lib/query/query.svelte.ts';
 	import { activeView } from '@workbench/explorer-api/descriptor';
 	import ReadFailure from '#lib/dock/ReadFailure.svelte';

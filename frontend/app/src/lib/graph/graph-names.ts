@@ -6,13 +6,13 @@
  * written over one of the first or over a node that carries its type's icon. A relationship's name lies under the nodes,
  * so it stands only where none hides any of it.
  */
-import type { Box } from '#lib/gpu/over-canvas.ts';
+import type { Box } from '@workbench/gpu/over-canvas';
 import {
 	BORDER_ROOM,
 	LabelPlacer,
 	type LabelAsk,
 	type LabelMark,
-} from '#lib/gpu/text/placement.ts';
+} from '@workbench/gpu/text/placement';
 
 /** The most node names, and the most relationship names, drawn at once. */
 export const NODE_NAMES = 160;

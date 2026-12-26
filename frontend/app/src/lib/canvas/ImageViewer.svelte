@@ -4,7 +4,7 @@
 	// the annotations, then the controller attached to both. Remounted per unit by the shell's `{#key}`.
 	import { onDestroy } from 'svelte';
 	import { readLayer } from '#lib/api/annotations.api.ts';
-	import { perfOpen } from '#lib/gpu/perf.ts';
+	import { perfOpen } from '@workbench/gpu/perf';
 	import ImageStage, { type ImageStageContext } from '#lib/media/image/ImageStage.svelte';
 	import type { ImageView } from '#lib/media/image/ImageView.ts';
 	import { tableFromArrays } from 'apache-arrow';

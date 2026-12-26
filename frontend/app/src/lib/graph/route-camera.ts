@@ -4,8 +4,8 @@
  * controls, the notes). The least that does it: nothing where the path is in view, else a move, and a zoom out only where
  * the path is wider or taller than the room there is.
  */
-import type { Camera } from '#lib/gpu/camera-ease.ts';
-import type { Box } from '#lib/gpu/over-canvas.ts';
+import type { Camera } from '@workbench/gpu/camera-ease';
+import type { Box } from '@workbench/gpu/over-canvas';
 
 /** The canvas and what lies over it, CSS px from its top left. */
 export interface RouteView {

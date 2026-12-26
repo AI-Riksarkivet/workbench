@@ -38,7 +38,8 @@
 		Table as TableIcon,
 	} from '@lucide/svelte';
 	import { untrack } from 'svelte';
-	import { activeView, Rows, type Document, type Hit } from '@workbench/explorer-api';
+	import { activeView, type Document, type Hit } from '@workbench/explorer-api';
+	import { Rows } from '@workbench/arrow/rows';
 	import { Button } from '@ui-kit/core';
 	import { Switch } from '@ui-kit/core/switch';
 	import { isPlainClick } from '@ui-kit/core/utils';

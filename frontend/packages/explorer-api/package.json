@@ -16,10 +16,6 @@
 		"./base": {
 			"types": "./src/base.ts",
 			"default": "./src/base.ts"
-		},
-		"./store": {
-			"types": "./src/store.ts",
-			"default": "./src/store.ts"
 		}
 	},
 	"scripts": {
@@ -31,6 +27,7 @@
 		"fmt:check": "rsvelte-fmt --check ."
 	},
 	"dependencies": {
+		"@workbench/arrow": "workspace:*",
 		"apache-arrow": "^21.2.0",
 		"valibot": "^1.6.0"
 	},

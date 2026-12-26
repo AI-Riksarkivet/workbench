@@ -6,67 +6,28 @@
 	 * The cluster and the declared channels' values come at once from the point arrays; the title, the text and the
 	 * picture are read by the point's stable row id once the pointer has rested on it (~150 ms), and the texts are kept
 	 * in a small LRU keyed by point index. The picture is the point's own item's, through the signed media links the
-	 * map's pictures use (`atlas-thumbs.ts`).
+	 * map's pictures use (`pictures.ts`).
 	 */
-	import type { AtlasPoints } from '@workbench/explorer-api';
 	import { activeView } from '@workbench/explorer-api/descriptor';
+	import { PointCard, type Hovered } from '@workbench/atlas';
 	import { atlasRows } from '#lib/api/atlas.api.ts';
 	import { mediaLinks } from '#lib/api/media.api.ts';
-	import PointerCard from '#lib/gpu/PointerCard.svelte';
 	import { itemName } from '#lib/item-name.ts';
-	import { channelLabel } from './atlas-legend.ts';
-	import type { GroupName } from './atlas-names.ts';
-	import { pointItem, type ThumbSource } from './atlas-thumbs.ts';
+	import { pointItem, type ThumbSource } from './pictures.ts';
 
 	let {
-		pts,
-		index,
-		standsFor = 1,
-		x,
-		y,
-		within,
+		hovered,
 		source,
-		names,
-		rgb,
 	}: {
-		pts: AtlasPoints;
-		/** Hovered point index, or null when nothing is hovered. */
-		index: number | null;
-		/** How many points the hovered picture stands for (1 for a dot). */
-		standsFor?: number;
-		/** Where the pointer is, CSS px from the map's top left. */
-		x: number;
-		y: number;
-		/** The map's own size: the card stays inside it. */
-		within: { width: number; height: number };
+		hovered: Hovered;
 		/** What the dataset's points are pictured by, if anything. */
 		source: ThumbSource;
-		/** What each cluster is called. */
-		names: ReadonlyMap<number, GroupName>;
-		/** The point's own colour, as bytes. */
-		rgb: readonly [number, number, number] | null;
 	} = $props();
 
+	const pts = $derived(hovered.points);
+	const index = $derived(hovered.index);
 	const view = activeView();
 	const SETTLE_MS = 150;
-
-	const cluster = $derived.by((): string | null => {
-		const id = index === null ? undefined : pts.cluster?.[index];
-		if (id === undefined) return null;
-		if (id < 0) return 'Unclustered';
-		const { text, number } = names.get(id) ?? { text: `#${id}`, number: null };
-		return text.startsWith('#') ? `Cluster ${text}` : number ? `${text} ${number}` : text;
-	});
-
-	/** Each declared colour channel's value at the hovered point, the empty ones left out. */
-	const channels = $derived.by((): { name: string; value: string }[] => {
-		const i = index;
-		if (i === null) return [];
-		return Object.entries(pts.channels).flatMap(([name, { codes, labels }]) => {
-			const value = labels[codes[i] ?? -1] ?? '';
-			return value === '' ? [] : [{ name: channelLabel(name), value }];
-		});
-	});
 
 	// ── the item's own words and picture, read once the pointer rests ─────────
 	const KEPT = 200;
@@ -102,7 +63,8 @@
 	}
 
 	async function readPicture(i: number): Promise<void> {
-		const item = pointItem(source, pts, i, view);
+		const identity = pts.identity(i);
+		const item = identity && pointItem(source, identity, view);
 		if (item === null) return;
 		const link = await mediaLinks.resolve(view.id, item);
 		if (index === i && link.url) picture = { of: i, url: link.url };
@@ -120,57 +82,24 @@
 		}, SETTLE_MS);
 		return () => clearTimeout(timer);
 	});
-
-	// The title is often one of the channels (a volume's name): it is said once, as the title.
-	const others = $derived(
-		channels.filter(
-			({ value }) => !(cluster ?? '').startsWith(value) && !(said?.title ?? '').startsWith(value),
-		),
-	);
 </script>
 
-{#if index !== null}
-	<PointerCard {x} {y} {within} data-testid="atlas-card">
-		{#if pictured}
-			<div class="bg-muted h-32 w-full">
-				{#if picture !== null && picture.of === index}
-					<img src={picture.url} alt="" class="size-full object-cover object-top" />
-				{/if}
-			</div>
+{#snippet picturePart()}
+	<div class="bg-muted h-32 w-full">
+		{#if picture !== null && picture.of === index}
+			<img src={picture.url} alt="" class="size-full object-cover object-top" />
 		{/if}
-		<div class="flex flex-col gap-1.5 p-2.5">
-			<p class="truncate text-sm">
-				{#if said}{said.title || 'Untitled'}{:else}<span class="text-muted-foreground"
-						>Reading…</span
-					>{/if}
-			</p>
-			{#if said?.body || said?.caption}
-				<p class="text-muted-foreground line-clamp-2">{said.body || said.caption}</p>
-			{/if}
-			{#if cluster !== null}
-				<p class="flex items-center gap-1.5">
-					{#if rgb}
-						<span
-							class="size-2 shrink-0 rounded-full"
-							style:background="rgb({rgb[0]}
-							{rgb[1]}
-							{rgb[2]})"
-						></span>
-					{/if}
-					<span class="truncate">{cluster}</span>
-				</p>
-			{/if}
-			{#each others as { name, value } (name)}
-				<p class="flex gap-1.5">
-					<span class="text-muted-foreground shrink-0">{name}</span>
-					<span class="truncate">{value}</span>
-				</p>
-			{/each}
-			{#if standsFor > 1}
-				<p class="text-muted-foreground">
-					This picture stands for {standsFor.toLocaleString()} points; zoom in to separate them.
-				</p>
-			{/if}
-		</div>
-	</PointerCard>
-{/if}
+	</div>
+{/snippet}
+
+<PointCard {hovered} title={said?.title ?? ''} picture={pictured ? picturePart : undefined}>
+	{#snippet words()}
+		<p class="truncate text-sm">
+			{#if said}{said.title || 'Untitled'}{:else}<span class="text-muted-foreground">Reading…</span
+				>{/if}
+		</p>
+		{#if said?.body || said?.caption}
+			<p class="text-muted-foreground line-clamp-2">{said.body || said.caption}</p>
+		{/if}
+	{/snippet}
+</PointCard>

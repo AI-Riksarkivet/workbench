@@ -18,8 +18,8 @@ import {
 	registerView,
 	setActiveView,
 	viewForHit,
-	type Row,
 } from './descriptor';
+import type { Row } from '@workbench/arrow/rows';
 
 function view(
 	id: string,

@@ -9,11 +9,11 @@
  *
  * Lost and restored with the device: the buffers are made again from the drafts at the first frame on the new one.
  */
-import { writeBytes } from '#lib/gpu/core/buffers.ts';
-import { compileAhead, pipelinesCompiled } from '#lib/gpu/core/pipelines.ts';
-import type { RenderPass } from '#lib/gpu/core/surface.ts';
-import { d, type RenderPipeline } from '#lib/gpu/core/shaders.ts';
-import type { StageGpu, StageLayer } from '#lib/gpu/core/stage.ts';
+import { writeBytes } from '@workbench/gpu/buffers';
+import { compileAhead, pipelinesCompiled } from '@workbench/gpu/pipelines';
+import type { RenderPass } from '@workbench/gpu/surface';
+import { d, type RenderPipeline } from '@workbench/gpu/shaders';
+import type { StageGpu, StageLayer } from '#lib/gpu/stage.ts';
 import { DRAFT_WORDS, Draft } from './draft.ts';
 import { draftLayout, draftRecords, program, type DraftPipelines } from './draft.pipeline.ts';
 

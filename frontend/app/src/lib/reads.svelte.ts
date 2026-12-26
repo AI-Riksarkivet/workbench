@@ -32,14 +32,14 @@
  *    anywhere would re-run every effect that once asked for it.
  *
  * A DATA answer (Arrow: rows, hits, a graph, a waveform) is declared with `stored`, not `query`: its value is an
- * entry of the page's one store (`@workbench/explorer-api/store`, `docs/design/data-path.md` §7) or what was derived
+ * entry of the page's one store (`@workbench/arrow/store`, `docs/design/data-path.md` §7) or what was derived
  * from one, and the read HOLDS that entry while a view shows it (reads `.current` or awaits the read in a reactive
  * context), so the store's eviction never drops what is on screen. Its instances live only while the store keeps their
  * entry or a view holds them: the store's budget bounds them, where `query`'s map of control answers is unbounded.
  */
 import { error } from '@sveltejs/kit';
 import { reading } from '#lib/api/reading.ts';
-import { store, type Entry } from '@workbench/explorer-api/store';
+import { store, type Entry } from '@workbench/arrow/store';
 import { untrack } from 'svelte';
 import { createSubscriber } from 'svelte/reactivity';
 import { mayPass } from './failure.ts';

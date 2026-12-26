@@ -1,0 +1,71 @@
+{
+	"name": "@workbench/gpu",
+	"version": "0.0.0",
+	"private": true,
+	"license": "Apache-2.0",
+	"type": "module",
+	"sideEffects": [
+		"**/*.css"
+	],
+	"exports": {
+		"./PerfReadout.svelte": "./src/PerfReadout.svelte",
+		"./PointerCard.svelte": "./src/PointerCard.svelte",
+		"./ZoomControls.svelte": "./src/ZoomControls.svelte",
+		"./buffers": "./src/core/buffers.ts",
+		"./camera-ease": "./src/camera-ease.ts",
+		"./categorical": "./src/categorical.ts",
+		"./css-color": "./src/css-color.ts",
+		"./frame": "./src/frame.ts",
+		"./gpu-support": "./src/gpu-support.ts",
+		"./host": "./src/core/host.ts",
+		"./map-camera": "./src/map-camera.svelte.ts",
+		"./map-pointer": "./src/map-pointer.svelte.ts",
+		"./over-canvas": "./src/over-canvas.ts",
+		"./perf": "./src/perf.ts",
+		"./pipelines": "./src/core/pipelines.ts",
+		"./pointer-card": "./src/pointer-card.ts",
+		"./shaders": "./src/core/shaders.ts",
+		"./styles.css": "./src/styles.css",
+		"./surface": "./src/core/surface.ts",
+		"./test-hooks": "./src/core/test-hooks.ts",
+		"./text/placement": "./src/text/placement.ts",
+		"./text/text-atlas": "./src/text/text-atlas.ts",
+		"./text/text-layer": "./src/text/text-layer.ts",
+		"./theme-colours": "./src/theme-colours.svelte.ts",
+		"./view": "./src/core/view.ts",
+		"./wgsl": "./src/wgsl.ts",
+		"./words": "./src/core/words.ts",
+		"./zoom": "./src/zoom.ts"
+	},
+	"scripts": {
+		"check": "svelte-check --tsconfig ./tsconfig.json",
+		"test": "vitest run",
+		"lint": "oxlint .",
+		"fmt": "rsvelte-fmt .",
+		"fmt:check": "rsvelte-fmt --check ."
+	},
+	"dependencies": {
+		"typegpu": "0.12.12"
+	},
+	"devDependencies": {
+		"@sveltejs/vite-plugin-svelte": "^7.3.3",
+		"@webgpu/types": "^0.1.74",
+		"@workbench/config": "workspace:*",
+		"svelte": "^5.60.2",
+		"svelte-check": "^4.8.0",
+		"typescript": "^6.0.3",
+		"vite": "^8.4.2",
+		"vitest": "^5.1.2"
+	},
+	"peerDependencies": {
+		"@lucide/svelte": "^1.91.0",
+		"@ui-kit/core": "*",
+		"svelte": "^5.60.2",
+		"tailwindcss": "^4.3.5"
+	},
+	"peerDependenciesMeta": {
+		"@ui-kit/core": {
+			"optional": true
+		}
+	}
+}

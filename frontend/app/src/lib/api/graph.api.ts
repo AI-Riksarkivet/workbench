@@ -14,9 +14,9 @@ import {
 	searchGraphEntities,
 	type GraphEdges,
 	type GraphNodes,
-	type Rows,
 } from '@workbench/explorer-api';
-import type { Entry } from '@workbench/explorer-api/store';
+import type { Rows } from '@workbench/arrow/rows';
+import type { Entry } from '@workbench/arrow/store';
 import { query, stored } from '#lib/reads.svelte.ts';
 import { orFail } from './datasets.api.ts';
 import { answerEntry, readBytes } from './client.ts';

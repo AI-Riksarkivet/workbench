@@ -1,4 +1,4 @@
-import { ArrowStore } from '@workbench/explorer-api/store';
+import { ArrowStore } from '@workbench/arrow/store';
 import { readLabelColumns } from '../src/lib/gpu/labels/columns.ts';
 import {
 	PICK_TOLERANCE_PX,

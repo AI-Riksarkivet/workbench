@@ -4,22 +4,23 @@
  * instanced discs, ringed while hovered or selected (`graph-nodes.*.wgsl`), through one helper to clip space
  * (`graph-clip.wgsl`), the app's one coverage (`#lib/gpu/draw/shapes-coverage.wgsl`) and how bright a pixel partly
  * covered is drawn over the page (`page-light.wgsl` beside it). The names and icons over them are the shared text
- * pipeline's (`#lib/gpu/text`).
+ * pipeline's (`@workbench/gpu`).
  */
-import type { Program } from '#lib/gpu/core/pipelines.ts';
+import type { Program } from '@workbench/gpu/pipelines';
 import {
 	bindGroupLayout,
 	bound,
 	d,
 	fragmentFn,
 	premultipliedTarget,
+	type RenderPipeline,
 	vertexFn,
 	vertexLayout,
-	wgsl,
 	wgslFn,
-	type RenderPipeline,
-} from '#lib/gpu/core/shaders.ts';
-import { View } from '#lib/gpu/core/view.ts';
+} from '@workbench/gpu/shaders';
+import { sharedWgsl } from '@workbench/gpu/wgsl';
+import { wgsl } from '#lib/shaders.ts';
+import { View } from '@workbench/gpu/view';
 
 /** The uniforms both pipelines read; their layout is the schema's. The canvas's size is the surface's view. */
 export const GraphUniforms = d.struct({
@@ -69,11 +70,8 @@ export const program: Program<{ edgePipeline: RenderPipeline; nodePipeline: Rend
 	name: 'graph',
 	build: ({ root, format }, compile) => {
 		const toClip = wgslFn([d.vec2f], d.vec4f)(wgsl('graph/graph-clip')).$uses(bound(graphLayout));
-		const coverage = wgslFn(
-			[d.f32],
-			d.f32,
-		)(wgsl('gpu/draw/shapes-coverage')).$uses(bound(graphLayout));
-		const lightOf = wgslFn([d.f32, d.vec3f, d.vec3f], d.f32)(wgsl('gpu/draw/page-light'));
+		const coverage = wgslFn([d.f32], d.f32)(sharedWgsl('coverage')).$uses(bound(graphLayout));
+		const lightOf = wgslFn([d.f32, d.vec3f, d.vec3f], d.f32)(sharedWgsl('page-light'));
 		const flat = {
 			size: d.interpolate('flat', d.vec2f),
 			kind: d.interpolate('flat', d.u32),

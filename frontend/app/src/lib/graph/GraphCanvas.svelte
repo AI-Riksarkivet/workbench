@@ -30,7 +30,7 @@
 	import { counted } from '#lib/dock/panel-footer.ts';
 	import { ownWindow } from '@ui-kit/core/element-size';
 	import { failureText } from '#lib/failure.ts';
-	import { NOTE } from '#lib/gpu/over-canvas.ts';
+	import { NOTE } from '@workbench/gpu/over-canvas';
 	import GpuGraph from './gpu-graph.svelte';
 	import GraphHistory from './GraphHistory.svelte';
 	import { controlTakes } from '#lib/shell/key-owner.ts';

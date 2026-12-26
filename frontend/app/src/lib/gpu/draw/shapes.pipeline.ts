@@ -35,22 +35,23 @@
  * makes what a person works on invisible: a selected outline stays opaque, and a hovered outline and a selected or
  * hovered mask are drawn at `leastStrokeAlpha` and `leastMaskAlpha` at the least, whatever their layer's opacity.
  */
-import type { Program } from '#lib/gpu/core/pipelines.ts';
+import type { Program } from '@workbench/gpu/pipelines';
 import {
 	bindGroupLayout,
 	bound,
 	d,
 	fragmentFn,
 	premultipliedTarget,
-	vertexFn,
-	wgsl,
-	wgslFn,
 	type RenderPipeline,
 	type Root,
-} from '#lib/gpu/core/shaders.ts';
-import { View } from '#lib/gpu/core/view.ts';
+	vertexFn,
+	wgslFn,
+} from '@workbench/gpu/shaders';
+import { sharedWgsl } from '@workbench/gpu/wgsl';
+import { wgsl } from '#lib/shaders.ts';
+import { View } from '@workbench/gpu/view';
 import { PAGE_TEXELS } from '#lib/gpu/labels/mask-pages.ts';
-import { PictureView } from '#lib/gpu/core/stage.ts';
+import { PictureView } from '#lib/gpu/stage.ts';
 
 /** One record (`scene.ts` `PRIM_WORDS`): 32 bytes. `extra` is a box's turn (an f32's bits) and a segment's count of
  *  segments in its path; `first` is a segment's path's first record. */
@@ -174,10 +175,7 @@ export const program: Program<ShapePipelines> = {
 			[d.vec2f],
 			d.vec2f,
 		)(wgsl('gpu/draw/shapes-device')).$uses(bound(shapesLayout));
-		const coverage = wgslFn(
-			[d.f32],
-			d.f32,
-		)(wgsl('gpu/draw/shapes-coverage')).$uses(bound(shapesLayout));
+		const coverage = wgslFn([d.f32], d.f32)(sharedWgsl('coverage')).$uses(bound(shapesLayout));
 		const segmentAt = wgslFn(
 			[d.vec2f, d.u32],
 			d.vec2f,
@@ -192,7 +190,7 @@ export const program: Program<ShapePipelines> = {
 			d.vec4f,
 		)(wgsl('gpu/draw/shapes-row')).$uses(bound(shapesLayout));
 		const casing = wgslFn([d.vec3f], d.vec3f)(wgsl('gpu/draw/shapes-casing'));
-		const offset = wgslFn([d.vec2u, d.vec2u, d.f32], d.f32)(wgsl('gpu/core/time-offset'));
+		const offset = wgslFn([d.vec2u, d.vec2u, d.f32], d.f32)(sharedWgsl('time-offset'));
 		const flat = {
 			kind: d.interpolate('flat', d.u32),
 			index: d.interpolate('flat', d.u32),

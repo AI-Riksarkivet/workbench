@@ -1,0 +1,25 @@
+{
+	"name": "@workbench/arrow",
+	"version": "0.0.0",
+	"private": true,
+	"license": "Apache-2.0",
+	"type": "module",
+	"exports": {
+		"./*": "./src/*.ts"
+	},
+	"scripts": {
+		"check": "bunx tsc --noEmit",
+		"test": "vitest run",
+		"lint": "oxlint .",
+		"fmt": "rsvelte-fmt .",
+		"fmt:check": "rsvelte-fmt --check ."
+	},
+	"dependencies": {
+		"apache-arrow": "^21.2.0"
+	},
+	"devDependencies": {
+		"@workbench/config": "workspace:*",
+		"typescript": "^6.0.3",
+		"vitest": "^5.1.2"
+	}
+}

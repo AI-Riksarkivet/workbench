@@ -1,0 +1,3 @@
+/* The classes the map's components use, with those of the canvas parts it stands on. */
+@import '@workbench/gpu/styles.css';
+@source '.';

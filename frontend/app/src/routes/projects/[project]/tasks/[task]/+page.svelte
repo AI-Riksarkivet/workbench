@@ -50,7 +50,7 @@
 	import { annotationsUrl } from '#lib/api/annotations.api.ts';
 	import { mediaLinks } from '#lib/api/media.api.ts';
 	import type { MediaItem, MediaLink } from '#lib/api/media-links.svelte.ts';
-	import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
+	import { gpuUnsupportedReason } from '@workbench/gpu/gpu-support';
 	import { rowKeyFor } from '#lib/projects/corpus-rows.ts';
 	import { ANNOTATOR_HINT } from '#lib/projects/presentation.ts';
 	import { verdictDone } from '#lib/projects/event-words.ts';

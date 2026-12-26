@@ -9,8 +9,8 @@
 	import { appearance } from '@ui-kit/core/appearance';
 	import { counted } from '#lib/dock/panel-footer.ts';
 	import { observeSize } from '@ui-kit/core/element-size';
-	import { cssOf } from '#lib/gpu/categorical.ts';
-	import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
+	import { cssOf } from '@workbench/gpu/categorical';
+	import { gpuUnsupportedReason } from '@workbench/gpu/gpu-support';
 	import { shapeOf } from './force-layout.ts';
 	import { relationName } from './graph-words.ts';
 	import type { GraphSteps } from './graph-steps.svelte.ts';

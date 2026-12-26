@@ -11,7 +11,7 @@
 	import ShortcutSheet from '#lib/shell/shortcut-sheet.svelte';
 	import SessionPrompt from '#lib/shell/session-prompt.svelte';
 	import StoreReadout from '#lib/gpu/StoreReadout.svelte';
-	import { perfEnabled } from '#lib/gpu/perf.ts';
+	import { perfEnabled } from '@workbench/gpu/perf';
 	import { auth, RENEW_MARGIN_SECONDS, renewSession } from '#lib/auth.svelte.ts';
 	import { sessionEnded } from '#lib/reauth.svelte.ts';
 	import { appSidebar, PAGE_NAMES, railKind, type ProjectRows } from '#lib/nav.ts';

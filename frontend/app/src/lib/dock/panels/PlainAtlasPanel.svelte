@@ -1,11 +1,9 @@
 <script module lang="ts">
-	/** The map's selection and hidden categories, kept across the dock remounting the panel, and started
-	 *  afresh for another set-up. */
-	const kept = $state<{ key: string; selected: number[]; hidden: number[] }>({
-		key: '',
-		selected: [],
-		hidden: [],
-	});
+	import { AtlasState } from '@workbench/atlas';
+
+	/** What the reader did to the map: kept across the dock remounting the panel, and started afresh by the map itself for
+	 *  another set-up, whose points have another name. */
+	const atlas = new AtlasState();
 </script>
 
 <script lang="ts">
@@ -15,40 +13,22 @@
 	 * and labelled by the columns chosen. Until it is set up, the panel is its set-up form
 	 * (`#lib/plain/SetupForm.svelte`), filled in where the schema suggests exactly one answer.
 	 *
-	 * It draws as the stamped atlas does, with the same WebGPU renderer (`#lib/atlas/gpu-scatter.svelte`):
+	 * It is drawn by the same map as the stamped atlas (`@workbench/atlas`), over points it holds in memory:
 	 * lasso and pan, a legend whose category selects its points, a hovered point's label, and a clicked
 	 * point opened in full in the Row panel. A table past the viewer's cap is drawn from an evenly spaced
 	 * sample, and the panel's footer says so. A set-up naming a column the table no longer holds is reported, with
 	 * the way to set it up again, and nothing is read for it.
 	 */
-	import { observeSize } from '@ui-kit/core/element-size';
 	import { Hand, Lasso, List as ListIcon, Rows3, Settings2, Waves } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { Spinner } from '@ui-kit/core/spinner';
-	import { appearance } from '@ui-kit/core/appearance';
-	import { interpolateViridis } from 'd3-scale-chromatic';
+	import { AtlasMap, type AtlasTool, type MapFacts, type PointSource } from '@workbench/atlas';
 	import { derivedPoints, tableProfile } from '#lib/api/derived.api.ts';
-	import { DENSITY_FROM } from '#lib/atlas/atlas-look.ts';
-	import { groupPlaces, type MapName } from '#lib/atlas/atlas-names.ts';
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 	import MapPanes from '#lib/atlas/MapPanes.svelte';
-	import AtlasLegend from '#lib/atlas/AtlasLegend.svelte';
-	import GpuScatter, { type Pointed } from '#lib/atlas/gpu-scatter.svelte';
-	import {
-		buildHuePalette,
-		DIM_ALPHA,
-		hexToRgb,
-		ATLAS_PALETTE,
-		NOISE_ALPHA,
-	} from '#lib/atlas/atlas-colors.ts';
-	import { indicesInPolygon, type Pt } from '#lib/atlas/atlas-geometry.ts';
-	import { buildGrid, nearestIndex } from '#lib/atlas/atlas-grid.ts';
-	import { buildCategoryLegend } from '#lib/atlas/atlas-legend.ts';
-	import { LEGEND_BESIDE_PX } from '#lib/atlas/atlas-tools.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
-	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
-	import PointerCard from '#lib/gpu/PointerCard.svelte';
-	import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
+	import PointerCard from '@workbench/gpu/PointerCard.svelte';
+	import { gpuUnsupportedReason } from '@workbench/gpu/gpu-support';
 	import NoTable from '#lib/plain/NoTable.svelte';
 	import SetupForm from '#lib/plain/SetupForm.svelte';
 	import FitItem from '#lib/dock/FitItem.svelte';
@@ -71,12 +51,6 @@
 	import ReadFailure from '#lib/dock/ReadFailure.svelte';
 	import RowPanel from './RowPanel.svelte';
 	import { writtenVersion } from '#lib/api/reading.ts';
-
-	const MAX_DISTINCT = 512;
-	const ST_NORMAL = 0;
-	const ST_NOISE = 1;
-	const ST_DIMMED = 2;
-	const ST_HIDDEN = 3;
 
 	const facts = $derived(plain.facts);
 	const table = $derived(plain.table);
@@ -109,152 +83,48 @@
 	const key = $derived(
 		args && setup ? `${args.dataset}\u0000${args.table}\u0000${JSON.stringify(setup)}` : '',
 	);
-	const selected = $derived(kept.key === key ? new Set(kept.selected) : new Set<number>());
-	const hidden = $derived(kept.key === key ? new Set(kept.hidden) : new Set<number>());
+	const selected = $derived(atlas.selectedIds);
 
-	const isDark = $derived(appearance.dark);
-
-	const grid = $derived(pts ? buildGrid(pts.x, pts.y) : null);
-	const fitBounds = $derived.by(() => {
-		if (!pts || pts.count === 0) return { minX: -1, minY: -1, maxX: 1, maxY: 1 };
-		let minX = Infinity;
-		let minY = Infinity;
-		let maxX = -Infinity;
-		let maxY = -Infinity;
-		for (let i = 0; i < pts.count; i++) {
-			minX = Math.min(minX, pts.x[i]!);
-			maxX = Math.max(maxX, pts.x[i]!);
-			minY = Math.min(minY, pts.y[i]!);
-			maxY = Math.max(maxY, pts.y[i]!);
-		}
-		return { minX, minY, maxX, maxY };
-	});
-	const category = $derived(pts?.color?.kind === 'category' ? pts.color : null);
-	const numberRange = $derived.by(() => {
-		if (pts?.color?.kind !== 'number') return null;
-		let lo = Infinity;
-		let hi = -Infinity;
-		for (const v of pts.color.values) {
-			if (!Number.isFinite(v)) continue;
-			lo = Math.min(lo, v);
-			hi = Math.max(hi, v);
-		}
-		return Number.isFinite(lo) ? { lo, hi } : null;
-	});
-
-	const baseRgb = $derived.by((): Uint8Array | null => {
+	/** What the colour column is known to the map by: a column may be called what the map calls its own colourings. */
+	const COLOUR = 'colour';
+	/** The rows as the map takes them: each named by its row id, and coloured by the one column chosen. */
+	const source = $derived.by((): PointSource | null => {
 		if (!pts) return null;
-		const buf = new Uint8Array(pts.count * 3);
-		const put = (i: number, r: number, g: number, b: number): void => {
-			buf[i * 3] = r;
-			buf[i * 3 + 1] = g;
-			buf[i * 3 + 2] = b;
+		const { count, x, y, rowid, color } = pts;
+		return {
+			name: key,
+			points: {
+				count,
+				x,
+				y,
+				rowid,
+				channels: color?.kind === 'category' ? { [COLOUR]: color } : {},
+				...(color?.kind === 'number' ? { numbers: { [COLOUR]: color.values } } : {}),
+				identity: (i) => (i < count ? [rowid[i]!] : null),
+			},
 		};
-		const noise = hexToRgb((isDark ? ATLAS_PALETTE.dark : ATLAS_PALETTE.light).noise);
-		if (category) {
-			const distinct = Math.min(MAX_DISTINCT, category.labels.length);
-			const palette = buildHuePalette(distinct, isDark);
-			for (let i = 0; i < pts.count; i++) {
-				const code = category.codes[i] ?? 0;
-				const c = (category.labels[code] ?? '') === '' ? noise : (palette[code] ?? noise);
-				put(i, c.r, c.g, c.b);
-			}
-		} else if (pts.color?.kind === 'number' && numberRange) {
-			const span = numberRange.hi - numberRange.lo || 1;
-			for (let i = 0; i < pts.count; i++) {
-				const v = pts.color.values[i]!;
-				if (!Number.isFinite(v)) {
-					put(i, noise.r, noise.g, noise.b);
-					continue;
-				}
-				const c = hexToRgb(interpolateViridis((v - numberRange.lo) / span));
-				put(i, c.r, c.g, c.b);
-			}
-		} else {
-			const [r, g, b] = themeRgba('--primary', '#6a7fd4').map((v) => Math.round(v * 255));
-			for (let i = 0; i < pts.count; i++) put(i, r ?? 0, g ?? 0, b ?? 0);
-		}
-		return buf;
 	});
-
-	const pointState = $derived.by((): Uint8Array | null => {
-		if (!pts) return null;
-		const buf = new Uint8Array(pts.count);
-		const any = selected.size > 0;
-		for (let i = 0; i < pts.count; i++) {
-			const code = category?.codes[i];
-			if (code !== undefined && hidden.has(code)) buf[i] = ST_HIDDEN;
-			else if (any && !selected.has(i)) buf[i] = ST_DIMMED;
-			else if (category && (category.labels[code ?? 0] ?? '') === '') buf[i] = ST_NOISE;
-			else buf[i] = ST_NORMAL;
-		}
-		return buf;
-	});
-
-	const legendRows = $derived(
-		category
-			? buildCategoryLegend(category, selected.size > 0 ? selected : null, isDark, MAX_DISTINCT)
-			: [],
-	);
 
 	const maximized = $derived(dockControl.maximized === 'atlas');
-	let mode = $state<'lasso' | 'pan'>('lasso');
+	let mode = $state<AtlasTool>('lasso');
 	/** Whether the legend shows on a narrow map, where it is a toggle (always shown when wide). */
 	let legendOpen = $state(false);
-	let mapW = $state(0);
-	const legendBeside = $derived(mapW >= LEGEND_BESIDE_PX);
-	let mapH = $state(0);
-	let hover = $state.raw<{ index: number; at: Pointed['at'] } | null>(null);
+	/** What the map says of itself, for the toolbar. */
+	let drawn = $state.raw<MapFacts | null>(null);
 	const opened = $derived(plain.opened);
 	// What the maximized map's panes show, until the reader closes one: the row open, and the rows selected.
 	let closedRow = $state.raw<typeof plain.opened>(null);
-	let closedRows = $state.raw<number[] | null>(null);
+	let closedRows = $state.raw<ReadonlySet<number> | null>(null);
 	const rowOpen = $derived(opened !== null && opened.table === table && opened !== closedRow);
 	/** The most selected rows listed at once. */
 	const LISTED = 500;
 	const listed = $derived([...selected].slice(0, LISTED));
-	const markAt = (i: number): { x: number; y: number; rgb: [number, number, number] } | null => {
-		const [px, py] = [pts?.x[i], pts?.y[i]];
-		if (px === undefined || py === undefined || !baseRgb) return null;
-		return { x: px, y: py, rgb: [baseRgb[i * 3]!, baseRgb[i * 3 + 1]!, baseRgb[i * 3 + 2]!] };
-	};
-	const marker = $derived.by(() => {
+	/** The row open, ringed and named. */
+	const active = $derived.by(() => {
 		if (!pts || !opened || opened.table !== table) return null;
 		const i = pts.rowid.indexOf(opened.rowid);
-		const mark = i < 0 ? null : markAt(i);
-		return mark && { ...mark, name: label(i) ?? '' };
+		return i < 0 ? null : { key: String(opened.rowid), name: label(i) ?? '' };
 	});
-	const hoveredMark = $derived(hover ? markAt(hover.index) : null);
-	/** Each category's name at the middle of its rows. */
-	const mapNames = $derived.by((): MapName[] => {
-		if (!pts || !category || !baseRgb) return [];
-		return [...groupPlaces(category.codes, pts.x, pts.y)].flatMap(([code, place]) => {
-			const text = category.labels[code] ?? '';
-			const mark = markAt(place.first);
-			return text === '' || !mark || hidden.has(code)
-				? []
-				: [{ ...place, text, number: null, rgb: mark.rgb }];
-		});
-	});
-
-	/** Select `indices` of this set-up's points; a selection kept for another set-up is let go. */
-	function select(indices: number[]): void {
-		if (kept.key !== key) kept.hidden = [];
-		kept.key = key;
-		kept.selected = indices;
-	}
-
-	const pointOf = ({ x, y }: Pointed): number | null =>
-		grid && pts ? nearestIndex(grid, pts.x, pts.y, x, y) : null;
-	function onHover(on: Pointed): void {
-		const index = pointOf(on);
-		hover = index === null ? null : { index, at: on.at };
-	}
-
-	function onPick(on: Pointed): void {
-		const i = pointOf(on);
-		if (i !== null) openPoint(i);
-	}
 
 	/** Open the row of the point `i` in full. */
 	function openPoint(i: number): void {
@@ -267,24 +137,6 @@
 			qualified: qualifiedTable(facts.id, table),
 		};
 		dockControl.inspect();
-	}
-
-	function onLasso(around: Pt[]): void {
-		if (pts) select(indicesInPolygon(pts.x, pts.y, around));
-	}
-
-	function pickCategory(code: number): void {
-		if (!category) return;
-		const out: number[] = [];
-		for (let i = 0; i < category.codes.length; i++) if (category.codes[i] === code) out.push(i);
-		select(out);
-	}
-
-	function toggleHidden(code: number): void {
-		if (kept.key !== key) kept.selected = [];
-		const now = [...hidden];
-		kept.key = key;
-		kept.hidden = hidden.has(code) ? now.filter((c) => c !== code) : [...now, code];
 	}
 
 	const n = (v: number): string => v.toLocaleString();
@@ -352,7 +204,7 @@
 			{@render tool('pan', 'Pan', 'Pan: drag to move; scroll to zoom')}
 		</div>
 	</FitItem>
-	{#if (category || numberRange) && !legendBeside}
+	{#if pts?.color && drawn && !drawn.legendBeside}
 		<!-- The legend, behind a toggle where the map is too narrow to hold it beside its points (the map's own layout):
 		     drawn or not, never hidden by the panel's width, since its measured width must not depend on the row's. -->
 		<FitItem id="plain-atlas-legend" steps="icon:1">
@@ -374,7 +226,7 @@
 {/snippet}
 
 {#snippet more()}
-	{#if pts && pts.count >= DENSITY_FROM}
+	{#if drawn?.density === null}
 		<Button
 			variant={crossFilter.density ? 'secondary' : 'ghost'}
 			size="xs"
@@ -392,7 +244,7 @@
 {/snippet}
 
 {#snippet filters()}
-	{#if maximized && closedRows === kept.selected}
+	{#if maximized && closedRows === selected}
 		<FitItem id="plain-atlas-rows" steps="icon:2">
 			<Button variant="ghost" size="xs" aria-label="List rows" onclick={() => (closedRows = null)}
 				><Rows3 /><span data-fit-word>List rows</span></Button
@@ -404,7 +256,7 @@
 			label="{n(selected.size)} selected"
 			title="{selectedLabels.join(', ')}{selected.size > selectedLabels.length ? ', …' : ''}"
 			clear="Clear the selection"
-			onclear={() => select([])}
+			onclear={() => atlas.clearSelection()}
 		/>
 	</FitItem>
 {/snippet}
@@ -414,52 +266,21 @@
 {/snippet}
 
 {#snippet map()}
-	{#if pts && baseRgb && pointState}
-		<div
-			{@attach observeSize((w, h) => ([mapW, mapH] = [w, h]))}
-			data-map
-			class="@container relative h-full min-h-0"
-		>
-			{#if mapW > 0 && mapH > 0}
-				<GpuScatter
-					x={pts.x}
-					y={pts.y}
-					{fitBounds}
-					{baseRgb}
-					state={pointState}
-					filterAlpha={DIM_ALPHA}
-					noiseAlpha={NOISE_ALPHA}
-					pointSize={0}
-					width={mapW}
-					height={mapH}
-					{onHover}
-					onHoverEnd={() => (hover = null)}
-					{onPick}
-					{onLasso}
-					{mode}
-					{marker}
-					hovered={hoveredMark}
-					names={mapNames}
-					density={crossFilter.density}
-					insets={{
-						top: 20,
-						// Beside the legend where it stands at the map's side (a wide map); a narrow map holds it
-						// at its top, behind the toolbar's Legend.
-						right: (category || numberRange) && legendBeside ? 240 : 20,
-						bottom: 20,
-						left: 20,
-					}}
-				/>
-			{/if}
-
-			{#if hover}
-				{@const { index, at } = hover}
-				<PointerCard
-					x={at.x}
-					y={at.y}
-					within={{ width: mapW, height: mapH }}
-					data-testid="atlas-card"
-				>
+	<AtlasMap
+		{source}
+		{atlas}
+		{active}
+		onpress={({ index }) => openPoint(index)}
+		density={crossFilter.density}
+		channelName={() => setup?.color ?? ''}
+		clearOfLegend
+		bind:mode
+		bind:legendOpen
+		onfacts={(next) => (drawn = next)}
+	>
+		{#snippet card({ index, at, within })}
+			{#if index !== null && pts}
+				<PointerCard x={at.x} y={at.y} {within} data-testid="atlas-card">
 					<p class="p-2.5 break-words">
 						<span class="text-sm">{label(index) ?? `row ${pts.rowid[index]}`}</span>
 						{#if colourOf(index) !== null}
@@ -468,47 +289,8 @@
 					</p>
 				</PointerCard>
 			{/if}
-
-			<div class={legendOpen || legendBeside ? 'contents' : 'hidden'}>
-				{#if category}
-					<AtlasLegend
-						legendMode={setup?.color ?? 'none'}
-						clusterRows={[]}
-						categoryRows={legendRows}
-						clusterStats={{ total: 0, noise: 0 }}
-						categoryTitle={setup?.color ?? ''}
-						categoryTotal={category.labels.length}
-						legendFiltered={selected.size > 0}
-						{hidden}
-						{isDark}
-						onPickCluster={() => {}}
-						onPickCategory={pickCategory}
-						onToggleHidden={toggleHidden}
-						onShowAll={() => (kept.hidden = [])}
-					/>
-				{:else if numberRange}
-					<div
-						class="over-canvas absolute top-1 right-3 flex flex-col gap-1 p-1 text-xs"
-						aria-label="Colour scale"
-						data-over-canvas
-					>
-						<span class="text-muted-foreground font-medium">{setup?.color}</span>
-						<span
-							class="block h-2 w-40 rounded-full"
-							style:background="linear-gradient(to right, {interpolateViridis(0)}, {interpolateViridis(
-								0.5,
-							)}, {interpolateViridis(1)})"
-						></span>
-						<span class="text-muted-foreground flex justify-between tabular-nums"
-							><span>{numberRange.lo.toLocaleString()}</span><span
-								>{numberRange.hi.toLocaleString()}</span
-							></span
-						>
-					</div>
-				{/if}
-			</div>
-		</div>
-	{/if}
+		{/snippet}
+	</AtlasMap>
 {/snippet}
 
 {#snippet row()}
@@ -609,7 +391,7 @@
 					onretry={() => void read.refresh()}
 				/>
 			</div>
-		{:else if !pts || !baseRgb || !pointState}
+		{:else if !pts}
 			<Spinner showLabel label="Placing the points…" class="m-auto" />
 		{:else}
 			<div class="min-h-0 flex-1">
@@ -620,11 +402,11 @@
 						beside={rowOpen
 							? { title: 'Row', content: row, onclose: () => (closedRow = opened) }
 							: null}
-						under={selected.size > 0 && !(closedRows === kept.selected)
+						under={selected.size > 0 && !(closedRows === selected)
 							? {
 									title: 'Selection',
 									content: selection,
-									onclose: () => (closedRows = kept.selected),
+									onclose: () => (closedRows = selected),
 								}
 							: null}
 					/>

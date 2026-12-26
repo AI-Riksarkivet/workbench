@@ -8,20 +8,21 @@
  * (`shapes-own.wgsl`). `fills` draws a path's triangles, each corner the point it indexes (a record's near end, or its
  * far one).
  */
-import type { Program } from '#lib/gpu/core/pipelines.ts';
+import type { Program } from '@workbench/gpu/pipelines';
 import {
 	bindGroupLayout,
 	bound,
 	d,
 	fragmentFn,
 	premultipliedTarget,
-	vertexFn,
-	wgsl,
-	wgslFn,
 	type RenderPipeline,
-} from '#lib/gpu/core/shaders.ts';
-import { View } from '#lib/gpu/core/view.ts';
-import { PictureView } from '#lib/gpu/core/stage.ts';
+	vertexFn,
+	wgslFn,
+} from '@workbench/gpu/shaders';
+import { sharedWgsl } from '@workbench/gpu/wgsl';
+import { wgsl } from '#lib/shaders.ts';
+import { View } from '@workbench/gpu/view';
+import { PictureView } from '#lib/gpu/stage.ts';
 
 /** One record (`draft.ts` `DRAFT_WORDS`): 40 bytes. `extra` and `first` are a segment's count of segments in its path
  *  and its path's first record; `packed` its kind and flags. */
@@ -58,10 +59,7 @@ export const program: Program<DraftPipelines> = {
 			[d.vec2f],
 			d.vec2f,
 		)(wgsl('gpu/draw/shapes-device')).$uses(bound(draftLayout));
-		const coverage = wgslFn(
-			[d.f32],
-			d.f32,
-		)(wgsl('gpu/draw/shapes-coverage')).$uses(bound(draftLayout));
+		const coverage = wgslFn([d.f32], d.f32)(sharedWgsl('coverage')).$uses(bound(draftLayout));
 		const segmentAt = wgslFn(
 			[d.vec2f, d.u32],
 			d.vec2f,

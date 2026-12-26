@@ -193,13 +193,14 @@ Evidence for holding it at arm's length:
 - It is pre-1.0, pinned exactly, patched (29 lines), and 0.12.12 is already out.
 
 So: shaders stay WGSL strings (no TGSL, no `unplugin-typegpu`); schemas, layouts and pipeline creation are TypeGPU's;
-`#lib/gpu/core/` is the only place that imports `typegpu`. If a release breaks, the fallback is raw WebGPU with
+`frontend/packages/gpu/src/core/` is the only place that imports `typegpu`. If a release breaks, the fallback is raw WebGPU with
 hand-written `GPUVertexBufferLayout`s, which I estimate at about 300 more lines and no change above the core.
 
 ### 2.2 Modules
 
 ```
-#lib/gpu/core/      host.ts      one adapter + device, limits, loss and restore, timestamp queries
+packages/gpu/src/core/  (@workbench/gpu, under frontend/)
+                    host.ts      one adapter + device, limits, loss and restore, timestamp queries
                     surface.ts   a canvas on the device: context, size, view uniform, frame scheduler, one pass;
                                  it follows its own window's device pixel ratio, holds the screen pixels the window lays
                                  it out on (`device-pixel-content-box`) and takes its frames from that window
@@ -211,8 +212,8 @@ hand-written `GPUVertexBufferLayout`s, which I estimate at about 300 more lines 
                     masks.ts     R8 atlas pages, one draw
                     image.ts     mipmapped or tiled picture, external (video) variant, colour adjustments
                     draft.ts     the immediate-mode builder tools and editors draw previews with
-                    page-light.wgsl  the opacity that gives a pixel the light of what it holds (§2.10)
-#lib/gpu/           map-camera.svelte.ts  map-pointer.svelte.ts  over-canvas.ts
+packages/gpu/src/   core/page-light.wgsl  the opacity that gives a pixel the light of what it holds (§2.10)
+                    map-camera.svelte.ts  map-pointer.svelte.ts  over-canvas.ts
                                  a flat map's camera and pointer, and what the page lays over it (the atlas, the graph)
 #lib/gpu/labels/    columns.ts   Arrow table -> typed columns, codes, kind partition
                     style.ts     the row style table
@@ -612,7 +613,7 @@ ground (`--card`) with no frame of their own, and what the page keeps over them 
 look, a see-through card with no edge (`over-canvas`, `app.css`). Only the card beside the pointer is opaque, with an
 edge and a shadow, as a popover is.
 
-**Names and icons** (`#lib/gpu/text`). A name is rasterised whole, once, by the browser's own 2-D canvas in the page's
+**Names and icons** (`frontend/packages/gpu/src/text`). A name is rasterised whole, once, by the browser's own 2-D canvas in the page's
 face at the canvas's pixel ratio (`text-atlas.ts`), so its shaping, its scripts and its sharpness are the page's and no
 font atlas is generated at build time; an icon is a stroked path rasterised the same way. A raster holds two channels,
 the glyphs and the glyphs with a border, so the ink and the page-coloured border under it are colours of the instance
@@ -623,7 +624,7 @@ Where names stand is worked out on the CPU for each camera (`placement.ts`): ask
 takes the first side of its mark free of the names before it and of every mark, and one that finds none is not drawn,
 so no name covers another; a pinned one (the hovered and the selected node's, and their neighbours') may cover a mark.
 What the page lays over a canvas (its legend, its zoom controls: whatever carries `data-over-canvas`,
-`#lib/gpu/over-canvas.ts`) is held against every name, the pinned ones too.
+`frontend/packages/gpu/src/over-canvas.ts`) is held against every name, the pinned ones too.
 
 **The graph** (`#lib/graph`: `graph-layer.ts` draws it, `graph-writing.ts` says what is written where). One pass: the
 edges, their names, the nodes, their icons, their names.
@@ -657,10 +658,10 @@ A node dragged stays where it is put, and those that relate to it alone, in the 
 move the one the keyboard is on, and its menu offers the same. Its place is kept with the graph it was given in, and
 nothing is written. Two nodes that relate both ways have an edge for each way, on one line, and pull at each other once.
 A line the pointer rests on for 120 ms is lit, its two ends named, and what the relationships say each way stands in a
-card (`#lib/gpu/PointerCard.svelte`, the atlas's too) beside the line, never over it, wherever along it the pointer goes
-(`#lib/gpu/pointer-card.ts`); the detail of the node selected says the same of each of its neighbours, which is where a
+card (`frontend/packages/gpu/src/PointerCard.svelte`, the atlas's too) beside the line, never over it, wherever along it the pointer goes
+(`frontend/packages/gpu/src/pointer-card.ts`); the detail of the node selected says the same of each of its neighbours, which is where a
 keyboard and a screen reader find it. The types' colours are one order of seven hues
-checked for contrast and colour-blind readers (`#lib/gpu/categorical.ts`), which the atlas's clusters share, and a type
+checked for contrast and colour-blind readers (`frontend/packages/gpu/src/categorical.ts`), which the atlas's clusters share, and a type
 always carries its icon too. A dimmed node is mixed toward the page rather than faded, so no edge shows through it.
 
 **The steps on a graph** (`graph-steps.svelte.ts`, `GraphCanvas.svelte`). A node expanded brings its neighbours in
@@ -679,7 +680,7 @@ Nothing is drawn while nothing changes, and an expansion costs a pan no more tha
 and 245 edges, 2026-12-22, an NVIDIA GB10: main thread about 1.2 ms a frame at the median, GPU 0.02 ms, with it and
 without).
 
-**The atlas** (`#lib/atlas`). A point's size and opacity follow how many share the view (`atlas-look.ts`): 11 CSS px and
+**The atlas** (`@workbench/atlas`). A point's size and opacity follow how many share the view (`atlas-look.ts`): 11 CSS px and
 whole for a few, 1.8 px and faint at a million, so a crowd reads darker than a scattering. The **density** under them
 (`atlas-density.ts`) is made in data space, not on the screen: the points are splatted as colour and count into a
 384 × 384 half-float texture over the whole map, blurred by a Gaussian in two passes, and drawn as one quad, a wash and
@@ -692,12 +693,12 @@ number: no descriptor names a cluster. Where two carry the same topic, each one'
 in the muted colour. A space that names no groups and no channel is drawn in one colour, with no names, no Colour by and
 no Legend.
 
-While an item's neighbours are listed (`crossFilter.near`) each is ringed and joined to the item by a spoke of a pixel and
+While an item's neighbours are listed (`crossFilter.map.near`) each is ringed and joined to the item by a spoke of a pixel and
 a half (`atlas-spokes.*`, one instance each, at most 100, under the points), the nearer the stronger, and every other
 point is dimmed to about a third of what a filter leaves, so the few joined are read against the map.
 
-**The camera** and the pointer are one for both canvases (`#lib/gpu/map-camera.svelte.ts`, `map-pointer.svelte.ts`). It
-eases to a fit, a zoom step and a node or point brought into view in 220 ms (`#lib/gpu/camera-ease.ts`), at once under
+**The camera** and the pointer are one for both canvases (`frontend/packages/gpu/src/map-camera.svelte.ts`, `map-pointer.svelte.ts`). It
+eases to a fit, a zoom step and a node or point brought into view in 220 ms (`frontend/packages/gpu/src/camera-ease.ts`), at once under
 reduced motion; any gesture takes it over, and a press is a drag only once it has gone 4 px. A picked node's
 neighbourhood is laid out with that node under the pointer and eases from there. A canvas resized, by a pane opening
 beside it or a divider dragged, draws every point where it was and then eases to its new fit; a camera the reader moved
@@ -812,7 +813,7 @@ fn adjust(c: vec3f) -> vec3f {
   contrast draw as before. **Saturation uses Rec.709's weights** (owner, 2026-12-06), not pixi's equal thirds, so a
   desaturated picture changes slightly. A slider step is one uniform write and the picture's one pass; the labels'
   canvas above is not drawn again (a test counts both).
-- **The stage's layer contract** (`#lib/gpu/core/stage.ts` `StageLayer`). The stage is one pass on the shared device:
+- **The stage's layer contract** (`#lib/gpu/stage.ts` `StageLayer`). The stage is one pass on the shared device:
   the canvas cleared, the picture (a still's texture or a video frame's), then each layer's `record(pass)` in the order
   added, submitted once. A layer's `ready(gpu)` runs on each device it is given (the first, and the one after a loss)
   and `lost()` when one goes; there is no `present()`, since no layer draws on a canvas of its own. A layer is added
@@ -1103,7 +1104,7 @@ fragment shader is the quad SDF.
 `packSegments`), its start's box and unit and its end's, in a batch of their own drawn by the shapes pipeline after the
 delta, so it takes the style table, the highlight, the dim and the fragment every other box has; the second record of
 each pair draws nothing. A held stretch carries a flag rather than a largest end. The playhead is a `vec2u` uniform of
-the layer's bind group, subtracted from a stretch's units with the borrow by the one function the strip shares (`#lib/gpu/core/time-offset.wgsl`). The
+the layer's bind group, subtracted from a stretch's units with the borrow by the one function the strip shares (`frontend/packages/gpu/src/core/time-offset.wgsl`). The
 stretches come from `tracks.ts` `segmentsOf`, and a unit test evaluates the packed words by the shader's arithmetic in
 float32 against `boxAt` on every frame of a track holding every rule. A keyframe row is drawn by its stretch alone
 (style flag 64, `STYLE_TRACKED`), whatever batch holds its own box; hiding a track is its rows' hidden flag. The CPU
@@ -1382,7 +1383,7 @@ its numbers cannot be compared across canvases. R1 fixes each flaw the review na
 
 Two tests Rerun has and this design lacked:
 
-8. **A WGSL validation test over every shader.** Each shader is its own `.wgsl` file under `#lib/gpu` (imported as
+8. **A WGSL validation test over every shader.** Each shader is its own `.wgsl` file beside its renderer (imported as
    text, so the test can list them); a browser test creates every pipeline's final module, as TypeGPU resolves it, with
    `device.createShaderModule` and asserts `getCompilationInfo()` holds no error and no warning. It runs on the
    suite's software adapter, which uses the browser's real WGSL compiler. No shader in this document has been
@@ -1604,7 +1605,7 @@ Depends on: nothing.
 **R2. One GPU device for the app, and every hand-written canvas is a surface on it** (M1). Fable.
 Depends on: R1.
 - [ ] The atlas, the graph and the time strip draw on one device; opening and closing panels 50 times creates one.
-- [ ] `typegpu` is imported only under `#lib/gpu/core` (an oxlint import rule).
+- [ ] `typegpu` is imported only under `frontend/packages/gpu/src/core` (an oxlint import rule).
 - [ ] A forced device loss (`device.destroy()` in a test hook) restores all three canvases with no reload.
 - [ ] Every shader is a `.wgsl` file, and a browser test compiles each pipeline's final module and fails on any
       compilation error or warning (§6.1). It stays in the suite for every later row.

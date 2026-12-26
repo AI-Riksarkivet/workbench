@@ -3,6 +3,9 @@
    sources so the classes its components use are generated. */
 @import '@ui-kit/core/styles.css';
 
+/* The canvases' parts and the atlas (`frontend/packages`): the look of what lies over a canvas, and a scan of their sources. */
+@import '@workbench/atlas/styles.css';
+
 /* The dock: horizon-layout's structural sheet, then the design system's palette for it, both under `base` so the
    Tailwind utilities a panel's content is styled with win over them. Imported here rather than by the route so a popout
    window, which copies the page's stylesheets when it opens, finds them already loaded. */
@@ -82,15 +85,6 @@
 /* The page that leaves fades out over the new one (`routes/+layout.svelte`) and lets its presses through. */
 ::view-transition {
 	pointer-events: none;
-}
-
-/* What lies over a canvas (a legend, the zoom, a note): on the panel's own ground, seen through a little, with no edge of
-   its own, so that over a map it reads as its margin and over a picture its words stay readable. */
-@utility over-canvas {
-	border-radius: var(--radius-md);
-	background-color: color-mix(in oklch, var(--card) 90%, transparent);
-	color: var(--card-foreground);
-	backdrop-filter: blur(4px);
 }
 
 /* A box that scrolls in a panel is told from what stands above and under it by a line at an edge that more lies past, so

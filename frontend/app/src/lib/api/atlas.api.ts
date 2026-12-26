@@ -19,19 +19,28 @@ import * as v from 'valibot';
 import {
 	atlasAssemblyOf,
 	atlasManifestOf,
-	getAtlasChunks,
-	getAtlasStatus,
 	isSampled,
 	type AtlasAssembly,
-	type ChunkRef,
-	type Rows,
-} from '@workbench/explorer-api';
+	type PointShape,
+} from '@workbench/atlas/points';
+import { getAtlasChunks, getAtlasStatus } from '@workbench/explorer-api';
+import type { ChunkRef } from '@workbench/arrow/chunks';
+import type { DatasetView } from '@workbench/explorer-api/descriptor';
+import type { Rows } from '@workbench/arrow/rows';
 import { query, stored } from '#lib/reads.svelte.ts';
 import { orFail } from './datasets.api.ts';
 import { heldView } from './explore.api.ts';
 import { answerEntry, readBytes } from './client.ts';
 import { forgetOtherVersions, reading } from './reading.ts';
 import { serviceUrl } from './services.ts';
+
+/** How `view` names a point of `space`: by its key as its rows are named, grouped by document. */
+const shapeOf = (view: DatasetView, space: string): PointShape => ({
+	identity: view.keyFields,
+	document: view.docKeyField,
+	clustered: Boolean(view.atlasSpace(space)?.cluster),
+	channels: view.atlasChannels(space),
+});
 
 const AtlasInput = v.object({ dataset: v.string(), space: v.string() });
 
@@ -45,8 +54,9 @@ export const atlasManifest = stored(
 		const url = serviceUrl('viewer', `/api/atlas/points?${query}`);
 		const [view, read] = await Promise.all([heldView(dataset), readBytes(url, 'the viewer')]);
 		const manifest = answerEntry('atlas-manifest', url, orFail(read));
+		const shape = shapeOf(view, space);
 		const planned = atlasManifestOf(manifest);
-		if (!isSampled(planned)) return atlasAssemblyOf(manifest, view, space);
+		if (!isSampled(planned)) return atlasAssemblyOf(manifest, space, shape);
 		// The sample of the version the chunks were planned at, so its points fall in those chunks.
 		const at = new URLSearchParams({ dataset, space, version: planned.version ?? '' });
 		const sampleUrl = serviceUrl('viewer', `/api/atlas/sample?${at}`);
@@ -55,7 +65,7 @@ export const atlasManifest = stored(
 			sampleUrl,
 			orFail(await readBytes(sampleUrl, 'the viewer')),
 		);
-		return atlasAssemblyOf(manifest, view, space, sample);
+		return atlasAssemblyOf(manifest, space, shape, sample);
 	},
 );
 

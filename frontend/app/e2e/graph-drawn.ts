@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 
-/** What the last frame of the graph's canvas drew (`#lib/gpu/core/test-hooks.ts`). */
+/** What the last frame of the graph's canvas drew (`#lib/graph/test-hooks.ts`). */
 export type GraphDrawn = {
 	nodes: number;
 	edges: number;

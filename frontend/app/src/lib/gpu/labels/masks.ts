@@ -29,7 +29,7 @@ import {
 } from './mask-pages.ts';
 import { MaskPainter, type PaintedRect } from './mask-paint.ts';
 import { textAt, textBytes, type LabelColumns, type TextColumn } from './columns.ts';
-import { perfWorkBegan, perfWorked } from '#lib/gpu/perf.ts';
+import { perfWorkBegan, perfWorked } from '@workbench/gpu/perf';
 import { rowsRead } from '#lib/rows-read.ts';
 
 /** One mask record: its box in image units (four f32), its row, its page, its slot's origin and size in texels (two

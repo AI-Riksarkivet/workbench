@@ -65,7 +65,7 @@ export const test = base.extend<{ consoleGuard: ConsoleGuard; deterministicCover
 		]);
 	},
 	// The suite's screenshots read what a canvas drew, so every page is drawn with the deterministic-coverage switch on
-	// (`docs/design/renderer.md` §6.1 item 9, `#lib/gpu/core/host.ts`): an analytic edge is drawn hard, the same on
+	// (`docs/design/renderer.md` §6.1 item 9, `@workbench/gpu/host`): an analytic edge is drawn hard, the same on
 	// every adapter, rather than feathered by the adapter's own rounding.
 	deterministicCoverage: [
 		async ({ context }, use) => {

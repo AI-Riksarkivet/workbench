@@ -15,7 +15,7 @@
  *
  * Pure: no fetch, no GPU.
  */
-import type { Rows } from '@workbench/explorer-api';
+import type { Rows } from '@workbench/arrow/rows';
 
 /** Why a decode stopped short of the whole recording, where it did. */
 export type PeaksCut = 'bytes' | 'length' | 'time';

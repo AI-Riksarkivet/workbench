@@ -11,7 +11,7 @@
 	import { Select } from '@ui-kit/core/select';
 	import { cn } from '@ui-kit/core/utils';
 	import { onDestroy } from 'svelte';
-	import { store, type Entry } from '@workbench/explorer-api/store';
+	import { store, type Entry } from '@workbench/arrow/store';
 	import { annotationsUrl, readLayer } from '#lib/api/annotations.api.ts';
 	import type { TaskDetail } from '#lib/api/projects.types.ts';
 	import PersonName from '#lib/identity/PersonName.svelte';

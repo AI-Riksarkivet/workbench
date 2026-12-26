@@ -1,6 +1,6 @@
 /**
  * The time strip on the GPU (`docs/design/renderer.md` §5.1, §5.3): a surface on the app's one device
- * (`#lib/gpu/core/surface.ts`) and what the strip keeps there.
+ * (`@workbench/gpu/surface`) and what the strip keeps there.
  *
  * - **The waveform is one texture**, every level of it (`waveform/peaks.ts`), uploaded when the waveform arrives and
  *   again on the device made after a loss; the fragment shader finds each column's buckets in it.
@@ -23,11 +23,11 @@
  * What each frame draws is handed over whole (`StripFrame`); the renderer uploads what is not what it holds, by
  * identity, so a caller keeps each part between frames while it stays as it is.
  */
-import { writeBytes, type VertexBuffer } from '#lib/gpu/core/buffers.ts';
-import type { FrameMeter } from '#lib/gpu/frame.ts';
-import { pipelinesOf } from '#lib/gpu/core/pipelines.ts';
-import { d, type RenderPipeline, type Uniform } from '#lib/gpu/core/shaders.ts';
-import { Surface, type SurfaceGpu } from '#lib/gpu/core/surface.ts';
+import { writeBytes, type VertexBuffer } from '@workbench/gpu/buffers';
+import type { FrameMeter } from '@workbench/gpu/frame';
+import { pipelinesOf } from '@workbench/gpu/pipelines';
+import { d, type RenderPipeline, type Uniform } from '@workbench/gpu/shaders';
+import { Surface, type SurfaceGpu } from '@workbench/gpu/surface';
 import {
 	countsTexture,
 	instanceLayout,
@@ -206,7 +206,7 @@ export class StripRenderer {
 	/**
 	 * A renderer on `canvas`, set up on the app's device as soon as there is one and again after a loss (`ready`, after
 	 * which the caller draws), or the reason it cannot draw (`refused`, no WebGPU here). `draw` is called at each frame
-	 * `requestFrame` asks for. `meter` times its frames while the performance readout is on (`#lib/gpu/frame.ts`); null,
+	 * `requestFrame` asks for. `meter` times its frames while the performance readout is on (`@workbench/gpu/frame`); null,
 	 * it adds nothing. A refusal is not final: `retry` asks for the app's device again.
 	 */
 	constructor(
@@ -325,7 +325,7 @@ export class StripRenderer {
 		this.#surface.requestFrame();
 	}
 
-	/** Ask for the app's device again after a refusal (`#lib/gpu/core/host.ts` `retryGpu`). */
+	/** Ask for the app's device again after a refusal (`@workbench/gpu/host` `retryGpu`). */
 	retry(): void {
 		this.#surface.retry();
 	}

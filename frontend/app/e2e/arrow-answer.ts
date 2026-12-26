@@ -15,7 +15,7 @@ import {
 	tableToIPC,
 	vectorFromArray,
 } from 'apache-arrow';
-import { ArrowStore } from '@workbench/explorer-api/store';
+import { ArrowStore } from '@workbench/arrow/store';
 
 /** A cell's Arrow type where its column names none: text, a 64-bit integer for a `BigInt`, a float64 for a number, a
  *  boolean, bytes, and JSON text for anything nested (as a table holding a JSON column answers it). */

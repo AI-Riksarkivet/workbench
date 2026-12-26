@@ -51,7 +51,7 @@ import { ENDED, setSigner, type Signer } from './api/client.ts';
 import { readLog } from './api/read-log.svelte.ts';
 import { setServices } from './api/services.ts';
 import { forgetDescriptorRevisions } from './api/descriptor-revision.ts';
-import { store } from '@workbench/explorer-api/store';
+import { store } from '@workbench/arrow/store';
 import { sameOriginPath } from './return-path.ts';
 
 type DPoPStore = NonNullable<UserManagerSettings['dpop']>['store'];

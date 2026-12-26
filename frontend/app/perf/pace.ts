@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 
 // The frames a canvas shows a second while a gesture is held, and the refreshes it missed: what a person calls its frame
-// rate. The readout's own counts (`#lib/gpu/frame.ts`) are of the frames a canvas drew, and of two drawn between two
+// rate. The readout's own counts (`@workbench/gpu/frame`) are of the frames a canvas drew, and of two drawn between two
 // refreshes the page shows one, so this counts the refreshes the browser gave the page (its animation frames) that a
 // canvas had drawn for.
 

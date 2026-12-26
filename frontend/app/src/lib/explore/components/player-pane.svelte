@@ -68,7 +68,7 @@
 	import { labelsShown } from '#lib/explore/labels.svelte.ts';
 	import { LabelsOnPicture, type PointedLabel } from '#lib/explore/labels-on-picture.svelte.ts';
 	import { labelRows, labelUnder, regionRowOf } from '#lib/explore/labels-on-strip.ts';
-	import PointerCard from '#lib/gpu/PointerCard.svelte';
+	import PointerCard from '@workbench/gpu/PointerCard.svelte';
 	import { namedRegions } from '#lib/labels/strip-lanes.ts';
 	import VersionGoneNote from '#lib/dock/VersionGoneNote.svelte';
 	import ImageStage, {
@@ -80,7 +80,7 @@
 	import { presentedFrames } from '#lib/media/time/ticker.ts';
 	import { partsLabel, type StripHit, type StripRow } from '#lib/media/time/strip.ts';
 	import { speakerSpans } from '#lib/media/time/speakers.ts';
-	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
+	import { themeRgba } from '@workbench/gpu/theme-colours';
 	import {
 		MICROSECONDS,
 		nearestUnit,

@@ -1,5 +1,5 @@
-import type { FrameMeter } from '#lib/gpu/frame.ts';
-import type { OpenSpan } from '#lib/gpu/perf.ts';
+import type { FrameMeter } from '@workbench/gpu/frame';
+import type { OpenSpan } from '@workbench/gpu/perf';
 import { Table } from 'apache-arrow';
 import { DEFAULT_ALPHA } from '#lib/gpu/draw/default-alpha.ts';
 import {
@@ -42,7 +42,7 @@ import {
 	STYLE_TRACKED,
 	STYLE_WORDS,
 } from '#lib/gpu/labels/style.ts';
-import type { StageLayer } from '#lib/gpu/core/stage.ts';
+import type { StageLayer } from '#lib/gpu/stage.ts';
 import {
 	appendCodes,
 	appendedTo,
@@ -235,11 +235,11 @@ export class AnnotationLayer {
 	/** The stage's view: its zoom is CSS pixels to an image unit. */
 	private readonly stageView: { readonly zoom: number };
 	private stage: ShapeStage;
-	/** The performance readout's meter (`#lib/gpu/frame.ts`), told what each frame drew under `meterName`; null while
+	/** The performance readout's meter (`@workbench/gpu/frame`), told what each frame drew under `meterName`; null while
 	 *  the readout is off, which adds nothing. */
 	meter: FrameMeter | null = null;
 	meterName = 'shapes';
-	/** The opening of the item this layer draws, marked as the layer gets on (`#lib/gpu/perf.ts`); null while the
+	/** The opening of the item this layer draws, marked as the layer gets on (`@workbench/gpu/perf`); null while the
 	 *  readout is off, and on a layer that is not the item's own. */
 	opening: OpenSpan | null = null;
 	/** The opening whose shapes' first frame is drawn: its masks may be ready with that frame or any after it. */

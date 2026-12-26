@@ -1,6 +1,6 @@
 /**
  * The image stage's own renderer (`docs/design/renderer.md` §3): the picture under the labels, drawn on the app's one
- * GPU device (`#lib/gpu/core/host.ts`) as a surface of its own (`#lib/gpu/core/surface.ts`), in one render pass a frame.
+ * GPU device (`@workbench/gpu/host`) as a surface of its own (`@workbench/gpu/surface`), in one render pass a frame.
  *
  * - **The size check comes first.** A still's width and height are the loaded `<img>`'s (`naturalWidth`,
  *   `naturalHeight`, read from its header; the browser has not decoded its pixels for a texture yet), and are checked
@@ -36,16 +36,16 @@
  *   device made after a loss is the open.
  *
  * **The layer contract.** A layer is drawn over the picture, in the order layers were added, every one of them after
- * the picture, whether the picture is a still or a video's frame (`StageLayer`, `#lib/gpu/core/stage.ts`): each records its draws into the stage's
+ * the picture, whether the picture is a still or a video's frame (`StageLayer`, `#lib/gpu/stage.ts`): each records its draws into the stage's
  * one render pass (`record`), reading where the picture is from `StageGpu.picture`. A layer that changes alone asks for
  * a frame (`requestDraw`).
  */
-import type { FrameMeter } from '#lib/gpu/frame.ts';
-import { pipelinesOf } from '#lib/gpu/core/pipelines.ts';
-import { d, type RenderPipeline, type Root, type Uniform } from '#lib/gpu/core/shaders.ts';
-import { Surface, type SurfaceGpu } from '#lib/gpu/core/surface.ts';
-import { perfWorkBegan, perfWorked } from '#lib/gpu/perf.ts';
-import { PictureView, type StageGpu, type StageLayer } from '#lib/gpu/core/stage.ts';
+import type { FrameMeter } from '@workbench/gpu/frame';
+import { pipelinesOf } from '@workbench/gpu/pipelines';
+import { d, type RenderPipeline, type Root, type Uniform } from '@workbench/gpu/shaders';
+import { Surface, type SurfaceGpu } from '@workbench/gpu/surface';
+import { perfWorkBegan, perfWorked } from '@workbench/gpu/perf';
+import { PictureView, type StageGpu, type StageLayer } from '#lib/gpu/stage.ts';
 import { DecodeDropped, PictureDecoder } from './picture-decode.ts';
 import { Adjust, PICTURE_FORMAT, pictureLayout, program } from './picture.pipeline.ts';
 import { nextTask } from '#lib/next-task.ts';

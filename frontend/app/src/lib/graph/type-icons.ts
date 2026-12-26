@@ -1,11 +1,11 @@
 /**
  * The icons a graph's node types are drawn with, a fixed set picked by a type's name: Lucide's shapes (ISC licence,
  * https://lucide.dev), as path data on its 24-unit grid, since the canvas rasterises them into its text atlas
- * (`#lib/gpu/text/text-atlas.ts`) and Lucide's components hand no geometry out. The legend draws the same paths
+ * (`@workbench/gpu/text/text-atlas`) and Lucide's components hand no geometry out. The legend draws the same paths
  * (`TypeIcon.svelte`), so the two cannot disagree. Every shape is a stroke of 2 units, round at its ends.
  */
-import { ATLAS_PALETTE } from '#lib/atlas/atlas-colors.ts';
-import { CATEGORICAL, hexToRgb, type Rgb } from '#lib/gpu/categorical.ts';
+import { ATLAS_PALETTE } from '@workbench/atlas/colours';
+import { CATEGORICAL, hexToRgb, type Rgb } from '@workbench/gpu/categorical';
 
 const circle = (cx: number, cy: number, r: number): string =>
 	`M${cx - r} ${cy}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
@@ -55,7 +55,7 @@ export const TYPE_ICONS = {
 export type TypeIconName = keyof typeof TYPE_ICONS;
 
 /** The type labels a knowledge graph's extraction writes: what each is called, its icon, and its slot of the
- *  categorical order (`#lib/gpu/categorical.ts`), so a type keeps its colour whichever others are present. */
+ *  categorical order (`@workbench/gpu/categorical`), so a type keeps its colour whichever others are present. */
 const TYPES: Readonly<Record<string, { name: string; icon: TypeIconName; slot: number }>> = {
 	PERSON: { name: 'Person', icon: 'person', slot: 0 },
 	WORK: { name: 'Work', icon: 'work', slot: 1 },

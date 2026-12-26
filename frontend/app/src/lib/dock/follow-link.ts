@@ -9,7 +9,7 @@
  */
 import type { SearchMode } from '@workbench/explorer-api';
 import { explore } from '#lib/explore/explore.svelte.ts';
-import { thumbSource, type ThumbView } from '#lib/atlas/atlas-thumbs.ts';
+import { thumbSource, type ThumbView } from '#lib/atlas/pictures.ts';
 import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 import { graphExplorer } from '#lib/graph/graph-explorer.svelte.ts';
 import { labels } from '#lib/explore/labels.svelte.ts';

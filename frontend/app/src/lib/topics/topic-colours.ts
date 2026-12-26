@@ -3,8 +3,8 @@
  * largest topic first, so the treemap and the flow agree. The unclustered rows are grey and take no rank, so showing them
  * changes no topic's hue.
  */
-import { cssOf } from '#lib/gpu/categorical.ts';
-import { hueRgb } from '#lib/atlas/atlas-colors.ts';
+import { cssOf } from '@workbench/gpu/categorical';
+import { hueRgb } from '@workbench/atlas/colours';
 
 export const NOISE_COLOUR = 'var(--muted-foreground)';
 

@@ -15,8 +15,8 @@
 import * as v from 'valibot';
 import { error } from '@sveltejs/kit';
 import { query, stored } from '#lib/reads.svelte.ts';
-import type { Rows } from '@workbench/explorer-api';
-import type { Entry } from '@workbench/explorer-api/store';
+import type { Rows } from '@workbench/arrow/rows';
+import type { Entry } from '@workbench/arrow/store';
 import { FaultsSchema } from '@workbench/explorer-api/descriptor';
 import { answerEntry, readBytes, readJSON, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';

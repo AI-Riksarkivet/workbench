@@ -23,7 +23,7 @@ import { hideable, labelLook, onPicture, unseen, type ClassLook } from './label-
 import type { LabelDelta, LabelOp, LabelOutcome, Selection } from '@workbench/labeling/types';
 import { canonicalShapeType, engineToolsFor } from '@workbench/labeling/shape-types';
 import { PRODUCERS } from '@workbench/labeling/producers';
-import type { Zoomable } from '#lib/gpu/zoom.ts';
+import type { Zoomable } from '@workbench/gpu/zoom';
 import { rowSignature } from '@workbench/labeling/history';
 import { remapSpans } from './span-remap.ts';
 import { proposalFields } from './proposal-rows.ts';
@@ -38,7 +38,7 @@ import {
 	sameFieldValue,
 } from '@workbench/labeling/annotations-client';
 import { moveLayer, readLayer, saveAnnotations, type Layer } from '#lib/api/annotations.api.ts';
-import { store, type Entry } from '@workbench/explorer-api/store';
+import { store, type Entry } from '@workbench/arrow/store';
 import { readText, textAt, type TextColumn } from '#lib/gpu/labels/columns.ts';
 import { rowsListed } from '#lib/rows-read.ts';
 import {

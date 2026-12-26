@@ -28,8 +28,8 @@
 	import type { FitState } from '#lib/dock/fit.svelte.ts';
 	import PanelHelp from '#lib/dock/PanelHelp.svelte';
 	import { activeView } from '@workbench/explorer-api/descriptor';
-	import type { AtlasMapState, AtlasTool } from './atlas-tools.ts';
-	import type { ThumbPlacement } from './atlas-thumbs.ts';
+	import type { AtlasTool, ThumbPlacement } from '@workbench/atlas';
+	import type { AtlasMapState } from './atlas-tools.ts';
 	import { crossFilter } from './cross-filter.svelte.ts';
 
 	let {
@@ -119,7 +119,7 @@
 			bind:value={
 				() => mapState.colouredBy,
 				(v) => {
-					if (colorValues.has(v)) crossFilter.colorBy = v;
+					if (colorValues.has(v)) crossFilter.map.colorBy = v;
 				}
 			}
 			options={[...mapState.colorOptions]}

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
-import type { PageReadings } from '../src/lib/gpu/perf.ts';
+import type { PageReadings } from '@workbench/gpu/perf';
 import {
 	crowdedTurns,
 	LONG_RECORDING,

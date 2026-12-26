@@ -5,8 +5,8 @@
 	 * was labelled, the labels are drawn in the words they were made in, under the item's own, and that is said. Pointing at
 	 * a marked stretch says what its label says.
 	 */
-	import PointerCard from '#lib/gpu/PointerCard.svelte';
-	import type { MarkBox } from '#lib/gpu/pointer-card.ts';
+	import PointerCard from '@workbench/gpu/PointerCard.svelte';
+	import type { MarkBox } from '@workbench/gpu/pointer-card';
 	import MarkedText from '#lib/labels/MarkedText.svelte';
 	import type { SpanMark } from '#lib/labels/spans.ts';
 	import { UNCLASSED } from '#lib/labels/strip-lanes.ts';

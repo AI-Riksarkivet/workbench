@@ -35,9 +35,9 @@
 	import { Select } from '@ui-kit/core/select';
 	import { Slider } from '@ui-kit/core/slider';
 	import { Eye, EyeOff, SlidersHorizontal } from '@lucide/svelte';
-	import { themeRgba } from '#lib/gpu/theme-colours.svelte.ts';
-	import { perfMeter } from '#lib/gpu/perf.ts';
-	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
+	import { themeRgba } from '@workbench/gpu/theme-colours';
+	import { perfMeter } from '@workbench/gpu/perf';
+	import PerfReadout from '@workbench/gpu/PerfReadout.svelte';
 	import {
 		axisOf,
 		closest as closestOf,
@@ -49,7 +49,7 @@
 		BUCKET_PARTS,
 		type Axis,
 	} from './axis.ts';
-	import { words } from '#lib/gpu/core/words.ts';
+	import { words } from '@workbench/gpu/words';
 	import { StripRenderer, type AxisUniform, type CountsRow } from './strip-renderer.ts';
 	import { clockDecimals, formatClockRange, formatClockTo } from './timeline.ts';
 	import { MICROSECONDS, secondsOf, unitAt, type TimeBase } from './time-base.ts';
@@ -197,7 +197,7 @@
 	let drawable = $state(false);
 	let failure = $state<string | null>(null);
 	let colours = $state.raw<StripColours | null>(null);
-	/** The performance readout's meter, only while `perf=1` is on (`#lib/gpu/perf.ts`); null costs a check a frame. */
+	/** The performance readout's meter, only while `perf=1` is on (`@workbench/gpu/perf`); null costs a check a frame. */
 	const meter = perfMeter('time strip', { rebuilds: true });
 
 	/** The waveform's lane, the spectrogram's under it, and the two as the sound's area, which the rows lie under. */
@@ -628,7 +628,7 @@
 
 	// Drawn again whenever what it shows changes: its instances, the axis, the playhead, the size. Several
 	// changes in one frame (a tick, the element's time, a row) are one draw, at the next animation frame
-	// (the surface's scheduler, `#lib/gpu/core/surface.ts`), which also draws once the device is set up.
+	// (the surface's scheduler, `@workbench/gpu/surface`), which also draws once the device is set up.
 	$effect(() => {
 		void [packed, viewed, ranges, axisUniform, playheadWords, width, height, specFrame];
 		renderer?.requestFrame();

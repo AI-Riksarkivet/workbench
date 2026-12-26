@@ -3,20 +3,20 @@
  * image units, placed by the stage's view, sampled from its own texture (a still's mipmapped one, or the texture a
  * video's frames are copied into) and adjusted by the sliders in the same fragment (`picture.*.wgsl`).
  */
-import type { Program } from '#lib/gpu/core/pipelines.ts';
+import type { Program } from '@workbench/gpu/pipelines';
 import {
 	bindGroupLayout,
 	bound,
 	d,
 	fragmentFn,
 	premultipliedTarget,
-	vertexFn,
-	wgsl,
-	wgslFn,
 	type RenderPipeline,
-} from '#lib/gpu/core/shaders.ts';
-import { PictureView } from '#lib/gpu/core/stage.ts';
-import { View } from '#lib/gpu/core/view.ts';
+	vertexFn,
+	wgslFn,
+} from '@workbench/gpu/shaders';
+import { wgsl } from '#lib/shaders.ts';
+import { PictureView } from '#lib/gpu/stage.ts';
+import { View } from '@workbench/gpu/view';
 
 /** The sliders: each 1 is the picture as it is. One uniform, so a slider's tick is one write and the frame's one pass. */
 export const Adjust = d.struct({

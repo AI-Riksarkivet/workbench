@@ -1,0 +1,10 @@
+{
+	"extends": "@workbench/config/tsconfig.base.json",
+	"compilerOptions": {
+		"noEmit": true,
+		"allowImportingTsExtensions": true,
+		"verbatimModuleSyntax": true,
+		"types": ["svelte", "vite/client", "@webgpu/types"]
+	},
+	"include": ["src"]
+}

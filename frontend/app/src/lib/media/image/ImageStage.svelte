@@ -1,7 +1,7 @@
 <script lang="ts" module>
 	import { STAGE_KEYS } from '../media-keys.ts';
 	import { pressed } from '#lib/shell/shortcuts.svelte.ts';
-	import type { FrameMeter } from '#lib/gpu/frame.ts';
+	import type { FrameMeter } from '@workbench/gpu/frame';
 	import type { ImageView, ViewportBounds } from './ImageView.ts';
 	import type { PictureStage } from './picture.ts';
 
@@ -31,7 +31,7 @@
 	// One canvas, one pass: the picture and every layer over it drawn on the app's one device (`picture.ts`), under a
 	// plain element that takes the pointer (`image-stage-pointer`). No device to be had (none in this browser, or one
 	// that failed to start) is said on the stage beside a Try again that asks for the app's device again
-	// (`#lib/gpu/core/host.ts`), and through `onerror`.
+	// (`@workbench/gpu/host`), and through `onerror`.
 	//
 	// `data-fitted` is the size, in CSS pixels, the picture was last fitted to. While it differs from the box the
 	// stage is laid out in, a resize is still on its way to the view, and a point read off the box is not yet the
@@ -42,12 +42,12 @@
 	import { resizeObserverIn } from '@ui-kit/core/element-size';
 	import { onMount, untrack, type Snippet } from 'svelte';
 	import { Button } from '@ui-kit/core/button';
-	import { perfMeter } from '#lib/gpu/perf.ts';
-	import PerfReadout from '#lib/gpu/PerfReadout.svelte';
+	import { perfMeter } from '@workbench/gpu/perf';
+	import PerfReadout from '@workbench/gpu/PerfReadout.svelte';
 	import { ImageView as View } from './ImageView.ts';
 	import { PictureStage as Picture, type PictureSize } from './picture.ts';
-	import ZoomControls from './ZoomControls.svelte';
-	import type { Zoomable } from '#lib/gpu/zoom.ts';
+	import ZoomControls from '@workbench/gpu/ZoomControls.svelte';
+	import type { Zoomable } from '@workbench/gpu/zoom';
 
 	let {
 		url = '',
@@ -125,7 +125,7 @@
 	let onScreen = $state<string | null>(null);
 	let stageView = $state.raw<View | null>(null);
 	let scale = $state(1);
-	/** The performance readout's meter, only while `perf=1` is on (`#lib/gpu/perf.ts`); null adds nothing. */
+	/** The performance readout's meter, only while `perf=1` is on (`@workbench/gpu/perf`); null adds nothing. */
 	const meter = perfMeter(
 		untrack(() => perfName),
 		untrack(() => ({ rebuilds: perfRebuilds })),

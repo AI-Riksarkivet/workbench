@@ -3,7 +3,7 @@
 	 * What lies over the Player's picture or frame while labels are shown on it: each label's class by its shape, and
 	 * beside the pointer what the label under it says. Neither takes the pointer: the picture pans and zooms as ever.
 	 */
-	import PointerCard from '#lib/gpu/PointerCard.svelte';
+	import PointerCard from '@workbench/gpu/PointerCard.svelte';
 	import NameChips from '#lib/labels/NameChips.svelte';
 	import { labelAt, type DrawnLabels } from '#lib/explore/drawn-labels.ts';
 	import type { LabelsOnPicture } from '#lib/explore/labels-on-picture.svelte.ts';

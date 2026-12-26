@@ -34,7 +34,7 @@ import {
 	type DataType,
 	type Vector,
 } from 'apache-arrow';
-import { Rows } from '@workbench/explorer-api';
+import { Rows } from '@workbench/arrow/rows';
 import { describe, expect, it } from 'vitest';
 import { cellDetail, cellText, DETAIL_CHARS, leftOut, unreadWhy, unsortable } from './cells.ts';
 
