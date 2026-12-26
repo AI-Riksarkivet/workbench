@@ -1,6 +1,6 @@
 {
   "name": "workbench",
-  "engineVersion": "v0.21.8",
+  "engineVersion": "v1.0.0",
   "sdk": {
     "source": "go"
   },

@@ -405,12 +405,14 @@ Assign yourself the row you take (`gh issue edit <n> --add-assignee @me`).
 - **NEVER DOCKER. Dagger builds every image and runs every gate.** No `docker build`, `docker run`, `docker compose`,
   `docker ps` or any other docker command, for any purpose. `dagger call image --name=<stem>` builds
   `.docker/<stem>.dockerfile`; an ad-hoc container is `dagger core container from --address=<img> ...`.
-  - **On a host that runs a named engine** (the owner's runs `dagger-engine-rask`, shared with Sjöbod), a Dagger CLI
-    that names no engine starts its own and removes every engine named `dagger-engine-*`, breaking every session
-    using it. The host names its engine once, outside git, in `~/.config/workbench/local.mk` (the Makefile's
-    `HOST_SETTINGS`: `export _EXPERIMENTAL_DAGGER_RUNNER_HOST := docker-container://<engine>`), which every checkout
-    and worktree reads, so every make target reaches it. A `dagger` command typed outside make still needs the
-    variable set in the shell. CI has no named engine and no such file.
+  - **One line decides Dagger's version**, `engineVersion` in `dagger.json`: every make target and CI run the CLI
+    `scripts/dagger.sh` fetches at it, held to the digests committed there. A `dagger` command typed outside make is
+    `bash scripts/dagger.sh <command>`, never the one on the PATH.
+  - **On a host that runs a named engine** (the owner's runs `sjobod-dagger-engine`, which Sjöbod's repository starts
+    at the same version), a Dagger CLI that names no engine starts its own and removes every engine named
+    `dagger-engine-*`. The host names its engine once, outside git, in `~/.config/workbench/local.mk` (the Makefile's
+    `HOST_SETTINGS`: `export DAGGER_ENGINE := container+docker://<engine>`), which every checkout and worktree reads, so
+    every make target reaches it. Outside make the variable is set in the shell. CI has no named engine and no such file.
   - **`dagger call app-end-to-end` uploads the working tree, not the index**, and two Playwright runs at once void
     each other: on a host, run the suite only through `make app-e2e` or `make dagger-e2e` (§ Common commands), which
     wait for the host's one lock (`flock /tmp/workbench-playwright.lock`), and never while a test's red check has the

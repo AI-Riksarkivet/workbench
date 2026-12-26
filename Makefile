@@ -2,13 +2,14 @@
 	deploy-dev undeploy-dev dev-clean-tree dev-images dev-postgres dev-openfga dev-model-stand-in dev-release dev-readback dev-live-suite \
 	dev-undeploy-release dev-undeploy-model-stand-in dev-undeploy-openfga dev-undeploy-postgres dev-undeploy-namespace
 
-# Every image and gate also runs through Dagger (`dagger call <fn>`), so CI and a laptop run the same thing.
-DAGGER ?= dagger
+# Every image and gate also runs through Dagger (`dagger call <fn>`), so CI and a laptop run the same thing: at the version
+# dagger.json names, which scripts/dagger.sh fetches and checks.
+DAGGER ?= bash $(CURDIR)/scripts/dagger.sh
 # A host's own settings, in files git does not track: first the host's, read by every checkout and worktree of this
 # repository alike, then this checkout's, which may override it. A host that shares one Dagger engine between
-# repositories names it in the host's file, `export _EXPERIMENTAL_DAGGER_RUNNER_HOST := docker-container://<engine>`, so
-# every target's Dagger call reaches that engine: a call with no engine named starts the CLI's own, which removes every
-# engine named `dagger-engine-*`. A setting kept in one checkout's `local.mk` alone is missed by a worktree made later.
+# repositories names it in the host's file, `export DAGGER_ENGINE := container+docker://<engine>`, so every target's
+# Dagger call reaches that engine: a call with no engine named starts the CLI's own, which removes every engine named
+# `dagger-engine-*`. A setting kept in one checkout's `local.mk` alone is missed by a worktree made later.
 HOST_SETTINGS ?= $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/workbench/local.mk
 -include $(HOST_SETTINGS)
 -include local.mk
