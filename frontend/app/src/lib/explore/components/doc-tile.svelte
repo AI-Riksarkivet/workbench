@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Facts from '#lib/explore/components/facts.svelte';
 	import RowPreview from '#lib/explore/components/row-preview.svelte';
+	import { itemTitle } from '#lib/item-name.ts';
 	import { cardVariants } from '@ui-kit/core/card';
 	import type { Document } from '@workbench/explorer-api';
 	import { activeView } from '@workbench/explorer-api/descriptor';
@@ -16,7 +17,7 @@
 	// The active dataset view — title/duration/metadata come from the descriptor,
 	// so this gallery tile renders any dataset's document schema.
 	const view = activeView();
-	const title = $derived(view.title(doc));
+	const title = $derived(itemTitle(view, doc));
 	const duration = $derived(view.duration(doc));
 	/** What the dataset declares of the document, each under its word. */
 	const facts = $derived(view.facts(doc, duration !== null));

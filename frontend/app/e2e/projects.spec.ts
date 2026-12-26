@@ -66,10 +66,10 @@ test('the projects of the reader’s organisation are listed with their state an
 	).toBeVisible();
 	await expect(list.getByRole('link', { name: /Charters.*Frozen/s })).toBeVisible();
 	await expect(page).toHaveTitle('Projects · workbench');
-	// Every in-app link carries the project it opens as the reader's (`?project=`).
+	// A project's address names it once, in its path.
 	await expect(list.getByRole('link', { name: /Letters/ })).toHaveAttribute(
 		'href',
-		'/projects/letters?project=letters',
+		'/projects/letters',
 	);
 	const calls = await annotatorCalls(page, who);
 	expect(calls).toContainEqual({
@@ -243,7 +243,7 @@ test('the queue offers the canvas’s events, claim, submit and fix & accept, an
 	// The item the reader holds opens to annotate, by a link; one nobody holds is claimed first.
 	await expect(
 		row(page, 'letter-001/1').getByRole('link', { name: `Annotate ${NAMES['letter-001/1']}` }),
-	).toHaveAttribute('href', '/projects/letters/tasks/letters-t2?project=letters');
+	).toHaveAttribute('href', '/projects/letters/tasks/letters-t2');
 	await expect(
 		row(page, 'letter-001/0').getByRole('button', { name: `Annotate ${NAMES['letter-001/0']}` }),
 	).toBeVisible();
@@ -416,7 +416,9 @@ test('a manager edits the labels while labeling, is told of labels the form cann
 	context,
 }) => {
 	await as(context, 'Manager');
-	await page.goto('/projects/pages?tab=settings');
+	// A link from before may name another project than its own page's.
+	await page.goto('/projects/pages?project=letters&tab=settings');
+	await expect(page).toHaveURL(/\/projects\/pages\?tab=settings$/);
 	await page.getByTestId('edit-ontology-trigger').click();
 	const told = page.getByTestId('edit-ontology').getByTestId('ontology-too-rich');
 	await expect(told).toContainText(
@@ -703,7 +705,7 @@ test('the rows a search answered are sent to a project, labelled, appear in its 
 		await held;
 		await route.continue();
 	});
-	await page.goto(`/projects/letters/tasks/${onCanvas}?project=letters`);
+	await page.goto(`/projects/letters/tasks/${onCanvas}`);
 	await page.getByTestId('task-claim').click();
 	await expect(page.getByTestId('task-panel-title')).toHaveText('Labeling');
 	const offer = page.getByRole('group', { name: 'Suggested when the item was sent' });
@@ -1111,7 +1113,7 @@ test('items sent by their keys from the project’s own page are told, those it 
 	context,
 }) => {
 	await as(context, 'Annotator');
-	await page.goto('/projects/letters?project=letters');
+	await page.goto('/projects/letters');
 	const dialog = page.getByRole('dialog', { name: 'Send items to this project' });
 	const send = async (...keys: string[]): Promise<void> => {
 		await page.getByRole('button', { name: 'Send items…' }).click();
@@ -1194,16 +1196,15 @@ test('a project whose classes cannot mark the items is no choice and is named wi
 	await as(context, 'Annotator');
 	const dialog = await sendDialog(page, 'sounds');
 	const send = dialog.getByRole('button', { name: 'Send 3 items', exact: true });
-	const why = 'its classes are marked as Segment, which cannot mark a picture';
 
 	await expect(dialog.getByTestId('send-unmarkable')).toHaveText(
-		`Interview turns (acme) cannot take these: ${why}.`,
+		'Interview turns (acme) cannot take pictures: its classes are segments only.',
 	);
 	await expect(send).toBeDisabled();
-	await dialog.getByRole('button', { name: /cannot take these$/ }).click();
+	await dialog.getByRole('button', { name: '1 project has no class for pictures' }).click();
 	await expect(
-		dialog.getByRole('list', { name: 'Projects that cannot take these' }).getByRole('listitem'),
-	).toContainText([`Interview turns (acme): ${why}`]);
+		dialog.getByRole('list', { name: 'Projects with no class for pictures' }).getByRole('listitem'),
+	).toHaveText([/^\s*Classes are segments only:\s+Interview turns \(acme\)/]);
 	await dialog.getByTestId('send-project').click();
 	await expect(page.getByRole('option', { name: /^Interview turns/ })).toHaveCount(0);
 	await page.getByRole('option', { name: 'Letters (acme)' }).click();
@@ -1219,7 +1220,9 @@ test('a project whose classes cannot mark the items is no choice and is named wi
 	});
 	await sendDialog(page, 'sounds');
 	await expect(dialog.getByRole('radio', { name: 'New project' })).toBeChecked();
-	await expect(dialog.getByTestId('send-unmarkable')).toContainText(why);
+	await expect(dialog.getByTestId('send-unmarkable')).toContainText(
+		'its classes are segments only',
+	);
 });
 
 test('projects that could not be read are said, and the dialog stays on an existing project rather than offering a second one', async ({
@@ -1922,7 +1925,7 @@ test('a project with no judge lists its review as it does without one, and says 
 	]);
 	await expect(page.getByTestId('review-start')).toHaveAttribute(
 		'href',
-		/\/projects\/judging\/tasks\/judging-a\?of=3&pass=review&project=judging$/,
+		/\/projects\/judging\/tasks\/judging-a\?of=3&pass=review$/,
 	);
 	await expect(page.getByTestId('review-list').getByTestId(/^judge-/)).toHaveCount(0);
 	expect(await judgeAsks(page, who)).toEqual([]);
@@ -2284,7 +2287,7 @@ test('how to label opens over the grid the first time a person labels in a proje
 	await expect(labelsOf(page, 'sorting-00')).toHaveText('letter');
 	await expect(name).toHaveAttribute('aria-expanded', 'true');
 
-	await page.goto('/projects/sorting/tasks/sorting-00?project=sorting');
+	await page.goto('/projects/sorting/tasks/sorting-00');
 	await expect(page.getByTestId('annotation-sidebar')).toBeVisible();
 	await expect(name).toHaveAttribute('aria-expanded', 'false');
 	await name.click();

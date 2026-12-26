@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
+import { answerBytes, likeTable, rowsOf, tablesOf } from './arrow-answer';
 import { textContrast } from './contrast';
 import { serveRecording } from './recording';
 import { animationFrames, callsOf, expect, test, person, signIn } from './session';
@@ -429,6 +430,43 @@ for (const { kind, shows } of [
 		}
 	});
 }
+
+test('an item with no title is headed by its caption, in the results and in the Player, which says it once', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Grace'));
+	// The stand-in's rows with no title anywhere, each with a caption of its own.
+	await page.route(/\/api\/(viewer|search)\/api\//, async (route) => {
+		const answer = await route.fetch();
+		if (!answer.headers()['content-type']?.includes('arrow'))
+			return route.fulfill({ response: answer });
+		const tables = tablesOf(new Uint8Array(await answer.body())).map((table) =>
+			table.getChild('title') && table.getChild('doc_id')
+				? likeTable(
+						table,
+						rowsOf(table).map((row) => ({
+							...row,
+							title: null,
+							caption: `The view from ${String(row.doc_id)}`,
+						})),
+					)
+				: table,
+		);
+		await route.fulfill({ response: answer, body: Buffer.from(answerBytes(...tables)) });
+	});
+	await page.goto('/datasets/lake~acme%24letters');
+	await searchFor(page, 'harbour');
+	const hit = results(page)
+		.getByRole('button', { name: /The view from letter-001/ })
+		.first();
+	await hit.click();
+	const player = page.getByRole('region', { name: 'Player' });
+	await expect(player.getByTestId('viewer-title')).toHaveText('The view from letter-001');
+	await player.getByRole('button', { name: 'Details' }).click();
+	await expect(player.getByRole('term').filter({ hasText: 'Collection' })).toBeVisible();
+	await expect(player.getByRole('term').filter({ hasText: 'Caption' })).toHaveCount(0);
+});
 
 test('the hits are a list, a grid or a table, and a still-image dataset offers no clip to play', async ({
 	page,

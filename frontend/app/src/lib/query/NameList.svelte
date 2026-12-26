@@ -6,6 +6,7 @@
 	 */
 	import { ChevronRight, CircleDot, MoveRight, Table2 } from '@lucide/svelte';
 	import * as Collapsible from '@ui-kit/core/collapsible';
+	import { MiddleTruncation } from '@ui-kit/core/middle-truncation';
 	import { schemaKind } from '#lib/explore/pane-capabilities.ts';
 	import { kindIcon } from '#lib/plain/column-icons.ts';
 	import type { Nameable } from './scope.ts';
@@ -59,8 +60,13 @@
 							onclick={() => oninsert(written)}
 						>
 							<Icon class="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
-							<span class="min-w-0 py-1">
-								<span class="text-foreground block truncate font-medium">{name}</span>
+							<span class="min-w-0 flex-1 py-1">
+								<!-- The button's own tooltip says the name whole. -->
+								<MiddleTruncation
+									text={name}
+									title={undefined}
+									class="text-foreground font-medium"
+								/>
 								{#if joins !== null}
 									<span class="text-muted-foreground block truncate" title={joins}>{joins}</span>
 								{/if}

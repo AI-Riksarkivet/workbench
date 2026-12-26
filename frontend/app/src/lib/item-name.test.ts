@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { WHOLE_DOCUMENT, itemNameParts, type NamingView } from './item-name.ts';
+import { WHOLE_DOCUMENT, itemNameParts, itemTitle, type NamingView } from './item-name.ts';
 
 /** A view read off plain fields: `title`, `caption`, a `start`/`end` stretch, the key fields given. */
 const view = (
@@ -8,7 +8,8 @@ const view = (
 	mediaKind: NamingView['mediaKind'] = 'none',
 ): NamingView => ({
 	mediaKind,
-	title: (row) => String(row.title ?? ''),
+	titleFields: ['title'],
+	title: (row) => String(row.title || row.doc_id || ''),
 	caption: (row) => (typeof row.caption === 'string' ? row.caption : null),
 	time: (row) =>
 		typeof row.start === 'number' && typeof row.end === 'number'
@@ -59,4 +60,11 @@ describe('itemNameParts', () => {
 		])
 			expect(itemNameParts(keyed, row)).toEqual({ title: 'A letter', sep: '', place: '' });
 	});
+});
+
+it('an item is headed by its title, else by its caption as its name is, and by its key only where it has neither', () => {
+	const row = { doc_id: 'l1', caption: 'A map of the harbour' };
+	expect(itemTitle(view(), { ...row, title: 'A letter' })).toBe('A letter');
+	expect(itemTitle(view(), row)).toBe('A map of the harbour');
+	expect(itemTitle(view(), { doc_id: 'l1', title: '' })).toBe('l1');
 });

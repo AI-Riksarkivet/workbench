@@ -206,14 +206,13 @@ function datasetSwitcher(
 		chosen: here.dataset === null ? null : datasetNamed(here.dataset, apart),
 		placeholder: 'Choose a dataset',
 		search: 'Search recent datasets',
-		noun: { one: 'dataset', other: 'datasets' },
+		noun: { one: 'recent dataset', other: 'recent datasets' },
 		recents: recents.map(({ id }) => ({
 			key: id,
 			...datasetNamed(id, apart),
 			href: link(datasetPath(id)),
 		})),
 		empty: 'No recent datasets yet.',
-		unmatched: 'No recent dataset matches.',
 		all: { title: 'All datasets', href: link(DATASETS.path) },
 	};
 }
@@ -233,7 +232,7 @@ function projectSwitcher(
 		chosen: here.project === null ? null : { name: name(here.project), title: here.project },
 		placeholder: 'Choose a project',
 		search: 'Search recent projects',
-		noun: { one: 'project', other: 'projects' },
+		noun: { one: 'recent project', other: 'recent projects' },
 		recents: recents.map((r) => ({
 			key: r.id,
 			name: name(r.id),
@@ -241,7 +240,6 @@ function projectSwitcher(
 			href: link(projectPath(r.id)),
 		})),
 		empty: 'No recent projects yet.',
-		unmatched: 'No recent project matches.',
 		all: { title: 'All projects', href: link(PROJECTS.path) },
 	};
 }

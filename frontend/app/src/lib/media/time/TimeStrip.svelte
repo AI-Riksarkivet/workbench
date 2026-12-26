@@ -1093,9 +1093,7 @@
 				role="presentation"
 				onpointerdown={(e) => e.stopPropagation()}
 			>
-				<p class="text-muted-foreground text-xs" role="status">
-					{failure}: the time line draws with WebGPU.
-				</p>
+				<p class="text-muted-foreground text-xs" role="status">{failure}.</p>
 				<Button variant="secondary" size="sm" onclick={() => renderer?.retry()}>Try again</Button>
 			</div>
 		{/if}

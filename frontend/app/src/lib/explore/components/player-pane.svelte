@@ -47,6 +47,7 @@
 	import * as Empty from '@ui-kit/core/empty';
 	import * as Collapsible from '@ui-kit/core/collapsible';
 	import { Spinner } from '@ui-kit/core/spinner';
+	import { itemTitle } from '#lib/item-name.ts';
 	import { panesFor, shownTab } from '#lib/explore/pane-capabilities.ts';
 	import DiarizationTimeline from '#lib/explore/components/diarization-timeline.svelte';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
@@ -539,7 +540,7 @@
 	);
 
 	// ── the header: what is open, and where in it ──
-	const title = $derived(described ? view.title(described) : '');
+	const title = $derived(shownRow ? itemTitle(view, shownRow) : '');
 	const position = $derived.by((): string => {
 		if (mediaKind === 'image') return pageCount > 1 ? `Page ${page + 1} of ${pageCount}` : '';
 		if (!plays) return '';
@@ -575,7 +576,12 @@
 		if (!hit || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
 		const target = e.target instanceof Element ? e.target : null;
 		const control = target?.closest('button, a, input, textarea, select, [role="slider"]') ?? null;
-		if (pressed(e, FULLSCREEN)) {
+		// Escape on a control of the header is done with the control, not with the item, which the page closes on an Escape
+		// nothing took: it gives the focus back to the viewer. An open popup's own is the popup's.
+		if (e.key === 'Escape') {
+			if (control === null || !control.closest('header') || control.ariaExpanded === 'true') return;
+			root?.focus();
+		} else if (pressed(e, FULLSCREEN)) {
 			if (control !== null && control.matches('input, textarea')) return;
 			toggleFullscreen();
 		} else if (mediaKind === 'image') {
@@ -604,7 +610,8 @@
 		const rows: { key: string; label: string; value: string }[] = [];
 		const say = (label: string, value: string) => rows.push({ key: label, label, value });
 		const caption = view.caption(h);
-		if (caption) say('Caption', caption);
+		// An item with no title is headed by its caption, which is said there.
+		if (caption && caption !== title) say('Caption', caption);
 		const t = view.time(h);
 		if (t) say('Time', `${fmtTime(t.start)} → ${fmtTime(t.end)}`);
 		const dur = view.duration(h);

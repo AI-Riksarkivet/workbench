@@ -265,7 +265,7 @@ export async function frameDrawn(page: Page, timeout?: number): Promise<void> {
 }
 
 /** The task the films' tests open: the demo's video, whose film is served from `e2e/films/` instead. */
-export const FILM_TASK = '/projects/films/tasks/films-t1?project=films';
+export const FILM_TASK = '/projects/films/tasks/films-t1';
 
 /** The stage the films task draws its film on. */
 export const filmFrame = (page: Page) => page.getByTestId('video-frame');

@@ -560,6 +560,12 @@
 			})),
 	);
 
+	/** The regions the strip draws: all but those of a hidden class or layer. */
+	const drawnRegions = $derived(regions.filter((r) => !controller.hiddenShapes.has(r.index)));
+	const hiddenRegions = $derived(regions.length - drawnRegions.length);
+	/** What else is hidden is the frame's. */
+	const hiddenOnFrame = $derived(controller.hiddenShapes.size - hiddenRegions);
+
 	/** A region being drawn, resized or moved, before it is let go. */
 	let drag = $state<
 		| { mode: 'create'; from: number; start: number; end: number }
@@ -570,16 +576,18 @@
 
 	const shown = $derived.by<Region[]>(() => {
 		const d = drag;
-		if (!d || d.mode === 'keyframe') return regions;
-		if (d.mode === 'create') return [...regions, { index: -1, start: d.start, end: d.end }];
-		return regions.map((r) => (r.index === d.index ? { ...r, start: d.start, end: d.end } : r));
+		if (!d || d.mode === 'keyframe') return drawnRegions;
+		if (d.mode === 'create') return [...drawnRegions, { index: -1, start: d.start, end: d.end }];
+		return drawnRegions.map((r) =>
+			r.index === d.index ? { ...r, start: d.start, end: d.end } : r,
+		);
 	});
 	const lanes = $derived(laneOf(shown));
 	const labels = $derived(new Map(controller.rows.map((r) => [r.index, r.label])));
 	const labelOf = (index: number): string => labels.get(index) ?? '';
 
 	/** The regions as they are saved, in order of start: found again when a region changes, never for a view. */
-	const ordered = $derived(inOrder(regions));
+	const ordered = $derived(inOrder(drawnRegions));
 	/** The regions in `v` wide enough to carry their class, the one being dragged where the drag has it. */
 	function labelled(v: TimeView, width: number): ReturnType<typeof namedRegions> {
 		const d = drag && drag.mode !== 'keyframe' && drag.mode !== 'create' ? drag : null;
@@ -709,7 +717,7 @@
 		return (px / Math.max(1, axis)) * (view.end - view.start);
 	};
 	const snap = (t: number, moving: number | null): number =>
-		snapping ? snapTo(t, snapTargets(regions, moving, currentTime), pxToSeconds(8)) : t;
+		snapping ? snapTo(t, snapTargets(drawnRegions, moving, currentTime), pxToSeconds(8)) : t;
 	const clampT = (t: number): number => Math.max(0, duration > 0 ? Math.min(t, duration) : t);
 
 	function onpointer(kindOf: 'down' | 'move' | 'up', hit: StripHit, e: PointerEvent): boolean {
@@ -933,7 +941,7 @@
 			case 'previous': {
 				handled();
 				const next = neighbour(
-					regions,
+					drawnRegions,
 					controller.selectedIndex,
 					isKey(e, TIME_KEYS.next) ? 1 : -1,
 				);
@@ -1268,8 +1276,8 @@
 					Frames are approximate for this {noun}: {elementPath.approximate.reason}.
 				</p>
 			{/if}
-			{#if controller.hiddenShapes.size > 0}
-				<CornerCount text="{controller.hiddenShapes.size} hidden" data-testid="hidden-count" />
+			{#if hiddenOnFrame > 0}
+				<CornerCount text="{hiddenOnFrame} hidden" data-testid="hidden-count" />
 			{/if}
 		</div>
 	{:else}
@@ -1317,6 +1325,11 @@
 				{:else if controller.canEditTime}None of this project's classes marks a region of time.
 				{:else if controller.table !== null}{countLine}{/if}
 			</span>
+			{#if hiddenRegions > 0}
+				<span class="text-muted-foreground shrink-0 tabular-nums" data-testid="regions-hidden"
+					>{hiddenRegions} hidden</span
+				>
+			{/if}
 			{#if controller.canMarkTime && regions.length === 0 && parts.length > 0}
 				<Button variant="secondary" size="xs" onclick={importParts} data-testid="import-parts">
 					<Rows3 class="size-3.5" /> Start from the {parts.length}

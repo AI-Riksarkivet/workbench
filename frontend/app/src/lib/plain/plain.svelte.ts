@@ -171,6 +171,11 @@ class PlainTable {
 		this.rows = { ...FIRST_PAGE, filters: this.rows.filters, sort: column, order };
 	}
 
+	/** In the table's own order, the filters kept. */
+	unsort(): void {
+		this.rows = { ...FIRST_PAGE, filters: this.rows.filters };
+	}
+
 	/** Back to the whole table in its own order: every search, ranking, filter and node dropped. */
 	reset(): void {
 		this.node = null;

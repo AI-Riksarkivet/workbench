@@ -30,3 +30,8 @@ it('a class under another has a colour of its own, whatever that one is set or c
 		[classColours(classes), classColours(classes, chosen)].map((c) => c.get('private')),
 	).toEqual(['#3182bd', '#3182bd']);
 });
+
+it('twelve classes with no colour of their own have twelve colours', () => {
+	const classes = Array.from({ length: 12 }, (_, i) => ({ name: `class ${i}`, colour: null }));
+	expect(new Set(classColours(classes).values()).size).toBe(12);
+});

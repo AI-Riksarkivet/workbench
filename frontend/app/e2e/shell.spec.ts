@@ -20,7 +20,7 @@ import { footer, toolbar } from './panel';
 
 const LETTERS = '/datasets/lake~acme%24letters';
 /** An item's labeling canvas, whose rail starts as icons. */
-const ITEM = '/projects/pages/tasks/pages-t1?project=pages';
+const ITEM = '/projects/pages/tasks/pages-t1';
 
 test('a rail row’s tooltip does not open over the page its click went to, under the pointer resting on it', async ({
 	page,
@@ -187,17 +187,17 @@ test('a dataset opened before is chosen from the switcher’s recents, by a clic
 	await expect(options).toHaveText([/^\s*Letters/, /^\s*Maps/]);
 	await expect(page.getByRole('link', { name: 'All datasets' })).toBeVisible();
 	await expect(page.getByRole('status').filter({ hasText: 'available' })).toHaveText(
-		'2 datasets available.',
+		'2 recent datasets available.',
 	);
 	await options.filter({ hasText: 'Maps' }).click();
 	await expect(page).toHaveURL(/\/datasets\/lake~acme%24maps/);
 	await expect(switcher).toHaveText(/Maps/);
 
-	// A name typed and Enter opens that dataset; a text that matches none says so, and Enter does nothing.
+	// A name typed and Enter opens that dataset; a text that matches none is said so, shown and aloud in the same words, and Enter does nothing.
 	await switcher.click();
 	const field = page.getByRole('combobox', { name: 'Search recent datasets' });
 	await field.fill('nothing like it');
-	await expect(page.getByText('No recent dataset matches.')).toBeVisible();
+	await expect(page.getByText('No recent dataset matches “nothing like it”.')).toHaveCount(2);
 	await expect(options).toHaveCount(0);
 	await field.press('Enter');
 	await expect(page).toHaveURL(/\/datasets\/lake~acme%24maps/);

@@ -903,7 +903,7 @@
 		role="alert"
 	>
 		<div class="flex flex-col items-center gap-2">
-			<p class="text-destructive">{gpuError} — the graph view needs WebGPU.</p>
+			<p class="text-destructive">{gpuError}.</p>
 			<Button variant="secondary" size="sm" onclick={() => surface?.retry()}>Try again</Button>
 		</div>
 	</div>

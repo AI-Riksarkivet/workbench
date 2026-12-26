@@ -50,6 +50,10 @@ const SEEN_BY: Readonly<Record<string, readonly PartName[]>> = {
 /** Whether the picture draws shapes of kind `shape`, whatever the look. */
 export const onPicture = (shape: string): boolean => shape in SEEN_BY;
 
+/** Whether shapes of kind `shape` may be hidden by their class or their layer: what the picture draws, and a region of
+ *  time, which the time strip does. */
+export const hideable = (shape: string): boolean => onPicture(shape) || shape === 'segment';
+
 /** Whether `look` leaves nothing of a shape of kind `shape` to see: its kind is left out, or every part it is seen by is
  *  switched off. */
 export const unseen = (shape: string, look: LabelLook): boolean =>

@@ -112,7 +112,5 @@ export function taskHref(origin: TaskOrigin): string {
 		project: origin.project,
 		task: origin.task,
 	});
-	const query = new URLSearchParams({ project: origin.project });
-	if (origin.pass !== 'label') query.set('pass', origin.pass);
-	return `${path}?${query}`;
+	return origin.pass === 'label' ? path : `${path}?${new URLSearchParams({ pass: origin.pass })}`;
 }

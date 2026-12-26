@@ -192,7 +192,7 @@ export class Surface {
 		if (this.#closed || this.#gpu?.device === gpu.device) return;
 		const context = this.#canvas.getContext('webgpu');
 		if (!context) {
-			this.#options.refused('WebGPU is required (not available in this browser)');
+			this.#options.refused('The browser could not start its graphics here');
 			return;
 		}
 		context.configure({ device: gpu.device, format: gpu.format, alphaMode: 'premultiplied' });

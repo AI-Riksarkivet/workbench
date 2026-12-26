@@ -67,14 +67,12 @@ export type PageNavSwitcher = {
 	placeholder: string;
 	/** The name of its search field (`Search recent datasets`). */
 	search: string;
-	/** What a row is, for the count its search field's live region says. */
+	/** What a row is: what its search says it found, or did not. */
 	noun: { one: string; other: string };
 	/** The places opened lately, most recent first. */
 	recents: readonly PageNavPlace[];
 	/** What the list says when no place was opened yet. */
 	empty: string;
-	/** What it says when none matches the search. */
-	unmatched: string;
 	/** The way to the whole list (`All datasets`). */
 	all: { title: string; href: string };
 };

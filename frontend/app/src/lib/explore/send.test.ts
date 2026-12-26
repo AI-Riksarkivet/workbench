@@ -58,9 +58,10 @@ describe('whether a project’s classes can mark the items', () => {
 	const boxes = [{ tools: ['bbox'] }, { tools: ['polygon', 'bbox'] }];
 
 	it('says why texts cannot be sent to a project of boxes', () => {
-		expect(cannotMark(boxes, 'none')).toBe(
-			'its classes are marked as Rectangle or Polygon, which cannot mark a text',
-		);
+		expect(cannotMark(boxes, 'none')).toEqual({
+			marked: 'polygons and rectangles',
+			items: 'texts',
+		});
 	});
 
 	it.each([

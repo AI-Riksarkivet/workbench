@@ -324,7 +324,7 @@
 						{/snippet}
 						{#snippet trailing()}
 							{#if controller.hiddenShapes.has(r.index)}
-								<span title="Hidden on the picture">
+								<span title="Hidden">
 									<EyeOff class="size-3.5" aria-hidden="true" /><span class="sr-only">hidden</span>
 								</span>
 							{/if}

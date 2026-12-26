@@ -14,6 +14,7 @@
 	import * as Empty from '@ui-kit/core/empty';
 	import { Checkbox } from '@ui-kit/core/checkbox';
 	import { Input } from '@ui-kit/core/input';
+	import { NumberInput } from '@ui-kit/core/number-input';
 	import { Textarea } from '@ui-kit/core/textarea';
 	import { Progress } from '@ui-kit/core/progress';
 	import { SearchInput } from '@ui-kit/core/search-input';
@@ -126,7 +127,7 @@
 	let reviewRequired = $state(true);
 	// Consensus v1: how many INDEPENDENT annotators label each sent item. N>1 seeds N replica
 	// items per item at send; one annotator may hold at most one replica of a group.
-	let consensusN = $state(1);
+	let consensusN = $state<number | null>(1);
 	// The labeling TASK, specified at create — ONE document now (`LabelOntology`).
 	//
 	// The taxonomy and what is mandatory are separate properties of it: naming a class never makes it
@@ -289,9 +290,9 @@
 		void labelled.refresh();
 	}
 
-	/** A project's page, carrying it as the reader's project (`?project=`), as every in-app link does. */
+	/** A project's page. */
 	const projectHref = (id: string): string =>
-		`${resolve('/projects/[project]', { project: encodeURIComponent(id) })}?${new URLSearchParams({ project: id })}`;
+		resolve('/projects/[project]', { project: encodeURIComponent(id) });
 
 	async function create(): Promise<void> {
 		// A fault blocks create: of YAML the draft holds the LAST VALID state, and of the form's rows not all would be
@@ -306,7 +307,7 @@
 			description: description.trim(),
 			instructions: instructions.trim(),
 			review_required: reviewRequired,
-			consensus_n: Math.min(5, Math.max(1, Math.round(consensusN) || 1)),
+			consensus_n: Math.min(5, Math.max(1, Math.round(consensusN ?? 1) || 1)),
 			...(ontologyPayload ? { ontology: ontologyPayload } : {}),
 		});
 		creating = false;
@@ -676,7 +677,7 @@
 						>(annotators per item — 1 is ordinary, up to 5)</span
 					></span
 				>
-				<Input type="number" bind:value={consensusN} min={1} max={5} step={1} />
+				<NumberInput bind:value={consensusN} min={1} max={5} />
 			</label>
 			<label class="flex items-center gap-2 text-sm">
 				<Checkbox bind:checked={reviewRequired} />

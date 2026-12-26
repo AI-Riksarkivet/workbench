@@ -10,6 +10,7 @@
 	import { Button, buttonVariants } from '@ui-kit/core/button';
 	import { Checkbox } from '@ui-kit/core/checkbox';
 	import { GatedAction } from '@ui-kit/core/gated-action';
+	import { MiddleTruncation } from '@ui-kit/core/middle-truncation';
 	import * as Popover from '@ui-kit/core/popover';
 	import { Spinner } from '@ui-kit/core/spinner';
 	import type { Publish } from '#lib/api/labels.api.ts';
@@ -75,7 +76,11 @@
 				for="{uid}-{publish.publish_id}"
 				class={['flex items-center gap-1.5', why !== null && 'text-muted-foreground']}
 			>
-				<span class="truncate">{older ? when : publishName(publish)}</span>
+				{#if older}
+					<span class="truncate">{when}</span>
+				{:else}
+					<MiddleTruncation text={publishName(publish)} class="flex-1" />
+				{/if}
 				{#if on && shown.length > 1}
 					<PublishSwatch outlined={shown.indexOf(publish.publish_id) === 1} />
 				{/if}

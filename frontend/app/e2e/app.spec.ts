@@ -51,7 +51,7 @@ for (const [name, start, landing, heading, listed] of [
 	['Ada', '/', '/datasets', 'Datasets', []],
 	['Steward', '/', '/datasets', 'Datasets', []],
 	['Reviewer', '/', '/datasets', 'Datasets', []],
-	['Labeler', '/no-such-page', '/projects/letters?project=letters', 'Letters', []],
+	['Labeler', '/no-such-page', '/projects/letters', 'Letters', []],
 	['Outsider', '/', '/projects', 'Projects', ['Letters', 'Charters']],
 ] as const)
 	test(`a sign-in lands where the person's roles say: ${name} on ${landing}`, async ({

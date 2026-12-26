@@ -159,6 +159,59 @@ test('a plain table’s rows are narrowed by a column, by a cell and from the ad
 	await expect(shown(page, 'Rows')).toHaveText('1–4 of 4 rows');
 });
 
+test('a sort that is refused leaves the columns in reach, whose menus sort another way or say why one cannot', async ({
+	page,
+	context,
+	consoleGuard,
+}) => {
+	consoleGuard.allowRefusal(400, /\/rows\?/, 'the spec refuses the sort by n as past a bound');
+	await signIn(context, person('Grace'));
+	consoleGuard.allowRefusal(503, /\/rows\?/, 'the spec fails the first read of the sorted rows');
+	const why =
+		"sorting by 'n' reads its whole column, 1.2 GiB on disk, past the 1 GiB a sort may read; search or page it unsorted instead";
+	// The viewer is away for the first ask, which is no fault of the sort, and refuses the sort itself after it.
+	let away = true;
+	await page.route(/\/rows\?.*sort=n&/, (route) =>
+		route.fulfill({
+			status: away ? 503 : 400,
+			contentType: 'application/problem+json',
+			body: away
+				? problemBody(503, 'Service Unavailable', 'serviceunavailableerror', 'the store is away')
+				: problemBody(400, 'Bad Request', 'validationerror', why),
+		}),
+	);
+	await page.goto('/datasets/archive~field%24survey');
+	const rows = page.getByRole('region', { name: 'Rows' });
+	const optionsOf = (column: string) =>
+		rows
+			.getByRole('columnheader', { name: new RegExp(`^${column} `) })
+			.getByRole('button', { name: 'options' });
+	await rows.getByRole('button', { name: 'n', exact: true }).click();
+	await expect(rows.getByRole('alert')).toContainText(
+		'The rows could not be read: the store is away',
+	);
+	away = false;
+	await rows.getByRole('button', { name: 'Try again' }).click();
+	await expect(rows.getByText('Could not sort by n', { exact: true })).toBeVisible();
+	await expect(rows.getByRole('alert')).toHaveText(why);
+
+	await optionsOf('note').click();
+	await page.getByRole('menuitem', { name: 'Sort ascending' }).click();
+	await expect(rows.getByRole('columnheader', { name: /^note / })).toHaveAttribute(
+		'aria-sort',
+		'ascending',
+	);
+	await rows.getByRole('button', { name: 'n', exact: true }).click();
+	await rows.getByRole('button', { name: 'Clear the sort' }).click();
+	await expect(shown(page, 'Rows')).toHaveText('1–4 of 4 rows');
+
+	// A column nothing sorts by says why where the keyboard comes: its menu's own description.
+	await optionsOf('image').press('Enter');
+	await expect(page.getByRole('menu', { name: 'Column image' })).toHaveAccessibleDescription(
+		'image holds files, which cannot be sorted.',
+	);
+});
+
 test('the rows listed download as a CSV file from a popped-out Rows, and nothing is asked for them', async ({
 	page,
 	context,

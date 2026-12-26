@@ -2173,6 +2173,10 @@ test('a lost GPU device brings the atlas, the graph, a recording’s time strip 
 	});
 	const retries = page.getByRole('button', { name: 'Try again' });
 	await expect(retries).toHaveCount(4);
+	await expect(page.getByRole('region', { name: 'Atlas' })).toContainText(
+		'The graphics stopped and did not come back.',
+	);
+	await expect(page.getByText(/not available in this browser/)).toHaveCount(0);
 	await expect(page.getByRole('region', { name: 'Player' })).toContainText(
 		"The video's frames are drawn with WebGPU. Its sound and transcript work without it.",
 	);
@@ -2651,8 +2655,10 @@ test('the send dialog proposes N items by the strategy, the person unticks one, 
 	await some.click();
 	await expect(dialog.getByTestId('send-propose-count')).toBeFocused();
 	await expect(dialog.getByTestId('send-propose-count')).toHaveValue('10');
-	await dialog.getByTestId('send-propose-count').fill('2');
-
+	const count = dialog.getByTestId('send-propose-count');
+	await count.fill('');
+	expect(await dialog.getByTestId('send-propose-run').textContent()).toBe('Propose by sampling');
+	await count.fill('2');
 	await dialog.getByRole('button', { name: 'Propose 2 by sampling' }).click();
 
 	await expect(dialog.getByTestId('send-proposal-summary')).toHaveText(

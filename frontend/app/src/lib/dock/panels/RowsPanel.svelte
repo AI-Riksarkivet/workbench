@@ -29,6 +29,7 @@
 	import * as Combobox from '@ui-kit/core/combobox';
 	import * as DropdownMenu from '@ui-kit/core/dropdown-menu';
 	import * as Empty from '@ui-kit/core/empty';
+	import { MiddleTruncation } from '@ui-kit/core/middle-truncation';
 	import * as Popover from '@ui-kit/core/popover';
 	import { SearchInput } from '@ui-kit/core/search-input';
 	import { Skeleton } from '@ui-kit/core/skeleton';
@@ -76,8 +77,10 @@
 	import SendAction from '#lib/explore/components/send-action.svelte';
 	import FilterChip from '#lib/dock/FilterChip.svelte';
 	import PanelHelp from '#lib/dock/PanelHelp.svelte';
+	import { refusesRequest, statusOf } from '#lib/failure.ts';
 	import { writtenVersion } from '#lib/api/reading.ts';
 
+	const uid = $props.id();
 	const facts = $derived(plain.facts);
 	const table = $derived(plain.table);
 	const node = $derived(plain.node);
@@ -131,7 +134,7 @@
 	const nodeWord = $derived(
 		node?.of === 'graph' ? 'naming' : node && aloneKey(node.key) ? 'at' : 'at or under',
 	);
-	/** The table's columns, known still once a read of it is refused, so the filter that was can be changed. */
+	/** The table's columns, known still once a read of it is refused, so the sort or the filter that was can be changed. */
 	const columns = $derived(held?.columns ?? []);
 	/** The columns drawn: all but those the reader hid. */
 	const shown = $derived(columns.filter((column) => !plain.hidden.includes(column.name)));
@@ -193,6 +196,15 @@
 					: null,
 		};
 	});
+	/** Why the rows cannot be sorted by `column` now, or null where they can. */
+	const unsorted = (column: ColumnView): string | null =>
+		!column.sortable
+			? unsortable(column)
+			: node
+				? 'A node’s rows stay in the table’s order'
+				: isRanked
+					? 'Search results stay in their own order'
+					: null;
 	const addFilter = (filter: RowFilter): void => plain.filterBy([...plain.rows.filters, filter]);
 
 	function submit(event: SubmitEvent): void {
@@ -284,11 +296,11 @@
 		<div class="w-40">
 			<Combobox.Root bind:open={choosing}>
 				<Combobox.Trigger size="xs" aria-label="Table: {table}">
-					<span class="font-mono">{table}</span>
+					<MiddleTruncation text={table ?? ''} class="font-mono" />
 				</Combobox.Trigger>
 				<Combobox.Content size="xs" label="Find a table" noun={{ one: 'table', other: 'tables' }}>
 					<Combobox.Input placeholder="Find a table…" />
-					<Combobox.Empty>No table is named so.</Combobox.Empty>
+					<Combobox.Empty />
 					<Combobox.List aria-label="Tables">
 						{#each tables as name (name)}
 							<Combobox.Item
@@ -298,8 +310,8 @@
 									plain.choose(name);
 								}}
 							>
-								<span class="truncate font-mono">{name}</span>
-								<span class="text-muted-foreground ms-auto pl-3 text-xs tabular-nums"
+								<MiddleTruncation text={name} class="flex-1 font-mono" />
+								<span class="text-muted-foreground pl-3 text-xs tabular-nums"
 									>{facts?.tables[name]?.row_count.toLocaleString()}</span
 								>
 							</Combobox.Item>
@@ -464,6 +476,7 @@
 	{@const isSorted = plain.rows.sort === column.name && !isRanked}
 	{@const isNumber = numeric(column.kind)}
 	{@const width = plain.widths[column.name]}
+	{@const why = unsorted(column)}
 	<th
 		class={[HEAD_CELL, first && FIRST_HEAD]}
 		aria-label="{column.name} {column.kind}"
@@ -472,7 +485,7 @@
 	>
 		<span class={['flex items-center gap-1.5', isNumber && 'flex-row-reverse']}>
 			<Icon class="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
-			{#if column.sortable && !isRanked && !node}
+			{#if why === null}
 				<button
 					type="button"
 					class="hover:text-foreground focus-visible:ring-ring inline-flex min-w-0 items-center gap-1 outline-none focus-visible:ring-2"
@@ -489,14 +502,7 @@
 					{/if}
 				</button>
 			{:else}
-				<span
-					class="truncate"
-					title={!column.sortable
-						? unsortable(column)
-						: node
-							? "A node's rows keep the table's order"
-							: 'A search or ranking keeps its own order'}>{column.name}</span
-				>
+				<span class="truncate" title={why}>{column.name}</span>
 			{/if}
 			<DropdownMenu.Root>
 				<DropdownMenu.Trigger
@@ -507,17 +513,26 @@
 						>options</span
 					>
 				</DropdownMenu.Trigger>
-				<DropdownMenu.Content align="start" aria-label="Column {column.name}">
+				<DropdownMenu.Content
+					align="start"
+					aria-label="Column {column.name}"
+					aria-describedby={why === null ? undefined : `${uid}-unsorted`}
+				>
 					<DropdownMenu.Label class="font-mono text-xs normal-case"
 						>{column.name} · {column.arrow_type}</DropdownMenu.Label
 					>
-					{#if column.sortable && !isRanked && !node}
+					{#if why === null}
 						<DropdownMenu.Item class="text-xs" onSelect={() => plain.sort(column.name, 'asc')}>
 							<ArrowUp /> Sort ascending
 						</DropdownMenu.Item>
 						<DropdownMenu.Item class="text-xs" onSelect={() => plain.sort(column.name, 'desc')}>
 							<ArrowDown /> Sort descending
 						</DropdownMenu.Item>
+					{:else}
+						<!-- The menu's own description: the keyboard reaches no name in the head that says it. -->
+						<p id="{uid}-unsorted" class="text-muted-foreground max-w-56 px-2 py-1.5 text-xs">
+							{why}.
+						</p>
 					{/if}
 					<DropdownMenu.Item
 						class="text-xs"
@@ -538,6 +553,17 @@
 		</span>
 		<ColumnResizer label={column.name} onwidth={(px) => plain.setWidth(column.name, px)} />
 	</th>
+{/snippet}
+
+{#snippet heads()}
+	<thead>
+		<tr>
+			{#if isRanked}
+				<th class={[HEAD_CELL, FIRST_HEAD, 'text-right']}>{plain.rows.q ? 'Score' : 'Distance'}</th>
+			{/if}
+			{#each shown as column, c (column.name)}{@render head(column, c === 0 && !isRanked)}{/each}
+		</tr>
+	</thead>
 {/snippet}
 
 {#snippet value(column: ColumnView, at: number, row: { rowid: number; at: number })}
@@ -642,24 +668,43 @@
 
 		<div class="cut-lines min-h-0 flex-1 overflow-auto">
 			{#if read?.error && !page}
-				{#if asked.length > 0}
-					<Empty.Root size="sm" class="h-full">
+				{@const sorted = !isRanked && !node ? plain.rows.sort : null}
+				{@const filtered = asked.length > 0}
+				<!-- The viewer refuses the request itself only for what it asks: any other failure is no fault of these. -->
+				{#if refusesRequest(statusOf(read.error) ?? 0) && (filtered || sorted !== null)}
+					<!-- The head stays: a column's name sorts by it another way, or no more, and its menu by another. -->
+					{#if shown.length > 0}<table class={TABLE}>{@render heads()}</table>{/if}
+					<Empty.Root size="sm" class="py-10">
 						<Empty.Header>
 							<Empty.Media variant="icon"><TriangleAlert /></Empty.Media>
-							<Empty.Title>The rows could not be filtered so</Empty.Title>
+							<Empty.Title>
+								{sorted === null
+									? 'These filters could not be applied'
+									: filtered
+										? 'This sort and these filters could not be applied'
+										: `Could not sort by ${sorted}`}
+							</Empty.Title>
 							<Empty.Description>
 								<span role="alert">{failure(read.error)}</span>
 							</Empty.Description>
 						</Empty.Header>
 						<Empty.Content>
-							<Button variant="secondary" size="sm" onclick={() => plain.filterBy([])}
-								>Clear the filters</Button
-							>
+							{#if filtered}
+								<Button variant="secondary" size="sm" onclick={() => plain.filterBy([])}
+									>Clear the filters</Button
+								>
+							{/if}
+							{#if sorted !== null}
+								<Button variant="secondary" size="sm" onclick={() => plain.unsort()}
+									>Clear the sort</Button
+								>
+							{/if}
 						</Empty.Content>
 					</Empty.Root>
 				{:else}
 					<p class="text-destructive-ink p-3 text-sm" role="alert">
 						The rows could not be read: {failure(read.error)}
+						<Button variant="ghost" size="xs" onclick={() => void read.refresh()}>Try again</Button>
 					</p>
 				{/if}
 			{:else if !read}
@@ -674,16 +719,7 @@
 					class={[TABLE, 'transition-opacity duration-(--duration-fast)', isStale && 'opacity-60']}
 					aria-busy={isStale}
 				>
-					<thead>
-						<tr>
-							{#if isRanked}
-								<th class={[HEAD_CELL, FIRST_HEAD, 'text-right']}
-									>{plain.rows.q ? 'Score' : 'Distance'}</th
-								>
-							{/if}
-							{#each shown as column, c (column.name)}{@render head(column, c === 0 && !isRanked)}{/each}
-						</tr>
-					</thead>
+					{@render heads()}
 					<tbody>
 						{#each listed as row (row.rowid)}
 							{@const isOpen = plain.opened?.rowid === row.rowid}

@@ -225,7 +225,7 @@ for (const issuer of ['keycloak', 'dex', 'dex-sessions'] as const) {
 				expect(headers.authorization).toMatch(EXPECTED[shape].scheme);
 				expect('dpop' in headers).toBe(shape === 'keycloak');
 
-				await page.goto('/projects/pages/tasks/pages-t1?project=pages');
+				await page.goto('/projects/pages/tasks/pages-t1');
 				// The labeling canvas's page draws on the CPU here (`playwright.config.ts`), and a sign-in at the form comes
 				// first: measured 2026-11-20 on a loaded host (load average 25-48), the two together passed the 10 s an
 				// assertion waits, so this one waits 20 s.
@@ -680,7 +680,7 @@ test('a sign-out in another tab keeps the canvas’s unsaved edits on screen, an
 		dialogs.push(dialog.type());
 		await dialog.dismiss();
 	});
-	await other.goto('/projects/pages/tasks/pages-t1?project=pages');
+	await other.goto('/projects/pages/tasks/pages-t1');
 	await expect(other.getByTestId('canvas-region')).toHaveAttribute('data-ready', 'true');
 	const shapes = other.getByTestId('annotation-list').getByRole('button');
 	const drawn = (await shapes.count()) + 1;
@@ -701,7 +701,7 @@ test('a sign-out in another tab keeps the canvas’s unsaved edits on screen, an
 	await signIn(context, who);
 	await other.getByRole('button', { name: 'Sign in' }).click();
 
-	await expect(other).toHaveURL(/\/tasks\/pages-t1\?project=pages$/);
+	await expect(other).toHaveURL(/\/tasks\/pages-t1$/);
 	await expect(other.getByTestId('canvas-notice')).toHaveText(
 		'Your unsaved edits are back. Save to keep them.',
 	);

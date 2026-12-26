@@ -55,11 +55,9 @@ test('a recording opens on its waveform, offers no tool of a picture, a dragged 
 }) => {
 	await signIn(context, person('Annotator'));
 	const violations = await watchCsp(page);
-	// A class hidden in this tab, over a picture of the project's.
-	await page.addInitScript(() =>
-		sessionStorage.setItem('workbench.hidden-classes', JSON.stringify([['sounds', ['question']]])),
-	);
+	// A link from before names its project a second time.
 	await page.goto('/projects/sounds/tasks/sounds-t1?project=sounds');
+	await expect(page).toHaveURL(/\/tasks\/sounds-t1$/);
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText(
 		'Labeling Intervju om hamnen 1952, 0:02–0:04',
 	);
@@ -126,11 +124,28 @@ test('a recording opens on its waveform, offers no tool of a picture, a dragged 
 	expect(region && region.time_end - region.time_start).toBeGreaterThan(0.3 * 8000);
 	await expect(page.getByTestId('task-panel')).toContainText('Every region has a class');
 
-	// Its layers have a colour, and nothing that would do nothing here: no eye and no opacity, and the class hidden
-	// over a picture is not struck out.
+	// Its layers are hidden and shown as a picture's are, off the strip and counted under it; they have a colour, and no
+	// opacity, which would do nothing here.
 	const layers = page.getByTestId('layer-panel');
-	await expect(layers.getByRole('button', { name: /^(Hide|Show) / })).toHaveCount(0);
-	await expect(layers.getByText('question')).toHaveCSS('text-decoration-line', 'none');
+	const spans = async () => (await rowSummary(page, 'regions:0')).spans;
+	const letGo = () => page.getByRole('button', { name: 'Back to list' }).click();
+	const hidden = page.getByTestId('regions-hidden');
+	// The one worked on is drawn, whatever is hidden, until it is let go; and again once it is chosen in the list.
+	await layers.getByRole('button', { name: 'Hide layer question' }).click();
+	await expect(layers.getByRole('button', { name: 'Show layer question' })).toBeVisible();
+	expect(await spans()).toBe(1);
+	await letGo();
+	await expect.poll(spans).toBe(0);
+	await expect(hidden).toHaveText('1 hidden');
+	const list = page.getByTestId('annotation-list');
+	await list.getByRole('button', { name: /^question/ }).click();
+	await expect.poll(spans).toBe(1);
+	await expect(hidden).toHaveCount(0);
+	await letGo();
+	await expect.poll(spans).toBe(0);
+	await layers.getByRole('button', { name: 'Show layer question' }).click();
+	await expect(page.getByTestId('region-label')).toHaveText('question');
+	await expect(hidden).toHaveCount(0);
 	await layers.getByRole('button', { name: 'Colour of layer question' }).click();
 	const picker = page.getByRole('dialog', { name: 'Colour of layer question' });
 	await picker.getByRole('textbox', { name: 'Hex' }).fill('#008000');
@@ -154,7 +169,7 @@ test('a recording’s spectrogram is bright in each voice’s own band while it 
 }) => {
 	await page.setViewportSize({ width: 1600, height: 1000 });
 	await signIn(context, person('Annotator'));
-	await page.goto('/projects/sounds/tasks/sounds-t1?project=sounds');
+	await page.goto('/projects/sounds/tasks/sounds-t1');
 	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
 	await expect(strip(page)).toHaveAttribute('data-view', '1.50-4.50');
 	// Read once every tile the view draws has arrived, and the strip laid out as it is then.
@@ -187,7 +202,7 @@ test('M mutes a recording and lets it sound, as its sound button says; a region 
 	context,
 }) => {
 	await signIn(context, person('Annotator'));
-	await page.goto('/projects/sounds/tasks/sounds-t1?project=sounds');
+	await page.goto('/projects/sounds/tasks/sounds-t1');
 	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	const canvas = page.getByRole('application', { name: /^Labeling canvas:/ });
@@ -265,7 +280,7 @@ test('M mutes a recording and lets it sound, as its sound button says; a region 
 		moved.temporal.map((t) => [t.time_end - (made?.time_end ?? 0), Object.keys(t).length]),
 	).toEqual([[80, 3]]);
 
-	await page.goto('/projects/sounds/tasks/sounds-t1?project=sounds&pass=browse');
+	await page.goto('/projects/sounds/tasks/sounds-t1?pass=browse');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	await canvas.focus();
 	await page.keyboard.press('?');
@@ -279,7 +294,7 @@ test('a jump past the strip’s view while paused, by a key or the scrubber, mov
 	context,
 }) => {
 	await signIn(context, person('Annotator'));
-	await page.goto('/projects/sounds?project=sounds');
+	await page.goto('/projects/sounds');
 	const item = page.locator('a[href*="/tasks/sounds-t1"]').first();
 	const canvas = page.getByTestId('temporal-canvas');
 	const clock = page.getByTestId('clock');
@@ -392,7 +407,7 @@ test('Space or an arrow pressed before a recording has been read goes on from it
 	context,
 }) => {
 	await signIn(context, person('Annotator'));
-	await page.goto('/projects/sounds?project=sounds');
+	await page.goto('/projects/sounds');
 	const item = page.locator('a[href*="/tasks/sounds-t1"]').first();
 	const canvas = page.getByTestId('temporal-canvas');
 	const clock = page.getByTestId('clock');
@@ -433,7 +448,7 @@ test('a time strip scrolled while its recording plays stays where it was scrolle
 	context,
 }) => {
 	await signIn(context, person('Annotator'));
-	await page.goto('/projects/sounds/tasks/sounds-t1?project=sounds');
+	await page.goto('/projects/sounds/tasks/sounds-t1');
 	const canvas = page.getByTestId('temporal-canvas');
 	await expect(canvas).toHaveAttribute('data-ready', 'true');
 	await expect(strip(page)).toHaveAttribute('data-view', '1.50-4.50');
@@ -473,7 +488,7 @@ test('over the time strip a plain wheel scrolls in time, as with Shift, and with
 	await signIn(context, person('Annotator'));
 	// So low a window leaves the lanes less than their height: the box they are in could scroll.
 	await page.setViewportSize({ width: 1280, height: 560 });
-	await page.goto('/projects/films/tasks/films-t1?project=films');
+	await page.goto('/projects/films/tasks/films-t1');
 	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
 	await expect(strip(page)).toHaveAttribute('data-view', '0.00-3.75');
 	const { pixelSeconds } = await stretch(page);
@@ -531,13 +546,13 @@ test('a video’s box becomes a track, listed once by its class and number with 
 	await signIn(context, person('Annotator'));
 	const help = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
 	const itsKeys = help.getByRole('region', { name: 'The video' });
-	await page.goto('/projects/films/tasks/films-t1?project=films&pass=browse');
+	await page.goto('/projects/films/tasks/films-t1?pass=browse');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	await page.keyboard.press('?');
 	await expect(itsKeys).toContainText('Step a frame back or on');
 	await expect(itsKeys).not.toContainText(/track/i);
 
-	await page.goto('/projects/films/tasks/films-t1?project=films');
+	await page.goto('/projects/films/tasks/films-t1');
 	const frame = page.getByTestId('video-frame');
 	await expect(frame.getByTestId('image-stage')).toHaveAttribute('data-fitted', /^[\d.]+x[\d.]+$/);
 	await expect(page.getByTestId('annotate-count')).toBeHidden();
@@ -769,7 +784,7 @@ const keyframeRow = (id: string, group: string, x: number, frame = 0): Row =>
 /** The film's task opened holding `rows`. */
 async function openFilmHolding(page: Page, rows: Row[]): Promise<void> {
 	await serveLabels(page, rows, '1/25');
-	await page.goto('/projects/films/tasks/films-t1?project=films');
+	await page.goto('/projects/films/tasks/films-t1');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 }
 
@@ -928,7 +943,7 @@ test('a video with 20 tracks and 50 boxes draws its picture and every box, keeps
 		);
 	expect(rows).toHaveLength(50);
 	await serveLabels(page, rows, '1/25');
-	await page.goto('/projects/films/tasks/films-t1?project=films');
+	await page.goto('/projects/films/tasks/films-t1');
 	const stage = page.getByTestId('video-frame').getByTestId('image-stage');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	// The list holds the 20 tracks, one entry each: it draws those in its view, and each says how many there are.
@@ -1096,7 +1111,7 @@ test('a video playing in the labeling canvas when its link stops serving plays o
 			headers: { 'accept-ranges': 'bytes', 'content-range': `bytes ${from}-${to}/${bytes.length}` },
 		});
 	});
-	await page.goto('/projects/films/tasks/films-t1?project=films');
+	await page.goto('/projects/films/tasks/films-t1');
 	const canvas = page.getByTestId('temporal-canvas');
 	await expect(canvas).toHaveAttribute('data-ready', 'true');
 	const time = () => film(page).evaluate((el: HTMLMediaElement) => el.currentTime);
@@ -1175,7 +1190,7 @@ test('a video whose link stops serving while no fresh link can be signed says it
 			? route.fulfill({ status: 500, json: { detail: 'Internal Server Error' } })
 			: route.fallback(),
 	);
-	await page.goto('/projects/films/tasks/films-t1?project=films');
+	await page.goto('/projects/films/tasks/films-t1');
 	const canvas = page.getByTestId('temporal-canvas');
 	await expect(canvas).toHaveAttribute('data-ready', 'true');
 	const held = await film(page).getAttribute('src');
@@ -1194,7 +1209,7 @@ test('each frame a playing video presents is one render of the picture and no re
 	context,
 }) => {
 	await signIn(context, person('Annotator'));
-	await page.goto('/projects/films/tasks/films-t1?project=films&perf=1');
+	await page.goto('/projects/films/tasks/films-t1?perf=1');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
 	const readout = (canvas: string) =>
@@ -1302,7 +1317,7 @@ test('a track’s box is drawn by the GPU where the track’s rules put it, with
 		[11, null],
 		[14, { x: 30, y: 20, width: 50, height: 60 }],
 	];
-	await page.goto('/projects/films/tasks/films-t1?project=films');
+	await page.goto('/projects/films/tasks/films-t1');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	await expect(page.getByTestId('clock-frame')).toHaveText('frame 0');
 	const picture = page.getByTestId('video-frame').getByTestId('image-stage-picture');
@@ -1420,7 +1435,7 @@ test('a link from a track’s keyframe is drawn while its track is in the pictur
 		'1/25',
 		[{ name: 'follows', from_shape: 'a3', to_shape: 'b0' }],
 	);
-	await page.goto('/projects/films/tasks/films-t1?project=films');
+	await page.goto('/projects/films/tasks/films-t1');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	await expect(page.getByTestId('clock-frame')).toHaveText('frame 0');
 	expect(
@@ -1469,7 +1484,7 @@ test('a time region chosen on a video draws no editor and no highlight on the pi
 		[labelRow({ id: 'seg', shape_type: 'segment', time_end: 20, label: 'cart' })],
 		'1/25',
 	);
-	await page.goto('/projects/films/tasks/films-t1?project=films');
+	await page.goto('/projects/films/tasks/films-t1');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	await expect(page.getByTestId('clock-frame')).toHaveText('frame 0');
 	const box = (await page
@@ -1502,7 +1517,7 @@ test('an outline drawn on one frame of a video is on that frame alone, and there
 		[{ ...filmBox('flag', 0, box, ''), shape_type: 'polygon', polygon: points }],
 		'1/25',
 	);
-	await page.goto('/projects/films/tasks/films-t1?project=films');
+	await page.goto('/projects/films/tasks/films-t1');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	const frame = page.getByTestId('clock-frame');
 	await expect(frame).toHaveText('frame 0');
@@ -1559,7 +1574,7 @@ test('a video with 20 tracks of 30 keyframes plays with no buffer written but th
 	rows.push(filmBox('pinned', 0, { x: 250, y: 160, width: 30, height: 20 }, ''));
 	await serveLabels(page, rows, '1/25');
 	const writes = await watchWrites(page);
-	await page.goto('/projects/films/tasks/films-t1?project=films&perf=1');
+	await page.goto('/projects/films/tasks/films-t1?perf=1');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
 	const readout = page.locator(
@@ -1652,7 +1667,7 @@ test('the picture’s performance panel opens beside its chip inside the picture
 	context,
 }) => {
 	await signIn(context, person('Annotator'));
-	await page.goto('/projects/films/tasks/films-t1?project=films&perf=1');
+	await page.goto('/projects/films/tasks/films-t1?perf=1');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
 	const chipOf = (canvas: string) =>
@@ -1702,8 +1717,8 @@ test('pressing the performance chip of the image canvas, or of a recording’s t
 			return { at: scrollTop, room: scrollHeight - clientHeight };
 		});
 	for (const [address, canvas] of [
-		['/projects/pages/tasks/pages-t1?project=pages&perf=1', 'labeling canvas'],
-		['/projects/sounds/tasks/sounds-t1?project=sounds&perf=1', 'time strip'],
+		['/projects/pages/tasks/pages-t1?perf=1', 'labeling canvas'],
+		['/projects/sounds/tasks/sounds-t1?perf=1', 'time strip'],
 	] as const) {
 		await page.goto(address);
 		const chip = page.locator(`[data-testid="perf-readout"][data-canvas="${canvas}"]`);
@@ -1734,7 +1749,7 @@ test('the readout counts a strip’s layout and a pan’s mask pass inside a fra
 			return write.apply(this, args);
 		} as typeof write;
 	});
-	await page.goto('/projects/films/tasks/films-t1?project=films&perf=1');
+	await page.goto('/projects/films/tasks/films-t1?perf=1');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
 	const PICTURE = 'labeling canvas (video)';
@@ -1801,7 +1816,7 @@ test('a playing video’s frame is drawn by the image stage’s own renderer, an
 		[filmBox('b0', 0, { x: 40, y: 30, width: 120, height: 80 }, 'trk-0')],
 		'1/25',
 	);
-	await page.goto('/projects/films/tasks/films-t1?project=films');
+	await page.goto('/projects/films/tasks/films-t1');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	const stage = page.getByTestId('video-frame').getByTestId('image-stage');
 	await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -1862,7 +1877,7 @@ test('a press that starts a box while a video plays pauses it on the frame shown
 	context,
 }) => {
 	await signIn(context, person('Annotator'));
-	await page.goto('/projects/films/tasks/films-t1?project=films');
+	await page.goto('/projects/films/tasks/films-t1');
 	const frame = page.getByTestId('video-frame');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	const presented = await watchDrawn(page);
@@ -1980,7 +1995,7 @@ test('on the element’s path, a frame the video presents after the press, befor
 		document.addEventListener('pointerdown', () => setTimeout(lateFrame, 0), true);
 		Object.assign(window, { race });
 	});
-	await page.goto('/projects/films/tasks/films-t1?project=films');
+	await page.goto('/projects/films/tasks/films-t1');
 	const frame = page.getByTestId('video-frame');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	const presented = await watchPresented(page);
@@ -2029,7 +2044,7 @@ test('a video’s item holding a track, left while it opens, as it is drawn and 
 	// One track of two keyframes, so the canvas has a track to stop drawing when it is put away.
 	const rows = [0, 1].map((t) => keyframeRow(`k${t}`, 'trk-0', 20 + t * 10, t * 25));
 	await serveLabels(page, rows, '1/25');
-	await page.goto('/projects/films?project=films');
+	await page.goto('/projects/films');
 	const item = page.locator('a[href*="/tasks/films-t1"]').first();
 	const frame = page.getByTestId('video-frame');
 	// Each stage of the opening the canvas can be left at: the page shown, the frame's stage made, and the track drawn
@@ -2069,7 +2084,7 @@ test('a region chosen in the list is drawn selected on the strip from one write 
 		],
 		'1/8000',
 	);
-	await page.goto('/projects/sounds/tasks/sounds-t1?project=sounds&perf=1');
+	await page.goto('/projects/sounds/tasks/sounds-t1?perf=1');
 	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	expect(await rowSummary(page, 'regions:0')).toEqual({ spans: 1, markers: 0 });
@@ -2147,7 +2162,7 @@ test('the toolbar zooms in to where a sample is 24 pixels wide and then says it 
 		if (route.request().method() !== 'POST') return route.fallback();
 		await route.fulfill({ json: { saved: 1, version: 1 } });
 	});
-	await page.goto('/projects/sounds/tasks/sounds-t1?project=sounds');
+	await page.goto('/projects/sounds/tasks/sounds-t1');
 	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	const box = await strip(page).boundingBox();
@@ -2269,7 +2284,7 @@ test('a recording whose own length the element has not read yet is zoomed, stepp
 	await page.route('**/api/viewer/api/signed-media/*', (route) => {
 		held.push(route);
 	});
-	await page.goto('/projects/sounds/tasks/sounds-t1?project=sounds');
+	await page.goto('/projects/sounds/tasks/sounds-t1');
 	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
 	const box = await strip(page).boundingBox();
 	if (!box) throw new Error('the time strip has no box');
@@ -2345,7 +2360,7 @@ test('a recording that states less than it plays opens on its part’s whole str
 	// The waveform is answered once the element has read its metadata, stating its 3.03 s.
 	let answer = (): void => {};
 	await serveLateSound(page, new Promise<void>((done) => (answer = done)));
-	await page.goto('/projects/sounds/tasks/sounds-t1?project=sounds');
+	await page.goto('/projects/sounds/tasks/sounds-t1');
 	const audio = page.locator('audio');
 	const stated = (): Promise<number> => audio.evaluate((el: HTMLMediaElement) => el.duration);
 	await expect.poll(stated).toBeGreaterThan(3);
@@ -2431,7 +2446,7 @@ test('twenty thousand keyframes in view are drawn as how many there are along th
 		),
 	).flat();
 	await serveLabels(page, rows, '1/25');
-	await page.goto('/projects/films/tasks/films-t1?project=films');
+	await page.goto('/projects/films/tasks/films-t1');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	await expect(strip(page)).toHaveAttribute('data-ready', 'true');
 	const lane = strip(page).locator('[data-row="objects"]');

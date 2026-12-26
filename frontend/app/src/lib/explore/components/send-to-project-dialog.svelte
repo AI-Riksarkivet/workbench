@@ -26,6 +26,7 @@
 	import * as Collapsible from '@ui-kit/core/collapsible';
 	import { Dialog } from '@ui-kit/core/dialog';
 	import { Input } from '@ui-kit/core/input';
+	import { NumberInput } from '@ui-kit/core/number-input';
 	import { Select } from '@ui-kit/core/select';
 	import { Switch } from '@ui-kit/core/switch';
 	import { Textarea } from '@ui-kit/core/textarea';
@@ -96,6 +97,8 @@
 	);
 	const fitting = $derived(taking.filter((p) => p.cannot === null));
 	const unfit = $derived(taking.filter((p) => p.cannot !== null));
+	/** Those by why, which many share: what their classes are marked as. */
+	const unfitBy = $derived([...Map.groupBy(unfit, (p) => p.cannot?.marked)]);
 	const failed = $derived(
 		reads.flatMap(({ org, read }) =>
 			read.current && !read.current.ok ? [`${org}: ${read.current.detail}`] : [],
@@ -137,7 +140,9 @@
 		return false;
 	});
 	/** How many sampling is asked to propose: 50, or half the candidates when that is fewer. */
-	let proposeCount = $derived(Math.min(50, Math.ceil(keys.length / 2), PROPOSAL_CAP));
+	let proposeCount = $derived<number | null>(
+		Math.min(50, Math.ceil(keys.length / 2), PROPOSAL_CAP),
+	);
 	/** What sampling proposed for the chosen project; a new choice of project starts with none. */
 	let proposal = $derived.by((): Proposal | null => {
 		void chosen;
@@ -159,7 +164,7 @@
 
 	async function propose(): Promise<void> {
 		if (!chosen || proposing) return;
-		const count = Math.trunc(Number(proposeCount));
+		const count = Math.trunc(proposeCount ?? 0);
 		if (!(count >= 1 && count <= PROPOSAL_CAP)) {
 			error = `Propose between 1 and ${Math.min(keys.length, PROPOSAL_CAP)} items.`;
 			return;
@@ -190,7 +195,7 @@
 	let shortShown = $state(false);
 	const nameless = $derived(naming.title !== '' && naming.short === '');
 	let shortField = $state<HTMLInputElement | null>(null);
-	let countField = $state<HTMLInputElement | null>(null);
+	let countField = $state<HTMLElement | null>(null);
 	let newClasses = $state('');
 	let instructions = $state('');
 	const marks = $derived(marksOf(from.mediaKind));
@@ -269,7 +274,7 @@
 	}
 
 	const projectHref = (id: string): string =>
-		`${resolve('/projects/[project]', { project: encodeURIComponent(id) })}?${new URLSearchParams({ project: id })}`;
+		resolve('/projects/[project]', { project: encodeURIComponent(id) });
 
 	/** The dataset by its name, and its source's where that says more. */
 	const dataset = $derived.by((): string => {
@@ -313,7 +318,7 @@
 			{/each}
 			{#if passed && chosen === ''}
 				<p class="text-sm" data-testid="send-unmarkable">
-					{passed.name} cannot take these: {passed.cannot}.
+					{passed.name} cannot take {passed.cannot?.items}: its classes are {passed.cannot?.marked} only.
 				</p>
 			{/if}
 			<ToggleGroup.Root
@@ -362,15 +367,19 @@
 									size={12}
 									class="transition-transform group-data-[state=open]:rotate-90 motion-reduce:transition-none"
 								/>
-								{unfit.length === 1 ? '1 project' : `${unfit.length} projects`} cannot take these
+								{unfit.length === 1 ? '1 project' : `${unfit.length} projects`}
+								{unfit.length === 1 ? 'has' : 'have'} no class for {unfit[0]?.cannot?.items}
 							</Collapsible.Trigger>
 							<Collapsible.Content>
 								<ul
 									class="text-muted-foreground flex max-h-32 flex-col gap-1 overflow-y-auto pt-1 pl-4 text-xs"
-									aria-label="Projects that cannot take these"
+									aria-label="Projects with no class for {unfit[0]?.cannot?.items}"
 								>
-									{#each unfit as p (p.id)}
-										<li class="break-words">{p.name}: {p.cannot}</li>
+									{#each unfitBy as [marked, projects] (marked)}
+										<li class="break-words">
+											<span class="text-foreground">Classes are {marked} only:</span>
+											{projects.map((p) => p.name).join(', ')}
+										</li>
 									{/each}
 								</ul>
 							</Collapsible.Content>
@@ -405,13 +414,11 @@
 						</Button>
 					{:else if samples && proposal === null}
 						<div class="flex flex-wrap items-center gap-2" data-testid="send-propose">
-							<Input
-								type="number"
+							<NumberInput
 								min={1}
 								max={Math.min(keys.length, PROPOSAL_CAP)}
 								bind:ref={countField}
 								bind:value={proposeCount}
-								class="w-20"
 								aria-label="How many sampling proposes"
 								data-testid="send-propose-count"
 							/>
@@ -422,7 +429,11 @@
 								data-testid="send-propose-run"
 								onclick={() => void propose()}
 							>
-								{proposing ? 'Proposing…' : `Propose ${proposeCount} by sampling`}
+								{proposing
+									? 'Proposing…'
+									: ['Propose', proposeCount, 'by sampling']
+											.filter((part) => part !== null)
+											.join(' ')}
 							</Button>
 							<Button type="button" variant="ghost" onclick={discardProposal}>
 								Send all {items(keys.length)} instead

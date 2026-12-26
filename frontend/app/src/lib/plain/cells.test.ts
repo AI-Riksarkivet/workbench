@@ -325,12 +325,10 @@ describe('what a page of rows says of the columns it did not read', () => {
 	});
 
 	it.each([
-		[{ name: 'half', kind: 'float', arrow_type: 'fixed_size_binary[2]' }, 'bfloat16'],
-		[{ name: 'outline', kind: 'other', arrow_type: 'struct<a: int64>' }, 'struct'],
-		[{ name: 'emb', kind: 'vector', arrow_type: 'fixed_size_list<item: float>[2]' }, 'vector'],
+		[{ name: 'half', kind: 'float', arrow_type: 'fixed_size_binary[2]' }, 'bfloat16 values'],
+		[{ name: 'outline', kind: 'other', arrow_type: 'struct<a: int64>' }, 'struct values'],
+		[{ name: 'emb', kind: 'vector', arrow_type: 'fixed_size_list<item: float>[2]' }, 'vectors'],
 	] as const)('why no rows are sorted by %j', (column, held) => {
-		expect(unsortable(column)).toBe(
-			`Lance does not order ${held} values, so ${column.name} cannot be sorted`,
-		);
+		expect(unsortable(column)).toBe(`${column.name} holds ${held}, which cannot be sorted`);
 	});
 });

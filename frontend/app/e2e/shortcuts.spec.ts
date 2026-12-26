@@ -104,7 +104,7 @@ test('the sheet lists the Label grid’s shortcuts, and the labeling canvas’s 
 	await expect(keysOf(page, 'The Label grid', 'Undo')).toHaveText(/^\s*Ctrl\+Z\s*$/);
 	await page.keyboard.press('Escape');
 
-	await page.goto('/projects/pages/tasks/pages-t1?project=pages');
+	await page.goto('/projects/pages/tasks/pages-t1');
 	await expect(page.getByTestId('annotator-toolbar')).toBeVisible();
 	await page.keyboard.press('?');
 	await expect(keysOf(page, 'Tools', 'Rectangle')).toHaveText('B');

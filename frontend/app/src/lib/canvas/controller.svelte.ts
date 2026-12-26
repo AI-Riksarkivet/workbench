@@ -19,7 +19,7 @@ import type { Table } from 'apache-arrow';
 import type { CommitShape, GeometryUpdate, EngineContext, Tool } from './engine/index.ts';
 import { buildBatchTable } from './engine/index.ts';
 import { DEFAULT_LAYER_COLOUR, type ValueLook } from '#lib/labels/AnnotationLayer.ts';
-import { labelLook, onPicture, unseen, type ClassLook } from './label-look.svelte.ts';
+import { hideable, labelLook, onPicture, unseen, type ClassLook } from './label-look.svelte.ts';
 import type { LabelDelta, LabelOp, LabelOutcome, Selection } from '@workbench/labeling/types';
 import { canonicalShapeType, engineToolsFor } from '@workbench/labeling/shape-types';
 import { PRODUCERS } from '@workbench/labeling/producers';
@@ -225,7 +225,9 @@ export interface LayerRow extends Required<Omit<LayerLook, 'colour'>> {
 	readonly level: number;
 	readonly group: boolean;
 	readonly under: number;
-	/** Whether the picture draws any of them, or would: only then may it be hidden, or have an opacity. */
+	/** Whether the picture or the time strip draws any of them, or would: only then may it be hidden. */
+	readonly hideable: boolean;
+	/** Whether the picture does: only then has it an opacity. */
 	readonly drawn: boolean;
 	/** The colours its shapes are drawn in (`#rrggbb`): its own, or each of their classes'. */
 	readonly colours: readonly string[];
@@ -499,13 +501,24 @@ export class AnnotatorController implements Zoomable {
 		return gone === null ? projected : projected.filter((r) => !gone.has(r.id));
 	});
 
-	/** Each layer's annotations, by name: how many (a track counts once, not once per keyframe), of which classes, and of
-	 *  which the ones the picture draws. By name in order, or, where classes stand under others, in the project's. */
+	/** Each layer's annotations, by name: how many (a track counts once, not once per keyframe), of which classes, of
+	 *  which the ones that may be hidden, and of those the ones the picture draws. By name in order, or, where classes stand under others, in the project's. */
 	private readonly _layerRows = $derived.by(() => {
 		const column = this.groupByColumn;
-		const layers = new Map<string, { count: number; classes: Set<string>; drawn: Set<string> }>();
+		interface Layer {
+			count: number;
+			readonly classes: Set<string>;
+			readonly hideable: Set<string>;
+			readonly drawn: Set<string>;
+		}
+		const layers = new Map<string, Layer>();
 		const layerAt = (name: string) => {
-			const layer = layers.get(name) ?? { count: 0, classes: new Set(), drawn: new Set() };
+			const layer = layers.get(name) ?? {
+				count: 0,
+				classes: new Set(),
+				hideable: new Set(),
+				drawn: new Set(),
+			};
 			layers.set(name, layer);
 			return layer;
 		};
@@ -514,13 +527,17 @@ export class AnnotatorController implements Zoomable {
 			for (const { name } of this.classDefs) {
 				const layer = layerAt(name);
 				layer.classes.add(name);
-				if (this.ctx !== null && this._drawnClasses.has(name)) layer.drawn.add(name);
+				const drawn = this.ctx !== null && this._drawnClasses.has(name);
+				if (drawn) layer.drawn.add(name);
+				if (drawn || (this.timeBase !== null && this._timedClasses.has(name)))
+					layer.hideable.add(name);
 			}
 		for (const r of this.shapes) {
 			const layer = layerAt(layerOf(r, column));
 			layer.count += 1;
 			layer.classes.add(r.label);
 			if (onPicture(r.shape)) layer.drawn.add(r.label);
+			if (hideable(r.shape)) layer.hideable.add(r.label);
 		}
 		if (column !== 'label' || !isTree(this.classDefs))
 			return [...layers].sort(([a], [b]) => byName(a, b));
@@ -530,14 +547,17 @@ export class AnnotatorController implements Zoomable {
 	});
 
 	/** The classes the picture draws labels of, or of a class under them. */
-	private readonly _drawnClasses = $derived.by(
-		() =>
-			new Set(
-				choosable(this.classDefs)
-					.filter((c) => c.tools.length === 0 || c.tools.some(onPicture))
-					.flatMap((c) => this.classPlaces.get(c.name)?.path ?? c.name),
-			),
-	);
+	private readonly _drawnClasses = $derived(this._classesMarking(onPicture));
+	/** The classes the time strip draws regions of, or of a class under them. */
+	private readonly _timedClasses = $derived(this._classesMarking((shape) => shape === 'segment'));
+
+	private _classesMarking(is: (shape: string) => boolean): ReadonlySet<string> {
+		return new Set(
+			choosable(this.classDefs)
+				.filter((c) => c.tools.length === 0 || c.tools.some(is))
+				.flatMap((c) => this.classPlaces.get(c.name)?.path ?? c.name),
+		);
+	}
 
 	/** The layers, as the person sees them. */
 	readonly layers = $derived.by<LayerRow[]>(() => {
@@ -547,7 +567,7 @@ export class AnnotatorController implements Zoomable {
 			: this._layerLooks;
 		const hiddenClasses = labelLook.hidden(this._project);
 		const only = new Set(this.classDefs.filter((c) => c.group).map((c) => c.name));
-		return this._layerRows.map(([name, { count, classes, drawn }]) => {
+		return this._layerRows.map(([name, { count, classes, hideable, drawn }]) => {
 			const { colour, opacity, hidden = false } = looks.get(name) ?? {};
 			const colours = [...classes].map(
 				(label) => this.classColour.get(label) ?? numToHex(DEFAULT_LAYER_COLOUR),
@@ -558,8 +578,9 @@ export class AnnotatorController implements Zoomable {
 				level: byClass ? (this.classPlaces.get(name)?.path.length ?? 1) - 1 : 0,
 				group: byClass && only.has(name),
 				under: byClass ? branchOf(this.classDefs, name).size - 1 : 0,
+				hideable: hideable.size > 0,
 				drawn: drawn.size > 0,
-				hidden: drawn.size > 0 && (byClass ? hiddenClasses.has(name) : hidden),
+				hidden: hideable.size > 0 && (byClass ? hiddenClasses.has(name) : hidden),
 				colours: colour === undefined ? [...new Set(colours)] : [colour],
 				opacity: opacity ?? 1,
 				changed: colour !== undefined || opacity !== undefined,
@@ -572,11 +593,12 @@ export class AnnotatorController implements Zoomable {
 	readonly hiddenClasses = $derived.by<string[]>(() => {
 		if (this.groupByColumn === 'label') return [];
 		const hidden = labelLook.hidden(this._project);
-		const held = new Set(this._layerRows.flatMap(([, { drawn }]) => [...drawn]));
+		const held = new Set(this._layerRows.flatMap(([, { hideable }]) => [...hideable]));
 		return [...held].filter((label) => hidden.has(label)).sort(byName);
 	});
 
-	/** The item's shapes the person has left out of the picture, by the rows they are listed as: those of a hidden class,
+	private _hiddenShapes: ReadonlySet<number> = new Set();
+	/** The item's shapes the person has left out of the picture or the time strip, by the rows they are listed as: those of a hidden class,
 	 *  in a hidden layer, or of which the look leaves nothing to see, but the ones selected; and the tracks hidden each by
 	 *  its own eye. */
 	readonly hiddenShapes = $derived.by<ReadonlySet<number>>(() => {
@@ -594,14 +616,17 @@ export class AnnotatorController implements Zoomable {
 		}
 		const leftOut = (r: AnnoRow): boolean =>
 			classes.has(r.label) || layers.has(layerOf(r, column)) || unseen(r.shape, look);
-		return new Set(
+		const hidden = new Set(
 			this.shapes.flatMap((r) =>
-				onPicture(r.shape) &&
+				hideable(r.shape) &&
 				(this.hiddenTracks.has(r.group) || (!selected.has(r.index) && leftOut(r)))
 					? r.index
 					: [],
 			),
 		);
+		// The same set while it holds the same shapes, so choosing one that is drawn rebuilds nothing drawn from it.
+		if (hidden.symmetricDifference(this._hiddenShapes).size > 0) this._hiddenShapes = hidden;
+		return this._hiddenShapes;
 	});
 
 	/** The currently selected row (single selection), overlay-aware. */
@@ -1240,18 +1265,18 @@ export class AnnotatorController implements Zoomable {
 		if (index !== null) this.textSelection = null;
 		this.multiSelect = false;
 		this.selectedIndex = index;
-		const im = this.ctx?.interaction;
-		im?.select(index);
-		this._mirrorSelection(im?.getSelectedSet() ?? new Set());
+		this.selectedSet.clear();
+		if (index !== null) this.selectedSet.add(index);
+		// The picture draws the same selection; a recording and a text have none.
+		this.ctx?.interaction.select(index);
 	}
 	/** Toggle an annotation in the multi-selection (Shift/Ctrl-click) — the `picked`
 	 *  target for bulk ops ("apply to selection", Label Studio). */
 	toggleSelect(index: number): void {
 		this.multiSelect = true;
-		const im = this.ctx?.interaction;
-		im?.select(index, true);
-		this._mirrorSelection(im?.getSelectedSet() ?? new Set());
-		this.selectedIndex = im?.getSelectedIndex() ?? index;
+		if (!this.selectedSet.delete(index)) this.selectedSet.add(index);
+		this.selectedIndex = [...this.selectedSet].at(-1) ?? null;
+		this.ctx?.interaction.select(index, true);
 	}
 	clearSelection(): void {
 		this.select(null);
@@ -1741,16 +1766,16 @@ export class AnnotatorController implements Zoomable {
 	}
 
 	/** Show the shapes just drawn or put back, and those just given another class, group or kind (`edits`), where a hidden
-	 *  class, layer or kind of shape, or a part switched off, would leave them out of the picture: what a person works on
+	 *  class, layer or kind of shape, or a part switched off, would leave them out of the picture or the time strip: what a person works on
 	 *  does not vanish under their hands. A row whose status or source changed is not: hiding what is kept is a way to work
 	 *  through the rest. */
 	private _reveal(
 		rows: readonly InsertRow[],
 		edits: readonly { id: string; field: string; value: string }[],
 	): void {
-		const drawn = rows.filter((row) => onPicture(row.shape_type));
+		const drawn = rows.filter((row) => hideable(row.shape_type));
 		const given = (field: string) =>
-			edits.filter((e) => e.field === field && onPicture(this._shapeOf(e.id))).map((e) => e.value);
+			edits.filter((e) => e.field === field && hideable(this._shapeOf(e.id))).map((e) => e.value);
 		this.showClasses([...drawn.map((row) => row.label), ...given('label')]);
 		const layers = drawn.map((row) => layerOf(row, this.groupByColumn));
 		if (this.groupByColumn === 'group') layers.push(...given('group'));

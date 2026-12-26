@@ -15,7 +15,7 @@
 		hitKey,
 		pastTitle,
 	} from '#lib/explore/utils.ts';
-	import { itemNameParts } from '#lib/item-name.ts';
+	import { itemNameParts, itemTitle } from '#lib/item-name.ts';
 	import { AudioLines, FileText, Film, Image as ImageIcon, Play, Pause } from '@lucide/svelte';
 
 	type Props = {
@@ -48,7 +48,7 @@
 	// dataset's schema instead of hardcoded columns.
 	const view = activeView();
 	const docId = $derived(view.docId(hit));
-	const title = $derived(view.title(hit));
+	const title = $derived(itemTitle(view, hit));
 	const body = $derived(view.body(hit));
 	const time = $derived(view.time(hit));
 	/** What the item is called beside its title: its caption, past what the title says already, else which of its

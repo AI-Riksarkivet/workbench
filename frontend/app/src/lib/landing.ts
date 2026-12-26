@@ -18,6 +18,6 @@ export function landingOf(me: Me | null, project: string | null): string {
 	if (!labelsOnly) return linkWith(project)('/datasets');
 	const [only, ...others] = me.projects;
 	if (only !== undefined && others.length === 0)
-		return linkWith(only.project)(`/projects/${encodeURIComponent(only.project)}`);
+		return linkWith(null)(`/projects/${encodeURIComponent(only.project)}`);
 	return linkWith(project)('/projects');
 }

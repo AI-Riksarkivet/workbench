@@ -52,7 +52,10 @@ export interface HostedSurface {
 	refused(why: Refusal): void;
 }
 
-const REASON = 'WebGPU is required (not available in this browser)';
+/** Why no graphics came. The app starts only where the browser answered an adapter (`hooks.client.ts`), so having none
+ *  now is no lack of the browser's: it had one and gives none, as after the graphics process ended several times. */
+const NONE_NOW = 'The browser’s graphics are not available right now';
+const LOST = 'The graphics stopped and did not come back';
 
 /** The limits asked for at the adapter's own value rather than WebGPU's default. */
 const RAISED: readonly (
@@ -63,16 +66,18 @@ const RAISED: readonly (
 
 let current: Promise<Gpu | Refusal> | null = null;
 const hosted = new Set<HostedSurface>();
+/** Whether a device was had and lost, with none since. */
+let lost = false;
 
 async function makeGpu(): Promise<Gpu | Refusal> {
-	if (typeof navigator === 'undefined' || !navigator.gpu) return { reason: REASON };
-	let adapter: GPUAdapter | null;
+	const none = { reason: lost ? LOST : NONE_NOW };
+	let adapter: GPUAdapter | null | undefined;
 	try {
-		adapter = await navigator.gpu.requestAdapter();
+		adapter = await navigator.gpu?.requestAdapter();
 	} catch {
-		return { reason: REASON };
+		return none;
 	}
-	if (!adapter) return { reason: REASON };
+	if (!adapter) return none;
 	try {
 		const requiredLimits: Record<string, number> = {};
 		for (const limit of RAISED) requiredLimits[limit] = adapter.limits[limit];
@@ -86,12 +91,13 @@ async function makeGpu(): Promise<Gpu | Refusal> {
 			root: tgpu.initFromDevice({ device }),
 			format: navigator.gpu.getPreferredCanvasFormat(),
 		};
+		lost = false;
 		void device.lost.then(() => restore(gpu));
 		return gpu;
 	} catch (error) {
 		// The browser has WebGPU and an adapter: what failed is this start of a device, which Try again may get past.
 		const why = error instanceof Error && error.message ? ` (${error.message})` : '';
-		return { reason: `The browser could not start its graphics${why}` };
+		return { reason: `${lost ? LOST : 'The browser could not start its graphics'}${why}` };
 	}
 }
 
@@ -100,6 +106,7 @@ async function restore(gone: Gpu): Promise<void> {
 	const now = current === null ? null : await current;
 	if (now !== gone) return;
 	current = null;
+	lost = true;
 	for (const surface of hosted) surface.lost();
 	await retryGpu();
 }

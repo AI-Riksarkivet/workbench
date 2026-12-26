@@ -198,7 +198,7 @@ test('a region of a picture takes a class by opening its branch and by typing it
 	context,
 }) => {
 	await signIn(context, person('Annotator'));
-	await page.goto('/projects/estate/tasks/estate-page?project=estate');
+	await page.goto('/projects/estate/tasks/estate-page');
 	const canvas = page.getByTestId('canvas-region');
 	await expect(canvas).toHaveAttribute('data-ready', 'true');
 	await entered(page);
@@ -298,7 +298,7 @@ test('a stretch of a recording and the words of a text take a class at any level
 	context,
 }) => {
 	await signIn(context, person('Annotator'));
-	await page.goto('/projects/estate/tasks/estate-sound?project=estate');
+	await page.goto('/projects/estate/tasks/estate-sound');
 	const strip = page.getByTestId('time-strip');
 	await expect(strip).toHaveAttribute('data-ready', 'true');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
@@ -317,7 +317,7 @@ test('a stretch of a recording and the words of a text take a class at any level
 	await page.keyboard.press('Control+s');
 	expect(labelsIn(await region)).toEqual(['Private letter']);
 
-	await page.goto('/projects/estate/tasks/estate-text?project=estate');
+	await page.goto('/projects/estate/tasks/estate-text');
 	await expect(page.getByTestId('text-canvas')).toHaveAttribute('data-ready', 'true');
 	await page
 		.getByTestId('text-document-line-0')

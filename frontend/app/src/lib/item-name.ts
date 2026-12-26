@@ -14,6 +14,8 @@ export interface NamingView {
 	title(row: Record<string, unknown>): string;
 	time(row: Record<string, unknown>): { start: number; end: number } | null;
 	caption(row: Record<string, unknown>): string | null;
+	/** The columns a title is read from, in order; `title` answers the document's key where none holds one. */
+	readonly titleFields: readonly string[];
 	/** The columns the row is named by, its document's first. */
 	readonly keyFields: readonly string[];
 	/** What its media is: an image dataset's items are pages. */
@@ -46,6 +48,13 @@ export function itemNameParts(
 	return typeof place === 'number' && Number.isInteger(place)
 		? { title, sep: ' · ', place: `${view.mediaKind === 'image' ? 'page' : 'part'} ${place + 1}` }
 		: { title, sep: '', place: '' };
+}
+
+/** What heads the item where the rest of its name stands apart (a result's card, over its caption; the Player, beside the
+ *  page): its title, or, where the row holds none, what its name starts with (`itemNameParts`) rather than its key. */
+export function itemTitle(view: NamingView, row: Record<string, unknown>): string {
+	const titled = view.titleFields.some((field) => row[field] != null && row[field] !== '');
+	return titled ? view.title(row) : itemNameParts(view, row).title;
 }
 
 /** What a caption adds after its title, split into the separator it starts with (its leading spaces and punctuation)

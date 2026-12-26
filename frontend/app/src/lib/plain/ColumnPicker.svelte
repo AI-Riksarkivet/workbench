@@ -74,7 +74,7 @@
 	</Combobox.Trigger>
 	<Combobox.Content size="sm" label="Find a column" noun={{ one: 'column', other: 'columns' }}>
 		<Combobox.Input placeholder="Find a column…" />
-		<Combobox.Empty>No column is named so.</Combobox.Empty>
+		<Combobox.Empty />
 		<Combobox.List aria-label="Columns">
 			{#if none}
 				<Combobox.Item value={none} onSelect={() => pick('')}>

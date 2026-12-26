@@ -162,6 +162,14 @@ export function unreadWhy(
 	return opens ? 'Not read in a list. Open the row to see it.' : 'Not read in a list';
 }
 
+/** What a column of a kind that has no order holds, in a word; one of any other kind is said by its type. */
+const HELD: Partial<Record<ColumnView['kind'], string>> = {
+	blob: 'files',
+	vector: 'vectors',
+	json: 'lists or records',
+	binary: 'bytes',
+};
+
 /** Why rows cannot be sorted by `column`, one the viewer answers as not sortable. */
 export function unsortable({
 	name,
@@ -173,7 +181,7 @@ export function unsortable({
 	const held = kind === 'float' ? 'bfloat16' : kind;
 	const values =
 		kind === 'other' ? typeText({ arrow_type, is_blob: false, vector_dim: null }) : held;
-	return `Lance does not order ${values} values, so ${name} cannot be sorted`;
+	return `${name} holds ${HELD[kind] ?? `${values} values`}, which cannot be sorted`;
 }
 
 /** Whether a kind is right-aligned in a table, as numbers are. */

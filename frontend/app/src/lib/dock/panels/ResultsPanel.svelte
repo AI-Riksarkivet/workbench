@@ -23,7 +23,7 @@
 	import { counted, range, selectionListed, type FooterFields } from '#lib/dock/panel-footer.ts';
 	import FilterChip from '#lib/dock/FilterChip.svelte';
 	import PanelHelp from '#lib/dock/PanelHelp.svelte';
-	import { itemName } from '#lib/item-name.ts';
+	import { itemName, itemTitle } from '#lib/item-name.ts';
 	import { namesByKey, selectionKeys, SEND_TASK_CAP } from '#lib/explore/send.ts';
 	import {
 		Download,
@@ -642,7 +642,7 @@
 										variant="ghost"
 										size="xs"
 										class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"
-										aria-label={`Open ${ds.title(doc)}`}
+										aria-label={`Open ${itemTitle(ds, doc)}`}
 										onclick={(e: MouseEvent) => {
 											e.stopPropagation();
 											openDocument(doc);
@@ -678,7 +678,7 @@
 									/>
 								{/if}
 								<span class="flex min-w-0 flex-1 flex-col gap-1">
-									<span class="truncate text-sm">{ds.title(doc)}</span>
+									<span class="truncate text-sm">{itemTitle(ds, doc)}</span>
 									<Facts {facts} span={length === null ? null : fmtTime(length)} />
 								</span>
 							</button>

@@ -55,7 +55,7 @@ async function ready(page: Page): Promise<void> {
  *  read fills: the canvas refits the picture when the strip takes its width, and a click aimed before that lands
  *  beside the shape. */
 async function openItem(page: Page): Promise<void> {
-	await page.goto('/projects/pages/tasks/pages-t1?project=pages');
+	await page.goto('/projects/pages/tasks/pages-t1');
 	await ready(page);
 	await expect(
 		page.getByRole('navigation', { name: 'Your claimed items' }).getByRole('link'),
@@ -213,7 +213,7 @@ test('an item opens on the canvas from its queue, drawn by WebGPU under the CSP,
 
 	await page.getByRole('link', { name: `Annotate ${NAME}` }).click();
 
-	await expect(page).toHaveURL(/\/projects\/pages\/tasks\/pages-t1\?project=pages$/);
+	await expect(page).toHaveURL(/\/projects\/pages\/tasks\/pages-t1$/);
 	await expect(page.getByTestId('annotate-count')).toContainText('2 annotations');
 	await expect(page.getByTestId('image-stage')).toHaveAttribute('data-fitted', /^[\d.]+x[\d.]+$/);
 	const list = page.getByTestId('annotation-list');
@@ -247,13 +247,13 @@ test('a GPU adapter that answers with none after the app started: the canvas say
 	await as(context, 'Annotator');
 	test.slow();
 	await adapterAnswersLate(page, AFTER_THE_WAIT_MS, true);
-	await page.goto('/projects/pages/tasks/pages-t1?project=pages');
+	await page.goto('/projects/pages/tasks/pages-t1');
 
 	const refusal = page.getByTestId('canvas-gpu-refusal');
 	await expect(refusal).toContainText('WebGPU is required (no GPU adapter available)');
 	await expect(refusal.getByRole('link', { name: 'Back to the project' })).toHaveAttribute(
 		'href',
-		'/projects/pages?project=pages',
+		'/projects/pages',
 	);
 	await expect(page.locator('canvas')).toHaveCount(0);
 });
@@ -510,7 +510,7 @@ test('the item’s labels are one layer of the page’s store: an unsaved box is
 		seen
 			.filter((req) => req.method() === 'GET')
 			.map((req) => new URL(req.url()).searchParams.get('since'));
-	await page.goto('/projects/pages/tasks/pages-t1?project=pages&perf=1');
+	await page.goto('/projects/pages/tasks/pages-t1?perf=1');
 	await ready(page);
 	const layers = async () => (await storeReading(page)).kinds['labels'] ?? 0;
 	expect(await layers()).toBe(1);
@@ -837,7 +837,7 @@ test('at 1280 by 720 the task’s buttons and a refusal stand whole over thirty 
 		route.fulfill({ status: 409, contentType: 'application/problem+json', json: { detail } }),
 	);
 	await holdMany(page, ['Map', 'Seal']);
-	await page.goto('/projects/estate/tasks/estate-page?project=estate');
+	await page.goto('/projects/estate/tasks/estate-page');
 	await ready(page);
 	await expect(page.getByTestId('guide-classes')).toBeVisible();
 	await pressable(page, ['keep-all-proposals', 'remove-all-proposals', 'task-release']);
@@ -879,7 +879,7 @@ test('at 1280 by 720 a reviewer’s buttons stand whole over thirty labels, and 
 	await page.setViewportSize({ width: 1280, height: 720 });
 	await as(context, 'Reviewer');
 	await holdMany(page, ['figure', 'caption']);
-	await page.goto('/projects/judging/tasks/judging-a?project=judging&pass=review');
+	await page.goto('/projects/judging/tasks/judging-a?pass=review');
 	await ready(page);
 	const buttons = ['task-accept', 'task-fix_and_accept', 'task-request_changes'];
 	await expect(page.getByTestId('annotation-list')).toBeVisible();
@@ -1645,7 +1645,7 @@ async function signInAgainAfterARefusedSave(
 	await fault(page, who, `/api/annotations/${UNIT}`, 'clear');
 	await between?.();
 	await page.getByTestId('session-prompt').getByRole('button', { name: 'Sign in again' }).click();
-	await expect(page).toHaveURL(/\/tasks\/pages-t1\?project=pages$/);
+	await expect(page).toHaveURL(/\/tasks\/pages-t1$/);
 	await ready(page);
 }
 
@@ -2372,7 +2372,7 @@ test('a save by the item’s annotator appears on a reviewer’s open canvas, an
 	);
 	expect(joined.ok()).toBe(true);
 	const other = await theirs.newPage();
-	await other.goto('/projects/pages/tasks/pages-t1?project=pages');
+	await other.goto('/projects/pages/tasks/pages-t1');
 	await ready(other);
 	await expect(other.getByTestId('annotate-count')).toContainText('2 annotations');
 	await openItem(page);
@@ -2556,7 +2556,7 @@ test('a burst of changes reads the open item’s walk once; an item that cannot 
 	const exit = page.getByRole('link', { name: "Back to the project's queue" });
 	await exit.click();
 	await expect(notice).toContainText('Leave again to discard them.');
-	await expect(page).toHaveURL(/\/tasks\/pages-t1\?/);
+	await expect(page).toHaveURL(/\/tasks\/pages-t1$/);
 	await exit.click();
 	await expect(page).toHaveURL(/\/projects\/pages(\?|$)/);
 });
@@ -2586,13 +2586,13 @@ test('leaving an item saves it first, and a save that fails keeps the person on 
 	await next.click();
 	await refused;
 	await expect(page.getByTestId('canvas-notice')).toContainText('so you stayed on this item');
-	await expect(page).toHaveURL(/\/tasks\/pages-t1\?/);
+	await expect(page).toHaveURL(/\/tasks\/pages-t1$/);
 
 	await fault(page, who, `/api/annotations/${UNIT}`, 'clear');
 	const save = saved(page);
 	await next.click();
 	await save;
-	await expect(page).toHaveURL(/\/tasks\/pages-t2\?/);
+	await expect(page).toHaveURL(/\/tasks\/pages-t2$/);
 	await page.goBack();
 	await expect(page.getByTestId('annotate-count')).toContainText('3 annotations');
 });
@@ -2734,7 +2734,7 @@ test('a save refused because the session ended keeps the edits through signing i
 	await fault(page, who, `/api/annotations/${UNIT}`, 'clear');
 	await page.getByTestId('session-prompt').getByRole('button', { name: 'Sign in again' }).click();
 
-	await expect(page).toHaveURL(/\/tasks\/pages-t1\?project=pages$/);
+	await expect(page).toHaveURL(/\/tasks\/pages-t1$/);
 	await expect(notice).toHaveText('Your unsaved edits are back. Save to keep them.');
 	await expect(page.getByTestId('annotation-list').getByRole('button')).toHaveCount(3);
 	const save = saved(page);
@@ -2757,7 +2757,7 @@ test('a service that refuses the session the person just signed in again for is 
 		if (new URL(req.url()).pathname === '/oidc/auth') authorizations.push(req.url());
 	});
 
-	await page.goto('/projects/pages/tasks/pages-t1?project=pages');
+	await page.goto('/projects/pages/tasks/pages-t1');
 	await expect(page.getByTestId('task-signin')).toBeVisible();
 	await page.getByTestId('session-prompt').getByRole('button', { name: 'Sign in again' }).click();
 
@@ -2765,7 +2765,7 @@ test('a service that refuses the session the person just signed in again for is 
 		'You signed in again, and the annotator still refuses your sign-in.',
 	);
 	await expect(page.getByTestId('session-prompt')).toHaveCount(0);
-	await expect(page).toHaveURL(/\/tasks\/pages-t1\?project=pages$/);
+	await expect(page).toHaveURL(/\/tasks\/pages-t1$/);
 	// The app's own sign-in and the one the person asked for: none after.
 	expect(authorizations).toHaveLength(2);
 });
@@ -3765,7 +3765,7 @@ test('annotations that cannot be read leave the canvas read-only, and say why', 
 		await page.keyboard.press('Escape');
 		await expect(rectangle).toHaveCount(0);
 	};
-	await page.goto('/projects/pages/tasks/pages-t1?project=pages');
+	await page.goto('/projects/pages/tasks/pages-t1');
 	await expect(page.getByTestId('annotate-count')).toHaveText('Loading…');
 	await expect(page.getByTestId('canvas-readonly')).toHaveCount(0);
 	await rectangleIsOff('the item is still being opened');
@@ -3792,8 +3792,8 @@ test('annotations that cannot be read leave the canvas read-only, and say why', 
 	// Nor are a recording's regions or a text's spans counted.
 	await fault(page, who, '/api/annotations/c41f0e2a9b7d3e15/0/1', 'fail');
 	for (const [address, count] of [
-		['/projects/sounds/tasks/sounds-t1?project=sounds', 'temporal-status'],
-		['/projects/notes/tasks/notes-t1?project=notes', 'text-span-count'],
+		['/projects/sounds/tasks/sounds-t1', 'temporal-status'],
+		['/projects/notes/tasks/notes-t1', 'text-span-count'],
 	] as const) {
 		await page.goto(address);
 		await expect(page.getByTestId('canvas-readonly')).toHaveText(
@@ -3810,7 +3810,7 @@ test('a task’s work in a label format this page does not read is refused on th
 	const who = await as(context, 'Annotator');
 	await fault(page, who, `/api/annotations/${UNIT}`, 'other-format');
 
-	await page.goto('/projects/pages/tasks/pages-t1?project=pages');
+	await page.goto('/projects/pages/tasks/pages-t1');
 
 	await expect(page.getByTestId('canvas-failure')).toHaveText(
 		'Could not load: the annotator answered a table that is label format 999, and this page reads label format 5: reload the page',
@@ -3829,7 +3829,7 @@ test('a unit key its dataset cannot name is refused on the canvas in the door’
 		'the test opens a unit key its dataset cannot name',
 	);
 	await as(context, 'Annotator');
-	await page.goto('/projects/pages/tasks/pages-bad?project=pages');
+	await page.goto('/projects/pages/tasks/pages-bad');
 
 	await expect(page.getByTestId('canvas-refusal')).toContainText(
 		"unit key 'letter-001/0/0' has 3 part(s), and this dataset names a unit by 2: doc_id/chunk_id",
@@ -3859,7 +3859,7 @@ for (const { who, task, key, reason } of [
 		await page.goto('/projects/pages');
 		await page
 			.getByRole('link', { name: `View ${key}`, exact: true })
-			.and(page.locator(`[href="/projects/pages/tasks/${task}?project=pages"]`))
+			.and(page.locator(`[href="/projects/pages/tasks/${task}"]`))
 			.click();
 
 		await expect(page.getByTestId('canvas-read-only')).toHaveText(reason);
@@ -3873,7 +3873,7 @@ for (const { who, task, key, reason } of [
 
 test('a task that names several units opens its first, and says so', async ({ page, context }) => {
 	await as(context, 'Annotator');
-	await page.goto('/projects/pages/tasks/pages-multi?project=pages');
+	await page.goto('/projects/pages/tasks/pages-multi');
 
 	await expect(page.getByTestId('canvas-one-unit')).toHaveText(
 		`This item names 2 units. A task's draft holds one unit's shapes, so the canvas opens its first: ${NAME}.`,
@@ -3886,16 +3886,16 @@ test('a URL naming another project than the task’s opens the task in its own',
 	context,
 }) => {
 	await as(context, 'Annotator');
-	await page.goto('/projects/letters/tasks/pages-t1?project=letters');
+	await page.goto('/projects/letters/tasks/pages-t1');
 
-	await expect(page).toHaveURL(/\/projects\/pages\/tasks\/pages-t1\?project=pages$/);
+	await expect(page).toHaveURL(/\/projects\/pages\/tasks\/pages-t1$/);
 	await expect(page.getByTestId('annotate-count')).toContainText('2 annotations');
 });
 
 for (const item of [
 	{
 		name: 'a page, browsed',
-		task: '/projects/pages/tasks/pages-t1?project=pages&pass=browse',
+		task: '/projects/pages/tasks/pages-t1?pass=browse',
 		recording: false,
 		row: ['letter-001', '0'],
 		t: null,
@@ -3903,7 +3903,7 @@ for (const item of [
 	},
 	{
 		name: 'a recording’s segment past its start',
-		task: '/projects/letters/tasks/letters-t2?project=letters',
+		task: '/projects/letters/tasks/letters-t2',
 		recording: true,
 		row: ['letter-001', '1'],
 		t: '3',
@@ -4049,7 +4049,7 @@ test('a picture the viewer could not sign is signed again by Try again', async (
 	);
 	const who = await as(context, 'Annotator');
 	await fault(page, who, '/api/signed-media', 'fail');
-	await page.goto('/projects/pages/tasks/pages-t1?project=pages');
+	await page.goto('/projects/pages/tasks/pages-t1');
 	await expect(page.getByText('The picture could not be signed.')).toBeVisible();
 	await expect(page.getByText('The viewer signs the media')).toBeVisible();
 
@@ -4112,7 +4112,7 @@ test('the queue’s next claimed item is one step away, in the stream and the fi
 			'::view-transition-old(*), ::view-transition-new(*) { animation-duration: 90s !important; }',
 	});
 	await stream.getByRole('link', { name: 'Next item' }).click();
-	await expect(page).toHaveURL(/\/projects\/pages\/tasks\/pages-t2\?project=pages$/);
+	await expect(page).toHaveURL(/\/projects\/pages\/tasks\/pages-t2$/);
 	const region = page.getByRole('application', {
 		name: 'Labeling canvas: A map of the harbour · page 1',
 	});
@@ -4203,7 +4203,7 @@ test('a reviewer opens someone’s submission, reads it as theirs to review, and
 	context,
 }) => {
 	const who = await as(context, 'Reviewer');
-	await page.goto('/projects/pages/tasks/pages-review?project=pages');
+	await page.goto('/projects/pages/tasks/pages-review');
 	const panel = page.getByTestId('task-panel');
 	// The submitter by the name they last wrote under, their principal its tooltip nowhere lost.
 	await expect(panel.getByTestId('task-panel-title')).toHaveText('Reviewing Sam Else’s work');
@@ -4349,7 +4349,7 @@ test('a text item whose dataset’s description names no text to label says wher
 		body.declared.display.body = null;
 		await route.fulfill({ response: answer, json: body });
 	});
-	await page.goto('/projects/notes/tasks/notes-t1?project=notes');
+	await page.goto('/projects/notes/tasks/notes-t1');
 	await expect(page.getByTestId('text-canvas')).toContainText(
 		'Name it under Body text, in the dataset’s Schema panel.',
 	);
@@ -4364,7 +4364,7 @@ test('a text item whose row cannot be read says so, and Try again shows its text
 	const rows = /\/api\/viewer\/api\/atlas\/chunks\/by-key/;
 	consoleGuard.allowRefusal(500, rows, 'the test fails the read of the item');
 	await page.route(rows, (route) => route.fulfill({ status: 500, json: { detail: 'broken' } }));
-	await page.goto('/projects/notes/tasks/notes-t1?project=notes');
+	await page.goto('/projects/notes/tasks/notes-t1');
 	await expect(page.getByRole('alert')).toContainText("The item's text could not be read.");
 	await page.unroute(rows);
 	await page.getByRole('button', { name: 'Try again' }).click();
@@ -4378,9 +4378,9 @@ test('how to label a project opens beside the item the first time a person label
 	context,
 }) => {
 	await as(context, 'Annotator');
-	const item = '/projects/notes/tasks/notes-t1?project=notes';
+	const item = '/projects/notes/tasks/notes-t1';
 	// Reading an item is not labelling it: the guide stands closed, and the first time is still to come.
-	await page.goto(`${item}&pass=browse`);
+	await page.goto(`${item}?pass=browse`);
 	const guide = page.getByTestId('task-guide');
 	const name = guide.getByRole('button', { name: 'How to label' });
 	await expect(name).toHaveAttribute('aria-expanded', 'false');
@@ -4417,7 +4417,7 @@ test('a text item is labelled by selecting its words: the picker classes a span,
 }) => {
 	await as(context, 'Annotator');
 	const violations = await watchCsp(page);
-	await page.goto('/projects/notes/tasks/notes-t1?project=notes');
+	await page.goto('/projects/notes/tasks/notes-t1');
 	await expect(page.getByTestId('text-canvas')).toHaveAttribute('data-ready', 'true');
 	await expect(page).toHaveTitle(`${NAME} · Entities · workbench`);
 	const line = page.getByTestId('text-document-line-0');
@@ -4616,7 +4616,7 @@ test('a reviewer compares a consensus item with its other replica’s draft on t
 	browser,
 }) => {
 	await as(context, 'Reviewer');
-	await page.goto('/projects/pages/tasks/pagesg-r1?project=pages');
+	await page.goto('/projects/pages/tasks/pagesg-r1');
 	await ready(page);
 	const extra = { x: 96, y: 6, width: 48, height: 38 };
 	const before = await settledPixels(page, extra);
@@ -4693,7 +4693,7 @@ test('a reviewer compares a consensus item with its other replica’s draft on t
 	const other = await browser.newContext();
 	await as(other, 'Annotator');
 	const holder = await other.newPage();
-	await holder.goto(`${EDGE}/projects/pairs/tasks/pairs-g1-r1?project=pairs`);
+	await holder.goto(`${EDGE}/projects/pairs/tasks/pairs-g1-r1`);
 	await ready(holder);
 	await expect(holder.getByTestId('task-panel')).toBeVisible();
 	await expect(holder.getByTestId('compare-panel')).toHaveCount(0);
@@ -4716,7 +4716,7 @@ test('another replica’s work that cannot be read is said in the compare panel,
 			},
 		});
 	});
-	await page.goto('/projects/pages/tasks/pagesg-r1?project=pages');
+	await page.goto('/projects/pages/tasks/pagesg-r1');
 	await ready(page);
 	await compareWith(page, /^r2 · /);
 	await expect(page.getByTestId('compare-panel').getByRole('alert')).toContainText(
@@ -4736,7 +4736,7 @@ test('a consensus replica whose work the reader may not read until they claim it
 		'the replica’s work is not the reader’s to read before the claim',
 	);
 	await as(context, 'Annotator');
-	await page.goto('/projects/pairs/tasks/pairs-g2-r2?project=pairs');
+	await page.goto('/projects/pairs/tasks/pairs-g2-r2');
 	await expect(page.getByTestId('canvas-failure')).toContainText(
 		"you may not read this replica's work",
 	);
@@ -5271,7 +5271,7 @@ test('with perf=1 each of the five canvases reports the same six phases, and the
 		.poll(async () => Number(await readout('image stage').getAttribute('data-frames')))
 		.toBeGreaterThan(before);
 	seen['image stage'] = await reported(page, 'image stage');
-	await page.goto('/projects/films/tasks/films-t1?project=films');
+	await page.goto('/projects/films/tasks/films-t1');
 	await expect(page.getByTestId('temporal-canvas')).toHaveAttribute('data-ready', 'true');
 	await drawing('time strip');
 	seen['time strip'] = await reported(page, 'time strip');
@@ -5307,7 +5307,7 @@ test('“Copy readings” carries an item’s opening, mark by mark, and a dragg
 	context,
 }) => {
 	await as(context, 'Annotator');
-	await page.goto('/projects/pages/tasks/pages-t1?project=pages&perf=1');
+	await page.goto('/projects/pages/tasks/pages-t1?perf=1');
 	await ready(page);
 	await expect
 		.poll(async () => (await copyReadings(page)).spans?.open.at(-1)?.complete ?? false)
@@ -5395,7 +5395,7 @@ test('with perf=1 a canvas that counts its rebuilds reads them from its first fr
 		await held;
 		await route.fallback();
 	});
-	await page.goto('/projects/pages/tasks/pages-t1?project=pages&perf=1');
+	await page.goto('/projects/pages/tasks/pages-t1?perf=1');
 	await drawing('labeling canvas');
 	release();
 	await ready(page);
@@ -5418,7 +5418,7 @@ test('with perf=1 each frame of a pan waits from its own pointer event, not from
 	context,
 }) => {
 	await as(context, 'Annotator');
-	await page.goto('/projects/pages/tasks/pages-t1?project=pages&perf=1');
+	await page.goto('/projects/pages/tasks/pages-t1?perf=1');
 	await ready(page);
 	await fitted(page);
 	await page.getByRole('button', { name: 'Pan', exact: true }).click();
@@ -6309,7 +6309,7 @@ test('a class has the colour and the opacity a person gave it on the picture, in
 
 	// The project's other item, on a page loaded again: it holds nothing yet, and a figure has the same colour there
 	// before one is drawn, and is offered in it.
-	await page.goto('/projects/pages/tasks/pages-t2?project=pages');
+	await page.goto('/projects/pages/tasks/pages-t2');
 	await ready(page);
 	await expect(page.getByTestId('annotate-count')).toHaveText('0 annotations');
 	await square.click();
@@ -7315,7 +7315,7 @@ test('a GPU device that fails to start leaves the canvas saying so beside Try ag
 		page,
 		png(SIZE, SIZE, () => [255, 255, 255]),
 	);
-	await page.goto('/projects/pages/tasks/pages-t1?project=pages');
+	await page.goto('/projects/pages/tasks/pages-t1');
 	const refused = page.getByTestId('image-stage-refused');
 	// What happened, said as such: the browser has WebGPU, and this start of a device failed.
 	await expect(refused).toContainText(
@@ -8293,7 +8293,7 @@ test('compare draws the other version’s shapes under the item’s own, each co
 		page,
 		png(SIZE, SIZE, () => [255, 255, 255]),
 	);
-	await page.goto('/projects/pages/tasks/pagesg-r1?project=pages');
+	await page.goto('/projects/pages/tasks/pagesg-r1');
 	await ready(page);
 	await fitted(page);
 	await compareWith(page, /^r2 · /);
@@ -8352,7 +8352,7 @@ test("a canvas opened from a dataset's page reads the dataset at its latest, nev
 	// Followed in the app as any link to the canvas is, so what the page held is still in memory.
 	await page.evaluate(() => {
 		const link = document.createElement('a');
-		link.href = '/projects/pages/tasks/pages-t1?project=pages';
+		link.href = '/projects/pages/tasks/pages-t1';
 		document.body.append(link);
 		link.click();
 	});

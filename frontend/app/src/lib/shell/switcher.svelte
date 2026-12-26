@@ -96,8 +96,12 @@
 		shouldFilter={false}
 	>
 		<Combobox.Input bind:value={term} placeholder={switcher.search} />
-		<Combobox.Empty>{term.trim() === '' ? switcher.empty : switcher.unmatched}</Combobox.Empty>
-		<Combobox.List aria-label={`Recent ${switcher.noun.other}`}>
+		{#if term.trim() === ''}
+			<Combobox.Empty>{switcher.empty}</Combobox.Empty>
+		{:else}
+			<Combobox.Empty />
+		{/if}
+		<Combobox.List aria-label={switcher.noun.other}>
 			{#if matched.length > 0}
 				<Combobox.Group heading="Recent">
 					{#each matched as place (place.key)}

@@ -324,10 +324,6 @@ export class InteractionManager {
 		if (this.selectedIndex !== null && this._editMode) this.attachEditor(this.selectedIndex);
 	}
 
-	getSelectedIndex(): number | null {
-		return this.selectedIndex;
-	}
-
 	getSelectedSet(): ReadonlySet<number> {
 		return this.selectedSet;
 	}

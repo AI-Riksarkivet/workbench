@@ -92,6 +92,10 @@ test('labels published from a picture are drawn where they were made, say what t
 	await pages.click();
 	await page.keyboard.press('Escape');
 	await expect(list(page)).toHaveCount(0);
+	// The focus is back on the control: Escape there leaves the control, and the item stays open.
+	await expect(control(page)).toBeFocused();
+	await page.keyboard.press('Escape');
+	await expect(player(page).getByTestId('viewer')).toBeFocused();
 
 	await expect(control(page)).toHaveAccessibleName('Labels, 1 shown');
 	await expect(chips(page)).toHaveText(['line', 'ship', 'crew']);

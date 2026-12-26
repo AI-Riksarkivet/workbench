@@ -8,6 +8,7 @@
 	import { formatDateTime } from '#lib/dates.ts';
 	import { Button } from '@ui-kit/core/button';
 	import { Input } from '@ui-kit/core/input';
+	import { NumberInput } from '@ui-kit/core/number-input';
 	import { Select } from '@ui-kit/core/select';
 	import { Switch } from '@ui-kit/core/switch';
 	import { Textarea } from '@ui-kit/core/textarea';
@@ -225,13 +226,11 @@
 		</label>
 		<label class="flex items-center gap-2 text-sm">
 			A claim lasts
-			<Input
-				type="number"
+			<NumberInput
 				required
 				min={1}
 				max={10080}
 				bind:value={() => form.leaseMinutes, (leaseMinutes) => edit({ leaseMinutes })}
-				class="w-24"
 				disabled={!editable || !takesWork}
 			/>
 			minutes
@@ -245,13 +244,11 @@
 	<div class="flex flex-col gap-2 border-t pt-3">
 		<label class="flex items-center gap-2 text-sm">
 			Each item is labeled independently by
-			<Input
-				type="number"
+			<NumberInput
 				required
 				min={1}
 				max={5}
 				bind:value={() => form.consensus, (consensus) => edit({ consensus })}
-				class="w-20"
 				disabled={!editable || holdsItems}
 				data-testid="settings-consensus"
 			/>
@@ -349,28 +346,24 @@
 		<div class="flex flex-wrap items-center gap-4 text-sm">
 			<label class="flex items-center gap-2">
 				Threshold
-				<Input
-					type="number"
+				<NumberInput
 					min={0}
 					max={1}
 					step={0.01}
 					required
 					bind:value={() => form.autoThreshold, (autoThreshold) => edit({ autoThreshold })}
-					class="w-24"
 					disabled={!editable}
 					data-testid="settings-auto-threshold"
 				/>
 			</label>
 			<label class="flex items-center gap-2">
 				Share checked
-				<Input
-					type="number"
+				<NumberInput
 					min={0}
 					max={1}
 					step={0.01}
 					required
 					bind:value={() => form.autoSampleRate, (autoSampleRate) => edit({ autoSampleRate })}
-					class="w-24"
 					disabled={!editable}
 					data-testid="settings-auto-sample-rate"
 				/>

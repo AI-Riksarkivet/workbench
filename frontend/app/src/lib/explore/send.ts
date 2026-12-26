@@ -4,7 +4,6 @@
  */
 import {
 	MARKS_OF,
-	shapeTypeLabel,
 	toolsTake,
 	type MediaKind,
 	type ShapeType,
@@ -66,28 +65,44 @@ export function marksOf(media: SendSource['mediaKind']): readonly ShapeType[] {
 /** The kind of media an item sent from there is: a dataset of text rows sends `text`. */
 const kindOf = (media: SendSource['mediaKind']): MediaKind => (media === 'none' ? 'text' : media);
 
-const ONE_OF: Record<MediaKind, string> = {
-	image: 'a picture',
-	audio: 'a recording',
-	video: 'a film',
-	text: 'a text',
+/** Items of each kind of media, and labels of each kind of mark, as a sentence names several of them. */
+const ITEMS: Record<MediaKind, string> = {
+	image: 'pictures',
+	audio: 'recordings',
+	video: 'films',
+	text: 'texts',
 };
+const MARKS: Record<string, string> = {
+	bbox: 'rectangles',
+	polygon: 'polygons',
+	mask: 'masks',
+	keypoint: 'points',
+	polyline: 'lines',
+	segment: 'segments',
+	tag: 'tags',
+	text: 'spans of text',
+} satisfies Record<ShapeType, string>;
 
-/** Why items of this media cannot be labelled with `classes`, a project's that may be chosen, as it reads after the project's name, or null
- *  when one of them can mark such an item: the annotator's own rule (`annotator.projects.ontology.unmarkable`), said
- *  before a send is made. */
+/** What `classes`, a project's that may be chosen, are marked as, where none of them can mark items of this media
+ *  (`items`, in a word), or null when one can: the annotator's own rule (`annotator.projects.ontology.unmarkable`), said
+ *  before a send is made. Classes marked alike are said alike, whatever order their tools are in. */
 export function cannotMark(
 	classes: readonly { tools: readonly string[] }[],
 	media: SendSource['mediaKind'],
-): string | null {
+): { marked: string; items: string } | null {
 	const kind = kindOf(media);
 	if (
 		classes.length === 0 ||
 		classes.some((c) => MARKS_OF[kind].some((shape) => toolsTake(c.tools, shape)))
 	)
 		return null;
-	const marked = [...new Set(classes.flatMap((c) => c.tools))].map(shapeTypeLabel);
-	return `its classes are marked as ${new Intl.ListFormat('en', { type: 'disjunction' }).format(marked)}, which cannot mark ${ONE_OF[kind]}`;
+	const marked = [...new Set(classes.flatMap((c) => c.tools))]
+		.map((tool) => MARKS[tool] ?? tool)
+		.sort();
+	return {
+		marked: new Intl.ListFormat('en', { type: 'conjunction' }).format(marked),
+		items: ITEMS[kind],
+	};
 }
 
 /** The key path of each row, joined as every key the explorer builds is (`DatasetView.keyPath`, each part

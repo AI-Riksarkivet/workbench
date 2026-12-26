@@ -38,7 +38,9 @@
 	};
 
 	/** Whether any layer can be hidden: one that cannot then keeps the eye's place, so the names stand in one column. */
-	const eyes = $derived(controller.layers.some((layer) => layer.drawn));
+	const eyes = $derived(controller.layers.some((layer) => layer.hideable));
+	/** Whether the picture draws any, the colours' own place where they are not of a class. */
+	const pictured = $derived(controller.layers.some((layer) => layer.drawn));
 
 	/** The colours offered ready: the project's own for its classes, so a colour changed goes back to one press away. */
 	const ready = $derived(
@@ -70,9 +72,9 @@
 					class="hover:bg-muted/50 flex min-h-6 items-center gap-1.5 rounded-sm pr-1"
 					style:padding-left={layer.level > 0 ? `${layer.level * 0.875}rem` : undefined}
 				>
-					<!-- What the picture draws none of (a tag, a region of time, a span of text) has its class's colour and nothing
-					     else of these. -->
-					{#if layer.drawn}
+					<!-- What neither the picture nor the time strip draws (a tag, a span of text) has its class's colour and nothing
+					     else of these; a region of time has no opacity. -->
+					{#if layer.hideable}
 						<EyeButton
 							what="layer {name}{layer.under > 0 ? ` and the ${layer.under} under it` : ''}"
 							shown={!layer.hidden}
@@ -106,7 +108,7 @@
 								Reset
 							</Button>
 						</ColorPicker>
-					{:else if eyes}
+					{:else if pictured}
 						{@render place()}
 					{/if}
 					<span
