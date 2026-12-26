@@ -24,7 +24,8 @@
 			"ignoreDependencies": [
 				"@workbench/example-atlas",
 				"@workbench/example-graph",
-				"@workbench/example-image"
+				"@workbench/example-image",
+				"@workbench/example-timeline"
 			]
 		},
 		"packages/{gpu,atlas,graph,keys,timeline}": {
@@ -44,6 +45,7 @@
 			"entry": [
 				"src/main.ts",
 				"src/look.ts",
+				"src/film.ts",
 				"suite/main.ts"
 			],
 			"ignoreDependencies": [

@@ -444,6 +444,15 @@ turn on 26 December, three times each (the median of the three, their range in b
 shape (15.3) and for picks (13.6 and 11). In some openings the host's graphics driver refused the browser a device; the
 cases that timed out, of either build, were taken again.
 
+**The time line read before and after it became a package (#166).** The build before the move and the one after, read in turn
+on 26 December, three times each under a load of 4 to 6 (the median of the three, their range in brackets). A frame of the
+three-hour recording's strip while it plays is 0.2 ms of CPU at the median and 0.3 at the 95th percentile on both, at 60 a
+second. Zoomed and scrolled, a frame is 0.3 (0.3–0.4) then 0.4 (0.3–0.4) ms at the median and 1.1 (1.1–1.2) then 1.1 (1.1–1.3)
+at the 95th, and scrolled under its spectrogram 0.3 and 0.4 on both. The strip under the playing video with 20 tracks takes
+0.2 at the median, 0.3 (0.3–0.4) then 0.4 (0.3–0.4) at the 95th; the picture over it 0.3 and 0.7 on both. No frame was missed
+or held the page for over 16 ms, and a frame writes the same bytes: 16 playing, 548 scrolled. The recording's first frame is
+drawn 127 (106–138) then 118 (105–143) ms after its waveform's bytes.
+
 **Whoever labels the sheet waits for the page beside the canvas**: the strip of claimed items shows its whole picture in a
 tile of 81 × 81, which the browser decodes again each time the page repaints there (as read then; since #98 the tile
 loads the page's thumbnail, 800 × 560 and 8 KB, and this has not been read again). A box let go of is answered,

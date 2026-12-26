@@ -220,18 +220,20 @@ packages/image/src/ labels/      the picture's labels (`@workbench/image`)
 packages/gpu/src/   core/page-light.wgsl  the opacity that gives a pixel the light of what it holds (§2.10)
                     map-camera.svelte.ts  map-pointer.svelte.ts  over-canvas.ts
                                  a flat map's camera and pointer, and what the page lays over it (the atlas, the graph)
-#lib/gpu/time/      timebase.ts  an item's time base: timescale, offset, frame and sample numbers, 64-bit words
-                    timeline.ts  the time-axis surface: lanes, merged blocks, markers, playhead
-                    waveform.ts  data texture + anchored pyramid + ladder shader
-                    spectrogram.ts  tile cache + colour map
-                    tracks.ts    keyframe-segment instances, interpolated in the vertex shader
+packages/timeline/src/  time-base.ts  an item's time base: whole units, and the seconds they are (`@workbench/timeline`)
+                    strip/       the time-axis surface: axis.ts, lanes and merged blocks (strip.ts), strip-renderer.ts and
+                                 its shaders, regions.ts and region-rows.ts
+                    waveform/peaks.ts  the levels' data texture, halved from bucket 0
+                    spectrogram/  the plan and tiles, their cache, the reader's choice and the colour maps
+                    transport/   playback.svelte.ts, one media element's state; the two ways its playhead moves
+                    Timeline.svelte  the parts put together for an app; edit/  marks drawn and changed
 @workbench/timeline/film   film.ts      opening a file with mediabunny, the gate, the link renewed (§4.1)
                     frames.ts    the sample table read one group at a time; a frame is (pts, seq)
                     feed.ts      decoder.ts   the feeding rules and the decoder that runs them (§4.2)
                     ring.ts      the byte-bounded ring of textures (§4.2)
                     clock.ts     sound.ts     the smoothed clock, the sound's latency, the two zeros (§4.3)
                     player.svelte.ts          playing and stepping on the stage
-                    transport.svelte.ts       a canvas's one transport over the decoded and the element's paths (§4.3, §4.5)
+                    decoded-transport.svelte.ts  FilmPicture.svelte   how a film's playhead moves, and its picture (§4.3, §4.5)
 ```
 
 ### 2.3 One device
