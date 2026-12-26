@@ -44,6 +44,9 @@ async function drag(page: Page, canvas: Locator, through: [number, number][]): P
 test('the example draws a table of a million points from its sample, pans, and a lasso fills its items and their statistics', async ({
 	page,
 }) => {
+	// Each step of a drag waits for a frame, and the CPU draws the whole sample in each: 13 s on
+	// an idle host.
+	test.slow();
 	await page.goto(EXAMPLE);
 	const canvas = page.getByTestId('atlas-canvas');
 	await expect(page.getByText('1,000,000 points')).toBeVisible();

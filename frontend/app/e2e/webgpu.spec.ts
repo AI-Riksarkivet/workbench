@@ -1477,6 +1477,8 @@ test('a maximized atlas fills its panel until a point or a selection opens a pan
 	await page.goto('/datasets/lake~acme%24letters?max=atlas');
 	const canvas = page.getByTestId('atlas-canvas');
 	await expect(canvas).toHaveAttribute('data-ready', 'true');
+	// The camera is read once the map stands still: its panel may take its last height after the first frame.
+	await atlasAtRest(page);
 	const atlas = page.getByRole('region', { name: 'Atlas', exact: true }).first();
 	const size = async () => {
 		const box = (await canvas.boundingBox())!;
