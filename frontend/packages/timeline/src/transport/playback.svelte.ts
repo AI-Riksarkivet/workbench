@@ -109,6 +109,23 @@ export class Playback implements TransportHost {
 		this.media?.load();
 	}
 
+	/**
+	 * Keeps whether `el` plays and `paused` the same, whichever is changed: a play refused, by the browser or for a source
+	 * that cannot be played (`failed`), leaves it paused, which is what is told.
+	 */
+	readonly inStep = (el: HTMLMediaElement): (() => void) => {
+		const told = new AbortController();
+		const tell = (): void => void (this.paused = el.paused);
+		// `canplay`: another source stops an element without a `pause`.
+		for (const type of ['play', 'pause', 'canplay'])
+			el.addEventListener(type, tell, { signal: told.signal });
+		$effect(() => {
+			if (this.paused && !el.paused) el.pause();
+			else if (!this.paused && el.paused) el.play().catch(tell);
+		});
+		return () => told.abort();
+	};
+
 	/** The element tells its length. */
 	readonly tellLength = ({ currentTarget }: { currentTarget: EventTarget | null }): void => {
 		if (currentTarget instanceof HTMLMediaElement && currentTarget.duration > 0)
@@ -162,12 +179,9 @@ export class Playback implements TransportHost {
 			el.muted = this.muted;
 			el.playbackRate = this.playbackRate;
 		});
-		$effect(() => {
-			if (this.paused && !el.paused) el.pause();
-			// A play the browser refuses leaves it paused, which is what is told.
-			else if (!this.paused && el.paused) void el.play().catch(() => (this.paused = el.paused));
-		});
+		const rest = this.inStep(el);
 		return () => {
+			rest();
 			told.abort();
 			cancel();
 			if (this.media !== el) return;

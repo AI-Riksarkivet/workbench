@@ -3,10 +3,8 @@
 	 *  reload starts afresh. */
 	import { EditableTimeline, type MarkTime } from '@workbench/timeline/edit';
 	import { Button } from '@ui-kit/core/button';
-	import { COLOURS, MORNING, SAMPLES, soundOf, tableOf, type Mark } from './harbour.ts';
+	import { COLOURS, KINDS, MORNING, SAMPLES, soundOf, tableOf, type Mark } from './harbour.ts';
 	import MarkList from './MarkList.svelte';
-
-	const KINDS = ['Bell', 'Gull', 'Horn', 'Cue'];
 
 	/** The kind a drag draws, or null: then a press moves the playhead. A cue is a moment, the others last. */
 	let kind = $state<string | null>(null);
@@ -41,7 +39,9 @@
 	function show(row: number | null): void {
 		select(row);
 		const mark = row === null ? undefined : marks[row];
-		if (mark) line?.seek(mark.start);
+		if (row === null || !mark) return;
+		line?.seek(mark.start);
+		line?.show(row);
 	}
 </script>
 
@@ -86,7 +86,8 @@
 				{...soundOf('morning')}
 				marks={table}
 				colours={COLOURS}
-				lanes={kind === null ? [] : [kind]}
+				lanes={KINDS}
+				lane={kind}
 				draw={kind === null ? null : kind === 'Cue' ? 'moment' : 'stretch'}
 				{selected}
 				ondraw={draw}

@@ -43,6 +43,8 @@ export interface StripMarker {
 export interface StripRow {
 	id: string;
 	label: string;
+	/** What it is called where it is only told of, for a row whose label does not say: the second line of a lane. */
+	name?: string;
 	height: number;
 	spans: readonly StripSpan[];
 	markers?: readonly StripMarker[];
@@ -55,6 +57,8 @@ export interface StripRow {
 	turns?: boolean;
 	/** What one of its spans is called in a block's count ("12 regions"): singular and plural. Stretches by default. */
 	noun?: readonly [string, string];
+	/** What one of its markers is called: a moment by default. */
+	markerNoun?: readonly [string, string];
 }
 
 export const RULER = 18;
@@ -511,6 +515,24 @@ export function counted(n: number, row: StripRow): string {
 	const [one, many] = row.noun ?? ['stretch', 'stretches'];
 	return `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 }
+
+/** What a row holds, in words: "2 marks, 1 moment", and of a row of markers alone the markers. */
+export function contents(row: StripRow): string {
+	const markers = row.markers?.length ?? 0;
+	const [one, many] = row.markerNoun ?? ['moment', 'moments'];
+	const said = `${markers.toLocaleString('en-US')} ${markers === 1 ? one : many}`;
+	if (markers === 0) return counted(row.spans.length, row);
+	return row.spans.length === 0 ? said : `${counted(row.spans.length, row)}, ${said}`;
+}
+
+/** What is said of a spectrogram's tiles, and what asks again for those that failed: null where asking gives no more. */
+export interface TilesNote {
+	said: string;
+	again: (() => void) | null;
+}
+
+/** What a press would do, as the pointer shows it: pick, take and move, or take by an edge. */
+export type Grip = 'pointer' | 'grab' | 'ew-resize';
 
 /** The spans a selection names (`picks`) that stand inside a block of `runs`, as (row, place in time order, pick),
  *  three numbers each: what `packNarrow` draws a block selected for. One walk of the rows, when the selection, a row

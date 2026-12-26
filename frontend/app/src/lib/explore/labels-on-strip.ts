@@ -7,7 +7,7 @@
 import { rgba } from '@workbench/gpu/css-color';
 import { laneOf } from '@workbench/timeline/regions';
 import { regionRows } from '@workbench/timeline/region-rows';
-import { keyframeTicks, UNCLASSED } from '#lib/labels/strip-lanes.ts';
+import { KEYFRAMES, keyframeTicks, UNCLASSED } from '#lib/labels/strip-lanes.ts';
 import type { StripHit, StripRow } from '@workbench/timeline/strip';
 import { nearestUnit, type TimeBase } from '@workbench/timeline/time-base';
 import type { DrawnLabels } from './drawn-labels.ts';
@@ -35,6 +35,7 @@ export function labelRows(all: readonly DrawnLabels[], base: TimeBase): StripRow
 				id: keyframesRow(i),
 				label: name,
 				height: KEYFRAMES_HEIGHT,
+				markerNoun: KEYFRAMES,
 				spans: [],
 				markers: ticks.map((tick) => ({ ...tick, t: at((tick.t * own.num) / own.den) })),
 			});
@@ -43,13 +44,17 @@ export function labelRows(all: readonly DrawnLabels[], base: TimeBase): StripRow
 		if (regions.length === 0) continue;
 		const label = drawn.tracks.length > 0 ? '' : name;
 		out.push(
-			...regionRows(regions, { id: regionsRow(i), label, height: REGION_HEIGHT }, (region) => ({
-				key: String(region.index),
-				start: at(region.start),
-				end: at(region.end),
-				colour: colour(drawn.rows[region.index]?.label ?? ''),
-				hollow: drawn.outlined,
-			})).map((row) => ({ ...row, edges: false })),
+			...regionRows(
+				regions,
+				{ id: regionsRow(i), label, name, height: REGION_HEIGHT },
+				(region) => ({
+					key: String(region.index),
+					start: at(region.start),
+					end: at(region.end),
+					colour: colour(drawn.rows[region.index]?.label ?? ''),
+					hollow: drawn.outlined,
+				}),
+			).map((row) => ({ ...row, edges: false })),
 		);
 	}
 	return out;

@@ -80,10 +80,17 @@ export interface VideoTransport {
 }
 
 /** `el` played, as a key or a button asked. A play that a pause then interrupts (the person's own, a held frame, or the
- *  browser's when the source fails) is rejected with an `AbortError` that is nobody's to hear; any other refusal is the
+ *  browser's when the source fails) is rejected with an `AbortError` that is nobody's to hear, and one of a source that
+ *  cannot be played with a `NotSupportedError`, which the element's own `error` has said; any other refusal is the
  *  browser's and is left to surface. */
 export function start(el: HTMLMediaElement): void {
 	el.play().catch((err: unknown) => {
-		if (!(err instanceof DOMException && err.name === 'AbortError')) throw err;
+		if (!(err instanceof DOMException && /^(Abort|NotSupported)Error$/.test(err.name))) throw err;
 	});
+}
+
+/** Played on a film's last frame, `el` starts over, as it does by itself once it has ended: its clock stands inside that
+ *  frame, which would be over at once. `rest` is the most, in seconds, that is left to play there. */
+export function startOver(el: HTMLMediaElement, rest: number): void {
+	if (el.duration - el.currentTime < rest) el.currentTime = 0;
 }

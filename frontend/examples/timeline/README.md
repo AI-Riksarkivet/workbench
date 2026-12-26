@@ -17,7 +17,7 @@ A cue is a moment: one press marks it. "Only look" and "A film" are the other pa
 afresh.
 
 - `src/harbour.ts`: the marks, the Arrow table the time line takes, and how the files of a recording's sound are fetched.
-- `src/Look.svelte`: a time line and no more. It says what is pointed at and what is heard now, and changes recordings.
+- `src/Look.svelte`: a time line and no more. It says what is pointed at, above its lane, and what is heard now, and changes recordings.
 - `src/App.svelte`: the page that draws. It holds the marks, and is told of each one drawn, changed or removed. Locked, it
   declines each selection, and nothing is changed.
 - `src/Film.svelte`: a film's picture, a time line that plays it and marks it, and buttons of the page's own on both.

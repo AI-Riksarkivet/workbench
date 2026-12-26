@@ -2,6 +2,7 @@ import { nearestUnit, secondsOf, unitAt, unitMiddle } from '../time-base.ts';
 import { seekThrough } from './seek.ts';
 import {
 	start,
+	startOver,
 	type TransportHost,
 	type TransportStage,
 	type VideoTransport,
@@ -120,6 +121,10 @@ export class ElementTransport implements VideoTransport {
 	/** Playback stopped: the playhead is put where the element stands, a little past where its holder last read it. */
 	paused(paused: boolean): undefined {
 		if (paused && this.#playedSince) this.#host.placed(this.moment(), true);
+		const el = this.#host.element();
+		// A frame and a half: a step puts the clock in the middle of the last one.
+		if (!paused && el && this.#kind === 'video')
+			startOver(el, 1.5 * secondsOf(1, this.#host.base()));
 		this.#playedSince = !paused;
 	}
 

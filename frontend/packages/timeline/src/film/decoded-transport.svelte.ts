@@ -9,7 +9,12 @@ import { frameIn } from '@ui-kit/core/element-size';
 import type { ImageStageContext } from '@workbench/image';
 import { unitAt, unitMiddle } from '../time-base.ts';
 import { seekThrough } from '../transport/seek.ts';
-import { start, type TransportHost, type VideoTransport } from '../transport/transport.ts';
+import {
+	start,
+	startOver,
+	type TransportHost,
+	type VideoTransport,
+} from '../transport/transport.ts';
 import type { Film } from './film.ts';
 import type { Frame } from './frames.ts';
 import { FilmPlayer, type PlayerOptions } from './player.svelte.ts';
@@ -18,6 +23,10 @@ import { outputLatency } from './sound.ts';
 /** Whether this build keeps the browser suite's readings of a film (`test-hooks.ts`): a production build keeps none, and
  *  carries none of their code. */
 const READINGS = import.meta.env.DEV || import.meta.env.MODE === 'e2e';
+
+/** The most a film's sound goes on past its last frame, in seconds, for Play there to start over: what a file's sound is
+ *  padded by. A sound that goes on for longer is played out. */
+const LAST_REST = 0.5;
 
 /** The stage a decoded film is drawn on: the image stage's own view, whose picture takes the decoder's textures. */
 type FilmStage = Pick<ImageStageContext, 'image' | 'meter'>;
@@ -224,6 +233,7 @@ export class DecodedTransport implements VideoTransport {
 			return undefined;
 		}
 		this.#toJump(el);
+		if (p.onLast) startOver(el, LAST_REST);
 		p.play(el.currentTime, performance.now(), el.playbackRate, outputLatency());
 		this.#playedSince = true;
 		this.#moved = true;

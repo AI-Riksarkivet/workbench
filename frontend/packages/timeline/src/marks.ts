@@ -51,14 +51,16 @@ export interface MarkRows {
 	rows: StripRow[];
 	/** The stretches of each lane in time order, for what is written on them, and the strip row each is on. */
 	named: { regions: ReturnType<typeof inOrder>; rowOf: (row: number) => string }[];
+	/** The strip row the mark of `row` is on. */
+	rowOf: (row: number) => string;
 	/** The row of the table under a place on the strip, or null. */
 	markAt: (hit: StripHit) => number | null;
 	/** The name of the lane a row of the strip is. */
 	laneOf: (stripRow: string) => string | null;
 }
 
-/** `marks` on a lane for each of their names, in the order first met, then `lanes`' that hold none yet. `edges` draws each
- *  stretch's ends, which can be taken. */
+/** `marks` on a lane for each of their names: `lanes` in their order, whether they hold any or not, then the others in the
+ *  order first met. `edges` draws each stretch's ends, which can be taken. */
 export function markRows(
 	marks: readonly Mark[],
 	base: TimeBase,
@@ -86,7 +88,7 @@ export function markRows(
 		const lines = laneOf(regions);
 		const drawn = regionRows(
 			regions,
-			{ id: `lane-${n}`, label: names[n] ?? '', height: LANE_HEIGHT },
+			{ id: `lane-${n}`, label: names[n] ?? '', name: names[n] || 'Marks', height: LANE_HEIGHT },
 			({ index }) => {
 				const mark = labels.get(index);
 				return {
@@ -120,6 +122,10 @@ export function markRows(
 	return {
 		rows,
 		named,
+		rowOf: (row) => {
+			const mark = marks.find((one) => one.row === row);
+			return named[names.indexOf(mark?.lane ?? '')]?.rowOf(row) ?? '';
+		},
 		markAt: (hit) => {
 			if (hit.area !== 'row') return null;
 			const key = hit.marker?.key ?? hit.span?.key;

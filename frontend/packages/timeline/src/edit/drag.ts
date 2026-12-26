@@ -9,7 +9,15 @@ import { snapTargets, snapTo, type Region } from '../strip/regions.ts';
 
 export type Drag =
 	| { mode: 'create'; from: number; start: number; end: number }
-	| { mode: 'start' | 'end' | 'move'; index: number; offset: number; start: number; end: number }
+	| {
+			mode: 'start' | 'end' | 'move';
+			index: number;
+			offset: number;
+			start: number;
+			end: number;
+			/** The shortest an edge makes it: `DragField.least`, or its own length where it was shorter. */
+			least: number;
+	  }
 	| { mode: 'moment'; index: number; at: number };
 
 /** What a drag goes by. */
@@ -21,8 +29,10 @@ export interface DragField {
 	tolerance: number;
 	/** The recording's length, 0 while it is not known. */
 	duration: number;
-	/** The shortest stretch: one unit, in seconds. */
+	/** The shortest stretch there is: one unit, in seconds. */
 	unit: number;
+	/** The shortest an edge dragged to the other leaves, in seconds: what can be seen, and taken again. */
+	least: number;
 }
 
 const snapped = (t: number, moving: number | null, field: DragField): number =>
@@ -48,6 +58,7 @@ export const taken = (
 	offset: clampTo(t, field.duration) - region.start,
 	start: region.start,
 	end: region.end,
+	least: Math.max(field.unit, Math.min(field.least, region.end - region.start)),
 });
 
 /** `drag` with the pointer at `moment`. */
@@ -61,12 +72,12 @@ export function dragged(drag: Drag, moment: number, field: DragField): Drag {
 		case 'start':
 			return {
 				...drag,
-				start: Math.min(snapped(t, drag.index, field), drag.end - field.unit),
+				start: Math.min(snapped(t, drag.index, field), drag.end - drag.least),
 			};
 		case 'end':
 			return {
 				...drag,
-				end: Math.max(snapped(t, drag.index, field), drag.start + field.unit),
+				end: Math.max(snapped(t, drag.index, field), drag.start + drag.least),
 			};
 		case 'move': {
 			const length = drag.end - drag.start;

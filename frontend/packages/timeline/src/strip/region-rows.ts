@@ -6,10 +6,11 @@ import { laneOf, regionsIn, type OrderedRegions, type Region } from './regions.t
 import type { StripRow, StripSpan } from './strip.ts';
 import { xOf, type TimeView } from './view.ts';
 
-/** The regions as rows, one for each of their `lanes`, the first under `label`; one empty row where there are none. */
+/** The regions as rows, one for each of their `lanes`, the first under `label`; one empty row where there are none. `name` is
+ *  what they are called where the label does not say. */
 export function regionRows(
 	regions: readonly Region[],
-	row: { id: string; label: string; height: number },
+	row: { id: string; label: string; name?: string; height: number },
 	drawn: (region: Region) => StripSpan,
 	lanes: ReadonlyMap<number, number> = laneOf(regions),
 ): StripRow[] {
@@ -17,6 +18,7 @@ export function regionRows(
 	return Array.from({ length: count }, (_, lane) => ({
 		id: `${row.id}:${lane}`,
 		label: lane === 0 ? row.label : '',
+		name: `${row.name ?? row.label}${lane === 0 ? '' : `, line ${lane + 1}`}`,
 		height: row.height,
 		edges: true,
 		noun: ['region', 'regions'],

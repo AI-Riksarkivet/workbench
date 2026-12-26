@@ -1369,6 +1369,15 @@ test('fifty thousand turns over three hours are drawn as blocks that name their 
 	expect(scrolled.phases.upload.totalBytes - unscrolled.phases.upload.totalBytes).toBeLessThan(
 		(turns.length * 36) / 100,
 	);
+	// The block fills the view, and a press on it comes closer all the same, about where it was made.
+	const [left = 0, right = 0] = await shownView(strip);
+	await page.mouse.click(box.x + box.width / 4, row);
+	await expect
+		.poll(async () => {
+			const [start = 0, end = 0] = await shownView(strip);
+			return [start > left && end < right, Math.round((right - left) / (end - start))];
+		})
+		.toEqual([true, 4]);
 });
 
 test('a waveform whose decode stopped after an hour and a half is shaded from there on, and the player says how much it covers', async ({
@@ -1900,7 +1909,7 @@ test('scrolling a three-hour spectrogram over the tiles it holds uploads no tile
 
 	// The same sweep with the lane hidden, for what the lane itself costs a frame (`docs/design/renderer.md` §5.2).
 	await player(page).getByTestId('spectrogram-hide').click();
-	await expect(strip.getByText('The spectrogram is hidden.')).toBeVisible();
+	await expect(strip.getByRole('button', { name: 'Show the spectrogram' })).toBeVisible();
 	// The strip is shorter by the lane's fold, and the player's picture takes what it gave up.
 	const folded = await strip.boundingBox();
 	if (!folded) throw new Error('the strip is not laid out');
@@ -1968,7 +1977,7 @@ test('a hidden spectrogram asks for no plan and no tile, and is shown again from
 	await page.getByRole('option', { name: 'Viridis' }).click();
 	await page.keyboard.press('Escape');
 	await player(page).getByTestId('spectrogram-hide').click();
-	await expect(strip.getByText('The spectrogram is hidden.')).toBeVisible();
+	await expect(strip.getByRole('button', { name: 'Show the spectrogram' })).toBeVisible();
 	await expect(strip.getByTestId('spectrogram-pitch')).toHaveCount(0);
 	// Where the lane was, now its fold, nothing of it is drawn: a row through the fold holds no viridis floor.
 	const box = await strip.boundingBox();
@@ -1993,7 +2002,7 @@ test('a hidden spectrogram asks for no plan and no tile, and is shown again from
 	await page.reload();
 	await open(page, /A letter from the harbour/);
 	await expect(strip).toHaveAttribute('data-ready', 'true');
-	await expect(strip.getByText('The spectrogram is hidden.')).toBeVisible();
+	await expect(strip.getByRole('button', { name: 'Show the spectrogram' })).toBeVisible();
 	expect([plans, asks.asked.length]).toEqual([readPlans, readTiles]);
 
 	await strip.getByTestId('spectrogram-show').click();

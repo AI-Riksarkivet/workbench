@@ -162,6 +162,11 @@ export class FilmPlayer {
 		return this.shown;
 	}
 
+	/** Whether the frame shown is the file's last. */
+	get onLast(): boolean {
+		return this.shown !== null && this.decoder.index.beside(this.shown, 1) === null;
+	}
+
 	/** The moment the frame drawn last while playing is at, the sound's latency off (`frame`): what every other reader
 	 *  in the animation frame shows. Null while paused and before a play's first frame. */
 	get moment(): number | null {

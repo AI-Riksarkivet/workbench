@@ -173,7 +173,19 @@ for (const [name, said, title] of [
 		await expect(note).toHaveText(
 			typeof said === 'string' ? prefix + said : new RegExp(`^${prefix}${said.source}$`),
 		);
-		if (title) await expect(note).toHaveAttribute('title', title);
+		if (!title) return;
+		await expect(note).toHaveAttribute('title', title);
+		// Its clock inside the last frame, where a step puts it, Play starts over.
+		const video = frame(page).locator('video');
+		const clock = () => video.evaluate((el: HTMLVideoElement) => el.currentTime);
+		const length = () => video.evaluate((el: HTMLVideoElement) => el.duration);
+		await expect.poll(length).toBeGreaterThan(0);
+		const last = (await length()) - 0.6 / 30;
+		await video.evaluate((el: HTMLVideoElement, at) => (el.currentTime = at), last);
+		await expect.poll(clock).toBeCloseTo(last, 3);
+		await page.getByRole('button', { name: 'Play', exact: true }).click();
+		await expect.poll(clock).toBeLessThan(last / 2);
+		await expect.poll(clock).toBeGreaterThan(0.1);
 	});
 }
 

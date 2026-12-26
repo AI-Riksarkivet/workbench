@@ -313,7 +313,7 @@ describe('the reads of a view’s tiles', () => {
 		expect(aborted).toEqual(['1/4']);
 	});
 
-	it('ask a refused tile never again, and a busy one again after its wait, the note said until a read succeeds', async () => {
+	it('ask a refused tile again only for the reader, and a busy one again after its wait, the note said until a read succeeds', async () => {
 		vi.useFakeTimers();
 		const { asked, read, answer } = reader();
 		let ended = 0;
@@ -338,6 +338,9 @@ describe('the reads of a view’s tiles', () => {
 		reads.want(['0/1', '0/2'].map(key));
 		await vi.runAllTimersAsync();
 		expect(asked).toHaveLength(4);
+		// The reader asks: the refused one too, and the one read not.
+		reads.retry();
+		expect(asked.slice(4)).toEqual(['0/1']);
 	});
 
 	it('keep at most a texture’s layers of tiles, and let every one go, and every read and wait, when closed', async () => {

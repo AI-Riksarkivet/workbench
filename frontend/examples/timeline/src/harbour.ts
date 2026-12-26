@@ -18,6 +18,9 @@ export const SAMPLES = { num: 1, den: 16_000 };
 /** What the film's are: frames, 25 a second. */
 export const FRAMES = { num: 1, den: 25 };
 
+/** The kinds, in the order their lanes stand in. */
+export const KINDS = ['Bell', 'Gull', 'Horn', 'Cue'];
+
 /** Each kind's colour. */
 export const COLOURS: ReadonlyMap<string, string> = new Map([
 	['Bell', '#d97706'],

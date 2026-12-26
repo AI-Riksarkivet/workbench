@@ -85,6 +85,8 @@
 		type StripRow,
 		type StripSpan,
 		type Rgba,
+		type Grip,
+		type TilesNote,
 	} from '@workbench/timeline/strip';
 	import {
 		clockDecimals,
@@ -107,7 +109,7 @@
 	import type { AnnotatorController } from '../controller.svelte.ts';
 	import { labelLook, styleOf } from '../label-look.svelte.ts';
 	import { inOrder, laneOf, neighbour, type Region } from '@workbench/timeline/regions';
-	import { keyframeTicks, lifeOf, UNCLASSED } from '#lib/labels/strip-lanes.ts';
+	import { KEYFRAMES, keyframeTicks, lifeOf, UNCLASSED } from '#lib/labels/strip-lanes.ts';
 	import { namedRegions, regionRows } from '@workbench/timeline/region-rows';
 	import { keyframeBeside } from '#lib/labels/tracks.ts';
 	import { offersKey, TIME_KEYS } from './time-keys.ts';
@@ -236,7 +238,7 @@
 	const spectrogram = $derived(spectrogramAnswer?.ok ? spectrogramAnswer.data : null);
 	const notes = $derived(soundNotes(peaks, spectrogramRead ? spectrogramAnswer : null, noun));
 	/** What the strip says of its spectrogram's tiles. */
-	let tilesNote = $state<string | null>(null);
+	let tilesNote = $state<TilesNote | null>(null);
 	const readTile = (level: number, tile: number, signal: AbortSignal) =>
 		spectrogramTile(dataset, docId, level, tile, signal);
 
@@ -502,6 +504,7 @@
 				id: 'objects',
 				label: controller.trackName(track.group),
 				height: 22,
+				markerNoun: KEYFRAMES,
 				edges: true,
 				spans: lifeOf(track, toUnit(duration), c, PICK_PRESENCE),
 				markers: track.keyframes.map((k) => ({
@@ -516,6 +519,7 @@
 			id: 'objects',
 			label: controller.tracks.length > 0 ? 'Keyframes' : 'Objects',
 			height: 22,
+			markerNoun: KEYFRAMES,
 			spans: [],
 			markers: keyframeTicks(
 				controller.tracks,
@@ -599,6 +603,7 @@
 
 	// ── pointer on the strip ──
 	/** Pixels on the strip's time axis as seconds at the view as it is. */
+	const DRAWN_PX = 4;
 	const pxToSeconds = (px: number): number => strip?.secondsIn(px) ?? 0;
 	const field = (): DragField => ({
 		regions: drawnRegions,
@@ -606,7 +611,17 @@
 		tolerance: snapping ? pxToSeconds(8) : 0,
 		duration,
 		unit: unitSeconds,
+		least: pxToSeconds(DRAWN_PX),
 	});
+
+	/** What a press on the strip would do there, as `onpointer` takes it. */
+	function grip(hit: StripHit): Grip | null {
+		if (hit.area !== 'row') return null;
+		if (hit.marker) return controller.canEditTime && !hit.marker.tick ? 'grab' : 'pointer';
+		if (!hit.span || !hit.row.startsWith('regions:')) return null;
+		if (!controller.canEditTime) return 'pointer';
+		return hit.edge ? 'ew-resize' : 'grab';
+	}
 
 	function onpointer(kindOf: 'down' | 'move' | 'up', hit: StripHit, e: PointerEvent): boolean {
 		if (kindOf === 'down') {
@@ -652,7 +667,7 @@
 		drag = null;
 		if (d.mode === 'create') {
 			// A press with no drag is a click: it seeks rather than making a region nobody can see.
-			if (d.end - d.start < pxToSeconds(4)) seek(d.from);
+			if (d.end - d.start < pxToSeconds(DRAWN_PX)) seek(d.from);
 			else controller.addSegment(atUnit(d.start), atUnit(d.end));
 		} else if (d.mode === 'moment') controller.retimeKeyframe(d.index, atUnit(d.at));
 		else controller.updateSegmentTime(d.index, atUnit(d.start), atUnit(d.end));
@@ -1166,6 +1181,7 @@
 					: undefined}
 				onseek={seek}
 				{onpointer}
+				{grip}
 				label={`Time line of the ${noun}`}
 			>
 				{#snippet overlay({ view: v, width, top })}

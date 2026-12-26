@@ -84,7 +84,12 @@
 		TimeStrip,
 		StripNotes,
 	} from '@workbench/timeline';
-	import { partsLabel, type StripHit, type StripRow } from '@workbench/timeline/strip';
+	import {
+		partsLabel,
+		type StripHit,
+		type StripRow,
+		type TilesNote,
+	} from '@workbench/timeline/strip';
 	import { speakerSpans } from '#lib/media/time/speakers.ts';
 	import { themeRgba } from '@workbench/gpu/theme-colours';
 	import {
@@ -326,7 +331,7 @@
 		soundNotes(peaksRead?.current, spectrogramRead ? spectrogramRead.current : null, noun),
 	);
 	/** What the strip says of its spectrogram's tiles. */
-	let tilesNote = $state<string | null>(null);
+	let tilesNote = $state<TilesNote | null>(null);
 	const readTile = $derived.by(() => {
 		const dataset = view.id;
 		const doc = hit ? view.docId(hit) : null;

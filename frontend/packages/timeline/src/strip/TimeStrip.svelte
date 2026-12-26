@@ -10,7 +10,9 @@
 	// the playhead and 0 shows the whole recording. The zoom goes on to where one unit of the strip's times (a sample, a
 	// frame) is `UNIT_PIXELS` wide (`axis.ts` `shortestSpan`); past two pixels a bucket the waveform is drawn as steps. A
 	// press on the ruler or the waveform seeks, unless `onpointer` takes it; a press on a block of merged spans zooms to
-	// it, the block in the middle of the view, or where that changes nothing takes the span of it nearest the pointer.
+	// it, the block in the middle of the view, or about the pointer where the block is wider than the view; where the strip
+	// comes no closer it takes the span of it nearest the pointer. A press its holder took and holds past the strip's edge
+	// scrolls the view along (`panHeld`).
 	// While playing, the view follows the playhead, until the reader takes it elsewhere (`away`); held still, it goes
 	// where a holder says the playhead was put (`reveal`). A holder with zoom controls of its own calls `zoomBy` and reads
 	// `closest`, so every zoom stops at the same bound and says so.
@@ -26,9 +28,9 @@
 	// (`spectrogram/choice.svelte.ts`), in the lane's own menu; hidden, it folds to a strip that offers to show it.
 	import { STRIP_KEYS } from './strip-keys.ts';
 	import { pressed as isKey } from '@workbench/keys';
-	import { observeSize } from '@ui-kit/core/element-size';
+	import { frameIn, observeSize } from '@ui-kit/core/element-size';
 	import { textWidth } from '@workbench/gpu/text-width';
-	import { onMount, untrack, type Snippet } from 'svelte';
+	import { onMount, tick, untrack, type Snippet } from 'svelte';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { Button } from '@ui-kit/core/button';
 	import * as Popover from '@ui-kit/core/popover';
@@ -55,7 +57,7 @@
 	import { MICROSECONDS, secondsOf, unitAt, type TimeBase } from '../time-base.ts';
 	import {
 		blockLabel,
-		counted,
+		contents,
 		columnCounts,
 		hitTest,
 		indexRows,
@@ -80,12 +82,24 @@
 		RULER,
 		WAVE,
 		type Block,
+		type Grip,
 		type Instances,
+		type Rgba,
 		type StripColours,
 		type StripHit,
 		type StripRow,
+		type TilesNote,
 	} from './strip.ts';
-	import { clampView, follow, panBy, wholeView, zoomAt, type TimeView } from './view.ts';
+	import {
+		clampView,
+		edgeSpeed,
+		follow,
+		panBy,
+		showing,
+		wholeView,
+		zoomAt,
+		type TimeView,
+	} from './view.ts';
 	import type { Waveform } from '../waveform/peaks.ts';
 	import {
 		cellAt,
@@ -128,6 +142,7 @@
 		onseek,
 		onpointer,
 		onhover,
+		grip,
 		label = 'Time line',
 		overlay,
 		class: className,
@@ -161,9 +176,10 @@
 		choice?: SpectrogramChoice;
 		/** Reads one of the spectrogram's tiles. */
 		readTile?: ReadTile;
-		/** What the strip says of its spectrogram's tiles, for its holder to say under it beside its cut notes: the last
-		 *  read that failed, until one succeeds, or a tile cut short by a bound; the strip's to write. */
-		tilesNote?: string | null;
+		/** What the strip says of its spectrogram's tiles, for its holder to say under it beside its cut notes
+		 *  (`StripNotes`): the last read that failed, with what asks for it again, until one succeeds, or a tile cut short
+		 *  by a bound; the strip's to write. */
+		tilesNote?: TilesNote | null;
 		rows?: readonly StripRow[];
 		/** The picks drawn selected (`strip.ts` `StripSpan.pick`): four at the most. Changing it uploads no row. */
 		selected?: readonly number[];
@@ -178,7 +194,8 @@
 		/** A press, a move with it held, and its release, with what they are over. True when the caller took the press, so
 		 *  it does not seek. A press on a block of merged spans that zooms to it is the strip's own and is not passed
 		 *  on; where the strip can show the block no closer, the press is passed on as one on the span of it nearest
-		 *  the pointer. */
+		 *  the pointer. A press taken and held past the strip's edge scrolls it, and is told of as a move at that edge, for
+		 *  as long as its moves are taken. */
 		onpointer?: (
 			kind: 'down' | 'move' | 'up',
 			hit: StripHit,
@@ -186,6 +203,8 @@
 		) => boolean | void;
 		/** What the pointer is over with no press held, and where on the strip; null once it leaves. */
 		onhover?: (hit: StripHit | null, at: { x: number; y: number }) => void;
+		/** What a press on what the pointer is over would do, for the pointer to show; null where it is the strip's own. */
+		grip?: (hit: StripHit) => Grip | null;
 		label?: string;
 		/** Drawn over the strip, inside its box: the caller's DOM over the canvas (a region's handles, its class). `view`
 		 *  is the stretch as it is drawn. */
@@ -202,6 +221,15 @@
 	/** Whether the renderer is set up on the device: false before, and from a loss of the device to its restore. */
 	let drawable = $state(false);
 	let failure = $state<string | null>(null);
+	/** The two that hide the spectrogram and show it, each in the other's place. */
+	let hideButton = $state<HTMLElement | null>(null);
+	let showButton = $state<HTMLElement | null>(null);
+	/** Hides or shows the spectrogram: the button pressed goes with it, and the focus to the one that undoes it. */
+	async function showSpectrogram(shown: boolean): Promise<void> {
+		choice.shown = shown;
+		await tick();
+		(shown ? hideButton : showButton)?.focus();
+	}
 	let colours = $state.raw<StripColours | null>(null);
 	/** The performance readout's meter, only while `perf=1` is on (`@workbench/gpu/perf`); null costs a check a frame. */
 	const meter = perfMeter('time strip', { rebuilds: true });
@@ -398,6 +426,7 @@
 		return [...words(at.unit), at.fraction];
 	});
 
+	const NO_LINE: Rgba = [0, 0, 0, 0];
 	const axisUniform = $derived.by((): AxisUniform | null => {
 		if (colours === null) return null;
 		const step = tickStep(shown, width);
@@ -438,7 +467,8 @@
 			wave: colours.wave,
 			waveRms: colours.waveRms,
 			waveCut: colours.waveCut,
-			baseline: colours.baseline,
+			// No line through the words that stand where a waveform is not.
+			baseline: grid ? colours.baseline : NO_LINE,
 			tick: colours.tick,
 			selection: colours.selection,
 		};
@@ -476,10 +506,17 @@
 	let tileArrivals = $state(0);
 	$effect(() => {
 		// A plan that names its own cut is said so by the strip's holder; the tiles it cut are not said again.
+		const reads = tileReads;
 		tilesNote = tileFailure
-			? `Part of the spectrogram could not be read: ${tileFailure}`
+			? {
+					said: `Part of the spectrogram could not be read: ${tileFailure}`,
+					again: () => reads?.retry(),
+				}
 			: tileCut && !plan?.cut
-				? `Part of the spectrogram was built short of its stretch: the build stopped at the ${tileCut} bound.`
+				? {
+						said: `Part of the spectrogram was built short of its stretch: the build stopped at the ${tileCut} bound.`,
+						again: null,
+					}
 				: null;
 	});
 	$effect(() => {
@@ -724,6 +761,14 @@
 			view = follow(shown, at, length, pressed ? 0 : undefined);
 	}
 
+	/** Brings the stretch from `start` to `end`, in seconds, into view whole and clear of the edges, at the zoom the view
+	 *  has where it fits. */
+	export function show(start: number, end: number): void {
+		if (!known) return;
+		away = true;
+		view = showing(shown, start, end, length);
+	}
+
 	/** Shows the whole recording. */
 	export function showWhole(): void {
 		if (known) view = wholeView(length);
@@ -745,26 +790,72 @@
 		whole = !zoomed;
 	});
 
+	/** How much closer a press on a block wider than the view comes. */
+	const INTO_BLOCK = 4;
 	/** A block's own stretch in the middle of the view, a twentieth of it clear on each side (the shortest the strip
-	 *  shows, where the block is shorter than that): its spans drawn apart, or in smaller blocks. Null where that is no
-	 *  closer than the view already is: the block cannot be parted (spans of no length, or at one moment). */
-	function closerOn(block: Block): TimeView | null {
+	 *  shows, where the block is shorter than that): its spans drawn apart, or in smaller blocks. Where the block fills the
+	 *  view already, closer about `at`, the moment pressed. Null where the strip comes no closer: the block cannot be
+	 *  parted (spans of no length, or at one moment). */
+	function closerOn(block: Block, at: number): TimeView | null {
 		const start = secondsOf(block.start, base);
 		const end = secondsOf(block.end, base);
 		const span = Math.max((end - start) * 1.1, shortest);
 		const from = (start + end) / 2 - span / 2;
 		const next = clampView({ start: from, end: from + span }, length, shortest);
 		// Closer by a device column at the least: a view the bound rounds back to the same columns is no zoom.
-		return next.end - next.start < shown.end - shown.start - axis.columnSeconds ? next : null;
+		const closer = (to: TimeView): boolean =>
+			to.end - to.start < shown.end - shown.start - axis.columnSeconds;
+		if (closer(next)) return next;
+		const into = zoomAt(shown, at, INTO_BLOCK, length, shortest);
+		return closer(into) ? into : null;
 	}
 
 	let seeking = false;
 	let pressed = false;
+	/** The pointer's look while a press its holder took is held: as it was when it began. */
+	let gripped = $state<string | null>(null);
+
+	/** What the pointer is on while a press its holder took is held: past the strip's edge, what is at that edge. */
+	const heldHit = (e: PointerEvent): StripHit => {
+		const { x, y } = point(e);
+		return hitAt(Math.min(width, Math.max(0, x)), y);
+	};
+	/** Stops the scroll of a press held past the strip's edge; null while there is none. */
+	let stopPan: (() => void) | null = null;
+	/** Scrolls the view along while the press `e` moved last is held past the strip's edge, and tells its holder of the
+	 *  move that makes, until it is back within the strip, let go of, or its holder takes no more of it. */
+	function panHeld(e: PointerEvent): void {
+		stopPan?.();
+		stopPan = null;
+		const { x } = point(e);
+		const past = x < 0 ? x : Math.max(0, x - width);
+		if (past === 0) return;
+		let last: number | null = null;
+		// Whole pixels alone: the view stands on whole columns, and would drop the part of one a slow scroll moves a frame.
+		let owed = 0;
+		const each = (now: number): void => {
+			owed += (edgeSpeed(past) * (now - (last ?? now))) / 1000;
+			last = now;
+			const pixels = Math.trunc(owed);
+			owed -= pixels;
+			if (pixels !== 0) {
+				away = true;
+				view = panBy(shown, pixels * pixelSeconds, length);
+				if (!onpointer?.('move', heldHit(e), e)) {
+					stopPan = null;
+					return;
+				}
+			}
+			stopPan = frameIn(host, each);
+		};
+		stopPan = frameIn(host, each);
+	}
+	onMount(() => () => stopPan?.());
 	function onpointerdown(e: PointerEvent): void {
 		if (!known || e.button !== 0) return;
 		let h = hit(e);
 		if (h.area === 'row' && h.block) {
-			const closer = closerOn(h.block);
+			const closer = closerOn(h.block, h.t);
 			if (closer) {
 				view = closer;
 				away = true;
@@ -778,7 +869,10 @@
 		}
 		pressed = true;
 		host?.setPointerCapture(e.pointerId);
-		if (onpointer?.('down', h, e)) return;
+		if (onpointer?.('down', h, e)) {
+			gripped = cursor === 'grab' ? 'grabbing' : cursor;
+			return;
+		}
 		if (h.area === 'ruler' || h.area === 'wave' || (h.area === 'row' && !h.span && !h.marker)) {
 			seeking = true;
 			onseek?.(Math.min(length, Math.max(0, h.t)));
@@ -790,16 +884,18 @@
 			onhover?.(hitAt(hover.x, hover.y), hover);
 			return;
 		}
-		const h = hit(e);
-		if (seeking) onseek?.(Math.min(length, Math.max(0, h.t)));
-		else onpointer?.('move', h, e);
+		if (seeking) onseek?.(Math.min(length, Math.max(0, hit(e).t)));
+		else if (onpointer?.('move', heldHit(e), e)) panHeld(e);
 	}
 	function onpointerup(e: PointerEvent): void {
 		if (!pressed) return;
 		pressed = false;
+		gripped = null;
+		stopPan?.();
+		stopPan = null;
 		if (host?.hasPointerCapture(e.pointerId)) host.releasePointerCapture(e.pointerId);
 		if (seeking) seeking = false;
-		else onpointer?.('up', hit(e), e);
+		else onpointer?.('up', heldHit(e), e);
 	}
 
 	// Every turn of the wheel over the strip is the strip's, so nothing around it scrolls. A zoom and a scroll start from
@@ -839,6 +935,13 @@
 	// focus the turn at the playhead, shown over the row, and the turn at the playhead said to a screen reader.
 	let hover = $state<{ x: number; y: number } | null>(null);
 	let focused = $state(false);
+	/** How the pointer looks over what it is on: null for the page's own. */
+	const cursor = $derived.by(() => {
+		if (!hover || !known) return null;
+		const h = hitAt(hover.x, hover.y);
+		if (h.area === 'row' && h.block && closerOn(h.block, h.t)) return 'zoom-in';
+		return grip?.(h) ?? null;
+	});
 	const turnRows = $derived(index.filter(({ row }) => row.turns));
 	const stretch = (from: number, to: number): string =>
 		formatClockRange(secondsOf(from, base), secondsOf(to, base), unitSeconds);
@@ -925,7 +1028,17 @@
 		return out;
 	});
 
-	const tickLabels = $derived(width > 0 && known ? ticks(shown, width) : []);
+	/** The ruler's times that stand whole on it, clear of the label of the stretch shown at its right. */
+	const tickLabels = $derived.by(() => {
+		if (width <= 0 || !known) return [];
+		// The label's own inset and padding, and as much again between it and a time.
+		const room = zoomed ? width - textWidth(shownClock, 12) - 20 : width;
+		return ticks(shown, width).flatMap((t) => {
+			const [x, text] = [xOfSeconds(t), formatClockTo(t, tickDecimals)];
+			const half = textWidth(text, 12) / 2;
+			return x - half >= 0 && x + half <= room ? [{ t, x, text }] : [];
+		});
+	});
 	const rowTops = $derived(new Map(index.map(({ top, row }) => [row.id, top])));
 
 	// The holder's view is kept the stretch as it is drawn (held to the recording, to the zoom's bound and to whole
@@ -1046,7 +1159,8 @@
 							aria-label="Hide the spectrogram"
 							title="Hide the spectrogram"
 							data-testid="spectrogram-hide"
-							onclick={() => (choice.shown = false)}
+							bind:ref={hideButton}
+							onclick={() => showSpectrogram(false)}
 						>
 							<EyeOff class="size-4" />
 						</Button>
@@ -1074,6 +1188,7 @@
 		aria-label={label}
 		aria-roledescription="time line"
 		tabindex="0"
+		style:cursor={gripped ?? cursor}
 		data-testid="time-strip"
 		data-view={`${shown.start.toFixed(2)}-${shown.end.toFixed(2)}`}
 		data-closest={closest ? 'true' : 'false'}
@@ -1112,15 +1227,12 @@
 			style:height={`${RULER}px`}
 			aria-hidden="true"
 		>
-			{#each tickLabels as t (t)}
-				{@const x = xOfSeconds(t)}
-				<!-- Kept inside the strip at its ends, and clear of the zoomed stretch's label at the top right. -->
-				{#if x > 14 && x < width - (zoomed ? 6 * shownClock.length + 30 : 14)}
-					<span
-						class="text-muted-foreground absolute top-0 -translate-x-1/2 text-xs tabular-nums"
-						style:left={`${x}px`}>{formatClockTo(t, tickDecimals)}</span
-					>
-				{/if}
+			{#each tickLabels as { t, x, text } (t)}
+				<span
+					class="text-muted-foreground absolute top-0 -translate-x-1/2 text-xs tabular-nums"
+					style:left={`${x}px`}
+					data-testid="strip-tick">{text}</span
+				>
 			{/each}
 		</div>
 		{#if waveLane > 0 && waveNote}
@@ -1141,14 +1253,14 @@
 				role="presentation"
 				onpointerdown={(e) => e.stopPropagation()}
 			>
-				<p class="text-muted-foreground text-xs">The spectrogram is hidden.</p>
 				<Button
 					variant="link"
 					size="xs"
 					data-testid="spectrogram-show"
-					onclick={() => (choice.shown = true)}
+					bind:ref={showButton}
+					onclick={() => showSpectrogram(true)}
 				>
-					<Eye class="size-3" />Show it
+					<Eye class="size-3" />Show the spectrogram
 				</Button>
 			</div>
 		{:else if specLane > 0 && spectrogramNote}
@@ -1231,11 +1343,9 @@
 						data-dense={crowded ? 'true' : 'false'}
 						data-merged={runsOf?.spans ?? 0}
 					>
-						{row.label || row.id}: {counted(row.spans.length, row)}{runsOf &&
+						{row.name ?? row.label}: {contents(row)}{runsOf &&
 						runsOf.blocks > 0
 							? `, ${runsOf.spans.toLocaleString('en-US')} merged in ${runsOf.blocks.toLocaleString('en-US')} block${runsOf.blocks === 1 ? '' : 's'} at this zoom (zoom in to part them)`
-							: ''}{row.markers?.length
-							? `, ${row.markers.length.toLocaleString('en-US')} keyframe${row.markers.length === 1 ? '' : 's'}`
 							: ''}{crowded ? ', drawn as how many there are along the view' : ''}
 					</li>
 				{/each}

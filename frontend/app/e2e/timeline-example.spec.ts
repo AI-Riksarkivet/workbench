@@ -58,7 +58,11 @@ test('a recording is played, scrolled, zoomed until a sample is seen, and its ma
 	// Pointed at: said beside the pointer and lit in the page's list. Pressed: selected, and the playhead is there.
 	const horn = await placeOf(page, 9, 'Horn');
 	await page.mouse.move(horn.x, horn.y);
-	await expect(page.getByTestId('mark-card')).toContainText('The ferry leaves');
+	const card = page.getByTestId('mark-card');
+	await expect(card).toContainText('The ferry leaves');
+	const foot = await card.boundingBox();
+	expect((foot?.y ?? Infinity) + (foot?.height ?? 0)).toBeLessThan(horn.y - 12);
+	await expect(stripOf(page)).toHaveCSS('cursor', 'pointer');
 	await page.mouse.click(horn.x, horn.y);
 	await expect(markOf(page, 'The ferry leaves')).toHaveAttribute('aria-pressed', 'true');
 	await expect(now).toHaveText(/^(8\.99|9\.0\d) s: The ferry leaves$/);
@@ -69,7 +73,7 @@ test('a recording is played, scrolled, zoomed until a sample is seen, and its ma
 	const byKey = (name: string) =>
 		page.getByRole('button', { name }).evaluate((el: HTMLElement) => el.click());
 	await byKey('Evening');
-	await expect(line.getByTestId('mark-name')).toHaveText(['Horn', 'Gull', 'Bell']);
+	await expect(line.getByTestId('mark-name')).toHaveText(['Bell', 'Gull', 'Horn']);
 	await expect(page.getByTestId('mark-card')).toHaveCount(0);
 	await byKey('Morning');
 	await expect(line.getByTestId('mark-name')).toHaveCount(5);
@@ -98,11 +102,24 @@ test('a recording is played, scrolled, zoomed until a sample is seen, and its ma
 	await stripOf(page).hover({ position: { x: 300, y: 40 } });
 	await page.mouse.wheel(0, 240);
 	await expect.poll(async () => (await viewOf(page)).from - from).toBeCloseTo(10 / RATE, 5);
+	// A mark chosen in the list is brought into view whole, as far out as that takes.
+	await markOf(page, 'The ferry leaves').click();
+	await expect.poll(async () => (await viewOf(page)).from).toBeCloseTo(8.36, 1);
 	await stripOf(page).press('0');
 	await expect.poll(async () => (await viewOf(page)).from).toBe(0);
+	await markOf(page, 'A long call').click();
+	await expect(now).toHaveText('6.50 s: A long call');
 	await stripOf(page).press('p');
 	await expect(markOf(page, 'Two short calls')).toHaveAttribute('aria-pressed', 'true');
 	await expect(now).toHaveText(/^4\.60 s/);
+
+	// The spectrogram hidden and shown by its keys alone: the focus stays where the other button is.
+	const press = async (from: string, to: string) => {
+		await line.getByRole('button', { name: from }).press('Enter');
+		await expect(line.getByRole('button', { name: to })).toBeFocused();
+	};
+	await press('Hide the spectrogram', 'Show the spectrogram');
+	await press('Show the spectrogram', 'Hide the spectrogram');
 });
 
 test('an answer that comes after another recording was asked for is not that one’s, and what failed is said and asked for again', async ({
@@ -154,15 +171,34 @@ test('an answer that comes after another recording was asked for is not that one
 	await expect(page.locator('html')).toHaveAttribute('data-late', 'read');
 	await expect(line).toContainText('Reading the waveform…');
 	await expect(line.getByTestId('mark-name')).toHaveCount(0);
+	const { height } = (await stripOf(page).boundingBox()) ?? {};
 
 	evening.resolve();
 	await expect(line).toContainText('The waveform could not be read: the server answered 503');
 	await page.unroute('**/evening-waveform.arrow');
-	await page.unroute('**/evening.flac');
-	await alert.getByRole('button', { name: 'Try again' }).click();
+	const again = alert.getByRole('button', { name: 'Try again' });
+	await again.click();
 	await ready(page);
-	await expect(line.getByTestId('mark-name')).toHaveText(['Horn', 'Gull', 'Bell']);
+	await expect(line.getByTestId('mark-name')).toHaveText(['Bell', 'Gull', 'Horn']);
+	// Its marks came where their lanes stood. Its sound did not: Play plays nothing, and it is said still.
+	expect((await stripOf(page).boundingBox())?.height).toBe(height);
+	await expect(alert).toContainText('The recording could not be played.');
+	await line.getByRole('button', { name: 'Play', exact: true }).click();
+	await expect(line.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+	await page.unroute('**/evening.flac');
+	await again.click();
 	await expect(alert).toHaveCount(0);
+
+	// A tile the server fails on is said, and asked for again when the reader asks.
+	consoleGuard.allowRefusal(500, /morning-spectrogram-/, 'the test refuses the morning’s tiles');
+	await page.route('**/morning-spectrogram-*.arrow', (route) => route.fulfill({ status: 500 }));
+	await page.getByRole('button', { name: 'Morning' }).click();
+	const part = line.getByText('Part of the spectrogram could not be read: the server answered 500');
+	await expect(part).toBeVisible();
+	await page.unroute('**/morning-spectrogram-*.arrow');
+	await line.getByRole('button', { name: 'Try again' }).click();
+	await expect(part).toHaveCount(0);
+	await expect(stripOf(page)).toHaveAttribute('data-spectrogram', 'drawn');
 });
 
 test('a mark is drawn, taken by its edge and by its body, given up with Escape, and one that went from the table while it was held changes no other', async ({
@@ -184,6 +220,40 @@ test('a mark is drawn, taken by its edge and by its body, given up with Escape, 
 	await expect.poll(() => timesOf(page, 'Horn 2')).toEqual([11, ...near([13])]);
 	await drag(page, await at(12, 'Horn'), await at(12.4, 'Horn'));
 	await expect.poll(() => timesOf(page, 'Horn 2')).toEqual(near([11.4, 13.4]));
+	const over = async (seconds: number, lane: string, cursor: string) => {
+		const { x, y } = await at(seconds, lane);
+		await page.mouse.move(x, y);
+		await expect(stripOf(page)).toHaveCSS('cursor', cursor);
+	};
+	await over(12.4, 'Horn', 'grab');
+	await over(11.4, 'Horn', 'ew-resize');
+	await over(9, 'Horn', 'pointer');
+
+	// Its end past its start: as short as can still be taken, and so taken again.
+	await drag(page, await at(13.4, 'Horn'), await at(3, 'Horn'));
+	await expect.poll(async () => (await timesOf(page, 'Horn 2'))[1]).toBeLessThan(11.5);
+	await drag(page, await at((await timesOf(page, 'Horn 2'))[1] ?? 0, 'Horn'), await at(13, 'Horn'));
+	await expect.poll(() => timesOf(page, 'Horn 2')).toEqual(near([11.4, 13]));
+	// Closer, and its end held past the strip's: the view goes along until the pointer comes back.
+	for (let i = 0; i < 4; i += 1) await stripOf(page).press('+');
+	for (const pressed of ['false', 'true']) {
+		await markOf(page, 'Horn 2').click();
+		await expect(markOf(page, 'Horn 2')).toHaveAttribute('aria-pressed', pressed);
+	}
+	await expect.poll(async () => (await viewOf(page)).from).toBeGreaterThan(10);
+	const box = await stripOf(page).boundingBox();
+	const start = await at(11.4, 'Horn');
+	const left = (await viewOf(page)).from;
+	await drag(page, start, { x: (box?.x ?? 0) - 60, y: start.y }, () =>
+		expect.poll(async () => (await viewOf(page)).from).toBeLessThan(left - 0.5),
+	);
+	const [begins = 0] = await timesOf(page, 'Horn 2');
+	expect(begins).toBeCloseTo((await viewOf(page)).from, 1);
+	await stripOf(page).press('0');
+	await expect.poll(async () => (await viewOf(page)).from).toBe(0);
+	const opening = await at(0);
+	await page.mouse.click(opening.x, opening.y);
+	await expect(line.getByTestId('clock')).toHaveText(/^0:00/);
 
 	// Given up, and then gone from the table by another hand while it is held.
 	const before = await page.getByRole('list', { name: 'Marks' }).textContent();
@@ -207,6 +277,9 @@ test('a mark is drawn, taken by its edge and by its body, given up with Escape, 
 	await expect(markOf(page, 'Bell 3')).toHaveAttribute('aria-pressed', 'true');
 	const [from = 0, to = 0] = await timesOf(page, 'Bell 3');
 	expect(to - from).toBeCloseTo(1, 1);
+	// A key that can change nothing says why.
+	for (const way of ['Shift+ArrowRight', 'Shift+ArrowRight', '[']) await stripOf(page).press(way);
+	await expect(page.getByRole('status').filter({ hasText: 'cannot start here' })).toBeVisible();
 	await stripOf(page).press('Delete');
 	await expect(markOf(page, 'Bell 3')).toHaveCount(0);
 
@@ -256,6 +329,11 @@ test('a film is shown frame by frame with its time line: a step, a mark pressed 
 	await expect(now).toHaveText(/^Frame (1[5-9]|[2-9]\d)/);
 	await stripOf(page).press('Space');
 	await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+	// On its last frame, Play starts over.
+	await page.getByRole('slider', { name: /^Seek/ }).press('End');
+	await expect(now).toHaveText('Frame 149');
+	await page.getByRole('button', { name: 'Play', exact: true }).click();
+	await expect(now).toHaveText(/^Frame [1-9]\d?$/);
 });
 
 test('another film stands still until it is played, and nothing begun on the one before is drawn on it', async ({
@@ -272,7 +350,7 @@ test('another film stands still until it is played, and nothing begun on the one
 		await ready(page);
 	};
 	const out = ['Bell', 'Bell', 'Gull'];
-	const back = ['Horn', 'Gull'];
+	const back = ['Gull', 'Horn'];
 	/** Pressed without the pointer, which may be holding something. */
 	const turnTo = (name: string) =>
 		page.getByRole('button', { name }).evaluate((el: HTMLElement) => el.click());

@@ -71,22 +71,26 @@ second. So a mark is on the sample or the frame it was put on, whatever the zoom
   | `label`      | its class: written on it, and what gives it its colour                           |
   | `lane`       | the lane it is on, by name. Marks of one lane that overlap are on lines under it |
 
-  `colours` gives each label its colour, any CSS colour; the empty name's is that of a label without one.
+  `colours` gives each label its colour, any CSS colour; the empty name's is that of a label without one. `lanes` names the
+  lanes in the order they stand in, each there whether a mark is on it or not. One that only the marks name comes after them,
+  in the order met, so without `lanes` a new mark can move a lane.
 
 - `selected`, the row of the mark selected, which is yours to say. `onpick(row)` tells you which was pressed, or reached
   by its key, or null for a press on a lane beside them all; a press on the waveform, the spectrogram or the ruler moves
   the playhead and tells nothing here. The one drawn selected stays the one you say. Without `onpick` none is selected by
   a press.
-- `onpoint(row)`: the mark under the pointer, or null. A `said` snippet, handed that mark, is shown in a card under the time
-  line.
+- `onpoint(row)`: the mark under the pointer, or null. A `said` snippet, handed that mark, is shown in a card above the lane
+  the mark is on.
 - `ontime(unit)`: where the playhead is, as it plays and wherever the reader puts it.
 - `waveform` and `spectrogram`, below; `choice`, a `SpectrogramChoice`: whether the spectrogram is shown and how it looks,
   the reader's own. `new SpectrogramChoice('my-key')` keeps it in their browser under that key.
-- `noun`, what the media is called in the names of its controls ("recording"), and `label`, the time line's own name.
+- `noun`, what the media is called in the names of its controls ("recording"), `label`, the time line's own name, and
+  `class`, put on its box. `hand` is what a press and a key do beside reading, which `EditableTimeline` (below) is made with.
 
 Bound with `bind:this`, it takes `seek(unit)`, whose arrival `ontime` does not tell you of (unless it plays, or a film
 shows a frame on the way there, which you are told of, and then of the one it stops on), `play()`, `pause()`,
-`zoomBy(factor)` and `showWhole()`.
+`zoomBy(factor)`, `showWhole()`, and `show(row)`, which brings a mark into view whole, clear of the edges and at the zoom
+there is where it fits.
 
 A row is one of the table you hand over, so the marks on the time line are hidden from the keyboard but for N and P: a list
 of them beside it is how a screen reader reaches them, as the example has.
@@ -137,7 +141,8 @@ none of it.
 <script lang="ts">
 	import { EditableTimeline } from '@workbench/timeline/edit';
 
-	let table = $state.raw(tableOf(marks)); // yours, as above
+	let marks = $state.raw([{ start: 16_000, end: 38_400, kind: 'Bell' }]); // yours, kept as you like
+	const table = $derived(tableOf(marks)); // the Arrow table above, made of them
 	let selected = $state<number | null>(null);
 </script>
 
@@ -148,24 +153,28 @@ none of it.
 	{colours}
 	draw="stretch"
 	{selected}
-	ondraw={({ start, end, lane }) => (table = withMark(start, end, lane))}
-	onchange={(row, { start, end }) => (table = withTimes(row, start, end))}
+	ondraw={({ start, end, lane }) => (marks = [...marks, { start, end, kind: lane }])}
+	onchange={(row, to) => (marks = marks.map((mark, i) => (i === row ? { ...mark, ...to } : mark)))}
 	onselect={(row) => (selected = row)}
-	onremove={(row) => (table = without(row))}
+	onremove={(row) => {
+		marks = marks.filter((_, i) => i !== row);
+		selected = null;
+	}}
 />
 ```
 
-`frontend/examples/timeline/src/App.svelte` is the whole of a page round it. It takes all `Timeline` does but `onpick`, and:
+`frontend/examples/timeline/src/App.svelte` is the whole of a page round it, and `tableOf` is in `harbour.ts` beside it. It takes all `Timeline` does but `onpick`, and:
 
 - `draw`: what a press beside every mark draws, a `'stretch'`, dragged out, or a `'moment'`; null, and it moves the playhead.
-  A drag of fewer than 4 pixels on the screen is a press, and moves the playhead too. `lanes` are shown though no mark is on
-  them yet, and one drawn on the waveform is on the first of them.
+  A drag of fewer than 4 pixels on the screen is a press, and moves the playhead too. One drawn on the waveform goes
+  on the first of `lanes`, and one drawn on a lane on that; `lane` names the one every mark drawn goes on instead.
 - The marks stay yours. One drawn, changed or to be removed is told, and drawn from the next `marks` you hand over: a change
   you do not keep is not drawn. Undo, saving, and what a class allows are your app's.
 - `selected` is yours as well. A press asks for another through `onselect`, by the same rule as `onpick`, so the playhead
   is put elsewhere by a press on the waveform and the mark selected is still there for `[` and `]`. Only the mark you then
   say is selected is taken by the pointer: by an edge, which snaps to the playhead and to other marks' edges
-  (`snapping={false}` stops that), or by its body.
+  (`snapping={false}` stops that), or by its body. An edge stops 4 pixels short of the other, so what is left can be taken
+  again. Held past the end of the time line, the pointer scrolls it along.
 - A `row` is one of the `marks` you hand over at the time you are told. You may hand over others at any time: during a
   drag they are drawn once the mark is let go, and where the row dragged is another mark in them by then, or none, the
   drag changes nothing. A row is the same mark where every column of it says the same. Another recording lets go of what

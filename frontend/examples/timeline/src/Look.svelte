@@ -1,10 +1,10 @@
 <script lang="ts">
-	/** Two recordings, one at a time, only to be played and looked at: what is pointed at is said beside the pointer and lit
+	/** Two recordings, one at a time, only to be played and looked at: what is pointed at is said above its lane and lit
 	 *  in the list, and the page follows the time. */
 	import { SpectrogramChoice, Timeline } from '@workbench/timeline';
 	import { Button } from '@ui-kit/core/button';
 	import { clock } from './clock.ts';
-	import { COLOURS, EVENING, MORNING, SAMPLES, soundOf, tableOf } from './harbour.ts';
+	import { COLOURS, EVENING, KINDS, MORNING, SAMPLES, soundOf, tableOf } from './harbour.ts';
 	import MarkList from './MarkList.svelte';
 
 	const DAYS = {
@@ -47,8 +47,9 @@
 	function select(row: number | null): void {
 		selected = row;
 		const mark = row === null ? undefined : marks[row];
-		if (!mark) return;
+		if (row === null || !mark) return;
 		line?.seek(mark.start);
+		line?.show(row);
 		time = mark.start;
 	}
 </script>
@@ -81,6 +82,7 @@
 				{...sound}
 				marks={table}
 				colours={COLOURS}
+				lanes={KINDS}
 				{choice}
 				{selected}
 				onpick={(row) => (selected = row)}

@@ -11,7 +11,7 @@
 	import { formatClockTo } from '../clock.ts';
 	import type { Mark } from '../marks.ts';
 	import type { Region } from '../strip/regions.ts';
-	import type { StripHit } from '../strip/strip.ts';
+	import type { Grip, StripHit } from '../strip/strip.ts';
 	import { MICROSECONDS, nearestUnit, secondsOf } from '../time-base.ts';
 	import { EDIT_KEYS } from '../timeline-keys.ts';
 	import Timeline, { type Hand, type HandAt } from '../Timeline.svelte';
@@ -23,14 +23,16 @@
 		end: number | null;
 	}
 
-	/** How near an edge snaps, and the least a stretch drawn is dragged, in pixels of the screen. */
+	/** How near an edge snaps, and the least a stretch is drawn, or made by an edge, in pixels of the screen. */
 	const SNAP_PX = 8;
 	const DRAWN_PX = 4;
+	const ENDS_EARLY = 'The mark cannot end here: it starts after the playhead.';
 
 	let {
 		marks,
 		draw = null,
 		lanes = [],
+		lane = null,
 		snapping = true,
 		selected = null,
 		ondraw,
@@ -43,8 +45,8 @@
 		marks: Table;
 		/** What a press beside every mark draws: a stretch, dragged; a moment; or nothing, and it seeks. */
 		draw?: 'stretch' | 'moment' | null;
-		/** Lanes shown though no mark is on them yet, the first being where one drawn on the waveform goes. */
-		lanes?: readonly string[];
+		/** The lane a mark drawn goes on; without it the one pressed, or for one drawn on the waveform the first. */
+		lane?: string | null;
 		/** Whether an edge snaps to the playhead and to the other marks' edges. */
 		snapping?: boolean;
 		/** The row of the mark selected; `onselect` asks for another, which the app may leave. */
@@ -65,6 +67,7 @@
 	export const pause = (): void => line?.pause();
 	export const zoomBy = (factor: number): void => line?.zoomBy(factor);
 	export const showWhole = (): void => line?.showWhole();
+	export const show = (row: number): void => line?.show(row);
 
 	/** Which recording it is: what the hand holds and what the keys began are of one, and let go of with it. */
 	const src = $derived(shown.src);
@@ -77,6 +80,8 @@
 	);
 	/** Where a stretch being marked from the keyboard starts, in units. */
 	let begunAt = $derived.by<number | null>(() => (void [src, playback, recording], null));
+	/** Why the key pressed last changed nothing, until the next key or press. */
+	let refusal = $derived.by<string | null>(() => (void [src, playback, recording, selected], null));
 	const base = $derived(playback?.base() ?? shown.base ?? MICROSECONDS);
 
 	const field = (at: HandAt): DragField => ({
@@ -89,7 +94,10 @@
 		tolerance: snapping ? at.secondsIn(SNAP_PX) : 0,
 		duration: at.duration,
 		unit: at.base.num / at.base.den,
+		least: at.secondsIn(DRAWN_PX),
 	});
+	/** The lane of a mark drawn beside every lane. */
+	const laneOfNew = (at: HandAt): string => lane ?? lanes[0] ?? at.marks[0]?.lane ?? '';
 
 	/** Where the drag has its mark. */
 	const timeOf = (drag: Drag): MarkTime => {
@@ -100,6 +108,7 @@
 	};
 
 	function down(hit: StripHit, e: PointerEvent, at: HandAt): boolean {
+		refusal = null;
 		const row = at.markAt(hit);
 		if (row !== null) {
 			onselect(row);
@@ -125,10 +134,9 @@
 		if (hit.area === 'row') onselect(null);
 		const onLane = at.laneOf(hit);
 		if (draw === null || e.shiftKey || (hit.area !== 'wave' && onLane === null)) return false;
-		const lane = onLane ?? lanes[0] ?? at.marks[0]?.lane ?? '';
 		const drag: Drag =
 			draw === 'moment' ? { mode: 'moment', index: -1, at: hit.t } : begun(hit.t, field(at));
-		held = { drag, lane, table: marks, moved: false };
+		held = { drag, lane: lane ?? onLane ?? laneOfNew(at), table: marks, moved: false };
 		return true;
 	}
 
@@ -150,8 +158,11 @@
 	}
 
 	const hand: Hand = {
-		get lanes() {
-			return lanes;
+		grip(hit, at) {
+			const row = at.markAt(hit);
+			if (row === null) return null;
+			if (row !== selected) return 'pointer';
+			return hit.area === 'row' && hit.edge ? 'ew-resize' : 'grab';
 		},
 		drawn(all) {
 			if (held === null) return all;
@@ -171,6 +182,7 @@
 			return true;
 		},
 		onkey(e, at) {
+			refusal = null;
 			if (pressed(e, EDIT_KEYS.letGo)) {
 				if (held !== null) held = null;
 				else if (begunAt !== null) begunAt = null;
@@ -186,20 +198,24 @@
 				if (mark) {
 					if (mark.end === null || unit < mark.end)
 						onchange(mark.row, { start: unit, end: mark.end });
-				} else if (draw === 'moment')
-					ondraw({ start: unit, end: null, lane: lanes[0] ?? at.marks[0]?.lane ?? '' });
+					else refusal = 'The mark cannot start here: it ends before the playhead.';
+				} else if (draw === 'moment') ondraw({ start: unit, end: null, lane: laneOfNew(at) });
 				else if (draw === 'stretch') begunAt = unit;
 				else return false;
 				return true;
 			}
 			if (pressed(e, EDIT_KEYS.end)) {
 				if (begunAt !== null) {
-					if (unit <= begunAt) return true;
+					if (unit <= begunAt) {
+						refusal = ENDS_EARLY;
+						return true;
+					}
 					const start = begunAt;
 					begunAt = null;
-					ondraw({ start, end: unit, lane: lanes[0] ?? at.marks[0]?.lane ?? '' });
+					ondraw({ start, end: unit, lane: laneOfNew(at) });
 				} else if (mark && mark.end !== null) {
 					if (unit > mark.start) onchange(mark.row, { start: mark.start, end: unit });
+					else refusal = ENDS_EARLY;
 				} else return false;
 				return true;
 			}
@@ -212,8 +228,10 @@
 	};
 </script>
 
-<Timeline bind:this={line} {...shown} marks={held?.table ?? marks} {selected} {hand} />
-{#if begunAt !== null}
+<Timeline bind:this={line} {...shown} {lanes} marks={held?.table ?? marks} {selected} {hand} />
+{#if refusal !== null}
+	<p class="text-muted-foreground px-3 text-xs" role="status">{refusal}</p>
+{:else if begunAt !== null}
 	<p class="text-muted-foreground px-3 text-xs" role="status">
 		A mark starts at {formatClockTo(secondsOf(begunAt, base), 2)}. ] ends it at the playhead, and
 		Esc lets go of it.

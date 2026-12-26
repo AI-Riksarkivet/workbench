@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clampView, follow, panBy, xOf, zoomAt } from './view.ts';
+import { clampView, follow, panBy, showing, xOf, zoomAt } from './view.ts';
 
 describe('a view of the time axis', () => {
 	it('zooms about a moment, which stays where it was on the axis', () => {
@@ -39,6 +39,17 @@ describe('a view of the time axis', () => {
 		const followed = follow(view, 100.002, 10_800, 0.1);
 		expect(followed.end - followed.start).toBeCloseTo(0.001, 9);
 		expect(followed.end).toBeCloseTo(100.0021, 9);
+	});
+
+	it('brings a stretch in whole and clear of its edges, no closer or wider than it must be', () => {
+		const view = { start: 10, end: 20 };
+		expect(showing(view, 12, 14, 100)).toEqual(view);
+		expect(showing(view, 19, 22, 100)).toEqual({ start: 12.5, end: 22.5 });
+		expect(showing(view, 5, 6, 100)).toEqual({ start: 4.5, end: 14.5 });
+		// Longer than the view: the whole of it, a twentieth clear on each side. At the recording's end, up to that.
+		const wide = showing(view, 30, 48, 100);
+		expect([wide.start, wide.end]).toEqual([expect.closeTo(29), expect.closeTo(49)]);
+		expect(showing(view, 99, 100, 100)).toEqual({ start: 90, end: 100 });
 	});
 
 	it('moves to show a playhead that left it, and not while it is inside', () => {

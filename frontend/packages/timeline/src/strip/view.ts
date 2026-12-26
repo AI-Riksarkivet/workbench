@@ -57,6 +57,26 @@ export function follow(view: TimeView, t: number, duration: number, margin = 0.1
 	return view;
 }
 
+/** The view with the stretch from `start` to `end` in it whole, `margin` of the view clear on either side: as it is where
+ *  that is so already, moved as little as it takes, or, where the stretch does not fit, as close as it does. */
+export function showing(
+	view: TimeView,
+	start: number,
+	end: number,
+	duration: number,
+	margin = 0.05,
+): TimeView {
+	const span = Math.max(view.end - view.start, (end - start) / (1 - 2 * margin));
+	const clear = span * margin;
+	const from = Math.min(start - clear, Math.max(end + clear - span, view.start));
+	return clampView({ start: from, end: from + span }, duration, 0);
+}
+
+/** How fast a view scrolls under a pointer held `past` pixels beyond its edge (before it where negative), in pixels a
+ *  second: slowly just past it, faster further out, never so fast that what goes by cannot be seen. */
+export const edgeSpeed = (past: number): number =>
+	Math.sign(past) * Math.min(600, 60 + 6 * Math.abs(past));
+
 /** Where `t` falls across a width of `width` pixels. */
 export const xOf = (view: TimeView, t: number, width: number): number =>
 	((t - view.start) / (view.end - view.start)) * width;

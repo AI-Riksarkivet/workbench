@@ -21,7 +21,7 @@
 	bind:this={playback.media}
 	bind:currentTime={playback.currentTime}
 	ondurationchange={playback.tellLength}
-	bind:paused={playback.paused}
+	{@attach playback.inStep}
 	bind:volume={playback.volume}
 	bind:muted={playback.muted}
 	bind:playbackRate={playback.playbackRate}

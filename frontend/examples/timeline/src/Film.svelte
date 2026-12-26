@@ -5,7 +5,16 @@
 	import { EditableTimeline, type MarkTime } from '@workbench/timeline/edit';
 	import { FilmPicture } from '@workbench/timeline/film';
 	import { Button } from '@ui-kit/core/button';
-	import { COLOURS, CROSSING, FRAMES, RETURN, soundOf, tableOf, type Mark } from './harbour.ts';
+	import {
+		COLOURS,
+		CROSSING,
+		FRAMES,
+		KINDS,
+		RETURN,
+		soundOf,
+		tableOf,
+		type Mark,
+	} from './harbour.ts';
 
 	const FILMS = { crossing: 'The way out', return: 'The way back' };
 	type Film = keyof typeof FILMS;
@@ -40,6 +49,7 @@
 		const [mark] = marks[film];
 		if (!mark) return;
 		line?.seek(mark.start);
+		line?.show(0);
 		frame = mark.start;
 	}
 </script>
@@ -88,6 +98,7 @@
 			{waveform}
 			marks={table}
 			colours={COLOURS}
+			lanes={KINDS}
 			draw="stretch"
 			{selected}
 			ondraw={draw}

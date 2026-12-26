@@ -8,6 +8,9 @@ import { presence, type Track } from './tracks.ts';
 /** The colour of a label whose class has none, and of the moment a track leaves the picture. */
 export const UNCLASSED = '#64748b';
 
+/** What a track's moments are called on the strip. */
+export const KEYFRAMES = ['keyframe', 'keyframes'] as const;
+
 /** A track's life as spans, up to unit `end`, each `pick`ed as the caller says. */
 export const lifeOf = (track: Track, end: number, colour: Rgba, pick?: number): StripSpan[] =>
 	presence(track, end).map((p, i) => ({

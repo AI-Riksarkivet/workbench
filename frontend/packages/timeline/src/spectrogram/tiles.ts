@@ -14,7 +14,8 @@
  * view no longer wants is given up. What has arrived is kept, `TILE_LAYERS` tiles at most, the least recently wanted
  * given up first, so a device made after a loss is given them again without a read.
  *
- * A read refused for what it asked (a 4xx) or answered with something that is no tile (a 502) is not asked for again. A
+ * A read refused for what it asked (a 4xx) or answered with something that is no tile (a 502) is not asked for again but by
+ * the reader (`retry`). A
  * read that met a busy or unreachable service (a 503, no answer) is asked again once its wait has passed, while it is
  * still wanted: `RETRY_MS`, doubling with each failure to `RETRY_MAX_MS`. The last failure is said (`failure`) until a later
  * read succeeds; a tile cut short by a bound is said too (`cut`); and while a finer tile is decoded, that it is
@@ -108,6 +109,16 @@ export class TileReads {
 			}
 		}
 		this.#next();
+	}
+
+	/** Asks now for every tile that failed and is wanted still, whatever it failed on: the reader asked. */
+	retry(): void {
+		this.#failed.clear();
+		for (const timer of this.#waits) clearTimeout(timer);
+		this.#waits.clear();
+		this.failure = null;
+		this.#next();
+		this.#arrived();
 	}
 
 	/** The wanted tiles in the order they are read. */

@@ -1,6 +1,6 @@
 <script lang="ts" module>
 	import type { Mark } from './marks.ts';
-	import type { StripHit } from './strip/strip.ts';
+	import type { Grip, StripHit } from './strip/strip.ts';
 	import type { TimeBase } from './time-base.ts';
 
 	/** What a hand on the time line goes by: what stands now. */
@@ -23,8 +23,6 @@
 
 	/** What a press and a key do beside reading: `EditableTimeline`'s (`./edit`), which draws and changes marks. */
 	export interface Hand {
-		/** Lanes shown though no mark is on them yet. */
-		lanes: readonly string[];
 		/** The marks as the hand has them now. */
 		drawn: (marks: readonly Mark[]) => readonly Mark[];
 		/** Whether it took the press; what it did not is read as ever. */
@@ -35,6 +33,8 @@
 			at: HandAt,
 		) => boolean;
 		onkey: (event: KeyboardEvent, at: HandAt) => boolean;
+		/** What a press on `hit` would do, for the pointer to show. */
+		grip: (hit: StripHit, at: HandAt) => Grip | null;
 	}
 </script>
 
@@ -60,13 +60,14 @@
 	import { SpectrogramChoice } from './spectrogram/choice.svelte.ts';
 	import { planOf, tileOf, type SpectrogramTile } from './spectrogram/spectrogram.ts';
 	import { namedRegions } from './strip/region-rows.ts';
+	import type { TilesNote } from './strip/strip.ts';
 	import { STRIP_KEYS } from './strip/strip-keys.ts';
 	import StripNotes from './strip/StripNotes.svelte';
 	import StripZoom from './strip/StripZoom.svelte';
 	import { presentedFrames } from './strip/ticker.ts';
 	import TimeStrip from './strip/TimeStrip.svelte';
 	import { wholeView } from './strip/view.ts';
-	import { MICROSECONDS, nearestUnit, unitAt } from './time-base.ts';
+	import { MICROSECONDS, nearestUnit, secondsOf, unitAt } from './time-base.ts';
 	import { Telling } from './telling.ts';
 	import { TIMELINE_KEYS } from './timeline-keys.ts';
 	import { ElementTransport } from './transport/element-transport.svelte.ts';
@@ -82,6 +83,7 @@
 		waveform = null,
 		spectrogram = null,
 		marks = null,
+		lanes: named = [],
 		colours = new Map(),
 		selected = null,
 		onpick,
@@ -110,6 +112,9 @@
 		} | null;
 		/** The app's marks, a row each, or what fetches them. */
 		marks?: Source | null;
+		/** The lanes, in the order they stand in, shown whether a mark is on them or not; those only the marks name come after,
+		 *  in the order met. */
+		lanes?: readonly string[];
 		/** Each label's colour, any CSS colour; the empty name's is that of one not named here. */
 		colours?: ReadonlyMap<string, string>;
 		/** The row of the mark selected: the app's to say. */
@@ -118,7 +123,7 @@
 		onpick?: (row: number | null) => void;
 		/** The row of the mark pointed at, null once there is none. */
 		onpoint?: (row: number | null) => void;
-		/** What is said of the mark pointed at, in a card beside the pointer. */
+		/** What is said of the mark pointed at, in a card above its lane. */
 		said?: Snippet<[Mark]>;
 		/** The unit the playhead is on, as it plays and as the reader moves it; not where the app sent it (`seek`). */
 		ontime?: (unit: number) => void;
@@ -211,7 +216,7 @@
 	let bar = $state<ReturnType<typeof MediaTransport> | null>(null);
 	let view = $state(wholeView(0));
 	let [closest, whole] = $state([false, true]);
-	let tilesNote = $state<string | null>(null);
+	let tilesNote = $state<TilesNote | null>(null);
 	/** The length the view was last fitted to: 0 before a recording has one. */
 	let fitted = 0;
 	// The whole recording until the reader takes the view elsewhere, also where its length is told in two steps.
@@ -232,14 +237,18 @@
 
 	// ── the marks ──
 	const held = $derived(good(markRead.current) ?? []);
-	/** None before the recording they are on has a length. */
-	const drawn = $derived(duration > 0 ? (hand?.drawn(held) ?? held) : []);
-	const lanes = $derived(
-		markRows(drawn, units, (css) => rgba(css, 1), colours, {
+	const placed = $derived(hand?.drawn(held) ?? held);
+	/** None before the recording they are on has a length; their lanes stand meanwhile, so nothing under them moves. */
+	const drawn = $derived(duration > 0 ? placed : []);
+	const lanes = $derived.by(() => {
+		const all = markRows(placed, units, (css) => rgba(css, 1), colours, {
 			edges: hand !== undefined,
-			lanes: hand?.lanes,
-		}),
-	);
+			lanes: named,
+		});
+		return duration > 0
+			? all
+			: { ...all, named: [], rows: all.rows.map((row) => ({ ...row, spans: [], markers: [] })) };
+	});
 	const labels = $derived(new Map(drawn.map((mark) => [mark.row, mark.label])));
 	/** The row under the pointer, of these marks on this recording: another's of that number is not pointed at. */
 	let hover = $derived.by<{ row: number; x: number } | null>(() => {
@@ -250,6 +259,10 @@
 	const pointed = $derived(
 		hover === null ? null : (drawn.find(({ row }) => row === hover?.row) ?? null),
 	);
+	/** The most a card is high, in pixels. */
+	const CARD_ROOM = 400;
+	/** The strip's row a mark is on. */
+	const laneRow = ({ row }: Mark): string => lanes.rowOf(row);
 	const pointedRow = $derived(pointed?.row ?? null);
 	let toldPoint: number | null = null;
 	$effect(() => {
@@ -289,6 +302,11 @@
 	export function showWhole(): void {
 		strip?.showWhole();
 	}
+	/** Brings the mark of `row` into view whole, at the zoom there is where it fits. */
+	export function show(row: number): void {
+		const mark = drawn.find((one) => one.row === row);
+		if (mark) strip?.show(secondsOf(mark.start, units), secondsOf(mark.end ?? mark.start, units));
+	}
 
 	// ── the hand ──
 	const now = (): HandAt => ({
@@ -313,6 +331,9 @@
 		else goTo(hit.t);
 		return true;
 	}
+
+	const grip = (hit: StripHit): Grip | null =>
+		hand ? hand.grip(hit, now()) : onpick && lanes.markAt(hit) !== null ? 'pointer' : null;
 
 	function onkeydown(e: KeyboardEvent): void {
 		if (e.defaultPrevented || controlTakes(e)) return;
@@ -349,6 +370,7 @@
 			onpick?.(next.row);
 			telling.moved();
 			playing.transport?.seekUnit(next.start);
+			show(next.row);
 		} else return;
 		e.preventDefault();
 	}
@@ -393,6 +415,7 @@
 				: undefined}
 			onseek={goTo}
 			{onpointer}
+			{grip}
 			onhover={(hit, { x }) => {
 				const row = hit && lanes.markAt(hit);
 				hover = row === null ? null : { row, x };
@@ -412,9 +435,19 @@
 					{/each}
 				{/each}
 				{#if pointed && hover && said}
-					<!-- Under the strip, never over what it says something of. -->
-					<div class="pointer-events-none absolute top-full left-0 z-20" style:width={`${width}px`}>
-						<PointerCard x={hover.x} y={0} within={{ width, height: 400 }} data-testid="mark-card">
+					{@const lane = top(laneRow(pointed))}
+					<!-- Above the mark's lane, over the sound and, where there is little of it, over what the app has above. -->
+					<div
+						class="pointer-events-none absolute left-0 z-20"
+						style:width={`${width}px`}
+						style:top={`${lane - CARD_ROOM}px`}
+					>
+						<PointerCard
+							x={hover.x}
+							y={CARD_ROOM}
+							within={{ width, height: CARD_ROOM }}
+							data-testid="mark-card"
+						>
 							<div class="p-2.5">{@render said(pointed)}</div>
 						</PointerCard>
 					</div>
