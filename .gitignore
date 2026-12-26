@@ -25,3 +25,4 @@ perf-readings/
 local.mk
 frontend/app/e2e/films/
 frontend/app/e2e/atlas-table/
+frontend/app/e2e/graph-tables/

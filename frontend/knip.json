@@ -26,7 +26,8 @@
 				"scripts/gen-corner-fixture.ts"
 			],
 			"ignoreDependencies": [
-				"@workbench/example-atlas"
+				"@workbench/example-atlas",
+				"@workbench/example-graph"
 			]
 		},
 		"packages/{gpu,atlas,graph,keys}": {

@@ -19,6 +19,9 @@ tells you what the reader picks. It knows nothing of where a graph comes from, a
 <div class="relative h-96"><GraphView {graph} /></div>
 ```
 
+The code here is that of the example, a page and the small server it asks: `frontend/examples/graph/src` (with nodes in
+memory, `suite/Suite.svelte`) and `examples/graph/app.py`.
+
 ## What it needs
 
 - Svelte 5, Vite 8 (its shaders are found by `import.meta.glob`) and Tailwind 4.

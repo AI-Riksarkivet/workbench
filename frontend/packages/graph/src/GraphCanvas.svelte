@@ -296,7 +296,7 @@
 
 {#snippet foot()}
 	<div class="min-w-0 flex-1">{@render legend?.()}</div>
-	<GraphHistory {graph} {keys} worded={width >= WORDED} onspent={takeFocus} />
+	<GraphHistory {graph} {what} {keys} worded={width >= WORDED} onspent={takeFocus} />
 {/snippet}
 
 {#snippet reading(edge: number)}

@@ -147,7 +147,7 @@ source_modules = ["derive"]
 forbidden_modules = ["workbench.lancekit", "workbench.media", "workbench.sources", "workbench.descriptors", "workbench.governed.secret_store", "workbench.governed.fga", "workbench.governed.token_exchange", "lance", "psycopg", "openfga_sdk"]
 
 [[tool.importlinter.contracts]]
-name = "An app that is not the workbench draws an atlas: lance_atlas and its example import nothing of the workbench"
+name = "An app that is not the workbench draws an atlas or a graph: lance_atlas and the examples import nothing of the workbench"
 type = "forbidden"
 source_modules = ["lance_atlas", "examples"]
 forbidden_modules = ["workbench", "viewer", "search", "annotator", "derive"]

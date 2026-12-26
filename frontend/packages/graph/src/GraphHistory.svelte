@@ -13,11 +13,14 @@
 
 	let {
 		graph,
+		what,
 		keys,
 		worded,
 		onspent,
 	}: {
 		graph: GraphState;
+		/** What the graph is called, which tells its steps from those of another on the page. */
+		what: string;
 		keys: GraphKeys;
 		/** Whether there is room for the arrows' words. */
 		worded: boolean;
@@ -40,7 +43,7 @@
 	<div
 		class="over-canvas pointer-events-auto flex shrink-0 items-center gap-0.5"
 		role="group"
-		aria-label="Steps on the graph"
+		aria-label="Steps on {what}"
 		data-over-canvas
 	>
 		<Tooltip.Provider>

@@ -4,6 +4,8 @@ import {
 	ATLAS_TABLE_PORT,
 	EDGE,
 	EDGE_PORT,
+	GRAPH_EXAMPLE_PORT,
+	GRAPH_TABLES_PORT,
 	MOCK_ANNOTATOR_PORT,
 	MOCK_OIDC_PORT,
 	MOCK_SEARCH_PORT,
@@ -31,6 +33,8 @@ const SOFTWARE_ADAPTER = [
  *  suite starts over a table it writes first (1.5 s). It answers the table's million points by a sample, since the CPU's
  *  adapter takes seconds a frame to draw them all. */
 const ATLAS_APP = process.env.ATLAS_APP ?? '';
+/** The server of the graph example's tables (`examples/graph/app.py`), given or started in the same way. */
+const GRAPH_APP = process.env.GRAPH_APP ?? '';
 
 export default defineConfig({
 	testDir: './e2e',
@@ -72,7 +76,8 @@ export default defineConfig({
 			expect: { timeout: 10_000 },
 			use: { channel: 'chromium', launchOptions: { args: SOFTWARE_ADAPTER } },
 		},
-		// An app outside the workbench, on `@workbench/atlas` alone, with a server of its own.
+		// Apps outside the workbench, one on `@workbench/atlas` alone and one on `@workbench/graph`, each with a server of its
+		// own.
 		{
 			name: 'example',
 			testMatch: /example\.spec\.ts$/,
@@ -123,6 +128,24 @@ export default defineConfig({
 						command: `bash examples/atlas/serve.sh frontend/app/e2e/atlas-table ${ATLAS_TABLE_PORT} --whole 100000 --detail 40000`,
 						cwd: '../..',
 						port: ATLAS_TABLE_PORT,
+						reuseExistingServer: !process.env.CI,
+						timeout: 60_000,
+					},
+				]),
+		{
+			command: `bun x vite preview --port ${GRAPH_EXAMPLE_PORT} --strictPort`,
+			cwd: '../examples/graph',
+			port: GRAPH_EXAMPLE_PORT,
+			reuseExistingServer: !process.env.CI,
+			env: { GRAPH_APP: GRAPH_APP || `http://127.0.0.1:${GRAPH_TABLES_PORT}` },
+		},
+		...(GRAPH_APP
+			? []
+			: [
+					{
+						command: `bash examples/graph/serve.sh frontend/app/e2e/graph-tables/ships ${GRAPH_TABLES_PORT}`,
+						cwd: '../..',
+						port: GRAPH_TABLES_PORT,
 						reuseExistingServer: !process.env.CI,
 						timeout: 60_000,
 					},

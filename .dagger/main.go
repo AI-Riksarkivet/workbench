@@ -193,7 +193,7 @@ func (m *Workbench) FrontendCheck(
 // Playwright lock around it.
 func (m *Workbench) AppEndToEnd(
 	ctx context.Context,
-	// +ignore=["**/node_modules", "**/.svelte-kit", "**/build", "**/test-results", ".git", "**/.venv", "frontend/app/e2e/films", "frontend/app/e2e/atlas-table"]
+	// +ignore=["**/node_modules", "**/.svelte-kit", "**/build", "**/test-results", ".git", "**/.venv", "frontend/app/e2e/films", "frontend/app/e2e/atlas-table", "frontend/app/e2e/graph-tables"]
 	// +defaultPath="/"
 	src *dagger.Directory,
 	// Spec files to run, separated by spaces, each a path or a file name as playwright test matches its arguments.
@@ -215,17 +215,19 @@ func (m *Workbench) AppEndToEnd(
 		WithWorkdir("/src/frontend").
 		WithExec([]string{"bun", "install", "--frozen-lockfile"}).
 		WithEnvVariable("CI", "1").
-		WithServiceBinding("atlas", m.atlasTable(src)).
+		WithServiceBinding("atlas", m.example(src, 8090, "examples/atlas/serve.sh", "/tmp/atlas", "8090", "--whole", "100000")).
 		WithEnvVariable("ATLAS_APP", "http://atlas:8090").
+		WithServiceBinding("graph", m.example(src, 8091, "examples/graph/serve.sh", "/tmp/ships", "8091")).
+		WithEnvVariable("GRAPH_APP", "http://graph:8091").
 		WithExec(run).
 		Stdout(ctx)
 }
 
-// atlasTable is the server of the atlas example's table (`examples/atlas/app.py`) the browser suite reads the example app
-// on, over the million points it writes first. The suite's container has no Python, so it reaches this one by name; told
-// as the suite tells its own (`frontend/app/playwright.config.ts`) to answer the points by a sample. Its inputs are the
-// Python workspace's own files, so a change of the frontend starts it from Dagger's cache.
-func (m *Workbench) atlasTable(src *dagger.Directory) *dagger.Service {
+// example is the server of an example app (`examples/*/app.py`) the browser suite reads that app on, over the tables its
+// script writes first. The suite's container has no Python, so it reaches this one by name; it is started with what the
+// suite gives its own (`frontend/app/playwright.config.ts`). Its inputs are the Python workspace's own files, so a change of
+// the frontend starts it from Dagger's cache.
+func (m *Workbench) example(src *dagger.Directory, port int, serve ...string) *dagger.Service {
 	inputs := dag.Directory().WithDirectory("/", src, dagger.DirectoryWithDirectoryOpts{
 		Include: []string{"pyproject.toml", "uv.lock", "examples", "packages", "services/*/pyproject.toml"},
 	})
@@ -235,9 +237,9 @@ func (m *Workbench) atlasTable(src *dagger.Directory) *dagger.Service {
 		WithEnvVariable("UV_PROJECT_ENVIRONMENT", "/opt/venv").
 		WithDirectory("/src", inputs).
 		WithWorkdir("/src").
-		WithExposedPort(8090).
+		WithExposedPort(port).
 		AsService(dagger.ContainerAsServiceOpts{
-			Args: []string{"bash", "examples/atlas/serve.sh", "/tmp/atlas", "8090", "--whole", "100000", "--host", "0.0.0.0"},
+			Args: append(append([]string{"bash"}, serve...), "--host", "0.0.0.0"),
 		})
 }
 

@@ -37,7 +37,7 @@ It needs what `@workbench/atlas` needs (its README). It imports nothing of any a
 - It says what happened by plain callbacks (`onselection`, `onhover`, `onpress`, `onselect`) in terms of the data's own
   keys. It draws no toolbar.
 - The app owns the one copy of what a page may have once: `svelte`, `@ui-kit/core`, `apache-arrow` are **peers**.
-- An **example** under `frontend/examples` uses the package alone, over a Lance table its own small server opens
-  (`examples/`), and the browser suite runs it (`app/e2e/example.spec.ts`).
+- An **example** under `frontend/examples` uses the package alone, over Lance tables its own small server opens
+  (`examples/`), and the browser suite runs it (`app/e2e/example.spec.ts`, `graph-example.spec.ts`).
 - Its README says, in this order: what it draws, the smallest use, what it needs, the data and its columns, what the
   reader did, the rest.

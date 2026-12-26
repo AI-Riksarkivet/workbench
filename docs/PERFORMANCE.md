@@ -421,6 +421,12 @@ a 4K film skips one frame in eleven: the browser decodes it in software here, at
 lays out every name again (`LabelPlacer`) and uploads the list anew, 9,696 bytes on the graph where it wrote 48. The most
 a frame costs is the one that first shows a name, which it rasterises. Both still show about 60 a second.
 
+**As a package (#164) the graph costs a frame what it did.** Built before and after the move and read in turn, three times
+each, on 26 December: 1.0 (0.9–1.2) then 1.1 (1.0–1.2) ms at the median, 1.9 (1.8–2.3) then 2.0 (2.0–2.2) at the 95th
+percentile, and 0.7 (0.6–0.7) then 0.7 (0.7–0.8) over a view held in motion, which showed 59.8 a second both ways but for
+one reading after it (58.5, 15 refreshes missed of 600). The most is the one frame that first writes its names: 22.8
+(21.6–27) then 22.6 (22.2–49) ms.
+
 **On the sheet the picture gives way first, not its labels.** Its bytes arrive after 0.6 s and it is drawn after 5.4: 3.8
 of them its decode in a worker, the rest its way to the GPU in bands of 32 MiB, each a task of its own. The labels are
 asked for only then, and all 10,000 stand with their fills and masks 0.2 s after their bytes; their one long task is the
