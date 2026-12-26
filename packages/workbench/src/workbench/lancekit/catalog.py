@@ -236,11 +236,11 @@ def answer_of[T](future: Future[T], *, timeout: float | None = None) -> T:
 class CommitOutcomeUnknownError(DomainError):
     """A write whose outcome its answer does not tell: it may have applied, or may still apply.
 
-    pylance reports as code 18 (`InternalError`) a 500 from the catalog, which rask answers for a commit it cannot prove
+    pylance reports as code 18 (`InternalError`) a 500 from the catalog, which Sjöbod answers for a commit it cannot prove
     rolled back, and as much as a gateway's 502 or 504 and a connection reset after the request was sent; a call the
     caller stopped waiting for (:class:`CallTimeoutError`) is the same. Such a write is sent again only as the same
     request under the same ``Idempotency-Key``, which the catalog answers with the first request's response where that
-    one landed (`docs/rask/catalog-openapi.json`, the keyed doors).
+    one landed (`docs/sjobod/catalog-openapi.json`, the keyed doors).
     """
 
     title = "Commit Outcome Unknown"
@@ -248,8 +248,8 @@ class CommitOutcomeUnknownError(DomainError):
 
 class KeyInFlightError(ConflictError):
     """The catalog answered a keyed write 409 code 14 (`ConcurrentModification`): an earlier request under the same key
-    has not finished (rask's `InFlightError`, held until it answers or its claim's 300 s lease runs out, which a claim
-    whose request was answered 5xx keeps too: rask `api/idempotency.py` `release_if_refused` at `a4b14703c`), or the
+    has not finished (Sjöbod's `InFlightError`, held until it answers or its claim's 300 s lease runs out, which a claim
+    whose request was answered 5xx keeps too: Sjöbod `api/idempotency.py` `release_if_refused` at `a4b14703c`), or the
     catalog could not tell how an earlier attempt ended. Either way the same request is sent again under the same key once it has
     waited: the catalog answers it from the first attempt's outcome, or runs it."""
 

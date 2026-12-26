@@ -102,7 +102,7 @@ def held(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Held]:
     clock = Clock()
     with stand_in_lakehouse(tmp_path / "lake") as lakehouse:
         sources = [
-            {"kind": "rask", "name": LAKE, "uri": lakehouse.url},
+            {"kind": "sjobod", "name": LAKE, "uri": lakehouse.url},
             {"kind": "namespace", "name": "archive", "impl": "dir", "properties": {"root": str(tmp_path / "archive")}},
             {"kind": "tables", "name": "scans", "uri": str(tmp_path / "loose" / "scans.lance")},
         ]

@@ -37,7 +37,7 @@ import lance
 import pyarrow as pa
 import pytest
 import requests
-from lakehouse_doors import CATALOG, Identity, Tenant, ok, rask_properties
+from lakehouse_doors import CATALOG, Identity, Tenant, ok, sjobod_properties
 from pydantic import BaseModel
 
 from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY
@@ -47,7 +47,7 @@ ANNOTATOR = os.environ.get("LANCE_E2E_ANNOTATOR_URL", "").rstrip("/")
 #: The host the annotator's route is published under at the Gateway (`route.hostnames`), when the URL is the Gateway's
 #: own address; empty when the URL's host is that name.
 ANNOTATOR_HOST = os.environ.get("LANCE_E2E_ANNOTATOR_HOST", "")
-#: The deployment's rask source (`workbench.sources`): every dataset the annotator is told of is `<source>~<namespace>`.
+#: The deployment's Sjöbod source (`workbench.sources`): every dataset the annotator is told of is `<source>~<namespace>`.
 SOURCE = os.environ.get("LANCE_E2E_SOURCE", "")
 #: The workbench's organisation the suite's projects are made in, which the suite's admin administers (`auth.fga.orgs`).
 ORG = os.environ.get("LANCE_E2E_ORG", "")
@@ -137,11 +137,11 @@ def _answer(response: requests.Response, expected: int = 200) -> dict[str, Any]:
 
 
 def _commit(identity: Identity, table_id: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """A table's rows and the `rask.*` properties of its newest commit, read through the catalog by ``identity``."""
+    """A table's rows and the `sjobod.*` properties of its newest commit, read through the catalog by ``identity``."""
     dataset = lance.dataset(namespace_client=identity.namespace(), table_id=table_id.split("$"))
     transaction = dataset.read_transaction(dataset.version)
     assert transaction is not None, f"{table_id} version {dataset.version} has no transaction to read"
-    return dataset.to_table().to_pylist(), rask_properties(transaction.transaction_properties or {})
+    return dataset.to_table().to_pylist(), sjobod_properties(transaction.transaction_properties or {})
 
 
 def _published(admin: requests.Session, project_id: str) -> dict[str, Any]:
@@ -242,9 +242,9 @@ def test_the_annotator_works_the_lakehouse_through_its_public_doors(drive: Drive
     rows = [(row["annotation_id"], row["project_id"], row["label"], row["annotated_by"], row["reviewed_by"]) for row in drive.published]
     assert rows == [("a1", drive.project_id, LABEL, tenant.job.principal, tenant.admin.principal)]
     assert drive.published_table.startswith(f"{PUBLISH_WAREHOUSE}${ORG}$")
-    assert drive.published_commit.get("rask.author") == drive.workbench
+    assert drive.published_commit.get("sjobod.author") == drive.workbench
     # The input as the catalog recorded it, compared as one id whatever segments it was split into.
-    inputs = [("$".join(entry["table"]), entry["version"]) for entry in drive.published_commit.get("rask.inputs") or []]
+    inputs = [("$".join(entry["table"]), entry["version"]) for entry in drive.published_commit.get("sjobod.inputs") or []]
     assert inputs == [(f"{tenant.media}$chunks", drive.selected)]
     held = [(entry["name"], entry["version"]) for entry in drive.provenance["inputs"]]
     assert (drive.provenance["job"], held) == ("annotate.publish", [(f"{tenant.media}$chunks", drive.selected)])

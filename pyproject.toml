@@ -183,7 +183,7 @@ strict_markers = true
 timeout = 300
 timeout_method = "signal"
 markers = [
-    "e2e: suites needing a running stack and a reachable rask lakehouse (deselect with '-m \"not e2e\"')",
+    "e2e: suites needing a running stack and a reachable Sjöbod lakehouse (deselect with '-m \"not e2e\"')",
     "slow: tests that load a model or a large fixture",
     "annotator: the annotator's suites against a live stack",
     "media_catalog: the media services against a live catalog",

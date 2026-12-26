@@ -176,7 +176,7 @@ def atlas_points_sample(
 ) -> Response:
     """A sample of a space's points, drawn by a page before any chunk where the space is past what it reads whole: the
     rows at :data:`SAMPLE_POINTS` evenly spaced live positions in the table's scan order (every row where it holds no
-    more), read through Lance's random read (``LanceDataset.take``, rask's `lance_docs/lance/guide/read_and_write.md` §
+    more), read through Lance's random read (``LanceDataset.take``, Sjöbod's `lance_docs/lance/guide/read_and_write.md` §
     Random read), the plain-table atlas's read and bound (`viewer.services.derived_views.ATLAS_POINTS`). Encoded as a
     chunk is, with each point's ``fragment`` and live-row ``offset`` beside it, so the page knows which chunk holds it;
     the metadata says the ``rows`` it was drawn from. Read at ``version``, the table version the manifest was planned at

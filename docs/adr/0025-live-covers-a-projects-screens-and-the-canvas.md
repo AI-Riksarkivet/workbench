@@ -17,6 +17,6 @@ The second needs the workbench to take the lakehouse's commit events.
 ## Consequences
 
 - Dataset pages can become live later without coupling the two products more tightly than they are: the lakehouse
-  publishes its events under a stated contract for any client (`docs/rask/COMMIT-EVENTS.md`), and a client receives
+  publishes its events under a stated contract for any client (`docs/sjobod/COMMIT-EVENTS.md`), and a client receives
   them on an identity of its own. The workbench would depend on that contract, as it depends on the lakehouse's doors
   today, and on nothing inside the lakehouse.

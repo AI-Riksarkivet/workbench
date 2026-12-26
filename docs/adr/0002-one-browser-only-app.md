@@ -7,7 +7,7 @@ owner's recorded words are the ones above, and the delivery steps that built it 
 ## Context
 
 At the move the frontend was three SvelteKit 2 apps (explorer, annotator, studio), each rendering on a server, each on
-its own path under rask's old gateway, each turning rask's session cookie into a bearer. They read secrets from the
+its own path under Sjöbod's old gateway, each turning Sjöbod's session cookie into a bearer. They read secrets from the
 environment and could not be deployed.
 
 ## Decision

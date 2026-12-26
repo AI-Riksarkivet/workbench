@@ -7,10 +7,10 @@ WB-169 (issue #89), §10 (what an answer says it read) by WB-229 (issue #150), �
 
 ## What this rests on
 
-A trace of the workbench at `ea01e1fc` and rask at `00c2efcb1` (2026-12-04), read from the code with `file:line` at
+A trace of the workbench at `ea01e1fc` and Sjöbod at `00c2efcb1` (2026-12-04), read from the code with `file:line` at
 every hop, set beside Rerun's data model, chunk store and viewer (studied at `d9d5bd64`, the same studies
 `docs/design/renderer.md` rests on). Nothing in §1 to §4 was measured at run time: every "is this what happens now" answer
-is from the code, and line numbers are those of the commits above. Where a citation names rask, the path is in rask's
+is from the code, and line numbers are those of the commits above. Where a citation names Sjöbod, the path is in Sjöbod's
 repository, with `lance_docs/` its vendored Lance documentation.
 
 Path shorthands inside the workbench: `pkg/` is `packages/workbench/src/workbench/`, `viewer/` is
@@ -25,7 +25,7 @@ Path shorthands inside the workbench: `pkg/` is `packages/workbench/src/workbenc
    JSON; search hits and the lasso went Arrow, dicts, Arrow again, with their types lost. Nothing streamed record
    batches.
 2. The browser has no columnar store: a per-arguments map of decoded values, no eviction and no memory budget.
-3. The three ways a source is reached already meet at one seam on the server, `connect_source` (`pkg/sources.py`): rask
+3. The three ways a source is reached already meet at one seam on the server, `connect_source` (`pkg/sources.py`): Sjöbod
    through its REST door on vended credentials, any lance-namespace or S3 through `ConfinedNamespace` on declared storage
    options, a local `.lance` through a directory namespace. Above that seam nothing knows which kind it is.
 4. The browser reading the store itself (option B) fails on four independent facts: no Lance reader for browsers, a CSP
@@ -44,7 +44,7 @@ Path shorthands inside the workbench: `pkg/` is `packages/workbench/src/workbenc
 | Browser → issuer | PKCE sign-in; tokens kept in memory; a non-extractable P-256 DPoP key where the issuer offers DPoP | OIDC | `app/auth.svelte.ts` |
 | Browser → a service | `Authorization: DPoP <token>` and a `dpop` proof per request (or `Bearer` where the issuer binds none), only to the app's own origin | headers | `app/api/client.ts`, `app/auth.svelte.ts` |
 | Service door | token and proof verified on every request (htm, htu, ath, `cnf.jkt`, jti replay across every replica) | | `pkg/governed/deps.py`, `pkg/governed/dpop.py`, `pkg/governed/proof_records.py` |
-| Service → source gate | for a source the workbench decides (every non-rask source, and rask read as the service): OpenFGA `can_read` on `source:<name>` | check | `pkg/media/source_gate.py`, `pkg/sources.py` |
+| Service → source gate | for a source the workbench decides (every non-sjobod source, and Sjöbod read as the service): OpenFGA `can_read` on `source:<name>` | check | `pkg/media/source_gate.py`, `pkg/sources.py` |
 
 The browser calls three same-origin bases only, `viewer`, `search`, `annotator` (`app/config.ts`), plus `/config.json`
 and the issuer. The CSP is `connect-src 'self'`, `media-src 'self'`, `img-src 'self' data: blob:`,
@@ -54,15 +54,15 @@ and the issuer. The CSP is `connect-src 'self'`, `media-src 'self'`, `img-src 's
 ### 1.1 From a declared source to an open Lance table (server side, all three kinds)
 
 1. **Git → the service.** `WORKBENCH_SOURCES_FILE` (the chart's `sources`; locally `scripts/local-sources.json`) →
-   `Sources.read` (`pkg/sources.py`). Three kinds, one union: `RaskSource`, `NamespaceSource`, `TablesSource`. No source
+   `Sources.read` (`pkg/sources.py`). Three kinds, one union: `SjobodSource`, `NamespaceSource`, `TablesSource`. No source
    can name a credential: storage options and namespace properties are an allow-list (`pkg/source_keys.py`).
 2. **The one seam, `connect_source`** (`pkg/sources.py`), reached through `connect_as`, which first enforces the gate.
 
    | Kind | What it builds | Credential to the catalog | Credential to the store |
    |---|---|---|---|
-   | **(a) rask** by `uri` | pylance `RestNamespace` with a context provider (`pkg/lancekit/catalog.py`), each call bounded to 30 s | the person's token (forwarded when it names the lakehouse audience and is not DPoP-bound, or exchanged by RFC 8693: `pkg/governed/deps.py`, `pkg/governed/token_exchange.py`), or the pod's projected ServiceAccount token read at each call | **vended by rask**: DescribeTable's `storage_options` carry an STS session (AssumeRoleWithWebIdentity as the catalog, an inline session policy on the table's prefix, 900 s; read or write tier by OpenFGA: rask's `services/catalog/src/catalog/core/vending.py`, door `services/catalog/src/catalog/api/v1/endpoints/tables.py`) |
-   | **(b) S3 or any namespace** | `lance_namespace.connect(impl, properties)` wrapped in `ConfinedNamespace` | none (no token is ever sent to a non-rask source) | the source's declared `storage` only: `ConfinedNamespace.describe_table` asks the inner catalog with `vend_credentials=False`, refuses a location outside the declared roots and replaces the answer's `storage_options` (`pkg/lancekit/confined.py`); the secret half is the pod's own web-identity token file |
-   | **(c) local** (`tables`, a `dir` namespace, or rask's `dir` stand-in) | `lance_namespace.connect("dir", {root, manifest_enabled: false, dir_listing_enabled: true})`, confined to one table where the source is a single `.lance` | none | none (the filesystem; ADR 0037 says who is trusted) |
+   | **(a) sjobod** by `uri` | pylance `RestNamespace` with a context provider (`pkg/lancekit/catalog.py`), each call bounded to 30 s | the person's token (forwarded when it names the lakehouse audience and is not DPoP-bound, or exchanged by RFC 8693: `pkg/governed/deps.py`, `pkg/governed/token_exchange.py`), or the pod's projected ServiceAccount token read at each call | **vended by sjobod**: DescribeTable's `storage_options` carry an STS session (AssumeRoleWithWebIdentity as the catalog, an inline session policy on the table's prefix, 900 s; read or write tier by OpenFGA: Sjöbod's `services/catalog/src/catalog/core/vending.py`, door `services/catalog/src/catalog/api/v1/endpoints/tables.py`) |
+   | **(b) S3 or any namespace** | `lance_namespace.connect(impl, properties)` wrapped in `ConfinedNamespace` | none (no token is ever sent to a non-sjobod source) | the source's declared `storage` only: `ConfinedNamespace.describe_table` asks the inner catalog with `vend_credentials=False`, refuses a location outside the declared roots and replaces the answer's `storage_options` (`pkg/lancekit/confined.py`); the secret half is the pod's own web-identity token file |
+   | **(c) local** (`tables`, a `dir` namespace, or Sjöbod's `dir` stand-in) | `lance_namespace.connect("dir", {root, manifest_enabled: false, dir_listing_enabled: true})`, confined to one table where the source is a single `.lance` | none | none (the filesystem; ADR 0037 says who is trusted) |
 
 3. **The open.** `DatasetRegistry.get` (`pkg/lancekit/registry.py`) → `lance.dataset(namespace_client=client,
    table_id=[…], session=…)`, then `require_bases_declared` (`pkg/sources.py`). Every open of a source is
@@ -72,7 +72,7 @@ and the issuer. The CSP is `connect-src 'self'`, `media-src 'self'`, `img-src 's
 4. **Lance → the store.** Lance's own Rust I/O reads manifests, fragments and blob ranges on the vended or declared
    options; the result reaches Python as a `pa.Table`. No raw S3 client exists in the viewer or search.
 
-For every kind the store credential is held by the service process (for at most 900 s on rask) and never by the browser.
+For every kind the store credential is held by the service process (for at most 900 s on Sjöbod) and never by the browser.
 `make local` runs all three kinds with sign-in off, no REST catalog and no vending.
 
 ### 1.2 A row of a plain table → pixels (the Rows panel)
@@ -233,7 +233,7 @@ table (atlas points, derived atlas, annotations); 2 Arrow rebuilt from dicts (se
 1. Browser → viewer or search `GET …`, DPoP. One generic columnar door per table ("these columns, this
    filter/order/limit or these rowids, at this version") beside the few doors that compute something (atlas
    projection, peaks, graph).
-2. Service → `connect_source` → Lance scanner → `to_batches()` (the scanner yields record batches: rask's
+2. Service → `connect_source` → Lance scanner → `to_batches()` (the scanner yields record batches: Sjöbod's
    `lance_docs/lance/guide/read_and_write.md`).
 3. Service → wire: each batch into one IPC stream; strings that are categories dictionary-encoded; the schema's
    metadata carrying what the answer is about; peaks as a binary column. No `to_pylist`.
@@ -241,16 +241,16 @@ table (atlas points, derived atlas, annotations); 2 Arrow rebuilt from dicts (se
    `(dataset, table, version, column set, query)` → each visualizer takes typed-array views → `queue.writeBuffer`.
 5. Media stays exactly as it is (signed, same-origin, streamed by the viewer).
 
-| | rask (a) | S3 / namespace (b) | local (c) |
+| | Sjöbod (a) | S3 / namespace (b) | local (c) |
 |---|---|---|---|
 | What changes | nothing behind `connect_source` | nothing | nothing |
-| Auth | the person's token or its exchange to rask; vended STS stays in the pod | the workbench's OpenFGA and the pod's identity | as (b), or sign-in off locally |
+| Auth | the person's token or its exchange to Sjöbod; vended STS stays in the pod | the workbench's OpenFGA and the pod's identity | as (b), or sign-in off locally |
 
 - **Caching**: server answer caches stay version-keyed; a browser store keyed by version; ETag on version as the atlas
   does. Whole-answer granularity: a new table version refetches everything.
 - **Live**: labels as they are. Data: on focus, re-ask the version; no events.
 - **Memory**: a budget is possible (Arrow buffer bytes per entry, LRU), but the unit of eviction is a whole answer.
-- **Writes**: unchanged (JSON delta → Postgres → publish through rask's doors).
+- **Writes**: unchanged (JSON delta → Postgres → publish through Sjöbod's doors).
 - **G** met (doors are code the chart deploys). **C** met. **L** met: Lance is read by Lance, through the namespace
   door. **Z** met: the browser holds only its token; a media link is one cell for 5 minutes.
 - **Performance**: removes two per-cell conversions on every list door and the double conversion in search. The
@@ -261,9 +261,9 @@ table (atlas points, derived atlas, annotations); 2 Arrow rebuilt from dicts (se
 
 ### Option B. The browser reads object storage itself, on credentials the catalog vends
 
-Not possible, for four independent reasons: no Lance reader for browsers (rask's `lance_docs/` names no WebAssembly or
-browser target, and rask writes data storage version 2.2); the app's CSP forbids both a store origin (`connect-src
-'self'`) and WebAssembly (no `wasm-unsafe-eval`); rask's store has no route and no CORS for a browser, and the catalog no
+Not possible, for four independent reasons: no Lance reader for browsers (Sjöbod's `lance_docs/` names no WebAssembly or
+browser target, and Sjöbod writes data storage version 2.2); the app's CSP forbids both a store origin (`connect-src
+'self'`) and WebAssembly (no `wasm-unsafe-eval`); Sjöbod's store has no route and no CORS for a browser, and the catalog no
 CORS middleware; and for sources (b) and (c) there is nothing to vend. On zero trust, an STS secret key in the page is a
 second secret that is not sender-bound (the app binds its token to a non-extractable key with DPoP), a revoked grant keeps
 working until the key expires, and the audit moves to the store's access log. Verdict: no, and an ADR says so.
@@ -303,7 +303,7 @@ can be explored and not labelled (ADR 0005).
 **One flow, three connectors, the server as the only Lance reader, a chunk store in the browser.**
 
 ```
- (a) rask ── REST namespace door ── vended STS (900 s, in the pod) ─┐
+ (a) Sjöbod ── REST namespace door ── vended STS (900 s, in the pod) ─┐
  (b) S3 / any namespace ── ConfinedNamespace ── pod identity ───────┼─ connect_source ─ Lance (pylance)
  (c) local .lance / dir ── directory namespace ── filesystem ───────┘        │  fragments, versions, take
                                                                              ▼
@@ -317,17 +317,17 @@ can be explored and not labelled (ADR 0005).
      │                                                              latest-at / range · layers: base + labels + local delta
      └── save: JSON delta under base_version ◄── edits                        │  typed-array views, one pack
      │                                                                       ▼
-     └── publish: Arrow IPC stream → rask CreateTable/Insert        VISUALIZERS → GPU buffers on ONE device
+     └── publish: Arrow IPC stream → Sjöbod CreateTable/Insert        VISUALIZERS → GPU buffers on ONE device
                                                                     (atlas, graph, timeline, labels scene, image)
  (D2, later) dropped Arrow/Parquet file ─────────────────────────►  same store, explore only
 ```
 
-1. **rask (a).** Browser → viewer (DPoP) → rask's namespace door as the person (or the service where the source says
+1. **Sjöbod (a).** Browser → viewer (DPoP) → Sjöbod's namespace door as the person (or the service where the source says
    so) → a vended read credential held by the viewer for at most 900 s → Lance → chunks. Media through signed links
-   read as the viewer's ServiceAccount. Labels to the annotator; publish through rask's write doors as the annotator's
-   ServiceAccount. Nothing changes in rask.
+   read as the viewer's ServiceAccount. Labels to the annotator; publish through Sjöbod's write doors as the annotator's
+   ServiceAccount. Nothing changes in Sjöbod.
 2. **S3 or another namespace (b).** The same, with `ConfinedNamespace` and the pod's web identity in place of vending,
-   and the workbench's OpenFGA in place of rask's decision.
+   and the workbench's OpenFGA in place of Sjöbod's decision.
 3. **Local (c).** The same viewer on a directory namespace (D1).
 
 What is shared: everything above `connect_source` on the server, and everything from the chunk store down in the
@@ -535,7 +535,7 @@ The ETag is a digest of the key. A data answer is sent with it and `Cache-Contro
 `If-None-Match` that names it (or `*`) is a 304 with no body. A POST answer is never tagged and is sent `Cache-Control: no-store` (`answers.UNKEPT`): search still keeps its hits in the pod, and the atlas's lasso doors keep nothing.
 
 **Authorization runs before the cache, on every request, 304s included.** A key is only built from the caller's own
-opens: `dataset_handle` (the registry's `require_admitted`: rask's catalog decides a person's read, the workbench's
+opens: `dataset_handle` (the registry's `require_admitted`: Sjöbod's catalog decides a person's read, the workbench's
 OpenFGA every other source's), then each table opened as that caller. A refusal raises before any kept answer is looked
 up. Two callers whose reads differ get different keys: another dataset, version or location, or another declared
 descriptor (part of `request`). An answer whose tables cannot all be named (a search over a table the dataset was not
@@ -544,10 +544,10 @@ found to hold when it was opened) gets no key and is kept nowhere.
 What the open proves on a reuse is bounded, and the bound is stated rather than closed. A lakehouse decides a
 person's read at the vend (DescribeTable with a vend, on the person's token). An open is reused, per caller, until 60 s
 before that vend expires. Each request that reuses it asks only a DescribeTable without a vend and, under managed versioning, a
-ListTableVersions: rask authorizes both as a metadata read (`can_get_metadata`: `describe` and `list`
-are in rask's `services/catalog/src/catalog/api/read_actions.py:23`, ruled in `api/authz/rungs.py:432-458`), not as a data read. So a reader whose data grant is revoked
+ListTableVersions: Sjöbod authorizes both as a metadata read (`can_get_metadata`: `describe` and `list`
+are in Sjöbod's `services/catalog/src/catalog/api/read_actions.py:23`, ruled in `api/authz/rungs.py:432-458`), not as a data read. So a reader whose data grant is revoked
 is still served, from their own open and from what is kept, until their vend's renewal point (at most the vend's life
-less 60 s: 840 s on rask's 900 s vends), and is refused at the next vend. One who loses the table's metadata too is
+less 60 s: 840 s on Sjöbod's 900 s vends), and is refused at the next vend. One who loses the table's metadata too is
 refused at the next reuse. Checking the data read on every reuse would cost a vend (an STS session) per request, which
 is what the reuse exists to avoid.
 
@@ -660,7 +660,7 @@ dataset of four unchanged tables, answered in 9.9 ms on average. On a lakehouse 
 the caller's token: a DescribeTable, which proves the table at the name is still the one opened (its uuid; kept, since
 ListTableVersions names no uuid, `lance_docs/ns_catalog/spec.yaml:4725-4740` and its TableVersion, `:5070-5100`), and a
 ListTableVersions under managed versioning. Against the suite's stand-in lakehouse (`tests/stand_in_lakehouse.py`, a
-`rask` source of seven tables, on the loopback, 20 asks each, measured 2026-12-21 with no delay and with 60 ms added to
+`sjobod` source of seven tables, on the loopback, 20 asks each, measured 2026-12-21 with no delay and with 60 ms added to
 every catalog call, about what one took on the development estate): the versions door made 14 catalog calls and
 answered in 97 ms (no delay) and 985 ms (60 ms) asking one table at a time, and in 70 ms and 336 ms asking four at a time
 (medians; 14 calls still, each ask's two calls then one after the other, so two rounds of two). A facts read at the versions
@@ -850,7 +850,7 @@ lakehouse's requests: one, where a checkout per read is two); the first read of 
 than when a door opens the table. A table's indexes are those its
 version's manifest lists (`lance_docs/lance/format/index/index.md:274-279`), so a full-text or vector search at an older
 version uses the index that version had. On a lakehouse the version is opened through the catalog's
-`DescribeTableVersion` (`lance_docs/ns_catalog/spec.yaml:2797-2803`, a door `docs/rask/used-doors.json` already
+`DescribeTableVersion` (`lance_docs/ns_catalog/spec.yaml:2797-2803`, a door `docs/sjobod/used-doors.json` already
 declares): a removed version is pylance's `ValueError "Not found: …/_versions/<n>.manifest"`, measured on pylance 15.0.0
 against the suite's stand-in lakehouse. The storage bases are checked at the version read
 (`sources.require_bases_declared`), the source gate holds as for any read, and a blob is opened from the row read at
@@ -863,22 +863,22 @@ the person saw.
 (`lance_docs/ns_catalog/spec.yaml:2920-2925`) tells the caller to use the namespace's version operations
 (ListTableVersions, DescribeTableVersion) instead of Lance's own listing; the REST catalog's version doors then act as
 an external manifest store (`lance_docs/ns_catalog/catalog/rest/index.md:9-11`), and a reader that does not ask it may
-see a version up to one commit behind (`lance_docs/lance/format/table/transaction.md:960-968`). rask answers
+see a version up to one commit behind (`lance_docs/lance/format/table/transaction.md:960-968`). Sjöbod answers
 `managed_versioning=true`. pylance follows it without a change here: `lance.dataset(namespace_client=…)` reads the flag
 from DescribeTable and keeps the namespace on the dataset (`.venv/lib/python3.13/site-packages/lance/__init__.py:281-334`),
 and measured on pylance 15.0.0, with a namespace answering `managed_versioning=true`, the open asks
 `ListTableVersions` once, `checkout_version` asks nothing, and `checkout_latest()` (and `latest_version`) asks
-`ListTableVersions` and finds a version committed behind the namespace's back. So `registry.latest_of` is the namespace's latest on rask, at one ListTableVersions a request, on the caller's token.
+`ListTableVersions` and finds a version committed behind the namespace's back. So `registry.latest_of` is the namespace's latest on Sjöbod, at one ListTableVersions a request, on the caller's token.
 
 **A table made again is told by identity, not by version.** In the namespace a table is named by its identifier
 (`lance_docs/ns_catalog/namespace/object-relationship.md:49-66`), and the directory catalog places it at `<name>.lance`
 (`lance_docs/ns_catalog/namespace/supported-catalogs/lance-dir.md:41-55`), deleting the directory on DropTable
 (`:246-261`). So a table made again under its name reuses its location, and can restart at version 1.
 DescribeTableResponse (`lance_docs/ns_catalog/spec.yaml:2845-2930`) answers `location` (`:2869-2872`), `table_uri`
-(`:2873-2877`), `storage_options` (`:2883-2892`) and `properties` (`:2908-2918`), and has no uuid. rask names one in
-the property `rask.uuid`.
+(`:2873-2877`), `storage_options` (`:2883-2892`) and `properties` (`:2908-2918`), and has no uuid. Sjöbod names one in
+the property `sjobod.uuid`.
 
-- For a rask source, each request that reuses an open asks DescribeTable with `vend_credentials=False` (no store credential is minted) and
+- For a Sjöbod source, each request that reuses an open asks DescribeTable with `vend_credentials=False` (no store credential is minted) and
   forgets the open when the uuid differs. A dropped table answers 404.
 - For any source, the commit time of the version is part of the key, and the open is forgotten when the location reads
   as absent.
@@ -1226,7 +1226,7 @@ would make a Rust read path worth its keep.
 
 A chunk is a run of one fragment's live rows, read as one column group. A fragment is Lance's own unit of a table's rows:
 a `uint32` id assigned incrementally from the dataset's maximum, one or more data files, and at most one deletion file of
-0-based row positions (rask's `lance_docs/lance/format/table/index.md:109-114`, `index.md:207-226`). Fragment ids are
+0-based row positions (Sjöbod's `lance_docs/lance/format/table/index.md:109-114`, `index.md:207-226`). Fragment ids are
 never reused (`transaction.md:759`). A data file is named from a fresh UUID and never written again (`layout.md:192-199`);
 each deletion file is new, named by fragment, read version and id, or held inline in the manifest (`layout.md:203-214`).
 An append adds fragments and changes none (`transaction.md:89-92`); a compaction writes its rows to new fragments under

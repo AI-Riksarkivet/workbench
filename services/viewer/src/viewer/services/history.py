@@ -8,7 +8,7 @@ store lists them in order (V2 paths, `LanceDataset.versions` of pylance 15.0.0):
 numbers alone in 9 ms, every manifest in 546 ms.
 
 WHO wrote a version only a lakehouse records. Its history door answers it a page at a time beside the same versions
-(``GET /management/v1/table/{id}/history``, `docs/rask/catalog-openapi.json`), asked as the caller the dataset is read
+(``GET /management/v1/table/{id}/history``, `docs/sjobod/catalog-openapi.json`), asked as the caller the dataset is read
 as; what it says of each version's operation is used in place of reading the transactions again. A lakehouse that will
 not or cannot say answers the versions with why nobody is named; any other source keeps no such record
 (:class:`Provenance`).
@@ -48,7 +48,7 @@ from workbench.lancekit.read_summary import opened, unmeasured
 from workbench.lancekit.registry import DatasetHandle
 from workbench.lancekit.unreadable import unreadable
 from workbench.source_names import check_segments
-from workbench.sources import RaskSource, SourceIdentity
+from workbench.sources import SjobodSource, SourceIdentity
 
 
 logger = logging.getLogger(__name__)
@@ -297,7 +297,7 @@ def _transacted(ds: lance.LanceDataset, version: int) -> _Record:
 
 
 class _Record(BaseModel):
-    """What the lakehouse's commit log says of one version (`docs/rask/catalog-openapi.json`, HistoryRow,
+    """What the lakehouse's commit log says of one version (`docs/sjobod/catalog-openapi.json`, HistoryRow,
     whose details of an operation hold a list as its length), or the version's own transaction."""
 
     version: int
@@ -328,7 +328,7 @@ def _said_by_lakehouse(handle: DatasetHandle, caller: LakehouseCaller, table: st
     (`workbench.sources.connect_source`). A log that is not answered names nobody and fails no list: the versions are
     the table's own, read already."""
     source = handle.source
-    if not isinstance(source, RaskSource) or source.uri is None:
+    if not isinstance(source, SjobodSource) or source.uri is None:
         return _Said(provenance=Provenance.NOT_KEPT)
     bearer = caller.service if source.identity is SourceIdentity.SERVICE else caller.token
     params = {"limit": str(limit), "delimiter": source.delimiter, **({"page_token": token} if token is not None else {})}

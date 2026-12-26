@@ -96,7 +96,7 @@ from workbench.lancekit.registry import PinnedHandle
 from workbench.media.deps import StateDep
 from workbench.media.read_route import ReadRoute
 from workbench.media.state import AppState, dataset_handle
-from workbench.sources import NamespaceSource, RaskSource, TablesSource
+from workbench.sources import NamespaceSource, SjobodSource, TablesSource
 
 
 router = APIRouter(prefix="/api/datasets", tags=["datasets"], route_class=ReadRoute)
@@ -445,7 +445,7 @@ class _Cell(BaseModel):
     column: str
     doc_key: str
     doc: str
-    source: RaskSource | NamespaceSource | TablesSource
+    source: SjobodSource | NamespaceSource | TablesSource
     #: The version of the documents table the read names (`workbench.lancekit.read_at`); none, its latest.
     version: str | None = None
 

@@ -8,7 +8,7 @@ under that ruling (who chose it beyond the commit is not recorded).
 ## Context
 
 The annotator kept its projects, tasks and roles in Dapr actors, and its chart refused to render without Dapr. The dev
-cluster runs no Dapr: rask removed it (rask's ADR 0207).
+cluster runs no Dapr: Sjöbod removed it (Sjöbod's ADR 0207).
 
 ## Decision
 

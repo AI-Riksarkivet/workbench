@@ -19,7 +19,7 @@ Studio and FiftyOne, read from source in this session's study); whether either g
 ## Decision
 
 - A writer with file access to a local source's storage (a `tables` or `namespace` source on a claim or a directory, a
-  `rask` directory stand-in) is trusted as the deployment's operator is. The workbench does not defend against a link
+  `sjobod` directory stand-in) is trusted as the deployment's operator is. The workbench does not defend against a link
   planted among a table's own files.
 - What a row names stays confined (#53): only under the source's declared locations, by a walk that follows no link
   below them; a table's registered storage bases are held to the same locations.

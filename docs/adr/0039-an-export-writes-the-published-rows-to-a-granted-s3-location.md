@@ -1,7 +1,7 @@
 # 0039. An export writes the published rows to an S3 location the workbench was granted (2026-12-03)
 
 **Status:** accepted. Source: #31 (WB-119), under the spec #16; the owner's decision that a Hugging Face–layout export
-holds Lance, not Parquet; the coordinator's word on rask's object-store client seam (rask #888, XC-232), 2026-12-03.
+holds Lance, not Parquet; the coordinator's word on Sjöbod's object-store client seam (Sjöbod #888, XC-232), 2026-12-03.
 
 ## Context
 
@@ -22,10 +22,10 @@ by its `Idempotency-Key`.
   `configs` names the split (`data/train.lance/**`) and whose usage is the load call measured against RustFS with
   `datasets` 5.2.0 (`docs/PUBLISHED-LABELS.md` § Exports).
 - **Credentials.** The annotator exchanges its projected ServiceAccount token for the store's audience
-  (`rask-object-store`) at the store's STS (AssumeRoleWithWebIdentity) for keys that end with the session (900 s by
+  (`sjobod-object-store`) at the store's STS (AssumeRoleWithWebIdentity) for keys that end with the session (900 s by
   default, exchanged again at half of it), narrowed by a session policy to the export's own keys. The platform's store
   provisions the bucket and a canned policy for the annotator's subject from `objectStore` in `deploy/lakehouse-client.yaml`
-  (field names as rask #888 proposes them). The chart's `exports` stays off until that seam is live.
+  (field names as Sjöbod #888 proposes them). The chart's `exports` stays off until that seam is live.
 - **Refusal.** The deployment declares where it was granted (`ANNOTATOR_EXPORT_GRANTS`, the chart's `exports.grants`): a
   target outside it is refused when named and when exported to, before anything is written. The store is the
   enforcement, and its own refusal (`AccessDenied` from a write, a refused exchange) reaches the person in the same

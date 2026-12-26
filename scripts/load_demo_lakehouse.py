@@ -1,4 +1,4 @@
-"""Load the demo datasets into a rask lakehouse through its catalog's doors, as the loader's own pod. DEVELOPMENT ONLY.
+"""Load the demo datasets into a Sjöbod lakehouse through its catalog's doors, as the loader's own pod. DEVELOPMENT ONLY.
 
     python -m scripts.load_demo_lakehouse --catalog <the catalog's REST door> --namespace <warehouse>$<namespace> \\
         --token-file <the pod's projected ServiceAccount token for the lakehouse's audience>
@@ -13,7 +13,7 @@ thumbnail of each page, added by steps of its own, which this loader does not wr
 column to a table (so a tile of the lakehouse's copy loads its page's own picture); and a
 synthetic knowledge graph in place of the definition's ten entities, which this loader does not write either, since it
 leaves and names any table that is not as its definition writes it, and the lakehouse's graph tables were loaded with the
-ten. Each write goes through one of the doors `docs/rask/WRITE-GOVERNANCE.md` names for a client: a namespace through
+ten. Each write goes through one of the doors `docs/sjobod/WRITE-GOVERNANCE.md` names for a client: a namespace through
 `CreateNamespace`, a table through `CreateTable` (its rows as one Arrow IPC body, which the catalog writes and commits
 in that one request, at file format 2.2 with stable row ids), and an index, or the rows of a definition's new version,
 through stock pylance on the table opened through the namespace (written on this compute and committed through
@@ -22,14 +22,14 @@ that page names, rather than pylance's ``write_dataset`` (``DeclareTable``, the 
 one request carries the table's rows and its mark, and leaves the catalog to write and commit them.
 
 It stamps no descriptor: a person who may write a dataset's tables describes it in the app. No table carries a
-``lineage.*`` or ``rask.*`` key, which the catalog refuses from a writer. Each table carries one key of its own in its
+``lineage.*`` or ``sjobod.*`` key, which the catalog refuses from a writer. Each table carries one key of its own in its
 schema metadata, :data:`LOADED_BY`, naming which demo table it is, so the loader can tell its own tables from anyone
 else's; it rides the IPC body's schema, so a table holds it from its first version.
 
 **It converges, and writes only what is missing or out of date.** A table's state is read from `DescribeTable` with
 ``check_declared`` (:func:`table_state`): absent, declared and holding no version, or holding versions. An absent table
 is created. A declared table holding no version is filled: `CreateTable` writes its first version into the declaration,
-as rask's create door does for every declared table (its own create declares and then writes, so a catalog stopped
+as Sjöbod's create door does for every declared table (its own create declares and then writes, so a catalog stopped
 between the two leaves one, as does a stock writer stopped between its declare and its commit). Filling it overwrites
 nothing, since it holds no data, and every demo table lives in the namespace the loader itself creates. A table of the
 loader's whose mark names another version of its definition has its rows brought to this one's in place, each by its key
@@ -230,7 +230,7 @@ def table_state(client: LanceNamespace, table_id: list[str]) -> TableState:
     """The state of the table at ``table_id``: absent, declared and holding no version, or holding versions.
 
     Asked of `DescribeTable` with ``check_declared``, which the spec answers with ``is_only_declared``
-    (`lance_docs/ns_catalog/spec.yaml` DescribeTableRequest; rask's describe judges it from the store, and lance's `dir`
+    (`lance_docs/ns_catalog/spec.yaml` DescribeTableRequest; Sjöbod's describe judges it from the store, and lance's `dir`
     catalog answers it too, measured 2026-11-30 on pylance 13.0.0). Only a 404 is absent: any other refusal (a 403)
     raises, and the table is reported as failed."""
     try:

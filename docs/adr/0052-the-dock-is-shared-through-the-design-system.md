@@ -6,7 +6,7 @@ workbench using the shared dock.
 
 ## Context
 
-The workbench and rask's console each kept a copy of one dock over horizon-layout. The copies had drifted: each had
+The workbench and Sjöbod's console each kept a copy of one dock over horizon-layout. The copies had drifted: each had
 fixed faults the other still had, in how a popped-out panel comes back, how its window is styled and how a link in it is
 followed.
 

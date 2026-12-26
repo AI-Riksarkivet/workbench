@@ -129,7 +129,7 @@ def viewer(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[TestClien
         {
             "WORKBENCH_SOURCES": [
                 {"kind": "namespace", "name": "seeded", "impl": "dir", "properties": {"root": str(root / "archive")}},
-                {"kind": "rask", "name": "lake", "dir": lakehouse["root"], "identity": "none"},
+                {"kind": "sjobod", "name": "lake", "dir": lakehouse["root"], "identity": "none"},
             ],
         }
     )

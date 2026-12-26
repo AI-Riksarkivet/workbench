@@ -92,7 +92,7 @@ forwardedAllowIps: 127.0.0.1
 
 # The sources the workbench reads, declared here and rendered into the file every service reads
 # (`<release>-sources`, `workbench.sources`); several in one release, each a dataset id's prefix (`<name>~<namespace>`):
-# - `kind: rask`: a rask lakehouse by its catalog's REST door (`uri`, `http://<rask>-catalog.<namespace>:2333`), read as
+# - `kind: sjobod`: a Sjöbod lakehouse by its catalog's REST door (`uri`, `http://<sjobod>-catalog.<namespace>:2333`), read as
 #   the person (`identity: person`, under `auth.lakehouse`: the lakehouse decides every read) or as the workbench's own
 #   client (`service`: the workbench decides, by `readers`). At most one; its datasets are always annotated, it alone
 #   is published to, and only it is sent a token.
@@ -147,7 +147,7 @@ demo:
   resources:
     requests: { cpu: 100m, memory: 640Mi }
     limits: { cpu: "1", memory: 1Gi }
-  # DEVELOPMENT ONLY: the same demo datasets loaded into the release's rask lakehouse (the `rask` source), through its
+  # DEVELOPMENT ONLY: the same demo datasets loaded into the release's Sjöbod lakehouse (the `sjobod` source), through its
   # catalog's doors, by a Job (`templates/demo-lakehouse.yaml`, `scripts/load_demo_lakehouse.py`) that runs as its own
   # pod: each dataset a namespace under `namespace`, unstamped (a person describes it in the app). Every run writes only
   # what the lakehouse lacks, or holds from an earlier version of its definition, and a change to the Job's pod template
@@ -315,17 +315,17 @@ auth:
     # adds; Dex: the app's public client id (`app.oidc.clientId`), the one audience no other client's token names.
     audience: workbench
     # The idp id the provider's people are principals of (`<idp-id>~<subject>`), the lakehouse's for the same issuer
-    # (rask's `auth.oidc.idpId`), so a grant in either names the same person. Required.
+    # (Sjöbod's `auth.oidc.idpId`), so a grant in either names the same person. Required.
     idpId: ""
-    # The claims a person's subject is read from, the first carried winning; empty is `sub` (rask's `subjectClaims`).
+    # The claims a person's subject is read from, the first carried winning; empty is `sub` (Sjöbod's `subjectClaims`).
     subjectClaims: []
-    # The idp id each Dex connector's people are principals of (rask's `auth.oidc.connectors`; the dev Dex's `local` is
+    # The idp id each Dex connector's people are principals of (Sjöbod's `auth.oidc.connectors`; the dev Dex's `local` is
     # `dex`). Under it the app asks for `federated:id`, and `subjectClaims` is never read.
     connectors: {}
-    # How the issuer marks a token its client was issued for itself, which names no person (rask's `clientMarker`).
+    # How the issuer marks a token its client was issued for itself, which names no person (Sjöbod's `clientMarker`).
     clientMarker: {}
     # Further issuers people sign in at, each `{issuer, idp_id, discovery_url, subject_claims, connectors,
-    # client_marker, allow_insecure, lakehouse}` (rask's `auth.oidc.providers`, plus the two the workbench needs):
+    # client_marker, allow_insecure, lakehouse}` (Sjöbod's `auth.oidc.providers`, plus the two the workbench needs):
     # `allow_insecure` admits an http issuer, for a development provider only; `lakehouse` is how its people's reads
     # reach the lakehouse, `{delegation: exchange, client_id, client_secret_file}` (a token is only ever exchanged at the
     # issuer that signed it, by the client named for it there) or `{delegation: forward}`; without it, its people's
@@ -352,7 +352,7 @@ auth:
         key: client-secret
   # The lakehouse, as the services reach it.
   lakehouse:
-    # The lakehouse's audience for a person's token (rask's `auth.oidc.audience`): the audience of every exchange, and
+    # The lakehouse's audience for a person's token (Sjöbod's `auth.oidc.audience`): the audience of every exchange, and
     # the one a passed-on token must name. Required.
     audience: ""
     # How a person's read reaches the lakehouse: `exchange` (RFC 8693 at the provider, which must exchange its own
@@ -363,10 +363,10 @@ auth:
     # links, the annotator's publish, a lakehouse source read as the workbench, the demo loader): each pod's projected
     # ServiceAccount token for this audience, issued and rotated by the kubelet, valid `expirationSeconds`, read at every
     # call. The lakehouse verifies it against the cluster's issuer and names the pod
-    # `kubernetes~system:serviceaccount:<namespace>:<release>-<component>`, the principal its grants name (rask's
-    # `RASK_SA_AUDIENCE` is `rask-catalog`, and it admits a token minted for at most `RASK_SA_MAX_TOKEN_SECONDS`, 3600).
+    # `kubernetes~system:serviceaccount:<namespace>:<release>-<component>`, the principal its grants name (Sjöbod's
+    # `SJOBOD_SA_AUDIENCE` is `sjobod-catalog`, and it admits a token minted for at most `SJOBOD_SA_MAX_TOKEN_SECONDS`, 3600).
     identity:
-      audience: rask-catalog
+      audience: sjobod-catalog
       expirationSeconds: 600
   # The workbench's own OpenFGA store, on the platform's OpenFGA, by reference.
   fga:
@@ -444,7 +444,7 @@ exports:
     # Where the store's STS answers, when another than `url` (AWS's regional STS).
     stsUrl: ""
     region: us-east-1
-    audience: rask-object-store
+    audience: sjobod-object-store
     expirationSeconds: 3600
     # The role an exchange names, where the store asks for one (AWS); RustFS maps the token's subject instead.
     roleArn: ""

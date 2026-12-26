@@ -21,7 +21,7 @@ from workbench.governed.proof_records import ProofRecords
 from workbench.governed.secret_store import PoolLogin, SecretStoreSettings
 from workbench.governed.settings import GovernedAuthSettings, LakehouseTokenSettings
 from workbench.media.memory import BASELINE_BYTES, DEFAULT_LIMIT_BYTES, HELD_DATASETS_BYTES, MemoryBudget
-from workbench.sources import RaskSource, Source, SourceIdentity, Sources, workbench_decides
+from workbench.sources import SjobodSource, Source, SourceIdentity, Sources, workbench_decides
 
 
 _LOOPBACK: Final = frozenset({"127.0.0.1", "::1", "localhost"})
@@ -215,7 +215,7 @@ class GovernedMediaSettings(GovernedAuthSettings, LakehouseTokenSettings, MediaS
     A source no catalog decides for per person (`workbench.sources.workbench_decides`) is read only by its declared
     readers, which only the workbench's own OpenFGA can answer; with authorization off every check allows. So a service
     that signs people in and declares such a source refuses to start without that store, rather than serve the source
-    to every signed-in person. A ``rask`` directory catalog read as nobody (``identity: none``) is decided by no one at all,
+    to every signed-in person. A ``sjobod`` directory catalog read as nobody (``identity: none``) is decided by no one at all,
     so with sign-in on it is refused outright. Sign-in off (`WORKBENCH_INSECURE_ALLOW_UNAUTHENTICATED`, the local stack)
     serves everyone as `anon` and needs no store.
     """
@@ -224,7 +224,7 @@ class GovernedMediaSettings(GovernedAuthSettings, LakehouseTokenSettings, MediaS
     def _every_source_is_decided_for_a_signed_in_person(self) -> Self:
         if not self.oidc_enabled:
             return self
-        stand_ins = sorted(source.name for source in self.sources.items if isinstance(source, RaskSource) and source.identity is SourceIdentity.NONE)
+        stand_ins = sorted(source.name for source in self.sources.items if isinstance(source, SjobodSource) and source.identity is SourceIdentity.NONE)
         if stand_ins:
             raise ValueError(
                 f"the sources {stand_ins} are directory catalogs standing in for a lakehouse, which authenticate nobody and are "

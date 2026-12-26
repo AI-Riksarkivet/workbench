@@ -146,7 +146,7 @@ class _Uuids(RefusingCatalog):
         request = as_request(DescribeTableRequest, request)
         described = super().describe_table(request)
         table = (request.id or [""])[-1]
-        return described.model_copy(update={"properties": {**(described.properties or {}), "rask.uuid": self.uuids.get(table, f"{table}-1")}})
+        return described.model_copy(update={"properties": {**(described.properties or {}), "sjobod.uuid": self.uuids.get(table, f"{table}-1")}})
 
 
 class _People:
@@ -206,7 +206,7 @@ def _sources(root: Path) -> list[dict[str, object]]:
             "annotatable": True,
             "readers": {"orgs": ["acme"]},
         },
-        {"kind": "rask", "name": "lake", "dir": str(root / "lake"), "identity": "none"},
+        {"kind": "sjobod", "name": "lake", "dir": str(root / "lake"), "identity": "none"},
     ]
 
 

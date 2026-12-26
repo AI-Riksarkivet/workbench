@@ -33,7 +33,7 @@ class PersonDescriptor(BaseModel):
     source: str
     answers: Answers
     declared: Declared
-    #: Each table the descriptor names, with the identity its source gave it (a lakehouse's ``rask.uuid``), or ``None``
+    #: Each table the descriptor names, with the identity its source gave it (a lakehouse's ``sjobod.uuid``), or ``None``
     #: for a source that gives none.
     tables: dict[str, str | None]
     #: The digest of the pipeline's stamp it overrode when it was set (`workbench.lancekit.descriptor.stamp_digest`), or

@@ -33,7 +33,7 @@ def _descriptor(searches: list[dict[str, Any]]) -> DatasetDescriptor:
         {
             "id": "lake~corpus",
             "source": "lake",
-            "kind": "rask",
+            "kind": "sjobod",
             "tables": {
                 name: {
                     "name": name,

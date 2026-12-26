@@ -51,7 +51,7 @@ from workbench.lancekit.predicate import and_
 from workbench.lancekit.read_at import VersionAt, checkout
 from workbench.lancekit.read_summary import cut, scan, scan_batches
 from workbench.media.memory import release_memory
-from workbench.sources import NamespaceSource, RaskSource, TablesSource
+from workbench.sources import NamespaceSource, SjobodSource, TablesSource
 
 
 MiB: Final = 1024 * 1024
@@ -803,7 +803,7 @@ def _ranked(cells: _Cells, page: RowsPage, ranked: pa.Table, score: str, query: 
     return cells.answer(found.append_column(window.schema.field(score), scores), page)
 
 
-def read_row(ds: lance.LanceDataset, info: TableInfo, qualified: str, rowid: int, source: RaskSource | NamespaceSource | TablesSource) -> pa.Table:
+def read_row(ds: lance.LanceDataset, info: TableInfo, qualified: str, rowid: int, source: SjobodSource | NamespaceSource | TablesSource) -> pa.Table:
     """One row as the Arrow Lance reads it: every column through :func:`_projection` with text to :data:`DETAIL_CHARS`,
     and in the metadata, beside its ``page``, the ``media`` type of each blob cell whose first bytes name one, read
     through Lance's blob API as a size and a range of its first bytes, never whole, and the size answered for it, which

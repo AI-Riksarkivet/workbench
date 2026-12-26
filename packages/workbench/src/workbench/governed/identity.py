@@ -2,7 +2,7 @@
 
 Any OIDC provider, and several: the deployment names every issuer a person signs in at (`OidcSettings`'s
 `oidc_person_providers`: `WORKBENCH_OIDC_ISSUER`, then `WORKBENCH_OIDC_PROVIDERS`), each with an idp id of its own, and a
-token is named by the issuer its verified `iss` is. A person is named exactly as the lakehouse names them (rask's ADR
+token is named by the issuer its verified `iss` is. A person is named exactly as the lakehouse names them (Sjöbod's ADR
 0208, `lakehouse.governed.idp_identity`), so a grant in the workbench's store and a grant in the lakehouse name the same
 principal `<idp id>~<subject>`:
 

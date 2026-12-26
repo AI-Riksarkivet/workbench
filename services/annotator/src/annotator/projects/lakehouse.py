@@ -4,7 +4,7 @@ Posts through the catalog's REST API over the stock Lance Namespace SDK (`workbe
 never writes Lance directly** (§7.1): the catalog is what places the new table in its namespace's authorization graph
 and records every commit's run on lineage.
 
-Every write carries an ``Idempotency-Key`` (`docs/rask/catalog-openapi.json`, the keyed doors: the namespace's create,
+Every write carries an ``Idempotency-Key`` (`docs/sjobod/catalog-openapi.json`, the keyed doors: the namespace's create,
 the table's create and its insert). A resend of the same bytes under the key is answered with the first request's
 answer and commits nothing; another body under it is refused (code 13). So a write whose answer did not say whether it
 applied (a 503, code 18, none in time) is sent again exactly as it was, at most :data:`WRITE_ATTEMPTS` times in all: the
@@ -80,24 +80,24 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: The catalog Context headers that name a write's run and its inputs (`docs/rask/WRITE-GOVERNANCE.md`,
-#: `docs/rask/COMMIT-EVENTS.md`): the run is the commit's OpenLineage parent, a UUID run id with its job's namespace and
+#: The catalog Context headers that name a write's run and its inputs (`docs/sjobod/WRITE-GOVERNANCE.md`,
+#: `docs/sjobod/COMMIT-EVENTS.md`): the run is the commit's OpenLineage parent, a UUID run id with its job's namespace and
 #: name, all three or none.
-RUN_ID_HEADER = "x-rask-run-id"
-JOB_NAMESPACE_HEADER = "x-rask-job-namespace"
-JOB_HEADER = "x-rask-job"
-INPUTS_HEADER = "x-rask-inputs"
+RUN_ID_HEADER = "x-sjobod-run-id"
+JOB_NAMESPACE_HEADER = "x-sjobod-job-namespace"
+JOB_HEADER = "x-sjobod-job"
+INPUTS_HEADER = "x-sjobod-inputs"
 #: The header a keyed write door reads its key from.
 IDEMPOTENCY_KEY_HEADER = "Idempotency-Key"
 #: The namespace property under which the catalog requires every data write beneath to name its run and inputs.
-REQUIRES_RUN_PROPERTY = "rask.requires_run"
+REQUIRES_RUN_PROPERTY = "sjobod.requires_run"
 #: The job a publish is a run of.
 PUBLISH_JOB = ("annotator", "annotate.publish")
 #: The whole of one call to a table's management door (its provenance, what the workbench may do on an input), from
 #: its connect to its answer's last byte (`workbench.deadline.request_within`): a catalog trickling its answer is cut
 #: here like one that does not answer.
 MANAGEMENT_DEADLINE_S: Final = CALL_TIMEOUT_S
-#: What the lakehouse names the permission to read a table's rows (`docs/rask/catalog-openapi.json`, MyPermissionsResponse).
+#: What the lakehouse names the permission to read a table's rows (`docs/sjobod/catalog-openapi.json`, MyPermissionsResponse).
 CAN_READ_DATA: Final = "can_read_data"
 
 #: Attempts at one write before it fails the saga run. A dropped connection or an unanswered call is sent again here
@@ -111,8 +111,8 @@ WRITE_BACKOFF_S = 1.0
 #: Extends the run's publish lease, raising `LostLease` once the run holds none.
 type Renew = Callable[[], Awaitable[None]]
 #: The waits before each resend of a write the catalog answered 409 code 14, an earlier request under its key not
-#: finished. pylance's error carries no response headers, so no `Retry-After` can be read (and rask's problem mapping sets
-#: one on a 503 only: `lakehouse/problems/ns_errors.py` at `a4b14703c`); these together outlast the 300 s lease rask
+#: finished. pylance's error carries no response headers, so no `Retry-After` can be read (and Sjöbod's problem mapping sets
+#: one on a 503 only: `lakehouse/problems/ns_errors.py` at `a4b14703c`); these together outlast the 300 s lease Sjöbod
 #: holds an unanswered claim for (`catalog/services/idempotency_records.py` `LEASE`), after which a resend takes the key
 #: over and is answered from the commit the first attempt stamped, or runs.
 IN_FLIGHT_WAITS_S: tuple[float, ...] = (5.0, 10.0, 20.0, 40.0, 80.0, 160.0)
@@ -211,7 +211,7 @@ class CatalogPublisher:
 
     async def requires_run(self, namespace: str) -> bool:
         """Whether any namespace on ``namespace``'s path, the warehouse first, declares the run rule, read as the catalog
-        reads it (`docs/rask/WRITE-GOVERNANCE.md`): ``rask.requires_run = "true"`` among its properties. A namespace that
+        reads it (`docs/sjobod/WRITE-GOVERNANCE.md`): ``sjobod.requires_run = "true"`` among its properties. A namespace that
         does not exist declares nothing.
 
         Raises:
@@ -223,7 +223,7 @@ class CatalogPublisher:
 
     async def unreadable(self, tables: list[str]) -> list[str]:
         """Of ``tables``, those the workbench's identity may not read, asked at the lakehouse's own door as that identity:
-        ``POST /management/v1/table/{id}/access/my-permissions`` (`docs/rask/catalog-openapi.json`). A table it will not
+        ``POST /management/v1/table/{id}/access/my-permissions`` (`docs/sjobod/catalog-openapi.json`). A table it will not
         even describe to the workbench (401, 403, 404) is one it may not read.
 
         Raises:
@@ -241,7 +241,7 @@ class CatalogPublisher:
         return refused
 
     async def provenance(self, table_id: str, version: int) -> VersionProvenance | None:
-        """``GET /management/v1/table/{id}/provenance?version=`` as the workbench (`docs/rask/catalog-openapi.json`,
+        """``GET /management/v1/table/{id}/provenance?version=`` as the workbench (`docs/sjobod/catalog-openapi.json`,
         VersionProvenance): None where the lakehouse recorded no commit of that version (404)."""
         return await asyncio.to_thread(self._provenance, table_id, version)
 
@@ -542,7 +542,7 @@ class PublishRunner:
                 project_id,
                 event="publish_failed",
                 actor=subject,
-                error="no rask lakehouse source is read over its REST door, so a publish has no catalog to post to",
+                error="no Sjöbod lakehouse source is read over its REST door, so a publish has no catalog to post to",
                 fence=PublishFence(publish_id=project.pending_publish_id, owner=owner),
             )
             return None

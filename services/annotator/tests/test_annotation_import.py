@@ -1,6 +1,6 @@
 """Annotation import — ONE canonical format, landing in the DRAFT, refused against the ontology.
 
-There was no way to get labels made elsewhere into rask. Work started in another tool had to be
+There was no way to get labels made elsewhere into Sjöbod. Work started in another tool had to be
 redone by hand, which for a corpus of any size means it is not brought in at all.
 
 The design decision worth restating, because the obvious alternative is worse: the endpoint accepts

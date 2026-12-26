@@ -260,7 +260,7 @@ def test_a_token_is_exchanged_only_at_the_issuer_that_signed_it(
     entry: dict[str, object] = {"issuer": further.issuer, "idp_id": "further", "allow_insecure": True}
     if lakehouse is not None:
         entry["lakehouse"] = lakehouse | {"client_secret_file": str(secret)}
-    source: dict[str, object] = {"kind": "rask", "name": "lake", "uri": catalog.url, "identity": identity}
+    source: dict[str, object] = {"kind": "sjobod", "name": "lake", "uri": catalog.url, "identity": identity}
     store: dict[str, object] = {}
     if identity == "service":
         openfga_store: OpenFgaStore = request.getfixturevalue("openfga_store")
@@ -332,7 +332,7 @@ def test_a_source_no_catalog_decides_for_is_read_by_its_declared_readers_alone(
     source = (
         {"kind": "namespace", "name": "src", "impl": "dir", "properties": {"root": str(tmp_path / "catalog")}, "readers": readers}
         if kind == "namespace"
-        else {"kind": "rask", "name": "src", "uri": catalog.url, "identity": "service", "readers": readers}
+        else {"kind": "sjobod", "name": "src", "uri": catalog.url, "identity": "service", "readers": readers}
     )
     own = cluster.project(tmp_path / "identity" / "token", "workbench-viewer", audience=LAKEHOUSE_SA_AUDIENCE)
     settings = _settings(

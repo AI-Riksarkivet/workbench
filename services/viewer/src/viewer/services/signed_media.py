@@ -47,7 +47,7 @@ from workbench.lancekit.catalog import translate_catalog_errors
 from workbench.lancekit.introspect import TableAt
 from workbench.lancekit.read_at import VersionAt
 from workbench.lancekit.registry import DatasetRegistry, open_at, reusable_until
-from workbench.sources import NamespaceSource, RaskSource, TablesSource
+from workbench.sources import NamespaceSource, SjobodSource, TablesSource
 
 
 log = logging.getLogger(__name__)
@@ -291,7 +291,7 @@ class ServiceReads:
         self._cells: OrderedDict[tuple[_Table, str, int], _Kept] = OrderedDict()
         self._registry = registry
 
-    def dataset(self, source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller, table: list[str], version: str) -> lance.LanceDataset:
+    def dataset(self, source: SjobodSource | NamespaceSource | TablesSource, caller: LakehouseCaller, table: list[str], version: str) -> lance.LanceDataset:
         """``source``'s ``table`` at ``version``, opened as ``caller`` (the viewer's own identity) on the storage options
         the catalog vends it (`workbench.lancekit.registry.open_at`)."""
         key = (source.name, tuple(table), version)
@@ -325,7 +325,7 @@ class ServiceReads:
             self._cells.move_to_end(key)
             return self._cells[key]
 
-    def open_cell(self, ds: lance.LanceDataset, signed: SignedBlob, source: RaskSource | NamespaceSource | TablesSource) -> OpenedBlob | None:
+    def open_cell(self, ds: lance.LanceDataset, signed: SignedBlob, source: SjobodSource | NamespaceSource | TablesSource) -> OpenedBlob | None:
         """The cell ``signed`` names (`workbench.lancekit.blob_reads.open_cell`), kept for the next range while ``ds`` is
         the open held of its table."""
         opened = open_cell(ds, signed.column, signed.row, source)

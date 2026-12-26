@@ -1,7 +1,7 @@
 """A dataset's schema: each table's version, rows, fields, key and indexes, and how the tables connect, from metadata alone.
 
 Driven through the real viewer app over HTTP on real pylance (`GET /api/datasets/{id}/schema`): a lakehouse stand-in (a
-directory catalog laid out as rask's) holding a described dataset, its chunks written in three appends with rows deleted
+directory catalog laid out as Sjöbod's) holding a described dataset, its chunks written in three appends with rows deleted
 and an index made before the last append, beside a table no role names and one listed with no version to read; an
 undescribed dataset of documents and pages; and a bare ``.lance`` table. The schema is read from each table's manifest:
 a copy of the catalog with every data, deletion and index file removed answers it the same.
@@ -123,7 +123,7 @@ def _settings(root: Path) -> ViewerSettings:
     return ViewerSettings.model_validate(
         {
             "WORKBENCH_SOURCES": [
-                {"kind": "rask", "name": LAKE, "dir": str(root / "lake"), "identity": "none"},
+                {"kind": "sjobod", "name": LAKE, "dir": str(root / "lake"), "identity": "none"},
                 {"kind": "tables", "name": "scans", "uri": str(root / "loose" / "scans.lance")},
             ]
         }
@@ -355,7 +355,7 @@ def test_a_table_past_the_fields_answered_keeps_its_key_role_and_indexed_columns
 def test_on_a_lakehouse_the_schema_asks_the_catalog_nothing_past_the_datasets_open(tmp_path: Path) -> None:
     """Read after the page's facts, at the versions they name or at those the caller's open holds, the schema makes no
     catalog call: every fact it answers was read when the dataset opened. Every call is held to the doors
-    `docs/rask/used-doors.json` declares (the stand-in's ledger)."""
+    `docs/sjobod/used-doors.json` declares (the stand-in's ledger)."""
     Catalog(tmp_path)
     with (
         stand_in_lakehouse(tmp_path / "lake") as lakehouse,

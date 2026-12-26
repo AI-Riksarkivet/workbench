@@ -4,20 +4,20 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-**The workbench: explore, search and annotate the datasets in a rask lakehouse, and read any Lance data beside it**, as
+**The workbench: explore, search and annotate the datasets in a Sjöbod lakehouse, and read any Lance data beside it**, as
 one product (FiftyOne-like). Its parts:
 
 - **explorer**: the viewer, search, and a dataset's views in the app;
 - **annotator**: the annotator and its UI, with assist asking the deployment's model endpoint;
 
-**It reads the sources a deployment declares, and is a client of rask, never part of it** (owner, 2026-11-16: "as a client
-for rask, or without rask with lance-namespace or a Lance table directly"). The sources are one declaration in git
+**It reads the sources a deployment declares, and is a client of Sjöbod, never part of it** (owner, 2026-11-16: "as a client
+for Sjöbod, or without Sjöbod with lance-namespace or a Lance table directly"). The sources are one declaration in git
 (`workbench.sources`; the chart's `sources`, the local stack's `scripts/local-sources.json`), each a name and a kind:
-`rask` (a lakehouse by its catalog's REST door, at most one), `namespace` (any lance-namespace implementation and its
+`sjobod` (a lakehouse by its catalog's REST door, at most one), `namespace` (any lance-namespace implementation and its
 properties, through `lance_namespace.connect`) or `tables` (a bare `.lance` table or a directory of them, read as a V1
 directory catalog with the manifest off). A dataset is a namespace of a source that holds tables, at any depth, and its
-id is `<source>~<namespace>` (`lake~acme$corpus`, `scans~`). **Everything rask-only sits behind the `rask` kind** and
-nothing else: the person's lakehouse token (never sent to another source), the `x-lance-originator` and `x-rask-*`
+id is `<source>~<namespace>` (`lake~acme$corpus`, `scans~`). **Everything Sjöbod-only sits behind the `sjobod` kind** and
+nothing else: the person's lakehouse token (never sent to another source), the `x-lance-originator` and `x-sjobod-*`
 headers, the warehouse-first id rule, and publish. Every other source is read-only and read with no
 token, through `workbench.lancekit.confined.ConfinedNamespace` (only the names it lists, only under its declared
 locations, on its declared storage options). **What is labelled** (owner, 2026-11-17: "Only if marked"): a lakehouse's
@@ -28,7 +28,7 @@ version at send like a lakehouse's, and a publish names only the lakehouse's tab
 version (`item_table`, `item_table_version`). **Work in progress is the annotator's own** (owner, 2026-11-17: "Postgres
 until publish"): the labels people make live only in its Postgres, in each task's draft, until the project is published;
 the lakehouse is written once, at publish, through the catalog's doors. So labeling needs no lakehouse at all (a
-deployment with no `rask` source labels any source marked annotatable, and its publish says plainly there is nowhere to
+deployment with no `sjobod` source labels any source marked annotatable, and its publish says plainly there is nowhere to
 publish to), and the workbench holds no write grant in a lakehouse while people label. **Who reads what:** a lakehouse read as the person decides every read itself; every other
 source, and a lakehouse read as the workbench (`identity: service`), is decided by the workbench's own OpenFGA, `reader`
 on `source:<name>` from the source's `readers` in git (`workbench.media.source_gate`; none means nobody), which the
@@ -37,7 +37,7 @@ checks it as it resolves its source (`workbench.sources.require_admitted`). What
 themselves, on their own token and key, under a random id of the open's own (`workbench.lancekit.catalog.OpeningNamespace`), and
 a request asks once, of all its tables together, whether each is still the same table and theirs to read
 (`workbench.lancekit.one_read`). A service that signs people in refuses to
-start beside such a source without that store, and beside a `rask` directory stand-in read as nobody
+start beside such a source without that store, and beside a `sjobod` directory stand-in read as nobody
 (`workbench.media.config.GovernedMediaSettings`), so only sign-in off lets every check allow. **The datasets list**
 (`GET /api/datasets`, `workbench.lancekit.registry.DatasetRegistry.survey`) walks every source at once on the caller's own
 read and answers within 5 s (`DISCOVERY_DEADLINE_S`, inside the app's 8 s read timeout) with every source that answered,
@@ -154,22 +154,22 @@ every caller has left, and writes nothing. A node picked in the graph or the tre
 count counted, from `graph/rows` or `tree/rows` by the node's key (a tree node: the rows at or below it; its
 "(itself)" leaf: the rows at it alone). Set-ups apply only to a table with no descriptor: a stamped dataset's Atlas,
 Graph and Tree are its descriptor's, and a link carrying a set-up to one says it was not used. It reaches a
-lakehouse only through what rask publishes, the way any outside tool would:
+lakehouse only through what Sjöbod publishes, the way any outside tool would:
 
 - data through stock `lance_namespace` and pylance, on the credentials the catalog vends;
-- every other call through the catalog's and lineage's doors (`docs/rask/*-openapi.json`);
-- the lakehouse's events as `docs/rask/COMMIT-EVENTS.md` describes them.
+- every other call through the catalog's and lineage's doors (`docs/sjobod/*-openapi.json`);
+- the lakehouse's events as `docs/sjobod/COMMIT-EVENTS.md` describes them.
 
-**Its authentication and authorization are its own and have nothing to do with rask's.**
-- **Sign-in** is any OIDC provider the cluster runs (owner, 2026-11-16: Dex included). Neither rask nor the workbench
+**Its authentication and authorization are its own and have nothing to do with Sjöbod's.**
+- **Sign-in** is any OIDC provider the cluster runs (owner, 2026-11-16: Dex included). Neither Sjöbod nor the workbench
   hosts identity. The workbench has its own public PKCE client and its own audience there. Token exchange and DPoP are
   used only where the provider offers them: the app binds its tokens to the tab with DPoP (RFC 9449) when the
   provider's discovery advertises `dpop_signing_alg_values_supported` (`frontend/app/src/lib/auth.svelte.ts`), and
   every service verifies the token, and its proof unless the deployment says the provider binds none
   (`WORKBENCH_DPOP_REQUIRED=false`; a token naming a key is never accepted without its proof), on every request
-  (`workbench.governed.deps`, `workbench.governed.dpop`). A person is named exactly as rask names them, from issuer
+  (`workbench.governed.deps`, `workbench.governed.dpop`). A person is named exactly as Sjöbod names them, from issuer
   and subject (`<idp id>~<subject>`, Dex's connector map, several issuers, a client's token naming nobody:
-  `workbench.governed.identity`), so a grant in the workbench's store and one in rask name the same person. How long a
+  `workbench.governed.identity`), so a grant in the workbench's store and one in Sjöbod name the same person. How long a
   signing key is trusted is one rule in every service (`workbench.governed.oidc.OIDCVerifier`): one background
   refresher per process (started by the app's startup, stopped at shutdown, restarted by a request if it ever ended)
   reads each issuer's key set every 60 s and discovery every cache TTL, gives each attempt 5 s in all (each read is
@@ -226,11 +226,11 @@ lakehouse only through what rask publishes, the way any outside tool would:
   discarded at its callback, whatever happened in between. None of these values is a credential.
 - **Authorization** is the workbench's own OpenFGA model and store (`workbench/governed/auth/model.fga`): an org's
   admins and members, a project's five roles (owner > manager > reviewer > annotator > viewer), and the tasks and corpora
-  that inherit from a project. It never asks rask's decision door or rask's OpenFGA store, and rask knows
+  that inherit from a project. It never asks Sjöbod's decision door or Sjöbod's OpenFGA store, and Sjöbod knows
   nothing of the workbench's users or roles. The model and the declared organisations are written by the model writer
   (`python -m workbench.governed.auth.write_model`), a Job the deployment runs; a service finds the store by its name
   and the model its own image carries, and never writes either.
-- **Data** in a rask lakehouse is rask's to govern. A read is made as the person: where the provider exchanges its own
+- **Data** in a Sjöbod lakehouse is Sjöbod's to govern. A read is made as the person: where the provider exchanges its own
   tokens (RFC 8693, Keycloak), on a token the service exchanges for them (`workbench.governed.token_exchange`,
   `WORKBENCH_LAKEHOUSE_DELEGATION=exchange`); where it does not (Dex), the app's sign-in asks for the lakehouse's
   audience too, and the service passes the person's own token on unchanged, only when it names that audience and no key
@@ -245,19 +245,19 @@ lakehouse only through what rask publishes, the way any outside tool would:
   in batches planned once and each sent under its own `Idempotency-Key`, resumed from the annotator's Postgres after a
   cut (a publish that cannot be resumed is abandoned, `abandon_publish`, its partial table named on the project), and names the person in the commit; the lakehouse's provenance of
   each version it wrote is read back and kept on the project, and the columns are `docs/PUBLISHED-LABELS.md`. A corpus
-  binding grants reading, never writing. rask decides whether that caller may, and its refusal is final.
+  binding grants reading, never writing. Sjöbod decides whether that caller may, and its refusal is final.
 
 The settings, one `WORKBENCH_*` name each (`workbench.governed.settings`); every credential is a mounted file:
 
 | Setting | What it names |
 | --- | --- |
 | `WORKBENCH_OIDC_ENABLED`, `_ISSUER`, `_AUDIENCE`, `_IDP_ID`, `_DISCOVERY_URL` | sign-in, on by default; the provider, the workbench's own audience, and the idp id its people are principals of (`<idp-id>~<subject>`) |
-| `WORKBENCH_OIDC_SUBJECT_CLAIMS`, `_CONNECTORS`, `_CLIENT_MARKER`, `_PROVIDERS` | how people are named, as rask names them (rask's ADR 0208): the subject claims, a Dex connector map (`{"local": "dex"}`), the issuer's client marker, and further issuers |
+| `WORKBENCH_OIDC_SUBJECT_CLAIMS`, `_CONNECTORS`, `_CLIENT_MARKER`, `_PROVIDERS` | how people are named, as Sjöbod names them (Sjöbod's ADR 0208): the subject claims, a Dex connector map (`{"local": "dex"}`), the issuer's client marker, and further issuers |
 | `WORKBENCH_DPOP_REQUIRED` | whether every token must come with a DPoP proof: on by default; off only for a provider that binds no token, and then a bearer is accepted only when it names no key |
 | `WORKBENCH_INSECURE_ALLOW_UNAUTHENTICATED` | the only way to run with sign-in off, refused unless sign-in is off; a service with it logs a warning at start |
 | `WORKBENCH_PUBLIC_URL`, `WORKBENCH_PUBLIC_MOUNT`, `WORKBENCH_DPOP_WINDOW_SECONDS` | the URL a DPoP proof's `htu` names (and the path a gateway rewrites it to), and the proof's `iat` and replay window |
 | `WORKBENCH_OIDC_CLIENT_ID`, `WORKBENCH_OIDC_CLIENT_SECRET_FILE`, `WORKBENCH_LAKEHOUSE_AUDIENCE` | the lakehouse's audience for a person's token, and the workbench's confidential client at the primary issuer, which exchanges a person's token for it and does nothing else (refused beside `forward`); its secret is the issuer's to rotate (`docs/DEPLOY.md` § Credentials) |
-| `WORKBENCH_LAKEHOUSE_TOKEN_FILE` | a credential: the pod's projected ServiceAccount token for the audience the lakehouse verifies pods for (rask's `rask-catalog`), read at every call, which every read and write a service makes as itself presents; unset, a service that reads a lakehouse as itself answers 503 |
+| `WORKBENCH_LAKEHOUSE_TOKEN_FILE` | a credential: the pod's projected ServiceAccount token for the audience the lakehouse verifies pods for (Sjöbod's `sjobod-catalog`), read at every call, which every read and write a service makes as itself presents; unset, a service that reads a lakehouse as itself answers 503 |
 | `WORKBENCH_LAKEHOUSE_DELEGATION` | `exchange` (default) or `forward`: how the primary issuer's people's reads reach the lakehouse; `forward` needs `WORKBENCH_DPOP_REQUIRED=false`. A further issuer names its own in its `WORKBENCH_OIDC_PROVIDERS` entry (`lakehouse`, with its own client), or its people's reads are refused: a token is exchanged only at the issuer that signed it. Under `forward` a read presents the person's latest token, never one past its own `exp` (`token_exchange.PersonTokens`) |
 | `WORKBENCH_SOURCES_FILE` | the sources declaration (`{"sources": [...]}`, `workbench.sources`), a file the chart renders from `sources` (`<release>-sources`); a relative local path in it is read beside the file. `WORKBENCH_SOURCES` gives the list inline (tests). No source names a credential: a property or storage option off the allow-list (`workbench.source_keys`) is refused at load, by name |
 | `WORKBENCH_DEFAULT_DATASET`, `WORKBENCH_DESCRIPTOR_DIR` | the dataset a request naming none reads (`<source>~<namespace>`; the annotator's must be annotatable), and where a dataset's descriptor may be given as a file |
@@ -280,19 +280,19 @@ The settings, one `WORKBENCH_*` name each (`workbench.governed.settings`); every
 | `ANNOTATOR_LIVE_STREAMS`, `_STREAMS_PER_PERSON`, `_STREAM_SECONDS`, `_HEARTBEAT_SECONDS`, `_BACKLOG`, `_SEND_SECONDS` | the bounds of the live streams one replica holds (ADR 0040; the chart's `live`): how many in all (default 500, 503 past it) and of one person (8, 429), how long one lasts before the app opens the next (300 s, or the token's expiry if sooner), how often a quiet one says it is open (15 s), and when a browser that stopped reading is dropped (256 changes waiting, or no frame taken for 10 s) |
 | `ANNOTATOR_PUBLISH_WAREHOUSE`, `_BATCH_BYTES`, `ANNOTATOR_LAKEHOUSE_KEY_LIFETIME_SECONDS` | the warehouse every publish lands in (`annotations`; each organisation's namespace of it, `annotations$<org>`), the most Arrow body bytes one of its writes carries (16 MiB, planned once per publish; the catalog refuses past 256), and how long the lakehouse keeps a write's `Idempotency-Key` (86,400 s), past which an unanswered batch is judged by reading the table |
 | `ANNOTATOR_PUBLISH_LEASE_SECONDS`, `_REDRIVE_SECONDS`, `_CONCURRENCY` | a publish run's lease on its project (default 300 s), how often each replica sweeps for publishes no live run holds (30 s, jittered), and how many runs one replica drives at once (2, below the pool size) |
-| `ANNOTATOR_EXPORT_STORE_URL`, `_STS_URL`, `_REGION`, `_TOKEN_FILE`, `_ROLE_ARN`, `_SESSION_SECONDS` | the platform's object store exports write to (ADR 0039; the chart's `exports.store`, off until rask #888 is live), path-style; its STS when another (AWS); the region (`us-east-1`); the mounted file holding the annotator's projected ServiceAccount token for the store's audience (`rask-object-store`), a credential, exchanged at each session by AssumeRoleWithWebIdentity and required with a URL; the role an exchange names where the store asks for one; and a session's length (900 s, renewed at half); no URL, an export says no S3 store is configured |
+| `ANNOTATOR_EXPORT_STORE_URL`, `_STS_URL`, `_REGION`, `_TOKEN_FILE`, `_ROLE_ARN`, `_SESSION_SECONDS` | the platform's object store exports write to (ADR 0039; the chart's `exports.store`, off until Sjöbod #888 is live), path-style; its STS when another (AWS); the region (`us-east-1`); the mounted file holding the annotator's projected ServiceAccount token for the store's audience (`sjobod-object-store`), a credential, exchanged at each session by AssumeRoleWithWebIdentity and required with a URL; the role an exchange names where the store asks for one; and a session's length (900 s, renewed at half); no URL, an export says no S3 store is configured |
 | `ANNOTATOR_EXPORT_GRANTS`, `ANNOTATOR_EXPORT_LEASE_SECONDS`, `ANNOTATOR_EXPORT_CONCURRENCY` | the `s3://<bucket>[/<prefix>]` locations the platform granted the workbench (a JSON list; the chart's `exports.grants`, matching `deploy/lakehouse-client.yaml`'s `objectStore`), outside which a target is refused before anything is written; an export run's lease on its record (300 s, renewed every third), and how many export runs one replica writes at once (2; with the publish runs, below the pool size) |
 | `WORKBENCH_FGA_ENABLED`, `_API_URL`, `_STORE`, `_MODEL_ID`, `_CREDENTIAL_FILE` | the workbench's own OpenFGA store, found by name, its model by the body the image carries unless pinned; required with sign-in on beside a source the workbench authorizes, and the chart gives it to the viewer and search there as to the annotator; the credential is the pod's projected ServiceAccount token for the store's audience (`workbench-openfga`), read at every request, which the store verifies by OIDC against the cluster's issuer and its allow-list of the release's accounts |
 | `VIEWER_MEDIA_LINK_TRANSIT`, `VIEWER_MEDIA_LINK_KEY` | the secret store's transit mount and the key in it (`media-links`, ed25519) the viewer's media links are signed with (`viewer.services.signed_media.MediaLinks`), the private key never leaving the store: a link names the key version that signed it, and every fetch is verified in the viewer against the key's public versions, read from the store every 30 s and on an unknown version, so it verifies until the store's operator retires that version and is refused within 30 s of it; unset, the signing door answers 503 |
 | `VIEWER_MEDIA_URL_TTL_SECONDS` | how long a signed media URL serves its cell: default 300, from 10 to 3600 |
 
-It imports no rask code and shares none with it. What it once imported from rask is its own copy here, under its own
+It imports no Sjöbod code and shares none with it. What it once imported from Sjöbod is its own copy here, under its own
 names, changed freely: the `workbench` library, and the frontend package `@workbench/config`. Its
 licence is Apache-2.0 (`LICENSE`, ADR 0024). Its design system is `@ui-kit/core`, which lives in a repository of its own (the design system's repository). Its settings are `WORKBENCH_*` environment variables
-(the `LANCE_*` ones name what it asks of a lakehouse). rask lives in rask's repository, which each checkout names for itself (`RASK_CONTRACT_SOURCE`, below);
+(the `LANCE_*` ones name what it asks of a lakehouse). Sjöbod lives in Sjöbod's repository, which each checkout names for itself (`SJOBOD_CONTRACT_SOURCE`, below);
 compute (Ray Serve) is a repository of its own, called over HTTP, and a model is an endpoint the workbench is given and never deploys (ADR 0023).
 
-The code came out of rask's history at `64ef118a9` on 2026-11-14 (issue #1).
+The code came out of Sjöbod's history at `64ef118a9` on 2026-11-14 (issue #1).
 
 ## Where the work stands
 
@@ -352,7 +352,7 @@ Assign yourself the row you take (`gh issue edit <n> --add-assignee @me`).
 - **No silent scope-cuts.** Say what you bounded, sampled or deferred.
 - **No backward compatibility before production.** No shims, dual paths or deprecation windows: change the thing and
   move every consumer in the same commit.
-- **Lance-idiomatic, answered from rask's `lance_docs/` or a measurement on the installed pylance, never from memory.**
+- **Lance-idiomatic, answered from Sjöbod's `lance_docs/` or a measurement on the installed pylance, never from memory.**
 - **Four facts judge every design, GitOps first: GitOps, cloud native, Lance-namespace/table-idiomatic, zero trust.**
   GitOps: the release is what git declares, reconciled with no imperative step. Cloud native: platform services are
   named, never bundled; every component is a declarative Kubernetes workload. Lance-idiomatic: data through
@@ -369,9 +369,9 @@ Assign yourself the row you take (`gh issue edit <n> --add-assignee @me`).
   lint` and by the pre-commit hook) fails on the name in every tracked file and every untracked one `.gitignore` keeps,
   outside `scripts/forbidden-names.allow`, whose entries each name a file, the text it may hold and why (the design
   system's git pin in `frontend/app/package.json` and its forms in `bun.lock`); any other match in that file fails. Say "this
-  repository", "the design system's repository", "rask's repository", `#n` for an issue, and `gh api
+  repository", "the design system's repository", "Sjöbod's repository", `#n` for an issue, and `gh api
   repos/{owner}/{repo}/...` (gh fills both from the checkout); never a `--repo` flag. A host's or a CI run's address
-  for another repository is its own setting, never git's (`RASK_CONTRACT_SOURCE`).
+  for another repository is its own setting, never git's (`SJOBOD_CONTRACT_SOURCE`).
 - **Comments carry rationale and provenance, never history.** "This used to say X" belongs in the commit message.
 - **Every canvas draws with WebGPU only** (#10, ADR 0046): hand-written WebGPU on TypeGPU over `@workbench/gpu` (`frontend/packages/gpu`; `typegpu`, pinned exactly; uniform structs, vertex layouts, buffers
   and pipelines are its typed schemas; `frontend/packages/gpu/src/core/host.ts` switches its JIT off with
@@ -403,7 +403,7 @@ Assign yourself the row you take (`gh issue edit <n> --add-assignee @me`).
 - **NEVER DOCKER. Dagger builds every image and runs every gate.** No `docker build`, `docker run`, `docker compose`,
   `docker ps` or any other docker command, for any purpose. `dagger call image --name=<stem>` builds
   `.docker/<stem>.dockerfile`; an ad-hoc container is `dagger core container from --address=<img> ...`.
-  - **On a host that runs a named engine** (the owner's runs `dagger-engine-rask`, shared with rask), a Dagger CLI
+  - **On a host that runs a named engine** (the owner's runs `dagger-engine-rask`, shared with Sjöbod), a Dagger CLI
     that names no engine starts its own and removes every engine named `dagger-engine-*`, breaking every session
     using it. The host names its engine once, outside git, in `~/.config/workbench/local.mk` (the Makefile's
     `HOST_SETTINGS`: `export _EXPERIMENTAL_DAGGER_RUNNER_HOST := docker-container://<engine>`), which every checkout
@@ -427,13 +427,13 @@ Assign yourself the row you take (`gh issue edit <n> --add-assignee @me`).
 | First-time setup | `make install` (uv sync, bun install, prek hooks, Claude Code plugins; the `ra-skills` marketplace their `@ra-skills` plugins come from is named in each person's own `~/.claude/settings.json`, not here, and `scripts/claude_bootstrap.py` stops naming it when the host lacks it) |
 | Run it locally with real data | `make local`: installs, seeds three demo sources under `LOCAL_CATALOG` (`scripts/seed_demo_corpus.py`, declared by `scripts/local-sources.json`): a stamped page corpus (with an atlas, a topic tree and a synthetic knowledge graph of 3,000 entities), an audio dataset and a video dataset (two short WebM films with sound, encoded by PyAV) in a directory catalog standing in for a lakehouse (`lake`), an unstamped table two namespaces deep in a lance-namespace directory catalog (`archive`) and a bare `.lance` table with an image blob (`scans`), each with columns a person can set an atlas, a graph and a tree up on, builds the app, and runs the viewer, search and annotator with sign-in off behind the app's Gateway stand-in (`scripts/local-stack.sh`; `frontend/app/edge.ts` keeps a connection open as long as a service takes to answer, where Bun's own 10 s idle cut ended a cold waveform of a long film), on the loopback, printing the URL to open (http://127.0.0.1:8700/datasets; a port already in use is refused); the annotator's state runs on the pinned PostgreSQL (`make postgres`) on :8705, its data kept beside the catalog (`<catalog>-state`), and the anonymous person administers the organisation `local`, so projects can be created and labelled; the viewer signs its media links in the pinned OpenBao (`make openbao`) on :8707. Ctrl-C stops it; GNU make itself then prints `*** Interrupt`, which `bash scripts/local-stack.sh` run on its own (after `make local` once) does not |
 | Stop the local stack | `make local-stop`: stops the stack recorded for `EDGE_PORT` (8700; `$TMPDIR/workbench-local-stack-<EDGE_PORT>.pid`) and no other process, and waits until its ports are free; `make local` checks the ports before it installs or builds anything |
-| Deploy to the development cluster | `make deploy-dev` (images by commit, the PostgreSQL and OpenFGA fixtures, the model stand-in, the release, a read-back), each step its own `make dev-*`; `make undeploy-dev` removes what it installed (docs/DEPLOY.md). The release declares nothing in the lakehouse (owner, 2026-12-11: the lakehouse declares the workbench's access; a client never grants itself): what it needs there is asked in `deploy/lakehouse-tenant.yaml`, the lakehouse's own resources (`rask.dev/v1alpha1`) in the namespace rask's operator declares the estate's tenants from (`default`), which the estate's administrator applies with rask's `make k3s-tenants`: the project `workbench` (administered by the dev Dex's alice), its warehouses `annotations` (the publish warehouse) and `workbench-demo`, its pods' grants (the annotator's `writer` on `annotations` and `reader` on `workbench-demo`, the viewer's `reader` and the demo loader Job's `writer` on `workbench-demo`, each naming its pod outright, `kubernetes~system:serviceaccount:workbench:workbench-<account>`), and, as a development fixture, `reader` on `workbench-demo` for four of the dev Dex's five people (erin, the dev estate's one non-reader, left out, as the `demo` source leaves her out). `make chart-check` holds the file to the dev overlay's render (`scripts/lakehouse_tenant.py`), which itself renders no `rask.dev` resource; what a deployment needs of any lakehouse, and the dev estate's cutover from a tenant the release declared, are docs/DEPLOY.md § What the workbench needs from a lakehouse. Its pods hold no grant on any other warehouse. What it asks of rask's own releases is not installed from here either: its Dex clients (`deploy/dex-client.yaml`) and its export bucket and policy (`deploy/lakehouse-client.yaml`) are values rask's installs are handed (docs/DEPLOY.md). The dev release also reads demo data of its own, the source `demo` (the corpus, recordings and films `make local` seeds), from a claim a Job fills with `scripts/seed_demo_corpus.py --once`, which writes each demo dataset the claim lacks and keeps the rest (a marker per dataset under `.seeded.d/`) (`demo.enabled`, `chart/templates/demo.yaml`), read-only like every source but a lakehouse and marked `annotatable: true`, so its items are sent to a project and labelled there. The four datasets as `scripts/seed_demo_corpus.py`'s `DATASETS` defines them are loaded unstamped into the lakehouse (without what the seed's own steps add to the `demo` copy: the corpus's query vectors, its 20000 × 14000 sheet, its pages' thumbnails and its synthetic knowledge graph, since the loader never adds a row or a column to a table), under `workbench-demo$demo`, by a Job running `python -m scripts.load_demo_lakehouse` as its own pod (ServiceAccount `workbench-demo-load`, its projected token) through the catalog's doors (each table one `CreateTable`) (`demo.lakehouse`, `chart/templates/demo-lakehouse.yaml`): it writes only what the lakehouse lacks, brings the tables it wrote from an earlier version of a dataset's definition to the current one in place, together, and leaves and names, failing, any other table at a demo table's name that is not as it writes it |
+| Deploy to the development cluster | `make deploy-dev` (images by commit, the PostgreSQL and OpenFGA fixtures, the model stand-in, the release, a read-back), each step its own `make dev-*`; `make undeploy-dev` removes what it installed (docs/DEPLOY.md). The release declares nothing in the lakehouse (owner, 2026-12-11: the lakehouse declares the workbench's access; a client never grants itself): what it needs there is asked in `deploy/lakehouse-tenant.yaml`, the lakehouse's own resources (`sjobod.dev/v1alpha1`) in the namespace Sjöbod's operator declares the estate's tenants from (`default`), which the estate's administrator applies with Sjöbod's `make k3s-tenants`: the project `workbench` (administered by the dev Dex's alice), its warehouses `annotations` (the publish warehouse) and `workbench-demo`, its pods' grants (the annotator's `writer` on `annotations` and `reader` on `workbench-demo`, the viewer's `reader` and the demo loader Job's `writer` on `workbench-demo`, each naming its pod outright, `kubernetes~system:serviceaccount:workbench:workbench-<account>`), and, as a development fixture, `reader` on `workbench-demo` for four of the dev Dex's five people (erin, the dev estate's one non-reader, left out, as the `demo` source leaves her out). `make chart-check` holds the file to the dev overlay's render (`scripts/lakehouse_tenant.py`), which itself renders no `sjobod.dev` resource; what a deployment needs of any lakehouse, and the dev estate's cutover from a tenant the release declared, are docs/DEPLOY.md § What the workbench needs from a lakehouse. Its pods hold no grant on any other warehouse. What it asks of Sjöbod's own releases is not installed from here either: its Dex clients (`deploy/dex-client.yaml`) and its export bucket and policy (`deploy/lakehouse-client.yaml`) are values Sjöbod's installs are handed (docs/DEPLOY.md). The dev release also reads demo data of its own, the source `demo` (the corpus, recordings and films `make local` seeds), from a claim a Job fills with `scripts/seed_demo_corpus.py --once`, which writes each demo dataset the claim lacks and keeps the rest (a marker per dataset under `.seeded.d/`) (`demo.enabled`, `chart/templates/demo.yaml`), read-only like every source but a lakehouse and marked `annotatable: true`, so its items are sent to a project and labelled there. The four datasets as `scripts/seed_demo_corpus.py`'s `DATASETS` defines them are loaded unstamped into the lakehouse (without what the seed's own steps add to the `demo` copy: the corpus's query vectors, its 20000 × 14000 sheet, its pages' thumbnails and its synthetic knowledge graph, since the loader never adds a row or a column to a table), under `workbench-demo$demo`, by a Job running `python -m scripts.load_demo_lakehouse` as its own pod (ServiceAccount `workbench-demo-load`, its projected token) through the catalog's doors (each table one `CreateTable`) (`demo.lakehouse`, `chart/templates/demo-lakehouse.yaml`): it writes only what the lakehouse lacks, brings the tables it wrote from an earlier version of a dataset's definition to the current one in place, together, and leaves and names, failing, any other table at a demo table's name that is not as it writes it |
 | The chart's renders | `make chart-check` (lint, the dev overlay, a platform's, a release with no lakehouse and one with sign-in off, and every misconfiguration the templates refuse, each rendered and failing with its own message: `scripts/chart-refusals.sh`) |
 | The alert rules' tests | `make alert-rules-check` (= `dagger call alert-rules`, a CI gate of its own): the pinned promtool checks `chart/files/alerts/rules.yml` and fires and quiets each rule on `tests/alerts/rules_test.yml`; `tests/deploy/test_the_alert_rules_name_what_the_services_export.py` holds the rules' and the dashboard's names to what the services export |
 | Tests (no live stack) | `make test` (= `uv run pytest -m "not e2e" -n 8 --dist loadgroup`: the tests that ask Ray Serve share one Ray on one worker, `xdist_group("ray-serve")`) |
 | One test | `uv run pytest services/<svc>/tests/<file>.py::<test>` |
-| Lint, format, type-check | `make check` (its `make lint` runs `make forbidden-names` and `make rask-contract` too: the vendored contract, `docs/rask/`, against the lakehouse as deployed, else rask's `main`, failing when a door `docs/rask/used-doors.json` declares changed; `scripts/rask_contract.py`). rask's repository is the host's setting, never git's: `export RASK_CONTRACT_SOURCE := <a rask checkout's path, or a git URL>` in `~/.config/workbench/local.mk` (`HOST_SETTINGS`); unset, or with no network, it fails (exit 2, naming the setting, or "could not be read"): there is no switch to skip it, so every gate run compares |
-| Vendor the lakehouse's current contract | `make rask-contract-refresh`: writes it into `docs/rask/`, then runs `make dev-live-suite` against that lakehouse; record the commit in `docs/rask/PROVENANCE.md` |
+| Lint, format, type-check | `make check` (its `make lint` runs `make forbidden-names` and `make sjobod-contract` too: the vendored contract, `docs/sjobod/`, against the lakehouse as deployed, else Sjöbod's `main`, failing when a door `docs/sjobod/used-doors.json` declares changed; `scripts/sjobod_contract.py`). Sjöbod's repository is the host's setting, never git's: `export SJOBOD_CONTRACT_SOURCE := <a sjobod checkout's path, or a git URL>` in `~/.config/workbench/local.mk` (`HOST_SETTINGS`); unset, or with no network, it fails (exit 2, naming the setting, or "could not be read"): there is no switch to skip it, so every gate run compares |
+| Vendor the lakehouse's current contract | `make sjobod-contract-refresh`: writes it into `docs/sjobod/`, then runs `make dev-live-suite` against that lakehouse; record the commit in `docs/sjobod/PROVENANCE.md` |
 | The authorization model's tests | `make fga-test` (= `dagger call fga-test`); after editing `model.fga`, `make fga-model` |
 | The pinned OpenFGA server for the suite | `make openfga` (exported through Dagger to `.localbin/openfga`) |
 | The pinned PostgreSQL for the suite and the local stack | `make postgres` (the server tree exported through Dagger to `.localbin/postgres`, `scripts/postgres-server.sh`) |
@@ -446,16 +446,16 @@ Assign yourself the row you take (`gh issue edit <n> --add-assignee @me`).
 | What many people at once cost | `make people-readings`: 1, 10, 50 and 100 people (`PEOPLE`), each signed in as themselves, reading and then labeling (`PEOPLE_VISITS`) the 1M-row scale dataset on two copies of each service under a pod's limits, over a stand-in lakehouse that delays and counts what it is asked (`scripts/people_readings.py`, ports 8808 to 8819), one JSON a case under `perf-readings/<commit>/people/`; `PEOPLE_CODE=<checkout>` reads another checkout's services, so a change is read before and after (`docs/PERFORMANCE.md` § Many people at once). A recording, never a gate |
 | What an item's published labels cost | `make label-readings`: one item's labels, the same again, a whole document's, the list of publishes and the count of labels whose item is gone, on a publish of 1,000,000 labels written once under `LABEL_CATALOG`, on the disk and in the pinned RustFS behind a delay, without and with an index on `item_keys` (`scripts/label_readings.py`), one JSON a case under `perf-readings/<commit>/labels/`; about a minute (`docs/PERFORMANCE.md` § An item's published labels). A recording, never a gate |
 | What the data path costs at scale | `make scale-readings`: writes the synthetic datasets `SCALE_CATALOG` lacks (default `$TMPDIR/workbench-scale-catalog`, outside git; `python -m scripts.seed_scale_corpus`: `scale~m1`, 1M rows; `scale~m1f`, 1M in 500 fragments; `scale~m10`, 10M; stamped like the demo's page corpus with an atlas, no page pictures, every value from one seed; a marker per dataset names the generator's version, and a dataset whose marker names another is written again), after refusing a port in use on the standard library alone (`scripts/scale_stack.py`), then for each starts the local stack on ports 8800 to 8807 and 9800 reading only them, with the media image's allocator settings and none of the shell's `WORKBENCH_*`, store or seeding settings, its database and logs under the catalog, and takes the server readings (the atlas's chunk list and chunks, table, sorted and full-text pages and search's full-text search, each on a stack that answered nothing and again, 1 to 64 readers, the viewer's memory after each), the viewer's memory over sorted pages on a new stack, and the atlas in Chromium on the machine's GPU against a cold then a warm server (`frontend/app/perf/scale.ts`), and stops it, on SIGTERM and SIGHUP as on Ctrl-C (`python -m scripts.scale_readings`): one JSON per case under `perf-readings/<commit>/scale/` (or `SCALE_OUT`, with `SCALE_RUNS=n` as `run-1` to `run-n`), each started only under a one-minute load of 6, a browser run that fails named at the end and the reading exiting 1. `SCALE_DATASETS`, `SCALE_PHASES` narrow it. `SCALE_STORE=s3` writes and reads them in the pinned RustFS (`make rustfs`, on 8808, read anonymously, no credential given to the stack) behind a proxy on 8809 that delays each request by each of `SCALE_LATENCY_MS` (0,20) and counts the requests and bytes the store answered (`scripts/scale_store.py`). A recording, never a gate; the baseline's folder, its layout, the one command that takes it, its spread and what it did not measure are `docs/perf-baselines/2026-12-07-scale/NOTE.txt` and `docs/PERFORMANCE.md` § The data path at scale |
-| The live lakehouse suite | `make dev-live-suite`: the annotator's suite against the dev estate's real lakehouse (`services/annotator/tests/live/`), signed in as a person through the development-only client `workbench-dev-live-suite` that `deploy/dex-client.yaml` declares; its addresses and the test client's development secret come from the declaration and the dev overlay, and it publishes on a token of the annotator's ServiceAccount it asks the cluster for (`scripts/dev_live_suite.py`). `make rask-contract-refresh` runs it after every refresh; run it too when publish changes. Besides the whole drive, it loses the answer of a publish's create through a loopback proxy and reads back that the resend carried the same key and bytes, the table holds one commit with the run's provenance, and the key has a record bound to that request (another request under it is refused 400, code 13), inside its own scratch tenant |
+| The live lakehouse suite | `make dev-live-suite`: the annotator's suite against the dev estate's real lakehouse (`services/annotator/tests/live/`), signed in as a person through the development-only client `workbench-dev-live-suite` that `deploy/dex-client.yaml` declares; its addresses and the test client's development secret come from the declaration and the dev overlay, and it publishes on a token of the annotator's ServiceAccount it asks the cluster for (`scripts/dev_live_suite.py`). `make sjobod-contract-refresh` runs it after every refresh; run it too when publish changes. Besides the whole drive, it loses the answer of a publish's create through a loopback proxy and reads back that the resend carried the same key and bytes, the table holds one commit with the run's provenance, and the key has a record bound to that request (another request under it is refused 400, code 13), inside its own scratch tenant |
 | Build an image | `make image NAME=<stem>` (= `dagger call image --name=<stem>`) |
-| The CI gates locally | `dagger call lint --rask-contract-source=<rask's git URL>` (CI passes the repository variable `RASK_CONTRACT_SOURCE`, else `rask` beside this repository under the same owner), `dagger call test`, `dagger call frontend-check`, `dagger call app-end-to-end` (on a host, through `make dagger-e2e`, which holds the Playwright lock) |
+| The CI gates locally | `dagger call lint --sjobod-contract-source=<Sjöbod's git URL>` (CI passes the repository variable `SJOBOD_CONTRACT_SOURCE`, else `sjobod` beside this repository under the same owner), `dagger call test`, `dagger call frontend-check`, `dagger call app-end-to-end` (on a host, through `make dagger-e2e`, which holds the Playwright lock) |
 
 ## Repository layout
 
-Two language-pure planes, as in rask; never blur them.
+Two language-pure planes, as in Sjöbod; never blur them.
 
 - `packages/workbench`: the ONE Python library the services share (import `workbench`), no entrypoints, no extras: what two or more
-  services share, and nothing one service alone uses (that lives in the service, as rask's ADR 0224 puts it). THE app
+  services share, and nothing one service alone uses (that lives in the service, as Sjöbod's ADR 0224 puts it). THE app
   factory every service is built by (`workbench.app.make_service_app`), with its exception handlers, middleware,
   probes, drain and telemetry; governed auth and settings (`workbench.governed`); what the viewer, search and annotator
   compose onto that factory (their shared settings, lifespan, readiness and dataset registry, `workbench.media`,
@@ -837,11 +837,11 @@ Two language-pure planes, as in rask; never blur them.
 - `chart/`: the workbench's release (the annotator, the viewer and search from the `media` image, the app and
   the model writer), every object named from the release; the annotator's PostgreSQL is the platform's, given by
   address (`state`, ADR 0036); it reads the `sources` its values
-  declare (`<release>-sources`, validated at render): a rask lakehouse by reference, any other source by URI or on a
-  claim (at a `path` on it), so it runs with no rask at all. Development only, `demo` renders the claim and the Job
+  declare (`<release>-sources`, validated at render): a Sjöbod lakehouse by reference, any other source by URI or on a
+  claim (at a `path` on it), so it runs with no Sjöbod at all. Development only, `demo` renders the claim and the Job
   (the demo image, which carries the seeder) that fills it once for the demo source.
-- `deploy/`: the development estate's overlay (`values-dev.yaml`), the clients it supplies to rask's dev Dex
-  (`dex-client.yaml`), the export bucket and policy it asks of rask's dev release (`lakehouse-client.yaml`), the tenant
+- `deploy/`: the development estate's overlay (`values-dev.yaml`), the clients it supplies to Sjöbod's dev Dex
+  (`dex-client.yaml`), the export bucket and policy it asks of Sjöbod's dev release (`lakehouse-client.yaml`), the tenant
   it asks of the dev estate's lakehouse (`lakehouse-tenant.yaml`, applied by the estate's administrator, never by the
   workbench's release), `fixtures/postgres`, the development PostgreSQL standing in for a platform's (the annotator's state and OpenFGA's tuples, a database each), `fixtures/openfga`, the workbench's own development OpenFGA, and `fixtures/model-stand-in`, a stand-in model endpoint that speaks the model protocol and holds no model (the annotator's image run as `python -m annotator.model_endpoint.stand_in`; `make local` runs the same on port 8706). `docs/DEPLOY.md` says how a
   release is installed on the development cluster (`make deploy-dev`) and on a platform.
@@ -850,7 +850,7 @@ Two language-pure planes, as in rask; never blur them.
   (`ray[serve]` is a dev dependency, in no image; the root `conftest.py` sets `RAY_ENABLE_UV_RUN_RUNTIME_ENV=0` before
   Ray is imported, without which a Ray started under `uv run` never starts a worker).
 - `docs/model-protocol.md` and `docs/model-protocol-openapi.json`: the protocol the workbench calls a model endpoint by, published (`make model-protocol` writes the second from the stand-in, and a test holds them equal).
-- `docs/rask/`: rask's published contract, vendored (`PROVENANCE.md` says from which sha, how it is checked against the lakehouse as it runs and how to refresh it), and `used-doors.json`, the doors and terms the workbench uses, which the suite's stand-in lakehouses hold every request to (`tests/rask_doors.py`).
+- `docs/sjobod/`: Sjöbod's published contract, vendored (`PROVENANCE.md` says from which sha, how it is checked against the lakehouse as it runs and how to refresh it), and `used-doors.json`, the doors and terms the workbench uses, which the suite's stand-in lakehouses hold every request to (`tests/sjobod_doors.py`).
 - `GLOSSARY.md` (the glossary), `docs/adr/` (the decisions) and `docs/agents/` (how the workflow's skills use this
   repository): see § Agent skills.
 - `scripts/`: dev and ops scripts.
@@ -913,7 +913,7 @@ principles, GitOps first.
 
 **Run the planning skills from this repository.** `/grill-with-docs`, `/to-spec`, `/to-tickets` and `/triage` write
 `GLOSSARY.md`, ADRs and issues relative to the session's working directory: started in a session whose working directory
-is rask's checkout, they write into rask. Start them only in a session opened in a workbench checkout.
+is Sjöbod's checkout, they write into Sjöbod. Start them only in a session opened in a workbench checkout.
 
 ### Triage labels
 

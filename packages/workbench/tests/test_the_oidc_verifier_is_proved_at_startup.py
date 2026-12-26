@@ -75,7 +75,7 @@ def test_warm_tries_EVERY_configured_issuer(monkeypatch: pytest.MonkeyPatch) -> 
 
     _answer_reads(monkeypatch, _second_only)
 
-    verifier = oidc.OIDCVerifier([ISSUER, SECOND], "rask", 300)
+    verifier = oidc.OIDCVerifier([ISSUER, SECOND], "sjobod", 300)
     try:
         failures = dict(verifier.warm())
     finally:
@@ -100,7 +100,7 @@ def test_a_warmed_verifier_does_not_refetch_on_the_first_verify(monkeypatch: pyt
         return httpx.Response(200, json=_ok_document(ISSUER), request=httpx.Request("GET", url))
 
     _answer_reads(monkeypatch, _count)
-    verifier = oidc.OIDCVerifier(ISSUER, "rask", 300)
+    verifier = oidc.OIDCVerifier(ISSUER, "sjobod", 300)
     try:
         verifier.warm()
         before = len(calls)

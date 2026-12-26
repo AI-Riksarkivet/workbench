@@ -6,8 +6,8 @@ DEVELOPMENT ONLY.
 The workbench's development OpenFGA (`deploy/fixtures/openfga`) authenticates its clients by their pods' projected
 ServiceAccount tokens (OIDC), and verifying one needs the issuer's keys. OpenFGA v1.23.1 fetches
 ``<issuer>/.well-known/openid-configuration`` and then its ``jwks_uri`` with a bare HTTP client and refuses to start when
-either fails, and the k3s API server answers both 401 to a request with no bearer (measured 2026-10-05 by rask, whose
-own mirror this follows: `lakehouse.governed.issuer_mirror` at rask `17734e3b9`). This process fetches them with its
+either fails, and the k3s API server answers both 401 to a request with no bearer (measured 2026-10-05 by Sjöbod, whose
+own mirror this follows: `lakehouse.governed.issuer_mirror` at Sjöbod `17734e3b9`). This process fetches them with its
 own pod's token for the API server's audience and the cluster's CA, and serves them unauthenticated: the discovery
 document with ``jwks_uri`` pointed at this mirror, and the key set as the API server serves it. Both are public material.
 Nothing is cached, and the token is read from its file at every fetch, since the kubelet rotates it. The ``iss`` the

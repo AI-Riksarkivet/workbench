@@ -55,7 +55,7 @@ class _Labelled(pa.ExtensionType):
     """
 
     def __init__(self, storage_type: pa.DataType) -> None:
-        super().__init__(storage_type, "rask.test.labelled")
+        super().__init__(storage_type, "sjobod.test.labelled")
 
     def __arrow_ext_serialize__(self) -> bytes:
         return b""
@@ -72,7 +72,7 @@ _LABELLED_STORAGE = pa.struct([("zzzq", pa.string())])
 def _labelled_registered() -> Any:
     pa.register_extension_type(_Labelled(_LABELLED_STORAGE))
     yield
-    pa.unregister_extension_type("rask.test.labelled")
+    pa.unregister_extension_type("sjobod.test.labelled")
 
 
 def _stream(table: pa.Table) -> bytes:
@@ -123,7 +123,7 @@ class _RefusesItsMetadata(pa.ExtensionType):
 
     def __init__(self, raises: bytes) -> None:
         self.raises = raises
-        super().__init__(pa.int64(), "rask.test.refuses")
+        super().__init__(pa.int64(), "sjobod.test.refuses")
 
     def __arrow_ext_serialize__(self) -> bytes:
         return self.raises
@@ -137,7 +137,7 @@ class _RefusesItsMetadata(pa.ExtensionType):
 def _refusing_type_registered() -> Any:
     pa.register_extension_type(_RefusesItsMetadata(b"value"))
     yield
-    pa.unregister_extension_type("rask.test.refuses")
+    pa.unregister_extension_type("sjobod.test.refuses")
 
 
 @pytest.mark.parametrize("raises", [b"key", b"runtime"])

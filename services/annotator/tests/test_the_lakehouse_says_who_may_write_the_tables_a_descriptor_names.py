@@ -1,7 +1,7 @@
 """Who may set a descriptor on a lakehouse read as the person is the lakehouse's to say, asked as that person.
 
 `annotator.api.v1.endpoints.descriptors.require_write` asks the catalog's own door about every table a descriptor names in
-one question (``POST /management/v1/access/my-permissions``, `docs/rask/catalog-openapi.json`), on the person's own token,
+one question (``POST /management/v1/access/my-permissions``, `docs/sjobod/catalog-openapi.json`), on the person's own token,
 each id written with the catalog's delimiter, and lets a save through only when every table answers ``can_write_data``.
 The lakehouse is a third party, answered by a strict respx router: every call is routed and every route is asked.
 """
@@ -29,7 +29,7 @@ from annotator.state.store import AnnotatorStore
 from tests.films import write_films
 from tests.media_catalog import RefusingCatalog, write_table
 from tests.postgres import StateDatabase
-from tests.rask_doors import lakehouse_router
+from tests.sjobod_doors import lakehouse_router
 from workbench.exceptions import ForbiddenError, ServiceUnavailableError, register_handlers
 from workbench.governed.identity import Caller
 from workbench.governed.oidc import IDToken
@@ -39,11 +39,11 @@ from workbench.lancekit import registry
 from workbench.lancekit.descriptor import DeclaredBy, GraphBinding
 from workbench.media.state import AppState, dataset_handle
 from workbench.media.suggestions import descriptor_suggestion
-from workbench.sources import RaskSource
+from workbench.sources import SjobodSource
 
 
 CATALOG = "http://lakehouse.test:2333"
-LAKEHOUSE = RaskSource(name="lake", uri=CATALOG)
+LAKEHOUSE = SjobodSource(name="lake", uri=CATALOG)
 TABLES = {"chunks": ["acme", "films", "chunks"], "documents": ["acme", "films", "documents"]}
 PERSON = LakehouseCaller(subject="dex~olga", token=lambda: "olgas-own-token", admitted=frozenset({"lake"}))
 
@@ -123,7 +123,7 @@ def lakehouse_door(state_database: StateDatabase, tmp_path: Path, monkeypatch: p
     settings = AnnotatorSettings.model_validate(
         {
             **state_database.env(),
-            "WORKBENCH_SOURCES": [{"kind": "rask", "name": "lake", "uri": CATALOG}],
+            "WORKBENCH_SOURCES": [{"kind": "sjobod", "name": "lake", "uri": CATALOG}],
             "WORKBENCH_OIDC_ENABLED": True,
             "WORKBENCH_INSECURE_ALLOW_UNAUTHENTICATED": False,
             "WORKBENCH_OIDC_ISSUER": "https://issuer.test",

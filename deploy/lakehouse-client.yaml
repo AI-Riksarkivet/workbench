@@ -1,5 +1,5 @@
-# What the workbench asks of rask's lakehouse release on the development estate, supplied to that release from here
-# (rask names no client): rask's install is handed this file, `make k3s-up K3S_EXTRA_VALUES=<a workbench checkout on
+# What the workbench asks of Sjöbod's lakehouse release on the development estate, supplied to that release from here
+# (Sjöbod names no client): Sjöbod's install is handed this file, `make k3s-up K3S_EXTRA_VALUES=<a workbench checkout on
 # main>/deploy/lakehouse-client.yaml`, beside `deploy/dex-client.yaml` for its Dex fixture (`K3S_DEX_EXTRA_VALUES`).
 # NOT FOR PRODUCTION: a platform's lakehouse install is handed the same entry from the platform's own values.
 #
@@ -8,7 +8,7 @@
 
 # Where a project's accepted labels are exported besides the lakehouse, as a Lance table or a Hugging Face–layout
 # dataset (ADR 0039): the lakehouse's object store provisions the bucket and one canned policy for the annotator's
-# ServiceAccount, and its STS hands that account's projected token (audience `rask-object-store`) short-lived keys under
+# ServiceAccount, and its STS hands that account's projected token (audience `sjobod-object-store`) short-lived keys under
 # that policy (AssumeRoleWithWebIdentity), so no key is minted for the workbench. The chart's `exports.grants` names the
 # same location, so a target outside it is refused before anything is written. Removing this entry removes the policy
 # at the lakehouse's next install; the bucket and what was exported into it stay.

@@ -7,7 +7,7 @@ its name as a deployment finds it), and the projects in a PostgreSQL database of
 - `keycloak`: the token is bound to the browser's key and presented with its DPoP proof; the person is the issuer's idp
   id and their `sub`.
 - `dex`: the provider binds no token (`WORKBENCH_DPOP_REQUIRED=false`), and its people are named by the connector map the
-  lakehouse names them by (`WORKBENCH_OIDC_CONNECTORS`, rask's ADR 0208): the upstream user id Dex's `local` connector
+  lakehouse names them by (`WORKBENCH_OIDC_CONNECTORS`, Sjöbod's ADR 0208): the upstream user id Dex's `local` connector
   reports, under the idp id `dex`. The token is a plain bearer.
 
 The organisation `acme` is administered by that principal in the store, so a person named any other way is in none.

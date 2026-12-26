@@ -21,5 +21,5 @@ or packed in a shared file, as byte ranges, which no store-presigned link can ad
 
 - It works with any number of viewer replicas, with no shared token store and no session affinity.
 - A stolen link shows one cell until it expires, as a presigned link would.
-- The viewer's identity holds a read grant in rask on the datasets it serves, made at rask's access doors from the
+- The viewer's identity holds a read grant in Sjöbod on the datasets it serves, made at Sjöbod's access doors from the
   workbench's own values.

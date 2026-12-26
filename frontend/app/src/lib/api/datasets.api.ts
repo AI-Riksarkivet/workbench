@@ -27,7 +27,7 @@ import { forgetOtherVersions, reading, withVersions } from './reading.ts';
 
 const TableFacts = v.object({ row_count: v.number(), version: v.number(), n_columns: v.number() });
 
-const SOURCE_KINDS = ['rask', 'namespace', 'tables'] as const;
+const SOURCE_KINDS = ['sjobod', 'namespace', 'tables'] as const;
 
 /** What opening a dataset read of it: the list carries it for a dataset the reader has opened, and
  *  `datasetSummary` reads it for one they have not. */

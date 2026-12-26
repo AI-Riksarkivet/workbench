@@ -60,7 +60,7 @@ def _closed() -> Iterator[None]:
 
 
 def _verifier(issuer: str | list[str] = ISSUER, *, allow_insecure: bool = False) -> oidc.OIDCVerifier:
-    _made.append(oidc.OIDCVerifier(issuer=issuer, audience="rask", cache_ttl=300, allow_insecure=allow_insecure))
+    _made.append(oidc.OIDCVerifier(issuer=issuer, audience="sjobod", cache_ttl=300, allow_insecure=allow_insecure))
     return _made[-1]
 
 
@@ -72,7 +72,7 @@ def _unverified_token() -> str:
     """
     import jwt
 
-    return jwt.encode({"iss": ISSUER, "sub": "u1", "aud": "rask", "exp": 9999999999, "iat": 1}, "secret", algorithm="HS256")
+    return jwt.encode({"iss": ISSUER, "sub": "u1", "aud": "sjobod", "exp": 9999999999, "iat": 1}, "secret", algorithm="HS256")
 
 
 def _discovery_document(monkeypatch: pytest.MonkeyPatch, **document: object) -> None:

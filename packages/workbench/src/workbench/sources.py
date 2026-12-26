@@ -3,9 +3,9 @@
 A deployment names its sources in one declaration (``WORKBENCH_SOURCES_FILE``, a JSON file the chart renders from its
 values and the local stack writes from a file), each by a name and a kind:
 
-- ``rask``: a rask lakehouse. Its catalog is the lakehouse's REST door (``uri``), reached through pylance's
+- ``sjobod``: a Sjöbod lakehouse. Its catalog is the lakehouse's REST door (``uri``), reached through pylance's
   ``RestNamespace`` with the identity the source names: the person's own token under the deployment's delegation, the
-  service's own projected ServiceAccount token, or none. ``dir`` names a directory catalog laid out as rask lays its catalog
+  service's own projected ServiceAccount token, or none. ``dir`` names a directory catalog laid out as Sjöbod lays its catalog
   out (``<warehouse>$<namespace>``), a stand-in for development and the offline suite with nobody to authenticate.
 - ``namespace``: any lance-namespace implementation, by the name or class path ``lance_namespace.connect`` takes and its
   properties (`lance_docs/ns_catalog/namespace/index.md`; the directory and REST ones are native).
@@ -13,8 +13,8 @@ values and the local stack writes from a file), each by a name and a kind:
   directory catalog in its V1 shape (`lance_docs/ns_catalog/catalog/dir/index.md` § V1: every ``<name>.lance`` under the
   root is a table of the root namespace) with the manifest off, so a read never writes one.
 
-THE ONE SWITCH. Everything rask-specific belongs to the ``rask`` kind alone: a token addressed to the lakehouse, the
-``x-lance-originator`` and ``x-rask-*`` context headers, the warehouse-first id rule, and publish.
+THE ONE SWITCH. Everything Sjöbod-specific belongs to the ``sjobod`` kind alone: a token addressed to the lakehouse, the
+``x-lance-originator`` and ``x-sjobod-*`` context headers, the warehouse-first id rule, and publish.
 Every other source is plain lance-namespace or plain Lance, read with no token through a namespace that can only read
 (`workbench.lancekit.confined`), only tables it lists, only under the locations git declares, and only on the storage
 options git declares (:func:`connect_source`).
@@ -23,8 +23,8 @@ WHAT IS LABELLED. A lakehouse's datasets are always annotated. Any other source'
 ``annotatable: true`` (:func:`annotatable`): its rows are still only read. The work people do on any source's items is
 the annotator's own, in its own database, so labeling needs no lakehouse; only a publish does, and lands in one.
 
-WHO DECIDES A READ. A ``rask`` source read as the person (``identity: person``) is the lakehouse's to decide, on the
-person's own token. Every other source, and a ``rask`` source read as the workbench (``identity: service``), has no
+WHO DECIDES A READ. A ``sjobod`` source read as the person (``identity: person``) is the lakehouse's to decide, on the
+person's own token. Every other source, and a ``sjobod`` source read as the workbench (``identity: service``), has no
 catalog that knows the person, so the workbench's own OpenFGA decides: ``reader`` on ``source:<name>``, which the model
 writer converges from each source's ``readers`` (organisations and people, :class:`SourceReaders`); a source that names
 no reader is read by nobody (:func:`workbench_decides`). ``identity: none`` is a directory stand-in's alone, for
@@ -40,7 +40,7 @@ source declares (:func:`media_locations`: its tables' own, and each ``media`` en
 table names under a prefix lives now (:class:`MediaRewrite`, applied by `workbench.lancekit.blob_reads`).
 
 No credential is declared: every property and storage option is held to an allow-list (`workbench.source_keys`), and a
-location carries no user, password, query or fragment. A ``rask`` source's token comes from the person or the
+location carries no user, password, query or fragment. A ``sjobod`` source's token comes from the person or the
 workbench's client, and a store credential from the catalog's vend or the workload's own identity.
 """
 
@@ -82,13 +82,13 @@ OrgId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 
 
 class SourceKind(StrEnum):
-    RASK = "rask"
+    SJOBOD = "sjobod"
     NAMESPACE = "namespace"
     TABLES = "tables"
 
 
 class SourceIdentity(StrEnum):
-    """Who a ``rask`` source is read as."""
+    """Who a ``sjobod`` source is read as."""
 
     #: The person, on their own token under the deployment's delegation (exchanged, or passed on).
     PERSON = "person"
@@ -143,10 +143,10 @@ class _Source(BaseModel):
     media: list[MediaRewrite] = Field(default_factory=list)
 
 
-class RaskSource(_Source):
-    """A rask lakehouse: its catalog's REST door, or a directory catalog standing in for it."""
+class SjobodSource(_Source):
+    """A Sjöbod lakehouse: its catalog's REST door, or a directory catalog standing in for it."""
 
-    kind: Literal[SourceKind.RASK] = SourceKind.RASK
+    kind: Literal[SourceKind.SJOBOD] = SourceKind.SJOBOD
     uri: str | None = None
     dir: Path | None = None
     delimiter: str = Field(default=CATALOG_DELIMITER, min_length=1)
@@ -155,15 +155,15 @@ class RaskSource(_Source):
     @model_validator(mode="after")
     def _one_catalog(self) -> Self:
         if (self.uri is None) == (self.dir is None):
-            raise ValueError(f"rask source {self.name!r} names exactly one of `uri` (the lakehouse catalog's REST door) and `dir` (a directory catalog)")
+            raise ValueError(f"Sjöbod source {self.name!r} names exactly one of `uri` (the lakehouse catalog's REST door) and `dir` (a directory catalog)")
         if self.dir is not None and self.identity is not SourceIdentity.NONE:
-            raise ValueError(f"rask source {self.name!r} is a directory catalog, which authenticates nobody: its identity is `none`")
+            raise ValueError(f"Sjöbod source {self.name!r} is a directory catalog, which authenticates nobody: its identity is `none`")
         if self.uri is not None:
             check_location(self.uri)
             if self.identity is SourceIdentity.NONE:
-                raise ValueError(f"rask source {self.name!r} is a lakehouse's REST door, which is read as the person or the workbench, never as nobody")
+                raise ValueError(f"Sjöbod source {self.name!r} is a lakehouse's REST door, which is read as the person or the workbench, never as nobody")
         if self.identity is SourceIdentity.PERSON and (self.readers.orgs or self.readers.people):
-            raise ValueError(f"rask source {self.name!r} is read as the person, so the lakehouse decides who reads it: it names no `readers`")
+            raise ValueError(f"Sjöbod source {self.name!r} is read as the person, so the lakehouse decides who reads it: it names no `readers`")
         return self
 
 
@@ -242,7 +242,7 @@ class TablesSource(_LabelledOnlyIfMarked):
         return last.removesuffix(".lance") if last.endswith(".lance") and len(last) > len(".lance") else None
 
 
-type Source = Annotated[RaskSource | NamespaceSource | TablesSource, Field(discriminator="kind")]
+type Source = Annotated[SjobodSource | NamespaceSource | TablesSource, Field(discriminator="kind")]
 
 
 class Located(BaseModel):
@@ -250,7 +250,7 @@ class Located(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    source: RaskSource | NamespaceSource | TablesSource
+    source: SjobodSource | NamespaceSource | TablesSource
     identifier: list[str]
 
 
@@ -266,9 +266,9 @@ class Sources(BaseModel):
         names = [source.name for source in self.items]
         if len(set(names)) != len(names):
             raise ValueError(f"source names must be distinct: {names}")
-        if sum(isinstance(source, RaskSource) for source in self.items) > 1:
+        if sum(isinstance(source, SjobodSource) for source in self.items) > 1:
             # One lakehouse is where a publish lands, so a second would leave it undecided.
-            raise ValueError("at most one source is a rask lakehouse")
+            raise ValueError("at most one source is a Sjöbod lakehouse")
         return self
 
     @classmethod
@@ -281,11 +281,11 @@ class Sources(BaseModel):
         return cls(items=[_beside(source, base) for source in declared.items])
 
     @property
-    def lakehouse(self) -> RaskSource | None:
-        """The rask source, which alone holds the annotation tables and is published to."""
-        return next((source for source in self.items if isinstance(source, RaskSource)), None)
+    def lakehouse(self) -> SjobodSource | None:
+        """The Sjöbod source, which alone holds the annotation tables and is published to."""
+        return next((source for source in self.items if isinstance(source, SjobodSource)), None)
 
-    def named(self, name: str) -> RaskSource | NamespaceSource | TablesSource:
+    def named(self, name: str) -> SjobodSource | NamespaceSource | TablesSource:
         """Raises:
         ValueError: No source has that name."""
         found = next((source for source in self.items if source.name == name), None)
@@ -307,14 +307,14 @@ class Sources(BaseModel):
         return Located(source=source, identifier=identifier)
 
     def dataset(self, qualified: str) -> Located:
-        """A dataset's id resolved; a lakehouse dataset is warehouse-qualified, since a one-segment name in rask is a
-        warehouse, which serves no tables (`docs/rask/COMMIT-EVENTS.md`).
+        """A dataset's id resolved; a lakehouse dataset is warehouse-qualified, since a one-segment name in Sjöbod is a
+        warehouse, which serves no tables (`docs/sjobod/COMMIT-EVENTS.md`).
 
         Raises:
             ValueError: As :meth:`locate`, or a lakehouse id with fewer than two segments.
         """
         located = self.locate(qualified)
-        if isinstance(located.source, RaskSource) and len(located.identifier) < 2:
+        if isinstance(located.source, SjobodSource) and len(located.identifier) < 2:
             delimiter = located.source.delimiter
             raise ValueError(f"lakehouse dataset {qualified!r} is not warehouse-qualified: write it {located.source.name}:<warehouse>{delimiter}<namespace>")
         return located
@@ -339,7 +339,7 @@ class Sources(BaseModel):
         """
         located = self.locate(qualified)
         source, identifier = located.source, located.identifier
-        if not identifier or (isinstance(source, RaskSource) and len(identifier) < 3):
+        if not identifier or (isinstance(source, SjobodSource) and len(identifier) < 3):
             raise ValueError(f"{qualified!r} is not a table of source {source.name!r}")
         if isinstance(source, TablesSource) and source.single is not None and identifier != [source.single]:
             raise ValueError(f"source {source.name!r} holds the one table {source.single!r}")
@@ -350,8 +350,8 @@ def _local(location: str) -> bool:
     return "://" not in location and not Path(location).is_absolute()
 
 
-def _beside(source: RaskSource | NamespaceSource | TablesSource, base: Path) -> RaskSource | NamespaceSource | TablesSource:
-    if isinstance(source, RaskSource) and source.dir is not None and not source.dir.is_absolute():
+def _beside(source: SjobodSource | NamespaceSource | TablesSource, base: Path) -> SjobodSource | NamespaceSource | TablesSource:
+    if isinstance(source, SjobodSource) and source.dir is not None and not source.dir.is_absolute():
         return source.model_copy(update={"dir": base / source.dir})
     if isinstance(source, NamespaceSource) and source.impl == "dir" and _local(root := source.properties.get("root", "/")):
         return source.model_copy(update={"properties": {**source.properties, "root": str(base / root)}})
@@ -360,28 +360,28 @@ def _beside(source: RaskSource | NamespaceSource | TablesSource, base: Path) -> 
     return source
 
 
-def qualify(source: RaskSource | NamespaceSource | TablesSource, identifier: list[str]) -> str:
+def qualify(source: SjobodSource | NamespaceSource | TablesSource, identifier: list[str]) -> str:
     """The qualified name of ``identifier`` in ``source``."""
     return f"{source.name}{SOURCE_SEPARATOR}{source.delimiter.join(identifier)}"
 
 
-def workbench_decides(source: RaskSource | NamespaceSource | TablesSource) -> bool:
+def workbench_decides(source: SjobodSource | NamespaceSource | TablesSource) -> bool:
     """Whether the workbench's own OpenFGA decides who reads ``source`` (``reader`` on ``source:<name>``): every source no
     catalog decides for per person, a lakehouse read as the workbench among them."""
-    if isinstance(source, RaskSource):
+    if isinstance(source, SjobodSource):
         return source.identity is SourceIdentity.SERVICE
     return True
 
 
-def lists_alike(source: RaskSource | NamespaceSource | TablesSource) -> bool:
+def lists_alike(source: SjobodSource | NamespaceSource | TablesSource) -> bool:
     """Whether ``source`` lists to every caller what it lists to the workbench, so a table its listing leaves out is one it
     does not hold: every source but a lakehouse read as the person, which lists each caller only what they may describe and
-    answers a table its reader may not see as one that is not there (rask's route guard, `refused_read_as_absent`, to any
+    answers a table its reader may not see as one that is not there (Sjöbod's route guard, `refused_read_as_absent`, to any
     identity, the workbench's own among them)."""
-    return not (isinstance(source, RaskSource) and source.identity is SourceIdentity.PERSON)
+    return not (isinstance(source, SjobodSource) and source.identity is SourceIdentity.PERSON)
 
 
-def require_admitted(source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller) -> None:
+def require_admitted(source: SjobodSource | NamespaceSource | TablesSource, caller: LakehouseCaller) -> None:
     """Refuse (403) a read of ``source`` the workbench decides for (:func:`workbench_decides`) by a caller its store did not
     admit (``caller.admitted``, from `workbench.media.source_gate.admit`). Every read of a source resolves it here first,
     a dataset's (`workbench.lancekit.registry.DatasetRegistry.get`) and a table's (:func:`connect_as`) alike, so the
@@ -394,7 +394,7 @@ def require_admitted(source: RaskSource | NamespaceSource | TablesSource, caller
         raise ForbiddenError(f"{caller.subject} may not read source {source.name!r}")
 
 
-def connect_as(source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller) -> LanceNamespace:
+def connect_as(source: SjobodSource | NamespaceSource | TablesSource, caller: LakehouseCaller) -> LanceNamespace:
     """``caller``'s namespace client on ``source`` (:func:`connect_source` on their tokens), once :func:`require_admitted`
     lets them read it.
 
@@ -405,10 +405,10 @@ def connect_as(source: RaskSource | NamespaceSource | TablesSource, caller: Lake
     return connect_source(source, person=caller.token, service=caller.service)
 
 
-def media_locations(source: RaskSource | NamespaceSource | TablesSource) -> list[str]:
+def media_locations(source: SjobodSource | NamespaceSource | TablesSource) -> list[str]:
     """Where an external blob of ``source``'s tables may be read from: the locations its tables are declared to lie under
     (a lakehouse's REST door declares none: its tables' own locations are what it vends) and each ``media`` location."""
-    if isinstance(source, RaskSource):
+    if isinstance(source, SjobodSource):
         declared = [str(source.dir)] if source.dir is not None else []
     elif isinstance(source, NamespaceSource):
         declared = source.roots
@@ -438,13 +438,13 @@ def _beneath(location: str, roots: list[str]) -> bool:
     return True
 
 
-def require_bases_declared(ds: lance.LanceDataset, source: RaskSource | NamespaceSource | TablesSource, table: str) -> list[str]:
+def require_bases_declared(ds: lance.LanceDataset, source: SjobodSource | NamespaceSource | TablesSource, table: str) -> list[str]:
     """The storage bases ``ds``'s manifest registers, once each lies where ``source`` admits it: under the locations it
     declares (:func:`media_locations`) or the table's own root, a local one reached through no link below them. A shallow
     clone names its source table as a base, and a branch lives under the table's own ``tree/``
     (`lance_docs/lance/format/table/layout.md` § Base Path System, `branch_tag.md` § Branch Datasets), so a clone of a
-    table the source declares and every branch are read. A lakehouse read at its REST door declares no locations: rask
-    registers a table's bases itself and refuses one a writer plants (rask's
+    table the source declares and every branch are read. A lakehouse read at its REST door declares no locations: Sjöbod
+    registers a table's bases itself and refuses one a writer plants (Sjöbod's
     `test_a_planted_base_is_refused_and_freezes_nothing`, `test_an_external_blob_base_is_authorized_per_table`), and vends
     the store credential for each, so a base there is admitted on the table's own scheme, never a local path.
 
@@ -452,7 +452,7 @@ def require_bases_declared(ds: lance.LanceDataset, source: RaskSource | Namespac
         OutsideDeclaredBase: A base lies elsewhere (403): the table is not read.
     """
     bases = [str(base.path) for base in ds.base_paths().values()]
-    if isinstance(source, RaskSource) and source.uri is not None:
+    if isinstance(source, SjobodSource) and source.uri is not None:
         scheme = split_location(ds.uri)[0].split("://")[0]
         outside = [base for base in bases if _is_local(base) or split_location(base)[0].split("://")[0] != scheme]
     else:
@@ -463,16 +463,16 @@ def require_bases_declared(ds: lance.LanceDataset, source: RaskSource | Namespac
     return bases
 
 
-def annotatable(source: RaskSource | NamespaceSource | TablesSource) -> str | None:
+def annotatable(source: SjobodSource | NamespaceSource | TablesSource) -> str | None:
     """Why a dataset of ``source`` cannot be annotated, or ``None`` when it can: a lakehouse's always can, and any other
     source's only when git marks it ``annotatable``."""
-    if isinstance(source, RaskSource) or source.annotatable:
+    if isinstance(source, SjobodSource) or source.annotatable:
         return None
     return f"source {source.name!r} is not marked annotatable"
 
 
 def connect_source(
-    source: RaskSource | NamespaceSource | TablesSource,
+    source: SjobodSource | NamespaceSource | TablesSource,
     *,
     person: Callable[[], str] | None,
     service: Callable[[], str] | None,
@@ -480,7 +480,7 @@ def connect_source(
 ) -> LanceNamespace:
     """The namespace client ``source`` is read through, presenting the token its identity names.
 
-    ``person`` and ``service`` answer the person's and the workbench's own token for the lakehouse; only a ``rask`` source
+    ``person`` and ``service`` answer the person's and the workbench's own token for the lakehouse; only a ``sjobod`` source
     over REST ever presents one, and only the one its identity names. ``headers`` (``x-lance-originator``, the run rule's)
     are the lakehouse's context headers, refused for any other source.
 
@@ -491,11 +491,11 @@ def connect_source(
         TypeError: ``headers`` were given for a source other than a lakehouse.
         ServiceUnavailableError: A lakehouse read as the workbench, and the process names no client to read it as.
     """
-    if isinstance(source, RaskSource):
+    if isinstance(source, SjobodSource):
         if source.dir is not None:
             return lance_namespace.connect("dir", {"root": str(source.dir)})
         if source.uri is None:
-            raise TypeError("a rask source's validator admits none without a catalog")
+            raise TypeError("a Sjöbod source's validator admits none without a catalog")
         if source.identity is SourceIdentity.SERVICE and service is None:
             raise ServiceUnavailableError(f"source {source.name!r} is read as the workbench, and this service mounts no token of its own")
         token = service if source.identity is SourceIdentity.SERVICE else person
@@ -516,7 +516,7 @@ __all__ = [
     "Located",
     "MediaRewrite",
     "NamespaceSource",
-    "RaskSource",
+    "SjobodSource",
     "Source",
     "SourceIdentity",
     "SourceKind",

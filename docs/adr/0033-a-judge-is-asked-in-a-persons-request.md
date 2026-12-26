@@ -9,7 +9,7 @@ A judge reads an item's picture and the labels submitted on it. The annotator re
 (`identity: person`, the default for a lakehouse source): it exchanges or passes on that person's token and holds no
 credential that reads a dataset for nobody. A runner that judged submissions in the background would have no person to
 read as. Giving the annotator's own identity a standing read on every dataset a project labels would be a credential
-trusted by position, and on the development cluster it needs a grant rask's install does not yet take from a client
+trusted by position, and on the development cluster it needs a grant Sjöbod's install does not yet take from a client
 (#39).
 
 ## Decision

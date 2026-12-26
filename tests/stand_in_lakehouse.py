@@ -1,19 +1,19 @@
-"""A lakehouse that keeps the parts of rask's published contract a publish relies on, over a real directory catalog.
+"""A lakehouse that keeps the parts of Sjöbod's published contract a publish relies on, over a real directory catalog.
 
 The catalog's REST doors are pylance's own (`lance.namespace.RestAdapter` over lance-namespace's ``dir`` catalog, what a
 stock ``RestNamespace`` speaks), so every row is written and read by real pylance. In front of them, on a real socket,
-:class:`StandInLakehouse` keeps what rask adds and the adapter lacks (`docs/rask/catalog-openapi.json`):
+:class:`StandInLakehouse` keeps what Sjöbod adds and the adapter lacks (`docs/sjobod/catalog-openapi.json`):
 
 - the ``Idempotency-Key`` of the keyed doors a publish writes through (a namespace's create, a table's create and its
-  insert), as rask keeps it (`api/idempotency.py`, `services/idempotency_records.py` at `28ac5c505`): under the caller's
+  insert), as Sjöbod keeps it (`api/idempotency.py`, `services/idempotency_records.py` at `28ac5c505`): under the caller's
   subject; a resend of the same request (its digest over the body bytes, the query and the run headers) on the same door
   and object is answered with the first answer and applies nothing; the key sent with another request, door or object
   is refused 400 (code 13); a resend while the first is unanswered and inside its 300 s lease is refused 409 (code 14)
   with ``Retry-After``, and one after the lease is answered from what the first committed, or runs where it committed
   nothing; a record older than the key's lifetime is gone, and a resend under it runs as a new request;
 - the version a write committed, in its answer (the adapter answers none);
-- ``rask.uuid`` on a table's describe, which a table dropped and made again under its name does not share;
-- ``managed_versioning`` on a table's describe, as rask answers it (`catalog/api/v1/endpoints/tables.py` at `dfbcf625e`),
+- ``sjobod.uuid`` on a table's describe, which a table dropped and made again under its name does not share;
+- ``managed_versioning`` on a table's describe, as Sjöbod answers it (`catalog/api/v1/endpoints/tables.py` at `dfbcf625e`),
   so a stock client commits what it writes itself (an index, a ``write_dataset``) through ``version/create``, which the
   adapter serves;
 - the provenance of each version a write made, as its run and inputs named it (`GET /management/v1/table/{id}/provenance`),
@@ -27,15 +27,15 @@ the paths it names, until it lets them go, as a catalog that takes a listing and
 the hold it met, so a test can let the next listings through while the held ones stay held. It can hold every
 DescribeTable the same way, and tells each change of how many requests are held through a condition a test waits on. It can lose the answer of a write that applied (answered 500 code 18, which pylance reports as an outcome it cannot
 tell), refuse every write past a count (503 code 17, applying nothing), so a publish can be cut short anywhere, and
-refuse every request on a door with a reason (400 code 13, applying nothing), as rask's write judge refuses a write and
+refuse every request on a door with a reason (400 code 13, applying nothing), as Sjöbod's write judge refuses a write and
 its commit judge a stock client's ``version/create`` it was not checked against.
 
-Every request it serves is held to the doors and headers `docs/rask/used-doors.json` declares (`tests.rask_doors`): one
+Every request it serves is held to the doors and headers `docs/sjobod/used-doors.json` declares (`tests.sjobod_doors`): one
 outside them fails the test when the stand-in closes.
 
-Given a cluster's ServiceAccount issuer (`tests.identity.ServiceAccountIssuer`), it admits a caller as rask admits a
-service (`catalog/api/security.py` at rask `17734e3b9`): a bearer that issuer signed for the catalog's audience
-(`rask-catalog`), unexpired and minted for no longer than an hour, is the principal
+Given a cluster's ServiceAccount issuer (`tests.identity.ServiceAccountIssuer`), it admits a caller as Sjöbod admits a
+service (`catalog/api/security.py` at Sjöbod `17734e3b9`): a bearer that issuer signed for the catalog's audience
+(`sjobod-catalog`), unexpired and minted for no longer than an hour, is the principal
 `kubernetes~system:serviceaccount:<ns>:<sa>`; any other bearer, a client's token from an identity provider among them,
 and a request with none, is refused 401 before it reaches a door. Without one it checks no bearer. It vends no
 credential: that is read back on the development estate's live run.
@@ -68,7 +68,7 @@ from lance_namespace import DescribeNamespaceRequest
 from pydantic import BaseModel, Field
 
 from tests.identity import LAKEHOUSE_SA_AUDIENCE, ServiceAccountIssuer, ServiceAccountRefusedError
-from tests.rask_doors import DoorLedger
+from tests.sjobod_doors import DoorLedger
 from workbench.governed.token_exchange import ServiceToken
 from workbench.lancekit.catalog import connect_catalog
 from workbench.lancekit.registry import TABLE_UUID_PROPERTY
@@ -76,7 +76,7 @@ from workbench.lancekit.registry import TABLE_UUID_PROPERTY
 
 #: The doors a write goes through that take a key, by the last segment of their path.
 KEYED_DOORS = {("namespace", "create"), ("table", "create"), ("table", "insert")}
-#: A listing's path: a namespace's ListNamespaces or ListTables (`docs/rask/catalog-openapi.json`).
+#: A listing's path: a namespace's ListNamespaces or ListTables (`docs/sjobod/catalog-openapi.json`).
 LISTING = re.compile(r"/v1/namespace/[^/]+/(table/)?list")
 #: A table's DescribeTable.
 DESCRIBE = re.compile(r"/v1/table/[^/]+/describe")
@@ -95,7 +95,7 @@ class Write(BaseModel):
 
 
 class Input(BaseModel):
-    """One table a write's run named as read (`x-rask-inputs`)."""
+    """One table a write's run named as read (`x-sjobod-inputs`)."""
 
     table: list[str]
     version: int
@@ -114,7 +114,7 @@ class Provenance(BaseModel):
 
 
 class _Kept(BaseModel):
-    """A key's record, as rask keeps it under (caller, key): the door and object it is bound to, the request's digest,
+    """A key's record, as Sjöbod keeps it under (caller, key): the door and object it is bound to, the request's digest,
     and the answer once there is one."""
 
     door: str
@@ -126,18 +126,18 @@ class _Kept(BaseModel):
     status: int | None = None
     body: bytes = b""
     #: What the attempt's write committed and answered, kept as soon as it landed, before its answer is given: what a
-    #: takeover after the lease is answered from, as rask answers a row write's takeover from the commit its key stamped.
+    #: takeover after the lease is answered from, as Sjöbod answers a row write's takeover from the commit its key stamped.
     landed_status: int | None = None
     landed_body: bytes = b""
 
 
-#: The run headers rask's digest of a keyed request covers besides its body and query (`api/idempotency.py`
+#: The run headers Sjöbod's digest of a keyed request covers besides its body and query (`api/idempotency.py`
 #: `_DIGESTED_HEADERS` at `28ac5c505`).
-DIGESTED_HEADERS = ("x-rask-run-id", "x-rask-job-namespace", "x-rask-job", "x-rask-inputs")
+DIGESTED_HEADERS = ("x-sjobod-run-id", "x-sjobod-job-namespace", "x-sjobod-job", "x-sjobod-inputs")
 
 
 def request_digest(body: bytes, *, query: list[tuple[str, str]], headers: dict[str, str]) -> str:
-    """rask's digest of a keyed request (`api/idempotency.py` `request_digest` at `28ac5c505`): the sorted compact JSON of
+    """Sjöbod's digest of a keyed request (`api/idempotency.py` `request_digest` at `28ac5c505`): the sorted compact JSON of
     every query parameter and each run header present, a newline, then the body's bytes."""
     pairs = sorted([["query", name, value] for name, value in query] + [["header", name, headers[name]] for name in DIGESTED_HEADERS if name in headers])
     digest = hashlib.sha256(json.dumps(pairs, separators=(",", ":"), ensure_ascii=False).encode())
@@ -147,7 +147,7 @@ def request_digest(body: bytes, *, query: list[tuple[str, str]], headers: dict[s
 
 
 def caller_scope(authorization: str | None) -> str:
-    """The scope a caller's keys live under: rask's is a hash of the verified subject, so the stand-in reads the subject
+    """The scope a caller's keys live under: Sjöbod's is a hash of the verified subject, so the stand-in reads the subject
     off the bearer (unverified, as it verifies nothing), and a caller with none is the one anonymous scope."""
     if not authorization:
         return "anonymous"
@@ -221,17 +221,17 @@ class StandInLakehouse:
         #: code 13, applying nothing.
         self.refusals: dict[str, str] = {}
         #: The refusals the next requests on each door (``namespace/create``, ...) are answered with, in order, each its
-        #: status and code, applying nothing: as rask answers a create under a warehouse that does not stand yet (404 code
+        #: status and code, applying nothing: as Sjöbod answers a create under a warehouse that does not stand yet (404 code
         #: 1, its names absent) or by a caller not yet granted there (403 code 15).
         self.refused_next: dict[str, list[tuple[int, int]]] = {}
-        #: rask's lease on an unanswered claim (300 s) and a key record's lifetime (`LANCE_IDEMPOTENCY_LIFETIME_SECONDS`,
+        #: Sjöbod's lease on an unanswered claim (300 s) and a key record's lifetime (`LANCE_IDEMPOTENCY_LIFETIME_SECONDS`,
         #: 86,400 s by default), each at `28ac5c505`.
         self.key_lease_s = 300.0
         self.key_lifetime_s = 86_400.0
         #: Seconds added to the stand-in's clock, so a test can let a key's lifetime pass.
         self.clock_offset = 0.0
         self._keys: dict[tuple[str, str], _Kept] = {}
-        #: Every request on a door or with a context header `docs/rask/used-doors.json` does not declare.
+        #: Every request on a door or with a context header `docs/sjobod/used-doors.json` does not declare.
         self.doors = DoorLedger()
         #: While set, every listing waits for it to be set before it is answered: what a test lets go by setting it. A
         #: listing waits on the one it met, so setting this back to ``None`` lets the next ones through and holds the rest.
@@ -368,7 +368,7 @@ class StandInLakehouse:
                 held = lakehouse.provenance.get((table_id, number))
                 row = {"version": number, "timestamp": "2026-11-30T00:00:00", "operation": type(transaction.operation).__name__ if transaction else None}
                 if transaction and isinstance(transaction.operation, lance.LanceOperation.CreateIndex):
-                    # rask answers a list of an operation's details as its length (HistoryRow).
+                    # Sjöbod answers a list of an operation's details as its length (HistoryRow).
                     row |= {"new_indices": len(transaction.operation.new_indices), "removed_indices": len(transaction.operation.removed_indices)}
                 if held is not None:
                     row |= {"author": held.author, "run_id": held.run_id, "job_namespace": held.job_namespace, "job": held.job}
@@ -378,7 +378,7 @@ class StandInLakehouse:
         @app.get("/management/v1/table/{table_id}/downstream")
         async def downstream(table_id: str, depth: int = 20) -> JSONResponse:
             """The tables :attr:`provenance` says were written from ``table_id``, one link deep: one the caller may not read is
-            left out with its link, and ``complete`` is false for it, as rask answers (`docs/rask/catalog-openapi.json`)."""
+            left out with its link, and ``complete`` is false for it, as Sjöbod answers (`docs/sjobod/catalog-openapi.json`)."""
             lakehouse.lineage_asked.append(table_id)
             if lakehouse.lineage_refused is not None:
                 return JSONResponse({"error": "the lineage is not answered", "code": 17}, status_code=lakehouse.lineage_refused)
@@ -497,7 +497,7 @@ class StandInLakehouse:
         if record is not None:
             self._keys[record] = _Kept(door=where, object_id=object_id, digest=digest, claimed_at=now, written_at=now)
         if where == "table/create" and not self._namespace_exists(object_id.rpartition("$")[0]):
-            # The directory catalog makes a table's directory whatever its namespace; rask refuses a create in none.
+            # The directory catalog makes a table's directory whatever its namespace; Sjöbod refuses a create in none.
             self.writes.append(Write(door=where, object_id=object_id, key=key, digest=digest, applied=False))
             return JSONResponse({"error": f"namespace {object_id.rpartition('$')[0]} not found", "code": 1}, status_code=404)
         if (refused := self.held_refusals.get(where)) is not None and refused[0] > 0:
@@ -519,10 +519,10 @@ class StandInLakehouse:
                 self.provenance[(object_id, after)] = Provenance(
                     table=object_id,
                     version=after,
-                    run_id=request.headers.get("x-rask-run-id"),
-                    job_namespace=request.headers.get("x-rask-job-namespace"),
-                    job=request.headers.get("x-rask-job"),
-                    inputs=[Input.model_validate(entry) for entry in json.loads(request.headers.get("x-rask-inputs") or "[]")],
+                    run_id=request.headers.get("x-sjobod-run-id"),
+                    job_namespace=request.headers.get("x-sjobod-job-namespace"),
+                    job=request.headers.get("x-sjobod-job"),
+                    inputs=[Input.model_validate(entry) for entry in json.loads(request.headers.get("x-sjobod-inputs") or "[]")],
                 )
         if record is not None:
             self._keys[record] = self._keys[record].model_copy(update={"landed_status": answer.status_code, "landed_body": content})

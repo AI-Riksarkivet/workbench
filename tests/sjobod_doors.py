@@ -1,9 +1,9 @@
-"""What a stand-in lakehouse holds every request it serves to: a door and headers `docs/rask/used-doors.json` declares.
+"""What a stand-in lakehouse holds every request it serves to: a door and headers `docs/sjobod/used-doors.json` declares.
 
-The contract check (`scripts/rask_contract.py`) fails when a door the workbench uses changes in the lakehouse, and it
+The contract check (`scripts/sjobod_contract.py`) fails when a door the workbench uses changes in the lakehouse, and it
 knows which doors those are only from that file. So every stand-in that answers the workbench's lakehouse calls over
 HTTP (`tests.stand_in_lakehouse`, `tests.vending_catalog`, the catalog a test serves itself through :class:`DoorLedger`,
-and a respx router through :func:`lakehouse_router`) records each request on a door, or with an ``x-rask-*`` or
+and a respx router through :func:`lakehouse_router`) records each request on a door, or with an ``x-sjobod-*`` or
 ``x-lance-*`` header, the file does not declare, and fails the test that made it when it closes: a call the workbench
 starts making is declared, and so checked, before it lands.
 """
@@ -17,11 +17,11 @@ from functools import cache
 
 import respx
 
-from scripts.rask_contract import OPENAPI, VENDORED, UsedDoors, template_of
+from scripts.sjobod_contract import OPENAPI, VENDORED, UsedDoors, template_of
 
 
-#: The header prefixes that carry rask's or Lance's own context, every one of which the workbench must declare.
-CONTEXT_PREFIXES = ("x-rask-", "x-lance-")
+#: The header prefixes that carry Sjöbod's or Lance's own context, every one of which the workbench must declare.
+CONTEXT_PREFIXES = ("x-sjobod-", "x-lance-")
 
 
 @cache
@@ -35,16 +35,16 @@ def _spec() -> dict[str, object]:
 
 
 def undeclared(method: str, path: str, headers: Mapping[str, str]) -> list[str]:
-    """What of one request (``path`` as it arrived, percent-encoded) `docs/rask/used-doors.json` does not declare."""
+    """What of one request (``path`` as it arrived, percent-encoded) `docs/sjobod/used-doors.json` does not declare."""
     found: list[str] = []
     template = template_of(_spec(), method, path)
     if template is None:
         found.append(f"{method.upper()} {path}: no door of the vendored contract")
     elif _declared().door(method, template) is None:
-        found.append(f"{method.upper()} {template}: a door docs/rask/used-doors.json does not declare")
+        found.append(f"{method.upper()} {template}: a door docs/sjobod/used-doors.json does not declare")
     terms = set(_declared().terms)
     found.extend(
-        f"{method.upper()} {path}: the header {name} docs/rask/used-doors.json does not declare"
+        f"{method.upper()} {path}: the header {name} docs/sjobod/used-doors.json does not declare"
         for name in (n.lower() for n in headers)
         if name.startswith(CONTEXT_PREFIXES) and name not in terms
     )
@@ -62,7 +62,7 @@ class DoorLedger:
 
     def close(self) -> None:
         if self.found:
-            raise AssertionError("the workbench called the lakehouse outside docs/rask/used-doors.json:\n  " + "\n  ".join(sorted(set(self.found))))
+            raise AssertionError("the workbench called the lakehouse outside docs/sjobod/used-doors.json:\n  " + "\n  ".join(sorted(set(self.found))))
 
 
 @contextmanager

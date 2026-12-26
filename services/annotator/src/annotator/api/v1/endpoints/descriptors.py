@@ -9,7 +9,7 @@ for every reader of the dataset, each through their own opens (`workbench.lancek
 Who may write:
 
 - a lakehouse read as the person: the lakehouse, asked as them at its own door about every table at once
-  (``POST /management/v1/access/my-permissions``, `docs/rask/catalog-openapi.json`), ``can_write_data``;
+  (``POST /management/v1/access/my-permissions``, `docs/sjobod/catalog-openapi.json`), ``can_write_data``;
 - any source the workbench decides for (a lance-namespace catalog, a bare table, a lakehouse read as the workbench),
   whose data the workbench only reads: an administrator of an organisation its declared readers name
   (:func:`workbench_lets_describe`); with authorization off, which the settings allow only with sign-in off, everyone;
@@ -54,17 +54,17 @@ from workbench.lancekit.suggestion import Answers
 from workbench.media.deps import StateDep
 from workbench.media.state import AppState, dataset_handle
 from workbench.media.suggestions import descriptor_suggestion, standing
-from workbench.sources import NamespaceSource, RaskSource, SourceIdentity, TablesSource, lists_alike, workbench_decides
+from workbench.sources import NamespaceSource, SjobodSource, SourceIdentity, TablesSource, lists_alike, workbench_decides
 
 
 router = APIRouter(prefix="/descriptors", tags=["descriptors"], dependencies=RECORDS_PERSON)
 
 #: The most a person's answers may hold, serialized: a few dozen choices, each a column or a short list.
 MAX_ANSWERS_BYTES: Final = 64 * 1024
-#: What the lakehouse names the permission to write a table's data (`docs/rask/catalog-openapi.json`, MyPermissionsResponse).
+#: What the lakehouse names the permission to write a table's data (`docs/sjobod/catalog-openapi.json`, MyPermissionsResponse).
 CAN_WRITE_DATA: Final = "can_write_data"
 #: How many tables one question asks about: each is two of the pairs the lakehouse takes at once (the action, and whether
-#: the caller sees the table), 1,000 items at most (`docs/rask/catalog-openapi.json`, MyPermissionsBatchRequest).
+#: the caller sees the table), 1,000 items at most (`docs/sjobod/catalog-openapi.json`, MyPermissionsBatchRequest).
 MOST_ASKED: Final = 200
 
 #: What a caller who may write every table they see is told of a record that names one they could not open: the rule, and
@@ -102,10 +102,10 @@ class _Verdicts(BaseModel):
     results: list[_Verdict]
 
 
-def _lakehouse_refuses(source: RaskSource, caller: LakehouseCaller, tables: dict[str, list[str]]) -> list[str]:
+def _lakehouse_refuses(source: SjobodSource, caller: LakehouseCaller, tables: dict[str, list[str]]) -> list[str]:
     """The tables of ``tables`` (each by its catalog id) the lakehouse does not let ``caller`` write, asked as them, on
     their own token, in one question at the lakehouse's own door (``POST /management/v1/access/my-permissions``,
-    `docs/rask/catalog-openapi.json`), which answers for the caller alone, in the order asked, and ``false`` alike for a
+    `docs/sjobod/catalog-openapi.json`), which answers for the caller alone, in the order asked, and ``false`` alike for a
     table they may not see and a name that holds none. Any other answer, or none in time, says nothing, and the save is
     refused 503 rather than decided on a check that did not run."""
     if source.uri is None or caller.token is None:
@@ -140,7 +140,7 @@ def _lakehouse_refuses(source: RaskSource, caller: LakehouseCaller, tables: dict
     return refused
 
 
-async def workbench_lets_describe(authz: Authorizer, source: RaskSource | NamespaceSource | TablesSource, subject: str) -> bool:
+async def workbench_lets_describe(authz: Authorizer, source: SjobodSource | NamespaceSource | TablesSource, subject: str) -> bool:
     """Who may describe a dataset of a source the workbench decides for (owner, 2026-11-30): an administrator of an
     organisation its declared readers name (``can_administer`` on ``org:<id>`` for an id in ``readers.orgs``). Where two
     organisations read one source, an admin of either sets the description both read."""
@@ -164,10 +164,10 @@ class Writable(BaseModel):
 
 
 async def writable(
-    authz: Authorizer | None, source: RaskSource | NamespaceSource | TablesSource, tables: dict[str, list[str]], caller: LakehouseCaller, subject: str
+    authz: Authorizer | None, source: SjobodSource | NamespaceSource | TablesSource, tables: dict[str, list[str]], caller: LakehouseCaller, subject: str
 ) -> Writable:
     """Which of ``tables`` (each by its catalog id) the caller may write, by its source's rule (the module's docstring)."""
-    if isinstance(source, RaskSource) and source.identity is SourceIdentity.PERSON:
+    if isinstance(source, SjobodSource) and source.identity is SourceIdentity.PERSON:
         refused = set(await run_in_threadpool(_lakehouse_refuses, source, caller, tables))
         return Writable(
             tables={table: table not in refused for table in tables},
@@ -185,7 +185,7 @@ async def writable(
 
 
 async def require_write(
-    authz: Authorizer | None, source: RaskSource | NamespaceSource | TablesSource, tables: dict[str, list[str]], caller: LakehouseCaller, subject: str
+    authz: Authorizer | None, source: SjobodSource | NamespaceSource | TablesSource, tables: dict[str, list[str]], caller: LakehouseCaller, subject: str
 ) -> None:
     """Refuse (403) a caller who may not write every one of ``tables``, naming only those of them they may not."""
     if (refusal := (await writable(authz, source, tables, caller, subject)).refusal(list(tables))) is not None:

@@ -96,7 +96,7 @@ def _beside_the_lake(tmp_path: Path, *, annotatable: bool | None) -> list[dict[s
     archive: dict[str, Any] = {"kind": "namespace", "name": "archive", "impl": "dir", "properties": {"root": str(tmp_path / "archive")}}
     if annotatable is not None:
         archive["annotatable"] = annotatable
-    return [{"kind": "rask", "name": "lake", "dir": str(tmp_path / "lake"), "identity": "none"}, archive]
+    return [{"kind": "sjobod", "name": "lake", "dir": str(tmp_path / "lake"), "identity": "none"}, archive]
 
 
 @pytest.mark.parametrize("named", [True, False], ids=["named", "by-default"])

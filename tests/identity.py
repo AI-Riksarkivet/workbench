@@ -22,7 +22,7 @@ signs one proof per request.
 2026-12-01): tokens whose `iss` is the cluster's issuer, `sub` `system:serviceaccount:<ns>:<sa>`, and an `aud` the pod's
 projection names, which it writes to a file as the kubelet does; discovery and the key set on a loopback port, answered
 only to a bearer it signed for the API server's own audience (k3s answers 401 to anyone else). It verifies a token as
-rask's doors do (`lakehouse.governed.machine_identity` at rask `17734e3b9`): signature, issuer, one audience, expiry,
+Sjöbod's doors do (`lakehouse.governed.machine_identity` at Sjöbod `17734e3b9`): signature, issuer, one audience, expiry,
 and a lifetime no longer than the door admits, naming the principal `kubernetes~<sub>`.
 """
 
@@ -92,9 +92,9 @@ class BrowserKey:
 #: The issuer a cluster's ServiceAccount tokens name (k3s's default), and the API server's own audience.
 CLUSTER_ISSUER: Final = "https://kubernetes.default.svc.cluster.local"
 API_AUDIENCE: Final = CLUSTER_ISSUER
-#: The audience rask's catalog verifies a ServiceAccount token for (`RASK_SA_AUDIENCE`), and the longest lifetime it
-#: admits one minted with (`RASK_SA_MAX_TOKEN_SECONDS`), as the dev estate runs it.
-LAKEHOUSE_SA_AUDIENCE: Final = "rask-catalog"
+#: The audience Sjöbod's catalog verifies a ServiceAccount token for (`SJOBOD_SA_AUDIENCE`), and the longest lifetime it
+#: admits one minted with (`SJOBOD_SA_MAX_TOKEN_SECONDS`), as the dev estate runs it.
+LAKEHOUSE_SA_AUDIENCE: Final = "sjobod-catalog"
 LAKEHOUSE_SA_MAX_SECONDS: Final = 3600
 #: What a projected token lives for in the chart's pods.
 PROJECTED_SECONDS: Final = 600

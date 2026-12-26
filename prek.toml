@@ -9,7 +9,7 @@ hooks = [
   # deploy/ fixtures may hold multi-document manifests and Helm templates.
   { id = "check-yaml", exclude = "^deploy/" },
   { id = "check-toml" },
-  { id = "check-added-large-files", exclude = "(^|/)(uv\\.lock|bun\\.lock)$|^docs/rask/" },
+  { id = "check-added-large-files", exclude = "(^|/)(uv\\.lock|bun\\.lock)$|^docs/sjobod/" },
   { id = "check-merge-conflict" },
 ]
 

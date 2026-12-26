@@ -47,14 +47,14 @@ def format_metadata() -> dict[str, str]:
 
 def class_type() -> pa.DataType:
     """The Arrow type of a label's class in the wire table and the published table: a dictionary of its names, as Arrow
-    and Lance name it ``dict:string:int32:false`` (rask's `lance_docs`, `lance/format/table/schema.md` § Dictionary Type).
+    and Lance name it ``dict:string:int32:false`` (Sjöbod's `lance_docs`, `lance/format/table/schema.md` § Dictionary Type).
 
     ``int32`` indices, Arrow's default and the house's for closed text (`docs/design/data-path.md` §5), so no
     count of a project's classes outgrows the type. Measured on pylance 15.0.0 with pyarrow 25.0.0 (2026-12-09): a table
     created through a lance-namespace's doors and appended to with a batch of another dictionary reads back as this type,
     each fragment its own dictionary and every row its name; compaction keeps it. Lance's own append, and the directory
     catalog's insert, refuse plain strings into it, or a dictionary into a plain column (``Append with different
-    schema``); rask's ``InsertIntoTable`` casts a batch to the table's schema instead, so there it is stored as the
+    schema``); Sjöbod's ``InsertIntoTable`` casts a batch to the table's schema instead, so there it is stored as the
     dictionary. Its files are the size of plain strings' (Lance dictionary-encodes a repeated string itself), and its
     Arrow is a fifth of theirs at 100,000 rows of 20 classes.
 
@@ -68,7 +68,7 @@ def mask_type() -> pa.DataType:
     """The Arrow type of a mask's counts in the wire table and the published table: ``string``, because COCO's own form
     of a mask's counts is a string: COCO's JSON keeps the compressed counts (`annotator.projects.masks`) as text, and
     `pycocotools.mask.decode` takes them as a ``str``, so a reader hands a published cell to it as it is. Lance stores a
-    string natively (rask's `lance_docs`, `lance/guide/data_types.md` § String and Binary Types).
+    string natively (Sjöbod's `lance_docs`, `lance/guide/data_types.md` § String and Binary Types).
 
     A second reason, measured: as ``binary`` the column breaks the Hugging Face `datasets` Lance loader (5.2.0), which an
     export's card names; it reads the first row of every binary column to guess a media type and fails when that row is

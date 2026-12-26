@@ -1,12 +1,12 @@
 """The pinned OpenBao on loopback, as the platform's secret store, for the offline suites that sign media links and issue
 database logins.
 
-The binary is the one the Dagger module pins (`.dagger/main.go`'s `OpenbaoImage`, the image rask's development store
+The binary is the one the Dagger module pins (`.dagger/main.go`'s `OpenbaoImage`, the image Sjöbod's development store
 runs): `dagger call test` copies it onto PATH and `make openbao` exports it to `.localbin/bao`. Missing, the fixture
 fails rather than skips, so a lane without it reports the gap.
 
 One `bao server -dev` per xdist worker, in memory. A test takes the workbench's objects on it as `deploy/openbao-client.yaml`
-declares them (:class:`WorkbenchStore`), created the way the store's operator creates a client's objects (rask's
+declares them (:class:`WorkbenchStore`), created the way the store's operator creates a client's objects (Sjöbod's
 docs/OPERATORS.md § 10): policies `client.<scope>.<policy>`, login roles `client.workbench.<role>` bound to one
 ServiceAccount and audience with no default policy, the database engine and its issuer password, its static roles once
 the database holds their logins (:meth:`WorkbenchStore.write_static_roles`), and the transit keys with their rotation.

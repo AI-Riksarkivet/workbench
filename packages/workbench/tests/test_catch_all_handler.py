@@ -36,10 +36,10 @@ def test_the_catch_all_leaks_no_internals() -> None:
 
     @app.get("/boom")
     async def boom() -> None:
-        raise RuntimeError("/var/lib/rask/creds")
+        raise RuntimeError("/var/lib/sjobod/creds")
 
     body = _client(app).get("/boom").text
-    assert "/var/lib/rask/creds" not in body, f"the 500 body carried the exception text: {body}"
+    assert "/var/lib/sjobod/creds" not in body, f"the 500 body carried the exception text: {body}"
     assert "Traceback" not in body
 
 

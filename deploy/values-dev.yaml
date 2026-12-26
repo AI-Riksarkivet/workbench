@@ -1,33 +1,33 @@
-# The development estate's settings: the workbench beside the dev estate's rask release (k3s, Traefik's Gateway, the dev
+# The development estate's settings: the workbench beside the dev estate's Sjöbod release (k3s, Traefik's Gateway, the dev
 # Dex), in a namespace of its own (`workbench`), reached at http://workbench.localhost:8080 through the same port-forward
-# to the Gateway that reaches rask's console at http://localhost:8080. NOT FOR PRODUCTION.
+# to the Gateway that reaches Sjöbod's console at http://localhost:8080. NOT FOR PRODUCTION.
 #
 # The dev Dex binds no token and exchanges none of its own (its discovery read 2026-11-16 advertises no
 # `dpop_signing_alg_values_supported`; its token-exchange grant takes only an upstream connector's token), so the app
-# asks for the lakehouse's audience beside its own (Dex's cross-client scope, which rask's audience client issues to
+# asks for the lakehouse's audience beside its own (Dex's cross-client scope, which Sjöbod's audience client issues to
 # every client in the fixture's `clients`, `deploy/dex-client.yaml`), the token is a bearer, and the services pass it on.
 #
 # `make deploy-dev` installs the chart (`chart/`) as release `workbench` in namespace `workbench` with this file alone
 # and the image tags of the commit it builds (docs/DEPLOY.md).
 docs: true
-# The Gateway rask's routes attach to (rask's deploy/values-local.yaml), under a hostname of the workbench's own: rask's
+# The Gateway Sjöbod's routes attach to (Sjöbod's deploy/values-local.yaml), under a hostname of the workbench's own: Sjöbod's
 # console holds `/` with no hostname, and a route naming a hostname wins over it (Gateway API's precedence).
 route:
   parentRefs: [{name: traefik-gateway, namespace: kube-system, sectionName: web}]
   hostnames: [workbench.localhost]
-# The Gateway's data plane runs in the k3s pod CIDR, as rask's `forwardedAllowIps` in deploy/values-local.yaml.
+# The Gateway's data plane runs in the k3s pod CIDR, as Sjöbod's `forwardedAllowIps` in deploy/values-local.yaml.
 forwardedAllowIps: 10.42.0.0/16
-# rask's catalog and Collector, reached across namespaces by their Services' namespace-qualified names; rask is read as
+# Sjöbod's catalog and Collector, reached across namespaces by their Services' namespace-qualified names; Sjöbod is read as
 # the person whose token Dex issued (`auth.lakehouse.delegation: forward`).
 sources:
   - name: lake
     title: The dev estate's lakehouse
-    kind: rask
-    uri: http://rask-catalog.default.svc:2333
+    kind: sjobod
+    uri: http://sjobod-catalog.default.svc:2333
   # The workbench's own demo data (`demo` below): the corpus, recordings and films the local stack seeds, in the
   # directory catalog the demo Job writes at `lakehouse/` on the release's demo claim, read-only. No catalog knows the
   # person here, so the workbench's own OpenFGA decides who reads it: four of the dev Dex's five demo people, named as
-  # rask names them (`dex~<the local connector's user id>`, rask's deploy/fixtures/dex/chart/values.yaml). The fifth,
+  # Sjöbod names them (`dex~<the local connector's user id>`, Sjöbod's deploy/fixtures/dex/chart/values.yaml). The fifth,
   # erin (`dex~bbca9aad-6c7c-4bcd-a88e-f74abbae1185`), is left out, so a signed-in non-reader's refusal can be read back.
   - name: demo
     title: Workbench demo (corpus, recordings, films)
@@ -63,18 +63,18 @@ demo:
 models:
   endpoint:
     url: http://workbench-model-stand-in:8120
-# The dev estate's object store, rask's RustFS fixture (Service `rask-rustfs` in `default`, path-style; NodePort 30900 on
-# the node), whose STS takes a ServiceAccount token for `rask-object-store`. The workbench's bucket and its annotator's
-# canned policy are what `objectStore` in `deploy/lakehouse-client.yaml` asks rask's release to provision.
+# The dev estate's object store, Sjöbod's RustFS fixture (Service `sjobod-rustfs` in `default`, path-style; NodePort 30900 on
+# the node), whose STS takes a ServiceAccount token for `sjobod-object-store`. The workbench's bucket and its annotator's
+# canned policy are what `objectStore` in `deploy/lakehouse-client.yaml` asks Sjöbod's release to provision.
 exports:
   enabled: true
   store:
-    url: http://rask-rustfs.default:9000
+    url: http://sjobod-rustfs.default:9000
     region: us-east-1
-    audience: rask-object-store
+    audience: sjobod-object-store
   grants: ["s3://workbench-exports"]
-# The dev estate's OTLP gateway (rask's `observability` fixture, Service `otel-collector` in namespace `observability`),
-# which admits an export only on a cluster ServiceAccount token for its audience `rask-otlp` (its `oidc` extension, read
+# The dev estate's OTLP gateway (Sjöbod's `observability` fixture, Service `otel-collector` in namespace `observability`),
+# which admits an export only on a cluster ServiceAccount token for its audience `sjobod-otlp` (its `oidc` extension, read
 # 2026-11-20): each pod presents its own. It routes no scope of the workbench's to a table of its own, so the workbench's
 # audit records (scope `workbench.audit`) are stored with the general logs there.
 otel:
@@ -82,7 +82,7 @@ otel:
   endpoint: http://otel-collector.observability.svc:4318
   environment: dev
   identity:
-    audience: rask-otlp
+    audience: sjobod-otlp
 image:
   repository: localhost:5000/workbench-annotator
 media:
@@ -119,25 +119,25 @@ auth:
   oidc:
     # The dev Dex's issuer as the browser reaches it, and where the pods fetch its discovery and keys in-cluster.
     issuer: http://localhost:8080/dex
-    discoveryUrl: http://rask-dex.default.svc:5556/dex
+    discoveryUrl: http://sjobod-dex.default.svc:5556/dex
     # Under Dex, the app's own client id: Dex adds the requesting client to every cross-client token's `aud`.
     audience: workbench-app
-    # As rask names the dev Dex's people (rask's `auth.oidc.idpId` and `connectors` with `dex.enabled`).
+    # As Sjöbod names the dev Dex's people (Sjöbod's `auth.oidc.idpId` and `connectors` with `dex.enabled`).
     idpId: dex
     connectors: { local: dex }
     publicOrigin: http://workbench.localhost:8080
     dpopRequired: false
   # The person's own token is passed on, so no exchange client exists. Each pod's own identity at the lakehouse is its
-  # projected ServiceAccount token for rask's `rask-catalog` (the chart's default `auth.lakehouse.identity`).
+  # projected ServiceAccount token for Sjöbod's `sjobod-catalog` (the chart's default `auth.lakehouse.identity`).
   lakehouse:
-    audience: rask-lakehouse
+    audience: sjobod-lakehouse
     delegation: forward
   # The workbench's own OpenFGA, the development fixture `deploy/fixtures/openfga` in this namespace, which admits each
   # pod's projected token for `workbench-openfga` (the chart's default `auth.fga.identity`) from the ServiceAccounts its
   # allow-list names.
   fga:
     apiUrl: http://workbench-openfga:8080
-    # The dev Dex's alice (rask's estate admin, `scripts/dex_principal.py` in rask) administers `acme`.
+    # The dev Dex's alice (Sjöbod's estate admin, `scripts/dex_principal.py` in Sjöbod) administers `acme`.
     orgs:
       acme:
         admins: [dex~08a8684b-db88-4b73-90a9-3cd1661f5466]
@@ -146,8 +146,8 @@ app:
   image:
     repository: localhost:5000/workbench-app
   oidc:
-    scopes: [openid, profile, email, offline_access, federated:id, "audience:server:client_id:rask-lakehouse"]
-    # rask's dev Dex keeps a login session (its fixture sets `DEX_SESSIONS_ENABLED` and a `sessions:` block), so a reload
+    scopes: [openid, profile, email, offline_access, federated:id, "audience:server:client_id:sjobod-lakehouse"]
+    # Sjöbod's dev Dex keeps a login session (its fixture sets `DEX_SESSIONS_ENABLED` and a `sessions:` block), so a reload
     # signs the person in again without its form while that session lasts (docs/DEPLOY.md).
     silentSignIn: true
 # The annotator's state: the database `annotator` of the development PostgreSQL (`deploy/fixtures/postgres`), whose
@@ -164,9 +164,9 @@ state:
     annotator: proofs_annotator
     viewer: proofs_viewer
     search: proofs_search
-# The dev estate's secret store: rask's `openbao` fixture (Service `rask-openbao` in `default`, plain HTTP), holding
+# The dev estate's secret store: Sjöbod's `openbao` fixture (Service `sjobod-openbao` in `default`, plain HTTP), holding
 # the workbench's objects as `deploy/openbao-client.yaml` declares them (the chart's defaults name them).
 secretStore:
-  address: http://rask-openbao.default.svc:8200
+  address: http://sjobod-openbao.default.svc:8200
 networkPolicy:
   enabled: true

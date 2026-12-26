@@ -54,7 +54,7 @@ FILM, RECORDING = TimeBase(num=1, den=25), TimeBase(num=1, den=48_000)
 
 @pytest.fixture
 def lakehouse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cluster: ServiceAccountIssuer) -> Iterator[StandInLakehouse]:
-    """The stand-in lakehouse holding the publish warehouse, admitting the cluster's ServiceAccount tokens, as rask does."""
+    """The stand-in lakehouse holding the publish warehouse, admitting the cluster's ServiceAccount tokens, as Sjöbod does."""
     monkeypatch.setattr(lakehouse_module, "WRITE_BACKOFF_S", 0.0)
     with stand_in_lakehouse(tmp_path / "lakehouse", cluster) as running:
         connect_catalog(running.inside, token=None).create_namespace(CreateNamespaceRequest(id=["annotations"]))

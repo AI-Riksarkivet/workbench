@@ -106,7 +106,7 @@ class ItemSource(BaseModel):
     #: sender (`annotator.corpus.input_tables`); None for a dataset that declares no search. Only this table is ever a
     #: publish's input.
     table: Text | None = None
-    #: The identity the lakehouse gives `table` (DescribeTable's ``rask.uuid``) as the sender's read answered it at send,
+    #: The identity the lakehouse gives `table` (DescribeTable's ``sjobod.uuid``) as the sender's read answered it at send,
     #: written by the server beside `table`; None for a source that gives none. A table made again under the same name
     #: has another, so a published row names exactly the table its item was read from.
     table_uuid: Text | None = None

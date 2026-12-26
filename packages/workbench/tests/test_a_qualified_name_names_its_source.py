@@ -1,6 +1,6 @@
 """A dataset's or table's name carries its source (``<source>:<id>``), and each source admits the ids its kind can hold.
 
-A lakehouse id names its warehouse first (`docs/rask/COMMIT-EVENTS.md`: a one-segment namespace is a warehouse, which
+A lakehouse id names its warehouse first (`docs/sjobod/COMMIT-EVENTS.md`: a one-segment namespace is a warehouse, which
 holds no tables); any other source's datasets sit at any depth, the root included; a source naming one ``.lance`` table
 holds that table alone; and no segment can be read as a path (empty, ``.``, ``..``, a slash or backslash, a control
 character, a delimiter). The declaration is refused at load when a deployment could not be read as written: no source, a
@@ -32,7 +32,7 @@ from workbench.sources import qualify
 
 
 SOURCES = [
-    {"kind": "rask", "name": "lake", "dir": "/catalog", "identity": "none"},
+    {"kind": "sjobod", "name": "lake", "dir": "/catalog", "identity": "none"},
     {"kind": "namespace", "name": "archive", "impl": "dir", "properties": {"root": "/archive"}},
     {"kind": "tables", "name": "one", "uri": "/data/scans.lance"},
 ]
@@ -133,7 +133,7 @@ def test_a_source_naming_one_table_holds_no_other() -> None:
         pytest.param({}, "set exactly one of WORKBENCH_SOURCES_FILE", id="none"),
         pytest.param({"WORKBENCH_SOURCES_FILE": "FILE", "WORKBENCH_SOURCES": SOURCES}, "set exactly one of WORKBENCH_SOURCES_FILE", id="both"),
         pytest.param({"WORKBENCH_SOURCES": [SOURCES[0], {**SOURCES[1], "name": "lake"}]}, "source names must be distinct", id="one-name-twice"),
-        pytest.param({"WORKBENCH_SOURCES": [SOURCES[0], {**SOURCES[0], "name": "lake2"}]}, "at most one source is a rask lakehouse", id="two-lakehouses"),
+        pytest.param({"WORKBENCH_SOURCES": [SOURCES[0], {**SOURCES[0], "name": "lake2"}]}, "at most one source is a Sjöbod lakehouse", id="two-lakehouses"),
         pytest.param({"WORKBENCH_SOURCES": [{**SOURCES[0], "annotatable": False}]}, "Extra inputs are not permitted", id="a-lakehouse-marked"),
         *(
             pytest.param({"WORKBENCH_SOURCES": [{**SOURCES[2], "storage": {key: "x"}}]}, f"storage option {key!r} is not one", id=key)
@@ -159,7 +159,7 @@ def test_a_source_naming_one_table_holds_no_other() -> None:
         pytest.param({"WORKBENCH_SOURCES": [{**SOURCES[2], "uri": "s3://me:pw@bucket/t.lance"}]}, "carries a user or password", id="userinfo"),
         pytest.param({"WORKBENCH_SOURCES": [{**SOURCES[2], "uri": "https://store/t.lance?X-Amz-Signature=abc"}]}, "query or fragment", id="presigned"),
         pytest.param(
-            {"WORKBENCH_SOURCES": [{"kind": "rask", "name": "lake", "uri": "http://catalog", "identity": "none"}]},
+            {"WORKBENCH_SOURCES": [{"kind": "sjobod", "name": "lake", "uri": "http://catalog", "identity": "none"}]},
             "never as nobody",
             id="rest-lakehouse-as-nobody",
         ),

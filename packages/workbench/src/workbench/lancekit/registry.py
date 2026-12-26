@@ -4,7 +4,7 @@ A dataset is a namespace of a source that holds tables, at any depth, written ``
 (`workbench.sources`; `lance_docs/ns_catalog/namespace/object-relationship.md` § Object Identifier), and its tables are
 what ListTables answers there. Every table opens with
 ``lance.dataset(namespace_client=..., table_id=[*namespace, table])``, which asks DescribeTable for the table's location and
-reads with the storage options it returns, which on rask carry the credential the catalog vends this caller
+reads with the storage options it returns, which on Sjöbod carry the credential the catalog vends this caller
 (`lance_docs/ns_catalog/spec.yaml` § DescribeTableResponse.storage_options). This process holds no store credential: a
 source that vends none is read on the workload's own identity.
 
@@ -84,7 +84,7 @@ from workbench.outage import reads_as_store_outage
 from workbench.source_names import check_segments
 from workbench.sources import (
     NamespaceSource,
-    RaskSource,
+    SjobodSource,
     TablesSource,
     annotatable,
     connect_as,
@@ -143,7 +143,7 @@ LISTED_NOT_WRITTEN: Final = "the catalog lists it, but holds no version of it to
 #: found holding a listed table with no version to read is not opened again on every page meanwhile.
 ABSENT_RECHECK_S: Final = 60.0
 #: Why a table a lakehouse lists to the caller is left out of their dataset when its rows are refused to them: a
-#: lakehouse lists a table to a caller who may only describe it (rask's `describer` access level), and refuses them a
+#: lakehouse lists a table to a caller who may only describe it (Sjöbod's `describer` access level), and refuses them a
 #: read of its data.
 LISTED_NOT_YOURS: Final = "the catalog lists it, but does not let you read its rows"
 #: Why a dataset every table of which the catalog lists to the caller and refuses them the rows of cannot be opened. It
@@ -166,7 +166,7 @@ FORCED_WINDOW_S: Final = 1.0
 OUTAGE_RETRY_AFTER_S: Final = 5
 #: The property a lakehouse's DescribeTable answers a table's uuid under: the identity a table made again under the same
 #: name does not share.
-TABLE_UUID_PROPERTY: Final = "rask.uuid"
+TABLE_UUID_PROPERTY: Final = "sjobod.uuid"
 
 
 #: How long one check of a dataset's latest versions (:meth:`DatasetHandle.latest_versions`) goes on asking tables, on
@@ -222,7 +222,7 @@ def _unopenable(kind: Unopenable, dataset_id: str) -> DatasetAbsentError | Datas
 
 
 def _open(
-    source: RaskSource | NamespaceSource | TablesSource, client: LanceNamespace, table_id: list[str], session: lance.Session, at: TableAt | None = None
+    source: SjobodSource | NamespaceSource | TablesSource, client: LanceNamespace, table_id: list[str], session: lance.Session, at: TableAt | None = None
 ) -> tuple[lance.LanceDataset, str | None]:
     """One table of ``source`` at ``at``, or at its latest version, on ``session``, through ``client`` on the storage options its
     DescribeTable answers, its storage bases where the source admits them (`workbench.sources.require_bases_declared`); and the
@@ -237,7 +237,7 @@ def _open(
         VersionGoneError: The table holds no such version any more.
         TableUnreadableError: Lance cannot read the version.
     """
-    opening = OpeningNamespace(client) if isinstance(source, RaskSource) else client
+    opening = OpeningNamespace(client) if isinstance(source, SjobodSource) else client
     if at is None:
         with naming_unreadable(table_id[-1]):
             ds = bounded(lambda: lance.dataset(namespace_client=opening, table_id=table_id, session=session))
@@ -249,7 +249,7 @@ def _open(
 
 
 def open_once(
-    source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller, table_id: list[str], session: lance.Session, at: TableAt | None = None
+    source: SjobodSource | NamespaceSource | TablesSource, caller: LakehouseCaller, table_id: list[str], session: lance.Session, at: TableAt | None = None
 ) -> lance.LanceDataset:
     """``source``'s table ``table_id`` at ``at``, or at its latest version, opened for one request as ``caller`` through the source's
     namespace on the storage options its DescribeTable answers, once in the request; on ``session``, the source's own
@@ -264,7 +264,7 @@ def open_once(
 
 
 def open_at(
-    source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller, table_id: list[str], at: TableAt, session: lance.Session
+    source: SjobodSource | NamespaceSource | TablesSource, caller: LakehouseCaller, table_id: list[str], at: TableAt, session: lance.Session
 ) -> lance.LanceDataset:
     """``source``'s table ``table_id`` at ``at``, through the source's namespace as ``caller`` (the tokens they
     carry, with no source gate: a signed media link is its own permission, `viewer.services.signed_media`) on the storage
@@ -382,7 +382,7 @@ class DatasetHandle(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     id: str
-    source: RaskSource | NamespaceSource | TablesSource
+    source: SjobodSource | NamespaceSource | TablesSource
     namespace: list[str]
     descriptor: DatasetDescriptor
     client: LanceNamespace
@@ -838,7 +838,7 @@ class DatasetHandle(BaseModel):
     def is_there(self, table: str) -> bool:
         """Whether the catalog holds ``table`` in this dataset, asked without vending a credential for it."""
         try:
-            if isinstance(self.source, RaskSource):
+            if isinstance(self.source, SjobodSource):
                 self.table_identity(table)
             else:
                 with translate_catalog_errors():
@@ -1017,7 +1017,7 @@ def _same_version(a: lance.LanceDataset, b: lance.LanceDataset) -> bool:
 class PinnedHandle(DatasetHandle):
     """A dataset as one read sees it at the versions the read names (`workbench.lancekit.read_at`): each table it opens is
     the caller's held open checked out at the named version (`lance.LanceDataset.checkout_version`, which a catalog that
-    manages the table's versions answers through its DescribeTableVersion door, `docs/rask/used-doors.json`), its storage
+    manages the table's versions answers through its DescribeTableVersion door, `docs/sjobod/used-doors.json`), its storage
     bases held to the source at THAT version, and its facts (:attr:`descriptor`'s tables) those of that version, its own
     indices among them: an index is part of the manifest of each version that has it
     (`lance_docs/lance/format/index/index.md` § Loading an index: the index section is read from the manifest), so a
@@ -1303,14 +1303,14 @@ def _left_out(exc: Exception) -> str:
     return reason_for(exc)
 
 
-def _tables_of(source: RaskSource | NamespaceSource | TablesSource, listed: list[str]) -> list[str]:
+def _tables_of(source: SjobodSource | NamespaceSource | TablesSource, listed: list[str]) -> list[str]:
     if isinstance(source, TablesSource) and source.single is not None:
         return [name for name in listed if name == source.single]
     return listed
 
 
 def discover(
-    source: RaskSource | NamespaceSource | TablesSource,
+    source: SjobodSource | NamespaceSource | TablesSource,
     client: LanceNamespace,
     deadline: float,
     *,
@@ -1347,7 +1347,7 @@ def discover(
                 found.unanswered = did_not_answer()
             break
         label = qualify(source, namespace)
-        lakehouse_container = isinstance(source, RaskSource) and len(namespace) < 2
+        lakehouse_container = isinstance(source, SjobodSource) and len(namespace) < 2
         try:
             with translate_catalog_errors():
                 if not lakehouse_container:
@@ -1377,13 +1377,13 @@ def discover(
     return walk.so_far()
 
 
-def table_identity(client: LanceNamespace, source: RaskSource | NamespaceSource | TablesSource, table_id: list[str], *, readable: bool = False) -> str | None:
+def table_identity(client: LanceNamespace, source: SjobodSource | NamespaceSource | TablesSource, table_id: list[str], *, readable: bool = False) -> str | None:
     """The identity a source gives a table, which a table made again under the same name does not share: a lakehouse's
     uuid (DescribeTable's :data:`TABLE_UUID_PROPERTY`). Any other source gives none: Lance itself keeps no identity of a
     table beyond its location (`lance_docs/lance/format/table/layout.md`). ``readable`` asks for the vend too, which a
     lakehouse refuses a caller who may describe the table and not read its rows (403): so the question is also whether
     the caller may still read it."""
-    if not isinstance(source, RaskSource):
+    if not isinstance(source, SjobodSource):
         return None
     with translate_catalog_errors():
         described = bounded(lambda: client.describe_table(DescribeTableRequest(id=table_id, vend_credentials=readable)))
@@ -1409,7 +1409,7 @@ def check_tables(handle: DatasetHandle, tables: Mapping[str, str | None]) -> Tab
 
     def check(table: str, recorded: str | None) -> TablesCheck:
         try:
-            if not isinstance(handle.source, RaskSource):
+            if not isinstance(handle.source, SjobodSource):
                 return TablesCheck.SAME if handle.is_there(table) else TablesCheck.GONE
             identity = handle.readable_identity(table)
         except ServiceUnavailableError:
@@ -1429,7 +1429,7 @@ def check_tables(handle: DatasetHandle, tables: Mapping[str, str | None]) -> Tab
     return TablesCheck.SAME
 
 
-def unknown_to(named: AbstractSet[str], source: RaskSource | NamespaceSource | TablesSource, known: AbstractSet[str]) -> AbstractSet[str]:
+def unknown_to(named: AbstractSet[str], source: SjobodSource | NamespaceSource | TablesSource, known: AbstractSet[str]) -> AbstractSet[str]:
     """The tables of ``named``, those the deployment's file or a person's record names, that a caller who knows of ``known`` is
     not told of: either is kept for everyone, and a table's name is not everyone's to read. A caller knows of a table their
     own read of the dataset opened or was refused, and of one the pipeline's stamp names, which is on a table they read
@@ -1441,7 +1441,7 @@ def unknown_to(named: AbstractSet[str], source: RaskSource | NamespaceSource | T
 def _made_again(
     record: PersonDescriptor,
     client: LanceNamespace,
-    source: RaskSource | NamespaceSource | TablesSource,
+    source: SjobodSource | NamespaceSource | TablesSource,
     namespace: list[str],
     tables: dict[str, TableInfo],
     lasting: AbstractSet[str],
@@ -1510,7 +1510,7 @@ class _OpenedTable(BaseModel):
 
 
 def _opened_tables(
-    source: RaskSource | NamespaceSource | TablesSource, client: LanceNamespace, namespace: list[str], names: Sequence[str], session: lance.Session
+    source: SjobodSource | NamespaceSource | TablesSource, client: LanceNamespace, namespace: list[str], names: Sequence[str], session: lance.Session
 ) -> dict[str, _OpenedTable | BaseException]:
     """Each of ``names`` opened and read (:func:`_table_read`), or why it could not be, many at once (`one_read.at_once`): one
     after another, a lakehouse's seven tables are seven rounds of catalog calls and of a vend each."""
@@ -1537,7 +1537,7 @@ class _Descriptions(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     dataset_id: str
-    source: RaskSource | NamespaceSource | TablesSource
+    source: SjobodSource | NamespaceSource | TablesSource
     #: The deployment's file, the last word where there is one.
     given: Declared | None
     #: The record a person set, where it is this caller's to be told of, the tables of it that are not the ones it was set
@@ -1659,7 +1659,7 @@ def _stamped(stamps: Mapping[str, bytes]) -> tuple[Declared | None, str | None, 
 
 def load_dataset_descriptor(
     client: LanceNamespace,
-    source: RaskSource | NamespaceSource | TablesSource,
+    source: SjobodSource | NamespaceSource | TablesSource,
     dataset_id: str,
     namespace: list[str],
     descriptor_dir: Path,
@@ -1833,12 +1833,12 @@ class DatasetRegistry:
         )
         _MEASURED.add(self)
 
-    def client(self, source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller) -> LanceNamespace:
+    def client(self, source: SjobodSource | NamespaceSource | TablesSource, caller: LakehouseCaller) -> LanceNamespace:
         """The namespace client ``source`` is read through for ``caller``: a lakehouse with the token its identity names,
         any other source with none, once the caller may read it (`workbench.sources.connect_as`)."""
         return connect_as(source, caller)
 
-    def _walk(self, source: RaskSource | NamespaceSource | TablesSource, caller: LakehouseCaller, deadline: float, run: _Running) -> None:
+    def _walk(self, source: SjobodSource | NamespaceSource | TablesSource, caller: LakehouseCaller, deadline: float, run: _Running) -> None:
         """Walk ``source`` into ``run``'s walk, then give back its slot, or its count among the abandoned."""
         try:
             discover(source, self.client(source, caller), deadline, clock=self._clock, walk=run.walk)
@@ -1880,7 +1880,7 @@ class DatasetRegistry:
                     )
         return min((run.slot_until - now for run in self._walks.values()), default=None)
 
-    def _listed(self, source: RaskSource | NamespaceSource | TablesSource, found: SourceDiscovery, caller: LakehouseCaller) -> Survey:
+    def _listed(self, source: SjobodSource | NamespaceSource | TablesSource, found: SourceDiscovery, caller: LakehouseCaller) -> Survey:
         survey = Survey(discovery=found, read_only=annotatable(source))
         for dataset in found.datasets:
             try:
@@ -2056,7 +2056,7 @@ class DatasetRegistry:
     def _open_whole(
         self,
         key: tuple[str, str],
-        source: RaskSource | NamespaceSource | TablesSource,
+        source: SjobodSource | NamespaceSource | TablesSource,
         namespace: list[str],
         client: LanceNamespace,
     ) -> DatasetHandle:
@@ -2160,7 +2160,7 @@ class DatasetRegistry:
         opening.set_result(renewed)
         return renewed
 
-    def table(self, source: RaskSource | NamespaceSource | TablesSource, table_id: list[str], caller: LakehouseCaller, at: TableAt) -> lance.LanceDataset:
+    def table(self, source: SjobodSource | NamespaceSource | TablesSource, table_id: list[str], caller: LakehouseCaller, at: TableAt) -> lance.LanceDataset:
         """One table by its own name at ``at``, for a read that is of no dataset (a publish's labels), opened as ``caller`` and
         held for them as their datasets' tables are: an open is theirs alone, reused until shortly before its vend expires,
         and asked in each request whether the source still gives the table that identity (:meth:`DatasetHandle._ask_at`). It
@@ -2325,7 +2325,7 @@ class DatasetRegistry:
     @staticmethod
     def _still_gone(
         client: LanceNamespace,
-        source: RaskSource | NamespaceSource | TablesSource,
+        source: SjobodSource | NamespaceSource | TablesSource,
         namespace: list[str],
         descriptor: DatasetDescriptor,
         session: lance.Session,
@@ -2350,7 +2350,7 @@ class DatasetRegistry:
             return False
         return True
 
-    def session(self, source: RaskSource | NamespaceSource | TablesSource) -> lance.Session:
+    def session(self, source: SjobodSource | NamespaceSource | TablesSource) -> lance.Session:
         """The one session every open of ``source``'s tables is on, whoever makes it (`workbench.lancekit.registry`)."""
         return self._sessions[source.name]
 

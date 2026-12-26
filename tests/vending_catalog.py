@@ -28,7 +28,7 @@ import lance
 import pyarrow as pa
 from moto.server import ThreadedMotoServer
 
-from tests.rask_doors import DoorLedger
+from tests.sjobod_doors import DoorLedger
 
 
 BUCKET = "media-bucket"
@@ -170,15 +170,15 @@ class VendingCatalog:
 
     ``answers`` maps a bearer to the storage options vended to it, to ``"refuse"`` (the spec's PermissionDenied, 403), to
     ``"describe"`` (a caller who may see the table and not read it: answered with no credential, and refused one asked for by
-    name, as measured on rask `c5dca08ee`) or to ``"fail"`` (the spec's ServiceUnavailable, 503). Every request lands in ``calls`` as (operation, bearer,
-    traceparent), and is held to the doors and headers `docs/rask/used-doors.json` declares (`tests.rask_doors`): one
+    name, as measured on Sjöbod `c5dca08ee`) or to ``"fail"`` (the spec's ServiceUnavailable, 503). Every request lands in ``calls`` as (operation, bearer,
+    traceparent), and is held to the doors and headers `docs/sjobod/used-doors.json` declares (`tests.sjobod_doors`): one
     outside them fails :meth:`close`.
     """
 
     def __init__(self, location: str, answers: MutableMapping[str, Any]) -> None:
         self.location = location
         self.answers = answers
-        #: The properties DescribeTable answers, where a lakehouse names a table's identity (``rask.uuid``).
+        #: The properties DescribeTable answers, where a lakehouse names a table's identity (``sjobod.uuid``).
         self.properties: dict[str, str] = {}
         self.calls: list[tuple[str, str | None, str | None]] = []
         self.doors = DoorLedger()

@@ -31,7 +31,7 @@ from tests.postgres import PostgresServer, StateDatabase, postgres_tree
 
 os.environ.setdefault(
     "WORKBENCH_SOURCES",
-    json.dumps([{"kind": "rask", "name": "lake", "dir": tempfile.mkdtemp(prefix="workbench-media-catalog-"), "identity": "none"}]),
+    json.dumps([{"kind": "sjobod", "name": "lake", "dir": tempfile.mkdtemp(prefix="workbench-media-catalog-"), "identity": "none"}]),
 )
 # Authentication is on by default; the offline suites build their apps unauthenticated unless a test turns it on, and say
 # so the one way a deployment can.

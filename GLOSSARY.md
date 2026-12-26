@@ -1,7 +1,7 @@
 # Workbench
 
 The workbench explores, searches and labels Lance datasets, as one browser app over a few services. It is a client of a
-rask lakehouse, or runs with no lakehouse on any Lance-namespace catalog or bare Lance tables.
+Sjöbod lakehouse, or runs with no lakehouse on any Lance-namespace catalog or bare Lance tables.
 
 Each term says what it is in one or two sentences, then where it lives (_Lives in_), then the words not to use for it
 (_Avoid_). Where the code still uses an avoided word, the UI's word is the one kept and the other is a rename to make.
@@ -11,7 +11,7 @@ Each term says what it is in one or two sentences, then where it lives (_Lives i
 ### Data
 
 **Source**:
-A place the workbench reads Lance data from, declared in git with a name and a kind: `rask` (a lakehouse, through its
+A place the workbench reads Lance data from, declared in git with a name and a kind: `sjobod` (a lakehouse, through its
 catalog), `namespace` (any Lance-namespace catalog) or `tables` (a bare `.lance` table or a directory of them).
 _Lives in_: `workbench.sources`; the chart's `sources` value; `scripts/local-sources.json`.
 _Avoid_: store, backend, catalog (for the source itself)
@@ -189,7 +189,7 @@ _Lives in_: `org:<name>` in the workbench's OpenFGA; declared in the chart's `au
 _Avoid_: tenant (the annotator's field name), org (in prose), workspace
 
 **Lakehouse tenant**:
-What a client holds in a rask lakehouse: a project, its warehouses, and the grants on them. rask's term (its
+What a client holds in a Sjöbod lakehouse: a project, its warehouses, and the grants on them. Sjöbod's term (its
 `make k3s-tenants`), and nothing to do with an organisation. The workbench's is declared by the lakehouse's
 administrator, never by the workbench's release.
 _Lives in_: `deploy/lakehouse-tenant.yaml` (the development estate's); `docs/DEPLOY.md` § What the workbench needs from

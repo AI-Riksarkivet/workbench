@@ -2,7 +2,7 @@
 
 FINDING THEM. A lakehouse records what each write of a publish read (`annotator.projects.publish.publish_inputs`: the table
 the items' rows are in), so its lineage names the tables written from the dataset's
-(``GET /management/v1/table/{id}/downstream``, `docs/rask/catalog-openapi.json`, one link deep). Any other source's items
+(``GET /management/v1/table/{id}/downstream``, `docs/sjobod/catalog-openapi.json`, one link deep). Any other source's items
 are in no lineage, and the annotator says which tables their labels went to, which the app names to this (``table``).
 Either way a table named is opened as the person, its credential asked for by name, and is
 labels only where its own schema metadata says so (`workbench.published_labels.about`), never by its name. The namespace it
@@ -12,7 +12,7 @@ item sent with no version of its table captured is no input of its publish where
 it was told.
 
 WHAT IS NOT SAID. A table the person may not read, or that is gone, is left out with no word. So is the lineage's
-``complete: false``: rask answers it when a table is hidden from the caller, among other reasons, so repeating it would
+``complete: false``: Sjöbod answers it when a table is hidden from the caller, among other reasons, so repeating it would
 tell the very person who may not know of the labels that something is there. It is logged. What is said is what holds for
 everyone: a lakehouse that did not answer, more tables than are looked at, a table that could not be read just now.
 
@@ -72,7 +72,7 @@ from workbench.lancekit.read_summary import cut, opened, scan, scan_batches
 from workbench.lancekit.registry import DatasetHandle, open_once
 from workbench.media.state import AppState
 from workbench.published_labels import FORMAT_VERSION_KEY, MAX_LEVELS, NO_SHAPE, AboutLabels, PublishedClass, about
-from workbench.sources import Located, RaskSource, SourceIdentity
+from workbench.sources import Located, SjobodSource, SourceIdentity
 
 
 logger = logging.getLogger(__name__)
@@ -86,7 +86,7 @@ MOST_SOUGHT: Final = 2
 #: project's short name that is read.
 _ID_IN_NAME: Final = 12
 SLUG_CHARS: Final = 256
-#: How many tables rask's lineage answers at most.
+#: How many tables Sjöbod's lineage answers at most.
 LINEAGE_TABLES: Final = 500
 #: The most labels one read answers (what one draft may hold, `annotator.state.store.MAX_SHAPES`), and the most bytes of
 #: Arrow they may take.
@@ -258,7 +258,7 @@ class _Link(BaseModel):
 
 
 class _Lineage(BaseModel):
-    """The lakehouse's answer (`docs/rask/catalog-openapi.json`, TableLineage)."""
+    """The lakehouse's answer (`docs/sjobod/catalog-openapi.json`, TableLineage)."""
 
     tables: list[_Table]
     links: list[_Link]
@@ -272,7 +272,7 @@ class _Found(BaseModel):
     said: list[str] = Field(default_factory=list)
 
 
-def _written_from(source: RaskSource, caller: LakehouseCaller, handle: DatasetHandle, table: str) -> _Found:
+def _written_from(source: SjobodSource, caller: LakehouseCaller, handle: DatasetHandle, table: str) -> _Found:
     """The lakehouse tables written from ``table``, asked on the token the dataset is read with."""
     if source.uri is None:
         raise TypeError(f"source {source.name!r} is a directory, which keeps no lineage")
@@ -399,7 +399,7 @@ def published_labels(state: AppState, handle: DatasetHandle, caller: LakehouseCa
         _labels_table(state, qualified)
     source, row_table = handle.source, _row_table(handle)
     found = _Found()
-    if isinstance(source, RaskSource) and source.uri is not None and row_table is not None:
+    if isinstance(source, SjobodSource) and source.uri is not None and row_table is not None:
         found = _written_from(source, caller, handle, row_table)
     said = list(found.said)
     ends = tuple(f"_{publish_id[:_ID_IN_NAME]}" for publish_id in sought)

@@ -1,6 +1,6 @@
-"""The workbench's live harness: a rask lakehouse reached through its public doors only.
+"""The workbench's live harness: a Sjöbod lakehouse reached through its public doors only.
 
-What the live suites need of a deployed lakehouse, written against rask's published contract (`docs/rask/`):
+What the live suites need of a deployed lakehouse, written against Sjöbod's published contract (`docs/sjobod/`):
 - a person signed in at the deployment's Dex with the password grant, through the development-only live suite client
   (`deploy/dex-client.yaml`), whose one token both the workbench's doors and the lakehouse take; and the annotator's own
   identity, a token of its ServiceAccount for the lakehouse's audience, as its pod's projection mounts one to publish;
@@ -31,8 +31,8 @@ import requests
 CATALOG = os.environ.get("LANCE_E2E_CATALOG_URL", "").rstrip("/")
 DEX = os.environ.get("LANCE_E2E_DEX", "").rstrip("/")
 ADMIN_USER = os.environ.get("LANCE_E2E_USER", "alice@example.com")
-JOB_USER = os.environ.get("LANCE_E2E_PIPELINE_USER", "publisher@rask.internal")
-#: The Dex fixture's one password for its demo people (rask's deploy/fixtures/dex/chart/values.yaml, `passwordHash`).
+JOB_USER = os.environ.get("LANCE_E2E_PIPELINE_USER", "publisher@sjobod.internal")
+#: The Dex fixture's one password for its demo people (Sjöbod's deploy/fixtures/dex/chart/values.yaml, `passwordHash`).
 PASSWORD = "password"
 
 #: The client a person signs in through, and the two audiences their token is for: the workbench's own (whose client
@@ -41,7 +41,7 @@ DEX_CLIENT = os.environ.get("LANCE_E2E_OIDC_CLIENT_ID", "")
 DEX_CLIENT_SECRET_FILE = os.environ.get("LANCE_E2E_OIDC_CLIENT_SECRET_FILE", "")
 DEX_AUDIENCE = os.environ.get("LANCE_E2E_OIDC_AUDIENCE", "")
 LAKEHOUSE_AUDIENCE = os.environ.get("LANCE_E2E_LAKEHOUSE_AUDIENCE", "")
-#: Dex's cross-client scopes, one per audience (`audience:server:client_id:<id>`), beside the claims rask and the
+#: Dex's cross-client scopes, one per audience (`audience:server:client_id:<id>`), beside the claims Sjöbod and the
 #: workbench name a person by (`federated:id`).
 DEX_SCOPE = f"openid email federated:id audience:server:client_id:{DEX_AUDIENCE} audience:server:client_id:{LAKEHOUSE_AUDIENCE}"
 #: A token of the annotator's ServiceAccount for the lakehouse's audience, in a file, as the pod's projection mounts it
@@ -167,9 +167,9 @@ def provisioned(purpose: str, grants: Sequence[str]) -> Iterator[Tenant]:
         assert not left, f"the scratch tenant {made.project} was not fully removed: {left}"
 
 
-def rask_properties(properties: Mapping[str, str]) -> dict[str, Any]:
-    """The `rask.*` entries of a commit's transaction properties, `rask.inputs` decoded."""
-    found: dict[str, Any] = {key: value for key, value in properties.items() if key.startswith("rask.")}
-    if "rask.inputs" in found:
-        found["rask.inputs"] = json.loads(found["rask.inputs"])
+def sjobod_properties(properties: Mapping[str, str]) -> dict[str, Any]:
+    """The `sjobod.*` entries of a commit's transaction properties, `sjobod.inputs` decoded."""
+    found: dict[str, Any] = {key: value for key, value in properties.items() if key.startswith("sjobod.")}
+    if "sjobod.inputs" in found:
+        found["sjobod.inputs"] = json.loads(found["sjobod.inputs"])
     return found

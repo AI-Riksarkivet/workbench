@@ -27,11 +27,11 @@ in issues #1, #7, #9 and #10, their comments, and the commit messages named in e
 
 | ADR | Decision | Decided | Status |
 | --- | --- | --- | --- |
-| [0001](0001-the-workbench-is-a-client-of-rask-or-runs-without-it.md) | The workbench is a client of rask through its published contract, or runs without rask on any Lance source | 2026-11-06, 2026-11-16 | accepted |
+| [0001](0001-the-workbench-is-a-client-of-sjobod-or-runs-without-it.md) | The workbench is a client of Sjöbod through its published contract, or runs without Sjöbod on any Lance source | 2026-11-06, 2026-11-16 | accepted |
 | [0002](0002-one-browser-only-app.md) | One browser-only app, no micro-frontends | 2026-11-14 | accepted |
 | [0003](0003-sign-in-at-any-oidc-provider-and-authorization-of-its-own.md) | Sign-in at any OIDC provider; authorization is the workbench's own | 2026-11-14, 2026-11-16 | accepted |
 | [0004](0004-work-in-progress-lives-in-the-annotators-postgres-until-publish.md) | Work in progress lives in the annotator's Postgres until publish | 2026-11-17 | accepted |
-| [0005](0005-data-outside-rask-is-labelable-only-when-marked-in-git.md) | Data outside rask is labelable only when its source is marked annotatable in git | 2026-11-17 | accepted |
+| [0005](0005-data-outside-sjobod-is-labelable-only-when-marked-in-git.md) | Data outside Sjöbod is labelable only when its source is marked annotatable in git | 2026-11-17 | accepted |
 | [0006](0006-classes-changed-after-sending-reach-unstarted-items-only.md) | Classes changed after sending reach only items nobody has started | 2026-11-17 | accepted |
 | [0007](0007-every-canvas-renders-with-webgpu-only.md) | Every canvas renders with WebGPU only | 2026-11-14 | accepted; amended by 0046 |
 | [0008](0008-the-dock-is-horizon-layout.md) | The dock is horizon-layout, in the app's own code | 2026-11-14 | accepted; amended by 0052 |
@@ -39,7 +39,7 @@ in issues #1, #7, #9 and #10, their comments, and the commit messages named in e
 | [0010](0010-a-signed-media-link-is-the-permission.md) | A signed media link is the permission | 2026-11-14 | accepted |
 | [0011](0011-flows-is-parked.md) | Flows is parked | 2026-11-18 | superseded by 0041 |
 | [0012](0012-updates-are-fully-live.md) | Other people's changes appear as they happen | 2026-11-18 | accepted |
-| [0013](0013-publish-has-three-targets.md) | Publish has three targets: a rask table, a Lance table on S3, export files | 2026-11-18 | accepted |
+| [0013](0013-publish-has-three-targets.md) | Publish has three targets: a Sjöbod table, a Lance table on S3, export files | 2026-11-18 | accepted |
 | [0014](0014-a-descriptor-comes-from-a-pipeline-stamp-or-a-person.md) | A table's descriptor comes from a pipeline stamp or from a person in the app | 2026-11-18 | accepted |
 | [0015](0015-the-design-system-lives-in-its-own-repository.md) | The design system lives in a repository of its own, and Svelte Bits is never copied into it | 2026-11-18 | accepted |
 | [0016](0016-the-app-takes-its-design-system-by-a-pinned-commit.md) | The app takes its design system by a pinned commit | 2026-11-18 | accepted |

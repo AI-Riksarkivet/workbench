@@ -1,7 +1,7 @@
 # The commit-event contract: following writes and telling people
 
 A pipeline that reacts to writes (trigger the next table's build, refresh a cache, run a check) follows the catalog's
-commit feed. This page is the contract it polls; rask code is not needed to read it (LH-472, ADR 0156, ADR 0231). It is
+commit feed. This page is the contract it polls; Sjöbod code is not needed to read it (LH-472, ADR 0156, ADR 0231). It is
 also the contract the lakehouse's events publish for any notifier, a client that tells a person what the lakehouse did
 ([§ Telling people](#telling-people-the-notifier-contract),
 [ADR 0193](adr/0193-the-inbox-is-retired-and-the-console-joins-the-product.md)).
@@ -47,7 +47,7 @@ Authorization: Bearer <token>
   the `since` you sent. Either way what you missed cannot be read: rebuild what you keep about the tables you follow from
   the catalog (`DescribeTable`, `ListTableVersions`), then read the feed again from `since=0`.
 - **`seq` orders the stream, not the commits.** Seq numbers can have holes (a message you may not see, or one the
-  stream removed); a hole is not a lost event. Order the writes of one table by `rask_lance.version` (§ Delivery).
+  stream removed); a hole is not a lost event. Order the writes of one table by `sjobod_lance.version` (§ Delivery).
 - **Where to start.** To read only what arrives from now on, take the `cursor` of a call with no `since` and `limit=1`;
   a `cursor` of 0 there names no place (an empty stream, or a newest message the catalog cannot verify yet), so ask the
   same again on your next poll rather than send `since=0`. To read everything the stream still holds, start at
@@ -58,7 +58,7 @@ Authorization: Bearer <token>
 ## What you can see
 
 An event is served only if your subject holds `can_get_metadata` on every table it names, checked on `table:<uuid>`,
-the uuid each dataset's `rask_lance` facet carries (ADR 0173 §10): its outputs, its inputs and, for a dataset change,
+the uuid each dataset's `sjobod_lance` facet carries (ADR 0173 §10): its outputs, its inputs and, for a dataset change,
 its `dataset`. An event in which any dataset carries no table uuid (an input the catalog could not identify, a source
 outside the lakehouse), or that names no table at all, is served only to the event-feed account, since no grant can be
 asked about such a dataset. A grant revoked takes effect at your next read. Hidden events are never served, with any
@@ -75,7 +75,7 @@ event whole. A notifier that tells people about every tenant reads the feed this
 
 **Signatures.** Every event is served as its producer signed it. The catalog verifies each against the published keys
 of the signers the estate lists before serving it, under the rule its other verifying doors apply
-(`RASK_SIGNATURE_DOORS`): an event that does not verify is passed over, and one whose signers' keys cannot be read yet
+(`SJOBOD_SIGNATURE_DOORS`): an event that does not verify is passed over, and one whose signers' keys cannot be read yet
 ends the page before it, so it is served once they can be.
 
 When the bus does not answer the read, or the catalog is named no bus, the call is answered 503 (code 17) with
@@ -91,19 +91,19 @@ When the bus does not answer the read, or the catalog is named no bus, the call 
 | `event` | the CloudEvents envelope the producer published, unchanged (§ The envelope on the bus): `specversion` (`1.0`), `datacontenttype` (`application/json`), `id`, `source`, `type`, `subject`, `time`, `dataschema`, `traceparent` and `tracestate` where the publish carried them, and the OpenLineage event its producer signed as `data` |
 
 What a row is about is read from its event: the run's state is `data.eventType` (a dataset change has none), its time
-`time` (or `data.eventTime`), its job `data.job` (a dataset change has none), its author `rask_author.sub`, the table it
-wrote `data.outputs[].name` (or `data.dataset.name` on a dataset change), and what the catalog did the `rask_lance`
+`time` (or `data.eventTime`), its job `data.job` (a dataset change has none), its author `sjobod_author.sub`, the table it
+wrote `data.outputs[].name` (or `data.dataset.name` on a dataset change), and what the catalog did the `sjobod_lance`
 facet's `operation`.
 
-The `rask_lance` facet below is rask's own: `run.facets.rask_lance` on a run, `dataset.facets.rask_lance` on a dataset
+The `sjobod_lance` facet below is Sjöbod's own: `run.facets.sjobod_lance` on a run, `dataset.facets.sjobod_lance` on a dataset
 change. Its `version` is the **Lance version the write committed**, an integer, and is the value to act on:
 open the table at that version, never "latest". It is absent when the catalog could not identify the commit.
-The `rask_lance` and `rask_author` facets have published schemas, `spec/facets/rask/RaskLanceFacet.json` and
-`RaskAuthorFacet.json`, at version 1.0.0, which each facet's `_schemaURL` names as `urn:rask:facets:1.0.0:<file>`: a
+The `sjobod_lance` and `sjobod_author` facets have published schemas, `spec/facets/sjobod/SjobodLanceFacet.json` and
+`SjobodAuthorFacet.json`, at version 1.0.0, which each facet's `_schemaURL` names as `urn:sjobod:facets:1.0.0:<file>`: a
 name with no host, which a reader resolves to that file in the release it runs against.
 
-Every governed dataset an event names carries `tableUuid` and `namespaceUuid` in its own `rask_lance` facet
-(`outputs[].facets.rask_lance`, `inputs[].facets.rask_lance`, `dataset.facets.rask_lance`): the uuids the catalog minted for the table
+Every governed dataset an event names carries `tableUuid` and `namespaceUuid` in its own `sjobod_lance` facet
+(`outputs[].facets.sjobod_lance`, `inputs[].facets.sjobod_lance`, `dataset.facets.sjobod_lance`): the uuids the catalog minted for the table
 and its namespace ([ADR 0173](adr/0173-tables-and-namespaces-are-keyed-by-a-minted-uuid.md)). A table's name can be
 renamed or taken by another table; its uuid cannot, so key what you keep about a table on `tableUuid`. A uuid is
 absent when the catalog could not read it. The OpenLineage dataset `name` stays the table id.
@@ -124,29 +124,29 @@ deleted.
 
 ### A write that committed rows
 
-The envelope's `type` names the run state (`rask.lineage.run.complete.v1`; the states are `START`, `RUNNING`,
+The envelope's `type` names the run state (`sjobod.lineage.run.complete.v1`; the states are `START`, `RUNNING`,
 `COMPLETE`, `FAIL`, `ABORT`) and its `data` is an OpenLineage `RunEvent` whose `producer` is the catalog's emitter
-(`urn:rask:catalog`):
+(`urn:sjobod:catalog`):
 
 - `outputs[0].name`: the table id, byte-for-byte the catalog's id, as the table was named when the event was made.
-  `outputs[0].facets.rask_lance` carries `tableUuid` and `namespaceUuid`, which a rename keeps: the table's OpenFGA object
+  `outputs[0].facets.sjobod_lance` carries `tableUuid` and `namespaceUuid`, which a rename keeps: the table's OpenFGA object
   is `table:<tableUuid>`, never its name (ADR 0173 §8, §10).
-- `run.facets.rask_lance`: `operation` (the catalog operation: `insert`, `merge_insert`, `update`, `delete`, ...;
+- `run.facets.sjobod_lance`: `operation` (the catalog operation: `insert`, `merge_insert`, `update`, `delete`, ...;
   `create_table` when the table's first version holds rows, whether the catalog's `create` door wrote them or a
   client committed them through `version/create`),
   `version`, `ref` (the branch, absent for main), `branchIdentifier` (tells two incarnations of one branch
   name apart), `project`.
 - `run.facets.parent`: the standard `ParentRunFacet` naming the writer's own run, when the commit declared one: the
-  spec Context headers `x-rask-run-id` (a UUID), `x-rask-job-namespace` and `x-rask-job` on a catalog door, or the
-  transaction properties `rask.run_id`, `rask.job_namespace` and `rask.job` on a stock client's `version/create`, all
+  spec Context headers `x-sjobod-run-id` (a UUID), `x-sjobod-job-namespace` and `x-sjobod-job` on a catalog door, or the
+  transaction properties `sjobod.run_id`, `sjobod.job_namespace` and `sjobod.job` on a stock client's `version/create`, all
   three or none (LH-554). A graph backend files the catalog's commit run under the pipeline's run by it.
 - `outputs[0].facets.version.datasetVersion`: the same version as a string, when known.
-- `run.facets.rask_author.sub`: the subject of the verified token that made the call.
+- `run.facets.sjobod_author.sub`: the subject of the verified token that made the call.
 - `inputs`: the tables the write derived from, at their versions.
 
 A pipeline's insert into `acme$silver$orders` from `acme$bronze$orders` at version 12, under its run `pipelines/nightly`,
 as the feed serves it (each facet's `_producer` and `_schemaURL` left out here; a served event carries them, and the
-`rask_signature` facet the catalog signed it with):
+`sjobod_signature` facet the catalog signed it with):
 
 ```json
 {
@@ -155,8 +155,8 @@ as the feed serves it (each facet's `_producer` and `_schemaURL` left out here; 
     "specversion": "1.0",
     "datacontenttype": "application/json",
     "id": "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a10@COMPLETE",
-    "source": "urn:rask:catalog",
-    "type": "rask.lineage.run.complete.v1",
+    "source": "urn:sjobod:catalog",
+    "type": "sjobod.lineage.run.complete.v1",
     "subject": "table:9e6d2c71-4f08-4b3a-a5e1-2d7c9b0f6e43",
     "time": "2026-11-30T09:14:02.511204Z",
     "dataschema": "https://openlineage.io/spec/2-0-2/OpenLineage.json#/$defs/RunEvent",
@@ -164,12 +164,12 @@ as the feed serves it (each facet's `_producer` and `_schemaURL` left out here; 
     "data": {
       "eventType": "COMPLETE",
       "eventTime": "2026-11-30T09:14:02.511204+00:00",
-      "producer": "urn:rask:catalog",
+      "producer": "urn:sjobod:catalog",
       "schemaURL": "https://openlineage.io/spec/2-0-2/OpenLineage.json#/$defs/RunEvent",
       "run": {
         "runId": "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a10",
         "facets": {
-          "rask_lance": {
+          "sjobod_lance": {
             "operation": "insert",
             "version": 7,
             "project": "acme"
@@ -187,7 +187,7 @@ as the feed serves it (each facet's `_producer` and `_schemaURL` left out here; 
               "name": "nightly"
             }
           },
-          "rask_author": {
+          "sjobod_author": {
             "name": "dex~alice",
             "sub": "dex~alice"
           }
@@ -205,7 +205,7 @@ as the feed serves it (each facet's `_producer` and `_schemaURL` left out here; 
             "version": {
               "datasetVersion": "12"
             },
-            "rask_lance": {
+            "sjobod_lance": {
               "tableUuid": "5b1f0c3e-2a44-4d6e-9f51-0c7a8e2d4b19",
               "namespaceUuid": "a4c2e8f0-7b13-4e59-8d2a-6f1b3c9e0d57"
             }
@@ -223,7 +223,7 @@ as the feed serves it (each facet's `_producer` and `_schemaURL` left out here; 
             "datasetType": {
               "datasetType": "TABLE"
             },
-            "rask_lance": {
+            "sjobod_lance": {
               "tableUuid": "9e6d2c71-4f08-4b3a-a5e1-2d7c9b0f6e43",
               "namespaceUuid": "c7e1a9d3-5b26-4f80-9c4e-1a8d6b2f0e75"
             }
@@ -247,8 +247,8 @@ it.
 ### A dataset change
 
 A schema or lifecycle change that committed no rows (a create with no rows, a drop, a rename, ...). The envelope's `type`
-is `rask.lineage.dataset.v1` and its `id` ends `@COMPLETE`, and its `data` is an OpenLineage `DatasetEvent` with no
-`run` and no `job`: the table is `dataset.name`, and the `rask_lance` and `rask_author` facets sit on `dataset.facets`. A
+is `sjobod.lineage.dataset.v1` and its `id` ends `@COMPLETE`, and its `data` is an OpenLineage `DatasetEvent` with no
+`run` and no `job`: the table is `dataset.name`, and the `sjobod_lance` and `sjobod_author` facets sit on `dataset.facets`. A
 rename's `dataset.facets.lifecycleStateChange` is `RENAME` and names the old name as `previousIdentifier` (`namespace`,
 `name`). The table's uuid is unchanged by the rename, so a follower filtering on the table reads the rename by it.
 
@@ -261,14 +261,14 @@ The rename of `acme$silver$orders` to `acme$silver$orders_v2`, as the feed serve
     "specversion": "1.0",
     "datacontenttype": "application/json",
     "id": "cc84d2fc-9a11-517d-a972-6864f63b8e96@COMPLETE",
-    "source": "urn:rask:catalog",
-    "type": "rask.lineage.dataset.v1",
+    "source": "urn:sjobod:catalog",
+    "type": "sjobod.lineage.dataset.v1",
     "subject": "table:9e6d2c71-4f08-4b3a-a5e1-2d7c9b0f6e43",
     "time": "2026-11-30T09:20:41.006118Z",
     "dataschema": "https://openlineage.io/spec/2-0-2/OpenLineage.json#/$defs/DatasetEvent",
     "data": {
       "eventTime": "2026-11-30T09:20:41.006118+00:00",
-      "producer": "urn:rask:catalog",
+      "producer": "urn:sjobod:catalog",
       "schemaURL": "https://openlineage.io/spec/2-0-2/OpenLineage.json#/$defs/DatasetEvent",
       "dataset": {
         "namespace": "lance-namespace://lakehouse.example/api/catalog",
@@ -284,13 +284,13 @@ The rename of `acme$silver$orders` to `acme$silver$orders_v2`, as the feed serve
           "datasetType": {
             "datasetType": "TABLE"
           },
-          "rask_lance": {
+          "sjobod_lance": {
             "tableUuid": "9e6d2c71-4f08-4b3a-a5e1-2d7c9b0f6e43",
             "namespaceUuid": "c7e1a9d3-5b26-4f80-9c4e-1a8d6b2f0e75",
             "operation": "rename_table",
             "project": "acme"
           },
-          "rask_author": {
+          "sjobod_author": {
             "name": "dex~alice",
             "sub": "dex~alice"
           }
@@ -307,7 +307,7 @@ The feed serves what is on the commit topic: the catalog's announcements of its 
 passes, each signed by a signer the estate lists. The lakehouse takes no OpenLineage event from another producer: a
 pipeline reports its own runs to a lineage tool of its own (ADR 0231). A pipeline's own run reaches a follower through
 the catalog: the run it names in the spec
-Context or the `rask.*` transaction properties of its commit is the announcement's `parent` run facet.
+Context or the `sjobod.*` transaction properties of its commit is the announcement's `parent` run facet.
 
 ## Delivery
 
@@ -341,7 +341,7 @@ Context or the `rask.*` transaction properties of its commit is the announcement
   for the same reason. A re-announcement names the same commit, at the same version, for the same author and
   the same originator, as the write's own announcement would: the catalog signs it only for the caller it recorded authorizing that commit, at that
   version and for the manifest it judged. Where the catalog authenticates its callers, a version it recorded no author
-  for, whatever `rask.author` or transaction uuid it carries, is never announced: it is counted unauthored, which pages
+  for, whatever `sjobod.author` or transaction uuid it carries, is never announced: it is counted unauthored, which pages
   the estate's operator (LH-550). A table registered over a dataset written elsewhere is
   looked at from its register on (LH-550): the versions it held then were committed past the catalog, so none is
   announced, whatever author it names, and the register's own `register_table` event is the one the feed carries.
@@ -358,7 +358,7 @@ Context or the `rask.*` transaction properties of its commit is the announcement
   namespace create that stopped once its namespace stood is ended by the relay before it is told: the namespace is
   named its parent's child, the edge the door had not written. A table's create is judged landed once its name resolves
   to the uuid the create declared it under and the table's first version carries the create's own attempt
-  (`rask.create_attempt`), so a create that stopped before it wrote a table someone else then wrote is told by nobody;
+  (`sjobod.create_attempt`), so a create that stopped before it wrote a table someone else then wrote is told by nobody;
   a tag's or a branch's change once the table's own refs at its location show it (`_refs/tags`, `_refs/branches`,
   [branch_tag.md](../lance_docs/lance/format/table/branch_tag.md)): a create once a ref of that name was created since
   the door filed (a tag's `createdAt`, a branch's `createAt`), a tag's move once it names the version asked for and was
@@ -422,7 +422,7 @@ Context or the `rask.*` transaction properties of its commit is the announcement
   one table at once publish in whichever order their requests finish. A row whose door's publish failed is sent later
   by the relay, in the order the rows were written, after events of later commits that published at once, and an event
   the reconciler recovers arrives later still; either takes a new, larger seq. So no reader may rely on arrival order:
-  order the writes of one table by `rask_lance.version`, never by `seq` or by the bus's sequence.
+  order the writes of one table by `sjobod_lance.version`, never by `seq` or by the bus's sequence.
 - The feed keeps a message for as long as the commit topic's stream does (`nats.streamMaxAgeSeconds`, seven days by
   default), so a follower that stops for longer is answered `reset` (see the cursor rule).
 
@@ -433,7 +433,7 @@ no store a restore brings back, so what it served stays served, and after a rest
 
 - **A table's versions can go backwards.** A commit the restore discarded was announced; the table is back at the
   version before it, and the next commit to that table and ref takes the discarded commit's version number. The feed
-  then holds two announcements of one `rask_lance.version` of one table: the discarded commit's, then the new one's.
+  then holds two announcements of one `sjobod_lance.version` of one table: the discarded commit's, then the new one's.
   A follower that keeps state per version takes the later one as the version's content and re-reads the table there
   (`DescribeTable`, `ListTableVersions`); it never assumes a version it saw once is the one the table holds.
 - **Ids stay unique per commit.** The two announcements carry two envelope ids, since each commit's id is derived from
@@ -448,7 +448,7 @@ no store a restore brings back, so what it served stays served, and after a rest
 
 A commit's run id names its transaction's uuid from the release that added it to the derivation (XC-243) on, and is
 the same on every release after it. Two cases announce one commit under two ids, and a follower that keeps state per
-version (re-reading the table at `rask_lance.version`) is right in both:
+version (re-reading the table at `sjobod_lance.version`) is right in both:
 
 - **The upgrade to that release.** A commit the previous release announced, whose record of announcement it lost (the
   database refused the row after the commit), is found by the new release's reconcile, within
@@ -479,10 +479,10 @@ emitted):
 | field | names |
 | --- | --- |
 | `eventType` | the run's state: `COMPLETE`, `FAIL` and `ABORT` end it |
-| `run.facets.rask_author.sub` | the run's verified author, `<idp-id>~<user id>`: the person the catalog authenticated for the commit, which only the catalog may sign for, or the signer itself for a service's own run ([LINEAGE.md](LINEAGE.md) § Signed events). `rask_author.name` and an `ownership` facet are attribution, never an address |
-| `run.facets.rask_lance.originator` | the person a run was done for, when a service authored it as itself |
-| `run.facets.rask_lance.project` | the tenant the run wrote in, whose members may choose to watch it; a run without one reaches no watcher |
-| `outputs[].facets.rask_lance.tableUuid` | each table the run wrote, as the object `table:<tableUuid>` every check is asked on; an output without one names no object a grant could reach |
+| `run.facets.sjobod_author.sub` | the run's verified author, `<idp-id>~<user id>`: the person the catalog authenticated for the commit, which only the catalog may sign for, or the signer itself for a service's own run ([LINEAGE.md](LINEAGE.md) § Signed events). `sjobod_author.name` and an `ownership` facet are attribution, never an address |
+| `run.facets.sjobod_lance.originator` | the person a run was done for, when a service authored it as itself |
+| `run.facets.sjobod_lance.project` | the tenant the run wrote in, whose members may choose to watch it; a run without one reaches no watcher |
+| `outputs[].facets.sjobod_lance.tableUuid` | each table the run wrote, as the object `table:<tableUuid>` every check is asked on; an output without one names no object a grant could reach |
 
 A value is an address only when it is one person's principal: `<idp-id>~<subject>`, where the idp id is `[a-z0-9-]+`
 (so the first `~` ends it) and is neither `kubernetes` (a service account) nor ends in `-client` (an issuer's client
@@ -514,7 +514,7 @@ string ([[LH-608]]). The doors answer who acted on a record the same way: a tras
 `set_by` and a label definition's `defined_by`. A service acting for itself names itself (`system:declaration`, `service:maintenance`) or no actor, and a
 stack that authenticates nobody names no actor (a trash entry and a protection say `anonymous`). The actor is who
 acted, never whom to tell: a notifier targets `extra.subject`. A role's `created_by` and an offboarding record's
-`deleted_by` name the principal key itself, as the audit trail does, and so does a run's `rask_author.sub` (§ Whom a run names);
+`deleted_by` name the principal key itself, as the audit trail does, and so does a run's `sjobod_author.sub` (§ Whom a run names);
 where no caller was verified, each names `anonymous`, the one spelling the trail gives an unverified caller.
 
 ### What a notifier asks
@@ -536,7 +536,7 @@ about their objects alone: every other object is answered refused, as one that d
 
 A notifier serving every tenant reads the commit feed (§ The call) as an account holding `event_reader`
 (`can_read_event_feed` on the estate root): it is served every event whose signature verifies, in every warehouse,
-with no per-table judging, as the events were signed, so the `rask_signature` facet it verifies is the one each carries.
+with no per-table judging, as the events were signed, so the `sjobod_signature` facet it verifies is the one each carries.
 A service holding only grants on tables would see only the tables those reach, and never a run in a warehouse it holds
 nothing on. Who is told stays gated per person by `can_be_notified`, so the role widens what the notifier observes and
 never what a person receives. What it observes is each event whole, every table's schema facet and storage location
@@ -544,7 +544,7 @@ among them (§ What you can see), so grant `event_reader` only to an account tru
 
 The topics are internal, and nothing about them but the envelope (below) is a contract: the commit feed is how a client
 reads the commit topic. The NATS stream Job removes only a consumer that carries the release's mark
-(`rask.dev/release`) and that the chart no longer declares (`chart/templates/nats-stream-job.yaml`), so a consumer a
+(`sjobod.dev/release`) and that the chart no longer declares (`chart/templates/nats-stream-job.yaml`), so a consumer a
 subscriber outside the release creates on a stream is left in place, reading a topic that may change with any release.
 
 ### The envelope on the bus
@@ -557,8 +557,8 @@ event rides the envelope its first publish rode.
 | attribute | on `lineage.events.v1` | on `catalog.control.v1` |
 | --- | --- | --- |
 | `id` | the event's identity (§ An event's identity) and its state: `<identity>@<eventType>`, followed by `@<eventTime>` for a state that ends no run (`START`, `RUNNING`, `OTHER`, which is also the state of an event declaring none); `<identity>@COMPLETE` for a dataset change | the event's `event_id` |
-| `source` | the event's OpenLineage `producer` (`rask/lineage` for an event naming none) | `rask/catalog` or `rask/maintenance`: the role that signs the action |
-| `type` | `rask.lineage.run.<state>.v1`, the state in lower case (`rask.lineage.run.complete.v1`); `rask.lineage.dataset.v1` for a dataset change | `rask.catalog.control.<action>.v1` |
+| `source` | the event's OpenLineage `producer` (`sjobod/lineage` for an event naming none) | `sjobod/catalog` or `sjobod/maintenance`: the role that signs the action |
+| `type` | `sjobod.lineage.run.<state>.v1`, the state in lower case (`sjobod.lineage.run.complete.v1`); `sjobod.lineage.dataset.v1` for a dataset change | `sjobod.catalog.control.<action>.v1` |
 | `subject` | `table:<tableUuid>` when the event writes or changes exactly one table the catalog named by a uuid; absent otherwise | the event's `object_id`; absent when it is empty |
 | `time` | the event's `eventTime` when it names an instant, offset included; absent otherwise | the event's `occurred_at` |
 | `dataschema` | the event's `schemaURL` | absent |
@@ -576,7 +576,7 @@ event rides the envelope its first publish rode.
   anything able to publish can write.
 - **`traceparent` and `tracestate`** (CloudEvents' distributed tracing extension) carry the W3C trace context of the
   publish, which runs in the trace of the request that caused the event (ADR 0209): its trace id is the one the
-  request's log lines, audit records (`audit.trace_id`), problem body (`instance`) and commits (`rask.traceparent`) carry.
+  request's log lines, audit records (`audit.trace_id`), problem body (`instance`) and commits (`sjobod.traceparent`) carry.
   The catalog's relay publishes an owed row in the trace the row was written under, so it carries the same trace id as
   the first publish would have. Any other attribute a reader finds on a message carries no contract.
 - **A `type` ends in its version.** A change that breaks a reader of an event or of its envelope is a new version.
@@ -584,22 +584,22 @@ event rides the envelope its first publish rode.
 ### The names that carry the contract
 
 A client reads these events with no import from the lakehouse: this section and the facet schemas
-(`spec/facets/rask/`) are the contract. Inside the lakehouse its producers and doors share one definition of each
+(`spec/facets/sjobod/`) are the contract. Inside the lakehouse its producers and doors share one definition of each
 name, in the `lakehouse` library:
 
 - `lakehouse.events.cloud_events`: `CloudEvent`, and `lineage_envelope` and `control_envelope`, the one derivation of each
   lane's envelope (§ The envelope on the bus above), which a producer's publish and a relay's copy share;
 - `lakehouse.events.control_events`: `CatalogControlEvent`, `ControlAction`, `CONTROL_TOPIC` and `control_signer_role`;
-- `lakehouse.events.lineage_events`: the `rask_lance` and `rask_author` facet keys and their schema URLs,
+- `lakehouse.events.lineage_events`: the `sjobod_lance` and `sjobod_author` facet keys and their schema URLs,
   `dataset_uuids`, and `event_identity` and `static_event_id`, the one derivation of an event's identity
   (§ An event's identity below), so a notifier reading the bus and one walking the feed key a change alike;
 - `lakehouse.events.openlineage_models`: the models every lineage event is built from, generated from the OpenLineage
-  schemas and rask's facet schemas that `spec/lakehouse-events.json` gathers (`make openlineage-models`), so an emitter
+  schemas and Sjöbod's facet schemas that `spec/lakehouse-events.json` gathers (`make openlineage-models`), so an emitter
   writes no member its schema does not name;
 - `lakehouse.governed.subjects`: `is_person_subject`, the address rule above;
-- `lakehouse.events.signature_doors`: `SignatureDoorSettings`, a verifying door's mode (`RASK_SIGNATURE_DOORS`) and the
-  identities that sign the lakehouse's events (`RASK_EVENT_SIGNERS`, `RASK_EVENT_DELEGATORS`,
-  `RASK_CONTROL_SIGNER_ROLES`), against which a notifier verifies each event's `rask_signature` (`lakehouse.events.signing`)
+- `lakehouse.events.signature_doors`: `SignatureDoorSettings`, a verifying door's mode (`SJOBOD_SIGNATURE_DOORS`) and the
+  identities that sign the lakehouse's events (`SJOBOD_EVENT_SIGNERS`, `SJOBOD_EVENT_DELEGATORS`,
+  `SJOBOD_CONTROL_SIGNER_ROLES`), against which a notifier verifies each event's `sjobod_signature` (`lakehouse.events.signing`)
   before it tells anyone. Each signer's public key is the secret `signing-public-<key name>` (the signer's
   ServiceAccount name, `lance.signingKeys`) in the platform's secret store. No store role the product chart renders
   names a client (`lance.storeReads`), so a notifier's release provisions its own role to read those keys.
@@ -612,7 +612,7 @@ the bus and a follower of the feed derive it alike:
 - **A run event** is its run: the identity is `run.runId`.
 - **A `DatasetEvent`** (a static metadata event) carries no run id, so its identity is derived from its content, never
   minted: the RFC 4122 version-5 UUID, in the namespace `6f0d9bb2-3c47-5f1a-9b8e-4a2d1c7e5f30`, of the UTF-8 string
-  `<producer>|<dataset.namespace>|<dataset.name>|<operation>|<eventTime>`, where `<operation>` is the `rask_lance`
+  `<producer>|<dataset.namespace>|<dataset.name>|<operation>|<eventTime>`, where `<operation>` is the `sjobod_lance`
   facet's `operation`, every field is taken exactly as the event carries it, and an absent one is the empty string.
   `eventTime` is part of it on purpose: a redelivery carries the same instant and collapses onto one identity, while a
   table dropped and created again carries another and stays a second fact.
@@ -628,8 +628,8 @@ each door does with a refusal is `docs/LINEAGE.md` § Signed events.
 
 Every event the lakehouse publishes carries an Ed25519 signature over its canonical bytes. Under `canon` 2 those are
 RFC 8785's, so a client in any language verifies it with a JSON Canonicalization Scheme (JCS) library and an Ed25519
-one, and needs nothing of the lakehouse's code. The signature is the `rask_signature` facet: in `run.facets` of a RunEvent, in `dataset.facets` of a DatasetEvent,
-and a top-level member of a control event (`spec/facets/rask/RaskSignatureRunFacet.json`).
+one, and needs nothing of the lakehouse's code. The signature is the `sjobod_signature` facet: in `run.facets` of a RunEvent, in `dataset.facets` of a DatasetEvent,
+and a top-level member of a control event (`spec/facets/sjobod/SjobodSignatureRunFacet.json`).
 
 | member | what it says |
 | --- | --- |
@@ -644,9 +644,9 @@ To verify an event as it arrived (the envelope's `data`, or a feed row's `event.
 
 1. **Read the facet.** An event without one is unsigned. Refuse an `alg` other than `Ed25519` and a `canon` you cannot
    rebuild.
-2. **Judge the signer before any key.** Its `identity` is one your configuration lists (`RASK_EVENT_SIGNERS` names the
-   lakehouse's: the catalog's and maintenance's). It is the event's author, `rask_author.sub`, or it is a delegator
-   (`RASK_EVENT_DELEGATORS`, the catalog) and `onBehalfOf` equals that author. On a control event the `actor` plays the
+2. **Judge the signer before any key.** Its `identity` is one your configuration lists (`SJOBOD_EVENT_SIGNERS` names the
+   lakehouse's: the catalog's and maintenance's). It is the event's author, `sjobod_author.sub`, or it is a delegator
+   (`SJOBOD_EVENT_DELEGATORS`, the catalog) and `onBehalfOf` equals that author. On a control event the `actor` plays the
    author: a `user:` actor is signed only by a delegator with `onBehalfOf` equal to the whole actor, any other actor by a
    listed signer with no delegation, and only by the role its action names (§ Whom a control event names).
 3. **Find the key** the `kid` names among the keys the identity publishes: the field `keys` of the secret

@@ -19,10 +19,10 @@ What a pipeline needs to train on a publish, and nothing of the workbench: the p
 
 **Where the store is reached.** pylance merges a caller's ``storage_options`` under the ones DescribeTable vends, the
 vended taking precedence (pylance 13.0.0 ``lance/__init__.py``, ``dataset``: "Namespace options take precedence"), and
-renews them from the catalog as they lapse; rask vends the store's endpoint in them (its ``LANCE_S3_VENDED_ENDPOINT``).
+renews them from the catalog as they lapse; Sjöbod vends the store's endpoint in them (its ``LANCE_S3_VENDED_ENDPOINT``).
 So the endpoint a reader reaches is the one the catalog vends, whatever it passes, and this script offers no override:
 one would be dropped without a word. On the development estate the catalog vends the store's NodePort on the node's own
-address (rask's ``DEV_VENDED_ENDPOINT``, ``http://<node InternalIP>:30900``): a reader runs on the node's host, or on a
+address (Sjöbod's ``DEV_VENDED_ENDPOINT``, ``http://<node InternalIP>:30900``): a reader runs on the node's host, or on a
 machine that routes to that address. A ``kubectl port-forward`` to the store on a laptop's loopback is not reached,
 since the vended address replaces it.
 """
@@ -53,7 +53,7 @@ DEFAULT_PORT: Final = 8765
 #: The scopes the lakehouse requires of a person's token from the development Dex: `federated:id`, so the token names
 #: the connector the person signed in through (the lakehouse names a person `<connector>~<user id>` and refuses a Dex
 #: token without it), and the lakehouse's audience as Dex's cross-client scope names it.
-DEFAULT_AUDIENCE_SCOPE: Final = "federated:id audience:server:client_id:rask-lakehouse"
+DEFAULT_AUDIENCE_SCOPE: Final = "federated:id audience:server:client_id:sjobod-lakehouse"
 #: How long the person has to sign in before the script gives up.
 SIGN_IN_SECONDS: Final = 300
 #: The schema-metadata key naming how many rows the whole publish holds (`annotator.projects.publish.table_metadata`).

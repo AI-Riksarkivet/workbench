@@ -1,4 +1,4 @@
-# rask .dockerignore
+# Sjöbod .dockerignore
 # Install: cp .claude/skills/dockerfile/templates/dockerignore .dockerignore
 # Single source of truth for ALL .docker/*.dockerfile builds (build context = repo root).
 # BuildKit only reads <context-root>/.dockerignore — a file under .docker/ is silently ignored.

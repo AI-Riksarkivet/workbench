@@ -14,4 +14,4 @@ The workbench and the design system's repository are licensed Apache-2.0. Third-
 ## Consequences
 
 - Each repository carries a `LICENSE` file and names the licence in its package manifests.
-- rask's licence is rask's own decision, recorded there.
+- Sjöbod's licence is Sjöbod's own decision, recorded there.

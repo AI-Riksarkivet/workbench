@@ -32,7 +32,7 @@ def _strangers_issuer(pair: Pair) -> str:
 
 CALLERS: dict[str, tuple[Callable[[Pair], str | None], int, str]] = {
     "no-token": (lambda pair: None, 401, "derive is asked only with a pod's token for its audience"),
-    "another-audience": (lambda pair: pair.cluster.mint(VIEWER_ACCOUNT, audience="rask-catalog"), 401, "Invalid or expired token"),
+    "another-audience": (lambda pair: pair.cluster.mint(VIEWER_ACCOUNT, audience="sjobod-catalog"), 401, "Invalid or expired token"),
     "another-pod": (
         lambda pair: pair.cluster.mint("workbench-annotator", audience=DERIVE_AUDIENCE),
         403,

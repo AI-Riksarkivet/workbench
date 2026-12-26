@@ -5,7 +5,7 @@ semantic search: "endpoint ofc. we only connect".
 
 ## Context
 
-Assist answers from a built-in stand-in; no real model is wired. An earlier note in rask (ADR 0137 there) said models
+Assist answers from a built-in stand-in; no real model is wired. An earlier note in Sjöbod (ADR 0137 there) said models
 are served by Ray Serve from the owner's Ray cluster.
 
 ## Decision

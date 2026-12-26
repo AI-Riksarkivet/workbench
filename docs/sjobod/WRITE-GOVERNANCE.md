@@ -34,21 +34,21 @@ estate.
 
 A pipeline reports its own OpenLineage run events to a lineage tool of its own, which the lakehouse does not run and
 takes nothing from; what the lakehouse records of the pipeline's work is the run and inputs its commits name. A
-notifier, a client the lakehouse does not run, targets a person from the catalog's announcements' `rask_author.sub` (the contract is [`COMMIT-EVENTS.md`](COMMIT-EVENTS.md#telling-people-the-notifier-contract)).
+notifier, a client the lakehouse does not run, targets a person from the catalog's announcements' `sjobod_author.sub` (the contract is [`COMMIT-EVENTS.md`](COMMIT-EVENTS.md#telling-people-the-notifier-contract)).
 
 ## What the catalog enforces
 
 - **Who may write.** Every namespace door authorizes the caller on OpenFGA (`can_create_table` on the parent namespace
   for a create, `can_write_data` on the table for a write). The write judge (`catalog/core/write_judge.py`) asks the
   route's rung before anything else on every write door.
-- **The run rule.** A namespace may declare `rask.requires_run = "true"` at create, by its project's admin. Every write
+- **The run rule.** A namespace may declare `sjobod.requires_run = "true"` at create, by its project's admin. Every write
   that adds data to a table beneath it names its run and its inputs: a catalog door reads them from the spec Context
-  headers (`x-rask-run-id`, `x-rask-job-namespace`, `x-rask-job`, `x-rask-inputs`) and stamps them as `rask.*`
+  headers (`x-sjobod-run-id`, `x-sjobod-job-namespace`, `x-sjobod-job`, `x-sjobod-inputs`) and stamps them as `sjobod.*`
   transaction properties, and a stock commit carries those properties in its staged manifest, which `version/create`
   judges. `update`, `add_columns` and `register` cannot carry a run and are refused there, and so is a rename into such a
   namespace from one that does not declare it. Every named input, under the rule or not, must be a table the committer
-  may read. [Use rask from Python](getting-started/python.md) shows both ways from the stock clients.
-- **The platform's keys and the table's key are reserved.** The `lineage.*` / `rask.*` schema-metadata keys cannot be
+  may read. [Use Sjöbod from Python](getting-started/python.md) shows both ways from the stock clients.
+- **The platform's keys and the table's key are reserved.** The `lineage.*` / `sjobod.*` schema-metadata keys cannot be
   set or removed by a writer, and the table's primary key cannot be dropped, renamed or retyped
   (`catalog/core/provenance_guard.py`). Every column is the writer's: no table carries a workload-shaped schema.
 - **The table's data contract.** A table's owner or a modifier sets an ODCS v3 contract naming the columns its consumers rely on

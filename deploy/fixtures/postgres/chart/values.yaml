@@ -25,18 +25,18 @@ workbench:
   fga: openfga
   issuer: workbench_issuer
   store:
-    address: http://rask-openbao.default.svc:8200
+    address: http://sjobod-openbao.default.svc:8200
     authMount: kubernetes
     role: client.workbench.provision
     audience: workbench-secret-store
     path: clients/workbench/kv/annotator-issuer
-  # The store's pods, which reach the server to issue and drop logins (rask's `openbao` fixture in `default`), and the
-  # ServiceAccount the store's fixture copies this server's CA as (its `clientCas`, `rask-openbao-client-cas-<client id>`),
+  # The store's pods, which reach the server to issue and drop logins (Sjöbod's `openbao` fixture in `default`), and the
+  # ServiceAccount the store's fixture copies this server's CA as (its `clientCas`, `sjobod-openbao-client-cas-<client id>`),
   # granted `get` on `<release>-ca` alone (`templates/store-reads-the-ca.yaml`).
   storeFrom:
     namespace: default
     podLabels: { app.kubernetes.io/name: openbao }
-    caReader: rask-openbao-client-cas-workbench
+    caReader: sjobod-openbao-client-cas-workbench
 resources:
   requests: { cpu: 50m, memory: 128Mi }
   limits: { cpu: "1", memory: 512Mi }

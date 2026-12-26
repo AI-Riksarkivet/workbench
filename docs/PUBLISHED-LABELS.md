@@ -23,7 +23,7 @@ the project (`project.abandoned_publishes`) and never reaches its `annotation.ro
 ## Who reads it
 
 A person reads an organisation's published labels on their own grant: `reader` on its namespace, which reaches every
-table under it (rask's `model.fga` at `a4b14703c`: a table's `reader_effective` is `reader or writer_effective or
+table under it (Sjöbod's `model.fga` at `a4b14703c`: a table's `reader_effective` is `reader or writer_effective or
 reader_effective from parent`, its parent the namespace, and `can_read_data` is `reader_effective`). People cannot be
 declared in values; a person's role is made at the catalog's access door by someone who may grant it (`can_grant_reader`
 on the namespace: who manages its grants, the warehouse's administrator), and no upgrade revokes it:
@@ -105,7 +105,7 @@ A model's proposal nobody kept, and a shape a person turned down, are not labels
 | `item_keys` | list of string | every key the send named for the item, in order: the row of `item_table` the labels belong to, by the dataset's key columns, each value percent-encoded and joined with `/` |
 | `item_table` | string | the table the item's row was read from (`<source>~<id>`), null where the send captured none |
 | `item_table_version` | int64 | that table's version the item was sent from |
-| `item_table_uuid` | string | the lakehouse's identity of that table (`rask.uuid`), which a table made again under the same name does not share; null for another source |
+| `item_table_uuid` | string | the lakehouse's identity of that table (`sjobod.uuid`), which a table made again under the same name does not share; null for another source |
 | `annotated_by`, `annotated_at` | string, timestamp | who submitted the item and when; `''` for an item skipped before anyone submitted it, and for one its project accepted automatically (`annotated_at` is then the acceptance's instant) |
 | `reviewed_by`, `reviewed_at`, `review_action` | string, timestamp, string | who reviewed it, when, and how (`accepted`, `fix_and_accept`); `''` and `none` where review was waived |
 | `lead_time_seconds` | float32 | how long the item was held to be labelled, in seconds: its claims added up, each from the claim (or the assignment) to what ended it: its submit, its skip, its release, its lease lapsing, or the project's automatic acceptance taking it (accepting it, or handing it to review). It is time held, not time worked: a pause counts, and so does an abandoned claim until its lease lapsed. The time nobody held the item and the time it was in review do not count. Null where the item's record no longer holds every claim (it keeps the last 200 steps). 0 on every row of a table says that nobody held its items, or that it was published before the workbench measured this, in December 2026 |
@@ -248,7 +248,7 @@ read, a save, an import, or the publish, which reads it as the publisher for an 
 ### Class
 
 A label's class, `label`, is a dictionary-encoded string: Arrow's `dictionary<values=string, indices=int32>`, which
-Lance names `dict:string:int32:false` (rask's `lance_docs`, `lance/format/table/schema.md` § Dictionary Type). Each
+Lance names `dict:string:int32:false` (Sjöbod's `lance_docs`, `lance/format/table/schema.md` § Dictionary Type). Each
 class name is held once and each row holds its index into the names, and every reader reads names: `to_pylist()` gives
 the class's name, `datasets` a string, and a filter names the class as text (`filter="label = 'ship'"`). Nothing else
 maps an index to a class, so there is no mapping to lose. A label with no class holds the name `''`, and a `none` row
@@ -260,8 +260,8 @@ space for the whole column unifies them (`table.unify_dictionaries()`, or `combi
 names needs nothing. Lance keeps the type through every insert and compaction (measured on pylance 15.0.0 with pyarrow
 25.0.0, 2026-12-09, through a lance-namespace directory catalog's doors). What becomes of a batch of plain strings is the
 writer's door's: Lance's own append and the directory catalog's insert refuse it (`Append with different schema`), while
-rask's `InsertIntoTable` casts a batch to the table's schema before it writes, so there the batch is stored as the
-column's dictionary (`services/catalog/src/catalog/services/tables/writes.py` in rask).
+Sjöbod's `InsertIntoTable` casts a batch to the table's schema before it writes, so there the batch is stored as the
+column's dictionary (`services/catalog/src/catalog/services/tables/writes.py` in Sjöbod).
 
 What it costs: nothing on disk, where Lance dictionary-encodes a repeated string by itself (100,000 rows of 20 classes:
 264,568 bytes of data files against 264,549 for plain strings, reading the column in 1.3 ms either way), and a fifth of
@@ -289,7 +289,7 @@ The table's metadata holds the project's classes too, `annotation.classes`: a JS
 it and labels nothing, and `colour` null where the project set none.
 
 The publish builds no index. A reader that asks this often of a large table of its own can build one, which Lance answers
-the filter from exactly (rask's `lance_docs`, `lance/format/index/scalar/label_list.md`; on pylance 15.0.0 the plan of
+the filter from exactly (Sjöbod's `lance_docs`, `lance/format/index/scalar/label_list.md`; on pylance 15.0.0 the plan of
 this filter became a `ScalarIndexQuery` on it and answered the same rows, measured on 200,000 rows, 2026-12-26):
 
 ```python
@@ -324,7 +324,7 @@ saying whether it is whole.
 **Where the store is reached.** pylance merges a reader's own `storage_options` under the ones the catalog vends, the
 vended taking precedence, and the lakehouse vends the store's endpoint in them; so a reader reaches the store at the
 address the catalog vends, whatever it passes. On the development estate that is the store's NodePort on the node's own
-address (rask's `DEV_VENDED_ENDPOINT`, `http://<node InternalIP>:30900`): read on the node's host, or from a machine that
+address (Sjöbod's `DEV_VENDED_ENDPOINT`, `http://<node InternalIP>:30900`): read on the node's host, or from a machine that
 routes to that address. A `kubectl port-forward` of the store to a laptop's loopback is not used, since the vended
 address replaces it.
 

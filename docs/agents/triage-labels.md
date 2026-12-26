@@ -37,7 +37,7 @@ gh label create "wayfinder:grilling"  --color c5def5 --description "Wayfinder ti
 gh label create "wayfinder:task"      --color c5def5 --description "Wayfinder ticket: task"
 ```
 
-The labels cloned from rask on 2026-11-14 that name rask's own register mean nothing here: `blocks-prod`,
+The labels cloned from Sjöbod on 2026-11-14 that name Sjöbod's own register mean nothing here: `blocks-prod`,
 `criterion-1` to `criterion-5`, `phase-1`, `phase-1-after-launch`, `phase-2`, `client`, and `client:annotator`,
 `client:compute`, `client:flows`, `client:frontend`, `client:runners`, `client:search`, `client:viewer`. Issue #1 still
 carries `client:flows`, `client:annotator`, `client:viewer` and `client:search`. Deleting them is the owner's choice;

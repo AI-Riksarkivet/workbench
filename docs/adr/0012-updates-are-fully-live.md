@@ -7,7 +7,7 @@ appear on an open canvas as they happen, chosen over a simpler notice to reload.
 
 A cluster walk on 2026-11-17 found that a person's open task page does not change when a reviewer acts; they see it
 only after navigating. On 2026-11-14 live refresh of datasets on new lakehouse commits was dropped "for now", the user
-refreshing on demand (issue #9, D2b decision 3), because it read rask's lineage with a server-side token the
+refreshing on demand (issue #9, D2b decision 3), because it read Sjöbod's lineage with a server-side token the
 browser-only app must not hold.
 
 ## Decision

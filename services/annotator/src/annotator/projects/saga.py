@@ -75,15 +75,15 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 #: The most inputs one write's run may name: each is one authorization check on the catalog's commit path. Not in the
-#: published contract; read off rask `services/catalog/src/catalog/core/run_context.py` (`MAX_INPUTS`) at `d057ecfb4`.
+#: published contract; read off Sjöbod `services/catalog/src/catalog/core/run_context.py` (`MAX_INPUTS`) at `d057ecfb4`.
 MAX_INPUTS = 64
-#: The largest body a catalog write door takes (`docs/rask/catalog-openapi.json`: the catalog refuses a body over
+#: The largest body a catalog write door takes (`docs/sjobod/catalog-openapi.json`: the catalog refuses a body over
 #: 256 MiB). A batch is cut well under it (`ANNOTATOR_PUBLISH_BATCH_BYTES`); one row alone past it cannot be written.
 CATALOG_BODY_CAP = 256 * 1024 * 1024
 
 
 class PublishRun(BaseModel):
-    """The run every write of one publish names (`docs/rask/WRITE-GOVERNANCE.md`): its id, a UUID, and the lakehouse
+    """The run every write of one publish names (`docs/sjobod/WRITE-GOVERNANCE.md`): its id, a UUID, and the lakehouse
     tables its items were read from, each at the version captured at send."""
 
     model_config = ConfigDict(frozen=True)
@@ -118,7 +118,7 @@ class Publisher(Protocol):
 
     async def requires_run(self, namespace: str) -> bool:
         """Whether the lakehouse requires a write under ``namespace`` to name its run and inputs: any namespace on its
-        path declares the run rule (`docs/rask/WRITE-GOVERNANCE.md`)."""
+        path declares the run rule (`docs/sjobod/WRITE-GOVERNANCE.md`)."""
         ...
 
     async def unreadable(self, tables: list[str]) -> list[str]:

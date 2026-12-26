@@ -81,7 +81,7 @@ def test_a_reader_is_told_the_tables_of_the_projects_they_may_view_and_who_worke
         {
             "WORKBENCH_SOURCES": [
                 {"kind": "namespace", "name": "scans", "impl": "dir", "properties": {"root": str(tmp_path)}, "annotatable": True},
-                {"kind": "rask", "name": "lake", "uri": "http://127.0.0.1:9"},
+                {"kind": "sjobod", "name": "lake", "uri": "http://127.0.0.1:9"},
             ]
         }
     )

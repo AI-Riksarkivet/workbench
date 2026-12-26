@@ -1,7 +1,7 @@
 """Who is asking the viewer, as whom it reads a source, and who decides each read.
 
 Every route needs a person the workbench verified (`AUTHENTICATED`), and every read is made as that person. Who decides
-a read is the source's (`workbench.sources`): a rask lakehouse read as the person decides it on their own token, which
+a read is the source's (`workbench.sources`): a Sjöbod lakehouse read as the person decides it on their own token, which
 the viewer exchanges or passes on for them (`CallerDep`), and its refusal reaches the caller as the lakehouse gave it.
 Every other source (a lance-namespace catalog, a bare table, a lakehouse read as the workbench) knows nobody, so the
 workbench's own OpenFGA decides: the caller every read is made as carries the sources it admits them to

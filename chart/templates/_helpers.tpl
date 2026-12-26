@@ -52,7 +52,7 @@ nothing of the code. Called with (list $ <service> <image tag>). */ -}}
 {{- end -}}
 
 {{- /* The sources the services read (`workbench.sources`), validated here so a release that could not be read as
-written fails at render: each a DNS-label `name`, one of three kinds, at most one `rask` lakehouse (by its catalog's REST
+written fails at render: each a DNS-label `name`, one of three kinds, at most one `sjobod` lakehouse (by its catalog's REST
 `uri`, read as the person or as the workbench, never as nobody), a `namespace` by its lance-namespace `impl`, a `tables`
 source by its `uri` or by a `path` on its `claim`. A declaration carries no credential: every property and storage
 option must be on the allow-list `files/source-keys.json` holds (the services enforce the same list,
@@ -79,7 +79,7 @@ rendered is the file every service reads (`WORKBENCH_SOURCES_FILE`). */ -}}
 {{- if and $s.path (not $s.claim) }}{{ fail (printf "sources[%d].path is a directory on the source's `claim`, and it names none" $i) }}{{ end -}}
 {{- if regexMatch "(^|/)\\.\\.(/|$)" (toString ($s.path | default "")) }}{{ fail (printf "sources[%d].path %q leaves its claim" $i (toString $s.path)) }}{{ end -}}
 {{- $decides := true -}}
-{{- if eq $s.kind "rask" -}}
+{{- if eq $s.kind "sjobod" -}}
 {{- $lakehouses = add1 $lakehouses -}}
 {{- $_ := set $out "uri" (required (printf "sources[%d].uri: the lakehouse catalog's REST door" $i) $s.uri) -}}
 {{- include "workbench.checkLocation" (list (printf "sources[%d].uri" $i) $s.uri) -}}
@@ -114,7 +114,7 @@ rendered is the file every service reads (`WORKBENCH_SOURCES_FILE`). */ -}}
 {{- $_ := set $out "uri" $uri -}}
 {{- $_ := set $out "storage" ($s.storage | default dict) -}}
 {{- else -}}
-{{- fail (printf "sources[%d].kind %q is rask, namespace or tables" $i (toString $s.kind)) -}}
+{{- fail (printf "sources[%d].kind %q is sjobod, namespace or tables" $i (toString $s.kind)) -}}
 {{- end -}}
 {{- range $j, $m := ($s.media | default list) -}}
 {{- if not (kindIs "map" $m) }}{{ fail (printf "sources[%d].media[%d] is a `prefix` and a `location`" $i $j) }}{{ end -}}
@@ -129,9 +129,9 @@ rendered is the file every service reads (`WORKBENCH_SOURCES_FILE`). */ -}}
 {{- end -}}
 {{- end -}}
 {{- if $s.media }}{{ $_ := set $out "media" $s.media }}{{ end -}}
-{{- if and $s.claim (eq $s.kind "rask") }}{{ fail (printf "sources[%d]: a rask lakehouse is reached at its catalog's `uri`, never on a claim" $i) }}{{ end -}}
+{{- if and $s.claim (eq $s.kind "sjobod") }}{{ fail (printf "sources[%d]: a Sjöbod lakehouse is reached at its catalog's `uri`, never on a claim" $i) }}{{ end -}}
 {{- if hasKey $s "annotatable" -}}
-{{- if eq $s.kind "rask" }}{{ fail (printf "sources[%d].annotatable: a rask lakehouse's datasets are always annotated" $i) }}{{ end -}}
+{{- if eq $s.kind "sjobod" }}{{ fail (printf "sources[%d].annotatable: a Sjöbod lakehouse's datasets are always annotated" $i) }}{{ end -}}
 {{- if not (kindIs "bool" $s.annotatable) }}{{ fail (printf "sources[%d].annotatable is true or false, not %v" $i $s.annotatable) }}{{ end -}}
 {{- $_ := set $out "annotatable" $s.annotatable -}}
 {{- end -}}
@@ -139,7 +139,7 @@ rendered is the file every service reads (`WORKBENCH_SOURCES_FILE`). */ -}}
 {{- $declared = append $declared $out -}}
 {{- end -}}
 {{- if empty $declared }}{{ fail "sources: declare at least one source the workbench reads" }}{{ end -}}
-{{- if gt $lakehouses 1 }}{{ fail "sources: at most one source is a rask lakehouse" }}{{ end -}}
+{{- if gt $lakehouses 1 }}{{ fail "sources: at most one source is a Sjöbod lakehouse" }}{{ end -}}
 {{- toJson (dict "sources" $declared) -}}
 {{- end -}}
 
@@ -179,10 +179,10 @@ option (`base_<id>.<key>`) is held to its key's rule. */ -}}
 {{- end -}}
 {{- end -}}
 
-{{- /* The rask lakehouse source, as JSON (`{}` when the release reads none). */ -}}
+{{- /* The Sjöbod lakehouse source, as JSON (`{}` when the release reads none). */ -}}
 {{- define "workbench.lakehouse" -}}
 {{- $found := dict -}}
-{{- range .Values.sources }}{{ if eq .kind "rask" }}{{ $found = . }}{{ end }}{{ end -}}
+{{- range .Values.sources }}{{ if eq .kind "sjobod" }}{{ $found = . }}{{ end }}{{ end -}}
 {{- toJson $found -}}
 {{- end -}}
 
@@ -210,14 +210,14 @@ option (`base_<id>.<key>`) is held to its key's rule. */ -}}
 {{- end }}
 {{- end -}}
 
-{{- /* Whether the lakehouse authenticates the services' reads: a rask source, with `auth.lakehouse.audience` named. */ -}}
+{{- /* Whether the lakehouse authenticates the services' reads: a Sjöbod source, with `auth.lakehouse.audience` named. */ -}}
 {{- define "workbench.lakehouseAuth" -}}{{ $lake := include "workbench.lakehouse" . | fromJson }}{{ if and .Values.auth.enabled $lake.uri .Values.auth.lakehouse.audience }}true{{ end }}{{- end -}}
 
 {{- /* Whether a declared source is the workbench's own to authorize: any but a lakehouse read as the person, read only
 by its declared `readers` (`workbench.sources.workbench_decides`). The viewer and search then need the workbench's
 store as the annotator does, and with sign-in on a service declaring one refuses to start without it. */ -}}
 {{- define "workbench.decidesASource" -}}
-{{- range (include "workbench.sources" . | fromJson).sources }}{{ if or (ne .kind "rask") (eq .identity "service") }}true{{ end }}{{ end -}}
+{{- range (include "workbench.sources" . | fromJson).sources }}{{ if or (ne .kind "sjobod") (eq .identity "service") }}true{{ end }}{{ end -}}
 {{- end -}}
 
 {{- /* The workbench's own OpenFGA store, as the annotator, its model writer, and the viewer and search beside a source the
@@ -263,7 +263,7 @@ service's route prefix. */ -}}
 {{- end -}}
 
 {{- /* Sign-in, as every service verifies it: the provider, how its people are named (as the lakehouse names them,
-rask's ADR 0208), and whether a token must come with a DPoP proof. `list root publicUrl`. */ -}}
+Sjöbod's ADR 0208), and whether a token must come with a DPoP proof. `list root publicUrl`. */ -}}
 {{- define "workbench.oidcEnv" -}}
 {{- $root := index . 0 -}}{{- $publicUrl := index . 1 -}}
 {{- $o := $root.Values.auth.oidc -}}

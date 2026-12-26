@@ -74,7 +74,7 @@ class AnnotatorSettings(GovernedMediaSettings):
     #: whole in this process and the catalog's while it is written, within `workbench.lancekit.catalog.WRITE_TIMEOUT_S`.
     publish_batch_bytes: int = Field(default=16 * 1024 * 1024, ge=1, le=128 * 1024 * 1024, alias="ANNOTATOR_PUBLISH_BATCH_BYTES")
     #: How long the lakehouse keeps an `Idempotency-Key`'s record, past which a resend under it runs as a new request:
-    #: rask's `LANCE_IDEMPOTENCY_LIFETIME_SECONDS`, 86,400 by default (rask `services/catalog/src/catalog/core/config.py`
+    #: Sjöbod's `LANCE_IDEMPOTENCY_LIFETIME_SECONDS`, 86,400 by default (Sjöbod `services/catalog/src/catalog/core/config.py`
     #: at `28ac5c505`; the published contract states the key's semantics, not its lifetime). A batch first sent longer
     #: ago than this less an hour is not resent on its key's word: the table is read to tell whether it landed.
     lakehouse_key_lifetime_seconds: int = Field(default=86_400, ge=7_200, alias="ANNOTATOR_LAKEHOUSE_KEY_LIFETIME_SECONDS")

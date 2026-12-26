@@ -142,7 +142,7 @@
 	}
 
 	const SOURCE_KINDS = {
-		rask: 'Lakehouse',
+		sjobod: 'Lakehouse',
 		namespace: 'Lance namespace',
 		tables: 'Lance tables',
 	} as const;
@@ -369,7 +369,7 @@
 						<h2 id="source-{source.name}" class="text-base">{source.title || source.name}</h2>
 						<p class="text-muted-foreground flex items-baseline gap-2.5 text-xs">
 							<span>{SOURCE_KINDS[source.kind]}</span>
-							{#if source.kind !== 'rask'}
+							{#if source.kind !== 'sjobod'}
 								<span class="inline-flex items-center gap-1"
 									><Lock class="size-3 self-center" aria-hidden="true" />read-only</span
 								>

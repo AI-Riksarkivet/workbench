@@ -44,7 +44,7 @@ def _require_a_persons_idp_id(what: str, idp_id: str) -> None:
 class ClientMarker(BaseModel):
     """How an issuer marks a token its client was issued for itself, where the token's `sub` is not the client's id: a
     claim, and the value it must hold (any, unset). Keycloak's service-account tokens carry `client_id`; Entra's app-only
-    tokens carry `idtyp: app`. The lakehouse reads the same marker (rask's ADR 0208)."""
+    tokens carry `idtyp: app`. The lakehouse reads the same marker (Sjöbod's ADR 0208)."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -269,7 +269,7 @@ class LakehouseTokenSettings:
     #: person's token must name.
     lakehouse_audience: str | None = Field(default=None, alias="WORKBENCH_LAKEHOUSE_AUDIENCE")
     #: The mounted projected ServiceAccount token this service presents to the lakehouse as itself, for the audience the
-    #: lakehouse verifies the cluster's tokens for (rask's `rask-catalog`), read at every call (`ServiceToken`). Unset,
+    #: lakehouse verifies the cluster's tokens for (Sjöbod's `sjobod-catalog`), read at every call (`ServiceToken`). Unset,
     #: the service makes no read or write as itself.
     lakehouse_token_file: Path | None = Field(default=None, alias="WORKBENCH_LAKEHOUSE_TOKEN_FILE")
     #: `exchange` (the default) or `forward` for the primary issuer's people (`WORKBENCH_OIDC_ISSUER`); a further issuer

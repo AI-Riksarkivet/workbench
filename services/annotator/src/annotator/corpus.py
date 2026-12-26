@@ -30,7 +30,7 @@ from workbench.lancekit.descriptor import Declared
 from workbench.lancekit.registry import TABLE_UUID_PROPERTY, DatasetHandle
 from workbench.media.read_route import once_more
 from workbench.media.state import dataset_handle
-from workbench.sources import NamespaceSource, RaskSource, TablesSource, annotatable, connect_as  # noqa: TID251 - the annotator's own reads, outside WB-157
+from workbench.sources import NamespaceSource, SjobodSource, TablesSource, annotatable, connect_as  # noqa: TID251 - the annotator's own reads, outside WB-157
 
 
 if TYPE_CHECKING:
@@ -92,9 +92,9 @@ def _labelled(state: AppState, dataset_id: str, caller: LakehouseCaller) -> tupl
     return corpus, None
 
 
-def _table_uuid(client: lance_namespace.LanceNamespace, source: RaskSource | NamespaceSource | TablesSource, identifier: list[str]) -> str | None:
+def _table_uuid(client: lance_namespace.LanceNamespace, source: SjobodSource | NamespaceSource | TablesSource, identifier: list[str]) -> str | None:
     """The table the catalog holds at ``identifier``, by the identity its source gives it (`table_identity`: a
-    lakehouse's ``rask.uuid``, none elsewhere), or :class:`lance_namespace.TableNotFoundError` when it holds no table there.
+    lakehouse's ``sjobod.uuid``, none elsewhere), or :class:`lance_namespace.TableNotFoundError` when it holds no table there.
 
     Asked with DescribeTable, which the spec answers TableNotFound for anything but a table, asking no credential (a
     classification reads no bytes) and bounded like every catalog call (`workbench.lancekit.catalog.bounded`, whose
@@ -103,7 +103,7 @@ def _table_uuid(client: lance_namespace.LanceNamespace, source: RaskSource | Nam
     yes for a nested namespace's id and for a table's id alike.
     """
     described = bounded(lambda: client.describe_table(lance_namespace.DescribeTableRequest(id=identifier, vend_credentials=False)))
-    return (described.properties or {}).get(TABLE_UUID_PROPERTY) if isinstance(source, RaskSource) else None
+    return (described.properties or {}).get(TABLE_UUID_PROPERTY) if isinstance(source, SjobodSource) else None
 
 
 def not_annotatable(state: AppState, names: list[str]) -> list[str]:
@@ -126,7 +126,7 @@ class InputTable(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     name: str
-    #: A lakehouse's ``rask.uuid`` for it, as DescribeTable answered the sender; None where the source gives none.
+    #: A lakehouse's ``sjobod.uuid`` for it, as DescribeTable answered the sender; None where the source gives none.
     uuid: str | None = None
 
 
@@ -159,7 +159,7 @@ def input_tables(state: AppState, names: list[str], caller: LakehouseCaller) -> 
             located = sources.locate(name)
             client = connect_as(located.source, caller)
             table: InputTable | None = None
-            if len(located.identifier) >= (3 if isinstance(located.source, RaskSource) else 1):
+            if len(located.identifier) >= (3 if isinstance(located.source, SjobodSource) else 1):
                 try:
                     table = InputTable(name=name, uuid=_table_uuid(client, located.source, located.identifier))
                 except lance_namespace.TableNotFoundError:
@@ -210,7 +210,7 @@ def unheld_versions(state: AppState, captured: set[tuple[str, int]], caller: Lak
             unheld.append(f"version {version} of {table}")
             continue
         client = connect_as(located.source, caller)
-        if isinstance(located.source, RaskSource):
+        if isinstance(located.source, SjobodSource):
             client = OpeningNamespace(client)
         try:
             session = state.registry.session(located.source)

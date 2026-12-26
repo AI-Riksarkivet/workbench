@@ -33,7 +33,7 @@ A test that cannot fail proves nothing, so every new or changed test's red check
 ## Claims about other tools
 
 A finding that rests on how a tool outside this repository behaves cites where that is written: Lance and
-lance-namespace from rask's `lance_docs` or a measurement on the installed pylance (as everywhere here), and every
+lance-namespace from Sjöbod's `lance_docs` or a measurement on the installed pylance (as everywhere here), and every
 other tool the same way, from its documentation, its source at the version `uv.lock`, `bun.lock` or the chart pins,
 or a measurement. That holds for OpenFGA, Dex, PostgreSQL, Kubernetes, Helm, Dagger, Svelte, a browser and the rest. A
 claim with none of those goes under "Could not confirm".

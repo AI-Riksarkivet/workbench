@@ -4,7 +4,7 @@
 //
 // - `keycloak`, under `/oidc`: it binds tokens with DPoP and exchanges its own tokens for another audience (RFC 8693),
 //   as Keycloak 26.4+ does. The person's token names the workbench's audience alone, and the services exchange it.
-// - `dex`, under `/oidc-dex`: as the dev Dex v2.46.1 is (its discovery read 2026-11-16; rask's ADR 0181): no DPoP and no
+// - `dex`, under `/oidc-dex`: as the dev Dex v2.46.1 is (its discovery read 2026-11-16; Sjöbod's ADR 0181): no DPoP and no
 //   end-session endpoint in discovery, the token-exchange grant advertised but refused for one of its own tokens, and
 //   a token's audiences the clients its `audience:server:client_id:<id>` scopes name, beside the client itself. The
 //   person's token names the lakehouse's audience too, and the services pass it on.
@@ -18,7 +18,7 @@ export const APP_CLIENT = 'workbench-app';
 export const EXCHANGE_CLIENT = 'workbench-exchange';
 export const EXCHANGE_SECRET = 'workbench-exchange-e2e-secret';
 /** The lakehouse's audience. */
-export const LAKEHOUSE_AUDIENCE = 'rask-lakehouse';
+export const LAKEHOUSE_AUDIENCE = 'sjobod-lakehouse';
 /** Dex's cross-client scope for an audience. */
 export const audienceScope = (audience: string): string => `audience:server:client_id:${audience}`;
 

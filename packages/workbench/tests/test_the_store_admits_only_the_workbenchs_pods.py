@@ -66,7 +66,7 @@ def store(mirror: str, tmp_path: Path) -> Iterator[OpenFgaServer]:
 
 def test_the_store_admits_a_listed_pod_on_its_rotating_token_and_refuses_any_other(cluster: ServiceAccountIssuer, store: OpenFgaServer, tmp_path: Path) -> None:
     token = cluster.project(tmp_path / "annotator" / "token", LISTED, audience=STORE_AUDIENCE)
-    elsewhere = cluster.mint(LISTED, audience="rask-openfga")
+    elsewhere = cluster.mint(LISTED, audience="sjobod-openfga")
     stranger = cluster.mint(UNLISTED, audience=STORE_AUDIENCE)
 
     async def provision_then_check_as_the_file_changes() -> list[bool | str]:

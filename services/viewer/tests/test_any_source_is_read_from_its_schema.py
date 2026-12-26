@@ -1,6 +1,6 @@
 """Any declared source lists its datasets at any depth, and a table with no workbench descriptor is read from its schema.
 
-Driven through the real viewer app over HTTP on real pylance: a lakehouse stand-in (a directory catalog laid out as rask's),
+Driven through the real viewer app over HTTP on real pylance: a lakehouse stand-in (a directory catalog laid out as Sjöbod's),
 a lance-namespace directory catalog with tables at its root and three namespaces deep, and a bare ``.lance`` table by
 path (`workbench.sources`), the bare table marked annotatable and the directory catalog not, so each dataset says
 whether it can be sent to a project and why not. The plain table is paged, sorted where Lance orders a column, searched where a full-text
@@ -114,7 +114,7 @@ def client(tmp_path: Path, secret_store: WorkbenchStore) -> Iterator[TestClient]
     # Beside the archive's root, outside every declared location: no id may reach it.
     lance.write_dataset(pa.table({"secret": ["outside"]}), str(tmp_path / "outside.lance"))
     sources = [
-        {"kind": "rask", "name": LAKE, "dir": str(tmp_path / "lake"), "identity": "none"},
+        {"kind": "sjobod", "name": LAKE, "dir": str(tmp_path / "lake"), "identity": "none"},
         {"kind": "namespace", "name": "archive", "impl": "dir", "properties": {"root": str(archive)}},
         {"kind": "tables", "name": "scans", "uri": str(tmp_path / "loose" / "scans.lance"), "annotatable": True},
     ]
@@ -141,7 +141,7 @@ def test_every_source_lists_its_datasets_whatever_their_depth_and_each_opens_as_
     warm = client.get("/api/datasets").json()["sources"]
 
     assert [(s["name"], s["kind"], [(d["id"], d["tables"], d["read_only"], d["facts"]) for d in s["datasets"]], s["unlisted"]) for s in cold] == [
-        ("lake", "rask", [("lake~acme$corpus", ["chunks"], None, None)], []),
+        ("lake", "sjobod", [("lake~acme$corpus", ["chunks"], None, None)], []),
         ("archive", "namespace", [("archive~", ["at_root", "wide"], UNMARKED, None), ("archive~a$b$c", ["observations"], UNMARKED, None)], []),
         ("scans", "tables", [("scans~", ["scans"], None, None)], []),
     ]
@@ -165,7 +165,7 @@ def test_a_dataset_that_cannot_be_opened_is_said_so_by_the_lists_own_read_and_re
 ) -> None:
     """Two datasets the catalog lists and nobody can open: one whose tables' versions are gone (a table whose data was
     removed, as seen live), and one whose every table the lakehouse lists to the caller and refuses them the rows of
-    (rask's describer). The first listing cannot know either, having opened nothing; the list's own read of each answers
+    (Sjöbod's describer). The first listing cannot know either, having opened nothing; the list's own read of each answers
     200 with why, while each one's own door refuses it (404 for the absent, 403 for the refused), and from then every
     listing carries that reason on the dataset. One holding other tables opens with the gone one named; each gone table is
     said in ONE warning line with no traceback, and later listings open none of them again."""

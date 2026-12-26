@@ -7,7 +7,7 @@ async pool lives on the event loop that opened it, so a test seeds rows through 
 (`client.portal.call(client.app.state.store.<method>, ...)`), never through one of its own.
 
 `work_client` is the canvas's doors (`annotator.annotations`) and the task doors over that store, on a dataset of a
-source outside rask that git marks annotatable, with no lakehouse declared at all: labeling needs none.
+source outside Sjöbod that git marks annotatable, with no lakehouse declared at all: labeling needs none.
 """
 
 from __future__ import annotations
@@ -56,7 +56,7 @@ SERVED_APP = served_app
 #: past what one takes on a loaded host.
 RUNS_END_WITHIN = 30.0
 
-#: The annotatable source outside rask `work_client` reads, its dataset, and the unit of task t1's item.
+#: The annotatable source outside Sjöbod `work_client` reads, its dataset, and the unit of task t1's item.
 WORK_SOURCE = "scans"
 WORK_DATASET = f"{WORK_SOURCE}~acme$proj1"
 WORK_DOC = "a" * 16
@@ -72,7 +72,7 @@ def unit_path(key: str) -> str:
 
 
 def work_sources(root: Path) -> list[dict[str, object]]:
-    """A directory catalog at ``root`` declared as a source outside rask that git marks annotatable, and nothing else."""
+    """A directory catalog at ``root`` declared as a source outside Sjöbod that git marks annotatable, and nothing else."""
     return [{"kind": "namespace", "name": WORK_SOURCE, "impl": "dir", "properties": {"root": str(root)}, "annotatable": True}]
 
 

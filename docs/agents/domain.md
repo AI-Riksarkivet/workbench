@@ -11,7 +11,7 @@ glossary and no `GLOSSARY-MAP.md`.
 
 **Run the planning skills from this repository.** `/grill-with-docs`, `/domain-modeling`, `/to-spec`, `/to-tickets`
 and `/triage` write `GLOSSARY.md`, ADRs and issues relative to the session's working directory and its `git remote`. A
-session opened in rask's checkout writes them into rask. Start them only in a session whose working directory is a
+session opened in Sjöbod's checkout writes them into Sjöbod. Start them only in a session whose working directory is a
 checkout of this repository.
 
 ## Before exploring, read these
@@ -19,9 +19,9 @@ checkout of this repository.
 - **`GLOSSARY.md`** at the repository root.
 - **`docs/adr/`**: the ADRs that touch the area you are about to work in. Each names its source (the owner's words and
   date where recorded).
-- **`docs/rask/`**: rask's published contract, vendored (`docs/rask/PROVENANCE.md` names the rask commit). A claim about
-  what rask does is settled there, never from memory; compare the pinned commit with rask's `origin/main` before work
-  that touches rask.
+- **`docs/sjobod/`**: Sjöbod's published contract, vendored (`docs/sjobod/PROVENANCE.md` names the Sjöbod commit). A claim about
+  what Sjöbod does is settled there, never from memory; compare the pinned commit with Sjöbod's `origin/main` before work
+  that touches Sjöbod.
 
 If one of these is missing, proceed silently; `/domain-modeling` creates terms and ADRs when they are resolved.
 

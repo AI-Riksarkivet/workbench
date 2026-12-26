@@ -5,7 +5,7 @@ Driven through the real viewer app over HTTP on real pylance tables (`workbench.
 - the same request after no commit is a 304 on the tag it was answered with, and after a commit a 200 under a new tag;
 - a lakehouse's vend is renewed before it expires (`expires_at_millis`, `lance_docs/ns_catalog/spec.yaml` §
   DescribeTableResponse), and a table dropped and made again at the same location, at the same version number, is read
-  as the new table under a new tag, never from the open held on the old one (the lakehouse's ``rask.uuid`` differs);
+  as the new table under a new tag, never from the open held on the old one (the lakehouse's ``sjobod.uuid`` differs);
 - a table made in a dataset's namespace after the dataset is held is served once the held dataset lists its namespace
   again (`workbench.lancekit.registry.ABSENT_RECHECK_S`);
 - what one caller is told of a table they may not read reaches no other caller through a kept answer, whose tables are the
@@ -63,7 +63,7 @@ def test_a_vend_is_renewed_before_it_expires_and_a_table_made_again_is_read_as_i
     # Each vend lapses 62 s after it is made: an open is reused until 60 s before that (`EXPIRY_MARGIN_S`), so 2 s on
     # the registry's clock, which the test moves past it.
     catalog = VendingCatalog(location, _Expiring(62))
-    catalog.properties["rask.uuid"] = "first"
+    catalog.properties["sjobod.uuid"] = "first"
     settings = ViewerSettings.model_validate(lakehouse_rest(catalog.url))
     now = [0.0]
     app = create_viewer_app(settings, AppState(settings=settings, registry=DatasetRegistry(settings, clock=lambda: now[0])))
@@ -79,7 +79,7 @@ def test_a_vend_is_renewed_before_it_expires_and_a_table_made_again_is_read_as_i
             vends_on_renewal = catalog.described() - vends_at_first - vends_on_reuse
             shutil.rmtree(location.removeprefix("file://"))
             lance.write_dataset(pa.table({"doc_id": ["new"]}), location, data_storage_version="2.2", enable_stable_row_ids=True)
-            catalog.properties["rask.uuid"] = "second"
+            catalog.properties["sjobod.uuid"] = "second"
             remade = client.get(ROWS, headers={"If-None-Match": first.headers["etag"]})
     finally:
         catalog.close()

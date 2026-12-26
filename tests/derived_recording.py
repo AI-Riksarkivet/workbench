@@ -114,7 +114,7 @@ def record(root: Path, store: Mapping[str, str], cluster: ServiceAccountIssuer) 
         "WORKBENCH_SOURCES": [
             {"kind": "namespace", "name": "seeded", "impl": "dir", "properties": {"root": str(root / "archive")}},
             {"kind": "tables", "name": "loose", "uri": scans},
-            {"kind": "rask", "name": "lake", "dir": lakehouse["root"], "identity": "none"},
+            {"kind": "sjobod", "name": "lake", "dir": lakehouse["root"], "identity": "none"},
         ],
     }
     answers: dict[str, dict[str, Any]] = {}

@@ -10,7 +10,7 @@ Every value the suite needs is derived here, from git and from the cluster, neve
   admins name the fixture's alice, the suite's admin) and the Gateway and host the annotator is routed under;
 - from the Dex declaration (`deploy/dex-client.yaml`): the live suite's client, the one client `workbench-app` trusts
   as a peer, and its secret;
-- from the cluster: each Service's ClusterIP (the k3s service network is routable from the host, as rask's own live
+- from the cluster: each Service's ClusterIP (the k3s service network is routable from the host, as Sjöbod's own live
   lanes reach it), the Gateway's address as `make dev-readback` reads it, the annotator's public base from the app's
   `/config.json` there, and a token of the annotator's ServiceAccount for the lakehouse's audience, 600 s long, as its
   pod's projection mounts one (`kubectl create token`, a TokenRequest: the API server signs it and stores nothing).
@@ -108,7 +108,7 @@ class DexClient(_Loose):
 
 
 class DexClients(_Loose):
-    """What `deploy/dex-client.yaml` hands rask's Dex fixture."""
+    """What `deploy/dex-client.yaml` hands Sjöbod's Dex fixture."""
 
     clients: dict[str, DexClient]
 
@@ -174,12 +174,12 @@ def main() -> None:
     values = DevValues.model_validate(merged(chart, yaml.safe_load((ROOT / "deploy/values-dev.yaml").read_text(encoding="utf-8"))))
     dex = DexClients.model_validate(yaml.safe_load((ROOT / "deploy/dex-client.yaml").read_text(encoding="utf-8")))
 
-    lakes = [source for source in values.sources if source.kind == "rask"]
+    lakes = [source for source in values.sources if source.kind == "sjobod"]
     if len(lakes) != 1:
-        fail("deploy/values-dev.yaml declares no single rask source")
+        fail("deploy/values-dev.yaml declares no single Sjöbod source")
     lake = lakes[0]
     if lake.uri is None:
-        fail(f"deploy/values-dev.yaml: the rask source {lake.name} names no uri")
+        fail(f"deploy/values-dev.yaml: the Sjöbod source {lake.name} names no uri")
     catalog = service_address(lake.uri)
     app = dex.clients.get(values.auth.oidc.audience)
     if app is None or len(app.trustedPeers) != 1:

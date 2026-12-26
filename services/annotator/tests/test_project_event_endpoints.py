@@ -194,7 +194,7 @@ def test_with_no_lakehouse_declared_a_publish_says_there_is_nowhere_to_publish_a
     project = door.project()
     assert r.status_code == 409, r.text
     assert r.json()["detail"] == (
-        "annotation project p1 cannot be published: this deployment reads no rask lakehouse, so there is nowhere to publish to. "
+        "annotation project p1 cannot be published: this deployment reads no Sjöbod lakehouse, so there is nowhere to publish to. "
         "Its work stays here until a lakehouse is declared among the sources."
     )
     assert project is not None and project.state is ProjectState.FROZEN
@@ -213,7 +213,7 @@ def test_a_publish_beside_a_lakehouse_with_no_rest_door_fails_with_the_reason_on
     assert r.status_code == 200, r.text
     assert project is not None and (project.state, project.publish_error) == (
         ProjectState.PUBLISH_FAILED,
-        "no rask lakehouse source is read over its REST door, so a publish has no catalog to post to",
+        "no Sjöbod lakehouse source is read over its REST door, so a publish has no catalog to post to",
     )
 
 

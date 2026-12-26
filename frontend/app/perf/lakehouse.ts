@@ -145,7 +145,7 @@ function described(body: ArrayBuffer, subject: string, path: string): string {
 	return JSON.stringify({
 		...told,
 		managed_versioning: true,
-		properties: { ...told.properties, 'rask.uuid': digest(path).slice(0, 32) },
+		properties: { ...told.properties, 'sjobod.uuid': digest(path).slice(0, 32) },
 		storage_options: {
 			aws_access_key_id: `PERSON${digest(subject).slice(0, 14).toUpperCase()}`,
 			// The store's proxy takes the key's name and drops the signature.

@@ -4,7 +4,7 @@ An open is reused for up to its vend's life, moved to the latest version at each
 base outside the source (`lance_docs/lance/format/table/layout.md` § Base Path System) and appends to it is refused there.
 Driven through the real registry over a real ``dir`` catalog: a table handed out
 before the plant reads, by scan and by search, only what was checked; the next hand-out is refused; rows appended
-without a plant are read by the next hand-out; and a reuse asks the catalog nothing (on rask a DescribeTable vends a
+without a plant are read by the next hand-out; and a reuse asks the catalog nothing (on Sjöbod a DescribeTable vends a
 credential), a new version included, and a hand-out past its vend opens again.
 """
 
@@ -77,7 +77,7 @@ def test_rows_appended_after_a_hand_out_are_read_by_the_next_one(opened: tuple[r
 
 @pytest.fixture
 def described(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Every DescribeTable the directory catalog answers that may vend (on rask, each is a credential vended); one that
+    """Every DescribeTable the directory catalog answers that may vend (on Sjöbod, each is a credential vended); one that
     asks for no vend (a table's identity, asked on each reuse) mints none and is not counted."""
     calls: list[str] = []
     real = DirectoryNamespace.describe_table

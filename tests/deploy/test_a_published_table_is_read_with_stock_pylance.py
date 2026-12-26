@@ -4,7 +4,7 @@
 PKCE on a loopback redirect (the Dex-shaped loopback provider, `tests/identity.py`, standing in for the person's
 browser too), connects to the catalog with `lance_namespace.connect("rest", ...)` and opens the table with
 `lance.dataset(namespace_client=...)`. The catalog is the stand-in lakehouse over a directory catalog
-(`tests/stand_in_lakehouse.py`), holding a table the publisher wrote through its doors. What it does not do is rask's:
+(`tests/stand_in_lakehouse.py`), holding a table the publisher wrote through its doors. What it does not do is Sjöbod's:
 it checks no bearer and vends no store credential, so the token is read off the requests it received, and the store's
 address is the live run's (`docs/PUBLISHED-LABELS.md` § Reading it).
 """

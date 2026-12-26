@@ -92,7 +92,7 @@ PUBLISHED_LABELS_SCHEMA: Final[pa.Schema] = pa.schema(
         # columns are where a source outside the lakehouse is named at all.
         ("item_table", pa.string()),
         ("item_table_version", pa.int64()),
-        # The lakehouse's identity of `item_table` (DescribeTable's `rask.uuid`) as the send read it: a table made again
+        # The lakehouse's identity of `item_table` (DescribeTable's `sjobod.uuid`) as the send read it: a table made again
         # under the same name does not share it. Null for a source that gives no identity.
         ("item_table_uuid", pa.string()),
         # the label

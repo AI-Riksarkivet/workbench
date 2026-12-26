@@ -1,6 +1,6 @@
-# What the workbench asks of the platform's secret store (OpenBao) on the development estate, supplied to rask's
-# `openbao` fixture from here (rask names no client): `make k3s-up K3S_OPENBAO_EXTRA_VALUES=<a workbench checkout on
-# main>/deploy/openbao-client.yaml` (rask's docs/OPERATORS.md § 10). The file declares `clients` and nothing else.
+# What the workbench asks of the platform's secret store (OpenBao) on the development estate, supplied to Sjöbod's
+# `openbao` fixture from here (Sjöbod names no client): `make k3s-up K3S_OPENBAO_EXTRA_VALUES=<a workbench checkout on
+# main>/deploy/openbao-client.yaml` (Sjöbod's docs/OPERATORS.md § 10). The file declares `clients` and nothing else.
 # NOT FOR PRODUCTION: a platform's store operator creates the same objects from the same request (docs/DEPLOY.md
 # § Credentials).
 #

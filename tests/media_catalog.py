@@ -44,12 +44,12 @@ def lake(identifier: str) -> str:
 
 def lakehouse_dir(root: Path | str) -> dict[str, object]:
     """The settings declaring the directory catalog at ``root`` as the deployment's lakehouse (`workbench.sources`)."""
-    return {"WORKBENCH_SOURCES": [{"kind": "rask", "name": LAKE, "dir": str(root), "identity": "none"}]}
+    return {"WORKBENCH_SOURCES": [{"kind": "sjobod", "name": LAKE, "dir": str(root), "identity": "none"}]}
 
 
 def lakehouse_rest(uri: str) -> dict[str, object]:
     """The settings declaring the REST catalog at ``uri`` as the deployment's lakehouse, read as the person."""
-    return {"WORKBENCH_SOURCES": [{"kind": "rask", "name": LAKE, "uri": uri}]}
+    return {"WORKBENCH_SOURCES": [{"kind": "sjobod", "name": LAKE, "uri": uri}]}
 
 
 def namespace_client(root: Path) -> LanceNamespace:
@@ -104,7 +104,7 @@ def lose_rows(root: Path, table: str) -> None:
 
 class RefusingCatalog(lance.namespace.DirectoryNamespace):
     """A catalog that lists every table and refuses the data of the ones named in ``refused``, as a lakehouse answers a
-    caller who may describe a table but not read its rows (rask's `describer` level), measured on rask `c5dca08ee`
+    caller who may describe a table but not read its rows (Sjöbod's `describer` level), measured on Sjöbod `c5dca08ee`
     2026-11-26: a describe that leaves the vend unset (pylance's open) is answered with no credential, so the open fails
     in the store; one that asks for the vend is refused, 403 code 15. The tables in ``hidden`` it leaves out of its listing
     and answers as not there, as a lakehouse does of those a caller may not describe. Each describe asked is counted by

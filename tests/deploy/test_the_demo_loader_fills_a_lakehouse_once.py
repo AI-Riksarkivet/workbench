@@ -1,10 +1,10 @@
 """The demo loader fills a lakehouse with the demo datasets through its catalog's doors, and converges on them.
 
 The chart's development Job (`chart/templates/demo-lakehouse.yaml`) runs `python -m scripts.load_demo_lakehouse` as the
-loader's own pod against rask's catalog. Here the catalog is the stand-in lakehouse (`tests/stand_in_lakehouse.py`:
+loader's own pod against Sjöbod's catalog. Here the catalog is the stand-in lakehouse (`tests/stand_in_lakehouse.py`:
 pylance's REST adapter over a directory catalog, admitting only a cluster's ServiceAccount token for the catalog's
-audience, as rask does), so the loader runs as the Job runs it: a process that presents its projected token, read from
-its file, and writes with stock pylance. What the stand-in does not do is rask's: it vends no credential, judges no
+audience, as Sjöbod does), so the loader runs as the Job runs it: a process that presents its projected token, read from
+its file, and writes with stock pylance. What the stand-in does not do is Sjöbod's: it vends no credential, judges no
 commit at `version/create` and keeps no ownership, so those are read back on the development estate's live run.
 """
 
@@ -40,8 +40,8 @@ from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY
 
 ROOT = Path(__file__).resolve().parents[2]
 NAMESPACE = ["workbench-demo", "demo"]
-#: The keys only the lakehouse writes (rask's reserved `lineage.*` and `rask.*`) and the workbench's descriptor stamp.
-NEVER_WRITTEN = ("lineage.", "rask.", DESCRIPTOR_METADATA_KEY.decode())
+#: The keys only the lakehouse writes (Sjöbod's reserved `lineage.*` and `sjobod.*`) and the workbench's descriptor stamp.
+NEVER_WRITTEN = ("lineage.", "sjobod.", DESCRIPTOR_METADATA_KEY.decode())
 
 
 #: The loader Job's ServiceAccount (`<release>-demo-load`), which the lakehouse's writer grant on `workbench-demo` names (`deploy/lakehouse-tenant.yaml`).
@@ -264,8 +264,8 @@ def test_a_declared_table_holding_no_version_is_filled(load: Callable[[], subpro
     """A table declared and never committed at a demo name (a create stopped between its declare and its write, the
     catalog's or a stock writer's): it holds no data, so the loader writes its first version into the declaration, and
     the run converges. The local catalog answers ``is_only_declared`` to a describe with ``check_declared`` and writes a
-    create into a declaration, as rask's describe and create doors do (`tables.py` describe, `creation.py` create, at
-    rask's d778bff6a)."""
+    create into a declaration, as Sjöbod's describe and create doors do (`tables.py` describe, `creation.py` create, at
+    Sjöbod's d778bff6a)."""
     assert load().returncode == 0
     client.drop_table(DropTableRequest(id=[*NAMESPACE, "films", "films"]))
     client.declare_table(DeclareTableRequest(id=[*NAMESPACE, "films", "films"]))

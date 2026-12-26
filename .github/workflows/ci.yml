@@ -24,12 +24,12 @@ jobs:
       - name: dagger call ${{ matrix.gate }}
         env:
           DAGGER_NO_NAG: "1"
-          # rask's repository, for the lint gate alone: the repository variable RASK_CONTRACT_SOURCE where it is set, else
-          # rask beside this repository under the same owner on the same server. git names no address of it.
-          RASK_CONTRACT_SOURCE: ${{ matrix.gate == 'lint' && (vars.RASK_CONTRACT_SOURCE || format('{0}/{1}/rask', github.server_url, github.repository_owner)) || '' }}
+          # Sjöbod's repository, for the lint gate alone: the repository variable SJOBOD_CONTRACT_SOURCE where it is set, else
+          # Sjöbod beside this repository under the same owner on the same server. git names no address of it.
+          SJOBOD_CONTRACT_SOURCE: ${{ matrix.gate == 'lint' && (vars.SJOBOD_CONTRACT_SOURCE || format('{0}/{1}/sjobod', github.server_url, github.repository_owner)) || '' }}
         run: |
           if [ "${{ matrix.gate }}" = lint ]; then
-            dagger call lint --rask-contract-source="$RASK_CONTRACT_SOURCE"
+            dagger call lint --sjobod-contract-source="$SJOBOD_CONTRACT_SOURCE"
           else
             dagger call ${{ matrix.gate }}
           fi

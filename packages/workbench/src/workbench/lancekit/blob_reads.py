@@ -52,7 +52,7 @@ if TYPE_CHECKING:
 
     import lance
 
-    from workbench.sources import MediaRewrite, NamespaceSource, RaskSource, TablesSource
+    from workbench.sources import MediaRewrite, NamespaceSource, SjobodSource, TablesSource
 
 
 #: How Lance renders an object that is not there (pylance 13.0.0, ``lance-io`` ``object_store.rs``): ``Not found: <path>``,
@@ -259,11 +259,11 @@ def _descriptor(ds: lance.LanceDataset, column: str, row: int) -> _Descriptor | 
     return _Descriptor.model_validate(cell) if isinstance(cell, dict) else None
 
 
-def _refused(source: RaskSource | NamespaceSource | TablesSource, why: str) -> OutsideDeclaredMedia:
+def _refused(source: SjobodSource | NamespaceSource | TablesSource, why: str) -> OutsideDeclaredMedia:
     return OutsideDeclaredMedia(f"source {source.name!r} does not admit this item's media: {why}")
 
 
-def _external_place(ds: lance.LanceDataset, descriptor: _Descriptor, source: RaskSource | NamespaceSource | TablesSource) -> _Place:
+def _external_place(ds: lance.LanceDataset, descriptor: _Descriptor, source: SjobodSource | NamespaceSource | TablesSource) -> _Place:
     """Where an External descriptor's object lies: its absolute URI, or its path under the base it names."""
     if not descriptor.blob_id:
         if "://" not in descriptor.blob_uri and not descriptor.blob_uri.startswith("/"):
@@ -308,13 +308,13 @@ def _taken(ds: lance.LanceDataset, column: str, row: int, place: _Place | None, 
     return blob
 
 
-def open_blob(ds: lance.LanceDataset, column: str, row: int, source: RaskSource | NamespaceSource | TablesSource) -> MediaFile | None:
+def open_blob(ds: lance.LanceDataset, column: str, row: int, source: SjobodSource | NamespaceSource | TablesSource) -> MediaFile | None:
     """The file of :func:`open_cell`, for a reader to whom it is the same wherever its bytes lie."""
     opened = open_cell(ds, column, row, source)
     return None if opened is None else opened.file
 
 
-def open_cell(ds: lance.LanceDataset, column: str, row: int, source: RaskSource | NamespaceSource | TablesSource) -> OpenedBlob | None:
+def open_cell(ds: lance.LanceDataset, column: str, row: int, source: SjobodSource | NamespaceSource | TablesSource) -> OpenedBlob | None:
     """The blob in ``column`` at stable row id ``row`` of ``ds``, a table of ``source``, as a seekable handle with
     ``size()`` and ``read_range()``; ``None`` for a null cell. Blocking: a scan for the descriptor, then the open.
 

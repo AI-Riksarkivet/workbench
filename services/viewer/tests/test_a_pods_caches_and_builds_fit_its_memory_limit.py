@@ -33,7 +33,7 @@ def _settings(root: Path, **over: object) -> ViewerSettings:
     write_table(root / "lake", ["acme", "corpus", "chunks"], pa.table({"doc_id": ["d1"]}), descriptor={"identity": {"key_fields": ["doc_id"]}})
     write_table(root / "archive", ["notes", "chunks"], pa.table({"doc_id": ["d1"]}), descriptor={"identity": {"key_fields": ["doc_id"]}})
     sources = [
-        {"kind": "rask", "name": LAKE, "dir": str(root / "lake"), "identity": "none"},
+        {"kind": "sjobod", "name": LAKE, "dir": str(root / "lake"), "identity": "none"},
         {"kind": "namespace", "name": "archive", "impl": "dir", "properties": {"root": str(root / "archive")}},
     ]
     return ViewerSettings.model_validate(

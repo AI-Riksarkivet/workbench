@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "rask",
+      "name": "sjobod",
       "devDependencies": {
         "@rsvelte/fmt": "^0.7.27",
         "@rsvelte/oxlint-plugin": "^0.2.6",

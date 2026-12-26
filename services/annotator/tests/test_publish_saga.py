@@ -702,7 +702,7 @@ ANNOTATOR_ACCOUNT = "workbench-annotator"
 @pytest.fixture
 def lakehouse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cluster: ServiceAccountIssuer) -> Iterator[StandInLakehouse]:
     """The stand-in lakehouse over a directory catalog that holds the publish warehouse, as the estate declares it,
-    admitting only the cluster's ServiceAccount tokens for its audience, as rask does."""
+    admitting only the cluster's ServiceAccount tokens for its audience, as Sjöbod does."""
     monkeypatch.setattr(lakehouse_module, "WRITE_BACKOFF_S", 0.0)
     with stand_in_lakehouse(tmp_path / "lakehouse", cluster) as running:
         connect_catalog(running.inside, token=None).create_namespace(CreateNamespaceRequest(id=["annotations"]))

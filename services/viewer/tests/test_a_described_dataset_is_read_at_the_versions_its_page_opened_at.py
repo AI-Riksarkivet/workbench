@@ -507,7 +507,7 @@ def test_a_table_made_again_under_its_name_is_never_read_for_the_one_a_page_open
     pages, before = f"/api/doc-chunks?key={NEW['doc_id']}", f"/api/doc-chunks?key={OLD_DOCUMENTS[0]}"
     with stand_in_lakehouse(tmp_path) as lakehouse:
         declared = (
-            {"kind": "rask", "name": "archive", "uri": lakehouse.url}
+            {"kind": "sjobod", "name": "archive", "uri": lakehouse.url}
             if source == "lakehouse"
             else {"kind": "namespace", "name": "archive", "impl": "dir", "properties": properties}
         )

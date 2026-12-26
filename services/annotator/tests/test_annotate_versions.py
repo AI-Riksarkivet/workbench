@@ -2,7 +2,7 @@
 in a bounded history the canvas reads back and travels to.
 
 Driven through the real routes (`work_client`: the annotations and task doors over the state store on a real
-PostgreSQL), on a dataset of a source outside rask that git marks annotatable, with no lakehouse declared: labeling
+PostgreSQL), on a dataset of a source outside Sjöbod that git marks annotatable, with no lakehouse declared: labeling
 needs none.
 """
 

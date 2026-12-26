@@ -17,7 +17,7 @@ requests could alter or drop the only copy of unpublished work (ADR 0004).
   (`chart/templates/annotator-migrate.yaml`). Helm runs a hook to completion before it changes the Deployment and fails
   the release when the hook fails, so a failed migration leaves the pods as they were; Argo CD runs the same hook as
   PreSync with the same effect. The workbench's model writer is ordered the same way. Ordering by an init container
-  that waits for the revision (rask's catalog) would also hold the pods, but a release would then report success with
+  that waits for the revision (Sjöbod's catalog) would also hold the pods, but a release would then report success with
   its pods stuck waiting, where a hook's failure is the release's.
 - **A role of its own owns the schema.** The migrator (`state.migratorRole`, `annotator_migrator` in development) owns
   the database and every object in it, logs in as nobody, and is issued a login by the secret store's database engine

@@ -1,8 +1,8 @@
 # workbench
 
 Explore, search and annotate datasets, and label them together with models, as one browser app. The workbench reads any
-Lance source a deployment declares: a rask lakehouse through its published doors and the credentials its catalog vends,
-any lance-namespace implementation, or a bare Lance table. It runs with or without rask, and is never part of it.
+Lance source a deployment declares: a Sjöbod lakehouse through its published doors and the credentials its catalog vends,
+any lance-namespace implementation, or a bare Lance table. It runs with or without Sjöbod, and is never part of it.
 
 - **explorer**: the viewer, search, and a dataset's views in the app
 - **annotator**: projects, tasks, the labeling canvas, review and publish, with assist asking a model endpoint the deployment names (`docs/model-protocol.md`)
@@ -58,10 +58,10 @@ Each item gets the model's proposals, with the model, its version and its score,
 
 The work is tracked as GitHub issues, in the order of the pinned "Workbench map" issue; the decisions are in
 `docs/adr/`. Development: `make install`, then `make local` to run it on demo data, `make check` and `make test`. Images
-are built with Dagger: `dagger call image --name=<stem>`. A new clone names rask's repository before its first
-`make check`, as `export RASK_CONTRACT_SOURCE := <a rask checkout's path, or its git URL>` in
-`~/.config/workbench/local.mk` (`make check` compares the vendored contract with it, `docs/rask/PROVENANCE.md`); ask
-the owner for rask's address.
+are built with Dagger: `dagger call image --name=<stem>`. A new clone names Sjöbod's repository before its first
+`make check`, as `export SJOBOD_CONTRACT_SOURCE := <a sjobod checkout's path, or its git URL>` in
+`~/.config/workbench/local.mk` (`make check` compares the vendored contract with it, `docs/sjobod/PROVENANCE.md`); ask
+the owner for Sjöbod's address.
 
 Licensed under the Apache License 2.0 (`LICENSE`). Third-party code keeps its own licence and notice; `NOTICE` names
 what the app ships under another licence (mediabunny, MPL-2.0).

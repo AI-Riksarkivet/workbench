@@ -162,7 +162,7 @@ class Rig(BaseModel):
             **ALLOCATOR,
             "PYTHONDONTWRITEBYTECODE": "1",
             "WORKBENCH_API_PREFIX": "/api",
-            "WORKBENCH_SOURCES": json.dumps([{"kind": "rask", "name": "lake", "uri": _url(CATALOG_PORT)}]),
+            "WORKBENCH_SOURCES": json.dumps([{"kind": "sjobod", "name": "lake", "uri": _url(CATALOG_PORT)}]),
             "WORKBENCH_DEFAULT_DATASET": DATASET,
             "WORKBENCH_MEMORY_LIMIT_BYTES": str(LIMITS[service][1] * MIB),
             "WORKBENCH_ANSWER_BYTES": str(ANSWERS_MIB[service] * MIB),

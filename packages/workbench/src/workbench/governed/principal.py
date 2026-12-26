@@ -2,7 +2,7 @@
 
 The idp id names the identity provider that vouched for the caller (`WORKBENCH_OIDC_IDP_ID`), so two providers'
 subjects never share a namespace; the subject is the token's `sub` (`workbench.governed.identity`). Two kinds of idp id
-name machines, as the lakehouse names them (`docs/rask/COMMIT-EVENTS.md` § Whom a run names): `kubernetes`, the
+name machines, as the lakehouse names them (`docs/sjobod/COMMIT-EVENTS.md` § Whom a run names): `kubernetes`, the
 cluster's service-account issuer, and `<idp id>-client`, an OpenID client of the issuer `<idp id>` signed in for itself
 with the client-credentials grant. So no person's provider may be given either. The idp id's grammar excludes `~`, so
 the first `~` ends it and the subject may carry any other character.

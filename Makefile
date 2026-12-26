@@ -1,4 +1,4 @@
-.PHONY: help install sync local local-stop test lint forbidden-names fmt typecheck check frontend-check frontend-fmt rask-contract rask-contract-refresh app-dev app-e2e dagger-e2e perf-readings scale-readings people-readings label-readings sql-readings image claude-bootstrap openfga openbao rustfs postgres fga-test fga-model model-protocol chart-check \
+.PHONY: help install sync local local-stop test lint forbidden-names fmt typecheck check frontend-check frontend-fmt sjobod-contract sjobod-contract-refresh app-dev app-e2e dagger-e2e perf-readings scale-readings people-readings label-readings sql-readings image claude-bootstrap openfga openbao rustfs postgres fga-test fga-model model-protocol chart-check \
 	deploy-dev undeploy-dev dev-clean-tree dev-images dev-postgres dev-openfga dev-model-stand-in dev-release dev-readback dev-live-suite \
 	dev-undeploy-release dev-undeploy-model-stand-in dev-undeploy-openfga dev-undeploy-postgres dev-undeploy-namespace
 
@@ -104,7 +104,7 @@ local-stop:
 test: $(OPENFGA_BIN) $(OPENBAO_BIN) $(RUSTFS_BIN) $(POSTGRES_DIR)/bin/postgres
 	uv run pytest -m "not e2e" -n $(PYTEST_WORKERS) --dist loadgroup
 
-lint: forbidden-names rask-contract
+lint: forbidden-names sjobod-contract
 	uv run ruff check .
 	uv run ruff format --check .
 	uv run lint-imports
@@ -115,18 +115,18 @@ lint: forbidden-names rask-contract
 forbidden-names:
 	uv run python scripts/forbidden_names.py
 
-# The vendored contract (docs/rask) against the lakehouse as deployed, or rask's main with no cluster to ask
-# (scripts/rask_contract.py): a door the workbench uses that changed fails here the day it deploys, or, with no cluster,
-# the day it merges (read from a URL) or the day the named checkout fetches it. rask's repository is the host's to name,
-# in its HOST_SETTINGS file (`export RASK_CONTRACT_SOURCE := <a rask checkout's path, or a git URL>`); unset, this fails
+# The vendored contract (docs/sjobod) against the lakehouse as deployed, or Sjöbod's main with no cluster to ask
+# (scripts/sjobod_contract.py): a door the workbench uses that changed fails here the day it deploys, or, with no cluster,
+# the day it merges (read from a URL) or the day the named checkout fetches it. Sjöbod's repository is the host's to name,
+# in its HOST_SETTINGS file (`export SJOBOD_CONTRACT_SOURCE := <a sjobod checkout's path, or a git URL>`); unset, this fails
 # saying so.
-rask-contract:
-	uv run python scripts/rask_contract.py
+sjobod-contract:
+	uv run python scripts/sjobod_contract.py
 
-# Vendor the lakehouse's current contract into docs/rask (record its commit in docs/rask/PROVENANCE.md), then run the
+# Vendor the lakehouse's current contract into docs/sjobod (record its commit in docs/sjobod/PROVENANCE.md), then run the
 # live suite against the lakehouse it was read from, so a refresh is proven against the real thing before it lands.
-rask-contract-refresh:
-	uv run python scripts/rask_contract.py --refresh
+sjobod-contract-refresh:
+	uv run python scripts/sjobod_contract.py --refresh
 	$(MAKE) dev-live-suite
 
 fmt:
@@ -259,7 +259,7 @@ image:
 # The chart renders and lints in each shape a deployment takes: the development estate's overlay (with its demo volume,
 # the Job that fills it and the source reading it at a path on its claim, `demo`, and the Job loading the same datasets
 # into its lakehouse, `demo.lakehouse`), a platform's (an https
-# IdP that binds tokens, a rask lakehouse by reference), a release with no lakehouse at all (a directory catalog on a
+# IdP that binds tokens, a Sjöbod lakehouse by reference), a release with no lakehouse at all (a directory catalog on a
 # claim and a bare table on a store), and one with sign-in off reading one table on a claim. A platform's derive reads
 # the cluster's public issuer (`CHART_ISSUER`).
 CHART_APIS = --api-versions generators.external-secrets.io/v1alpha1/Password
@@ -271,7 +271,7 @@ CHART_STATE = --set state.host=pg.example --set secretStore.address=https://bao.
 CHART_MODELS = --set media.models.embedUrl=http://embed.invalid:8001 --set media.models.rerankUrl=http://rerank.invalid:8002
 CHART_ISSUER = --set derive.callerIssuer.issuer=https://oidc.cluster.example --set 'derive.callerIssuer.peers[0].ipBlock.cidr=203.0.113.0/24'
 CHART_PLATFORM = --set auth.oidc.issuer=https://id.example --set auth.oidc.idpId=corp --set auth.oidc.publicOrigin=https://wb.example \
-	--set auth.oidc.client.id=workbench-exchange --set auth.oidc.client.secret.name=wb-client --set auth.lakehouse.audience=lakehouse --set 'sources[0].name=lake' --set 'sources[0].kind=rask' --set 'sources[0].uri=https://lakehouse.example' \
+	--set auth.oidc.client.id=workbench-exchange --set auth.oidc.client.secret.name=wb-client --set auth.lakehouse.audience=lakehouse --set 'sources[0].name=lake' --set 'sources[0].kind=sjobod' --set 'sources[0].uri=https://lakehouse.example' \
 	--set auth.fga.apiUrl=https://fga.example --set 'route.parentRefs[0].name=gw' $(CHART_ISSUER)
 CHART_NO_LAKEHOUSE = --set auth.oidc.issuer=https://id.example --set auth.oidc.idpId=corp --set auth.oidc.publicOrigin=https://wb.example \
 	--set 'sources[0].name=archive' --set 'sources[0].kind=namespace' --set 'sources[0].impl=dir' --set 'sources[0].claim=archive' --set 'sources[0].annotatable=true' \
@@ -336,7 +336,7 @@ DEV_HELM = helm --namespace $(DEV_NAMESPACE)
 # What the workbench asks of the lakehouse's platform fixtures is not installed from here: its sign-in clients at the
 # development Dex (`deploy/dex-client.yaml`) and its store's bucket and policy (`deploy/lakehouse-client.yaml`) are values
 # the lakehouse's install is handed (docs/DEPLOY.md). Its project, warehouses and grants in the catalog are the
-# lakehouse's resources (`deploy/lakehouse-tenant.yaml`), which the estate's administrator applies with rask's
+# lakehouse's resources (`deploy/lakehouse-tenant.yaml`), which the estate's administrator applies with Sjöbod's
 # `make k3s-tenants`: no target here declares anything in the lakehouse or calls the catalog (`dev-live-suite` does,
 # making and removing a scratch tenant of its own).
 deploy-dev: dev-clean-tree dev-images dev-postgres dev-openfga dev-model-stand-in dev-release dev-readback

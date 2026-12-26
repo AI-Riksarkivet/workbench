@@ -133,7 +133,7 @@ def client(tmp_path: Path, secret_store: WorkbenchStore, cluster: ServiceAccount
     # A base registered where nothing is yet: nothing there was verified, so nothing there is read.
     absent = write_table(catalog, ["wh", "based-absent", "docs"], _docs(clip), descriptor=_DOCUMENTS, external=True)
     lance.dataset(absent.uri).add_bases([lance.DatasetBasePath(f"file://{catalog}/not-yet", name="absent", is_dataset_root=True)])
-    source = {"kind": "rask", "name": "lake", "dir": str(catalog), "identity": "none"}
+    source = {"kind": "sjobod", "name": "lake", "dir": str(catalog), "identity": "none"}
     media = [
         {"prefix": _WRITTEN, "location": str(tmp_path / "moved")},
         {"prefix": _MOUNTED, "location": str(tmp_path / "mounted")},

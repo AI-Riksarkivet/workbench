@@ -10,7 +10,7 @@ certificate made at install) is the agent's that built it; the owner has not rul
 The chart rendered the annotator's state as a CloudNativePG `Cluster`, and the development OpenFGA fixture rendered its
 database the same way. Why CloudNativePG was chosen was not recorded. Every cluster the workbench was installed on
 therefore had to run that operator, which the workbench never installed: on the development estate it used the one
-rask's fixtures installed. On 2026-11-23 rask stopped running any PostgreSQL of its own (rask#640: it takes an address
+Sjöbod's fixtures installed. On 2026-11-23 Sjöbod stopped running any PostgreSQL of its own (sjobod#640: it takes an address
 from the platform) and the operator was removed from the estate, which deleted both of the workbench's Clusters.
 
 ## Decision

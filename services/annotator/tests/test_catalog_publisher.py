@@ -37,7 +37,7 @@ from annotator.projects import lakehouse
 from annotator.projects.lakehouse import CatalogPublisher
 from annotator.projects.publish import PUBLISHED_LABELS_SCHEMA, PublishRefusal, encode_batch
 from annotator.projects.saga import PublishRun
-from tests.rask_doors import DoorLedger
+from tests.sjobod_doors import DoorLedger
 from workbench.exceptions import ServiceUnavailableError
 
 
@@ -143,9 +143,9 @@ async def test_the_first_batch_is_the_tables_create_under_its_key_naming_its_run
     assert (version, call.table_id) == (9, "annotations$acme$vasa_0123456789ab")
     assert call.params["mode"] == "exist_ok", "a create that converges on the table this publish made RELIES on exist_ok"
     assert call.headers["idempotency-key"] == KEY
-    named = (call.headers["x-rask-run-id"], call.headers["x-rask-job-namespace"], call.headers["x-rask-job"])
+    named = (call.headers["x-sjobod-run-id"], call.headers["x-sjobod-job-namespace"], call.headers["x-sjobod-job"])
     assert named == (RUN.run_id, "annotator", "annotate.publish"), "the run's three headers ride together"
-    assert json.loads(call.headers["x-rask-inputs"]) == [
+    assert json.loads(call.headers["x-sjobod-inputs"]) == [
         {"table": ["acme", "media", "pages"], "version": 24},
         {"table": ["acme", "media", "letters"], "version": 3},
     ]
@@ -161,15 +161,15 @@ async def test_a_write_names_no_input_where_its_items_captured_none(catalog: _Ca
     await CatalogPublisher(catalog.url, source="lake", session=lance.Session()).write_batch("annotations$acme$t_1", _body(), create=True, key=KEY, run=RUN)
 
     headers = catalog.calls[0].headers
-    assert ("x-rask-inputs" in headers, headers["x-rask-run-id"]) == (False, RUN.run_id)
+    assert ("x-sjobod-inputs" in headers, headers["x-sjobod-run-id"]) == (False, RUN.run_id)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("namespaces", "required"),
     [
-        pytest.param({"acme": {}, "acme$published": {"rask.requires_run": "true"}}, True, id="the-target-declares-it"),
-        pytest.param({"acme": {}, "acme$labels": {"rask.requires_run": "true"}, "acme$labels$mine": {}}, True, id="a-parent-declares-it"),
+        pytest.param({"acme": {}, "acme$published": {"sjobod.requires_run": "true"}}, True, id="the-target-declares-it"),
+        pytest.param({"acme": {}, "acme$labels": {"sjobod.requires_run": "true"}, "acme$labels$mine": {}}, True, id="a-parent-declares-it"),
         pytest.param({"acme": {}}, False, id="the-target-does-not-exist"),
     ],
 )

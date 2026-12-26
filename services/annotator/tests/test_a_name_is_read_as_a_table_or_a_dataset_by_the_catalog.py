@@ -1,7 +1,7 @@
 """A canvas name is read the way the catalog holds it: a table is its own input, a dataset names its row table.
 
-Each input names the table by the identity its source gives it too (a lakehouse's ``rask.uuid``), which the publish
-writes beside it. A name's first segment is its warehouse (`docs/rask/COMMIT-EVENTS.md`), so ``acme$media`` is a dataset (a namespace)
+Each input names the table by the identity its source gives it too (a lakehouse's ``sjobod.uuid``), which the publish
+writes beside it. A name's first segment is its warehouse (`docs/sjobod/COMMIT-EVENTS.md`), so ``acme$media`` is a dataset (a namespace)
 and ``acme$media$chunks`` may be a table or a nested namespace. The catalog decides which, never the segment count alone.
 Driven on a real lance-namespace ``dir`` catalog with real pylance.
 """
@@ -38,7 +38,7 @@ def catalog(tmp_path: Path) -> AppState:
         schema=pa.schema([("doc_id", pa.string()), ("text", pa.string())], metadata={DESCRIPTOR_METADATA_KEY: json.dumps(DESCRIPTOR).encode()}),
     )
     # The identity a lakehouse answers on DescribeTable, which the directory catalog keeps as a create property.
-    client.create_table(lance_namespace.CreateTableRequest(id=["acme", "media", "chunks"], properties={"rask.uuid": "u-chunks"}), encode_arrow_stream(rows))
+    client.create_table(lance_namespace.CreateTableRequest(id=["acme", "media", "chunks"], properties={"sjobod.uuid": "u-chunks"}), encode_arrow_stream(rows))
     return AppState(settings=MediaSettings.model_validate({**lakehouse_dir(root)}))
 
 

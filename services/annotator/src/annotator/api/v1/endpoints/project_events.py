@@ -280,7 +280,7 @@ async def fire_project_event(
         # so its work stays as it is and the reason is the answer to the click.
         if get_annotator_settings().sources.lakehouse is None:
             raise ConflictError(
-                f"annotation project {project_id} cannot be published: this deployment reads no rask lakehouse, so there is nowhere to publish to. "
+                f"annotation project {project_id} cannot be published: this deployment reads no Sjöbod lakehouse, so there is nowhere to publish to. "
                 "Its work stays here until a lakehouse is declared among the sources."
             )
         await _known_time_bases(store, state, project_id, caller)

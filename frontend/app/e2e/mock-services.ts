@@ -888,7 +888,7 @@ function filmsFacts(sub: string, url: URL) {
 	return {
 		id: FILMS_ID,
 		source: 'lake',
-		kind: 'rask',
+		kind: 'sjobod',
 		stamped: described,
 		declared_by: described ? 'person' : null,
 		tables: FILMS_TABLES,
@@ -2160,7 +2160,7 @@ serving({
 			ok(200);
 			const lake = {
 				name: 'lake',
-				kind: 'rask',
+				kind: 'sjobod',
 				title: 'The lakehouse',
 				unlisted: [],
 				truncated: false,
@@ -2423,7 +2423,7 @@ serving({
 			return json({
 				id,
 				source: 'lake',
-				kind: 'rask',
+				kind: 'sjobod',
 				stamped: true,
 				declared_by: applying(who.sub, url, id, DATASETS[id].declared).by,
 				tables: then?.tables ?? heldTables(who.sub, id, DATASETS[id].tables, latest),
@@ -2627,7 +2627,7 @@ serving({
 					schemaAnswer({
 						id,
 						source: 'lake',
-						kind: 'rask',
+						kind: 'sjobod',
 						tables: at(FILMS_TABLES),
 						declared: described ? (filmsDeclared(described) as SchemaOf['declared']) : null,
 						declaredBy: described ? 'person' : null,
@@ -2652,7 +2652,7 @@ serving({
 				schemaAnswer({
 					id,
 					source: 'lake',
-					kind: 'rask',
+					kind: 'sjobod',
 					tables: at(DATASETS[id].tables),
 					declared: applies.declared,
 					declaredBy: applies.by,

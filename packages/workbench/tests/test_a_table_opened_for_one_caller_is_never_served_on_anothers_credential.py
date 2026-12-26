@@ -110,7 +110,7 @@ def test_a_lakehouse_token_reaches_the_lakehouse_and_another_source_is_read_on_w
         other = VendingCatalog(location, {"": handed_out, "person-token": handed_out, "service-token": handed_out})
         declared = {"aws_endpoint": store.url, "aws_region": REGION, "allow_http": "true", "client_max_retries": "0"}
         sources = [
-            {"kind": "rask", "name": "lake", "uri": lakehouse.url},
+            {"kind": "sjobod", "name": "lake", "uri": lakehouse.url},
             {"kind": "namespace", "name": "other", "impl": "rest", "properties": {"uri": other.url}, "storage": declared, "locations": [f"s3://{BUCKET}/"]},
         ]
         registry = DatasetRegistry(MediaSettings.model_validate({"WORKBENCH_SOURCES": sources}))

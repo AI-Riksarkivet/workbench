@@ -284,7 +284,7 @@ def test_a_check_is_no_read_so_a_caller_who_only_polls_it_lets_their_opens_go(tm
     write_table(tmp_path / "archive", ["notes", "chunks"], pa.table({"doc_id": ["a"]}))
     sources = {
         "WORKBENCH_SOURCES": [
-            {"kind": "rask", "name": "lake", "dir": str(tmp_path / "lake"), "identity": "none"},
+            {"kind": "sjobod", "name": "lake", "dir": str(tmp_path / "lake"), "identity": "none"},
             {"kind": "namespace", "name": "archive", "impl": "dir", "properties": {"root": str(tmp_path / "archive")}},
         ]
     }

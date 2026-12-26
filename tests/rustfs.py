@@ -1,13 +1,13 @@
 """The pinned RustFS on loopback, as the platform's object store an export writes to, with its STS taking the test
 cluster's ServiceAccount tokens (AssumeRoleWithWebIdentity).
 
-The binary is the one the Dagger module pins (`.dagger/main.go`'s `RustfsImage`, the image rask's development store
+The binary is the one the Dagger module pins (`.dagger/main.go`'s `RustfsImage`, the image Sjöbod's development store
 runs): `dagger call test` copies it onto PATH and `make rustfs` exports it to `.localbin/rustfs`. Missing, the fixture
 fails rather than skips, so a lane without it reports the gap.
 
 One server per test, on its own volume. Its identity provider is the test's `ServiceAccountIssuer`, read through a mirror
-on loopback, as rask's store reads a cluster's: the issuer answers its documents only to a bearer, and the store's OIDC
-client sends none, so the mirror fetches them with a token of its own and serves them on (rask's issuer mirror). Then
+on loopback, as Sjöbod's store reads a cluster's: the issuer answers its documents only to a bearer, and the store's OIDC
+client sends none, so the mirror fetches them with a token of its own and serves them on (Sjöbod's issuer mirror). Then
 it is provisioned as the platform's operator provisions a client from `deploy/lakehouse-client.yaml`'s `objectStore`
 declaration: the client's buckets, and a canned policy named for each ServiceAccount subject, granting its actions on its
 prefixes (RustFS maps a web identity to the canned policy its ``sub`` names). Root's pair is the test's own, in files.
@@ -39,8 +39,8 @@ from tests.loopback import free_port
 
 
 CLIENT_FILE: Final = Path(__file__).resolve().parent.parent / "deploy" / "lakehouse-client.yaml"
-#: The audience the store's STS takes a ServiceAccount token for (rask's store, `rask-object-store`).
-STORE_AUDIENCE: Final = "rask-object-store"
+#: The audience the store's STS takes a ServiceAccount token for (Sjöbod's store, `sjobod-object-store`).
+STORE_AUDIENCE: Final = "sjobod-object-store"
 REGION: Final = "us-east-1"
 
 

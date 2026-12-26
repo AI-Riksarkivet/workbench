@@ -105,10 +105,10 @@ configures() {
 }
 
 # A reload signs the person in again from the provider's session where the provider keeps one (on by default), and the
-# development overlay keeps it on for rask's dev Dex, whose fixture keeps sessions.
+# development overlay keeps it on for Sjöbod's dev Dex, whose fixture keeps sessions.
 configures "silent sign-in, on by default" 'silentSignIn\":true' "${APIS[@]}" --set auth.oidc.issuer=https://id.example \
   --set auth.oidc.idpId=corp --set auth.oidc.publicOrigin=https://wb.example --set auth.oidc.client.id=workbench-exchange --set auth.oidc.client.secret.name=wb-client \
-  --set auth.lakehouse.audience=lakehouse --set 'sources[0].name=lake' --set 'sources[0].kind=rask' \
+  --set auth.lakehouse.audience=lakehouse --set 'sources[0].name=lake' --set 'sources[0].kind=sjobod' \
   --set 'sources[0].uri=https://lakehouse.example' --set auth.fga.apiUrl=https://fga.example \
   --set state.host=pg.example --set secretStore.address=https://bao.example --set state.ca.name=pg-ca \
   --set media.models.embedUrl=http://embed.invalid:8001 --set media.models.rerankUrl=http://rerank.invalid:8002 \
@@ -169,7 +169,7 @@ every "the docs switch, by its one name" present "name: WORKBENCH_DOCS," "${APIS
 # Each service exports its telemetry as itself, presenting the pod's own token for the gateway's audience, as a file.
 every "telemetry on" present 'WORKBENCH_OTEL_ENABLED, value: "true"' "${APIS[@]}" "${BASE[@]}"
 every "the OTLP token, as a file" present "WORKBENCH_OTEL_TOKEN_FILE, value: /var/run/secrets/workbench/otlp/token" "${APIS[@]}" "${BASE[@]}"
-every "the OTLP token, projected for the gateway's audience" present 'serviceAccountToken: { path: token, audience: "rask-otlp"' \
+every "the OTLP token, projected for the gateway's audience" present 'serviceAccountToken: { path: token, audience: "sjobod-otlp"' \
   "${APIS[@]}" "${BASE[@]}"
 every "no OTLP token where the gateway asks none" absent "otlp-identity" "${APIS[@]}" "${BASE[@]}" --set otel.identity.audience=
 # Each service says the version of the image it runs, and the chart's own is nobody's.
@@ -256,7 +256,7 @@ refuses "sources[2].path is a directory on the source's \`claim\`, and it names 
   --set 'sources[2].name=t' --set 'sources[2].kind=tables' --set 'sources[2].uri=s3://bucket/t.lance' --set 'sources[2].path=t.lance'
 refuses 'sources[1].path "../other" leaves its claim' "${APIS[@]}" "${BASE[@]}" --set 'sources[1].path=../other'
 refuses "sources[1].annotatable is true or false, not yes" "${APIS[@]}" "${BASE[@]}" --set 'sources[1].annotatable=yes'
-refuses "sources[0].annotatable: a rask lakehouse's datasets are always annotated" "${APIS[@]}" "${BASE[@]}" \
+refuses "sources[0].annotatable: a Sjöbod lakehouse's datasets are always annotated" "${APIS[@]}" "${BASE[@]}" \
   --set 'sources[0].annotatable=false'
 
 # The demo volume is filled only for a source that reads it.
@@ -265,14 +265,14 @@ refuses "demo.enabled fills the claim workbench-demo, and no source names it as 
 refuses 'sources[0].name "Lake" is not a DNS label' "${APIS[@]}" "${BASE[@]}" --set 'sources[0].name=Lake'
 refuses 'sources: the name "lake" is declared twice' "${APIS[@]}" "${BASE[@]}" \
   --set 'sources[2].name=lake' --set 'sources[2].kind=tables' --set 'sources[2].uri=s3://b/t.lance'
-refuses 'sources[0].kind "parquet" is rask, namespace or tables' "${APIS[@]}" "${BASE[@]}" --set 'sources[0].kind=parquet'
-refuses "sources: at most one source is a rask lakehouse" "${APIS[@]}" "${BASE[@]}" \
-  --set 'sources[2].name=other' --set 'sources[2].kind=rask' --set 'sources[2].uri=http://other.example'
+refuses 'sources[0].kind "parquet" is sjobod, namespace or tables' "${APIS[@]}" "${BASE[@]}" --set 'sources[0].kind=parquet'
+refuses "sources: at most one source is a Sjöbod lakehouse" "${APIS[@]}" "${BASE[@]}" \
+  --set 'sources[2].name=other' --set 'sources[2].kind=sjobod' --set 'sources[2].uri=http://other.example'
 refuses "sources[0].uri: the lakehouse catalog's REST door" "${APIS[@]}" "${BASE[@]}" --set 'sources[0].uri=null'
 refuses "sources[0].identity is person or service" "${APIS[@]}" "${BASE[@]}" --set 'sources[0].identity=none'
 refuses "sources[0].readers: a lakehouse read as the person decides every read itself" \
   "${APIS[@]}" "${BASE[@]}" --set 'sources[0].readers.orgs[0]=acme'
-refuses "sources[0]: a rask lakehouse is reached at its catalog's \`uri\`, never on a claim" \
+refuses "sources[0]: a Sjöbod lakehouse is reached at its catalog's \`uri\`, never on a claim" \
   "${APIS[@]}" "${BASE[@]}" --set 'sources[0].claim=lake'
 refuses "sources[2].impl: the lance-namespace implementation" "${APIS[@]}" "${BASE[@]}" \
   --set 'sources[2].name=ns' --set 'sources[2].kind=namespace'
@@ -336,7 +336,7 @@ loader() {
       failed=$((failed + 1))
     fi
   elif [ -z "$job" ] || ! grep -qF -- "- /var/run/secrets/workbench/lakehouse/token" <<<"$job" \
-    || ! grep -qF -- 'serviceAccountToken: { path: token, audience: "rask-catalog"' <<<"$job" \
+    || ! grep -qF -- 'serviceAccountToken: { path: token, audience: "sjobod-catalog"' <<<"$job" \
     || grep -qE -- "secretName:|secretKeyRef|valueFrom" <<<"$job"; then
     echo "NOT AS DECLARED: the demo loader's Job is missing, or presents other than its pod's projected token ($what)" >&2
     failed=$((failed + 1))
@@ -347,7 +347,7 @@ loader "off" absent "${APIS[@]}" "${BASE[@]}" --set demo.lakehouse.enabled=false
 refuses "demo.lakehouse.namespace: the <warehouse>\$<namespace> the demo datasets are loaded under" \
   "${APIS[@]}" "${BASE[@]}" --set demo.lakehouse.namespace=
 refuses 'demo.lakehouse.namespace "workbench-demo" is not <warehouse>$<namespace>' "${APIS[@]}" "${BASE[@]}" --set demo.lakehouse.namespace=workbench-demo
-refuses "demo.lakehouse.enabled loads the demo datasets into the release's rask lakehouse as its own pod" \
+refuses "demo.lakehouse.enabled loads the demo datasets into the release's Sjöbod lakehouse as its own pod" \
   "${APIS[@]}" "${BASE[@]}" --set 'sources[0].kind=namespace' --set 'sources[0].impl=dir' --set 'sources[0].properties.root=/data' \
   --set 'sources[0].readers.orgs[0]=acme' --set 'sources[0].uri=null'
 
@@ -389,7 +389,7 @@ confined "rendered with network policies off, sign-in off: no key set to reach" 
   egress: [{to: $VIEWER_PEER, ports: [{protocol: TCP, port: 8101}]}, $DNS_RULE]}" \
   "${APIS[@]}" "${BASE[@]}" --set networkPolicy.enabled=false --set auth.enabled=false --set demo.lakehouse.enabled=false
 
-# declares_nothing <what> <helm args...>: the render holds no resource of the lakehouse's (rask.dev): the workbench is a
+# declares_nothing <what> <helm args...>: the render holds no resource of the lakehouse's (sjobod.dev): the workbench is a
 # client of a lakehouse, and its release never declares its own project, warehouses or grants there.
 declares_nothing() {
   local what="$1"
@@ -397,7 +397,7 @@ declares_nothing() {
   checked=$((checked + 1))
   if ! helm template workbench chart -n workbench "$@" | uv run --no-sync python -c '
 import sys, yaml
-declared = [d["kind"] + " " + d["metadata"]["name"] for d in yaml.safe_load_all(sys.stdin) if d and d["apiVersion"].startswith("rask.dev/")]
+declared = [d["kind"] + " " + d["metadata"]["name"] for d in yaml.safe_load_all(sys.stdin) if d and d["apiVersion"].startswith("sjobod.dev/")]
 if declared:
     print("  rendered:", ", ".join(declared), file=sys.stderr)
     sys.exit(1)'; then
@@ -413,7 +413,7 @@ declares_nothing "a platform's values" "${APIS[@]}" --set state.host=pg.example 
   --set state.proofRecorders.annotator=proofs_annotator --set state.proofRecorders.viewer=proofs_viewer --set state.proofRecorders.search=proofs_search \
   --set auth.oidc.issuer=https://id.example --set auth.oidc.idpId=corp --set auth.oidc.publicOrigin=https://wb.example \
   --set auth.oidc.client.id=workbench-exchange --set auth.oidc.client.secret.name=wb-client --set auth.lakehouse.audience=lakehouse \
-  --set 'sources[0].name=lake' --set 'sources[0].kind=rask' --set 'sources[0].uri=https://lakehouse.example' \
+  --set 'sources[0].name=lake' --set 'sources[0].kind=sjobod' --set 'sources[0].uri=https://lakehouse.example' \
   --set auth.fga.apiUrl=https://fga.example --set 'route.parentRefs[0].name=gw' --set derive.callerIssuer.issuer=https://oidc.cluster.example \
   --set 'derive.callerIssuer.peers[0].ipBlock.cidr=203.0.113.0/24'
 
@@ -521,7 +521,7 @@ rewritten "LakehouseGrant workbench-viewer-reads-demo names LakehouseRole 'nobod
 rewritten "LakehouseGrant workbench-viewer-reads-demo: spec.relation is missing" 'del named["LakehouseGrant", "workbench-viewer-reads-demo"]["spec"]["relation"]'
 rewritten "resource 2 of the file: spec: Field required" 'del docs[1]["spec"]'
 rewritten "resource 1 of the file: apiVersion: Field required" 'del docs[0]["apiVersion"]'
-rewritten "LakehouseProject workbench is rask.dev/v1, not rask.dev/v1alpha1" 'docs[0]["apiVersion"] = "rask.dev/v1"'
+rewritten "LakehouseProject workbench is sjobod.dev/v1, not sjobod.dev/v1alpha1" 'docs[0]["apiVersion"] = "sjobod.dev/v1"'
 rewritten "ConfigMap stray is no kind of the lakehouse's this check reads" \
   'docs.append({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "stray", "namespace": "default"}, "spec": {}})'
 # The loader waits for its warehouse and its grant there, and says so, before the Job's own deadline stops it.
@@ -551,7 +551,7 @@ available "a platform's values" -- "${APIS[@]}" --set state.host=pg.example --se
   --set state.proofRecorders.annotator=proofs_annotator --set state.proofRecorders.viewer=proofs_viewer --set state.proofRecorders.search=proofs_search \
   --set auth.oidc.issuer=https://id.example --set auth.oidc.idpId=corp --set auth.oidc.publicOrigin=https://wb.example \
   --set auth.oidc.client.id=workbench-exchange --set auth.oidc.client.secret.name=wb-client --set auth.lakehouse.audience=lakehouse \
-  --set 'sources[0].name=lake' --set 'sources[0].kind=rask' --set 'sources[0].uri=https://lakehouse.example' \
+  --set 'sources[0].name=lake' --set 'sources[0].kind=sjobod' --set 'sources[0].uri=https://lakehouse.example' \
   --set auth.fga.apiUrl=https://fga.example --set 'route.parentRefs[0].name=gw' --set derive.callerIssuer.issuer=https://oidc.cluster.example \
   --set 'derive.callerIssuer.peers[0].ipBlock.cidr=203.0.113.0/24'
 available "search and the viewer autoscaled" --autoscaled search --autoscaled viewer -- "${APIS[@]}" "${BASE[@]}" \

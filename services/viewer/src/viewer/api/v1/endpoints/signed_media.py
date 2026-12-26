@@ -62,7 +62,7 @@ from workbench.media.frames import frame_row
 from workbench.media.read_route import ReadRoute
 from workbench.media.source_gate import may_read, require_read
 from workbench.media.state import AppState, dataset_handle
-from workbench.sources import Located, NamespaceSource, RaskSource, TablesSource, require_bases_declared
+from workbench.sources import Located, NamespaceSource, SjobodSource, TablesSource, require_bases_declared
 
 
 logger = logging.getLogger(__name__)
@@ -187,7 +187,7 @@ def _frame_cell(handle: DatasetHandle, item: FrameItem) -> _Cell:
     )
 
 
-def _payload_size(ds: lance.LanceDataset, column: str, row: int, what: str, source: RaskSource | NamespaceSource | TablesSource) -> int | None:
+def _payload_size(ds: lance.LanceDataset, column: str, row: int, what: str, source: SjobodSource | NamespaceSource | TablesSource) -> int | None:
     """How many bytes a cell holds, and a refusal of one that holds nothing (404), without reading them: a blob cell by
     opening it, which refuses media its source does not admit (403) and a media file that is not there (404,
     `workbench.lancekit.blob_reads`); a plain binary cell by its row alone, its size not known. Lance reads such a cell

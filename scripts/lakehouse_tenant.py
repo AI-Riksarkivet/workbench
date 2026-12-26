@@ -6,7 +6,7 @@
 (`make chart-check`). The release applies none of the file (the estate's administrator does), so nothing at render ties
 the two together but this. The file must hold:
 
-- only the lakehouse's resources (`rask.dev/v1alpha1`), each (kind, name) once and each project and warehouse id once,
+- only the lakehouse's resources (`sjobod.dev/v1alpha1`), each (kind, name) once and each project and warehouse id once,
   all in one namespace that is not the release's own: a release that could write its own namespace's resources would
   grant itself;
 - every `projectRef`, `warehouseRef` and `roleRef` naming a resource of the file: the operator resolves a reference only
@@ -22,7 +22,7 @@ the two together but this. The file must hold:
 - where the render carries a loader, `reader` on its warehouse for the viewer and the annotator, which show and label
   what it loads.
 
-It reads no resource definition (the workbench vendors none of rask's), so a field the definitions refuse is found by
+It reads no resource definition (the workbench vendors none of Sjöbod's), so a field the definitions refuse is found by
 the operator, on the resource. Each failure is printed and the exit status is 1.
 """
 
@@ -38,7 +38,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 
-API_VERSION: Final = "rask.dev/v1alpha1"
+API_VERSION: Final = "sjobod.dev/v1alpha1"
 POD_PRINCIPAL: Final = "kubernetes~system:serviceaccount:"
 POD_RELATIONS: Final = ("reader", "writer")
 COMPONENT: Final = "app.kubernetes.io/component"
