@@ -368,7 +368,9 @@ Assign yourself the row you take (`gh issue edit <n> --add-assignee @me`).
   them, in its contents or its path: `scripts/forbidden_names.py` (run by `make lint`, so `make check`, by `dagger call
   lint` and by the pre-commit hook) fails on the name in every tracked file and every untracked one `.gitignore` keeps,
   outside `scripts/forbidden-names.allow`, whose entries each name a file, the text it may hold and why (the design
-  system's git pin in `frontend/app/package.json` and its forms in `bun.lock`); any other match in that file fails. Say "this
+  system's git pin in `frontend/app/package.json` and its forms in `bun.lock`, and the shared Dagger engine's name here);
+  any other match in that file fails. It fails on the lakehouse's old name too: it is Sjöbod in a sentence and `sjobod`
+  where a machine reads it. Say "this
   repository", "the design system's repository", "Sjöbod's repository", `#n` for an issue, and `gh api
   repos/{owner}/{repo}/...` (gh fills both from the checkout); never a `--repo` flag. A host's or a CI run's address
   for another repository is its own setting, never git's (`SJOBOD_CONTRACT_SOURCE`).

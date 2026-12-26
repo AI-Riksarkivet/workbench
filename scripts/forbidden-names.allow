@@ -8,3 +8,6 @@ frontend/app/package.json	github:[\w.-]+/ui#[0-9a-f]{40}"
 frontend/bun.lock	"github:[\w.-]+/ui#[0-9a-f]{40}"
 frontend/bun.lock	@github:[\w.-]+/ui#[0-9a-f]{7,40}"
 frontend/bun.lock	"[\w.-]+-ui-[0-9a-f]{7,40}"
+
+# The Dagger engine the owner's host runs, which other repositories share: its container's name is the host's.
+CLAUDE.md	dagger-engine-ra[s]k

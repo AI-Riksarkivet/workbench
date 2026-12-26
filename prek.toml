@@ -46,7 +46,7 @@ stages = ["pre-commit"]
 
 [[repos.hooks]]
 id = "forbidden-names"
-name = "no file names the forbidden organisation"
+name = "no file holds a forbidden name"
 # Every tracked file and every untracked one .gitignore keeps, as the working tree holds it, whatever the commit
 # touches (scripts/forbidden_names.py).
 entry = "env -u VIRTUAL_ENV uv run --frozen python scripts/forbidden_names.py"

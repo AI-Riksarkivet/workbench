@@ -1,10 +1,16 @@
-"""Fails when a file names the organisation or the institution the repository must not name.
+"""Fails when a file holds a name the repository must not: the organisation it was made at, or the lakehouse's old one.
 
     uv run python scripts/forbidden_names.py [--root <repository>]
 
 The repository is org-neutral: no file names that organisation or institution, nor links to it, in its contents or in
 its path. The name is matched in any case, its two parts joined or split by any run of whitespace (a line break
-included), hyphens or underscores. What is read:
+included), hyphens or underscores.
+
+The lakehouse is Sjöbod (`sjobod` where a machine reads it), and nothing answers to the name it had before, so a header,
+a key or an address that still holds it is a fault no type checker sees. It is matched as a word of its own, or as a
+part of an identifier (`old_url`, `OLD_URL`, `OldSource`), and not inside another word (`renewOrAsk`).
+
+What is read, for both:
 
 - every file git tracks and every untracked file `.gitignore` does not exclude, as the working tree holds it (so a new
   file fails before it is added, and the pre-commit hook judges the working tree, not the index);
@@ -23,7 +29,7 @@ An entry naming a path git does not list, a regex that does not compile, or a mi
 run says how many matches the list exempted. `make lint` (so `make check`), `dagger call lint` and the pre-commit hook
 (`prek.toml`) run this.
 
-The pattern is assembled from its parts so that this file does not match itself.
+The patterns are assembled from their parts so that this file does not match itself.
 """
 
 from __future__ import annotations
@@ -42,7 +48,11 @@ from pydantic import BaseModel, ConfigDict
 
 ALLOW_FILE: Final = "scripts/forbidden-names.allow"
 HEAD, TAIL = "riks", "arkiv"
-PATTERN: Final = re.compile(rf"{HEAD}[\s_-]*{TAIL}", re.IGNORECASE)
+OLD = "ra" + "sk"
+PATTERNS: Final = (
+    re.compile(rf"{HEAD}[\s_-]*{TAIL}", re.IGNORECASE),
+    re.compile(rf"(?<![A-Za-z0-9])(?:{OLD}|{OLD.upper()})(?![a-z0-9])|{OLD.capitalize()}(?![a-z])"),
+)
 
 
 class ListError(RuntimeError):
@@ -112,13 +122,13 @@ def judge(root: Path) -> Verdict:
     findings: list[str] = []
     exempted = 0
     for path in paths:
-        if PATTERN.search(path):
+        if any(pattern.search(path) for pattern in PATTERNS):
             findings.append(f"{path}: in the file's path")
         text = text_of(root, path)
         if text is None:
             continue
         spans = [m.span() for entry in allow if entry.path == path for m in entry.pattern.finditer(text)]
-        for match in PATTERN.finditer(text):
+        for match in sorted((m for pattern in PATTERNS for m in pattern.finditer(text)), key=lambda m: m.start()):
             if any(start <= match.start() and match.end() <= end for start, end in spans):
                 exempted += 1
             else:
@@ -128,7 +138,7 @@ def judge(root: Path) -> Verdict:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="No file names the forbidden organisation, outside the allow-list.")
+    parser = argparse.ArgumentParser(description="No file holds a forbidden name, outside the allow-list.")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent, help="the repository to read")
     args = parser.parse_args()
     try:
@@ -136,7 +146,7 @@ def main() -> None:
     except ListError as exc:
         print(f"forbidden-names: FAILED: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
-    shown = f"/{PATTERN.pattern}/i"
+    shown = " or ".join(f"/{pattern.pattern}/" for pattern in PATTERNS)
     if verdict.findings:
         print(f"forbidden-names: FAILED: no file may name {shown}; remove it, or allow the text in {ALLOW_FILE} with the reason:", file=sys.stderr)
         for finding in verdict.findings:

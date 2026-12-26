@@ -1,5 +1,5 @@
 """The forbidden-names check (`scripts/forbidden_names.py`) on a real git repository: what it reads, what it skips, and
-the allow-list's rules. The name is assembled from the check's own parts, so this file does not name it."""
+the allow-list's rules. The names are assembled from the check's own parts, so this file holds neither."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.forbidden_names import ALLOW_FILE, HEAD, TAIL
+from scripts.forbidden_names import ALLOW_FILE, HEAD, OLD, TAIL
 
 
 NAME = f"{HEAD.capitalize()}{TAIL}et"
@@ -70,6 +70,34 @@ def test_a_name_anywhere_git_lists_fails_the_check(repo: Path, place: Callable[[
 
     assert run.returncode == 1
     assert finding in run.stderr
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(f"headers = {{'x-{OLD}-job': job}}", id="a-header"),
+        pytest.param(f'schema["{OLD}.uuid"]', id="a-key"),
+        pytest.param(f"export {OLD.upper()}_CONTRACT_SOURCE=x", id="a-setting"),
+        pytest.param(f"class {OLD.capitalize()}Source:", id="a-class"),
+        pytest.param(f"The{OLD.capitalize()} {OLD}ContractSource", id="in-camel-case"),
+        pytest.param(f"a table in {OLD}.", id="a-word-in-a-sentence"),
+    ],
+)
+def test_the_lakehouses_old_name_fails_the_check(repo: Path, text: str) -> None:
+    _tracked(repo, "client.txt", f"clean\n{text}\n".encode())
+
+    run = _check(repo)
+
+    assert run.returncode == 1
+    assert "client.txt:2:" in run.stderr
+
+
+def test_a_word_that_only_holds_the_old_names_letters_passes(repo: Path) -> None:
+    _tracked(repo, "app.ts", f"renewO{OLD[0]}{OLD[1:].capitalize()}(); // {OLD}et a{OLD}\n".encode())
+
+    run = _check(repo)
+
+    assert run.returncode == 0, run.stderr
 
 
 def test_a_file_gitignore_excludes_is_not_read(repo: Path) -> None:
