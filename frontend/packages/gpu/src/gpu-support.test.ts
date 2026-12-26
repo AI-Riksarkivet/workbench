@@ -43,6 +43,13 @@ describe('gpuUnsupportedReason', () => {
 		expect(await gpuUnsupportedReason()).toBe('WebGPU is required (no GPU adapter available)');
 	});
 
+	it('none is answered once, as when the graphics process has just ended → it is asked again and renders', async () => {
+		const answers = [null, { name: 'the one that came back' }];
+		const gpu = withGpu(async () => answers.shift() ?? null);
+		expect(await gpuUnsupportedReason()).toBeNull();
+		expect(gpu.calls()).toBe(2);
+	});
+
 	it('a throwing requestAdapter is a reason, not an unhandled rejection', async () => {
 		withGpu(() => Promise.reject(new Error('driver exploded')));
 		expect(await gpuUnsupportedReason()).toBe(

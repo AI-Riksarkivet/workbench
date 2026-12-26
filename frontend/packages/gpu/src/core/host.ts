@@ -24,6 +24,7 @@
  *   brings every canvas back on the one device.
  */
 import { setGlobalJITPreference, tgpu, type TgpuRoot } from 'typegpu';
+import { askAdapter } from '../gpu-support.ts';
 import { perfEnabled } from '../perf.ts';
 
 // TypeGPU can compile its buffer writers with `new Function`, after probing whether it may; under the app's CSP (no
@@ -71,9 +72,10 @@ let lost = false;
 
 async function makeGpu(): Promise<Gpu | Refusal> {
 	const none = { reason: lost ? LOST : NONE_NOW };
-	let adapter: GPUAdapter | null | undefined;
+	if (typeof navigator === 'undefined' || !navigator.gpu) return none;
+	let adapter: GPUAdapter | null;
 	try {
-		adapter = await navigator.gpu?.requestAdapter();
+		adapter = await askAdapter();
 	} catch {
 		return none;
 	}

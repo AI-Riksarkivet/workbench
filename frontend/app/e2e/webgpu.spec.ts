@@ -2176,17 +2176,30 @@ test('a lost GPU device brings the atlas, the graph, a recording’s time strip 
 }) => {
 	await signIn(context, person('Ada'));
 	// The browser loses a device on its own (a driver reset, the GPU reclaimed); the test loses the app's with
-	// `destroy()`. Every canvas configured on the app's newest device and drawn on it is noted. While `refuse` is set, an
-	// ask for an adapter finds none, as when the GPU does not come back.
+	// `destroy()`. Every canvas configured on the app's newest device and drawn on it is noted. The first ask for an
+	// adapter after a loss finds none, as Chromium answers while its graphics process starts again; while `refuse` is
+	// set every ask does, as when the GPU does not come back.
 	await page.addInitScript(() => {
 		const devices: GPUDevice[] = [];
 		const drew = new Set<HTMLCanvasElement | OffscreenCanvas>();
-		const hook = { devices, drew, lose: () => devices.at(-1)?.destroy(), refuse: false };
+		const hook = {
+			devices,
+			drew,
+			lose: () => {
+				hook.justLost = true;
+				devices.at(-1)?.destroy();
+			},
+			justLost: false,
+			refuse: false,
+		};
 		(window as unknown as { __gpu: typeof hook }).__gpu = hook;
 		const gpu = navigator.gpu;
 		const requestAdapter = gpu.requestAdapter.bind(gpu);
-		gpu.requestAdapter = (options) =>
-			hook.refuse ? Promise.resolve(null) : requestAdapter(options);
+		gpu.requestAdapter = (options) => {
+			const none = hook.refuse || hook.justLost;
+			hook.justLost = false;
+			return none ? Promise.resolve(null) : requestAdapter(options);
+		};
 		const requestDevice = GPUAdapter.prototype.requestDevice;
 		GPUAdapter.prototype.requestDevice = async function (this: GPUAdapter, descriptor) {
 			const device = await requestDevice.call(this, descriptor);
