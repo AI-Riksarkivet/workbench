@@ -3,7 +3,7 @@
  * under a quarter of a second, and none for a reader who asked for reduced motion. A gesture made meanwhile takes the
  * camera at once.
  */
-import { ownWindow } from '#lib/element-size.ts';
+import { ownWindow } from '@ui-kit/core/element-size';
 
 /** What a canvas shows: the data at its middle, and its device pixels to a data unit. */
 export interface Camera {

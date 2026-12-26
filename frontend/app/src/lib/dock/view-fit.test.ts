@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { LayoutConfig } from 'horizon-layout';
+import type { LayoutConfig } from '@ui-kit/core/dock';
 import type { ViewSnapshot } from './store.ts';
 import { fitView } from './view-fit.ts';
 

@@ -11,7 +11,7 @@
 	import { Eye, EyeOff } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core';
 	import { SearchInput } from '@ui-kit/core/search-input';
-	import { observeSize } from '#lib/element-size.ts';
+	import { observeSize } from '@ui-kit/core/element-size';
 	import { ATLAS_PALETTE } from './atlas-colors.ts';
 	import type { ClusterLegendRow, CategoryLegendRow } from './atlas-legend.ts';
 	import type { GroupName } from './atlas-names.ts';

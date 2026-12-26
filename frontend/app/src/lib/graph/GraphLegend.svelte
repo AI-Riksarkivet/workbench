@@ -6,7 +6,7 @@
 	 * so what the legend counts is always every node drawn.
 	 */
 	import * as Popover from '@ui-kit/core/popover';
-	import { observeSize } from '#lib/element-size.ts';
+	import { observeSize } from '@ui-kit/core/element-size';
 	import { wholeLines } from './legend-fold.ts';
 	import TypeIcon from './TypeIcon.svelte';
 	import type { TypeIconName } from './type-icons.ts';

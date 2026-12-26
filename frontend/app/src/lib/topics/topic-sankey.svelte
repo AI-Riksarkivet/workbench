@@ -13,7 +13,7 @@
 	 * hierarchy walk happens here instead, stamping each node with what the
 	 * template needs (key, colour key, branch flag).
 	 */
-	import { observeSize } from '#lib/element-size.ts';
+	import { observeSize } from '@ui-kit/core/element-size';
 	import { Chart, Svg, Link } from 'layerchart';
 	import { Sankey } from 'layerchart/graph';
 	import { hierarchy as d3hierarchy } from 'd3-hierarchy';
@@ -85,7 +85,7 @@
 
 	const isInteractive = (node: FlowNode) => node.depth > 0 && !node.noise;
 	let hovered = $state<string | null>(null);
-	/** The canvas's width, measured in its own window (`#lib/element-size.ts`) and handed to layerchart, whose own
+	/** The canvas's width, measured in its own window (`@ui-kit/core/element-size`) and handed to layerchart, whose own
 	 *  measuring observes from the page's window and so never follows a popped-out panel's. Until it is measured
 	 *  layerchart reads the box itself. */
 	let canvasWidth = $state(0);

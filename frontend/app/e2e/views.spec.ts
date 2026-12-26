@@ -363,7 +363,7 @@ test('a popped-out panel whose window’s stylesheets never answer is shown unst
 		.toBeGreaterThan(0);
 	await expect(branch).toBeHidden();
 
-	// A minute on: well past the popout's wait for its stylesheets (`STYLES_WAIT_MS` in `#lib/dock/popout-styles.ts`), which
+	// A minute on: well past the popout's wait for its stylesheets (`STYLES_WAIT_MS` in `popout-styles.ts` of `@ui-kit/core/dock`), which
 	// this suite may not import.
 	await context.clock.runFor(60_000);
 	await expect(branch).toBeVisible();

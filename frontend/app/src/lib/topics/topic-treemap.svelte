@@ -19,7 +19,7 @@
 	 * the chrome is English.
 	 */
 	import { counted } from '#lib/dock/panel-footer.ts';
-	import { observeSize } from '#lib/element-size.ts';
+	import { observeSize } from '@ui-kit/core/element-size';
 	import { Chart, Svg } from 'layerchart';
 	import { Treemap } from 'layerchart/hierarchy';
 	import { hierarchy as d3hierarchy, type HierarchyRectangularNode } from 'd3-hierarchy';
@@ -55,7 +55,7 @@
 		count?: (n: number) => string;
 	} = $props();
 
-	// The chart's box, measured in its own window (`#lib/element-size.ts`) and handed to layerchart, whose own
+	// The chart's box, measured in its own window (`@ui-kit/core/element-size`) and handed to layerchart, whose own
 	// measuring observes from the page's window and so never follows a popped-out panel's. Until it is measured
 	// layerchart reads the box itself.
 	let chartW = $state(0);

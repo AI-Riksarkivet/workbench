@@ -1,6 +1,7 @@
 # 0008. The dock is horizon-layout, in the app's own code (2026-11-14)
 
-**Status:** accepted. Source: the owner, 2026-11-14, through the question tool (issue #9): the horizon-layout dock is
+**Status:** accepted; amended by [0052](0052-the-dock-is-shared-through-the-design-system.md), which supersedes "in the
+app's own code": the dock is the design system's. Source: the owner, 2026-11-14, through the question tool (issue #9): the horizon-layout dock is
 copied into the one app's `lib/dock` from rask's console, with no shared package; the owner, the same day, "Please
 remove dockview". The library choice is rask's ADR 0200 (owner, 2026-11-11, "Please use horizon layout"). The move to
 horizon-layout 2.0.2 without a patch landed in `2a83eb1` (2026-11-18); the owner's own words on 2.0.2 were relayed, not

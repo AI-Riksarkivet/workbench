@@ -7,7 +7,7 @@
 	// neither is said, there is no section.
 	import type { Attachment } from 'svelte/attachments';
 	import { Button } from '@ui-kit/core/button';
-	import { observeSize } from '#lib/element-size.ts';
+	import { observeSize } from '@ui-kit/core/element-size';
 	import { itemHref } from '#lib/item-link.ts';
 	import { firstShowing } from './guide-read.ts';
 	import { placesOf } from '#lib/labels/class-tree.ts';

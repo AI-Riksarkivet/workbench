@@ -28,7 +28,7 @@
 	import type { Snippet } from 'svelte';
 	import { on } from 'svelte/events';
 	import { counted } from '#lib/dock/panel-footer.ts';
-	import { ownWindow } from '#lib/element-size.ts';
+	import { ownWindow } from '@ui-kit/core/element-size';
 	import { failureText } from '#lib/failure.ts';
 	import { NOTE } from '#lib/gpu/over-canvas.ts';
 	import GpuGraph from './gpu-graph.svelte';

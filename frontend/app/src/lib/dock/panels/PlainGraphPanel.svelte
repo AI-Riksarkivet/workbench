@@ -12,7 +12,7 @@
 	 * by the set-up's own columns (`plain.pickNode`). What the read left out is said in the panel's footer.
 	 */
 	import { untrack } from 'svelte';
-	import { observeSize } from '#lib/element-size.ts';
+	import { observeSize } from '@ui-kit/core/element-size';
 	import { Settings2 } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { Spinner } from '@ui-kit/core/spinner';

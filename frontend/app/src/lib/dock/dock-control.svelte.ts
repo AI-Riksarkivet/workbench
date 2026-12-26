@@ -7,7 +7,6 @@
  * A module and not a context, because a popped-out panel is mounted in another window, outside the page's
  * component tree; the same module instance serves it. The dock attaches itself while it is mounted.
  */
-import type { Id } from 'horizon-layout';
 import type { PanelId } from './layout.ts';
 
 interface Attached {
@@ -15,7 +14,7 @@ interface Attached {
 	inspect: () => void;
 	focus: (id: PanelId) => void;
 	maximize: (id: PanelId | null) => void;
-	maximized: () => Id | undefined;
+	maximized: () => string | undefined;
 }
 
 class DockControl {
@@ -51,7 +50,7 @@ class DockControl {
 	}
 
 	/** The panel maximized now, read reactively; none while no dock is mounted. */
-	get maximized(): Id | undefined {
+	get maximized(): string | undefined {
 		return this.#attached?.maximized();
 	}
 }

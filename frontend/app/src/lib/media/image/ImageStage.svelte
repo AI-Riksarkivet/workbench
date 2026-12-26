@@ -39,7 +39,7 @@
 	// `data-natural` and `data-drawn` are the picture's own size and the size its texture holds; when the second is
 	// smaller (a picture past the GPU's limit or the stage's memory bound) the stage says both. `aria-busy` is on while
 	// a picture is loading.
-	import { resizeObserverIn } from '#lib/element-size.ts';
+	import { resizeObserverIn } from '@ui-kit/core/element-size';
 	import { onMount, untrack, type Snippet } from 'svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { perfMeter } from '#lib/gpu/perf.ts';

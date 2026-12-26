@@ -18,7 +18,7 @@
 	 * points by their ETag, which spaces are built, and the rows of a selection or a clicked point by
 	 * their stable row id.
 	 */
-	import { observeSize } from '#lib/element-size.ts';
+	import { observeSize } from '@ui-kit/core/element-size';
 	import GpuScatter, { type Pointed } from './gpu-scatter.svelte';
 	import type { NearMarks } from './atlas-spokes.pipeline.ts';
 	import { program as dotProgram } from './atlas-points.pipeline.ts';

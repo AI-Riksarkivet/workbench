@@ -39,7 +39,8 @@
 	import { DATASET_KEYS } from '#lib/explore/dataset-keys.ts';
 	import { pressed, shortcuts } from '#lib/shell/shortcuts.svelte.ts';
 	import { onDestroy, onMount, tick, untrack, type ComponentProps } from 'svelte';
-	import type { Id, LayoutConfig } from 'horizon-layout';
+	import type { LayoutConfig } from '@ui-kit/core/dock';
+	import { maximizePanel, shownPanels } from '@ui-kit/core/dock/layout';
 	import { navigating, page } from '$app/state';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { Button } from '@ui-kit/core/button';
@@ -52,15 +53,14 @@
 	import {
 		bring,
 		defaultLayout,
+		docked,
 		inspect,
 		inspecting,
 		isInspector,
 		isPanelId,
-		maximizePanel,
 		panelGroups,
 		putAway,
 		rearranged,
-		shownPanels,
 		storedOf,
 		type Arranged,
 		type DatasetKind,
@@ -174,11 +174,8 @@
 		return { ...next, layout: maximizePanel(next.layout, link.max) };
 	}
 
-	let layout = $state<LayoutConfig | null>(null);
-	/** The arrangement with every popped-out panel docked while any is out, and where the inspector stood while it is out
-	 *  of the dock (`Arranged`): what is stored and saved as a view holds both (`storedOf`). */
-	let home = $state.raw<LayoutConfig | null>(null);
-	let place = $state.raw<Arranged['place']>(null);
+	/** The dock's arrangement, null until it is restored; what of it is stored and saved as a view is `storedOf`'s. */
+	let arranged = $state.raw<Arranged | null>(null);
 
 	/** Whether something is selected, or named by the link and still read: what the inspector shows. */
 	const selected = $derived(
@@ -187,13 +184,10 @@
 
 	/** `config`, an arrangement of its own, as the dock opens it: with nothing selected, without the empty inspector. */
 	function openedAs(config: LayoutConfig): Arranged {
-		const at: Arranged = { layout: config, home: null, place: null };
+		const at = docked(config);
 		return selected ? at : putAway(at);
 	}
 
-	function arrange(next: Arranged): void {
-		({ layout, home, place } = next);
-	}
 	let session = $state.raw<WorkbenchSession | null>(null);
 	/** Why the stored layout could not be read; while set, nothing is saved over it. */
 	let unreadable = $state<string | null>(null);
@@ -209,9 +203,9 @@
 	/** What a view holds of what is on screen now. The header reads it for a moment after this page is gone
 	 *  (`#lib/shell/shown.svelte.ts`), so none of it is a derived of the page's. */
 	function snapshot(): ViewSnapshot | null {
-		if (layout === null) return null;
+		if (arranged === null) return null;
 		return {
-			layout: storedOf({ layout: $state.snapshot(layout), home, place }),
+			layout: storedOf(arranged),
 			table: isPlain ? plain.table : null,
 			setups: isPlain ? $state.snapshot(plain.setups) : {},
 			q: isPlain ? plain.rows.q : explore.mapSelection === null ? explore.spec.q || null : null,
@@ -298,15 +292,15 @@
 				}));
 			},
 			get shown() {
-				return layout === null ? [] : shownPanels(layout).filter(isPanelId);
+				return arranged === null ? [] : shownPanels(arranged.layout).filter(isPanelId);
 			},
 			reveal: (panel) => {
 				if (isPanelId(panel)) dockControl.focus(panel);
 			},
 			panelQuery: (panel) => {
-				if (layout === null || !isPanelId(panel))
+				if (arranged === null || !isPanelId(panel))
 					return new URLSearchParams(location.search).toString();
-				const query = addressOf(bring({ layout, home, place }, panel, fit).layout, panel);
+				const query = addressOf(bring(arranged, panel, fit).layout, panel);
 				query.delete('view');
 				return query.toString();
 			},
@@ -341,15 +335,15 @@
 				onLayout: (read, wasRefused) => {
 					unreadable = read.status === 'unreadable' ? read.detail : null;
 					if (wasRefused && read.status === 'ok') {
-						arrange(openedAs(read.layout));
-						last = JSON.stringify(layout);
+						arranged = openedAs(read.layout);
+						last = JSON.stringify(arranged.layout);
 					}
 				},
 				started: (started) => {
 					const read = started.restored;
 					unreadable = read.status === 'unreadable' ? read.detail : null;
 					const stored = read.status === 'ok' ? read.layout : firstLayout();
-					arrange(withLink(openedAs(stored)));
+					arranged = withLink(openedAs(stored));
 					session = started;
 					if (sharedOpening === null) applyDefault();
 					void sharedOpening?.then((result) => {
@@ -368,16 +362,15 @@
 	// Every change after the restore: the named view re-checks its modified marker, and the draft is
 	// saved. The restored value itself is not written back.
 	$effect(() => {
-		if (layout === null || autosave === null) return;
-		const snapshot = $state.snapshot(layout);
-		const serialized = JSON.stringify(snapshot);
+		if (arranged === null || autosave === null) return;
+		const serialized = JSON.stringify(arranged.layout);
 		if (last === null || serialized === last) {
 			last = serialized;
 			return;
 		}
 		last = serialized;
 		views?.touch();
-		autosave.schedule(storedOf({ layout: snapshot, home, place }));
+		autosave.schedule(storedOf(arranged));
 	});
 
 	/** Apply a saved view; one this app cannot show leaves what is on screen as it is, and says why. */
@@ -432,7 +425,7 @@
 			crossFilter.picturePlacement = held.placement;
 			labels.show(id, held.labels);
 		}
-		arrange(openedAs(held.layout));
+		arranged = openedAs(held.layout);
 		return [...missing, ...gone];
 	}
 
@@ -490,7 +483,7 @@
 		if (navigation.type !== 'link' && navigation.type !== 'popstate') return;
 		if (!to || navigation.from === null || to.pathname !== location.pathname) return;
 		const link = readDockLink(to.searchParams);
-		if (layout !== null) arrange(withLink({ layout, home, place }, link));
+		if (arranged !== null) arranged = withLink(arranged, link);
 	});
 
 	// Another row opened than the one the task's link opened: the way back to the task goes.
@@ -508,8 +501,8 @@
 	// way: another dataset's load fills that state before this page unmounts, and writing then would put
 	// that dataset's view into this page's history entry.
 	$effect(() => {
-		const shown = layout;
-		if (shown === null || navigating.type !== null) return;
+		const shown = arranged?.layout;
+		if (shown === undefined || navigating.type !== null) return;
 		if (explore.dataset !== id || (!isPlain && graphExplorer.dataset !== id)) return;
 		if (isPlain && plain.facts?.id !== id) return;
 		const query = addressOf(shown).toString();
@@ -528,7 +521,7 @@
 	 *  what a panel's row in the sidebar links to, with that panel brought in front (`asked`). An inspector is part of it
 	 *  while the address names what it shows, which no plain table's does, or where it is what was asked for. */
 	function addressOf(shown: LayoutConfig, asked: PanelId | null = null): URLSearchParams {
-		const named = (panel: Id | undefined): panel is PanelId =>
+		const named = (panel: string | undefined): panel is PanelId =>
 			panel !== undefined &&
 			isPanelId(panel) &&
 			(!isInspector(panel) || panel === asked || (selected && !isPlain));
@@ -610,7 +603,7 @@
 		autosave?.reset(fresh);
 		unreadable = null;
 		last = JSON.stringify(fresh);
-		arrange({ layout: fresh, home: null, place: null });
+		arranged = docked(fresh);
 		void views?.refresh();
 	}
 </script>
@@ -695,11 +688,9 @@
 				>
 			</p>
 		{/if}
-		{#if layout && views}
+		{#if arranged && views}
 			<Dock
-				bind:layout
-				bind:home
-				bind:place
+				bind:arranged
 				{selected}
 				dataset={id}
 				facts={data.facts}

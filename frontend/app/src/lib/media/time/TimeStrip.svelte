@@ -26,7 +26,7 @@
 	// (`spectrogram/choice.svelte.ts`), in the lane's own menu; hidden, it folds to a strip that offers to show it.
 	import { STRIP_KEYS } from '../media-keys.ts';
 	import { pressed as isKey } from '#lib/shell/shortcuts.svelte.ts';
-	import { observeSize } from '#lib/element-size.ts';
+	import { observeSize } from '@ui-kit/core/element-size';
 	import { textWidth } from '#lib/text-width.ts';
 	import { onMount, untrack, type Snippet } from 'svelte';
 	import { appearance } from '@ui-kit/core/appearance';

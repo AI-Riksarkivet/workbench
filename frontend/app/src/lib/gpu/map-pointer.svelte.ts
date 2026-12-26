@@ -3,7 +3,7 @@
  * somewhere, clicks, or drags, which a press becomes once it has gone SLOP from where it was made, and what was pressed is
  * under the pointer from then on. What each does is the map's own to say.
  */
-import { frameIn } from '#lib/element-size.ts';
+import { frameIn } from '@ui-kit/core/element-size';
 
 /** A place on the canvas, CSS px from its top left. */
 export interface Spot {

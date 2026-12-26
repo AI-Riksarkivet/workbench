@@ -14,7 +14,7 @@
  * the press was made on (`holdFrame`): the shape is saved on the frame it was drawn over, not on one playback reached
  * before the pointer was let go.
  */
-import { frameIn } from '#lib/element-size.ts';
+import { frameIn } from '@ui-kit/core/element-size';
 import type { FrameMeter } from '#lib/gpu/frame.ts';
 import type { ImageView } from '#lib/media/image/ImageView.ts';
 import { seekThrough } from '#lib/media/time/seek.ts';

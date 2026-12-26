@@ -8,7 +8,7 @@
 	import type { ComponentProps } from 'svelte';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { counted } from '#lib/dock/panel-footer.ts';
-	import { observeSize } from '#lib/element-size.ts';
+	import { observeSize } from '@ui-kit/core/element-size';
 	import { cssOf } from '#lib/gpu/categorical.ts';
 	import { gpuUnsupportedReason } from '#lib/gpu/gpu-support.ts';
 	import { shapeOf } from './force-layout.ts';

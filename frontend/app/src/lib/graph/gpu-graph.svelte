@@ -32,7 +32,7 @@
 	import { Button } from '@ui-kit/core/button';
 	import { untrack, type Snippet } from 'svelte';
 	import { on } from 'svelte/events';
-	import { ownWindow } from '#lib/element-size.ts';
+	import { ownWindow } from '@ui-kit/core/element-size';
 	import { eased, type Camera } from '#lib/gpu/camera-ease.ts';
 	import { d } from '#lib/gpu/core/shaders.ts';
 	import { Surface } from '#lib/gpu/core/surface.ts';

@@ -5,7 +5,7 @@
 	 * more often than a page is drawn and each write lays the whole table out. For the pointer alone: a width is a
 	 * convenience, and every value is read whole in Row.
 	 */
-	import { frameIn } from '#lib/element-size.ts';
+	import { frameIn } from '@ui-kit/core/element-size';
 
 	const LEAST_PX = 60;
 

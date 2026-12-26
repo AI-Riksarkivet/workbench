@@ -473,7 +473,7 @@
 		{
 			// A panel the dock can pop out lives in another window's document, and a ResizeObserver is delivered at its
 			// own window's rendering: one of this page's window tells a popped-out panel its size only when this page
-			// renders a frame. Observe an element in its own window (`#lib/element-size.ts`). This page's
+			// renders a frame. Observe an element in its own window (`@ui-kit/core/element-size`). This page's
 			// `devicePixelRatio` is not a popped-out canvas's either: its surface reads its own window's and follows it. An
 			// animation frame asked of this page's window comes only when this page renders too: ask the element's own
 			// (`frameIn`). Each is refused by name and as a property of this page's window (`window.`, `globalThis.`,
@@ -497,7 +497,7 @@
 					"error",
 					{
 						"name": "ResizeObserver",
-						"message": "Observe the element in its own window: resizeObserverIn or observeSize from #lib/element-size.ts"
+						"message": "Observe the element in its own window: resizeObserverIn or observeSize from @ui-kit/core/element-size"
 					},
 					{
 						"name": "devicePixelRatio",
@@ -505,11 +505,11 @@
 					},
 					{
 						"name": "requestAnimationFrame",
-						"message": "Ask the frame of the element's own window: frameIn from #lib/element-size.ts"
+						"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
 					},
 					{
 						"name": "cancelAnimationFrame",
-						"message": "Ask the frame of the element's own window: frameIn from #lib/element-size.ts"
+						"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
 					}
 				],
 				"no-restricted-properties": [
@@ -517,7 +517,7 @@
 					{
 						"object": "window",
 						"property": "ResizeObserver",
-						"message": "Observe the element in its own window: resizeObserverIn or observeSize from #lib/element-size.ts"
+						"message": "Observe the element in its own window: resizeObserverIn or observeSize from @ui-kit/core/element-size"
 					},
 					{
 						"object": "window",
@@ -527,7 +527,7 @@
 					{
 						"object": "globalThis",
 						"property": "ResizeObserver",
-						"message": "Observe the element in its own window: resizeObserverIn or observeSize from #lib/element-size.ts"
+						"message": "Observe the element in its own window: resizeObserverIn or observeSize from @ui-kit/core/element-size"
 					},
 					{
 						"object": "globalThis",
@@ -537,7 +537,7 @@
 					{
 						"object": "self",
 						"property": "ResizeObserver",
-						"message": "Observe the element in its own window: resizeObserverIn or observeSize from #lib/element-size.ts"
+						"message": "Observe the element in its own window: resizeObserverIn or observeSize from @ui-kit/core/element-size"
 					},
 					{
 						"object": "self",
@@ -547,32 +547,32 @@
 					{
 						"object": "window",
 						"property": "requestAnimationFrame",
-						"message": "Ask the frame of the element's own window: frameIn from #lib/element-size.ts"
+						"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
 					},
 					{
 						"object": "window",
 						"property": "cancelAnimationFrame",
-						"message": "Ask the frame of the element's own window: frameIn from #lib/element-size.ts"
+						"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
 					},
 					{
 						"object": "globalThis",
 						"property": "requestAnimationFrame",
-						"message": "Ask the frame of the element's own window: frameIn from #lib/element-size.ts"
+						"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
 					},
 					{
 						"object": "globalThis",
 						"property": "cancelAnimationFrame",
-						"message": "Ask the frame of the element's own window: frameIn from #lib/element-size.ts"
+						"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
 					},
 					{
 						"object": "self",
 						"property": "requestAnimationFrame",
-						"message": "Ask the frame of the element's own window: frameIn from #lib/element-size.ts"
+						"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
 					},
 					{
 						"object": "self",
 						"property": "cancelAnimationFrame",
-						"message": "Ask the frame of the element's own window: frameIn from #lib/element-size.ts"
+						"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
 					}
 				]
 			}

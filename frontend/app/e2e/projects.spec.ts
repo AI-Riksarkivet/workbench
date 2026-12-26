@@ -4,6 +4,7 @@ import { expect, test, callsOf, person, signIn, watchCsp, type Call } from './se
 import { openScreen } from './rail';
 import { EDGE } from './ports';
 import { footer, shown } from './panel';
+import { popOut } from './popout';
 import type { MockIdentity } from './mock-oidc';
 import { SENT_BACK_NOTE, type Elsewhere, type Fault, type WorkElsewhere } from './mock-projects';
 import { FIRST_KEY } from './dpop';
@@ -635,6 +636,26 @@ const nextInserts = async (page: Page): Promise<Record<string, unknown>[]> => {
 	);
 	return (save.postDataJSON() as { inserts: Record<string, unknown>[] }).inserts;
 };
+
+test('a link followed in a dialog of a popped-out panel opens in the page, whose dock and its windows go', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await page.goto('/datasets/lake~acme%24maps?project=letters&q=harbour');
+	await expect(footer(page, 'Results')).toContainText('3');
+	const popout = await popOut(page, 'Results');
+	await footer(popout, 'Results')
+		.getByRole('button', { name: 'Send 3 items to a project' })
+		.click();
+	const dialog = popout.getByTestId('send-to-project');
+	await dialog.getByRole('button', { name: 'Send 3 items', exact: true }).click();
+	const closed = popout.waitForEvent('close');
+	await dialog.getByRole('link', { name: 'Open the project' }).click();
+	await expect(page).toHaveURL(/\/projects\/letters$/);
+	await expect(page.getByRole('heading', { name: 'Letters' })).toBeVisible();
+	await closed;
+});
 
 test('the rows a search answered are sent to a project, labelled, appear in its queue, and offer that label where they are labelled: by its key in the grid, and on the canvas’s side panel @journey-send', async ({
 	page,

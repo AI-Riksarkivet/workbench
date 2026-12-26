@@ -26,7 +26,7 @@
  * and the marker clears itself. Of the layout only what the reader arranged counts (`rearranged`,
  * `./layout.ts`): the inspector an item opens by itself is none of it.
  */
-import type { LayoutConfig } from 'horizon-layout';
+import type { LayoutConfig } from '@ui-kit/core/dock';
 import type { ApiResult } from '#lib/api/client.ts';
 import type { SharedView, SharedViewsListing } from '#lib/api/views.api.ts';
 import { readPlacement } from '#lib/atlas/atlas-thumbs.ts';

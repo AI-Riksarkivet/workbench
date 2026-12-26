@@ -30,7 +30,7 @@
 		"@internationalized/date": "^3.12.4",
 		"@lucide/svelte": "^1.91.0",
 		"@tailwindcss/vite": "^4.3.5",
-		"@ui-kit/core": "github:AI-Riksarkivet/ui#84481a614b3a60d516a0e96870ff2666ff16c6c5",
+		"@ui-kit/core": "github:AI-Riksarkivet/ui#3a0a4a1e4a1f99e9a72360d8c5a327a71aa34cdc",
 		"@workbench/explorer-api": "workspace:*",
 		"@workbench/labeling": "workspace:*",
 		"apache-arrow": "^21.2.0",

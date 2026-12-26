@@ -5,7 +5,7 @@ import type { Page } from '@playwright/test';
  *
  * While any route of the page or its context is set (`page.route`, `context.route`), the popout window's copies of the
  * page's stylesheets are never answered, so its panel is shown unstyled once the wait for them is over (4 s,
- * `#lib/dock/popout-styles.ts`): a test that pops a panel out routes nothing then, or `unrouteAll`s first.
+ * `popout-styles.ts` of `@ui-kit/core/dock`): a test that pops a panel out routes nothing then, or `unrouteAll`s first.
  */
 export async function popOut(page: Page, panel: string): Promise<Page> {
 	const opened = page.waitForEvent('popup');

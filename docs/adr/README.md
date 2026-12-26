@@ -34,7 +34,7 @@ in issues #1, #7, #9 and #10, their comments, and the commit messages named in e
 | [0005](0005-data-outside-rask-is-labelable-only-when-marked-in-git.md) | Data outside rask is labelable only when its source is marked annotatable in git | 2026-11-17 | accepted |
 | [0006](0006-classes-changed-after-sending-reach-unstarted-items-only.md) | Classes changed after sending reach only items nobody has started | 2026-11-17 | accepted |
 | [0007](0007-every-canvas-renders-with-webgpu-only.md) | Every canvas renders with WebGPU only | 2026-11-14 | accepted; amended by 0046 |
-| [0008](0008-the-dock-is-horizon-layout.md) | The dock is horizon-layout, in the app's own code | 2026-11-14 | accepted |
+| [0008](0008-the-dock-is-horizon-layout.md) | The dock is horizon-layout, in the app's own code | 2026-11-14 | accepted; amended by 0052 |
 | [0009](0009-the-workbench-runs-no-dapr.md) | The workbench runs no Dapr | 2026-11-16 | accepted |
 | [0010](0010-a-signed-media-link-is-the-permission.md) | A signed media link is the permission | 2026-11-14 | accepted |
 | [0011](0011-flows-is-parked.md) | Flows is parked | 2026-11-18 | superseded by 0041 |
@@ -77,3 +77,4 @@ in issues #1, #7, #9 and #10, their comments, and the commit messages named in e
 | [0049](0049-a-persons-sql-runs-in-a-process-of-its-own-over-tables-opened-by-uri.md) | A person's SQL runs in a process of its own, over tables opened by their locations | 2026-12-22 | accepted, built; extended by 0050 |
 | [0050](0050-a-graph-is-asked-in-cypher-where-a-table-is-asked-in-sql.md) | A graph is asked in Cypher where a table is asked in SQL | 2026-12-23 | accepted, built; extends 0049 |
 | [0051](0051-what-lance-read-of-a-source-is-shared-by-everyone-who-reads-it.md) | What Lance read of a source is shared by everyone who reads it, and nobody's authority is | 2026-12-25 | accepted, built |
+| [0052](0052-the-dock-is-shared-through-the-design-system.md) | The dock is shared through the design system | 2026-12-26 | accepted, built; amends 0008 |

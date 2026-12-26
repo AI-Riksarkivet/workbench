@@ -19,7 +19,7 @@
 	 * below it (its own rows and every descendant's, the rows its size counts), and choosing its
 	 * "(itself)" leaf the rows at it alone, read from the node's own door by its key.
 	 */
-	import { observeSize } from '#lib/element-size.ts';
+	import { observeSize } from '@ui-kit/core/element-size';
 	import { Settings2 } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { Spinner } from '@ui-kit/core/spinner';

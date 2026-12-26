@@ -17,7 +17,7 @@
 	 * row opens in the Player. Maximized, the panel stands in for the page it replaced: the map alone until a topic is
 	 * chosen, then the topic's rows beside it, playable in place.
 	 */
-	import { observeSize } from '#lib/element-size.ts';
+	import { observeSize } from '@ui-kit/core/element-size';
 	import { topicTree } from '#lib/api/topics.api.ts';
 	import MapPanes from '#lib/atlas/MapPanes.svelte';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';

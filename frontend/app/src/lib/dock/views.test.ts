@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { LayoutConfig } from 'horizon-layout';
+import type { LayoutConfig } from '@ui-kit/core/dock';
 import { defaultLayout, rearranged, type LayoutFit } from './layout.ts';
 import { openWorkbenchStore, viewsOf, type ViewSnapshot } from './store.ts';
 import type { SharedView } from '#lib/api/views.api.ts';

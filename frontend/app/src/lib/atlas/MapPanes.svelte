@@ -9,7 +9,7 @@
 	import { untrack, type Snippet } from 'svelte';
 	import { X } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
-	import { observeSize, ownWindow } from '#lib/element-size.ts';
+	import { observeSize, ownWindow } from '@ui-kit/core/element-size';
 
 	interface Pane {
 		title: string;

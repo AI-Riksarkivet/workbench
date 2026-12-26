@@ -23,7 +23,7 @@
  *   second.
  */
 import type { EncodedPacket } from 'mediabunny';
-import { frameIn } from '#lib/element-size.ts';
+import { frameIn } from '@ui-kit/core/element-size';
 import { errorText, type Film } from './film.ts';
 import { frameCost, mayFeed, paced, plan, type DecoderState } from './feed.ts';
 import { before, FrameIndex, presented, unitsOf, type Frame, type Group } from './frames.ts';

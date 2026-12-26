@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { defaultLayout } from './layout.ts';
-import type { LayoutRead } from './layout.ts';
+import type { LayoutRead } from '@ui-kit/core/dock';
 import { startWorkbench, type WorkbenchSession } from './session.ts';
 import { openWorkbenchStore, type WorkbenchStore } from './store.ts';
 

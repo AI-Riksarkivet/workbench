@@ -5,7 +5,7 @@
 	// on a task with closed classes undoes the drawing (`controller.dismissPicker`). A press outside picks nothing and
 	// closes it the same way.
 	import { untrack } from 'svelte';
-	import { observeSize } from '#lib/element-size.ts';
+	import { observeSize } from '@ui-kit/core/element-size';
 	import ClassList from './ClassList.svelte';
 	import type { AnnotatorController } from './controller.svelte.ts';
 

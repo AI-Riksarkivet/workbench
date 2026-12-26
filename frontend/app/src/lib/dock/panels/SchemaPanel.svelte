@@ -78,7 +78,7 @@
 	import ReadFailure from '#lib/dock/ReadFailure.svelte';
 	import { reasonsOf, undescribed } from '#lib/dock/status.ts';
 	import { counted, range, rangeOfMore, type FooterFields } from '#lib/dock/panel-footer.ts';
-	import { observeSize } from '#lib/element-size.ts';
+	import { observeSize } from '@ui-kit/core/element-size';
 	import Subject from '#lib/identity/Subject.svelte';
 	import { plain as plainTable } from '#lib/plain/plain.svelte.ts';
 	import SchemaDiagram from '#lib/schema/SchemaDiagram.svelte';

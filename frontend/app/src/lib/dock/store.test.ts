@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LayoutAutosave } from './autosave.ts';
-import { closePanel, defaultLayout } from './layout.ts';
+import { LayoutAutosave, type LayoutConfig } from '@ui-kit/core/dock';
+import { defaultLayout } from './layout.ts';
 import { MAX_LAYOUTS, openWorkbenchStore, viewsOf, type ViewSnapshot } from './store.ts';
-import type { LayoutConfig, SplitConfig } from 'horizon-layout';
 
 /** A `Storage` over a Map: the test environment has no DOM. */
 function memoryStorage(initial: Record<string, string> = {}): Storage {
@@ -79,8 +78,8 @@ describe('the workbench store', () => {
 		const storage = memoryStorage({ 'workbench-dock:local': stored });
 
 		const store = await openWorkbenchStore(null, () => storage);
-		const autosave = new LayoutAutosave(store.layoutOf(D), 10);
-		expect(autosave.restore().status).toBe('unreadable');
+		const autosave = new LayoutAutosave(store.layoutOf(D), { debounceMs: 10 });
+		expect(autosave.read().status).toBe('unreadable');
 		autosave.schedule(defaultLayout());
 		await vi.advanceTimersByTimeAsync(50);
 		expect(storage.getItem('workbench-dock:local')).toBe(stored);
@@ -89,29 +88,6 @@ describe('the workbench store', () => {
 		expect(JSON.parse(storage.getItem('workbench-dock:local') ?? '')).toEqual({
 			layouts: [{ dataset: D, layout: defaultLayout() }],
 		});
-	});
-
-	it('stores no layout the dock could not show, and keeps saving the ones it can', async () => {
-		vi.useFakeTimers();
-		const storage = memoryStorage();
-		const store = await openWorkbenchStore(null, () => storage);
-		const autosave = new LayoutAutosave(store.layoutOf(D), 10);
-		expect(autosave.restore().status).toBe('absent');
-		autosave.schedule(defaultLayout());
-		await vi.advanceTimersByTimeAsync(50);
-		const kept = storage.getItem('workbench-dock:local');
-		// A pane under the library's minimum ratio: the dock would draw nothing, and a reload would read it as unreadable.
-		const narrow = {
-			root: { ...(defaultLayout().root as SplitConfig), splitPoints: [0.072, 0.452] },
-		} as LayoutConfig;
-		autosave.schedule(narrow);
-		await vi.advanceTimersByTimeAsync(50);
-		expect(storage.getItem('workbench-dock:local')).toBe(kept);
-		expect(autosave.saving).toBe(true);
-		const shown = closePanel(defaultLayout(), 'tree');
-		autosave.schedule(shown);
-		await vi.advanceTimersByTimeAsync(50);
-		expect(store.loadLayout(D)).toEqual({ status: 'ok', layout: shown });
 	});
 
 	it('works from memory, and says so, where the browser refuses storage', async () => {
@@ -168,26 +144,6 @@ describe('the workbench store', () => {
 		expect(await views.reset()).toBe(true);
 		expect(await views.list()).toEqual({ status: 'ok', views: [] });
 		expect(store.loadLayout(D)).toEqual({ status: 'ok', layout: defaultLayout() });
-	});
-
-	it('stops saving, and says why, when a save finds the stored document unreadable', async () => {
-		vi.useFakeTimers();
-		const storage = memoryStorage({
-			'workbench-dock:local': JSON.stringify({
-				layouts: [{ dataset: D, layout: defaultLayout() }],
-			}),
-		});
-		const store = await openWorkbenchStore(null, () => storage);
-		const refused: string[] = [];
-		const autosave = new LayoutAutosave(store.layoutOf(D), 10, (detail) => refused.push(detail));
-		expect(autosave.restore().status).toBe('ok');
-
-		storage.setItem('workbench-dock:local', '{not json');
-		autosave.schedule({ root: { tabs: ['results'], activeTabIndex: 0 } });
-		await vi.advanceTimersByTimeAsync(50);
-		expect(autosave.saving).toBe(false);
-		expect(refused).toHaveLength(1);
-		expect(storage.getItem('workbench-dock:local')).toBe('{not json');
 	});
 
 	it('keeps the most recently arranged datasets’ layouts, and forgets the oldest beyond the bound', async () => {

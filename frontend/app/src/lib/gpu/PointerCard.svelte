@@ -3,7 +3,7 @@
 	 *  the canvas under it is still the one pointed at. */
 	import type { Snippet } from 'svelte';
 	import type { HTMLAttributes } from 'svelte/elements';
-	import { observeSize } from '#lib/element-size.ts';
+	import { observeSize } from '@ui-kit/core/element-size';
 	import { cardClear, cardPlace, type MarkBox } from './pointer-card.ts';
 
 	let {

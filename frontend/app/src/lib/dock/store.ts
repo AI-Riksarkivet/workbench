@@ -23,14 +23,13 @@
  * could not be read; it is reported, never replaced by a default, and never written over until the
  * person resets it.
  */
-import type { LayoutConfig } from 'horizon-layout';
+import type { LayoutConfig, LayoutRead, LayoutStore } from '@ui-kit/core/dock';
 import type { ThumbPlacement } from '#lib/atlas/atlas-thumbs.ts';
 import type { Setups } from '#lib/plain/setup.ts';
 import type { RowFilter } from '#lib/api/row-filters.ts';
-import type { LayoutStore } from './autosave.ts';
 import { personKey } from '#lib/person-key.ts';
 import { savedOf, type SavedQuery } from '#lib/query/saved.ts';
-import { readStoredLayout, type LayoutRead } from './layout.ts';
+import { readStoredLayout } from './layout.ts';
 import type { LinkedNode } from './link.ts';
 
 const PREFIX = 'workbench-dock:';

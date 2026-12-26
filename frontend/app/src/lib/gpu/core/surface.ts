@@ -14,7 +14,7 @@ import {
 	type TgpuRoot,
 	type TgpuUniform,
 } from 'typegpu';
-import { ownWindow, resizeObserverIn } from '#lib/element-size.ts';
+import { ownWindow, resizeObserverIn } from '@ui-kit/core/element-size';
 import type { FrameMeter } from '../frame.ts';
 import { acquireGpu, deterministicCoverage, host, retryGpu, type Gpu } from './host.ts';
 import { View } from './view.ts';

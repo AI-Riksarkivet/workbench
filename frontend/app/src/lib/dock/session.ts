@@ -6,9 +6,7 @@
  * browser: the page leaving before the store has opened (opening waits on `crypto.subtle`), and the
  * stored layout changing under the page (another tab, or a reset of the whole document).
  */
-import type { LayoutConfig } from 'horizon-layout';
-import { LayoutAutosave } from './autosave.ts';
-import type { LayoutRead } from './layout.ts';
+import { LayoutAutosave, type LayoutConfig, type LayoutRead } from '@ui-kit/core/dock';
 import { viewsOf, type ViewSnapshot, type WorkbenchStore } from './store.ts';
 import { DockViews, type SharedViewsDoor } from './views.svelte.ts';
 
@@ -55,10 +53,10 @@ export async function startWorkbench(
 	// Nothing to start for a page that is gone: a listener added now would outlive it.
 	if (left()) return;
 
-	const autosave = new LayoutAutosave(store.layoutOf(dataset), undefined, (detail) =>
-		hooks.onLayout({ status: 'unreadable', detail }, false),
-	);
-	const restored = autosave.restore();
+	const autosave = new LayoutAutosave(store.layoutOf(dataset), {
+		onRefused: (detail) => hooks.onLayout({ status: 'unreadable', detail }, false),
+	});
+	const restored = autosave.read();
 	const views = new DockViews(
 		viewsOf(store, dataset),
 		hooks.snapshot,
@@ -74,7 +72,7 @@ export async function startWorkbench(
 	const stopWatching = store.onChange(() => {
 		const wasRefused = !autosave.saving;
 		void views.refresh();
-		hooks.onLayout(autosave.recheck(), wasRefused);
+		hooks.onLayout(autosave.read(), wasRefused);
 	});
 
 	hooks.started({

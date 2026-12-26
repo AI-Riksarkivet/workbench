@@ -29,7 +29,7 @@
 	import * as Popover from '@ui-kit/core/popover';
 	import { Spinner } from '@ui-kit/core/spinner';
 	import { QUERY_ROWS, QUERY_SECONDS, type Asked, type Language } from '#lib/api/query.api.ts';
-	import { observeSize } from '#lib/element-size.ts';
+	import { observeSize } from '@ui-kit/core/element-size';
 	import DownloadCsv from '#lib/dock/DownloadCsv.svelte';
 	import FitItem from '#lib/dock/FitItem.svelte';
 	import { FitState } from '#lib/dock/fit.svelte.ts';
