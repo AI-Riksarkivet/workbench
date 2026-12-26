@@ -259,6 +259,19 @@
 	}
 
 	const said = $derived(graph.said);
+	/** From how long, ms, a read of a node's neighbours is said to be under way: sooner, the answer says enough. */
+	const SLOW_MS = 1_000;
+	/** The node whose neighbours have been read for longer than that. */
+	let slow = $state<string | null>(null);
+	$effect(() => {
+		const { growing } = graph;
+		if (growing === null) return;
+		const timer = setTimeout(() => (slow = growing), SLOW_MS);
+		return () => {
+			clearTimeout(timer);
+			slow = null;
+		};
+	});
 
 	/** What all that joins the two nodes of an edge says: what runs as it does, then what runs back; and what it weighs. */
 	function read(edge: number) {
@@ -448,6 +461,11 @@
 						onclick={() => group.run(graph.narrowed(), together)}>{group.label}</Button
 					>{/if}
 				<Button variant="ghost" size="xs" onclick={() => graph.narrow(null)}>Show all</Button>
+			</div>
+		{/if}
+		{#if slow !== null}
+			<div class={NOTE} data-over-canvas>
+				{@render note(`Reading the neighbours of ${graph.nameOf(slow)}…`)}
 			</div>
 		{/if}
 		{#if said !== null}

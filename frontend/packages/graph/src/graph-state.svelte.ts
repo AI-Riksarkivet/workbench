@@ -128,8 +128,8 @@ export class GraphState {
 	/** The node selected, by its id, whether it is drawn or not. */
 	selected = $state<string | null>(null);
 	said = $state.raw<GraphSaid | null>(null);
-	/** The nodes being expanded now. */
-	growing = $state.raw<ReadonlySet<string>>(new Set());
+	/** The node being expanded now, while its neighbours are read. */
+	growing = $state<string | null>(null);
 	/** The type the legend shows alone; null shows every one. */
 	isolated = $state<string | null>(null);
 	/** The node being placed: the next click on the graph says where it stands. */
@@ -156,9 +156,14 @@ export class GraphState {
 	get findsPaths(): boolean {
 		return this.#source.paths !== undefined;
 	}
+	#giveUp(): void {
+		this.#reading.abort();
+		this.growing = null;
+		this.searching = null;
+	}
 	/** Give up the read waited for; the signal of the next. */
 	#read(): AbortSignal {
-		this.#reading.abort();
+		this.#giveUp();
 		this.#reading = new AbortController();
 		return this.#reading.signal;
 	}
@@ -252,7 +257,8 @@ export class GraphState {
 	async toggle(id: string): Promise<void> {
 		if (this.expansionOf(id) !== null) return this.collapse(id);
 		const { expand } = this.#source;
-		if (expand === undefined || this.growing.has(id)) return;
+		if (expand === undefined || this.growing === id) return;
+		this.said = null;
 		const room = MOST_NODES - this.#whole.part.nodes.length;
 		if (room <= 0) {
 			this.said = { kind: 'full' };
@@ -260,7 +266,7 @@ export class GraphState {
 		}
 		const base = this.base;
 		const signal = this.#read();
-		this.growing = new Set([...this.growing, id]);
+		this.growing = id;
 		try {
 			// Those hidden by a focus are drawn already, so they are no news either.
 			const drawn = this.#whole.part.nodes.id;
@@ -283,7 +289,7 @@ export class GraphState {
 			if (this.base === base && !signal.aborted)
 				this.said = { kind: 'failed', what: 'The neighbours could not be read.', error };
 		} finally {
-			this.growing = new Set([...this.growing].filter((held) => held !== id));
+			if (!signal.aborted) this.growing = null;
 		}
 	}
 
@@ -322,6 +328,7 @@ export class GraphState {
 			moved.set(carried, [x[i]! + dx, y[i]! + dy]);
 		}
 		if (!still) this.#keep();
+		this.said = null;
 		this.#show({ ...this.#state, moved, did: `${this.nameOf(id)} was moved` });
 	}
 
@@ -348,10 +355,9 @@ export class GraphState {
 	}
 	/** Pick neither where a node goes nor where paths lead any more. */
 	cancelPicking(): void {
-		this.#reading.abort();
+		this.#giveUp();
 		this.placing = null;
 		this.pathFrom = null;
-		this.searching = null;
 	}
 
 	/** The paths from the node they are asked from to `to`, called `name` where it is not drawn, the first of them

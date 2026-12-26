@@ -108,6 +108,7 @@ class Explore {
 	 *  listed are its first {@link MAP_ROWS_MAX}, the most the viewer answers for one selection. */
 	mapSelection = $state<Selection | null>(null);
 	#select: () => Promise<Selected | null> = async () => ({ rowids: [], cut: null });
+	#letGo: () => void = () => {};
 	/** The row a link opened, opened again once the search the link names has answered (`seq`, the search
 	 *  it waits for): the search's own hit for it where it is among them (with its text and score), else
 	 *  `fallback`, built from its key. Any later search or browse supersedes it. */
@@ -315,14 +316,17 @@ class Explore {
 	}
 
 	/** Show a selection's rows as the results: `select` answers their row ids, asked again when the reader tries again; or
-	 *  null where there is no such thing to select, and what was shown before is shown again. */
+	 *  null where there is no such thing to select, and what was shown before is shown again. `letGo` lets go of what was
+	 *  selected, once the reader clears it. */
 	async showSelection(
 		selection: { of: 'atlas'; points: number } | { of: 'graph'; what: string },
 		select: () => Promise<Selected | null>,
+		letGo: () => void = () => {},
 	): Promise<void> {
 		const seq = this.#next();
 		this.mapSelection = { points: 0, what: '', cut: null, ...selection };
 		this.#select = select;
+		this.#letGo = letGo;
 		// The search's hits are not the selection's: nothing is listed, and nothing can be sent, until its rows answer.
 		this.hits = Rows.empty();
 		this.hitsMs = null;
@@ -364,7 +368,13 @@ class Explore {
 		}
 	}
 
-	/** Leave the atlas selection for the search it replaced. */
+	/** The reader cleared the selection listed: it is let go of where it was made too. */
+	clearMapSelection(): void {
+		this.dismissMapSelection();
+		this.#letGo();
+	}
+
+	/** List the search a selection replaced again; what was selected stays so where it was. */
 	dismissMapSelection(): void {
 		void this.runSearch(this.spec);
 	}
@@ -374,7 +384,11 @@ class Explore {
 	async refresh(): Promise<void> {
 		if (this.mapSelection !== null) {
 			const { of, points, what } = this.mapSelection;
-			await this.showSelection(of === 'atlas' ? { of, points } : { of, what }, this.#select);
+			await this.showSelection(
+				of === 'atlas' ? { of, points } : { of, what },
+				this.#select,
+				this.#letGo,
+			);
 			return;
 		}
 		if (this.browsing) {

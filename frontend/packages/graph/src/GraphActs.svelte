@@ -21,7 +21,7 @@
 				size="xs"
 				class="aria-expanded:bg-transparent aria-expanded:hover:bg-muted"
 				aria-expanded={expanded}
-				disabled={graph.growing.has(id)}
+				disabled={graph.growing === id}
 				onclick={() => void graph.toggle(id)}>{#if expanded}<Minimize2 /> Collapse{:else}<Maximize2 /> Expand{/if}</Button
 			>{/if}
 		<Button

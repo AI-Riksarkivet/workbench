@@ -827,12 +827,18 @@ test('the rows of what an entity relates to are listed from its detail, lit in t
 	const legend = page.getByRole('region', { name: 'Legend' });
 	await expect(shown(page, 'Atlas')).toHaveText('60 points · 4 results lit');
 	await expect.poll(() => summed(legend)).toBe(4);
+	// Its entity is let go of too: its detail, its mark and its place in the address.
+	await expect(page).toHaveURL(/entity=/);
 	await toolbar(page, 'Results').getByRole('button', { name: 'Clear the graph selection' }).click();
+	await expect(page).not.toHaveURL(/entity=/);
 	await expect(shown(page, 'Atlas')).toHaveText('60 points');
 	await expect.poll(() => summed(legend)).toBe(60);
 	await legend.getByRole('button', { name: /^Select cluster #0, / }).click();
 	await expect(shown(page, 'Atlas')).toHaveText('60 points · 20 selected');
 	await expect.poll(() => summed(legend)).toBe(20);
+	await page.getByRole('tab', { name: 'Graph' }).click();
+	await expect(shown(page, 'Graph')).toBeVisible();
+	await expect(detail).toHaveCount(0);
 });
 
 test('a selection whose rows were not all found says so beside its count, with why', async ({
@@ -969,10 +975,15 @@ test('a read of the graph the reader has moved on from is ended, nothing is said
 	const grown = page.waitForRequest('**/api/graph/neighbours?*');
 	await page.getByRole('button', { name: 'Expand', exact: true }).click();
 	await grown;
+	// It is said once it has been slow, and for as long as it is waited for.
+	const reading = page.getByText('Reading the neighbours of The harvest…');
+	await expect(reading).toHaveCount(0);
+	await expect(reading).toBeVisible(BEFORE_TIMEOUT);
 	const growth = ended('neighbours');
 	await nodes(page).focus();
 	await page.keyboard.press('n');
 	expect((await growth).failure()?.errorText).toBe('net::ERR_ABORTED');
+	await expect(reading).toHaveCount(0);
 	await expect(page.getByText(/^Only The harvest/)).toBeVisible();
 	await expect(failed).toHaveCount(0);
 

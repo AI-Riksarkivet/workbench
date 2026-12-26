@@ -35,8 +35,8 @@ export class Drawing {
 	listing = $state(false);
 	/** Whether the rows listed last as {@link ANSWER} are this one's, and not those of another console's answer. */
 	#lists = $state(false);
-	/** The nodes whose rows were last listed from here; null for the answer's own. */
-	#listedNodes: Named | null = null;
+	/** The nodes whose rows were last listed from here, or the answer's own; null once the reader cleared them. */
+	#listedNodes: Named | typeof ANSWER | null = ANSWER;
 
 	constructor(dataset: string) {
 		this.#dataset = dataset;
@@ -51,7 +51,9 @@ export class Drawing {
 				this.listing = listing;
 				if (listed === this.#listedNodes) return;
 				this.#listedNodes = listed;
-				if (listed !== null) listRowsOf(dataset, listed.ids, listed.what);
+				if (listed === null) {
+					if (explore.mapSelection?.of === 'graph') explore.dismissMapSelection();
+				} else if (listed !== ANSWER) this.#listNodes(dataset, listed);
 				else if (this.answer !== null) this.#list(this.answer);
 			};
 		};
@@ -99,7 +101,7 @@ export class Drawing {
 		this.failure = null;
 		this.steps.selected = null;
 		this.listing = false;
-		this.#listedNodes = null;
+		this.#listedNodes = ANSWER;
 		this.steps.open(NO_GRAPH);
 	}
 
@@ -137,16 +139,23 @@ export class Drawing {
 	/** Bring the answer's rows in front of the reader, with the focus: what asks for them is offered no more once they are. */
 	showRows(): void {
 		if (this.answer === null) return;
-		this.#listedNodes = null;
+		this.#listedNodes = ANSWER;
 		if (!this.#listed) this.#list(this.answer);
 		this.listing = true;
 		dockControl.focus(dockControl.maximized === 'query' ? 'query' : 'results');
 	}
 
+	#listNodes(dataset: string, { ids, what }: Named): void {
+		listRowsOf(dataset, ids, what, () => {
+			this.steps.selected = null;
+			this.#listedNodes = null;
+		});
+	}
+
 	/** List the rows `ids` are mentioned in, called `what`. */
 	listRows(ids: readonly string[], what: string): void {
 		this.#listedNodes = { ids, what };
-		listRowsOf(this.#dataset, ids, what);
+		this.#listNodes(this.#dataset, { ids, what });
 		this.listing = true;
 		if (dockControl.maximized !== 'query') dockControl.reveal('results');
 	}

@@ -52,9 +52,15 @@ export const graphSource = (dataset: () => string): GraphSource => ({
 	paths: ({ from, to }, signal) => graphPaths(dataset(), from, to, signal),
 });
 
-/** List the rows `ids` are mentioned in as the results, called `what`, which the Atlas lights and a project can be sent. */
-export function listRowsOf(dataset: string, ids: readonly string[], what: string): void {
-	void explore.showSelection({ of: 'graph', what }, () => graphRows(dataset, ids));
+/** List the rows `ids` are mentioned in as the results, called `what`, which the Atlas lights and a project can be sent;
+ *  `letGo` lets go of them where they were selected, once the reader clears them there. */
+export function listRowsOf(
+	dataset: string,
+	ids: readonly string[],
+	what: string,
+	letGo: () => void,
+): void {
+	void explore.showSelection({ of: 'graph', what }, () => graphRows(dataset, ids), letGo);
 }
 
 class GraphExplorer {
@@ -304,8 +310,22 @@ class GraphExplorer {
 	/** List the rows of `listed`, or with null the graph's no more. */
 	#list(listed: Named | null): void {
 		this.listed = listed;
-		if (listed !== null) listRowsOf(this.dataset ?? '', listed.ids, listed.what);
+		if (listed !== null)
+			listRowsOf(this.dataset ?? '', listed.ids, listed.what, () => this.#letGo());
 		else if (explore.mapSelection?.of === 'graph') explore.dismissMapSelection();
+	}
+
+	/** Select nothing: no entity, no detail of one, nothing listed from here. What is drawn stays, and a graph not drawn yet
+	 *  is the overview. */
+	#letGo(): void {
+		this.selectedId = null;
+		this.detail = null;
+		this.detailOpen = false;
+		this.listed = null;
+		if (!this.loading) return;
+		this.#loadSeq++;
+		this.loading = false;
+		if (this.steps.base === NO_GRAPH) void this.loadOverview();
 	}
 
 	/** List the rows entity `id` is mentioned in, for a link or a saved view that names it by its id alone: its name is
@@ -315,7 +335,7 @@ class GraphExplorer {
 		if (dataset === null) return;
 		const listed: Named = $state({ ids: [id], what: 'an entity' });
 		this.listed = listed;
-		void explore.showSelection({ of: 'graph', what: listed.what }, async () => {
+		const select = async () => {
 			const [rows, { entity, why }] = await Promise.all([
 				graphRows(dataset, [id]),
 				graphEntity({ dataset, at: reading.at(dataset), entityId: id }),
@@ -329,7 +349,8 @@ class GraphExplorer {
 			if (this.dataset === dataset) this.#nameless(id, why);
 			if (this.listed === listed) this.listed = null;
 			return null;
-		});
+		};
+		void explore.showSelection({ of: 'graph', what: listed.what }, select, () => this.#letGo());
 	}
 
 	/** `id`, which a link or a view named, is no one node of the graph: nothing is selected by it, and why is said. */

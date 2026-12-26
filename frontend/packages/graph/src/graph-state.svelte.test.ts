@@ -358,9 +358,11 @@ describe('the steps on a graph drawn', () => {
 		});
 		const first = steps.toggle('a');
 		const second = steps.toggle('c');
+		expect(steps.growing).toBe('c');
 		grow.get('a')!({ part: partOf(['late'], [['a', 'late']]), more: 0 });
 		await first;
 		expect(steps.shown.nodes.id).toEqual(['a', 'b', 'c']);
+		expect(steps.growing).toBe('c');
 		grow.get('c')!(grown);
 		await second;
 		expect(steps.shown.nodes.id).toEqual(['a', 'b', 'c', 'd', 'e']);
@@ -373,6 +375,15 @@ describe('the steps on a graph drawn', () => {
 		find.get('z')!(found);
 		expect(await toZ).toMatchObject({ ids: ['a', 'z'] });
 		expect(steps.has('late')).toBe(false);
+
+		// A search given up for a node's neighbours is waited for no more, and may be asked again from the same node.
+		steps.startPath('a');
+		const given = steps.pathTo('b');
+		const grows = steps.toggle('d');
+		expect([steps.pathFrom, steps.searching, steps.growing]).toEqual(['a', null, 'd']);
+		grow.get('d')!({ part: partOf([], []), more: 0 });
+		find.get('b')!(found);
+		await Promise.all([given, grows]);
 	});
 
 	it('take no step for a node that is selected already', () => {
@@ -412,7 +423,15 @@ describe('the steps on a graph drawn', () => {
 		const failing = opened({ expand: () => Promise.reject(refused) });
 		await failing.toggle('c');
 		expect(failing.said).toMatchObject({ kind: 'failed', error: refused });
-		expect(failing.growing.size).toBe(0);
+		expect(failing.growing).toBeNull();
+
+		// What failed is said until the reader does something else.
+		const again = failing.toggle('c');
+		expect([failing.said, failing.growing]).toEqual([null, 'c']);
+		await again;
+		expect(failing.said).not.toBeNull();
+		failing.move('a', [10, 0]);
+		expect(failing.said).toBeNull();
 	});
 
 	it('find a path to a node not drawn yet, draw it and follow it, until it is closed', async () => {

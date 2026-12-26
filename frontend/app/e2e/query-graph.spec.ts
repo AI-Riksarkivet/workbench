@@ -214,11 +214,35 @@ test('an example waits for its value, which is found by the graph’s own search
 	await page.getByRole('tab', { name: 'Query' }).click();
 	await expect(panel(page).getByTestId('graph-canvas')).toHaveAttribute('data-ready', 'true');
 	await page.keyboard.press('Control+k');
-	const acts = page
-		.getByRole('dialog', { name: 'Go to' })
-		.getByRole('option', { name: /the query’s rows as CSV|the answer’s graph/ });
+	const palette = page.getByRole('dialog', { name: 'Go to' });
+	// Until it has the focus, a key is the dock's.
+	await expect(palette.getByRole('combobox')).toBeFocused();
+	const does = palette.getByRole('option');
+	const acts = does.filter({ hasText: /the query’s rows as CSV|the answer’s graph/ });
 	await expect(acts.filter({ hasText: 'Go back a step' })).toBeVisible();
 	await expect(acts.first()).toContainText('Download the query’s rows as CSV');
+
+	// Its rows cleared from the results, the node they were listed for is let go of in the answer's graph.
+	const grows = does.filter({ hasText: /^\s*(Add|Take away) the neighbours/ });
+	await expect(grows).toContainText('The fleet');
+	await page.keyboard.press('Escape');
+	await expect(palette).toHaveCount(0);
+	await toolbar(page, 'Results').getByRole('button', { name: 'Clear the graph selection' }).click();
+	await page.keyboard.press('Control+k');
+	await expect(grows).toContainText('nothing in the answer’s graph is selected');
+	await page.keyboard.press('Escape');
+	await expect(palette).toHaveCount(0);
+
+	// The step before the clearing lists them again, and forward from it they are cleared as they were left.
+	const listed = toolbar(page, 'Results').getByRole('button', {
+		name: 'Clear the graph selection',
+	});
+	await expect(listed).toHaveCount(0);
+	const steps = panel(page).getByRole('group', { name: 'Steps on the answer’s graph' });
+	await steps.getByRole('button', { name: /^Back/ }).click();
+	await expect(listed).toBeVisible();
+	await steps.getByRole('button', { name: /^Forward/ }).click();
+	await expect(listed).toHaveCount(0);
 });
 
 /** Write `table` of the letters again at `version`, for `who`'s reads alone. */

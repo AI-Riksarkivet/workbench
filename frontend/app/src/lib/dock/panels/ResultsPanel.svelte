@@ -121,7 +121,7 @@
 						? `Graph: ${explore.mapSelection.what}`
 						: `Atlas: ${counted(explore.mapSelection.points, 'point')} selected`,
 				clear: `Clear the ${explore.mapSelection.of} selection`,
-				onclear: () => explore.dismissMapSelection(),
+				onclear: () => explore.clearMapSelection(),
 			});
 		return out;
 	});
