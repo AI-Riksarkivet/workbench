@@ -151,6 +151,18 @@ test('a tag opens the dataset at the version it names, from the Schema card too,
 	await page.getByRole('button', { name: 'Open the latest' }).click();
 	await expect(documents(page)).toHaveCount(3);
 	await expect(page).not.toHaveURL(/asof=/);
+
+	// A version whose file is damaged is there, and is not called gone.
+	await page.route(/\/api\/viewer\/api\/datasets\/[^/]+\?.*asof=/, async (route) => {
+		const response = await route.fetch();
+		const body = (await response.json()) as object;
+		await route.fulfill({
+			response,
+			json: { ...body, tag: undefined, version: 15, unreadable: true },
+		});
+	});
+	await page.goto(`${LETTERS}?asof=documents%40reviewed`);
+	await expect(page.getByRole('alert')).toHaveText('Version 15 of documents cannot be read.');
 });
 
 test('a plain table read as of an older version keeps the reader’s sort and open row, and says its source keeps no record of who wrote it', async ({

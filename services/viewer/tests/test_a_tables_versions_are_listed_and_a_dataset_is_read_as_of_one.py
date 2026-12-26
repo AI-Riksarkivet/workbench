@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -21,11 +21,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from scripts.seed_demo_corpus import DATASETS, PAGES, RECORDINGS, seed_dataset
-from tests.arrow_answer import meta, read_table
+from tests.arrow_answer import meta, read_by_chunks, read_table
+from tests.lance_manifests import cut_short, leave_version
 from tests.media_catalog import lake, lakehouse_dir, lakehouse_rest, write_table
+from tests.media_services import Clock, read_as
 from tests.stand_in_lakehouse import Provenance, stand_in_lakehouse
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
+from workbench.governed.token_exchange import LakehouseCaller
 
 
 DATASET = lake("wh$log")
@@ -159,16 +162,70 @@ def test_a_dataset_as_of_one_version_reads_every_table_at_the_version_of_that_mo
     assert read_table(rows).column("name").to_pylist() == ["a", "b", "c"]
 
 
+@pytest.mark.parametrize("lakehouse", [False, True], ids=["another-source", "a-lakehouse"])
+def test_a_version_says_what_it_did_to_the_indexes(tmp_path: Path, lakehouse: bool) -> None:
+    """Lance names an index built, brought up to date and dropped alike (``CreateIndex``); the lakehouse's record, which
+    is read in the transaction's place, tells them by the counts it holds."""
+    pages = write_table(tmp_path, ["wh", "log", "pages"], _names("a", "b"))
+    pages.create_scalar_index("name", "BTREE")
+    pages.insert(_names("c"))
+    pages.optimize.optimize_indices()
+    pages.drop_index("name_idx")
+    with (
+        stand_in_lakehouse(tmp_path) if lakehouse else nullcontext() as rest,
+        TestClient(create_viewer_app(ViewerSettings.model_validate(lakehouse_rest(rest.url) if rest else lakehouse_dir(tmp_path)))) as viewer,
+    ):
+        history = _history(viewer)
+
+    assert history["provenance"] == ("recorded" if lakehouse else "not_kept")
+    assert [(v["version"], v["operation"], v["indexes"]) for v in history["versions"]] == [
+        (5, "CreateIndex", "dropped"),
+        (4, "CreateIndex", "renewed"),
+        (3, "Append", None),
+        (2, "CreateIndex", "built"),
+        (1, "Overwrite", None),
+    ]
+
+
+def test_an_older_version_whose_file_is_damaged_is_named_and_costs_itself_alone(tmp_path: Path) -> None:
+    written = Written(tmp_path)
+    with _viewer(tmp_path) as viewer:
+        before = _history(viewer)
+        leave_version(written.pages.uri, 3, cut_short)
+        whole = _history(viewer)
+        first = _history(viewer, limit=2)
+        second = _history(viewer, limit=2, page=first["next_page"])
+        named = viewer.get(f"/api/datasets/{DATASET}", params={"asof": _written(before, 3)})
+        # Of the notes' first version the pages' second is asked, which was written after it, and can tell nothing now.
+        leave_version(written.pages.uri, 2, cut_short)
+        notes = _as_of(viewer, _written(_history(viewer, "notes"), 1, "notes"))
+
+    assert ([v["version"] for v in whole["versions"]], whole["unreadable"], whole["next_page"]) == ([4, 2, 1], [3], None)
+    # What the damaged one held is not known, so nothing is said to be gained over it.
+    assert [v["gained"] for v in whole["versions"]] == [None, 1, None]
+    assert [([v["version"] for v in page["versions"]], page["unreadable"]) for page in (first, second)] == [([4], [3]), ([2, 1], [])]
+    assert (named.status_code, named.json()["detail"]) == (
+        410,
+        "version 3 of table 'pages' cannot be read: the file that describes it is damaged, or was written by a newer version of Lance. "
+        "Refresh reads the dataset at its latest versions",
+    )
+    assert (_versions(notes)["pages"], notes["as_of"]["unmatched"]["pages"]) == (1, "removed")
+
+
 def test_a_dataset_opens_at_a_tag_and_one_gone_is_refused_410_by_name(tmp_path: Path) -> None:
     written = Written(tmp_path)
     with _viewer(tmp_path) as viewer:
         tagged = _as_of(viewer, "pages@reviewed")
         written.pages.tags.delete("reviewed")
         gone = viewer.get(f"/api/datasets/{DATASET}", params={"asof": "pages@reviewed"})
+        branched = viewer.get(f"/api/datasets/{DATASET}", params={"asof": "pages@tried"}).json()
 
     assert (_versions(tagged)["pages"], tagged["as_of"]["tag"], tagged["as_of"]["version"]) == (2, "reviewed", 2)
     problem = gone.json()
     assert (gone.status_code, problem["type"], problem["table"], problem["tag"]) == (410, "about:blank#version-gone", "pages", "reviewed")
+    # A branch's tag is there: what is said is where, never that it is gone.
+    assert (branched["type"], branched["tag"], branched["branch"]) == ("about:blank#version-gone", "tried", "trial")
+    assert branched["detail"] == "the tag 'tried' of table 'pages' names a version of the branch 'trial', which is not shown here"
 
 
 def test_versions_cleanup_removed_are_said_the_one_asked_for_by_a_410_and_another_tables_beside_its_nearest(tmp_path: Path) -> None:
@@ -204,39 +261,183 @@ def test_a_table_whose_version_of_then_is_gone_is_read_at_the_last_one_kept_befo
     assert (_versions(closed), closed["as_of"]["unmatched"]) == ({"pages": 4, "notes": 3, "late": 1}, {"pages": "removed"})
 
 
-@pytest.mark.parametrize(
-    ("dataset", "table", "column", "door", "params", "lacks"),
-    [
-        pytest.param(PAGES, "chunks", "embedding", "/api/neighbours", {"key": ["fe00cd746463ad2c", "0", "0"]}, ["chunks.embedding"], id="neighbours"),
-        pytest.param(PAGES, "topics", "hierarchy", "/api/topics", {}, [], id="tree"),
-        pytest.param(PAGES, "kg_entities", "name", "/api/graph/subgraph", {}, [], id="graph"),
-        pytest.param(RECORDINGS, "turns", "speaker_label", "/api/diarization", {"key": "c41f0e2a9b7d3e15"}, [], id="speakers"),
-    ],
-)
-def test_a_view_the_version_lacks_a_column_for_says_which_and_the_facts_name_it(
-    tmp_path: Path, dataset: str, table: str, column: str, door: str, params: dict[str, Any], lacks: list[str]
-) -> None:
-    """The description is of the tables as they are now; here the version read had lost a column that is there again."""
-    properties = {"root": str(tmp_path)}
+#: A page of the demo corpus and a part of a recording, each by its key, and a word of theirs.
+PAGE, PART = ["fe00cd746463ad2c", "0", "0"], ["c41f0e2a9b7d3e15", "0", "0"]
+KEYS, WORDS = {PAGES: PAGE, RECORDINGS: PART}, {PAGES: "Protokoll", RECORDINGS: "hamnen"}
+
+
+def _refusals(dataset: str, viewer: TestClient, search: TestClient, versions: dict[str, Any]) -> dict[str, str]:
+    """What each view of a demo dataset that answers nothing at ``versions`` says, everything its panel asks for asked."""
+    key, page = KEYS[dataset], {"dataset": DATASET, **versions}
+
+    def rows(door: str, **of: str) -> Any:
+        """The list of the chunks at ``door``, or the first chunk of it that is refused."""
+        listed = viewer.get(door, params={**page, **of})
+        chunks = read_by_chunks(viewer, door, {**page, **of})[1] if listed.status_code == 200 else []
+        return next((chunk for chunk in chunks if chunk.status_code != 200), listed)
+
+    answers = {
+        "search": search.get("/api/search", params={**page, "q": WORDS[dataset], "mode": "fts"}),
+        "document": rows("/api/doc-chunks", key=key[0]),
+        "row": viewer.get("/api/row", params={**page, "key": key}),
+        "items": viewer.post("/api/atlas/chunks/by-key", params=page, json={"keys": [{"doc_id": key[0], "keys": key[1:]}]}),
+    }
+    if dataset == RECORDINGS:
+        answers["speakers"] = viewer.get("/api/diarization", params={**page, "key": key[0]})
+    else:
+        answers |= {
+            "atlas": rows("/api/atlas/points"),
+            "tree": viewer.get("/api/topics", params=page),
+            "graph": viewer.get("/api/graph/subgraph", params=page),
+            "similar": viewer.get("/api/neighbours", params={**page, "key": key}),
+        }
+    refused = {view: f"{answer.status_code} {answer.json()['detail']}" for view, answer in answers.items() if answer.status_code != 200}
+    if "similar" in answers and "similar" not in refused and (why := meta(read_table(answers["similar"]), "neighbours")["why"]):
+        refused["similar"] = why
+    return refused
+
+
+def _as_it_was(root: Path, dataset: str, column: str, was: str | None) -> tuple[dict[str, Any], dict[str, str], dict[str, str]]:
+    """A demo dataset's facts as of a version at which ``column`` (``<table>.<column>``) held ``was``, a value as SQL writes it,
+    or was not there where that is ``None``; and what its views refuse at the versions of that page, and at the latest,
+    which has the column as its description names it."""
+    table, _, name = column.partition(".")
+    properties = {"root": str(root)}
     catalog = lance_namespace.connect("dir", properties)
     seed_dataset(catalog, ["wh", "log"], DATASETS[dataset]())
     ds = lance.dataset(namespace_client=catalog, table_id=["wh", "log", table])
     whole = ds.version
-    ds.drop_columns([column])
-    without = ds.version
+    ds.drop_columns([name])
+    if was is not None:
+        ds.add_columns({name: was})
+    then = ds.version
     ds.checkout_version(whole).restore()
-    with _viewer(tmp_path) as viewer:
-        facts = _as_of(viewer, _written(_history(viewer, table), without, table))
-        at = [f"{name}@{info['version']}@{info['committed_at']}" for name, info in facts["tables"].items()]
-        then = viewer.get(door, params={"dataset": DATASET, "at": at, **params})
-        now = viewer.get(door, params={"dataset": DATASET, **params})
+    with read_as(LakehouseCaller(subject="anon"), lakehouse_dir(root), Clock()) as (viewer, search):
+        facts = _as_of(viewer, _written(_history(viewer, table), then, table))
+        page = {"at": [f"{name}@{info['version']}@{info['committed_at']}" for name, info in facts["tables"].items()]}
+        return facts, _refusals(dataset, viewer, search, page), _refusals(dataset, viewer, search, {})
 
-    said = meta(read_table(then), "neighbours")["why"] if then.status_code == 200 else then.json()["detail"]
-    assert f"ersion {without} of {table}, which this reads, has no column" in said
-    assert column in said
-    assert then.status_code in (200, 400)
-    assert now.status_code == 200, now.text
-    assert [name for name in lacks if not any(name in problem for problem in facts["lacks"])] == []
+
+#: How a view says why it answers nothing, where it says more than the reason.
+SAYS = {"search": "400 this dataset cannot be searched this way: {}", "similar": "{}"}
+NO_TEXT = "the column text, was not in chunks"
+
+
+@pytest.mark.parametrize(
+    ("dataset", "column", "was", "refused", "left_out"),
+    [
+        pytest.param(
+            PAGES,
+            "chunks.embedding",
+            None,
+            "similar",
+            {"embeddings": "items are compared by the column embedding, which was not in chunks"},
+            id="its vectors gone",
+        ),
+        pytest.param(
+            PAGES,
+            "topics.hierarchy",
+            None,
+            "tree",
+            {"topics": "the topic tree, the column hierarchy, was not in topics"},
+            id="its topic tree gone",
+        ),
+        pytest.param(
+            PAGES,
+            "kg_entities.name",
+            None,
+            "graph",
+            {"graph": "the name of Entity, the column name, was not in kg_entities"},
+            id="its entities' names gone",
+        ),
+        pytest.param(
+            RECORDINGS,
+            "turns.speaker_label",
+            None,
+            "speakers",
+            {"diarization": "the speaker turns were read from turns, which had no column speaker_label"},
+            id="its speakers' names gone",
+        ),
+        pytest.param(
+            PAGES,
+            "chunks.atlas_y",
+            None,
+            "atlas",
+            {"search.atlas_y": "the y column of the atlas, atlas_y, was not in chunks"},
+            id="a point's y gone",
+        ),
+        pytest.param(
+            PAGES,
+            "chunks.atlas_x",
+            "'east'",
+            "atlas",
+            {"search.atlas_x": "the x column of the atlas, atlas_x, held text, not numbers"},
+            id="a point's x a text",
+        ),
+        pytest.param(
+            PAGES,
+            "chunks.atlas_cluster",
+            "[1]",
+            None,
+            {"search.atlas_cluster": "the cluster column of the atlas, atlas_cluster, held lists, not whole numbers"},
+            id="a point's group a list",
+        ),
+        pytest.param(
+            PAGES,
+            "chunks.text",
+            None,
+            "search",
+            {"search.fts": f"the searched text, {NO_TEXT}", "search.body": f"the body text, {NO_TEXT}"},
+            id="its text gone",
+        ),
+        pytest.param(
+            PAGES,
+            "chunks.text",
+            "1",
+            "search",
+            {"search.fts": "the searched text, the column text, held whole numbers, not plain text"},
+            id="its text a number",
+        ),
+        pytest.param(
+            RECORDINGS,
+            "segments.start",
+            "'noon'",
+            None,
+            {"search.time": "the start, the column start, held text, not numbers"},
+            id="its times texts",
+        ),
+    ],
+)
+def test_every_view_but_the_one_left_out_answers_at_a_version_its_description_holds_in_part(
+    tmp_path: Path, dataset: str, column: str, was: str | None, refused: str | None, left_out: dict[str, str]
+) -> None:
+    facts, then, now = _as_it_was(tmp_path, dataset, column, was)
+
+    why = next(iter(left_out.values()))
+    assert then == ({refused: SAYS.get(refused, "404 {}").format(why)} if refused else {})
+    assert (facts["declared_by"], facts["left_out"]) == ("stamp", left_out)
+    assert now == {}
+
+
+@pytest.mark.parametrize(
+    ("column", "was", "why"),
+    [
+        pytest.param("chunks.doc_id", None, "the item key, the column doc_id, was not in chunks", id="its document key gone"),
+        pytest.param(
+            "chunks.speech_id",
+            "CAST(1.5 AS DOUBLE)",
+            "the item key, the column speech_id, held numbers with decimals, not text or whole numbers",
+            id="a part of its key a fraction",
+        ),
+    ],
+)
+def test_every_view_says_why_at_a_version_whose_items_its_description_cannot_tell(tmp_path: Path, column: str, was: str | None, why: str) -> None:
+    facts, then, now = _as_it_was(tmp_path, PAGES, column, was)
+
+    said = f"404 dataset '{DATASET}' declares no workbench descriptor it can use ({why}): it is shown as a plain table"
+    assert then == dict.fromkeys(("search", "document", "row", "items", "atlas", "tree", "graph", "similar"), said)
+    assert (facts["declared_by"], facts["problem"], facts["left_out"]) == (None, why, {})
+    assert now == {}
 
 
 @pytest.mark.parametrize("asked", ["pages", "pages@", "@3", "pa/ges@reviewed"])

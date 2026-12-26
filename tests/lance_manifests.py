@@ -68,6 +68,13 @@ def overwritten(manifest: bytes) -> bytes:
     return _with_message(manifest, lambda message: b"\xff" * len(message))
 
 
+def leave_version(uri: str, version: int, as_: Callable[[bytes], bytes]) -> None:
+    """Leave ``version`` of the table at ``uri`` as ``as_`` makes its manifest, whose name counts down from the largest
+    64-bit number."""
+    manifest = Path(uri.removeprefix("file://")) / "_versions" / f"{2**64 - 1 - version}.manifest"
+    manifest.write_bytes(as_(manifest.read_bytes()))
+
+
 def leave_newest(root: Path, table_id: Sequence[str], as_: Callable[[bytes], bytes]) -> Callable[[], object]:
     """Leave the newest version of ``table_id``, in the directory catalog at ``root``, as ``as_`` makes its manifest; the
     callable puts back what was written. A manifest's name counts down from the largest version, so the newest sorts first

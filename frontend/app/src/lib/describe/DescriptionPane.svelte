@@ -25,12 +25,15 @@
 	} from '#lib/api/descriptors.api.ts';
 	import { formatMoment } from '#lib/dates.ts';
 	import { failureText } from '#lib/failure.ts';
+	import { asSentence } from '#lib/words.ts';
 	import Subject from '#lib/identity/Subject.svelte';
 	import { describing } from './describe.svelte.ts';
 	import {
 		answer,
 		confirmed,
+		describedForm,
 		requestBody,
+		stillLost,
 		type DescribeForm,
 		type Field,
 		type Place,
@@ -71,7 +74,18 @@
 		tables.filter((table) => !standing || standing.writable[table.name] === true),
 	);
 	const record = $derived(standing?.record ?? null);
-	const groups = $derived(form ? grouped(form.fields, editing) : null);
+	/** The roles left out of the description that applies, each with what is wrong, said at the role: while it is being
+	 *  edited, those the answers so far still name. */
+	const faults = $derived(
+		editing && form && suggestion
+			? stillLost(form, describedForm(suggestion, record?.answers ?? {}), description.faults)
+			: description.faults,
+	);
+	const lost = $derived(
+		Object.fromEntries(Object.keys(faults).map((path) => [path, description.left_out[path] ?? ''])),
+	);
+	const left = $derived(Object.keys(faults).length);
+	const groups = $derived(form ? grouped(form.fields, { editing, lost }) : null);
 	const lacking = $derived(new Set(form?.missing.map(({ path }) => path)));
 	const suggested = $derived(form?.fields.filter((field) => field.pending).length ?? 0);
 	const overrides = $derived(description.overrides);
@@ -209,7 +223,7 @@
 		<p>Given by the deployment, which stands over any other.</p>
 	{:else if dead && record}
 		<p>
-			The one {record.set_by} set names a table that is no longer there, so it applies to nobody.
+			The one {record.set_by} set names a table that is not there, so it applies to nobody.
 		</p>
 	{:else if description.problem}
 		<p>It could not be used: {description.problem}.</p>
@@ -278,7 +292,7 @@
 				{@render standingText()}
 				{#if standing && !standing.may_set}
 					<p class="text-foreground">
-						You may not change it: <span data-testid="describe-refusal">{standing.refusal}</span>
+						<span data-testid="describe-refusal">{asSentence(standing.refusal ?? '')}</span>
 					</p>
 				{/if}
 				{#if standing && record && (standing.may_set || standing.may_clear)}
@@ -323,6 +337,7 @@
 							{editing}
 							open={editing && describing.role === field.path}
 							missing={editing && lacking.has(field.path)}
+							fault={faults[field.path] ?? null}
 							dropped={form.dropped[field.path] ?? []}
 							refusal={describing.refusal?.choice === field.path ? describing.refusal.detail : null}
 							onopen={(open) => openRole(open ? field.path : null)}
@@ -330,6 +345,9 @@
 							onanswer={(value) => given(field.path, value)}
 							onconfirm={() => confirm([field])}
 						/>
+					{/each}
+					{#each group.lost as why (why)}
+						<li class="text-muted-foreground px-3 py-1.5 text-xs">{why}</li>
 					{/each}
 				</ul>
 			{/each}
@@ -382,6 +400,11 @@
 						>
 					{/if}
 				</div>
+			{/if}
+			{#if left > 0}
+				<p class="text-muted-foreground" data-testid="still-left-out">
+					{left === 1 ? 'One part is' : `${left} parts are`} still left out.
+				</p>
 			{/if}
 			<div class="flex justify-end gap-2">
 				<Button variant="ghost" size="xs" onclick={cancel} disabled={describing.saving}

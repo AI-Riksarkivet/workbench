@@ -14,27 +14,24 @@ import lance
 from pydantic import BaseModel, ConfigDict
 
 from workbench.exceptions import NotFoundError
-from workbench.lancekit.keys import FRAME_INDEX_COLUMN, item_filter
+from workbench.lancekit.capability_tables import FRAME_INDEX
+from workbench.lancekit.keys import item_filter
 from workbench.lancekit.read_summary import scan
 from workbench.lancekit.registry import DatasetHandle, table_dataset
 
 
 def _frames_binding(handle: DatasetHandle) -> tuple[str, str, str | None] | None:
-    """(table, blob column, mime column) of the per-chunk frames, or None.
+    """(table, blob column, mime column) of the per-chunk frames, or None where the dataset has none.
 
-    The table and the blob column are `Declared.frames_at`. The mime column is
-    discovered: the ``*_mime`` string column beside the blob named after it, else
-    the first that is not the thumbnail's (None → the JPEG default applies).
+    The table and the blob column are `Declared.frames_at`. The mime column is discovered: the ``*_mime`` text column
+    beside the blob named after it, else the first that is not the thumbnail's (None: the JPEG default applies).
     """
     declared = handle.declared
-    if declared.frames_at is None:
+    if handle.capability("frames") is None or declared.frames_at is None:
         return None
     table, blob_column = declared.frames_at
-    info = handle.descriptor.tables.get(table)
-    if info is None or info.column(blob_column) is None:
-        return None
     of_thumbnail = declared.frames.thumbnail_mime if declared.frames is not None else None
-    mimes = [c.name for c in info.columns if c.name.endswith("_mime") and not c.is_blob and c.name != of_thumbnail]
+    mimes = [c.name for c in handle.descriptor.tables[table].columns if c.name.endswith("_mime") and c.text and c.name != of_thumbnail]
     mime_column = f"{blob_column}_mime" if f"{blob_column}_mime" in mimes else next(iter(mimes), None)
     return table, blob_column, mime_column
 
@@ -62,7 +59,7 @@ def frame_row(handle: DatasetHandle, key: Sequence[str], frame_idx: int, *, smal
     declared = handle.declared.frames
     thumbnail = declared.thumbnail if small and declared is not None else None
     if small and thumbnail is None:
-        raise NotFoundError("the dataset declares no frame thumbnails")
+        raise NotFoundError(handle.descriptor.why_without("frames.thumbnail") or "the dataset declares no frame thumbnails")
     binding = _frames_binding(handle)
     if binding is None:
         raise NotFoundError("frame not extracted yet")
@@ -77,10 +74,10 @@ def frame_row(handle: DatasetHandle, key: Sequence[str], frame_idx: int, *, smal
     # is there — verified via a filter without the frame_idx clause). Keying on
     # the identity fields in SQL and selecting frame_idx here sidesteps it; a
     # chunk has only a handful of frames, so the extra rows are negligible.
-    columns = list(dict.fromkeys(c for c in (FRAME_INDEX_COLUMN, mime_column, thumbnail, small_mime) if c is not None))
+    columns = list(dict.fromkeys(c for c in (FRAME_INDEX, mime_column, thumbnail, small_mime) if c is not None))
     keyed = scan(ds, columns=columns, filter=item_filter(handle.declared, ds.schema, key), with_row_id=True)
     row = next(
-        (i for i in range(keyed.num_rows) if keyed.column(FRAME_INDEX_COLUMN)[i].as_py() == int(frame_idx)),
+        (i for i in range(keyed.num_rows) if keyed.column(FRAME_INDEX)[i].as_py() == int(frame_idx)),
         None,
     )
     if row is None:

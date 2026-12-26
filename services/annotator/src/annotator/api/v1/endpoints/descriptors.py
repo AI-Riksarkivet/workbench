@@ -46,14 +46,14 @@ from workbench.governed.audit import AuditOutcome, audit
 from workbench.governed.fga import Authorizer
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.catalog import CALL_TIMEOUT_S
-from workbench.lancekit.declaring import AnswerRefused, declare
-from workbench.lancekit.descriptor import Declared, DeclaredBy, validate_descriptor
-from workbench.lancekit.graph_contract import answers_in, read_in
-from workbench.lancekit.registry import DatasetHandle, shown_to
+from workbench.lancekit.declaring import AnswerRefused, answers_in, declare, refuse_unfit
+from workbench.lancekit.descriptor import Declared, DeclaredBy
+from workbench.lancekit.graph_contract import read_in
+from workbench.lancekit.registry import DatasetHandle, unknown_to
 from workbench.lancekit.suggestion import Answers
 from workbench.media.deps import StateDep
 from workbench.media.state import AppState, dataset_handle
-from workbench.media.suggestions import descriptor_suggestion
+from workbench.media.suggestions import descriptor_suggestion, standing
 from workbench.sources import NamespaceSource, RaskSource, SourceIdentity, TablesSource, lists_alike, workbench_decides
 
 
@@ -69,7 +69,7 @@ MOST_ASKED: Final = 200
 
 #: What a caller who may write every table they see is told of a record that names one they could not open: the rule, and
 #: not that there is such a table.
-WHO_MAY_CHANGE: Final = "only someone who may read and write every table it names may change it"
+WHO_MAY_CHANGE: Final = "only someone who may read and write every table the description names may change it"
 
 DatasetPath = Annotated[str, Path(min_length=1, max_length=512)]
 
@@ -171,7 +171,7 @@ async def writable(
         refused = set(await run_in_threadpool(_lakehouse_refuses, source, caller, tables))
         return Writable(
             tables={table: table not in refused for table in tables},
-            refusal_for="you may read {tables} but not write it, and only someone who may write every table a descriptor names may set it",
+            refusal_for="only someone who may write every table the description names may change it, and you may not write {tables}",
         )
     if not workbench_decides(source) or authz is None:
         # No store to ask: a lakehouse's directory stand-in, read as nobody, and any source with authorization off. The
@@ -195,7 +195,7 @@ async def require_write(
 def _given_by(handle: DatasetHandle) -> str | None:
     """Why a person's descriptor would never be used here: git's file describes the dataset."""
     if handle.descriptor.declared_by is DeclaredBy.FILE:
-        return f"dataset {handle.id!r} is described by the deployment's descriptor file, which is used: a person's descriptor would never be"
+        return f"the deployment describes dataset {handle.id!r} in a file of its own, which stands over any description a person sets"
     return None
 
 
@@ -207,18 +207,28 @@ async def _readable(state: AppState, dataset: str, caller: LakehouseCaller) -> D
 
 
 def _not_yours(handle: DatasetHandle) -> NotFoundError:
-    return NotFoundError(f"no descriptor a person set applies to dataset {handle.id!r}")
+    return NotFoundError(f"no description a person set applies to dataset {handle.id!r}")
+
+
+def _base(handle: DatasetHandle, stands: Declared | None) -> Declared | None:
+    """What a save keeps of what no answer covers: the pipeline's stamp's, else what ``stands``, but for the parts read from a
+    table the caller did not open and that is not known to be gone, which they could not be let write."""
+    base = stands if handle.descriptor.whole_stamp is None else handle.descriptor.whole_stamp
+    if base is None:
+        return None
+    unopened = base.tables_named() - handle.descriptor.tables.keys()
+    return base.without(unopened - _gone(handle, unopened))
 
 
 class Hold(StrEnum):
     """How a dataset's record stands to one caller (:func:`_current`)."""
 
     NONE = "none"
-    #: It applies to this caller: their read opened every table it names, but for any only its graph is read from that no
-    #: longer exists, which leaves the graph not built.
+    #: It applies to this caller: their read opened every table it names, but for any it can do without that no longer
+    #: exists, whose roles are left out.
     LIVE = "live"
-    #: It applies to them but for its graph: a table only that is read from is one they did not open, and the workbench
-    #: cannot say it is gone.
+    #: It applies to them in part: a table it can do without is one they did not open, and the workbench cannot say it is
+    #: gone.
     PART = "part"
     #: A table it needs no longer exists, as the workbench itself can establish (:func:`_gone`), and this caller opened
     #: every other one: it applies to nobody.
@@ -246,11 +256,11 @@ async def _current(store: AnnotatorStore, handle: DatasetHandle) -> tuple[Person
         return None, Hold.NONE, set()
     declared = read_in(record.declared, handle.descriptor.tables)
     missing = declared.tables_named() - handle.descriptor.tables.keys()
-    of_the_graph = missing.isdisjoint(declared.tables_required())
+    can_do_without = missing.isdisjoint(declared.tables_required())
     if _gone(handle, missing) == missing:
-        hold = Hold.LIVE if of_the_graph else Hold.DEAD
+        hold = Hold.LIVE if can_do_without else Hold.DEAD
     else:
-        hold = Hold.PART if of_the_graph else Hold.HIDDEN
+        hold = Hold.PART if can_do_without else Hold.HIDDEN
     return record.model_copy(update={"declared": declared}), hold, missing
 
 
@@ -299,21 +309,14 @@ class DescriptorStanding(BaseModel):
     refusal: str | None = None
     #: Whether the caller may clear the record: its setter always, else who may write every table it names that exists.
     may_clear: bool = False
-    #: Each table the caller opened, and whether they may write it: a candidate naming one they may not is unavailable.
+    #: Each table the caller opened, or the description names and is gone, and whether they may write it: a candidate naming one they may not is unavailable.
     writable: dict[str, bool] = Field(default_factory=dict)
 
 
-async def _view(store: AnnotatorStore, record: PersonDescriptor, *, dead: bool = False) -> RecordView:
-    answers = answers_in(record.answers, record.declared) or {}
+async def _view(store: AnnotatorStore, record: PersonDescriptor, *, hidden: AbstractSet[str] = frozenset(), dead: bool = False) -> RecordView:
+    answers = answers_in(record.answers, record.declared, hidden)
     names = await store.names_of([record.set_by])
     return RecordView(set_by=names.get(record.set_by, record.set_by), set_at=record.set_at, revision=record.revision, answers=answers, dead=dead)
-
-
-def _as_shown(record: PersonDescriptor, handle: DatasetHandle) -> PersonDescriptor:
-    """``record`` as every service shows it to this caller (`workbench.lancekit.registry.shown_to`)."""
-    read = handle.descriptor
-    declared = shown_to(record.declared, handle.source, opened=read.tables, unreadable=read.unreadable, stamp=read.stamp)
-    return record.model_copy(update={"declared": declared})
 
 
 @router.get("/{dataset}")
@@ -322,24 +325,28 @@ async def descriptor_standing(
 ) -> DescriptorStanding:
     """The record a person set on ``dataset`` as the caller may see it, and whether they may save or clear one: 403 or 404
     as a read of the dataset answers it. To a caller a record does not apply to, and who did not set it, the answer is
-    the one a dataset with no record gives; one it applies to without its graph is shown it so, and may not change it."""
+    the one a dataset with no record gives; one it applies to in part is told of no table they do not know of
+    (`workbench.lancekit.registry.unknown_to`), and may not change it."""
     handle = await run_in_threadpool(dataset_handle, state, dataset, caller)
     if (given := _given_by(handle)) is not None:
         return DescriptorStanding(record=None, may_set=False, refusal=given)
     record, hold, unopened = await _current(store, handle)
     mine = record is not None and record.set_by == subject
     opened = sorted(handle.descriptor.tables)
-    may = await writable(authz, handle.source, {table: handle.table_id(table) for table in opened}, caller, subject)
+    stands = standing(handle)
+    # A part that stands on a table that is gone is kept by whoever may write the others.
+    gone = _gone(handle, set() if stands is None else stands.tables_named() - handle.descriptor.tables.keys())
+    may = await writable(authz, handle.source, {table: handle.table_id(table) for table in [*opened, *sorted(gone)]}, caller, subject)
     if record is None or (hold is Hold.HIDDEN and not mine):
         refusal = None if any(may.tables.values()) else may.refusal(opened)
         return DescriptorStanding(record=None, may_set=refusal is None, refusal=refusal, writable=may.tables)
     if mine and hold in (Hold.HIDDEN, Hold.PART):
-        hidden = "it names a table you cannot open now: you may clear it, and change it only once you can read every table it names"
-        return DescriptorStanding(record=await _view(store, record), may_set=False, refusal=hidden, may_clear=True, writable=may.tables)
+        why = "it names a table you cannot open now: you may clear it, and change it only once you can read every table it names"
+        return DescriptorStanding(record=await _view(store, record), may_set=False, refusal=why, may_clear=True, writable=may.tables)
     refusal = may.refusal(sorted(write_scope(handle, record, None, unopened)))
     if hold is Hold.PART:
-        view = await _view(store, _as_shown(record, handle))
-        return DescriptorStanding(record=view, may_set=False, refusal=refusal or WHO_MAY_CHANGE, writable=may.tables)
+        hidden = unknown_to(record.declared.tables_named(), handle.source, handle.descriptor.known_tables)
+        return DescriptorStanding(record=await _view(store, record, hidden=hidden), may_set=False, refusal=refusal or WHO_MAY_CHANGE, writable=may.tables)
     # That it is dead is told only to who may clear it; to anyone else nothing changes.
     view = await _view(store, record, dead=hold is Hold.DEAD and (mine or refusal is None))
     return DescriptorStanding(record=view, may_set=refusal is None, refusal=refusal, may_clear=mine or refusal is None, writable=may.tables)
@@ -367,24 +374,22 @@ async def set_descriptor(
     # Judged first exactly as if no record stood (422, then 403 on the new descriptor's own tables), so the answer to a
     # caller who may not save says nothing of a record they may not see; only then does the record in the way count.
     suggestion = await run_in_threadpool(descriptor_suggestion, handle)
-    declared = declare(suggestion, payload.answers, handle.descriptor.stamp)
-    if declared.graph is not None and (absent := declared.graph.absent(handle.descriptor.tables)):
-        raise AnswerRefused("graph", f"names {', '.join(absent)}, which the dataset does not hold")
+    stands = standing(handle)
+    declared = declare(suggestion, payload.answers, _base(handle, stands), stands)
     documents, doc_key = handle.descriptor.tables.get(declared.document.table) if declared.document is not None else None, declared.identity.doc_key
     if documents is not None and documents.column(doc_key) is None:
         why = f"{documents.name} has no {doc_key}"
         raise AnswerRefused("search.doc_key", f"name the column that says which document an item is of, or leave the documents out: {why}")
-    if problems := validate_descriptor(declared, handle.descriptor.tables):
-        # A graph is stated whole, by its tables and columns, so what the tables contradict of it is its own to answer for.
-        choice = "graph" if all(problem.startswith("graph: ") for problem in problems) else "descriptor"
-        raise AnswerRefused(choice, "the tables do not hold what it names: " + "; ".join(problem.removeprefix(f"{choice}: ") for problem in problems))
+    refuse_unfit(declared, handle.descriptor.tables, handle.descriptor.unreadable, stands)
     await require_write(authz, handle.source, write_scope(handle, None, declared), caller, subject)
     current, hold, unopened = await _current(store, handle)
     if hold in (Hold.HIDDEN, Hold.PART):
         raise _changed(handle)
     await require_write(authz, handle.source, write_scope(handle, current, declared, unopened), caller, subject)
     tables = sorted(declared.tables_named())
-    identities = await run_in_threadpool(handle.table_identities, tables)
+    # A table that is gone keeps the identity it had, so another made under its name is not taken for it.
+    gone = {name: None if current is None else current.tables.get(name) for name in tables if name not in handle.descriptor.tables}
+    identities = gone | await run_in_threadpool(handle.table_identities, [name for name in tables if name not in gone])
     record = PersonDescriptor.model_construct(
         dataset=handle.id,
         source=handle.source.name,
@@ -430,7 +435,7 @@ async def clear_descriptor(dataset: DatasetPath, caller: CallerDep, state: State
             raise ForbiddenError(WHO_MAY_CHANGE)
     revision = await store.clear_descriptor(handle.id, expected=record.revision)
     if revision is None:
-        raise ConflictError(f"the descriptor of dataset {handle.id!r} changed while you cleared it: read it again")
+        raise ConflictError(f"the description of dataset {handle.id!r} changed while you cleared it: read it again")
     state.registry.forget(handle.id)
     audit(AnnotatorAuditAction.DESCRIPTOR_CLEAR, AuditOutcome.SUCCESS, subject=subject, resource=f"dataset:{handle.id}")
     return Cleared(revision=revision)

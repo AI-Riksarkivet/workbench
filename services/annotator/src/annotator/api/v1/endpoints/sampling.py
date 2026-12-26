@@ -52,11 +52,10 @@ from annotator.sampling import (
     SampleKind,
     Sampling,
     Score,
-    no_embeddings,
     propose,
     score_answer,
 )
-from annotator.sampling_reads import DatasetAnswer, DatasetAsk, Item, confidences, diversity_binding, embeddings, held_units, read_dataset, units_of
+from annotator.sampling_reads import DatasetAnswer, DatasetAsk, Item, confidences, embeddings, held_units, lost_scores, not_compared, read_dataset, units_of
 from annotator.text import MAX_UNIT_KEY, Id, Name
 from workbench.exceptions import NotFoundError
 from workbench.governed.audit import AuditOutcome, audit
@@ -270,11 +269,13 @@ def _rank(state: AppState, caller: LakehouseCaller, project: AnnotationProject, 
     if scored is not None:
         ranking.doubts, ranking.scored_by = scored[0], project.sampling_model
     elif project.sampling in SCORED:
-        why = f"{ask.dataset} carries no score by {project.sampling_model}" if project.sampling_model else NO_SAMPLING_MODEL
+        lost = lost_scores(corpus, project.sampling_model)
+        carries = f"{ask.dataset}: {lost}" if lost else f"{ask.dataset} carries no score by {project.sampling_model}"
+        why = carries if project.sampling_model else NO_SAMPLING_MODEL
         notes.append(f"{why}: least sure orders these items once they are in the project, and they are proposed by how unlike the labelled items they are")
-    binding = diversity_binding(corpus)
+    binding = corpus.declared.embeddings
     if binding is None:
-        notes.append(no_embeddings(ask.dataset))
+        notes.append(not_compared(corpus))
         return ranking, notes
     ranking.vectors = embeddings(corpus, binding, units)
     ranking.labelled = list(embeddings(corpus, binding, held_units(corpus, labelled)).values())

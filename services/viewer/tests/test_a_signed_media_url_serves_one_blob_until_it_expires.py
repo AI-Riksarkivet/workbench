@@ -291,27 +291,31 @@ def test_twenty_pictures_in_a_plain_binary_column_are_all_served_when_asked_for_
 
 
 @pytest.mark.parametrize(
-    ("role", "binding"),
+    ("binding", "media", "thumbnail"),
     [
-        pytest.param("media", {"mime": "image/png"}, id="mime-names-a-type"),
-        pytest.param("thumbnail", {"thumbnail": "thumb"}, id="thumbnail-names-no-column"),
-        pytest.param("thumbnail", {"thumbnail": "media", "thumbnail_mime": "thumb_mime"}, id="thumbnail-mime-names-no-column"),
+        pytest.param({"mime": "image/png"}, "application/octet-stream", "the dataset declares no thumbnails", id="mime-names-a-type"),
+        pytest.param(
+            {"mime": "mime", "thumbnail": "thumb"},
+            "video/mp4",
+            "the thumbnail, the column thumb, is not in docs",
+            id="thumbnail-names-no-column",
+        ),
+        pytest.param({"mime": "mime", "thumbnail": "media", "thumbnail_mime": "thumb_mime"}, "video/mp4", "image/jpeg", id="thumbnail-mime-names-no-column"),
     ],
 )
-def test_a_document_binding_naming_no_column_is_refused_when_the_dataset_opens(
-    tmp_path: Path, secret_store: WorkbenchStore, role: str, binding: dict[str, str]
+def test_a_document_binding_naming_no_column_costs_what_it_names_alone(
+    tmp_path: Path, secret_store: WorkbenchStore, binding: dict[str, str], media: str, thumbnail: str
 ) -> None:
-    """Each of `document.mime`, `thumbnail` and `thumbnail_mime` names a column of the documents table; a descriptor whose
-    one names none is refused as the dataset opens, so the batch answers why for the item, not a 500 for the batch."""
+    """Each of `document.mime`, `thumbnail` and `thumbnail_mime` names a column of the documents table: where one names none,
+    the media is still linked, a type nobody states is the default one, and a thumbnail there is no column of says why."""
     descriptor = {**_DOCUMENTS, "document": {"table": "docs", "media_blob": "media", **binding}}
     write_table(tmp_path, ["wh", "corpus", "docs"], _docs(), descriptor=descriptor)
 
     with TestClient(_app(tmp_path, secret_store)) as client:
-        answer = _sign(client, [{"role": role, "doc_id": "d1"}])
+        links = _sign(client, [{"role": role, "doc_id": "d1"} for role in ("media", "thumbnail")])
+        served = [client.get(str(link["url"])).headers["content-type"] if link["url"] else link["detail"] for link in links]
 
-    [only] = answer
-    assert only["url"] is None
-    assert "is not a column of 'docs'" in str(only["detail"])
+    assert served == [media, thumbnail]
 
 
 def test_a_link_signed_with_the_previous_key_version_serves_until_that_version_is_retired(

@@ -10,6 +10,7 @@ is named so (with no location or exception text), the dataset is not cached, and
 
 from __future__ import annotations
 
+import json
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -19,7 +20,7 @@ import pyarrow as pa
 import pytest
 from lance_namespace import DeclareTableRequest, LanceNamespace
 
-from tests.media_catalog import RefusingCatalog, lakehouse_dir, namespace_client, write_table
+from tests.media_catalog import RefusingCatalog, lakehouse_dir, lakehouse_rest, namespace_client, write_table
 from workbench.governed.deps import ANONYMOUS_CALLER
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit import registry
@@ -70,7 +71,7 @@ def test_a_table_declared_and_never_written_is_named_with_why_and_its_dataset_sh
 
     assert (descriptor.declared, sorted(descriptor.tables)) == (None, ["documents"])
     assert descriptor.unreadable == {"chunks": registry.LISTED_NOT_WRITTEN, "later": registry.LISTED_NOT_WRITTEN}
-    assert descriptor.problem == "its descriptor does not fit its tables: search 'default': row_table 'chunks' does not exist"
+    assert descriptor.problem == f"the items are read from chunks, which cannot be read: {registry.LISTED_NOT_WRITTEN}"
 
 
 #: How soon a table written since is seen, as the registry promises it (`ABSENT_RECHECK_S`).
@@ -218,14 +219,33 @@ def test_a_table_the_catalog_lists_but_refuses_is_named_with_why_the_rest_opens_
     granted = datasets.get("lake~wh$ns", ANONYMOUS_CALLER).descriptor
 
     assert (sorted(refused.tables), refused.unreadable, refused.declared) == (["documents"], {"chunks": registry.LISTED_NOT_YOURS}, None)
-    assert refused.problem == f"its descriptor names chunks, which {registry.LISTED_NOT_YOURS}"
+    assert refused.problem == f"the items are read from chunks, which cannot be read: {registry.LISTED_NOT_YOURS}"
     # The one describe an open is made on, which asks for the vend and learns it is refused; the readable table is not asked.
     assert (still, asked_again) == (["documents"], ["chunks"])
     assert (sorted(granted.tables), granted.unreadable, granted.declared is not None) == (["chunks", "documents"], {}, True)
 
 
+def test_a_table_the_deployments_file_names_and_a_reader_is_not_shown_is_not_told_to_them(tmp_path: Path) -> None:
+    """A lakehouse read as the person lists them what they may describe and says no more of the rest. The file still
+    describes the dataset to them without what is read there, and nothing they are answered names the table."""
+    root, files = tmp_path / "lake", tmp_path / "descriptors"
+    write_table(root, ["wh", "ns", "chunks"], pa.table({"doc_id": ["a"], "name": ["A"]}))
+    files.mkdir()
+    named = {"display": {"title": ["name"]}, "capabilities": {"diarization": "unshown"}, "sampling": {"embeddings": {"table": "unshown", "column": "v"}}}
+    (files / "lake~wh$ns.json").write_text(json.dumps({**_DESCRIPTOR, **named}))
+    catalog = RefusingCatalog(root)
+    catalog.hidden = {"unshown"}
+    settings = MediaSettings.model_validate({**lakehouse_rest("https://lake.test"), "WORKBENCH_DESCRIPTOR_DIR": files})
+
+    read = _OnCatalog(settings, catalog, _Clock()).get("lake~wh$ns", LakehouseCaller(subject="dex~rex", token=lambda: "own")).descriptor
+
+    assert read.declared is not None
+    assert (read.declared_by, read.declared.display.title, read.declared.capabilities, read.left_out) == ("file", ["name"], {}, {})
+    assert "unshown" not in read.model_dump_json()
+
+
 def test_a_table_only_the_stamps_graph_is_read_from_costs_the_graph_alone_when_it_is_refused(tmp_path: Path) -> None:
-    """Search and the rest still read by the stamp: the graph is not available, and names the table the caller is refused."""
+    """Search and the rest still read by the stamp: the graph is left out, and why names the table the caller is refused."""
     ends = {"source": "Document", "target": "Document", "source_key": "doc_id", "target_key": "cited"}
     graph = {"nodes": [{"label": "Document", "table": "documents", "key": "doc_id"}], "relationships": [{"type": "CITES", "table": "cites", **ends}]}
     write_table(tmp_path, ["wh", "ns", "chunks"], pa.table({"doc_id": ["a"]}))
@@ -239,5 +259,8 @@ def test_a_table_only_the_stamps_graph_is_read_from_costs_the_graph_alone_when_i
 
     refused = datasets.get("lake~wh$ns", ANONYMOUS_CALLER).descriptor
 
-    assert (whole.graph_available(), refused.graph_available()) == (True, False)
-    assert (refused.declared, refused.problem, refused.unreadable) == (whole.declared, None, {"cites": registry.LISTED_NOT_YOURS})
+    assert whole.declared is not None
+    assert (whole.views(), whole.left_out) == (["graph"], {})
+    assert refused.declared == whole.declared.model_copy(update={"graph": None})
+    assert refused.left_out == {"graph": f"a part of the graph is read from cites, which cannot be read: {registry.LISTED_NOT_YOURS}"}
+    assert (refused.problem, refused.unreadable) == (None, {"cites": registry.LISTED_NOT_YOURS})

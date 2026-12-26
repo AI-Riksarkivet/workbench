@@ -27,7 +27,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from workbench.exceptions import DomainError, UnprocessableError
 from workbench.lancekit.catalog import answer_of, begun, bounded
 from workbench.lancekit.introspect import VERSION_WRITTEN, TableAt
-from workbench.lancekit.unreadable import naming_unreadable
+from workbench.lancekit.unreadable import naming_unreadable, unreadable
 from workbench.source_names import check_segments
 
 
@@ -93,20 +93,29 @@ class ReadAt(BaseModel):
 
 #: Why a version is gone where the table at its name is another one now.
 MADE_AGAIN: Final = "the table was made again"
+#: Why an older version is gone where its manifest is there and Lance cannot read it.
+UNREADABLE: Final = "the file that describes it is damaged, or was written by a newer version of Lance"
 
 
 class VersionGoneError(DomainError):
     """The versions a read names are not the dataset's any more: a version cleanup removed (`lance_docs/lance/guide/
     read_and_write.md` § Cleanup old versions: "time travel queries to those versions are no longer possible"), a table
     dropped or made again under its name, one the dataset's description names now that the versions predate (``version``
-    None), or a tag the table no longer has (``tag``). Gone for good, so 410: the page reads the dataset again at its
-    latest versions."""
+    None), one whose file is damaged, or a tag that names no version of the table's own (``tag``): one it no longer has, or
+    one of a ``branch`` of it. None can be read by asking again, so 410: the page reads the dataset again at its latest
+    versions."""
 
     status_code = HTTPStatus.GONE
     title = "Gone"
     problem_type = "about:blank#version-gone"
 
-    def __init__(self, table: str, version: int | None, why: str = "cleanup removed it", *, tag: str | None = None) -> None:
+    def __init__(self, table: str, version: int | None, why: str = "cleanup removed it", *, tag: str | None = None, branch: str | None = None) -> None:
+        if tag is not None and branch is not None:
+            super().__init__(
+                f"the tag {tag!r} of table {table!r} names a version of the branch {branch!r}, which is not shown here",
+                extensions={"table": table, "tag": tag, "branch": branch},
+            )
+            return
         if tag is not None:
             super().__init__(
                 f"table {table!r} has no tag {tag!r} any more. Refresh reads the dataset at its latest versions",
@@ -118,6 +127,12 @@ class VersionGoneError(DomainError):
                 f"the versions this read names predate table {table!r}, which the dataset's description names now. "
                 "Refresh reads the dataset at its latest versions",
                 extensions={"table": table},
+            )
+            return
+        if why == UNREADABLE:
+            super().__init__(
+                f"version {version} of table {table!r} cannot be read: {why}. Refresh reads the dataset at its latest versions",
+                extensions={"table": table, "version": version, "unreadable": True},
             )
             return
         super().__init__(
@@ -147,7 +162,7 @@ def checked_out(ds: lance.LanceDataset, table: str, at: TableAt, asked: Future[l
         try:
             opened = answer_of(asked)
         except (OSError, ValueError) as exc:
-            if (why := version_failure(ds, table, at.version)) is not None:
+            if (why := version_failure(ds, table, at.version, exc)) is not None:
                 raise why from exc
             raise
     require_version(opened, table, at)
@@ -164,8 +179,8 @@ def require_version(ds: lance.LanceDataset, table: str, at: TableAt) -> None:
         raise VersionGoneError(table, at.version, MADE_AGAIN)
 
 
-def version_failure(ds: lance.LanceDataset, table: str, version: int) -> VersionGoneError | None:
-    """Why an open of ``table`` at ``version`` failed, where the version is why, judged from the latest version the table
+def version_failure(ds: lance.LanceDataset, table: str, version: int, failed: Exception) -> VersionGoneError | None:
+    """Why an open of ``table`` at ``version`` failed as ``failed``, where the version is why, judged from the latest version the table
     holds now, asked of ``ds`` (an open of it at any version) once an open failed.
 
     Only the latest version's number is asked (``latest_version``): under managed versioning the catalog's
@@ -178,9 +193,10 @@ def version_failure(ds: lance.LanceDataset, table: str, version: int) -> Version
 
     Returns:
         A :class:`VersionGoneError`: where ``version`` is past the latest the table holds, the table was made again (a
-        version named with its commit time was read once); where it is below the latest, read as cleanup's removal
-        (telling a store's passing failure apart would take every version's listing, and the 410 costs only a Refresh,
-        which reads the latest); else ``None`` (the latest itself failed to open, or could not be asked), and the open's own failure stands.
+        version named with its commit time was read once); where it is below the latest, Lance cannot read its
+        manifest where ``failed`` says so, and else cleanup removed it (telling a store's passing failure apart would
+        take every version's listing, and the 410 costs only a Refresh, which reads the latest); else ``None`` (the
+        latest itself failed to open, or could not be asked), and the open's own failure stands.
     """
     try:
         latest = int(bounded(lambda: ds.latest_version))
@@ -190,7 +206,7 @@ def version_failure(ds: lance.LanceDataset, table: str, version: int) -> Version
         return VersionGoneError(table, version, MADE_AGAIN)
     if version == latest:
         return None
-    return VersionGoneError(table, version)
+    return VersionGoneError(table, version, UNREADABLE) if unreadable(failed) is not None else VersionGoneError(table, version)
 
 
 __all__ = ["MOST_TABLES", "AtParam", "ReadAt", "VersionAt", "VersionGoneError", "checkout", "require_version", "version_failure"]

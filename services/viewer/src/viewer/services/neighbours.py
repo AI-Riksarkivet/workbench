@@ -29,11 +29,11 @@ import pyarrow as pa
 import pyarrow.compute as pc
 from pydantic import BaseModel
 
-from viewer.services.plain_rows import ROW_ID, SCAN_OPTIONS, VECTOR_INDEX, in_scan_slot, require_read_within
+from viewer.services.plain_rows import ROW_ID, SCAN_OPTIONS, in_scan_slot, require_read_within
 from workbench.arrow_answers import compute, key_of
 from workbench.build_slots import BuildSlots
 from workbench.lancekit.descriptor import Declared, EmbeddingBinding
-from workbench.lancekit.introspect import TableInfo
+from workbench.lancekit.introspect import VECTOR_INDEX, TableInfo
 from workbench.lancekit.keys import item_filter
 from workbench.lancekit.nearest import compared_by, vector_search
 from workbench.lancekit.read_summary import scan

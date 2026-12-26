@@ -326,9 +326,14 @@ function mapGroups(node: NodeConfig, fn: (group: TabGroupConfig) => TabGroupConf
 
 /**
  * Open a closed panel as the active tab of the group that holds `beside` (the group whose control
- * was used), or of the first group; an empty dock gets a group of its own.
+ * was used), or of the first group, last or where `placed` says; an empty dock gets a group of its own.
  */
-export function openPanel(config: LayoutConfig, id: Id, beside?: Id): LayoutConfig {
+export function openPanel(
+	config: LayoutConfig,
+	id: Id,
+	beside?: Id,
+	placed: (tabs: readonly Id[]) => number = (tabs) => tabs.length,
+): LayoutConfig {
 	if (openPanels(config).has(id)) return config;
 	const { root } = config;
 	if (root === undefined) return { ...config, root: { tabs: [id], activeTabIndex: 0 } };
@@ -337,7 +342,10 @@ export function openPanel(config: LayoutConfig, id: Id, beside?: Id): LayoutConf
 		...config,
 		root: mapGroups(root, (group) =>
 			group === target
-				? { tabs: [...group.tabs, id] as TabGroupConfig['tabs'], activeTabIndex: group.tabs.length }
+				? {
+						tabs: group.tabs.toSpliced(placed(group.tabs), 0, id) as TabGroupConfig['tabs'],
+						activeTabIndex: placed(group.tabs),
+					}
 				: group,
 		),
 	};
@@ -851,6 +859,17 @@ function besideMain(node: NodeConfig, group: TabGroupConfig, share: number): Nod
 	};
 }
 
+/** Where a view asked for from nowhere (a link) stands among the tabs of its group: before the first that comes after it in
+ *  the order views open in, so one that could not be fed for a while is where it was once it is. */
+const inOrder =
+	(id: PanelId) =>
+	(tabs: readonly Id[]): number => {
+		const at = tabs.findIndex(
+			(tab) => VIEW_PANELS.findIndex((v) => v === tab) > VIEW_PANELS.indexOf(id),
+		);
+		return at === -1 ? tabs.length : at;
+	};
+
 /** The closed view `id` opened in `config` (every panel docked): in the group holding `beside`, or, asked for from
  *  nowhere, with the views open already. The first view opens in a column beside the main panel, from its own group's
  *  control too, never over what it is a view of. */
@@ -866,7 +885,7 @@ function openView(
 	const views = groups.find((g) => VIEW_PANELS.some((view) => g.tabs.includes(view)));
 	const from = beside === undefined ? views : groupOf(root, beside);
 	if (from !== undefined && (views !== undefined || !holdsMain(from)))
-		return openPanel(config, id, from.tabs[0]);
+		return openPanel(config, id, from.tabs[0], beside === undefined ? inOrder(id) : undefined);
 	return groups.some(holdsMain)
 		? { ...config, root: besideMain(root, tabGroup([id]), share) }
 		: openPanel(config, id, beside);

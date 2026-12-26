@@ -6,13 +6,15 @@ Each shape is a column's name and the kind of column the door reads it as (`work
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from typing import Final
 
-from workbench.exceptions import ValidationError
 from workbench.lancekit import column_kinds as kinds
 from workbench.lancekit.column_kinds import Kind
 
+
+#: The ``frames`` and ``captions`` capabilities name a column of a table of frames (``<table>.<column>``): a row per frame,
+#: found by its item's key and its number here, 0 the one that stands for the item.
+FRAME_INDEX: Final = "frame_idx"
 
 #: The ``diarization`` capability names a table of speaker turns, a row per turn of one document.
 TURN_DOC: Final = "doc_id"
@@ -39,19 +41,6 @@ TOPIC_COLUMNS: Final[dict[str, Kind]] = {TOPIC_LAYERS: kinds.WHOLE, TOPIC_CHUNKS
 #: (``topic_l0`` … ``topic_lN``, broadest first).
 TOPIC_FILTER: Final = "topic"
 TOPIC_LAYER_PREFIX: Final = "topic_l"
-
-
-def require_columns(table: str, version: int, holds: Iterable[str], needs: Iterable[str]) -> None:
-    """Refuse a capability's read of ``table`` at ``version`` where the columns it ``holds`` lack one the read ``needs``:
-    a version from before the column was added, since a description is of the tables as they are now.
-
-    Raises:
-        ValidationError: Naming the table, the version and each column it lacks.
-    """
-    held = set(holds)
-    if lacks := [name for name in needs if name not in held]:
-        named = " and ".join(repr(name) for name in lacks)
-        raise ValidationError(f"version {version} of {table}, which this reads, has no column {named}, which the dataset's description names")
 
 
 def topic_layer_columns(names: list[str] | tuple[str, ...]) -> list[str]:

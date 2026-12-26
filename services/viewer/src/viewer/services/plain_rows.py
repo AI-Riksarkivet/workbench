@@ -45,7 +45,7 @@ from workbench.lancekit.blobs import is_blob_field
 from workbench.lancekit.catalog import CallTimeoutError, bounded
 from workbench.lancekit.cells import ROW_ID, Cut, bytes_on_disk, decoded_widths, put_together, read_rows, read_slice, shortened, size_in_words
 from workbench.lancekit.confined import OutsideDeclaredMedia
-from workbench.lancekit.introspect import TableAt, TableInfo, committed_at, is_text_type
+from workbench.lancekit.introspect import DISTANCE_COLUMN, SCORE_COLUMN, VECTOR_INDEX, TableAt, TableInfo, committed_at, is_text_type
 from workbench.lancekit.nearest import NothingToCompare, compared_by
 from workbench.lancekit.predicate import and_
 from workbench.lancekit.read_at import VersionAt, checkout
@@ -153,15 +153,8 @@ BLOB_DESCRIPTOR_BYTES: Final = 64
 WIDTHS_KEPT: Final = 1024
 _widths: OrderedDict[tuple[str, TableAt, str], int] = OrderedDict()
 _widths_lock = threading.Lock()
-#: The index kinds `workbench.lancekit.introspect` names (the type URL's tail, measured on pylance 13.0.0:
-#: ``InvertedIndexDetails`` for a full-text index, ``VectorIndexDetails`` for every vector index).
+#: The kind `workbench.lancekit.introspect` names a full-text index by.
 FULL_TEXT_INDEX: Final = "Inverted"
-VECTOR_INDEX: Final = "Vector"
-#: What Lance names the number it ranks a row by, for words and for nearest vectors. A table with a column of its own under
-#: the name cannot be ranked so: Lance refuses the read whatever it asks for, or answers its number in the column's place
-#: (measured on pylance 15.0.0).
-SCORE: Final = "_score"
-DISTANCE: Final = "_distance"
 
 
 class ColumnView(BaseModel):
@@ -201,7 +194,7 @@ class RowsPage(BaseModel):
     #: How many rows the page is cut from: the table's, those its filters admit, or a search's hits, at most
     #: :data:`MAX_HITS`.
     total: int
-    #: The answer's column that holds what each row was ranked by, for a search or a ranking: :data:`SCORE` or :data:`DISTANCE`.
+    #: The answer's column that holds what each row was ranked by, for a search or a ranking: ``_score`` or ``_distance``.
     ranked_by: str | None = None
     #: Whether ``total`` is all of them. False where a filter's scan stopped at the page (:data:`FILTER_COUNT_BYTES`) and
     #: more rows follow: ``total`` is then the page's end and one more, the least there are.
@@ -285,8 +278,8 @@ def columns_of(schema: pa.Schema, info: TableInfo) -> list[ColumnView]:
                 arrow_type=str(field.type),
                 kind=kind,
                 sortable=kind in _SORTABLE and not is_bfloat16(field) and _readable(field.name),
-                text_search=FULL_TEXT_INDEX in kinds and _of_words(field.type) and SCORE not in schema.names,
-                similar=kind is ColumnKind.VECTOR and VECTOR_INDEX in kinds and DISTANCE not in schema.names,
+                text_search=FULL_TEXT_INDEX in kinds and _of_words(field.type) and SCORE_COLUMN not in schema.names,
+                similar=kind is ColumnKind.VECTOR and VECTOR_INDEX in kinds and DISTANCE_COLUMN not in schema.names,
                 dim=vector_dim(field),
                 operators=operators_of(field) if _readable(field.name) else [],
             )
@@ -469,7 +462,7 @@ def read_page(
         searchable = [c for c in columns if c.text_search]
         target = _named(columns, query.column, "search") if query.column else (searchable[0] if searchable else None)
         if target is None or not target.text_search:
-            raise _unranked(ds.schema, SCORE, "text search needs a full-text index, and this table has none on that column")
+            raise _unranked(ds.schema, SCORE_COLUMN, "text search needs a full-text index, and this table has none on that column")
         if is_phrase(query.q) and all(i.positions is False for i in info.indexes if i.index_type == FULL_TEXT_INDEX and target.name in i.columns):
             raise ValidationError(f"the text index on {target.name!r} keeps no word positions, so it cannot find a phrase: search without the quotation marks")
         ranked = _hits(
@@ -479,15 +472,15 @@ def read_page(
             where,
             sort_slots,
             stop,
-            columns=[SCORE],
+            columns=[SCORE_COLUMN],
             full_text_query={"query": query.q, "columns": [target.name]},
             limit=MAX_HITS,
         )
-        return _ranked(cells, page, ranked, SCORE, query)
+        return _ranked(cells, page, ranked, SCORE_COLUMN, query)
     if query.near is not None:
         vector = _named(columns, query.vector or "", "rank similar rows by") if query.vector else next((c for c in columns if c.similar), None)
         if vector is None or not vector.similar:
-            raise _unranked(ds.schema, DISTANCE, "similar rows need a vector index, and this table has none on that column")
+            raise _unranked(ds.schema, DISTANCE_COLUMN, "similar rows need a vector index, and this table has none on that column")
         seed = scan(ds, columns=[vector.name], filter=f"{ROW_ID} = {int(query.near)}", with_row_id=True, limit=1)
         if seed.num_rows == 0:
             raise NotFoundError(f"the table holds no row {query.near}")
@@ -504,7 +497,7 @@ def read_page(
             where,
             sort_slots,
             stop,
-            columns=[DISTANCE],
+            columns=[DISTANCE_COLUMN],
             nearest={
                 "column": vector.name,
                 "q": held.values,
@@ -512,7 +505,7 @@ def read_page(
             },
         )
         ranked = ranked.filter(compute("not_equal", ranked.column(ROW_ID), pa.scalar(query.near, pa.uint64())))
-        return _ranked(cells, page, ranked, DISTANCE, query)
+        return _ranked(cells, page, ranked, DISTANCE_COLUMN, query)
     sort = None if query.sort is None else _named(columns, query.sort, "sort by")
     if sort is not None and not sort.sortable:
         raise ValidationError(f"column {sort.name!r} holds {sort.kind} values, which Lance does not order")

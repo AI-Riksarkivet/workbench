@@ -24,7 +24,7 @@ from tests.media_catalog import lake, lakehouse_dir, write_table
 from viewer.core.config import ViewerSettings, get_viewer_settings
 from viewer.main import create_viewer_app
 from workbench.lancekit.declaring import declare, differing
-from workbench.lancekit.descriptor import Declared, validate_descriptor
+from workbench.lancekit.descriptor import Declared, fit_descriptor
 from workbench.lancekit.graph_contract import read_in
 from workbench.lancekit.introspect import TableInfo
 from workbench.lancekit.suggestion import Answers, AnswerValue, ChoiceState, DescriptorSuggestion
@@ -170,7 +170,8 @@ def test_a_person_answering_what_is_asked_as_the_stamp_does_describes_a_demo_dat
     answers, unoffered = _asked_answers(suggestion, _stamp_answers(stamp, tables))
     described = declare(suggestion, answers)
 
-    assert validate_descriptor(described, tables) == []
+    fitted = fit_descriptor(described, tables)
+    assert (fitted.declared, fitted.unusable, fitted.left_out) == (described, {}, {})
     differences = _differences(stamp.model_dump(mode="json"), described.model_dump(mode="json"))
     assert (unoffered, {path: differences[path] for path in differences if path not in NOT_OFFERED.get(name, {})}) == ([], {})
     assert sorted(differences) == sorted(NOT_OFFERED.get(name, {}))

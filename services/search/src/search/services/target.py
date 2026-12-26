@@ -10,7 +10,7 @@ from search.services.spec import SearchMode
 from workbench.exceptions import NotFoundError, ValidationError
 from workbench.lancekit import column_kinds as kinds
 from workbench.lancekit.capability_tables import topic_layer_columns
-from workbench.lancekit.descriptor import Declared, FtsBinding, VectorBinding
+from workbench.lancekit.descriptor import DatasetDescriptor, Declared, FtsBinding, Search, VectorBinding
 from workbench.lancekit.document_fields import document_only_fields
 from workbench.lancekit.introspect import TableInfo
 from workbench.lancekit.registry import DatasetHandle
@@ -44,6 +44,36 @@ def hit_columns(declared: Declared, row_info: TableInfo) -> list[str]:
     return out
 
 
+def why_lost(descriptor: DatasetDescriptor, search: Search, role: str) -> str | None:
+    """Why ``role`` of ``search`` was left out of the description that applies, or ``None`` where it was not: the first
+    search's is said under its own name, and any other's under one (`workbench.lancekit.descriptor.Fitted.left_out`)."""
+    first = descriptor.declared.search if descriptor.declared is not None else None
+    return descriptor.left_out.get(role if first is not None and first.name == search.name else "search.other")
+
+
+def _lost_modes(descriptor: DatasetDescriptor, search: Search) -> dict[str, str]:
+    """Why ``search`` cannot rank by each mode it was described with and its tables cannot rank by."""
+    described = descriptor.whole.search_named(search.name) if descriptor.whole is not None else None
+    if described is None:
+        return {}
+    words = why_lost(descriptor, search, "search.fts") if described.fts is not None and search.fts is None else None
+    lost: dict[str, str | None] = {SearchMode.FTS.value: words, SearchMode.HYBRID.value: words}
+    texts: list[str] = []
+    for mode, binding in described.vectors.items():
+        kept, why = search.vectors.get(mode), descriptor.left_out.get(f"vectors.{binding.table}.{binding.column}")
+        if kept is None:
+            lost[mode] = why
+        if binding.caption_source is not None and (kept is None or kept.caption_source is None):
+            lost[f"{mode}_fts"] = why
+        if binding.query_encoder == "text" and binding.table == search.row_table:
+            texts.append(mode)
+    if words is None and texts and not any(mode in search.vectors for mode in texts):
+        lost[SearchMode.HYBRID.value] = lost[texts[0]]
+    if search.fts is None and not search.vectors:
+        lost[SearchMode.ALL.value] = "; ".join(dict.fromkeys(why for why in lost.values() if why is not None)) or None
+    return {mode: why for mode, why in lost.items() if why is not None}
+
+
 class SearchTarget(BaseModel):
     """The opened tables of one search, with the names and bindings its legs read them by."""
 
@@ -63,6 +93,8 @@ class SearchTarget(BaseModel):
     #: Whether a phrase can be found: not by a text index that keeps no word positions.
     finds_phrases: bool
     vectors: dict[str, VectorBinding]
+    #: Why the search cannot rank by each mode it was described with and its tables cannot rank by.
+    lost_modes: dict[str, str] = {}
     #: The row table's word timings, answered as ``alignments`` where a hit carries them.
     alignments_column: str | None
     #: The frame caption attached to every hit.
@@ -97,13 +129,17 @@ def resolve_target(handle: DatasetHandle, table: str | None = None) -> SearchTar
     reason, whichever way the search ranks: hits found or answered without it would look complete.
 
     Raises:
-        ValidationError: The dataset declares no search, or none of that name, or its row table is not in the catalog.
+        ValidationError: The dataset declares no search, or none of that name, or its tables do not hold the one named, or
+            its row table is not in the catalog.
         VersionGoneError: The read names a version that a table does not hold any more.
     """
     declared = handle.declared
     search = declared.search_named(table)
     if search is None:
         if table is not None:
+            whole = handle.descriptor.whole
+            if whole is not None and whole.search_named(table) is not None and (why := handle.descriptor.left_out.get("search.other")):
+                raise ValidationError(f"the search called {table} cannot be used: {why}")
             known = ", ".join(s.name for s in declared.searches) or "none"
             raise ValidationError(f"dataset declares no searchable table {table!r} — declared: {known}")
         raise ValidationError("dataset has no search bindings")
@@ -140,6 +176,7 @@ def resolve_target(handle: DatasetHandle, table: str | None = None) -> SearchTar
         fts=search.fts,
         finds_phrases=search.fts is None or not any(index.positions is False and index.columns == [search.fts.column] for index in row_info.indexes),
         vectors=dict(search.vectors),
+        lost_modes=_lost_modes(handle.descriptor, search),
         alignments_column=alignments_column,
         caption_column=scene.caption_source if scene else None,
         body_column=declared.display.body,

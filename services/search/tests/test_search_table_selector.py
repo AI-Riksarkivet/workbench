@@ -163,16 +163,22 @@ def test_every_table_a_search_reads_is_on_its_sources_one_session(tmp_path: Path
     assert {name: ceiling(dataset) for name, dataset in read.items()} == dict.fromkeys(read, ceiling(SimpleNamespace(session=lambda: handle.session)))
 
 
-def test_an_UNKNOWN_table_is_refused_and_names_what_IS_declared(tmp_path: Path) -> None:
-    handle = _handle(tmp_path, PAGES_AND_LINES)
-
+@pytest.mark.parametrize(
+    ("searches", "why"),
+    [
+        pytest.param(PAGES_AND_LINES, "dataset declares no searchable table 'ghost' — declared: pages, lines", id="declared by none"),
+        pytest.param(
+            [*PAGES_AND_LINES, {"name": "ghost", "row_table": "sheets"}],
+            'the search called ghost cannot be used: in the search "ghost", the rows are read from sheets, which is not in this dataset',
+            id="declared of a table that is gone",
+        ),
+    ],
+)
+def test_a_search_the_dataset_does_not_have_is_refused_with_why(searches: list[dict[str, Any]], why: str, tmp_path: Path) -> None:
     with pytest.raises(ValidationError) as caught:
-        resolve_target(handle, "ghost")
+        resolve_target(_handle(tmp_path, searches), "ghost")
 
-    message = str(caught.value)
-    assert "ghost" in message
-    assert "pages" in message
-    assert "lines" in message
+    assert str(caught.value) == why
 
 
 def test_a_corpus_with_NO_search_block_still_says_so(tmp_path: Path) -> None:

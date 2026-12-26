@@ -4338,20 +4338,27 @@ async function wordAt(
 	};
 }
 
-test('a text item whose dataset’s description names no text to label says where it is named', async ({
+test('a text item whose dataset’s description names no text to label says where it is named, and one whose text is not in its tables says that', async ({
 	page,
 	context,
 }) => {
 	await as(context, 'Annotator');
+	let left_out = {};
 	await page.route(/\/api\/viewer\/api\/datasets\/[^/]+\/descriptor(\?|$)/, async (route) => {
 		const answer = await route.fetch();
 		const body = (await answer.json()) as { declared: { display: { body: string | null } } };
 		body.declared.display.body = null;
-		await route.fulfill({ response: answer, json: body });
+		await route.fulfill({ response: answer, json: { ...body, left_out } });
 	});
 	await page.goto('/projects/notes/tasks/notes-t1');
 	await expect(page.getByTestId('text-canvas')).toContainText(
 		'Name it under Body text, in the dataset’s Schema panel.',
+	);
+
+	left_out = { 'search.body': 'the body text, the column text, is not in notes' };
+	await page.reload();
+	await expect(page.getByTestId('text-canvas')).toContainText(
+		'These items have no text to label: the body text, the column text, is not in notes.',
 	);
 });
 

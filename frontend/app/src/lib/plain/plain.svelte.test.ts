@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import type { DatasetFacts } from '#lib/api/datasets.api.ts';
 import { plain } from './plain.svelte.ts';
 
 // The rows of a set-up graph's selection, as the Rows panel names them.
@@ -28,5 +29,38 @@ describe('the rows of several nodes of a set-up graph', () => {
 			name: 'the first 100 of the 131 nodes of Uppsala and its neighbours',
 		});
 		expect(plain.node).toHaveProperty('with.length', 99);
+	});
+});
+
+describe('a Refresh of a table written again', () => {
+	const facts = (version: number, stable_row_ids: boolean, at = version): DatasetFacts =>
+		({
+			id: 'scans~',
+			stamped: false,
+			tables: {
+				scans: { version, committed_at: `2026-12-01T00:0${at}:00Z`, stable_row_ids },
+			},
+		}) as unknown as DatasetFacts;
+	/** What stands after `then` is read in place of version 1, with row 7 open and its similar rows listed. */
+	const refreshed = (first: DatasetFacts, then: DatasetFacts) => {
+		plain.open(first);
+		plain.opened = { table: 'scans', rowid: 7, qualified: 'scans', ...first.tables['scans']! };
+		plain.similarTo(7);
+		const lost = plain.open(then, 'scans', { keep: true });
+		return { said: lost !== null, open: plain.opened?.version ?? null, near: plain.rows.near };
+	};
+
+	it('keeps the row open where a row keeps its id', () => {
+		expect(refreshed(facts(1, true), facts(2, true))).toEqual({ said: false, open: 2, near: 7 });
+	});
+
+	it('lets the row go, and says so, where a write changes its id or the table was made again', () => {
+		const gone = { said: true, open: null, near: null };
+		expect(refreshed(facts(1, false), facts(2, false))).toEqual(gone);
+		expect(refreshed(facts(3, true), facts(1, true, 5))).toEqual(gone);
+	});
+
+	it('keeps the row open where the table is the one read', () => {
+		expect(refreshed(facts(1, false), facts(1, false))).toEqual({ said: false, open: 1, near: 7 });
 	});
 });

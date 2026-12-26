@@ -42,3 +42,8 @@ The Schema panel shows each role on its table and column, which is where a wrong
   since is not said to be a new stamp.
 - An override starts from the stamp's own answers, and what the form has no role for (a semantic search, an atlas's
   colours, a second search) is carried over from the stamp, so correcting one role loses none of the rest.
+- A person who describes the dataset again starts from the description in place, theirs or the stamp, each role as it is
+  named there though the tables lost it. What they leave untouched stays in the record as it was named, so a lost part
+  comes back by itself when the tables hold it again; only the answers they gave are judged. A role they never touched
+  therefore does not follow a newer stamp, whose own values come with clearing the description; what the form has no role
+  for still comes from the newest stamp.

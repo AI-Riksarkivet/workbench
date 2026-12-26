@@ -64,6 +64,8 @@ export const REASONS = [
 	'cluster-name',
 	'number-columns',
 	'whole-number-columns',
+	'own-score-column',
+	'own-distance-column',
 ] as const;
 export type Reason = (typeof REASONS)[number];
 

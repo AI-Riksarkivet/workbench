@@ -77,9 +77,9 @@ def neighbours(state: AppState, caller: LakehouseCaller, dataset: str | None, ke
         UnitKeyError: A key the dataset's identity cannot name.
     """
     corpus = resolve(state, dataset, caller)
-    binding = similarity_binding(corpus.declared, corpus.handle.descriptor.tables)
+    binding = similarity_binding(corpus.declared)
     if binding is None:
-        raise NothingToCompare(no_vectors(corpus.id))
+        raise NothingToCompare(no_vectors(corpus.handle.descriptor))
     (unit,) = units_of(corpus, [key])
     vectors = f"{binding.table}.{binding.column}"
     cells, _version = cells_of(corpus, binding.table, binding.column, [unit])

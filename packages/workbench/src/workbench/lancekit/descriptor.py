@@ -7,11 +7,9 @@ read from a config file in ``config/descriptors/<dataset>.json`` (override,
 for datasets we can't rewrite) or from the ``lance_media.descriptor`` schema-
 metadata key stamped at table-create time.
 
-:func:`validate_descriptor` enforces the load-bearing invariants against the
-live schema at load time (and in tests): identity fields must exist, the media
-blob column must really be blob-v2, every vector binding must name an actual
-FixedSizeList column with the declared dimension, and every other role must name
-a column of a type its views can read (:func:`_role_problems`).
+:func:`fit_descriptor` holds it against the tables as they are read: a role whose
+column is gone, or of a kind its views cannot read, is left out by itself and said,
+and only what every role rests on leaves the whole description unused.
 """
 
 from __future__ import annotations
@@ -19,8 +17,10 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 from collections import Counter
-from collections.abc import Collection, Container, Iterable
+from collections.abc import Collection, Hashable, Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Any, Final, Literal, Self
@@ -30,7 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validat
 from workbench.lancekit import capability_tables
 from workbench.lancekit import column_kinds as kinds
 from workbench.lancekit.column_kinds import Kind
-from workbench.lancekit.introspect import ColumnInfo, TableInfo
+from workbench.lancekit.introspect import DISTANCE_COLUMN, SCORE_COLUMN, ColumnInfo, TableInfo
 
 
 logger = logging.getLogger(__name__)
@@ -251,6 +251,9 @@ class AtlasSpace(BaseModel):
     channels: list[AtlasChannel] = Field(default_factory=list)
 
 
+#: The x of an atlas told by its three names, ``<stem>_x``, ``<stem>_y`` and ``<stem>_cluster``.
+ATLAS_X: Final = re.compile(r"^(?P<stem>.+)_x$")
+
 #: What a node type or a relationship type is called: a word, so it is written in Cypher as it stands and a node's id
 #: (``<label>:<key>``) splits at its first colon. Letters of any alphabet, digits and underscores, no digit first.
 GRAPH_NAME: Final = r"^[^\W\d]\w{0,63}$"
@@ -314,8 +317,8 @@ class GraphBinding(BaseModel):
     """A dataset's graph: its node types and the relationships between them, in the shape lance-csr's ``GraphConfig``
     takes (a node table is a label and a key; a relationship table a type, two node tables and two columns).
 
-    A graph one of whose tables the dataset does not hold is not built, and says which (:meth:`absent`); one whose tables
-    lack a column it names, or whose relationships could never meet a node, is refused by :func:`validate_descriptor`."""
+    One of whose tables the dataset does not hold, whose tables lack a column it names, or whose relationships could never
+    meet a node, is left out whole and says so (:func:`fit_descriptor`)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -325,10 +328,6 @@ class GraphBinding(BaseModel):
     def tables(self) -> list[str]:
         """Every table it is read from, once each, as declared."""
         return list(dict.fromkeys([*(n.table for n in self.nodes), *(r.table for r in self.relationships)]))
-
-    def absent(self, held: Container[str]) -> list[str]:
-        """The tables it names that are not among ``held``."""
-        return [table for table in self.tables() if table not in held]
 
     def columns(self) -> dict[str, dict[str, None]]:
         """The columns it reads of each table, by table, in the order it names them."""
@@ -373,14 +372,10 @@ class Declared(BaseModel):
 
     @property
     def frames_at(self) -> tuple[str, str] | None:
-        """The table frames are read from and the column of their pictures; None for a corpus that declares no frames. The
-        column is the ``frames`` capability's, and so is the table, but where a ``visual`` vector binding names one: frames
-        and their embeddings share a table."""
+        """The table frames are read from and the column of their pictures, as the ``frames`` capability names them; None
+        for a corpus that declares no frames."""
         table, _, column = self.capabilities.get("frames", "").partition(".")
-        if not column:
-            return None
-        visual = self.search.vectors.get("visual") if self.search is not None else None
-        return (visual.table if visual is not None else table), column
+        return (table, column) if column else None
 
     @model_validator(mode="before")
     @classmethod
@@ -429,9 +424,15 @@ class Declared(BaseModel):
         return next((s for s in self.searches if s.name == name), None)
 
     def tables_required(self) -> set[str]:
-        """Every table a declared role but the graph reads: each search's row, full-text and vector tables, the document
-        table, each atlas space's table, the sampling bindings' tables, and the table each capability names
-        (`<table>.<column>`). A description applies only where every one of them can be read."""
+        """The tables every role rests on, the items' (the first search's) and their documents': a description applies only
+        where each can be read, and a role read from any other falls alone (:func:`fit_descriptor`)."""
+        items = {self.search.row_table} if self.search is not None else set[str]()
+        return items | ({self.document.table} if self.document is not None else set())
+
+    def tables_named(self) -> set[str]:
+        """Every table a declared role reads: each search's row, full-text and vector tables, the document table, each atlas
+        space's table, the sampling bindings' tables, the table each capability names (`<table>.<column>`) and the
+        graph's."""
         named = {table for search in self.searches for table in (search.row_table, search.fts.table if search.fts else None) if table}
         named |= {binding.table for search in self.searches for binding in search.vectors.values()}
         named |= {space.table for space in self.atlas}
@@ -440,12 +441,45 @@ class Declared(BaseModel):
             named.add(self.document.table)
         if self.sampling is not None:
             named |= {binding.table for binding in (self.sampling.scores, self.sampling.embeddings) if binding is not None}
-        return named
+        return named | set(self.graph.tables() if self.graph is not None else ())
 
-    def tables_named(self) -> set[str]:
-        """Every table a declared role reads, the graph's among them: one only the graph reads costs, where it cannot be
-        read, the graph alone (:meth:`GraphBinding.absent`)."""
-        return self.tables_required() | set(self.graph.tables() if self.graph is not None else ())
+    def without(self, tables: AbstractSet[str]) -> Self:
+        """These roles but for each read from one of ``tables``, none of them one every role rests on
+        (:meth:`tables_required`)."""
+        sampling = self.sampling
+        if sampling is not None:
+            scores, embeddings = (None if b is not None and b.table in tables else b for b in (sampling.scores, sampling.embeddings))
+            sampling = sampling.model_copy(update={"scores": scores, "embeddings": embeddings}) if scores or embeddings else None
+        capabilities = {name: target for name, target in self.capabilities.items() if target.partition(".")[0] not in tables}
+        searches = [
+            s.model_copy(update={"vectors": {mode: v for mode, v in s.vectors.items() if v.table not in tables}})
+            for s in self.searches
+            if s.row_table not in tables
+        ]
+        return self.model_copy(
+            update={
+                "searches": searches,
+                "atlas": [space for space in self.atlas if space.table not in tables],
+                "capabilities": capabilities,
+                "frames": self.frames if "frames" in capabilities else None,
+                "sampling": sampling,
+                "graph": None if self.graph is not None and not tables.isdisjoint(self.graph.tables()) else self.graph,
+            }
+        )
+
+
+def place_of(declared: Declared) -> AtlasSpace | None:
+    """The atlas the items' own x, y and groups say: the first drawn from their table whose columns are not named as one
+    (:data:`ATLAS_X`), else the first drawn from it. Every other a descriptor declares is kept or left out whole
+    (`workbench.lancekit.suggestion.AtlasOption`)."""
+
+    def told(space: AtlasSpace) -> bool:
+        stem = found["stem"] if (found := ATLAS_X.match(space.x)) else None
+        return stem is not None and (space.y, space.cluster) == (f"{stem}_y", f"{stem}_cluster")
+
+    items = declared.search.row_table if declared.search is not None else None
+    own = [space for space in declared.atlas if space.table == items]
+    return next((space for space in own if not told(space)), next(iter(own), None))
 
 
 class DatasetDescriptor(BaseModel):
@@ -463,10 +497,21 @@ class DatasetDescriptor(BaseModel):
     declared: Declared | None
     #: Who declared ``declared``; ``None`` with it.
     declared_by: DeclaredBy | None = None
-    #: Why the declared roles could not be used, when a stamp or override exists and is invalid.
+    #: Why a description that exists is not used at all, where none is.
     problem: str | None = None
+    #: Each role of the description that applies that its tables do not hold, or that this caller cannot read, by the path
+    #: its editor names it by, with why in a person's words (:attr:`Fitted.left_out`).
+    left_out: dict[str, str] = Field(default_factory=dict)
+    #: What is wrong with the tables in each, for a place that names the role itself.
+    faults: dict[str, Fault] = Field(default_factory=dict)
+    #: That description with the roles left out: what a request may name by it (a search's mode, a filter) though nothing
+    #: answers it. It may name a table this caller is not told of, which ``left_out`` never does.
+    whole: Declared | None = Field(default=None, exclude=True)
     #: The tables the catalog lists here that could not be opened, each with the reason a person can read.
     unreadable: dict[str, str] = Field(default_factory=dict)
+    #: The tables this caller may be told of: those above, and those the pipeline's stamp names, which is on a table they
+    #: opened. A person's record may name others (`workbench.lancekit.registry.unknown_to`).
+    known_tables: frozenset[str] = Field(default=frozenset(), exclude=True)
     #: Why the dataset cannot be annotated (its source is not marked annotatable), or ``None`` when it can.
     read_only: str | None = None
     #: A table could not be read right now: the descriptor is not kept, and the next request reads the dataset again.
@@ -484,27 +529,28 @@ class DatasetDescriptor(BaseModel):
     person_set_at: datetime | None = Field(default=None, exclude=True)
     #: The digest of the stamp their record overrode when it was set (:func:`stamp_digest`), or ``None`` where none stood.
     person_stamp: str | None = Field(default=None, exclude=True)
-    #: Why the record a person set does not apply, or applies without its graph, where that tells the caller nothing they
-    #: could not see.
+    #: Why the record a person set does not apply, where that tells the caller nothing they could not see.
     person_problem: str | None = Field(default=None, exclude=True)
     #: The descriptions people set could not be read: one that stands on this dataset may not be the one applied.
     person_unchecked: bool = Field(default=False, exclude=True)
     #: The digest of the stamp its writer left (:func:`stamp_digest`), where ``stamp`` holds one.
     stamp_digest: str | None = Field(default=None, exclude=True)
-    #: The stamp its writer left, where it is one the tables hold, whether it applies or a person's record overrides it.
+    #: The stamp its writer left, as far as the tables hold it, whether it applies or a person's record overrides it.
     stamp: Declared | None = Field(default=None, exclude=True)
+    #: That stamp as its writer left it.
+    whole_stamp: Declared | None = Field(default=None, exclude=True)
 
-    def graph_available(self) -> bool:
-        """Whether it declares a graph every table of which the dataset holds."""
-        return self.declared is not None and self.declared.graph is not None and not self.declared.graph.absent(self.tables)
+    def views(self) -> list[str]:
+        """What the dataset can show of what its description names and its tables hold: each capability, and ``graph`` where
+        it has one."""
+        if self.declared is None:
+            return []
+        return [*self.declared.capabilities, *(["graph"] if self.declared.graph is not None else [])]
 
-    def capability_available(self, name: str) -> bool:
-        """Whether the dataset holds what the view of the capability ``name`` reads: its table, and each column of it."""
-        target = self.declared.capabilities.get(name) if self.declared is not None else None
-        if target is None:
-            return False
-        info = self.tables.get(target.partition(".")[0])
-        return info is not None and all(info.column(column) is not None for _, _, column, _, _ in _read_by(name, target) if column is not None)
+    def why_without(self, *roles: str) -> str | None:
+        """Why nothing is answered by ``roles``, each what a role's path begins with, though the description names one of
+        them (:attr:`left_out`); ``None`` where it names none."""
+        return "; ".join(why for path, why in self.left_out.items() if path.startswith(roles)) or None
 
 
 def stamp_digest(written: object) -> str:
@@ -513,48 +559,159 @@ def stamp_digest(written: object) -> str:
     return hashlib.sha256(json.dumps(written, sort_keys=True).encode()).hexdigest()
 
 
-#: A column a description gives a role to: the role, its table, its name, what it is there, and the kind it must be.
-type _Named = tuple[str, str, str | None, str, Kind]
+class Fault(BaseModel):
+    """What is wrong with the tables a role is read from, for a place that names the role itself."""
+
+    model_config = ConfigDict(frozen=True)
+
+    #: "body is not in lines".
+    text: str
+    #: The columns the role names that are at fault, where that is what is wrong.
+    columns: list[str] = Field(default_factory=list)
+    #: The table is another one made under its name (:data:`MADE_AGAIN`), which describing the dataset again takes.
+    made_again: bool = False
 
 
-def _unfit(named: Iterable[_Named], tables: dict[str, TableInfo]) -> list[str]:
-    """The columns of ``named`` the tables hold as another kind than their role takes, each by its role, its type and what
-    it must be. A column no table holds is not told here."""
-    return [
-        f"{role}: {table}.{name}, {what}, is {column.arrow_type}, not {kind.called}"
-        for role, table, name, what, kind in named
-        if name is not None and (info := tables.get(table)) is not None and (column := info.column(name)) is not None and not kind.holds(column)
-    ]
+class Fitted(BaseModel):
+    """What of a description the tables of its dataset hold (:func:`fit_descriptor`)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    #: The description without the roles left out; ``None`` where one that every other rests on does not hold.
+    declared: Declared | None
+    #: What does not hold where ``declared`` is ``None``, by its role.
+    unusable: dict[str, str] = Field(default_factory=dict)
+    #: Why each role left out is, by the path the description's editor gives it (`workbench.lancekit.declaring.CHOICES`):
+    #: ``vectors.<table>.<column>`` for vectors, ``atlas.<name>`` for an atlas that is not the items' own and for a colour
+    #: of any, ``search.other`` for what a search but the first says.
+    left_out: dict[str, str] = Field(default_factory=dict)
+    #: The same as what is wrong with the tables, for a place that names the role.
+    faults: dict[str, Fault] = Field(default_factory=dict)
 
 
-def _read_by(capability: str, target: str) -> list[_Named]:
-    """Each column the view of ``capability`` reads of the table its ``target`` names, by the one the target names and the
-    contract of its table (`workbench.lancekit.capability_tables`)."""
-    table, _, named = target.partition(".")
-    column = named or None
-    match capability:
-        case "frames":
-            return [(capability, table, column, "a frame's picture", kinds.PICTURE)]
-        case "captions":
-            return [(capability, table, column, "a frame's caption", kinds.SHOWN)]
-        case "alignments":
-            return [(capability, table, column, "the word timings", kinds.TIMED_WORDS)]
-        case "topics":
-            return [
-                (capability, table, column or capability_tables.TOPIC_HIERARCHY, "the topic tree", kinds.TREE),
-                (capability, table, capability_tables.TOPIC_LAYERS, "how many layers it has", kinds.COUNT),
-                (capability, table, capability_tables.TOPIC_CHUNKS, "how many chunks it counts", kinds.COUNT),
-            ]
-        case "diarization":
-            return [
-                (capability, table, capability_tables.TURN_DOC, "the document of a turn", kinds.KEY),
-                (capability, table, capability_tables.TURN_ID, "the number of a turn", kinds.ANY),
-                (capability, table, capability_tables.TURN_SPEAKER, "the speaker of a turn", kinds.SINGLE),
-                (capability, table, capability_tables.TURN_START, "the start of a turn", kinds.SECONDS),
-                (capability, table, capability_tables.TURN_END, "the end of a turn", kinds.NUMBER),
-            ]
-        case _:
-            return [(capability, table, column, "what it names", kinds.ANY)]
+#: The end of a sentence about a table that is not the one a person described.
+MADE_AGAIN: Final = "was made again since the description was set"
+
+
+def unread(unreadable: Mapping[str, str]) -> dict[str, str | None]:
+    """The tables of a dataset that could not be opened, each with why, as :func:`fit_descriptor` takes them."""
+    return {name: f"cannot be read: {reason}" for name, reason in unreadable.items()}
+
+
+def fit_descriptor(declared: Declared, tables: Mapping[str, TableInfo], kept_out: Mapping[str, str | None] | None = None, *, then: bool = False) -> Fitted:
+    """``declared`` as far as the dataset's ``tables`` hold it: the one place that decides which of its roles are read.
+
+    Every role rests on the table of the items (the first search's), the item key, the document key and, where documents
+    are declared, their table and its media: with one of these gone, or of a kind no view reads, the description is not
+    used. Every other role stands or falls by itself, and one left out is said in words a person reads.
+
+    ``kept_out`` are the tables no role may be read from though the dataset has them, each with the end of the sentence
+    that says why (:func:`unread`). ``None`` leaves such a role out without a word, for a reader who may not know the
+    table is there. ``then`` says it of tables as they were, which newer versions have followed.
+    """
+    return _Fitting(declared, tables, kept_out or {}, then=then).fitted()
+
+
+_CHOSEN_BY_NAME: Final = "and one is chosen by its name"
+#: The words of a sentence about tables as they were.
+_THEN: Final = {"is": "was", "are": "were", "holds": "held", "hold": "held", "has": "had"}
+
+
+class _Naming(StrEnum):
+    """How a sentence says which columns a role names."""
+
+    #: "the searched text, the column body, is …"
+    BESIDE = "beside"
+    #: "the details a and b are …": the columns are the role's, each by itself.
+    AS = "as"
+    #: "the x column of the atlas, north, is …"
+    OF_A_COLUMN = "of a column"
+
+
+class _Role(BaseModel):
+    """A role as a sentence begins with it."""
+
+    model_config = ConfigDict(frozen=True)
+
+    says: str
+    #: Its name for several columns, where it takes any number of them.
+    many: str = ""
+    plural: bool = False
+    naming: _Naming = _Naming.BESIDE
+    #: What ends in the column, where no name of the role does: "items are compared by".
+    by: str = ""
+
+    def of(self, columns: Sequence[str]) -> tuple[str, bool]:
+        """The sentence's beginning for ``columns``, and whether what follows is said of several things."""
+        if self.by:
+            return f"{self.by} the {_columns(columns)}, which", len(columns) > 1
+        if self.naming is _Naming.AS:
+            return f"{self.many if len(columns) > 1 else self.says} {_listed(columns)}", len(columns) > 1
+        if self.naming is _Naming.OF_A_COLUMN:
+            return f"{self.says}, {_listed(columns)},", False
+        return f"{self.says}, the {_columns(columns)},", self.plural
+
+
+def _several(says: str, many: str) -> _Role:
+    return _Role(says=says, many=many, naming=_Naming.AS)
+
+
+class _View(BaseModel):
+    """What the view of a capability reads of the table the capability names (`workbench.lancekit.capability_tables`)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    role: str
+    says: _Role
+    #: What the column it names holds (``<table>.<column>``), and the one read where it names none; ``None`` for a view that
+    #: reads a table's own columns alone.
+    named: Kind | None = None
+    column: str = ""
+    #: The columns every table of its shape is read by.
+    needs: dict[str, Kind] = Field(default_factory=dict)
+    #: Whether each row is one item's, named by the item key.
+    of_items: bool = False
+
+
+_FRAME: Final = {capability_tables.FRAME_INDEX: kinds.NUMBER}
+_VIEWS: Final[dict[str, _View]] = {
+    "frames": _View(role="frames", says=_Role(says="the frames", plural=True), named=kinds.PICTURE, needs=_FRAME, of_items=True),
+    "captions": _View(role="captions", says=_Role(says="the captions of the frames", plural=True), named=kinds.SHOWN, needs=_FRAME, of_items=True),
+    "alignments": _View(role="search.alignments", says=_Role(says="the word timings", plural=True), named=kinds.TIMED_WORDS),
+    "topics": _View(
+        role="topics",
+        says=_Role(says="the topic tree"),
+        named=kinds.TREE,
+        column=capability_tables.TOPIC_HIERARCHY,
+        needs={capability_tables.TOPIC_LAYERS: kinds.COUNT, capability_tables.TOPIC_CHUNKS: kinds.COUNT},
+    ),
+    "diarization": _View(
+        role="diarization",
+        says=_Role(says="the speaker turns", plural=True),
+        needs={
+            capability_tables.TURN_DOC: kinds.KEY,
+            capability_tables.TURN_ID: kinds.ANY,
+            capability_tables.TURN_SPEAKER: kinds.SINGLE,
+            capability_tables.TURN_START: kinds.SECONDS,
+            capability_tables.TURN_END: kinds.NUMBER,
+        },
+    ),
+}
+
+
+def _listed(names: Sequence[str]) -> str:
+    """``names`` as a sentence lists them: "a", "a and b", "a, b and c"."""
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+
+
+def _columns(names: Sequence[str]) -> str:
+    return f"column{'s' if len(names) > 1 else ''} {_listed(names)}"
+
+
+def _any_of(tables: Sequence[TableInfo]) -> str:
+    """``tables`` as a sentence says none of them: "a", "a or b", "a, b or c"."""
+    names = [info.name for info in tables]
+    return " or ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
 
 
 def _text_or_type(column: ColumnInfo) -> str:
@@ -562,239 +719,409 @@ def _text_or_type(column: ColumnInfo) -> str:
     return "text" if column.text else column.arrow_type
 
 
-def _graph_problems(graph: GraphBinding, tables: dict[str, TableInfo]) -> list[str]:
-    """What of ``graph`` the tables the dataset holds contradict; a table it does not hold leaves the graph not built
-    (:meth:`GraphBinding.absent`), and contradicts nothing."""
-    problems = [
-        f"graph: {table}.{column} missing"
-        for table, columns in graph.columns().items()
-        if (info := tables.get(table)) is not None
-        for column in columns
-        if info.column(column) is None
-    ]
-    named: list[_Named] = []
-    for node in graph.nodes:
-        of, says = f"of {node.label!r}", node.passage
-        named += [
-            ("graph", node.table, node.key, f"the key {of}", kinds.KEY),
-            ("graph", node.table, node.name, f"the name {of}", kinds.KEY),
-            ("graph", node.table, node.type, f"the type {of}", kinds.TEXT),
-            ("graph", node.table, node.rank, f"the rank {of}", kinds.WHOLE),
-        ]
-        if says is not None:
-            named += [
-                ("graph", node.table, says.document, f"the document {of}", kinds.KEY),
-                ("graph", node.table, says.text, f"the text {of}", kinds.TEXT),
-                ("graph", node.table, says.start, f"the start {of}", kinds.NUMBER),
-                ("graph", node.table, says.end, f"the end {of}", kinds.NUMBER),
-                ("graph", node.table, says.title, f"the title {of}", kinds.TEXT),
-            ]
-    for relationship in graph.relationships:
-        of = f"of {relationship.type!r}"
-        named += [
-            ("graph", relationship.table, relationship.kind, f"the kind {of}", kinds.TEXT),
-            ("graph", relationship.table, relationship.description, f"the description {of}", kinds.TEXT),
-        ]
-    problems += _unfit(named, tables)
-    keys: dict[str, tuple[GraphNodes, str | None]] = {}
-    for node in graph.nodes:
-        # The engine compares labels, and relationship types, without their case.
-        if node.label.lower() in {label.lower() for label in keys}:
-            problems.append(f"graph: node type {node.label!r} is declared twice")
-        info = tables.get(node.table)
-        key = info.column(node.key) if info else None
-        keys[node.label] = (node, _text_or_type(key) if key else None)
-    if all(node.passage is not None for node in graph.nodes):
-        problems.append("graph: every node type is a passage, so nothing of it is drawn")
-    joins: set[tuple[str, str, str]] = set()
-    for relationship in graph.relationships:
-        r = relationship
-        if (join := (r.type.lower(), r.source.lower(), r.target.lower())) in joins:
-            problems.append(f"graph: relationship {r.type!r} from {r.source!r} to {r.target!r} is declared twice")
-        joins.add(join)
-        for label, column in ((r.source, r.source_key), (r.target, r.target_key)):
-            if label not in keys:
-                problems.append(f"graph: relationship {r.type!r} names the node type {label!r}, which the graph does not declare")
-                continue
-            node, key_type = keys[label]
-            info = tables.get(r.table)
-            end = info.column(column) if info else None
-            if end is not None and key_type is not None and _text_or_type(end) != key_type:
-                problems.append(f"graph: {r.table}.{column} is {_text_or_type(end)}, not {key_type} as {node.table}.{node.key}, the key of {label!r} it names")
-    return problems
+class _Fitting:
+    """One description held against the tables of its dataset. A check answers what of a role holds, and notes under the
+    role why the rest does not."""
 
+    def __init__(self, declared: Declared, tables: Mapping[str, TableInfo], kept_out: Mapping[str, str | None], *, then: bool) -> None:
+        self._declared = declared
+        self._tables = {name: info for name, info in tables.items() if name not in kept_out}
+        self._kept_out = kept_out
+        #: Each role's reasons, once each, in the order they were found.
+        self._whys: dict[str, dict[str, None]] = {}
+        self._faults: dict[str, dict[str, Fault]] = {}
+        self._then = then
 
-def _role_problems(declared: Declared, tables: dict[str, TableInfo]) -> list[str]:
-    """The columns ``declared`` names, its graph's aside, whose kind the views of their role fail on, draw nothing of or
-    show as no words. One they read, if oddly (a number as a title), is let be, since a refusal takes every view of the
-    dataset away. A title, a detail and a filter are read in each table that holds the column, and left out where none
-    does."""
-    identity, document, display, time = declared.identity, declared.document, declared.display, declared.time
-    named: list[_Named] = []
-    for search in declared.searches:
-        role, table = f"search {search.name!r}", search.row_table
-        named += [("identity", table, key, "an item key", kinds.KEY) for key in identity.key_fields]
-        named.append(("identity", table, identity.doc_key, "the document key", kinds.KEY))
-        if time is not None:
-            named += [("time", table, time.start, "the start", kinds.SECONDS), ("time", table, time.end, "the end", kinds.SECONDS)]
-        named.append(("display", table, display.body, "the body", kinds.SINGLE))
-        if search.fts is not None:
-            named.append((role, search.fts.table, search.fts.column, "the text searched", kinds.SEARCHED))
-        named += [(role, v.table, v.caption_source, f"the caption of {mode!r}", kinds.SEARCHED) for mode, v in search.vectors.items()]
-        named += [(role, table, field, "a filter", kinds.COMPARED) for field in search.filterable if field != capability_tables.TOPIC_FILTER]
-    if document is not None:
-        named += [
-            ("identity", document.table, identity.doc_key, "the document key", kinds.KEY),
-            ("document", document.table, document.mime, "the media type", kinds.TEXT),
-            ("document", document.table, document.thumbnail, "the thumbnail", kinds.PICTURE),
-            ("document", document.table, document.thumbnail_mime, "the thumbnail's media type", kinds.TEXT),
-        ]
-    if declared.frames is not None and declared.frames_at is not None:
-        table, _ = declared.frames_at
-        named += [
-            ("frames", table, declared.frames.thumbnail, "a frame's thumbnail", kinds.PICTURE),
-            ("frames", table, declared.frames.thumbnail_mime, "the thumbnail's media type", kinds.TEXT),
-        ]
-    for table in dict.fromkeys([*(search.row_table for search in declared.searches), *([document.table] if document is not None else [])]):
-        named += [("display", table, title, "a title", kinds.SHOWN) for title in display.title]
-        named.append(("display", table, display.caption, "the caption", kinds.SHOWN))
-        named += [("display", table, detail.field, "a detail", kinds.SHOWN) for detail in display.metadata]
-    for space in declared.atlas:
-        role, table = f"atlas space {space.name!r}", space.table
-        named += [
-            (role, table, space.x, "the x", kinds.PLACE),
-            (role, table, space.y, "the y", kinds.PLACE),
-            (role, table, space.cluster, "the groups", kinds.GROUP),
-        ]
-        held = [column.name for column in tables[table].columns] if table in tables else []
-        named += [(role, table, channel.source(held), f"the colour {channel.name!r}", kinds.SINGLE) for channel in space.channels]
-    named += [column for capability, target in declared.capabilities.items() for column in _read_by(capability, target)]
-    # A column in one role of several searches is told once.
-    return list(dict.fromkeys(_unfit(named, tables)))
-
-
-def _twice(names: Iterable[str]) -> list[str]:
-    """The names given more than once."""
-    return [name for name, times in Counter(names).items() if times > 1]
-
-
-def validate_descriptor(declared: Declared, tables: dict[str, TableInfo]) -> list[str]:
-    """The P2.2 cross-check: declared roles must exist in the live schema, and hold what their views read.
-
-    Returns the list of violations (empty = valid). Callers decide whether to
-    raise; the loader logs and refuses to serve an invalid descriptor.
-    """
-    problems: list[str] = []
-
-    # A search, a map and a map's colour are each chosen by name, so the second of a name could never be, and which one
-    # is would rest on the order they are declared in.
-    problems += [f"search {name!r} is declared twice" for name in _twice(search.name for search in declared.searches)]
-    problems += [f"atlas space {name!r} is declared twice" for name in _twice(space.name for space in declared.atlas)]
-    for space in declared.atlas:
-        problems += [f"atlas space {space.name!r}: the colour {name!r} is declared twice" for name in _twice(channel.name for channel in space.channels)]
-
-    # EVERY declared searchable table, not just the default. A corpus can now expose several, and a
-    # second one whose row table does not exist would otherwise load fine and 500 the first time
-    # anyone selected it.
-    for search in declared.searches:
-        info = tables.get(search.row_table)
-        if info is None:
-            problems.append(f"search {search.name!r}: row_table {search.row_table!r} does not exist")
-            continue
-        for key in declared.identity.key_fields:
-            if info.column(key) is None:
-                problems.append(f"identity field {key!r} missing from {search.row_table!r}")
-        # An item is opened in the player by its document.
-        if info.column(declared.identity.doc_key) is None and declared.identity.doc_key not in declared.identity.key_fields:
-            problems.append(f"document key {declared.identity.doc_key!r} missing from {search.row_table!r}")
-
-    # A span is read in each search's row table that holds it; one none holds would leave every item untimed.
-    rows = [info for search in declared.searches if (info := tables.get(search.row_table)) is not None]
-    for term, column in (("start", declared.time.start), ("end", declared.time.end)) if declared.time and rows else ():
-        if all(info.column(column) is None for info in rows):
-            problems.append(f"time.{term} {column!r} is not a column of {' or '.join(repr(info.name) for info in rows)}")
-
-    if declared.document is not None:
-        doc_table = tables.get(declared.document.table)
-        if doc_table is None:
-            problems.append(f"document.table {declared.document.table!r} does not exist")
-        else:
-            # A document, its media and its thumbnail are each found by it.
-            if doc_table.column(declared.identity.doc_key) is None:
-                problems.append(f"document key {declared.identity.doc_key!r} missing from {declared.document.table!r}")
-            blob_col = doc_table.column(declared.document.media_blob)
-            if blob_col is None:
-                problems.append(f"document.media_blob {declared.document.media_blob!r} missing")
-            elif not blob_col.is_blob:
-                problems.append(f"document.media_blob {declared.document.media_blob!r} is not a lance.blob.v2 column")
-            # Each is read as a column when a document's media is signed, so one that names none is refused here, when
-            # the dataset opens, rather than failing that read.
-            for role in ("mime", "thumbnail", "thumbnail_mime"):
-                column = getattr(declared.document, role)
-                if column is not None and doc_table.column(column) is None:
-                    problems.append(f"document.{role} {column!r} is not a column of {declared.document.table!r}")
-            # Each term is an int32, `AVRational`'s width and the labels' `time_base_num`/`time_base_den`, so a term the
-            # media states is held whole and read back as the number it was.
-            if (time_base := declared.document.time_base) is not None:
-                for term, column in (("num", time_base.num), ("den", time_base.den)):
-                    info = doc_table.column(column)
-                    if info is None:
-                        problems.append(f"document.time_base.{term} {column!r} is not a column of {declared.document.table!r}")
-                    elif info.arrow_type != "int32":
-                        problems.append(f"document.time_base.{term} {column!r} is {info.arrow_type}, not int32")
-
-    if declared.frames is not None:
-        for role in ("thumbnail", "thumbnail_mime"):
-            column = getattr(declared.frames, role)
-            if column is None:
-                continue
-            if declared.frames_at is None:
-                problems.append(f"frames.{role} {column!r} is of no table: the frames capability names none")
-            elif (info := tables.get(declared.frames_at[0])) is not None and info.column(column) is None:
-                problems.append(f"frames.{role} {column!r} is not a column of {info.name!r}")
-
-    for search in declared.searches:
-        for mode, binding in search.vectors.items():
-            info = tables.get(binding.table)
-            column = info.column(binding.column) if info else None
-            if column is None:
-                problems.append(f"vector binding {mode!r}: {binding.table}.{binding.column} missing")
-            elif column.vector_dim != binding.dim:
-                problems.append(f"vector binding {mode!r}: {binding.table}.{binding.column} dim {column.vector_dim} != declared {binding.dim}")
-            if info is not None and binding.caption_source is not None and info.column(binding.caption_source) is None:
-                problems.append(f"vector binding {mode!r}: {binding.table}.{binding.caption_source} missing")
-        if search.fts is not None:
-            info = tables.get(search.fts.table)
-            if info is None or info.column(search.fts.column) is None:
-                problems.append(f"fts binding: {search.fts.table}.{search.fts.column} missing")
-
-    sampling = declared.sampling
-    for role, binding in (("scores", sampling.scores), ("embeddings", sampling.embeddings)) if sampling else ():
-        if binding is None:
-            continue
-        info = tables.get(binding.table)
-        column = info.column(binding.column) if info else None
-        if info is None or column is None:
-            problems.append(f"sampling.{role}: {binding.table}.{binding.column} missing")
-            continue
-        if role == "scores" and column.arrow_type not in ("float", "double", "halffloat"):
-            problems.append(f"sampling.scores: {binding.table}.{binding.column} is {column.arrow_type}, not a number from 0 to 1")
-        if role == "embeddings" and column.vector_dim is None:
-            problems.append(f"sampling.embeddings: {binding.table}.{binding.column} is {column.arrow_type}, not a vector column")
-        # Rows are found by the corpus's identity, so the table must name a row by it.
-        problems.extend(
-            f"sampling.{role}: identity field {key!r} missing from {binding.table!r}" for key in declared.identity.key_fields if info.column(key) is None
+    def fitted(self) -> Fitted:
+        if not self._rests():
+            return Fitted(declared=None, unusable=self._joined(self._whys))
+        searches = self._searches()
+        rows = [self._tables[search.row_table] for search in searches]
+        document, documents = self._document()
+        capabilities = {name: target for name, target in self._declared.capabilities.items() if self._capability(name, target, rows)}
+        fits = {
+            "document": document,
+            "frames": self._frames(capabilities),
+            "time": self._time(rows),
+            "display": self._display(rows, documents),
+            "searches": searches,
+            "atlas": self._atlas(),
+            "sampling": self._sampling(),
+            "graph": self._graph(),
+            "capabilities": capabilities,
+        }
+        return Fitted(
+            declared=self._declared.model_copy(update=fits),
+            left_out=self._joined(self._whys),
+            faults={role: self._fault(list(said.values())) for role, said in self._faults.items()},
         )
 
-    for space in declared.atlas:
-        info = tables.get(space.table)
-        # A point names its document, which the map's labels and pictures are found by.
-        for col in (space.x, space.y, *([space.cluster] if space.cluster is not None else []), declared.identity.doc_key):
-            if info is None or info.column(col) is None:
-                problems.append(f"atlas space {space.name!r}: column {col!r} missing from {space.table!r}")
+    @staticmethod
+    def _joined(said: Mapping[str, Iterable[str]]) -> dict[str, str]:
+        return {role: "; ".join(whys) for role, whys in said.items()}
 
-    problems += _role_problems(declared, tables)
-    if declared.graph is not None:
-        problems += _graph_problems(declared.graph, tables)
+    @staticmethod
+    def _fault(faults: Sequence[Fault]) -> Fault:
+        return Fault(
+            text="; ".join(fault.text for fault in faults),
+            columns=list(dict.fromkeys(column for fault in faults for column in fault.columns)),
+            made_again=all(fault.made_again for fault in faults),
+        )
 
-    return problems
+    def _say(self, role: str, why: str, fault: str = "", columns: Sequence[str] = ()) -> None:
+        """Note ``why`` ``role`` does not hold, and the ``fault`` alone, where the sentence says more than that."""
+        self._whys.setdefault(role, {})[why] = None
+        text = fault or why
+        self._faults.setdefault(role, {})[text] = Fault(text=text, columns=list(columns), made_again=text.endswith(f" {MADE_AGAIN}"))
+
+    def _verb(self, one: str, many: str = "", *, plural: bool = False) -> str:
+        verb = many if plural else one
+        return _THEN[verb] if self._then else verb
+
+    def _read_from(self, says: _Role, table: str) -> str:
+        return f"{says.says} {self._verb('is', 'are', plural=says.plural or bool(says.many))} read from {table}"
+
+    def _table(self, role: str, says: _Role, name: str) -> TableInfo | None:
+        """The table ``name``, where a role may be read from it."""
+        if (info := self._tables.get(name)) is None and (why := self._kept_out.get(name, f"{self._verb('is')} not in this dataset")) is not None:
+            self._say(role, f"{self._read_from(says, name)}, which {why}", f"{name} {why}")
+        return info
+
+    def _held(self, role: str, says: _Role, names: Sequence[str], tables: Sequence[TableInfo], kind: Kind) -> list[str]:
+        """The columns among ``names`` that one of ``tables`` has, and each that does as ``kind``."""
+        gone = [name for name in dict.fromkeys(names) if all(info.column(name) is None for info in tables)]
+        if gone:
+            (begins, plural), lacked = says.of(gone), f"not in {_any_of(tables)}"
+            fault = f"{_listed(gone)} {self._verb('is', 'are', plural=len(gone) > 1)} {lacked}"
+            self._say(role, f"{begins} {self._verb('is', 'are', plural=plural)} {lacked}", fault, gone)
+        held: list[str] = []
+        for name in names:
+            unread = next(((info, column) for info in tables if (column := info.column(name)) is not None and not kind.holds(column)), None)
+            if unread is not None:
+                info, column = unread
+                (begins, plural), instead = says.of([f"{name} of {info.name}" if len(tables) > 1 else name]), kinds.unlike(column, kind)
+                self._say(role, f"{begins} {self._verb('holds', 'hold', plural=plural)} {instead}", f"{name} {self._verb('holds')} {instead}", [name])
+            elif name not in gone:
+                held.append(name)
+        return held
+
+    def _shaped(self, role: str, says: _Role, info: TableInfo, needs: Mapping[str, Kind], of: str = "") -> bool:
+        """Whether ``info`` has the columns ``needs``, each of its kind: ones a view reads it by that the role does not
+        name."""
+        read = self._read_from(says, info.name)
+        if gone := [name for name in needs if info.column(name) is None]:
+            lacks = f"{self._verb('has')} no {_columns(gone)}{of}"
+            self._say(role, f"{read}, which {lacks}", f"{info.name} {lacks}")
+        unread = [(column, kind) for name, kind in needs.items() if (column := info.column(name)) is not None and not kind.holds(column)]
+        for column, kind in unread:
+            holds = f"column {column.name}{of} {self._verb('holds')} {kinds.unlike(column, kind)}"
+            self._say(role, f"{read}, whose {holds}", f"in {info.name}, the {holds}")
+        return not gone and not unread
+
+    def _of_items(self, role: str, says: _Role, info: TableInfo) -> bool:
+        """Whether a row of ``info`` names its item."""
+        return self._shaped(role, says, info, dict.fromkeys(self._declared.identity.key_fields, kinds.KEY), " (of the item key)")
+
+    def _of_documents(self, role: str, says: _Role, info: TableInfo) -> bool:
+        """Whether a row of ``info`` names its document."""
+        return self._shaped(role, says, info, {self._declared.identity.doc_key: kinds.KEY}, " (the document key)")
+
+    def _ranked(self, role: str, says: _Role, info: TableInfo, by: str) -> bool:
+        """Whether Lance can rank the rows of ``info``: it answers the number it ranks by as the column ``by``, which one of
+        the table's own under that name stands in the way of."""
+        if info.column(by) is not None:
+            own = f"{self._verb('has')} a column of its own called {by}, the name Lance gives what it ranks rows by"
+            self._say(role, f"{self._read_from(says, info.name)}, which {own}", f"{info.name} {own}")
+        return info.column(by) is None
+
+    def _rests(self) -> bool:
+        """Whether what every role rests on holds."""
+        identity, search, document = self._declared.identity, self._declared.search, self._declared.document
+        holds, keyed = True, list[TableInfo]()
+        if search is not None:
+            items = self._table("search", _Role(says="the items", plural=True), search.row_table)
+            holds = (
+                items is not None
+                and self._held("search.key_fields", _Role(says="the item key"), identity.key_fields, [items], kinds.KEY) == identity.key_fields
+            )
+            if items is not None and identity.doc_key not in identity.key_fields:
+                keyed.append(items)
+        if document is not None:
+            documents = self._table("document", _Role(says="the documents", plural=True), document.table)
+            holds &= documents is not None and bool(self._held("document", _Role(says="the media"), [document.media_blob], [documents], kinds.MEDIA))
+            keyed += [documents] if documents is not None else []
+        # Each of them needs it: those that lack it are said together.
+        keyed = [info for info in keyed if info.column(identity.doc_key) is None] or keyed
+        role = "document" if search is None else "search.doc_key"
+        return holds and (not keyed or bool(self._held(role, _Role(says="the document key"), [identity.doc_key], keyed, kinds.KEY)))
+
+    def _document(self) -> tuple[DocumentBinding | None, TableInfo | None]:
+        document = self._declared.document
+        if document is None:
+            return None, None
+        info = self._tables[document.table]
+        lost = self._lost(
+            "document",
+            {
+                "mime": ("the media type", document.mime, kinds.TEXT),
+                "thumbnail": ("the thumbnail", document.thumbnail, kinds.PICTURE),
+                "thumbnail_mime": ("the media type of the thumbnail", document.thumbnail_mime, kinds.TEXT),
+            },
+            info,
+        )
+        if document.time_base is not None:
+            terms = [document.time_base.num, document.time_base.den]
+            if self._held("document.time_base", _Role(says="the frame or sample rate"), terms, [info], kinds.RATE_TERM) != terms:
+                lost["time_base"] = None
+        return document.model_copy(update=lost), info
+
+    def _frames(self, capabilities: Mapping[str, str]) -> FrameBinding | None:
+        """What stands beside each frame, where the frames themselves are read."""
+        frames, target = self._declared.frames, capabilities.get("frames")
+        if frames is not None and frames.thumbnail is not None and "frames" not in self._declared.capabilities:
+            self._say("frames.thumbnail", f"the thumbnail of a frame is the column {frames.thumbnail}, and no frames are named")
+        if frames is None or target is None:
+            return None
+        parts = {
+            "thumbnail": ("the thumbnail of a frame", frames.thumbnail, kinds.PICTURE),
+            "thumbnail_mime": ("the media type of a frame's thumbnail", frames.thumbnail_mime, kinds.TEXT),
+        }
+        return frames.model_copy(update=self._lost("frames", parts, self._tables[target.partition(".")[0]]))
+
+    def _lost(self, role: str, parts: Mapping[str, tuple[str, str | None, Kind]], info: TableInfo) -> dict[str, None]:
+        """Of ``parts``, each with what is said of it, the column named and its kind, those ``info`` does not hold."""
+        return {
+            part: None
+            for part, (says, column, kind) in parts.items()
+            if column is not None and not self._held(f"{role}.{part}", _Role(says=says), [column], [info], kind)
+        }
+
+    def _searches(self) -> list[Search]:
+        """The first search, which lists the items, and each other of a name of its own whose rows name items."""
+        fits: list[Search] = []
+        for search in self._declared.searches:
+            says = _Role(says=f'in the search "{search.name}", the rows', plural=True)
+            if any(kept.name == search.name for kept in fits):
+                self._say("search.other", f"two searches are called {search.name}, {_CHOSEN_BY_NAME}")
+                continue
+            if fits:
+                info = self._table("search.other", says, search.row_table)
+                if info is None or not self._of_items("search.other", says, info) or not self._of_documents("search.other", says, info):
+                    continue
+            fits.append(self._searched(search, self._tables[search.row_table], further=bool(fits)))
+        return fits
+
+    def _searched(self, search: Search, info: TableInfo, *, further: bool) -> Search:
+        """``search`` as far as its rows, those of ``info``, can be found by words, ranked by vectors and filtered."""
+        of, fts = f'in the search "{search.name}", ' if further else "", search.fts
+        if fts is not None and not self._worded("search.other" if further else "search.fts", _Role(says=f"{of}the searched text"), fts, info):
+            fts = None
+        vectors = {mode: found for mode, binding in search.vectors.items() if (found := self._vectors(binding)) is not None}
+        role, topic = "search.other" if further else "search.filterable", capability_tables.TOPIC_FILTER
+        fields = [field for field in search.filterable if field != topic]
+        held = self._held(role, _several(f"{of}the filter", f"{of}the filters"), fields, [info], kinds.COMPARED)
+        if topic in search.filterable and self._topical(role, _Role(says=f"{of}the filter by topic"), info):
+            held.append(topic)
+        return search.model_copy(update={"fts": fts, "vectors": vectors, "filterable": [field for field in search.filterable if field in held]})
+
+    def _worded(self, role: str, says: _Role, fts: FtsBinding, info: TableInfo) -> bool:
+        """Whether the rows of ``info`` can be found by the words of what ``fts`` names."""
+        table = self._table(role, says, fts.table)
+        if table is not None and table.name != info.name:
+            self._say(role, f"{self._read_from(says, table.name)}, and a search by words reads the table of the items, {info.name}")
+            return False
+        return table is not None and self._ranked(role, says, info, SCORE_COLUMN) and bool(self._held(role, says, [fts.column], [info], kinds.SEARCHED))
+
+    def _topical(self, role: str, says: _Role, info: TableInfo) -> bool:
+        """Whether the rows of ``info`` name their topics, layer by layer, for the one filter that is no column's name."""
+        layers = capability_tables.topic_layer_columns([column.name for column in info.columns])
+        if not layers:
+            self._say(
+                role, f"{says.says} reads the columns {_numbered(capability_tables.TOPIC_LAYER_PREFIX)}, and {info.name} {self._verb('has')} none of them"
+            )
+        # They are numbered from 0 with none skipped, so a gap is a layer whose topics no filter would find.
+        prefix = capability_tables.TOPIC_LAYER_PREFIX
+        gap = next((n for n, name in enumerate(layers) if int(name.removeprefix(prefix)) != n), None)
+        if gap is not None:
+            self._held(role, says, [f"{prefix}{gap}"], [info], kinds.TEXT)
+            return False
+        return bool(layers) and self._held(role, says, layers, [info], kinds.TEXT) == layers
+
+    def _vectors(self, binding: VectorBinding) -> VectorBinding | None:
+        role, says = f"vectors.{binding.table}.{binding.column}", _Role(says="the vectors", plural=True)
+        info = self._table(role, says, binding.table)
+        column = info.column(binding.column) if info is not None else None
+        if column is not None and column.vector_dim not in (None, binding.dim):
+            (begins, plural), instead = says.of([column.name]), f"vectors of {column.vector_dim} numbers, not of {binding.dim}"
+            self._say(role, f"{begins} {self._verb('holds', 'hold', plural=plural)} {instead}", f"{column.name} {self._verb('holds')} {instead}")
+            return None
+        if info is None or not self._compared(role, says, info, binding.column):
+            return None
+        captions, says = binding.caption_source, _Role(says="the captions beside the vectors", plural=True)
+        if captions is None or (self._ranked(role, says, info, SCORE_COLUMN) and self._held(role, says, [captions], [info], kinds.SEARCHED)):
+            return binding
+        return binding.model_copy(update={"caption_source": None})
+
+    def _compared(self, role: str, says: _Role, info: TableInfo, column: str) -> bool:
+        """Whether items are told apart by the vectors in ``column`` of ``info``."""
+        held = bool(self._held(role, says, [column], [info], kinds.VECTOR))
+        return held and self._of_items(role, says, info) and self._ranked(role, says, info, DISTANCE_COLUMN)
+
+    def _time(self, rows: Sequence[TableInfo]) -> TimeBinding | None:
+        time = self._declared.time
+        if time is None or not rows:
+            return time
+        ends = [
+            self._held("search.time", _Role(says=says), [column], rows, kinds.SECONDS) for says, column in (("the start", time.start), ("the end", time.end))
+        ]
+        return time if all(ends) else None
+
+    def _display(self, rows: Sequence[TableInfo], documents: TableInfo | None) -> Display:
+        """What an item is called and what is said beside it, by columns of its own row or of its document's."""
+        display, of = self._declared.display, "search" if rows else "document"
+        told = [*rows, *([documents] if documents is not None and documents not in rows else [])]
+        if not told:
+            return display
+        title = self._held(f"{of}.title", _several("the title", "the titles"), display.title, told, kinds.SHOWN)
+        details = self._held(f"{of}.metadata", _several("the detail", "the details"), [detail.field for detail in display.metadata], told, kinds.SHOWN)
+        body, caption = display.body, display.caption
+        if rows and body is not None and not self._held("search.body", _Role(says="the body text"), [body], rows, kinds.SINGLE):
+            body = None
+        if rows and caption is not None and not self._captioned(caption, rows):
+            caption = None
+        return Display(title=title, body=body, caption=caption, metadata=[detail for detail in display.metadata if detail.field in details])
+
+    def _captioned(self, caption: str, rows: Sequence[TableInfo]) -> bool:
+        """Whether an item is answered with its ``caption``: its row's, or its frame's, which a search and the atlas add under
+        that name to a row that holds none."""
+        of_a_frame = "captions" in self._declared.capabilities or any(v.caption_source for s in self._declared.searches for v in s.vectors.values())
+        if of_a_frame and all(info.column(caption) is None for info in rows):
+            return True
+        return bool(self._held("search.caption", _Role(says="the caption"), [caption], rows, kinds.SHOWN))
+
+    def _atlas(self) -> list[AtlasSpace]:
+        """Each atlas its table places the points of. What is wrong with the items' own is said at its x, y and cluster,
+        and of any other at the atlas."""
+        placed, fits = place_of(self._declared), list[AtlasSpace]()
+        for space in self._declared.atlas:
+            role, own = f"atlas.{space.name}", space is placed
+            the = f'the atlas "{space.name}"' if len(self._declared.atlas) > 1 else "the atlas"
+            if any(kept.name == space.name for kept in fits):
+                self._say(role, f"two atlases are called {space.name}, {_CHOSEN_BY_NAME}")
+                continue
+            place, says = "search.atlas_x" if own else role, _Role(says=the)
+            info = self._table(place, says, space.table)
+            # A point names its document, which its label and its picture are found by.
+            if info is None or not self._of_documents(place, says, info):
+                continue
+
+            parts = [("x", space.x, kinds.PLACE), ("y", space.y, kinds.PLACE), ("cluster", space.cluster, kinds.GROUP)]
+            x, y, groups = (
+                self._point(f"search.atlas_{part}" if own else role, f"the {part} column of {the}", column, info, kind) for part, column, kind in parts
+            )
+            channels = self._colours(role, the, space, info)
+            if x and y:
+                fits.append(space.model_copy(update={"cluster": next(iter(groups), None), "channels": channels}))
+        return fits
+
+    def _point(self, role: str, says: str, column: str | None, info: TableInfo, kind: Kind) -> list[str]:
+        """The ``column`` that says one thing of each point, where it holds."""
+        return self._held(role, _Role(says=says, naming=_Naming.OF_A_COLUMN), [column] if column is not None else [], [info], kind)
+
+    def _colours(self, role: str, the: str, space: AtlasSpace, info: TableInfo) -> list[AtlasChannel]:
+        fits: list[AtlasChannel] = []
+        for channel in space.channels:
+            says = f'the colour "{channel.name}" of {the}'
+            column = channel.column or channel.source([column.name for column in info.columns])
+            if any(kept.name == channel.name for kept in fits):
+                self._say(role, f"two colours of {the} are called {channel.name}, {_CHOSEN_BY_NAME}")
+            elif column is None:
+                layers = _numbered(channel.broadest_prefix or "")
+                self._say(role, f"{says} reads the columns {layers}, and {info.name} {self._verb('has')} none of them")
+            elif self._held(role, _Role(says=says), [column], [info], kinds.SINGLE):
+                fits.append(channel)
+        return fits
+
+    def _sampling(self) -> SamplingBinding | None:
+        sampling = self._declared.sampling
+        if sampling is None:
+            return None
+        scores, embeddings = sampling.scores, sampling.embeddings
+        if scores is not None:
+            says = _Role(says="the model's confidence")
+            info = self._table("scores", says, scores.table)
+            held = info is not None and self._held("scores", says, [scores.column], [info], kinds.CONFIDENCE) and self._of_items("scores", says, info)
+            scores = scores if held else None
+        if embeddings is not None:
+            says = _Role(says="the vectors items are compared by", plural=True, by="items are compared by")
+            info = self._table("embeddings", says, embeddings.table)
+            embeddings = embeddings if info is not None and self._compared("embeddings", says, info, embeddings.column) else None
+        return SamplingBinding(scores=scores, embeddings=embeddings)
+
+    def _capability(self, name: str, target: str, rows: Sequence[TableInfo]) -> bool:
+        table, _, column = target.partition(".")
+        view = _VIEWS.get(name)
+        if view is None:
+            # No view reads it, so nothing a person sees is lost with it.
+            info = self._tables.get(table)
+            return info is not None and (not column or info.column(column) is not None)
+        info = self._table(view.role, view.says, table)
+        if info is None:
+            return False
+        if name == "alignments" and info not in rows:
+            self._say(
+                view.role, f"{self._read_from(view.says, table)}, and only the table of the items, {_listed([row.name for row in rows])}, is asked for them"
+            )
+            return False
+        named = [column or view.column] if view.named is not None else []
+        if named == [""]:
+            self._say(view.role, f"{self._read_from(view.says, table)}, and from which of its columns is not said")
+            return False
+        held = self._held(view.role, view.says, named, [info], view.named or kinds.ANY) == named
+        return self._shaped(view.role, view.says, info, view.needs) and (not view.of_items or self._of_items(view.role, view.says, info)) and held
+
+    def _graph(self) -> GraphBinding | None:
+        graph = self._declared.graph
+        if graph is None or graph.tables() != [table for table in graph.tables() if self._table("graph", _Role(says="a part of the graph"), table) is not None]:
+            return None
+        for node in graph.nodes:
+            named = [("key", node.key, kinds.KEY), ("name", node.name, kinds.KEY), ("type", node.type, kinds.TEXT), ("rank", node.rank, kinds.WHOLE)]
+            if (says := node.passage) is not None:
+                named += [("document", says.document, kinds.KEY), ("text", says.text, kinds.TEXT), ("title", says.title, kinds.TEXT)]
+                named += [("start", says.start, kinds.NUMBER), ("end", says.end, kinds.NUMBER)]
+            for what, column, kind in named:
+                self._held("graph", _Role(says=f"the {what} of {node.label}"), [column] if column is not None else [], [self._tables[node.table]], kind)
+        # The engine compares node types, and relationship types, without their case.
+        for label in _twice(node.label.lower() for node in graph.nodes):
+            self._say("graph", f"two node types are called {label}")
+        if all(node.passage is not None for node in graph.nodes):
+            self._say("graph", "every node type is a passage, so nothing of the graph is drawn")
+        for kind, source, target in _twice((r.type.lower(), r.source.lower(), r.target.lower()) for r in graph.relationships):
+            self._say("graph", f"two relationships from {source} to {target} are called {kind}")
+        for relationship in graph.relationships:
+            self._related(relationship, {node.label: node for node in graph.nodes})
+        return None if "graph" in self._whys else graph
+
+    def _related(self, relationship: GraphRelationships, nodes: Mapping[str, GraphNodes]) -> None:
+        """Note what keeps ``relationship`` from joining the ``nodes`` it names."""
+        r, info = relationship, self._tables[relationship.table]
+        for what, column in (("kind", r.kind), ("description", r.description)):
+            self._held("graph", _Role(says=f"the {what} of {r.type}"), [column] if column is not None else [], [info], kinds.TEXT)
+        for label, column in ((r.source, r.source_key), (r.target, r.target_key)):
+            node, says = nodes.get(label), f"{r.type} names its {label} by"
+            if node is None:
+                self._say("graph", f"{r.type} joins {label}, which is no node type of the graph")
+                continue
+            self._held("graph", _Role(says=says, by=says), [column], [info], kinds.ANY)
+            key, end = self._tables[node.table].column(node.key), info.column(column)
+            if key is not None and end is not None and _text_or_type(end) != _text_or_type(key):
+                self._say("graph", f"{says} the column {column}, which is {_text_or_type(end)} where the key of {label}, {node.key}, is {_text_or_type(key)}")
+
+
+def _numbered(prefix: str) -> str:
+    return f"{prefix}0, {prefix}1 and so on"
+
+
+def _twice[Name: Hashable](names: Iterable[Name]) -> list[Name]:
+    """The names given more than once."""
+    return [name for name, times in Counter(names).items() if times > 1]

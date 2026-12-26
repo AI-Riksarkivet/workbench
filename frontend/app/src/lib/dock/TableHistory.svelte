@@ -15,7 +15,7 @@
 	import ReadFailure from '#lib/dock/ReadFailure.svelte';
 	import Subject from '#lib/identity/Subject.svelte';
 	import { asOfQuery, asOfTag, asOfVersion, openAsOf } from './as-of.ts';
-	import { doneText, rowsText } from './history-words.ts';
+	import { doneText, rowsText, unreadableText } from './history-words.ts';
 
 	let {
 		dataset,
@@ -43,6 +43,7 @@
 	const failed = $derived(pages.find((read) => read.error && !read.current));
 	const first = $derived(answers[0]);
 	const versions = $derived(answers.flatMap((answer) => answer.versions));
+	const unread = $derived(answers.flatMap((answer) => answer.unreadable));
 	const more = $derived(answers.at(-1)?.next_page ?? null);
 	const reading = $derived(answers.length < pages.length && !failed);
 
@@ -159,6 +160,9 @@
 		</ol>
 		{#if failed}
 			<p class="text-destructive px-3 py-2" role="alert">Older versions could not be listed.</p>
+		{/if}
+		{#if unread.length > 0}
+			<p class="border-border border-t px-3 py-2">{unreadableText(unread)}</p>
 		{/if}
 		{#if older.length > 0 || first.tags_cut > 0}
 			<div class="border-border flex flex-wrap items-center gap-1 border-t px-3 py-2">

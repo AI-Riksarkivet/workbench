@@ -46,6 +46,7 @@ from workbench.lancekit.one_read import TABLES_AT_ONCE
 from workbench.lancekit.read_at import ReadAt, VersionGoneError, checkout
 from workbench.lancekit.read_summary import opened, unmeasured
 from workbench.lancekit.registry import DatasetHandle
+from workbench.lancekit.unreadable import unreadable
 from workbench.source_names import check_segments
 from workbench.sources import RaskSource, SourceIdentity
 
@@ -74,6 +75,22 @@ class Provenance(StrEnum):
     UNANSWERED = "unanswered"
 
 
+class IndexWork(StrEnum):
+    """What a version that changed the table's indexes alone did, which Lance names ``CreateIndex`` whichever it was."""
+
+    BUILT = "built"
+    DROPPED = "dropped"
+    #: Built again over the rows written since, or brought up to date with them: the transaction tells the two not apart.
+    RENEWED = "renewed"
+
+    @classmethod
+    def of(cls, new: int, removed: int) -> IndexWork | None:
+        """By how many indexes the transaction adds and removes."""
+        if not new:
+            return cls.DROPPED if removed else None
+        return cls.RENEWED if removed else cls.BUILT
+
+
 class TableVersion(BaseModel):
     """One version of a table, as its manifest and, on a lakehouse, its record say."""
 
@@ -85,6 +102,8 @@ class TableVersion(BaseModel):
     gained: int | None = None
     #: What was done, by Lance's own name (``Append``, ``Delete``, ``CreateIndex``, ...); ``None`` where Lance names none.
     operation: str | None = None
+    #: What was done to the indexes, where that is what the version did and it is told.
+    indexes: IndexWork | None = None
     #: The principal the lakehouse verified, and the run and job its writer named; ``None`` where none is recorded.
     author: str | None = None
     run_id: str | None = None
@@ -103,6 +122,8 @@ class TableHistory(BaseModel):
 
     table: str
     versions: list[TableVersion]
+    #: The versions of the page that Lance cannot read, newest first: a manifest damaged or cut short, or a newer Lance's.
+    unreadable: list[int] = Field(default_factory=list)
     #: What the next page is asked for by, or ``None`` at the oldest version the table holds.
     next_page: str | None = None
     tags: list[TableTag] = Field(default_factory=list)
@@ -115,7 +136,7 @@ class Unmatched(StrEnum):
 
     #: The table was first written later: it is read at its first version.
     LATER = "later"
-    #: Cleanup removed versions around that moment: it is read at the nearest one the table still holds.
+    #: Versions around that moment were removed by cleanup, or cannot be read: it is read at the nearest one the table still holds.
     REMOVED = "removed"
 
 
@@ -169,9 +190,37 @@ def _opened(handle: DatasetHandle, table: str) -> lance.LanceDataset:
     return handle.dataset(table)
 
 
-def _tags(ds: lance.LanceDataset) -> dict[str, int]:
-    """The version each of the table's tags names; a tag of a branch names none of the history read here."""
-    return {name: int(tag["version"]) for name, tag in bounded(ds.tags.list).items() if tag.get("branch") is None}
+class _Tagged(BaseModel):
+    """What a tag names: a version of the table, or of a branch of it, which is no version of the history read here."""
+
+    version: int
+    branch: str | None = None
+
+
+def _tags(ds: lance.LanceDataset) -> dict[str, _Tagged]:
+    return {name: _Tagged.model_validate(tag) for name, tag in bounded(ds.tags.list).items()}
+
+
+def _listed(ds: lance.LanceDataset, offset: int, limit: int) -> tuple[list[Any], list[int]]:
+    """The ``limit`` versions after the newest ``offset``, newest first, and the numbers among them of those Lance cannot
+    read: one such fails the listing of all, so they are then read one at a time (measured 2026-12-26 on pylance 15.0.0,
+    a manifest cut short, emptied or overwritten, which the listing of numbers alone does not read)."""
+    try:
+        return list(bounded(lambda: ds.versions(offset=offset, limit=limit, descending=True))), []
+    except (OSError, ValueError, RuntimeError) as exc:
+        if unreadable(exc) is None:
+            raise
+    numbers = sorted((int(ref["version"]) for ref in bounded(ds.version_refs)), reverse=True)[offset : offset + limit]
+    read: list[Any] = []
+    lost: list[int] = []
+    for i, number in enumerate(numbers):
+        try:
+            read += bounded(lambda at=offset + i: ds.versions(offset=at, limit=1, descending=True))
+        except (OSError, ValueError, RuntimeError) as exc:
+            if unreadable(exc) is None:
+                raise
+            lost.append(number)
+    return read, lost
 
 
 def table_history(handle: DatasetHandle, caller: LakehouseCaller, table: str, *, limit: int = PAGE_VERSIONS, page: str | None = None) -> TableHistory:
@@ -191,14 +240,20 @@ def table_history(handle: DatasetHandle, caller: LakehouseCaller, table: str, *,
         # was written since: the page is found by its version, never by a count taken earlier.
         offset = sum(1 for ref in bounded(ds.version_refs) if int(ref["version"]) >= int(asked[1]))
     # One more than the page: what its oldest gained is told from the one below it.
-    listed: list[Any] = list(bounded(lambda: ds.versions(offset=offset, limit=limit + 1, descending=True)))
+    listed, lost = _listed(ds, offset, limit + 1)
+    numbers = sorted([*(int(entry["version"]) for entry in listed), *lost], reverse=True)
+    more = len(numbers) > limit
+    shown = numbers[:limit]
     said = _said_by_lakehouse(handle, caller, table, limit=limit, token=asked[2] if asked is not None else None)
     versions: list[TableVersion] = []
-    for i, entry in enumerate(listed[:limit]):
+    for i, entry in enumerate(listed):
+        if int(entry["version"]) not in shown:
+            continue
         version, rows = int(entry["version"]), int(entry["metadata"]["total_rows"])
         below = listed[i + 1] if i + 1 < len(listed) else None
         adjoins = below is not None and int(below["version"]) == version - 1
         record = said.rows.get(version, _Record(version=version))
+        did = record if said.provenance is Provenance.RECORDED else _transacted(ds, version)
         versions.append(
             TableVersion(
                 version=version,
@@ -206,39 +261,50 @@ def table_history(handle: DatasetHandle, caller: LakehouseCaller, table: str, *,
                 committed_at=entry["timestamp"].astimezone(UTC),
                 rows=rows,
                 gained=rows - int(below["metadata"]["total_rows"]) if below is not None and adjoins else None,
-                operation=record.operation if said.provenance is Provenance.RECORDED else _operation(ds, version),
+                operation=did.operation,
+                indexes=IndexWork.of(did.new_indices, did.removed_indices),
                 author=record.author,
                 run_id=record.run_id,
                 job=record.job,
             )
         )
-    tags = sorted(_tags(ds).items(), key=lambda tag: (-tag[1], tag[0]))
-    more = len(listed) > limit
+    tags = sorted(((name, tag.version) for name, tag in _tags(ds).items() if tag.branch is None), key=lambda tag: (-tag[1], tag[0]))
     return TableHistory(
         table=table,
         versions=versions,
-        next_page=f"{versions[-1].version}{f'~{said.token}' if said.token else ''}" if more and versions else None,
+        unreadable=[version for version in lost if version in shown],
+        next_page=f"{shown[-1]}{f'~{said.token}' if said.token else ''}" if more else None,
         tags=[TableTag(name=name, version=version) for name, version in tags[:MOST_TAGS]],
         tags_cut=max(0, len(tags) - MOST_TAGS),
         provenance=said.provenance,
     )
 
 
-def _operation(ds: lance.LanceDataset, version: int) -> str | None:
-    """What committed ``version``, by Lance's own name; ``None`` where its transaction cannot be read, or names none."""
+def _transacted(ds: lance.LanceDataset, version: int) -> _Record:
+    """What committed ``version``, by its transaction: Lance's own name of the operation, and the indexes it added and
+    removed; nothing where the transaction cannot be read, or names none."""
     try:
         transaction = bounded(lambda: ds.read_transaction(version))
     except (OSError, ValueError, NotImplementedError):
-        return None
-    name = None if transaction is None else type(transaction.operation).__name__
-    return None if name == _UNNAMED else name
+        transaction = None
+    operation = None if transaction is None else transaction.operation
+    if operation is None or type(operation).__name__ == _UNNAMED:
+        return _Record(version=version)
+    if isinstance(operation, lance.LanceOperation.CreateIndex):
+        new, removed = len(operation.new_indices), len(operation.removed_indices)
+        return _Record(version=version, operation="CreateIndex", new_indices=new, removed_indices=removed)
+    return _Record(version=version, operation=type(operation).__name__)
 
 
 class _Record(BaseModel):
-    """What the lakehouse's commit log says of one version (`docs/rask/catalog-openapi.json`, HistoryRow)."""
+    """What the lakehouse's commit log says of one version (`docs/rask/catalog-openapi.json`, HistoryRow,
+    whose details of an operation hold a list as its length), or the version's own transaction."""
 
     version: int
     operation: str | None = None
+    #: How many indexes it added and removed, where its operation holds any.
+    new_indices: int = 0
+    removed_indices: int = 0
     author: str | None = None
     run_id: str | None = None
     job: str | None = None
@@ -299,9 +365,9 @@ def as_of(handle: DatasetHandle, written: str) -> tuple[ReadAt, AsOf]:
         at = TableAt.of(checkout(ds, asked.table, asked.at))
     else:
         tagged = _tags(ds).get(asked.tag or "")
-        if tagged is None:
-            raise VersionGoneError(asked.table, None, tag=asked.tag)
-        at = TableAt.of(bounded(lambda: ds.checkout_version(tagged)))
+        if tagged is None or tagged.branch is not None:
+            raise VersionGoneError(asked.table, None, tag=asked.tag, branch=None if tagged is None else tagged.branch)
+        at = TableAt.of(bounded(lambda: ds.checkout_version(tagged.version)))
 
     def resolve(name: str) -> tuple[TableAt, Unmatched | None]:
         return _current_at(handle.dataset(name), at)
@@ -327,19 +393,29 @@ def _current_at(ds: lance.LanceDataset, moment: TableAt) -> tuple[TableAt, Unmat
 
     Found by halving over the versions' numbers, which one listing answers with no manifest read, so a table of a
     thousand versions reads about ten manifests rather than all of them."""
+
+    def at(i: int) -> TableAt:
+        return TableAt.of(bounded(lambda: ds.checkout_version(numbers[i])))
+
     latest = TableAt.of(ds)
     if latest.committed_at <= moment.committed_at:
         return latest, None
     numbers = [int(ref["version"]) for ref in bounded(ds.version_refs)]
 
-    def at(i: int) -> TableAt:
-        return TableAt.of(bounded(lambda: ds.checkout_version(numbers[i])))
-
     # `low` was committed by then and `high` was not; the latest is known not to have been.
     low, high = -1, len(numbers) - 1
     while high - low > 1:
         middle = (low + high) // 2
-        if at(middle).committed_at <= moment.committed_at:
+        try:
+            found = at(middle)
+        except (OSError, ValueError) as exc:
+            if unreadable(exc) is None:
+                raise
+            # When it was committed nothing says: the nearest that can be read stands in for it, as for one removed.
+            del numbers[middle]
+            high -= 1
+            continue
+        if found.committed_at <= moment.committed_at:
             low = middle
         else:
             high = middle

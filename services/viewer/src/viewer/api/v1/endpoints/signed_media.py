@@ -152,7 +152,7 @@ def _document_cell(handle: DatasetHandle, item: DocumentItem) -> _Cell:
     if item.role == "media":
         column, mime_column, default_mime = binding.media_blob, binding.mime, "application/octet-stream"
     elif binding.thumbnail is None:
-        raise NotFoundError("the dataset declares no thumbnails")
+        raise NotFoundError(handle.descriptor.why_without("document.thumbnail") or "the dataset declares no thumbnails")
     else:
         column, mime_column, default_mime = binding.thumbnail, binding.thumbnail_mime, "image/jpeg"
     ds = table_dataset(handle, binding.table)

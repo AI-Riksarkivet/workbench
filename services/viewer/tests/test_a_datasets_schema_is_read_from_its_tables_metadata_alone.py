@@ -38,6 +38,8 @@ UNDESCRIBED: Final = {
     "stamped": False,
     "unchecked": False,
     "problem": None,
+    "left_out": {},
+    "faults": {},
     "suggested": True,
 }
 
@@ -179,6 +181,7 @@ def test_each_table_answers_its_version_rows_fields_key_and_indexes(viewer: Test
         ("text_idx", "Inverted", ["text"], False),
         ("vec_idx", "Vector", ["vec"], None),
     ]
+    assert {ix["name"]: ix["method"] for ix in chunks["indexes"]} == {"chunk_id_idx": None, "text_idx": None, "vec_idx": "IVF_FLAT"}
 
 
 def test_an_index_behind_its_table_counts_the_rows_appended_since_as_uncovered(viewer: TestClient) -> None:
@@ -195,6 +198,34 @@ def test_a_table_written_in_appends_with_rows_deleted_answers_its_fragments_and_
     chunks = _table(_schema(viewer, LETTERS), "chunks")
 
     assert (chunks["fragments"], chunks["deleted_rows"], chunks["row_count"]) == (4, 10, 140)
+
+
+def test_a_table_answers_its_own_rules_of_compaction_and_no_index_lance_keeps_for_itself(tmp_path: Path) -> None:
+    left = write_table(tmp_path / "lake", ["acme", "tended", "left"], pa.table({"n": [0]}))
+    left.update_config({"lance.compaction.materialize_deletions": "false", "lance.compaction.target_rows_per_fragment": "many"})
+    # A bare table, written as Lance writes one unasked: with no stable row ids, which alone leaves a reuse index.
+    (tmp_path / "loose").mkdir()
+    uri = str(tmp_path / "loose" / "scans.lance")
+    for n in range(6):
+        table = lance.write_dataset(pa.table({"n": [n]}), uri, mode="append" if n else "create")
+    table.create_scalar_index("n", "BTREE")
+    table.optimize.compact_files(defer_index_remap=True)
+    table.update_config({"lance.compaction.target_rows_per_fragment": "4", "lance.compaction.materialize_deletions_threshold": "0.5"})
+    assert "__lance_frag_reuse" in {ix.name for ix in lance.dataset(uri).describe_indices()}
+
+    with TestClient(create_viewer_app(_settings(tmp_path))) as viewer:
+        scans = _table(_schema(viewer, SCANS), "scans")
+        kept = _table(_schema(viewer, f"{LAKE}~acme$tended"), "left")
+        ids = [
+            viewer.get(f"/api/datasets/{dataset}").json()["tables"][name]["stable_row_ids"]
+            for dataset, name in ((SCANS, "scans"), (f"{LAKE}~acme$tended", "left"))
+        ]
+
+    assert [ix["name"] for ix in scans["indexes"]] == ["n_idx"]
+    assert scans["compaction"] == {"target_rows": 4, "deleted_share": 0.5}
+    # A value that is no number is unsaid: Lance's own default stands.
+    assert kept["compaction"] == {"target_rows": 1_048_576, "deleted_share": None}
+    assert ids == [False, True]
 
 
 def test_a_plain_table_answers_as_one_table_its_rows_suggested_as_the_items(viewer: TestClient) -> None:

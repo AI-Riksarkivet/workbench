@@ -225,7 +225,7 @@
 				{@const total = index.indexed_rows + index.unindexed_rows}
 				<li class="flex items-center gap-1.5 px-2 text-xs" style:height="{PART.index}px">
 					<Zap class="text-muted-foreground size-3 shrink-0" aria-hidden="true" />
-					<span class="text-foreground shrink-0">{indexKind(index)}</span>
+					<span class="text-foreground shrink-0" title={index.method}>{indexKind(index)}</span>
 					<span
 						class="text-muted-foreground min-w-0 flex-1 truncate"
 						title={index.columns.join(', ')}>{index.columns.join(', ')}</span

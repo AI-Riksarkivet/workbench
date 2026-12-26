@@ -5,6 +5,7 @@
 import { relevanceOf, type Document, type Hit } from '@workbench/explorer-api';
 import type { DatasetView } from '@workbench/explorer-api/descriptor';
 import { fmtTime } from '#lib/explore/utils.ts';
+import { humanize } from '#lib/words.ts';
 
 /** A table column. `render` gives the displayed string. Set `numeric` for
  *  columns that sort/filter on a number — then `sortValue` supplies the raw
@@ -43,14 +44,6 @@ export type DocumentColumn = {
 function asNum(value: unknown): number | null {
 	const n = typeof value === 'string' && value !== '' ? Number(value) : value;
 	return typeof n === 'number' && Number.isFinite(n) ? n : null;
-}
-
-/** A raw identity field name as a column head, in sentence case (drops an `id` word, so `doc_id` → "Doc",
- *  `chunk_id` → "Chunk"). */
-function humanize(field: string): string {
-	const parts = field.split(/[_\s]+/).filter((p) => p && p.toLowerCase() !== 'id');
-	const base = parts.length ? parts.join(' ') : field;
-	return base.charAt(0).toUpperCase() + base.slice(1);
 }
 
 /** Whether a column of `type` is ordered by the number it holds, and stands at the right as numbers do. A length of time

@@ -1,4 +1,5 @@
 /** The description's roles as its pane lists them: in the groups a person thinks of them by, and named in a sentence. */
+import { reasonsOf } from '#lib/dock/status.ts';
 import type { Field } from './form.ts';
 
 const GROUPS: readonly (readonly [string, RegExp])[] = [
@@ -11,22 +12,33 @@ const GROUPS: readonly (readonly [string, RegExp])[] = [
 export interface RoleGroup {
 	name: string;
 	fields: Field[];
+	/** Why each part of the group no field stands for was left out: another atlas, another search. */
+	lost: string[];
 }
 
-/** `fields` in their groups, those nothing in the tables fits apart: they are named once, in one line. */
+/** `fields` in their groups, those nothing in the tables fits apart: they are named once, in one line. A role in `lost`,
+ *  the roles left out of the description that applies, keeps its place, where why is said; a part with no field of its own
+ *  is said in its group. */
 export function grouped(
 	fields: readonly Field[],
-	editing = false,
+	{
+		editing = false,
+		lost = {},
+	}: { editing?: boolean; lost?: Readonly<Record<string, string>> } = {},
 ): { groups: RoleGroup[]; absent: Field[] } {
 	// A graph is stated in a person's own words, so it can be stated, and stand, where nothing in the tables suggests one.
 	const own = (field: Field): boolean =>
 		field.kind === 'graph' && (editing || field.value !== null);
-	const held = fields.filter((field) => field.state !== 'absent' || own(field));
+	const held = fields.filter(
+		(field) => field.state !== 'absent' || own(field) || Object.hasOwn(lost, field.path),
+	);
+	const parts = Object.entries(lost).filter(([path]) => !fields.some((f) => f.path === path));
 	return {
 		groups: GROUPS.map(([name, paths]) => ({
 			name,
 			fields: held.filter((field) => paths.test(field.path)),
-		})).filter((group) => group.fields.length > 0),
+			lost: reasonsOf(Object.fromEntries(parts.filter(([path]) => paths.test(path)))),
+		})).filter((group) => group.fields.length > 0 || group.lost.length > 0),
 		absent: fields.filter((field) => !held.includes(field)),
 	};
 }

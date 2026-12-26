@@ -139,7 +139,7 @@ test('a dataset nothing describes opens on its schema beside its rows: one card,
 	const files = survey.getByRole('button', { name: '3 fragments · 1 deleted row' });
 	await files.hover();
 	await expect(page.locator('[data-slot="tooltip-content"]')).toContainText(
-		'1 row of the 5 it stores is deleted (20%): past a tenth, compaction rewrites the files without them.',
+		'1 row of the 5 it stores is deleted (20%): past 10%, compaction rewrites the files without them.',
 	);
 	await expect(shown(page, 'Schema')).toHaveText('This dataset is not described yet · 4 rows');
 	// The list says the same of the index, in words.
@@ -323,7 +323,7 @@ test('a stamped dataset’s description is read beside its tables, each role lit
 	await expect(card(page, 'chunks')).not.toHaveAttribute('data-dimmed', 'true');
 	// Read, a role is no control; who may change it is said in the annotator's words.
 	await expect(pane.locator('[data-role]').getByRole('button')).toHaveCount(0);
-	await expect(pane.getByTestId('describe-refusal')).toContainText('only someone who may write');
+	await expect(pane.getByTestId('describe-refusal')).toContainText('Only someone who may write');
 });
 
 const CHECKED = /\/api\/viewer\/api\/datasets\/[^/]+\/check(\?|$)/;
@@ -463,4 +463,64 @@ test('a pane opened beside the diagram moves no button of the toolbar from under
 	await check.click();
 	await expect(fit).toBeVisible();
 	expect((await check.boundingBox())?.x).toBe(before?.x);
+});
+
+const FACTS_READ = /\/api\/viewer\/api\/datasets\/[^/]+(\?|$)/;
+
+test('a role whose column is gone is said once at the foot of the page and once at the role, beside the column it names, until the reader answers it again', async ({
+	page,
+	context,
+}) => {
+	// Who may describe the letters.
+	await signIn(context, person('Curator'));
+	const gone = 'the title, the column heading, is not in chunks';
+	const left_out = { 'search.title': gone };
+	const faults = {
+		'search.title': { text: 'heading is not in chunks', columns: ['heading'], made_again: false },
+	};
+	await answering(page, (schema) => {
+		schema.description = { ...schema.description, left_out, faults };
+	});
+	await page.route(FACTS_READ, async (route) => {
+		const response = await route.fetch();
+		await route.fulfill({ response, json: { ...(await response.json()), left_out } });
+	});
+	// The suggestion names every role as the description does.
+	await page.route('**/descriptor/suggestion*', async (route) => {
+		const response = await route.fetch();
+		const body = (await response.json()) as { search: { value: { title: { value: string[] } } } };
+		body.search.value.title.value = ['heading'];
+		await route.fulfill({ response, json: body });
+	});
+	await page.goto(LETTERS);
+
+	// The rest of the description is used: its items are listed, and the bar says the part once.
+	const bar = page.getByRole('region', { name: 'Status', exact: true });
+	await expect(shown(page, 'Results')).toContainText('1–3 of 3 documents');
+	await expect(bar).toContainText('Part of this dataset’s description could not be used');
+
+	// With the Schema in front its footer says it, and the bar says nothing twice; why stands at the role alone.
+	await rail(page).getByRole('link', { name: 'Schema', exact: true }).click();
+	await expect(shown(page, 'Schema')).toContainText(
+		'Part of this dataset’s description could not be used',
+	);
+	await expect(bar).not.toContainText('could not be used');
+	const note = footer(page, 'Schema').getByRole('button', { name: 'Note', exact: true });
+	await note.hover();
+	await expect(page.locator('[data-slot="tooltip-content"]')).toContainText(
+		'The title, the column heading, is not in chunks.',
+	);
+	await toolbar(page, 'Schema').getByRole('button', { name: 'Description', exact: true }).click();
+	const pane = page.getByRole('region', { name: 'Description', exact: true });
+	// The pane says why itself, so the footer does not.
+	await expect(note).toHaveCount(0);
+	const title = page.locator('[data-role="search.title"]');
+	await expect(title.locator('[data-lost]')).toHaveText('heading');
+	await expect(title).toContainText('heading is not in chunks');
+	await expect(pane.getByText('is not in chunks')).toHaveCount(1);
+
+	// Described again, the role keeps its column and its reason until it is answered.
+	await footer(page, 'Schema').getByRole('button', { name: 'Describe again' }).click();
+	await expect(title.locator('[data-lost]')).toHaveText('heading');
+	await expect(page.getByTestId('still-left-out')).toHaveText('One part is still left out.');
 });

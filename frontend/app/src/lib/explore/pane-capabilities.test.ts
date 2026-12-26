@@ -17,7 +17,9 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	itemsHaveMedia,
+	nothingListed,
 	panelGates,
+	sendGate,
 	plainGates,
 	panesFor,
 	plainPanes,
@@ -26,10 +28,16 @@ import {
 	type ViewerCapabilities,
 } from './pane-capabilities.ts';
 
-const view = (isPlayable: boolean, capabilities: string[] = []): ViewerCapabilities => ({
+const view = (
+	isPlayable: boolean,
+	capabilities: string[] = [],
+	lost: Record<string, string> = {},
+): ViewerCapabilities => ({
 	isPlayable,
 	hasCapability: (name) => capabilities.includes(name),
+	whyWithout: (role) => lost[role] ?? null,
 });
+const NONE_LOST = { transcript: null, speakers: null };
 
 const IMAGE_CORPUS = view(false);
 const AV_CORPUS = view(true, ['alignments', 'diarization']);
@@ -41,7 +49,7 @@ describe('what an IMAGE corpus offers', () => {
 			timeline: false,
 			transcript: false,
 			speakers: false,
-			tabs: false,
+			lost: NONE_LOST,
 		});
 	});
 
@@ -59,21 +67,26 @@ describe('the gates are independent', () => {
 		expect(panes.timeline).toBe(true);
 		expect(panes.transcript).toBe(false);
 		expect(panes.speakers).toBe(false);
-		expect(panes.tabs).toBe(false);
 	});
 
 	it('alignments without diarization offers Transcript only', () => {
 		const panes = panesFor(view(true, ['alignments']));
 
 		expect([panes.transcript, panes.speakers]).toEqual([true, false]);
-		expect(panes.tabs).toBe(true);
 	});
 
 	it('diarization without alignments offers Speakers only', () => {
 		const panes = panesFor(view(true, ['diarization']));
 
 		expect([panes.transcript, panes.speakers]).toEqual([false, true]);
-		expect(panes.tabs).toBe(true);
+	});
+
+	it('a view whose part of the description could not be used says why, and the other is shown', () => {
+		const why = 'the speaker turns are read from turns, which is not in this dataset';
+		const panes = panesFor(view(true, ['alignments'], { diarization: why }));
+
+		expect([panes.speakers, panes.lost]).toEqual([false, { transcript: null, speakers: why }]);
+		expect(shownTab('speakers', panes)).toBe('transcript');
 	});
 
 	it('a fully-declared corpus offers everything', () => {
@@ -81,7 +94,7 @@ describe('the gates are independent', () => {
 			timeline: true,
 			transcript: true,
 			speakers: true,
-			tabs: true,
+			lost: NONE_LOST,
 		});
 	});
 });
@@ -92,7 +105,7 @@ describe('before a descriptor exists', () => {
 			timeline: false,
 			transcript: false,
 			speakers: false,
-			tabs: false,
+			lost: NONE_LOST,
 		});
 	});
 });
@@ -185,13 +198,12 @@ function descriptor(extra: Record<string, unknown> = {}): unknown {
 	};
 }
 
+/** `left_out`: the roles its tables do not hold, each with why, as the viewer says them. */
 const stamped = (
 	extra: Record<string, unknown> = {},
-	unreadable: Record<string, string> = {},
+	left_out: Record<string, string> = {},
 ): DatasetView =>
-	new DatasetView(
-		v.parse(DatasetDescriptorSchema, { ...(descriptor(extra) as object), unreadable }),
-	);
+	new DatasetView(v.parse(DatasetDescriptorSchema, { ...(descriptor(extra) as object), left_out }));
 
 const ATLAS_SPACE = {
 	name: 'text',
@@ -202,15 +214,8 @@ const ATLAS_SPACE = {
 	channels: [],
 };
 
-/** A graph over the one table every dataset here holds, and a relationship over one none does. */
+/** A graph over the one table every dataset here holds. */
 const GRAPH = { nodes: [{ label: 'Item', table: 'items', key: 'id' }], relationships: [] };
-const VOYAGES = {
-	type: 'SAILED_TO',
-	source: 'Item',
-	target: 'Item',
-	source_key: 'a',
-	target_key: 'b',
-};
 
 type ViewPanel = 'atlas' | 'graph' | 'tree';
 const VIEW_PANELS: readonly ViewPanel[] = ['atlas', 'graph', 'tree'];
@@ -259,24 +264,60 @@ describe('the view panels follow what the dataset declares', () => {
 			'this dataset’s description names no x and y columns for an atlas',
 		);
 		expect(why(panelGates(stamped({ graph: GRAPH })), 'graph')).toBeNull();
-		for (const table of ['voyages', 'constructor']) {
-			const absent = stamped({ graph: { ...GRAPH, relationships: [{ ...VOYAGES, table }] } });
-			expect(why(panelGates(absent), 'graph')).toBe(
-				`its knowledge graph is read from ${table}, which this dataset does not hold`,
-			);
-		}
 	});
 
-	it('a table of the graph the reader is refused is not one the dataset lacks: it is named with the refusal', () => {
-		const relationships = ['voyages', 'crews', 'ports'].map((table, i) => ({
-			...VOYAGES,
-			type: `T${i}`,
-			table,
-		}));
-		const refused = { crews: 'the catalog lists it, but does not let you read its rows' };
-		expect(why(panelGates(stamped({ graph: { ...GRAPH, relationships } }, refused)), 'graph')).toBe(
-			`its knowledge graph is read from voyages, ports, which this dataset does not hold; and from crews: ${refused.crews}`,
+	it('a panel whose part of the description could not be used says why, never that nothing declares it', () => {
+		const lost = {
+			graph: 'the name of Ship, the column name, is not in ships',
+			topics: 'the topic tree, the column tree, holds text, not JSON',
+			'atlas.map': 'the atlas "map" is read from points, which is not in this dataset',
+			'search.atlas_x': 'the x column of the atlas, east, is not in items',
+			'vectors.items.v': 'the vectors, the column v, are not in items',
+			embeddings: 'items are compared by the column v, which holds text, not vectors',
+			'search.title': 'the title, the column name, is not in items',
+		};
+		const gates = panelGates(stamped({}, lost));
+		expect([gates.graph, gates.tree]).toEqual([lost.graph, lost.topics]);
+		expect(gates.atlas).toBe(`${lost['atlas.map']}; its x column, east, is not in items`);
+		expect(gates.neighbours).toBe(`${lost['vectors.items.v']}; ${lost.embeddings}`);
+
+		// What still stands of a panel's part keeps it open.
+		const held = stamped(
+			{ atlas: [ATLAS_SPACE], sampling: { embeddings: { table: 'items', column: 'w' } } },
+			lost,
 		);
+		expect([panelGates(held).atlas, panelGates(held).neighbours]).toEqual([null, null]);
+	});
+
+	it('says what the reader does first to list items, or once why none can be', () => {
+		const vectors = { semantic: { table: 'items', column: 'v', dim: 2, query_encoder: 'text' } };
+		const search = { row_table: 'items', vectors };
+		const none = { row_table: 'items', fts: null, vectors: {} };
+		const lost = {
+			'search.fts': 'the searched text, the column text, is not in items',
+			'search.body': 'the body text, the column text, is not in items',
+			'search.atlas_x': 'the x column of the atlas, east, is not in items',
+		};
+		expect([
+			nothingListed(stamped({ search, atlas: [ATLAS_SPACE] })),
+			nothingListed(stamped({ search }, lost)),
+			nothingListed(stamped({ search: none, atlas: [ATLAS_SPACE] }, lost)),
+			nothingListed(stamped({ search: none }, lost)),
+		]).toEqual([
+			'Search, or select a region of the atlas, then send what is listed to a project.',
+			'Search, then send what is listed to a project.',
+			'Select a region of the atlas, then send what is listed to a project.',
+			`None of its items can be listed to send: ${lost['search.fts']}; ${lost['search.atlas_x']}.`,
+		]);
+	});
+
+	it('sends no texts whose text is left out, and any other items all the same', () => {
+		const left_out = { 'search.body': 'the body text, the column text, is not in items' };
+		const facts = { stamped: true, read_only: null, left_out };
+		expect(sendGate(facts, true)).toBe(
+			`These items have no text to label: ${left_out['search.body']}.`,
+		);
+		expect([sendGate(facts), sendGate({ ...facts, left_out: {} }, true)]).toEqual([null, null]);
 	});
 
 	it('while the descriptor is read, every view is closed as loading', () => {

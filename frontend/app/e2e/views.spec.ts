@@ -106,7 +106,7 @@ test('a saved link to a view lands on the dock with that panel in front, or with
 	await page.goto('/datasets/lake~acme%24notes/graph');
 	await expect(tab(page, 'Graph')).toHaveAttribute('aria-selected', 'true');
 	await expect(page.getByRole('region', { name: 'No graph here' })).toContainText(
-		'Graph is not available: this dataset declares no knowledge graph.',
+		'This dataset declares no knowledge graph.',
 	);
 });
 

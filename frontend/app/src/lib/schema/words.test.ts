@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { SchemaIndex, SchemaTable } from '#lib/api/datasets.api.ts';
-import { coverage, storage, typeText } from './words.ts';
+import { coverage, indexKind, storage, typeText } from './words.ts';
 
 const index = (indexed_rows: number, unindexed_rows: number): SchemaIndex => ({
 	name: 'text_idx',
 	index_type: 'Inverted',
+	method: null,
 	columns: ['text'],
 	language: null,
 	metric: null,
@@ -12,8 +13,13 @@ const index = (indexed_rows: number, unindexed_rows: number): SchemaIndex => ({
 	unindexed_rows,
 });
 
-const stored = (row_count: number, deleted_rows: number, fragments: number) =>
-	storage({ row_count, deleted_rows, fragments } as SchemaTable);
+const LANCES = { target_rows: 1_048_576, deleted_share: 0.1 };
+const stored = (
+	row_count: number,
+	deleted_rows: number,
+	fragments: number,
+	compaction: SchemaTable['compaction'] = LANCES,
+) => storage({ row_count, deleted_rows, fragments, compaction });
 
 describe('what the schema says of an index and of a table’s files', () => {
 	it('says how many rows an index leaves uncovered, and nothing of one that covers them all', () => {
@@ -36,6 +42,18 @@ describe('what the schema says of an index and of a table’s files', () => {
 		expect(stored(10, 0, 3)).toMatchObject({ text: '3 fragments', marked: false });
 		expect(stored(10, 0, 3)?.detail).toContain('would fit in 1');
 		expect(stored(2_000_000, 0, 2)?.detail).not.toContain('would fit');
+	});
+
+	it('goes by the table’s own settings where it has them', () => {
+		const own = { target_rows: 100, deleted_share: 0.5 };
+		expect(stored(600, 0, 6, own)?.detail).toBe('Its rows are in 6 fragments.');
+		expect(stored(60, 40, 1, own)).toMatchObject({ marked: false });
+		expect(stored(40, 60, 1, own)?.detail).toContain('past 50%, compaction rewrites');
+		expect(stored(1, 99, 1, { ...own, deleted_share: null })).toMatchObject({ marked: false });
+	});
+
+	it('names Lance’s substring index in words', () => {
+		expect(indexKind({ ...index(1, 0), index_type: 'FM' })).toBe('Substring');
 	});
 });
 

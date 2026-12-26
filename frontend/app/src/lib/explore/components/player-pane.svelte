@@ -46,6 +46,7 @@
 	import { Button } from '@ui-kit/core';
 	import * as Empty from '@ui-kit/core/empty';
 	import * as Collapsible from '@ui-kit/core/collapsible';
+	import { GatedAction } from '@ui-kit/core/gated-action';
 	import { Spinner } from '@ui-kit/core/spinner';
 	import { itemTitle } from '#lib/item-name.ts';
 	import { panesFor, shownTab } from '#lib/explore/pane-capabilities.ts';
@@ -1099,6 +1100,20 @@
 					aria-label="Synced views"
 					data-folded={folded}
 				>
+					{#snippet pick(which: 'transcript' | 'speakers', label: string)}
+						{@const lost = panes.lost[which]}
+						{#if panes[which] || lost !== null}
+							<GatedAction allowed={lost === null} action={label} reason={lost ?? ''}>
+								<Button
+									variant={shown === which ? 'secondary' : 'ghost'}
+									size="xs"
+									aria-pressed={shown === which}
+									data-testid="tab-{which}"
+									onclick={() => (tab = which)}>{label}</Button
+								>
+							</GatedAction>
+						{/if}
+					{/snippet}
 					{#snippet foldButton()}
 						<Button
 							variant="ghost"
@@ -1121,28 +1136,8 @@
 						<div class="flex shrink-0 items-start p-1">{@render foldButton()}</div>
 					{:else}
 						<div class="flex shrink-0 items-center gap-1 px-2 pt-1" data-testid="viewer-bridge-bar">
-							{#if panes.transcript}
-								<Button
-									variant={shown === 'transcript' ? 'secondary' : 'ghost'}
-									size="xs"
-									aria-pressed={shown === 'transcript'}
-									data-testid="tab-transcript"
-									onclick={() => (tab = 'transcript')}
-								>
-									Transcript
-								</Button>
-							{/if}
-							{#if panes.speakers}
-								<Button
-									variant={shown === 'speakers' ? 'secondary' : 'ghost'}
-									size="xs"
-									aria-pressed={shown === 'speakers'}
-									data-testid="tab-speakers"
-									onclick={() => (tab = 'speakers')}
-								>
-									Speakers
-								</Button>
-							{/if}
+							{@render pick('transcript', 'Transcript')}
+							{@render pick('speakers', 'Speakers')}
 							<span class="flex-1"></span>
 							{@render foldButton()}
 						</div>

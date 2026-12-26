@@ -2,8 +2,8 @@
 	/**
 	 * A panel footer's one action where the panel lists or selects items: "Send n items to a project", n the count it
 	 * sends, opening the send dialog with exactly those items. Disabled with its reason where the dataset cannot be sent
-	 * (`sendGate`: its source is not marked annotatable, or nothing describes its rows), while nothing is listed or
-	 * selected (`empty`, what the reader does first), or while what it would send is still being read (`busy`), so the
+	 * (`sendGate`: its source is not marked annotatable, nothing describes its rows, or its items are texts its tables do
+	 * not hold), while nothing is listed or selected (`empty`, what the reader does first), or while what it would send is still being read (`busy`), so the
 	 * count it says and the items it sends are always the same rows. Where the footer is too narrow it says "Send n items"
 	 * (its `short` step, `FitItem`), its whole name kept as its accessible name.
 	 */
@@ -46,7 +46,7 @@
 	let open = $state(false);
 	const why = $derived(
 		refused ??
-			sendGate(page.data.facts ?? null) ??
+			sendGate(page.data.facts ?? null, from?.mediaKind === 'none') ??
 			(from === null ? UNDESCRIBED : null) ??
 			busy ??
 			(total === 0 ? empty : null),

@@ -1,7 +1,7 @@
 """Run one search over one dataset: embed the query, rank by the mode it names, and complete the hits.
 
-``fts``, ``hybrid`` and ``all`` are refused where the dataset lacks what they rank by. Any other mode that it does not
-declare finds nothing.
+``fts``, ``hybrid`` and ``all`` are refused where the dataset lacks what they rank by, and so is any mode it was described
+with that its tables cannot rank by. Any other mode finds nothing.
 """
 
 from __future__ import annotations
@@ -88,12 +88,11 @@ def _fts_binding(target: SearchTarget) -> FtsBinding:
     """The full-text column a search by keyword ranks by.
 
     Raises:
-        ValidationError: The dataset declares none on the row table, whose rows the hits are.
+        ValidationError: The dataset declares none.
     """
-    fts = target.fts
-    if fts is None or fts.table != target.row_table_name:
+    if target.fts is None:
         raise ValidationError("keyword search is not configured for this dataset")
-    return fts
+    return target.fts
 
 
 def _query_vec(ctx: SearchContext, binding: VectorBinding) -> np.ndarray | None:
@@ -244,9 +243,8 @@ def _search_all(ctx: SearchContext) -> pa.Table:
     """
     spec, target = ctx.spec, ctx.target
     rankings: list[pa.Table] = []
-    fts = target.fts
-    if spec.q and fts is not None and fts.table == target.row_table_name:
-        rankings.append(_keyword_leg(ctx, fts, n=spec.n * 3))
+    if spec.q and target.fts is not None:
+        rankings.append(_keyword_leg(ctx, target.fts, n=spec.n * 3))
     for binding in target.vectors.values():
         vec = _query_vec(ctx, binding)
         if vec is not None:
@@ -277,8 +275,10 @@ def _dispatch(ctx: SearchContext) -> pa.Table:
 
 def _mode_needs_query_vector(target: SearchTarget, mode: str) -> bool:
     """Whether ranking by ``mode`` takes the query's vector."""
-    if mode in (SearchMode.HYBRID.value, SearchMode.ALL.value):
+    if mode == SearchMode.HYBRID.value:
         return True
+    if mode == SearchMode.ALL.value:
+        return bool(target.vectors)
     if mode.endswith("_fts"):
         return False
     return target.binding(mode) is not None
@@ -329,10 +329,9 @@ def _ranking_filtered(target: SearchTarget, spec: SearchSpec) -> dict[str, Any]:
     if spec.prefilter:
         return {}
     if spec.mode == SearchMode.FTS.value:
-        fts = target.fts
-        return {"full_text_query": {"columns": [fts.column], "query": spec.q}} if fts is not None and fts.table == target.row_table_name else {}
+        return {"full_text_query": {"columns": [target.fts.column], "query": spec.q}} if target.fts is not None else {}
     binding = target.binding(spec.mode)
-    if binding is None or binding.table != target.row_table_name or binding.column not in target.row_ds.schema.names:
+    if binding is None or binding.table != target.row_table_name:
         return {}
     return {"nearest": {"column": binding.column, "q": np.zeros(binding.dim, np.float32), "k": 1}}
 
@@ -366,6 +365,8 @@ def run_search(
         raw=spec.where,
     )
     browses = not spec.q and not spec.q_vec and image_bytes is None
+    if not browses and (why := target.lost_modes.get(spec.mode)) is not None:
+        raise ValidationError(f"this dataset cannot be searched this way: {why}")
     ranking = {} if browses else _ranking_filtered(target, spec)
     with mistakes_refused(target.row_ds, where, written=spec.where, prefilter=spec.prefilter, ranking=ranking):
         if browses:

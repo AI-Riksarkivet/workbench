@@ -603,7 +603,7 @@ export async function descriptorsDoor(
 	};
 	const stamp = stampOf(dataset);
 	const tables = ['chunk_frames', 'chunks', 'documents'];
-	const mayNot = `you may read ${tables.join(', ')} but not write it, and only someone who may write every table a descriptor names may set it`;
+	const mayNot = `only someone who may write every table the description names may change it, and you may not write ${tables.join(', ')}`;
 	/** Which of the films' tables `who` may write, as the standing answers it. */
 	const writable = Object.fromEntries(
 		tables.map((t) => [
@@ -612,7 +612,7 @@ export async function descriptorsDoor(
 		]),
 	);
 	const partial = (named: string[]): string =>
-		`you may read ${named.join(', ')} but not write it, and only someone who may write every table a descriptor names may set it`;
+		`only someone who may write every table the description names may change it, and you may not write ${named.join(', ')}`;
 	if (req.method === 'GET') {
 		if (stamp !== null) {
 			const may = who.name === 'Curator';
@@ -727,7 +727,7 @@ export async function descriptorsDoor(
 					404,
 					'Not Found',
 					'notfounderror',
-					`no descriptor a person set applies to dataset ${repr(dataset)}`,
+					`no description a person set applies to dataset ${repr(dataset)}`,
 				),
 			);
 		if (who.name === 'Reader') return answer(writeRefused());

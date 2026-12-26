@@ -1,7 +1,7 @@
 /**
  * A graph as a person states it: its node types and the relationships between them, changed one part at a time, with the
  * columns each part could be read from. What it lets a person choose is what the save takes
- * (`workbench.lancekit.descriptor.validate_descriptor`): a key of text or whole numbers, and for a relationship's end only
+ * (`workbench.lancekit.declaring.refuse_unfit`): a key of text or whole numbers, and for a relationship's end only
  * a column of the type of the key it names. Pure.
  */
 import type {

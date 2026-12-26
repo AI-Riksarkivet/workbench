@@ -11,15 +11,11 @@ past that point reads the binding alone. A stamp that states both means the bind
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, Final
+from typing import Any, Final
 
 from workbench.lancekit.column_kinds import KEY, NUMBER, TEXT, WHOLE, Kind
 from workbench.lancekit.descriptor import Declared, GraphBinding, GraphNodes, GraphPassage, GraphRelationships
 from workbench.lancekit.introspect import TableInfo
-
-
-if TYPE_CHECKING:
-    from workbench.lancekit.suggestion import Answers
 
 
 ENTITIES: Final = "entities"
@@ -31,8 +27,6 @@ RELATIONSHIPS: Final = "relationships"
 _CAPABILITY: Final = "graph"
 _PRESETS: Final = "graph_presets"
 _CLIP_TITLE: Final = "clip_title_column"
-#: The path a person's answers named the passages' title by, beside the entities table.
-_CLIP_TITLE_ANSWER: Final = "graph.clip_title"
 
 #: The columns each of the four tables is written with, and what each holds.
 SHAPES: Final[dict[str, dict[str, Kind]]] = {
@@ -106,15 +100,4 @@ def read_in(declared: Declared, tables: Mapping[str, TableInfo]) -> Declared:
     return Declared.model_validate({**kept, "capabilities": capabilities, "graph": graph})
 
 
-def answers_in(answers: Answers | None, declared: Declared) -> Answers | None:
-    """A person's ``answers`` with their graph as ``declared``, the description their record applies as to one reader,
-    states it: what the form shows, and sends again. One they picked by the contract's name is answered by its binding, and
-    one that reader is not shown (`workbench.lancekit.registry.shown_to`) is not answered."""
-    graph = answers.get(_CAPABILITY) if answers is not None else None
-    if answers is None or graph is None or not (isinstance(graph, str) or declared.graph is None):
-        return answers
-    kept = {path: answer for path, answer in answers.items() if path not in (_CAPABILITY, _CLIP_TITLE_ANSWER)}
-    return kept if declared.graph is None else {**kept, _CAPABILITY: declared.graph}
-
-
-__all__ = ["CHUNKS", "ENTITIES", "SHAPES", "answers_in", "contract_graph", "read_in"]
+__all__ = ["CHUNKS", "ENTITIES", "SHAPES", "contract_graph", "read_in"]

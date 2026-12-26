@@ -702,6 +702,7 @@
 				bind:place
 				{selected}
 				dataset={id}
+				facts={data.facts}
 				{kind}
 				{gates}
 				savedViews={views}

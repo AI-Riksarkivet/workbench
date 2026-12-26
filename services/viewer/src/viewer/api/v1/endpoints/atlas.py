@@ -72,11 +72,12 @@ from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit import read_summary
 from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, answer_bytes, dataset_of, keyed_reads, request_digest
 from workbench.lancekit.blobs import blobs_sized
+from workbench.lancekit.capability_tables import FRAME_INDEX
 from workbench.lancekit.cells import ROW_ID, as_it_is, joined_chars, read_found, read_rows, read_slice, shortened, shorter
-from workbench.lancekit.descriptor import AtlasSpace, Declared
+from workbench.lancekit.descriptor import AtlasSpace, Declared, place_of
 from workbench.lancekit.document_fields import attach_document_fields, document_only_fields
 from workbench.lancekit.introspect import TableAt, is_text_type
-from workbench.lancekit.keys import FRAME_INDEX_COLUMN, item_filter
+from workbench.lancekit.keys import item_filter
 from workbench.lancekit.predicate import and_, eq, one_of, or_
 from workbench.lancekit.read_at import AtParam, VersionAt
 from workbench.lancekit.read_summary import asked, columns_read, cut, read_apart, scan
@@ -103,25 +104,27 @@ POINT_BYTES: Final = 40
 SpaceParam = Annotated[str | None, Query(description="Projection space to read (first declared when omitted).")]
 
 
-def _space(declared: Declared, name: str | None) -> AtlasSpace:
-    """Resolve a declared atlas space by name (None → the first declared)."""
-    if not declared.atlas:
-        raise NotFoundError("no atlas spaces declared for dataset")
+def _space(handle: DatasetHandle, name: str | None) -> AtlasSpace:
+    """The atlas ``name`` names, or the first the dataset has where none is named."""
+    spaces, lost = handle.declared.atlas, handle.descriptor
+    if not spaces:
+        raise NotFoundError(lost.why_without("atlas.", "search.atlas_") or "no atlas spaces declared for dataset")
     if name is None:
-        return declared.atlas[0]
-    space = next((s for s in declared.atlas if s.name == name), None)
-    if space is None:
-        known = "|".join(s.name for s in declared.atlas)
-        raise ValidationError(f"unknown space ({known})")
-    return space
+        return spaces[0]
+    if (space := next((s for s in spaces if s.name == name), None)) is not None:
+        return space
+    named = next((s for s in lost.whole.atlas if s.name == name), None) if lost.whole is not None else None
+    # Why the items' own is not drawn is said at its x and y.
+    own = lost.why_without("search.atlas_") if named is not None and lost.whole is not None and named is place_of(lost.whole) else None
+    if (why := own or lost.left_out.get(f"atlas.{name}")) is not None:
+        raise NotFoundError(why)
+    raise ValidationError(f"unknown space ({'|'.join(s.name for s in spaces)})")
 
 
 def _built(ds: lance.LanceDataset, space: AtlasSpace) -> bool:
     """Whether the space is built: its x column holds a value in any row. One row found is the answer, so no row past it
     is read (a scan with ``limit=1``); counting them read every row, and the atlas asks its points only once this is
     answered. Measured on pylance 15.0.0 and the scale reading's 10M: 16 to 35 ms counted, 4 to 6 ms found."""
-    if space.x not in ds.schema.names:
-        return False
     return scan(ds, columns=[], filter=f"`{space.x}` IS NOT NULL", limit=1, with_row_id=True).num_rows > 0
 
 
@@ -131,7 +134,7 @@ def atlas_status(caller: CallerDep, state: StateDep, space: SpaceParam = None, d
     ``projected`` the requested ``space``'s."""
     handle = dataset_handle(state, dataset, caller, at=at)
     declared = handle.declared
-    requested = _space(declared, space)
+    requested = _space(handle, space)
     asked("whether each map is built")
     datasets = handle.datasets(s.table for s in declared.atlas)
     built = {s.name: _built(datasets[s.table], s) for s in declared.atlas}
@@ -219,7 +222,7 @@ def atlas_points_chunk(
     longer holds (a delete or an update on its fragment, a compaction) is a 404 and the page finds again."""
     handle = dataset_handle(state, dataset, caller, at=at)
     declared = handle.declared
-    requested = _space(declared, space)
+    requested = _space(handle, space)
     asked(f"points of the map “{requested.name}”, rows {start + 1} to {end} of fragment {fragment}")
     ds = handle.dataset(requested.table)
     table = _identity(handle, requested.table, ds)
@@ -341,7 +344,7 @@ def _read_as_caller(
     answers: nothing is read past the table's manifest."""
     handle = dataset_handle(state, dataset, caller, at=at)
     declared = handle.declared
-    requested = _space(declared, space)
+    requested = _space(handle, space)
     opened, key = keyed_reads(
         handle,
         [requested.table],
@@ -354,10 +357,7 @@ def _read_as_caller(
         settings.atlas_detail_points,
         *request,
     )
-    ds = opened[requested.table]
-    if requested.x not in ds.schema.names:
-        raise ValidationError(f"{requested.name} 2D projection not built yet")
-    return declared, requested, ds, key, handle
+    return declared, requested, opened[requested.table], key, handle
 
 
 def hit_tables(handle: DatasetHandle) -> list[str]:
@@ -517,7 +517,7 @@ def _attach_frame_captions(handle: DatasetHandle, rows: pa.Table) -> pa.Table:
         for start in range(0, len(docs), _FRAME_CAPTION_BATCH_SIZE):
             # One `doc IN (...)` read over the matched documents' frame-0 rows, not a per-hit OR-of-ANDs: membership is
             # a hash lookup (~2.4x faster, measured); the exact chunks are then matched by their whole key.
-            wanted = and_(one_of(ds.schema.field(by), docs[start : start + _FRAME_CAPTION_BATCH_SIZE]), eq(FRAME_INDEX_COLUMN, 0))
+            wanted = and_(one_of(ds.schema.field(by), docs[start : start + _FRAME_CAPTION_BATCH_SIZE]), eq(FRAME_INDEX, 0))
             read.append(read_found(ds, wide, short, found_by=[by], filter=wanted))
         frames = pa.concat_tables(read) if read else read_slice(ds, wide, short, limit=0)
         captions = take_matching(rows, key_of(rows, key_fields), frames, key_of(frames, key_fields)).column(column)

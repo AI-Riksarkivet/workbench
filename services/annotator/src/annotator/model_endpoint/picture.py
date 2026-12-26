@@ -44,7 +44,7 @@ def _picture_of(corpus: Corpus, unit: Unit) -> protocol.ImageContent:
     else:
         binding = declared.document
         if binding is None or binding.thumbnail is None:
-            raise NotFoundError("this item has no picture a model can be shown")
+            raise NotFoundError(handle.descriptor.why_without("document.thumbnail") or "this item has no picture a model can be shown")
         ds, column = table_dataset(handle, binding.table), binding.thumbnail
         columns = [binding.thumbnail_mime] if binding.thumbnail_mime else []
         found = scan(ds, columns=columns, filter=unit.where, with_row_id=True, limit=1)

@@ -106,6 +106,7 @@ const table = (name: string, ...fields: string[]): SchemaTable => ({
 	row_count: 1,
 	fragments: 1,
 	deleted_rows: 0,
+	compaction: { target_rows: 1_048_576, deleted_share: 0.1 },
 	fields: fields.map((field) => ({
 		name: field,
 		arrow_type: 'string',

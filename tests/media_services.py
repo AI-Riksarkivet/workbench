@@ -94,14 +94,15 @@ _NO_MODELS: Final = {"WORKBENCH_EMBED_URL": "http://127.0.0.1:9", "WORKBENCH_RER
 
 
 @contextmanager
-def read_as(caller: LakehouseCaller, env: Mapping[str, object], clock: Clock) -> Generator[tuple[TestClient, TestClient]]:
+def read_as(caller: LakehouseCaller | Callable[[], LakehouseCaller], env: Mapping[str, object], clock: Clock) -> Generator[tuple[TestClient, TestClient]]:
     """The viewer and search over the sources ``env`` declares, every request of theirs read as ``caller`` and their
-    datasets held on ``clock``. A failure neither names is answered 500, as their pods answer it, and not raised."""
+    datasets held on ``clock``; ``caller`` may be who each request is read as, asked at each. A failure neither names is answered 500, as their pods answer it, and not raised."""
     viewing, searching = ViewerSettings.model_validate(dict(env)), SearchSettings.model_validate({**env, **_NO_MODELS})
     seen, searched = viewer_main.create_viewer_state(viewing), make_media_state(searching)
     seen.registry, searched.registry = DatasetRegistry(viewing, clock=clock), DatasetRegistry(searching, clock=clock)
     viewer, search = viewer_main.create_viewer_app(viewing, seen), search_main.create_search_app(searched, searching)
-    viewer.dependency_overrides[viewer_security._deps.lakehouse_caller] = lambda: caller
-    search.dependency_overrides[search_security._deps.lakehouse_caller] = lambda: caller
+    reads = (lambda: caller) if isinstance(caller, LakehouseCaller) else caller
+    viewer.dependency_overrides[viewer_security._deps.lakehouse_caller] = reads
+    search.dependency_overrides[search_security._deps.lakehouse_caller] = reads
     with TestClient(viewer, raise_server_exceptions=False) as views, TestClient(search, raise_server_exceptions=False) as searches:
         yield views, searches

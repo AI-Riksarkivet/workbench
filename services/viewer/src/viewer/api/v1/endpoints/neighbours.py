@@ -64,7 +64,7 @@ async def neighbours(
         if declared.search is None:
             raise NotFoundError(f"dataset {handle.id!r} declares no row table to list neighbours from")
         row_table = declared.search.row_table
-        binding = similarity_binding(declared, handle.descriptor.tables)
+        binding = similarity_binding(declared)
         opened, answer = keyed_reads(handle, dict.fromkeys([row_table, *hit_tables(handle), *([binding.table] if binding else [])]), "neighbours", n, *key)
         rows = opened[row_table]
         own = item_filter(declared, rows.schema, key)
@@ -80,11 +80,8 @@ async def neighbours(
             if rowid_of(rows, own) is None:
                 raise NotFoundError(f"dataset {handle.id!r} holds no row by the key {', '.join(key)}")
             if binding is None:
-                return none(no_vectors(handle.id), Compared())
+                return none(no_vectors(handle.descriptor), Compared())
             ds, info = table_at(handle, binding.table, None)
-            if info.column(binding.column) is None:
-                # Read at a version from before the column was added, whose description is of the tables as they are now.
-                return none(f"Version {info.version} of {binding.table}, which this reads, has no column {binding.column}", Compared())
             vectors = f"{binding.table}.{binding.column}"
             try:
                 found = nearest_to(ds, info, declared, binding, key, n, slots, stop)

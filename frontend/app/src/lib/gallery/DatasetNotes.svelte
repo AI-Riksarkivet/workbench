@@ -11,6 +11,7 @@
 	import { descriptorStanding } from '#lib/api/descriptors.api.ts';
 	import { describing } from '#lib/describe/describe.svelte.ts';
 	import { failureText } from '#lib/failure.ts';
+	import { asSentence } from '#lib/words.ts';
 	import type { Facts } from './gallery.ts';
 
 	let {
@@ -69,7 +70,7 @@
 				>
 			{:else if standing?.current}
 				<p class="text-muted-foreground text-xs">
-					You may not describe it: {standing.current.refusal}
+					{asSentence(standing.current.refusal ?? '')}
 				</p>
 			{:else if standing?.error}
 				<p class="text-muted-foreground text-xs">

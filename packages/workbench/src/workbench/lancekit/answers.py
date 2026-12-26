@@ -20,7 +20,8 @@ revoked is served, from their own open and from what is kept, until their vend's
 less 60 s), and refused at the next vend (`docs/design/data-path.md` §6). Nothing in an answer depends on who asks
 beyond whether they may read it: a table is read whole or refused (a lakehouse vends a credential per table), every key
 names its dataset (:attr:`AnswerKey.dataset`: the source, its namespace and the dataset's id), and what a dataset's
-descriptor declares, which can differ per caller, is part of the request digest (:func:`declared_digest`).
+descriptor declares, and every word it says to this caller of what it lacks, both of which can differ per caller, are
+part of the request digest (:func:`declared_digest`): an answer, or a refusal, made of them is never another caller's.
 
 A filter whose value depends on the moment it runs (``now()``, ``current_date``, ``random()``) answers differently at the
 same versions, so such a request is never kept and never tagged (:func:`depends_on_the_moment`, :data:`UNKEPT`).
@@ -150,10 +151,13 @@ def dataset_of(handle: DatasetHandle) -> str:
 
 
 def declared_digest(handle: DatasetHandle) -> str:
-    """What the caller's dataset declares, which an answer laid out by its roles depends on: a person's descriptor applies
-    to one caller and not another (`workbench.lancekit.registry.load_dataset_descriptor`), so it is part of the request."""
-    declared = handle.descriptor.declared
-    return request_digest(None if declared is None else declared.model_dump(mode="json"))
+    """How the caller's dataset is described to them, which an answer laid out by its roles depends on: a person's descriptor
+    applies to one caller and not another (`workbench.lancekit.registry.load_dataset_descriptor`), and why a role is left
+    out may name a table that another caller of the same roles is not told of. So both are part of the request, here where
+    every key takes them: a door that puts such a word in its answer, or refuses with one, has nothing to remember."""
+    descriptor, declared = handle.descriptor, handle.descriptor.declared
+    said = [descriptor.left_out, descriptor.problem, descriptor.person_problem, descriptor.unreadable]
+    return request_digest(None if declared is None else declared.model_dump(mode="json"), said)
 
 
 def keyed_reads(handle: DatasetHandle, tables: Iterable[str], *request: object) -> tuple[dict[str, lance.LanceDataset], AnswerKey]:

@@ -61,7 +61,7 @@ from workbench.lancekit.catalog import connect_catalog
 from workbench.lancekit.confined import ConfinedNamespace, OutsideDeclaredBase, split_location, within
 from workbench.lancekit.walk import Escapes, Missing, Unreadable, open_directory_beneath
 from workbench.naming import CATALOG_DELIMITER
-from workbench.source_keys import check_location, check_media_location, check_media_reach, check_properties, check_storage
+from workbench.source_keys import check_location, check_media_location, check_media_reach, check_properties, check_storage, without_a_credential
 from workbench.source_names import SOURCE_SEPARATOR, check_segments
 
 
@@ -502,12 +502,13 @@ def connect_source(
         return connect_catalog(source.uri, token=token, delimiter=source.delimiter, headers=headers)
     if headers:
         raise TypeError(f"source {source.name!r} is not a lakehouse: it takes no lakehouse context header")
-    storage = {f"storage.{k}": v for k, v in source.storage.items()}
+    options = without_a_credential(source.storage)
+    storage = {f"storage.{k}": v for k, v in options.items()}
     if isinstance(source, NamespaceSource):
         inner = lance_namespace.connect(source.impl, dict(source.properties) | (storage if source.impl == "dir" else {}))
-        return ConfinedNamespace(inner, name=source.name, roots=source.roots, storage=source.storage, only=None, delimiter=source.delimiter)
+        return ConfinedNamespace(inner, name=source.name, roots=source.roots, storage=options, only=None, delimiter=source.delimiter)
     inner = lance_namespace.connect("dir", {"root": source.root, "manifest_enabled": "false", "dir_listing_enabled": "true"} | storage)
-    return ConfinedNamespace(inner, name=source.name, roots=[source.root], storage=source.storage, only=source.single, delimiter=source.delimiter)
+    return ConfinedNamespace(inner, name=source.name, roots=[source.root], storage=options, only=source.single, delimiter=source.delimiter)
 
 
 __all__ = [

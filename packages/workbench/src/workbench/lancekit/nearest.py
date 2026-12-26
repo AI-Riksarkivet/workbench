@@ -16,8 +16,7 @@ import numpy as np
 import pyarrow as pa
 
 from workbench.lancekit.cells import ROW_ID, as_it_is, read_found, shortened
-from workbench.lancekit.descriptor import Declared, EmbeddingBinding
-from workbench.lancekit.introspect import TableInfo
+from workbench.lancekit.descriptor import DatasetDescriptor, Declared, EmbeddingBinding
 
 
 # IVF_PQ recall knobs. Lance's default probes too few partitions for good recall;
@@ -111,26 +110,24 @@ def vector_search(
     return rows if with_row_id else rows.drop_columns([ROW_ID])
 
 
-def similarity_binding(declared: Declared, tables: Mapping[str, TableInfo]) -> EmbeddingBinding | None:
+def similarity_binding(declared: Declared) -> EmbeddingBinding | None:
     """The vectors a dataset's items are compared in to find the ones like another: its search's first vector binding,
-    else its `sampling.embeddings`, where their table names its rows by the item's key (`keys.item_filter`). None where it
-    declares neither.
+    else its `sampling.embeddings`. None where it declares neither.
 
     A dataset declaring both answers by the search binding, the space it declares for finding rows by likeness, so the
     viewer's list of an item's neighbours and the annotator's are one."""
     first = next(iter(declared.search.vectors.values()), None) if declared.search else None
-    binding = (
-        EmbeddingBinding(table=first.table, column=first.column, model=first.model) if first else (declared.sampling.embeddings if declared.sampling else None)
-    )
-    info = tables.get(binding.table) if binding else None
-    if binding is None or info is None or any(info.column(f) is None for f in declared.identity.key_fields):
-        return None
-    return binding
+    if first is not None:
+        return EmbeddingBinding(table=first.table, column=first.column, model=first.model)
+    return declared.sampling.embeddings if declared.sampling else None
 
 
-def no_vectors(dataset: str) -> str:
-    """Why no item of ``dataset`` can be found like another."""
-    return f"{dataset} declares no embeddings (no vector binding of its search, no sampling.embeddings), so no item of it can be found like another"
+def no_vectors(descriptor: DatasetDescriptor) -> str:
+    """Why no item of a dataset can be found like another: its description names vectors its tables do not hold, or none."""
+    if (why := descriptor.why_without("vectors.") or descriptor.why_without("embeddings")) is not None:
+        return why
+    declares_none = f"{descriptor.id} declares no embeddings (no vector binding of its search, no sampling.embeddings)"
+    return f"{declares_none}, so no item of it can be found like another"
 
 
 __all__ = [

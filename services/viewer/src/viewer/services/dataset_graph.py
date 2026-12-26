@@ -35,9 +35,8 @@ from pydantic import BaseModel, ConfigDict
 from viewer.services.derived_views import STRUCTURE_ROWS, Budget, ReadExtent, budget, read_spread
 from viewer.services.plain_rows import ROW_ID, quote_column
 from workbench.arrow_answers import CLOSED_TEXT, compute
-from workbench.exceptions import ServiceUnavailableError
+from workbench.exceptions import NotFoundError, ServiceUnavailableError
 from workbench.lancekit.answers import AnswerKey, Answers, compacted, held_bytes, keyed_reads, request_digest
-from workbench.lancekit.capability_tables import require_columns
 from workbench.lancekit.descriptor import GraphBinding, GraphNodes, GraphRelationships
 
 
@@ -498,7 +497,6 @@ def read_tables(graph: GraphBinding, opened: dict[str, lance.LanceDataset], with
 
     Raises:
         ServiceUnavailableError: The deadline passed before a single row of any table was read.
-        ValidationError: A table, at the version read, lacks a column the graph is drawn from.
     """
     tables: dict[str, pa.Table] = {}
     extents: dict[str, ReadExtent] = {}
@@ -507,7 +505,6 @@ def read_tables(graph: GraphBinding, opened: dict[str, lance.LanceDataset], with
     held = 8 * sum(map(len, needs.values()))
     for name in _read_order(graph):
         ds = opened[name]
-        require_columns(name, int(ds.version), ds.schema.names, needs[name])
         columns = {column: quote_column(column) for column in needs[name]}
         # What the structure holds for each role of a table (:func:`kept_bytes`) is counted for each, and dropped with the row
         # id: its 8 bytes a row, as the id once more; a column a node type keeps that another role keeps too; and of each
@@ -661,10 +658,13 @@ def kept_graph(answers: Answers, handle: DatasetHandle, slots: BuildSlots) -> Da
     callers that ask while it is built wait for it and take none.
 
     Raises:
+        NotFoundError: The description names a graph its tables do not hold, with why.
         BuildsBusy: The graph is cold and every derived build slot is taken (503 with Retry-After).
         ServiceUnavailableError: The pod keeps no answers, so it would build the graph for every door.
     """
     binding = handle.declared.graph
+    if binding is None and (why := handle.descriptor.why_without("graph")) is not None:
+        raise NotFoundError(why)
     if binding is None or handle.missing(binding.tables()):
         return None
     if answers.max_bytes == 0:

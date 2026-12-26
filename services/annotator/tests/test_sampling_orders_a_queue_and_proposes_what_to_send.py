@@ -10,9 +10,11 @@ embeddings are two numbers a row (`VECTORS`), so every cosine distance is worked
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any, cast
 
 import httpx
+import lance
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -22,6 +24,7 @@ from annotator.projects.models import Shape
 from annotator.sampling import NO_SAMPLING_ENDPOINT, NO_SAMPLING_MODEL, NOTHING_MEASURED, SAMPLING_OFF
 from annotator.state.store import AnnotatorStore
 from tests.annotator_state import stored_draft
+from tests.media_catalog import namespace_client
 from tests.model_item import DATASET, DOC, EMBEDDER, Build
 
 
@@ -69,6 +72,11 @@ def _label_t1(client: TestClient) -> None:
 
 def _listed(client: TestClient, **params: Any) -> list[str]:
     return [d["task_id"] for d in client.get("/projects/p1/tasks", params=SAMPLED | params).json()["details"]]
+
+
+def _lose(root: Path, *columns: str) -> None:
+    """The columns the dataset's description names, dropped from its items' table."""
+    lance.dataset(namespace_client=namespace_client(root), table_id=["acme", "proj1", "chunks"]).drop_columns(list(columns))
 
 
 def _sampled(client_for: Build, endpoint: str | None, settings: dict[str, str]) -> TestClient:
@@ -252,22 +260,42 @@ def test_least_alike_lists_the_items_by_their_distance_from_the_labelled_ones(cl
     assert (body["sampling"]["available"], body["sampling"]["measured"], body["sampling"]["unmeasured"]) == (True, 4, 1)
 
 
+#: What a dataset whose description names a score column and vectors its items' table lost says of each.
+LOST_SCORES = f"{DATASET}: the model's confidence, the column model_score, is not in chunks"
+LOST_VECTORS = f"{DATASET}: items are compared by the column embedding, which is not in chunks"
+
+
 @pytest.mark.parametrize(
-    ("vectors", "note"),
+    ("strategy", "vectors", "lost", "notes"),
     [
-        pytest.param(None, f"{DATASET} declares no embeddings, so diversity is unavailable for its items", id="no-embeddings"),
-        pytest.param(VECTORS, f"no item of {DATASET} is labelled yet, so there is nothing to measure its items against", id="nothing-labelled"),
+        pytest.param("least_alike", None, [], [f"{DATASET} declares no embeddings, so diversity is unavailable for its items"], id="no-embeddings"),
+        pytest.param(
+            "least_alike", VECTORS, [], [f"no item of {DATASET} is labelled yet, so there is nothing to measure its items against"], id="nothing-labelled"
+        ),
+        pytest.param(
+            "mix",
+            VECTORS,
+            ["model_score", "embedding"],
+            [
+                LOST_SCORES,
+                f"{LOST_VECTORS}, so diversity is unavailable for its items",
+                f"this deployment names no model endpoint, so 2 item(s) of {DATASET} with no score by {stand_in.SCORER} in their dataset stay unscored",
+            ],
+            id="their-columns-gone",
+        ),
     ],
 )
-def test_diversity_that_cannot_be_measured_says_why_and_the_list_reads_in_item_order(
-    client_for: Build, vectors: dict[str, list[float]] | None, note: str
+def test_items_that_cannot_be_measured_say_why_and_the_list_reads_in_item_order(
+    client_for: Build, tmp_path: Path, strategy: str, vectors: dict[str, list[float]] | None, lost: list[str], notes: list[str]
 ) -> None:
-    client = client_for(None, tools_of=TAGGED, more_docs=MORE_DOCS, vectors=vectors)
-    assert client.patch("/projects/p1", json={"sampling": "least_alike"}).status_code == 200
+    client = client_for(None, tools_of=TAGGED, more_docs=MORE_DOCS, vectors=vectors, confidences=CONFIDENCES, scored_by=stand_in.SCORER)
+    assert client.patch("/projects/p1", json={"sampling": strategy, "sampling_model": stand_in.SCORER}).status_code == 200
+    if lost:
+        _lose(tmp_path, *lost)
 
     read = _read(client, "t2", "t3")
 
-    assert (read.status_code, read.json()) == (200, {"scored": [], "measured": [], "ask": [], "notes": [note]})
+    assert (read.status_code, read.json()) == (200, {"scored": [], "measured": [], "ask": [], "notes": notes})
     assert _listed(client) == ["t1", "t2", "t3", "t4", "t5"]
 
 
@@ -337,18 +365,28 @@ def test_a_send_names_a_proposal_and_each_item_records_whether_sampling_or_the_p
     ]
 
 
-def test_least_sure_with_no_score_column_proposes_by_distance_and_says_so(client_for: Build, endpoint: str, asks: list[dict[str, object]]) -> None:
-    # The dataset declares its embeddings as a vector binding of its search, and nothing for sampling.
-    client = client_for(endpoint, tools_of=TAGGED, more_docs=MORE_DOCS, vectors=VECTORS, searchable=True)
+@pytest.mark.parametrize(
+    ("confidences", "lost", "why"),
+    [
+        pytest.param(None, [], f"{DATASET} carries no score by {stand_in.SCORER}", id="none-named"),
+        pytest.param(CONFIDENCES, ["model_score"], LOST_SCORES, id="its-column-gone"),
+    ],
+)
+def test_least_sure_with_no_score_column_proposes_by_distance_and_says_so(
+    client_for: Build, endpoint: str, asks: list[dict[str, object]], tmp_path: Path, confidences: dict[str, float] | None, lost: list[str], why: str
+) -> None:
+    # The dataset declares its embeddings as a vector binding of its search, and for sampling at most the score.
+    client = client_for(endpoint, tools_of=TAGGED, more_docs=MORE_DOCS, vectors=VECTORS, searchable=True, confidences=confidences, scored_by=stand_in.SCORER)
     assert client.patch("/projects/p1", json=LEAST_SURE).status_code == 200
     _label_t1(client)
+    if lost:
+        _lose(tmp_path, *lost)
 
     proposed = _propose(client, 2)
 
     assert proposed.status_code == 200, proposed.text
     assert proposed.json()["notes"] == [
-        f"{DATASET} carries no score by {stand_in.SCORER}: least sure orders these items once they are in the project, "
-        "and they are proposed by how unlike the labelled items they are"
+        f"{why}: least sure orders these items once they are in the project, and they are proposed by how unlike the labelled items they are"
     ]
     assert [(c["key"], c["kind"], c["score"]) for c in proposed.json()["chosen"]] == [
         (_unit("t4"), "least_alike", pytest.approx(2.0)),

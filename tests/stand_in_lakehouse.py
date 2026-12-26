@@ -367,6 +367,9 @@ class StandInLakehouse:
                 transaction = ds.read_transaction(number)
                 held = lakehouse.provenance.get((table_id, number))
                 row = {"version": number, "timestamp": "2026-11-30T00:00:00", "operation": type(transaction.operation).__name__ if transaction else None}
+                if transaction and isinstance(transaction.operation, lance.LanceOperation.CreateIndex):
+                    # rask answers a list of an operation's details as its length (HistoryRow).
+                    row |= {"new_indices": len(transaction.operation.new_indices), "removed_indices": len(transaction.operation.removed_indices)}
                 if held is not None:
                     row |= {"author": held.author, "run_id": held.run_id, "job_namespace": held.job_namespace, "job": held.job}
                 rows.append({name: value for name, value in row.items() if value is not None})

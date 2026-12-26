@@ -33,6 +33,7 @@
 	import { hitColumns, standingHitColumns } from '#lib/explore/columns.ts';
 	import PlayerPane from '#lib/explore/components/player-pane.svelte';
 	import { explore } from '#lib/explore/explore.svelte.ts';
+	import { similarGate } from '#lib/explore/pane-capabilities.ts';
 	import { TableColumns } from '#lib/explore/table-columns.svelte.ts';
 	import { FitState } from '#lib/dock/fit.svelte.ts';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
@@ -41,6 +42,7 @@
 	import { namesByKey, selectionKeys } from '#lib/explore/send.ts';
 
 	const view = activeView();
+	const similar = similarGate(view);
 	const maximized = $derived(dockControl.maximized === 'atlas');
 
 	// The results' hits dim the map's other points: the map's filter follows the results. Hits listed before the points
@@ -161,11 +163,7 @@
 {/snippet}
 
 {#snippet besideTools()}
-	<GatedAction
-		allowed={view.comparesItems}
-		action="Similar"
-		reason="This dataset declares no vectors to compare its items by"
-	>
+	<GatedAction allowed={similar === null} action="Similar" reason={similar ?? ''}>
 		<Button
 			variant={listsNear ? 'secondary' : 'ghost'}
 			size="xs"

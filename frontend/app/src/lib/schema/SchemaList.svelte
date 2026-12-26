@@ -182,14 +182,17 @@
 						<Table.Cell class="min-w-24 py-1.5 whitespace-normal">
 							{#each indexes as index (index.name)}
 								{@const behind = coverage(index)}
+								{@const noted =
+									(index.method ? ` ${index.method}` : '') +
+									(behind
+										? `, ${index.unindexed_rows.toLocaleString()} of ${counted(index.indexed_rows + index.unindexed_rows, 'row')} not indexed`
+										: '')}
 								<span class="flex items-start gap-1" title={behind ?? index.name}>
 									{#if behind}<AlertTriangle
 											class="text-warning mt-0.5 size-3 shrink-0"
 											aria-hidden="true"
 										/>{/if}
-									<span
-										>{indexKind(index)}{#if behind}<span class="text-muted-foreground">, {index.unindexed_rows.toLocaleString()} of {counted(index.indexed_rows + index.unindexed_rows, 'row')} not indexed</span>{/if}</span
-									>
+									<span>{indexKind(index)}<span class="text-muted-foreground">{noted}</span></span>
 								</span>
 							{/each}
 						</Table.Cell>

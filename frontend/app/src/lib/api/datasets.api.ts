@@ -17,6 +17,7 @@ import { error } from '@sveltejs/kit';
 import { query, stored } from '#lib/reads.svelte.ts';
 import type { Rows } from '@workbench/explorer-api';
 import type { Entry } from '@workbench/explorer-api/store';
+import { FaultsSchema } from '@workbench/explorer-api/descriptor';
 import { answerEntry, readBytes, readJSON, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';
 import { FILTER_OPERATORS, type RowFilter } from './row-filters.ts';
@@ -103,6 +104,8 @@ const TableInfo = v.object({
 	indexes: v.array(
 		v.object({ name: v.string(), index_type: v.string(), columns: v.array(v.string()) }),
 	),
+	/** Whether a row keeps its Lance row id when it is written again; where not, an id names a row at its version alone. */
+	stable_row_ids: v.optional(v.boolean(), false),
 });
 export type TableInfo = v.InferOutput<typeof TableInfo>;
 
@@ -137,8 +140,9 @@ const DatasetFacts = v.object({
 		),
 		null,
 	),
-	/** What the description names that the tables lacked then. */
-	lacks: v.optional(v.array(v.string()), []),
+	/** The roles of the description left out, by the path the description's form answers each by, with why: what it names
+	 *  its tables do not hold at the versions answered here, or hold as another kind of value. */
+	left_out: v.optional(v.record(v.string(), v.string()), {}),
 });
 export type AsOf = NonNullable<v.InferOutput<typeof DatasetFacts>['as_of']>;
 export type DatasetFacts = v.InferOutput<typeof DatasetFacts>;
@@ -365,11 +369,15 @@ const TableHistory = v.object({
 			gained: v.nullable(v.number()),
 			/** What was done, by Lance's own name (`Append`, `Delete`, …). */
 			operation: v.nullable(v.string()),
+			/** What it did to the indexes, which Lance names `CreateIndex` whichever it was. */
+			indexes: v.nullable(v.picklist(['built', 'dropped', 'renewed'])),
 			author: v.nullable(v.string()),
 			run_id: v.nullable(v.string()),
 			job: v.nullable(v.string()),
 		}),
 	),
+	/** The versions of the page that Lance cannot read, newest first. */
+	unreadable: v.array(v.number()),
 	next_page: v.nullable(v.string()),
 	tags: v.array(v.object({ name: v.string(), version: v.number() })),
 	tags_cut: v.number(),
@@ -549,6 +557,8 @@ export type SchemaField = v.InferOutput<typeof SchemaField>;
 const SchemaIndex = v.object({
 	name: v.string(),
 	index_type: v.string(),
+	/** How a vector index is built, by Lance's own name (`IVF_PQ`). */
+	method: v.nullable(v.string()),
 	columns: v.array(v.string()),
 	language: v.nullable(v.string()),
 	metric: v.nullable(v.string()),
@@ -591,6 +601,9 @@ const SchemaTable = v.object({
 	row_count: v.number(),
 	fragments: v.number(),
 	deleted_rows: v.number(),
+	/** When Lance's compaction rewrites a fragment, by the table's own settings or its defaults: the rows it fills one to,
+	 *  and the share of its rows past which their deletion has it rewritten (null: never). */
+	compaction: v.object({ target_rows: v.number(), deleted_share: v.nullable(v.number()) }),
 	/** The role, key and indexed columns first, then the rest in schema order, within the viewer's bound. */
 	fields: v.array(SchemaField),
 	fields_cut: v.number(),
@@ -630,6 +643,10 @@ const DatasetSchema = v.object({
 		unchecked: v.boolean(),
 		/** Why a description the dataset carries, or one a person set, could not be used. */
 		problem: v.nullable(v.string()),
+		/** The roles left out of the description that applies, each with why, as the facts say them. */
+		left_out: v.optional(v.record(v.string(), v.string()), {}),
+		/** What is wrong with the tables in each, said beside the role itself. */
+		faults: v.optional(FaultsSchema, {}),
 		/** No description applies: the roles and connections are the workbench's suggestion. */
 		suggested: v.boolean(),
 	}),

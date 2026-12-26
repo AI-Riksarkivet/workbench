@@ -400,6 +400,9 @@ describe('opening a closed view', () => {
 		const from = (beside?: Id) => tabs(bring(without, 'tree', IMAGE, beside).layout, 'tree');
 		expect(from()).toEqual(['atlas', 'graph', 'tree']);
 		expect(from('row')).toEqual(['player', 'row', 'tree']);
+		// A link's Atlas, which could not be fed for a while, is first again.
+		const lost = docked(closePanel(inspected(), 'atlas'));
+		expect(tabs(bring(lost, 'atlas', IMAGE).layout, 'atlas')).toEqual(['atlas', 'graph', 'tree']);
 		expect(from('results')).toEqual(['results', 'tree']);
 	});
 });

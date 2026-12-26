@@ -561,7 +561,7 @@ def test_one_relationship_between_several_pairs_is_whole_by_the_columns_its_tabl
     ("written", "said"),
     [
         pytest.param({"graph": None}, "declares no graph", id="none-declared"),
-        pytest.param({"without": ("voyages",)}, "the dataset holds no table voyages", id="a-table-of-it-gone"),
+        pytest.param({"without": ("voyages",)}, "a part of the graph is read from voyages, which is not in this dataset", id="a-table-of-it-gone"),
     ],
 )
 def test_a_dataset_with_no_graph_or_less_than_all_of_it_says_so(harbour: Callable[..., TestClient], written: dict[str, Any], said: str) -> None:

@@ -670,10 +670,10 @@
 			{#if read?.error && !page}
 				{@const sorted = !isRanked && !node ? plain.rows.sort : null}
 				{@const filtered = asked.length > 0}
+				<!-- The head stays: a column's name sorts by it another way, or no more, and its menu by another. -->
+				{#if shown.length > 0}<table class={TABLE}>{@render heads()}</table>{/if}
 				<!-- The viewer refuses the request itself only for what it asks: any other failure is no fault of these. -->
 				{#if refusesRequest(statusOf(read.error) ?? 0) && (filtered || sorted !== null)}
-					<!-- The head stays: a column's name sorts by it another way, or no more, and its menu by another. -->
-					{#if shown.length > 0}<table class={TABLE}>{@render heads()}</table>{/if}
 					<Empty.Root size="sm" class="py-10">
 						<Empty.Header>
 							<Empty.Media variant="icon"><TriangleAlert /></Empty.Media>

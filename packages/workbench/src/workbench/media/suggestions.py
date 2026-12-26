@@ -9,8 +9,8 @@ and projected to that column alone: no blob is read.
 from __future__ import annotations
 
 from workbench.lancekit.cells import as_it_is, read_slice, shortened
-from workbench.lancekit.descriptor import DeclaredBy
-from workbench.lancekit.registry import DatasetHandle
+from workbench.lancekit.descriptor import Declared, DeclaredBy
+from workbench.lancekit.registry import DatasetHandle, unknown_to
 from workbench.lancekit.suggestion import DescriptorSuggestion, from_declared, from_stamp, sampled_columns, suggest
 
 
@@ -23,18 +23,25 @@ def _samples(handle: DatasetHandle) -> dict[tuple[str, str], list[str]]:
     return samples
 
 
+def standing(handle: DatasetHandle) -> Declared | None:
+    """The description that applies to ``handle``'s caller as it was given, the roles its tables do not hold in it and those
+    of a table the caller is not told of left out; ``None`` where none applies."""
+    descriptor = handle.descriptor
+    if descriptor.declared is None or descriptor.whole is None:
+        return None
+    return descriptor.whole.without(unknown_to(descriptor.whole.tables_named(), handle.source, descriptor.known_tables))
+
+
 def descriptor_suggestion(handle: DatasetHandle) -> DescriptorSuggestion:
     """The descriptor ``handle``'s tables tell, as its caller may read them: a dataset git's file declares is answered from
-    that, every role stated by it; one its writer stamped, with the stamp's roles filled in for a person to keep or
-    change; any other from its tables alone. One a person described carries their answers beside it."""
-    descriptor = handle.descriptor
-    if descriptor.declared is not None and descriptor.declared_by is DeclaredBy.FILE:
-        return from_declared(descriptor.id, descriptor.declared, descriptor.tables, descriptor.declared_by)
+    that, every role stated by it; one its writer stamped or a person described, with that description's roles filled in
+    for a person to keep or change; any other from its tables alone. One a person described carries their answers beside
+    it."""
+    descriptor, stands = handle.descriptor, standing(handle)
+    if stands is not None and descriptor.declared_by is DeclaredBy.FILE:
+        return from_declared(descriptor.id, stands, descriptor.tables, descriptor.declared_by)
     samples = _samples(handle)
-    if descriptor.stamp is not None:
-        suggestion = from_stamp(descriptor.id, descriptor.stamp, descriptor.tables, samples)
-    else:
-        suggestion = suggest(descriptor.id, descriptor.tables, samples)
+    suggestion = suggest(descriptor.id, descriptor.tables, samples) if stands is None else from_stamp(descriptor.id, stands, descriptor.tables, samples)
     if descriptor.declared_by is DeclaredBy.PERSON:
         return suggestion.model_copy(update={"declared_by": DeclaredBy.PERSON, "answers": descriptor.person_answers})
     return suggestion

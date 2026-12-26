@@ -716,6 +716,7 @@ const PLAIN_FACTS = {
 			// schema says of a table that is fragmented and an index behind it.
 			fragments: 3,
 			deleted_rows: 1,
+			stable_row_ids: true,
 			indexes: [
 				{
 					name: 'note_idx',
@@ -2186,10 +2187,12 @@ serving({
 					rows: n,
 					gained: n === 1 ? null : 1,
 					operation: n === 1 ? 'Overwrite' : 'Append',
+					indexes: null,
 					author: n === 1 ? null : 'dex~loader',
 					run_id: null,
 					job: n === 1 ? null : 'nightly',
 				})),
+				unreadable: [],
 				next_page: from > 2 ? String(from - 1) : null,
 				tags: [{ name: FIRST_TAG, version: 1 }],
 				tags_cut: 0,

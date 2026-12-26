@@ -265,6 +265,71 @@ def test_a_phrase_is_found_where_the_text_index_keeps_positions_and_else_refused
     assert _hits(found) > 0
 
 
+def _described(**search: Any) -> dict[str, Any]:
+    """The corpus's description, with ``search`` said of its search in place of what it says."""
+    return _DESCRIPTOR | {"search": _DESCRIPTOR["search"] | search}
+
+
+def _vectors_with(**changed: dict[str, str]) -> dict[str, Any]:
+    """What the corpus's description says of its vectors, with ``changed`` said of some, by their mode."""
+    vectors = _DESCRIPTOR["search"]["vectors"]
+    return vectors | {mode: vectors[mode] | said for mode, said in changed.items()}
+
+
+#: Each way of :data:`_WAYS`, and the ones only a description that names more offers.
+_ASKED: Final = _WAYS | {
+    "scene": ("/api/search", {"q": "ship", "mode": "scene"}),
+    "narrowed": ("/api/search", {"q": "ship", "mode": "semantic", "kind": "letter"}),
+}
+_NO_WORDS: Final = "the searched text, the column words, is not in chunks"
+_NO_MEANING: Final = "the vectors, the column sense, are not in chunks"
+_NO_LOOK: Final = "the vectors, the column view, are not in frames"
+_NO_SCENE: Final = "the vectors, the column place, are not in frames"
+_NO_WAY: Final = "this dataset cannot be searched this way"
+
+
+@pytest.mark.parametrize(
+    ("descriptor", "refused"),
+    [
+        pytest.param(
+            _described(fts={"table": "chunks", "column": "words"}), dict.fromkeys(("fts", "hybrid"), f"{_NO_WAY}: {_NO_WORDS}"), id="the text searched"
+        ),
+        pytest.param(
+            _described(vectors=_vectors_with(semantic={"column": "sense"})),
+            dict.fromkeys(("semantic", "hybrid", "narrowed"), f"{_NO_WAY}: {_NO_MEANING}"),
+            id="the texts' vectors",
+        ),
+        pytest.param(
+            _described(vectors=_vectors_with(scene={"caption_source": "said"})),
+            {"scene_fts": f"{_NO_WAY}: the captions beside the vectors, the column said, are not in frames"},
+            id="the captions beside the vectors",
+        ),
+        pytest.param(
+            _described(filterable=["topic", "kind"]),
+            {"narrowed": "the search cannot be narrowed by kind: the filter kind is not in chunks"},
+            id="a filter",
+        ),
+        pytest.param(
+            _described(fts=None, vectors=_vectors_with(semantic={"column": "sense"}, visual={"column": "view"}, scene={"column": "place"})),
+            dict.fromkeys(("semantic", "hybrid", "narrowed"), f"{_NO_WAY}: {_NO_MEANING}")
+            | {"visual": f"{_NO_WAY}: {_NO_LOOK}"}
+            | dict.fromkeys(("scene", "scene_fts"), f"{_NO_WAY}: {_NO_SCENE}")
+            | {"all": f"{_NO_WAY}: {_NO_MEANING}; {_NO_LOOK}; {_NO_SCENE}", "fts": "keyword search is not configured for this dataset"},
+            id="all it ranks by",
+        ),
+    ],
+)
+def test_a_way_of_searching_whose_column_is_gone_is_refused_with_why_and_every_other_finds_the_rows(
+    descriptor: dict[str, Any], refused: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _corpus(tmp_path, descriptor=descriptor)
+    with _search(tmp_path, monkeypatch) as client:
+        answers = {way: client.get(path, params=asked) for way, (path, asked) in _ASKED.items()}
+
+    assert {way: _told(answer) for way, answer in answers.items()} == {way: (400, refused[way]) if way in refused else (200, "") for way in _ASKED}
+    assert [way for way, answer in answers.items() if way not in refused and _hits(answer) == 0] == []
+
+
 @pytest.mark.parametrize("door", ["GET", "POST"])
 def test_a_text_too_long_to_search_for_is_refused_by_name(door: str, corpus: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with _search(corpus, monkeypatch) as client:

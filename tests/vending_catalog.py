@@ -19,7 +19,7 @@ import threading
 import urllib.error
 import urllib.request
 import uuid
-from collections.abc import Generator, MutableMapping
+from collections.abc import Collection, Generator, MutableMapping
 from contextlib import contextmanager
 from typing import Any
 
@@ -41,8 +41,9 @@ BESIDE_SECONDS = 2.0
 class KeyedStore:
     """An S3 endpoint that serves moto's objects to the admitted access keys only, recording every key it is sent."""
 
-    def __init__(self, moto_url: str, admitted: set[str]) -> None:
-        self.admitted = admitted
+    def __init__(self, moto_url: str, admitted: Collection[str | None]) -> None:
+        #: The keys served; ``None`` among them, a request nobody signed.
+        self.admitted = set(admitted)
         self.keys: list[str | None] = []
         #: The path of every request, so a test can say which objects were asked for.
         self.paths: list[str] = []
@@ -91,7 +92,8 @@ class KeyedStore:
                     store.answered += len(data)
                     self.wfile.write(data)
 
-            do_GET = do_HEAD = _serve
+            # A PUT is what the machine's metadata service is asked with, where a test names this server as it.
+            do_GET = do_HEAD = do_PUT = _serve
 
             def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - the stdlib's parameter name
                 return None
@@ -127,7 +129,7 @@ def vend(store_url: str, access_key: str, **extra: str) -> dict[str, str]:
 
 @contextmanager
 def keyed_store(
-    admitted: set[str], table: pa.Table, *, external: bool = False, indexed: str | None = None, rows_per_file: int = 1024 * 1024
+    admitted: Collection[str | None], table: pa.Table, *, external: bool = False, indexed: str | None = None, rows_per_file: int = 1024 * 1024
 ) -> Generator[tuple[KeyedStore, str]]:
     """A :class:`KeyedStore` holding ``table`` at ``s3://media-bucket/<uuid>/chunks.lance``; yields the store and that location.
     ``indexed`` names a text column of it to index, and each ``rows_per_file`` rows are a file of their own.

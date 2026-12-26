@@ -28,6 +28,7 @@ from workbench.exceptions import ForbiddenError
 from workbench.governed.token_exchange import LakehouseCaller, LakehouseTokens
 from workbench.lancekit.registry import DatasetRegistry
 from workbench.media.config import MediaSettings
+from workbench.source_keys import without_a_credential
 
 
 _DESCRIPTOR = {"identity": {"key_fields": ["doc_id"], "doc_key": "doc_id"}, "search": {"row_table": "chunks"}}
@@ -125,6 +126,38 @@ def test_a_lakehouse_token_reaches_the_lakehouse_and_another_source_is_read_on_w
     assert (rows, rows_other) == (2, 2)
     assert ({bearer for _op, bearer, _trace in lakehouse.calls}, {bearer for _op, bearer, _trace in other.calls}) == ({"Bearer person-token"}, {None})
     assert set(store.keys) == {"KEY-OF-WORKLOAD"}
+
+
+def test_a_public_store_is_read_unsigned_and_no_machine_is_asked_for_a_credential(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A source declared to be read unsigned asks nobody for a credential: the machine's metadata service, which Lance's
+    chain asks last and which off AWS never answers, costs every open a second."""
+    for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE", "AWS_EC2_METADATA_DISABLED"):
+        monkeypatch.delenv(name, raising=False)
+    for name in ("AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE"):
+        monkeypatch.setenv(name, str(tmp_path / "none"))
+    with keyed_store({None}, _ROWS) as (store, location):
+        monkeypatch.setenv("AWS_EC2_METADATA_SERVICE_ENDPOINT", store.url)
+        declared = {"aws_endpoint": store.url, "aws_region": REGION, "allow_http": "true", "client_max_retries": "0", "aws_skip_signature": "true"}
+        sources = [{"kind": "tables", "name": "public", "uri": location, "storage": declared}]
+        registry = DatasetRegistry(MediaSettings.model_validate({"WORKBENCH_SOURCES": sources}))
+        rows = registry.get("public~", LakehouseCaller(subject="keycloak~person", admitted=frozenset({"public"}))).dataset("chunks").count_rows()
+
+    assert (rows, set(store.keys)) == (2, {None})
+    assert [path for path in store.paths if path.startswith("/latest/")] == []
+
+
+@pytest.mark.parametrize(
+    ("declared", "named"),
+    [
+        ({"base_1.aws_skip_signature": "true", "base_2.aws_region": "eu-north-1"}, {"base_1.aws_provider_scheme": "ecs"}),
+        ({"base_1.skip_signature": "true", "base_1.aws_provider_scheme": "irsa"}, {}),
+        ({"base_1.skip_signature": "true", "aws_provider_scheme": "irsa"}, {}),
+        ({"aws_skip_signature": "true", "base_1.aws_skip_signature": "false"}, {}),
+    ],
+    ids=["an unsigned base", "a base that names its provider", "a source that names every base's", "a signed base of an unsigned source"],
+)
+def test_a_provider_is_named_for_what_is_read_unsigned_and_for_nothing_signed(declared: dict[str, str], named: dict[str, str]) -> None:
+    assert without_a_credential(declared) == declared | named
 
 
 def test_a_table_another_source_places_outside_its_declared_locations_is_refused(local_table: str) -> None:

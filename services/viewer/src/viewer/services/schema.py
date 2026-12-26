@@ -32,9 +32,8 @@ from pydantic import AwareDatetime, BaseModel, Field
 
 from workbench.lancekit import capability_tables as contract
 from workbench.lancekit.declaring import differing
-from workbench.lancekit.descriptor import DatasetDescriptor, Declared, DeclaredBy, FrameBinding, GraphBinding
-from workbench.lancekit.introspect import ColumnInfo, IndexInfo, TableInfo
-from workbench.lancekit.keys import FRAME_INDEX_COLUMN
+from workbench.lancekit.descriptor import DatasetDescriptor, Declared, DeclaredBy, Fault, FrameBinding, GraphBinding
+from workbench.lancekit.introspect import ColumnInfo, Compaction, IndexInfo, TableInfo
 from workbench.lancekit.read_at import MOST_TABLES
 from workbench.lancekit.suggestion import ChoiceState, DescriptorSuggestion, suggest
 
@@ -118,6 +117,7 @@ class SchemaTable(BaseModel):
     row_count: int
     fragments: int
     deleted_rows: int
+    compaction: Compaction
     fields: list[ColumnInfo]
     #: How many fields past :data:`FIELDS` were left out.
     fields_cut: int = 0
@@ -153,8 +153,13 @@ class Description(BaseModel):
     stamped: bool = False
     #: The descriptions people set could not be read just now: one may stand that is not the one applied.
     unchecked: bool = False
-    #: Why a description the dataset carries, or one a person set, could not be used.
+    #: Why a description the dataset carries, or one a person set, is not used at all.
     problem: str | None = None
+    #: What of the description that applies is not used, by role, each with why
+    #: (`workbench.lancekit.descriptor.DatasetDescriptor.left_out`).
+    left_out: dict[str, str] = Field(default_factory=dict)
+    #: What is wrong with the tables in each, said beside the role that names it.
+    faults: dict[str, Fault] = Field(default_factory=dict)
     #: The roles and connections are the suggestion's: no description applies.
     suggested: bool = False
 
@@ -255,7 +260,7 @@ def _split(target: str) -> tuple[str, str | None]:
 
 def _frame_parts(picture: str | None, thumbnail: str | None, thumbnail_mime: str | None) -> dict[str, list[str | None]]:
     """What each column of a frames table is there."""
-    return {"frame": [picture], "frame_index": [FRAME_INDEX_COLUMN], "thumbnail": [thumbnail], "thumbnail_mime": [thumbnail_mime]}
+    return {"frame": [picture], "frame_index": [contract.FRAME_INDEX], "thumbnail": [thumbnail], "thumbnail_mime": [thumbnail_mime]}
 
 
 def _declared(declared: Declared, layout: _Layout) -> None:
@@ -401,6 +406,7 @@ def _table(info: TableInfo, roles: list[Played]) -> SchemaTable:
         row_count=info.row_count,
         fragments=info.fragments,
         deleted_rows=info.deleted_rows,
+        compaction=info.compaction,
         fields=[_type(c) for c in info.columns if c.name in kept],
         fields_cut=len(info.columns) - len(kept),
         primary_key=info.primary_key,
@@ -462,6 +468,8 @@ def dataset_schema(descriptor: DatasetDescriptor) -> DatasetSchema:
             stamped=descriptor.stamp is not None,
             unchecked=descriptor.person_unchecked,
             problem=descriptor.problem or descriptor.person_problem,
+            left_out=descriptor.left_out,
+            faults=descriptor.faults,
             suggested=descriptor.declared is None,
         ),
         tables=[_table(tables[name], layout.roles.get(name, [])) for name in ordered[:TABLES]],

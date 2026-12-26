@@ -218,7 +218,7 @@ async def _known_time_bases(store: AnnotatorStore, state: AppState, project_id: 
     item's frames or samples (`annotator.item_time`).
 
     Raises:
-        UndeclaredTimeBase: An item's dataset declares no time base, so its timed labels name no frame or sample.
+        UndeclaredTimeBase: An item has no time base its dataset declares, so its timed labels name no frame or sample.
     """
     unknown = await store.timed_without_base(project_id)
     by_dataset: dict[str, list[Task]] = {}
@@ -236,8 +236,8 @@ async def _known_time_bases(store: AnnotatorStore, state: AppState, project_id: 
                 await store.pin_time_base(task.task_id, base)
     if missing:
         raise UndeclaredTimeBase(
-            f"annotation project {project_id} cannot be published: the timed labels of item(s) {sorted(missing)[:20]} are on items whose dataset declares "
-            "no frame or sample rate, so they name no frame or sample. The dataset must declare its time base (the descriptor's document.time_base)."
+            f"annotation project {project_id} cannot be published: no frame or sample rate can be read for item(s) {sorted(missing)[:20]}, so their timed "
+            "labels name no frame or sample. Their dataset must declare its time base (the descriptor's document.time_base)."
         )
 
 
@@ -378,11 +378,9 @@ def _refuse_unknown_datasets(state: AppState, payload: SendItemsRequest, caller:
     An UNVERIFIABLE source refuses the send (503): the check is whether the sender may read what they send, and a check
     that did not run proves nothing (zero trust fails closed). The sender tries again once the catalog answers.
     """
-    if read_only := not_annotatable(state, sorted({item_dataset(item.source.where, state.settings.default_dataset) or "" for item in payload.items} - {""})):
+    names = sorted({item_dataset(item.source.where, state.settings.default_dataset) or "" for item in payload.items} - {""})
+    if read_only := not_annotatable(state, names):
         raise ConflictError("nothing was sent: " + "; ".join(read_only))
-    names = sorted({item.source.where for item in payload.items if item.source.where})
-    if not names:
-        return {}  # every item takes the backend default, which resolves by construction
     inputs = input_tables(state, names, caller)
     if inputs is None:
         raise ServiceUnavailableError("the catalog could not be consulted about the items' datasets, so nothing was sent: try again")

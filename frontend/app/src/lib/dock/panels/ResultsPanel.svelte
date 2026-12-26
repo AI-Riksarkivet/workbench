@@ -71,11 +71,13 @@
 	import { fmtTime, hitKey, makeHighlighter, queryTerms } from '#lib/explore/utils.ts';
 	import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
 	import { failureText, refusesRequest, statusOf } from '#lib/failure.ts';
+	import { asSentence } from '#lib/words.ts';
 	import VersionGoneNote from '#lib/dock/VersionGoneNote.svelte';
 
 	const ds = activeView();
-	/** A dataset that declares no search is browsed only: no search bar is offered for it. */
+	/** A dataset that declares no search, or none its tables hold, is browsed only: no search bar is offered for it. */
 	const searchable = ds.searchModes.length > 0;
+	const unsearched = ds.whyWithout('search.fts', 'vectors.');
 	/** A dataset whose items are its rows (a corpus of texts, no document) is browsed by its rows, as hits, a page at a
 	 *  time, and they are sent to a project from there. */
 	const itemsAreRows = ds.itemsAreRows;
@@ -321,7 +323,9 @@
 		<FitItem id="results-unsearched" steps="truncate:6:48">
 			<p
 				class="text-muted-foreground truncate"
-				title="This dataset’s description names nothing to search"
+				title={unsearched === null
+					? 'This dataset’s description names nothing to search'
+					: asSentence(unsearched)}
 			>
 				Not searchable
 			</p>
@@ -524,7 +528,7 @@
 		total={sendable ? sendTotal : 0}
 		from={{ dataset: ds.id, version: ds.rowTableVersion, mediaKind: ds.mediaKind }}
 		origin={explore.mapSelection ? explore.mapSelection.of : browseRows ? 'rows' : 'search'}
-		empty={nothingListed(searchable)}
+		empty={nothingListed(ds)}
 		busy={selectionBusy}
 	/>
 {/snippet}

@@ -19,6 +19,7 @@
  */
 import type { AtlasPoints } from '@workbench/explorer-api';
 import type { MediaItem } from '#lib/api/media-links.svelte.ts';
+import { asSentence } from '#lib/words.ts';
 import type { SpatialGrid } from './atlas-grid.ts';
 
 /** A cell's smallest side on screen, in css px: a picture this size still shows what a frame is of. */
@@ -63,6 +64,8 @@ export interface ThumbView {
 	readonly hasThumbnail: boolean;
 	readonly frameTileRole: 'frame' | 'frame_thumbnail';
 	hasCapability(name: string): boolean;
+	/** Why a part of the description its tables do not hold is not used; null where it stands, or none is made. */
+	whyWithout(role: string): string | null;
 }
 
 /**
@@ -72,12 +75,12 @@ export interface ThumbView {
  */
 export function thumbSource(view: ThumbView): ThumbSource {
 	const pointIsDocument = view.keyFields.length === 1 && view.keyFields[0] === view.docKeyField;
-	if (pointIsDocument) {
-		return view.hasThumbnail
-			? { role: 'thumbnail' }
-			: { role: null, reason: 'This dataset declares no thumbnails for its documents.' };
-	}
-	if (view.hasCapability('frames')) return { role: view.frameTileRole };
+	if (pointIsDocument ? view.hasThumbnail : view.hasCapability('frames'))
+		return { role: pointIsDocument ? 'thumbnail' : view.frameTileRole };
+	const lost = view.whyWithout(pointIsDocument ? 'document.thumbnail' : 'frames');
+	if (lost !== null) return { role: null, reason: asSentence(lost) };
+	if (pointIsDocument)
+		return { role: null, reason: 'This dataset declares no thumbnails for its documents.' };
 	return {
 		role: null,
 		reason: view.hasThumbnail

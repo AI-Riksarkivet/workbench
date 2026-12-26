@@ -14,11 +14,13 @@
 	import TextLines from './TextLines.svelte';
 	import { spansOf, textLines, type SpanMark, type TextLine } from '#lib/labels/spans.ts';
 	import { pointLength } from '#lib/labels/codepoints.ts';
+	import { noText } from '#lib/words.ts';
 
 	let {
 		controller,
 		annotationsUrl,
 		documentText,
+		why,
 		itemName,
 		onload,
 		onerror,
@@ -27,6 +29,8 @@
 		annotationsUrl: string;
 		/** The item's text as its dataset row holds it; null where the dataset's description names no column of text. */
 		documentText: string | null;
+		/** Why the column that holds it cannot be read. */
+		why: string | null;
 		itemName: string;
 		onload?: () => void;
 		onerror?: (message: string, status?: number) => void;
@@ -169,9 +173,11 @@
 		{/if}
 		{#if lines.length === 0}
 			<p class="text-muted-foreground py-12 text-center text-sm">
-				{documentText === null
-					? 'This dataset’s description does not say which column holds the text to label. Name it under Body text, in the dataset’s Schema panel.'
-					: 'This item holds no text to label.'}
+				{why !== null
+					? noText(why)
+					: documentText === null
+						? 'This dataset’s description does not say which column holds the text to label. Name it under Body text, in the dataset’s Schema panel.'
+						: 'This item holds no text to label.'}
 			</p>
 		{:else}
 			<TextLines {controller} {lines} {ghosts} large testid="text-document" />

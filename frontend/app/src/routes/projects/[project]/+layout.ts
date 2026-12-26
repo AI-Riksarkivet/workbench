@@ -7,5 +7,5 @@ export const load: LayoutLoad = ({ url }) => {
 	if (!url.searchParams.has('project')) return;
 	const search = new URLSearchParams(url.searchParams);
 	search.delete('project');
-	redirect(307, `${url.pathname}${search.size > 0 ? `?${search}` : ''}${url.hash}`);
+	redirect(307, `${url.pathname}${search.size > 0 ? `?${search}` : ''}`);
 };

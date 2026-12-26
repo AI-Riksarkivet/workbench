@@ -3,26 +3,52 @@ import { asOfText, goneText, newerTables, newerText, tablesText, undescribed } f
 
 // The wordings the browser suite reads on one dataset of each kind; the branches it does not reach are held here.
 describe('what the status bar says of a dataset', () => {
+	const described = { stamped: true, problem: null, left_out: {}, as_of: null };
+	const plain = { ...described, stamped: false };
+	const lost = { 'search.body': 'the body text, the column text, is not in pages' };
+
 	it('says nothing of a described one', () => {
-		expect(undescribed({ stamped: true, problem: null })).toBeNull();
+		expect(undescribed(described)).toBeNull();
 	});
 
 	it('says one nothing describes is not described yet, and offers to describe it', () => {
-		expect(undescribed({ stamped: false, problem: null })).toEqual({
+		expect(undescribed(plain)).toEqual({
 			text: 'This dataset is not described yet',
 			act: 'Describe',
 			unused: false,
 		});
 	});
 
-	it('says a description that names what is gone, a column or a table, could not be used, and offers to describe it again', () => {
+	it('says a description that names what is gone, whole or in part, could not be used, and offers to describe it again', () => {
 		const unused = {
 			text: 'This dataset’s description could not be used',
 			act: 'Describe again',
 			unused: true,
 		};
-		expect(undescribed({ stamped: false, problem: 'no such column' })).toEqual(unused);
-		expect(undescribed({ stamped: false, problem: null }, true)).toEqual(unused);
+		expect(undescribed({ ...plain, problem: 'no such column' })).toEqual(unused);
+		expect(undescribed(plain, true)).toEqual(unused);
+		expect(undescribed({ ...described, left_out: lost })).toEqual({
+			...unused,
+			text: 'Part of this dataset’s description could not be used',
+		});
+	});
+
+	it('says of a page read as of an older version that the description did not fit then, which describing again changes nothing of', () => {
+		const as_of = {
+			table: 'pages',
+			version: 1,
+			committed_at: '2026-12-12T09:05:00Z',
+			tag: null,
+			unmatched: {},
+		};
+		const then = { act: null, unused: false };
+		expect([
+			undescribed({ ...plain, as_of, problem: 'no such column' }),
+			undescribed({ ...described, as_of, left_out: lost }),
+		]).toEqual([
+			{ ...then, text: 'This dataset’s description did not fit its tables then' },
+			{ ...then, text: 'Part of this dataset’s description did not fit its tables then' },
+		]);
 	});
 
 	it('says how many tables it holds and when the newest of what the page reads was written', () => {
@@ -90,9 +116,15 @@ describe('which tables have a newer version than the page reads', () => {
 
 	it('names what is gone: the version, or the table the page predates', () => {
 		expect(goneText({ table: 'chunks', version: 3 })).toBe('Version 3 of chunks is gone');
+		expect(goneText({ table: 'chunks', version: 15, unreadable: true })).toBe(
+			'Version 15 of chunks cannot be read',
+		);
 		expect(goneText({ table: 'chunks', version: null })).toBe('chunks is newer than this page');
 		expect(goneText({ table: 'chunks', version: null, tag: 'reviewed' })).toBe(
 			'chunks has no tag “reviewed” any more',
+		);
+		expect(goneText({ table: 'chunks', version: null, tag: 'tried', branch: 'trial' })).toBe(
+			'The tag “tried” of chunks is on its branch “trial”, which is not shown here',
 		);
 	});
 });

@@ -10,9 +10,10 @@
  * the node's own door by the node's key and the set-up it was drawn from (`#lib/api/derived.api.ts`'s
  * `nodeRows`), never a name search, so the rows listed are the rows the node's count counted.
  */
-import type { DatasetFacts, RowsQuery } from '#lib/api/datasets.api.ts';
+import type { DatasetFacts, RowsQuery, TableInfo } from '#lib/api/datasets.api.ts';
 import type { NodePick } from '#lib/api/derived.api.ts';
 import type { LinkedNode } from '#lib/dock/link.ts';
+import { isRemade } from '#lib/dock/status.ts';
 import type { AtlasSetup, GraphSetup, TreeSetup } from '#lib/api/setups.ts';
 import type { SetupPanel, Setups } from './setup.ts';
 import type { TableAt } from '#lib/api/reading.ts';
@@ -77,9 +78,15 @@ class PlainTable {
 	node = $state.raw<(NodePick & { name: string; open?: string }) | null>(null);
 
 	/** Show `facts`' dataset afresh: `table` (or its first), the first page, no row open, nothing set up; the same
-	 *  `keep`: the status bar's Refresh of the same dataset, which keeps what the reader had (`#keep`). */
-	open(facts: DatasetFacts, table: string | null = null, { keep = false } = {}): void {
-		if (keep && this.#keep(facts, table)) return;
+	 *  `keep`: the status bar's Refresh of the same dataset, which keeps what the reader had (`#keep`). Answers what of it
+	 *  was let go because a row's place is not known any more, as a sentence; null where nothing was. */
+	open(
+		facts: DatasetFacts,
+		table: string | null = null,
+		{ keep = false }: { keep?: boolean } = {},
+	): string | null {
+		const kept = keep ? this.#keep(facts, table) : null;
+		if (kept !== null) return kept.lost;
 		this.facts = facts;
 		const tables = Object.keys(facts.tables).sort();
 		this.table = table !== null && tables.includes(table) ? table : (tables[0] ?? null);
@@ -90,6 +97,7 @@ class PlainTable {
 		this.editing = CLOSED;
 		this.node = null;
 		this.#undraw();
+		return null;
 	}
 
 	#undraw(): void {
@@ -99,19 +107,38 @@ class PlainTable {
 
 	/** The status bar's Refresh read the same dataset again (`#lib/api/reading.ts` says so; never inferred): the
 	 *  page as the reader left it is kept (the page asked, its sort, search or ranking, the row open, the set-ups and the
-	 *  node), read at the newer versions, unless its tables are no longer the same. The row open is asked for again by
-	 *  its Lance row id at its table's newer version, which answers that it is gone where the write removed it. */
-	#keep(facts: DatasetFacts, table: string | null): boolean {
+	 *  node), read at the newer versions, unless its tables are no longer the same (null). The row open, and the
+	 *  one whose similar rows are listed, are asked for again by their Lance row id at the table's other version, which
+	 *  answers that it is gone where the write removed it; in a table whose ids a write changes, or one made again, the id
+	 *  would name no row, or another, so both are let go and said (`lost`). */
+	#keep(facts: DatasetFacts, table: string | null): { lost: string | null } | null {
 		const held = this.facts;
-		if (held === null || held.id !== facts.id || held.stamped !== facts.stamped) return false;
+		if (held === null || held.id !== facts.id || held.stamped !== facts.stamped) return null;
 		const names = (of: DatasetFacts): string => Object.keys(of.tables).sort().join('\n');
-		if (names(held) !== names(facts) || (table !== null && table !== this.table)) return false;
+		if (names(held) !== names(facts) || (table !== null && table !== this.table)) return null;
 		this.facts = facts;
-		const opened = this.opened;
-		const at = opened === null ? undefined : facts.tables[opened.table];
-		if (opened !== null && at !== undefined)
-			this.opened = { ...opened, version: at.version, committed_at: at.committed_at };
-		return true;
+		/** `name`'s table where a row id of it still names the row it did. */
+		const still = (name: string): TableInfo | null => {
+			const [was, now] = [held.tables[name], facts.tables[name]];
+			if (was === undefined || now === undefined) return null;
+			const same = was.version === now.version && was.committed_at === now.committed_at;
+			return same || (now.stable_row_ids && !isRemade(now, was)) ? now : null;
+		};
+		const { opened, rows } = this;
+		const at = opened === null ? null : still(opened.table);
+		if (opened !== null)
+			this.opened = at && { ...opened, version: at.version, committed_at: at.committed_at };
+		const ranked = rows.near !== null && this.table !== null && still(this.table) === null;
+		if (ranked) this.rows = { ...rows, ...FIRST_PAGE, filters: rows.filters };
+		if (opened !== null && at === null)
+			return {
+				lost: `${opened.table} was written again, and the row that was open may have moved. Open it again from Rows.`,
+			};
+		return {
+			lost: ranked
+				? `${this.table} was written again, and the row these were similar to may have moved.`
+				: null,
+		};
 	}
 
 	/** A table a view or a link named that this dataset does not hold; shown, never waited for. */

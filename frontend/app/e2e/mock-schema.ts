@@ -406,6 +406,7 @@ function answered(info: FactsTable, roles: Played[]): Json {
 		row_count: info.row_count,
 		fragments: info.fragments ?? 1,
 		deleted_rows: info.deleted_rows ?? 0,
+		compaction: { target_rows: 1_048_576, deleted_share: 0.1 },
 		fields: info.columns.map((c) => ({
 			name: c.name,
 			arrow_type: c.arrow_type,
@@ -422,6 +423,7 @@ function answered(info: FactsTable, roles: Played[]): Json {
 		indexes: info.indexes.map((i) => ({
 			name: i.name,
 			index_type: i.index_type,
+			method: i.index_type === 'Vector' ? 'IVF_PQ' : null,
 			columns: [...i.columns],
 			language: i.language ?? null,
 			metric: i.metric ?? null,

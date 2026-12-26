@@ -17,6 +17,10 @@ export interface GoneVersion {
 	version: number | null;
 	/** The tag a page's address named that the table no longer has. */
 	tag?: string;
+	/** The version is there and cannot be read: its file is damaged, or a newer Lance wrote it. */
+	unreadable?: boolean;
+	/** The branch of the table that tag names a version of, where it does. */
+	branch?: string;
 }
 
 const GONE_TYPE = 'about:blank#version-gone';
@@ -64,12 +68,14 @@ class VersionGone {
 /** The table and version a problem body names, where it is a version gone (`about:blank#version-gone`); else null. */
 function goneOf(body: unknown): GoneVersion | null {
 	if (typeof body !== 'object' || body === null) return null;
-	const { type, table, version, tag } = body as Record<string, unknown>;
+	const { type, table, version, tag, branch, unreadable } = body as Record<string, unknown>;
 	return type === GONE_TYPE && typeof table === 'string'
 		? {
 				table,
 				version: typeof version === 'number' ? version : null,
+				...(unreadable === true ? { unreadable } : {}),
 				...(typeof tag === 'string' ? { tag } : {}),
+				...(typeof branch === 'string' ? { branch } : {}),
 			}
 		: null;
 }

@@ -14,6 +14,7 @@ import {
 	setActiveView,
 	type DatasetView,
 } from '@workbench/explorer-api/descriptor';
+import { toast } from '@ui-kit/core/toast';
 import type { DatasetFacts } from '#lib/api/datasets.api.ts';
 import { reading, versionsOf } from '#lib/api/reading.ts';
 import { graphExplorer } from '#lib/graph/graph-explorer.svelte.ts';
@@ -42,8 +43,10 @@ export function openDataset(opened: OpenedDataset): number {
 	if (opened.facts !== null) consoles.open(opened.facts, opened.view);
 	setActiveTable(opened.table);
 	if (opened.view !== null) setActiveView(opened.view);
-	else if (opened.facts !== null && !opened.facts.stamped)
-		plain.open(opened.facts, opened.table, { keep: refreshed });
+	else if (opened.facts !== null && !opened.facts.stamped) {
+		const lost = plain.open(opened.facts, opened.table, { keep: refreshed });
+		if (lost !== null) toast.info(lost);
+	}
 	if (refreshed && opened.view !== null) {
 		// Read again at the newer versions (the status bar's Refresh): what the results list and the graph hold is asked
 		// again, each kept as the reader left it. Every other panel reads as it mounts again (the dock is mounted

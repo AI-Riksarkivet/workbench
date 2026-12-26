@@ -26,6 +26,7 @@ const chunks = (over: Partial<ThumbView> = {}): ThumbView => ({
 	hasThumbnail: true,
 	frameTileRole: 'frame',
 	hasCapability: (name) => name === 'frames',
+	whyWithout: () => null,
 	...over,
 });
 
@@ -43,6 +44,23 @@ describe('the picture a point is drawn with', () => {
 		expect(thumbSource(chunks({ keyFields: ['doc_id'], hasThumbnail: false }))).toMatchObject({
 			role: null,
 			reason: expect.stringMatching(/no thumbnails/),
+		});
+	});
+
+	it('is none, with why, where the description names its pictures and the tables do not hold them', () => {
+		const lost: Record<string, string> = {
+			frames: 'the frames are read from shots, which is not in this dataset',
+			'document.thumbnail': 'the thumbnail, the column small, holds text, not pictures',
+		};
+		const view = { hasThumbnail: false, hasCapability: () => false };
+		const whyWithout = (role: string) => lost[role] ?? null;
+		expect(thumbSource(chunks({ ...view, whyWithout }))).toEqual({
+			role: null,
+			reason: 'The frames are read from shots, which is not in this dataset.',
+		});
+		expect(thumbSource(chunks({ ...view, whyWithout, keyFields: ['doc_id'] }))).toEqual({
+			role: null,
+			reason: 'The thumbnail, the column small, holds text, not pictures.',
 		});
 	});
 

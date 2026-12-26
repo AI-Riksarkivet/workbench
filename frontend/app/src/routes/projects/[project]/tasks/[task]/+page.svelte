@@ -541,6 +541,7 @@
 		{@render shell({
 			kind: 'text',
 			text: view?.bodyField == null ? null : row ? view.body(row) : '',
+			why: view?.whyWithout('search.body') ?? null,
 		})}
 	{:else if temporal && (!view || !partsRead?.current || (turnsRead && !turnsRead.current) || (rowsRead && !rowsRead.current && !rowsRead.error))}
 		<p class="text-muted-foreground p-6 text-sm" role="status">

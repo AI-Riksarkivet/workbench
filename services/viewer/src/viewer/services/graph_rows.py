@@ -127,8 +127,6 @@ def rows_of(
     words, key = declared.display.body, declared.identity.doc_key
     if spoken and (words is None or words not in items.schema.names or not is_text_type(items.schema.field(words).type)):
         left_out.append("the dataset names no text of its rows a passage could be found by")
-    elif spoken and key not in items.schema.names:
-        left_out.append("the dataset's rows name no document a passage could be looked for in")
     elif spoken and words is not None:
         spoken_in: str = words
         time_column = declared.time.start if declared.time is not None and declared.time.start in items.schema.names else None

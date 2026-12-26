@@ -139,8 +139,10 @@ const INDEX_WORDS: Readonly<Record<string, string>> = {
 	NGram: 'N-gram',
 	ZoneMap: 'Zone map',
 	BloomFilter: 'Bloom filter',
-	FMIndex: 'Substring',
+	FM: 'Substring',
 	RTree: 'Spatial',
+	Json: 'JSON',
+	MinHashLsh: 'Near duplicates',
 };
 
 /** An index's kind in words: "Full text", "Vector"; a kind with no word here is named as Lance names it. */
@@ -157,22 +159,20 @@ export function coverage(index: SchemaIndex): string | null {
 	return `${unindexed_rows.toLocaleString()} of ${total} ${unindexed_rows === 1 ? 'is' : 'are'} not indexed: a search reads ${unindexed_rows === 1 ? 'it' : 'them'} unindexed`;
 }
 
-/** The share of deleted rows past which Lance's compaction rewrites a fragment (`materialize_deletions_threshold`), and
- *  the rows it fills one to (`target_rows_per_fragment`): `lance_docs/lance/guide/compaction.md` § Per-fragment
- *  candidacy. A table past the share as a whole holds at least one fragment past it. */
-const DELETED_SHARE = 0.1;
-const FRAGMENT_ROWS = 1_048_576;
-
 /** What is worth saying of how a table is stored: its fragments and deleted rows in a few words, whether compaction
- *  would reclaim the deleted ones (`marked`), and the whole of it; null for one fragment with nothing deleted. */
+ *  would reclaim the deleted ones (`marked`), and the whole of it; null for one fragment with nothing deleted. Judged by
+ *  the table's own settings (`lance_docs/lance/guide/compaction.md` § Per-fragment candidacy): one past the share as a
+ *  whole holds at least one fragment past it. */
 export function storage(
-	table: Pick<SchemaTable, 'row_count' | 'deleted_rows' | 'fragments'>,
+	table: Pick<SchemaTable, 'row_count' | 'deleted_rows' | 'fragments' | 'compaction'>,
 ): { text: string; detail: string; marked: boolean } | null {
-	const { row_count, deleted_rows, fragments } = table;
+	const { row_count, deleted_rows, fragments, compaction } = table;
 	if (fragments <= 1 && deleted_rows === 0) return null;
 	const written = row_count + deleted_rows;
-	const marked = deleted_rows / written > DELETED_SHARE;
-	const fit = Math.max(1, Math.ceil(row_count / FRAGMENT_ROWS));
+	const share = compaction.deleted_share;
+	const marked = share !== null && deleted_rows / written > share;
+	// Fragments that hold the target's rows already are left as they are.
+	const fit = Math.max(1, Math.ceil(row_count / Math.max(1, compaction.target_rows)));
 	const detail: string[] = [];
 	if (fragments > fit)
 		detail.push(
@@ -181,7 +181,7 @@ export function storage(
 	else if (fragments > 1) detail.push(`Its rows are in ${counted(fragments, 'fragment')}.`);
 	if (deleted_rows > 0)
 		detail.push(
-			`${counted(deleted_rows, 'row')} of the ${written.toLocaleString()} it stores ${deleted_rows === 1 ? 'is' : 'are'} deleted (${Math.round((100 * deleted_rows) / written)}%)${marked ? ': past a tenth, compaction rewrites the files without them.' : '.'}`,
+			`${counted(deleted_rows, 'row')} of the ${written.toLocaleString()} it stores ${deleted_rows === 1 ? 'is' : 'are'} deleted (${Math.round((100 * deleted_rows) / written)}%)${marked ? `: past ${Math.round(100 * Math.max(0, share))}%, compaction rewrites the files without them.` : '.'}`,
 		);
 	return {
 		text: [

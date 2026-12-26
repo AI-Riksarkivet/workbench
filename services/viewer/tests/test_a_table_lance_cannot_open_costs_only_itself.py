@@ -155,7 +155,7 @@ def test_a_table_lance_cannot_open_is_named_with_why_wherever_it_is_met_and_the_
     ("lake", "problem"),
     [
         pytest.param(Laid(stamped="pages"), f"it may be stamped on 'pages', which cannot be read: {DAMAGED}", id="the table its description is stamped on"),
-        pytest.param(Laid(stamped="notes"), f"its descriptor names 'pages', which cannot be read: {DAMAGED}", id="a table its description names"),
+        pytest.param(Laid(stamped="notes"), f"the items are read from pages, which cannot be read: {DAMAGED}", id="the table its items are in"),
     ],
     indirect=["lake"],
 )

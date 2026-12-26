@@ -688,6 +688,7 @@
 						{controller}
 						{annotationsUrl}
 						documentText={media.text}
+						why={media.why}
 						{itemName}
 						onload={() => {
 							controller.opening = 'loaded';

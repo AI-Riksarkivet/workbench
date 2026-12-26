@@ -26,6 +26,7 @@ from search.services.filters import extract_filters, search_in_words
 from search.services.fuse import reciprocal_rank_fusion
 from search.services.service import run_search
 from search.services.spec import MAX_QUERY_CHARS, PostSearchSpec, SearchMode, SearchSpec
+from search.services.target import why_lost
 from workbench.arrow_answers import arrow_answer
 from workbench.exceptions import DomainError, UnprocessableError, ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
@@ -47,10 +48,22 @@ router = APIRouter(prefix="/api", tags=["search"], route_class=ReadRoute)
 _MAX_IMAGE_BYTES = 25 * 1024 * 1024
 
 
-def _filterable(handle: DatasetHandle, table: str | None = None) -> list[str]:
-    """The filter fields that the searched table declares, which another table of the dataset may not have."""
-    search = handle.declared.search_named(table)
-    return search.filterable if search is not None else []
+def _filters(handle: DatasetHandle, table: str | None, given: Mapping[str, str]) -> dict[str, str]:
+    """The filters ``given`` sets, of the fields that the searched table declares, which another table of the dataset may
+    not have.
+
+    Raises:
+        ValidationError: One is of a field the search was described with and its table cannot be filtered by: hits it does
+            not narrow would look as if it had.
+    """
+    search, whole = handle.declared.search_named(table), handle.descriptor.whole
+    if search is None:
+        return {}
+    described = whole.search_named(search.name) if whole is not None else None
+    lost = extract_filters(given, [field for field in described.filterable if field not in search.filterable]) if described is not None else {}
+    if lost and (why := why_lost(handle.descriptor, search, "search.filterable")) is not None:
+        raise ValidationError(f"the search cannot be narrowed by {', '.join(lost)}: {why}")
+    return extract_filters(given, search.filterable)
 
 
 class _Hits(BaseModel):
@@ -171,7 +184,7 @@ def _search_rows(
             raise UnprocessableError("at= names the versions of one dataset's tables, and a fan-out over corpora reads each at its latest")
         return _fused_search(state, corpus, request, spec, get_embedder, get_reranker, caller, if_none_match) if corpus else _Hits(rows=pa.table({}))
     handle = dataset_handle(state, spec.dataset, caller, known_revision=_known_revision(request), at=at)
-    filters = extract_filters(request.query_params, _filterable(handle, spec.table))
+    filters = _filters(handle, spec.table, request.query_params)
     # Without a query only a topic is browsed. Any other filter alone finds nothing.
     if not spec.q and not spec.q_vec and not filters.get(TOPIC_FILTER):
         return _Hits(rows=pa.table({}))
@@ -218,7 +231,7 @@ def _fused_search(
             if declared is None or declared.search is None:
                 logger.info("fan-out: corpus %s declares no search", dataset_id)
                 continue
-            filters = extract_filters(request.query_params, _filterable(handle, spec.table))
+            filters = _filters(handle, spec.table, request.query_params)
             if not spec.q and not spec.q_vec and not filters.get(TOPIC_FILTER):
                 continue
             corpora_read[dataset_id] = (handle, filters, _search_key(state, handle, spec, filters, None))
@@ -306,7 +319,7 @@ async def search_post(
     handle = await run_in_threadpool(lambda: dataset_handle(state, dataset, caller, known_revision=_known_revision(request), at=at))
     form = await request.form()  # the form FastAPI parsed, held by the request
     form_values = {k: v for k, v in form.items() if isinstance(v, str)}
-    filters = extract_filters(form_values, _filterable(handle, table))
+    filters = _filters(handle, table, form_values)
     # The table is named in the query string, and the rest of the search in the form.
     spec = spec.model_copy(update={"table": table})
     if not spec.q and not spec.q_vec and not image_bytes and not filters.get(TOPIC_FILTER):

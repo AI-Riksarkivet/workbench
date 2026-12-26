@@ -67,8 +67,8 @@ def read_time_bases(state: AppState, dataset: str | None, caller: LakehouseCalle
     """The time base of each of ``docs`` whose row declares one, as ``dataset`` declares it now, read as ``caller``. Blocking
     (the dataset is resolved and its document table scanned once), so an async door runs it in the threadpool.
 
-    A document absent from the answer has none: its dataset declares no time base, its row holds a null term or one
-    that is no length, or it has no row."""
+    A document absent from the answer has none: its dataset declares no time base its tables hold, its row holds a null
+    term or one that is no length, or it has no row."""
     corpus = resolve(state, dataset, caller)
     binding = corpus.declared.document
     if binding is None or binding.time_base is None or not docs:
@@ -114,7 +114,7 @@ def held_to(stated: TimeBase | None, item: TimeBase | None, *, what: str) -> Tim
     """
     if item is None:
         raise UndeclaredTimeBase(
-            f"{what} is counted in units of time, and this item's dataset declares no frame or sample rate: the dataset must declare its time base "
+            f"{what} is counted in units of time, and no frame or sample rate can be read for this item: its dataset must declare its time base "
             "(the descriptor's document.time_base, two int32 columns of its documents table) before a label can be timed"
         )
     if stated is not None and stated != item:

@@ -8,22 +8,19 @@ Driven through the real viewer app over HTTP on tables in a lance-namespace dire
 from __future__ import annotations
 
 import copy
-import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import httpx
-import lance
 import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
 from lance import blob_array, blob_field
-from lance_namespace import DescribeTableRequest
 
 from tests.arrow_answer import meta, read_parts, read_table
-from tests.harbour import DATASET, GRAPH, STAMP, TABLES
-from tests.media_catalog import lakehouse_dir, namespace_client, write_table
+from tests.harbour import DATASET, GRAPH, TABLES
+from tests.media_catalog import lakehouse_dir, write_table
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
 
@@ -224,27 +221,6 @@ def test_passages_nothing_of_an_item_tells_are_said_to_be_found_nowhere(
     assert _letters(harbour(graph, tables={**SAID, "letters": letters}, more=described), "Person:1") == ([], 2, why)
 
 
-def test_a_page_opened_before_its_items_named_their_documents_is_told_why_a_passage_is_found_nowhere(
-    harbour: Callable[..., TestClient], tmp_path: Path
-) -> None:
-    graph = {"nodes": [GRAPH["nodes"][0], _said("Line")], "relationships": [_said_of("Line")]}
-    client = harbour(None, tables={**SAID, "letters": TABLES["letters"].drop_columns(["volume"])})
-    letters = lance.dataset(namespace_client(tmp_path).describe_table(DescribeTableRequest(id=["wh", "harbour", "letters"])).location)
-    tables = client.get(f"/api/datasets/{DATASET}").json()["tables"]
-    opened = [f"{name}@{table['version']}@{table['committed_at']}" for name, table in tables.items()]
-    letters.add_columns({"volume": "'v1'"})
-    letters.update_schema_metadata({"lance_media.descriptor": json.dumps({**STAMP, "graph": graph})})
-    client.get(f"/api/datasets/{DATASET}", params={"latest": "true"})
-
-    answer = client.post("/api/graph/rows", params={"dataset": DATASET, "at": opened}, json={"entity_ids": ["Person:1"]})
-
-    assert (answer.status_code, read_table(answer).num_rows, (read_table(answer).schema.metadata or {}).get(b"cut", b"").decode()) == (
-        200,
-        0,
-        "the dataset's rows name no document a passage could be looked for in",
-    )
-
-
 def test_one_relationship_between_several_pairs_is_read_from_each_pairs_own_table(harbour: Callable[..., TestClient]) -> None:
     client = harbour(_changed(("relationships", 1, "type"), "SAILED_TO"))
 
@@ -265,8 +241,10 @@ def _facts(client: TestClient) -> dict[str, Any]:
 def test_a_graph_missing_a_table_is_not_built_and_the_rest_of_the_description_stands(harbour: Callable[..., TestClient]) -> None:
     client = harbour(without=("voyages",))
 
-    assert (_facts(client)["stamped"], _facts(client)["problem"], _facts(client)["capabilities"]) == (True, None, [])
-    assert _ask(client, "status").json()["built"] is False
+    facts, asked = _facts(client), client.get("/api/graph/status", params={"dataset": DATASET})
+    why = "a part of the graph is read from voyages, which is not in this dataset"
+    assert (facts["stamped"], facts["problem"], facts["left_out"], facts["capabilities"]) == (True, None, {"graph": why}, [])
+    assert (asked.status_code, asked.json()["detail"]) == (404, why)
 
 
 def _changed(path: tuple[str | int, ...], value: object) -> dict[str, Any]:
@@ -283,29 +261,33 @@ def _changed(path: tuple[str | int, ...], value: object) -> dict[str, Any]:
     [
         pytest.param(
             _changed(("relationships", 2, "target_key"), "person"),
-            "graph: named in.person is int64, not text as letters.letter, the key of 'Letter' it names",
+            "NAMED_IN names its Letter by the column person, which is int64 where the key of Letter, letter, is text",
             id="endpoint-of-another-type",
         ),
-        pytest.param(_changed(("nodes", 1, "name"), "title"), "graph: places.title missing", id="missing-column"),
-        pytest.param(_changed(("nodes", 1, "label"), "person"), "graph: node type 'person' is declared twice", id="one-label-twice"),
+        pytest.param(_changed(("nodes", 1, "name"), "title"), "the name of Ort, the column title, is not in places", id="missing-column"),
+        pytest.param(_changed(("nodes", 1, "label"), "person"), "two node types are called person", id="one-label-twice"),
         pytest.param(
-            _changed(("relationships", 0, "target"), "Harbour"),
-            "graph: relationship 'SAILED_TO' names the node type 'Harbour', which the graph does not declare",
-            id="undeclared-node-type",
+            _changed(("relationships", 0, "target"), "Harbour"), "SAILED_TO joins Harbour, which is no node type of the graph", id="undeclared-node-type"
         ),
         pytest.param(
             _changed(("nodes", 2, "passage", "text"), "x"),
-            "graph: letters.x, the text of 'Letter', is double, not text",
+            "the text of Letter, the column x, holds numbers with decimals, not text",
             id="a-column-that-holds-something-else",
         ),
-        pytest.param({"nodes": GRAPH["nodes"][2:]}, "graph: every node type is a passage, so nothing of it is drawn", id="nothing-drawn"),
-        pytest.param(_changed(("nodes", 0, "label"), "Person) RETURN 1 //"), "graph.nodes.0.label", id="a-label-that-is-no-word"),
+        pytest.param({"nodes": GRAPH["nodes"][2:]}, "every node type is a passage, so nothing of the graph is drawn", id="nothing-drawn"),
     ],
 )
-def test_a_graph_its_tables_contradict_is_refused_by_name(harbour: Callable[..., TestClient], graph: dict[str, Any], why: str) -> None:
+def test_a_graph_its_tables_contradict_is_left_out_alone_with_why(harbour: Callable[..., TestClient], graph: dict[str, Any], why: str) -> None:
     facts = _facts(harbour(graph))
 
-    assert (facts["stamped"], why in (facts["problem"] or "")) == (False, True), facts["problem"]
+    assert (facts["stamped"], facts["problem"]) == (True, None)
+    assert (list(facts["left_out"]), why in facts["left_out"].get("graph", "")) == (["graph"], True), facts["left_out"]
+
+
+def test_a_stamp_whose_graph_names_a_node_type_by_no_word_is_not_read(harbour: Callable[..., TestClient]) -> None:
+    facts = _facts(harbour(_changed(("nodes", 0, "label"), "Person) RETURN 1 //")))
+
+    assert (facts["stamped"], "graph.nodes.0.label" in (facts["problem"] or "")) == (False, True), facts["problem"]
 
 
 def test_a_row_naming_no_node_of_its_own_is_left_out_and_the_first_of_two_alike_is_kept(harbour: Callable[..., TestClient]) -> None:

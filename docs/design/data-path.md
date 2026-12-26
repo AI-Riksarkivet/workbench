@@ -397,7 +397,7 @@ may refuse it (Traefik 3.7.8 answers 404, measured 2026-12-23).
 | `GET /api/doc-chunks?key=…`, then `GET /api/doc-chunks/{chunk}` | the manifest of the document's rows (§8), then each chunk: the document's rows in it ordered by the declared start, with `alignments`; `doc_id` in the metadata of both |
 | `GET /api/datasets/{id}/tables/{t}/rows` (narrowed by `filter`, repeated: §6.1), `…/rows/{rowid}`, `…/graph/rows`, `…/tree/rows` | one stream: `_rowid`, every column as read (text cut to the page's or the detail's characters plus one, a list to 50 items, a blob as its size), and for a search or a ranking the column `ranked_by` names (`_score`, `_distance`: a table may hold a column of its own under either name, and is then not ranked by it); what an answer does not read is nulls of its own type: a plain binary column, one Lance cannot name (a backtick in it), in a page a vector (its dimension is its column's), and the nested cells past the 16 MiB one answer holds of them (`PAGE_WHOLE_BYTES`); `page` (JSON: `table`, `qualified`, `version`, `columns` (each with the `operators` a filter may ask of it), `total`, `counted` (false where a filter's scan stopped at the page: `total` is then the least there are), `offset`, `limit`, `max_offset`, `unread`, the columns not read, `ranked_by`, and a node's `extent`); a row's detail reads its vectors and adds `media` (JSON: column → media type) |
 | `GET /api/row?key=…` | a described dataset's one row by its key (repeated: its document's key, then a value for each other field of the item's, which is how every door, link and task names an item, whatever the declared key's order: `Identity.item_fields`): the row's detail as above, from the declared search's row table, or the document's row where that holds none by the key; `page.table` names which |
-| `GET /api/datasets/{id}/history?table=…` | JSON, `no-store`: a table's versions newest first, at most 100 (25) and `next_page`, each with its commit time, rows, rows gained, operation, and on a lakehouse who wrote it, its run and job; its tags (at most 100, the rest counted); `provenance` says whether anyone keeps who wrote what (`viewer.services.history`) |
+| `GET /api/datasets/{id}/history?table=…` | JSON, `no-store`: a table's versions newest first, at most 100 (25) and `next_page`, each with its commit time, rows, rows gained, operation, whether it built, renewed or dropped an index (`indexes`; Lance names all three `CreateIndex`), and on a lakehouse who wrote it, its run and job; `unreadable`, the versions of the page whose manifest Lance cannot read; its tags (at most 100, the rest counted); `provenance` says whether anyone keeps who wrote what (`viewer.services.history`) |
 | `GET /api/neighbours?key=…` | the items nearest one by its key (at most 100): one stream of hits as `GET /api/rows` answers them, nearest first and the item itself left out, each with `_distance` (`float32`) as Lance answers it; `neighbours` in the metadata (JSON: `vectors`, `<table>.<column>`; `model`; `metric`, what the distance is; `indexed`, whether an index ranked them; `why`, where the dataset declares no vectors or the item holds none, with no rows) |
 | `GET /api/datasets/{id}/labels/item?key=…&table=…&version=…` | one stream: the labels one publish holds of an item (`document=true`: of its whole document, for a time line), in the columns a task's work is served in (§1.7) with, beside them, the item's keys and table version and who accepted each and with which model; at most 10,000 labels and 16 MiB, a cut said in the metadata and in `X-Read-Summary`. A longer cell than any label holds is cut or left out as Lance reads it (`shortened` in the metadata says of how many labels). The table is held open for the person as a dataset's own are, at the version the list named, each request asks whether they may still read it, and the answer is kept under its tag. `…/labels` (the publishes) and `…/labels/gone` (how many labels are of items the dataset no longer has, asked for by a person, bounded and stopped when they leave) are JSON |
 | `GET /api/diarization?key=…` | one stream of the document's turns ordered by start, the turns table's own columns (`turn_id`, `speaker_label`, `start`, `end`); `built` and `doc_id` in the metadata; no columns where none is built |
@@ -522,7 +522,8 @@ fits.
   time (`ds.get_version()["timestamp"]`, read off the manifest already loaded; pylance's docstring at
   `.venv/lib/python3.13/site-packages/lance/dataset.py:2698-2721`).
 - `request`: a digest of everything else the answer depends on (the door, its parameters, the declared descriptor the
-  caller was given; for search the question with runs of whitespace collapsed and its case kept, since an embedder, a
+  caller was given and all the caller was told of what it leaves out, since a door may say so in its answer or refuse
+  with it (`answers.declared_digest`); for search the question with runs of whitespace collapsed and its case kept, since an embedder, a
   reranker and a case-sensitive full-text index answer `Apple` and `apple` apart, and each model's endpoint and the name
   the client asks it for).
 - `revision`: a digest of the code that answers (`answers.revision`): every file of the `workbench`, `viewer` and `search`
@@ -564,12 +565,13 @@ The facts door answers every table at the version current when that one was comm
 versions by the same `at=` as any other, so nothing is keyed or cached differently. Every other table at its latest was
 the alternative, and is not offered: old rows beside new documents are a dataset that never was, whose keys need not
 meet. A table first written later is read at its first version (tables of one load are written seconds apart), and one
-whose version of then cleanup removed at the nearest left, each said (`as_of.unmatched`); the version asked for itself,
-gone, is a 410. The version of a moment is found by halving over the numbers one listing answers (`version_refs`, no
+whose version of then cleanup removed, or whose manifest is damaged, at the nearest that can be read, each said
+(`as_of.unmatched`); the version asked for itself, gone or damaged, is a 410, as is a tag of a branch of the table, which
+says the branch. The version of a moment is found by halving over the numbers one listing answers (`version_refs`, no
 manifest read), so a table of a thousand versions reads about ten manifests: measured 2026-12-22 on a local table of
 1,501 versions, 9 ms for the listing and 4 ms for a checkout, against 546 ms for every manifest. The description applied
 is the one that fits the tables as they were (what a held dataset says of itself, below). Where none does, it is the
-dataset's as it is now: what it names that a table lacked then is listed (`lacks`), and a view that needs it says
+dataset's as it is now: what it names that a table lacked then is left out and listed (`left_out`), and a view that needs it says
 which column of which version is missing.
 
 **What people share, and what they never do** (ADR 0051). A process holds one Lance session a source, whose index and
@@ -690,6 +692,17 @@ row open and the set-ups the reader had. That an open is a Refresh's is said by 
 from the versions: a dataset opened again from its link, at newer versions or not, opens as a dataset opens. A plain table's reads of its rows and views (rows, a row, a set-up and a
 node's rows) each name the version of the page's facts (`version=`), so they read it until Refresh.
 
+**A description is used as far as its tables hold it** (`descriptor.fit_descriptor`). Every role rests on the items'
+table, the item key, the document key and, where documents are declared, their table and its media column: without one of
+these the description is not used, and says why (`problem`). Every other role stands or falls by itself: one whose table
+or column is gone, renamed or of a kind its view does not read is taken out of what is applied and said by its path in
+the form (`left_out`; `faults` says what is wrong with the tables alone, for the place that names the role), so no reader of a role asks for itself whether its column is there. A door that needs one answers
+those words (`DatasetDescriptor.why_without`), and at the versions a page names it is the description as it fits those. A
+table the reader is given no word of leaves its role out for them with nothing said (`registry.unknown_to`). A save is
+held to the answers the person gave (`declaring.refuse_unfit`): the form names every role as the description in place
+does, those its tables lost with why, and a role left as it was stays in the record as it was named, so it applies again
+by itself once the tables hold it. As of an older version, the reasons are in the past tense.
+
 **What a held dataset says of itself fits its tables as they are read.** A dataset's description is judged against its
 tables as it is opened (`load_dataset_descriptor`), and a caller's open of it lives as long as they read it. So what the
 opening found is kept with it (`registry._Descriptions`: the deployment's file, the record a person set, the stamp each
@@ -748,8 +761,11 @@ The versions before one Lance cannot read are read as ever: a read that names on
 (`DatasetHandle._ask_at`), whose manifest alone is read, so a page opened before goes on, its searches included.
 
 **A dataset's schema is the facts its open holds** (WB-220). `GET /api/datasets/{id}/schema` (`viewer.services.schema`)
-answers, per table, its version and commit time, its rows, fragments and deleted rows, its fields (Arrow type,
-nullability, a vector's dimension, a blob, text), its unenforced primary key, and each index with its kind, columns and
+answers, per table, its version and commit time, its rows, fragments and deleted rows with the compaction settings they
+are judged by (`introspect.Compaction`: the table's own config, else Lance's defaults,
+`lance_docs/lance/format/table/table_config.md`), its fields (Arrow type,
+nullability, a vector's dimension, a blob, text), its unenforced primary key, and each index but those Lance keeps for
+itself (`__lance_frag_reuse`) with its kind, a vector's method (`IVF_PQ`), columns and
 the rows it covers and does not; then the roles and connections of the description that applies, who declared it (the
 deployment's file, the pipeline's stamp, or a person by their principal, and when), the tables with neither, and the
 tables the caller may not read or that cannot be opened, each with why. Every fact is the manifest's, read into the
@@ -813,8 +829,9 @@ removed its manifest: "Once old versions are cleaned up, time travel queries to 
 namespace does not list. A failed open at a version is classified by asking the table's latest version alone
 (`read_at.version_failure`: its number, `latest_version`, from `ListTableVersions` under managed versioning, else from
 the store's listing of `_versions/`; it reads no manifest, so it is answered beside a newest version Lance cannot read),
-never by reading the history's manifests and never by an error's text: past
-it the table was made again (the version was read once), below it cleanup removed it (a passing store failure told apart
+never by reading the history's manifests: past
+it the table was made again (the version was read once), below it its manifest is damaged where Lance's own error says so
+(`unreadable.unreadable`), and else cleanup removed it (a passing store failure told apart
 from a removal would need every version; it costs a Refresh). The checkout and that ask are catalog calls bounded like every other (`catalog.bounded`, a 503 past it). Each panel that met
 the refusal says so in its place with the page's one Refresh (`#lib/dock/VersionGoneNote.svelte`, the status bar's
 action), never a Try again, and the bar says which version is gone. Every problem answer is sent `Cache-Control:

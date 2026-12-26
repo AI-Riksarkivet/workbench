@@ -184,21 +184,25 @@ const DeclaredSchema = v.looseObject({
 	),
 });
 
+/** What is wrong with the tables in each role left out, by its path: in words ("body is not in chunks"), the columns at
+ *  fault where that is what is wrong, and whether its table was made again under its name. */
+export const FaultsSchema = v.record(
+	v.string(),
+	v.object({ text: v.string(), columns: v.array(v.string()), made_again: v.boolean() }),
+);
+export type Faults = v.InferOutput<typeof FaultsSchema>;
+
 export const DatasetDescriptorSchema = v.object({
 	id: v.string(),
 	tables: v.record(v.string(), TableInfoSchema),
-	/** The tables the catalog lists that could not be opened as the reader, each with why. */
-	unreadable: v.optional(v.record(v.string(), v.string()), {}),
 	declared: DeclaredSchema,
+	/** The roles of the description that its tables do not hold, by the path the editor names each with, and why:
+	 *  `declared` is without them. */
+	left_out: v.optional(v.record(v.string(), v.string()), {}),
+	/** What is wrong with the tables in each, for a place that names the role itself. */
+	faults: v.optional(FaultsSchema, {}),
 });
 export type DatasetDescriptor = v.InferOutput<typeof DatasetDescriptorSchema>;
-
-/** A table a role names that the reader's read of the dataset does not hold: why the catalog refused it, or null where it
- *  lists none of that name. */
-export interface AbsentTable {
-	table: string;
-	reason: string | null;
-}
 
 export const DatasetSummarySchema = v.object({
 	id: v.string(),
@@ -355,6 +359,14 @@ function num(value: unknown): number | null {
 
 /** The column a row states its own length in, in seconds, where its dataset has one. */
 const LENGTH_FIELD = 'duration';
+
+/** What `said`, by the path of a role, says of those whose paths begin with one of `roles`, each once. */
+function saidOf(said: Readonly<Record<string, string>>, roles: readonly string[]): string | null {
+	const reasons = Object.entries(said)
+		.filter(([path]) => roles.some((role) => path.startsWith(role)))
+		.map(([, why]) => why);
+	return reasons.length === 0 ? null : [...new Set(reasons)].join('; ');
+}
 
 export class DatasetView {
 	/** The columns an item is named by wherever one is, in the services' order (`Identity.item_fields`): its document's
@@ -591,12 +603,14 @@ export class DatasetView {
 	 *  `document.mime` names the COLUMN holding each row's media type, not a type.
 	 *
 	 *  `time` (start/end columns) is the fallback for a corpus that declares no kind: only a TIMED
-	 *  corpus declares it, so it resolves to playable rather than to a still. */
+	 *  corpus declares it, so it resolves to playable rather than to a still. One described with times its
+	 *  tables hold no more (`left_out`) is timed still: a renamed column makes no film a picture. */
 	get mediaKind(): 'video' | 'audio' | 'image' | 'none' {
 		const doc = this.declared.document;
 		if (doc === null) return 'none';
 		if (doc.kind !== null) return doc.kind;
-		return this.declared.time !== null ? 'video' : 'image';
+		const timed = this.declared.time !== null || 'search.time' in this.descriptor.left_out;
+		return timed ? 'video' : 'image';
 	}
 
 	/** True when the corpus is time-based, i.e. a transport/timeline is meaningful. */
@@ -630,18 +644,16 @@ export class DatasetView {
 		return this.declared.graph;
 	}
 
-	/** The tables its graph is read from that the reader has not opened, each with why where the catalog says so, else one
-	 *  the dataset does not hold: while there is one the graph is not built. */
-	get absentGraphTables(): AbsentTable[] {
-		const { tables, unreadable } = this.descriptor;
-		const { nodes, relationships } = this.declared.graph ?? { nodes: [], relationships: [] };
-		const named = new Set([...nodes, ...relationships].map(({ table }) => table));
-		return [...named]
-			.filter((table) => !Object.hasOwn(tables, table))
-			.map((table) => ({
-				table,
-				reason: Object.hasOwn(unreadable, table) ? (unreadable[table] ?? null) : null,
-			}));
+	/** Why the roles whose paths begin with one of `roles` were left out of the description, each reason once, or null
+	 *  where none was (`left_out`): a dataset that declares no such role answers null too. */
+	whyWithout(...roles: string[]): string | null {
+		return saidOf(this.descriptor.left_out, roles);
+	}
+
+	/** {@link whyWithout} for a place that names the role itself: what is wrong with the tables alone. */
+	faultOf(...roles: string[]): string | null {
+		const said = Object.entries(this.descriptor.faults).map(([path, { text }]) => [path, text]);
+		return saidOf(Object.fromEntries(said), roles);
 	}
 
 	/**

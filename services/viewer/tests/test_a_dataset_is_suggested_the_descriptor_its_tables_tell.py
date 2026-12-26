@@ -48,6 +48,7 @@ def lakehouse(tmp_path: Path) -> Path:
     write_table(root, ["acme", "stamped", "chunks"], pa.table({"doc_id": ["d1"], "text": ["god dag"], "start": [0.0], "end": [1.0]}), descriptor=stamp)
     _write_places(root)
     _write_kinds(root)
+    _write_unranked(root)
     return root
 
 
@@ -130,6 +131,25 @@ def _write_lookalikes(root: Path) -> None:
     write_table(root, [*near, "kg_relationships"], pa.table({"source_entity_id": ["e"], "target_entity_id": ["e"], "description": ["d"]}))
 
 
+def _write_unranked(root: Path) -> None:
+    """Items beside what looks like theirs and is not: words and vectors Lance cannot rank the rows by, and pictures and
+    vectors whose rows do not say which item they are of."""
+    vector = pa.array([[0.0, 1.0]], pa.list_(pa.float32(), 2))
+    filed = pa.table({"file_id": ["f1"], "card": pa.array(['{"by": "Ada"}'], pa.json_()), "remark": ["god dag"]})
+    write_table(root, ["acme", "filed", "files"], filed).create_scalar_index("card", "INVERTED")
+    tagged = pa.table({"page_id": ["p1"], "tags": [["sjö", "karta"]], "remark": ["god dag"], "note": ["hej"]})
+    write_table(root, ["acme", "listed", "tagged"], tagged).create_scalar_index("tags", "INVERTED")
+    # Lance answers the numbers it ranks by as `_score` and `_distance`, whatever the table calls so.
+    scored = pa.table({"page_id": ["p1"], "text": ["god dag"], "_score": [0.5], "vector": vector})
+    write_table(root, ["acme", "listed", "scored"], scored).create_scalar_index("text", "INVERTED")
+    write_table(root, ["acme", "distant", "places"], pa.table({"place": ["a"], "_distance": [0.5], "vector": vector}))
+    strips = pa.schema([pa.field("strip", pa.utf8(), nullable=False, metadata={"lance-schema:unenforced-primary-key": "true"}), pa.field("drawn", pa.utf8())])
+    write_table(root, ["acme", "strips", "strips"], pa.table({"strip": ["s1"], "drawn": ["1931"]}, schema=strips))
+    frames = pa.schema([pa.field("sheet", pa.utf8()), pa.field("frame_idx", pa.int64()), pa.field("vector", vector.type), lance.blob_field("picture")])
+    loose = pa.table({"sheet": ["a"], "frame_idx": [0], "vector": vector, "picture": lance.blob_array([b"png"])}, schema=frames)
+    write_table(root, ["acme", "strips", "frames"], loose)
+
+
 @pytest.fixture
 def client(lakehouse: Path, tmp_path: Path) -> Iterator[TestClient]:
     (tmp_path / "descriptors").mkdir()
@@ -150,8 +170,8 @@ def stated(value: object, reason: str, by: str = "lance") -> dict[str, object]:
     return {"state": "stated", "value": value, "candidates": [], "stated_by": by, "reason": reason}
 
 
-def suggested(value: object, reason: str) -> dict[str, object]:
-    return {"state": "suggested", "value": value, "candidates": [], "stated_by": None, "reason": reason}
+def suggested(value: object, reason: str, *others: object) -> dict[str, object]:
+    return {"state": "suggested", "value": value, "candidates": list(others), "stated_by": None, "reason": reason}
 
 
 def asked(reason: str, *candidates: object) -> dict[str, object]:
@@ -166,15 +186,12 @@ def _chunks_search() -> dict[str, object]:
         "row_table": "chunks",
         "fts": stated({"table": "chunks", "column": "text"}, "full-text-index"),
         # The indexed columns are filled in; any other column a filter's equality can be asked of is offered beside them.
-        "filterable": {
-            **suggested(["doc_id", "doc_topic"], "filter-index"),
-            "candidates": ["doc_id", "chunk_id", "namn", "doc_topic", "atlas_cluster", "atlas_cap_cluster"],
-        },
+        "filterable": suggested(["doc_id", "doc_topic"], "filter-index", "doc_id", "chunk_id", "namn", "doc_topic", "atlas_cluster", "atlas_cap_cluster"),
         "key_fields": asked("id-column-name", "doc_id", "chunk_id"),
         "doc_key": suggested("doc_id", "shared-id-column"),
         "time": suggested({"start": "start", "end": "end"}, "start-end-names"),
-        # The text searched is the one an item is read as; any other plain text may be instead.
-        "body": {**suggested("text", "full-text-column"), "candidates": ["namn", "doc_topic"]},
+        # The text searched is filled in; the table's other texts are offered beside it, and may as well name an item.
+        "body": suggested("text", "full-text-column", "namn", "doc_topic"),
         "title": asked("text-columns", "namn", "doc_topic"),
         "caption": asked("text-columns", "namn", "doc_topic"),
         "metadata": asked(
@@ -315,18 +332,15 @@ def test_a_detail_is_offered_from_every_column_written_on_one_line_and_a_key_fro
 def test_an_items_place_on_an_atlas_is_filled_in_only_where_the_columns_names_settle_it(client: TestClient) -> None:
     options = _suggestion(client, "acme$places")["search"]["candidates"]
 
-    def filled(value: str, reason: str, *others: str) -> dict[str, object]:
-        return {**suggested(value, reason), "candidates": list(others)}
-
     assert {option["row_table"]: [option[role] for role in ("atlas_x", "atlas_y", "atlas_cluster")] for option in options} == {
         "letters": [
-            filled("X", "point-names", "Y", "weight", "cluster"),
-            filled("Y", "point-names", "X", "weight", "cluster"),
-            filled("cluster", "cluster-name"),
+            suggested("X", "point-names", "Y", "weight", "cluster"),
+            suggested("Y", "point-names", "X", "weight", "cluster"),
+            suggested("cluster", "cluster-name"),
         ],
         "seats": [
-            filled("plan_x", "point-names", "plan_y", "plan_cluster", "cluster"),
-            filled("plan_y", "point-names", "plan_x", "plan_cluster", "cluster"),
+            suggested("plan_x", "point-names", "plan_y", "plan_cluster", "cluster"),
+            suggested("plan_y", "point-names", "plan_x", "plan_cluster", "cluster"),
             asked("whole-number-columns", "plan_x", "plan_y", "plan_cluster", "cluster"),
         ],
         "towns": [asked("number-columns", "x", "y", "old_x", "old_y"), asked("number-columns", "x", "y", "old_x", "old_y"), ABSENT],
@@ -386,6 +400,21 @@ def test_a_stamped_dataset_is_suggested_with_the_stamps_roles_filled_in_and_what
     assert (search["title"]["state"], search["title"]["value"], search["title"]["candidates"]) == ("asked", None, ["text"])
     # Nor a span, which an unstamped table's own columns would have filled in.
     assert (search["time"]["state"], search["time"]["value"], search["time"]["candidates"]) == ("asked", None, [{"start": "start", "end": "end"}])
+
+
+def test_words_and_vectors_lance_cannot_rank_the_items_by_are_not_offered_and_a_text_no_index_covers_is_asked(client: TestClient) -> None:
+    filed, distant, strips = (_suggestion(client, f"acme${name}") for name in ("filed", "distant", "strips"))
+    listed = _suggestion(client, "acme$listed")
+    scored, tagged = listed["search"]["candidates"]
+
+    assert {option["row_table"]: (option["fts"], option["body"]) for option in (filed["search"]["value"], scored, tagged)} == {
+        "files": (ABSENT, asked("written-columns", "remark")),
+        "scored": ({**ABSENT, "reason": "own-score-column"}, suggested("text", "full-text-column")),
+        "tagged": (stated({"table": "tagged", "column": "tags"}, "full-text-index"), asked("written-columns", "remark", "note")),
+    }
+    assert (listed["embeddings"], distant["embeddings"]) == (suggested("scored.vector", "vector-columns"), {**ABSENT, "reason": "own-distance-column"})
+    # The items are the strips, which the table says are told by `strip`: no frame names one.
+    assert (strips["search"]["value"]["row_table"], strips["frames"], strips["embeddings"]) == ("strips", ABSENT, ABSENT)
 
 
 def test_what_only_looks_like_a_role_is_asked_or_left_out_never_filled_in(client: TestClient) -> None:

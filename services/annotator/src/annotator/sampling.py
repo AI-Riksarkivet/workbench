@@ -52,11 +52,6 @@ MAX_CANDIDATES: Final = 1000
 KEPT_PROPOSALS: Final = 5
 
 
-def no_embeddings(dataset: str) -> str:
-    """Why the items of ``dataset`` cannot be ranked by diversity."""
-    return f"{dataset} declares no embeddings, so diversity is unavailable for its items"
-
-
 class NoSampling(ConflictError):
     """The project's strategy asks no score of a model (sampling is off), or names no model to ask."""
 
@@ -303,7 +298,6 @@ __all__ = [
     "Sampling",
     "Score",
     "doubt_of",
-    "no_embeddings",
     "novelties",
     "propose",
     "score_answer",

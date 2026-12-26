@@ -17,10 +17,14 @@
  * Pure, so "what does an image corpus offer" is answerable without a browser.
  */
 
+import { noText } from '#lib/words.ts';
+
 /** The subset of `DatasetView` this reads, declared structurally so the module imports no client. */
 export interface ViewerCapabilities {
 	isPlayable: boolean;
 	hasCapability(name: string): boolean;
+	/** Why a part of the description its tables do not hold is not used; null where it stands, or none is made. */
+	whyWithout(role: string): string | null;
 }
 
 export interface Panes {
@@ -28,25 +32,28 @@ export interface Panes {
 	timeline: boolean;
 	transcript: boolean;
 	speakers: boolean;
-	/** Whether the tab strip is worth drawing at all — one tab is a label, not a choice. */
-	tabs: boolean;
+	/** Why each of the two is not offered though the description names it; null where it is, or is not named. */
+	lost: { transcript: string | null; speakers: string | null };
 }
 
 export function panesFor(view: ViewerCapabilities | null): Panes {
 	// Null view = the descriptor has not landed. Nothing conditional, matching the sidebar's
 	// fail-closed posture: showing a Transcript tab that may vanish is worse than showing it late.
-	if (view === null) return { timeline: false, transcript: false, speakers: false, tabs: false };
-
-	const transcript = view.hasCapability('alignments');
-	const speakers = view.hasCapability('diarization');
+	if (view === null)
+		return {
+			timeline: false,
+			transcript: false,
+			speakers: false,
+			lost: { transcript: null, speakers: null },
+		};
 	return {
 		timeline: view.isPlayable,
-		transcript,
-		speakers,
-		// Both gone means no strip. Note this is NOT `transcript || speakers` collapsed away: a corpus
-		// with exactly one of them still gets the strip, because the strip is also where the
-		// fullscreen toggle lives.
-		tabs: transcript || speakers,
+		transcript: view.hasCapability('alignments'),
+		speakers: view.hasCapability('diarization'),
+		lost: {
+			transcript: view.whyWithout('search.alignments'),
+			speakers: view.whyWithout('diarization'),
+		},
 	};
 }
 
@@ -137,9 +144,10 @@ export function itemsHaveMedia(view: MediaCapabilities): boolean {
  * reason inside), and by the default layout (which opens only the panels the dataset can feed).
  *
  * The reasons are phrased about the dataset ("declares no knowledge graph") rather than the product: an
- * absent entry reads as a feature the workbench lacks, a disabled one says what to declare. The gates read
- * what the viewer itself reads: the graph the description states and the tables it is read from, `topics` the capability
- * its topics door looks up, and the atlas gates on the declared spaces its atlas door draws.
+ * absent entry reads as a feature the workbench lacks, a disabled one says what to declare. Where the description does
+ * declare it and its tables do not hold it any more, the reason is the viewer's own (`whyWithout`). The gates read
+ * what the viewer itself reads: the graph the description states, `topics` the capability its topics door looks up, and
+ * the atlas gates on the declared spaces its atlas door draws.
  */
 export type DockPanel =
 	| 'results'
@@ -160,11 +168,11 @@ export type PanelGates = Readonly<Record<DockPanel, string | null>>;
 export interface PanelCapabilities {
 	hasCapability(name: string): boolean;
 	atlasSpaces: readonly { table: string }[];
-	/** The graph its description states, null for none, and the tables of it the reader has not opened, each with why
-	 *  where the catalog refused it, null where the dataset holds none of that name. */
+	/** The graph its description states, null for none. */
 	graph: object | null;
-	absentGraphTables: readonly { table: string; reason: string | null }[];
 	comparesItems: boolean;
+	/** Why the roles whose paths begin with one of `roles` were left out of the description; null where none was. */
+	whyWithout(...roles: string[]): string | null;
 }
 
 /** One column of a plain table as its schema names it (the viewer's `ColumnInfo`). */
@@ -246,17 +254,30 @@ export function plainGates(
 
 /** Why a dataset has no graph to draw or to ask, `view` null for one with no description; null where it has one. */
 export function graphGate(
-	view: Pick<PanelCapabilities, 'graph' | 'absentGraphTables'> | null,
+	view: Pick<PanelCapabilities, 'graph' | 'whyWithout'> | null,
 ): string | null {
 	if (view === null) return 'this dataset has no description, so it declares no knowledge graph';
-	if (view.graph === null) return 'this dataset declares no knowledge graph';
-	const absent = view.absentGraphTables;
-	const lacking = absent.filter(({ reason }) => reason === null).map(({ table }) => table);
-	const from = [
-		...(lacking.length > 0 ? [`${lacking.join(', ')}, which this dataset does not hold`] : []),
-		...absent.flatMap(({ table, reason }) => (reason === null ? [] : [`${table}: ${reason}`])),
-	];
-	return from.length === 0 ? null : `its knowledge graph is read from ${from.join('; and from ')}`;
+	if (view.graph !== null) return null;
+	return view.whyWithout('graph') ?? 'this dataset declares no knowledge graph';
+}
+
+/** Why the items like one of a dataset's cannot be listed; null where they can. */
+export function similarGate(
+	view: Pick<PanelCapabilities, 'comparesItems' | 'whyWithout'>,
+): string | null {
+	if (view.comparesItems) return null;
+	return (
+		view.whyWithout('vectors.', 'embeddings') ??
+		'this dataset declares no vectors to compare its items by'
+	);
+}
+
+/** Why a dataset draws no atlas, said where the Atlas is named: its own columns are "its x column". */
+function atlasLost(view: Pick<PanelCapabilities, 'whyWithout'>): string | null {
+	const why = view.whyWithout('atlas.', 'search.atlas_');
+	return (
+		why?.replace(/(^|; )the (x|y|cluster) column of the atlas, /g, '$1its $2 column, ') ?? null
+	);
 }
 
 /**
@@ -323,16 +344,17 @@ export function panelGates(
 		results: null,
 		player: null,
 		row: null,
-		neighbours: view.comparesItems
-			? null
-			: 'this dataset declares no vectors to compare its items by',
+		neighbours: similarGate(view),
 		atlas: atlas
 			? null
-			: `this dataset’s description names no x and y columns for an atlas${view.atlasSpaces.length === 0 ? '' : ' of the table in view'}`,
+			: (atlasLost(view) ??
+				`this dataset’s description names no x and y columns for an atlas${view.atlasSpaces.length === 0 ? '' : ' of the table in view'}`),
 		graph: graphGate(view),
 		// The schema, not whether the hierarchy has been computed: a declared tree that is not built yet
 		// opens, and its panel says none has been written.
-		tree: view.hasCapability('topics') ? null : 'this dataset declares no topic hierarchy',
+		tree: view.hasCapability('topics')
+			? null
+			: (view.whyWithout('topics') ?? 'this dataset declares no topic hierarchy'),
 		query,
 		// Read from the tables' own metadata, which every dataset has.
 		schema: null,
@@ -344,19 +366,36 @@ export function panelGates(
 /**
  * Why a dataset's rows cannot be sent to a project, or null when they can: the one gate every "Send to a
  * project" control reads, for a stamped dataset (why its source may not be annotated, `facts.read_only`) and a
- * plain one (which also lacks a descriptor naming its rows' identity, `plainPanes`).
+ * plain one (which also lacks a descriptor naming its rows' identity, `plainPanes`). `texts`: its items have no media, so
+ * with their body text left out of the description there is nothing of them to label.
  */
 export function sendGate(
-	facts: { stamped: boolean; read_only: string | null } | null,
+	facts: {
+		stamped: boolean;
+		read_only: string | null;
+		left_out: Readonly<Record<string, string>>;
+	} | null,
+	texts = false,
 ): string | null {
 	if (facts === null) return null;
-	return facts.stamped ? facts.read_only : plainPanes([], facts.read_only).send;
+	if (!facts.stamped) return plainPanes([], facts.read_only).send;
+	const lost = texts ? facts.left_out['search.body'] : undefined;
+	return facts.read_only ?? (lost === undefined ? null : noText(lost));
 }
 
 /** Why a dataset whose rows may be sent has nothing to send yet: what the reader does first, as the place it is sent
- *  from says it. */
-export function nothingListed(searchable: boolean): string {
-	return searchable
-		? 'Search, or select a region of the atlas, then send what is listed to a project.'
-		: 'Select a region of the atlas, then send what is listed to a project.';
+ *  from says it, or why nothing of it can be listed. */
+export function nothingListed(
+	view: Pick<PanelCapabilities, 'atlasSpaces' | 'whyWithout'> & { searchModes: readonly unknown[] },
+): string {
+	const ways = [
+		...(view.searchModes.length > 0 ? ['search'] : []),
+		...(view.atlasSpaces.length > 0 ? ['select a region of the atlas'] : []),
+	];
+	if (ways.length === 0) {
+		const why = view.whyWithout('search.fts', 'vectors.', 'atlas.', 'search.atlas_');
+		return `None of its items can be listed to send: ${why ?? 'its description names nothing to search, and no atlas'}.`;
+	}
+	const first = ways.join(', or ');
+	return `${first.charAt(0).toUpperCase()}${first.slice(1)}, then send what is listed to a project.`;
 }

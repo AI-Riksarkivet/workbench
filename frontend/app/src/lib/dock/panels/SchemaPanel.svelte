@@ -48,7 +48,12 @@
 	import * as Tooltip from '@ui-kit/core/tooltip';
 	import { activeTable, activeView } from '@workbench/explorer-api/descriptor';
 	import { tick } from 'svelte';
-	import { datasetSchema, tableRows, type PlainPage } from '#lib/api/datasets.api.ts';
+	import {
+		datasetSchema,
+		tableRows,
+		type DatasetFacts,
+		type PlainPage,
+	} from '#lib/api/datasets.api.ts';
 	import { descriptorStanding, descriptorSuggestion } from '#lib/api/descriptors.api.ts';
 	import { writtenVersion } from '#lib/api/reading.ts';
 	import { formatDay } from '#lib/dates.ts';
@@ -71,7 +76,7 @@
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
 	import PanelHelp from '#lib/dock/PanelHelp.svelte';
 	import ReadFailure from '#lib/dock/ReadFailure.svelte';
-	import { undescribed } from '#lib/dock/status.ts';
+	import { reasonsOf, undescribed } from '#lib/dock/status.ts';
 	import { counted, range, rangeOfMore, type FooterFields } from '#lib/dock/panel-footer.ts';
 	import { observeSize } from '#lib/element-size.ts';
 	import Subject from '#lib/identity/Subject.svelte';
@@ -82,8 +87,10 @@
 	import TableRows from '#lib/schema/TableRows.svelte';
 	import { planDiagram, type Diagram } from '#lib/schema/diagram.ts';
 	import { DESCRIBED_BY } from '#lib/schema/words.ts';
+	import { asSentence } from '#lib/words.ts';
 
-	let { dataset, plain }: { dataset: string; plain: boolean } = $props();
+	let { dataset, plain, facts }: { dataset: string; plain: boolean; facts: DatasetFacts | null } =
+		$props();
 
 	const PAGE_ROWS = 50;
 	const LEAST_SCALE = 0.4;
@@ -158,13 +165,10 @@
 
 	/** A card folds no field the role being answered could take. */
 	const shownWhole = $derived(new Set([...unfolded, ...(marked?.could.map((p) => p.table) ?? [])]));
-	/** That nothing describes the dataset, in the words the status bar has for it while this panel is not shown; from the
-	 *  page's facts, so it is said while the schema is read too, and once it could not be. */
-	const lacking = $derived(
-		plain && plainTable.facts
-			? undescribed(plainTable.facts, standing?.record?.dead ?? false)
-			: null,
-	);
+	/** That nothing describes the dataset, or that its description could not be used, whole or in part, in the words the
+	 *  status bar has for it while this panel is not shown; from the page's facts, so it is said while the schema is read
+	 *  too, and once it could not be. */
+	const lacking = $derived(facts ? undescribed(facts, standing?.record?.dead ?? false) : null);
 	/** What setting the description is called. */
 	const act = $derived(lacking?.act ?? 'Edit description');
 
@@ -329,10 +333,16 @@
 			};
 		const rows = schema.tables.reduce((sum, table) => sum + table.row_count, 0);
 		const cut = schema.tables_cut.length;
-		const problem = plainTable.facts?.problem ?? null;
+		const problem = facts?.problem ?? null;
 		return {
 			shown: `${lacking === null ? '' : `${lacking.text} · `}${counted(rows, 'row')}`,
-			notes: lacking !== null && problem !== null ? [`It could not be used: ${problem}`] : [],
+			// The description's pane says why itself.
+			notes: described
+				? []
+				: [
+						...(lacking !== null && problem !== null ? [`It could not be used: ${problem}`] : []),
+						...reasonsOf(facts?.left_out ?? {}),
+					],
 			cut:
 				cut > 0
 					? {
@@ -460,7 +470,7 @@
 	<GatedAction
 		allowed={standing?.may_set ?? false}
 		reason={standing
-			? `You may not: ${standing.refusal}`
+			? asSentence(standing.refusal ?? '')
 			: standingRead.error
 				? `Whether you may could not be read: ${failureText(standingRead.error)}`
 				: 'Reading whether you may'}

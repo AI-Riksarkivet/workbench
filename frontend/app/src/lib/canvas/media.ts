@@ -17,7 +17,8 @@ export interface Part {
 
 export type CanvasMedia =
 	| { kind: 'image'; url: string }
-	| { kind: 'text'; text: string | null }
+	/** `why`: why the item's text cannot be read, where its description names a column its tables do not hold. */
+	| { kind: 'text'; text: string | null; why: string | null }
 	| {
 			kind: 'audio' | 'video';
 			url: string;

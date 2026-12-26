@@ -16,7 +16,6 @@ from fastapi.testclient import TestClient
 from annotator.projects.models import Shape
 from annotator.state.store import AnnotatorStore
 from tests.model_item import DATASET, DOC, EMBEDDER, Build
-from workbench.lancekit.nearest import no_vectors
 
 
 #: The documents of tasks t2 to t5, beside t1's (`DOC`).
@@ -66,7 +65,14 @@ def test_the_items_like_one_are_the_projects_items_open_to_the_person_nearest_fi
 @pytest.mark.parametrize(
     ("vectors", "said"),
     [
-        pytest.param(None, {"vectors": None, "reason": no_vectors(DATASET)}, id="none-declared"),
+        pytest.param(
+            None,
+            {
+                "vectors": None,
+                "reason": f"{DATASET} declares no embeddings (no vector binding of its search, no sampling.embeddings), so no item of it can be found like another",
+            },
+            id="none-declared",
+        ),
         pytest.param(
             VECTORS | {DOC: [0.0, 0.0]},
             {"vectors": None, "reason": f"item {DOC}/0/19 of {DATASET} holds a vector of zeros in chunks.embedding, which has no direction to compare by"},

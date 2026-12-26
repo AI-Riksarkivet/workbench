@@ -2,7 +2,8 @@
 
 The turns table's name comes from the descriptor's ``diarization`` capability. The table is read on demand per request
 (never cached at startup), so a diarization rebuild is picked up without restarting the server; an undeclared
-capability, an absent table or a document with no turns answers ``built: false``.
+capability, an absent table or a document with no turns answers ``built: false``. Turns the description names and its
+tables do not hold are a 404 with why.
 
 No ``from __future__ import annotations`` here: FastAPI introspects these
 signatures at runtime, so the annotations stay real objects.
@@ -50,7 +51,7 @@ def get_diarization(
     ``built: false`` and no columns if absent; tagged by the turns table read (`workbench.lancekit.answers`)."""
     handle = dataset_handle(state, dataset, caller, at=at)
     doc = validate_doc_key(handle.declared, doc)
-    target = handle.declared.capabilities.get("diarization")
+    target = handle.capability("diarization")
     if target is None:
         return _not_built(doc)
     table = target.partition(".")[0]
@@ -58,7 +59,6 @@ def get_diarization(
         return _not_built(doc)
     asked(f"turns of {doc}, by start")
     opened, key = keyed_reads(handle, [table], "diarization", doc)
-    capability_tables.require_columns(table, int(opened[table].version), opened[table].schema.names, capability_tables.TURN_COLUMNS)
 
     def build() -> bytes:
         columns = {name: as_it_is(name) for name in (_TURN_ID, _TURN_SPEAKER, _TURN_START, _TURN_END)}

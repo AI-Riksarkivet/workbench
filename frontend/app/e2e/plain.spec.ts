@@ -190,6 +190,15 @@ test('a sort that is refused leaves the columns in reach, whose menus sort anoth
 	await expect(rows.getByRole('alert')).toContainText(
 		'The rows could not be read: the store is away',
 	);
+	// A read that ran out of time answers so too: the heads stay, so another sort is in reach.
+	await optionsOf('note').click();
+	await page.getByRole('menuitem', { name: 'Sort descending' }).click();
+	await expect(rows.getByRole('columnheader', { name: /^note / })).toHaveAttribute(
+		'aria-sort',
+		'descending',
+	);
+	await rows.getByRole('button', { name: 'n', exact: true }).click();
+	await expect(rows.getByRole('alert')).toBeVisible();
 	away = false;
 	await rows.getByRole('button', { name: 'Try again' }).click();
 	await expect(rows.getByText('Could not sort by n', { exact: true })).toBeVisible();
@@ -550,7 +559,7 @@ test('a description naming a table that no longer exists is offered to be descri
 	await expect(shown(page, 'Schema')).toContainText(UNUSED);
 	await footer(page, 'Schema').getByRole('button', { name: 'Describe again' }).click();
 	// What it said of that table is out, and said so; the rest stands, and could be saved as it is.
-	await expect(role(editor(page), 'frames')).toContainText('stills.frame_blob no longer fits');
+	await expect(role(editor(page), 'frames')).toContainText('stills.frame_blob does not fit');
 	await expect(role(editor(page), 'search.key_fields')).toContainText('doc_id, chunk_id');
 	await expect(editor(page).getByRole('button', { name: 'Save description' })).toBeEnabled();
 	await editor(page).getByRole('button', { name: 'Cancel' }).click();
@@ -559,11 +568,11 @@ test('a description naming a table that no longer exists is offered to be descri
 	await expect(statusBar(page).getByRole('button', { name: 'Describe again' })).toBeVisible();
 	const bar = await description(page);
 	await expect(bar).toContainText(
-		'The description Ada set names a table that no longer exists, so it applies to nobody',
+		'The description Ada set names a table that is not there, so it applies to nobody',
 	);
 	await bar.getByRole('button', { name: 'Show in Schema' }).click();
 	const pane = page.getByRole('region', { name: 'Description', exact: true });
-	await expect(pane).toContainText('The one Ada set names a table that is no longer there');
+	await expect(pane).toContainText('The one Ada set names a table that is not there');
 	await pane.getByRole('button', { name: 'Clear', exact: true }).click();
 	const asked = page.getByRole('alertdialog', { name: 'Clear the description?' });
 	// The careful answer has the focus.
@@ -776,11 +785,11 @@ test('a reader who may not write the tables is told why, and offered no form', a
 	await signIn(context, person('Reader'));
 	await page.goto(FILMS);
 	const why =
-		'you may read chunk_frames, chunks, documents but not write it, and only someone who may write every table a descriptor names may set it';
+		'Only someone who may write every table the description names may change it, and you may not write chunk_frames, chunks, documents.';
 	// The Schema panel offers the act disabled, with why.
 	await expect(shown(page, 'Schema')).toContainText(UNDESCRIBED);
 	const act = footer(page, 'Schema').getByRole('button', { name: 'Describe' });
-	await expect(act).toHaveAccessibleDescription(`You may not: ${why}`);
+	await expect(act).toHaveAccessibleDescription(why);
 	await expect(act).toHaveAttribute('aria-disabled', 'true');
 	await act.click({ force: true });
 	await expect(editor(page)).toHaveCount(0);
@@ -788,7 +797,7 @@ test('a reader who may not write the tables is told why, and offered no form', a
 	await page.getByRole('button', { name: 'Close Schema' }).click();
 	await expect(statusBar(page)).toContainText(UNDESCRIBED);
 	const bar = await description(page);
-	await expect(bar.getByRole('paragraph').first()).toHaveText(`You may not describe it: ${why}`);
+	await expect(bar.getByRole('paragraph').first()).toHaveText(why);
 	await expect(bar.getByTestId('describe-refusal')).toHaveText(why);
 	await expect(statusBar(page).getByRole('button', { name: /^Describe/ })).toHaveCount(0);
 	// The description beside the tables is read only, and says who may set it in the same words.

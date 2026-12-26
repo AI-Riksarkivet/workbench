@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from annotator.annotations.unit import Unit, UnitKeyError, parse_unit
 from annotator.corpus import Corpus, resolve
-from annotator.sampling import doubt_of, no_embeddings, novelties
+from annotator.sampling import doubt_of, novelties
 from workbench.exceptions import ConflictError, ForbiddenError, NotFoundError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.descriptor import EmbeddingBinding
@@ -109,14 +109,17 @@ def cells_of(corpus: Corpus, table: str, column: str, units: list[Unit]) -> tupl
     return found, int(ds.version)
 
 
-def diversity_binding(corpus: Corpus) -> EmbeddingBinding | None:
-    """The vectors a dataset's items are compared in (`Declared.embeddings`), where their table names a row by the
-    dataset's identity. None for a dataset that declares none."""
-    binding = corpus.declared.embeddings
-    info = corpus.handle.descriptor.tables.get(binding.table) if binding else None
-    if binding is None or info is None or any(info.column(field) is None for field in corpus.declared.identity.key_fields):
-        return None
-    return binding
+def not_compared(corpus: Corpus) -> str:
+    """Why the items of a dataset with no vectors to compare them in (`Declared.embeddings`) cannot be ranked by diversity."""
+    lost = corpus.handle.descriptor.why_without("embeddings") or corpus.handle.descriptor.why_without("vectors.")
+    return f"{f'{corpus.id}: {lost}' if lost else f'{corpus.id} declares no embeddings'}, so diversity is unavailable for its items"
+
+
+def lost_scores(corpus: Corpus, model: str) -> str | None:
+    """Why the scores by ``model`` that the dataset's description names are not read; ``None`` where it names none."""
+    whole = corpus.handle.descriptor.whole
+    named = whole.sampling.scores if whole is not None and whole.sampling is not None else None
+    return corpus.handle.descriptor.left_out.get("scores") if named is not None and named.model == model else None
 
 
 def confidences(corpus: Corpus, model: str, units: list[Unit]) -> tuple[dict[str, float], str] | None:
@@ -159,9 +162,9 @@ def _parsed(corpus: Corpus, items: list[Item]) -> dict[str, Unit]:
 
 
 def _measure(corpus: Corpus, ask: DatasetAsk, answer: DatasetAnswer) -> None:
-    binding = diversity_binding(corpus)
+    binding = corpus.declared.embeddings
     if binding is None:
-        answer.notes.append(no_embeddings(ask.dataset))
+        answer.notes.append(not_compared(corpus))
         return
     units = _parsed(corpus, ask.measure)
     held = embeddings(corpus, binding, held_units(corpus, ask.labelled))
@@ -198,6 +201,8 @@ def read_dataset(state: AppState, caller: LakehouseCaller, ask: DatasetAsk) -> D
     if scored is not None:
         doubts, source = scored
         answer.scores = [ColumnScore(task_id=task_id, doubt=doubts[unit.key], source=source) for task_id, unit in to_score.items() if unit.key in doubts]
+    elif to_score and (lost := lost_scores(corpus, ask.model)) is not None:
+        answer.notes.append(f"{ask.dataset}: {lost}")
     if ask.diverse:
         _measure(corpus, ask, answer)
     return answer
@@ -210,9 +215,10 @@ __all__ = [
     "Item",
     "Measured",
     "confidences",
-    "diversity_binding",
     "embeddings",
     "held_units",
+    "lost_scores",
+    "not_compared",
     "read_dataset",
     "units_of",
 ]

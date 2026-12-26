@@ -19,6 +19,7 @@
 		type Field,
 		type Place,
 	} from './form.ts';
+	import type { Faults } from '@workbench/explorer-api/descriptor';
 	import GraphEditor from './GraphEditor.svelte';
 	import { graphText, type FormTable } from './graph-form.ts';
 	import { purposeOf } from './roles.ts';
@@ -29,6 +30,7 @@
 		editing,
 		open,
 		missing,
+		fault,
 		dropped,
 		refusal,
 		onopen,
@@ -43,6 +45,8 @@
 		open: boolean;
 		/** It is asked, and unanswered. */
 		missing: boolean;
+		/** What is wrong with the tables in what it names, which leaves it, or that part of it, out. */
+		fault: Faults[string] | null;
 		/** What it was answered that the tables offer no more. */
 		dropped: readonly string[];
 		/** Why the last save refused its answer. */
@@ -60,6 +64,8 @@
 	const purpose = $derived(purposeOf(field.path));
 	const settable = $derived(editing && field.kind !== 'fact');
 	const said = $derived.by((): string => {
+		// Why it holds nothing is said under it.
+		if (fault !== null && field.state === 'absent') return '';
 		switch (field.kind) {
 			case 'fact':
 				return field.text;
@@ -74,6 +80,15 @@
 					? ''
 					: (field.options.find((option) => option.value === field.value)?.label ?? '');
 		}
+	});
+	/** What it names in parts, those the tables do not hold marked. */
+	const parts = $derived.by((): { text: string; lost: boolean }[] => {
+		if (fault === null) return [{ text: said, lost: false }];
+		if (fault.columns.length === 0) return [{ text: said, lost: true }];
+		const names = field.places.flatMap(({ column }) => (column === null ? [] : [column]));
+		return said === names.join(', ')
+			? names.map((text) => ({ text, lost: fault.columns.includes(text) }))
+			: [{ text: said, lost: true }];
 	});
 	const empty = $derived(
 		missing
@@ -108,13 +123,18 @@
 			class={[
 				said !== '' && field.kind !== 'model' && field.kind !== 'graph' && 'font-mono text-xs',
 				field.pending && 'border-muted-foreground border-b border-dashed',
-			]}>{said === '' ? empty : said}</span
+			]}
+			>{#if said === ''}{empty}{:else}{#each parts as part, i (i)}{i > 0 ? ', ' : ''}<span
+						class={[part.lost && 'line-through']}
+						data-lost={part.lost || undefined}>{part.text}</span
+					>{/each}{/if}</span
 		>{#if field.pending}<span class="sr-only">, suggested</span>{/if}
-		{#if dropped.length > 0}
+		{#if fault !== null}
+			<span class="text-muted-foreground block">{fault.text}</span>
+		{:else if dropped.length > 0}
 			<span class="text-muted-foreground block"
-				><span class="font-mono text-xs">{dropped.join(', ')}</span> no longer {dropped.length === 1
-					? 'fits'
-					: 'fit'}</span
+				><span class="font-mono text-xs">{dropped.join(', ')}</span>
+				{dropped.length === 1 ? 'does' : 'do'} not fit</span
 			>
 		{/if}
 	</span>
@@ -229,7 +249,7 @@
 								<div class="w-32 shrink-0">
 									<Input
 										size="xs"
-										value={field.labels[option.value] ?? option.value}
+										value={field.labels[option.value] ?? ''}
 										oninput={(event: Event) =>
 											onanswer(
 												labelAnswer(

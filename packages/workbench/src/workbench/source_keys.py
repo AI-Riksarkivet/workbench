@@ -7,8 +7,9 @@ deny-list of credential-looking words misses spellings (``account_key``, ``servi
 and refuses harmless ones (``aws_role_session_name``).
 
 The storage keys are the object-store options `lance_docs/lance/guide/object_store.md` documents that name no secret:
-the general ones (timeouts, retries, ``allow_http``), S3's region, endpoint, addressing and encryption choice and
-``aws_provider_scheme``, Azure's account and tenant names and endpoint, and the keys whose value is a PATH to a mounted
+the general ones (timeouts, retries, connections, ``allow_http``), S3's region, endpoint, addressing, encryption choice,
+who pays and ``aws_provider_scheme``, Azure's account and tenant names and endpoint, the other stores' endpoints and
+regions, a repository's revision, whether a public store is read unsigned, and the keys whose value is a PATH to a mounted
 credential file (Google's service account file, Azure's federated token file, the AWS web-identity token file). ``allow_invalid_certificates`` and the
 proxy options are left out: one turns TLS off, the other routes every read through a host the declaration picks.
 
@@ -40,7 +41,11 @@ STORAGE_KEYS: Final = frozenset(
         "block_size",
         "download_retry_count",
         "connect_timeout",
+        "read_timeout",
         "timeout",
+        "http1_only",
+        "pool_idle_timeout",
+        "pool_max_idle_per_host",
         "user_agent",
         "client_max_retries",
         "client_retry_timeout",
@@ -49,24 +54,33 @@ STORAGE_KEYS: Final = frozenset(
         "aws_region",
         "region",
         "aws_endpoint",
+        "aws_endpoint_url",
         "endpoint",
         "aws_virtual_hosted_style_request",
         "virtual_hosted_style_request",
         "aws_s3_express",
         "s3_express",
         "aws_server_side_encryption",
+        "server_side_encryption",
         "aws_sse_kms_key_id",
+        "sse_kms_key_id",
         "aws_sse_bucket_key_enabled",
         "aws_provider_scheme",
-        # Web identity and public buckets: keys pylance accepts (each spelled in its library, measured 2026-11-16 on
-        # 13.0.0 and 2026-12-03 on 15.0.0) that object_store.md does not list, none a secret.
+        "aws_request_payer",
+        "aws_skip_signature",
+        "skip_signature",
+        # Web identity: object_store.md names these as environment variables alone; pylance spells each as an option too
+        # (measured 2026-11-16 on 13.0.0 and 2026-12-03 on 15.0.0), none a secret.
         "aws_role_arn",
         "aws_role_session_name",
-        "aws_skip_signature",
+        # Google Cloud Storage (§ Google Cloud Storage Configuration).
+        "google_skip_signature",
         # Azure (§ Azure Blob Storage Configuration): names, never keys, tokens or signatures.
         "azure_storage_account_name",
         "account_name",
         "azure_endpoint",
+        "azure_storage_endpoint",
+        "azure_skip_signature",
         "azure_client_id",
         "client_id",
         "azure_tenant_id",
@@ -75,8 +89,24 @@ STORAGE_KEYS: Final = frozenset(
         "use_fabric_endpoint",
         "azure_disable_tagging",
         "disable_tagging",
+        # The other stores Lance reads (§ AliCloud Object Storage Service, § Volcengine TOS, § Tencent Cloud COS, § Hugging
+        # Face Configuration): where they are, and which revision of a repository is read.
+        "oss_endpoint",
+        "oss_region",
+        "tos_endpoint",
+        "tos_region",
+        "cos_endpoint",
+        "cos_region",
+        "hf_revision",
     }
 )
+
+#: The spellings that say an S3 store is read with no credential.
+_UNSIGNED_S3: Final = ("aws_skip_signature", "skip_signature")
+#: The option that names the one provider a store's credential is asked of.
+_PROVIDER: Final = "aws_provider_scheme"
+#: What Lance reads as yes in an option (`object_store`'s parse of a boolean).
+_YES: Final = frozenset({"1", "true", "on", "yes", "y"})
 
 #: Storage keys whose value is the path of a mounted credential file, accepted only under :data:`MOUNT_ROOT`.
 MOUNTED_FILE_KEYS: Final = frozenset(
@@ -119,6 +149,32 @@ def check_storage(options: dict[str, str]) -> dict[str, str]:
         elif name not in STORAGE_KEYS:
             raise ValueError(f"storage option {key!r} is not one a source may declare (no credential is declared; see workbench.source_keys)")
     return options
+
+
+def without_a_credential(options: dict[str, str]) -> dict[str, str]:
+    """``options``, naming a credential provider where they say an S3 store, the source's own or one base's, is read unsigned
+    and name none.
+
+    Lance builds its credential chain before it reads that no request is signed, and the chain's last link asks the
+    machine's metadata service, which off AWS never answers: measured 2026-12-26 on pylance 15.0.0 against a store on the
+    loopback, every open waited 1.0 s for it, on a pod with no other credential, and 55 ms in all with the chain pinned
+    to one provider; a base read unsigned waits the same second. The container's provider is asked nothing then, on a pod
+    with a container or web identity too, and no request is signed. Named here for the one source: a process told not to
+    ask the metadata service (``AWS_EC2_METADATA_DISABLED``) would refuse the sources that are read as the machine.
+
+    A base takes each option it does not name from the source's, so a provider the source names is every base's, and none
+    is named for an unsigned source with a base that is signed.
+    """
+    if _PROVIDER in options:
+        return options
+    unsigned: dict[str, bool] = {}
+    for key, value in options.items():
+        base, name = (key[: key.index(".") + 1], key.partition(".")[2]) if _PER_BASE.match(key) else ("", key)
+        if name in _UNSIGNED_S3:
+            unsigned[base] = value.lower() in _YES
+    if unsigned.get("") and all(unsigned.values()):
+        return {**options, _PROVIDER: "ecs"}
+    return {**{f"{base}{_PROVIDER}": "ecs" for base, said in unsigned.items() if base and said}, **options}
 
 
 def check_properties(impl: str, properties: dict[str, str]) -> dict[str, str]:

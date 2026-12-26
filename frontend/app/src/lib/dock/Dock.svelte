@@ -53,6 +53,7 @@
 	import ReadsPanel from './panels/ReadsPanel.svelte';
 	import RowPanel from './panels/RowPanel.svelte';
 	import RowsPanel from './panels/RowsPanel.svelte';
+	import type { DatasetFacts } from '#lib/api/datasets.api.ts';
 	import SchemaPanel from './panels/SchemaPanel.svelte';
 	import TreePanel from './panels/TreePanel.svelte';
 	import UnavailablePanel from './panels/UnavailablePanel.svelte';
@@ -98,6 +99,7 @@
 		place = $bindable(null),
 		selected,
 		dataset,
+		facts,
 		kind,
 		gates,
 		savedViews,
@@ -107,6 +109,7 @@
 		place?: Arranged['place'];
 		selected: boolean;
 		dataset: string;
+		facts: DatasetFacts | null;
 		kind: DatasetKind;
 		gates: PanelGates;
 		savedViews: DockViews;
@@ -280,7 +283,7 @@
 {#snippet player()}
 	<div class="dock-panel" tabindex="-1" data-dock-panel="player" {@attach hiddenUntilStyled}>
 		{#if gates.player !== null}
-			<UnavailablePanel title={titleOf('player')} reason={gates.player} {plain} />
+			<UnavailablePanel title={titleOf('player')} reason={gates.player} />
 		{:else}
 			<PlayerPanel />
 		{/if}
@@ -294,12 +297,7 @@
 {#snippet near()}
 	<div class="dock-panel" tabindex="-1" data-dock-panel="neighbours" {@attach hiddenUntilStyled}>
 		{#if gates.neighbours !== null}
-			<UnavailablePanel
-				title={titleOf('neighbours')}
-				reason={gates.neighbours}
-				{plain}
-				setUp={false}
-			/>
+			<UnavailablePanel title={titleOf('neighbours')} reason={gates.neighbours} />
 		{:else}
 			<NeighboursPanel />
 		{/if}
@@ -308,7 +306,7 @@
 {#snippet atlas()}
 	<div class="dock-panel" tabindex="-1" data-dock-panel="atlas" {@attach hiddenUntilStyled}>
 		{#if gates.atlas !== null}
-			<UnavailablePanel title={titleOf('atlas')} reason={gates.atlas} {plain} />
+			<UnavailablePanel title={titleOf('atlas')} reason={gates.atlas} />
 		{:else if plain}
 			<PlainAtlasPanel />
 		{:else}
@@ -319,7 +317,7 @@
 {#snippet graph()}
 	<div class="dock-panel" tabindex="-1" data-dock-panel="graph" {@attach hiddenUntilStyled}>
 		{#if gates.graph !== null}
-			<UnavailablePanel title={titleOf('graph')} reason={gates.graph} {plain} />
+			<UnavailablePanel title={titleOf('graph')} reason={gates.graph} />
 		{:else if plain}
 			<PlainGraphPanel />
 		{:else}
@@ -330,7 +328,7 @@
 {#snippet tree()}
 	<div class="dock-panel" tabindex="-1" data-dock-panel="tree" {@attach hiddenUntilStyled}>
 		{#if gates.tree !== null}
-			<UnavailablePanel title={titleOf('tree')} reason={gates.tree} {plain} />
+			<UnavailablePanel title={titleOf('tree')} reason={gates.tree} />
 		{:else if plain}
 			<PlainTreePanel />
 		{:else}
@@ -342,7 +340,7 @@
 {#snippet query()}
 	<div class="dock-panel" tabindex="-1" data-dock-panel="query" {@attach hiddenUntilStyled}>
 		{#if gates.query !== null}
-			<UnavailablePanel title={titleOf('query')} reason={gates.query} {plain} setUp={false} />
+			<UnavailablePanel title={titleOf('query')} reason={gates.query} />
 		{:else}
 			<QueryPanel views={savedViews} />
 		{/if}
@@ -350,7 +348,7 @@
 {/snippet}
 {#snippet schema()}
 	<div class="dock-panel" tabindex="-1" data-dock-panel="schema" {@attach hiddenUntilStyled}>
-		<SchemaPanel {dataset} {plain} />
+		<SchemaPanel {dataset} {plain} {facts} />
 	</div>
 {/snippet}
 {#snippet reads()}

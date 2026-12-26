@@ -62,7 +62,7 @@ from workbench.lancekit.answers import (
     request_digest,
     tagged,
 )
-from workbench.lancekit.descriptor import DatasetDescriptor, DeclaredBy, validate_descriptor
+from workbench.lancekit.descriptor import DatasetDescriptor, DeclaredBy
 from workbench.lancekit.introspect import TableAt, TableInfo
 from workbench.lancekit.read_at import AtParam, ReadAt, VersionAt
 from workbench.lancekit.read_summary import asked, read_apart
@@ -190,7 +190,11 @@ class DatasetFacts(BaseModel):
     declared_by: DeclaredBy | None = None
     tables: dict[str, TableInfo]
     capabilities: list[str] = Field(default_factory=list)
+    #: Why a descriptor the dataset carries is not used at all.
     problem: str | None = None
+    #: What of the descriptor that applies is not used, by role, each with why
+    #: (`workbench.lancekit.descriptor.DatasetDescriptor.left_out`): of the tables at the versions answered here.
+    left_out: dict[str, str] = Field(default_factory=dict)
     unreadable: dict[str, str] = Field(default_factory=dict)
     read_only: str | None = None
     #: Why no published labels can be shown on its items; ``None`` where they can be asked for (`viewer.services.published_labels`).
@@ -199,15 +203,6 @@ class DatasetFacts(BaseModel):
     #: The moment the tables are read as of, where the read asked for one (``asof=``): every table is at the version it
     #: was at then. ``None`` for a dataset read as its caller's open holds it.
     as_of: AsOf | None = None
-    #: What the descriptor names that the tables, as of then, lack; empty for a dataset read at no such moment.
-    lacks: list[str] = Field(default_factory=list)
-
-
-def _capabilities(descriptor: DatasetDescriptor) -> list[str]:
-    declared = descriptor.declared
-    if declared is None:
-        return []
-    return [*(name for name in declared.capabilities if descriptor.capability_available(name)), *(["graph"] if descriptor.graph_available() else [])]
 
 
 def _shown(descriptor: DatasetDescriptor) -> ListedShown | None:
@@ -217,8 +212,10 @@ def _shown(descriptor: DatasetDescriptor) -> ListedShown | None:
     document = declared.document
     if document is None:
         return ListedShown(kind="text" if declared.search is not None else None, atlas=bool(declared.atlas))
-    # Undeclared, the kind is told as the player tells it (`DocumentBinding`): a timed corpus is video, any other images.
-    kind = document.kind or ("video" if declared.time is not None else "image")
+    # Undeclared, the kind is told as the player tells it (`DocumentBinding`): a timed corpus is video, any other images. One
+    # described with times its tables hold no more is timed still.
+    timed = declared.time is not None or "search.time" in descriptor.left_out
+    kind = document.kind or ("video" if timed else "image")
     return ListedShown(kind=kind, pictures_by=declared.identity.doc_key if document.thumbnail is not None else None, atlas=bool(declared.atlas))
 
 
@@ -226,7 +223,7 @@ def _facts(descriptor: DatasetDescriptor) -> ListedFacts:
     return ListedFacts(
         stamped=descriptor.declared is not None,
         tables={name: TableFacts(row_count=info.row_count, version=info.version, n_columns=len(info.columns)) for name, info in descriptor.tables.items()},
-        capabilities=_capabilities(descriptor),
+        capabilities=descriptor.views(),
         problem=descriptor.problem,
         unreadable=descriptor.unreadable,
         shown=_shown(descriptor),
@@ -328,13 +325,13 @@ async def dataset_facts(
         stamped=descriptor.declared is not None,
         declared_by=descriptor.declared_by,
         tables=descriptor.tables,
-        capabilities=_capabilities(descriptor),
+        capabilities=descriptor.views(),
         problem=descriptor.problem,
+        left_out=descriptor.left_out,
         unreadable=descriptor.unreadable,
         read_only=descriptor.read_only,
         labels_off=NO_LAKEHOUSE if state.settings.sources.lakehouse is None else None,
         as_of=moment,
-        lacks=[] if moment is None or descriptor.declared is None else validate_descriptor(descriptor.declared, descriptor.tables),
     )
 
 

@@ -6,7 +6,9 @@ from the browser. Each answer is keyed by the path of the choice it answers (:da
 where candidates are listed, or with null to leave an optional role out; a model, which no table states, is free text. A
 stated choice is never a person's to answer. A choice not answered keeps what the suggestion filled in, and an asked one
 stays out, except the row table and its key, without which there is no descriptor, and the model behind a score column or
-the vectors rows are compared by, which what sampling measures records.
+the vectors rows are compared by, which what sampling measures records. So a role of the description that stands is kept as it
+was named though the tables do not hold it, and is read again once they do: only what a person answers is judged
+(:func:`refuse_unfit`).
 
 Over a pipeline's stamp (``base``, ADR 0048) the answers change only what they answer: the suggestion is filled in from the
 stamp (`workbench.lancekit.suggestion.from_stamp`), and what the stamp declares that no choice covers is kept
@@ -19,7 +21,8 @@ table's and the document table's are answered apart, as the form shows them, and
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from http import HTTPStatus
 from typing import Final
 
@@ -42,8 +45,12 @@ from workbench.lancekit.descriptor import (
     Search,
     TimeBaseColumns,
     TimeBinding,
+    fit_descriptor,
+    place_of,
+    unread,
 )
-from workbench.lancekit.suggestion import Answers, AnswerValue, Choice, ChoiceState, DescriptorSuggestion, ListChoice, Origin, SearchOption, place_of
+from workbench.lancekit.introspect import TableInfo
+from workbench.lancekit.suggestion import Answers, AnswerValue, Choice, ChoiceState, DescriptorSuggestion, ListChoice, Origin, SearchOption
 
 
 #: Every choice a person answers by its path, besides each vector's model (``vectors.<table>.<column>.model``) and each
@@ -88,6 +95,9 @@ CHOICES: Final = frozenset(
 )
 
 _METADATA: Final = TypeAdapter(list[MetadataField])
+
+#: The choices answered by a table, or by a column with its table before it.
+_OF_A_TABLE: Final = frozenset({"document", "search", "frames", "diarization", "topics", "embeddings", "scores"})
 
 
 class AnswerRefused(DomainError):
@@ -163,7 +173,7 @@ def _model(path: str, choice: Choice[str], answers: Answers) -> str | None:
 
 def _graph(choice: Choice[GraphBinding], answers: Answers) -> GraphBinding | None:
     """The graph: the person's own words, as the tables offer candidates and never all there is to say of them.
-    `workbench.lancekit.descriptor.validate_descriptor` judges what it names."""
+    :func:`refuse_unfit` judges what it names."""
     if "graph" not in answers:
         return choice.value
     _unanswerable("graph", choice)
@@ -171,6 +181,26 @@ def _graph(choice: Choice[GraphBinding], answers: Answers) -> GraphBinding | Non
     if answer is not None and not isinstance(answer, GraphBinding):
         raise AnswerRefused("graph", "states its node types and the relationships between them")
     return answer
+
+
+def answers_in(answers: Answers, declared: Declared, hidden: AbstractSet[str] = frozenset()) -> Answers:
+    """The ``answers`` a dataset is described by as one reader's form shows them, and sends them again: a graph picked by
+    the published contract's name (`workbench.lancekit.graph_contract`) is answered by its binding, as ``declared``, what
+    the answers built, states it; and one that names a table of ``hidden``, which that reader is not told of, is not there,
+    nor what hangs from it."""
+    if isinstance(answers.get("graph"), str):
+        stated: Answers = {} if declared.graph is None else {"graph": declared.graph}
+        answers = {path: answer for path, answer in answers.items() if path.partition(".")[0] != "graph"} | stated
+
+    def told_of(path: str, answer: AnswerValue) -> bool:
+        if isinstance(answer, GraphBinding):
+            return hidden.isdisjoint(answer.tables())
+        if path in _OF_A_TABLE:
+            return not isinstance(answer, str) or answer.partition(".")[0] not in hidden
+        return not any(path.startswith(f"vectors.{table}.") for table in hidden)
+
+    kept_back = {path for path, answer in answers.items() if not told_of(path, answer)}
+    return {path: answer for path, answer in answers.items() if kept_back.isdisjoint((path, path.partition(".")[0]))}
 
 
 def _joined[T](first: list[T], then: list[T], key: Callable[[T], str]) -> list[T]:
@@ -203,20 +233,20 @@ def _left_out(answers: Answers, prefix: str, why: str) -> None:
         raise AnswerRefused(stray[0], why)
 
 
-def _require_title(row_title: ListChoice[str], document_title: ListChoice[str] | None) -> None:
+def _require_title(row_title: ListChoice[str], document_title: ListChoice[str] | None, body: str | None) -> None:
     """Refuse a descriptor that names no title where a column could be one: the candidates the suggestion lists for the
-    row table's title and the chosen document table's (text columns, no key or media type column, none the body). An
-    item with no title is called by its key, which tells a person nothing; a dataset with no such column still saves."""
-    row = row_title.candidates
+    row table's title, but for the ``body``, and the chosen document table's (text columns, no key or media type column).
+    An item with no title is called by its key, which tells a person nothing; a dataset with no such column still saves."""
+    row = [name for name in row_title.candidates if name != body]
     could = _joined(row, document_title.candidates if document_title is not None else [], str)
     if could:
         path = "search.title" if row else "document.title"
         raise AnswerRefused(path, f"name what an item is called: {', '.join(could)} could be its title")
 
 
-def _placed(search: SearchOption, answers: Answers, base: Declared | None, taken: set[str]) -> AtlasSpace | None:
-    """The atlas of the items' own rows: the stamp's, under its name and in its colours, where ``base`` places them
-    (`workbench.lancekit.suggestion.place_of`), else one called by its table, or that and a number where an atlas in
+def _placed(search: SearchOption, answers: Answers, bases: Sequence[Declared], taken: set[str]) -> AtlasSpace | None:
+    """The atlas of the items' own rows: the stamp's, under its name and in its colours, where one of ``bases`` places them
+    (`workbench.lancekit.descriptor.place_of`), else one called by its table, or that and a number where an atlas in
     ``taken`` is called so."""
     x = _one("search.atlas_x", search.atlas_x, answers, str)
     y = _one("search.atlas_y", search.atlas_y, answers, str)
@@ -231,8 +261,8 @@ def _placed(search: SearchOption, answers: Answers, base: Declared | None, taken
         raise AnswerRefused("search.atlas_y", "name the column of a point's y beside its x, or leave both out")
     if x == y:
         raise AnswerRefused("search.atlas_y", f"{y!r} is a point's x: its y is another column")
-    stamped = place_of(base) if base is not None else None
-    if stamped is not None and stamped.table == search.row_table:
+    stamped = next((space for base in bases if (space := place_of(base)) is not None and space.table == search.row_table), None)
+    if stamped is not None:
         return stamped.model_copy(update={"x": x, "y": y, "cluster": cluster})
     name = next(name for name in (search.row_table, *(f"{search.row_table}_{n}" for n in range(2, len(taken) + 3))) if name not in taken)
     return AtlasSpace(name=name, table=search.row_table, x=x, y=y, cluster=cluster)
@@ -327,9 +357,10 @@ def differing(one: Declared, other: Declared) -> list[str]:
     return [path for path in paths if path.partition(".")[0] not in swapped or path in swapped]
 
 
-def declare(suggestion: DescriptorSuggestion, answers: Answers, base: Declared | None = None) -> Declared:
-    """The descriptor ``answers`` give ``suggestion``'s dataset; `validate_descriptor` judges it against the tables next.
-    ``base`` is the pipeline's stamp it overrides, when there is one (:func:`_kept_of`).
+def declare(suggestion: DescriptorSuggestion, answers: Answers, base: Declared | None = None, standing: Declared | None = None) -> Declared:
+    """The descriptor ``answers`` give ``suggestion``'s dataset, which :func:`refuse_unfit` judges against the tables next.
+    ``base`` is the pipeline's stamp it overrides, else the description that stands (:func:`_kept_of`); ``standing`` is that
+    description, which the suggestion was made from.
 
     Raises:
         AnswerRefused: An answer names no choice, answers a stated one, or picks what is not a candidate; or the row
@@ -337,7 +368,10 @@ def declare(suggestion: DescriptorSuggestion, answers: Answers, base: Declared |
     """
     models = {f"vectors.{v.table}.{v.column}.model": v for v in suggestion.vectors}
     atlases = {f"atlas.{a.name}": a for a in suggestion.atlas}
-    if stray := sorted(set(answers) - CHOICES - set(models) - set(atlases)):
+    # Vectors the tables do not hold now are no fact of theirs, and the model behind them is kept as it was named.
+    compared = standing.sampling.embeddings if standing is not None and standing.sampling is not None else None
+    lost = None if compared is None or (path := f"vectors.{compared.table}.{compared.column}.model") in models else path
+    if stray := sorted(set(answers) - CHOICES - set(models) - set(atlases) - {lost}):
         raise AnswerRefused(stray[0], "names no choice")
     if kept := sorted(path for path in atlases if path in answers and answers[path] is not None):
         raise AnswerRefused(kept[0], "an atlas is kept unless answered null, which leaves it out")
@@ -373,7 +407,9 @@ def declare(suggestion: DescriptorSuggestion, answers: Answers, base: Declared |
 
     embeddings = _one("embeddings", suggestion.embeddings, answers, str)
     embedding_model = vector_models.get(f"vectors.{embeddings}.model") if embeddings is not None else None
-    if embeddings is not None and embedding_model is None:
+    if compared is not None and f"vectors.{embeddings}.model" == lost:
+        embedding_model = compared.model
+    elif embeddings is not None and embedding_model is None:
         # A novelty and a proposal record the model whose space they were measured in: one measured in vectors nobody
         # named cannot be told from one measured after the vectors were made again by another model.
         raise AnswerRefused(f"vectors.{embeddings}.model", "the vectors rows are compared by name the model that made them")
@@ -408,10 +444,12 @@ def declare(suggestion: DescriptorSuggestion, answers: Answers, base: Declared |
         "topics": _one("topics", suggestion.topics, answers, str),
     }
     whole = [AtlasSpace(name=a.name, table=a.table, x=a.x, y=a.y, cluster=a.cluster) for path, a in atlases.items() if path not in answers]
-    placed = _placed(search, answers, base, {a.name for a in (*suggestion.atlas, *(base.atlas if base is not None else ()))})
+    bases = [declared for declared in (standing, base) if declared is not None]
+    placed = _placed(search, answers, bases, {atlas.name for source in (suggestion, *bases) for atlas in source.atlas})
     title = _joined(_columns("search.title", search.title, answers), document_title, str)
+    body = _one("search.body", search.body, answers, str)
     if not title:
-        _require_title(search.title, document.title if document is not None else None)
+        _require_title(search.title, document.title if document is not None else None, body)
     declared = Declared(
         identity=Identity(key_fields=key_fields, **({"doc_key": doc_key} if doc_key else {})),
         document=binding,
@@ -419,7 +457,7 @@ def declare(suggestion: DescriptorSuggestion, answers: Answers, base: Declared |
         time=_one("search.time", search.time, answers, _span),
         display=Display(
             title=title,
-            body=_one("search.body", search.body, answers, str),
+            body=body,
             caption=_one("search.caption", search.caption, answers, str),
             metadata=_joined(_metadata("search.metadata", search.metadata, answers), document_metadata, _field_of),
         ),
@@ -430,3 +468,36 @@ def declare(suggestion: DescriptorSuggestion, answers: Answers, base: Declared |
         graph=_graph(suggestion.graph, answers),
     )
     return declared if base is None else _kept_of(base, declared)
+
+
+def _answered(declared: Declared, standing: Declared | None) -> Declared:
+    """``declared`` with, of each list of columns, those ``standing`` does not name: what a person put in it."""
+    if standing is None or standing.search is None or declared.search is None:
+        return declared
+    kept, details = standing.display, {detail.field for detail in standing.display.metadata}
+    display = declared.display.model_copy(
+        update={
+            "title": [name for name in declared.display.title if name not in kept.title],
+            "metadata": [detail for detail in declared.display.metadata if detail.field not in details],
+        }
+    )
+    first = declared.search.model_copy(update={"filterable": [name for name in declared.search.filterable if name not in standing.search.filterable]})
+    return declared.model_copy(update={"display": display, "searches": [first, *declared.searches[1:]]})
+
+
+def refuse_unfit(declared: Declared, tables: Mapping[str, TableInfo], unreadable: Mapping[str, str], standing: Declared | None = None) -> None:
+    """Refuse a description a person's answers built where ``tables``, those they opened, do not hold what an answer names;
+    ``unreadable`` are the others they know of, each with why it was not opened. What they left as ``standing``, the
+    description they changed, names it, and what no answer says (a further search, vectors), is no reason to refuse them:
+    it is left out where the dataset is read, as any description's is (`workbench.lancekit.descriptor.fit_descriptor`).
+
+    Raises:
+        AnswerRefused: The first choice whose answer does not hold, with why.
+    """
+    fitted = fit_descriptor(_answered(declared, standing), tables, unread(unreadable))
+    before, now = {} if standing is None else _roles(standing), _roles(declared)
+    lists = {"search.title", "search.metadata", "search.filterable"}
+    left = {path for path in now.keys() - lists if path in before and before[path] == now[path]}
+    unfit = {**fitted.unusable, **{path: why for path, why in fitted.left_out.items() if path not in left}}
+    if (choice := next((path for path in unfit if path in CHOICES), None)) is not None:
+        raise AnswerRefused(choice, unfit[choice])

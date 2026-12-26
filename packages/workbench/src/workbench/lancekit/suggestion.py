@@ -30,7 +30,7 @@ from workbench.lancekit import capability_tables, graph_contract
 from workbench.lancekit import column_kinds as kinds
 from workbench.lancekit.column_kinds import Kind
 from workbench.lancekit.descriptor import (
-    AtlasSpace,
+    ATLAS_X,
     Declared,
     DeclaredBy,
     FrameBinding,
@@ -43,9 +43,9 @@ from workbench.lancekit.descriptor import (
     MetadataField,
     TimeBaseColumns,
     TimeBinding,
+    place_of,
 )
-from workbench.lancekit.introspect import ColumnInfo, TableInfo
-from workbench.lancekit.keys import FRAME_INDEX_COLUMN
+from workbench.lancekit.introspect import DISTANCE_COLUMN, SCORE_COLUMN, ColumnInfo, TableInfo
 
 
 #: How many rows of a media type column are read to tell which kind of media its blob holds.
@@ -66,8 +66,6 @@ _THUMBNAIL = re.compile(r"thumb")
 _MIME_NAME = re.compile(r"(^|_)mime$")
 #: The start of a span, before or after a stem (``start``, ``start_s``, ``t_start``); its end is named alike.
 _START = re.compile(r"^(?P<head>.*?)(?P<word>start|begin)(?P<tail>.*)$")
-#: The x of an atlas's points; its y and cluster share the stem (``atlas_img_x``, ``atlas_img_y``, ``atlas_img_cluster``).
-_ATLAS_X = re.compile(r"^(?P<stem>.+)_x$")
 #: The x of a point, alone or after a stem its y shares (``x`` and ``y``, ``plan_x`` and ``plan_y``).
 _POINT_X = re.compile(r"^(?P<stem>(.+_)?)x$")
 #: A column a writer stored a model's confidence in.
@@ -158,6 +156,10 @@ class Reason(StrEnum):
     #: No one pair, or no one column, is named so: any two numbers may place a row, and any whole number group them.
     NUMBER_COLUMNS = "number-columns"
     WHOLE_NUMBER_COLUMNS = "whole-number-columns"
+    #: Why a role is absent though its index or its vectors are there: the table has a column of its own by the name Lance
+    #: answers what it ranks rows by as (`workbench.lancekit.introspect.SCORE_COLUMN`, ``DISTANCE_COLUMN``).
+    OWN_SCORE_COLUMN = "own-score-column"
+    OWN_DISTANCE_COLUMN = "own-distance-column"
 
 
 class ChoiceState(StrEnum):
@@ -183,7 +185,7 @@ class Origin(StrEnum):
 
 class Choice[T](BaseModel):
     """One role: its state, the value filled in (stated or suggested), the candidates a person picks from, and the rule
-    that gave them (none for an absent role)."""
+    that gave them, or that leaves an absent role out where something of it is there."""
 
     state: ChoiceState
     value: T | None = None
@@ -390,7 +392,8 @@ def _mime_pairs(info: TableInfo) -> dict[str, str]:
 
 def _frame_tables(tables: Mapping[str, TableInfo]) -> set[str]:
     """Tables holding a picture per frame of a chunk: a blob beside the frames contract's index column."""
-    return {name for name, info in tables.items() if info.column(FRAME_INDEX_COLUMN) is not None and any(c.is_blob for c in info.columns)}
+    numbered = {capability_tables.FRAME_INDEX: kinds.NUMBER}
+    return {name for name, info in tables.items() if _shaped(info, numbered) and any(c.is_blob for c in info.columns)}
 
 
 def _thumbnail(info: TableInfo, columns: Sequence[str], samples: Mapping[tuple[str, str], Sequence[str]]) -> tuple[Choice[str], Choice[str]]:
@@ -419,7 +422,9 @@ def _frames(tables: Mapping[str, TableInfo], samples: Mapping[tuple[str, str], S
 
 
 def _full_text_columns(info: TableInfo) -> list[str]:
-    return [i.columns[0] for i in info.indexes if i.index_type == "Inverted" and len(i.columns) == 1]
+    """The columns a full-text index finds by the words a person types."""
+    indexed = {i.columns[0] for i in info.indexes if i.index_type == "Inverted" and len(i.columns) == 1}
+    return [c.name for c in info.columns if c.name in indexed and kinds.SEARCHED.holds(c)]
 
 
 def _alignment_candidates(info: TableInfo) -> list[str]:
@@ -613,6 +618,13 @@ def _filterable(info: TableInfo, aside: set[str]) -> ListChoice[str]:
     return _asked_list(columns, Reason.FILTER_COLUMNS)
 
 
+def _words(info: TableInfo, searched: Sequence[str]) -> Choice[FtsBinding]:
+    """The column of ``searched``, those a full-text index covers, that the items are found by words in."""
+    if searched and info.column(SCORE_COLUMN) is not None:
+        return Choice(state=ChoiceState.ABSENT, reason=Reason.OWN_SCORE_COLUMN)
+    return pick([FtsBinding(table=info.name, column=column) for column in searched], Reason.FULL_TEXT_INDEX, stated_by=Origin.LANCE)
+
+
 def _body(info: TableInfo, searched: Sequence[str], aside: Sequence[str]) -> Choice[str]:
     """The text an item is read as: the one text searched, filled in with every other of the table beside it, and asked
     where no one text is."""
@@ -627,7 +639,6 @@ def _body(info: TableInfo, searched: Sequence[str], aside: Sequence[str]) -> Cho
 def _search(
     info: TableInfo, tables: Mapping[str, TableInfo], documents: Sequence[DocumentOption], samples: Mapping[tuple[str, str], Sequence[str]]
 ) -> SearchOption:
-    fts = pick([FtsBinding(table=info.name, column=column) for column in _full_text_columns(info)], Reason.FULL_TEXT_INDEX, stated_by=Origin.LANCE)
     could = [c.name for c in info.columns if kinds.KEY.holds(c)]
     if info.primary_key and set(info.primary_key) <= set(could):
         keys: ListChoice[str] = _stated_list(info.primary_key, Reason.PRIMARY_KEY, stated_by=Origin.LANCE)
@@ -644,7 +655,7 @@ def _search(
     atlas_x, atlas_y, atlas_cluster = _places(info)
     return SearchOption(
         row_table=info.name,
-        fts=fts,
+        fts=_words(info, searched),
         filterable=_filterable(info, {*searched, *aligned}),
         key_fields=keys,
         doc_key=_doc_key(info, tables, documents),
@@ -666,10 +677,10 @@ def _search(
 def _row_tables(tables: Mapping[str, TableInfo]) -> tuple[list[str], Reason]:
     """The tables whose rows could be the items: those a full-text index makes searchable, else those a vector index
     does, else every table but a frames table."""
-    for kind, reason in (("Inverted", Reason.FULL_TEXT_TABLES), ("Vector", Reason.VECTOR_TABLES)):
-        found = [name for name, info in sorted(tables.items()) if any(i.index_type == kind for i in info.indexes)]
-        if found:
-            return found, reason
+    if searched := [name for name, info in sorted(tables.items()) if _full_text_columns(info)]:
+        return searched, Reason.FULL_TEXT_TABLES
+    if compared := [name for name, info in sorted(tables.items()) if any(i.index_type == "Vector" for i in info.indexes)]:
+        return compared, Reason.VECTOR_TABLES
     frames = _frame_tables(tables)
     return [name for name in sorted(tables) if name not in frames], Reason.EVERY_TABLE
 
@@ -681,7 +692,7 @@ def _atlases(tables: Mapping[str, TableInfo]) -> list[AtlasOption]:
         numbers = {c.name for c in info.columns if c.arrow_type in kinds.FLOAT_TYPES}
         integers = {c.name for c in info.columns if kinds.WHOLE.holds(c)}
         for x in (c.name for c in info.columns if c.name in numbers):
-            found = _ATLAS_X.match(x)
+            found = ATLAS_X.match(x)
             if found is None or f"{found['stem']}_y" not in numbers or f"{found['stem']}_cluster" not in integers:
                 continue
             stem = found["stem"]
@@ -715,20 +726,8 @@ def _places(info: TableInfo) -> tuple[Choice[str], Choice[str], Choice[str]]:
     return named(x, numbers, Reason.POINT_NAMES), named(y, numbers, Reason.POINT_NAMES), groups
 
 
-def place_of(declared: Declared) -> AtlasSpace | None:
-    """The atlas the items' own x, y and groups say: the first drawn from their table whose columns are not named as one
-    (:data:`_ATLAS_X`). Every other a descriptor declares is kept or left out whole (:class:`AtlasOption`)."""
-
-    def told(space: AtlasSpace) -> bool:
-        stem = found["stem"] if (found := _ATLAS_X.match(space.x)) else None
-        return stem is not None and (space.y, space.cluster) == (f"{stem}_y", f"{stem}_cluster")
-
-    items = declared.search.row_table if declared.search is not None else None
-    return next((space for space in declared.atlas if space.table == items and not told(space)), None)
-
-
 def _whole_atlases(declared: Declared) -> list[AtlasOption]:
-    """The atlases ``declared`` draws besides :func:`place_of`'s."""
+    """The atlases ``declared`` draws besides the items' own (:func:`place_of`)."""
     placed = place_of(declared)
     return [AtlasOption(name=a.name, table=a.table, x=a.x, y=a.y, cluster=a.cluster) for a in declared.atlas if a is not placed]
 
@@ -857,7 +856,8 @@ def _one_named(info: TableInfo, named: re.Pattern[str]) -> str | None:
 def _named_nodes(label: str, info: TableInfo, key: str) -> GraphNodes:
     """A node type over ``info``: a passage where its rows are parts of a document that say something (a document's key
     beside a full-text column), else drawn, called by the one column named as a name."""
-    texts, documents = _full_text_columns(info), [c for c in _identifiers(info) if c != key]
+    texts = [c.name for c in info.columns if c.text and c.name in _full_text_columns(info)]
+    documents = [c for c in _identifiers(info) if c != key]
     if len(texts) == 1 and len(documents) == 1:
         span = _spans(info).value
         passage = GraphPassage(
@@ -888,6 +888,13 @@ def _vector_facts(tables: Mapping[str, TableInfo]) -> list[VectorFacts]:
     return facts
 
 
+def _compared(tables: Mapping[str, TableInfo], vectors: Sequence[VectorFacts]) -> Choice[str]:
+    """The vectors items could be compared by: those of ``tables``."""
+    held = [v for v in vectors if v.table in tables]
+    ranked = [f"{v.table}.{v.column}" for v in held if tables[v.table].column(DISTANCE_COLUMN) is None]
+    return Choice(state=ChoiceState.ABSENT, reason=Reason.OWN_DISTANCE_COLUMN) if held and not ranked else pick(ranked, Reason.VECTOR_COLUMNS)
+
+
 def _scores(tables: Mapping[str, TableInfo]) -> Choice[ScoreOption]:
     found = [
         ScoreOption(table=name, column=c.name, model=_asked([], Reason.ONLY_A_PERSON_KNOWS))
@@ -913,18 +920,22 @@ def suggest(dataset: str, tables: Mapping[str, TableInfo], samples: Mapping[tupl
     document = _unless(document, document.value is None or _one_row_per_document(tables[document.value.table]), Reason.SEVERAL_KEY_COLUMNS)
     rows, row_reason = _row_tables(tables)
     vectors = _vector_facts(tables)
+    search = pick([_search(tables[name], tables, documents, samples) for name in rows], row_reason)
+    # Read of a row's own item, so only from a table that holds the item's key, where the tables tell the key.
+    key = search.value.key_fields.value if search.value is not None else None
+    of_items = {name: info for name, info in tables.items() if _shaped(info, dict.fromkeys(key or [], kinds.KEY))}
     return DescriptorSuggestion(
         dataset=dataset,
         document=document,
-        search=pick([_search(tables[name], tables, documents, samples) for name in rows], row_reason),
+        search=search,
         atlas=_atlases(tables),
-        frames=pick(_frames(tables, samples), Reason.FRAME_INDEX_COLUMN),
+        frames=pick(_frames(of_items, samples), Reason.FRAME_INDEX_COLUMN),
         diarization=_diarization(tables),
         topics=_topics(tables),
         graph=_graphs(tables),
         vectors=vectors,
-        embeddings=pick([f"{v.table}.{v.column}" for v in vectors], Reason.VECTOR_COLUMNS),
-        scores=_scores(tables),
+        embeddings=_compared(of_items, vectors),
+        scores=_scores(of_items),
     )
 
 
@@ -946,10 +957,31 @@ def _frames_named(declared: Declared) -> FrameOption | None:
     return FrameOption(table=table, picture=picture, thumbnail=nothing, thumbnail_mime=nothing) if picture else None
 
 
+def _told_apart(declared: Declared, tables: Mapping[str, TableInfo]) -> tuple[tuple[list[str], list[MetadataField]], tuple[list[str], list[MetadataField]]]:
+    """The titles and details ``declared`` names that the table of the items holds, and those the documents' does: one in
+    both is shown with each, and one in neither, which was in one of them, with the items."""
+    display = declared.display
+    items = tables.get(declared.search.row_table) if declared.search is not None else None
+    documents = tables.get(declared.document.table) if declared.document is not None else None
+
+    def of(info: TableInfo | None, *, or_in_neither: bool) -> Callable[[str], bool]:
+        return lambda name: (
+            (info is not None and info.column(name) is not None)
+            or (or_in_neither and all(table is None or table.column(name) is None for table in (items, documents)))
+        )
+
+    of_items, of_documents = of(items, or_in_neither=True), of(documents, or_in_neither=False)
+    return (
+        ([f for f in display.title if of_items(f)], [m for m in display.metadata if of_items(m.field)]),
+        ([f for f in display.title if of_documents(f)], [m for m in display.metadata if of_documents(m.field)]),
+    )
+
+
 def from_declared(dataset: str, declared: Declared, tables: Mapping[str, TableInfo], declared_by: DeclaredBy) -> DescriptorSuggestion:
     """A dataset that carries a descriptor, answered from it: every role stated by the descriptor, shown and never asked.
     What Lance states of a vector is read from the tables, and its model is the descriptor's where it names one. A title
-    or a detail the descriptor names is shown with each table (the row table, the document table) that holds it.
+    or a detail the descriptor names is shown with each table (the row table, the document table) that holds it, and one
+    neither holds with the items.
 
     The descriptor's default search is its search here; the further searches it declares are not shown.
     """
@@ -969,17 +1001,7 @@ def from_declared(dataset: str, declared: Declared, tables: Mapping[str, TableIn
     frames = _frames_named(declared)
     small = declared.frames or FrameBinding()
 
-    def held_by(table: str | None) -> tuple[ListChoice[str], ListChoice[MetadataField]]:
-        info = tables.get(table) if table else None
-        if info is None:
-            return _given_list([]), _given_list([])
-        return (
-            _given_list([f for f in display.title if info.column(f) is not None]),
-            _given_list([m for m in display.metadata if info.column(m.field) is not None]),
-        )
-
-    doc_title, doc_metadata = held_by(document.table if document else None)
-    row_title, row_metadata = held_by(search.row_table if search else None)
+    (row_title, row_metadata), (doc_title, doc_metadata) = _told_apart(declared, tables)
     placed = place_of(declared)
     return DescriptorSuggestion(
         dataset=dataset,
@@ -995,8 +1017,8 @@ def from_declared(dataset: str, declared: Declared, tables: Mapping[str, TableIn
                 thumbnail=_given(document.thumbnail),
                 thumbnail_mime=_given(document.thumbnail_mime),
                 time_base=_given(document.time_base),
-                title=doc_title,
-                metadata=doc_metadata,
+                title=_given_list(doc_title),
+                metadata=_given_list(doc_metadata),
             )
         ),
         search=_given(
@@ -1010,9 +1032,9 @@ def from_declared(dataset: str, declared: Declared, tables: Mapping[str, TableIn
                 doc_key=_given(declared.identity.doc_key),
                 time=_given(declared.time),
                 body=_given(display.body),
-                title=row_title,
+                title=_given_list(row_title),
                 caption=_given(display.caption),
-                metadata=row_metadata,
+                metadata=_given_list(row_metadata),
                 alignments=_given(alignments.partition(".")[2] if alignments else None),
                 atlas_x=_given(placed and placed.x),
                 atlas_y=_given(placed and placed.y),
@@ -1040,7 +1062,7 @@ def _filled[T](value: T | None, offered: Choice[T]) -> Choice[T]:
         return offered
     others = [c for c in (*offered.candidates, *([offered.value] if offered.value is not None else [])) if c != value]
     if value is None:
-        return Choice(state=ChoiceState.ASKED, candidates=others, reason=offered.reason) if others else Choice(state=ChoiceState.ABSENT)
+        return Choice(state=ChoiceState.ASKED if others else ChoiceState.ABSENT, candidates=others, reason=offered.reason)
     return Choice(state=ChoiceState.SUGGESTED, value=value, candidates=others, reason=Reason.DESCRIPTOR)
 
 
@@ -1071,19 +1093,17 @@ def _swapped[T](value: T | None, offered: Choice[T], same: Callable[[T, T], bool
 
 
 def from_stamp(dataset: str, stamp: Declared, tables: Mapping[str, TableInfo], samples: Mapping[tuple[str, str], Sequence[str]]) -> DescriptorSuggestion:
-    """The suggestion a person overrides a pipeline's ``stamp`` from (ADR 0048): each role the stamp gives filled in, with
-    what the tables offer beside it, so a person changes only what is wrong. Answered with nothing, and built over the
-    stamp (`workbench.lancekit.declaring.declare`'s ``base``), it is the stamp itself.
+    """The suggestion a person changes the description that stands from (ADR 0048), a pipeline's ``stamp`` or one a person
+    set: each role it gives filled in, with what the tables offer beside it, so a person changes only what is wrong. A role
+    the tables do not hold is filled in all the same, as it was named. Answered with nothing, and built over a stamp
+    (`workbench.lancekit.declaring.declare`'s ``base``), it is the stamp itself.
 
     What the stamp declares and no choice covers (a semantic search, a further search, an atlas's name and colours) is
     not here: an override keeps it. An atlas told by its columns' names that the stamp leaves out is not offered."""
     offered = suggest(dataset, tables, samples)
     display, capabilities = stamp.display, stamp.capabilities
     documents = _documents(tables, samples)
-
-    def held(table: str) -> tuple[list[str], list[MetadataField]]:
-        info = tables[table]
-        return [f for f in display.title if info.column(f) is not None], [m for m in display.metadata if info.column(m.field) is not None]
+    of_items, of_documents = _told_apart(stamp, tables)
 
     document: DocumentOption | None = None
     if (binding := stamp.document) is not None:
@@ -1100,7 +1120,7 @@ def from_stamp(dataset: str, stamp: Declared, tables: Mapping[str, TableInfo], s
             title=_asked_list(_labels(info, set()), Reason.TEXT_COLUMNS),
             metadata=_asked_list(_details(info, set()), Reason.DETAIL_COLUMNS),
         )
-        title, metadata = held(binding.table)
+        title, metadata = of_documents
         document = DocumentOption(
             table=own.table,
             media_blob=own.media_blob,
@@ -1116,7 +1136,7 @@ def from_stamp(dataset: str, stamp: Declared, tables: Mapping[str, TableInfo], s
     if stamp.search is not None:
         row = stamp.search.row_table
         own_search = _search(tables[row], tables, documents, samples)
-        title, metadata = held(row)
+        title, metadata = of_items
         aligned = capabilities.get("alignments")
         placed = place_of(stamp)
         search = SearchOption(

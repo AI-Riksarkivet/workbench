@@ -32,12 +32,13 @@ import type {
 	SearchOption,
 	Suggestion,
 } from '#lib/api/descriptors.api.ts';
-import type { GraphDecl } from '@workbench/explorer-api/descriptor';
+import type { Faults, GraphDecl } from '@workbench/explorer-api/descriptor';
+import { humanize } from '#lib/words.ts';
 import { unfinished } from './graph-form.ts';
 
 /** Each rule a suggestion names, as the sentence the form shows beside the choice it gave. */
 const REASON_TEXT: Readonly<Record<Reason, string>> = {
-	descriptor: 'Its pipeline’s stamp names it.',
+	descriptor: 'The description in place names it.',
 	'full-text-index': 'A full-text index is built on it.',
 	'filter-index':
 		'A filter index (BTree or Bitmap) is built on them; any other column offered filters as well, if more slowly.',
@@ -96,6 +97,10 @@ const REASON_TEXT: Readonly<Record<Reason, string>> = {
 		'No one pair of number columns is named as a point’s x and y: which two place an item is yours to say.',
 	'whole-number-columns':
 		'The whole-number columns: whether one of them groups the points is yours to say.',
+	'own-score-column':
+		'This table has a column of its own called _score, the name Lance gives the score it ranks rows by, so its words cannot be searched.',
+	'own-distance-column':
+		'These tables have a column of their own called _distance, the name Lance gives the distance it ranks rows by, so their vectors cannot be compared.',
 };
 
 /** The option that leaves an optional role out (null on the wire): no column is named so. */
@@ -157,7 +162,8 @@ export type Field =
 			options: Option[];
 			value: string[];
 			required: boolean;
-			/** The label each ticked column is shown with, where the field's columns carry one (the details). */
+			/** The label each ticked column is shown with, where the field's columns carry one (the details): the person's
+			 *  own, else the column's name in words. */
 			labels: Record<string, string> | null;
 	  })
 	| (Base & {
@@ -463,7 +469,9 @@ function many(
 		value: picked.map(fieldName),
 		required,
 		labels: labelled(path)
-			? Object.fromEntries(picked.map((p) => (typeof p === 'string' ? [p, p] : [p.field, p.label])))
+			? Object.fromEntries(
+					picked.map((p) => (typeof p === 'string' ? [p, humanize(p)] : [p.field, p.label])),
+				)
 			: null,
 		places: columnsOf(table, ...picked.map(fieldName)),
 		pending: pendingAt(path, choice, answers),
@@ -743,22 +751,25 @@ function lacking(field: Field): boolean {
 }
 
 /** What an item is called, while no title is named though a column could be one: the columns that could, as the door
- *  lists them when it refuses such a save (`workbench.lancekit.declaring`); null once one is named, or where no column
- *  could be. */
+ *  lists them when it refuses such a save (`workbench.lancekit.declaring`), the one read as the item itself not among
+ *  them; null once one is named, or where no column could be. */
 function untitled(all: readonly Field[]): { path: string; title: string } | null {
-	const titles = all.filter((f) => f.path === 'search.title' || f.path === 'document.title');
-	const named = titles.some((f) =>
-		f.kind === 'many' ? f.value.length > 0 : f.kind === 'fact' && f.state === 'stated',
+	const at = (path: string): Field | undefined => all.find((f) => f.path === path);
+	const [row, document] = [at('search.title'), at('document.title')];
+	const named = [row, document].some((f) =>
+		f?.kind === 'many' ? f.value.length > 0 : f?.state === 'stated',
 	);
-	const could = [
-		...new Set(titles.flatMap((f) => (f.kind === 'many' ? f.options.map((o) => o.value) : []))),
-	];
-	const asked =
-		titles.find((f) => f.path === 'search.title' && f.kind === 'many' && f.options.length > 0) ??
-		titles.find((f) => f.kind === 'many' && f.options.length > 0);
-	return named || asked === undefined
+	const offered = (f: Field | undefined): string[] =>
+		f?.kind === 'many' ? f.options.map(({ value }) => value) : [];
+	const body = at('search.body')?.places[0]?.column;
+	const rows = offered(row).filter((column) => column !== body);
+	const could = [...new Set([...rows, ...offered(document)])];
+	return named || could.length === 0
 		? null
-		: { path: asked.path, title: `A title (${could.join(', ')} could be one)` };
+		: {
+				path: rows.length > 0 ? 'search.title' : 'document.title',
+				title: `A title (${could.join(', ')} could be one)`,
+			};
 }
 
 /** `answers` without those the tables offer no more, and what those named, by role. A role whose column or table is gone,
@@ -794,6 +805,31 @@ function unoffered(field: Field, answers: Answers): string[] {
 	if (field.value !== null && offered.has(field.value)) return [];
 	return [Array.isArray(answered) ? answered.join(' – ') : String(answered)];
 }
+
+/** The roles of the description in place its tables do not hold (`faults`) that `form` still names, `before` being the form
+ *  before anything was answered: one stays until the reader names another column for it or empties it, and is kept as it
+ *  was named by a save. A table made again is read as it is now by the save, so it is none. */
+export function stillLost(form: DescribeForm, before: DescribeForm, faults: Faults): Faults {
+	const at = (of: DescribeForm, path: string): Field | undefined =>
+		of.fields.find((field) => field.path === path);
+	const same = (a: Place, b: Place): boolean => a.table === b.table && a.column === b.column;
+	return Object.fromEntries(
+		Object.entries(faults).filter(([path, { columns, made_again }]) => {
+			if (made_again) return false;
+			const was = at(before, path);
+			// What no role of the form stands for is the description's own, which a save keeps.
+			if (was === undefined) return true;
+			const now = at(form, path);
+			if (now === undefined) return false;
+			const named = was.places.filter((p) => p.column !== null && columns.includes(p.column));
+			return named.length > 0
+				? named.some((place) => now.places.some((p) => same(p, place)))
+				: JSON.stringify(valueOf(now)) === JSON.stringify(valueOf(was));
+		}),
+	);
+}
+
+const valueOf = (field: Field): unknown => (field.kind === 'fact' ? field.text : field.value);
 
 /** A description's roles as `answers` name them, to be read: what the tables offer now changes nothing of it. */
 export const describedForm = (suggestion: Suggestion, answers: Answers): DescribeForm => ({
@@ -869,22 +905,22 @@ export function optionAnswer(field: Field, option: string): AnswerValue {
 	return option;
 }
 
-/** What the columns ticked in `field` answer: details keep the labels they are shown with, else their own name. */
+/** What the columns ticked in `field` answer: details keep the labels they are shown with, else their names in words. */
 export function columnsAnswer(field: Field, columns: string[]): AnswerValue {
 	if (field.kind !== 'many' || field.labels === null) return columns;
 	const labels = field.labels;
-	return columns.map((c) => ({ field: c, label: labels[c] ?? c }));
+	return columns.map((c) => ({ field: c, label: labels[c] ?? humanize(c) }));
 }
 
-/** What `field`'s details answer with `column` shown under `label`: the person's words, or the column's own name where
- *  they leave it blank. */
+/** What `field`'s details answer with `column` shown under `label`: the person's words, or the column's own name in words
+ *  where they leave it blank. */
 export function labelAnswer(
 	field: Field & { kind: 'many' },
 	column: string,
 	label: string,
 ): AnswerValue {
-	const labels = { ...field.labels, [column]: label.trim() === '' ? column : label };
-	return field.value.map((c) => ({ field: c, label: labels[c] ?? c }));
+	const labels = { ...field.labels, [column]: label.trim() === '' ? humanize(column) : label };
+	return field.value.map((c) => ({ field: c, label: labels[c] ?? humanize(c) }));
 }
 
 /**

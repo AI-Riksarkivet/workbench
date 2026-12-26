@@ -81,6 +81,17 @@ def resolve(state: AppState, dataset_id: str | None, caller: LakehouseCaller) ->
     return Corpus(id=handle.id, declared=descriptor.declared, handle=handle)
 
 
+@once_more
+def _labelled(state: AppState, dataset_id: str, caller: LakehouseCaller) -> tuple[Corpus, str | None]:
+    """:func:`resolve` for a send, and why its items cannot be labelled where they are texts (nothing declares media for
+    them) whose text its tables do not hold. Their table is opened to be judged, as it is now."""
+    corpus = resolve(state, dataset_id, caller)
+    if corpus.declared.document is None and corpus.declared.search is not None:
+        corpus.handle.dataset(corpus.declared.search.row_table)
+        return corpus, corpus.handle.descriptor.left_out.get("search.body")
+    return corpus, None
+
+
 def _table_uuid(client: lance_namespace.LanceNamespace, source: RaskSource | NamespaceSource | TablesSource, identifier: list[str]) -> str | None:
     """The table the catalog holds at ``identifier``, by the identity its source gives it (`table_identity`: a
     lakehouse's ``rask.uuid``, none elsewhere), or :class:`lance_namespace.TableNotFoundError` when it holds no table there.
@@ -120,8 +131,8 @@ class InputTable(BaseModel):
 
 
 class Inputs(BaseModel):
-    """What the caller's sources show of the names a send carries: each one's input table, and why each plain dataset's
-    items cannot be sent."""
+    """What the caller's sources show of the names a send carries: each one's input table, and why the items of
+    each dataset in ``plain`` cannot be sent."""
 
     found: dict[str, InputTable | None]
     plain: dict[str, str]
@@ -136,9 +147,9 @@ def input_tables(state: AppState, names: list[str], caller: LakehouseCaller) -> 
     whose version a sender captures (the zone's `rowTableVersion`). Every item thus records its table and version, from
     any source marked annotatable; a publish names a lakehouse's as its lineage inputs, which a target under the run rule
     requires, and writes every item's into its rows (`annotator.projects.publish`). None for a dataset that declares no
-    search. A dataset with no descriptor is answered in ``plain`` with why. A name missing from both is one the caller
-    cannot open on the canvas: absent, refused, or of a source not marked annotatable. None when a catalog could not be
-    asked.
+    search. A dataset with no descriptor, or whose items are texts its tables do not hold, is answered in ``plain``
+    with why. A name missing from both is one the caller cannot open on the canvas: absent, refused, or of a source not
+    marked annotatable. None when a catalog could not be asked.
     """
     sources = state.settings.sources
     found: dict[str, InputTable | None] = {}
@@ -154,8 +165,11 @@ def input_tables(state: AppState, names: list[str], caller: LakehouseCaller) -> 
                 except lance_namespace.TableNotFoundError:
                     table = None
             if table is None:
-                corpus = resolve(state, name, caller)
+                corpus, lost = _labelled(state, name, caller)
                 search = corpus.declared.search
+                if lost is not None:
+                    plain[name] = f"the items of {name} have no text to label: {lost}"
+                    continue
                 if search:
                     row_table = corpus.handle.table_id(search.row_table)
                     table = InputTable(name=corpus.handle.qualified_table(search.row_table), uuid=_table_uuid(client, located.source, row_table))

@@ -23,8 +23,11 @@ from lance_namespace import (
     DescribeTableRequest,
     DescribeTableResponse,
     LanceNamespace,
+    ListTablesRequest,
+    ListTablesResponse,
     NamespaceAlreadyExistsError,
     PermissionDeniedError,
+    TableNotFoundError,
 )
 
 from workbench.lancekit.confined import as_request
@@ -103,17 +106,26 @@ class RefusingCatalog(lance.namespace.DirectoryNamespace):
     """A catalog that lists every table and refuses the data of the ones named in ``refused``, as a lakehouse answers a
     caller who may describe a table but not read its rows (rask's `describer` level), measured on rask `c5dca08ee`
     2026-11-26: a describe that leaves the vend unset (pylance's open) is answered with no credential, so the open fails
-    in the store; one that asks for the vend is refused, 403 code 15. Each describe asked is counted by table."""
+    in the store; one that asks for the vend is refused, 403 code 15. The tables in ``hidden`` it leaves out of its listing
+    and answers as not there, as a lakehouse does of those a caller may not describe. Each describe asked is counted by
+    table."""
 
     def __init__(self, root: Path) -> None:
         super().__init__(root=str(root))
         self.refused: set[str] = set()
+        self.hidden: set[str] = set()
         self.described: list[str] = []
+
+    def list_tables(self, request: ListTablesRequest) -> ListTablesResponse:
+        listed = super().list_tables(request)
+        return listed.model_copy(update={"tables": [name for name in listed.tables if name not in self.hidden]})
 
     def describe_table(self, request: DescribeTableRequest) -> DescribeTableResponse:
         request = as_request(DescribeTableRequest, request)
         table = (request.id or [""])[-1]
         self.described.append(table)
+        if table in self.hidden:
+            raise TableNotFoundError("Table not found")
         if table in self.refused and request.vend_credentials:
             raise PermissionDeniedError(f"can_read_data required on table:{table} to vend credentials")
         if table in self.refused:

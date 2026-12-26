@@ -24,7 +24,8 @@
 	};
 
 	// Offered search kinds come from the dataset's declared modes — a mode the
-	// dataset lacks (e.g. no Scene captions, no vectors) never shows. The named
+	// dataset lacks (e.g. no Scene captions, no vectors) never shows, and one whose part of
+	// the description its tables do not hold is listed disabled with why. The named
 	// roles keep their friendly labels; ANY OTHER declared text-embedding space
 	// (a new embedding column) appears as its own option keyed by its space name,
 	// so a fresh embedding is searchable with no code change here. Image-encoder
@@ -41,8 +42,13 @@
 		const view = activeView();
 		const blocked = !serviceHealth.canEmbed;
 		const opts: SelectOption[] = [];
+		const lost = (value: string, label: string, why: string | null): void => {
+			if (why !== null) opts.push({ value, label: `${label} (${why})`, disabled: true });
+		};
 		if (view.hasMode('fts')) opts.push({ value: 'keyword', label: 'Keyword' });
+		else lost('keyword', 'Keyword', view.faultOf('search.fts'));
 		if (view.hasMode('semantic')) opts.push({ value: 'meaning', label: 'Vector' });
+		else lost('meaning', 'Vector', view.faultOf('vectors.'));
 		if (view.hasMode('hybrid')) opts.push({ value: 'both', label: 'Hybrid' });
 		if (view.hasMode('scene')) opts.push({ value: 'scene', label: 'Scene' });
 		const named = new Set(['semantic', 'visual', 'scene']);
@@ -53,7 +59,9 @@
 		}
 		// Every non-keyword, non-scene mode needs a query encoder; a declared embedding space does too.
 		return opts.map((o) =>
-			blocked && (encoderModes.has(o.value) || !['keyword', 'scene'].includes(o.value))
+			blocked &&
+			!o.disabled &&
+			(encoderModes.has(o.value) || !['keyword', 'scene'].includes(o.value))
 				? { ...o, label: `${o.label} — encoder offline`, disabled: true }
 				: o,
 		);

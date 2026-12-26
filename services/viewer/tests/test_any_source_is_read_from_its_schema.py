@@ -224,10 +224,9 @@ def test_a_dataset_that_cannot_be_opened_is_said_so_by_the_lists_own_read_and_re
     ("described", "said"),
     [
         pytest.param(
-            {"time": {"start": "text", "end": "x"}, "atlas": [{"name": "map", "table": "letters", "x": "x", "y": "letter"}]},
-            "its descriptor does not fit its tables: time: letters.text, the start, is string, not a whole number, a float or a double; "
-            "atlas space 'map': letters.letter, the y, is string, not a number",
-            id="columns-of-another-type",
+            {"identity": {"key_fields": ["x"], "doc_key": "letter"}},
+            "the item key, the column x, holds numbers with decimals, not text or whole numbers",
+            id="a-key-no-item-is-found-by",
         ),
         pytest.param(
             {"identity": {"key_fields": []}}, "the descriptor stamped on 'letters' is not one the workbench reads: 1 validation error for Declared", id="no-key"

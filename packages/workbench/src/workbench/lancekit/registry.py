@@ -35,7 +35,7 @@ import threading
 import time
 import weakref
 from collections import OrderedDict
-from collections.abc import Callable, Container, Generator, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
@@ -61,8 +61,19 @@ from workbench.lancekit import read_summary
 from workbench.lancekit.absence import reads_as_absent
 from workbench.lancekit.catalog import CALL_TIMEOUT_S, OpeningNamespace, answer_of, begun, bounded, translate_catalog_errors
 from workbench.lancekit.confined import OutsideDeclaredBase, OutsideDeclaredLocations
-from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY, DatasetDescriptor, Declared, DeclaredBy, stamp_digest, validate_descriptor
-from workbench.lancekit.graph_contract import answers_in, read_in
+from workbench.lancekit.declaring import answers_in
+from workbench.lancekit.descriptor import (
+    DESCRIPTOR_METADATA_KEY,
+    MADE_AGAIN,
+    DatasetDescriptor,
+    Declared,
+    DeclaredBy,
+    Fitted,
+    fit_descriptor,
+    stamp_digest,
+    unread,
+)
+from workbench.lancekit.graph_contract import read_in
 from workbench.lancekit.introspect import TableAt, TableInfo, dataset_info
 from workbench.lancekit.one_read import at_once, once, one_read, told
 from workbench.lancekit.read_at import MOST_TABLES, ReadAt, VersionGoneError, checked_out, checkout, require_version, version_failure
@@ -278,7 +289,7 @@ def _open_version(client: LanceNamespace, table_id: list[str], at: TableAt, sess
             # Why, from the versions the table holds now (`read_at.version_failure`), asked of an open of it at its latest:
             # a table gone as a whole fails that open, which the catalog says by name.
             latest = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id, session=session))
-            if (why := version_failure(latest, table, at.version)) is not None:
+            if (why := version_failure(latest, table, at.version, exc)) is not None:
                 raise why from exc
             raise
     require_version(ds, table, at)
@@ -430,6 +441,18 @@ class DatasetHandle(BaseModel):
         if descriptor.declared is None:
             raise undescribed(descriptor)
         return descriptor.declared
+
+    def capability(self, name: str) -> str | None:
+        """What the dataset's description names for the capability ``name`` (``<table>.<column>`` or ``<table>``), or ``None``
+        where it names nothing.
+
+        Raises:
+            NotFoundError: It names what its tables do not hold, with why, or the dataset declares no roles.
+            DescribedAnewError: As :meth:`described` raises it.
+        """
+        if (target := self.declared.capabilities.get(name)) is None and (why := self.descriptor.why_without(name)) is not None:
+            raise NotFoundError(why)
+        return target
 
     def described(self) -> DatasetDescriptor:
         """What the dataset says of itself, for a read that goes by its roles and names no version of its tables.
@@ -1406,23 +1429,13 @@ def check_tables(handle: DatasetHandle, tables: Mapping[str, str | None]) -> Tab
     return TablesCheck.SAME
 
 
-def shown_to(
-    declared: Declared,
-    source: RaskSource | NamespaceSource | TablesSource,
-    *,
-    opened: Container[str],
-    unreadable: Container[str],
-    stamp: Declared | None,
-) -> Declared:
-    """What a person's record declares, as a caller whose read of the dataset opened ``opened`` may be shown it: without its
-    graph where that is read from a table they did not open and may not know of. A table their own listing names
-    (``unreadable``) or the pipeline's ``stamp`` does, which is on a table they read, they know of; so they do any where
-    the source lists to every caller alike (:func:`workbench.sources.lists_alike`)."""
-    if declared.graph is None or lists_alike(source):
-        return declared
-    stamped = stamp.tables_named() if stamp is not None else ()
-    unknown = [name for name in declared.graph.absent(opened) if name not in unreadable and name not in stamped]
-    return declared.model_copy(update={"graph": None}) if unknown else declared
+def unknown_to(named: AbstractSet[str], source: RaskSource | NamespaceSource | TablesSource, known: AbstractSet[str]) -> AbstractSet[str]:
+    """The tables of ``named``, those the deployment's file or a person's record names, that a caller who knows of ``known`` is
+    not told of: either is kept for everyone, and a table's name is not everyone's to read. A caller knows of a table their
+    own read of the dataset opened or was refused, and of one the pipeline's stamp names, which is on a table they read
+    (`DatasetDescriptor.known_tables`); and of any where the source lists to every caller alike
+    (:func:`workbench.sources.lists_alike`)."""
+    return frozenset() if lists_alike(source) else named - known
 
 
 def _made_again(
@@ -1433,11 +1446,12 @@ def _made_again(
     tables: dict[str, TableInfo],
     lasting: AbstractSet[str],
     opened: Mapping[str, _OpenedTable],
-) -> frozenset[str] | None:
-    """The tables a person's record names that were made again since it was set, of those this caller opened or that their
-    own state (``lasting``) keeps from anyone; ``None`` where the record is not this caller's to be told of: a table it
-    needs is another they did not open (refused them, hidden from their listing, or gone, which their own listing cannot
-    tell apart), or one the catalog does not show them.
+) -> dict[str, str] | None:
+    """The tables a person's record names that are not the ones it was set on, of those this caller opened or that their own
+    state (``lasting``) keeps from anyone, each with why, as :func:`fit_descriptor` takes the tables no role is read from.
+    ``None`` where the record is not this caller's to be told of:
+    the items' table or the documents' is another they did not open (refused them, hidden from their listing, or gone,
+    which their own listing cannot tell apart), or one the catalog does not show them.
 
     Raises:
         ServiceUnavailableError: The catalog did not answer whether a table it names is still the one it was.
@@ -1447,7 +1461,7 @@ def _made_again(
     theirs = tables.keys() | lasting
     if not required <= theirs:
         return None
-    again: set[str] = set()
+    again: dict[str, str] = {}
     for name in sorted(declared.tables_named() & theirs):
         recorded = record.tables.get(name)
         try:
@@ -1455,46 +1469,15 @@ def _made_again(
         except ServiceUnavailableError:
             raise
         except DomainError:
-            return None
+            if name in required:
+                return None
+            # Not opened, so already left out with why it cannot be read.
+            continue
         if recorded is not None and identity != recorded:
-            again.add(name)
+            again[name] = MADE_AGAIN
             if name in required:
                 break
-    return frozenset(again)
-
-
-def _person_descriptor(
-    record: PersonDescriptor,
-    source: RaskSource | NamespaceSource | TablesSource,
-    tables: dict[str, TableInfo],
-    unreadable: Container[str],
-    lasting: Mapping[str, str],
-    *,
-    made_again: AbstractSet[str],
-    stamp: Declared | None,
-) -> tuple[Declared | None, str | None]:
-    """The roles a person's record declares, where it applies to ``tables``, with why it does not, or applies without its
-    graph, where that says nothing its caller could not see. A table only its graph is read from costs the graph alone:
-    one they did not open leaves it not built (:func:`shown_to`), one made again since leaves it out."""
-    declared = read_in(record.declared, tables)
-    required = declared.tables_required()
-    if again := sorted(required & made_again):
-        return None, f"the descriptor a person set names {again[0]!r}, which was made again since it was set, so it no longer applies"
-    if why := _kept_from(required, lasting):
-        return None, f"the descriptor a person set {why}"
-    left_out: str | None = None
-    if again := sorted(declared.tables_named() & made_again):
-        left_out = f"its graph names {again[0]!r}, which was made again since it was set, so it is left out"
-        declared = declared.model_copy(update={"graph": None})
-    if problems := validate_descriptor(declared, tables):
-        return None, "the descriptor a person set does not fit its tables: " + "; ".join(problems)
-    return shown_to(declared, source, opened=tables, unreadable=unreadable, stamp=stamp), left_out
-
-
-def _kept_from(required: AbstractSet[str], lasting: Mapping[str, str]) -> str | None:
-    """What a description that needs the tables ``required`` says of those of them ``lasting`` says cannot be read, each
-    with why; ``None`` where every one can."""
-    return " and ".join(f"names {name!r}, which cannot be read: {lasting[name]}" for name in sorted(required & lasting.keys())) or None
+    return again
 
 
 def _records_unreachable(dataset_id: str, failure: BaseException | None = None) -> ServiceUnavailableError:
@@ -1513,26 +1496,6 @@ def applying(*, given: Declared | None, person: Declared | None, stamp: Declared
         if declared is not None:
             return declared, by
     return None, None
-
-
-def _judged(
-    declared: Declared | None, tables: dict[str, TableInfo], refused: AbstractSet[str], lasting: Mapping[str, str], *, transient: bool
-) -> tuple[Declared | None, str | None, bool]:
-    """``declared`` (the file's or the stamp's) where the tables this caller opened hold what it names, else why it cannot
-    be used, and whether that is the caller's own answer (a table they are refused) rather than a fault in the data."""
-    if declared is None:
-        return None, None, False
-    if transient:
-        return None, "a table could not be read right now, so its descriptor is not used until it can be", False
-    # One only the graph is read from leaves the graph not built, as one the dataset does not hold does.
-    required = declared.tables_required()
-    if needed := sorted(required & refused):
-        return None, f"its descriptor names {', '.join(needed)}, which {LISTED_NOT_YOURS}", True
-    if why := _kept_from(required, lasting):
-        return None, f"its descriptor {why}", False
-    if problems := validate_descriptor(declared, tables):
-        return None, "its descriptor does not fit its tables: " + "; ".join(problems), False
-    return declared, None, False
 
 
 class _OpenedTable(BaseModel):
@@ -1561,6 +1524,10 @@ def _opened_tables(
     return at_once((name, functools.partial(opened, name)) for name in names)
 
 
+#: Why the file or the stamp of a dataset one table of which did not answer is not judged: the stamp may be on that table.
+_NOT_READ_NOW: Final = {"": "a table could not be read right now, so it is not used until it can be"}
+
+
 class _Descriptions(BaseModel):
     """What may describe a dataset as one caller reads it, whichever applies: the deployment's file, the record a person
     set and the stamps its tables carry, with the tables the caller could not read. :meth:`judged` decides between them
@@ -1573,10 +1540,10 @@ class _Descriptions(BaseModel):
     source: RaskSource | NamespaceSource | TablesSource
     #: The deployment's file, the last word where there is one.
     given: Declared | None
-    #: The record a person set, where it is this caller's to be told of, the tables of it made again since
-    #: (:func:`_made_again`), and the revision the dataset is held at whether it is or not.
+    #: The record a person set, where it is this caller's to be told of, the tables of it that are not the ones it was set
+    #: on (:func:`_made_again`), and the revision the dataset is held at whether it is or not.
     record: PersonDescriptor | None
-    made_again: frozenset[str]
+    made_again: dict[str, str]
     record_revision: int | None
     #: Each table that carries a stamp, at the version its facts are held at.
     stamps: dict[str, bytes]
@@ -1587,33 +1554,38 @@ class _Descriptions(BaseModel):
     transient: bool
     listing_truncated: bool
 
-    def judged(self, tables: dict[str, TableInfo], stamps: Mapping[str, bytes]) -> tuple[DatasetDescriptor, bool]:
+    def judged(self, tables: dict[str, TableInfo], stamps: Mapping[str, bytes], *, then: bool = False) -> tuple[DatasetDescriptor, bool]:
         """The dataset as it is described at ``tables``, whose stamps are ``stamps``, and whether a description that
-        cannot be used is so by the caller's own answer (a table they are refused) rather than a fault in the data."""
+        cannot be used is so by the caller's own answer (a table they are refused) rather than a fault in the data.
+        ``then`` says what does not fit of tables that newer versions have followed."""
         stamped, digest, problem = _stamped(stamps)
         unreadable = {name: reason for name, reason in self.unreadable.items() if name not in tables}
-        refused = {name for name, reason in unreadable.items() if reason == LISTED_NOT_YOURS}
-        lasting = {name: reason for name, reason in unreadable.items() if name in self.lasting}
+        kept_out = unread(unreadable)
         # The deployment's file is the last word where there is one; else the stamp is judged here and a person's record next.
         written = self.given if self.given is not None else stamped
+        known = frozenset({*tables, *unreadable, *(read_in(stamped, tables).tables_named() if stamped is not None else ())})
+        fitted = Fitted(declared=None)
         if written is not None:
             written = read_in(written, tables)
-        usable, why, callers_answer = _judged(written, tables, refused, lasting, transient=self.transient)
-        problem = why if written is not None else problem
-        if written is None and problem is None and lasting:
+            untold = dict.fromkeys(unknown_to(written.tables_named(), self.source, known))
+            fitted = fit_descriptor(written, tables, {**kept_out, **untold}, then=then) if not self.transient else Fitted(declared=None, unusable=_NOT_READ_NOW)
+            problem = "; ".join(fitted.unusable.values())
+        elif problem is None and (lasting := {name: reason for name, reason in unreadable.items() if name in self.lasting}):
             # The descriptor may be stamped on a table that is not read: why it was not is the dataset's answer.
             problem = "; ".join(f"it may be stamped on {name!r}, which cannot be read: {reason}" for name, reason in lasting.items())
-        stamp = usable if self.given is None else None
-        person: Declared | None = None
-        person_problem: str | None = None
+        stamp = fitted.declared if self.given is None else None
+        theirs, declares, answers = Fitted(declared=None), None, None
         if self.record is not None:
-            person, person_problem = _person_descriptor(self.record, self.source, tables, unreadable, lasting, made_again=self.made_again, stamp=stamp)
-        declared, declared_by = applying(given=self.given and usable, person=person, stamp=stamp)
-        if declared is not None or person_problem is not None:
-            problem = None if declared is not None else person_problem
-            callers_answer = False
-        applied = self.record if person is not None and declared_by is DeclaredBy.PERSON else None
+            declares = read_in(self.record.declared, tables)
+            unknown = unknown_to(declares.tables_named(), self.source, known)
+            theirs = fit_descriptor(declares, tables, {**kept_out, **self.made_again, **dict.fromkeys(unknown)}, then=then)
+            answers = answers_in(self.record.answers, declares, unknown)
+        person_problem = "; ".join(theirs.unusable.values()) or None
+        declared, declared_by = applying(given=self.given and fitted.declared, person=theirs.declared, stamp=stamp)
+        applied = self.record if declared_by is DeclaredBy.PERSON else None
         named = declared.tables_named() & tables.keys() if applied and declared else set()
+        refused = {name for name, reason in unreadable.items() if reason == LISTED_NOT_YOURS}
+        callers_answer = declared is None and person_problem is None and written is not None and not written.tables_required().isdisjoint(refused)
         described = DatasetDescriptor(
             id=self.dataset_id,
             source=self.source.name,
@@ -1621,15 +1593,20 @@ class _Descriptions(BaseModel):
             tables=tables,
             declared=declared,
             declared_by=declared_by,
-            problem=problem,
+            problem=None if declared is not None else person_problem or problem or None,
+            left_out=(theirs if applied else fitted).left_out,
+            faults=(theirs if applied else fitted).faults,
+            whole=declares if applied else written,
             unreadable=unreadable,
+            known_tables=known,
             read_only=annotatable(self.source),
             transient=self.transient,
             record_revision=self.record_revision,
             listing_truncated=self.listing_truncated,
             stamp=stamp,
+            whole_stamp=written if stamp is not None else None,
             stamp_digest=digest if stamp is not None else None,
-            person_answers=answers_in(applied.answers, declared) if applied and declared else None,
+            person_answers=answers if applied else None,
             # What is checked again while it is held: the tables this caller opened, of the roles they are shown.
             person_tables={name: held for name, held in applied.tables.items() if name in named} if applied else {},
             person_set_by=applied.set_by if applied else None,
@@ -1646,25 +1623,26 @@ def _described_at(held: DatasetDescriptor, descriptions: _Descriptions, others: 
     it can be read at where it is held without it.
 
     Where each is of the columns and stamp ``held`` was judged on, what ``held`` says stands, with their facts. Else it is
-    judged at them: the file's or the person's description where it fits them, else the one stamped on them, so a page
+    judged at them: the file's or the person's description as far as it fits them, else the one stamped on them, so a page
     goes on reading by the description its versions carry whatever was stamped since, and one that read the dataset again
-    elsewhere is answered by the newer one here. Where none fits, versions older than those held are described as the
-    dataset is now, where something describes it, for a view that needs what they lack to say so; any other are described
-    by nothing, with why."""
+    elsewhere is answered by the newer one here. Versions older than those held that nothing describes, since the stamp
+    came later, are described by the stamp the dataset has now, as far as it fits them."""
     tables = {**held.tables, **{name: read.info for name, read in others.items()}}
-    stands = held.model_copy(update={"tables": tables, "unreadable": {name: why for name, why in held.unreadable.items() if name not in others}})
-    newer, reshaped = False, False
+    newer, older, reshaped = False, False, False
     for name, read in others.items():
         info = held.tables.get(name)
         if info is None or not read.shaped_as(info, descriptions.stamps.get(name)):
             reshaped = True
             newer |= info is not None and read.info.committed_at > info.committed_at
+            older |= info is not None and read.info.committed_at < info.committed_at
     if not reshaped:
-        return stands
+        return held.model_copy(update={"tables": tables, "unreadable": {name: why for name, why in held.unreadable.items() if name not in others}})
     stamps = {name: stamp for name, stamp in descriptions.stamps.items() if name not in others}
     stamps |= {name: read.stamp for name, read in others.items() if read.stamp is not None}
-    there, _callers_answer = descriptions.judged(tables, stamps)
-    return stands if there.declared is None and held.declared is not None and not newer else there
+    there, _callers_answer = descriptions.judged(tables, stamps, then=older and not newer)
+    if there.declared is None and not stamps and not newer:
+        there, _callers_answer = descriptions.judged(tables, descriptions.stamps, then=True)
+    return there
 
 
 def _stamped(stamps: Mapping[str, bytes]) -> tuple[Declared | None, str | None, str | None]:
@@ -1695,12 +1673,13 @@ def load_dataset_descriptor(
     were opened.
 
     The declared roles come from ``<descriptor_dir>/<dataset_id>.json`` when that file exists (git's word), else from
-    the record a person set (``records``), which applies only once this caller opened every table it names and each still
-    has the identity it had when the record was set, else from the ``lance_media.descriptor`` schema-metadata stamp on the
-    first table (by name) that carries one (its writer's), the order :func:`applying` decides. A dataset with none, or
-    whose roles name a table or column it lacks, is served with no declared roles (a plain table, the reason kept in
-    ``problem``): nothing is guessed. A table only its graph is read from costs, where this caller did not open it, the
-    graph alone. A
+    the record a person set (``records``), which applies only where this caller opened the items' table and the documents'
+    it names and each is still the table it was set on, else from the ``lance_media.descriptor`` schema-metadata stamp on the
+    first table (by name) that carries one (its writer's), the order :func:`applying` decides. A role whose table or column
+    is gone, or whose table this caller did not open, is left out alone, with why (``left_out``), or with no word where the
+    table is one this caller is not told of (:func:`unknown_to`). A dataset with no
+    description, or whose items, their key or their documents it names cannot be read, is served with no declared roles (a
+    plain table, the reason kept in ``problem``): nothing is guessed. A
     table ListTables names that cannot be opened is kept out of ``tables`` and named in ``unreadable`` with why: absent,
     refused, or (any other failure) unreadable right now, which is not absence, so the dataset is then not cached
     (``transient``) and its declared roles are not judged against the tables it has.
@@ -1739,7 +1718,7 @@ def load_dataset_descriptor(
     given = Declared.model_validate_json(override.read_text()) if override.exists() else None
     record: PersonDescriptor | None = None
     record_revision: int | None = None
-    made_again: frozenset[str] | None = None
+    made_again: dict[str, str] | None = None
     if given is None and not transient and records is not None:
         try:
             record = records.read(dataset_id)
@@ -1765,7 +1744,7 @@ def load_dataset_descriptor(
         source=source,
         given=given,
         record=None if made_again is None else record,
-        made_again=made_again or frozenset(),
+        made_again=made_again or {},
         record_revision=record_revision,
         stamps=stamps,
         unreadable=unreadable,
@@ -1778,6 +1757,8 @@ def load_dataset_descriptor(
         logger.info("dataset %s is shown to the caller as a plain table: %s", dataset_id, descriptor.problem)
     elif descriptor.problem is not None:
         logger.warning("dataset %s is shown as a plain table: %s", dataset_id, descriptor.problem)
+    elif descriptor.left_out:
+        logger.info("dataset %s is shown without a part of its description: %s", dataset_id, "; ".join(descriptor.left_out.values()))
     return descriptor, descriptions, readable
 
 

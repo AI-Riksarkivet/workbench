@@ -14,13 +14,10 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
-import lance
-import lance.namespace
 import pyarrow as pa
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from lance_namespace import DescribeTableRequest, DescribeTableResponse, ListTablesRequest, ListTablesResponse, TableNotFoundError
 from pydantic import SecretStr
 
 from annotator.api import security
@@ -30,7 +27,7 @@ from annotator.api.v1.endpoints.descriptors import require_write
 from annotator.core.config import AnnotatorSettings, get_annotator_settings
 from annotator.state.store import AnnotatorStore
 from tests.films import write_films
-from tests.media_catalog import write_table
+from tests.media_catalog import RefusingCatalog, write_table
 from tests.postgres import StateDatabase
 from tests.rask_doors import lakehouse_router
 from workbench.exceptions import ForbiddenError, ServiceUnavailableError, register_handlers
@@ -39,7 +36,6 @@ from workbench.governed.oidc import IDToken
 from workbench.governed.principal import Principal
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit import registry
-from workbench.lancekit.confined import as_request
 from workbench.lancekit.descriptor import DeclaredBy, GraphBinding
 from workbench.media.state import AppState, dataset_handle
 from workbench.media.suggestions import descriptor_suggestion
@@ -76,7 +72,9 @@ async def test_a_table_the_person_may_not_write_refuses_the_save_naming_it_and_e
     with lakehouse_router(assert_all_called=True) as lakehouse:
         door = lakehouse.post(DOOR, params={"delimiter": "$"}).mock(side_effect=_lets_write(lambda _, table: table == "chunks"))
 
-        with pytest.raises(ForbiddenError, match="^you may read documents but not write it"):
+        with pytest.raises(
+            ForbiddenError, match="^only someone who may write every table the description names may change it, and you may not write documents"
+        ):
             await require_write(None, LAKEHOUSE, TABLES, PERSON, PERSON.subject)
 
         assert door.call_count == 1
@@ -102,29 +100,10 @@ async def test_a_lakehouse_that_does_not_answer_refuses_the_save_as_unavailable(
             await require_write(None, LAKEHOUSE, TABLES, PERSON, PERSON.subject)
 
 
-class _Hiding(lance.namespace.DirectoryNamespace):
-    """A directory catalog that leaves the tables in ``hidden`` out of one caller's listing, as rask lists a caller only
-    the tables they may describe, and answers them as not there (a hidden table and a dropped one look alike)."""
-
-    def __init__(self, root: Path) -> None:
-        super().__init__(root=str(root))
-        self.hidden: set[str] = set()
-
-    def list_tables(self, request: ListTablesRequest) -> ListTablesResponse:
-        listed = super().list_tables(request)
-        return listed.model_copy(update={"tables": [t for t in listed.tables if t not in self.hidden]})
-
-    def describe_table(self, request: DescribeTableRequest) -> DescribeTableResponse:
-        request = as_request(DescribeTableRequest, request)
-        if (request.id or [""])[-1] in self.hidden:
-            raise TableNotFoundError("Table not found")
-        return super().describe_table(request)
-
-
 class _Door:
     """The doors as one person after another calls them, each on their own view of the lakehouse."""
 
-    def __init__(self, client: TestClient, who: list[LakehouseCaller], views: dict[str, _Hiding]) -> None:
+    def __init__(self, client: TestClient, who: list[LakehouseCaller], views: dict[str, RefusingCatalog]) -> None:
         self.client, self._who, self.views = client, who, views
 
     @property
@@ -155,7 +134,7 @@ def lakehouse_door(state_database: StateDatabase, tmp_path: Path, monkeypatch: p
             "WORKBENCH_LAKEHOUSE_AUDIENCE": "lakehouse",
         }
     )
-    views = {subject: _Hiding(tmp_path) for subject in (PERSON.subject, "dex~rex")}
+    views = {subject: RefusingCatalog(tmp_path) for subject in (PERSON.subject, "dex~rex")}
     monkeypatch.setattr(registry, "connect_as", lambda source, caller: views[caller.subject])
     who = [PERSON]
 
@@ -205,7 +184,7 @@ def test_a_writer_of_the_tables_a_descriptor_names_saves_it_and_is_refused_one_n
     }
     assert (naming.status_code, naming.json()["detail"]) == (
         403,
-        "you may read chunk_frames but not write it, and only someone who may write every table a descriptor names may set it",
+        "only someone who may write every table the description names may change it, and you may not write chunk_frames",
     )
     assert (kept.status_code, kept.json()["answers"]) == (200, {**answers, "frames": None})
     # The lakehouse is asked on the person's own token.
@@ -213,12 +192,12 @@ def test_a_writer_of_the_tables_a_descriptor_names_saves_it_and_is_refused_one_n
 
 
 def test_a_record_naming_a_table_hidden_from_a_caller_is_none_of_theirs_and_its_setter_clears_it(lakehouse_door: _Door) -> None:
-    """The lakehouse lists rex everything but chunk_frames, and cannot say to the workbench whether it is hidden or gone:
-    olga's record naming it is no record to rex, his save and clear change nothing, and olga clears her own once
-    chunk_frames is hidden from her too."""
+    """The lakehouse lists rex everything but documents, and cannot say to the workbench whether it is hidden or gone:
+    olga's record, which cannot do without it, is no record to rex, his save and clear change nothing, and olga clears her
+    own once documents is hidden from her too."""
     dataset = "lake~acme$films"
     answers = {"search": "chunks", "search.key_fields": ["doc_id", "chunk_id"], "search.title": ["namn"], "scores": None}
-    lakehouse_door.views["dex~rex"].hidden = {"chunk_frames"}
+    lakehouse_door.views["dex~rex"].hidden = {"documents"}
     with lakehouse_router(assert_all_called=False) as lakehouse:
         lakehouse.post(DOOR, params={"delimiter": "$"}).mock(side_effect=_lets_write(lambda *_: True))
         rex_before = (lakehouse_door.as_("dex~rex").get(f"/descriptors/{dataset}"), lakehouse_door.as_("dex~rex").delete(f"/descriptors/{dataset}"))
@@ -226,7 +205,7 @@ def test_a_record_naming_a_table_hidden_from_a_caller_is_none_of_theirs_and_its_
         rex_after = (lakehouse_door.as_("dex~rex").get(f"/descriptors/{dataset}"), lakehouse_door.as_("dex~rex").delete(f"/descriptors/{dataset}"))
         rex_put = lakehouse_door.as_("dex~rex").put(f"/descriptors/{dataset}", json={"answers": {**answers, "frames": None}})
         still = lakehouse_door.as_(PERSON.subject).get(f"/descriptors/{dataset}").json()["record"]["revision"]
-        lakehouse_door.views[PERSON.subject].hidden = {"chunk_frames"}
+        lakehouse_door.views[PERSON.subject].hidden = {"documents"}
         cleared = lakehouse_door.as_(PERSON.subject).delete(f"/descriptors/{dataset}")
 
     assert set_.status_code == 200, set_.text
@@ -259,7 +238,7 @@ def test_a_record_whose_graph_alone_names_a_table_hidden_from_a_reader_is_theirs
         hers, clears = olga.get(f"/descriptors/{dataset}").json(), olga.delete(f"/descriptors/{dataset}")
 
     assert set_.status_code == 200, set_.text
-    may_not = "only someone who may read and write every table it names may change it"
+    may_not = "only someone who may read and write every table the description names may change it"
     told = standing.json()
     assert told["record"] is not None, "her record is none of his"
     assert (told["record"]["answers"], told["may_set"], told["refusal"], told["may_clear"]) == (answers, False, may_not, False)
@@ -274,11 +253,11 @@ def test_a_record_whose_graph_alone_names_a_table_hidden_from_a_reader_is_theirs
 
 
 def test_a_reader_who_may_write_nothing_is_answered_alike_whether_or_not_a_record_hidden_from_them_stands(lakehouse_door: _Door) -> None:
-    """rex reads documents and chunks, writes none, and is shown no chunk_frames: his save and his clear answer the
-    same before and after olga's record naming chunk_frames is set, a valid save 403 and an invalid one 422."""
+    """rex reads chunks and chunk_frames, writes none, and is shown no documents: his save and his clear answer the
+    same before and after olga's record naming documents is set, a valid save 403 and an invalid one 422."""
     dataset = "lake~acme$films"
     answers = {"search": "chunks", "search.key_fields": ["doc_id", "chunk_id"], "search.title": ["namn"], "scores": None}
-    lakehouse_door.views["dex~rex"].hidden = {"chunk_frames"}
+    lakehouse_door.views["dex~rex"].hidden = {"documents"}
 
     def rex() -> list[tuple[int, bytes]]:
         door = lakehouse_door.as_("dex~rex")

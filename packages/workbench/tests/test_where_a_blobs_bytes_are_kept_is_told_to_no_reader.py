@@ -161,11 +161,11 @@ ITEMS: dict[str, Callable[[TestClient, TestClient, dict[str, str]], Any]] = {
 
 
 @pytest.mark.parametrize("ask", ITEMS.values(), ids=ITEMS)
-def test_a_caption_that_was_a_list_of_files_tells_their_sizes_alone_at_the_version_that_held_them(
+def test_a_caption_that_was_a_list_of_files_is_left_out_at_the_version_that_held_them(
     viewer: TestClient, search: TestClient, when_it_listed_files: dict[str, str], ask: Callable[[TestClient, TestClient, dict[str, str]], Any]
 ) -> None:
     now, then = ask(viewer, search, {"dataset": CAPTIONED}), ask(viewer, search, when_it_listed_files)
 
     assert (now.status_code, then.status_code) == (200, 200), then.text
     assert KEPT_AS.encode() not in then.content
-    assert [read_table(answer).column("said")[0].as_py() for answer in (now, then)] == ["a caption", [WHOLE]]
+    assert [read_table(answer).to_pylist()[0].get("said") for answer in (now, then)] == ["a caption", None]

@@ -578,15 +578,17 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
   lance-namespace catalog, a bare table, a lakehouse read as the workbench), whose data it only reads, an administrator
   of an organisation the source's `readers.orgs` names may (owner, 2026-11-30): where two organisations read one source,
   an admin of either sets the description both read. On a lakehouse's directory stand-in, which runs only with sign-in
-  off, the one local person may. Whoever set a description may always clear it (`DELETE /descriptors/<dataset>`), while they may read the dataset at all, even once they may write none of its tables and others read the dataset by it (owner, 2026-11-30). A table only the
-  description's graph is read from costs, where it is gone, Lance cannot read it or a reader may not open it, the graph alone; who may change
-  the description is then still who may write every table it names. A
-  description naming any other table that no longer exists applies to nobody; where the workbench itself can establish that
-  the table is gone (a source it reads as itself or as nobody: its own listing, read to its end, lacks the table), whoever may write the
+  off, the one local person may. Whoever set a description may always clear it (`DELETE /descriptors/<dataset>`), while they may read the dataset at all, even once they may write none of its tables and others read the dataset by it (owner, 2026-11-30). A
+  description whose items' table, documents' table, item key, document key or media column is gone, renamed or of a type
+  no view reads applies to nobody, and the dataset says why. Anything else it names that is so (a table, a column) costs
+  its own role alone, and the dataset says which and why, but never names a table a reader's lakehouse gives them no
+  word of; who may change the description is then still who may write every table it names. Describing the dataset again keeps
+  what the person leaves untouched as it was named, a lost part too, which applies again by itself once the tables hold it. Where the workbench itself can establish that
+  a table is gone (a source it reads as itself or as nobody: its own listing, read to its end, lacks the table), whoever may write the
   tables it names that remain may clear it or describe the dataset again. On a lakehouse read as the person it cannot:
   the lakehouse answers a table the asker may not see exactly as one that is not there, to the workbench's own
-  identity as to anyone, so there only the description's setter can clear it. A description naming any other table Lance
-  cannot read (§ Without rask, or beside it) applies to nobody until that table is mended, and the dataset says which and why.
+  identity as to anyone, so there only the description's setter can clear it. Of a table Lance cannot read (§ Without
+  rask, or beside it) the same holds until that table is mended.
 - **A description nobody can clear** (its setter gone, a named table dropped from a lakehouse read as the person): put a
   descriptor file for the dataset in `WORKBENCH_DESCRIPTOR_DIR` (`<dataset id>.json`, in git with the deployment). The
   file overrides a person's description whatever its state, for every reader, and no person can set one beside it.
@@ -787,6 +789,14 @@ store is reached on the workload's own identity: with `storeIdentity.audience` n
 ServiceAccount's token for that audience at `/var/run/secrets/workbench/store/token`, which the source's `storage`
 names (S3 web identity, or Azure's `azure_federated_token_file`, `lance_docs/lance/guide/object_store.md`); the store
 trusts the cluster's issuer for that role. With none, the store is reached only as the platform otherwise grants the pod.
+A public store is read unsigned with `aws_skip_signature`, `google_skip_signature` or `azure_skip_signature` set to
+`"true"`; the workbench then asks nobody for an S3 credential, where Lance would first wait about a second at each open
+for a machine's metadata service that off AWS never answers (`source_keys.without_a_credential`; measured 2026-12-26 on
+pylance 15.0.0: 2.06 s an open of a dataset, and 0.05 s so). A storage base read unsigned by its own `base_<n>.` options
+is treated the same (1.0 s and 0.02 s). The list also holds who pays (`aws_request_payer`), the
+revision of a Hugging Face repository (`hf_revision`, else `main`), the endpoints and regions of the other stores Lance
+reads (`oss_*`, `tos_*`, `cos_*`) and how connections are kept (`read_timeout`, `pool_*`, `http1_only`). Lance ignores an
+option it does not know, so a misspelt one is refused here, by name, rather than never noticed.
 
 **External media, and media that moved.** A blob v2 cell may name its media outside its table (an External blob,
 `lance_docs/lance/format/table/blob.md`), usually by a path of the machine that wrote it. The workbench reads such a file

@@ -2,8 +2,8 @@
 	/**
 	 * What the status bar's tables open (`DatasetStatus.svelte`): each table with the version the page reads it at and any
 	 * newer one, a table's row opening its history beside the list (`TableHistory.svelte`). On a page read as of a version
-	 * it says what that means of every table: the moment, which of them no version fits, and what the description names
-	 * that they lacked then.
+	 * it says what that means of every table: the moment, and which of them no version fits. What of the description did
+	 * not fit them then is the description's own to say (`#lib/describe/DescriptionStatus.svelte`).
 	 */
 	import { ChevronRight } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
@@ -95,17 +95,6 @@
 				</li>
 			{/each}
 		</ul>
-		{#if facts.lacks.length > 0}
-			<div>
-				<p>
-					The dataset is described as it is now. Then, it lacked what the description names, and the
-					panels that need it say so:
-				</p>
-				<ul class="text-foreground mt-1 list-disc pl-4">
-					{#each facts.lacks as lack (lack)}<li>{lack}</li>{/each}
-				</ul>
-			</div>
-		{/if}
 		{#if !asOf}
 			<div class="flex items-center gap-2">
 				<!-- Unavailable while a check is in flight, never `disabled`, which would drop the focus out of the popover. -->

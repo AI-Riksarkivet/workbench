@@ -3,13 +3,15 @@
 Driven through the real viewer (and, where a page asks it, the real search service) over HTTP, on real pylance tables
 behind the stand-in lakehouse, whose catalog counts its calls:
 
-- a Refresh (`?latest=true`) answers the description that fits the tables now, whatever changed since the dataset was
-  opened: a column renamed, with a new stamp or with none, one dropped and made again as another type, a table stamped
-  while it was open, a column added;
+- a Refresh (`?latest=true`) answers the description as far as the tables hold it now, whatever changed since the dataset
+  was opened: a column renamed, with a new stamp or with none, one dropped and made again as another type, a table stamped
+  while it was open, a column added; what they do not hold is left out alone and said, and only the loss of what an item
+  is told by costs the whole;
 - a read at the versions a page names is described as those versions are, in the viewer and in search, and finds a table
   made or written since the dataset was opened there, or says that one dropped is gone;
 - a read that names no version (an outside client's, a project's canvas) goes by what the tables it opens say now, or
-  says what the description names that they lack; a stamp none of them could come across is seen within a minute.
+  says what the description names that they lack; a stamp none of them could come across is seen within a minute;
+- what a table's columns cannot tell, its row does: a topic tree is text, and text that is none is said as it is read.
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ from lance_namespace import DeclareTableRequest, DescribeTableRequest, DropTable
 from pydantic import BaseModel, ConfigDict
 
 from tests.arrow_answer import read_table
-from tests.media_catalog import lakehouse_rest, namespace_client, write_table
+from tests.media_catalog import lakehouse_dir, lakehouse_rest, namespace_client, write_table
 from tests.media_services import Clock, read_as
 from tests.stand_in_lakehouse import StandInLakehouse, stand_in_lakehouse
 from workbench.governed.token_exchange import LakehouseCaller
@@ -80,8 +82,12 @@ def _rename_and_stamp(root: Path) -> None:
     _stamp(root, searched="words")
 
 
-def _rename_the_key_and_stamp(root: Path) -> None:
+def _rename_the_key(root: Path) -> None:
     _rename(root, "id", "ref")
+
+
+def _rename_the_key_and_stamp(root: Path) -> None:
+    _rename_the_key(root)
     _stamp(root, key="ref")
 
 
@@ -151,9 +157,9 @@ def _found(answer: Any, key: str = "id") -> list[str] | str:
     return read_table(answer).column(key).to_pylist() if answer.status_code == 200 else _refused(answer)
 
 
-def _searched(descriptor: Any) -> str:
-    """The column a description says is searched, as its door answers it, or what it was refused with."""
-    return descriptor.json()["declared"]["search"]["fts"]["column"] if descriptor.status_code == 200 else _refused(descriptor)
+def _searched(descriptor: Any) -> str | None:
+    """The column a description says is searched, if any, as its door answers it, or what it was refused with."""
+    return (descriptor.json()["declared"]["search"]["fts"] or {}).get("column") if descriptor.status_code == 200 else _refused(descriptor)
 
 
 def _unusable(problem: str) -> str:
@@ -161,31 +167,36 @@ def _unusable(problem: str) -> str:
     return f"404 dataset 'lake~wh$ns' declares no workbench descriptor it can use ({problem}): it is shown as a plain table"
 
 
-#: What a dataset says of a description naming a column its tables lack, and one of another type.
-NO_TEXT = "its descriptor does not fit its tables: fts binding: pages.text missing"
-TOO_WIDE = "its descriptor does not fit its tables: vector binding 'text': pages.vector dim 8 != declared 4"
+#: What a dataset says of a role that names a column its tables lack, and of one that names a column of another type.
+NO_TEXT = {"search.fts": "the searched text, the column text, is not in pages"}
+TOO_WIDE = {"vectors.pages.vector": "the vectors, the column vector, hold vectors of 8 numbers, not of 4"}
+#: What it says of a description none of which is used, since no item can be told by it.
+NO_KEY = "the item key, the column id, is not in pages"
 
 
 @pytest.mark.parametrize(
     ("held", "change", "described"),
     [
-        pytest.param("pages", _rename_and_stamp, ("stamp", None, "words"), id="a column renamed and the dataset stamped anew"),
-        pytest.param("pages", _rename, (None, NO_TEXT, _unusable(NO_TEXT)), id="a column renamed under its stamp"),
-        pytest.param("pages", _wider_vectors, (None, TOO_WIDE, _unusable(TOO_WIDE)), id="a column made again as another type"),
-        pytest.param(None, _stamp, ("stamp", None, "text"), id="a table stamped while it was open"),
-        pytest.param("pages", _add_a_column, ("stamp", None, "text"), id="a column added"),
+        pytest.param("pages", _rename_and_stamp, ("stamp", None, {}, "words"), id="a column renamed and the dataset stamped anew"),
+        pytest.param("pages", _rename, ("stamp", None, NO_TEXT, None), id="a column renamed under its stamp"),
+        pytest.param("pages", _wider_vectors, ("stamp", None, TOO_WIDE, "text"), id="a column made again as another type"),
+        pytest.param("pages", _rename_the_key, (None, NO_KEY, {}, _unusable(NO_KEY)), id="the key renamed under its stamp"),
+        pytest.param(None, _stamp, ("stamp", None, {}, "text"), id="a table stamped while it was open"),
+        pytest.param("pages", _add_a_column, ("stamp", None, {}, "text"), id="a column added"),
     ],
     indirect=["held"],
 )
 def test_a_refresh_answers_the_description_that_fits_the_tables_as_they_stand(
-    held: Held, change: Callable[[Path], None], described: tuple[str | None, str | None, str]
+    held: Held, change: Callable[[Path], None], described: tuple[str | None, str | None, dict[str, str], str | None]
 ) -> None:
     change(held.root)
 
     facts = held.viewer.get(DATASET, params={"latest": "true"}).json()
     descriptor = held.viewer.get(f"{DATASET}/descriptor", params={"latest": "true"})
+    schema = held.viewer.get(f"{DATASET}/schema").json()
 
-    assert (facts["declared_by"], facts["problem"], _searched(descriptor)) == described
+    assert (facts["declared_by"], facts["problem"], facts["left_out"], _searched(descriptor)) == described
+    assert (schema["description"]["left_out"], descriptor.json().get("left_out", {})) == (facts["left_out"], facts["left_out"])
     assert facts["tables"]["pages"]["version"] == _pages(held.root).version
     assert [column["name"] for column in facts["tables"]["pages"]["columns"]] == _pages(held.root).schema.names
 
@@ -248,18 +259,21 @@ def test_readers_who_find_a_dataset_changed_together_open_it_again_once(held: He
     assert len(held.catalog.bearers) - asked == 2 * A_CHECK + A_WHOLE_OPEN
 
 
-UNUSABLE = _unusable(NO_TEXT)
+UNUSABLE = _unusable(NO_KEY)
+#: What a search by words is refused with where the column it reads is gone, though everything else is read.
+NOT_SEARCHED = f"400 this dataset cannot be searched this way: {NO_TEXT['search.fts']}"
 
 
 @pytest.mark.parametrize(
     ("change", "searched", "row", "hits"),
     [
         pytest.param(_rename_and_stamp, "words", ["b"], ["a"], id="the searched column renamed and the dataset stamped anew"),
-        pytest.param(_rename, UNUSABLE, UNUSABLE, UNUSABLE, id="the searched column renamed under its stamp"),
+        pytest.param(_rename, None, ["b"], NOT_SEARCHED, id="the searched column renamed under its stamp"),
+        pytest.param(_rename_the_key, UNUSABLE, UNUSABLE, UNUSABLE, id="the key renamed under its stamp"),
     ],
 )
 def test_a_read_at_versions_is_described_as_they_are_in_every_service(
-    held: Held, change: Callable[[Path], None], searched: str, row: list[str] | str, hits: list[str] | str
+    held: Held, change: Callable[[Path], None], searched: str | None, row: list[str] | str, hits: list[str] | str
 ) -> None:
     opened = _at(held.viewer.get(DATASET))
     change(held.root)
@@ -304,7 +318,8 @@ def test_a_read_at_versions_answers_them_while_another_read_meets_newer_ones(hel
     [
         pytest.param(_rename_and_stamp, "id", ["b"], ["a"], id="the searched column renamed and the dataset stamped anew"),
         pytest.param(_rename_the_key_and_stamp, "ref", ["b"], ["a"], id="the key renamed and the dataset stamped anew"),
-        pytest.param(_rename, "id", UNUSABLE, UNUSABLE, id="the searched column renamed under its stamp"),
+        pytest.param(_rename, "id", ["b"], NOT_SEARCHED, id="the searched column renamed under its stamp"),
+        pytest.param(_rename_the_key, "ref", UNUSABLE, UNUSABLE, id="the key renamed under its stamp"),
     ],
 )
 def test_a_read_at_no_version_goes_by_what_its_tables_say_now(
@@ -366,11 +381,11 @@ def test_facts_read_as_held_are_judged_anew_within_a_minute_once_a_check_found_o
     _rename(held.root)
     held.viewer.get(f"{DATASET}/versions")
 
-    at_once = held.viewer.get(DATASET).json()["problem"]
+    at_once = held.viewer.get(DATASET).json()["left_out"]
     held.clock.now += registry.ABSENT_RECHECK_S
-    a_minute_on = held.viewer.get(DATASET).json()["problem"]
+    a_minute_on = held.viewer.get(DATASET).json()["left_out"]
 
-    assert (at_once, a_minute_on) == (None, NO_TEXT)
+    assert (at_once, a_minute_on) == ({}, NO_TEXT)
 
 
 def _made_since(root: Path) -> lance.LanceDataset:
@@ -514,6 +529,26 @@ def test_a_dataset_is_checked_by_what_its_tables_say_now(
     assert (report.json()["suggested"], sorted(finding["columns"] for finding in report.json()["findings"])) == checked
 
 
+@pytest.mark.parametrize(
+    ("tree", "why"),
+    [
+        pytest.param("a list of words", "the text in the column hierarchy of the table topics is not JSON", id="text that is no JSON"),
+        pytest.param("[1, 2]", "the JSON in the column hierarchy of the table topics is no tree of named parts", id="JSON of something else"),
+        pytest.param(None, "the table topics holds nothing in its column hierarchy", id="nothing"),
+    ],
+)
+def test_a_topic_tree_whose_row_holds_none_is_refused_with_why_and_the_items_are_read(held: Held, tree: str | None, why: str) -> None:
+    topics = {"layers": [1], "n_chunks": [1], "hierarchy": pa.array([tree], pa.utf8())}
+    write_table(held.root, ["wh", "trees", "topics"], pa.table(topics))
+    described = {"identity": {"key_fields": ["id"]}, "search": {"row_table": "leaves"}, "capabilities": {"topics": "topics.hierarchy"}}
+    write_table(held.root, ["wh", "trees", "leaves"], pa.table({"id": ["a"]}), descriptor=described)
+    of = {"dataset": "lake~wh$trees"}
+
+    answer, row = held.viewer.get("/api/topics", params=of), held.viewer.get("/api/row", params={**of, "key": "a"})
+
+    assert (_refused(answer), _found(row)) == (f"422 the topic tree cannot be drawn: {why}", ["a"])
+
+
 @pytest.mark.parametrize("held", [None], indirect=True)
 def test_what_a_plain_dataset_is_suggested_names_the_columns_its_tables_have_now(held: Held) -> None:
     _rename(held.root, "timing", "spoken")
@@ -521,3 +556,24 @@ def test_what_a_plain_dataset_is_suggested_names_the_columns_its_tables_have_now
     suggestion = held.viewer.get(f"{DATASET}/descriptor/suggestion")
 
     assert (suggestion.status_code, suggestion.json().get("search", {}).get("value", {}).get("alignments", {}).get("value")) == (200, "spoken")
+
+
+def test_films_whose_times_were_renamed_are_listed_as_films_still(tmp_path: Path) -> None:
+    root = tmp_path / "lake"
+    declared = {
+        "identity": {"key_fields": ["doc_id"], "doc_key": "doc_id"},
+        "document": {"table": "films", "media_blob": "film"},
+        "search": {"row_table": "shots"},
+        "time": {"start": "start", "end": "end"},
+    }
+    write_table(
+        root,
+        ["wh", "ns", "films"],
+        pa.table({"doc_id": ["a"], "film": lance.blob_array([b"webm"])}, schema=pa.schema([("doc_id", pa.string()), lance.blob_field("film")])),
+    )
+    write_table(root, ["wh", "ns", "shots"], pa.table({"doc_id": ["a"], "began": [0.0], "end": [1.0]}), descriptor=declared)
+    with read_as(LakehouseCaller(subject="dex~ada", token=lambda: "a"), lakehouse_dir(root), Clock()) as (viewer, _):
+        facts = viewer.get("/api/datasets/lake~wh$ns/summary").json()["facts"]
+
+    assert facts["stamped"], facts["problem"]
+    assert facts["shown"]["kind"] == "video"

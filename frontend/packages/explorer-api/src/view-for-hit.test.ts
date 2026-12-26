@@ -21,7 +21,11 @@ import {
 	type Row,
 } from './descriptor';
 
-function view(id: string, kind: 'image' | 'audio' | 'video'): DatasetView {
+function view(
+	id: string,
+	kind: 'image' | 'audio' | 'video' | null,
+	left_out: Record<string, string> = {},
+): DatasetView {
 	return new DatasetView(
 		v.parse(DatasetDescriptorSchema, {
 			id,
@@ -43,6 +47,7 @@ function view(id: string, kind: 'image' | 'audio' | 'video'): DatasetView {
 				atlas: [],
 				capabilities: {},
 			},
+			left_out,
 		}),
 	);
 }
@@ -95,4 +100,10 @@ describe('viewForHit', () => {
 
 		expect(viewForHit(hit('voices')).mediaKind).toBe('video');
 	});
+});
+
+it('films whose times the tables hold no more are films still, and pictures described with no times are pictures', () => {
+	const lost = { 'search.time': 'the start, the column start, is not in items' };
+	expect(view('films', null, lost).mediaKind).toBe('video');
+	expect(view('scans', null).mediaKind).toBe('image');
 });

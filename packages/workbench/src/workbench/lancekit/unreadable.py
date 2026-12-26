@@ -73,6 +73,11 @@ _BEGINS: Final = (
 )
 
 
+def unreadable(exc: BaseException) -> type[TableUnreadableError] | None:
+    """What Lance's failure ``exc`` says is wrong with the version it was asked for, where it is one that lasts."""
+    return next((kind for kind, begins in _BEGINS if begins.match(str(exc))), None)
+
+
 @contextmanager
 def naming_unreadable(table: str) -> Generator[None]:
     """Raise what an open of ``table`` in the block failed on as the lasting refusal it is, where Lance says it is one.
@@ -83,10 +88,9 @@ def naming_unreadable(table: str) -> Generator[None]:
     try:
         yield
     except (ValueError, OSError) as exc:
-        for kind, begins in _BEGINS:
-            if begins.match(str(exc)):
-                raise kind(table) from exc
+        if (kind := unreadable(exc)) is not None:
+            raise kind(table) from exc
         raise
 
 
-__all__ = ["TableDamagedError", "TableTooNewError", "TableUnreadableError", "naming_unreadable"]
+__all__ = ["TableDamagedError", "TableTooNewError", "TableUnreadableError", "naming_unreadable", "unreadable"]

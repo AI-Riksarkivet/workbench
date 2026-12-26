@@ -13,6 +13,7 @@ import {
 	offersAt,
 	optionAnswer,
 	requestBody,
+	stillLost,
 	take,
 } from './form.ts';
 
@@ -97,7 +98,7 @@ const FILMS = v.parse(SuggestionSchema, {
 			key_fields: asked('id-column-name', 'doc_id', 'chunk_id'),
 			doc_key: suggested('doc_id', 'shared-id-column'),
 			time: suggested({ start: 'start', end: 'end' }, 'start-end-names'),
-			body: suggested('text', 'full-text-column'),
+			body: { ...suggested('text', 'full-text-column'), candidates: ['namn', 'doc_topic'] },
 			title: asked('text-columns', 'namn', 'doc_topic'),
 			caption: asked('text-columns', 'namn', 'doc_topic'),
 			metadata: asked('detail-columns', 'namn', 'doc_topic', 'score'),
@@ -230,6 +231,11 @@ describe('the describe form', () => {
 			options: [{ label: 'start – end' }, { value: LEAVE_OUT }],
 		});
 		expect(chunks.missing.map((m) => m.title)).toEqual(['A title (namn, doc_topic could be one)']);
+		// A column read as the item itself is no title of it.
+		const read = answer(answers, 'search.body', 'doc_topic');
+		expect(describeForm(FILMS, read).missing.map((m) => m.title)).toEqual([
+			'A title (namn could be one)',
+		]);
 		answers = answer(answers, 'search.title', ['namn']);
 		expect(describeForm(FILMS, answers).missing).toEqual([]);
 
@@ -311,7 +317,7 @@ describe('the describe form', () => {
 			answers: {
 				search: 'chunks',
 				'search.key_fields': ['doc_id', 'chunk_id'],
-				'search.metadata': [{ field: 'doc_topic', label: 'doc_topic' }],
+				'search.metadata': [{ field: 'doc_topic', label: 'Doc topic' }],
 				'search.time': ['start', 'end'],
 				embeddings: 'chunks.text_embedding',
 				'vectors.chunks.text_embedding.model': 'text-encoder-1',
@@ -326,6 +332,7 @@ describe('the describe form', () => {
 			offersAt(describeForm(FILMS, answers), table, column).map((o) => [o.field.path, o.on]);
 		expect(at('doc_topic')).toEqual([
 			['search.filterable', true],
+			['search.body', false],
 			['search.title', false],
 			['search.caption', false],
 			['search.metadata', false],
@@ -361,15 +368,15 @@ describe('the describe form', () => {
 		expect(metadata).toMatchObject({ value: ['doc_topic'] });
 		expect(columnsAnswer(metadata, ['doc_topic', 'namn'])).toEqual([
 			{ field: 'doc_topic', label: 'Topic' },
-			{ field: 'namn', label: 'namn' },
+			{ field: 'namn', label: 'Namn' },
 		]);
-		// A label is the person's to edit, and left blank it is the column's own name.
+		// A label is the person's to edit, and left blank it is the column's own name in words.
 		if (metadata.kind !== 'many') throw new Error('details are ticked');
 		expect(labelAnswer(metadata, 'doc_topic', 'Ämne')).toEqual([
 			{ field: 'doc_topic', label: 'Ämne' },
 		]);
 		expect(labelAnswer(metadata, 'doc_topic', ' ')).toEqual([
-			{ field: 'doc_topic', label: 'doc_topic' },
+			{ field: 'doc_topic', label: 'Doc topic' },
 		]);
 	});
 
@@ -426,6 +433,23 @@ describe('the describe form', () => {
 				{ field: 'doc_topic', label: 'Topic' },
 			],
 		});
+	});
+
+	it('counts a part the tables lost as left out until it is answered or emptied, and one made again as none', () => {
+		const at = (text: string, ...columns: string[]) => ({ text, columns, made_again: false });
+		const faults = {
+			'search.time': at('end is not in chunks', 'end'),
+			'search.body': at('text is not in chunks', 'text'),
+			'atlas.sound': at('x holds text, not numbers', 'x'),
+			frames: { ...at('chunk_frames was made again'), made_again: true },
+		};
+		const before = { search: 'chunks' };
+		const lost = (answers: Answers): string[] =>
+			Object.keys(stillLost(describeForm(FILMS, answers), describedForm(FILMS, before), faults));
+
+		expect(lost(before)).toEqual(['search.time', 'search.body', 'atlas.sound']);
+		expect(lost({ ...before, 'search.body': 'namn' })).toEqual(['search.time', 'atlas.sound']);
+		expect(lost({ ...before, 'search.body': null, 'search.time': null })).toEqual(['atlas.sound']);
 	});
 
 	it('places the items by two columns named together, and takes the atlas away with either', () => {
