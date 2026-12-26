@@ -61,6 +61,15 @@ def test_a_hits_key_answers_what_the_plain_row_door_answers_for_its_row(client: 
     assert decoded(hit.content) == decoded(plain.content)
 
 
+def test_a_selections_rows_come_in_the_order_asked_and_a_row_asked_twice_comes_once(client: TestClient) -> None:
+    table = read_table(client.get(f"/api/datasets/{DATASET}/tables/chunks/rows", params={"limit": 6}))
+    ids, texts = table.column("_rowid").to_pylist(), table.column("text").to_pylist()
+
+    picked = read_table(client.post("/api/atlas/chunks", params={"dataset": DATASET}, json={"rowids": [ids[n] for n in (5, 2, 5, 0, 2)]}))
+
+    assert picked.column("text").to_pylist() == [texts[n] for n in (5, 2, 0)]
+
+
 def test_a_key_that_names_no_row_but_a_document_answers_the_documents_row(client: TestClient) -> None:
     row = read_table(_row(client, [DOC, "999", "0"]))
 

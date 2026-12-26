@@ -25,12 +25,11 @@ import threading
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Mapping
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import Any, Final
 
 import lance
 import pyarrow as pa
 import pyarrow.compute as pc
-from lance import FieldStatistics
 from lance.dataset import ColumnOrdering
 from pydantic import AwareDatetime, BaseModel, Field
 
@@ -44,18 +43,15 @@ from workbench.lancekit.answers import CallerGone
 from workbench.lancekit.blob_reads import MediaFileMissing, MediaFileUnreadable, open_blob
 from workbench.lancekit.blobs import is_blob_field
 from workbench.lancekit.catalog import CallTimeoutError, bounded
+from workbench.lancekit.cells import ROW_ID, Cut, bytes_on_disk, decoded_widths, put_together, read_rows, read_slice, shortened, size_in_words
 from workbench.lancekit.confined import OutsideDeclaredMedia
 from workbench.lancekit.introspect import TableAt, TableInfo, committed_at, is_text_type
 from workbench.lancekit.nearest import NothingToCompare, compared_by
 from workbench.lancekit.predicate import and_
 from workbench.lancekit.read_at import VersionAt, checkout
-from workbench.lancekit.read_summary import cut, read_apart, scan, scan_batches
+from workbench.lancekit.read_summary import cut, scan, scan_batches
 from workbench.media.memory import release_memory
 from workbench.sources import NamespaceSource, RaskSource, TablesSource
-
-
-if TYPE_CHECKING:
-    from lance.lance.schema import LanceField
 
 
 MiB: Final = 1024 * 1024
@@ -70,11 +66,6 @@ PAGE_CHARS: Final = 240
 DETAIL_CHARS: Final = 65536
 #: How many items of a list a cell shows.
 LIST_ITEMS: Final = 50
-#: A page's scan. A batch of rows is decoded before its cells are cut, 8,192 of them unless told, so a page of long texts
-#: held them all at once. Measured 2026-12-23 on pylance 15.0.0 with the media image's allocator settings: 200 rows of texts
-#: of 2 MB peaked at +767 MB in 0.65 s, and at +111 MB in 0.55 s with these; the same rows by row id +771 and +113; a page of
-#: 200 ordinary rows of a 1,000,000-row table took 2.4 ms, not 1.7, and one of 50 rows the same time.
-PAGE_SCAN_OPTIONS: Final[dict[str, Any]] = {"batch_size": 16, "batch_readahead": 1, "io_buffer_size": 32 * MiB}
 #: What the cells no expression cuts (a struct's, a map's, a list's of long items) may hold in one answer together. Past it
 #: the column holding the most of it is left out of the page, which says so; a row's own answer holds one row of it.
 PAGE_WHOLE_BYTES: Final = 16 * MiB
@@ -102,6 +93,11 @@ MAX_OFFSET: Final = 100_000
 #: (:data:`SORT_SLOTS`).
 SORT_READ_BYTES: Final = 1024 * 1024 * 1024
 SORT_HELD_BYTES: Final = 144 * 1024 * 1024
+#: Past this width on average the column is held to :data:`SORT_HELD_BYTES` whole, decoded: Lance decodes the rows of a batch
+#: together, however few of them :data:`SORT_BATCH_BYTES` asks for (2,000 texts, 16 of them of 40 MiB: 2.0 GiB, 2026-12-26). Long
+#: cells that lie between the rows sampled and compress well are not seen: every cell's `octet_length` streamed first takes as long
+#: as the sort (64 ms beside 66 of 1,000,000 texts) and holds a batch's cells whole as it does.
+SORT_WIDTH_BYTES: Final = 64 * 1024
 SORT_ROW_FACTOR: Final = 5
 SORT_ROW_OVERHEAD: Final = 128
 SORT_SAMPLE_ROWS: Final = 256
@@ -161,9 +157,6 @@ _widths_lock = threading.Lock()
 #: ``InvertedIndexDetails`` for a full-text index, ``VectorIndexDetails`` for every vector index).
 FULL_TEXT_INDEX: Final = "Inverted"
 VECTOR_INDEX: Final = "Vector"
-#: Lance's own row id: stable across compaction where the table was created with stable row ids, else the row's address
-#: at the version read, which is why a row is read back at the version its page named.
-ROW_ID: Final = "_rowid"
 #: What Lance names the number it ranks a row by, for words and for nearest vectors. A table with a column of its own under
 #: the name cannot be ranked so: Lance refuses the read whatever it asks for, or answers its number in the column's place
 #: (measured on pylance 15.0.0).
@@ -323,25 +316,23 @@ def cut_text(quoted: str, chars: int, *, dictionary: bool) -> str:
 
 
 def _projection(schema: pa.Schema, columns: list[ColumnView], *, chars: int, vectors: bool) -> dict[str, str]:
-    """What a read takes of each column, bounded at the read rather than after it: text and a JSON value's text to
-    ``chars`` and a list to :data:`LIST_ITEMS` items (one more of each, so a clipped cell says so), a blob as its size, a vector
-    whole where ``vectors`` (a row's detail) and not at all in a page (its dimension is its column's, and a page of
-    768-wide vectors would be most of its bytes), every other column whole, and a plain binary column not at all (Lance
-    reads such a cell only whole: measured on pylance 13.0.0, its SQL has no length or prefix of a binary value). Columns
-    are quoted with backticks, which pylance's SQL reads as identifiers (double quotes it reads as text, measured the same
-    day); one Lance cannot read is not taken (:func:`_readable`)."""
+    """What a read takes of each column: a JSON value's text and a dictionary's name cut by Lance to one more than ``chars``, any
+    other text and a list as they are, for :meth:`_Cells._shown` to cut, a blob as its size, a vector whole where ``vectors`` (a
+    row's detail) and not at all in a page (its dimension is its column's, and a page of 768-wide vectors would be most of its
+    bytes), every other column whole, and a plain binary column not at all (Lance reads such a cell only whole: measured on
+    pylance 13.0.0, its SQL has no length or prefix of a binary value). Columns are quoted with backticks, which pylance's SQL
+    reads as identifiers (double quotes it reads as text, measured the same day); one Lance cannot read is not taken
+    (:func:`_readable`)."""
     projection: dict[str, str] = {}
     for column in columns:
         if column.kind is ColumnKind.BINARY or (column.kind is ColumnKind.VECTOR and not vectors) or not _readable(column.name):
             continue
         field = schema.field(column.name)
         quoted = f"`{column.name}`"
-        if column.kind is ColumnKind.TEXT:
-            projection[column.name] = cut_text(quoted, chars + 1, dictionary=pa.types.is_dictionary(field.type))
+        if column.kind is ColumnKind.TEXT and pa.types.is_dictionary(field.type):
+            projection[column.name] = cut_text(quoted, chars + 1, dictionary=True)
         elif is_json(field):
             projection[column.name] = f"left(json_extract({quoted}, '$'), {chars + 1})"
-        elif pa.types.is_list(field.type) or pa.types.is_large_list(field.type):
-            projection[column.name] = f"array_slice({quoted}, 1, {LIST_ITEMS + 1})"
         else:
             projection[column.name] = quoted
     return projection
@@ -354,50 +345,70 @@ def _named(columns: list[ColumnView], name: str, what: str) -> ColumnView:
     return found
 
 
+class _TooWide(Exception):
+    """The cells nothing cuts passed :data:`PAGE_WHOLE_BYTES` together, those of ``column`` the most of them."""
+
+    def __init__(self, column: str) -> None:
+        super().__init__(column)
+        self.column = column
+
+
 class _Cells:
     """The cells one answer reads of a table: what it takes of each column (:func:`_projection`), and which it left out."""
 
     def __init__(self, ds: lance.LanceDataset, columns: list[ColumnView], *, chars: int = PAGE_CHARS, vectors: bool = False) -> None:
         self._ds = ds
         self._columns = columns
+        self._chars = chars
         self._projection = _projection(ds.schema, columns, chars=chars, vectors=vectors)
+        self._nested = {c.name for c in columns if c.kind in (ColumnKind.JSON, ColumnKind.OTHER)}
 
-    def rows(self, **read: Any) -> pa.Table:
-        """The rows ``read`` names, each with its ``_rowid``, as Lance gives them; a column not read is answered as nulls of
-        its own type and named in the page's ``unread``."""
-        table = self._scanned(read)
-        while table is None:
-            table = self._scanned(read)
+    def _read(self, read: Callable[[dict[str, str], Cut], pa.Table]) -> pa.Table:
+        """The rows ``read`` answers, each with its ``_rowid``, read a few at a time
+        (`workbench.lancekit.cells`); a column not read is answered as nulls of its own type and named in the page's
+        ``unread``."""
+        while True:
+            try:
+                table = read(self._projection, self._shown())
+                break
+            except _TooWide as wide:
+                del self._projection[wide.column]
+                cut(f"nested values past {size_in_words(PAGE_WHOLE_BYTES)}", "left empty")
         for column in self._columns:
             if column.name not in self._projection:
                 field = self._ds.schema.field(column.name)
                 table = table.append_column(field, pa.nulls(table.num_rows, field.type))
         return table
 
-    def _scanned(self, read: dict[str, Any]) -> pa.Table | None:
-        """One read of what is still taken; None where the cells nothing cuts passed :data:`PAGE_WHOLE_BYTES` together, the
-        column holding the most of them left out of every read after it."""
-        options = {"columns": self._projection, "with_row_id": True, **PAGE_SCAN_OPTIONS, **read}
-        nested = [c.name for c in self._columns if c.kind in (ColumnKind.JSON, ColumnKind.OTHER) and c.name in self._projection]
+    def _shown(self) -> Cut:
+        """The cut of the rows read: a text to one character more than it is shown by and a list to one item more, so a clipped
+        cell says so, and the cells nothing cuts counted."""
         held: Counter[str] = Counter()
-        batches: list[pa.RecordBatch] = []
-        for batch in scan_batches(self._ds, **options) if nested else ():
-            batches.append(batch)
-            held.update({name: batch.column(name).nbytes for name in nested})
+        text = shortened(self._chars + 1, whole=False)
+
+        def shown(read: pa.Table) -> pa.Table:
+            nested = [name for name in read.column_names if name in self._nested and not is_text_type(read.schema.field(name).type)]
+            for name in nested:
+                at, field = read.schema.get_field_index(name), read.schema.field(name)
+                if pa.types.is_list(field.type) or pa.types.is_large_list(field.type):
+                    read = read.set_column(at, field, compute("list_slice", read.column(at), options=pc.ListSliceOptions(0, LIST_ITEMS + 1, 1, False)))
+            held.update({name: read.column(name).nbytes for name in nested})
             if held.total() > PAGE_WHOLE_BYTES:
                 [(widest, _)] = held.most_common(1)
-                del self._projection[widest]
-                cut("nested values one answer holds", f"{PAGE_WHOLE_BYTES // MiB} MiB")
-                return None
-        return pa.Table.from_batches(batches) if batches else scan(self._ds, **options)
+                raise _TooWide(widest)
+            texts = [name for name in read.column_names if name not in nested]
+            short = text(read.select(texts))
+            return put_together(read.column_names, {name: short if name in texts else read for name in read.column_names})
+
+        return shown
+
+    def rows(self, *, offset: int, limit: int) -> pa.Table:
+        """``limit`` rows of the table from ``offset`` on."""
+        return self._read(lambda projection, shown: read_slice(self._ds, projection, shown, limit=limit, offset=offset))
 
     def by_rowid(self, rowids: pa.Array) -> pa.Table:
         """The rows ``rowids`` name, in that order (a row the table does not hold is left out)."""
-        if len(rowids) == 0:
-            return self.rows(limit=0)
-        found = self.rows(filter=f"{ROW_ID} IN ({', '.join(str(int(r)) for r in rowids.to_numpy())})")
-        at = compute("index_in", rowids.cast(pa.uint64()), options=pc.SetLookupOptions(value_set=found.column(ROW_ID).combine_chunks()))
-        return found.take(at.drop_null())
+        return self._read(lambda projection, shown: read_rows(self._ds, projection, shown, rowids))
 
     def answer(self, table: pa.Table, page: RowsPage, **more: object) -> pa.Table:
         """``table`` with what it is cut from in its metadata's ``page``, the columns its rows were not read of among it."""
@@ -540,28 +551,21 @@ def _require_sort_within(ds: lance.LanceDataset, name: str, rows: int, query: Ro
     on_disk = bytes_on_disk(ds)[name]
     if on_disk > SORT_READ_BYTES:
         raise ValidationError(
-            f"sorting by {name!r} reads its whole column, {on_disk:,} bytes on disk, past the {SORT_READ_BYTES:,}-byte bound a sort may read; "
+            f"sorting by {name!r} reads its whole column, {size_in_words(on_disk)} on disk, past the {size_in_words(SORT_READ_BYTES)} a sort may read; "
             "search or page it unsorted instead"
         )
-    held = (query.offset + query.limit) * (SORT_ROW_FACTOR * decoded_width(ds, name, rows) + SORT_ROW_OVERHEAD)
+    width = decoded_width(ds, name, rows)
+    if width > SORT_WIDTH_BYTES and rows * width > SORT_HELD_BYTES:
+        raise ValidationError(
+            f"sorting by {name!r} holds about {size_in_words(rows * width)} of its long cells, past the {size_in_words(SORT_HELD_BYTES)} a sort may hold; "
+            "search or page it unsorted instead"
+        )
+    held = (query.offset + query.limit) * (SORT_ROW_FACTOR * width + SORT_ROW_OVERHEAD)
     if held > SORT_HELD_BYTES:
         raise ValidationError(
-            f"a page sorted by {name!r} at offset {query.offset:,} keeps about {held:,} bytes of its rows, past the {SORT_HELD_BYTES:,}-byte bound "
-            "a sort may keep; ask for a page nearer the start"
+            f"a page sorted by {name!r} at offset {query.offset:,} holds about {size_in_words(held)} of its rows, past the {size_in_words(SORT_HELD_BYTES)} "
+            "a sort may hold; ask for a page nearer the start"
         )
-
-
-def bytes_on_disk(ds: lance.LanceDataset) -> dict[str, int]:
-    """Each column's bytes in the table's data files, by its name, from the table's own statistics, which count a list's
-    items and a struct's members under fields of their own (measured on pylance 15.0.0: a list column's own field holds 0)."""
-    # pylance 15.0.0 annotates `fields` as one FieldStatistics; it is a list of them, one per field id (measured).
-    stats = cast("list[FieldStatistics]", ds.stats.data_stats().fields)
-    held = {stat.id: stat.bytes_on_disk for stat in stats}
-
-    def within(field: LanceField) -> int:
-        return held.get(field.id(), 0) + sum(within(child) for child in field.children())
-
-    return {field.name(): within(field) for field in ds.lance_schema.fields()}
 
 
 def _where(schema: pa.Schema, columns: list[ColumnView], filters: tuple[RowFilter, ...]) -> str:
@@ -606,7 +610,7 @@ def _judged(ds: lance.LanceDataset, info: TableInfo, query: RowsQuery) -> int:
         held += (query.offset + query.limit) * (SORT_ROW_FACTOR * _held_width(ds, query.sort, rows) + SORT_ROW_OVERHEAD)
     if held > FILTER_HELD_BYTES:
         raise ValidationError(
-            f"filtering holds about {held:,} bytes of {_scanned(unread)} at once, past the {FILTER_HELD_BYTES:,}-byte bound a filter may hold; {helps}"
+            f"filtering holds about {size_in_words(held)} of {_scanned(unread)} at once, past the {size_in_words(FILTER_HELD_BYTES)} a filter may hold; {helps}"
         )
     return read
 
@@ -627,7 +631,9 @@ def require_read_within(ds: lance.LanceDataset, unread: Mapping[str, int], *, do
     rows, on_disk = ds.count_rows(), bytes_on_disk(ds)
     read = sum(on_disk.get(name, 0) * left // max(1, rows) for name, left in unread.items() if left)
     if read > FILTER_READ_BYTES:
-        raise ValidationError(f"{doing} reads {_scanned(unread)} whole, {read:,} bytes on disk, past the {FILTER_READ_BYTES:,}-byte bound {may}; {helps}")
+        raise ValidationError(
+            f"{doing} reads {_scanned(unread)} whole, {size_in_words(read)} on disk, past the {size_in_words(FILTER_READ_BYTES)} {may}; {helps}"
+        )
     return read
 
 
@@ -753,7 +759,7 @@ def _steps(ds: lance.LanceDataset) -> list[list[lance.LanceFragment]]:
 
 def decoded_width(ds: lance.LanceDataset, name: str, rows: int) -> int:
     """The bytes Arrow holds per value of column ``name`` once decoded, from at most :data:`SORT_SAMPLE_ROWS` evenly spaced
-    rows and about :data:`SAMPLE_BYTES` on disk (one take), kept per table version and column for the process (a version's
+    rows and about :data:`SAMPLE_BYTES` on disk, each decoded by itself, kept per table version and column for the process (a version's
     values never change)."""
     key = (ds.uri, TableAt.of(ds), name)
     with _widths_lock:
@@ -763,8 +769,9 @@ def decoded_width(ds: lance.LanceDataset, name: str, rows: int) -> int:
     if rows == 0:
         return 0
     taken = min(rows, SORT_SAMPLE_ROWS, max(1, SAMPLE_BYTES * rows // max(1, bytes_on_disk(ds)[name])))
-    sample = read_apart("take", ds, lambda: ds.take([i * (rows - 1) // max(1, taken - 1) for i in range(taken)], columns=[name]))
-    width = -(-sample.nbytes // max(1, sample.num_rows))
+    sizes = decoded_widths(ds, name, [i * (rows - 1) // max(1, taken - 1) for i in range(taken)])
+    # At least what a value takes on disk, which tells of long ones the sample missed.
+    width = max(-(-sum(sizes) // max(1, len(sizes))), bytes_on_disk(ds)[name] // rows)
     with _widths_lock:
         _widths[key] = width
         while len(_widths) > WIDTHS_KEPT:

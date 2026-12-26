@@ -295,14 +295,14 @@ def test_a_page_is_sorted_where_lance_orders_the_column_one_sort_at_a_time(clien
             {"sort": "note"},
             {"SORT_READ_BYTES": 1},
             400,
-            "sorting by 'note' reads its whole column, {figure:,} bytes on disk, past the 1-byte bound a sort may read",
+            "sorting by 'note' reads its whole column, {figure:,} bytes on disk, past the 1 byte a sort may read",
             id="sort-past-what-a-sort-may-read",
         ),
         pytest.param(
             {"sort": "note", "offset": 2},
             {"SORT_HELD_BYTES": 1},
             400,
-            "a page sorted by 'note' at offset 2 keeps about",
+            "a page sorted by 'note' at offset 2 holds about",
             id="sort-past-what-a-sort-may-keep",
         ),
     ],
@@ -444,7 +444,7 @@ def test_a_pages_nested_cells_past_their_bound_are_left_out_and_said_and_the_res
         [None, None],
         [{"x": 1}, {"x": 2}],
     )
-    assert (meta(listed, "page")["unread"], said["cut"]) == (["outline"], [{"bound": "nested values one answer holds", "value": "1 MiB"}])
+    assert (meta(listed, "page")["unread"], said["cut"]) == (["outline"], [{"bound": "nested values past 1 MiB", "value": "left empty"}])
     # The row whose own cell fits shows it.
     assert (second.column("outline").to_pylist(), meta(second, "page")["unread"]) == ([{"points": []}], [])
 

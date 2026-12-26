@@ -10,7 +10,9 @@ signed and verified by a real OpenBao's transit key (``tests.openbao``), which t
 
 from __future__ import annotations
 
+import os
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 
@@ -201,6 +203,19 @@ def test_a_plain_binary_cell_is_served_named_by_its_bytes_unless_too_large_to_re
     assert (served.status_code, served.content, served.headers["content-type"]) == (200, _JPEG, "image/jpeg")
     assert (refused.status_code, refused.json()["detail"]) == (404, f"this payload is plain binary over {MAX_PLAIN_CELL_BYTES} bytes, too large to serve whole")
     assert absent["detail"] == "row 9 of 'lake~wh$scans$pages' holds no 'payload' payload"
+
+
+def test_twenty_pictures_in_a_plain_binary_column_are_all_served_when_asked_for_at_once(tmp_path: Path, secret_store: WorkbenchStore) -> None:
+    pictures = [_JPEG + os.urandom(2 * 1024 * 1024) for _ in range(20)]
+    app = _app(tmp_path, secret_store)
+    table = write_table(tmp_path, ["wh", "scans", "photos"], pa.table({"payload": pa.array(pictures, pa.large_binary())}))
+    at = {"role": "cell", "table": "lake~wh$scans$photos", "column": "payload", "version": TableAt.of(table).written}
+    with TestClient(app) as client, ThreadPoolExecutor(len(pictures)) as readers:
+        urls = [signed["url"] for signed in _sign(client, [{**at, "row": row} for row in range(len(pictures))], dataset=None)]
+        answers = list(readers.map(client.get, urls))
+
+    assert [answer.status_code for answer in answers] == [200] * len(pictures)
+    assert [answer.content for answer in answers] == pictures
 
 
 @pytest.mark.parametrize(

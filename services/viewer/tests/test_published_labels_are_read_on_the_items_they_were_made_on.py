@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 from annotator.projects.models import AnnotationProject, Draft, Link, Shape, Task
 from scripts.seed_demo_corpus import DATASETS, PAGES, RECORDINGS, seed_archive, seed_dataset
 from tests.arrow_answer import meta, read_table
+from tests.held import peak_of
 from tests.identity import IDP_ID, LAKEHOUSE_AUDIENCE, WORKBENCH_AUDIENCE, Provider
 from tests.media_catalog import LAKE, lake, lakehouse_rest, namespace_client, write_table
 from tests.media_services import built, proofs_in_memory
@@ -33,6 +34,7 @@ from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
 from viewer.services import plain_rows, published_labels
 from workbench.build_slots import BuildSlots
+from workbench.lancekit import cells as cell_reader
 from workbench.lancekit.keys import unit_key
 from workbench.media_time import TimeBase
 
@@ -222,19 +224,6 @@ def test_a_cell_longer_than_any_label_holds_is_cut_and_the_answer_says_so(estate
     assert json.loads(answer.headers["x-read-summary"])["cut"] == [{"bound": "longest text, mask, outline or fields of a label", "value": "2 left out or cut"}]
 
 
-def _peak_of(read: Callable[[], httpx.Response]) -> tuple[httpx.Response, int]:
-    """What ``read`` answers, and the most this process held during it past what it held before."""
-
-    def held(what: str) -> int:
-        line = next(line for line in Path("/proc/self/status").read_text().splitlines() if line.startswith(what))
-        return int(line.split()[1]) * 1024
-
-    before = held("VmRSS")
-    Path("/proc/self/clear_refs").write_text("5")  # The peak is counted from here.
-    answer = read()
-    return answer, held("VmHWM") - before
-
-
 def test_labels_that_compress_to_nothing_are_never_held_decoded_together(estate: Estate) -> None:
     """Else a file of a megabyte, which any writer of the table may leave, takes the pod's memory."""
     ports = project()
@@ -249,7 +238,7 @@ def test_labels_that_compress_to_nothing_are_never_held_decoded_together(estate:
     (published,) = estate.listed()["publishes"]
     (fragment,) = estate.lakehouse.table(table.removeprefix(f"{LAKE}~")).get_fragments()
 
-    answer, peak = _peak_of(lambda: estate.item(published, estate.pages[0]))
+    answer, peak = peak_of(lambda: estate.item(published, estate.pages[0]))
 
     # The answer's 16 MiB and a few of the labels' 16 MiB each, of the 1,024 MiB they all are.
     assert peak < 256 * MIB
@@ -261,14 +250,14 @@ def test_labels_in_a_file_too_large_to_read_beside_others_are_read_one_by_one_in
     publish(estate.lakehouse, ports, [estate.on_page(ports, 0, [_box(f"class {n}") for n in range(3)])], publish_id=FIRST)
     (published,) = estate.listed()["publishes"]
     asked: list[str] = []
-    scan_batches = published_labels.scan_batches
+    scan_batches = cell_reader.scan_batches
 
     def told(ds: lance.LanceDataset, **options: Any) -> Any:
         asked.append(options["filter"])
         return scan_batches(ds, **options)
 
-    monkeypatch.setattr(published_labels, "scan_batches", told)
-    monkeypatch.setattr(published_labels, "FETCHED_BYTES", 1)
+    monkeypatch.setattr(cell_reader, "scan_batches", told)
+    monkeypatch.setattr(cell_reader, "FETCHED_BYTES", 1)
     monkeypatch.setattr(published_labels, "SLOT_FETCHED_BYTES", 1)
     slots = estate.viewer.app.state.resources.sort_slots = BuildSlots("sort or filter", plain_rows.SORT_SLOTS)
 
@@ -498,7 +487,7 @@ def test_the_labels_of_items_the_dataset_holds_no_more_are_counted_when_asked(es
 @pytest.mark.parametrize(
     ("module", "bound", "said"),
     [
-        (plain_rows, "FILTER_READ_BYTES", "bytes on disk, past the 1-byte bound"),
+        (plain_rows, "FILTER_READ_BYTES", "bytes on disk, past the 1 byte"),
         (published_labels, "MOST_ITEMS", "the publish labels more than 1 items, too many to compare here"),
     ],
     ids=["more bytes than may be read", "more items than are compared"],

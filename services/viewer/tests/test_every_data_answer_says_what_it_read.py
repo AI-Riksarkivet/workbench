@@ -85,9 +85,10 @@ def test_a_page_of_rows_says_its_table_what_was_asked_and_what_reading_it_took(c
     assert (said["columns"], said["rows"]) == (["year", "note"], 4)
     assert said["ms"] > 0
     assert said.keys().isdisjoint({"kept", "cut"})
-    # Its trace holds each scan of it: the page's four rows, and the ten the filter keeps, counted a batch at a time.
+    # Its trace holds each scan of it: the page's four rows, their numbers beside their texts, and the ten the filter keeps,
+    # counted a batch at a time.
     scans = _traced(sinks, "lance.scan")
-    assert sorted(scan["workbench.read.rows"] for scan in scans) == [4, 10]
+    assert sorted(scan["workbench.read.rows"] for scan in scans) == [4, 4, 10]
     assert {(scan["workbench.table"], scan["workbench.table.version"]) for scan in scans} == {("survey~survey", 1)}
 
 

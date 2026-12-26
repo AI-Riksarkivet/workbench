@@ -69,7 +69,7 @@
 		</dd>
 	{/if}
 	{#each item.cut as { bound, value } (`${bound} ${value}`)}
-		<dt class="text-muted-foreground">Cut by</dt>
+		<dt class="text-muted-foreground">Cut</dt>
 		<dd class="flex items-center gap-1.5">
 			<StatusMark tone="warning" size="sm" />{bound}, {value}
 		</dd>

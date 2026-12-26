@@ -140,7 +140,8 @@ def test_a_search_is_one_trace_of_its_model_calls_its_table_reads_and_its_databa
     chunks = f"{estate.dataset}$chunks"
     # The authorization store, the embedding and the reranking server.
     assert [_of(span, "http.response.status_code") for span in trace if span.name == "POST"] == [200, 200, 200]
-    assert [_of(span, "workbench.read.rows") for span in trace if span.name == "lance.scan" and _of(span, "workbench.table") == chunks] == [5]
+    # The ranking, then its rows: their numbers beside their texts.
+    assert [_of(span, "workbench.read.rows") for span in trace if span.name == "lance.scan" and _of(span, "workbench.table") == chunks] == [5, 5, 5]
     # Opened on a thread of the pool a door's read runs on, and still in the trace.
     assert chunks in {_of(span, "workbench.table") for span in trace if span.name == "lance.open" and _of(span, "workbench.table.version")}
     assert {_of(span, "workbench.dataset") for span in trace if span.name == "open a dataset"} == {estate.dataset}

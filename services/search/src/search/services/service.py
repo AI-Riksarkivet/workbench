@@ -30,8 +30,8 @@ from search.services.rerank import rerank_by_text
 from search.services.spec import SearchMode, SearchSpec
 from search.services.target import SearchTarget, resolve_target
 from workbench.exceptions import ServiceUnavailableError, ValidationError
+from workbench.lancekit.cells import ROW_ID, as_it_is, read_found, shortened
 from workbench.lancekit.nearest import vector_search
-from workbench.lancekit.read_summary import scan
 
 
 if TYPE_CHECKING:
@@ -231,7 +231,7 @@ def _search_hybrid(ctx: SearchContext) -> pa.Table:
     query = _keyword_query(ctx, fts.column)
     leg: dict[str, Any] = {"payload_columns": target.payload_columns, "n": spec.n, "where": ctx.where, "prefilter": spec.prefilter}
     # By the distance the column's index was built for, since no other ranking of this space is compared with it.
-    nearest = vector_search(target.row_ds, ctx.text_vec, binding.column, metric=None, scan={"with_row_id": True}, **leg)
+    nearest = vector_search(target.row_ds, ctx.text_vec, binding.column, metric=None, with_row_id=True, **leg)
     keyword = keyword_search(target.row_ds, query, with_row_id=True, **leg)
     fused = fused_by_rank(nearest, keyword, n=spec.n) if spec.weight is None else fused_by_weight(nearest, keyword, weight=spec.weight, n=spec.n)
     return _maybe_rerank(ctx, fused)
@@ -369,7 +369,8 @@ def run_search(
     ranking = {} if browses else _ranking_filtered(target, spec)
     with mistakes_refused(target.row_ds, where, written=spec.where, prefilter=spec.prefilter, ranking=ranking):
         if browses:
-            hits = scan(target.row_ds, columns=target.payload_columns, filter=where, limit=spec.n) if where else pa.table({})
+            payload = {name: as_it_is(name) for name in target.payload_columns}
+            hits = read_found(target.row_ds, payload, shortened(), filter=where, limit=spec.n).drop_columns([ROW_ID]) if where else pa.table({})
         else:
             text_vec, image_vec = _embedded(target, spec, image_bytes, get_embedder, deadline)
             hits = _dispatch(

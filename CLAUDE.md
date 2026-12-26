@@ -117,7 +117,9 @@ before it runs, a column past 1 GiB on disk (the table's own statistics) or a pa
 256-row sample of the column's decoded width, pass 144 MiB refused with the bound named; a filter likewise, with a sort beside it, past 1 GiB of the columns it reads
 on disk or 192 MiB of the largest fragment's values decoded, a column an index answers costing neither, its rows counted
 only while that is under 128 MiB on disk and else said to be more, ended at 15 s and when nobody waits; one sort or filter at a time or 503 and
-Retry-After; a cell's text and list cut at the read, the nested cells of an answer past 16 MiB left out and said, a plain binary cell never read); nothing is guessed and nothing is
+Retry-After; a sort by cells past 64 KiB on average, by that sample, refused where the whole column decodes past 144 MiB; a cell's text and list cut at the read, a few rows' cells decoded at a time so that a
+page holds under 150 MiB beside cells of 40 MiB scattered in it (`workbench.lancekit.cells`, the one reader of a few rows' cells, which every list of rows, hits, documents and labels uses, a text answered whole
+at most 1,048,577 characters and 32 MiB an answer, said; what it does not bound is `docs/design/data-path.md` § A few rows' cells), the nested cells of an answer past 16 MiB left out and said, a plain binary cell never read); nothing is guessed and nothing is
 built. Its Atlas, Graph
 and Tree are the person's to set up (`viewer.services.derived_views`, `#lib/plain/SetupForm.svelte`): they pick the
 columns (two numbers or a vector for the atlas, which the viewer projects by PCA on numpy's `eigh`; an edge table's from

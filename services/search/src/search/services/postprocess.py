@@ -9,10 +9,10 @@ import pyarrow as pa
 
 from search.services.constants import REPRESENTATIVE_FRAME_INDEX
 from workbench.arrow_answers import compute, constant, key_of, take_matching
+from workbench.lancekit.cells import as_it_is, joined_chars, read_found, shortened
 from workbench.lancekit.document_fields import attach_document_fields
 from workbench.lancekit.keys import FRAME_INDEX_COLUMN
 from workbench.lancekit.predicate import and_, eq, one_of
-from workbench.lancekit.read_summary import scan
 
 
 if TYPE_CHECKING:
@@ -74,7 +74,8 @@ def attach_captions(
     try:
         docs = compute("unique", hits.column(doc_field).drop_null()).to_pylist()
         wanted = and_(one_of(frames.schema.field(doc_field), docs), eq(FRAME_INDEX_COLUMN, REPRESENTATIVE_FRAME_INDEX))
-        rows = scan(frames, columns=[*key_fields, caption_column], filter=wanted)
+        columns = {name: as_it_is(name) for name in (*key_fields, caption_column)}
+        rows = read_found(frames, columns, shortened(joined_chars(hits.num_rows, 1), each="each caption"), found_by=[doc_field], filter=wanted)
     except Exception:
         logger.warning("caption scan failed; %d hits answer without a caption", hits.num_rows, exc_info=True)
         return hits

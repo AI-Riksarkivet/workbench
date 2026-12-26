@@ -388,7 +388,7 @@ may refuse it (Traefik 3.7.8 answers 404, measured 2026-12-23).
 | Door | Answer |
 |---|---|
 | `GET` and `POST /api/search` | one stream of hits: the row table's hit projection with its own types (a union of them where fused corpora type a column apart), `_score` or `_distance` as the leg ranked, `_rrf` (`float64`) where hits were fused, `_dataset` and `_table` (dictionary), and `caption` and the document-only titles and details with their tables' types where declared |
-| `POST /api/atlas/chunks` (the lasso), `POST /api/atlas/chunks/by-key` | one stream of the row table's hit projection with its own types and the document-only titles, details and caption as above, without `_dataset`, `_table` or a score: each door reads the one dataset its request names, from its row table, and ranks nothing; with `alignments` (the alignments column, its own type) where the dataset declares one on the row table; by-key adds `key_fields` (JSON) to the metadata, the columns an item is named by in the order a key gives its values, and leaves out a key no row can have |
+| `POST /api/atlas/chunks` (the lasso), `POST /api/atlas/chunks/by-key` | one stream of the row table's hit projection with its own types and the document-only titles, details and caption as above, without `_dataset`, `_table` or a score: each door reads the one dataset its request names, from its row table, and ranks nothing; the lasso's rows come in the order their ids are asked in, an id asked twice once, at its first place, by-key's in no order; with `alignments` (the alignments column, its own type) where the dataset declares one on the row table; by-key adds `key_fields` (JSON) to the metadata, the columns an item is named by in the order a key gives its values, and leaves out a key no row can have |
 | `GET /api/rows`, `GET /api/documents`, `GET /api/document?key=…` | one stream of hits or documents; a page carries `page` (JSON: `total`, `page`, `page_size`, `pages`, `has_next`, `has_prev`) and `cut_at` (the characters a text cell is cut to) |
 | `GET /api/doc-chunks?key=…`, then `GET /api/doc-chunks/{chunk}` | the manifest of the document's rows (§8), then each chunk: the document's rows in it ordered by the declared start, with `alignments`; `doc_id` in the metadata of both |
 | `GET /api/datasets/{id}/tables/{t}/rows` (narrowed by `filter`, repeated: §6.1), `…/rows/{rowid}`, `…/graph/rows`, `…/tree/rows` | one stream: `_rowid`, every column as read (text cut to the page's or the detail's characters plus one, a list to 50 items, a blob as its size), and for a search or a ranking the column `ranked_by` names (`_score`, `_distance`: a table may hold a column of its own under either name, and is then not ranked by it); what an answer does not read is nulls of its own type: a plain binary column, one Lance cannot name (a backtick in it), in a page a vector (its dimension is its column's), and the nested cells past the 16 MiB one answer holds of them (`PAGE_WHOLE_BYTES`); `page` (JSON: `table`, `qualified`, `version`, `columns` (each with the `operators` a filter may ask of it), `total`, `counted` (false where a filter's scan stopped at the page: `total` is then the least there are), `offset`, `limit`, `max_offset`, `unread`, the columns not read, `ranked_by`, and a node's `extent`); a row's detail reads its vectors and adds `media` (JSON: column → media type) |
@@ -952,6 +952,64 @@ grid's find-similar). And Lance names its score `_score` and its distance `_dist
 that holds a `_score` of its own of another type, and answers its own number in place of one of the same (measured
 2026-12-23 on pylance 15.0.0), so neither is offered there.
 
+### A few rows' cells, whatever they hold
+
+Nothing sets memory aside for an ordinary request (`workbench.media.memory`), so a page, a list of hits, a listing of
+documents or a view's first rows must hold little whatever the table's cells are. `workbench.lancekit.cells` is the one way
+they are read, published labels among them. Among small rows, cells of 40 MiB are read
+holding **under 150 MiB**, 200 hits of a search with sixteen such cells among them up to 202; what is left past that is listed below.
+
+- **The columns of any length come two rows a batch, four of more than 100 rows; those of fixed width beside them in one.** The cells
+  are read on the request's own thread and the columns beside them on one of 40 kept for that, never on those a source is asked
+  about its tables on; with all 40 taken a page waits for one, and nothing else does.
+  Lance decodes a batch's cells whole before anything cuts them. Lance cuts
+  each text as it decodes it, since it decodes about four batches ahead of a reader that is slow, whatever `batch_readahead`
+  says: sixteen texts of 24 MiB held up to 383 MiB behind such a reader, and 94 once cut by Lance.
+- **Rows are asked for together only while that fetches little**: 32 MiB of files, or 4 MiB of rows at the table's average
+  where a row's wide cells take at most 64 KiB on disk. The rest are asked for in steps: of longer rows the first two, then
+  4, 8 and 16, each step at most what 16 MiB holds were its rows as long as the longest of the three steps before it, which Lance
+  measures before it cuts them. So a table's average decides the first step alone, one long row makes the next three steps small,
+  and rows that are short again are soon asked for 16 at a time.
+- **A search or a filter finds its rows by their ids first**, then reads them so: Lance answers a ranking's rows in one batch,
+  and a filter read one row a batch looks at the whole table so (12 s of 1,000,000 rows, 45 ms by their ids). It costs no
+  request more: a filter's scan answers its own key and the columns of fixed width as it finds the rows.
+- **A door that answers texts whole answers at most 1,048,577 characters of one** (one more than an item's text may have, so
+  a longer one is still refused where it is saved) **and 32 MiB of them** (and the batch that passes it), 64 of a document's parts, past which a text is its
+  first 240 characters and a cell of another kind a null. A text joined onto each hit from its document has its share of the
+  32 MiB. No row is left out, and `X-Read-Summary` says the cut (§10).
+- **A view set up on a table** reads its first 2,000 rows so, and sizes the chunks after them by what those decoded to; 64
+  rows a chunk of a table of long rows.
+- **A sort by a column of more than 64 KiB a value on average** is refused where the whole column decodes to more than
+  144 MiB. The average is that of at most 256 evenly spaced rows, or what the column takes on disk where that is more: long
+  cells that lie between those rows and compress well are not seen (below).
+
+What is not bounded, and by what:
+
+- one row's own cells, about twice over;
+- a plain binary cell behind a media link, of any size, about twice over, and as many at once as are asked for: a cell of
+  320 MiB holds 640 MiB before it is refused as past the 16 MiB such a link serves. No expression of Lance's tells a binary's
+  length, and a file's metadata tells only its pages', one of which holds a long cell or thousands of short ones;
+- a step of rows all longer than those of the three steps before it, which is fetched whole: 16 cells of 40 MiB that do not
+  compress, after 34 short rows, held 540 MiB. The three steps after it are small, a row each where the longest is past 8 MiB;
+- the first step of a table whose average is small, up to 4 MiB of rows by that average: the same 16 cells among 400,000 short
+  rows held up to 700 MiB, all in that step, and more of them there would hold more. A smaller first step costs every ordinary
+  page 12 to 59 ms;
+- a sort by a column whose long cells lie between the 256 rows its width is judged by, and take little on disk: 16 repeated
+  texts of 40 MiB among 2,016 rows held 1.3 to 2.0 GiB. Looking at every cell's length first costs what the sort does (64 ms
+  beside 66 of 1,000,000 short texts), and holds the cells of a batch whole itself. A filter's width is judged by the same rows;
+- cells that are no plain text (a list, a struct, a dictionary's word), about five batches of which can wait for a slow reader;
+- long cells that lie together past the first 2,000 rows of a table a view is set up on, or in a column a sort, a filter or
+  a check scans whole: a scan's batch is decoded whole (§6.1);
+- keys: the item keys a filter is matched on;
+- the thumbnails of one item's frames in a plain binary column, about twice over: they are read as the frame is found, since
+  a second read would cost each tile of a gallery a request more. The points of an atlas are of fixed width but for what
+  they are coloured by.
+
+A graph's passages are looked for in the first 1,048,578 characters of a row's words, read the same way.
+
+Pinned by `services/viewer/tests/test_a_few_enormous_cells_never_take_a_pods_memory.py` and
+`packages/workbench/tests/test_a_few_rows_cells_are_read_holding_a_few_of_them.py`.
+
 ### A check of a dataset's keys and references (WB-223)
 
 "Check this dataset" (`GET /api/datasets/{id}/check`, `viewer.services.integrity`) reads the key and reference columns
@@ -988,7 +1046,7 @@ writer says or shapes: not its cells' average width, and not its size on disk, s
 Measured 2026-12-25 on pylance 15.0.0:
 
 - **Lance decodes a batch whole before it cuts a cell**, and `batch_size_bytes` divides a batch only once it is decoded. So
-  labels come one a batch, and at most two labels' cells are held whole: 64 labels of a 40 MiB text each, 0.25 MiB on disk,
+  labels come one a batch (`workbench.lancekit.cells`, § A few rows' cells), and at most two labels' cells are held whole: 64 labels of a 40 MiB text each, 0.25 MiB on disk,
   held 78 MiB so and 5,155 MiB in one batch.
 - **Lance fetches all it is asked for of a file before the first batch comes**, whatever `io_buffer_size` says, and holds up
   to 1.6 times that. A read fetches no more than its files hold, a size the manifest has, so labels are asked for together

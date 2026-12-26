@@ -37,7 +37,7 @@ import math
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from enum import StrEnum
 from typing import Annotated, Any, Final, Protocol
 
@@ -55,18 +55,22 @@ from workbench.arrow_ipc import decode_arrow_body, encode_arrow_stream
 from workbench.exceptions import ServiceUnavailableError, ValidationError
 from workbench.lancekit import read_summary
 from workbench.lancekit.answers import compacted
+from workbench.lancekit.cells import LONG_ROW, as_it_is, read_rows, row_bytes, shorter, size_in_words
 from workbench.lancekit.introspect import committed_at
 from workbench.lancekit.read_at import VersionAt
-from workbench.lancekit.read_summary import answered, columns_read, read_apart, scan
-from workbench.media.memory import MiB
+from workbench.lancekit.read_summary import answered, columns_read, read_apart
 
 
 #: How long a derived read may take, reading and working on what it read.
 DEADLINE_SECONDS: Final = 15.0
 #: How many rows one take reads at most, between which the deadline is checked; the first take reads
-#: :data:`FIRST_CHUNK_ROWS`, and each later one as many rows as :data:`CHUNK_BYTES` holds at the widths seen so far.
+#: :data:`FIRST_CHUNK_ROWS`, a few decoded at a time, and each later one as many rows as :data:`CHUNK_BYTES` holds at the
+#: widths decoded so far. Those of a chunk are decoded together, so what no bound here holds is long cells that lie together
+#: past the first rows of a table whose cells are else short.
 CHUNK_ROWS: Final = 100_000
 FIRST_CHUNK_ROWS: Final = 2_000
+#: How many rows a chunk reads of texts that are long on average, each asked for alone.
+LONG_CHUNK_ROWS: Final = 64
 CHUNK_BYTES: Final = 16 * 1024 * 1024
 #: The most bytes of values one derived read holds (Arrow's own measure of what it took); the read stops there, says so,
 #: and works on what it took. With ``VIEWER_DERIVED_BUILDS`` reads at once, this is what bounds a build's memory.
@@ -216,19 +220,66 @@ def _apart(**roles: ColumnView | None) -> None:
                 raise ValidationError(f"the {role} and the {other} must be different columns; both name {name!r}")
 
 
+class _Text(str):
+    """A text column a read takes, by its quoted name, cut to one more than ``chars`` once it is read, so that what its cells
+    hold decoded is known and a cut one says so."""
+
+    chars: int
+
+    def __new__(cls, quoted: str, chars: int) -> _Text:
+        made = super().__new__(cls, quoted)
+        made.chars = chars
+        return made
+
+
 def _read_as(column: ColumnView, chars: int | None = None) -> str:
-    """What a read takes of ``column``: a text cell cut to one more than ``chars`` (so a cut cell says so), anything
-    else whole; the name quoted by the plain rows' one quoting."""
+    """What a read takes of ``column``: a text cell cut to one more than ``chars`` (:class:`_Text`; a dictionary's name by
+    Lance), anything else whole; the name quoted by the plain rows' one quoting."""
     quoted = quote_column(column.name)
     if chars is None or column.kind is not ColumnKind.TEXT:
         return quoted
-    return cut_text(quoted, chars + 1, dictionary=column.arrow_type.startswith("dictionary<"))
+    if column.arrow_type.startswith("dictionary<"):
+        return cut_text(quoted, chars + 1, dictionary=True)
+    return _Text(quoted, chars)
 
 
-def _take(ds: lance.LanceDataset, positions: list[int], projection: dict[str, str]) -> pa.Table:
+def _texts_cut(read: pa.Table, projection: Mapping[str, str]) -> pa.Table:
+    """``read`` with each :class:`_Text` of ``projection`` cut, in buffers of its own where a cell was longer than its cut."""
+    longer = False
+    for name, said in projection.items():
+        if not isinstance(said, _Text):
+            continue
+        column = read.column(name)
+        if (_call("max", _call("binary_length", column)).as_py() or 0) > said.chars:
+            read = read.set_column(read.schema.get_field_index(name), name, shorter(column, said.chars + 1))
+            longer = True
+    return compacted(read) if longer else read
+
+
+def _take(ds: lance.LanceDataset, positions: list[int], projection: Mapping[str, str]) -> pa.Table:
     """One chunk of a spread read: the rows at ``positions``, through ``projection``."""
     columns_read(projection)
-    return read_apart("take", ds, lambda: ds.take(positions, columns=projection))
+    return read_apart("take", ds, lambda: ds.take(positions, columns=dict(projection)))
+
+
+def _chunk(ds: lance.LanceDataset, positions: list[int], projection: Mapping[str, str], *, few: bool) -> tuple[pa.Table, int]:
+    """One chunk's rows with their texts cut, and the bytes they took decoded, a ``few`` rows at a time where their cells may be
+    long (`workbench.lancekit.cells`)."""
+    if not few:
+        read = _take(ds, positions, projection)
+        return _texts_cut(read, projection), read.nbytes
+    decoded = 0
+    # What each text took before Lance cut it, which its cut cell no longer tells.
+    whole = {f"_octets_{at}": f"octet_length({said})" for at, said in enumerate(said for said in projection.values() if isinstance(said, _Text))}
+
+    def cut_cells(read: pa.Table) -> pa.Table:
+        nonlocal decoded
+        decoded += read.nbytes + sum(_call("sum", read.column(name)).as_py() or 0 for name in whole)
+        return _texts_cut(read, projection)
+
+    ids = _take(ds, positions, {ROW_ID: ROW_ID}).column(ROW_ID)
+    read = read_rows(ds, {name: said for name, said in projection.items() if name != ROW_ID} | whole, cut_cells, ids)
+    return read.drop_columns(list(whole)), decoded
 
 
 def read_spread(
@@ -249,9 +300,11 @@ def read_spread(
     total = ds.count_rows()
     wanted = {**projection, ROW_ID: ROW_ID}
     positions = np.arange(total, dtype=np.int64) if total <= cap else (np.arange(cap, dtype=np.int64) * total) // cap
+    texts = [name for name in ds.schema.names if any(isinstance(said, _Text) and said == as_it_is(name) for said in projection.values())]
+    long = bool(texts) and row_bytes(ds, texts) > LONG_ROW
     parts: list[pa.Table] = []
     cut: str | None = None
-    start, own, step = 0, 0, min(FIRST_CHUNK_ROWS, CHUNK_ROWS)
+    start, own, decoded, step = 0, 0, 0, min(LONG_CHUNK_ROWS if long else FIRST_CHUNK_ROWS, CHUNK_ROWS)
     while start < len(positions):
         if within.cancelled.is_set():
             raise Abandoned
@@ -262,23 +315,26 @@ def read_spread(
             read_summary.cut("deadline of a read", f"{DEADLINE_SECONDS * READ_SHARE:g} s")
             break
         if held + own >= bound:
-            cut = f"the read stopped at {_size(bound)} of values"
-            read_summary.cut("values one read holds", _size(bound))
+            cut = f"the read stopped at {size_in_words(bound)} of values"
+            read_summary.cut("values one read holds", size_in_words(bound))
             break
-        part = _take(ds, positions[start : start + step].tolist(), wanted)
+        part, took = _chunk(ds, positions[start : start + step].tolist(), wanted, few=bool(texts) and (long or not parts))
+        decoded += took
         if held + own + part.nbytes > bound:
             # A read holds its bound, not its bound and one chunk: the longest start of the chunk that fits, copied so the
             # rest of it is freed.
             part = compacted(part.slice(0, _fitting(part, bound - held - own)))
-            cut = f"the read stopped at {_size(bound)} of values"
-            read_summary.cut("values one read holds", _size(bound))
+            cut = f"the read stopped at {size_in_words(bound)} of values"
+            read_summary.cut("values one read holds", size_in_words(bound))
         parts.append(part)
         start += step
         own += part.nbytes
         if cut is not None:
             break
-        width = max(1, own // max(1, sum(p.num_rows for p in parts)))
-        step = max(1, min(CHUNK_ROWS, CHUNK_BYTES // width, (bound - held - own) // width + 1))
+        rows = max(1, sum(p.num_rows for p in parts))
+        step = max(
+            1, min(CHUNK_ROWS, CHUNK_BYTES // max(1, decoded // rows), (bound - held - own) // max(1, own // rows) + 1, LONG_CHUNK_ROWS if long else CHUNK_ROWS)
+        )
     if cut is None and total > len(positions):
         read_summary.cut("rows of a sample", f"{cap:,} of {total:,}")
     table = _plain(pa.concat_tables(parts) if parts else _take(ds, [], wanted))
@@ -338,11 +394,6 @@ def _keys(column: pa.Array, kind: ColumnKind) -> tuple[pa.Array, int]:
         text = _text(text, KEY_CHARS)
     prefix = "i:" if kind is ColumnKind.INTEGER else "s:"
     return _call("binary_join_element_wise", pa.scalar(prefix), text, pa.scalar("")), clipped
-
-
-def _size(n: int) -> str:
-    """A bound in bytes as a person reads it: whole mebibytes, or bytes below one."""
-    return f"{n // MiB:,} MiB" if n >= MiB else f"{n:,} byte" + ("" if n == 1 else "s")
 
 
 def _ordinal(n: int) -> str:
@@ -416,7 +467,7 @@ def bounded(body: bytes) -> bytes:
         ValidationError: ``body`` is larger than :data:`ANSWER_BYTES`.
     """
     if len(body) > ANSWER_BYTES:
-        raise ValidationError(f"this view's answer would be larger than {_size(ANSWER_BYTES)}; pick columns with shorter values")
+        raise ValidationError(f"this view's answer would be larger than {size_in_words(ANSWER_BYTES)}; pick columns with shorter values")
     return body
 
 
@@ -732,7 +783,7 @@ def _graph_rows(ds: lance.LanceDataset, picks: _GraphPicks, spec: GraphSpec, cap
     if relation is None:
         ends = ends.replace(" and relation", "").replace(", ", " and ")
     table, extent = _within_keys(
-        table, extent, ("s", "t", *(["r"] if relation is not None else [])), f"a graph holds at most {_size(KEY_BYTES)} of ids ({ends} together)"
+        table, extent, ("s", "t", *(["r"] if relation is not None else [])), f"a graph holds at most {size_in_words(KEY_BYTES)} of ids ({ends} together)"
     )
     src, clipped_src = _keys(_column(table, "s"), source.kind)
     dst, clipped_dst = _keys(_column(table, "t"), target.kind)
@@ -1064,7 +1115,7 @@ def name_graph(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSpe
     if (label is None and group is None) or len(rowids) == 0:
         return graph
     projection = {name: _read_as(column, LABEL_CHARS) for name, column in (("l", label), ("g", group)) if column is not None}
-    found = scan(ds, columns={**projection, ROW_ID: ROW_ID}, filter=f"{ROW_ID} IN ({', '.join(str(r) for r in rowids.to_numpy())})")
+    found = read_rows(ds, projection, lambda read: _texts_cut(read, projection), rowids)
     at = _call("index_in", labelled_by, options=pc.SetLookupOptions(value_set=_column(found, ROW_ID).cast(pa.int64())))
     nodes = graph.nodes
     for name, read in (("name", "l"), ("type", "g")):
@@ -1264,7 +1315,7 @@ def _path_levels(text: pa.ChunkedArray, separator: str, within: Budget, step: in
                 held=(
                     f"a tree holds at most {PATH_LEVELS:,} path parts (each level of each row's path is one)"
                     if reached[past] > PATH_LEVELS
-                    else f"a tree holds at most {_size(PATH_TEXT_BYTES)} of different level names"
+                    else f"a tree holds at most {size_in_words(PATH_TEXT_BYTES)} of different level names"
                 ),
             )
         held, named = int(reached[-1]) if len(reached) else held, int(held_text[-1]) if len(held_text) else named
@@ -1636,7 +1687,7 @@ def _tree_rows(ds: lance.LanceDataset, picks: _TreePicks, spec: TreeSpec, within
                 raise TypeError("the rows a split fitted split past its bounds")
             levels = split
     else:
-        table, extent = _within_keys(table, extent, ("n", "p"), f"a tree holds at most {_size(KEY_BYTES)} of ids and parents")
+        table, extent = _within_keys(table, extent, ("n", "p"), f"a tree holds at most {size_in_words(KEY_BYTES)} of ids and parents")
     sized = _finite(_column(table, "z")) if size is not None else pa.array([True] * table.num_rows, pa.bool_())
     dropped = table.num_rows - _count(sized) if size is not None else 0
     amounts = _number(_column(table, "z")).to_pylist() if size is not None else [1.0] * table.num_rows
@@ -1822,7 +1873,8 @@ def name_tree(ds: lance.LanceDataset, columns: list[ColumnView], spec: TreeSpec,
     rowids = sorted({n.first for n in nodes if n.first is not None})
     if not rowids:
         return tree
-    found = scan(ds, columns={"l": _read_as(label, LABEL_CHARS), ROW_ID: ROW_ID}, filter=f"{ROW_ID} IN ({', '.join(str(r) for r in rowids)})")
+    projection = {"l": _read_as(label, LABEL_CHARS)}
+    found = read_rows(ds, projection, lambda read: _texts_cut(read, projection), pa.array(rowids, pa.uint64()))
     names = found.column("l")
     if pa.types.is_temporal(names.type):  # Python holds no nanosecond, and no year past 9999
         names = _call("replace_substring_regex", names.cast(pa.string()), options=pc.ReplaceSubstringOptions(r"\.0+\b", ""))

@@ -13,10 +13,10 @@ import lance
 import pyarrow as pa
 
 from workbench.arrow_answers import compute, key_of, take_matching
+from workbench.lancekit.cells import as_it_is, joined_chars, read_found, shortened
 from workbench.lancekit.descriptor import Declared
 from workbench.lancekit.introspect import TableInfo
 from workbench.lancekit.predicate import one_of
-from workbench.lancekit.read_summary import scan
 
 
 #: Documents per ``doc IN (...)`` read: a page of a thousand rows of a thousand documents is two reads, not one list of
@@ -50,9 +50,11 @@ def attach_document_fields(documents: lance.LanceDataset, doc_key: str, fields: 
         return rows
     docs = compute("unique", rows.column(doc_key).drop_null()).to_pylist()
     read: list[pa.Table] = []
+    columns = {name: as_it_is(name) for name in (doc_key, *fields)}
+    short = shortened(joined_chars(rows.num_rows, len(fields)), each="each text of a document")
     for start in range(0, len(docs), DOCUMENTS_PER_READ):
         batch = docs[start : start + DOCUMENTS_PER_READ]
-        read.append(scan(documents, columns=[doc_key, *fields], filter=one_of(documents.schema.field(doc_key), batch)))
+        read.append(read_found(documents, columns, short, found_by=[doc_key], filter=one_of(documents.schema.field(doc_key), batch)))
     found = pa.concat_tables(read) if read else documents.schema.empty_table().select([doc_key, *fields])
     matched = take_matching(rows, key_of(rows, [doc_key]), found, key_of(found, [doc_key]))
     for field in fields:

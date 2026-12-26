@@ -100,7 +100,7 @@ def nearest_to(
 
     def ask() -> pa.Table:
         # One more than asked for: the item is its own nearest row, and is left out.
-        return vector_search(ds, seed, binding.column, payload_columns=fields, n=n + 1, where=None, metric=metric, scan={"with_row_id": True, **SCAN_OPTIONS})
+        return vector_search(ds, seed, binding.column, payload_columns=fields, n=n + 1, where=None, metric=metric, with_row_id=True, scan=SCAN_OPTIONS)
 
     ranked = in_scan_slot(slots, stop, lambda _: ask(), doing="finding an item's neighbours", helps=_HELPS) if left else ask()
     values = dict(zip(declared.identity.item_fields, key, strict=True))

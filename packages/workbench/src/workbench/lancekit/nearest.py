@@ -15,7 +15,7 @@ import lance
 import numpy as np
 import pyarrow as pa
 
-from workbench.lancekit import read_summary
+from workbench.lancekit.cells import ROW_ID, as_it_is, read_found, shortened
 from workbench.lancekit.descriptor import Declared, EmbeddingBinding
 from workbench.lancekit.introspect import TableInfo
 
@@ -72,6 +72,7 @@ def vector_search(
     where: str | None,
     prefilter: bool = True,
     metric: str | None = "cosine",
+    with_row_id: bool = False,
     scan: Mapping[str, Any] | None = None,
 ) -> pa.Table:
     """The ``n`` rows of ``table`` nearest ``vec`` in ``column`` by ``metric``, each with ``payload_columns`` and its
@@ -97,14 +98,17 @@ def vector_search(
         "maximum_nprobes": VECTOR_MAX_NPROBES or None,
         "refine_factor": VECTOR_REFINE_FACTOR,
     }
-    return read_summary.scan(
+    rows = read_found(
         table,
-        columns=[*payload_columns, "_distance"],
+        {name: as_it_is(name) for name in payload_columns},
+        shortened(),
+        ranked=["_distance"],
         nearest=query if metric is None else query | {"metric": metric},
         filter=where or None,
         prefilter=prefilter,
         **(scan or {}),
     )
+    return rows if with_row_id else rows.drop_columns([ROW_ID])
 
 
 def similarity_binding(declared: Declared, tables: Mapping[str, TableInfo]) -> EmbeddingBinding | None:

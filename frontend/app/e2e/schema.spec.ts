@@ -268,7 +268,7 @@ test('a schema that is refused, is of a version gone or holds no table, and rows
 
 	// Rows past a bound are past it however often they are asked for.
 	const past =
-		"filtering reads 'title' whole, 1,500,000,000 bytes on disk, past the 1,073,741,824-byte bound a filter may read";
+		"filtering reads 'title' whole, 1,431 MiB on disk, past the 1,024 MiB a filter may read";
 	await page.route(ROWS_READ, (route) => route.fulfill({ status: 400, json: { detail: past } }));
 	await card(page, 'documents').getByRole('button', { name: 'Open rows of documents' }).click();
 	await expect(panel(page).getByRole('alert')).toHaveText('The rows could not be read.');

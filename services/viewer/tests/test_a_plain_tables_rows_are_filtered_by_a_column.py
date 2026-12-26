@@ -235,8 +235,8 @@ def test_a_filter_too_wide_to_count_stops_at_its_page_and_says_that_more_rows_fo
 @pytest.mark.parametrize(
     ("bound", "detail"),
     [
-        pytest.param("FILTER_READ_BYTES", "filtering reads {column!r} whole, {figure:,} bytes on disk, past the 1-byte bound a filter may read", id="read"),
-        pytest.param("FILTER_HELD_BYTES", "bytes of {column!r} at once, past the 1-byte bound a filter may hold", id="held"),
+        pytest.param("FILTER_READ_BYTES", "filtering reads {column!r} whole, {figure:,} bytes on disk, past the 1 byte a filter may read", id="read"),
+        pytest.param("FILTER_HELD_BYTES", "bytes of {column!r} at once, past the 1 byte a filter may hold", id="held"),
     ],
 )
 @pytest.mark.parametrize(

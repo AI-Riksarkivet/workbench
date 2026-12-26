@@ -1450,3 +1450,65 @@ the store the runs lie within a sixth of it, on the disk within a half.
   in 2.1 s from the disk; it holds 16 bytes an item, and never a key.
 
 Not measured: more than one reader at once, a publish larger than a million labels, and a real object store.
+
+## A page of long cells
+
+What a request holds, and how long it takes, where rows' cells are read a few at a time (`workbench.lancekit.cells`,
+`docs/design/data-path.md` § A few rows' cells) and where they were read together. Read 2026-12-26 on pylance 15.0.0 with the
+media image's allocator settings, on the shared development machine.
+
+**What it holds**, the peak past what the process held before, MiB: 2,000 small rows and 16 cells of 40 MiB among the first 50,
+of one letter repeated (1.6 MB on disk for every table) and of random text (333 MiB a table), each door in a process of its own, and
+for what it holds now on two CPUs, since a slow reader is what lets Lance decode ahead of it.
+
+| Door | Repeated, before | now | Random, before | now |
+| --- | --- | --- | --- | --- |
+| a plain table's page of 50, of 200 | 239, 239 | 45, 84 | 664, 664 | 63, 63 |
+| sorted, filtered by a number | 242, 240 | 48, 46 | 668, 666 | 65, 63 |
+| sorted by the long column, which the 256 rows its width is judged by meet | 1,982 | refused | 2,315 | refused |
+| filtered by the long column | refused | refused | 974 | refused |
+| found by a word, similar rows, one row | 10, 45, 39 | 7, 48, 42 | 671, 66, 60 | 8, 67, 62 |
+| a page of lists | 519 | 114 | 851 | 83 |
+| a profile; an atlas, a graph or a tree set up on it | 1,280 | 86 | 1,279 | 66 |
+| a described dataset's rows | 1,163 | 55 | 1,161 | 63 |
+| its documents, one document | 841, 160 | 44, 41 | 841, 161 | 62, 61 |
+| a document's parts | 2,564 | 51 | 2,562 | 62 |
+| 50 selected points' rows, 50 items' rows by key | 4,484 | 105 | 4,483 | 93 |
+| an item's neighbours | 1,016 | 101 | 1,343 | 69 |
+| the suggested description | 119 | 42 | 119 | 62 |
+| 200 hits of a search by words, the 16 among them | 6,076 | 202 | past the 12 GiB it was given | 194 |
+| the words a graph's passages are looked for in, a document's | 1,279 | 44 | 1,278 | 63 |
+| a plain binary cell of 320 MiB behind a media link, refused | 959 | 640 | 959 | 640 |
+
+**The worst that is left**: the 16 cells of random text lying together after 34 short rows, a page of 50 and of 200 rows, holds 540 and
+498 MiB of a table of 2,000 rows (two, 4, 8 and 16 rows are short, and the next 16 are asked for by them), and up to 700 MiB of one
+of 400,000, whose average is small, so that the first step holds them all. The repeated text there holds 83 and 166 MiB.
+
+**What it costs a table of short cells**, the 1,000,000-row scale dataset, each request a new one, the middle of 40 reads on
+the disk and of 12 on the store of `scripts/scale_store.py` at 20 ms a request; the last line is a table of 1,200 pages of
+140 KB of text each.
+
+| Request | Disk, before | now | 20 ms store, before | now |
+| --- | --- | --- | --- | --- |
+| a plain table's page of 50 | 7.2 | 9.3 | 55 | 59 |
+| of 200 | 7.8 to 8.6 | 10.5 to 12.5 | 58 | 61 |
+| a described dataset's rows, 50 | 10.2 | 11.1 | 79 | 83 |
+| its documents, 24 | 6.7 | 9.1 | 54 | 56 |
+| 50 selected points' rows | 8.3 | 11.2 | 103 | 107 |
+| 1,000 selected points' rows | 13 | 33 | 109 | 129 |
+| a search's 50 hits | 13 | 15 | 133 | 140 |
+| a search's 200 hits | 13 | 18 | 94 | 101 |
+| a profile, the first | 56 | 94 | 119 | 168 |
+| a page of 50 rows of 140 KB each | 23 | 40 | 72 | 200 |
+
+- **A batch costs about 0.05 ms**, which is a page's 2 to 3 ms.
+- **A page of long rows is asked for in steps** of 2, 4, 8, 16, 16 and 4 rows, a round trip each. Steps of up to 32 rows took one
+  round trip less, 176 ms on the store, and could hold twice as much.
+- **One long row makes the three steps from it on small.** A page of 200 such rows with one of 24 MiB at the twenty-first takes 20 reads,
+  659 ms on the store and 177 on the disk. Were it remembered to the page's end it would be 174 reads, 4,482 ms and 505.
+- **A sort's long cells are looked for in 256 rows alone.** 16 repeated texts of 40 MiB that lie between them, among 2,016 rows, are
+  sorted, holding 2.0 GiB for a page of 50. The longest `octet_length` of the column, streamed, takes 64 ms of the 1,000,000 short
+  texts whose sort takes 66, and holds 1.3 GiB of those 16 itself; four rows a batch it holds 0.3 GiB and takes 0.45 s of 100,000 rows.
+- **The words a graph's passages are looked for in** take about 15 ms more for 1,000 rows of the named documents: 166 ms, not 20, for 10,000.
+
+Not measured: many readers at once, and a real object store.

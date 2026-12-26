@@ -142,5 +142,5 @@ def test_vectors_no_index_answers_are_judged_before_they_are_read(opened: Open, 
 
     assert refused.status_code == 400, refused.text
     assert "'embedding'" in refused.text
-    assert "1-byte bound" in refused.text
+    assert "past the 1 byte" in refused.text
     assert answered.status_code == 200, answered.text

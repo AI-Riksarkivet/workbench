@@ -342,13 +342,14 @@ def _open_cell(state: AppState, caller: LakehouseCaller, signed: SignedBlob) -> 
         found = scan(ds, columns=[signed.column], filter=f"_rowid = {int(signed.row)}", limit=1)
         if found.num_rows == 0 or not found.column(signed.column)[0].is_valid:
             raise NotFoundError("no payload for this media URL")
-        payload: bytes = found.column(signed.column)[0].as_py()
-        size = len(payload)
+        # As Lance answered it, never copied: the cell is held twice over while it is read already.
+        payload: pa.Buffer = found.column(signed.column)[0].as_buffer()
+        size = payload.size
         if size > MAX_PLAIN_CELL_BYTES:
             raise NotFoundError(f"this payload is plain binary over {MAX_PLAIN_CELL_BYTES} bytes, too large to serve whole")
 
         def read(offset: int, length: int) -> bytes:
-            return payload[offset : offset + length]
+            return payload.slice(offset, length).to_pybytes()
 
         def close() -> None:
             return None

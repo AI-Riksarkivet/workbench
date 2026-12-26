@@ -62,7 +62,7 @@ def get_topics(caller: CallerDep, state: StateDep, dataset: DatasetParam = None,
         return _NOT_BUILT
     ds, column = handle.dataset(table), column or _DEFAULT_HIERARCHY_COLUMN
     capability_tables.require_columns(table, int(ds.version), ds.schema.names, (_LAYERS, _N_CHUNKS, column))
-    rows = scan(ds).to_pylist()
+    rows = scan(ds, columns=[_LAYERS, _N_CHUNKS, column], limit=1, batch_size=1).to_pylist()
     if not rows:
         return _NOT_BUILT
     # Each is non-null by the writer's contract (build_topic_tree), so a null fails the read rather than answering a

@@ -17,9 +17,10 @@ from pydantic import BaseModel, Field
 
 from viewer.services.dataset_graph import GraphStructure, NodeTable, as_keys
 from viewer.services.plain_rows import SCAN_OPTIONS
+from workbench.lancekit.cells import GROUP_ROWS, ROW_ID, as_it_is, read_rows
 from workbench.lancekit.introspect import is_text_type
 from workbench.lancekit.predicate import eq, or_
-from workbench.lancekit.read_summary import cut, scan_batches
+from workbench.lancekit.read_summary import cut, scan, scan_batches
 
 
 if TYPE_CHECKING:
@@ -128,18 +129,28 @@ def rows_of(
         left_out.append("the dataset names no text of its rows a passage could be found by")
     elif spoken and key not in items.schema.names:
         left_out.append("the dataset's rows name no document a passage could be looked for in")
-    elif spoken:
+    elif spoken and words is not None:
+        spoken_in: str = words
         time_column = declared.time.start if declared.time is not None and declared.time.start in items.schema.names else None
         wanted = _Said(spoken, timed=time_column is not None)
         matched: set[int] = set()
-        columns = [key, words, *([time_column] if time_column is not None else [])]
         in_them = or_(*(eq(key, doc) for doc in wanted.documents(items.schema.field(key).type)))
-        for batch in scan_batches(items, columns=columns, filter=in_them, with_row_id=True, **SCAN_OPTIONS) if in_them else ():
-            starts = batch.column(time_column).to_pylist() if time_column is not None else [None] * batch.num_rows
-            for rowid, doc, text, start in zip(*(batch.column(name).to_pylist() for name in ("_rowid", key, words)), starts, strict=True):
+        beside = [key, *([time_column] if time_column is not None else [])]
+        rows = scan(items, columns=beside, filter=in_them, with_row_id=True) if in_them else pa.table({name: [] for name in (*beside, ROW_ID)})
+        starts = rows.column(time_column).to_pylist() if time_column is not None else [None] * rows.num_rows
+        of = dict(zip(rows.column(ROW_ID).to_pylist(), zip(rows.column(key).to_pylist(), starts, strict=True), strict=True))
+
+        def heard(read: pa.Table) -> pa.Table:
+            """The passages looked for in the words read, of which none are kept."""
+            for rowid, text in zip(read.column(ROW_ID).to_pylist(), read.column(spoken_in).to_pylist(), strict=True):
+                doc, start = of[rowid]
                 if at := wanted.said_by(doc, text or "", start):
                     found[rowid] = min(found.get(rowid, at[0]), at[0])
                     matched.update(at)
+            return read.set_column(read.schema.get_field_index(spoken_in), spoken_in, pa.nulls(read.num_rows, pa.string()))
+
+        for first in range(0, rows.num_rows, GROUP_ROWS):
+            read_rows(items, {spoken_in: as_it_is(spoken_in)}, heard, rows.column(ROW_ID).slice(first, GROUP_ROWS))
             if passed():
                 left_out.append(f"the documents' rows were read until {seconds:g} s")
                 cut("deadline of a graph query", f"{seconds:g} s")

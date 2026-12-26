@@ -9,9 +9,10 @@ alignments column is the ``alignments`` capability's column part. Sync handlers
 """
 
 import logging
-from collections.abc import Callable
-from typing import Annotated
+from collections.abc import Callable, Sequence
+from typing import Annotated, Final
 
+import lance
 import pyarrow as pa
 import pyarrow.compute as pc
 from fastapi import APIRouter, Path, Query, Response
@@ -29,13 +30,13 @@ from viewer.services.find_fetch import (
     chunk_id,
     live_offsets,
     marker_of,
-    read_span,
     require_current,
     runs,
 )
 from workbench.arrow_answers import CLOSED_TEXT, arrow_body, arrow_bytes_answer, compute, with_metadata
 from workbench.exceptions import NotFoundError
 from workbench.lancekit.answers import AnswerKey, IfNoneMatch, answer_bytes, dataset_of, keyed_reads, request_digest
+from workbench.lancekit.cells import ROW_ID, MiB, as_it_is, read_slice, shortened
 from workbench.lancekit.descriptor import Declared
 from workbench.lancekit.keys import key_is, validate_doc_key
 from workbench.lancekit.read_at import AtParam
@@ -49,6 +50,10 @@ from workbench.media.state import AppState, dataset_handle
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["chunks"], route_class=ReadRoute)
+
+
+#: The most bytes of whole cells one chunk of a document's parts holds: the 32,768 rows a chunk may have, of 2 KB each.
+PARTS_BYTES: Final = 64 * MiB
 
 
 def alignments_binding(declared: Declared) -> tuple[str, str] | None:
@@ -132,6 +137,16 @@ def _encode(parts: _Parts, rows: pa.Table) -> _PartsChunk:
     return _PartsChunk(body=arrow_body(rows), rows=rows.num_rows, t_start=bound(parts.start, "min"), t_end=bound(parts.end or parts.start, "max"))
 
 
+def _read_parts(ds: lance.LanceDataset, span: Span, columns: Sequence[str]) -> pa.Table:
+    """``span``'s rows of ``columns``, a few read at a time (`workbench.lancekit.cells`)."""
+    fragment = ds.get_fragment(span.fragment)
+    if fragment is None:
+        raise NotFoundError("the chunk is no longer part of the table")
+    read = {name: as_it_is(name) for name in columns}
+    short = shortened(answer_bytes=PARTS_BYTES)
+    return read_slice(ds, read, short, limit=span.end - span.start, offset=span.start, fragments=[fragment]).drop_columns([ROW_ID])
+
+
 def _parts_chunk(state: AppState, table: TableIdentity, chunk: str, build: Callable[[], _PartsChunk]) -> _PartsChunk:
     """A chunk of a document's rows, built once and kept by its id in the pod's answers."""
     key = AnswerKey(dataset=table.dataset, reads=(), request=request_digest("parts-chunk", chunk))
@@ -165,7 +180,7 @@ def doc_chunks(
         for fragment, offsets in sorted(live_offsets(ds, addresses).items()):
             for span in runs(fragment, offsets):
                 cid = chunk_id(table, marker_of(ds, fragment, parts.group), span, parts.group)
-                listed.append((cid, span, _parts_chunk(state, table, cid, lambda span=span: _encode(parts, read_span(ds, span, parts.columns)))))
+                listed.append((cid, span, _parts_chunk(state, table, cid, lambda span=span: _encode(parts, _read_parts(ds, span, parts.columns)))))
         listed.sort(key=lambda item: (item[2].t_start is None, item[2].t_start or 0.0, item[1].fragment, item[1].start))
         manifest = pa.table(
             {
@@ -207,5 +222,5 @@ def doc_chunk(
     table = TableIdentity(dataset=dataset_of(handle), table=handle.qualified_table(parts.table), location=ds.uri)
     span = Span(fragment=fragment, start=start, end=end)
     require_current(ds, table, span, parts.group, chunk)
-    built = _parts_chunk(state, table, chunk, lambda: _encode(parts, read_span(ds, span, parts.columns)))
+    built = _parts_chunk(state, table, chunk, lambda: _encode(parts, _read_parts(ds, span, parts.columns)))
     return arrow_bytes_answer(built.body, headers=LONG_LIVED)

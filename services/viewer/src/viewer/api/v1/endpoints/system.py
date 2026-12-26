@@ -25,11 +25,12 @@ from workbench.exceptions import NotFoundError
 from workbench.governed.deps import ANONYMOUS_SUBJECT
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.answers import IfNoneMatch, answer_bytes, keyed_reads
+from workbench.lancekit.cells import ROW_ID, as_it_is, read_found, read_slice, shortened
 from workbench.lancekit.column_kinds import FLOAT_TYPES, WHOLE_TYPES
 from workbench.lancekit.introspect import ColumnInfo
 from workbench.lancekit.keys import key_is, validate_doc_key
 from workbench.lancekit.read_at import AtParam
-from workbench.lancekit.read_summary import asked, scan
+from workbench.lancekit.read_summary import asked
 from workbench.lancekit.registry import DatasetHandle
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.read_route import ReadRoute
@@ -218,7 +219,9 @@ def documents(
         # not a table scan. Making `total` null on every later page would degrade the envelope for an
         # unproven saving.
         total = ds.count_rows()
-        tbl = scan(ds, columns=columns, limit=pagination.page_size, offset=pagination.offset)
+        tbl = read_slice(ds, {name: as_it_is(name) for name in columns}, shortened(), limit=pagination.page_size, offset=pagination.offset).drop_columns(
+            [ROW_ID]
+        )
         return arrow_body(with_metadata(tbl, page=page_of(total=total, params=pagination)))
 
     return answer_bytes(state.answers, key, if_none_match, build)
@@ -241,7 +244,8 @@ def document(
     opened, key = keyed_reads(handle, [table], "document", doc)
 
     def build() -> bytes:
-        found = scan(opened[table], columns=columns, filter=key_is(opened[table].schema, handle.declared.identity.doc_key, doc), limit=1)
+        wanted = key_is(opened[table].schema, handle.declared.identity.doc_key, doc)
+        found = read_found(opened[table], {name: as_it_is(name) for name in columns}, shortened(), filter=wanted, limit=1).drop_columns([ROW_ID])
         if found.num_rows == 0:
             raise NotFoundError("no document by that key")
         return arrow_body(found)

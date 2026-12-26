@@ -25,20 +25,11 @@ where it has none, which a publish's does not. A document's is answered by no in
 are found by reading the column, and the dataset's own list of the document's items is not the same question, since labels
 of a part it holds no more would be left out (`docs/PERFORMANCE.md` § An item's published labels).
 
-WHAT A READ HOLDS. The rows are found first, by their ids alone, then read with every cell cut as Lance reads it, and the read
-ends at :data:`MOST_LABEL_BYTES`. What it holds past its answer is bounded by nothing the table's writer says or shapes, neither
-how wide its cells are on average nor how well they compress (measured 2026-12-25, pylance 15.0.0):
-
-- What is DECODED. Lance decodes a batch's cells whole before it cuts them, whatever `batch_size_bytes` says, so the rows
-  come one a batch: at most two labels' cells are held whole. 64 labels of a 40 MiB text each, in a file they compress to
-  0.25 MiB of, held 5,155 MiB in one batch and 78 MiB one a batch.
-- What is FETCHED. Lance fetches all it was asked for of a file before the first batch comes, whatever `io_buffer_size` says, and
-  holds up to 1.6 times that. No read fetches more than the files its rows are in hold, so rows are asked for together only
-  while their files take :data:`FETCHED_BYTES`, or :data:`SLOT_FETCHED_BYTES` in the pod's scan slot, and one row at a time,
-  in the slot too, of a file larger than that (:func:`_asked_together`).
-
-So one label's own cells are what no bound here holds: they are fetched, and decoded whole, twice over. A cell of 40 MiB takes
-80 MiB; Arrow's text ends at 2 GiB a cell.
+WHAT A READ HOLDS. The rows are found first, by their ids alone, then read as `workbench.lancekit.cells` reads any few rows,
+which says what one holds: one label's cells decoded at a time, and labels asked for together only while the files they are in
+hold little, or :data:`SLOT_FETCHED_BYTES` in the pod's scan slot, and one at a time, in the slot too, of a file larger than
+that. It ends at :data:`MOST_LABEL_BYTES`. One label's own cells are what no bound holds: they are fetched, and decoded whole,
+twice over. A cell of 40 MiB takes 80 MiB; Arrow's text ends at 2 GiB a cell.
 """
 
 from __future__ import annotations
@@ -47,10 +38,9 @@ import json
 import logging
 import re
 import threading
-from collections.abc import Callable, Generator, Iterator, Sequence
-from contextlib import closing
+from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime
-from typing import Any, Final, cast
+from typing import Any, Final
 from urllib.parse import quote, unquote
 
 import httpx
@@ -64,15 +54,16 @@ from pydantic import AwareDatetime, BaseModel, Field
 from pydantic import ValidationError as MalformedError
 
 from viewer.services.integrity import EXAMPLES, OutOfTime, Watch, key_hashes
-from viewer.services.plain_rows import PAGE_SCAN_OPTIONS, ROW_ID, SCAN_OPTIONS, bytes_on_disk, cut_text, in_scan_slot, quote_column, require_read_within
+from viewer.services.plain_rows import SCAN_OPTIONS, cut_text, in_scan_slot, quote_column, require_read_within
 from workbench.arrow_answers import compute, with_metadata
 from workbench.build_slots import BuildSlots
 from workbench.deadline import request_within
 from workbench.exceptions import ForbiddenError, NotFoundError, UnprocessableError, ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.absence import reads_as_absent
-from workbench.lancekit.answers import CallerGone, compacted
+from workbench.lancekit.answers import CallerGone
 from workbench.lancekit.catalog import CALL_TIMEOUT_S, bounded
+from workbench.lancekit.cells import ROW_ID, asked_together, bytes_on_disk, file_bytes, read_together, rows_named
 from workbench.lancekit.introspect import TableAt, is_text_type
 from workbench.lancekit.keys import doc_of_key, unit_key
 from workbench.lancekit.one_read import at_once
@@ -101,14 +92,8 @@ LINEAGE_TABLES: Final = 500
 #: Arrow they may take.
 MOST_LABELS: Final = 10_000
 MOST_LABEL_BYTES: Final = 16 * 1024 * 1024
-#: How many of an item's labels are asked for at once at most, and the most bytes the files they are in may hold: read as any
-#: request reads, and in the pod's scan slot, which sets 256 MiB aside.
-GROUP_ROWS: Final = 1024
-FETCHED_BYTES: Final = 32 * 1024 * 1024
+#: The most bytes the files an item's labels are in may hold to be read together in the pod's scan slot, which sets 256 MiB aside.
 SLOT_FETCHED_BYTES: Final = 144 * 1024 * 1024
-#: How many bytes of labels, decoded whole, are gathered before their cells are cut: one that holds more is cut by itself.
-GATHERED_BYTES: Final = 4 * 1024 * 1024
-LABEL_SCAN_OPTIONS: Final[dict[str, Any]] = {"fragment_readahead": 1, "batch_readahead": 1, "batch_size": 1}
 #: The scan of the few narrow columns an item is found or counted by, several fragments ahead: a publish has one for each of
 #: its writes, and one read after another each costs its round trips to the store. Of 1,000,000 labels in 29 fragments, on a
 #: store that waits 20 ms: 690 ms one fragment ahead, 71 ms with 16 (measured 2026-12-25, pylance 15.0.0). As many as
@@ -129,8 +114,6 @@ KEY_CHARS: Final = 2048
 MOST_ITEMS: Final = 1_000_000
 #: How many keys are taken apart at once.
 _KEYS_AT_ONCE: Final = 8192
-#: Where Lance says a row is: its fragment, in the high 32 bits, and its place there.
-ROW_ADDRESS: Final = "_rowaddr"
 _WHOLE: Final = re.compile(r"-?[0-9]{1,18}")
 
 #: Why a deployment offers no published labels at all.
@@ -370,7 +353,7 @@ def _told(state: AppState, caller: LakehouseCaller, qualified: str) -> Publish |
         named["slug"] = cut_text("`project_slug`", SLUG_CHARS, dictionary=pa.types.is_dictionary(kind))
     if (at := ds.schema.get_field_index("published_at")) >= 0 and pa.types.is_timestamp(ds.schema.field(at).type):
         named["at"] = "`published_at`"
-    first: dict[str, Any] = next(iter(scan(ds, columns=named, limit=1, **PAGE_SCAN_OPTIONS | {"batch_size": 1}).to_pylist()), {}) if named else {}
+    first: dict[str, Any] = next(iter(scan(ds, columns=named, limit=1, batch_size=1, batch_readahead=1).to_pylist()), {}) if named else {}
     published_at = first.get("at")
     return Publish(
         table=qualified,
@@ -478,23 +461,13 @@ def _of_item(handle: DatasetHandle, key: Sequence[str], *, document: bool) -> st
     return or_(f"array_has(item_keys, {quote_literal(doc)})", f"starts_with(item_keys[1], {quote_literal(f'{doc}/')})")
 
 
-def _fixed(schema: pa.Schema) -> dict[str, str]:
-    """The columns read whose every value takes the same few bytes."""
-    names = dict.fromkeys([*_AS_DRAWN.values(), *_BESIDE])
-    return {name: quote_column(name) for name in names if _of_fixed_width(schema.field(name).type)}
-
-
-def _of_fixed_width(kind: pa.DataType) -> bool:
-    return pa.types.is_primitive(kind) or pa.types.is_boolean(kind)
-
-
 #: The longest cell answered of each column whose cells are bounded one by one; any other text's is :data:`NAME_CHARS`.
 _LONGEST: Final = {"text": TEXT_CHARS, "mask": MASK_CHARS, "attributes": FIELDS_CHARS, "links": LINKS_CHARS, "polygon": OUTLINE_NUMBERS}
 
 
 def _cells(schema: pa.Schema) -> dict[str, str]:
-    """The columns read whose cells may be of any length: a JSON value's text and a name of a dictionary cut by Lance, any other
-    as it is, for :func:`_held_short`, since an expression a column for each batch of one label costs more than its read."""
+    """The columns read: a JSON value's text and a name of a dictionary cut by Lance, any other as it is, for
+    :func:`_held_short`, since an expression a column for each batch of one label costs more than its read."""
     cells = {"item_key": f"left(item_keys[1], {KEY_CHARS})"}
     for name in dict.fromkeys([*_AS_DRAWN.values(), *_BESIDE]):
         kind, quoted = schema.field(name).type, quote_column(name)
@@ -502,7 +475,7 @@ def _cells(schema: pa.Schema) -> dict[str, str]:
             cells[name] = f"left(json_extract({quoted}, '$'), {_LONGEST[name] + 1})"
         elif pa.types.is_dictionary(kind):
             cells[name] = cut_text(quoted, _LONGEST[name] + 1 if name in _LONGEST else NAME_CHARS, dictionary=True)
-        elif not _of_fixed_width(kind):
+        else:
             cells[name] = quoted
     return cells
 
@@ -529,49 +502,6 @@ def _held_short(read: pa.Table) -> tuple[pa.Table, int]:
     return read, compute("sum", past).as_py() or 0
 
 
-def _within(read: pa.Table, room: int) -> pa.Table:
-    """The first rows of ``read`` that take at most ``room`` bytes."""
-    if read.nbytes <= room:
-        return read
-    for rows in range(read.num_rows):
-        if (room := room - read.slice(rows, 1).nbytes) < 0:
-            return read.slice(0, rows)
-    return read
-
-
-def _file_bytes(fragment: lance.LanceFragment) -> int | None:
-    """The bytes of ``fragment``'s data files as the table's manifest has them, which Lance reads each by; ``None`` where it
-    names none for one."""
-    sizes = [file.file_size_bytes for file in fragment.data_files()]
-    return sum(size for size in sizes if size) if all(sizes) else None
-
-
-def _asked_together(ds: lance.LanceDataset, found: pa.Table) -> tuple[list[list[int]], bool]:
-    """The labels ``found`` (their row ids and addresses) in the groups each read asks for, so that the files of one group hold
-    at most :data:`FETCHED_BYTES`, and whether they are read in the scan slot, where that is :data:`SLOT_FETCHED_BYTES` and a
-    label in a larger file is a group of its own. A file larger than that without the slot counts as the bytes of the columns
-    read that have no fixed width, in the whole table, where they are fewer."""
-    ids, fragments = found.column(ROW_ID).to_pylist(), [address >> 32 for address in found.column(ROW_ADDRESS).to_pylist()]
-    read = set(fragments)
-    sizes = {fragment.fragment_id: _file_bytes(fragment) for fragment in ds.get_fragments() if fragment.fragment_id in read}
-    if any(size is None or size > FETCHED_BYTES for size in sizes.values()):
-        on_disk = bytes_on_disk(ds)
-        wide = sum(on_disk.get(name, 0) for name in ("item_keys", *_cells(ds.schema)))
-        sizes = {fragment: wide if size is None else min(size, wide) for fragment, size in sizes.items()}
-    held = {fragment: size or 0 for fragment, size in sizes.items()}
-    slotted = max(held.values(), default=0) > FETCHED_BYTES
-    most = SLOT_FETCHED_BYTES if slotted else FETCHED_BYTES
-    groups: list[list[int]] = []
-    of: set[int] = set()
-    for row, fragment in zip(ids, fragments, strict=True):
-        if not groups or len(groups[-1]) == GROUP_ROWS or sum(held[each] for each in of | {fragment}) > most:
-            groups.append([])
-            of = set()
-        groups[-1].append(row)
-        of.add(fragment)
-    return groups, slotted
-
-
 def _key_scan_options(ds: lance.LanceDataset, columns: Sequence[str]) -> dict[str, Any]:
     """The options of a scan of the narrow ``columns``: as many files ahead as hold :data:`KEYS_AHEAD_BYTES` of them, each
     counted as the largest there is."""
@@ -579,7 +509,7 @@ def _key_scan_options(ds: lance.LanceDataset, columns: Sequence[str]) -> dict[st
     read = sum(on_disk.get(name, 0) for name in columns)
     ahead = FILES_AHEAD
     if read > KEYS_AHEAD_BYTES:
-        largest = min(read, max(_file_bytes(fragment) or read for fragment in ds.get_fragments()))
+        largest = min(read, max(file_bytes(fragment) or read for fragment in ds.get_fragments()))
         ahead = max(1, min(FILES_AHEAD, KEYS_AHEAD_BYTES // largest))
     return SCAN_OPTIONS | {"fragment_readahead": ahead}
 
@@ -600,36 +530,6 @@ def _require_found_within(ds: lance.LanceDataset, *, document: bool) -> None:
         raise UnprocessableError(str(exc)) from exc
 
 
-def _group_cells(ds: lance.LanceDataset, asked: str, room: int, check: Callable[[], None]) -> tuple[pa.Table, int, bool]:
-    """The cells of the labels ``asked`` for, one label a batch and wide cells cut before the next is taken: their first
-    rows that take at most ``room`` bytes, how many had a cell past its bound, and whether that is all of them."""
-    kept: list[pa.Table] = []
-    gathered: list[pa.RecordBatch] = []
-    size = short = 0
-
-    def settle() -> bool:
-        nonlocal room, size, short
-        table, cells = _held_short(_plain(pa.Table.from_batches(gathered)))
-        # Copied, since Arrow makes a cut text's buffer as long as the whole text's was.
-        table = compacted(table)
-        gathered.clear()
-        kept.append(_within(table, room))
-        room, size, short = room - kept[-1].nbytes, 0, short + cells
-        return kept[-1].num_rows == table.num_rows
-
-    # Closed at its end or a bound's, so nothing more of it is fetched.
-    read = scan_batches(ds, columns=_cells(ds.schema), filter=asked, with_row_id=True, **LABEL_SCAN_OPTIONS)
-    with closing(cast("Generator[pa.RecordBatch]", read)) as labels:
-        for label in labels:
-            check()
-            gathered.append(label)
-            size += label.get_total_buffer_size()
-            if size >= GATHERED_BYTES and not settle():
-                return pa.concat_tables(kept), short, False
-    whole = settle() if gathered else True
-    return pa.concat_tables(kept), short, whole
-
-
 def _plain(read: pa.Table) -> pa.Table:
     """``read`` with each text as Arrow's own ``string``, whichever text type its table holds."""
     return pa.table(
@@ -638,34 +538,31 @@ def _plain(read: pa.Table) -> pa.Table:
 
 
 def _read(ds: lance.LanceDataset, groups: list[list[int]], check: Callable[[], None]) -> tuple[pa.Table, int, bool]:
-    """The labels of ``groups`` (:func:`_asked_together`), how many had a cell past its bound, and whether all of them fit
-    :data:`MOST_LABEL_BYTES`; ``check`` ends it where nobody waits. The columns of fixed width are read beside the cells, a
-    group at once: a batch a label costs by the column (1,000 labels, 37 columns: 180 ms a label a batch, 90 ms with these
-    beside, 7 ms in one batch; measured 2026-12-25, pylance 15.0.0)."""
-    if not groups:
-        # The item has no label: the answer has its columns.
-        return _plain(scan(ds, columns=_fixed(ds.schema) | _cells(ds.schema), filter="false", **SCAN_OPTIONS)), 0, True
+    """The labels of ``groups`` (`workbench.lancekit.cells.asked_together`), how many had a cell past its bound, and whether all
+    of them fit :data:`MOST_LABEL_BYTES`; ``check`` ends it where nobody waits."""
+    short = size = 0
+
+    def held_short(labels: pa.Table) -> pa.Table:
+        nonlocal short
+        labels, cells = _held_short(_plain(labels))
+        short += cells
+        return labels
+
     read: list[pa.Table] = []
-    size = short = 0
-    for group in groups:
-        asked = f"{ROW_ID} IN ({', '.join(map(str, group))})"
-        room = MOST_LABEL_BYTES - size
-        both = at_once(
-            [
-                ("fixed", lambda asked=asked: scan(ds, columns=_fixed(ds.schema), filter=asked, with_row_id=True, **SCAN_OPTIONS)),
-                ("cells", lambda asked=asked, room=room: _group_cells(ds, asked, room, check)),
-            ]
+    # An item with no label is answered the columns.
+    for asked in [rows_named(group) for group in groups] or ["false"]:
+        labels, whole = read_together(
+            ds,
+            _cells(ds.schema),
+            held_short,
+            longest=max(TEXT_CHARS, MASK_CHARS, FIELDS_CHARS, LINKS_CHARS),
+            room=MOST_LABEL_BYTES - size,
+            check=check,
+            filter=asked,
         )
-        for failed in both.values():
-            if isinstance(failed, BaseException):
-                raise failed
-        (cells, cut_cells, whole), fixed = cast("tuple[pa.Table, int, bool]", both["cells"]), cast("pa.Table", both["fixed"])
-        fixed = fixed.take(compute("index_in", cells.column(ROW_ID), options=pc.SetLookupOptions(fixed.column(ROW_ID))))
-        labels = pa.table({name: table.column(name) for table in (fixed, cells) for name in table.column_names if name != ROW_ID})
-        fits = _within(labels, room)
-        read.append(fits)
-        size, short = size + fits.nbytes, short + cut_cells
-        if not whole or fits.num_rows < labels.num_rows:
+        read.append(labels.drop_columns([ROW_ID]))
+        size += labels.nbytes
+        if not whole:
             return pa.concat_tables(read), short, False
     return pa.concat_tables(read), short, True
 
@@ -687,7 +584,7 @@ def item_labels(
     _require_found_within(ds, document=document)
     found = scan(ds, columns=[], filter=where, with_row_id=True, with_row_address=True, limit=MOST_LABELS + 1, **_key_scan_options(ds, _FOUND_BY))
     past = found.num_rows > MOST_LABELS
-    groups, slotted = _asked_together(ds, found.slice(0, MOST_LABELS))
+    groups, slotted = asked_together(ds, found.slice(0, MOST_LABELS), _cells(ds.schema), slot_bytes=SLOT_FETCHED_BYTES)
 
     def waited_for() -> None:
         if stop.is_set():

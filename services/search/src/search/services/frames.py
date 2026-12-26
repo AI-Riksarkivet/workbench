@@ -13,9 +13,9 @@ from lance.query import MatchQuery
 from search.services.keyword import keyword_search
 from workbench.arrow_answers import compute, key_of
 from workbench.exceptions import ServiceUnavailableError
+from workbench.lancekit.cells import ROW_ID, as_it_is, read_found, shortened
 from workbench.lancekit.nearest import vector_search
 from workbench.lancekit.predicate import eq
-from workbench.lancekit.read_summary import scan
 
 
 #: The most rows a ranking of frames answers, the best kept. A leg of an ``all`` search ranks up to 600 frames.
@@ -114,7 +114,7 @@ def frames_to_row_hits(target: SearchTarget, ranked: pa.Table, where: str | None
     key_rows = best.select(list(target.key_fields)).to_pylist()
     key_filter = " OR ".join("(" + " AND ".join(eq(field, row[field]) for field in target.key_fields) + ")" for row in key_rows)
     full_filter = f"({key_filter})" + (f" AND ({where})" if where else "")
-    rows = scan(target.row_ds, columns=target.payload_columns, filter=full_filter)
+    rows = read_found(target.row_ds, {name: as_it_is(name) for name in target.payload_columns}, shortened(), filter=full_filter).drop_columns([ROW_ID])
     # The row of each best frame, in the frames' order, without those the filter left out.
     at = compute("index_in", key_of(best, target.key_fields), options=pc.SetLookupOptions(value_set=key_of(rows, target.key_fields).combine_chunks()))
     present = compute("is_valid", at)

@@ -16,9 +16,10 @@ from viewer.api.security import READS_DATASET, CallerDep
 from workbench.arrow_answers import arrow_answer, arrow_body, with_metadata
 from workbench.lancekit import capability_tables
 from workbench.lancekit.answers import IfNoneMatch, answer_bytes, keyed_reads
+from workbench.lancekit.cells import ROW_ID, as_it_is, read_found, shortened
 from workbench.lancekit.keys import key_is, validate_doc_key
 from workbench.lancekit.read_at import AtParam
-from workbench.lancekit.read_summary import asked, scan
+from workbench.lancekit.read_summary import asked
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.read_route import ReadRoute
 from workbench.media.state import dataset_handle
@@ -60,7 +61,8 @@ def get_diarization(
     capability_tables.require_columns(table, int(opened[table].version), opened[table].schema.names, capability_tables.TURN_COLUMNS)
 
     def build() -> bytes:
-        turns = scan(opened[table], columns=[_TURN_ID, _TURN_SPEAKER, _TURN_START, _TURN_END], filter=key_is(opened[table].schema, _TURN_DOC, doc))
+        columns = {name: as_it_is(name) for name in (_TURN_ID, _TURN_SPEAKER, _TURN_START, _TURN_END)}
+        turns = read_found(opened[table], columns, shortened(), filter=key_is(opened[table].schema, _TURN_DOC, doc)).drop_columns([ROW_ID])
         if turns.num_rows == 0:
             return arrow_body(with_metadata(pa.table({}), built=False, doc_id=doc))
         return arrow_body(with_metadata(turns.sort_by([(_TURN_START, "ascending")]), built=True, doc_id=doc))

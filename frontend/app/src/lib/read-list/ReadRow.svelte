@@ -94,7 +94,7 @@
 					{#if item.cut.length > 0}
 						<span
 							class="flex min-w-24 shrink-[100] items-center gap-1.5"
-							title={item.cut.map((c) => `${c.bound}: ${c.value}`).join('; ')}
+							title={item.cut.map((c) => `${c.bound}, ${c.value}`).join('; ')}
 						>
 							<StatusMark tone="warning" size="sm" />
 							<span class="truncate">Cut: {item.cut[0]!.bound}, {item.cut[0]!.value}</span>

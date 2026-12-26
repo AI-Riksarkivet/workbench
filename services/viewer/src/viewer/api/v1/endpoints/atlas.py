@@ -24,7 +24,7 @@ columns and source table), so nothing here knows the corpus:
 import functools
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from decimal import Decimal
 from typing import Annotated, Final
@@ -32,7 +32,6 @@ from typing import Annotated, Final
 import lance
 import numpy as np
 import pyarrow as pa
-import pyarrow.compute as pc
 from fastapi import APIRouter, Path, Query, Response
 
 from viewer.api.security import READS_DATASET, CallerDep, SettingsDep
@@ -54,7 +53,7 @@ from viewer.services.find_fetch import (
     require_current,
     whole_fragments,
 )
-from viewer.services.plain_rows import at_version, cut_text
+from viewer.services.plain_rows import at_version
 from viewer.services.points import PointsChunk, drawn_within, encode_points, points_plan
 from workbench.arrow_answers import (
     CLOSED_TEXT,
@@ -73,6 +72,7 @@ from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit import read_summary
 from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, answer_bytes, dataset_of, keyed_reads, request_digest
 from workbench.lancekit.blobs import blobs_sized
+from workbench.lancekit.cells import ROW_ID, as_it_is, joined_chars, read_found, read_rows, read_slice, shortened, shorter
 from workbench.lancekit.descriptor import AtlasSpace, Declared
 from workbench.lancekit.document_fields import attach_document_fields, document_only_fields
 from workbench.lancekit.introspect import TableAt, is_text_type
@@ -400,29 +400,28 @@ def read_hits(
     ds: lance.LanceDataset,
     columns: list[str],
     *,
-    filter: str | pc.Expression | None = None,
+    filter: str | None = None,
+    rowids: Sequence[int] | None = None,
     text_max: int | None = None,
     limit: int | None = None,
     offset: int | None = None,
 ) -> pa.Table:
     """The hit doors' one read of corpus rows, as the Arrow Lance gives them (`finalize_hits` then completes them).
 
-    A text cell is cut at the read to ``text_max`` characters where one is given (Lance's ``left()``, so a long cell is
-    never read whole), and a binary cell is never read: its column is answered as nulls of its own type and named under
-    ``binary`` in the metadata (a listing cannot show bytes, and the item's own door reads the row in full)."""
+    They are read a few at a time (`workbench.lancekit.cells`), each text cell cut to ``text_max`` characters where one is given
+    and else as `cells.shortened` says, and a binary cell is never read: its column is answered as nulls of its own type and
+    named under ``binary`` in the metadata (a listing cannot show bytes, and the item's own door reads the row in full)."""
     schema = ds.schema
     binary = [c for c in binary_columns(schema) if c in columns]
-    read = [name for name in columns if name not in binary]
-    projection: list[str] | dict[str, str] = read
-    if text_max is not None:
-        # Backquoted, as pylance's SQL names a column (`plain_rows._projection`); a name holding a backtick is read whole.
-        projection = {
-            name: cut_text(f"`{name}`", text_max, dictionary=pa.types.is_dictionary(schema.field(name).type))
-            if is_text_type(schema.field(name).type) and "`" not in name
-            else (f"`{name}`" if "`" not in name else name)
-            for name in read
-        }
-    table = scan(ds, columns=projection, filter=filter, limit=limit, offset=offset)
+    read = {name: as_it_is(name) for name in columns if name not in binary}
+    short = shortened() if text_max is None else shortened(text_max, whole=False)
+    if rowids is not None:
+        table = read_rows(ds, read, short, pa.array(rowids, pa.uint64()))
+    elif filter is not None:
+        table = read_found(ds, read, short, filter=filter)
+    else:
+        table = read_slice(ds, read, short, limit=limit or 0, offset=offset)
+    table = table.drop_columns([ROW_ID])
     for name in binary:
         table = table.append_column(schema.field(name), pa.nulls(table.num_rows, schema.field(name).type))
     metadata: dict[str, object] = {}
@@ -431,16 +430,6 @@ def read_hits(
     if text_max is not None:
         metadata["cut_at"] = str(text_max)
     return with_metadata(table, **metadata) if metadata else table
-
-
-def _cut(column: pa.ChunkedArray, chars: int) -> pa.ChunkedArray:
-    """``column``'s text cut to ``chars``: a dictionary's words are cut, its codes kept (Arrow's slice kernel takes no
-    dictionary, measured on pyarrow 25.0.0)."""
-    options = pc.SliceOptions(0, chars)
-    if not pa.types.is_dictionary(column.type):
-        return compute("utf8_slice_codeunits", column, options=options)
-    chunks = [pa.DictionaryArray.from_arrays(chunk.indices, compute("utf8_slice_codeunits", chunk.dictionary, options=options)) for chunk in column.chunks]
-    return pa.chunked_array(chunks, column.type)
 
 
 def finalize_hits(handle: DatasetHandle, rows: pa.Table) -> pa.Table:
@@ -470,7 +459,7 @@ def _listed(rows: pa.Table) -> pa.Table:
     if cut is not None:
         for index, field in enumerate(rows.schema):
             if is_text_type(field.type):
-                rows = rows.set_column(index, field, _cut(rows.column(index), int(cut)))
+                rows = rows.set_column(index, field, shorter(rows.column(index), int(cut)))
     return with_metadata(rows, binary=[*binary, *joined]) if joined else rows
 
 
@@ -524,12 +513,13 @@ def _attach_frame_captions(handle: DatasetHandle, rows: pa.Table) -> pa.Table:
         by = identity.doc_key if identity.doc_key in ds.schema.names else key_fields[0]
         docs = compute("unique", rows.column(by).drop_null()).to_pylist()
         read: list[pa.Table] = []
+        wide, short = {name: as_it_is(name) for name in (*key_fields, column)}, shortened(joined_chars(rows.num_rows, 1), each="each caption")
         for start in range(0, len(docs), _FRAME_CAPTION_BATCH_SIZE):
             # One `doc IN (...)` read over the matched documents' frame-0 rows, not a per-hit OR-of-ANDs: membership is
             # a hash lookup (~2.4x faster, measured); the exact chunks are then matched by their whole key.
             wanted = and_(one_of(ds.schema.field(by), docs[start : start + _FRAME_CAPTION_BATCH_SIZE]), eq(FRAME_INDEX_COLUMN, 0))
-            read.append(scan(ds, columns=[*key_fields, column], filter=wanted))
-        frames = pa.concat_tables(read) if read else scan(ds, columns=[*key_fields, column], limit=0)
+            read.append(read_found(ds, wide, short, found_by=[by], filter=wanted))
+        frames = pa.concat_tables(read) if read else read_slice(ds, wide, short, limit=0)
         captions = take_matching(rows, key_of(rows, key_fields), frames, key_of(frames, key_fields)).column(column)
     except DescribedAnewError:
         raise
@@ -594,18 +584,20 @@ def atlas_chunks(caller: CallerDep, state: StateDep, body: ChunkRowIds, dataset:
     1000-point selection resolves in a few ms instead of seconds. Addresses are
     stable for the served table version; stale ids simply don't match. Capped at
     1000 (the table render budget); the full selection still drives map dimming.
+
+    The rows come in the order their ids are asked in, an id asked twice once, at its first place.
     """
     handle = dataset_handle(state, dataset, caller, at=at)
     declared = handle.declared
     if declared.search is None:
         raise NotFoundError("no row table declared for dataset")
-    rowids = body.rowids[:1000]
+    distinct = list(dict.fromkeys(body.rowids))
+    rowids = distinct[:1000]
     asked(f"{len(rowids):,} row{'' if len(rowids) == 1 else 's'} of a selection")
-    if len(body.rowids) > len(rowids):
+    if len(distinct) > len(rowids):
         cut("rows one selection reads", "1,000")
     ds = table_dataset(handle, declared.search.row_table)
     columns = hit_columns(declared, set(ds.schema.names))
     if not rowids:
         return arrow_answer(finalize_hits(handle, read_hits(handle, ds, columns, limit=0)), headers=UNKEPT)
-    csv = ",".join(str(int(r)) for r in rowids)
-    return arrow_answer(finalize_hits(handle, read_hits(handle, ds, columns, filter=f"_rowid IN ({csv})")), headers=UNKEPT)
+    return arrow_answer(finalize_hits(handle, read_hits(handle, ds, columns, rowids=rowids)), headers=UNKEPT)
