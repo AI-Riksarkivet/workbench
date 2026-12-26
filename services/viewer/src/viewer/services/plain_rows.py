@@ -411,7 +411,8 @@ class _Cells:
 
 def at_version(ds: lance.LanceDataset, table: str, version: str | None) -> lance.LanceDataset:
     """``ds``, an open of the table as it is now, at ``version`` (`workbench.lancekit.read_at.VersionAt`; its own when
-    none is named).
+    none is named). `lance_atlas.Atlas.at` finds a version as well: that library speaks of no table by name, bounds no call to
+    a catalog and tells no damaged version from one cleaned up, which this one's 410 does.
 
     Raises:
         VersionGoneError: The table holds that version no more, cleaned up or made again

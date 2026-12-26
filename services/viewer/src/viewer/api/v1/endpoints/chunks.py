@@ -1,4 +1,4 @@
-"""Document-chunk endpoints — a document's rows found then fetched as chunks (`viewer.services.find_fetch`).
+"""Document-chunk endpoints — a document's rows found then fetched as chunks (`lance_atlas.chunks`).
 
 The row table, identity keys, time columns, body column, and
 alignments column all resolved from the dataset descriptor: rows come from
@@ -18,21 +18,11 @@ import pyarrow.compute as pc
 from fastapi import APIRouter, Path, Query, Response
 from pydantic import BaseModel, ConfigDict
 
+from lance_atlas import chunks
+from lance_atlas.chunks import ColumnGroup, Span, chunk_ids, live_offsets, require_current, runs
 from viewer.api.dependencies import DocKeyParam
 from viewer.api.security import READS_DATASET, CallerDep
-from viewer.services import find_fetch
-from viewer.services.find_fetch import (
-    CHUNK_REVISION,
-    LONG_LIVED,
-    ColumnGroup,
-    Span,
-    TableIdentity,
-    chunk_id,
-    live_offsets,
-    marker_of,
-    require_current,
-    runs,
-)
+from viewer.services.atlas_reads import LONG_LIVED, READS, as_problems, table_identity
 from workbench.arrow_answers import CLOSED_TEXT, arrow_body, arrow_bytes_answer, compute, with_metadata
 from workbench.exceptions import NotFoundError
 from workbench.lancekit.answers import AnswerKey, IfNoneMatch, answer_bytes, dataset_of, keyed_reads, request_digest
@@ -147,9 +137,9 @@ def _read_parts(ds: lance.LanceDataset, span: Span, columns: Sequence[str]) -> p
     return read_slice(ds, read, short, limit=span.end - span.start, offset=span.start, fragments=[fragment]).drop_columns([ROW_ID])
 
 
-def _parts_chunk(state: AppState, table: TableIdentity, chunk: str, build: Callable[[], _PartsChunk]) -> _PartsChunk:
+def _parts_chunk(state: AppState, handle: DatasetHandle, chunk: str, build: Callable[[], _PartsChunk]) -> _PartsChunk:
     """A chunk of a document's rows, built once and kept by its id in the pod's answers."""
-    key = AnswerKey(dataset=table.dataset, reads=(), request=request_digest("parts-chunk", chunk))
+    key = AnswerKey(dataset=dataset_of(handle), reads=(), request=request_digest("parts-chunk", chunk))
     return state.answers.get_or_build(key, build, lambda c: len(c.body) + 128)
 
 
@@ -169,18 +159,17 @@ def doc_chunks(
     doc = validate_doc_key(handle.declared, doc)
     parts = _parts(handle)
     asked(f"the rows of the document {doc}")
-    opened, key = keyed_reads(handle, [parts.table], "doc-chunks-manifest", doc, CHUNK_REVISION, find_fetch.CHUNK_ROWS)
+    opened, key = keyed_reads(handle, [parts.table], "doc-chunks-manifest", doc, chunks.CHUNK_REVISION, chunks.CHUNK_ROWS)
     ds = opened[parts.table]
-    table = TableIdentity(dataset=dataset_of(handle), table=handle.qualified_table(parts.table), location=ds.uri)
+    table = table_identity(handle, parts.table, ds)
     doc_key = handle.declared.identity.doc_key
 
     def build() -> bytes:
         addresses = scan(ds, columns=[], filter=key_is(ds.schema, doc_key, doc), with_row_address=True).column("_rowaddr").to_pylist()
         listed: list[tuple[str, Span, _PartsChunk]] = []
-        for fragment, offsets in sorted(live_offsets(ds, addresses).items()):
-            for span in runs(fragment, offsets):
-                cid = chunk_id(table, marker_of(ds, fragment, parts.group), span, parts.group)
-                listed.append((cid, span, _parts_chunk(state, table, cid, lambda span=span: _encode(parts, _read_parts(ds, span, parts.columns)))))
+        spans = [span for fragment, offsets in sorted(live_offsets(ds, addresses, READS).items()) for span in runs(fragment, offsets)]
+        for cid, span in zip(chunk_ids(ds, table, spans, parts.group), spans, strict=True):
+            listed.append((cid, span, _parts_chunk(state, handle, cid, lambda span=span: _encode(parts, _read_parts(ds, span, parts.columns)))))
         listed.sort(key=lambda item: (item[2].t_start is None, item[2].t_start or 0.0, item[1].fragment, item[1].start))
         manifest = pa.table(
             {
@@ -219,8 +208,9 @@ def doc_chunk(
     parts = _parts(handle)
     asked(f"rows {start + 1} to {end} of fragment {fragment}")
     ds = handle.dataset(parts.table)
-    table = TableIdentity(dataset=dataset_of(handle), table=handle.qualified_table(parts.table), location=ds.uri)
+    table = table_identity(handle, parts.table, ds)
     span = Span(fragment=fragment, start=start, end=end)
-    require_current(ds, table, span, parts.group, chunk)
-    built = _parts_chunk(state, table, chunk, lambda: _encode(parts, _read_parts(ds, span, parts.columns)))
+    with as_problems():
+        require_current(ds, table, span, parts.group, chunk)
+    built = _parts_chunk(state, handle, chunk, lambda: _encode(parts, _read_parts(ds, span, parts.columns)))
     return arrow_bytes_answer(built.body, headers=LONG_LIVED)

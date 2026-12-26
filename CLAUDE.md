@@ -454,7 +454,7 @@ Assign yourself the row you take (`gh issue edit <n> --add-assignee @me`).
 
 Two language-pure planes, as in rask; never blur them.
 
-- `packages/workbench`: the ONE Python library (import `workbench`), no entrypoints, no extras: what two or more
+- `packages/workbench`: the ONE Python library the services share (import `workbench`), no entrypoints, no extras: what two or more
   services share, and nothing one service alone uses (that lives in the service, as rask's ADR 0224 puts it). THE app
   factory every service is built by (`workbench.app.make_service_app`), with its exception handlers, middleware,
   probes, drain and telemetry; governed auth and settings (`workbench.governed`); what the viewer, search and annotator
@@ -464,6 +464,11 @@ Two language-pure planes, as in rask; never blur them.
   run by `make lint` and `dagger call lint` (`lint-imports`). Every dataset is a namespace of a declared source opened
   through lance-namespace, as the caller on a lakehouse (on the credentials the catalog vends) and with no token anywhere
   else: the workbench holds no store key.
+- `packages/lance-atlas`: the atlas's reads (import `lance_atlas`, #94): the manifest, chunks, sample and distributions of
+  a space over a Lance dataset its caller opened, on pylance, pyarrow, numpy and Pydantic alone. A library of its own and not a part of
+  `workbench`, because an app that is not the workbench uses it: it imports nothing of the workbench, authorizes nothing,
+  keeps nothing and speaks no HTTP (two import-linter contracts). The viewer calls it through
+  `viewer.services.atlas_reads`; `examples/atlas` is an app that uses it on a table it opens itself, in no image and no release.
 - `services/`: runnable Python. `viewer`, `search`, `annotator`, `derive` (the one parser of stored media, holding no
   grant: ADR 0043), each with its own `tests/`.
   - The annotator keeps its projects, tasks, drafts and claims, and the saved views people share, in its own PostgreSQL (`annotator.state.store`, psycopg 3

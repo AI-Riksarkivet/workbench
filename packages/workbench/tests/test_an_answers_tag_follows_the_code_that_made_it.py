@@ -49,8 +49,11 @@ def test_a_change_to_any_module_or_library_that_makes_an_answer_is_another_revis
 def test_a_pod_knows_its_codes_revision_before_it_takes_a_request(monkeypatch: pytest.MonkeyPatch) -> None:
     """Worked out by the reads, it was worked out by every one that came before the first had it, for seconds."""
     worked_out: list[str] = []
+    of: set[str] = set()
 
     def counted(packages: Iterable[Path], libraries: Iterable[tuple[str, str]]) -> str:
+        packages = list(packages)
+        of.update(package.name for package in packages)
         worked_out.append(code_digest(packages, libraries))
         return worked_out[-1]
 
@@ -66,3 +69,5 @@ def test_a_pod_knows_its_codes_revision_before_it_takes_a_request(monkeypatch: p
         at_start = list(worked_out)
 
     assert at_start == [answers.revision()]
+    # Every package here that makes an answer: one left out changes with no tag.
+    assert of == {"workbench", "lance_atlas", "viewer", "search"}

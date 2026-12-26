@@ -221,6 +221,7 @@ def test_versions_that_predate_a_table_the_description_names_are_refused_410_by_
 BODIES: dict[str, dict[str, Any]] = {
     "/api/atlas/chunks": {"rowids": [0]},
     "/api/atlas/chunks/by-key": {"keys": []},
+    "/api/atlas/distribution": {"rowids": [0], "like": {"column": "text", "kind": "category", "counts": [], "others": 0, "missing": 0, "read": 0, "rows": 0}},
     "/api/graph/neighbours": {"entity_id": "0" * 16},
     "/api/graph/rows": {"entity_ids": ["0" * 16]},
     "/api/datasets/{dataset_id}/query": {"language": "sql", "text": "SELECT count(*) FROM documents"},
@@ -235,7 +236,7 @@ ELSEWHERE = {
 
 
 #: A value of each required parameter whose type alone does not make one a door takes.
-NAMED_VALUES = {"chunk": "0" * 32, "keys": "0", "version": f"1@{COMMITTED}", "from": "0" * 16, "to": "1" * 16}
+NAMED_VALUES = {"chunk": "0" * 32, "keys": "0", "version": f"1@{COMMITTED}", "from": "0" * 16, "to": "1" * 16, "column": "text"}
 
 
 def _value(name: str, schema: dict[str, Any]) -> object:

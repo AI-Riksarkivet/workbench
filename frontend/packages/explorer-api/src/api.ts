@@ -687,18 +687,18 @@ function decodeAtlasPoints(
 	const doc = dictColumn(table.getChild('doc'));
 	if (!doc) throw new ApiError(502, 'malformed /api/atlas/points payload: no doc column');
 
-	// Non-doc identity key columns, by field name.
+	// Non-doc identity key columns, by field name, each sent as `key:<field>`.
 	const keys: Record<string, KeyColumn> = {};
 	for (const field of view.keyFields) {
 		if (field === view.docKeyField) continue;
-		const col = table.getChild(field);
+		const col = table.getChild(`key:${field}`);
 		if (col) keys[field] = keyColumn(col);
 	}
 
-	// Declared categorical channels, by channel name.
+	// Declared categorical channels, by channel name, each sent as `channel:<name>`.
 	const channels: Record<string, DictColumn> = {};
 	for (const name of view.atlasChannels(space)) {
-		const col = dictColumn(table.getChild(name));
+		const col = dictColumn(table.getChild(`channel:${name}`));
 		if (col) channels[name] = col;
 	}
 

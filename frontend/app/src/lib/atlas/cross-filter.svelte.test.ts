@@ -70,11 +70,14 @@ function part(
 	const table = new Table({
 		x: vectorFromArray(rowids, new Float16()),
 		y: vectorFromArray(rowids, new Float16()),
-		chunk_id: vectorFromArray(ids, texts ? new Dictionary(new Utf8(), new Int32()) : new Int32()),
+		'key:chunk_id': vectorFromArray(
+			ids,
+			texts ? new Dictionary(new Utf8(), new Int32()) : new Int32(),
+		),
 		rowid: vectorFromArray(rowids.map(BigInt), new Int64()),
 		doc: vectorFromArray(new Array<string>(n).fill(doc), new Dictionary(new Utf8(), new Int32())),
 		cluster: vectorFromArray(new Array<number>(n).fill(0), new Int32()),
-		collection: vectorFromArray(collections, new Dictionary(new Utf8(), new Int32())),
+		'channel:collection': vectorFromArray(collections, new Dictionary(new Utf8(), new Int32())),
 		...(offsets
 			? {
 					fragment: vectorFromArray(new Array<number>(n).fill(0), new Uint32()),

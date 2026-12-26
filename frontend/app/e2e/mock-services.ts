@@ -1423,7 +1423,7 @@ const axisOf = (values: number[]) =>
 		? vectorFromArray(values, new Float32())
 		: vectorFromArray(values, new Float16());
 
-/** The points as the viewer's `encode_points` writes a chunk of them: `x`/`y` (`axisOf`), the non-doc key fields, the
+/** The points as the viewer's `encode_points` writes a chunk of them: `x`/`y` (`axisOf`), each non-doc key field as `key:<field>`, the
  *  stable `rowid` (`first` the first's, or each `sampled` position's), the `doc` dictionary and, where the space groups
  *  them, the `cluster` codes, with `count`, `space`, `docFiles` and the box they lie in (`min_x` … `max_y`); a sample's
  *  points carry their `fragment` and `offset`, and it says its `rows`. */
@@ -1431,7 +1431,7 @@ function pointsStream(points: Point[], first = 0, sampled?: number[], rows?: num
 	const table = new Table({
 		x: axisOf(points.map((p) => p.x)),
 		y: axisOf(points.map((p) => p.y)),
-		chunk_id: vectorFromArray(
+		'key:chunk_id': vectorFromArray(
 			points.map((p) => p.chunk_id),
 			new Int32(),
 		),

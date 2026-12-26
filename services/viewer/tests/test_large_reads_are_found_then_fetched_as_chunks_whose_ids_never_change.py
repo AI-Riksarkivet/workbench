@@ -36,6 +36,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from lance.indices import IndexConfig
 
+import lance_atlas.chunks
 from tests.arrow_answer import chunk_rows, meta, read_by_chunks, read_table
 from tests.media_catalog import lakehouse_dir, lakehouse_rest, write_table
 from tests.vending_catalog import VendingCatalog
@@ -43,7 +44,6 @@ from viewer.api import security
 from viewer.api.v1.endpoints import atlas
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
-from viewer.services import find_fetch
 from workbench.governed.token_exchange import LakehouseCaller
 
 
@@ -98,7 +98,7 @@ def test_the_atlas_and_a_recording_are_read_by_manifest_then_chunks_and_a_small_
         status = client.get("/api/atlas/status", params=_DATASET).json()
         small, small_chunks = read_by_chunks(client, "/api/atlas/points", _DATASET)
         recording, recording_chunks = read_by_chunks(client, "/api/doc-chunks", {**_DATASET, "key": "a"})
-        monkeypatch.setattr(find_fetch, "CHUNK_ROWS", 2)
+        monkeypatch.setattr(lance_atlas.chunks, "CHUNK_ROWS", 2)
         split, split_chunks = read_by_chunks(client, "/api/atlas/points", _DATASET)
         parts, parts_chunks = read_by_chunks(client, "/api/doc-chunks", {**_DATASET, "key": "a"})
         monkeypatch.setattr(atlas, "SAMPLE_POINTS", 2)
@@ -111,7 +111,7 @@ def test_the_atlas_and_a_recording_are_read_by_manifest_then_chunks_and_a_small_
 
     assert status == {"projected": True, "space": "text", "spaces": {"text": True}}
     assert (small.num_rows, meta(small, "count"), meta(small, "whole"), meta(small, "detail")) == (1, 5, 1_048_576, 131_072)
-    assert [(r["chunk_id"], r["doc"], r["lang"]) for r in chunk_rows(small_chunks)] == [
+    assert [(r["key:chunk_id"], r["doc"], r["channel:lang"]) for r in chunk_rows(small_chunks)] == [
         (0, "a", "en"),
         (1, "a", "sv"),
         (2, "a", "en"),
@@ -125,7 +125,7 @@ def test_the_atlas_and_a_recording_are_read_by_manifest_then_chunks_and_a_small_
         "end": 5,
         "rows": 5,
         "group": "atlas:text",
-        "bytes": 5 * atlas.POINT_BYTES,
+        "bytes": 5 * lance_atlas.POINT_BYTES,
         "min_x": None,
         "min_y": None,
         "max_x": None,
@@ -134,13 +134,13 @@ def test_the_atlas_and_a_recording_are_read_by_manifest_then_chunks_and_a_small_
     # Each doc is labelled by its first row's title, or its key where that row has none.
     assert [meta(read_table(small_chunks[0]), k) for k in ("count", "min_x", "min_y", "max_x", "max_y", "docFiles")] == [5, 0.0, -1.0, 2.0, 0.0, ["a", "b-3"]]
     # Two of the five, at live positions 0 and 2 (5 * i // 2): after row 1's delete, rows 0 and 3 of the fragment.
-    assert [(r["chunk_id"], r["fragment"], r["offset"]) for r in sampled_before.to_pylist()] == [(0, 0, 0), (2, 0, 2)]
-    assert [(r["chunk_id"], r["fragment"], r["offset"]) for r in sample.to_pylist()] == [(0, 0, 0), (3, 0, 2)]
+    assert [(r["key:chunk_id"], r["fragment"], r["offset"]) for r in sampled_before.to_pylist()] == [(0, 0, 0), (2, 0, 2)]
+    assert [(r["key:chunk_id"], r["fragment"], r["offset"]) for r in sample.to_pylist()] == [(0, 0, 0), (3, 0, 2)]
     assert [meta(sample, k) for k in ("count", "rows")] == [2, 4]
     assert [(r["rows"], r["t_start"], r["t_end"]) for r in recording.to_pylist()] == [(3, 0.0, 2.5)]
     assert [r["text"] for r in chunk_rows(recording_chunks)] == ["part 0", "part 1", "part 2"]
     assert [(r["start"], r["end"], r["rows"]) for r in split.to_pylist()] == [(0, 2, 2), (2, 4, 2), (4, 5, 1)]
-    assert [r["chunk_id"] for r in chunk_rows(split_chunks)] == [0, 1, 2, 3, 4]
+    assert [r["key:chunk_id"] for r in chunk_rows(split_chunks)] == [0, 1, 2, 3, 4]
     assert [(r["start"], r["end"], r["t_start"], r["t_end"]) for r in parts.to_pylist()] == [(0, 2, 0.0, 1.5), (2, 3, 2.0, 2.5)]
     assert [r["text"] for r in chunk_rows(parts_chunks)] == ["part 0", "part 1", "part 2"]
 
@@ -165,7 +165,7 @@ def test_a_point_has_both_its_places_a_group_or_none_and_its_key_as_wide_as_its_
         _, refused = read_by_chunks(client, "/api/atlas/points", {"dataset": "lake~wh$wide"})
 
     assert status["spaces"] == {"map": True}
-    assert [(r["chunk_id"], r["x"], r["y"], r["cluster"]) for r in chunk_rows(chunks)] == [(2**40, 0.5, 1.0, -1), (3, 2.5, 4.0, 1)]
+    assert [(r["key:chunk_id"], r["x"], r["y"], r["cluster"]) for r in chunk_rows(chunks)] == [(2**40, 0.5, 1.0, -1), (3, 2.5, 4.0, 1)]
     assert [(r.status_code, r.json()["detail"]) for r in refused] == [
         (400, "'theme' holds a number too large to be a group: the largest an atlas colours by is 2,147,483,647")
     ]
@@ -181,7 +181,7 @@ def test_a_point_is_coloured_by_a_uuid_as_it_is_written(tmp_path: Path) -> None:
         _, chunks = read_by_chunks(client, "/api/atlas/points", _DATASET)
 
     assert [chunk.status_code for chunk in chunks] == [200]
-    assert sorted(row["batch"] for row in chunk_rows(chunks)) == ["", str(batches[0]), str(batches[2])]
+    assert sorted(row["channel:batch"] for row in chunk_rows(chunks)) == ["", str(batches[0]), str(batches[2])]
 
 
 @pytest.mark.parametrize(
@@ -220,7 +220,7 @@ def test_a_point_is_drawn_where_its_columns_place_it_and_in_its_chunks_box(tmp_p
 
 
 def test_an_append_changes_no_chunk_id_and_a_delete_or_a_swap_renews_the_chunks_it_touched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(find_fetch, "CHUNK_ROWS", 2)
+    monkeypatch.setattr(lance_atlas.chunks, "CHUNK_ROWS", 2)
     ds = write_table(tmp_path, ["wh", "corpus", "chunks"], _rows(["a", "a", "b"]), descriptor=_DESCRIPTOR)
 
     def ids(client: TestClient) -> list[tuple[int, int, int, str]]:
@@ -302,7 +302,7 @@ def test_the_manifest_reads_no_row_first_or_revalidated_and_a_chunk_is_sent_to_b
 
 
 def test_the_ids_change_with_what_the_code_puts_in_a_chunk(tmp_path: Path) -> None:
-    """Red where a chunk of these rows holds anything else than it did: set `find_fetch.CHUNK_REVISION` to the digest
+    """Red where a chunk of these rows holds anything else than it did: set `lance_atlas.chunks.CHUNK_REVISION` to the digest
     named, or a browser goes on drawing the chunks it kept."""
     rows = {
         "doc_id": ["a", "a", "b", "a"],
@@ -334,7 +334,7 @@ def test_the_ids_change_with_what_the_code_puts_in_a_chunk(tmp_path: Path) -> No
 
     held = [[[(f.name, str(f.type)) for f in t.schema], sorted((t.schema.metadata or {}).items()), t.to_pylist()] for t in map(read_table, chunks)]
     assert [len(values) for *_, values in held] == [3, 2, 1]
-    assert hashlib.sha256(json.dumps(held, default=str).encode()).hexdigest()[:12] == find_fetch.CHUNK_REVISION
+    assert hashlib.sha256(json.dumps(held, default=str).encode()).hexdigest()[:12] == lance_atlas.chunks.CHUNK_REVISION
 
 
 def test_a_chunk_id_grants_nothing_to_a_caller_the_catalog_refuses(tmp_path: Path) -> None:

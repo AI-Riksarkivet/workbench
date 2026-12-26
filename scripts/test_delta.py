@@ -118,7 +118,7 @@ def judge(message: str, delta: Mapping[Suite, int | None], touched: bool) -> str
 
 #: What a side's tree holds for pytest to collect its test files against: the Python planes, the scripts, the root conftest and the
 #: settings, beside the top folder of each test file collected.
-_TREE_ROOTS: Final = ("packages", "services", "tests", "scripts", "conftest.py", "pyproject.toml")
+_TREE_ROOTS: Final = ("packages", "services", "tests", "scripts", "examples", "conftest.py", "pyproject.toml")
 
 
 def _export(root: Path, base: str | None, paths: list[str], into: Path) -> None:

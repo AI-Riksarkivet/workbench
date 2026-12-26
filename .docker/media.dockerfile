@@ -95,7 +95,7 @@ COPY --from=builder --link /opt/venv /opt/venv
 # login, so FFmpeg (PyAV, or a program) is never in their image; stored media is parsed by derive
 # (.docker/derive.dockerfile, ADR 0043).
 COPY .docker/import-gate.py /tmp/import-gate.py
-RUN --network=none /opt/venv/bin/python /tmp/import-gate.py viewer search workbench --absent av ffmpeg ffprobe && rm /tmp/import-gate.py
+RUN --network=none /opt/venv/bin/python /tmp/import-gate.py viewer search workbench lance_atlas --absent av ffmpeg ffprobe && rm /tmp/import-gate.py
 
 # ── the development issuer mirror ────────────────────────────────────────────
 # The development OpenFGA's issuer mirror (deploy/fixtures/openfga) runs scripts/issuer_mirror.py as

@@ -95,7 +95,8 @@ class TableAt(BaseModel):
 
     @property
     def written(self) -> str:
-        """As a read names it, and as its own JSON writes its commit time."""
+        """As a read names it, and as its own JSON writes its commit time; `lance_atlas.Atlas.version`, which imports nothing
+        of the workbench, writes the same."""
         return f"{self.version}@{self.committed_at.isoformat().removesuffix('+00:00')}Z"
 
 

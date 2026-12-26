@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Annotated
+
 from pydantic import BaseModel, Field
+
+from lance_atlas import Distribution
 
 
 class AtlasStatusResponse(BaseModel):
@@ -28,6 +32,13 @@ class ChunkRowIds(BaseModel):
     """
 
     rowids: list[int]
+
+
+class SelectedPoints(BaseModel):
+    """The selected points, by the ``rowid`` each was sent with, and the whole's distribution they are counted like."""
+
+    rowids: list[Annotated[int, Field(ge=0, lt=2**64)]]
+    like: Distribution
 
 
 class RowKey(BaseModel):

@@ -237,7 +237,7 @@ def _read(answer: dict[str, object]) -> Any:
 
 def _by_place(answers: dict[str, Any]) -> dict[str, Any]:
     """``answers`` with each chunk id put as its place in its manifest: an id is a digest of where the table lies and its
-    data files' names, which every seed writes anew (`viewer.services.find_fetch.chunk_id`)."""
+    data files' names, which every seed writes anew (`lance_atlas.chunks.chunk_ids`)."""
 
     def manifest(body: object) -> bool:
         return isinstance(body, list) and bool(body) and {"id", "fragment", "group"} <= {name for name, _ in body[0]["schema"]}

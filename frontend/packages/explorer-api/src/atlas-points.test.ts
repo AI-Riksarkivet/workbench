@@ -62,16 +62,18 @@ function payload(
 		first = 0n,
 		x = vectorFromArray([0.5, 1.5, -2], new Float16()) as Vector,
 		chunks = vectorFromArray([0, 1, 0], new Int32()) as Vector,
+		more = {} as Record<string, Vector>,
 	} = {},
 ): Uint8Array {
 	const table = new Table({
 		x,
 		y: vectorFromArray([1, -1, 0.25], new Float16()),
-		chunk_id: chunks,
+		'key:chunk_id': chunks,
 		rowid: vectorFromArray([first, first + 1n, first + 2n], new Int64()),
 		doc: vectorFromArray(docs, new Dictionary(new Utf8(), new Int32())),
 		cluster: vectorFromArray([0, 0, 1], new Int32()),
-		collection: vectorFromArray(collections, new Dictionary(new Utf8(), new Int32())),
+		'channel:collection': vectorFromArray(collections, new Dictionary(new Utf8(), new Int32())),
+		...more,
 	});
 	table.schema.metadata.set('count', count);
 	table.schema.metadata.set('space', 'umap');
@@ -147,16 +149,49 @@ describe('AtlasAssembly', () => {
 		expect(points.keys['chunk_id']).toEqual([0, '9007199254740993', 2]);
 	});
 
+	it('reads a key called rowid and a channel called doc as those, beside each chunk’s own', () => {
+		const { declared } = VIEW.descriptor;
+		const view = new DatasetView({
+			...VIEW.descriptor,
+			declared: {
+				...declared,
+				identity: { ...declared.identity, key_fields: ['doc_id', 'rowid'] },
+				atlas: declared.atlas.map((space) => ({
+					...space,
+					channels: [{ name: 'doc', column: 'collection', broadest_prefix: null }],
+				})),
+			},
+		});
+		const sent = payload('3', {
+			more: {
+				'key:rowid': vectorFromArray([70, 71, 72], new Int32()),
+				'channel:doc': vectorFromArray(['x', 'y', 'x'], new Dictionary(new Utf8(), new Int32())),
+			},
+		});
+		const points = decodeAtlasPoints(sent, view, 'umap');
+		expect([points.keys['rowid'], points.rowid]).toEqual([
+			[70, 71, 72],
+			[0, 1, 2],
+		]);
+		expect([points.channels['doc']!.labels, points.docs]).toEqual([
+			['x', 'y'],
+			['a', 'b'],
+		]);
+	});
+
 	it('draws a sampled space’s sample first, holds the chunks that fill the view in its arena, and gives their room back', () => {
 		const store = new ArrowStore();
 		const sample = new Table({
 			x: vectorFromArray([0.5, -2], new Float16()),
 			y: vectorFromArray([1, 0.25], new Float16()),
-			chunk_id: vectorFromArray([0, 0], new Int32()),
+			'key:chunk_id': vectorFromArray([0, 0], new Int32()),
 			rowid: vectorFromArray([0n, 5n], new Int64()),
 			doc: vectorFromArray(['a', 'b'], new Dictionary(new Utf8(), new Int32())),
 			cluster: vectorFromArray([0, 1], new Int32()),
-			collection: vectorFromArray(['Letters', 'Maps'], new Dictionary(new Utf8(), new Int32())),
+			'channel:collection': vectorFromArray(
+				['Letters', 'Maps'],
+				new Dictionary(new Utf8(), new Int32()),
+			),
 			fragment: vectorFromArray([0, 0], new Uint32()),
 			offset: vectorFromArray([0, 5], new Uint32()),
 		});
@@ -207,7 +242,7 @@ describe('AtlasAssembly', () => {
 					new Float16(),
 				),
 				y: vectorFromArray(new Array<number>(n).fill(0.5), new Float16()),
-				chunk_id: vectorFromArray(
+				'key:chunk_id': vectorFromArray(
 					Array.from({ length: n }, (_, i) => i),
 					new Int32(),
 				),

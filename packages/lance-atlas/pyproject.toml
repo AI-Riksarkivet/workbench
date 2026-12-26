@@ -1,0 +1,20 @@
+[project]
+name = "lance-atlas"
+version = "0.1.0"
+description = "A Lance table's rows as points on a map: the manifest, chunks, sample and distributions an atlas is drawn from, over any dataset the caller opened."
+readme = "README.md"
+requires-python = ">=3.13"
+license = "Apache-2.0"
+dependencies = [
+    "numpy",
+    "pyarrow",
+    "pydantic>=2.7",
+    "pylance>=15.0.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lance_atlas"]

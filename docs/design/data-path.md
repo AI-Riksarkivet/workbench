@@ -109,7 +109,7 @@ Form: Arrow → dicts → Arrow (types lost) → IPC → Arrow → JS objects. T
    table's fragment metadata with no row read (§8); a space past what a page reads whole then `GET /api/atlas/sample`
    (§8.9); then `GET /api/atlas/points/{chunk}` for each chunk the view wants (`app/api/atlas.api.ts`, `xapi/chunks.ts`).
 2. Viewer → Lance: one fragment's run of rows a chunk, `fragment.scanner(columns, offset, limit, with_row_id=True)`
-   (`viewer/services/find_fetch.py`); rows with no `x` or no `y` are left out of the chunk (`viewer/services/points.py`).
+   (`lance_atlas.chunks`); rows with no `x` or no `y` are left out of the chunk (`lance_atlas.points`).
 3. Arrow → Arrow: x and y each become float16 where that moves no point of the chunk by more than a 2,048th of its extent,
    else float32 (metres of a national grid, the degrees within one town); categorical channels dictionary-encoded, the
    per-document file names in schema metadata. `encode_arrow_stream` writes one IPC stream a chunk (`pkg/arrow_ipc.py`).
@@ -1185,8 +1185,32 @@ read of it decodes nothing again"), `frontend/app/e2e/canvas.spec.ts`
 
 The atlas's points and a recording's rows are read in two steps, option C of §2 over Lance's own fragments. **Find**
 answers a manifest, one Arrow row per chunk; **fetch** answers one chunk by its id. The page fetches the chunks its view
-needs, within a byte limit, and gives up those that leave the view (`viewer/services/find_fetch.py`,
-`@workbench/explorer-api`'s `chunks.ts`).
+needs, within a byte limit, and gives up those that leave the view (`@workbench/explorer-api`'s `chunks.ts`).
+
+**The server half is a library, `lance_atlas`** (`packages/lance-atlas`, #94): over a Lance dataset its caller opened and
+the columns of a space, `Atlas` plans the manifest, checks an id and reads its chunk, reads the sample at a version, and
+counts a column's distribution (§8.10), and its answers are the bytes on the wire. It holds no credential, authorizes
+nothing, keeps nothing and speaks no HTTP, and imports nothing of the workbench (an import-linter contract), so another app
+serves the same atlas over a table it opens itself (`examples/atlas`). The viewer adds what is the workbench's
+(`viewer/services/atlas_reads.py` and its doors): the caller's own open, the descriptor's roles as the space's columns, the
+kept answers and tags, the read summary, and its problems. A recording's chunks stand on the same
+`lance_atlas.chunks`; what they read and encode is the viewer's (`viewer/api/v1/endpoints/chunks.py`).
+
+It is Python, by measurement (2026-12-26, pylance 15.0.0, the scale reading's datasets on the disk with their files dropped
+from the page cache, the code run once before; medians of 5, on a machine under a load of about 9):
+
+| | 1M rows, 1 fragment | 1M, 500 fragments | 10M, 10 fragments |
+|---|---|---|---|
+| manifest, all of it | 1.1 ms | 9.4 ms | 3.3 ms |
+| chunk, of which Lance's read | 5.6 ms, 3.3 | 3.7 ms, 2.3 | 5.4 ms, 3.0 |
+| sample, of which Lance's read | 34 ms, 29 | 188 ms, 181 | 84 ms, 59 |
+
+A manifest is two thirds or more Python (hashing ids), and all of it is under 10 ms; of a chunk some 40% is not Lance's
+read, half of that Arrow's and numpy's kernels: at most 2.4 ms a chunk is there to win, before a store's own latency or
+the network. What Python does cost is readers at once: one process answers about 340 cold chunks a second (some 185
+MB/s) where Lance's read alone does 1,500. A chunk is read once a pod and kept by its id, there and in the browser, so
+that bound is not what a reader waits on; many people opening different large spaces cold at the same moment is what
+would make a Rust read path worth its keep.
 
 ### 8.1 What a chunk is
 
@@ -1210,7 +1234,7 @@ dataset, qualified table name, location), the fragment id, the fragment's marker
 the field ids it holds; its deletion file's `read_version`, `id`, `file_type`, `num_deleted_rows`, `base_id` and `path`,
 an inline vector by its bytes' sha256, or none), the Lance fields the group reads (each column's field id, its
 children's and its type), the row range `[start, end)`, and the column group (its name and its columns); the first 32
-hex characters (`find_fetch.chunk_id`). The fields are there because a rename or a reorder keeps a field's id
+hex characters (`lance_atlas.chunks.chunk_ids`). The fields are there because a rename or a reorder keeps a field's id
 (`lance_docs/lance/format/table/schema.md:398-399`) and is a schema-only change that writes no data file
 (`transaction.md:315-333`): two columns swapped by name read other values from the same files, and only the ids their
 names resolve to tell the chunks apart (measured on pylance 15.0.0: after `alter_columns` swaps `a` and `b`, `a` reads
@@ -1239,7 +1263,7 @@ One Arrow stream, one row per chunk, in the table's scan order:
 
 **The atlas's manifest reads no row.** Its spans are planned from what the table's manifest already records of each
 fragment, read by the caller's open: the physical rows less the deletion file's `num_deleted_rows`
-(`lance_docs/lance/format/table/fragment_metadata.md`; `find_fetch.live_rows`, measured on pylance 15.0.0 to read no
+(`lance_docs/lance/format/table/fragment_metadata.md`; `lance_atlas.chunks.live_rows`, measured on pylance 15.0.0 to read no
 data or deletion file, with a fallback to counting where a deletion file records no count). A chunk's box comes from a
 **zone map** where the table keeps one on the space's x and on its y (`create_scalar_index(column, "ZONEMAP")`): one row
 per zone of 8,192 rows with its min and max, read from the index alone (`dataset.stats.zone_statistics`); a chunk's live
@@ -1275,12 +1299,16 @@ A group is read from the descriptor git declares, the roles a view already names
 group `atlas:<space>` is its coordinates, the identity keys, its cluster and channel columns; a recording's group `parts`
 is its keys, times, body, alignments and order columns. A descriptor that names none of a role reads none of it. A
 descriptor that changes what a group reads changes the group's columns, and so every id of it.
+On the wire a key field is the column `key:<field>` and a channel `channel:<name>`, beside the columns every chunk has (`x`,
+`y`, `rowid`, `doc`, `cluster` where the space groups its points, a sample's `fragment` and `offset`). So a table may call a key
+or a channel anything, `rowid` or `x` included, and the page reads each for what it is (`decodeAtlasPoints`); of two channels a
+descriptor calls one name, the first is sent. The library's README has every column and its type.
 
 ### 8.6 Fetch: authorized as the person, kept by the browser
 
 `GET /api/atlas/points/{chunk}?dataset&space&fragment&start&end` and `GET /api/doc-chunks/{chunk}?dataset&fragment&start&end`
 open the table as the person, exactly as the manifest does (§1.0), and derive the id again from what that open lists
-(`find_fetch.require_current`): a fragment gone, a range past its rows or past a chunk, or an id that is not the range's
+(`lance_atlas.chunks.require_current`): a fragment gone, a range past its rows or past a chunk, or an id that is not the range's
 answers 404, and the page finds again. Only then is the chunk read, or taken from the pod's answers, where each built
 chunk is kept under its id. A chunk id grants nothing: another caller holding it is refused by its own open (403).
 
@@ -1395,6 +1423,62 @@ and then from each chunk, and a wanted chunk finding a slot whatever sizes held 
 the same points; a range let go dropped unkeyed), and `frontend/app/e2e/webgpu.spec.ts` ("the atlas draws its points …
 keeps its chunks"; "the atlas fetches only the chunks in view …", whose chunk the store keeps and no view holds once
 copied; "a space past what the page reads whole draws its sample at once …").
+
+### 8.10 A selection's numbers
+
+A page counts a selection's documents, clusters and channels from the chunks it holds, and names each selected item from
+them too (its keys and its document's label), so neither asks the server anything. Two things it cannot count: a column
+no chunk carries (a duration, a year), and the whole of a space it drew only a sample of. `Atlas.distribution` answers
+both in one shape: a number's column in 32 equal steps of its range (whole numbers in steps of whole numbers), any other
+by its 50 most frequent values, over the whole table or over the selected points' row ids, the selection counted in the
+steps or categories of the whole (`like`) so the two are drawn beside each other. What lies past those is counted
+(`others`), as are rows with no value (`missing`); `read` of `rows` says how much was read, `gone` how many selected rows
+the table does not hold, and `cut` each bound that left rows out: 65,536 selected points, 2,097,152 rows of a table's names (texts), 64 MiB of numbers or 16 MiB of
+distinct names, 5 s. A read is made in steps whose every beginning is spread over what was asked of, and the bounds and the
+app's own `check` are asked between them, so a step inside Lance runs to its end.
+
+A text is counted by its first 200 characters and answered by them alone. Lance cuts it as it reads it, but holds two things
+whole. One is the texts of a batch before it cuts them, so 64 are decoded at once, a batch at a time (`TEXTS_AT_ONCE`), whatever
+their lengths. Measured 2026-12-26 on pylance 15.0.0 with the media image's allocator settings, on 40,000 texts of which 300
+together are a million characters each:
+
+| Texts decoded at once | Held at most | 10,000,000 topics | 10,000,000 titles | 10,000,000 bodies, no bound |
+|---|---|---|---|---|
+| 8 | 15 MiB | 19.1 s | 32.7 s | 49.4 s |
+| 16 | 20 MiB | 8.9 s | 16.4 s | 25.9 s |
+| 32 | 36 MiB | 4.5 s | 8.3 s | 12.9 s |
+| 64 | 67 MiB | 2.4 s | 4.6 s | 7.1 s |
+| 128 | 128 MiB | | 3.2 s | |
+| 4,096 | 291 MiB | 0.5 s | 0.5 s | 2.0 s |
+
+With batches decoded ahead of the one read the same texts took 128 MiB at 32 with four ahead, and 290 MiB with sixteen, so none
+is. The other is what a scan fetches, compressed, before its first batch, so a step asks for as many rows as the table's own
+statistics say fit 512 KiB of the column on disk. That is an average: where those 300 texts are random, and so not compressed,
+300 MB of them lie in one place among very short ones and a read held 135 MiB (301 MiB in steps of 32,768 rows). A column of
+texts all as long is read in smaller steps: 3,000 random ones of 100,000 characters held 17 MiB, over the table and by row id.
+
+The most frequent names of a table need no more rows than that, so past 2,097,152 they are read in places of 8,192 rows whose
+beginnings lie equally far apart over the whole table: 256 places or more, since rows often lie in the order of a topic. Of the
+10,000,000 rows of the scale reading, read whole and so, the 20 topics are the same and each one's share within 0.01 of a
+percentage point of its 5 % (0.04 in 64 places of 32,768). A name must be frequent to be told so: its 10,000 titles, each a run
+of 1,000 rows and 0.01 % of the table, have no most frequent ones, and the 50 answered are only some that were met, at up to
+0.05 % each.
+
+The viewer's door is `/api/atlas/distribution?dataset&space&column&at`. `GET` answers the whole table's. `POST` answers the
+selected points' alone: its body is their `rowids` and `like`, the whole's answer the page has and draws them beside, so no whole
+is read for a selection, and one its time bound cut keeps the steps the page shows. It takes as many points as a page reads
+whole (`atlasWholePoints`, 1,048,576; past it 422), of which 65,536 evenly spaced are read and `cut` says so. That many ids are
+8 MiB of JSON as stable row ids of a table of 10,000,000, 17 MiB as row addresses and 21 MiB at their widest, under the
+service's 32 MiB, and parsed in under 0.25 s. A column is one the description shows of the map's items (a hit's fields, the
+space's axes, cluster and channels); any other is a 400 in the same words whether or not the table holds it. Both open the table
+as the person, at the version `at` names, where a row id of another version matches nothing and is counted `gone`; both read in
+the pod's scan slot (503 with Retry-After while it is taken) and end once nobody waits. The whole is kept and tagged by its
+table's version, unless its time bound cut it; a selection is kept nowhere. Read by the viewer over 10,000,000 rows,
+the host's load at 7: 360 ms for a 32-bit number, 1.0 s for a topic, 1.4 s for a title and 0.3 s for the first of the bodies; 3 ms
+once kept; and 1.3 s for a selection of 1,048,576 points, its JSON read included.
+
+Pinned by `packages/lance-atlas/tests/test_a_distribution_is_bounded_and_says_what_it_left_out.py` and
+`services/viewer/tests/test_a_column_is_counted_over_a_map_and_over_the_points_selected.py`.
 
 ## 9. Per replica: what each pod keeps of its own (WB-169)
 

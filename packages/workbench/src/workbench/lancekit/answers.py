@@ -63,7 +63,7 @@ if TYPE_CHECKING:
 
 #: The packages that make an answer. What `derive` decodes is another image's: only the shape it answers in
 #: (`workbench.derived_media`) is among these.
-_MAKERS: Final = ("workbench", "viewer", "search")
+_MAKERS: Final = ("workbench", "lance_atlas", "viewer", "search")
 #: The most answers one pod keeps, whatever their size: the lookup bound beside the memory bound.
 MAX_ENTRIES: Final = 4096
 #: The most of the budget one kept answer takes, as a fraction: half, so keeping any one answer leaves room for the

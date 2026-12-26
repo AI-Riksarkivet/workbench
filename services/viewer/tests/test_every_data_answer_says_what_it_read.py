@@ -196,6 +196,15 @@ def test_each_door_of_a_described_dataset_names_the_tables_it_read(tmp_path: Pat
             "atlas points": (points, {"chunks"}),
             "atlas chunk": (ask(f"atlas/points/{spans[0]['id']}", **spans[0]), {"chunks"}),
             "atlas sample": (ask("atlas/sample", version=meta(read_table(points), "version")), {"chunks"}),
+            "atlas distribution": (ask("atlas/distribution", column="text"), {"chunks"}),
+            "atlas selection distribution": (
+                client.post(
+                    "/api/atlas/distribution",
+                    params={"dataset": dataset, "column": "text"},
+                    json={"rowids": [0, 1], "like": {"column": "text", "kind": "category", "counts": [], "others": 0, "missing": 0, "read": 0, "rows": 0}},
+                ),
+                {"chunks"},
+            ),
             "picked": (client.post("/api/atlas/chunks", params={"dataset": dataset}, json={"rowids": [0, 1]}), items),
             "parts": (parts, {"chunks"}),
             "parts chunk": (ask(f"doc-chunks/{spans[1]['id']}", **spans[1]), {"chunks"}),
