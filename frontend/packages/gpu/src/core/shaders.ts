@@ -10,7 +10,7 @@
  * group of its own.
  *
  * Every shader body is WGSL in a `.wgsl` file of its own beside its renderer, and every one of them is in one registry:
- * each package that draws, and the app, puts its own files in (`shaderSet`, its `import.meta.glob` over them as text), and
+ * each package that draws puts its own files in (`shaderSet`, its `import.meta.glob` over them as text), and
  * a pipeline takes its bodies from its set by name (`wgsl`),
  * never from a file of its own, so the browser suite can ask the app for every shader there is and compile each
  * (`programs.ts`). Nothing is generated or fetched at run time. A stage's body is its block alone; TypeGPU writes its signature from the shell's schemas, and

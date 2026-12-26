@@ -380,7 +380,7 @@ Assign yourself the row you take (`gh issue edit <n> --add-assignee @me`).
   `setGlobalJITPreference('disabled')`, without which it probes `new Function` and the strict CSP reports it), and the
   plain "WebGPU is required" state where it is missing. An oxlint rule (`no-restricted-imports`,
   `frontend/.oxlintrc.json`) keeps every `typegpu` import under `frontend/packages/gpu/src/core`. Every shader is a `.wgsl` file beside its
-  renderer, in one registry (`frontend/packages/gpu/src/core/shaders.ts`; each package and the app puts its own in, `shaderSet`) that each pipeline takes its body from,
+  renderer, in one registry (`frontend/packages/gpu/src/core/shaders.ts`; each package that draws puts its own in, `shaderSet`) that each pipeline takes its body from,
   and each renderer declares its pipelines in a `*.pipeline.ts` beside it (`program`), reading what it draws with through a
   bind group layout (`bound`), so the pipelines are built once per device and kept with it (`frontend/packages/gpu/src/core/pipelines.ts`)
   and each canvas fills the layout with its own bind group; the browser suite's shader test asks the app to build every
