@@ -694,6 +694,33 @@ def test_a_stamps_own_atlas_is_changed_under_its_name_and_colours_and_left_out_w
     assert left_out == ([], ["atlas"])
 
 
+def test_the_topics_a_person_names_are_on_every_atlas_of_the_items_and_a_stamps_other_colours_are_kept(
+    people: _People, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stamp names one topic, by a name of its own: olga puts a broader one before it, and then takes both out."""
+    monkeypatch.setattr(registry, "RECORD_RECHECK_S", 0.0)
+    rows = LETTER_ROWS.append_column("era", pa.array(["old"] * LETTER_ROWS.num_rows)).append_column("hand", pa.array(["a"] * LETTER_ROWS.num_rows))
+    colours = [{"name": "word", "column": "text"}, {"name": "period", "column": "era"}]
+    atlas = {"name": "voyage", "table": "letters", "x": "east", "y": "north", "channels": colours, "topics": ["period"]}
+    stamp = {"identity": {"key_fields": ["letter"]}, "display": {"title": ["text"]}, "search": {"row_table": "letters"}, "atlas": [atlas]}
+    write_table(tmp_path / "archive", ["acme", "letters", "letters"], rows, descriptor=stamp)
+    offered = people.viewer.get(f"/api/datasets/{LETTERS}/descriptor/suggestion").json()["search"]["value"]["atlas_topics"]
+
+    def overridden(topics: list[str] | None) -> tuple[Any, Any, Any]:
+        saved = people.as_("olga").put(f"/descriptors/{LETTERS}", json={"answers": {"search.atlas_topics": topics}})
+        assert saved.status_code == 200, saved.text
+        [drawn] = _declared(people, LETTERS)["atlas"]
+        return [(c["name"], c["column"]) for c in drawn["channels"]], drawn["topics"], _described(people, LETTERS)["overrides"]["differs"]
+
+    broader, none = overridden(["hand", "era"]), overridden(None)
+    _, [chunk] = read_by_chunks(people.viewer, "/api/atlas/points", {"dataset": LETTERS})
+
+    assert (offered["value"], "hand" in offered["candidates"]) == (["era"], True)
+    assert broader == ([("hand", "hand"), ("period", "era"), ("word", "text")], ["hand", "period"], ["search.atlas_topics"])
+    assert none == ([("word", "text")], [], ["search.atlas_topics"])
+    assert {name for name in chunk_rows([chunk])[0] if name.startswith("channel:")} == {"channel:word"}
+
+
 def test_a_record_naming_its_graph_by_the_published_contract_reads_as_the_graph_it_is(people: _People, state_database: StateDatabase, tmp_path: Path) -> None:
     """A person's record kept from when a graph was picked by its entities table: every reader reads the graph, and the
     form is given it as an answer it can send again."""

@@ -112,6 +112,8 @@ const AtlasSpaceSchema = v.object({
 	cluster: v.optional(v.nullable(v.string()), null),
 	table: v.string(),
 	channels: v.optional(v.array(AtlasChannelSchema), []),
+	/** Those of its channels that say what the points are about, the broadest first. */
+	topics: v.optional(v.array(v.string()), []),
 });
 export type SearchDecl = v.InferOutput<typeof SearchSchema>;
 export type AtlasSpaceDecl = v.InferOutput<typeof AtlasSpaceSchema>;

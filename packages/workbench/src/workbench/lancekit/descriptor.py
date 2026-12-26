@@ -249,6 +249,14 @@ class AtlasSpace(BaseModel):
     cluster: str | None = None
     table: str
     channels: list[AtlasChannel] = Field(default_factory=list)
+    #: Those of its ``channels``, by name, that say what a point is about, the broadest first: its regions are named by them,
+    #: the finer ones as the reader comes closer.
+    topics: list[str] = Field(default_factory=list)
+
+    def topic_channels(self) -> list[AtlasChannel]:
+        """The channels its ``topics`` name, in their order."""
+        by_name = {channel.name: channel for channel in self.channels}
+        return [by_name[name] for name in self.topics if name in by_name]
 
 
 #: The x of an atlas told by its three names, ``<stem>_x``, ``<stem>_y`` and ``<stem>_cluster``.
@@ -1021,17 +1029,22 @@ class _Fitting:
             )
             channels = self._colours(role, the, space, info)
             if x and y:
-                fits.append(space.model_copy(update={"cluster": next(iter(groups), None), "channels": channels}))
+                named = {channel.name for channel in channels}
+                topics = [name for name in dict.fromkeys(space.topics) if name in named]
+                fits.append(space.model_copy(update={"cluster": next(iter(groups), None), "channels": channels, "topics": topics}))
         return fits
 
     def _point(self, role: str, says: str, column: str | None, info: TableInfo, kind: Kind) -> list[str]:
         """The ``column`` that says one thing of each point, where it holds."""
         return self._held(role, _Role(says=says, naming=_Naming.OF_A_COLUMN), [column] if column is not None else [], [info], kind)
 
-    def _colours(self, role: str, the: str, space: AtlasSpace, info: TableInfo) -> list[AtlasChannel]:
+    def _colours(self, at: str, the: str, space: AtlasSpace, info: TableInfo) -> list[AtlasChannel]:
         fits: list[AtlasChannel] = []
+        items = self._declared.search.row_table if self._declared.search is not None else None
         for channel in space.channels:
-            says = f'the colour "{channel.name}" of {the}'
+            topic = channel.name in space.topics
+            says = f'the {"topic" if topic else "colour"} "{channel.name}" of {the}'
+            role = "search.atlas_topics" if topic and space.table == items else at
             column = channel.column or channel.source([column.name for column in info.columns])
             if any(kept.name == channel.name for kept in fits):
                 self._say(role, f"two colours of {the} are called {channel.name}, {_CHOSEN_BY_NAME}")

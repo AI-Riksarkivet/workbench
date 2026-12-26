@@ -87,6 +87,7 @@ const FILMS = v.parse(SuggestionSchema, {
 			atlas_x: asked('number-columns', 'chunk_id', 'frame_idx'),
 			atlas_y: asked('number-columns', 'chunk_id', 'frame_idx'),
 			atlas_cluster: asked('whole-number-columns', 'chunk_id', 'frame_idx'),
+			atlas_topics: asked('text-columns', 'caption'),
 		},
 		{
 			row_table: 'chunks',
@@ -106,6 +107,7 @@ const FILMS = v.parse(SuggestionSchema, {
 			atlas_x: ABSENT,
 			atlas_y: ABSENT,
 			atlas_cluster: ABSENT,
+			atlas_topics: asked('text-columns', 'namn', 'doc_topic'),
 		},
 	),
 	atlas: [{ name: 'atlas', table: 'chunks', x: 'atlas_x', y: 'atlas_y', cluster: 'atlas_cluster' }],
@@ -336,6 +338,7 @@ describe('the describe form', () => {
 			['search.title', false],
 			['search.caption', false],
 			['search.metadata', false],
+			['search.atlas_topics', false],
 		]);
 		expect(at(null)).toEqual([['search', true]]);
 		const offer = (column: string, path: string) =>
@@ -453,7 +456,12 @@ describe('the describe form', () => {
 	});
 
 	it('places the items by two columns named together, and takes the atlas away with either', () => {
-		const roles = ['search.atlas_x', 'search.atlas_y', 'search.atlas_cluster'];
+		const roles = [
+			'search.atlas_x',
+			'search.atlas_y',
+			'search.atlas_cluster',
+			'search.atlas_topics',
+		];
 		const frames = {
 			search: 'chunk_frames',
 			'search.key_fields': ['doc_id', 'chunk_id'],
@@ -464,13 +472,21 @@ describe('the describe form', () => {
 
 		const across = answer(frames, 'search.atlas_x', 'chunk_id');
 		const placed = answer(across, 'search.atlas_y', 'frame_idx');
-		const grouped = answer(placed, 'search.atlas_cluster', 'chunk_id');
+		const grouped = answer(
+			answer(placed, 'search.atlas_cluster', 'chunk_id'),
+			'search.atlas_topics',
+			['caption'],
+		);
 
 		expect(missing(across)).toEqual([{ path: 'search.atlas_y', title: 'Atlas y' }]);
-		expect(missing(answer(frames, 'search.atlas_cluster', 'chunk_id'))).toEqual([
-			{ path: 'search.atlas_x', title: 'Atlas x' },
-			{ path: 'search.atlas_y', title: 'Atlas y' },
-		]);
+		for (const beside of [
+			answer(frames, 'search.atlas_cluster', 'chunk_id'),
+			answer(frames, 'search.atlas_topics', ['caption']),
+		])
+			expect(missing(beside)).toEqual([
+				{ path: 'search.atlas_x', title: 'Atlas x' },
+				{ path: 'search.atlas_y', title: 'Atlas y' },
+			]);
 		expect(missing(answer(across, 'search.atlas_y', 'chunk_id'))).toEqual([
 			{ path: 'search.atlas_y', title: 'Atlas y, a column other than its x' },
 		]);
@@ -502,7 +518,7 @@ describe('the describe form', () => {
 	it('says once that no atlas fits, and nothing where one is found by its columns’ names', () => {
 		const said = (suggestion: typeof FILMS) =>
 			describeForm(suggestion, { search: 'chunks' })
-				.fields.filter((f) => /atlas/i.test(f.title))
+				.fields.filter((f) => /atlas/i.test(f.title) && f.path !== 'search.atlas_topics')
 				.map((f) => [f.title, f.state]);
 
 		expect(said(FILMS)).toEqual([['Atlas atlas', 'stated']]);

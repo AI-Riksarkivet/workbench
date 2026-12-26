@@ -279,7 +279,9 @@ it('offers for a map’s statistics the numbers its own table holds, and none of
 		},
 		declared: {
 			...declared,
-			atlas: [{ name: 'text', x: 'x', y: 'y', cluster: null, table: 'shots', channels: [] }],
+			atlas: [
+				{ name: 'text', x: 'x', y: 'y', cluster: null, table: 'shots', channels: [], topics: [] },
+			],
 			search: { ...declared.search!, filterable: ['doc_id', 'words'] },
 		},
 	});

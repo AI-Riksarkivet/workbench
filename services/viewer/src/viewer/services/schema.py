@@ -313,7 +313,9 @@ def _declared(declared: Declared, layout: _Layout) -> None:
                 layout.keyed(vector.table, Role.VECTORS, {"vector": [vector.column]}, key, rows, name=search.name)
     items = declared.search.row_table if declared.search else None
     for space in declared.atlas:
-        columns = {"x": [space.x], "y": [space.y], "cluster": [space.cluster], "channel": [c.column for c in space.channels]}
+        colours = [c.column for c in space.channels if c.name not in space.topics]
+        topics = [c.column for c in space.topic_channels()]
+        columns = {"x": [space.x], "y": [space.y], "cluster": [space.cluster], "topic": topics, "channel": colours}
         layout.keyed(space.table, Role.ATLAS, columns, key, items, name=space.name)
     if declared.frames_at is not None:
         table, column = declared.frames_at

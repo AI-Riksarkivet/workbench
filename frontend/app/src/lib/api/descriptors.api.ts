@@ -142,6 +142,8 @@ const SearchOption = v.object({
 	atlas_x: choice(v.string()),
 	atlas_y: choice(v.string()),
 	atlas_cluster: choice(v.string()),
+	/** What a row's point is about, the broadest column first, on every atlas of the table's own rows. */
+	atlas_topics: listChoice(v.string()),
 });
 export type SearchOption = v.InferOutput<typeof SearchOption>;
 

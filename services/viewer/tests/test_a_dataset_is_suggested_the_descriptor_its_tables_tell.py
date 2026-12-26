@@ -213,6 +213,8 @@ def _chunks_search() -> dict[str, object]:
         "atlas_x": ABSENT,
         "atlas_y": ABSENT,
         "atlas_cluster": ABSENT,
+        # What their points are about is, of any text column.
+        "atlas_topics": asked("text-columns", "namn", "doc_topic"),
     }
 
 
@@ -265,6 +267,7 @@ def test_a_dataset_with_no_descriptor_is_suggested_one_stated_filled_in_or_asked
                 "atlas_x": asked("number-columns", "chunk_id", "frame_idx"),
                 "atlas_y": asked("number-columns", "chunk_id", "frame_idx"),
                 "atlas_cluster": asked("whole-number-columns", "chunk_id", "frame_idx"),
+                "atlas_topics": ABSENT,
             },
             _chunks_search(),
         ),
@@ -386,6 +389,7 @@ def test_a_dataset_the_deployments_file_describes_is_answered_from_it_every_role
             "atlas_x": ABSENT,
             "atlas_y": ABSENT,
             "atlas_cluster": ABSENT,
+            "atlas_topics": ABSENT,
         },
     )
 

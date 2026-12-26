@@ -97,6 +97,7 @@ DESCRIPTOR = Declared.model_validate(
                 "y": "atlas_y",
                 "cluster": "atlas_cluster",
                 "channels": [{"name": "volume", "column": "title"}, {"name": "topic", "column": "topic_l0"}],
+                "topics": ["topic"],
             }
         ],
     }

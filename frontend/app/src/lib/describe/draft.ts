@@ -92,7 +92,9 @@ export function drafted(schema: DatasetSchema, form: DescribeForm): DatasetSchem
 			pending('document'),
 		);
 	if (items !== undefined) play(items, 'items', parts(ITEM_PARTS), pending('search'));
-	/** The atlas drawn from the columns at `x` and `y`, its points grouped by the one at `cluster` where there is one. */
+	const topics = places('search.atlas_topics').flatMap(({ column }) => column ?? []);
+	/** The atlas drawn from the columns at `x` and `y`, its points grouped by the one at `cluster` where there is one; the
+	 *  items' own are named by their topics. */
 	const placed = (
 		[x, y, cluster]: readonly (Place | undefined)[],
 		suggested: boolean,
@@ -103,6 +105,7 @@ export function drafted(schema: DatasetSchema, form: DescribeForm): DatasetSchem
 			x: [x.column],
 			y: [y.column],
 			cluster: cluster?.column ? [cluster.column] : [],
+			topic: x.table === items ? topics : [],
 		};
 		play(x.table, 'atlas', columns, suggested, name);
 	};

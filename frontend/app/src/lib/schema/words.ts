@@ -65,6 +65,7 @@ const USE_WORDS: Readonly<Record<string, string>> = {
 	x: 'Atlas x',
 	y: 'Atlas y',
 	cluster: 'Atlas cluster',
+	topic: 'Atlas topic',
 	channel: 'Atlas colour',
 	frame: 'Frame picture',
 	frame_index: 'Frame number',

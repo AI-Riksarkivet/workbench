@@ -64,6 +64,8 @@ const PURPOSE: Readonly<Record<string, string>> = {
 	'search.atlas_y': 'How far down a row’s point stands in the Atlas panel.',
 	'search.atlas_cluster':
 		'The cluster a row’s point belongs to, which the Atlas panel colours it by.',
+	'search.atlas_topics':
+		'What a row is about, the broadest first: the Atlas panel names and colours its parts by it.',
 	frames: 'A picture for each row.',
 	'frames.thumbnail': 'A small copy of a row’s picture, which lists and the map load in its place.',
 	diarization: 'Who speaks when.',

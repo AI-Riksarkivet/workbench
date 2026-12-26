@@ -35,9 +35,11 @@ from workbench.lancekit.suggestion import Answers, AnswerValue, ChoiceState, Des
 NOT_OFFERED: dict[str, dict[str, str]] = {
     "corpus": {
         # The suggestion finds the space by its columns (`atlas_x`, `atlas_y`, `atlas_cluster`) and names it by their stem;
-        # the stamp's name for it ("text") and the columns it colours points by are its writer's words, not the tables'.
+        # the stamp's name for it ("text"), what it calls a topic and the other columns it colours points by are its writer's
+        # words, not the tables'.
         "atlas.0.name": "an atlas's name is its writer's word: the suggestion names it by its columns' stem",
-        "atlas.0.channels": "which columns an atlas colours its points by is a person's choice the form does not offer",
+        "atlas.0.channels": "which columns an atlas colours its points by is a person's choice the form does not offer, its topics aside",
+        "atlas.0.topics.0": "what an atlas calls a topic is its writer's word: one a person names is called as its column is",
     },
 }
 
@@ -77,7 +79,9 @@ def _stamp_answers(stamp: Declared, tables: dict[str, TableInfo]) -> dict[str, A
     def held(info: TableInfo | None, field: str) -> bool:
         return info is not None and info.column(field) is not None
 
+    topics = [channel.column for space in stamp.atlas if space.table == search.row_table for channel in space.topic_channels()]
     answers: dict[str, AnswerValue] = {
+        "search.atlas_topics": [column for column in topics if column is not None],
         "document": None if doc is None else f"{doc.table}.{doc.media_blob}",
         "document.kind": None if doc is None else doc.kind,
         "document.mime": None if doc is None else doc.mime,
@@ -134,7 +138,7 @@ def _asked_answers(suggestion: DescriptorSuggestion, want: dict[str, AnswerValue
             ask(f"document.{role}", getattr(document, role))
     search = ask("search", suggestion.search, lambda s: s.row_table)
     assert search is not None, "the row table is a choice every description makes"
-    for role in ("fts", "filterable", "key_fields", "doc_key", "time", "body", "caption", "title", "metadata", "alignments"):
+    for role in ("fts", "filterable", "key_fields", "doc_key", "time", "body", "caption", "title", "metadata", "alignments", "atlas_topics"):
         ask(f"search.{role}", getattr(search, role))
     ask("frames", suggestion.frames, lambda f: f"{f.table}.{f.picture}")
     for role in ("diarization", "topics", "embeddings", "graph"):

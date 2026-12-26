@@ -170,6 +170,7 @@ const CHUNKS_SEARCH = {
 	atlas_x: ABSENT,
 	atlas_y: ABSENT,
 	atlas_cluster: ABSENT,
+	atlas_topics: asked('text-columns', 'namn', 'doc_topic'),
 };
 const FRAMES_SEARCH = {
 	row_table: 'chunk_frames',
@@ -186,6 +187,7 @@ const FRAMES_SEARCH = {
 	atlas_x: asked('number-columns', 'chunk_id', 'frame_idx'),
 	atlas_y: asked('number-columns', 'chunk_id', 'frame_idx'),
 	atlas_cluster: asked('whole-number-columns', 'chunk_id', 'frame_idx'),
+	atlas_topics: ABSENT,
 };
 
 /** The films' suggestion, with the answers of the person who described them when one did. */
@@ -329,6 +331,7 @@ export function stampedSuggestion(
 				atlas_x: given(own?.x),
 				atlas_y: given(own?.y),
 				atlas_cluster: given(own?.cluster),
+				atlas_topics: ABSENT,
 			},
 		),
 		atlas: declared.atlas
@@ -469,6 +472,7 @@ const CHOICES = new Set([
 	'search.atlas_x',
 	'search.atlas_y',
 	'search.atlas_cluster',
+	'search.atlas_topics',
 	'frames',
 	'frames.thumbnail',
 	'frames.thumbnail_mime',

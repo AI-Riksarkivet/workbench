@@ -615,6 +615,8 @@ function fields(suggestion: Suggestion, answers: Answers, writable: Writable): F
 			),
 			...placeFields(suggestion, search, answers, writable),
 		);
+		if (search.atlas_topics.state !== 'absent')
+			out.push(many(TOPICS, 'Atlas topics', search.atlas_topics, search.row_table, answers));
 	}
 	const frames = chosen('frames', suggestion.frames, frameKey, answers, writable);
 	out.push(one('frames', 'Frames', suggestion.frames, frameKey, answers, writable));
@@ -695,6 +697,7 @@ function fields(suggestion: Suggestion, answers: Answers, writable: Writable): F
 /** The roles that place the items on an atlas of their own, named together or not at all. */
 const PLACES = ['search.atlas_x', 'search.atlas_y'] as const;
 const CLUSTER = 'search.atlas_cluster';
+const TOPICS = 'search.atlas_topics';
 
 /** The columns that place `search`'s items and group them. Where none could, that is said once, and not at all of a table
  *  whose atlas is found by its columns' names. */
@@ -719,12 +722,14 @@ function placeFields(
 }
 
 /** What an atlas of the items still lacks, as the door refuses it: an x and a y are named together, by two columns, and
- *  a cluster only beside them. */
+ *  a cluster or a topic only beside them. */
 function unplaced(all: readonly Field[]): { path: string; title: string }[] {
 	const column = (path: string): string | null =>
 		all.find((field) => field.path === path)?.places[0]?.column ?? null;
 	const [x, y] = PLACES.map(column);
-	if (x === null && y === null && column(CLUSTER) === null) return [];
+	const placeable = all.some((field) => field.path === PLACES[0]);
+	const grouped = column(CLUSTER) !== null || (placeable && column(TOPICS) !== null);
+	if (x === null && y === null && !grouped) return [];
 	if (x !== null && x === y)
 		return [{ path: PLACES[1], title: 'Atlas y, a column other than its x' }];
 	return [
@@ -893,7 +898,7 @@ export function answer(answers: Answers, path: string, value: AnswerValue): Answ
 	const another = JSON.stringify(answers[path]) !== JSON.stringify(value);
 	const next: Answers = { ...(another ? without(answers, path) : answers), [path]: value };
 	if (value === null && PLACES.some((place) => place === path))
-		for (const role of [...PLACES, CLUSTER]) next[role] = null;
+		for (const role of [...PLACES, CLUSTER, TOPICS]) next[role] = null;
 	return next;
 }
 

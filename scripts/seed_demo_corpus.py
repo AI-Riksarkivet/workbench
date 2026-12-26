@@ -564,6 +564,7 @@ def pages_dataset() -> DemoDataset:
                     "y": "atlas_y",
                     "cluster": "atlas_cluster",
                     "channels": [{"name": "volume", "column": "title"}, {"name": "topic", "column": "topic_l0"}],
+                    "topics": ["topic"],
                 }
             ],
             # Declared, not probed: the frames capability is what gives the annotator and the player each page's image;

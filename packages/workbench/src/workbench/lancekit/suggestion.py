@@ -116,7 +116,8 @@ class Reason(StrEnum):
     #: The table's plain text columns, where no one of them is the text searched: which is read as an item is a person's
     #: to say.
     WRITTEN_COLUMNS = "written-columns"
-    #: The table's text columns: no table says which one names a row (or a document), so a person always picks it.
+    #: The table's text columns: no table says which one names a row (or a document), or what it is about, so a person always
+    #: picks it.
     TEXT_COLUMNS = "text-columns"
     #: The table's columns whose values are written on one line: which are shown beside a row (or a document) is a
     #: person's to say.
@@ -253,6 +254,8 @@ class SearchOption(BaseModel):
     atlas_x: Choice[str]
     atlas_y: Choice[str]
     atlas_cluster: Choice[str]
+    #: The text columns that say what a row's point is about, the broadest first, on every atlas of the table's own rows.
+    atlas_topics: ListChoice[str]
 
 
 class AtlasOption(BaseModel):
@@ -671,6 +674,7 @@ def _search(
         atlas_x=atlas_x,
         atlas_y=atlas_y,
         atlas_cluster=atlas_cluster,
+        atlas_topics=_atlas_topics(info, labels, atlas_x),
     )
 
 
@@ -724,6 +728,24 @@ def _places(info: TableInfo) -> tuple[Choice[str], Choice[str], Choice[str]]:
     if len(clusters) == 1:
         groups = named(clusters[0], whole, Reason.CLUSTER_NAME)
     return named(x, numbers, Reason.POINT_NAMES), named(y, numbers, Reason.POINT_NAMES), groups
+
+
+def _atlas_topics(info: TableInfo, labels: Sequence[str], atlas_x: Choice[str]) -> ListChoice[str]:
+    """The columns that could say what a point is about, asked where the table's rows could be placed on an atlas."""
+    if atlas_x.state is ChoiceState.ABSENT and not _atlases({info.name: info}):
+        return ListChoice(state=ChoiceState.ABSENT)
+    return _asked_list(labels, Reason.TEXT_COLUMNS)
+
+
+def _topics_named(declared: Declared, tables: Mapping[str, TableInfo]) -> list[str]:
+    """The columns the items' own atlases are described as reading topics from, the broadest first."""
+    items = declared.search.row_table if declared.search is not None else None
+    space = next((space for space in declared.atlas if space.table == items and space.topics), None)
+    if space is None:
+        return []
+    held = [column.name for column in info.columns] if (info := tables.get(space.table)) is not None else []
+    sources = (channel.column or channel.source(held) for channel in space.topic_channels())
+    return [column for column in sources if column is not None]
 
 
 def _whole_atlases(declared: Declared) -> list[AtlasOption]:
@@ -1039,6 +1061,7 @@ def from_declared(dataset: str, declared: Declared, tables: Mapping[str, TableIn
                 atlas_x=_given(placed and placed.x),
                 atlas_y=_given(placed and placed.y),
                 atlas_cluster=_given(placed and placed.cluster),
+                atlas_topics=_given_list(_topics_named(declared, tables)),
             )
         ),
         atlas=_whole_atlases(declared),
@@ -1154,6 +1177,7 @@ def from_stamp(dataset: str, stamp: Declared, tables: Mapping[str, TableInfo], s
             atlas_x=_filled(placed and placed.x, own_search.atlas_x),
             atlas_y=_filled(placed and placed.y, own_search.atlas_y),
             atlas_cluster=_filled(placed and placed.cluster, own_search.atlas_cluster),
+            atlas_topics=_filled_columns(_topics_named(stamp, tables), own_search.atlas_topics),
         )
     frames = _frames_named(stamp)
     if frames is not None:

@@ -31,6 +31,7 @@ from pydantic import ValidationError as PydanticValidationError
 
 from workbench.exceptions import DomainError
 from workbench.lancekit.descriptor import (
+    AtlasChannel,
     AtlasSpace,
     Declared,
     Display,
@@ -82,6 +83,7 @@ CHOICES: Final = frozenset(
         "search.atlas_x",
         "search.atlas_y",
         "search.atlas_cluster",
+        "search.atlas_topics",
         "frames",
         "frames.thumbnail",
         "frames.thumbnail_mime",
@@ -288,8 +290,8 @@ def _kept_of(base: Declared, declared: Declared) -> Declared:
     elif default is not None:
         first = first.model_copy(update={"name": default.name})
     names = [a.name for a in base.atlas]
-    channels = {a.name: a.channels for a in base.atlas}
-    atlas = [a.model_copy(update={"channels": channels.get(a.name, [])}) for a in declared.atlas]
+    kept = {a.name: a for a in base.atlas}
+    atlas = [a.model_copy(update={"channels": kept[a.name].channels, "topics": kept[a.name].topics}) if a.name in kept else a for a in declared.atlas]
     return declared.model_copy(
         update={
             **(base.model_extra or {}),
@@ -299,6 +301,16 @@ def _kept_of(base: Declared, declared: Declared) -> Declared:
             "capabilities": {**{k: v for k, v in base.capabilities.items() if k not in _CAPABILITIES}, **declared.capabilities},
         }
     )
+
+
+def _about(space: AtlasSpace, columns: Sequence[str]) -> AtlasSpace:
+    """``space`` with ``columns`` as its topics, the broadest first: a channel that names one keeps its own name, and what
+    was a topic and is none now is no colour of it either."""
+    named = {channel.column: channel for channel in space.channels}
+    topics = [named.get(column) or AtlasChannel(name=column, column=column) for column in columns]
+    names = [channel.name for channel in topics]
+    others = [channel for channel in space.channels if channel.name not in {*space.topics, *names}]
+    return space.model_copy(update={"channels": [*topics, *others], "topics": names})
 
 
 def _roles(declared: Declared) -> dict[str, object]:
@@ -330,6 +342,7 @@ def _roles(declared: Declared) -> dict[str, object]:
         "search.atlas_x": placed and placed.x,
         "search.atlas_y": placed and placed.y,
         "search.atlas_cluster": placed and placed.cluster,
+        "search.atlas_topics": [a.topic_channels() for a in declared.atlas if search is not None and a.table == search.row_table and a.topics],
         "search.other": [(s.model_dump(exclude={"fts", "filterable", "row_table"}) if s is search else s.model_dump()) for s in declared.searches],
         "frames": capabilities.get("frames"),
         "frames.thumbnail": declared.frames and declared.frames.thumbnail,
@@ -337,12 +350,19 @@ def _roles(declared: Declared) -> dict[str, object]:
         "diarization": capabilities.get("diarization"),
         "topics": capabilities.get("topics"),
         "graph": declared.graph,
-        "atlas": [a.model_copy(update={"x": "", "y": "", "cluster": None}) if a is placed else a for a in declared.atlas],
+        "atlas": [_apart(a, own=search is not None and a.table == search.row_table, placed=a is placed) for a in declared.atlas],
         "embeddings": None if embeddings is None else (embeddings.table, embeddings.column),
         "embeddings.model": embeddings and embeddings.model,
         "scores": None if scores is None else (scores.table, scores.column),
         "scores.model": scores and scores.model,
     }
+
+
+def _apart(space: AtlasSpace, *, own: bool, placed: bool) -> AtlasSpace:
+    """``space`` without what choices of their own answer: the topics of the items' ``own``, and where the one ``placed`` by
+    their columns stands."""
+    topics: dict[str, object] = {"channels": [c for c in space.channels if c.name not in space.topics], "topics": []}
+    return space.model_copy(update={**(topics if own else {}), **({"x": "", "y": "", "cluster": None} if placed else {})})
 
 
 def differing(one: Declared, other: Declared) -> list[str]:
@@ -467,7 +487,20 @@ def declare(suggestion: DescriptorSuggestion, answers: Answers, base: Declared |
         capabilities={name: target for name, target in capabilities.items() if target},
         graph=_graph(suggestion.graph, answers),
     )
-    return declared if base is None else _kept_of(base, declared)
+    if base is not None:
+        declared = _kept_of(base, declared)
+    return _with_topics(declared, search, answers)
+
+
+def _with_topics(declared: Declared, search: SearchOption, answers: Answers) -> Declared:
+    """``declared`` with the topics a person named on every atlas of the items' own rows; as it is where they named none."""
+    if (path := "search.atlas_topics") not in answers:
+        return declared
+    topics = _columns(path, search.atlas_topics, answers)
+    if topics and all(space.table != search.row_table for space in declared.atlas):
+        raise AnswerRefused(path, "says what the points of an atlas are about: name their x and y, or leave it out")
+    atlas = [_about(space, topics) if space.table == search.row_table else space for space in declared.atlas]
+    return declared.model_copy(update={"atlas": atlas})
 
 
 def _answered(declared: Declared, standing: Declared | None) -> Declared:
