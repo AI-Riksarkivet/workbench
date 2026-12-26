@@ -1,7 +1,7 @@
 # @workbench/atlas
 
 A map of points in two dimensions, drawn with WebGPU: pan, zoom, lasso, colours by a category or a number, a legend, the
-regions' names, the density under the points and, where you have them, each point's picture. It draws what you hand it
+regions' names and, where you have them, each point's picture. It draws what you hand it
 and tells you what the reader picks. It knows nothing of where the points come from: hold them in memory, or answer them
 as Arrow from any store.
 
@@ -110,7 +110,7 @@ moves, which changes no statistic. A number needs the points' `rowid`.
 
 - `active` rings and names a point; `centreOn` brings one into view, once a number.
 - `pictures(identity)` answers a point's picture, a `key` and a `sign()` that gives its link when it is wanted.
-- `mode`, `pointSize`, `filterAlpha`, `legendOpen`, `density`, `placement` are for your own toolbar, and `onfacts` tells
+- `mode`, `pointSize`, `filterAlpha`, `legendOpen`, `placement` are for your own toolbar, and `onfacts` tells
   it, as plain values, what may be said and offered. The map draws no toolbar.
 - `card`, `instead` and `over` put your own words beside the pointer, in the map's place and over it.
 - `@workbench/atlas/test-hooks` has a page you test tell what its map drew (`installTestHooks`, `__atlasStats`); no other

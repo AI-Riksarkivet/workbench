@@ -767,9 +767,8 @@ Two language-pure planes, as in Sjöbod; never blur them.
     rest, an edge the pointer rests on is read in a card, a node dragged stays where it is put, the legend (`GraphLegend.svelte`) counts the types present on two whole lines at most, those past them one entry with their count, so its counts sum to the footer's, and shows one alone, and the nodes that relate to
     nothing are packed under the connected ones (`force-layout.ts`); it is laid out for the shape of the canvas it opens
     in, and again when the reader asks for a fit once that has changed. The viewer's overview picks the entities that relate
-    to each other. The atlas sizes and fades its points by how many share the view, names its regions
-    (`atlas-names.ts`: a cluster by the topic its points agree on, else its number) and draws the density under them from
-    400 points up (`atlas-density.ts`, "Density" in More). The Tree washes each topic in the atlas's hue of its rank, its
+    to each other. The atlas sizes and fades its points by how many share the view, and names its regions
+    (`atlas-names.ts`: a cluster by the topic its points agree on, else its number). The Tree washes each topic in the atlas's hue of its rank, its
     name in the page's own ink (`#lib/topics/topic-colours.ts`).
     The datasets page (`/datasets`, `#lib/gallery`) is a gallery: under each
     source a card per dataset with a cover (three of its documents' thumbnails where its descriptor declares them, a plain

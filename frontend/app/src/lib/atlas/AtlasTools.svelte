@@ -6,15 +6,7 @@
 	 * line has no room for them, `FitItem`), and the display settings and Help (More). What a tool
 	 * sets is the panel's, bound here and in the map; what it asks of the map is a call the panel makes on it.
 	 */
-	import {
-		Hand,
-		Images,
-		Lasso,
-		List as ListIcon,
-		ListPlus,
-		Settings2,
-		Waves,
-	} from '@lucide/svelte';
+	import { Hand, Images, Lasso, List as ListIcon, ListPlus, Settings2 } from '@lucide/svelte';
 	import { Button, buttonVariants } from '@ui-kit/core/button';
 	import { GatedAction } from '@ui-kit/core/gated-action';
 	import * as Popover from '@ui-kit/core/popover';
@@ -76,7 +68,6 @@
 		colours
 			? 'Click a point to play it; point at one to light its group.'
 			: 'Click a point to play it.',
-		'Contours mark where points crowd, each line twice as crowded as the last; Density, in More, turns them off.',
 		'Scroll to zoom; with Pan, or a shift- or middle-drag, move the map.',
 	]);
 </script>
@@ -228,22 +219,6 @@
 	{#if colours && fit.stage('atlas-colour') >= 2}<div class="px-2 py-1">
 			{@render colour()}
 		</div>{/if}
-	<!-- density: where the points crowd, as a wash and contours under them -->
-	<GatedAction
-		allowed={mapState.density === null}
-		action="Show density"
-		reason={mapState.density ?? ''}
-	>
-		<Button
-			variant={crossFilter.density && mapState.density === null ? 'secondary' : 'ghost'}
-			size="xs"
-			aria-label="Show density"
-			aria-pressed={crossFilter.density && mapState.density === null}
-			onclick={() => (crossFilter.density = !crossFilter.density)}
-		>
-			<Waves /> Density
-		</Button>
-	</GatedAction>
 	<!-- display settings: the point size, how visible the points left out are, and where pictures are drawn -->
 	<Popover.Root>
 		<Popover.Trigger class={buttonVariants({ variant: 'ghost', size: 'xs' })}>

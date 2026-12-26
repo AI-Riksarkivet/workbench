@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DENSITY_FROM, densityOpacity, pointLook } from './atlas-look.ts';
+import { pointLook } from './atlas-look.ts';
 
 const AREA = 1000 * 600;
 
@@ -20,18 +20,5 @@ describe('how large and how solid a point is drawn', () => {
 		expect(sizes).toEqual([...sizes].sort((a, b) => a - b));
 		expect(sizes[2]!).toBeGreaterThan(sizes[0]!);
 		expect(sizes.at(-1)).toBe(pointLook(3, AREA, 1).size);
-	});
-});
-
-describe('the density under the points', () => {
-	it('is for a map with enough points to have a shape', () => {
-		expect(densityOpacity(DENSITY_FROM - 1, 1)).toBe(0);
-		expect(densityOpacity(DENSITY_FROM, 1)).toBe(1);
-	});
-
-	it('gives way as the reader zooms in to the points themselves', () => {
-		expect(densityOpacity(100_000, 2)).toBe(1);
-		expect(densityOpacity(100_000, 5)).toBeLessThan(1);
-		expect(densityOpacity(100_000, 40)).toBe(0);
 	});
 });

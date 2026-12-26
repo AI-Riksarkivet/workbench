@@ -684,12 +684,8 @@ and 245 edges, 2026-12-22, an NVIDIA GB10: main thread about 1.2 ms a frame at t
 without).
 
 **The atlas** (`@workbench/atlas`). A point's size and opacity follow how many share the view (`atlas-look.ts`): 11 CSS px and
-whole for a few, 1.8 px and faint at a million, so a crowd reads darker than a scattering. The **density** under them
-(`atlas-density.ts`) is made in data space, not on the screen: the points are splatted as colour and count into a
-384 × 384 half-float texture over the whole map, blurred by a Gaussian in two passes, and drawn as one quad, a wash and
-a contour at each doubling of the crowding. It is made again only when the points, their colours or their states change,
-so panning and zooming cost one quad however many points there are; it takes 2.25 MiB, is drawn from 400 points up, and
-gives way to the points between 3 and 12 times the fit. The names of the regions are at most 64, the larger group's
+whole for a few, 1.8 px and faint at a million, so a crowd reads darker than a scattering.
+The names of the regions are at most 64, the larger group's
 where two would meet, each fading as its group fills the view; a group scattered over the whole map has none. A cluster
 is called by the topic at least four fifths of its points carry, where the space declares a `topic` channel, else by its
 number: no descriptor names a cluster. Where two carry the same topic, each one's number stands after it, smaller and
@@ -711,8 +707,7 @@ else there, says what lies under it now. Both canvases carry the image
 stage's zoom controls, their percent of the fit.
 
 **What a frame costs** (2026-12-22, an NVIDIA GB10, 1600 × 1000 at a ratio of 1, `perf/gestures.ts`'s pan and zoom,
-median, before → after). The atlas at 1,000,000 points: GPU 0.92 → 0.84 ms (the points are smaller, the density one
-quad), the app's own work before the draw 0.1 → 0.4 ms (its names). The graph's overview, 120 nodes and 245 edges with
+median, before → after). The atlas at 1,000,000 points: GPU 0.92 → 0.84 ms (the points are smaller), the app's own work before the draw 0.1 → 0.4 ms (its names). The graph's overview, 120 nodes and 245 edges with
 65 names and 120 icons: GPU 0.02 → 0.02 ms, the app's own work 0.1 → 1.0 ms, 8.8 KB written a frame. The first frame to
 write a graph's names rasters them, 12 ms. On a screen of scale 2, four times the pixels, the graph takes the GPU 0.07 ms
 and the atlas's million points 1.13, and the main thread what it takes at 1. The readout states each canvas's names, icons

@@ -58,8 +58,6 @@
 		/** What the points can be coloured by, and what they are. */
 		colours: readonly { value: ColorBy; label: string }[];
 		colouredBy: ColorBy;
-		/** Why the density under the points cannot be drawn; null where it can. */
-		density: string | null;
 		/** The map is wide enough to hold its legend beside its points; a narrower one shows it by `legendOpen`. */
 		legendBeside: boolean;
 	}
@@ -68,7 +66,7 @@
 <script lang="ts">
 	/**
 	 * A map of points in two dimensions, drawn with WebGPU: panned, zoomed, lassoed, coloured by a category or a number,
-	 * with a legend, the regions' names, the density under them and, where the app has them, each point's picture.
+	 * with a legend, the regions' names and, where the app has them, each point's picture.
 	 *
 	 * It draws what its {@link PointSource} gives, points held in memory or a manifest whose chunks are read as the view
 	 * needs them, and fetches nothing else. What the reader did to it is its {@link AtlasState}, which the app makes and
@@ -90,7 +88,6 @@
 	import { packed, paint, tally } from './codes.ts';
 	import { Arrivals } from './arrivals.ts';
 	import { clusterNames, groupPlaces, type MapName } from './atlas-names.ts';
-	import { DENSITY_FROM } from './atlas-look.ts';
 	import {
 		AtlasState,
 		buildKeyIndex,
@@ -145,7 +142,6 @@
 		onpress,
 		pictures = null,
 		placement = 'grid',
-		density = true,
 		channelName = channelLabel,
 		clearOfLegend = false,
 		mode = $bindable('lasso'),
@@ -178,8 +174,6 @@
 		pictures?: ((identity: Identity) => Picture | null) | null;
 		/** Where the pictures are drawn: in a tidy grid, or at their points. */
 		placement?: ThumbPlacement;
-		/** Whether the density is drawn under the points, where there are enough of them. */
-		density?: boolean;
 		/** What a channel or a number is called on screen. */
 		channelName?: (name: string) => string;
 		/** Whether the points are fitted beside the legend where it stands at the map's side, rather than under it. */
@@ -1014,10 +1008,6 @@
 			ms: readMs,
 			colours,
 			colouredBy,
-			density:
-				total < DENSITY_FROM
-					? `The density is drawn from ${DENSITY_FROM} points; this map has ${total.toLocaleString()}.`
-					: null,
 			legendBeside,
 		};
 	});
@@ -1086,7 +1076,6 @@
 					hovered={hoveredMark}
 					near={nearMarks}
 					names={mapNames}
-					{density}
 					focus={focusXY}
 					onFocused={oncentred}
 					onMoved={() => {

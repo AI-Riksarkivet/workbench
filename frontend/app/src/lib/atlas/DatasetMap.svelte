@@ -286,7 +286,6 @@
 			colouredBy: facts?.colouredBy ?? 'none',
 			pictures,
 			picturesOn,
-			density: facts?.density ?? null,
 			selectionCount,
 			selectionRows: rowsReading ? 'reading' : rowsError === null ? 'read' : 'failed',
 			legendBeside: facts?.legendBeside ?? false,
@@ -329,7 +328,6 @@
 		onpress={(point) => void openPoint(point)}
 		pictures={pictureOf}
 		placement={crossFilter.picturePlacement}
-		density={crossFilter.density}
 		bind:mode
 		bind:pointSize
 		bind:filterAlpha

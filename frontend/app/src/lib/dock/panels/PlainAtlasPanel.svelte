@@ -19,13 +19,12 @@
 	 * sample, and the panel's footer says so. A set-up naming a column the table no longer holds is reported, with
 	 * the way to set it up again, and nothing is read for it.
 	 */
-	import { Hand, Lasso, List as ListIcon, Settings2, Waves } from '@lucide/svelte';
+	import { Hand, Lasso, List as ListIcon, Settings2 } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { Spinner } from '@ui-kit/core/spinner';
 	import { AtlasMap, spreadHeld, Statistics } from '@workbench/atlas';
 	import type { AtlasTool, MapFacts, PointSource } from '@workbench/atlas';
 	import { derivedPoints, tableProfile } from '#lib/api/derived.api.ts';
-	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 	import MapPanes from '#lib/atlas/MapPanes.svelte';
 	import OpenSelection from '#lib/atlas/OpenSelection.svelte';
 	import SelectionSwitch from '#lib/atlas/SelectionSwitch.svelte';
@@ -243,17 +242,6 @@
 {/snippet}
 
 {#snippet more()}
-	{#if drawn?.density === null}
-		<Button
-			variant={crossFilter.density ? 'secondary' : 'ghost'}
-			size="xs"
-			aria-label="Show density"
-			aria-pressed={crossFilter.density}
-			onclick={() => (crossFilter.density = !crossFilter.density)}
-		>
-			<Waves /> Density
-		</Button>
-	{/if}
 	<Button variant="ghost" size="xs" onclick={() => plain.edit('atlas')}>
 		<Settings2 /> Change set-up…
 	</Button>
@@ -285,7 +273,6 @@
 		{atlas}
 		{active}
 		onpress={({ index }) => openPoint(index)}
-		density={crossFilter.density}
 		channelName={() => setup?.color ?? ''}
 		clearOfLegend
 		bind:mode

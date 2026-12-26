@@ -11,9 +11,8 @@ export interface MapDrawn {
 	thumbPlacement: ThumbPlacement;
 	thumbsOffCentre: number;
 	camera: Camera;
-	/** The names drawn, whether the density was, and how large a point is, CSS px. */
+	/** The names drawn, and how large a point is, CSS px. */
 	names: string[];
-	density: boolean;
 	pointSize: number;
 	/** Where the active and the hovered point's rings are drawn, CSS px from the canvas's top left. */
 	marker: [number, number] | null;

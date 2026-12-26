@@ -1,5 +1,4 @@
-/** The uniforms every pipeline of the atlas's scatter reads (`gpu-scatter.svelte`, `atlas-thumb-layer.ts`,
- *  `atlas-density.ts`): the camera, how the points are drawn, and the group a hovered point lights. Their layout is the
+/** The uniforms every pipeline of the atlas's scatter reads (`gpu-scatter.svelte`, `atlas-thumb-layer.ts`): the camera, how the points are drawn, and the group a hovered point lights. Their layout is the
  *  schema's; the canvas's size is the surface's view (`@workbench/gpu/view`). */
 import { d } from '@workbench/gpu/shaders';
 

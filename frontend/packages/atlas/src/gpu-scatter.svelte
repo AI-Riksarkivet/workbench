@@ -29,9 +29,7 @@
 	import { TextLayer, type Drawn } from '@workbench/gpu/text/text-layer';
 	import { themeRgba } from '@workbench/gpu/theme-colours';
 	import ZoomControls from '@workbench/gpu/ZoomControls.svelte';
-	import { DensityLayer } from './atlas-density.ts';
-	import { DENSITY_BYTES } from './atlas-density.pipeline.ts';
-	import { densityOpacity, pointLook } from './atlas-look.ts';
+	import { pointLook } from './atlas-look.ts';
 	import {
 		MARK_FLOATS,
 		markLayout,
@@ -101,10 +99,10 @@
 	 *   • filterAlpha/noiseAlpha — uniforms the shader applies per state.
 	 * A slider drag writes the uniforms only, never a vertex buffer.
 	 *
-	 * Drawn in one pass, in this order: the density under the points (`atlas-density.ts`), the spokes to an item's listed neighbours, the points, sized and faded
-	 * by how many share the view (`atlas-look.ts`), their pictures, the hovered and the active point ringed, and the
-	 * names of the regions (at most MAP_NAMES, the larger group's where two would meet, `atlas-names.ts`). A hovered
-	 * point's own group stays lit and the others dim.
+	 * Drawn in one pass, in this order: the spokes to an item's listed neighbours, the points, sized and faded by how many
+	 * share the view (`atlas-look.ts`), their pictures, the hovered and the active point ringed, and the names of the
+	 * regions (at most MAP_NAMES, the larger group's where two would meet, `atlas-names.ts`). A hovered point's own group
+	 * stays lit and the others dim.
 	 *
 	 *   • onHover(on)          — where the pointer rests, once a frame (`Pointed`)
 	 *   • onHoverEnd()         — it left the canvas, or drags
@@ -151,7 +149,6 @@
 		hovered = null,
 		near = null,
 		names = [],
-		density = true,
 		focus = null,
 		onFocused,
 		onMoved,
@@ -190,8 +187,6 @@
 		near?: NearMarks | null;
 		/** The regions' names, any order. */
 		names?: readonly MapName[];
-		/** Whether the density is drawn under the points, where there are enough of them. */
-		density?: boolean;
 		/** A point to centre the camera on once, in DATA coords, numbered so each request moves the camera once. */
 		focus?: { seq: number; x: number; y: number } | null;
 		/** Told the request it moved the camera for. */
@@ -278,9 +273,6 @@
 	let marksBuffer: VertexBuffer<typeof marksLayout> | null = null;
 	let spokesPipeline: RenderPipeline | null = null;
 	let spokesBuffer: VertexBuffer<typeof spokesLayout> | null = null;
-	let densityLayer: DensityLayer | null = null;
-	/** Whether the points, their colours, their states or which are drawn changed since the density was made. */
-	let densityStale = true;
 	let ready = false; // device + pipeline initialised
 	/** Bumped each time a device is set up, so what is built on it (the pictures) is built again. */
 	let gpuGeneration = $state(0);
@@ -314,7 +306,6 @@
 	// ── data → GPU buffers ────────────────────────────────────────────────────
 	/** Write the positions of `ranges` alone into the buffer that holds every point's. */
 	function uploadPositionRanges(ranges: readonly (readonly [number, number])[]): void {
-		densityStale = true;
 		if (!gpu || !posBuffer) return;
 		for (const [from, to] of ranges) {
 			const pairs = interleaved(from, to);
@@ -324,7 +315,6 @@
 
 	/** Write every point's position. */
 	function uploadPositions(): void {
-		densityStale = true;
 		if (!gpu) return;
 		count = Math.min(xs.length, ys.length);
 		posBuffer = vertexBufferWith(
@@ -348,7 +338,6 @@
 
 	/** Upload the points' hues: the bytes as they are, the shader reading r, g and b of the four. */
 	function uploadBase(): void {
-		densityStale = true;
 		if (!gpu) return;
 		colorBuffer = vertexBufferWith(gpu.on.root, colourLayout, colorBuffer, count, baseRgb);
 	}
@@ -357,7 +346,6 @@
 	 *  GPU attribute is uint8x4 (a vertex buffer's stride is a multiple of 4), so
 	 *  each byte is expanded into `.x` with the rest zero. */
 	function uploadState(): void {
-		densityStale = true;
 		if (!gpu) return;
 		const n = count;
 		// The whole number's lowest byte is the first of the four.
@@ -436,9 +424,6 @@
 				? d.vec4f(hovered.rgb[0] / 255, hovered.rgb[1] / 255, hovered.rgb[2] / 255, 1)
 				: d.vec4f(0, 0, 0, 0),
 		});
-		const shade = density ? densityOpacity(held, zoomed) * (hovered ? 0.5 : 1) : 0;
-		if (shade > 0) makeDensity(gpu, runs, held);
-		densityLayer?.fade(shade);
 		const marked = writeMarks(gpu);
 		const spokes = writeSpokes(gpu);
 		const written = text ? writeNames(text) : [];
@@ -451,10 +436,7 @@
 
 		let drawn = 0;
 		let calls = 0;
-		let shaded = false;
 		s.render(page, (pass) => {
-			shaded = densityLayer?.draw(pass, shade) ?? false;
-			if (shaded) calls += 1;
 			if (spokes > 0 && spokesPipeline && spokesBuffer) {
 				spokesPipeline.with(spokesLayout, spokesBuffer).with(pass).draw(6, spokes);
 				calls += 1;
@@ -487,7 +469,6 @@
 			meter.count('names', written.length);
 			meter.count('names budget', MAP_NAMES);
 			meter.count('text MiB', RASTER_BYTES / 2 ** 20);
-			meter.count('density MiB', densityLayer ? DENSITY_BYTES / 2 ** 20 : 0);
 			meter.count('picture tiles MiB', thumbLayer ? TILE_BYTES / 2 ** 20 : 0);
 			meter.count('picture tiles held', lru?.size ?? 0);
 			meter.calls(calls + (pictures > 0 ? 1 : 0));
@@ -501,7 +482,6 @@
 			thumbsOffCentre: offCentre,
 			camera: camera.now,
 			names: written,
-			density: shaded,
 			pointSize: pointSize > 0 ? pointSize : drawnAs.size,
 			marker: marker ? [camera.left(marker.x), camera.top(marker.y)] : null,
 			hovered: hovered ? [camera.left(hovered.x), camera.top(hovered.y)] : null,
@@ -513,25 +493,6 @@
 				return filled && surface?.idle === true && !camera.easing;
 			},
 		}));
-	}
-
-	/** Make the density again if what it is of changed since. */
-	function makeDensity(
-		{ on, uniforms }: GpuHandles,
-		runs: readonly (readonly [number, number])[],
-		held: number,
-	): void {
-		if (!densityStale || !posBuffer || !colorBuffer || !stateBuffer) return;
-		densityLayer ??= new DensityLayer(on, uniforms);
-		densityLayer.make({
-			positions: posBuffer,
-			colours: colorBuffer,
-			states: stateBuffer,
-			spans: runs,
-			count: held,
-			box: fitBounds,
-		});
-		densityStale = false;
 	}
 
 	/** Write the marked points, the farthest neighbour first and the active one last, over the others; how many there
@@ -960,12 +921,10 @@
 			held?.cover.buffer.destroy();
 			held?.coverBits.buffer.destroy();
 			text?.destroy();
-			densityLayer?.destroy();
 			marksBuffer?.destroy();
 			spokesBuffer?.destroy();
 		}
 		text = null;
-		densityLayer = null;
 		marksPipeline = null;
 		marksBuffer = null;
 		spokesPipeline = null;
@@ -1067,7 +1026,6 @@
 		if (!ready || fitBounds === lastFit) return;
 		const grown = fitGrows && lastFit !== null;
 		lastFit = fitBounds;
-		densityStale = true;
 		if (grown && camera.moved) return;
 		untrack(() => fit());
 		requestDraw();
@@ -1148,14 +1106,12 @@
 		void hovered;
 		void near;
 		void names;
-		void density;
 		void appearance.resolved;
 		if (ready) requestDraw();
 	});
 	// Which points are drawn changed (a chunk arrived, or was let go).
 	$effect(() => {
 		void spans;
-		densityStale = true;
 		if (ready) requestDraw();
 	});
 

@@ -23,8 +23,6 @@ class CrossFilter {
 	/** Where the pictures are drawn: at their cells' centres (the default) or at their points; part of the address and
 	 *  the saved views beside the switch. */
 	picturePlacement = $state<ThumbPlacement>('grid');
-	/** Whether the maps draw the density under their points, where there are enough of them. */
-	density = $state(true);
 
 	/** Whether `dataset`'s map draws pictures. */
 	picturesOn(dataset: string): boolean {

@@ -906,7 +906,7 @@ test('another dataset’s atlas draws that dataset’s points, read for it', asy
 	// offered, though the letters' were coloured by their clusters.
 	await expect.poll(async () => (await atlasStats(page))?.pointsDrawn).toBe(24);
 	await openMore(page, 'Atlas');
-	await expect(page.getByRole('button', { name: 'Show density' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Display' })).toBeVisible();
 	await expect(colours).toHaveCount(0);
 	await page.keyboard.press('Escape');
 
@@ -1414,7 +1414,7 @@ async function crowd(page: Page, sub: string): Promise<void> {
 	await page.request.post(`${EDGE}/api/viewer/__fault?${asked}`);
 }
 
-test('the atlas writes each cluster’s name on its region, draws the density where its points crowd, and leaves it out once the reader turns it off', async ({
+test('the atlas writes each cluster’s name on its region, none inside one group, and every one again at the fit', async ({
 	page,
 	context,
 }) => {
@@ -1426,15 +1426,6 @@ test('the atlas writes each cluster’s name on its region, draws the density wh
 	const every = Array.from({ length: 20 }, (_, i) => `#${i}`).toSorted();
 	const names = async () => (await atlasStats(page))?.names.toSorted();
 	await expect.poll(names).toEqual(every);
-	await expect.poll(async () => (await atlasStats(page))?.density).toBe(true);
-
-	await openMore(page, 'Atlas');
-	const density = page.getByRole('button', { name: 'Show density' });
-	await expect(density).toHaveAttribute('aria-pressed', 'true');
-	await density.click();
-	await expect(density).toHaveAttribute('aria-pressed', 'false');
-	await expect.poll(async () => (await atlasStats(page))?.density).toBe(false);
-	await page.keyboard.press('Escape');
 
 	// Inside one group its name has gone; the fit brings every name back.
 	const zoom = page.getByRole('region', { name: 'Atlas' }).getByRole('toolbar', { name: 'Zoom' });
@@ -1739,20 +1730,12 @@ test('while the items like one are listed the atlas rings them, joins them to it
 	await expect.poll(picture).toBe(before);
 });
 
-test('a map of a few points draws them large with no density, and says why it offers none', async ({
-	page,
-	context,
-}) => {
+test('a map of a few points draws them large', async ({ page, context }) => {
 	await signIn(context, person('Grace'));
 	await page.goto('/datasets/lake~acme%24letters?max=atlas');
 	await expect(shown(page, 'Atlas')).toHaveText('60 points');
 	await expect.poll(async () => (await atlasStats(page))?.pointsDrawn).toBe(60);
 	expect((await atlasStats(page))!.pointSize).toBeGreaterThanOrEqual(8);
-	expect((await atlasStats(page))!.density).toBe(false);
-	await openMore(page, 'Atlas');
-	const density = page.getByRole('button', { name: 'Show density' });
-	await expect(density).toHaveAttribute('aria-disabled', 'true');
-	await expect(density).toHaveAccessibleDescription(/from 400 points; this map has 60/);
 });
 
 test('the graph writes its entities’ names, draws their icons and an arrow a relationship, and names the relationships once zoomed in', async ({

@@ -12,9 +12,8 @@ export type AtlasStats = {
 	thumbsOffCentre: number;
 	/** The camera the frame was drawn with: device pixels per data unit, among the rest. */
 	camera: { x: number; y: number; scale: number };
-	/** The names written on the map, whether the density was drawn, and where the active point is ringed, CSS px. */
+	/** The names written on the map, and where the active point is ringed, CSS px. */
 	names: string[];
-	density: boolean;
 	pointSize: number;
 	marker: [number, number] | null;
 	hovered: [number, number] | null;

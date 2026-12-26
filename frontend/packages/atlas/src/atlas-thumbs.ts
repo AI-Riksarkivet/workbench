@@ -30,7 +30,7 @@ export const TILE_CAP = 256;
  *  {@link TILE_PX}² RGBA texels, allocated whole when the switch goes on and released when it goes off. */
 export const TILE_BYTES = TILE_CAP * TILE_PX * TILE_PX * 4;
 /** The size threshold: a cell's points are large enough on screen for a picture when the cell holds at most this
- *  many. Past it one frame says little of what its cell holds, and the dots' density says more. */
+ *  many. Past it one frame says little of what its cell holds, and how the dots crowd says more. */
 const MAX_STANDS_FOR = 64;
 /** Pictures downloading at once: enough to keep a connection busy, few enough that a camera moving on abandons
  *  little, and within the six connections an HTTP/1.1 origin gets. */

@@ -19,8 +19,6 @@ export interface AtlasMapState {
 	/** What the points are drawn as when pictures are on, or why they cannot be. */
 	pictures: ThumbSource;
 	picturesOn: boolean;
-	/** Why the density under the points cannot be drawn; null where it can. */
-	density: string | null;
 	/** How many points are selected, and whether their rows are being read, are, or could not be. */
 	selectionCount: number;
 	selectionRows: 'reading' | 'read' | 'failed';
