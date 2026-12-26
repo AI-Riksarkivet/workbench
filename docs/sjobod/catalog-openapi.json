@@ -642,8 +642,12 @@
         "type": "object"
       },
       "AccessListUsersResponse": {
-        "description": "Everyone who holds the relation, directly, through a role or through a parent object; `*` stands for everyone.\n\n`truncated` is true when there may be more than the answer lists.",
+        "description": "Everyone who holds the relation, directly, through a role or through a parent object; `*` stands for everyone.\n\n`truncated` is true when there may be more than the answer lists. `also_held_beneath` is true when whoever holds a\ngrant on something inside the object holds the relation too, and is not listed.",
         "properties": {
+          "also_held_beneath": {
+            "title": "Also Held Beneath",
+            "type": "boolean"
+          },
           "name": {
             "anyOf": [
               {
@@ -695,7 +699,8 @@
           "object",
           "relation",
           "user_type",
-          "truncated"
+          "truncated",
+          "also_held_beneath"
         ],
         "title": "AccessListUsersResponse",
         "type": "object"
@@ -3584,7 +3589,7 @@
             ]
           },
           "kind": {
-            "description": "The materialized view kind. - `query` \u2014 plain query-backed view (no UDTF), 1:1 rows. - `udtf` \u2014 batch UDTF-backed view (N:M rows, full refresh). - `chunker`, aka 'scalar_udtf' \u2014 chunker view (1:N row expansion, incremental refresh). ",
+            "description": "The materialized view kind. - `query` — plain query-backed view (no UDTF), 1:1 rows. - `udtf` — batch UDTF-backed view (N:M rows, full refresh). - `chunker`, aka 'scalar_udtf' — chunker view (1:N row expansion, incremental refresh). ",
             "title": "Kind",
             "type": "string"
           },
@@ -8153,20 +8158,6 @@
               }
             ],
             "title": "Parents"
-          },
-          "tenanted_warehouses": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tenanted Warehouses"
           }
         },
         "required": [
@@ -10425,7 +10416,7 @@
       },
       "MyPermissionsBatchRequest": {
         "additionalProperties": false,
-        "description": "The objects the caller asks its own permissions on, at most 1,000 pairs of object and action.\n\nWhether the caller may see an object counts as one more pair for it, unless the item asks that action itself\n(`can_get_metadata`, or `member` on a project).",
+        "description": "The objects the caller asks its own permissions on, at most 1,000 pairs of object and action.\n\nWhether the caller may see an object (`can_get_metadata`) counts as one more pair for it, unless the item asks that itself.",
         "properties": {
           "items": {
             "items": {
@@ -11217,7 +11208,7 @@
         "type": "object"
       },
       "PrincipalNames": {
-        "description": "An answer for each key, in the order asked.\n\n`complete` is false when the caller's projects could not all be found and checked, so a name it may see can be missing.\nWith fewer keys, more projects are checked.",
+        "description": "An answer for each key, in the order asked.\n\n`complete` is false when the caller's projects, or the tables the keys wrote, could not all be found and checked, so a\nname it may see can be missing. With fewer keys, more of each are checked.",
         "properties": {
           "complete": {
             "title": "Complete",
@@ -11660,14 +11651,21 @@
         "type": "object"
       },
       "ProjectResponse": {
-        "description": "A project, its warehouses and its admins.",
+        "description": "A project, and its warehouses and admins as far as the caller may see them.",
         "properties": {
           "admins": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Admins",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admins"
           },
           "admins_unanswered": {
             "default": false,
@@ -12661,6 +12659,11 @@
       "RelationGrants": {
         "description": "One action and every user who may perform it; `*` stands for everyone.",
         "properties": {
+          "also_held_beneath": {
+            "default": false,
+            "title": "Also Held Beneath",
+            "type": "boolean"
+          },
           "relation": {
             "title": "Relation",
             "type": "string"
@@ -13974,7 +13977,7 @@
       },
       "TenancyRebuildRequest": {
         "additionalProperties": false,
-        "description": "The ids of warehouses that lack the edge to their project.",
+        "description": "The ids of warehouses that lack the link to their project, or a half of it.",
         "properties": {
           "warehouses": {
             "items": {
@@ -13993,7 +13996,7 @@
         "type": "object"
       },
       "TenancyRebuildResponse": {
-        "description": "The edges written, each `project:<p> project warehouse:<id>`, and the warehouses whose record justifies none, with why.",
+        "description": "The tuples written, each `<user> <relation> <object>`, and the warehouses whose record justifies none, with why.",
         "properties": {
           "unjustified": {
             "additionalProperties": {
@@ -15332,7 +15335,7 @@
     },
     "/management/v1/access/list-users": {
       "post": {
-        "description": "List the subjects that hold a relation on an object, directly or through another grant.\n\nRequires `can_administer_authz` on the estate. `user_type` and `user_relation` choose the kind of subject listed, such as\n`user`, or `role` with `assignee`. A table or namespace may be given by its name or its uuid. `truncated` is true when the\nanswer may be missing subjects.\n\nRefused with 400 for a type or relation the model does not define, and with 404 when a table or namespace given by\nits name does not exist.",
+        "description": "List the subjects that hold a relation on an object, directly or through another grant.\n\nRequires `can_administer_authz` on the estate. `user_type` and `user_relation` choose the kind of subject listed, such as\n`user`, or `role` with `assignee`. A table or namespace may be given by its name or its uuid. `truncated` is true when the\nanswer may be missing subjects. `also_held_beneath` is true when whoever holds a grant on something inside the object\nholds the relation too, and is not listed.\n\nRefused with 400 for a type or relation the model does not define, and with 404 when a table or namespace given by\nits name does not exist.",
         "operationId": "ListAccessUsers",
         "parameters": [
           {
@@ -15512,7 +15515,7 @@
     },
     "/management/v1/access/my-permissions": {
       "post": {
-        "description": "Tell the caller which `can_*` actions it holds on each of many objects.\n\nAn item names a table or namespace by its name, with its `uuid` to ask about a dropped one, or a warehouse, project or\nclassification label by its id, and the actions to answer: all of them when it names none. Each action is false on an\nobject you may not see (`can_get_metadata`, or `member` of a project) and on a name or uuid no object has, so the answer\ndoes not tell the two apart. An action answered true can still be refused for the state of the object: a deactivated\nwarehouse refuses everything beneath it but a revoke of access.\n\nOne request asks about at most 1000 pairs of action and object, where the check that you may see an object counts as\none pair unless you ask for it yourself, and about at most 100 tables and namespaces. Refused with 400 (code 13) past\neither limit, and for an unknown action, a malformed name or a `uuid` on another kind; 401 when not signed in, 406 where\nauthorization is off, and 503 when a store does not answer.",
+        "description": "Tell the caller which `can_*` actions it holds on each of many objects.\n\nAn item names a table or namespace by its name, with its `uuid` to ask about a dropped one, or a warehouse, project or\nclassification label by its id, and the actions to answer: all of them when it names none. Each action is false on an\nobject you may not see (`can_get_metadata`) and on a name or uuid the catalog records no\nobject under, so the answer does not tell the two apart. An action answered true can still be refused for the state of\nthe object: a deactivated warehouse refuses everything beneath it but a revoke of access.\n\nOne request asks about at most 1000 pairs of action and object, where the check that you may see an object counts as\none pair unless you ask for it yourself, and about at most 100 tables and namespaces. Refused with 400 (code 13) past\neither limit, and for an unknown action, a malformed name or a `uuid` on another kind; 401 when not signed in, 406 where\nauthorization is off, and 503 when a store does not answer.",
         "operationId": "ListMyPermissions",
         "parameters": [
           {
@@ -16158,7 +16161,7 @@
         ]
       },
       "post": {
-        "description": "Write one authorization tuple, and answer it as stored.\n\nRequires `can_administer_authz` on the estate. A tuple that is already stored is accepted again. A table or namespace may\nbe given by its name and is stored by its uuid.\n\nRefused with 400 for a type or relation the model does not define, a `can_*` permission, which is derived and\ncannot be stored, a subject the relation cannot name, or a condition the relation does not take or that lacks a\nparameter. Refused with 400 too for a role of a project on anything that is not that project's, the estate included,\nbecause the project's own managers decide who is in the role, for a `project` relation that moves a role or a\nwarehouse to another project, and for a role nested in itself or in a chain of more than 10 roles. Refused with 404 when\nthe `object` does not exist, and with 400 when the `user` is a role that does not exist; with 409 when the project or\nwarehouse is being deleted; and with 403 for the relations `tuple_migration` and `admin_revision`, which the catalog keeps\nfor itself, and for the estate role `operator`, which only git may name.",
+        "description": "Write one authorization tuple, and answer it as stored.\n\nRequires `can_administer_authz` on the estate. A tuple that is already stored is accepted again. A table or namespace may\nbe given by its name and is stored by its uuid.\n\nRefused with 400 for a type or relation the model does not define, a `can_*` permission, which is derived and\ncannot be stored, a subject the relation cannot name, or a condition the relation does not take or that lacks a\nparameter. Refused with 400 too for a role of a project on anything that is not that project's, the estate included,\nbecause the project's own managers decide who is in the role, for a `project` or `child` relation that ties a role or\na warehouse to a project it is not in, and for a role nested in itself or in a chain of more than 10 roles. Refused with 404 when\nthe `object` does not exist, and with 400 when the `user` is a role that does not exist; with 409 when the project or\nwarehouse is being deleted; and with 403 for the relations `tuple_migration` and `admin_revision`, which the catalog keeps\nfor itself, and for the estate role `operator`, which only git may name.",
         "operationId": "WriteAccessTuple",
         "parameters": [
           {
@@ -16900,7 +16903,7 @@
     },
     "/management/v1/decisions/check": {
       "post": {
-        "description": "Answer whether a user holds a permission on each of the objects and tables named.\n\nAny signed-in caller may ask. It is answered about the objects on which it holds `can_decide_access`, or about every\nobject when it holds that on the estate. An object outside that scope is answered as not allowed, exactly as one that\ndoes not exist, and so is a table name that names no table now or lies in a deactivated warehouse. An allowed table is\nanswered with its uuid and its namespace's.\n\nAn object given by its uuid in `objects` is decided from the grants alone, so a table in the trash or in a deactivated\nwarehouse can be answered as allowed. Asked about by name in `tables`, such a table is answered as not allowed, whatever\nthe `relation`.\n\n`relation` is a `can_*` permission or `member`. Refused with 400 for any other relation, for one the named objects do not\nhave, and for a user that is no principal; with 401 when nobody is signed in, 406 when authorization is off, and 503 when\nthe permissions or a table's name cannot be read. A refused or failed call answers no part of the question.",
+        "description": "Answer whether a user holds a permission on each of the objects and tables named.\n\nAny signed-in caller may ask. It is answered about the objects on which it holds `can_decide_access`, or about every\nobject when it holds that on the estate. An object outside that scope is answered as not allowed, exactly as one that\ndoes not exist, and so is a table name that the catalog records no table under or that lies in a deactivated warehouse.\nAn allowed table is answered with its uuid and its namespace's.\n\nAn object given by its uuid in `objects` is decided from the grants alone, so a table in the trash or in a deactivated\nwarehouse can be answered as allowed. Asked about by name in `tables`, such a table is answered as not allowed, whatever\nthe `relation`.\n\n`relation` is a `can_*` permission or `member`. Refused with 400 for any other relation, for one the named objects do not\nhave, and for a user that is no principal; with 401 when nobody is signed in, 406 when authorization is off, and 503 when\nthe permissions or a table's name cannot be read. A refused or failed call answers no part of the question.",
         "operationId": "CheckDecision",
         "parameters": [
           {
@@ -17609,7 +17612,7 @@
     },
     "/management/v1/grants/census": {
       "get": {
-        "description": "How many grants each object holds, by object type, the deployment's own root objects left out.\n\n`parents` and `named_by` are the two halves of the link between each table or namespace and its container.\n\nThe count is whole: grants that cannot all be read within the request deadline (300 s by default) are answered 503\n(code 17). `enabled` is false when the catalog runs with authorization off, and nothing was counted. Asks\n`can_reconcile_grants` on the estate root.",
+        "description": "How many grants each object holds, by object type, the deployment's own root objects left out.\n\n`parents` and `named_by` are the two halves of the link between each table, namespace or warehouse and its container.\nA project's `child` tuples give nobody a right and are left out of its count.\n\nThe count is whole: grants that cannot all be read within the request deadline (300 s by default) are answered 503\n(code 17). `enabled` is false when the catalog runs with authorization off, and nothing was counted. Asks\n`can_reconcile_grants` on the estate root.",
         "operationId": "GetGrantCensus",
         "parameters": [
           {
@@ -17884,7 +17887,7 @@
     },
     "/management/v1/grants/tenancy/rebuild": {
       "post": {
-        "description": "Write the edge from each named warehouse to the project it belongs to, `project:<p> project warehouse:<id>`.\n\nA warehouse that does not exist is answered in `unjustified` with the reason. Asks `can_reconcile_grants` on the\nestate root.",
+        "description": "Write the link between each named warehouse and the project it belongs to.\n\nThe link is `project:<p> project warehouse:<id>` and `warehouse:<id> child project:<p>`. Both are written, whichever\nwas missing. A warehouse that does not exist is answered in `unjustified` with the reason. Asks\n`can_reconcile_grants` on the estate root.",
         "operationId": "RebuildWarehouseTenancy",
         "parameters": [
           {
@@ -18575,7 +18578,7 @@
     },
     "/management/v1/namespace/{id}/access/list": {
       "post": {
-        "description": "List who may do what on the namespace: the subjects holding each `can_*` action.\n\nRequires `can_review_access`. Counts what is held through a role or through the namespace, warehouse or project above.\n`truncated` is true where an action's list may be missing holders. Refused with 404 (code 1) for no such namespace or\none the caller cannot see, or with 403 (code 15) where the caller sees nothing above it, 406 where authorization is\noff, and 503 when the authorization service does not answer.",
+        "description": "List who may do what on the namespace: the subjects holding each `can_*` action.\n\nRequires `can_review_access`. Counts what is held through a role or through the namespace, warehouse or project above.\n`truncated` is true where an action's list may be missing holders. Whoever holds a grant on something inside the\nnamespace sees it too and is not listed, which `also_held_beneath` says on `can_get_metadata`. Refused with 404\n(code 1) for no such namespace or one the caller cannot see, or with 403 (code 15) where the caller sees nothing above\nit, 406 where authorization is off, and 503 when the authorization service does not answer.",
         "operationId": "ListNamespaceAccess",
         "parameters": [
           {
@@ -20313,7 +20316,7 @@
     },
     "/management/v1/principals/names": {
       "post": {
-        "description": "The name and email behind each principal key, where the caller may already see that key.\n\nA caller may see itself, the assignees and owners of roles in a project where it holds `can_list_roles`, and the members\nof a project where it holds `can_read_assignments`. An estate admin may see everybody.\n\nA key the caller may not see is answered like an unknown one, with no name and no email. A machine has neither, and a\nperson has them only after calling `GET /management/v1/me`. A malformed key is refused with 400.",
+        "description": "The name and email behind each principal key the caller may see.\n\nA caller may see itself, the assignees and owners of roles in a project where it holds `can_list_roles`, the members\nof a project where it holds `can_read_assignments`, and whoever committed to a table it may read (`can_read_data`), on\nany branch. An estate admin may see everybody.\n\nA key the caller may not see is answered like an unknown one, with no name and no email. A machine has neither, and a\nperson has them only after calling `GET /management/v1/me`. A malformed key is refused with 400.\n\nFor a caller who reads more tables than OpenFGA lists, `complete` can be false because a hidden key wrote many tables,\nwhich it never is for an unknown key.",
         "operationId": "GetPrincipalNames",
         "parameters": [
           {
@@ -20803,7 +20806,7 @@
     },
     "/management/v1/projects": {
       "get": {
-        "description": "List the projects the caller is a member or an admin of, oldest first, a page at a time.\n\nA caller with `can_list_all_projects` on the estate gets every project. `admins` names everyone who may administer\nthe project, through roles included. It is empty with `admins_unanswered: true` when that could not be looked up, and\nempty when authorization is off.\n\nA page may be short, or empty, while more projects follow: read on while the answer has a `page_token`.",
+        "description": "List the projects the caller may see (`can_get_metadata`), oldest first, a page at a time.\n\nA caller with `can_list_all_projects` on the estate gets every project. Each project is answered as its own endpoint\nanswers it: whole to a member and to that caller, and to anyone else with only the warehouses they may see.\n\nA page may be short, or empty, while more projects follow: read on while the answer has a `page_token`.",
         "operationId": "ListProjects",
         "parameters": [
           {
@@ -21412,7 +21415,7 @@
     },
     "/management/v1/projects/{id}/access/list": {
       "post": {
-        "description": "List who may do what on the project: the subjects holding each `can_*` action.\n\nRequires `can_read_assignments`, which the project's security admins hold. Counts what is held through a role.\n`truncated` is true where an action's list may be missing holders. Refused with 406 where authorization is\noff, and 503 when the authorization service does not answer.",
+        "description": "List who may do what on the project: the subjects holding each `can_*` action.\n\nRequires `can_read_assignments`, which the project's security admins hold. Counts what is held through a role.\n`truncated` is true where an action's list may be missing holders. Whoever holds a grant on something inside the\nproject sees it too and is not listed, which `also_held_beneath` says on `can_get_metadata`. Refused with 406 where\nauthorization is off, and 503 when the authorization service does not answer.",
         "operationId": "ListProjectAccess",
         "parameters": [
           {
@@ -21506,7 +21509,7 @@
     },
     "/management/v1/projects/{id}/access/my-permissions": {
       "post": {
-        "description": "Tell the caller which `can_*` actions it holds on the project.\n\nRequires `member`, so a 200 also says that the caller belongs to the project, and `can_administer` that it administers\nit. Anybody else is refused with 403 (code 15), whether or not the project exists. Refused with 406 where\nauthorization is off, and 503 when the authorization service does not answer.",
+        "description": "Tell the caller which `can_*` actions it holds on the project.\n\nRequires `can_get_metadata`, which whoever may see something in the project holds. Anybody else is refused with 403\n(code 15), whether or not the project exists. Refused with 406 where authorization is off, and 503 when the\nauthorization service does not answer.",
         "operationId": "ListMyProjectPermissions",
         "parameters": [
           {
@@ -21704,7 +21707,7 @@
     },
     "/management/v1/projects/{id}/grants": {
       "get": {
-        "description": "List what one subject was granted on the project, its roles and warehouses, and every namespace and table in them.\n\nThe subject is the caller unless `user` names another. To ask about yourself you must be a `member` of the project,\nand you are shown your grants on the objects you can see. To ask about anybody else requires `can_read_assignments` on\nthe project, and shows their grants only on objects where you hold that permission too: a security admin of the\nproject does not hold it on the warehouses, namespaces and tables by that role. Refused with 400 (code 13) for a\nmalformed `user` or a `relation` nobody can be granted there, 406 where authorization is off, and 503 when a store does\nnot answer.",
+        "description": "List what one subject was granted on the project, its roles and warehouses, and every namespace and table in them.\n\nThe subject is the caller unless `user` names another. To ask about yourself requires `can_get_metadata` on the project,\nand you are shown your grants on the objects you can see. To ask about anybody else requires `can_read_assignments` on\nthe project, and shows their grants only on objects where you hold that permission too: a security admin of the\nproject does not hold it on the warehouses, namespaces and tables by that role. Refused with 400 (code 13) for a\nmalformed `user` or a `relation` nobody can be granted there, 406 where authorization is off, and 503 when a store does\nnot answer.",
         "operationId": "ListProjectGrants",
         "parameters": [
           {
@@ -22091,7 +22094,7 @@
     },
     "/management/v1/projects/{id}/labels/objects": {
       "get": {
-        "description": "The project's labelled tables and namespaces with their labels, a page at a time.\n\nOpen to a member of the project and to whoever may list every project; anyone else is answered 404. An object is\nlisted when the caller holds `can_get_metadata` on it, under its current name. One in the trash is not listed. A page\nmay be short, or empty, while more objects follow: read on while the answer has a `page_token`.",
+        "description": "The project's labelled tables and namespaces with their labels, a page at a time.\n\nOpen to whoever may see something in the project (`can_get_metadata`) and to whoever may list every project; anyone else\nis answered 404. An object is listed when the caller holds `can_get_metadata` on it, under its current name. One in the\ntrash is not listed. A label the project does not define answers an empty list. A page may be short, or empty, while\nmore objects follow: read on while the answer has a `page_token`.",
         "operationId": "ListLabelledObjects",
         "parameters": [
           {
@@ -22551,7 +22554,7 @@
         ]
       },
       "get": {
-        "description": "Describe one project, with its warehouses and its admins.\n\nAnswered to a member or an admin of the project and to a caller with `can_list_all_projects` on the estate. A project\ngit declares is also answered to a caller with `can_declare_projects`. Anyone else gets 404, as for a project that\ndoes not exist.",
+        "description": "Describe one project, with its warehouses and its admins.\n\nAnswered whole to a member or an admin of the project and to a caller with `can_list_all_projects` on the estate. A\nproject git declares is also answered whole to a caller with `can_declare_projects`. `admins` then names everyone who may\nadminister the project, through roles included. It is null with `admins_unanswered: true` when that could not be looked\nup, and empty when authorization is off.\n\nAnyone else who may see something in the project (`can_get_metadata`) is answered the warehouses they may see, with\n`admins` and `protected_by` null. A caller who sees nothing in it gets 404, as for a project that does not exist.",
         "operationId": "GetProject",
         "parameters": [
           {
@@ -22645,7 +22648,7 @@
     },
     "/management/v1/projects/{project_id}/commits": {
       "get": {
-        "description": "List the commits the catalog recorded on a project's tables, newest first, a page at a time.\n\nAnswered to the callers who may read the project; anyone else gets 404, as for a project that does not exist. A\ncommit is listed to a caller with `can_get_metadata` on its table, those of a dropped table included until its drop is\nreleased, which revokes every grant on it. `complete` is false when one on this page was left out. A table whose drop was\nreleased, or that was deregistered or removed with its warehouse, is not listed and does not make a page incomplete.\n\nA page may be short, or empty, while more commits follow: read on while the answer has a `page_token`.",
+        "description": "List the commits the catalog recorded on a project's tables, newest first, a page at a time.\n\nAnswered to the callers who may read the project; anyone else gets 404, as for a project that does not exist. A\ncommit is listed to a caller with `can_get_metadata` on its table, those of a dropped table included until its drop is\nreleased, which revokes every grant on it. `complete` is false when one on this page was left out, and always for a\ncaller who reads only part of the project. A table whose drop was released, or that was deregistered or removed with its\nwarehouse, is not listed and does not make a page incomplete.\n\nA page may be short, or empty, while more commits follow: read on while the answer has a `page_token`.",
         "operationId": "ListProjectCommits",
         "parameters": [
           {
@@ -29145,7 +29148,7 @@
     },
     "/management/v1/warehouse/{id}/access/list": {
       "post": {
-        "description": "List who may do what on the warehouse: the subjects holding each `can_*` action.\n\nRequires `can_read_assignments`. Counts what is held through a role or through the project. `truncated` is true where\nan action's list may be missing holders. Refused with 406 where authorization is off, and 503 when the\nauthorization service does not answer.",
+        "description": "List who may do what on the warehouse: the subjects holding each `can_*` action.\n\nRequires `can_read_assignments`. Counts what is held through a role or through the project. `truncated` is true where\nan action's list may be missing holders. Whoever holds a grant on something inside the warehouse sees it too and is\nnot listed, which `also_held_beneath` says on `can_get_metadata`. Refused with 406 where authorization is off, and\n503 when the authorization service does not answer.",
         "operationId": "ListWarehouseAccess",
         "parameters": [
           {
@@ -32917,7 +32920,7 @@
     },
     "/v1/table/{id}/add_columns": {
       "post": {
-        "description": "Add columns computed from SQL expressions, as one new version of the table.\n\nA column computed from a classified one also needs `can_classify`.",
+        "description": "Add columns computed from SQL expressions, as one new version of the table.\n\nA column computed from a classified one also needs `can_classify`. On a table with a classified column, a caller without\n`can_classify` is also refused with 403 for a mistyped expression, and for some that read no classified column, such as\na lookup in a map.",
         "operationId": "AlterTableAddColumns",
         "parameters": [
           {
@@ -34853,7 +34856,7 @@
     },
     "/v1/table/{id}/declare": {
       "post": {
-        "description": "Reserve a name and a storage location for a table that has no data yet.\n\nRequires `can_create_table` on the namespace; the caller becomes the table's owner. The catalog chooses the location and\nanswers it, with storage credentials to write the table there unless `vend_credentials` is false. The table exists once\nits first version is committed.\n\nSend an `Idempotency-Key` header holding a UUID to retry safely: the same request sent again under it is answered with\nthe first response, without its credentials. The key is refused with 400 for any other request.\n\nRefused with 400 when the request names a `location` or asks for a format other than Lance, 404 when the namespace\ndoes not exist or the caller cannot see it (403 where the caller sees nothing above it), 406 when it sends other\n`properties`, which a declaration cannot keep, and 409 when the name is taken. When credentials were asked for and\ncannot be issued, the declaration is undone.",
+        "description": "Reserve a name and a storage location for a table that has no data yet.\n\nRequires `can_create_table` on the namespace; the caller becomes the table's owner. The catalog chooses the location and\nanswers it, with storage credentials to write the table there unless `vend_credentials` is false. Where the catalog\ngives out credentials, `storage_options` name the store in every answer and hold a key only when one is vended. The\ntable exists once its first version is committed.\n\nSend an `Idempotency-Key` header holding a UUID to retry safely: the same request sent again under it is answered with\nthe first response, without its `storage_options`. The key is refused with 400 for any other request.\n\nRefused with 400 when the request names a `location` or asks for a format other than Lance, 404 when the namespace\ndoes not exist or the caller cannot see it (403 where the caller sees nothing above it), 406 when it sends other\n`properties`, which a declaration cannot keep, and 409 when the name is taken. When credentials were asked for and\ncannot be issued, the declaration is undone.",
         "operationId": "DeclareTable",
         "parameters": [
           {
@@ -35412,7 +35415,7 @@
     },
     "/v1/table/{id}/describe": {
       "post": {
-        "description": "Describe a table: its location, its properties and, when asked for, its schema and statistics.\n\nRequires `can_get_metadata` on the table. `version` or `tag` describes an earlier version. `load_detailed_metadata`\nadds the version, schema, statistics and metadata, and `check_declared` says whether the table was only declared\nand never written to. `version` and `tag` are sent in the body. The other two may be sent in the body or the query,\nand the body wins.\n\nTemporary storage credentials are answered too, unless `vend_credentials` is false: the strongest the caller's\npermissions allow. When `vend_credentials` is true a caller who may not read the data is refused with 403, and\ncredentials that cannot be issued fail the request; when it is not set the answer then has none. A table with a\nclassified column is always answered without credentials.\n\nRefused with 400 when both `version` and `tag` are sent, 404 when the table, version or tag does not exist, and 406 for\na branch other than main, or a tag on one.",
+        "description": "Describe a table: its location, its properties and, when asked for, its schema and statistics.\n\nRequires `can_get_metadata` on the table. `version` or `tag` describes an earlier version. `load_detailed_metadata`\nadds the version, schema, statistics and metadata, and `check_declared` says whether the table was only declared\nand never written to. `version` and `tag` are sent in the body. The other two may be sent in the body or the query,\nand the body wins.\n\nTemporary storage credentials are answered too, unless `vend_credentials` is false: the strongest the caller's\npermissions allow. When `vend_credentials` is true a caller who may not read the data is refused with 403, and\ncredentials that cannot be issued fail the request; when it is not set the answer then has none. A table with a\nclassified column is always answered without credentials. Where the catalog gives out credentials, `storage_options`\nname the store in every answer and hold a key only when one is vended.\n\nRefused with 400 when both `version` and `tag` are sent, 404 when the table, version or tag does not exist, and 406 for\na branch other than main, or a tag on one.",
         "operationId": "DescribeTable",
         "parameters": [
           {
@@ -39365,7 +39368,7 @@
     },
     "/v1/table/{id}/update": {
       "post": {
-        "description": "Update the rows of a table that match a condition.\n\nRequires `can_write_data` on the table, and `can_classify` when an expression reads a classified column, since the copy\nwould carry no classification. An update that matches no row writes no version.\n\nSend an `Idempotency-Key` header holding a UUID to retry safely: the same request sent again under it is answered with\nthe first response and writes nothing. The key is refused with 400 for any other request.\n\nRefused with 400 when an expression is not valid, the condition reads a column of values too large for one request, or\nthe rows that match would take more memory than one request may, 404 when the branch does not exist, and when the table\ndoes not or the caller cannot see it (403 where the caller sees nothing above it), and 406 when `properties` are sent,\nwhich an update cannot keep. An update writes every column of a row again. The problem body of one refused for the rows\nthat match gives the most that fit as `rows_that_fit`, when any do.",
+        "description": "Update the rows of a table that match a condition.\n\nRequires `can_write_data` on the table, and `can_classify` when an expression reads a classified column, since the copy\nwould carry no classification. On a table with a classified column, a caller without `can_classify` is also refused with\n403 for a mistyped expression, and for some that read no classified column, such as a lookup in a map. An update that\nmatches no row writes no version.\n\nSend an `Idempotency-Key` header holding a UUID to retry safely: the same request sent again under it is answered with\nthe first response and writes nothing. The key is refused with 400 for any other request.\n\nRefused with 400 when an expression is not valid, the condition reads a column of values too large for one request, or\nthe rows that match would take more memory than one request may, 404 when the branch does not exist, and when the table\ndoes not or the caller cannot see it (403 where the caller sees nothing above it), and 406 when `properties` are sent,\nwhich an update cannot keep. An update writes every column of a row again. The problem body of one refused for the rows\nthat match gives the most that fit as `rows_that_fit`, when any do.",
         "operationId": "UpdateTable",
         "parameters": [
           {
@@ -39724,7 +39727,7 @@
     },
     "/v1/table/{id}/version/create": {
       "post": {
-        "description": "Commit a manifest a client has staged in the table's storage as the next version of the table or of a branch.\n\nA Lance client makes this call itself when the table is described with `managed_versioning: true`. Before the commit,\nthe change is checked as it would be on the table's other endpoints: the caller's permission for that operation, the\nrun and inputs it must name, the table's data contract, and the files it adds. A refused commit leaves the table at\nits version and the staged manifest where it is.\n\nRefused with 409 when another writer has taken the version. A branch the table does not have is answered 404 (code\n22); create one with `POST /v1/table/{id}/branches/create`.",
+        "description": "Commit a manifest a client has staged in the table's storage as the next version of the table or of a branch.\n\nA Lance client makes this call itself when the table is described with `managed_versioning: true`. Before the commit,\nthe change is checked as it would be on the table's other endpoints: the caller's permission for that operation, the\nrun and inputs it must name, the table's data contract, and the files it adds. A refused commit leaves the table at\nits version and the staged manifest where it is.\n\nRefused with 409 when another writer has taken the version. A branch the table does not have is answered 404 (code\n22); create one with `POST /v1/table/{id}/branches/create`. A commit that writes more primary keys, or moves more\nrows, than the catalog can judge in a third of its pod's memory is refused with 400, whose problem body gives the most\nthat fit as `rows_that_fit`.",
         "operationId": "CreateTableVersion",
         "parameters": [
           {
