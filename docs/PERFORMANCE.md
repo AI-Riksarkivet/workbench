@@ -141,7 +141,7 @@ The canvases draw on demand, not continuously. A frame is one draw the canvas wa
   seconds at 60 a second), nearest-rank, so each is a frame that really took that long, with how many of them were over
   16.7 ms and over 33.3 ms. Calls and bytes a frame are given as a count, a total, the median, the 95th percentile and
   the maximum.
-- **Drawn and draw calls**: counted by each canvas. The atlas gives points, pictures and its one or two draw calls. The
+- **Drawn and draw calls**: counted by each canvas. The atlas gives points, pictures and its draw calls. The
   graph gives nodes, edges and draw calls. The time strip gives the instances it drew (of the rows, only the stretches its view can show) and its draw calls (the waveform's quad, a call for each such stretch, the view's own). The image stage's picture
   is one draw call a frame, and each layer of shapes over it gives its own: its base and delta records, its links and
   track stretches, its mask atlas's size and its draw calls, with the shapes past the culling by kind and their polygon
@@ -726,6 +726,33 @@ read again the same day. Milliseconds from the page's ask for the manifest: firs
 
 From the navigation, all points of 1M: 1,426 and 1,414 cold, 1,274 and 1,184 warm, against 1,985 and 1,943, 1,822 and 1,807
 before, and 1,663 cold and 1,545 warm of #93's code the same day.
+
+### Points of no group under the rest
+
+The atlas draws no density any more, and draws its points in an order of their own (`atlas-order.ts`): those of no group, and
+those a filter or a selection leaves out, first. Two ways were read against the map before: every point drawn twice, the
+vertex shader dropping it from the pass it is not of, and the order written once into a buffer, one draw reading each point
+through it. The buffer is what the map does: 4 bytes a point, written when the points, a filter or a selection change and
+never as the camera moves.
+
+Median GPU milliseconds a frame while the map is dragged, on the reference machine's GPU at 1600 × 1000, 2026-12-26, under a
+one-minute load of 8 to 13; the first and last columns are the lower and higher of two readings where they differed.
+
+| Map, pixel ratio, view | before | drawn twice | in an order |
+|---|---|---|---|
+| 1M, 1, the fit | 0.86 to 0.87 | 1.40 | 0.83 to 0.88 |
+| 1M, 1, zoomed in | 0.55 to 0.57 | 1.10 | 0.55 to 0.56 |
+| 1M, 2, the fit | 1.13 | 1.63 | 1.11 to 1.15 |
+| 1M, 2, zoomed in | 0.80 | 1.29 | 0.76 to 0.80 |
+| 10M (its sample and detail, 150,808 points), 1, the fit | 0.15 | not read | 0.14 |
+| 10M, 1, zoomed in | 0.09 to 0.10 | not read | 0.09 |
+| 10M, 2, the fit | 0.24 | not read | 0.22 |
+| 10M, 2, zoomed in | 0.23 | not read | 0.18 |
+
+Preparing a frame costs 0.2 to 0.4 ms in each, and every map kept 51 to 60 frames a second. Where the regions lie is worked out
+once a level when the points are in, from at most about 160,000 of them: 38 ms for 20 groups and 45 ms for 229 on 1M points
+(Bun), and the box the camera opens on takes 3 to 6 ms. The software adapter gave no steady reading: a frame of these maps
+took it seconds on the machine as loaded, before and after alike.
 
 ### Before #90, with its regression, after its fix
 
