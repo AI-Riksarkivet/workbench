@@ -2,7 +2,7 @@ import { defineConfig } from '@playwright/test';
 
 // The gestures that take the canvases' performance readings (`gestures.ts`, `make perf-readings`), driven by
 // Playwright against a stack that is already running: `PERF_BASE`, by default the local stack's edge (`make local`),
-// with the stress items `scripts/stress_items.py` makes. Nothing here is a test: a reading depends on the hardware,
+// with the stress items `scripts/readings/stress_items.py` makes. Nothing here is a test: a reading depends on the hardware,
 // so it is recorded, never gated on.
 //
 // Chromium is given the machine's own GPU: ANGLE on Vulkan with the blocklist off, with which Playwright's headless

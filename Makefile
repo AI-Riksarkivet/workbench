@@ -191,7 +191,7 @@ dagger-e2e:
 	flock $(E2E_LOCK) $(DAGGER) call app-end-to-end $${E2E_SPEC:+--spec="$$E2E_SPEC"} $${E2E_GREP:+--grep="$$E2E_GREP"}
 
 # The canvases' performance readings (docs/PERFORMANCE.md): the gestures of `frontend/app/perf/gestures.ts` on the
-# stress items (`scripts/stress_items.py`) of a stack that is already running, one JSON per case under
+# stress items (`scripts/readings/stress_items.py`) of a stack that is already running, one JSON per case under
 # `perf-readings/<commit>/`. A recording on this machine's GPU, never a gate. PERF_BASE names the stack's edge (the
 # local stack's by default), PERF_HEADED=1 runs it in a window, PERF_TRACE=1 keeps a DevTools trace of each opening.
 # Then the readings of a video on the app's own decoder (`frontend/app/perf/films.ts`), on the browser suite's mock
@@ -202,13 +202,13 @@ perf-readings:
 	bun --cwd=frontend/app run perf:films
 
 # The data path at scale (docs/PERFORMANCE.md § The data path at scale): writes the synthetic datasets the store lacks
-# (`scripts/seed_scale_corpus.py`: 1M rows, 1M in 500 fragments, 10M), then for each starts the local stack on ports of
-# its own (8800 to 8807 and 9800, `scripts/scale_stack.py`) reading them, takes the server readings (cold, then warm),
-# the memory and the browser readings and stops it (`scripts/scale_readings.py`), one JSON per case under SCALE_OUT
+# (`scripts/readings/seed_scale_corpus.py`: 1M rows, 1M in 500 fragments, 10M), then for each starts the local stack on ports of
+# its own (8800 to 8807 and 9800, `scripts/readings/scale_stack.py`) reading them, takes the server readings (cold, then warm),
+# the memory and the browser readings and stops it (`scripts/readings/scale_readings.py`), one JSON per case under SCALE_OUT
 # (`perf-readings/<commit>/scale/`), each run under SCALE_OUT/run-<n> when SCALE_RUNS is more than 1. A recording on this
 # machine, never a gate. SCALE_STORE=s3 (or disk,s3) writes and reads them in the pinned RustFS (`make rustfs`, on 8808)
 # behind a proxy on 8809 that delays each request by each of SCALE_LATENCY_MS in turn and counts what the store answered
-# (`scripts/scale_store.py`); the stack reads that bucket anonymously. SCALE_DATASETS and SCALE_PHASES narrow it; the
+# (`scripts/readings/scale_store.py`); the stack reads that bucket anonymously. SCALE_DATASETS and SCALE_PHASES narrow it; the
 # catalog, the store's volume under it and the stack's database under it stay outside git (about 2.6 GB at full size for
 # each store). The port check runs first, on the standard library alone, before anything is installed or built.
 SCALE_CATALOG ?= $(or $(TMPDIR),/tmp)/workbench-scale-catalog
@@ -219,16 +219,16 @@ SCALE_LATENCY_MS ?= 0,20
 SCALE_RUNS ?= 1
 SCALE_OUT ?=
 scale-readings:
-	uv run --isolated --no-project python -m scripts.scale_stack --catalog $(SCALE_CATALOG) --store $(SCALE_STORE)
+	uv run --isolated --no-project python -m scripts.readings.scale_stack --catalog $(SCALE_CATALOG) --store $(SCALE_STORE)
 	$(MAKE) sync postgres openbao $(if $(findstring s3,$(SCALE_STORE)),rustfs)
 	bun --cwd=frontend/app run build
-	uv run --no-sync python -m scripts.scale_readings --catalog $(SCALE_CATALOG) --datasets $(SCALE_DATASETS) --phases $(SCALE_PHASES) \
+	uv run --no-sync python -m scripts.readings.scale_readings --catalog $(SCALE_CATALOG) --datasets $(SCALE_DATASETS) --phases $(SCALE_PHASES) \
 		--store $(SCALE_STORE) $(if $(findstring s3,$(SCALE_STORE)),--latency-ms $(SCALE_LATENCY_MS)) --runs $(SCALE_RUNS) \
 		$(if $(SCALE_OUT),--out $(abspath $(SCALE_OUT)))
 
 # Many people at once (docs/PERFORMANCE.md § Many people at once): 1, 10, 50 and 100 people, each signed in as themselves,
 # reading and then labeling the 1M-row dataset on two copies of each service, each in a control group with its pod's limits
-# (`systemd-run --user`), over a stand-in lakehouse that waits before each call and counts it (`scripts/people_readings.py`),
+# (`systemd-run --user`), over a stand-in lakehouse that waits before each call and counts it (`scripts/readings/people_readings.py`),
 # one JSON per case under PEOPLE_OUT (`perf-readings/<commit>/people/`). It listens on 8808 to 8819. PEOPLE and
 # PEOPLE_VISITS narrow it; PEOPLE_CODE takes the reading of another checkout's services, installed there, so a change is
 # read before and after by one command. A recording on this machine, never a gate.
@@ -238,26 +238,26 @@ PEOPLE_VISITS ?= read,label
 PEOPLE_CODE ?=
 PEOPLE_OUT ?=
 people-readings: sync rustfs postgres openfga
-	uv run --no-sync python -m scripts.people_readings --catalog $(PEOPLE_CATALOG) --people $(PEOPLE) --visits $(PEOPLE_VISITS) \
+	uv run --no-sync python -m scripts.readings.people_readings --catalog $(PEOPLE_CATALOG) --people $(PEOPLE) --visits $(PEOPLE_VISITS) \
 		$(if $(PEOPLE_CODE),--code $(abspath $(PEOPLE_CODE))) $(if $(PEOPLE_OUT),--out $(abspath $(PEOPLE_OUT)))
 
 # What an item's published labels cost (docs/PERFORMANCE.md § An item's published labels, #163): a publish of 1,000,000
 # labels, written once under LABEL_CATALOG, read through the viewer's doors on the disk and in the pinned RustFS behind a
 # proxy that waits before each request, as a publish leaves it and with an index on the items' keys
-# (`scripts/label_readings.py`), one JSON per case under LABEL_OUT (`perf-readings/<commit>/labels/`). About a minute. A
+# (`scripts/readings/label_readings.py`), one JSON per case under LABEL_OUT (`perf-readings/<commit>/labels/`). About a minute. A
 # recording on this machine, never a gate.
 LABEL_CATALOG ?= $(or $(TMPDIR),/tmp)/workbench-label-catalog
 LABEL_STORES ?= disk,s3
 LABEL_OUT ?=
 label-readings: sync rustfs
-	uv run --no-sync python -m scripts.label_readings --catalog $(LABEL_CATALOG) --stores $(LABEL_STORES) \
+	uv run --no-sync python -m scripts.readings.label_readings --catalog $(LABEL_CATALOG) --stores $(LABEL_STORES) \
 		$(if $(LABEL_OUT),--out $(abspath $(LABEL_OUT)))
 
 # What read-only SQL over a dataset's tables costs (docs/PERFORMANCE.md § Read-only SQL over a dataset's tables, #151):
 # on the scale datasets (written first where SCALE_CATALOG lacks them), each query of a fixed set on Lance's own SQL
 # (`LanceDataset.sql`) and lance-csr's `SqlEngine`, each case in a process of its own under a 16 GiB address-space limit,
 # then the same heavy queries stopped every way a door could stop them, and the statements that write or read outside
-# the dataset (`scripts/sql_readings.py`, `scripts/sql_case.py`), one JSON per case under SQL_OUT
+# the dataset (`scripts/readings/sql_readings.py`, `scripts/readings/sql_case.py`), one JSON per case under SQL_OUT
 # (`perf-readings/<commit>/sql/`). Starts no stack and listens on no port. SQL_DATASETS, SQL_PHASES (queries, stops,
 # writes, ffi) and SQL_ENGINES narrow it. A recording on this machine, never a gate.
 SQL_DATASETS ?= m1,m1f,m10
@@ -265,7 +265,7 @@ SQL_PHASES ?= queries,stops,writes,ffi
 SQL_ENGINES ?= lance,csr-lance,csr
 SQL_OUT ?=
 sql-readings:
-	uv run --group sql-readings python -m scripts.sql_readings --catalog $(SCALE_CATALOG) --datasets $(SQL_DATASETS) --phases $(SQL_PHASES) \
+	uv run --group sql-readings python -m scripts.readings.sql_readings --catalog $(SCALE_CATALOG) --datasets $(SQL_DATASETS) --phases $(SQL_PHASES) \
 		--engines $(SQL_ENGINES) $(if $(SQL_OUT),--out $(abspath $(SQL_OUT)))
 
 # make image NAME=media    → .docker/media.dockerfile, built by Dagger (never docker); NAME=frontend is the app

@@ -12,13 +12,13 @@ A publish of 1,000,000 labels, ten on each of 100,000 items, in the table the an
 - **gone**: the count of the labels whose item the dataset no longer has, over the whole publish, which a person asks for.
 
 Each on two copies of the table, as a publish leaves it and with a ``LABEL_LIST`` index on ``item_keys``, on the local disk
-and in the pinned RustFS (`scripts/scale_store.py`) behind the proxies of `frontend/app/perf/lakehouse.ts`, which wait
+and in the pinned RustFS (`scripts/readings/scale_store.py`) behind the proxies of `frontend/app/perf/lakehouse.ts`, which wait
 before each request to the store (each of ``--store-ms``) and each call of the catalog (``--catalog-ms``) and count both.
 
 The tables are written once, under ``--catalog``, and kept. A case is one JSON under ``--out`` (by default
 ``perf-readings/<commit>[-dirty]/labels/``), and a line for each is printed. A recording on this machine, never a gate.
 
-    uv run python -m scripts.label_readings --catalog <root> [--stores disk,s3] [--store-ms 0,20] [--catalog-ms 60] [--out <dir>]
+    uv run python -m scripts.readings.label_readings --catalog <root> [--stores disk,s3] [--store-ms 0,20] [--catalog-ms 60] [--out <dir>]
 """
 
 from __future__ import annotations
@@ -46,10 +46,10 @@ from lance_namespace import CreateNamespaceRequest, DropTableRequest, LanceNames
 
 from annotator.projects.models import Shape
 from annotator.projects.publish import build_plan, encode_batch, table_metadata
-from scripts import scale_store
-from scripts.people_readings import ADMIN_PORT, CATALOG_PORT, STORE_PORT, _process, _until, _url
-from scripts.scale_readings import _commit, _load, _wait_for_quiet
-from scripts.scale_stack import ROOT, RUSTFS_PORT
+from scripts.readings import scale_store
+from scripts.readings.people_readings import ADMIN_PORT, CATALOG_PORT, STORE_PORT, _process, _until, _url
+from scripts.readings.scale_readings import _commit, _load, _wait_for_quiet
+from scripts.readings.scale_stack import ROOT, RUSTFS_PORT
 from tests.media_catalog import lake, lakehouse_rest
 from tests.published import labelled, project
 from workbench.lancekit.keys import unit_key

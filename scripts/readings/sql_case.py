@@ -1,4 +1,4 @@
-"""One case of the read-only SQL reading (`scripts/sql_readings.py`), run in a process of its own so its resident memory
+"""One case of the read-only SQL reading (`scripts/readings/sql_readings.py`), run in a process of its own so its resident memory
 is that case's alone.
 
 The job is a :class:`Job` as JSON on stdin; the process caps its own address space (``RLIMIT_AS``) first, opens the
@@ -22,7 +22,7 @@ The engines:
 - ``datafusion``: the ``datafusion`` package over pylance's ``FFILanceTableProvider`` (`lance_docs`
   `lance/integrations/datafusion.md` § Python).
 
-    uv run python -m scripts.sql_case < job.json
+    uv run python -m scripts.readings.sql_case < job.json
 """
 
 from __future__ import annotations

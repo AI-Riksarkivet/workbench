@@ -6,10 +6,10 @@ import { copyReadings } from '../e2e/readings';
 
 // The atlas of one large dataset in the browser (`make scale-readings`, `docs/PERFORMANCE.md` § The data path at scale):
 // one case per name in `SCALE_CASES`, in order, each a new page opening `/datasets/<SCALE_DATASET>?max=atlas&perf=1`
-// on the stack `scripts/scale_readings.py` started for it, so the first case meets a viewer that has answered nothing
+// on the stack `scripts/readings/scale_readings.py` started for it, so the first case meets a viewer that has answered nothing
 // (`cold`) and the next one that has answered it once (`warm`). Each writes `SCALE_OUT/browser-atlas-<SCALE_SLUG>-<case>.json`
 // (the slug names the dataset and the store it was read from; the reading wraps it with the machine, the load and the
-// store, as every case of `scripts/scale_readings.py`):
+// store, as every case of `scripts/readings/scale_readings.py`):
 // when the Atlas panel's footer first counts points and when it counts every one (the method of #79, a MutationObserver
 // on its count, `<n> of <total> points`), each also from when the page asked for the space's manifest (the page's boot before it is the
 // app's, not the atlas's), the answers the atlas's doors gave, what the page said if it gave up, the heap, the page's

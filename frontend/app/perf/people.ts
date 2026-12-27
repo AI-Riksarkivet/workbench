@@ -1,5 +1,5 @@
 // Many people at once, each signed in as themselves, asking the services what the app asks for them
-// (`scripts/people_readings.py`, `make people-readings`), in one of two visits:
+// (`scripts/readings/people_readings.py`, `make people-readings`), in one of two visits:
 //
 //   - `read`: a dataset opened with its documents and its map, three searches in words, one item opened, the tables looked
 //     at;

@@ -19,7 +19,7 @@ is off: no timer, no allocation and no timestamp query, and the GPU device is re
    frames. Paste it into the issue.
 
 For many annotations on the labeling canvas, the local stack has stress items:
-`uv run python scripts/stress_items.py --base http://127.0.0.1:8700` makes the project `perf-stress` with pictures
+`uv run python scripts/readings/stress_items.py --base http://127.0.0.1:8700` makes the project `perf-stress` with pictures
 carrying 50, 500 and 5,000 boxes, polygons and brush masks, a video with 20 tracks of 30 keyframes and the demo's
 20000 × 14000 sheet with 10,000 labels, a draft's cap (`--sheet`), and prints each canvas's address with `perf=1`. It
 runs only against the loopback with sign-in off, through the annotator's own doors.
@@ -466,7 +466,7 @@ the browser's lane and not the viewer's build of a tile.
 
 To take them again: `make perf-readings`, on a stack with the stress items. `PERF_COMMIT` and `PERF_BASE` name another
 build and where it is served over the same stack; `PERF_CORPUS=scale~m1` is the atlas of a million points, on a stack
-that declares the catalog of `scripts/seed_scale_corpus.py`; `PERF_FILMS` is the folder `scripts/test_films.py --sized`
+that declares the catalog of `scripts/readings/seed_scale_corpus.py`; `PERF_FILMS` is the folder `scripts/test_films.py --sized`
 writes the 1080p and the 4K film into.
 
 ## The page's store (#78)
@@ -552,7 +552,7 @@ rose during each set of runs (the machine is shared); no quiet window was availa
 Every reading above was taken on the demo corpus or on tv2~ (10 to 145,175 rows). The data path is read at 1 and 10
 million rows by `make scale-readings`, on synthetic datasets every run writes the same:
 
-1. `scripts/seed_scale_corpus.py` (`seed`, run by the reading; `python -m scripts.seed_scale_corpus <root>` alone)
+1. `scripts/readings/seed_scale_corpus.py` (`seed`, run by the reading; `python -m scripts.readings.seed_scale_corpus <root>` alone)
    writes, with pylance through a lance-namespace directory catalog at `<root>/scale`, the datasets `<root>` lacks: a
    marker each under `<root>/.seeded.d` names the generator's version (a digest of its sizes, constants, descriptor and
    first rows), and a dataset whose marker names another is written again. `scale~m1`, 1,000,000 rows in
@@ -562,11 +562,11 @@ million rows by `make scale-readings`, on synthetic datasets every run writes th
    stamped with a descriptor declaring its atlas, every value drawn from one seeded generator. On the reference machine
    m1 is written in 2 s, m1f in 5 s and m10 in 14 s; the catalog holds about 2.6 GB. `make scale-readings` writes it
    at `SCALE_CATALOG` (`$TMPDIR/workbench-scale-catalog`), never inside the repository.
-2. `python -m scripts.scale_readings` writes them, then, for each dataset, starts the local stack (`scripts/local-stack.sh`, sign-in
+2. `python -m scripts.readings.scale_readings` writes them, then, for each dataset, starts the local stack (`scripts/local-stack.sh`, sign-in
    off, on the loopback) on ports 8800 to 8807 and 9800 (the app's own server, the edge's plus 1000), so it runs beside
-   a `make local`, reading only the scale source (`scripts/scale-sources.json`) and with the media image's allocator
+   a `make local`, reading only the scale source (`scripts/readings/scale-sources.json`) and with the media image's allocator
    settings (`MALLOC_ARENA_MAX=8` and the rest, `.docker/media.dockerfile`), which the local stack alone does not set
-   (`scripts/scale_stack.py`: the stack inherits none of the shell's `WORKBENCH_*`, store, allocator or seeding
+   (`scripts/readings/scale_stack.py`: the stack inherits none of the shell's `WORKBENCH_*`, store, allocator or seeding
    settings). The stack keeps its database under `<root>/stack-state` and its logs under `<root>/logs`. It takes three
    readings, each on a stack of its own, and stops it; SIGTERM and SIGHUP stop it as Ctrl-C does. A case begins only
    while the one-minute load is under 6 (`--max-load`), and says the load before and after.
@@ -578,7 +578,7 @@ store's. On the reference machine a whole run on the disk takes about 15 minutes
 at 0 ms and an hour and a half at 20 ms (most of it m1f's memory case, its sorts 12 s a page there), plus whatever the
 load rule waits. The port
 check runs first, before anything is installed or built, on the standard library alone (`uv run --isolated --no-project
-python -m scripts.scale_stack`).
+python -m scripts.readings.scale_stack`).
 
 | Case | What it reads |
 |---|---|
@@ -821,7 +821,7 @@ mode it does not have, which it answered 200 with no rows (`NOTE.txt`). Its firs
 
 `SCALE_STORE=s3` (`--store s3`) writes the same datasets, through the same generator, into the pinned RustFS (`make
 rustfs`, the binary the suite's `tests/rustfs.py` runs, on the loopback on 8808, its volume and root's pair in two files
-under `<catalog>/s3`), and reads them from there (`scripts/scale_store.py`). Root's pair is read from its files by the
+under `<catalog>/s3`), and reads them from there (`scripts/readings/scale_store.py`). Root's pair is read from its files by the
 writer alone, in the reading's own process; the stack is given no credential: it reads the bucket anonymously, through
 a bucket policy that lets anyone get and list and nobody write, and a declaration naming the bucket's endpoint, region,
 path-style addressing and `aws_skip_signature` (each on `workbench.source_keys`' list), written for the run beside the
@@ -945,10 +945,10 @@ memory is that query's. A recording, never a gate.
 
 The reading below is `docs/perf-baselines/2026-12-22-sql/` (`NOTE.txt` says what it holds and how it was taken).
 
-`scripts/sql_readings.py` writes the scale datasets the catalog lacks (`SCALE_CATALOG`), then makes, once per source
+`scripts/readings/sql_readings.py` writes the scale datasets the catalog lacks (`SCALE_CATALOG`), then makes, once per source
 version, a shallow clone of each dataset's `chunks` (`<catalog>/sql/<name>/chunks.lance`, its data files the dataset's
 own) with a BTREE index on `doc_id`, so a filter on an indexed scalar is read beside one on an unindexed column; the
-scale datasets themselves are never written. Each case runs `scripts/sql_case.py` in a new process under a 16 GiB
+scale datasets themselves are never written. Each case runs `scripts/readings/sql_case.py` in a new process under a 16 GiB
 address-space limit (`RLIMIT_AS`, no case reached it), with the media image's allocator settings, and starts only
 while the one-minute load is under 6. One JSON per case under `perf-readings/<commit>/sql/`; `--queries`, `--cpus`
 and `--runs` narrow or vary it. It starts no stack and listens on no port.
@@ -1398,7 +1398,7 @@ This is what that is worth, and how it is read again:
     make people-readings                                       # PEOPLE=1,10,50,100 PEOPLE_VISITS=read,label
     make people-readings PEOPLE_CODE=<another checkout>        # the services of another commit, installed there
 
-`scripts/people_readings.py` stands up two copies of each service, each held to its pod's processors and memory
+`scripts/readings/people_readings.py` stands up two copies of each service, each held to its pod's processors and memory
 (`chart/values.yaml`), over a stand-in lakehouse on the loopback: RustFS holding the 1M-row scale dataset, 20 ms before each
 request, and a catalog at 60 ms a call that vends each person a storage key of their own. The people are signed in one by
 one, arrive over ten seconds and do what the app does: list the datasets, open one, draw its map, search three times,
@@ -1482,7 +1482,7 @@ What opening an item costs more while a publish's labels are shown on it, on a p
 
     make label-readings                                        # LABEL_STORES=disk,s3 LABEL_CATALOG=<root>
 
-`scripts/label_readings.py` writes a publish of ten labels on each of 100,000 items with the annotator's own schema,
+`scripts/readings/label_readings.py` writes a publish of ten labels on each of 100,000 items with the annotator's own schema,
 metadata and write size, once, in two copies: as a publish leaves it, and with a `LABEL_LIST` index on `item_keys`, the
 column an item's labels are found by. It asks the viewer's doors for one item with a viewer that never opened the table
 (first), for twenty others (each a new item), for the last of them again, for the labels of three whole documents (as a
@@ -1559,7 +1559,7 @@ for what it holds now on two CPUs, since a slow reader is what lets Lance decode
 of 400,000, whose average is small, so that the first step holds them all. The repeated text there holds 83 and 166 MiB.
 
 **What it costs a table of short cells**, the 1,000,000-row scale dataset, each request a new one, the middle of 40 reads on
-the disk and of 12 on the store of `scripts/scale_store.py` at 20 ms a request; the last line is a table of 1,200 pages of
+the disk and of 12 on the store of `scripts/readings/scale_store.py` at 20 ms a request; the last line is a table of 1,200 pages of
 140 KB of text each.
 
 | Request | Disk, before | now | 20 ms store, before | now |
@@ -1592,7 +1592,7 @@ Not measured: many readers at once, and a real object store.
 Each range of a film, a recording or a picture that a table holds asked the store three times in a row: twice to find the
 cell, once for its bytes. The viewer keeps the cell's handle now, and asks for the bytes alone. Read 2026-12-26 on pylance
 15.0.0: the signed media door in one process, over a 96 MiB blob in the pinned RustFS behind the proxy of
-`scripts/scale_store.py`, 30 ranges a figure, the middle one, in milliseconds. By hand, not by a command.
+`scripts/readings/scale_store.py`, 30 ranges a figure, the middle one, in milliseconds. By hand, not by a command.
 
 | A store request waits | a 1-byte range, before | now | a 1 MiB range, before | now |
 | --- | --- | --- | --- | --- |

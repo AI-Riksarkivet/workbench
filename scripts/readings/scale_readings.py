@@ -1,10 +1,10 @@
 #!/usr/bin/env python
 """The data path at scale, read on this machine (`make scale-readings`, `docs/PERFORMANCE.md` § The data path at scale).
 
-For each store (``--store``: the local disk under the catalog, the pinned RustFS behind a delay, `scripts/scale_store.py`,
+For each store (``--store``: the local disk under the catalog, the pinned RustFS behind a delay, `scripts/readings/scale_store.py`,
 read once for each ``--latency-ms``, or both in turn) it writes the datasets the store lacks
-(`scripts/seed_scale_corpus.seed`), then for each dataset starts the local stack (`scripts/local-stack.sh`, sign-in off,
-on the loopback, on ports of its own so a `make local` beside it is untouched, `scripts/scale_stack.py`) reading only
+(`scripts/readings/seed_scale_corpus.seed`), then for each dataset starts the local stack (`scripts/local-stack.sh`, sign-in off,
+on the loopback, on ports of its own so a `make local` beside it is untouched, `scripts/readings/scale_stack.py`) reading only
 those datasets, takes a reading, and stops the stack, three times:
 
 - **server**: on a stack that has answered nothing (``-cold``), the atlas's chunk list, its sample where the space is past
@@ -25,7 +25,7 @@ delay and what the store answered). A case starts only while that load is under
 ``--max-load`` (6), as another project has priority on the reference machine. The numbers depend on the hardware: they
 are recorded and compared by a person, and no gate reads them.
 
-    uv run python -m scripts.scale_readings --catalog <root> [--datasets m1,m1f,m10] [--phases server,memory,browser]
+    uv run python -m scripts.readings.scale_readings --catalog <root> [--datasets m1,m1f,m10] [--phases server,memory,browser]
         [--store disk|s3|disk,s3] [--latency-ms 0,20] [--out <dir>] [--runs 2]
 
 SIGTERM and SIGHUP stop it as Ctrl-C does, the stack and RustFS with it.
@@ -58,10 +58,10 @@ import httpx
 import pyarrow as pa
 from pydantic import BaseModel, ConfigDict
 
-from scripts import scale_stack, scale_store
-from scripts.scale_stack import ALLOCATOR, LOOPBACK, PORTS, ROOT
-from scripts.scale_store import ObjectStore
-from scripts.seed_scale_corpus import CATALOG_DIR, DATASETS, chosen, seed
+from scripts.readings import scale_stack, scale_store
+from scripts.readings.scale_stack import ALLOCATOR, LOOPBACK, PORTS, ROOT
+from scripts.readings.scale_store import ObjectStore
+from scripts.readings.seed_scale_corpus import CATALOG_DIR, DATASETS, chosen, seed
 
 
 READERS = (1, 8, 32, 64)
@@ -78,7 +78,7 @@ class Stack(BaseModel):
 
     catalog: Path
     out: Path
-    #: The declaration the stack reads: the disk's (`scripts/scale-sources.json`) or the object store's, written for it.
+    #: The declaration the stack reads: the disk's (`scripts/readings/scale-sources.json`) or the object store's, written for it.
     sources: Path
     #: The object store the datasets are read from, or none for the local disk.
     store: ObjectStore | None = None
@@ -108,8 +108,8 @@ class Stack(BaseModel):
         return f"http://{LOOPBACK}:{PORTS['EDGE_PORT']}"
 
     def environment(self) -> dict[str, str]:
-        """The stack's environment (`scripts/scale_stack.stack_environment`): no store credential reaches it, the object
-        store being read anonymously (`scripts/scale_store.py`)."""
+        """The stack's environment (`scripts/readings/scale_stack.stack_environment`): no store credential reaches it, the object
+        store being read anonymously (`scripts/readings/scale_store.py`)."""
         return scale_stack.stack_environment(self.catalog, self.sources)
 
 
@@ -513,7 +513,7 @@ def _take(out: Path, catalog: Path, datasets: dict[str, Any], phases: list[str],
     failures: list[str] = []
     if "disk" in stores:
         seed(str(catalog), datasets, {"root": str(catalog / CATALOG_DIR)})
-        _read(Stack(catalog=catalog, out=out, sources=ROOT / "scripts" / "scale-sources.json"), list(datasets), phases, max_load, failures)
+        _read(Stack(catalog=catalog, out=out, sources=ROOT / "scripts" / "readings" / "scale-sources.json"), list(datasets), phases, max_load, failures)
     if "s3" in stores:
         with scale_store.running(catalog) as store:
             seed(str(store.directory), datasets, store.writer_properties())

@@ -7502,7 +7502,7 @@ test('a GPU device that fails to start leaves the canvas saying so beside Try ag
 		.toBeLessThan(255);
 });
 
-/** The item's rows as the stress item at 5,000 shapes is mixed (`scripts/stress_items.py`): 55 % boxes, 30 % polygons
+/** The item's rows as the stress item at 5,000 shapes is mixed (`scripts/readings/stress_items.py`): 55 % boxes, 30 % polygons
  *  (one in twenty of a few hundred points) and 15 % masks, `proposals` of the boxes a model's proposals; inside the
  *  picture's left 100 units, the rest of it left free. */
 function stressRows(count: number, proposals: number): Row[] {

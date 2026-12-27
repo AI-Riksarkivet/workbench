@@ -18,7 +18,7 @@ import { countFrames, hold, paceOf, paceOfFilm, sweep, type Pace } from './pace.
 import { caseBegan, OUT, write } from './reading.ts';
 
 // The gestures behind the canvases' performance readings (#62): one case each, on the stress items of a running local
-// stack (`scripts/stress_items.py`), each written as one JSON under `PERF_OUT/<commit>/`. A case opens its item with
+// stack (`scripts/readings/stress_items.py`), each written as one JSON under `PERF_OUT/<commit>/`. A case opens its item with
 // `perf=1`, does what it measures, and keeps what "Copy readings" copies, once per run. A pan, a zoom and a film are
 // then held for some seconds without a stop, and the frames the canvas showed a second are written beside it (`pace`).
 // `docs/PERFORMANCE.md` says how to read them.
@@ -51,7 +51,7 @@ const pickScale = (item: string): number =>
 const HELD_MS = Number(process.env.PERF_HELD_MS ?? 5000);
 const ZOOM_MS = HELD_MS / 2;
 /** The stress items each kind of case takes, each by its task's suffix: by default the pictures
- *  `scripts/stress_items.py` makes, `sheet` the 20000 × 14000 one with 10,000 labels, `sheet-bare` that same item with
+ *  `scripts/readings/stress_items.py` makes, `sheet` the 20000 × 14000 one with 10,000 labels, `sheet-bare` that same item with
  *  its labels left out of what the canvas reads (`withoutLabels`), and `sheet-claimed` that item claimed by the reader, as
  *  it is by whoever labels it: the strip of their claimed items, each by its picture, then stands beside the canvas, as it
  *  does in every case that edits. Another item of the stress project is named here. */
@@ -72,7 +72,7 @@ interface Stress {
 	task: (item: string) => string;
 }
 
-/** The stress project of the stack and its items' task ids, as `scripts/stress_items.py` names them. */
+/** The stress project of the stack and its items' task ids, as `scripts/readings/stress_items.py` names them. */
 async function stress(request: APIRequestContext): Promise<Stress> {
 	const listing = await request.get(`${ANNOTATOR}/projects?tenant=local`);
 	const { projects } = (await listing.json()) as {
@@ -81,7 +81,7 @@ async function stress(request: APIRequestContext): Promise<Stress> {
 	const found = projects.find((project) => project.slug === 'perf-stress');
 	if (!found)
 		throw new Error(
-			'the stack has no perf-stress project: run `uv run python scripts/stress_items.py` first',
+			'the stack has no perf-stress project: run `uv run python scripts/readings/stress_items.py` first',
 		);
 	return {
 		project: found.project_id,

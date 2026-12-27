@@ -1,4 +1,4 @@
-"""The synthetic datasets of the scale reading (`scripts/seed_scale_corpus.py`, `make scale-readings`) are written once per
+"""The synthetic datasets of the scale reading (`scripts/readings/seed_scale_corpus.py`, `make scale-readings`) are written once per
 version of the generator and open as the reading reads them: seeded at a tiny size into a lance-namespace directory
 catalog, seeded again (nothing written), seeded in another shape (written again), declared as the reading declares its
 source, and read back through the real viewer over HTTP, the dataset is listed, opens stamped with its descriptor's
@@ -11,7 +11,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from scripts.seed_scale_corpus import ScaleDataset, seed
+from scripts.readings.seed_scale_corpus import ScaleDataset, seed
 from tests.arrow_answer import chunk_rows, meta, read_by_chunks
 from tests.openbao import WorkbenchStore
 from viewer.core.config import ViewerSettings, get_viewer_settings

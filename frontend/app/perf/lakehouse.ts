@@ -1,4 +1,4 @@
-// The lakehouse the reading of many people reads from (`scripts/people_readings.py`, `make people-readings`): what
+// The lakehouse the reading of many people reads from (`scripts/readings/people_readings.py`, `make people-readings`): what
 // stands between the services and a directory catalog over RustFS, all on the loopback.
 //
 //   - The store: a proxy to RustFS that waits STORE_DELAY_MS before each request, as a store across a network does to its
@@ -23,7 +23,7 @@ const CATALOG = named('CATALOG_URL');
 const STORE_PORT = Number(named('STORE_PORT'));
 const STORE_DELAY = Number(named('STORE_DELAY_MS'));
 const CATALOG_DELAY = Number(named('CATALOG_DELAY_MS'));
-/** Whether a call with no token is answered, for a reading of services with sign-in off (`scripts/label_readings.py`). */
+/** Whether a call with no token is answered, for a reading of services with sign-in off (`scripts/readings/label_readings.py`). */
 const OPEN = env.CATALOG_OPEN === '1';
 const HOST = '127.0.0.1';
 const KEY_LASTS_MS = 3_600_000;

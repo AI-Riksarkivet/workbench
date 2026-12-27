@@ -933,7 +933,7 @@ Several are met together, and they narrow a sort, a text search and a ranking BE
 
 Lance reads a filter's column whole where no index answers it and few rows match, so a filtered read is judged before it
 runs (`viewer.services.plain_rows`), as a sort is. Measured 2026-12-21 on pylance 15.0.0 over the scale datasets' shape
-(`scripts/seed_scale_corpus.py`), the media image's allocator settings, the local NVMe disk, one page of 50, milliseconds
+(`scripts/readings/seed_scale_corpus.py`), the media image's allocator settings, the local NVMe disk, one page of 50, milliseconds
 from the page cache unless said, the host under a load of 10 to 20:
 
 | Filter | 1M rows, 1 fragment | 1M, 500 fragments | 10M, 10 fragments | 10M with an index |

@@ -2,9 +2,9 @@
 """What read-only SQL over a dataset's tables costs, read on this machine (`make sql-readings`, `docs/PERFORMANCE.md`
 § Read-only SQL over a dataset's tables, #151).
 
-On the scale datasets (`scripts/seed_scale_corpus.py`, written first where the catalog lacks them), each case runs in a
-process of its own (`scripts/sql_case.py`) under an address-space limit (``--address-gib``, 16), with the media image's
-allocator settings (`scripts/scale_stack.ALLOCATOR`), so its memory is that case's alone. The ``chunks`` table each
+On the scale datasets (`scripts/readings/seed_scale_corpus.py`, written first where the catalog lacks them), each case runs in a
+process of its own (`scripts/readings/sql_case.py`) under an address-space limit (``--address-gib``, 16), with the media image's
+allocator settings (`scripts/readings/scale_stack.ALLOCATOR`), so its memory is that case's alone. The ``chunks`` table each
 reads is a shallow clone of the dataset's (``<catalog>/sql/<name>/chunks.lance``, its data files the dataset's own) with
 a BTREE index on ``doc_id``, so a filter on an indexed scalar column is read beside one on an unindexed column; the clone
 is made once per source version and the scale dataset itself is never written.
@@ -29,7 +29,7 @@ Each case is one JSON under ``<out>`` (by default ``perf-readings/<commit>[-dirt
 machine, the engines' versions and the one-minute load before and after it. A case starts only while that load is under
 ``--max-load`` (6). A recording, never a gate.
 
-    uv run --group sql-readings python -m scripts.sql_readings --catalog <root> [--datasets m1,m1f,m10]
+    uv run --group sql-readings python -m scripts.readings.sql_readings --catalog <root> [--datasets m1,m1f,m10]
         [--phases queries,stops,writes,ffi] [--engines lance,csr-lance,csr] [--queries count,...] [--runs 3] [--out <dir>]
 """
 
@@ -55,10 +55,10 @@ import lance
 import lance_namespace
 from pydantic import BaseModel, ConfigDict
 
-from scripts.scale_readings import _commit, _load, _wait_for_quiet
-from scripts.scale_stack import ALLOCATOR, ROOT
-from scripts.seed_scale_corpus import CATALOG_DIR, DATASETS, chosen, seed
-from scripts.sql_case import Engine, Job, Stop
+from scripts.readings.scale_readings import _commit, _load, _wait_for_quiet
+from scripts.readings.scale_stack import ALLOCATOR, ROOT
+from scripts.readings.seed_scale_corpus import CATALOG_DIR, DATASETS, chosen, seed
+from scripts.readings.sql_case import Engine, Job, Stop
 
 
 PHASES = ("queries", "stops", "writes", "ffi")
@@ -197,7 +197,7 @@ def _spawn(job: Job, *, kill_after: float | None = None, watchdog_bytes: int | N
     environment = {key: value for key, value in os.environ.items() if not key.startswith(("MALLOC_", "ARROW_", "LANCE_"))} | ALLOCATOR
     began = time.monotonic()
     process = subprocess.Popen(  # noqa: S603
-        [*(["taskset", "-c", f"0-{cpus - 1}"] if cpus else []), sys.executable, "-m", "scripts.sql_case"],
+        [*(["taskset", "-c", f"0-{cpus - 1}"] if cpus else []), sys.executable, "-m", "scripts.readings.sql_case"],
         cwd=ROOT,
         env=environment,
         stdin=subprocess.PIPE,

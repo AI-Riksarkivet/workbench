@@ -1,6 +1,6 @@
 """Stress items for the performance readout (#51): a project on the LOCAL stack whose items carry many annotations.
 
-    uv run python scripts/stress_items.py [--base http://127.0.0.1:8700] [--sizes 50,500,5000] [--sheet 10000]
+    uv run python scripts/readings/stress_items.py [--base http://127.0.0.1:8700] [--sizes 50,500,5000] [--sheet 10000]
 
 What it makes, through the annotator's own doors as any client would (sign-in off, as `make local` runs it), never by
 writing to a database and never on a cluster or a lakehouse:
@@ -398,7 +398,7 @@ def stress_project(annotator: httpx.Client) -> tuple[dict, bool]:
                 "tenant": ORG,
                 "slug": SLUG,
                 "title": "Performance stress",
-                "description": "Items carrying many annotations, for the canvases' performance readout (perf=1). Made by scripts/stress_items.py.",
+                "description": "Items carrying many annotations, for the canvases' performance readout (perf=1). Made by scripts/readings/stress_items.py.",
                 "review_required": False,
             },
         ),

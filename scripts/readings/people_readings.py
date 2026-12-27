@@ -4,8 +4,8 @@
 
 What stands where, all on the loopback:
 
-- **the object store**: the pinned RustFS (`scripts/scale_store.py`) holding the scale reading's one-million-row dataset
-  (`scripts/seed_scale_corpus.py`), written first where ``--catalog`` lacks it, in the namespace ``scale$m1``;
+- **the object store**: the pinned RustFS (`scripts/readings/scale_store.py`) holding the scale reading's one-million-row dataset
+  (`scripts/readings/seed_scale_corpus.py`), written first where ``--catalog`` lacks it, in the namespace ``scale$m1``;
 - **the lakehouse** (`frontend/app/perf/lakehouse.ts`): in front of the store a delay of ``--store-ms`` a request, and the
   catalog's REST doors at ``--catalog-ms`` a call (60: about what one takes on the development estate,
   `docs/design/data-path.md` § 6), which vend each person a storage key of their own; it counts what each was asked;
@@ -22,7 +22,7 @@ another checkout's services, installed there, so a change is read before and aft
 the one-minute load is under ``--max-load``. The numbers depend on the machine: they are recorded and compared by a person,
 and no gate reads them.
 
-    uv run python -m scripts.people_readings --catalog <root> [--visits read,label] [--people 1,10,50,100]
+    uv run python -m scripts.readings.people_readings --catalog <root> [--visits read,label] [--people 1,10,50,100]
         [--code <checkout>] [--out <dir>]
 """
 
@@ -48,10 +48,10 @@ import pyarrow as pa
 from lance.namespace import RestAdapter
 from pydantic import BaseModel, ConfigDict
 
-from scripts import scale_store
-from scripts.scale_readings import _commit, _load, _wait_for_quiet
-from scripts.scale_stack import ALLOCATOR, LOOPBACK, PROXY_PORT, ROOT, RUSTFS_PORT
-from scripts.seed_scale_corpus import DATASETS, seed, vocabulary
+from scripts.readings import scale_store
+from scripts.readings.scale_readings import _commit, _load, _wait_for_quiet
+from scripts.readings.scale_stack import ALLOCATOR, LOOPBACK, PROXY_PORT, ROOT, RUSTFS_PORT
+from scripts.readings.seed_scale_corpus import DATASETS, seed, vocabulary
 from tests.identity import Provider
 from tests.openfga import OpenFgaServer, OpenFgaStore, openfga_binary
 from tests.postgres import PostgresServer, StateDatabase, postgres_tree

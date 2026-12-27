@@ -200,7 +200,7 @@ measured 2026-12-09):
 | --- | --- | --- | --- |
 | 500 strokes at the brush's default radius (20) on a 900 × 1200 page, boxes 495 × 620 on average | 11,327 / 11,222 / 21,662 | 1,486 / 1,298 / 3,293 | 13 % |
 | 300 strokes at radius 4, 8 and 12 | 9,898 / 9,364 / 19,854 | 1,307 / 1,116 / 3,173 | 13 % |
-| 748 blobs of 48 × 48 (`scripts/stress_items.py`, seed 51) | 354 / 354 / 402 | 93 / 92 / 125 | 26 % |
+| 748 blobs of 48 × 48 (`scripts/readings/stress_items.py`, seed 51) | 354 / 354 / 402 | 93 / 92 / 125 | 26 % |
 
 A 4,096 × 4,096 page brushed with a large region and 400 blobs is about 79 KB (1.32 MB as a PNG URL); the worst case, a
 checkerboard, is a byte a pixel. A draft holds a mask to 4 MiB.

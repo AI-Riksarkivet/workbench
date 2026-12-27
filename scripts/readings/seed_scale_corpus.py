@@ -16,7 +16,7 @@ dataset    rows          fragments of ``chunks``
 =========  ============  ===================================================
 
 They are written with pylance through a lance-namespace directory catalog at ``<root>/scale``, which the reading's
-declaration (`scripts/scale-sources.json`) names as the source ``scale``, so ``scale~m10`` is the ten-million-row
+declaration (`scripts/readings/scale-sources.json`) names as the source ``scale``, so ``scale~m10`` is the ten-million-row
 dataset. Every value comes from one seeded generator drawn in a fixed order, so a dataset is the same bytes of data on
 every machine and every run. Each dataset's marker under ``<root>/.seeded.d`` names the generator's version
 (:func:`version`, a digest of what it writes): a dataset whose marker names this version is left as it is; every other is
@@ -24,7 +24,7 @@ written from nothing (each table dropped and created, `seed_demo_corpus.fresh_ta
 and marked once its descriptor is stamped, so a run cut short is finished by the next and a changed generator rewrites
 what it changed.
 
-    uv run python -m scripts.seed_scale_corpus <root> [m1,m1f,m10]
+    uv run python -m scripts.readings.seed_scale_corpus <root> [m1,m1f,m10]
 """
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ DATASETS: dict[str, ScaleDataset] = {
     "m1f": ScaleDataset(rows=1_000_000, write_rows=2_000),
     "m10": ScaleDataset(rows=10_000_000, write_rows=1_000_000),
 }
-#: The source's directory under the root, as `scripts/scale-sources.json` declares it.
+#: The source's directory under the root, as `scripts/readings/scale-sources.json` declares it.
 CATALOG_DIR = "scale"
 SEED = 7
 ROWS_PER_DOCUMENT = 1000
@@ -244,7 +244,7 @@ def chosen(names: str) -> dict[str, ScaleDataset]:
 
 def main() -> None:
     args = sys.argv[1:]
-    if len(args) not in (1, 2):
+    if len(args) not in (1, 2) or args[0].startswith("-"):
         raise SystemExit("usage: seed_scale_corpus.py <root> [m1,m1f,m10]")
     root = args[0]
     seed(root, chosen(args[1] if len(args) == 2 else ",".join(DATASETS)), {"root": os.path.join(root, CATALOG_DIR)})

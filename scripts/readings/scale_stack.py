@@ -1,7 +1,7 @@
-"""Where the scale reading's stack listens and what it is given (`scripts/scale_readings.py`), in the standard library
+"""Where the scale reading's stack listens and what it is given (`scripts/readings/scale_readings.py`), in the standard library
 alone, so ``make scale-readings`` can refuse a port in use before anything is installed or built:
 
-    uv run --isolated --no-project python -m scripts.scale_stack --catalog <root> [--store disk,s3]
+    uv run --isolated --no-project python -m scripts.readings.scale_stack --catalog <root> [--store disk,s3]
 
 exits non-zero, naming the port, when the stack's ports (`scripts/local-stack.sh check`) or, for ``s3``, the object
 store's are taken.
@@ -17,12 +17,12 @@ import sys
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 LOOPBACK = "127.0.0.1"
 #: The ports the reading's stack listens on: the local stack's own, a hundred up, so the two can run side by side. The
 #: app's own server listens on the edge's plus 1000 (9800, `scripts/local-stack.sh`).
 PORTS = {"EDGE_PORT": 8800, "VIEWER_PORT": 8801, "SEARCH_PORT": 8802, "ANNOTATOR_PORT": 8803, "STATE_PORT": 8805, "MODEL_PORT": 8806, "STORE_PORT": 8807}
-#: RustFS and the delay proxy in front of it (`scripts/scale_store.py`).
+#: RustFS and the delay proxy in front of it (`scripts/readings/scale_store.py`).
 RUSTFS_PORT = 8808
 PROXY_PORT = 8809
 #: The allocator settings the media image runs the viewer and search with (`.docker/media.dockerfile`), which the local
@@ -75,7 +75,7 @@ def check(catalog: Path, stores: list[str]) -> int:
         print(f"port {', '.join(map(str, taken))} is in use: the object store's RustFS and its proxy listen there")
         return 1
     script = ["bash", str(ROOT / "scripts" / "local-stack.sh"), "check"]
-    return subprocess.run(script, env=stack_environment(catalog, ROOT / "scripts" / "scale-sources.json"), check=False).returncode  # noqa: S603
+    return subprocess.run(script, env=stack_environment(catalog, ROOT / "scripts" / "readings" / "scale-sources.json"), check=False).returncode  # noqa: S603
 
 
 def main() -> int:

@@ -1,10 +1,10 @@
-"""The object store the scale reading can read its datasets from (`scripts/scale_readings.py --store s3`): the pinned RustFS
+"""The object store the scale reading can read its datasets from (`scripts/readings/scale_readings.py --store s3`): the pinned RustFS
 (`make rustfs`, `.localbin/rustfs`, the binary the suite's `tests/rustfs.py` runs) on the loopback, behind a proxy of
 the reading's own that adds a stated delay to every request and counts the requests and the bytes it answers.
 
 RustFS keeps its volume and its root pair under ``<catalog>/s3`` (the pair in two files, made once, readable by their
 owner alone, as `tests/rustfs.py` keeps them), so the datasets written into its bucket stay between runs. Root's pair is
-read from those files by the writer alone (`scripts/seed_scale_corpus.seed`, in this process) and never put in an
+read from those files by the writer alone (`scripts/readings/seed_scale_corpus.seed`, in this process) and never put in an
 environment or a declaration: the stack reads the bucket anonymously, as a public bucket is read (the source's
 ``aws_skip_signature``, on `workbench.source_keys`' list), through a bucket policy that lets anyone get and list and
 nobody write.
@@ -35,10 +35,10 @@ import boto3
 import httpx
 from botocore.config import Config
 
-from scripts.scale_stack import LOOPBACK, PROXY_PORT, RUSTFS_PORT
+from scripts.readings.scale_stack import LOOPBACK, PROXY_PORT, RUSTFS_PORT
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 REGION: Final = "us-east-1"
 BUCKET: Final = "scale"
 #: Where in the bucket the directory catalog lies: ``s3://scale/scale``, the source ``scale`` as on a local disk.
@@ -210,7 +210,7 @@ class ObjectStore:
                 {
                     "kind": "namespace",
                     "name": "scale",
-                    "title": "Scale reading on the object store (synthetic, scripts/seed_scale_corpus.py)",
+                    "title": "Scale reading on the object store (synthetic, scripts/readings/seed_scale_corpus.py)",
                     "impl": "dir",
                     "properties": {"root": CATALOG_ROOT},
                     "storage": {
