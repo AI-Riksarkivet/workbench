@@ -19,6 +19,7 @@
 import { Rows } from '@workbench/arrow/rows';
 import {
 	activeView,
+	endedBy,
 	search,
 	type Document,
 	type Hit,
@@ -77,6 +78,9 @@ interface Selected {
 	what?: string;
 }
 
+/** Asks for what is selected, until its signal says that nobody wants it any more. */
+type Select = (signal: AbortSignal) => Promise<Selected | null>;
+
 const NO_ROWS = Rows.empty();
 const NO_FILTERS: readonly RowFilter[] = [];
 
@@ -123,6 +127,11 @@ class Explore {
 	adopt = $state(0);
 
 	#seq = 0;
+	/** What ends the reads of the operation under way, and that of what is selected, which narrowing it again keeps. */
+	#reads = new AbortController();
+	#selected = new AbortController();
+	/** The page was left while what it lists was being read: it is read again when the page is back. */
+	#unread = false;
 
 	layout = $state<ResultsLayout>('list');
 	docsPage = $state(1);
@@ -133,7 +142,7 @@ class Explore {
 	 *  selection. */
 	mapSelection = $state.raw<Selection | null>(null);
 	#selecting: Selecting = { of: 'atlas', points: 0 };
-	#select: () => Promise<Selected | null> = async () => ({ rowids: [], cut: null });
+	#select: Select = async () => ({ rowids: [], cut: null });
 	/** What was selected, found once: other filters narrow it again. */
 	#found: Promise<Selected | null> = Promise.resolve(null);
 	#letGo: () => void = () => {};
@@ -172,11 +181,27 @@ class Explore {
 		return this.#linked;
 	}
 
-	/** The next operation's sequence number; a linked row waiting for an earlier one is dropped. */
-	#next(): number {
+	/** The next operation: its sequence number and what ends its reads. The one before it ends, and a linked row that
+	 *  waited for that is dropped. */
+	#next(): { seq: number; signal: AbortSignal } {
 		const seq = ++this.#seq;
+		this.#reads.abort();
+		this.#reads = new AbortController();
+		this.#unread = false;
 		if (this.#linked !== null && this.#linked.seq !== seq) this.#linked = null;
-		return seq;
+		return { seq, signal: this.#reads.signal };
+	}
+
+	/** The page is left: what is being read for it ends. */
+	leave(): void {
+		this.#next();
+		this.#selected.abort();
+		this.#unread = this.loadingHits;
+	}
+
+	/** The page is back: what it was left reading is read again. */
+	resume(): void {
+		if (this.#unread) void this.refresh();
 	}
 
 	/** Nothing is searched by words or a picture, and no selection is listed: the dataset's documents or rows are browsed,
@@ -242,6 +267,7 @@ class Explore {
 	open(dataset: string): void {
 		if (this.dataset === dataset) return;
 		this.#next();
+		this.#selected.abort();
 		this.dataset = dataset;
 		this.spec = { q: '', n: 100, mode: 'fts' };
 		this.hits = Rows.empty();
@@ -341,7 +367,8 @@ class Explore {
 	}
 
 	async runSearch(next: SearchSpec): Promise<void> {
-		const seq = this.#next();
+		const { seq, signal } = this.#next();
+		this.#selected.abort();
 		this.mapSelection = null;
 		if (JSON.stringify(next.filters ?? []) !== JSON.stringify(this.filters)) this.docsPage = 1;
 		this.spec = { ...next, n: next.n ?? PAGE_STEP };
@@ -359,7 +386,7 @@ class Explore {
 		this.failure = null;
 		try {
 			const requested = this.spec.n ?? PAGE_STEP;
-			const { value: result, ms } = await this.#search(this.spec);
+			const { value: result, ms } = await this.#search(this.spec, signal);
 			if (seq !== this.#seq) return;
 			this.hits = result;
 			this.hitsMs = ms;
@@ -386,10 +413,10 @@ class Explore {
 	async loadMore(): Promise<void> {
 		if (this.loadingMore || this.allLoaded) return;
 		this.loadingMore = true;
-		const seq = this.#next();
+		const { seq, signal } = this.#next();
 		try {
 			const nextN = (this.spec.n ?? PAGE_STEP) + PAGE_STEP;
-			const { value: result, ms } = await this.#search({ ...this.spec, n: nextN });
+			const { value: result, ms } = await this.#search({ ...this.spec, n: nextN }, signal);
 			if (seq === this.#seq) {
 				this.hits = result;
 				this.hitsMs = ms;
@@ -418,21 +445,23 @@ class Explore {
 	 *  selected, once the reader clears it. */
 	async showSelection(
 		selection: Selecting,
-		select: () => Promise<Selected | null>,
+		select: Select,
 		letGo: () => void = () => {},
 	): Promise<void> {
 		this.#selecting = selection;
 		this.#select = select;
 		this.#letGo = letGo;
 		this.unasked = null;
-		this.#found = select();
+		this.#selected.abort();
+		this.#selected = new AbortController();
+		this.#found = select(this.#selected.signal);
 		const none = { points: 0, found: 0, what: '', cut: null, rowids: [], asked: null };
 		await this.#listSelection({ ...none, ...selection });
 	}
 
 	/** List the rows of what was selected, `named` until it is found, that meet the filters. */
 	async #listSelection(named: Selection): Promise<void> {
-		const seq = this.#next();
+		const { seq, signal } = this.#next();
 		this.mapSelection = named;
 		// The search's hits are not the selection's: nothing is listed, and nothing can be sent, until its rows answer.
 		this.hits = Rows.empty();
@@ -447,9 +476,11 @@ class Explore {
 			} = await timed(async () => {
 				const found = await this.#found;
 				const all = found?.rowids ?? [];
-				const rowids = named.of === 'atlas' ? all : await this.#meeting(all);
+				const rowids = named.of === 'atlas' ? all : await this.#meeting(all, signal);
 				const rows =
-					rowids.length === 0 ? Rows.empty() : await atlasRows(rowids.slice(0, MAP_ROWS_MAX));
+					rowids.length === 0
+						? Rows.empty()
+						: await atlasRows(rowids.slice(0, MAP_ROWS_MAX), signal);
 				return { found, rowids, rows };
 			});
 			if (seq !== this.#seq) return;
@@ -473,14 +504,14 @@ class Explore {
 	}
 
 	/** Those of the items' rows `rowids` that meet the filters, in their order. */
-	async #meeting(rowids: readonly number[]): Promise<readonly number[]> {
+	async #meeting(rowids: readonly number[], signal: AbortSignal): Promise<readonly number[]> {
 		const { dataset, filters } = this;
 		const table = itemsTable(activeView(), activeTable());
 		if (dataset === null || table === null || filters.length === 0 || rowids.length === 0)
 			return rowids;
 		const version = reading.versionOf(dataset, table);
 		const asked = { dataset, table, version, q: null, filters: $state.snapshot(filters) };
-		return rowids.filter((await tableMatches(asked)).tester());
+		return rowids.filter((await tableMatches(asked).until(signal)).tester());
 	}
 
 	/** The reader cleared the selection listed: it is let go of where it was made too. */
@@ -509,10 +540,10 @@ class Explore {
 	}
 
 	/** A search through the data layer, or straight to the client when it carries an image, with how long it took. */
-	#search(spec: SearchSpec): Promise<{ value: Rows; ms: number | null }> {
-		if (spec.image) return timed(() => search(spec));
+	#search(spec: SearchSpec, signal: AbortSignal): Promise<{ value: Rows; ms: number | null }> {
+		if (spec.image) return timed(() => search(spec, endedBy(signal)));
 		const { image: _image, ...keyed } = spec;
-		return timedRead(searchHits({ dataset: this.dataset ?? '', spec: keyed }));
+		return timedRead(searchHits({ dataset: this.dataset ?? '', spec: keyed }), signal);
 	}
 }
 

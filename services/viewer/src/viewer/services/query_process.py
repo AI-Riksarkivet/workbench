@@ -77,7 +77,7 @@ _PLAN: Final = re.compile(
 #: What the engine is given where the statement names no table of the dataset: it refuses to start with none.
 _NO_TABLES: Final = {"no_table": pa.table({"nothing": pa.array([], pa.int8())})}
 
-Failure = Literal["plan", "lacking", "twice", "media", "deadline", "row", "run", "gone"]
+Failure = Literal["plan", "media", "deadline", "row", "run", "gone"]
 
 
 #: A value of a statement's ``$name``: text, a whole number of 64 bits, a decimal number, or true or false.
@@ -109,7 +109,8 @@ class QueryJob(BaseModel):
     tables: list[SourceTable]
     #: What a statement of Cypher asks: the node types and relationships over :attr:`tables`.
     graph: GraphBinding | None = None
-    #: The columns of a statement of SQL's that are read and answered, by their names; all of them where none is named.
+    #: The columns of a statement of SQL's that are read and answered, by their names, each of which its answer holds once;
+    #: all of them where none is named.
     only: list[str] = Field(default_factory=list)
     #: The statement orders its rows itself.
     ordered: bool
@@ -325,19 +326,6 @@ def _width(t: pa.DataType) -> int:
     return t.bit_width // 8 if pa.types.is_primitive(t) or pa.types.is_decimal(t) else 0
 
 
-def _of_those_named(job: QueryJob, planned: pa.Schema) -> str:
-    """The statement that answers :attr:`QueryJob.only` of what the job's answers, whose columns ``planned`` are.
-
-    Raises:
-        _Failed: The answer lacks one of them, or holds one twice.
-    """
-    if lacking := [name for name in job.only if name not in planned.names]:
-        raise _Failed("lacking", " and no ".join(lacking))
-    if twice := [name for name in job.only if planned.names.count(name) > 1]:
-        raise _Failed("twice", " and ".join(twice))
-    return columns_of(job.text, job.only, job.max_rows + 1, job.values)
-
-
 def _asked_for_no_more(job: QueryJob, planned: pa.Schema) -> tuple[str, int]:
     """The job's statement asking the engine for one row past what its bounds let through, so the cut is still seen; and
     how many rows that is to be cut at.
@@ -511,7 +499,7 @@ def run(job: QueryJob) -> tuple[QueryOutcome, pa.Table | None]:
     try:
         planned = bare.execute_batches(job.text, job.values, timeout=job.seconds).schema
         if job.only:
-            job = job.model_copy(update={"text": _of_those_named(job, planned)})
+            job = job.model_copy(update={"text": columns_of(job.text, job.only, job.max_rows + 1, job.values)})
             planned = bare.execute_batches(job.text, job.values, timeout=job.seconds).schema
         # The engine prints the statement before its plan.
         plan = "" if job.graph is None else _flat(bare.explain(job.text, job.values).removeprefix(f"Cypher Query:\n  {job.text}"))

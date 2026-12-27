@@ -450,25 +450,31 @@ function rowsParams(rows: RowsQuery): URLSearchParams {
  *  version written since is read only once the page is refreshed, with every other read of the page. */
 export const tableRows = stored(
 	'unchecked',
-	async ({
-		dataset,
-		table,
-		rows,
-		version,
-	}: {
-		dataset: string;
-		table: string;
-		rows: RowsQuery;
-		/** The version as a read names it (`writtenVersion`). */
-		version: string;
-	}) => {
+	async (
+		{
+			dataset,
+			table,
+			rows,
+			version,
+		}: {
+			dataset: string;
+			table: string;
+			rows: RowsQuery;
+			/** The version as a read names it (`writtenVersion`). */
+			version: string;
+		},
+		{ signal },
+	) => {
 		const params = rowsParams(rows);
 		params.set('version', version);
 		const url = serviceUrl(
 			'viewer',
 			`${datasetPath(dataset)}/tables/${encodeURIComponent(table)}/rows?${params}`,
 		);
-		const init = rows.filters.length > 0 ? { timeoutMs: FILTERED_TIMEOUT_MS } : {};
+		const init = {
+			signal,
+			...(rows.filters.length > 0 && { timeoutMs: FILTERED_TIMEOUT_MS }),
+		};
 		return plainPageOf(
 			answerEntry('table-rows', url, orFail(await readBytes(url, 'the viewer', init))),
 		);

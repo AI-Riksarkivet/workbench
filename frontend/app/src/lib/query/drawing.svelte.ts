@@ -123,8 +123,8 @@ export class Drawing {
 		const ids = passages.length > 0 ? passages : part.nodes.id;
 		if (ids.length === 0) return this.unlist();
 		this.#lists = true;
-		void explore.showSelection({ of: 'graph', what: ANSWER }, async () => {
-			const { rowids, cut } = await graphRows(this.#dataset, ids);
+		void explore.showSelection({ of: 'graph', what: ANSWER }, async (signal) => {
+			const { rowids, cut } = await graphRows(this.#dataset, ids, signal);
 			const past = more > 0 ? [`the answer names ${counted(more, 'passage')} more`] : [];
 			const missed = [...(cut === null ? [] : [cut]), ...past].join('; ');
 			return { rowids, cut: selectionCut(missed || null) };

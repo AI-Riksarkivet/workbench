@@ -402,8 +402,8 @@ def run_search(ctx: SearchContext | None, *, get_reranker: Callable[[], VLLMRera
         ValidationError: The dataset cannot answer the search.
         BuildsBusy: The search is filtered and every slot is taken.
         CallerGone: ``stop`` was set.
-        ServiceUnavailableError: The reranker did not answer by the search's deadline, the filtered ranking ran past its
-            own, or the frames could not be ranked.
+        ServiceUnavailableError: The reranker did not answer by the search's deadline, or the filtered ranking ran past its
+            own.
     """
     if ctx is None:
         return pa.table({})

@@ -65,6 +65,55 @@ describe('query', () => {
 	});
 });
 
+describe('a read nobody has a use for', () => {
+	/** A read whose request ends with its signal, and what each run was given. */
+	function stoppable() {
+		const runs: { signal: AbortSignal; answer: (value: string) => void }[] = [];
+		const read = query(
+			'unchecked',
+			(_: string, { signal }) =>
+				new Promise<string>((answer, refuse) => {
+					runs.push({ signal, answer });
+					signal.addEventListener('abort', () => refuse(signal.reason));
+				}),
+		);
+		return { read, runs };
+	}
+
+	it('goes on for whoever awaits it, until the last caller that can stop has stopped', async () => {
+		const { read, runs } = stoppable();
+		const [one, two] = [new AbortController(), new AbortController()];
+		const first = timedRead(read('a'), one.signal);
+		const second = timedRead(read('a'), two.signal);
+		await settle();
+		one.abort();
+		await expect(first).rejects.toThrow(/abort/i);
+		expect(runs[0]!.signal.aborted).toBe(false);
+		two.abort();
+		await expect(second).rejects.toThrow(/abort/i);
+		expect(runs[0]!.signal.aborted).toBe(true);
+
+		const third = new AbortController();
+		const [awaited, stopped] = [Promise.resolve(read('b')), timedRead(read('b'), third.signal)];
+		await settle();
+		third.abort();
+		await expect(stopped).rejects.toThrow(/abort/i);
+		runs[1]!.answer('rows');
+		expect(await awaited).toBe('rows');
+	});
+
+	it('ends as a refresh overtakes it, whose answer its callers get', async () => {
+		const { read, runs } = stoppable();
+		const asked = Promise.resolve(read('a'));
+		await settle();
+		void read('a').refresh();
+		await settle();
+		expect(runs[0]!.signal.aborted).toBe(true);
+		runs[1]!.answer('as it is');
+		expect(await asked).toBe('as it is');
+	});
+});
+
 describe('a read as it is held', () => {
 	afterEach(() => vi.useRealTimers());
 

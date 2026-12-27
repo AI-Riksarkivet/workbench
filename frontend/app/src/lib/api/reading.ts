@@ -113,9 +113,11 @@ class Reading {
 	}
 
 	/** The page that took `hold` is gone: reads of its dataset no longer name its versions, unless a page set them
-	 *  again since (it left them as they are). */
-	leave(hold: number): void {
-		if (hold === this.#hold) this.#shown = false;
+	 *  again since (it left them as they are). Answers whether they no longer do. */
+	leave(hold: number): boolean {
+		if (hold !== this.#hold) return false;
+		this.#shown = false;
+		return true;
 	}
 
 	/** The dataset whose page reads it at `at` (`versionsOf` its facts, joined), if one is shown so now. */

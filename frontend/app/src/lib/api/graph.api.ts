@@ -135,6 +135,7 @@ export const graphPaths = (
 export async function graphRows(
 	dataset: string,
 	entityIds: readonly string[],
+	signal: AbortSignal,
 ): Promise<{ rowids: number[]; cut: string | null }> {
 	const url = serviceUrl('viewer', `/api/graph/rows?${new URLSearchParams({ dataset })}`);
 	const body = JSON.stringify({ entity_ids: entityIds });
@@ -142,6 +143,7 @@ export async function graphRows(
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
 		body,
+		signal,
 	});
 	const { rows } = answerEntry('graph-rows', `${url} ${body}`, orFail(read));
 	const cut =

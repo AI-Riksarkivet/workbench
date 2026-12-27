@@ -265,7 +265,7 @@ export function timedFetch(input: string, init: RequestInit = {}): Promise<Respo
 	const uploads = init.body !== undefined && init.body !== null;
 	const filtered = new URLSearchParams(input.split('?')[1]).has('filter');
 	const wait = uploads ? UPLOAD_TIMEOUT_MS : filtered ? FILTERED_TIMEOUT_MS : FETCH_TIMEOUT_MS;
-	return readFetch(input, init, () => init.signal ?? timeoutSignal(wait));
+	return readFetch(input, init, () => sendSignal(wait, init.signal));
 }
 
 /** A fetch outcome that keeps the HTTP status — `status: 0` is UNREACHABLE (no answer came), `n` is an

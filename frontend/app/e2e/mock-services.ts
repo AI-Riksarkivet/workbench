@@ -843,7 +843,7 @@ function refusedFilter(params: URLSearchParams): object | null {
 				title: 'Unprocessable Content',
 				status: 422,
 				detail: `column '${wrong.column}' holds whole numbers, and '${wrong.value}' is not one`,
-				filter: { column: wrong.column, op: wrong.op },
+				filter: { column: wrong.column, op: wrong.op, value: wrong.value ?? null },
 			}
 		: null;
 }

@@ -61,8 +61,8 @@ export function listRowsOf(
 	what: string,
 	letGo: () => void,
 ): void {
-	const select = async () => {
-		const { rowids, cut } = await graphRows(dataset, ids);
+	const select = async (signal: AbortSignal) => {
+		const { rowids, cut } = await graphRows(dataset, ids, signal);
 		return { rowids, cut: selectionCut(cut) };
 	};
 	void explore.showSelection({ of: 'graph', what }, select, letGo);
@@ -340,9 +340,9 @@ class GraphExplorer {
 		if (dataset === null) return;
 		const listed: Named = $state({ ids: [id], what: 'an entity' });
 		this.listed = listed;
-		const select = async () => {
+		const select = async (signal: AbortSignal) => {
 			const [rows, { entity, why }] = await Promise.all([
-				graphRows(dataset, [id]),
+				graphRows(dataset, [id], signal),
 				graphEntity({ dataset, at: reading.at(dataset), entityId: id }),
 			]);
 			if (entity !== null) {

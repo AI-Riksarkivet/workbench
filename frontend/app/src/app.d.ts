@@ -10,7 +10,7 @@ declare global {
 			/** The page's own files did not come (`hooks.client.ts`): the error page offers to ask for them again. */
 			unloaded?: boolean;
 			/** The filter of those asked that the service refused, where it refused one. */
-			filter?: { column: string; op: string };
+			filter?: { column: string; op: string; value: string | null };
 		}
 	}
 }

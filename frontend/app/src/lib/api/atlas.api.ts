@@ -29,7 +29,7 @@ import {
 	type PointShape,
 } from '@workbench/atlas/points';
 import type { Distribution, ReadDistribution } from '@workbench/atlas';
-import { getAtlasChunks, getAtlasStatus } from '@workbench/explorer-api';
+import { endedBy, getAtlasChunks, getAtlasStatus } from '@workbench/explorer-api';
 import type { ChunkRef } from '@workbench/arrow/chunks';
 import type { DatasetView } from '@workbench/explorer-api/descriptor';
 import type { Rows } from '@workbench/arrow/rows';
@@ -105,8 +105,8 @@ export const atlasStatus = ({ dataset, space }: { dataset: string; space: string
 	atlasStatusAt({ dataset, space, at: reading.at(dataset) });
 
 /** The rows of the points whose stable row ids are `rowids` (the viewer answers at most 1000), as columns. */
-export function atlasRows(rowids: number[]): Promise<Rows> {
-	return getAtlasChunks(rowids);
+export function atlasRows(rowids: number[], signal?: AbortSignal): Promise<Rows> {
+	return getAtlasChunks(rowids, signal && endedBy(signal));
 }
 
 /** What a match on the map asks: words, as a search by keyword finds them, and filters. */
@@ -124,7 +124,7 @@ export interface MatchAsked {
 /** Every point of a space whose item the words find and the filters admit. */
 export const atlasMatches = stored(
 	'unchecked',
-	async ({ dataset, space, table, q, phrase, fuzziness, filters }: MatchAsked) => {
+	async ({ dataset, space, table, q, phrase, fuzziness, filters }: MatchAsked, { signal }) => {
 		const asked = new URLSearchParams({ dataset, space });
 		if (table !== null) asked.set('table', table);
 		if (q) {
@@ -134,7 +134,7 @@ export const atlasMatches = stored(
 		}
 		askFilters(asked, filters);
 		const url = serviceUrl('viewer', `/api/atlas/matches?${asked}`);
-		const read = await readBytes(url, 'the viewer', { timeoutMs: FILTERED_TIMEOUT_MS });
+		const read = await readBytes(url, 'the viewer', { timeoutMs: FILTERED_TIMEOUT_MS, signal });
 		return RowIds.of(answerEntry('atlas-matches', url, orFail(read)));
 	},
 );

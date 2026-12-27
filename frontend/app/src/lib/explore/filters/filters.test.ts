@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ColumnView } from '#lib/api/datasets.api.ts';
+import type { FilterOperator } from '@workbench/explorer-api/row-filters';
 import {
 	cellFilter,
 	chipLabel,
@@ -9,6 +10,7 @@ import {
 	readFilters,
 	refusedWords,
 	valueInput,
+	withoutRefused,
 } from './filters.ts';
 
 const text: Pick<ColumnView, 'name' | 'kind' | 'operators'> = {
@@ -146,62 +148,67 @@ describe('filters as chips', () => {
 	});
 });
 
-it.each([
-	[
-		'integer',
+describe('what no value can meet', () => {
+	const COLUMNS = {
+		int64: 'integer',
+		'decimal128(38, 30)': 'decimal',
+		double: 'float',
+		float: 'float',
+		halffloat: 'float',
+		date32: 'date',
+		'timestamp[ns, tz=UTC]': 'timestamp',
+		'time64[ns]': 'time',
+		string: 'text',
+	} as const;
+
+	it.each([
+		['int64', 'gte 100', 'lte 25', true],
+		['int64', 'gte 9', 'lte 25', false],
+		['int64', 'gt 25', 'lte 25', true],
+		['int64', 'gte 9007199254740993', 'lte 9007199254740992', true],
+		['int64', 'gt 9007199254740992', 'lte 9007199254740993', false],
+		['decimal128(38, 30)', 'gte 0.100000000000000000000000000002', 'lte 0.1', true],
+		['decimal128(38, 30)', 'gt 0.1', 'lt 0.100000000000000000000000000002', false],
+		['decimal128(38, 30)', 'gt -1e-2', 'lte -0.02', true],
+		['double', 'gte 25', 'lte 25', false],
+		['double', 'gte 0.10000000001', 'lte 0.1', true],
+		['float', 'gte 0.10000000001', 'lte 0.1', false],
+		['halffloat', 'gte 0.10000000001', 'lte 0.1', false],
+		['date32', 'gte 2026-05-02', 'lt 2026-05-01', true],
+		['timestamp[ns, tz=UTC]', 'gte 2024-01-31T14:00:00+02:00', 'lte 2024-01-31T13:00:00Z', false],
+		['timestamp[ns, tz=UTC]', 'gte 2024-01-31T12:30-01:00', 'lte 2024-01-31 13:00', true],
 		[
-			{ op: 'gte', value: '100' },
-			{ op: 'lte', value: '25' },
+			'timestamp[ns, tz=UTC]',
+			'gte 2024-01-31T12:00:00.000000002Z',
+			'lte 2024-01-31T12:00:00.000000001Z',
+			true,
 		],
-		true,
-	],
-	[
-		'integer',
-		[
-			{ op: 'gte', value: '9' },
-			{ op: 'lte', value: '25' },
-		],
-		false,
-	],
-	[
-		'integer',
-		[
-			{ op: 'gt', value: '25' },
-			{ op: 'lte', value: '25' },
-		],
-		true,
-	],
-	[
-		'float',
-		[
-			{ op: 'gte', value: '25' },
-			{ op: 'lte', value: '25' },
-		],
-		false,
-	],
-	[
-		'date',
-		[
-			{ op: 'gte', value: '2026-05-02' },
-			{ op: 'lt', value: '2026-05-01' },
-		],
-		true,
-	],
-	[
-		'text',
-		[
-			{ op: 'eq', value: 'b' },
-			{ op: 'eq', value: 'a' },
-		],
-		false,
-	],
-] as const)('tells what no %s can meet: %j', (kind, filters, nothing) => {
-	expect(
-		nothingMeets(
-			filters.map((f) => ({ column: 'x', ...f })),
-			kind,
-		),
-	).toBe(nothing);
+		['timestamp[ns, tz=UTC]', 'gte 2024-02', 'lte 2024-01-31', false],
+		['time64[ns]', 'gt 14:25', 'lte 14:25:00', true],
+		['string', 'eq b', 'eq a', false],
+	] as const)('is told of %s, %s and %s: %s', (arrow_type, low, high, nothing) => {
+		const filters = [low, high].map((one) => {
+			const [op, ...value] = one.split(' ');
+			return { column: 'x', op: op as FilterOperator, value: value.join(' ') };
+		});
+		expect(nothingMeets(filters, { kind: COLUMNS[arrow_type], arrow_type })).toBe(nothing);
+	});
+});
+
+it('lets go of the one filter refused, and not of another like it', () => {
+	const held = ['salt', 'x', 'salt and'].map((value) => ({
+		column: 'n',
+		op: 'eq' as const,
+		value,
+	}));
+	const isNull = { column: 'n', op: 'is_null' as const };
+	expect(withoutRefused([...held, isNull], { column: 'n', op: 'eq', value: 'x' })).toEqual([
+		held[0],
+		held[2],
+		isNull,
+	]);
+	expect(withoutRefused([...held, isNull], { ...isNull, value: null })).toEqual(held);
+	expect(withoutRefused(held, { column: 'n', op: 'eq', value: 'y' })).toBeNull();
 });
 
 it.each([

@@ -39,6 +39,12 @@ export function resetTransport(): void {
  *  function, so a caller can tell the default apart from a fetcher a test injects. */
 export const apiFetch: Fetcher = (input, init) => (transport?.fetch ?? fetch)(input, init);
 
+/** {@link apiFetch}, each request ended once `signal` is aborted. */
+export const endedBy =
+	(signal: AbortSignal): Fetcher =>
+	(input, init) =>
+		apiFetch(input, { ...init, signal });
+
 /** A service path's URL: on its service's base under a transport, else the path itself. */
 export function apiUrl(path: string): string {
 	return transport ? transport.url(path) : path;

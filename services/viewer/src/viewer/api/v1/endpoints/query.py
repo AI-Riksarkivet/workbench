@@ -11,7 +11,7 @@ one page as an Arrow IPC stream, the answer it is a page of in its metadata's ``
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from http import HTTPStatus
 from typing import Annotated, Final
@@ -28,11 +28,23 @@ from viewer.schemas.graph import MOST_SHOWN, drawn_nodes, not_built
 from viewer.services.dataset_graph import kept_graph
 from viewer.services.drawn_answer import drawn_answer
 from viewer.services.matches import rows_of_keys
-from viewer.services.queries import AnswerRequest, Cancelled, Query, QueryRequest, opened_query, page_of, run_query, told_of
+from viewer.services.queries import (
+    CUT_BY_BYTES,
+    AnswerRequest,
+    Cancelled,
+    Query,
+    QueryRequest,
+    item_keys,
+    opened_query,
+    page_of,
+    require_continued,
+    run_query,
+    told_of,
+)
 from viewer.services.query_text import Language, QueryRefused
 from workbench.arrow_answers import arrow_answer, part, with_metadata
 from workbench.build_slots import BuildsBusy
-from workbench.exceptions import DomainError, NotFoundError, ServiceUnavailableError, UnprocessableError
+from workbench.exceptions import DomainError, NotFoundError, ServiceUnavailableError
 from workbench.governed.audit import AuditOutcome, audit
 from workbench.lancekit.answers import UNKEPT, CallerGone, table_bytes
 from workbench.lancekit.read_at import AtParam
@@ -83,16 +95,20 @@ class _Asker:
         self.request, self.caller, self.subject = request, caller, subject
         self.state, self.slots, self.dataset_id, self.at = state, slots, dataset_id, at
 
+    async def run(self, query: Query) -> pa.Table:
+        """The whole answer of ``query``, kept or run now."""
+        return await self.state.answers.get_or_build_async(
+            query.key, lambda stop: run_query(query, stop), table_bytes, gone=self.request.is_disconnected, start=lambda: self.slots.acquire().release
+        )
+
     async def answered(
         self,
         body: AnswerRequest,
         what: str,
-        made: Callable[[DatasetHandle, Query, pa.Table], Response],
-        only: Callable[[DatasetHandle], list[str]] = lambda _handle: [],
+        made: Callable[[DatasetHandle, Query, pa.Table], Awaitable[Response]],
     ) -> Response:
         """``made`` of the whole answer to ``body``'s statement, kept or run now, in a record of the audit trail that says how
-        it ended; ``what`` says what of the answer is asked for, and ``only`` the columns of it that are read, where they
-        are not all."""
+        it ended; ``what`` says what of the answer is asked for."""
         opened: tuple[DatasetHandle, Query] | None = None
 
         def tell(outcome: AuditOutcome, ended: str, end: QueryEnd) -> None:
@@ -111,20 +127,13 @@ class _Asker:
         @once_more  # Here, so that a query whose tables changed since they were last read is one query on the trail.
         def open_it() -> tuple[DatasetHandle, Query]:
             handle = dataset_handle(self.state, self.dataset_id, self.caller, at=self.at)
-            return handle, opened_query(handle, body, only(handle))
+            return handle, opened_query(handle, body)
 
         asked(f"{_LANGUAGES[body.language]}: {body.text}", *(f"${name} = {given.value}" for name, given in body.parameters.items()), what)
         try:
             opened = await run_in_threadpool(open_it)
             handle, query = opened
-            answer: pa.Table = await self.state.answers.get_or_build_async(
-                query.key,
-                lambda stop: run_query(query, stop),
-                table_bytes,
-                gone=self.request.is_disconnected,
-                start=lambda: self.slots.acquire().release,
-            )
-            response = await run_in_threadpool(made, handle, query, answer)
+            response = await made(handle, query, await self.run(query))
         except CallerGone:
             tell(AuditOutcome.FAILURE, "cancelled", QueryEnd.CANCELLED)
             raise
@@ -149,7 +158,11 @@ async def query_dataset(asker: Annotated[_Asker, Depends()], body: QueryRequest)
     known, the place in the text (``at``); 409 where a later page's rows are not the earlier one's; 503 with Retry-After
     while the pod's build slots are taken. Answers ``QueryPage``."""
     what = f"rows {body.offset + 1} to {body.offset + body.limit}"
-    return await asker.answered(body, what, lambda _handle, _query, answer: arrow_answer(page_of(answer, body), headers=UNKEPT))
+
+    async def paged(_handle: DatasetHandle, _query: Query, answer: pa.Table) -> Response:
+        return await run_in_threadpool(lambda: arrow_answer(page_of(answer, body), headers=UNKEPT))
+
+    return await asker.answered(body, what, paged)
 
 
 @router.post("/{dataset_id}/query/graph", dependencies=[READS_DATASET])
@@ -183,15 +196,19 @@ async def draw_answer(asker: Annotated[_Asker, Depends()], body: AnswerRequest) 
             headers=dict(UNKEPT),
         )
 
-    return await asker.answered(body, "the nodes it names, drawn", drawing)
+    async def drawn(handle: DatasetHandle, query: Query, answer: pa.Table) -> Response:
+        return await run_in_threadpool(drawing, handle, query, answer)
+
+    return await asker.answered(body, "the nodes it names, drawn", drawn)
 
 
 @router.post("/{dataset_id}/query/items", dependencies=[READS_DATASET])
 async def answered_items(asker: Annotated[_Asker, Depends()], scans: ScanSlotsDep, body: AnswerRequest) -> Response:
     """The dataset's items an answer names, by the row id a map's points and a selection name them by (``rowid``), in the
-    order its rows do: of an answer that holds every key column of an item under its own name, once. Of a statement of SQL
-    those columns alone are read (`viewer.services.query_text.columns_of`), so an answer of wide rows names as many items
-    as one of narrow ones: the ``answer`` a page of its rows was of is not asked for. The metadata says how many
+    order its rows do: of an answer that holds every key column of an item under its own name, once. They are the items of
+    the ``answer`` a page of its rows was of, with no second run. One of SQL that its bytes cut short is asked once more for
+    those columns alone (`viewer.services.query_text.columns_of`), so that an answer of wide rows names as many items as one
+    of narrow ones, and is refused 409 where the rows it held are not the first of that. The metadata says how many
     different items it names (``named``), how many of them the items' table holds none of (``missing``), and the bound
     that left rows out of the answer, whose items are then not named (``cut``).
 
@@ -204,16 +221,22 @@ async def answered_items(asker: Annotated[_Asker, Depends()], scans: ScanSlotsDe
         items = handle.dataset(declared.search.row_table)
         return items, [name for name in declared.identity.item_fields if name in items.schema.names]
 
-    def listed(handle: DatasetHandle, query: Query, answer: pa.Table) -> Response:
-        page = told_of(answer, body.model_copy(update={"answer": None}) if query.only else body)
-        items, fields = keys(handle)
-        if lacking := [name for name in fields if name not in answer.column_names]:
-            raise UnprocessableError(f"an answer names items by {' and '.join(fields)}, and this one has no {' and no '.join(lacking)}")
-        rowids, named, missing = rows_of_keys(items, answer.select(fields), scans)
+    async def listed(handle: DatasetHandle, query: Query, answer: pa.Table) -> Response:
+        page = told_of(answer, body)
+        items, fields = await run_in_threadpool(keys, handle)
+        naming = item_keys(answer, fields)
+        if page.cut == CUT_BY_BYTES and query.language is Language.SQL:
+            whole = await asker.run(await run_in_threadpool(opened_query, handle, body, fields))
+            await run_in_threadpool(require_continued, whole, naming, page)
+            page, naming = told_of(whole, body.model_copy(update={"answer": None})), whole
+        # Of this request alone, and built through the answers for the stop they set once its caller has left.
+        rowids, named, missing = await asker.state.answers.get_or_build_async(
+            None, lambda stop: rows_of_keys(items, naming, scans, stop), lambda _found: 0, gone=asker.request.is_disconnected
+        )
         found = pa.table({"rowid": pa.array(rowids, pa.uint64())})
         return arrow_answer(with_metadata(found, named=named, missing=missing, cut=page.cut and page.cut.model_dump()), headers=UNKEPT)
 
-    return await asker.answered(body, "the items it names", listed, lambda handle: keys(handle)[1])
+    return await asker.answered(body, "the items it names", listed)
 
 
 __all__ = ["router"]

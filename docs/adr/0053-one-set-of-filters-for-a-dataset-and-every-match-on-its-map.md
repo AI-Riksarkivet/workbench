@@ -31,9 +31,10 @@ at most 100 of what matches, so it told nothing of where the matches lie; and wh
   the best, and both say so: "2,993 of 145,175 hold any of these words" and "The best 100 of 2,993".
 - A search that ranks by closeness has no "every match". The map lights the results listed, and the footer says so.
 - The columns offered are those whose filter stays within the bounds, the ones the description names first.
-- An answer of Query that holds every column of the items' key names items, which are lit and listed as a selection. The
-  statement is asked again for those columns alone (`SELECT <keys> FROM (<statement>)`, checked as any statement is), so
-  the bytes of its other columns do not cut it. A view keeps the query; the address does not hold it.
+- An answer of Query that holds every column of the items' key names items, which are lit and listed as a selection: the
+  items of the rows the page lists, with no second run. Only an answer of SQL that its bytes cut short is asked again, for
+  those columns alone (`SELECT <keys> FROM (<statement>)`), and the rows the page held must then be the first of it, or
+  the query is refused as one that gives other rows each time. A view keeps the query; the address does not hold it.
 - A selection of the graph's or a query's is a set as the matches are, so the filters narrow it too, and stay in the
   address, the view and the chips.
 - A view its owner applies runs its query. One opened from a link does not: the statement is somebody else's, so the page

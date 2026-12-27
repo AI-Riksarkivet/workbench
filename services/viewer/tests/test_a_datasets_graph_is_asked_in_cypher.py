@@ -23,7 +23,8 @@ from lance import blob_array, blob_field
 from tests.arrow_answer import meta, read_table
 from tests.harbour import DATASET, GRAPH, TABLES
 from tests.media_catalog import lose_rows
-from viewer.services import query_text
+from viewer.services import queries, query_text
+from workbench.child_process import spawn
 
 
 QUERY = f"/api/datasets/{DATASET}/query"
@@ -492,6 +493,17 @@ def test_an_answer_is_cut_by_what_the_engine_makes_of_a_row_and_says_so(harbour:
 
     assert page["total"] < many - 1 + TABLES["voyages"].num_rows
     assert page["cut"] == {"bound": "size of a query's answer", "value": "16 MiB"}
+
+
+def test_the_items_an_answer_names_are_its_own_with_no_second_run(harbour: Callable[..., TestClient], monkeypatch: pytest.MonkeyPatch) -> None:
+    client, started = harbour(), []
+    text = "MATCH (l:Letter) RETURN l.volume AS volume, l.letter AS letter ORDER BY letter DESC LIMIT 2"
+    monkeypatch.setattr(queries, "spawn", lambda *asked, **more: started.append(asked) or spawn(*asked, **more))
+
+    page = meta(read_table(_ask(client, text)), "page")
+    named = client.post(f"{QUERY}/items", json={"language": "cypher", "text": text, "answer": page["answer"]})
+
+    assert (read_table(named).column("rowid").to_pylist(), len(started)) == ([2, 1], 1)
 
 
 #: The harbour's people, each with a portrait: media, which no query reads.

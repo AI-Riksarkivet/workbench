@@ -6,12 +6,14 @@ Driven through the real viewer app over HTTP on real pylance."""
 from __future__ import annotations
 
 import json
+import logging
 import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Final
 
+import anyio
 import lance
 import numpy as np
 import pyarrow as pa
@@ -28,7 +30,7 @@ from viewer.services.matches import every_match
 from workbench.build_slots import BuildsBusy, BuildSlots
 from workbench.lancekit import scans
 from workbench.lancekit.answers import Answers, CallerGone
-from workbench.lancekit.introspect import dataset_info
+from workbench.lancekit.introspect import TableAt, dataset_info
 from workbench.lancekit.read_summary import READ_SUMMARY_HEADER
 from workbench.lancekit.row_filters import RowFilter
 
@@ -204,6 +206,7 @@ def test_a_match_is_kept_by_the_tables_versions_and_says_what_it_read(viewer: Te
         pytest.param(
             {"filter": _filter("topic", "contains", "rop")}, 422, "a topic is filtered by its name alone: 'eq', not 'contains'", id="a-topic-by-a-part"
         ),
+        pytest.param({"filter": _filter("no", "is_null", "1")}, 422, "the filter 'is_null' on column 'no' takes no value", id="a-value-it-does-not-take"),
         pytest.param({"filter": _filter("text", "contains", "salt")}, 400, "filtering reads 'text' whole", id="past-what-a-filter-may-read"),
     ],
 )
@@ -216,7 +219,7 @@ def test_a_match_that_cannot_be_whole_is_refused_with_why(
     told = answer.json()
     assert (answer.status_code, told["detail"][: len(why)]) == (status, why)
     # A page lets go of the one filter that cannot be asked.
-    assert told.get("filter") == (None if status == 400 or not asked else {name: json.loads(asked["filter"])[name] for name in ("column", "op")})
+    assert told.get("filter") == (None if status == 400 or not asked else {"value": None} | json.loads(asked["filter"]))
 
 
 def test_a_plain_tables_matches_are_all_its_search_and_filters_find(tmp_path: Path) -> None:
@@ -255,11 +258,19 @@ def test_a_filter_is_offered_the_columns_it_can_ask_the_described_ones_first(vie
     assert within == ["year", "no", "x", "y"]
 
 
-def test_the_columns_a_filter_may_name_are_told_again_only_for_other_versions(viewer: TestClient) -> None:
-    first = viewer.get("/api/columns", params=DATASET)
-    again = viewer.get("/api/columns", params=DATASET, headers={"If-None-Match": first.headers["etag"]})
+def test_the_columns_a_filter_may_name_are_told_again_only_for_other_versions(tmp_path: Path) -> None:
+    letters = write_table(tmp_path, ["wh", "letters", "letters"], _letters(10), descriptor=_DESCRIBED | {"atlas": _SPACES[:1]})
+    with TestClient(create_viewer_app(ViewerSettings.model_validate(lakehouse_dir(tmp_path)))) as client:
+        first = client.get("/api/columns", params=DATASET)
+        held = {"If-None-Match": first.headers["etag"]}
+        again = client.get("/api/columns", params=DATASET, headers=held)
+        letters.drop_columns(["topic_l0"])
+        written = client.get("/api/columns", params=DATASET | {"at": f"letters@{TableAt.of(letters).written}"}, headers=held)
 
     assert (again.status_code, again.content) == (304, b"")
+    assert written.status_code == 200, written.text[:300]
+    names = [[column["name"] for column in answer.json()] for answer in (first, written)]
+    assert ("topic_l0" in names[0], names[1]) == (True, [name for name in names[0] if name != "topic_l0"])
 
 
 def test_the_values_a_filter_is_chosen_from_come_with_how_many_rows_hold_each(viewer: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -276,8 +287,26 @@ def test_the_values_a_filter_is_chosen_from_come_with_how_many_rows_hold_each(vi
     assert sentences.json()["detail"].startswith("the values of 'text' are not listed: they are")
 
 
-def _items(client: TestClient, text: str) -> Any:
-    return client.post(f"/api/datasets/{DATASET['dataset']}/query/items", json={"language": "sql", "text": text})
+def _items(client: TestClient, text: str, answer: str | None = None) -> Any:
+    return client.post(f"/api/datasets/{DATASET['dataset']}/query/items", json={"language": "sql", "text": text, "answer": answer})
+
+
+def _listed(client: TestClient, text: str) -> tuple[pa.Table, dict[str, Any]]:
+    """The first page of ``text``'s answer, and what it says of it."""
+    shown = read_table(client.post(f"/api/datasets/{DATASET['dataset']}/query", json={"language": "sql", "text": text}))
+    return shown, meta(shown, "page")
+
+
+def test_the_items_named_are_those_of_the_very_rows_listed(viewer: TestClient) -> None:
+    """Eight rows that every run draws anew."""
+    points = _points(viewer, "letters")
+    text = "SELECT box, no FROM letters ORDER BY random() LIMIT 8"
+    rows, page = _listed(viewer, text)
+    named = read_table(_items(viewer, text, page["answer"]))
+    kept_no_more = _items(viewer, text, "0" * 32 + page["answer"][32:])
+
+    assert [points[rowid] for rowid in named.column("rowid").to_pylist()] == [int(row["box"]) * 1000 + row["no"] for row in rows.to_pylist()]
+    assert (kept_no_more.status_code, kept_no_more.json()["type"]) == (409, "about:blank#query-answer-changed")
 
 
 def test_the_items_an_answer_names_are_the_points_of_their_rows_in_its_order(viewer: TestClient) -> None:
@@ -295,19 +324,37 @@ def test_the_items_an_answer_names_are_the_points_of_their_rows_in_its_order(vie
     assert (no_items.status_code, no_items.json()["detail"]) == (422, "an answer names items by box and no, and this one has no no")
 
 
+#: 2,100 rows of 14 KB.
+_WIDE: Final = "SELECT *, repeat('wide)', 2800) AS note FROM letters WHERE no >= 970"
+
+
 @pytest.mark.parametrize("ends", ["", " LIMIT 5000", " LIMIT 5000; -- the longest"])
 def test_an_answer_of_wide_rows_names_every_item_of_its_rows(viewer: TestClient, ends: str) -> None:
     """2,100 rows of 14 KB are more than an answer holds, and their keys are not. A bracket in a text closes nothing."""
     points = _points(viewer, "letters")
-    wide = f"SELECT *, repeat('wide)', 2800) AS note FROM letters WHERE no >= 970 ORDER BY no DESC, box{ends}"
-    shown = viewer.post(f"/api/datasets/{DATASET['dataset']}/query", json={"language": "sql", "text": wide})
-    page = meta(read_table(shown), "page")
-    named = read_table(viewer.post(f"/api/datasets/{DATASET['dataset']}/query/items", json={"language": "sql", "text": wide, "answer": page["answer"]}))
+    wide = f"{_WIDE} ORDER BY no DESC, box{ends}"
+    _, page = _listed(viewer, wide)
+    named = read_table(_items(viewer, wide, page["answer"]))
 
     assert (page["cut"]["value"], page["total"] < 2_100) == ("16 MiB", True)
     listed = [points[rowid] for rowid in named.column("rowid").to_pylist()]
     assert ([at % 1000 for at in listed], len(set(listed))) == ([no for no in range(999, 969, -1) for _ in range(70)], 2_100)
     assert (meta(named, "named"), meta(named, "cut")) == (2_100, None)
+
+
+def test_a_longer_answer_names_items_only_where_the_rows_listed_are_among_them(viewer: TestClient) -> None:
+    """Asked again for its keys, a statement that states no order answers the rows it did in another one, and one that draws
+    them anew answers others."""
+    _, unordered = _listed(viewer, _WIDE)
+    drawn_anew = f"{_WIDE} ORDER BY random()"
+    _, page = _listed(viewer, drawn_anew)
+    refused = _items(viewer, drawn_anew, page["answer"])
+
+    assert (unordered["ordered"], unordered["cut"], page["cut"]) == (False, page["cut"], page["cut"])
+    assert meta(read_table(_items(viewer, _WIDE, unordered["answer"])), "named") == 2_100
+    assert refused.status_code == 409
+    assert refused.json()["type"] == "about:blank#query-answer-changed"
+    assert refused.json()["detail"].startswith("The query gives other rows each time it is run")
 
 
 @pytest.mark.parametrize(
@@ -319,8 +366,14 @@ def test_an_answer_of_wide_rows_names_every_item_of_its_rows(viewer: TestClient,
             "an answer names items by box and no, and this one has two columns named box and no: leave one out, or rename it with AS",
             id="a-key-column-of-two-tables",
         ),
-        pytest.param("SELECT box, no FROM letters) UNION (SELECT box, no FROM letters", "", id="a-bracket-it-did-not-open"),
-        pytest.param("SELECT box, no FROM letters; SELECT box, no FROM letters", "", id="two-statements"),
+        pytest.param(
+            "SELECT box, no FROM letters) UNION (SELECT box, no FROM letters", "Expected: end of statement, found: ).", id="a-bracket-it-did-not-open"
+        ),
+        pytest.param(
+            "SELECT box, no FROM letters; SELECT box, no FROM letters",
+            "This feature is not implemented: The context currently only supports a single SQL statement.",
+            id="two-statements",
+        ),
         pytest.param("DELETE FROM letters", "DELETE is not run here", id="a-write"),
     ],
 )
@@ -339,3 +392,40 @@ def test_a_match_nobody_waits_for_is_stopped_and_frees_its_slot(tmp_path: Path) 
         every_match(table, dataset_info(table, "letters"), RowFilter.parse([_filter("no", "gte", "0")]), None, slots, stop)
     with slots.acquire():
         pass
+
+
+def test_the_items_of_an_answer_are_looked_for_no_longer_than_their_caller_waits(
+    viewer: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    looking = threading.Event()
+
+    def without_end(*asked: Any) -> Iterator[pa.RecordBatch]:
+        """A read of a table so long that only its check ends it."""
+        check = asked[-1]
+        while True:
+            looking.set()
+            check()
+            yield pa.record_batch({"box": pa.array([], pa.string()), "no": pa.array([], pa.int32()), "_rowid": pa.array([], pa.uint64())})
+
+    monkeypatch.setattr(viewer_matches, "_matching", without_end)
+    body = json.dumps({"language": "sql", "text": "SELECT box, no FROM letters WHERE no = 9"}).encode()
+    path = f"/api/datasets/{DATASET['dataset']}/query/items"
+    scope = {"type": "http", "method": "POST", "path": path, "query_string": b"", "headers": [(b"content-type", b"application/json")]}
+    told = iter([{"type": "http.request", "body": body}])
+
+    async def receive() -> dict[str, Any]:
+        """Its body, and then that the caller left, once its items are looked for."""
+        if (said := next(told, None)) is not None:
+            return said
+        if not looking.is_set():
+            await anyio.sleep_forever()
+        return {"type": "http.disconnect"}
+
+    async def send(_message: Any) -> None: ...
+
+    assert viewer.portal is not None
+    with caplog.at_level(logging.INFO, "workbench.audit"):
+        viewer.portal.call(viewer.app, scope, receive, send)
+
+    ended = [vars(record)["audit.ended"] for record in caplog.records if vars(record).get("audit.action") == "dataset.query"]
+    assert ended == ["cancelled"]

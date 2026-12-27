@@ -29,10 +29,10 @@ export function showItems(
 ): Promise<void> {
 	// The answer kept is of the versions read now: asked for again, on Refresh, the query is run again.
 	let kept = answer;
-	return explore.showSelection({ of: 'query', what: asked.text.trim(), asked }, async () => {
+	return explore.showSelection({ of: 'query', what: asked.text.trim(), asked }, async (signal) => {
 		const read = await answeredItems(
 			{ dataset, versions: reading.versions(dataset), asked, answer: kept },
-			new AbortController().signal,
+			signal,
 		);
 		if (!read.ok) throw new ApiError(read.status, read.detail);
 		kept = null;

@@ -15,7 +15,7 @@
  */
 import * as v from 'valibot';
 import type { Distribution } from '@workbench/atlas';
-import type { FilterColumn } from '@workbench/explorer-api';
+import type { FilterColumn, RefusedFilter } from '@workbench/explorer-api';
 import { formatDateTime, formatDay } from '#lib/dates.ts';
 import { RowFilter, type FilterOperator } from '@workbench/explorer-api/row-filters';
 
@@ -105,35 +105,82 @@ export function chipLabel(chip: readonly RowFilter[], name: string): string {
 	return `${name} ${valueLabel(range.low)} to ${valueLabel(range.high)}`;
 }
 
-const NUMBERS: ReadonlySet<FilterColumn['kind']> = new Set([
-	'integer',
-	'float',
-	'decimal',
-	'duration',
-]);
+/** A number as it is written, exactly: its digits, and how many of them stand after the point. */
+function digitsOf(text: string): { digits: bigint; after: number } | null {
+	const [, sign, whole = '', part = '', power = '0'] =
+		/^([+-]?)(\d*)\.?(\d*)(?:[eE]([+-]?\d{1,3}))?$/.exec(text.trim()) ?? [];
+	if (whole + part === '') return null;
+	const digits = BigInt(whole + part);
+	return { digits: sign === '-' ? -digits : digits, after: part.length - Number(power) };
+}
 
-/** Whether no value of a column of `kind` can meet all of `filters`, which are of it: one is asked to be more than another
- *  lets it be. Told of numbers and moments, whose order the browser knows. */
-export function nothingMeets(filters: readonly RowFilter[], kind: FilterColumn['kind']): boolean {
-	if (!NUMBERS.has(kind) && !isMoment(kind)) return false;
-	const less = (a: string, b: string): boolean =>
-		NUMBERS.has(kind) ? Number(a) < Number(b) : valueShown(kind, a) < valueShown(kind, b);
+/** The nanoseconds of a moment, a day or a time of day; one that names no offset is UTC, as the service reads it. */
+function nanosecondsOf(text: string): bigint | null {
+	const [, day = '1970-01-01', time = '00:00', second = '00', part = '', sign, hours, minutes] =
+		/^(?:(\d{4}-\d\d-\d\d)(?:[T ](?=\d)|$))?(?:(\d\d:\d\d)(?::(\d\d)(?:\.(\d{1,9}))?)?(?:Z|([+-])(\d\d):?(\d\d))?)?$/.exec(
+			text.trim(),
+		) ?? [];
+	const at = text.trim() === '' ? NaN : Date.parse(`${day}T${time}:${second}Z`);
+	if (Number.isNaN(at)) return null;
+	const ahead = Number(hours ?? 0) * 60 + Number(minutes ?? 0);
+	const moment = at - (sign === '-' ? -ahead : ahead) * 60_000;
+	return BigInt(moment) * 1_000_000n + BigInt(part.padEnd(9, '0'));
+}
+
+const order = (a: bigint | number, b: bigint | number): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/** How `a` and `b` stand to each other as values of a column, below 0 where `a` comes first, compared as the service does;
+ *  null where that is not known here. */
+function compared(
+	a: string,
+	b: string,
+	{ kind, arrow_type }: Pick<FilterColumn, 'kind' | 'arrow_type'>,
+): number | null {
+	if (isMoment(kind)) {
+		const [one, other] = [nanosecondsOf(a), nanosecondsOf(b)];
+		return one === null || other === null ? null : order(one, other);
+	}
+	if (!['integer', 'float', 'decimal', 'duration'].includes(kind)) return null;
+	const [one, other] = [digitsOf(a), digitsOf(b)];
+	if (one === null || other === null) return null;
+	if (kind === 'float') {
+		// Two numbers that a column stores as one are one to it.
+		const stored = { double: Number, float: Math.fround }[arrow_type];
+		return stored === undefined ? null : order(stored(Number(a)), stored(Number(b)));
+	}
+	const after = Math.max(one.after, other.after);
+	const scaled = (n: typeof one): bigint => n.digits * 10n ** BigInt(after - n.after);
+	return order(scaled(one), scaled(other));
+}
+
+/** Whether no value of a column can meet all of `filters`, which are of it: one is asked to be more than another lets it
+ *  be. False too where that cannot be told. */
+export function nothingMeets(
+	filters: readonly RowFilter[],
+	column: Pick<FilterColumn, 'kind' | 'arrow_type'>,
+): boolean {
 	const of = (...ops: FilterOperator[]): RowFilter[] =>
 		filters.filter(({ op }) => ops.includes(op));
 	return of('gt', 'gte', 'eq').some(({ op, value: least = '' }) =>
-		of('lt', 'lte', 'eq').some(
-			({ op: under, value: most = '' }) =>
-				less(most, least) || ((op === 'gt' || under === 'lt') && !less(least, most)),
-		),
+		of('lt', 'lte', 'eq').some(({ op: under, value: most = '' }) => {
+			const stands = compared(least, most, column);
+			if (stands === null) return false;
+			return stands > 0 || (stands === 0 && (op === 'gt' || under === 'lt'));
+		}),
 	);
 }
 
 /** `filters` without the one a service refused, or null where they hold none such. */
 export function withoutRefused(
 	filters: readonly RowFilter[],
-	refused: { column: string; op: string },
+	refused: RefusedFilter,
 ): RowFilter[] | null {
-	const left = filters.filter((f) => f.column !== refused.column || f.op !== refused.op);
+	const left = filters.filter(
+		(f) =>
+			f.column !== refused.column ||
+			f.op !== refused.op ||
+			(f.value ?? null) !== (refused.value ?? null),
+	);
 	return left.length === filters.length ? null : left;
 }
 

@@ -23,7 +23,7 @@ from PIL import Image
 
 from search.api.dependencies import get_embedder
 from search.core.rate_limit import limiter
-from search.services import service
+from search.services import frames, service
 from tests.loopback import refusing
 from tests.media_catalog import write_table
 from tests.media_services import running
@@ -259,15 +259,33 @@ def test_a_text_too_long_to_search_for_is_refused_by_name(door: str, corpus: Pat
 
 
 @pytest.mark.parametrize("harm", [_lose, _damage, _serve_a_web_page_for_the_deletions])
-def test_a_table_whose_files_are_gone_or_damaged_is_an_outage(
+def test_a_table_whose_files_are_gone_or_damaged_is_a_failure_that_asking_again_does_not_mend(
     harm: Callable[[lance.LanceDataset], None], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for table in _corpus(tmp_path):
         harm(table)
     with _search(tmp_path, monkeypatch) as client:
-        answers = {way: client.get(path, params={**asked, "filter": _filter("pages", "0")}).status_code for way, (path, asked) in _WAYS.items()}
+        answers = {
+            (way, *narrowed): client.get(path, params={**asked, **narrowed}).status_code
+            for way, (path, asked) in _WAYS.items()
+            for narrowed in ({}, {"filter": _filter("pages", "0")})
+        }
 
-    assert {status >= 500 for status in answers.values()} == {True}, answers
+    assert answers == dict.fromkeys(answers, 500)
+
+
+def test_a_ranking_whose_store_does_not_answer_is_asked_for_again_later(corpus: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def away(*_asked: object, **_options: object) -> pa.Table:
+        raise OSError("LanceError(IO): Generic S3 error: Error performing GET http://store/look in 2.1s - HTTP error: error sending request")
+
+    monkeypatch.setattr(service, "keyword_search", away)
+    monkeypatch.setattr(service, "vector_search", away)
+    monkeypatch.setattr(frames, "keyword_search", away)
+    monkeypatch.setattr(frames, "vector_search", away)
+    with _search(corpus, monkeypatch) as client:
+        answers = {way: client.get(path, params=asked).status_code for way, (path, asked) in _WAYS.items()}
+
+    assert answers == dict.fromkeys(_WAYS, 503)
 
 
 def test_an_all_search_that_loses_one_ranking_is_an_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -277,7 +295,7 @@ def test_an_all_search_that_loses_one_ranking_is_an_error(tmp_path: Path, monkey
     with _search(tmp_path, monkeypatch) as client:
         answer = client.get("/api/search", params={"q": "ship", "mode": "all"})
 
-    assert _told(answer) == (503, "the frames could not be ranked")
+    assert _told(answer) == (500, "Internal Server Error")
 
 
 def test_a_vector_space_declared_at_another_length_is_the_datasets_fault(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

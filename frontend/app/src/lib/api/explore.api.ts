@@ -10,6 +10,7 @@
  */
 import * as v from 'valibot';
 import {
+	endedBy,
 	getDatasetView,
 	getDiarization,
 	getDocChunks,
@@ -49,7 +50,8 @@ export const heldView = (id: string, at: readonly string[] = reading.versions(id
 /** A search with no file attached. `dataset` keys the read: the client reads the active view's. */
 export const searchHits = stored(
 	'unchecked',
-	({ spec }: { dataset: string; spec: Omit<SearchSpec, 'image'> }) => search(spec),
+	({ spec }: { dataset: string; spec: Omit<SearchSpec, 'image'> }, { signal }) =>
+		search(spec, endedBy(signal)),
 );
 
 /** One page of the dataset's documents, the browse list shown before any search. */
@@ -62,16 +64,19 @@ export const documentsPage = stored(
  *  declares no document), and what a filter alone lists of any. */
 export const rowsPage = stored(
 	'unchecked',
-	({
-		page,
-		perPage,
-		filters,
-	}: {
-		dataset: string;
-		page: number;
-		perPage: number;
-		filters: readonly RowFilter[];
-	}) => listRows(page, perPage, filters),
+	(
+		{
+			page,
+			perPage,
+			filters,
+		}: {
+			dataset: string;
+			page: number;
+			perPage: number;
+			filters: readonly RowFilter[];
+		},
+		{ signal },
+	) => listRows(page, perPage, filters, endedBy(signal)),
 );
 
 /** The items nearest one, by its key, at the versions the page reads (`at`, which the address names). */

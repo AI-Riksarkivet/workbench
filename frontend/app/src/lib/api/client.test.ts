@@ -218,11 +218,17 @@ describe('a read', () => {
 
 	it.each([
 		{ name: 'is given up after 8 s', path: '/api/rows?page=1', met: 'given up' },
+		{
+			name: 'that its caller can end too is given up as soon',
+			path: '/api/rows?page=1',
+			init: { signal: new AbortController().signal },
+			met: 'given up',
+		},
 		{ name: 'that names a filter is answered past 8 s', path: '/api/rows?filter=%7B%7D', met: 200 },
-	])("of the explorer's client $name", async ({ path, met }) => {
+	])("of the explorer's client $name", async ({ path, init, met }) => {
 		answeringAfter(16_000);
 
-		const read = timedFetch(ORIGIN + path).then(
+		const read = timedFetch(ORIGIN + path, init).then(
 			(answer) => answer.status,
 			(err: Error) => err.message,
 		);

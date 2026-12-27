@@ -22,7 +22,7 @@ import { activeTable, activeView, type DatasetView, type SearchMode } from './de
 
 export type { Alignment, SearchMode } from './descriptor';
 export { activeView, alignmentsOf, registerView, relevanceOf, viewForHit } from './descriptor';
-export { apiUrl, setTransport, type Fetcher, type Transport } from './base';
+export { apiUrl, endedBy, setTransport, type Fetcher, type Transport } from './base';
 
 /** A search or browse result row, as a list builds it from the answer's columns. Field access goes through
  *  the active {@link DatasetView}. */
@@ -63,8 +63,12 @@ export interface SearchSpec {
 // Fetch wrappers
 // ─────────────────────────────────────────────────────────────────────
 
-/** A filter as a refusal names it. */
-export const RefusedFilter = v.object({ column: v.string(), op: v.string() });
+/** A filter as a refusal names it, whole: another of its column and operator may stand beside it. */
+export const RefusedFilter = v.object({
+	column: v.string(),
+	op: v.string(),
+	value: v.nullable(v.string()),
+});
 export type RefusedFilter = v.InferOutput<typeof RefusedFilter>;
 
 export class ApiError extends Error {

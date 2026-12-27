@@ -148,13 +148,14 @@ def match_body(held: pa.Table, *, total: int) -> bytes:
     return body
 
 
-def rows_of_keys(ds: lance.LanceDataset, named: pa.Table, slots: BuildSlots) -> tuple[np.ndarray, int, int]:
+def rows_of_keys(ds: lance.LanceDataset, named: pa.Table, slots: BuildSlots, stop: threading.Event | None) -> tuple[np.ndarray, int, int]:
     """The row ids of the rows of ``ds`` whose key a row of ``named``, a table of the key's columns, holds, in the order it
     names them, how many different keys it names, and how many of those no row holds.
 
     Raises:
         ValidationError: The key columns are more than a read may take.
         BuildsBusy: Every scan slot is taken.
+        CallerGone: ``stop`` was set.
         ServiceUnavailableError: The read ran past its deadline.
     """
     keys = named.column_names
@@ -178,7 +179,7 @@ def rows_of_keys(ds: lance.LanceDataset, named: pa.Table, slots: BuildSlots) -> 
         places = np.concatenate(order)
         return np.concatenate(rows)[np.argsort(places, kind="stable")], len(asked) - len(np.unique(places))
 
-    found, missing = in_scan_slot(slots, None, read, doing="finding the items an answer names", helps="try again")
+    found, missing = in_scan_slot(slots, stop, read, doing="finding the items an answer names", helps="try again")
     return found, len(asked), missing
 
 

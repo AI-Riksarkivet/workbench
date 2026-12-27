@@ -4,10 +4,11 @@
 	 * again whenever the layout's load answers anew for it (another `?table=`, a descriptor read again). The layout mounts
 	 * one per dataset it shows, so only a result that is rendered ever opens a dataset: a load SvelteKit ran for a
 	 * preload or for a navigation the reader overtook returns its data and opens nothing. Unmounted, its versions are no
-	 * longer named on the dataset's reads (`#lib/api/reading.ts`).
+	 * longer named on the dataset's reads (`#lib/api/reading.ts`), and the explorer's read under way ends.
 	 */
 	import { onDestroy, untrack, type Snippet } from 'svelte';
 	import { reading } from '#lib/api/reading.ts';
+	import { explore } from '#lib/explore/explore.svelte.ts';
 	import { openDataset, type OpenedDataset } from './open-dataset.ts';
 
 	let { opened, children }: { opened: OpenedDataset; children: Snippet } = $props();
@@ -28,7 +29,9 @@
 
 	// Away from the page, reads of the dataset (a project's canvas) no longer name the versions it read at; a scope the
 	// layout mounted again in this one's place (a description saved) took its own hold first and keeps it.
-	onDestroy(() => reading.leave(hold));
+	onDestroy(() => {
+		if (reading.leave(hold)) explore.leave();
+	});
 </script>
 
 {@render children()}

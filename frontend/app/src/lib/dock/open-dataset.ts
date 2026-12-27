@@ -53,7 +53,7 @@ export function openDataset(opened: OpenedDataset): number {
 		// afresh), and a held media link is one of the older versions' (`#lib/api/media-links.svelte.ts`).
 		void explore.refresh();
 		graphExplorer.readAgain(opened.id);
-	}
+	} else if (opened.view !== null) explore.resume();
 	return hold;
 }
 

@@ -27,6 +27,9 @@
  *    caller that awaits one takes its time with its answer (`timedRead`), so a read two callers share is not measured
  *    again as the wait for one already answered. A read made outside this layer is measured the same way by `timed`;
  *    a map's chunks, which arrive one by one, are measured by the atlas from its first fetch to its last arrival.
+ *  - A read declared with the `signal` its run is given ends its request once nobody has a use for it: a newer one
+ *    overtook it, or the last view stopped showing it and nobody awaits it (`timedRead`'s own `signal` says when a caller
+ *    stops). It is no failure, and the read is begun again as soon as a view shows it or a caller awaits it.
  *  - Calling a read never makes the CALLER depend on the read's own bookkeeping: an effect that calls
  *    `read()` must not re-run because that read started or settled (its `loading`), or a refresh from
  *    anywhere would re-run every effect that once asked for it.
@@ -110,6 +113,11 @@ function settledQuietly(promise: Promise<unknown>): Promise<void> {
 	return settled;
 }
 
+/** What a run is given: the signal that ends its request ({@link Query}). A run that takes it can be ended. */
+interface Way {
+	readonly signal: AbortSignal;
+}
+
 /** One read, held. It is a Promise of its latest read; what is reactive is `.current`, `.error` and
  *  `.loading`. The promise itself is a plain field, so an effect that awaits a read does not come to
  *  depend on it and re-run when the read is refreshed elsewhere.
@@ -117,6 +125,14 @@ function settledQuietly(promise: Promise<unknown>): Promise<void> {
  *  While a view reads `.current` or awaits the read, the read holds the store's entry its value was made from (none
  *  for a control answer), and lets it go when no view does. */
 export class Query<T> implements Promise<T> {
+	/** The run under way: what ends it, and whether it can be ended (it took the signal). */
+	#under: { stop: AbortController; stoppable: boolean } | null = null;
+	/** Ended with nobody waiting: the next to show or await the read begins it again. */
+	#abandoned = false;
+	/** Awaited outside a view, by a caller that never says it stopped waiting. */
+	#awaited = false;
+	/** The callers that wait and will say when they stop ({@link until}). */
+	#waiting = 0;
 	#current = $state.raw<T | undefined>(undefined);
 	/** The entry `current` was made from, and the hold on it while a view watches. */
 	#entry: Entry | null = null;
@@ -124,15 +140,17 @@ export class Query<T> implements Promise<T> {
 	watched = false;
 	/** Told when the last view stops watching. */
 	onUnwatched: (() => void) | null = null;
-	/** Told when the latest read fails. */
-	onFailed: (() => void) | null = null;
+	/** Told when the latest read ends with no answer: it failed, or was abandoned. */
+	onUnanswered: (() => void) | null = null;
 	#watch = createSubscriber(() => {
 		this.watched = true;
 		this.#holdEntry();
+		if (this.#abandoned) this.touch();
 		return () => {
 			this.watched = false;
 			this.#release?.();
 			this.#release = null;
+			this.#abandonUnused();
 			this.onUnwatched?.();
 		};
 	});
@@ -170,7 +188,7 @@ export class Query<T> implements Promise<T> {
 	ms = $state<number | null>(null);
 	/** Why the last `reread` left `current` as it was (the failed answer's own words), until a read answers. */
 	behind = $state.raw<string | null>(null);
-	#run: () => Promise<T>;
+	#run: (way: Way) => Promise<T>;
 	#promise: Promise<T>;
 	#settledAt = 0;
 	/** Which start is the latest. Only the latest writes `current`, `error` and `loading`: a refresh
@@ -182,7 +200,7 @@ export class Query<T> implements Promise<T> {
 	 *  this read, never a second one beside it. Once asked it is a read of what stood then, and a refresh asks again. */
 	#starting: { background: boolean } | null = null;
 
-	constructor(run: () => Promise<T>) {
+	constructor(run: (way: Way) => Promise<T>) {
 		this.#run = run;
 		this.#promise = this.#begin();
 	}
@@ -204,15 +222,24 @@ export class Query<T> implements Promise<T> {
 	#start(how: { background: boolean }): Promise<T> {
 		const generation = ++this.#generation;
 		const latest = (): boolean => generation === this.#generation;
+		this.#under?.stop.abort();
+		const under = { stop: new AbortController(), stoppable: false };
+		this.#under = under;
+		this.#abandoned = false;
 		this.loading = true;
 		const started = performance.now();
 		const asked = Promise.resolve().then(() => {
 			this.#starting = null;
-			return this.#run();
+			return this.#run({
+				get signal() {
+					under.stoppable = true;
+					return under.stop.signal;
+				},
+			});
 		});
-		const promise = asked.then(
+		const promise: Promise<T> = asked.then(
 			(value) => {
-				if (!latest()) return this.#promise;
+				if (!latest()) return this.#promise === promise ? value : this.#promise;
 				const kept = how.background && unreached(value) && answered(this.current);
 				this.behind = kept ? value.detail : null;
 				if (!kept && !(sessionRefused(value) && answered(this.current))) {
@@ -220,22 +247,65 @@ export class Query<T> implements Promise<T> {
 					this.ms = performance.now() - started;
 				}
 				this.error = undefined;
-				this.loading = false;
-				this.#settledAt = Date.now();
+				this.#settled();
 				return value;
 			},
 			(err: unknown) => {
-				if (!latest()) return this.#promise;
+				if (!latest() && this.#promise !== promise) return this.#promise;
+				if (!latest()) throw err; // Abandoned, and not begun again.
 				this.error = err;
-				this.loading = false;
-				this.#settledAt = Date.now();
-				this.onFailed?.();
+				this.#settled();
+				this.onUnanswered?.();
 				throw err;
 			},
 		);
 		// A read nobody awaits must not surface as an unhandled rejection; holders see `.error`.
 		promise.catch(() => {});
 		return promise;
+	}
+
+	#settled(): void {
+		this.loading = false;
+		this.#under = null;
+		this.#awaited = false;
+		this.#settledAt = Date.now();
+	}
+
+	/** End the run under way, where it can be ended, once no view shows it and nobody waits for it. */
+	#abandonUnused(): void {
+		const under = this.#under;
+		if (!under?.stoppable || this.watched || this.#awaited || this.#waiting > 0) return;
+		this.#generation += 1;
+		this.#settled();
+		this.#settledAt = 0;
+		this.#abandoned = true;
+		under.stop.abort();
+		this.onUnanswered?.();
+	}
+
+	/** What a caller awaits: the latest read, begun again where it was abandoned. */
+	#wanted(): Promise<T> {
+		this.#watch();
+		if (this.#abandoned) untrack(() => this.touch());
+		if (!$effect.tracking() && this.loading) this.#awaited = true;
+		return this.#promise;
+	}
+
+	/** Its answer, for a caller that stops waiting once `signal` is aborted: a read nobody else has a use for ends then. */
+	async until(signal: AbortSignal): Promise<T> {
+		signal.throwIfAborted();
+		if (this.#abandoned) this.touch();
+		const stopped = Promise.withResolvers<never>();
+		const stop = (): void => stopped.reject(signal.reason);
+		signal.addEventListener('abort', stop, { once: true });
+		this.#waiting += 1;
+		try {
+			return await Promise.race([this.#promise, stopped.promise]);
+		} finally {
+			signal.removeEventListener('abort', stop);
+			this.#waiting -= 1;
+			this.#abandonUnused();
+		}
 	}
 
 	/** Read again; holders of this instance see the new value. A caller that awaits it meets its failure; one that does
@@ -260,18 +330,17 @@ export class Query<T> implements Promise<T> {
 	// page holds it, and that is the point rather than an accident.
 	// oxlint-disable-next-line unicorn/no-thenable
 	get then(): Promise<T>['then'] {
-		this.#watch();
-		const promise = this.#promise;
+		const promise = this.#wanted();
 		return promise.then.bind(promise);
 	}
 
 	get catch(): Promise<T>['catch'] {
-		const promise = this.#promise;
+		const promise = this.#wanted();
 		return promise.catch.bind(promise);
 	}
 
 	get finally(): Promise<T>['finally'] {
-		const promise = this.#promise;
+		const promise = this.#wanted();
 		return promise.finally.bind(promise);
 	}
 
@@ -279,9 +348,12 @@ export class Query<T> implements Promise<T> {
 }
 
 /** Await a read of this layer and take, with its answer, how long the read that answered took (`ms`): not the wait,
- *  which is nothing for a read already answered. */
-export async function timedRead<T>(read: Query<T>): Promise<{ value: T; ms: number | null }> {
-	const value = await read;
+ *  which is nothing for a read already answered. The caller stops waiting once `signal` is aborted. */
+export async function timedRead<T>(
+	read: Query<T>,
+	signal?: AbortSignal,
+): Promise<{ value: T; ms: number | null }> {
+	const value = await (signal ? read.until(signal) : read);
 	return { value, ms: read.ms };
 }
 
@@ -329,16 +401,22 @@ type QueryRead<A extends unknown[], T> = Read<A, T> & {
 };
 
 /** Declare a read. With a schema first, the argument is validated before the read runs. */
-export function query<T>(run: () => Promise<T>): QueryRead<[], T>;
+export function query<T>(run: (way: Way) => Promise<T>): QueryRead<[], T>;
 export function query<In, Out, T>(
 	schema: StandardSchema<In, Out>,
-	run: (input: Out) => Promise<T>,
+	run: (input: Out, way: Way) => Promise<T>,
 ): QueryRead<[In], T>;
-export function query<I, T>(schema: 'unchecked', run: (input: I) => Promise<T>): QueryRead<[I], T>;
+export function query<I, T>(
+	schema: 'unchecked',
+	run: (input: I, way: Way) => Promise<T>,
+): QueryRead<[I], T>;
 export function query(
 	...declared:
-		| [() => Promise<unknown>]
-		| [StandardSchema<unknown, unknown> | 'unchecked', (input: unknown) => Promise<unknown>]
+		| [(way: Way) => Promise<unknown>]
+		| [
+				StandardSchema<unknown, unknown> | 'unchecked',
+				(input: unknown, way: Way) => Promise<unknown>,
+		  ]
 ): QueryRead<unknown[], unknown> {
 	// Unbounded but for `forget`, on purpose. Same arguments, same instance is what lets a write's
 	// `read().refresh()` reach every holder; evicting an instance a component still holds would leave
@@ -346,7 +424,10 @@ export function query(
 	// reload starts a new one) and grows by the distinct argument sets a person opens in it, less those
 	// its declarer forgets as no longer readable.
 	const instances = new Map<string, { args: unknown[]; instance: Query<unknown> }>();
-	const [schema, run] = declared.length === 1 ? (['unchecked', declared[0]] as const) : declared;
+	const [schema, run] =
+		declared.length === 1
+			? (['unchecked', (_: unknown, way: Way) => declared[0](way)] as const)
+			: declared;
 	const at = (args: unknown[], held: (instance: Query<unknown>) => void) =>
 		untrack(() => {
 			const key = keyOf(args);
@@ -355,7 +436,9 @@ export function query(
 				held(kept.instance);
 				return kept.instance;
 			}
-			const instance = made(() => new Query(async () => run(await validated(schema, args[0]))));
+			const instance = made(
+				() => new Query(async (way) => run(await validated(schema, args[0]), way)),
+			);
 			instances.set(key, { args, instance });
 			return instance;
 		});
@@ -373,16 +456,22 @@ export function query(
  * is kept while its entry is in the store or a view watches it, and forgotten with the entry otherwise, so the
  * instances a page makes are bounded by the store's budget rather than by every argument set it ever asked.
  */
-export function stored<T>(run: () => Promise<T>): Read<[], T>;
+export function stored<T>(run: (way: Way) => Promise<T>): Read<[], T>;
 export function stored<In, Out, T>(
 	schema: StandardSchema<In, Out>,
-	run: (input: Out) => Promise<T>,
+	run: (input: Out, way: Way) => Promise<T>,
 ): Read<[In], T>;
-export function stored<I, T>(schema: 'unchecked', run: (input: I) => Promise<T>): Read<[I], T>;
+export function stored<I, T>(
+	schema: 'unchecked',
+	run: (input: I, way: Way) => Promise<T>,
+): Read<[I], T>;
 export function stored(
 	...declared:
-		| [() => Promise<unknown>]
-		| [StandardSchema<unknown, unknown> | 'unchecked', (input: unknown) => Promise<unknown>]
+		| [(way: Way) => Promise<unknown>]
+		| [
+				StandardSchema<unknown, unknown> | 'unchecked',
+				(input: unknown, way: Way) => Promise<unknown>,
+		  ]
 ): Read<unknown[], unknown> {
 	const instances = new Map<string, Query<unknown>>();
 	const forget = (key: string, instance: Query<unknown>): void => {
@@ -398,7 +487,10 @@ export function stored(
 		for (const [key, instance] of instances)
 			if (instance.entry === gone && !instance.watched) instances.delete(key);
 	});
-	const [schema, run] = declared.length === 1 ? (['unchecked', declared[0]] as const) : declared;
+	const [schema, run] =
+		declared.length === 1
+			? (['unchecked', (_: unknown, way: Way) => declared[0](way)] as const)
+			: declared;
 	return (...args: unknown[]) =>
 		untrack(() => {
 			const key = readKey(args);
@@ -407,12 +499,14 @@ export function stored(
 				held.touch();
 				return held;
 			}
-			const instance = made(() => new Query(async () => run(await validated(schema, args[0]))));
-			// A read that never answered from the store (a failure) is not kept once no view watches it: when its last view
+			const instance = made(
+				() => new Query(async (way) => run(await validated(schema, args[0]), way)),
+			);
+			// A read that never answered from the store (a failure, or one abandoned) is not kept once no view watches it: when its last view
 			// stops watching, or, where none ever did, as soon as it fails (after the microtask in which a view that made
 			// it would subscribe).
 			instance.onUnwatched = () => queueMicrotask(() => forget(key, instance));
-			instance.onFailed = () => queueMicrotask(() => forget(key, instance));
+			instance.onUnanswered = () => queueMicrotask(() => forget(key, instance));
 			instances.set(key, instance);
 			return instance;
 		});

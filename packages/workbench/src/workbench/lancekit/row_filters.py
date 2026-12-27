@@ -138,12 +138,13 @@ class RowFilter(BaseModel):
 
 
 class FilterRefused(UnprocessableError):
-    """A filter its table does not take, named (``column``, ``op``) so that a page can let go of that one and no other."""
+    """A filter its table does not take, named whole (``column``, ``op`` and ``value``, null for one that takes none)
+    so that a page can let go of that one and no other."""
 
     problem_type = "about:blank#filter-refused"
 
     def __init__(self, asked: RowFilter, detail: str) -> None:
-        super().__init__(detail, extensions={"filter": {"column": asked.column, "op": asked.op.value}})
+        super().__init__(detail, extensions={"filter": {"column": asked.column, "op": asked.op.value, "value": asked.value}})
 
 
 #: What a filter may ask of a column, by its kind.

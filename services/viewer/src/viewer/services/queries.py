@@ -31,6 +31,7 @@ import re
 import subprocess
 import threading
 import time
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Annotated, Final, Literal
@@ -163,6 +164,10 @@ class QueryCut(BaseModel):
 
     bound: str
     value: str
+
+
+CUT_BY_ROWS: Final = QueryCut(bound="rows a query answers", value=f"{MAX_ROWS:,}")
+CUT_BY_BYTES: Final = QueryCut(bound="size of a query's answer", value=f"{MAX_BYTES // MiB} MiB")
 
 
 class QueryPage(BaseModel):
@@ -401,7 +406,6 @@ def run_query(query: Query, stop: threading.Event) -> pa.Table:
     Raises:
         Cancelled: ``stop`` was set: nobody waits for it.
         QueryRefused: The engine could not plan or run it, or it passed a bound.
-        UnprocessableError: Its answer lacks a column of :attr:`Query.only`, or holds one twice.
         VersionGoneError: A table was made again since the caller opened it.
         ServiceUnavailableError: A table could not be read from its store.
     """
@@ -424,12 +428,6 @@ def run_query(query: Query, stop: threading.Event) -> pa.Table:
             f"{named or 'A column this query answers'} holds media, which a query does not read. Its rows' other columns can be asked for.",
             at=find_name(query.text, query.language, named) if named else None,
         )
-    if outcome.failed == "lacking":
-        raise UnprocessableError(f"an answer names items by {' and '.join(query.only)}, and this one has no {outcome.detail}")
-    if outcome.failed == "twice":
-        raise UnprocessableError(
-            f"an answer names items by {' and '.join(query.only)}, and this one has two columns named {outcome.detail}: leave one out, or rename it with AS"
-        )
     if outcome.failed == "plan":
         raise plan_refusal(query.text, outcome.detail, query.graph, query.unreadable)
     if outcome.failed == "run":
@@ -440,7 +438,6 @@ def run_query(query: Query, stop: threading.Event) -> pa.Table:
         log.warning("query_answer_unreadable", extra={"error_class": type(exc.__cause__ or exc).__name__})
         raise QueryRefused("ended", "The query answered values the workbench cannot show. Cast them to text or to numbers.") from exc
     digest = hashlib.sha256(body).hexdigest()[:32]
-    left_out_by = {"rows": QueryCut(bound="rows a query answers", value=f"{MAX_ROWS:,}"), "bytes": QueryCut(bound="size of a query's answer", value="16 MiB")}
     page = QueryPage(
         columns=[
             ResultColumn(name=field.name, arrow_type=str(field.type), kind=column_kind(field), dim=vector_dim(field), graph=outcome.graph.get(i))
@@ -451,7 +448,7 @@ def run_query(query: Query, stop: threading.Event) -> pa.Table:
         limit=table.num_rows,
         answer=digest if query.run is None else f"{digest}.{query.run}",
         ordered=states_an_order(query.text, query.language),
-        cut=left_out_by[outcome.cut] if outcome.cut else None,
+        cut={"rows": CUT_BY_ROWS, "bytes": CUT_BY_BYTES}[outcome.cut] if outcome.cut else None,
         left_out=outcome.left_out,
     )
     if page.cut is not None:
@@ -481,6 +478,37 @@ def told_of(answer: pa.Table, request: AnswerRequest) -> QueryPage:
     return page
 
 
+def item_keys(answer: pa.Table, keys: Sequence[str]) -> pa.Table:
+    """The columns ``keys`` of ``answer``, which name an item.
+
+    Raises:
+        UnprocessableError: It lacks one of them, or holds one twice.
+    """
+    by = f"an answer names items by {' and '.join(keys)}, and this one has"
+    held = answer.column_names
+    if lacking := [name for name in keys if name not in held]:
+        raise UnprocessableError(f"{by} no {' and no '.join(lacking)}")
+    if twice := [name for name in keys if held.count(name) > 1]:
+        raise UnprocessableError(f"{by} two columns named {' and '.join(twice)}: leave one out, or rename it with AS")
+    return answer.select(keys)
+
+
+def require_continued(again: pa.Table, held: pa.Table, page: QueryPage) -> None:
+    """Hold ``again``, what a statement answered of some columns when it was run once more, to ``held``, those columns of the
+    rows its answer (``page``) held before its bytes cut it: they are the first of ``again`` in the same order. Where the
+    statement states no order an answer stands in its columns', which are fewer now, so each is among them.
+
+    Raises:
+        AnswerChanged: They are not.
+    """
+    now, before = ([tuple(row.values()) for row in table.to_pylist()] for table in (again, held))
+    if now[: len(before)] != before if page.ordered else not Counter(before) <= Counter(now):
+        raise AnswerChanged(
+            "The query gives other rows each time it is run, so the items of its longer answer are not the ones listed. "
+            f"With {_THE_SAME_EACH_TIME[Language.SQL]}, it gives the same ones."
+        )
+
+
 def page_of(answer: pa.Table, request: QueryRequest) -> pa.Table:
     """The page ``request`` asks for, of ``answer`` (:func:`run_query`).
 
@@ -505,8 +533,10 @@ __all__ = [
     "Query",
     "QueryPage",
     "QueryRequest",
+    "item_keys",
     "opened_query",
     "page_of",
+    "require_continued",
     "run_query",
     "told_of",
 ]

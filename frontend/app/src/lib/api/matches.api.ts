@@ -29,16 +29,15 @@ function doorOf({ dataset, table, version }: TableRead, door: string, asked: URL
 /** Every row of a table the words `q` find and the filters admit. */
 export const tableMatches = stored(
 	'unchecked',
-	async ({
-		q,
-		filters,
-		...of
-	}: TableRead & { q: string | null; filters: readonly RowFilter[] }) => {
+	async (
+		{ q, filters, ...of }: TableRead & { q: string | null; filters: readonly RowFilter[] },
+		{ signal },
+	) => {
 		const asked = new URLSearchParams();
 		if (q !== null) asked.set('q', q);
 		askFilters(asked, filters);
 		const url = doorOf(of, 'matches', asked);
-		const read = await readBytes(url, 'the viewer', { timeoutMs: FILTERED_TIMEOUT_MS });
+		const read = await readBytes(url, 'the viewer', { timeoutMs: FILTERED_TIMEOUT_MS, signal });
 		return RowIds.of(answerEntry('table-matches', url, orFail(read)));
 	},
 );

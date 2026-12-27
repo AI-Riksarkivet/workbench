@@ -130,13 +130,13 @@
 	});
 	/** The column's other filters, which a new one replaces unless the reader keeps them. */
 	const others = $derived(on.filter((filter) => filter.column === name));
-	const empty = $derived(column !== null && nothingMeets(next, column.kind));
+	const empty = $derived(column !== null && nothingMeets(next, column));
 	/** Whether a row can meet this filter and the others too: two values of one column no row holds. */
 	const both = $derived(
 		column !== null &&
 			next.length > 0 &&
 			![...others, ...next].some((filter) => filter.op === 'eq') &&
-			!nothingMeets([...others, ...next], column.kind),
+			!nothingMeets([...others, ...next], column),
 	);
 
 	/** Whether this one is to take their place: a new one unless it is kept beside them, a changed one where it cannot be. */
