@@ -1005,6 +1005,17 @@ Measured 2026-12-27 on pylance 15.0.0 on the local NVMe disk, the first read of 
 | 10M, a number, half of them | 5,197,711 | 1,156 | 534 | 1.2 MiB |
 | 10M, `contains` | 23,653 | 588 | 482 | 47 KiB |
 
+In the app, on the same machine under a load of 8 to 9, from the press on "Add filter" to the frame that shows the lit map
+and its count, Results and the Atlas both open, the first time and again:
+
+| Filter | 145,175 rows | 1M | 10M (a sample drawn) |
+|---|---|---|---|
+| a number | 80 / 40 ms | 267 / 58 ms | 2,181 / 38 ms |
+| `contains` | 386 / 56 ms | 405 / 49 ms | 1,160 / 46 ms |
+
+The viewer held 495 MiB after the first of them and 1,499 MiB after the last, under a pod's 2,048 MiB; how much of it is
+Lance's cache was not told apart, and the local stack runs without the media image's allocator settings.
+
 `GET /api/columns` names the columns of the items' table whose filter stays within §6.1's bounds, those the description
 names first, and `GET .../tables/{table}/values` what one holds, by the reader of a selection's numbers (§8.10): its 50 most
 frequent names with their counts, or a number's least and greatest.
