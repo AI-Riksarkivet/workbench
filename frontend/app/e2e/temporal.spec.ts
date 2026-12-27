@@ -2275,9 +2275,12 @@ async function openOnRegion(page: Page) {
 	);
 	// The suite's annotator holds no such row: a save is answered here, and what the canvas sent is what is read.
 	const saves: { id: string; time_start: number; time_end: number }[] = [];
+	/** A save sent is answered once this is over. */
+	const answer = { after: Promise.resolve() };
 	await page.route('**/api/annotations/**', async (route) => {
 		if (route.request().method() !== 'POST') return route.fallback();
 		saves.push(...(route.request().postDataJSON().temporal ?? []));
+		await answer.after;
 		await route.fulfill({ json: { saved: 1, version: 1 } });
 	});
 	await page.goto('/projects/sounds/tasks/sounds-t1');
@@ -2288,6 +2291,8 @@ async function openOnRegion(page: Page) {
 	await strip(page).focus();
 	const closeIn = async (): Promise<void> => {
 		await page.locator('audio').evaluate((el: HTMLMediaElement) => (el.currentTime = 3));
+		// The strip's keys zoom about the playhead it has been told of.
+		await expect(page.getByTestId('clock')).toHaveText(/^\s*0:03/);
 		await page.keyboard.press('0');
 		await expect.poll(async () => (await stretch(page)).from).toBe(0);
 		for (let i = 0; i < 3; i += 1) await page.keyboard.press('+');
@@ -2306,15 +2311,15 @@ async function openOnRegion(page: Page) {
 		await page.mouse.down();
 		await page.mouse.move(held.x, held.y, { steps: 4 });
 	};
-	return { box, saves, at, hold, closeIn, said: page.getByTestId('temporal-status') };
+	return { box, saves, answer, at, hold, closeIn, said: page.getByTestId('temporal-status') };
 }
 
-test('a region’s edge is taken past the time strip’s own edge and past its other edge, each saved as it was let go and undone at once; [ and ] where they would leave it no length change nothing and say why', async ({
+test('a region’s edge is taken past the time strip’s own edge and past its other edge, each saved as it was let go and undone at once; [ and ] where they would leave it no length change nothing and say why, a save that lands meanwhile or not, until an edit is made', async ({
 	page,
 	context,
 }) => {
 	await signIn(context, person('Annotator'));
-	const { box, saves, at, hold, closeIn, said } = await openOnRegion(page);
+	const { box, saves, answer, at, hold, closeIn, said } = await openOnRegion(page);
 	for (const [seconds, cursor] of [
 		[3, 'grab'],
 		[3.5, 'ew-resize'],
@@ -2351,6 +2356,9 @@ test('a region’s edge is taken past the time strip’s own edge and past its o
 	await hold(3.5, 2.2);
 	await page.mouse.up();
 	const least = 4 * (await stretch(page)).pixelSeconds * 8000;
+	// Its answer is held back: the save lands once the refusals below are said.
+	const landed = Promise.withResolvers<void>();
+	answer.after = landed.promise;
 	const short = await save();
 	expect(short).toMatchObject({ id: 'r1', time_start: 20_000 });
 	expect(Math.abs((short?.time_end ?? 0) - 20_000 - least)).toBeLessThan(2);
@@ -2368,6 +2376,14 @@ test('a region’s edge is taken past the time strip’s own edge and past its o
 		await expect(page.getByText(why)).toBeVisible();
 		await expect(said).toContainText('0:02.5–0:03.5');
 	}
+	const state = page.getByTestId('canvas-save');
+	await expect(state).toContainText('Saving');
+	landed.resolve();
+	await expect(state).not.toContainText('Saving');
+	const refused = page.getByTestId('canvas-notice').filter({ hasText: 'cannot end here' });
+	await expect(refused).toHaveCount(1);
+	await page.keyboard.press('.');
+	await expect(refused).toHaveCount(0);
 });
 
 test('a region held on the time strip is given up with Escape, which leaves it selected, and when the browser takes the pointer away: it stays as it was, with nothing to save', async ({

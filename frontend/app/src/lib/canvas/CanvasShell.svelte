@@ -276,11 +276,13 @@
 				text: restored
 					? `Your unsaved edits are back. Save to keep them. ${lost}`
 					: `Your unsaved edits from before you signed in again were not put back. ${lost}`,
+				of: restored ? 'save' : undefined,
 			};
 		else if (restored)
 			controller.notice = {
 				tone: 'success',
 				text: 'Your unsaved edits are back. Save to keep them.',
+				of: 'save',
 			};
 	}
 
@@ -321,6 +323,7 @@
 			controller.notice = {
 				tone: 'error',
 				text: `${UNSAVABLE} Leave again to discard them.`,
+				of: 'save',
 			};
 			return;
 		}
@@ -333,6 +336,7 @@
 				controller.notice = {
 					tone: 'error',
 					text: `${sentence(controller.saveError ?? 'The edits were not saved')}: they are still here, so you stayed on this item.`,
+					of: 'save',
 				};
 				return;
 			}

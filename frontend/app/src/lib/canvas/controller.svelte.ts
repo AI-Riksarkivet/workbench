@@ -144,6 +144,10 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 export interface CanvasNotice {
 	tone: 'success' | 'error';
 	text: string;
+	/** What it is said of, which ends it: `save`, how unsaved work stands, over once a save lands; `edit`, what an edit
+	 *  did, over once that edit is undone. One of neither stands until something else is said, a refusal or a loss until
+	 *  the next edit too. */
+	of?: 'save' | 'edit';
 }
 
 /** What the canvas says at the foot of its page (the status bar, `#lib/projects/ProjectStatus.svelte`): its last
@@ -857,7 +861,7 @@ export class AnnotatorController implements Zoomable {
 			return;
 		}
 		if (this.updateField(target, 'label', name))
-			this.notice = { tone: 'success', text: `Labeled “${name}”` };
+			this.notice = { tone: 'success', text: `Labeled “${name}”`, of: 'edit' };
 	}
 
 	/** Close the picker without a class. A region just drawn on a task whose classes are closed is not kept unlabelled:
@@ -1059,7 +1063,7 @@ export class AnnotatorController implements Zoomable {
 			// The item stopped taking edits under unsaved ones (someone else holds it now): they stay on screen, and
 			// the person is told at once that no save can take them.
 			this._clearAutosaveTimer();
-			this.notice = { tone: 'error', text: `${UNSAVABLE} ${reason}` };
+			this.notice = { tone: 'error', text: `${UNSAVABLE} ${reason}`, of: 'save' };
 		}
 	}
 
@@ -2180,7 +2184,7 @@ export class AnnotatorController implements Zoomable {
 			else {
 				this.lastClass = label;
 				this._selectRow(index);
-				this.notice = { tone: 'success', text: `Labeled “${label}”` };
+				this.notice = { tone: 'success', text: `Labeled “${label}”`, of: 'edit' };
 			}
 		}
 		return index;
@@ -2292,7 +2296,7 @@ export class AnnotatorController implements Zoomable {
 		locked: readonly string[],
 	): void {
 		if (untouched === 0) {
-			this.notice = { tone: 'success', text: all };
+			this.notice = { tone: 'success', text: all, of: 'edit' };
 			return;
 		}
 		const named =
@@ -2304,6 +2308,7 @@ export class AnnotatorController implements Zoomable {
 		this.notice = {
 			tone: locked.length > 0 ? 'error' : 'success',
 			text: `${some(total - untouched)}: ${why}`,
+			of: 'edit',
 		};
 	}
 
@@ -2337,6 +2342,7 @@ export class AnnotatorController implements Zoomable {
 			this.notice = {
 				tone: 'success',
 				text: status === 'rejected' ? 'Rejected: it is not published' : 'Kept',
+				of: 'edit',
 			};
 		const rest = pos < 0 ? q : q.slice(pos + 1);
 		const nextRow = rest.find((r) => r.status === 'prediction') ?? rest[0];
@@ -2401,11 +2407,14 @@ export class AnnotatorController implements Zoomable {
 	private _collecting: UndoOp[] | null = null;
 
 	/** Push an op and drop the redo branch — a new action invalidates any undone future. */
-	private _pushUndo(op: UndoOp): void {
+	/** An edit was made. A refusal or a loss said before it, `said`, has been read by then and is over; one the edit's own
+	 *  action said (a locked track among several) is not. */
+	private _pushUndo(op: UndoOp, said: CanvasNotice | null = this.notice): void {
 		if (this._collecting !== null) {
 			this._collecting.push(op);
 			return;
 		}
+		if (said?.tone === 'error' && said.of !== 'save' && said === this.notice) this.notice = null;
 		this._undo = [...this._undo, op];
 		this._redo = [];
 		this.edits += 1;
@@ -2415,13 +2424,14 @@ export class AnnotatorController implements Zoomable {
 	private _group<T>(make: () => T): T {
 		if (this._collecting !== null) return make();
 		const ops: UndoOp[] = [];
+		const said = this.notice;
 		this._collecting = ops;
 		try {
 			return this._batch(make);
 		} finally {
 			this._collecting = null;
-			if (ops.length === 1 && ops[0]) this._pushUndo(ops[0]);
-			else if (ops.length > 1) this._pushUndo({ kind: 'group', ops });
+			if (ops.length === 1 && ops[0]) this._pushUndo(ops[0], said);
+			else if (ops.length > 1) this._pushUndo({ kind: 'group', ops }, said);
 		}
 	}
 
@@ -2543,10 +2553,9 @@ export class AnnotatorController implements Zoomable {
 		this._outcomeOver();
 	}
 
-	/** What an edit did ("Labeled “letter”") is no longer said once that edit was undone or its shape removed; a refusal
-	 *  stays said. */
+	/** What an edit did ("Labeled “letter”") is no longer said once that edit was undone or its shape removed. */
 	private _outcomeOver(): void {
-		if (this.notice?.tone === 'success') this.notice = null;
+		if (this.notice?.of === 'edit') this.notice = null;
 	}
 
 	/** Why `op` would put more new shapes in one save than a save takes, judged before it is applied (drawing thousands
@@ -2981,7 +2990,7 @@ export class AnnotatorController implements Zoomable {
 						'Autosave paused: the work changed on the server, save to resolve it';
 					this.saveError =
 						'Annotations changed on the server. Your edits are still here: press Save to review the conflict.';
-					this.notice = { tone: 'error', text: this.saveError };
+					this.notice = { tone: 'error', text: this.saveError, of: 'save' };
 					return;
 				}
 				// The item's work moved under these edits: another person's save, or one of this canvas's own whose answer
@@ -3001,7 +3010,7 @@ export class AnnotatorController implements Zoomable {
 					this.autosaveHalted =
 						'Autosave paused: the work changed on the server, save to resolve it';
 					this.saveError = CONFLICT_UNREAD;
-					this.notice = { tone: 'error', text: this.saveError };
+					this.notice = { tone: 'error', text: this.saveError, of: 'save' };
 					return;
 				}
 				const { edits, gone } = rebased(mine, this._standing());
@@ -3011,7 +3020,7 @@ export class AnnotatorController implements Zoomable {
 					this.autosaveHalted =
 						'Autosave paused: the work changed on the server, save to resolve it';
 					this.saveError = lost ? `${CONFLICT_REBASED} ${lost}` : CONFLICT_REBASED;
-					this.notice = { tone: 'error', text: this.saveError };
+					this.notice = { tone: 'error', text: this.saveError, of: 'save' };
 				} else {
 					// Nothing is left to save, so nothing keeps autosave paused.
 					this.autosaveHalted = null;
@@ -3031,7 +3040,7 @@ export class AnnotatorController implements Zoomable {
 			}
 			if (typeof status === 'object') {
 				// Confident enough, but refused by the item's ontology as a submit would be: the item stays here.
-				this.notice = { tone: 'error', text: `${status.notAccepted}.` };
+				this.notice = { tone: 'error', text: `${status.notAccepted}.`, of: 'save' };
 			} else if (status === 'accepted' || status === 'check') {
 				// The project's automatic acceptance took the model's proposals (ADR 0031): said even after an autosave, since
 				// the item left the person's hands.
@@ -3042,9 +3051,9 @@ export class AnnotatorController implements Zoomable {
 							? 'Every proposal met the project’s threshold: the item is accepted by the model.'
 							: 'Every proposal met the project’s threshold: the item is accepted by the model, and went to review for a person to check.',
 				};
-			} else if (this.notice?.tone === 'error') {
+			} else if (this.notice?.of === 'save') {
 				// A landing is said by the work's state (`saveSaid`), never by a notice beside it.
-				// What a refused or failed save said is answered by this one landing: it no longer stands.
+				// What was said of the unsaved work is answered by this one landing: it no longer stands.
 				this.notice = null;
 			}
 			// The links this save carried are the server's now; ones edited since stay this canvas's to send.
@@ -3070,7 +3079,7 @@ export class AnnotatorController implements Zoomable {
 				this._clearAutosaveTimer();
 				this.autosaveHalted = 'Saved, but the item could not be read again: no edits until it is';
 				this.failedSave = null;
-				this.notice = { tone: 'error', text: UNREAD };
+				this.notice = { tone: 'error', text: UNREAD, of: 'save' };
 				this.onSaved?.();
 				if (status === 'accepted' || status === 'check') this.onLeftHands?.();
 				return;
@@ -3144,7 +3153,7 @@ export class AnnotatorController implements Zoomable {
 			this._clearAutosaveTimer();
 			this.autosaveHalted = 'Autosave paused: the work changed on the server, save to resolve it';
 			this.saveError = CONFLICT_HELD;
-			this.notice = { tone: 'error', text: this.saveError };
+			this.notice = { tone: 'error', text: this.saveError, of: 'save' };
 			return;
 		}
 		return this._readOnce(() => this._refresh());
@@ -3906,7 +3915,11 @@ export class AnnotatorController implements Zoomable {
 			}),
 		);
 		this._syncTracks();
-		this.notice = { tone: 'success', text: `${name}: keyframe at ${this.clockAt(at)}.` };
+		this.notice = {
+			tone: 'success',
+			text: `${name}: keyframe at ${this.clockAt(at)}.`,
+			of: 'edit',
+		};
 	}
 
 	/** The time canvas's seek to a unit of the media's time base, which the inspector's keyframes and the transport's
@@ -4091,6 +4104,7 @@ export class AnnotatorController implements Zoomable {
 			text: present
 				? `${this.trackName(track.group)} is back in the picture at ${this.clockAt(at)}.`
 				: `${this.trackName(track.group)} leaves the picture at ${this.clockAt(at)}: it is not drawn until a keyframe brings it back.`,
+			of: 'edit',
 		};
 	}
 
@@ -4211,7 +4225,11 @@ export class AnnotatorController implements Zoomable {
 				below > 0 ? `${below} below the ${this.assistMinConfidence.toFixed(2)} threshold` : '',
 				dropped.length > 0 ? `${dropped.length} outside this task's classes (${dropped[0]})` : '',
 			].filter(Boolean);
-			this.notice = { tone: kept.length > 0 ? 'success' : 'error', text: said.join(' · ') };
+			this.notice = {
+				tone: kept.length > 0 ? 'success' : 'error',
+				text: said.join(' · '),
+				of: 'edit',
+			};
 		} finally {
 			this.assistAsking = null;
 		}
@@ -4398,6 +4416,7 @@ export class AnnotatorController implements Zoomable {
 			this.notice = {
 				tone: 'success',
 				text: `Took ${theirs.label || theirs.shape} from ${version.name}`,
+				of: 'edit',
 			};
 			return true;
 		});
