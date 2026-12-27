@@ -310,7 +310,7 @@
 		},
 		{
 			// The packages the app shares: typegpu stays in its one folder, and none imports the app.
-			"files": ["packages/**", "examples/**"],
+			"files": ["packages/**"],
 			"rules": {
 				"no-restricted-imports": [
 					"error",
@@ -342,8 +342,54 @@
 								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
 							},
 							{
-								"regex": "^\\.{1,2}/(.*/)?[\\w-]+/(.*/)?src(/|$)",
+								"regex": "^\\.{1,2}/(.*/)?([\\w-]+/(.*/)?src|packages)(/|$)|^(\\.\\./)+(arrow|atlas|config|explorer-api|gpu|graph|image|keys|labeling|timeline)(/|$)",
 								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
+							}
+						]
+					}
+				]
+			}
+		},
+		{
+			// An example is an app that is not the workbench: it uses what any app may, so nothing of the workbench's services.
+			"files": ["examples/**"],
+			"rules": {
+				"no-restricted-imports": [
+					"error",
+					{
+						"paths": [
+							{
+								"name": "apache-arrow",
+								"importNames": [
+									"tableFromIPC",
+									"RecordBatchReader",
+									"RecordBatchStreamReader",
+									"RecordBatchFileReader",
+									"AsyncRecordBatchStreamReader",
+									"AsyncRecordBatchFileReader",
+									"MessageReader",
+									"AsyncMessageReader",
+									"Message"
+								],
+								"message": "Arrow IPC is decoded only by the page's store: admit the answer with @workbench/arrow/store"
+							}
+						],
+						"patterns": [
+							{
+								"group": ["typegpu", "typegpu/*"],
+								"message": "typegpu is imported only under packages/gpu/src/core: use @workbench/gpu/shaders"
+							},
+							{
+								"regex": "^([#$]lib|[$]app|[$]env|@sveltejs/kit)(/|$)|(^|/)app/src/",
+								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
+							},
+							{
+								"regex": "^\\.{1,2}/(.*/)?([\\w-]+/(.*/)?src|packages)(/|$)|^(\\.\\./)+(arrow|atlas|config|explorer-api|gpu|graph|image|keys|labeling|timeline)(/|$)",
+								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
+							},
+							{
+								"regex": "^@workbench/(explorer-api|labeling)(/|$)",
+								"message": "An example shows what an app of its own can do: it knows nothing of the workbench's services"
 							}
 						]
 					}
@@ -385,7 +431,7 @@
 								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
 							},
 							{
-								"regex": "^\\.{1,2}/(.*/)?[\\w-]+/(.*/)?src(/|$)",
+								"regex": "^\\.{1,2}/(.*/)?([\\w-]+/(.*/)?src|packages)(/|$)|^(\\.\\./)+(arrow|atlas|config|explorer-api|gpu|graph|image|keys|labeling|timeline)(/|$)",
 								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
@@ -431,7 +477,7 @@
 								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
 							},
 							{
-								"regex": "^\\.{1,2}/(.*/)?[\\w-]+/(.*/)?src(/|$)",
+								"regex": "^\\.{1,2}/(.*/)?([\\w-]+/(.*/)?src|packages)(/|$)|^(\\.\\./)+(arrow|atlas|config|explorer-api|gpu|graph|image|keys|labeling|timeline)(/|$)",
 								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
@@ -478,7 +524,7 @@
 								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
 							},
 							{
-								"regex": "^\\.{1,2}/(.*/)?[\\w-]+/(.*/)?src(/|$)",
+								"regex": "^\\.{1,2}/(.*/)?([\\w-]+/(.*/)?src|packages)(/|$)|^(\\.\\./)+(arrow|atlas|config|explorer-api|gpu|graph|image|keys|labeling|timeline)(/|$)",
 								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
@@ -529,7 +575,7 @@
 								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
 							},
 							{
-								"regex": "^\\.{1,2}/(.*/)?[\\w-]+/(.*/)?src(/|$)",
+								"regex": "^\\.{1,2}/(.*/)?([\\w-]+/(.*/)?src|packages)(/|$)|^(\\.\\./)+(arrow|atlas|config|explorer-api|gpu|graph|image|keys|labeling|timeline)(/|$)",
 								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
@@ -579,7 +625,7 @@
 								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
 							},
 							{
-								"regex": "^\\.{1,2}/(.*/)?[\\w-]+/(.*/)?src(/|$)",
+								"regex": "^\\.{1,2}/(.*/)?([\\w-]+/(.*/)?src|packages)(/|$)|^(\\.\\./)+(arrow|atlas|config|explorer-api|gpu|graph|image|keys|labeling|timeline)(/|$)",
 								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
@@ -629,7 +675,7 @@
 								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
 							},
 							{
-								"regex": "^\\.{1,2}/(.*/)?[\\w-]+/(.*/)?src(/|$)",
+								"regex": "^\\.{1,2}/(.*/)?([\\w-]+/(.*/)?src|packages)(/|$)|^(\\.\\./)+(arrow|atlas|config|explorer-api|gpu|graph|image|keys|labeling|timeline)(/|$)",
 								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
@@ -671,7 +717,7 @@
 								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
 							},
 							{
-								"regex": "^\\.{1,2}/(.*/)?[\\w-]+/(.*/)?src(/|$)",
+								"regex": "^\\.{1,2}/(.*/)?([\\w-]+/(.*/)?src|packages)(/|$)|^(\\.\\./)+(arrow|atlas|config|explorer-api|gpu|graph|image|keys|labeling|timeline)(/|$)",
 								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
@@ -717,7 +763,7 @@
 								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
 							},
 							{
-								"regex": "^\\.{1,2}/(.*/)?[\\w-]+/(.*/)?src(/|$)",
+								"regex": "^\\.{1,2}/(.*/)?([\\w-]+/(.*/)?src|packages)(/|$)|^(\\.\\./)+(arrow|atlas|config|explorer-api|gpu|graph|image|keys|labeling|timeline)(/|$)",
 								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
@@ -763,7 +809,7 @@
 								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
 							},
 							{
-								"regex": "^\\.{1,2}/(.*/)?[\\w-]+/(.*/)?src(/|$)",
+								"regex": "^\\.{1,2}/(.*/)?([\\w-]+/(.*/)?src|packages)(/|$)|^(\\.\\./)+(arrow|atlas|config|explorer-api|gpu|graph|image|keys|labeling|timeline)(/|$)",
 								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
@@ -792,7 +838,7 @@
 								"message": "A package here is for any app: it imports nothing of the workbench's app or of SvelteKit, and takes what it needs through its props"
 							},
 							{
-								"regex": "^\\.{1,2}/(.*/)?[\\w-]+/(.*/)?src(/|$)",
+								"regex": "^\\.{1,2}/(.*/)?([\\w-]+/(.*/)?src|packages)(/|$)|^(\\.\\./)+(arrow|atlas|config|explorer-api|gpu|graph|image|keys|labeling|timeline)(/|$)",
 								"message": "A package is imported by its name, never by a path out of this one: the path passes what the name is refused for"
 							},
 							{
@@ -938,6 +984,46 @@
 						"object": "self",
 						"property": "cancelAnimationFrame",
 						"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
+					}
+				]
+			}
+		},
+		{
+			// A package asks for nothing by itself: its app hands it what it draws, or the function that reads it, which signs the
+			// request where the app's services want that. The files left out load an address their app gave them, as an
+			// `<img>` or a `<video>` would, or name the platform's fetch as what stands in where the app gives no other.
+			// An override replaces a rule's options, so this one repeats those of the windows above.
+			"files": ["packages/**"],
+			"excludeFiles": [
+				"**/*.test.ts",
+				"packages/atlas/src/atlas-thumb-loader.ts",
+				"packages/atlas/src/http-atlas.ts",
+				"packages/explorer-api/src/base.ts",
+				"packages/image/src/stage/ImageView.ts",
+				"packages/timeline/src/film/byte-source.ts"
+			],
+			"rules": {
+				"no-restricted-globals": [
+					"error",
+					{
+						"name": "ResizeObserver",
+						"message": "Observe the element in its own window: resizeObserverIn or observeSize from @ui-kit/core/element-size"
+					},
+					{
+						"name": "devicePixelRatio",
+						"message": "Read the ratio of the canvas's own window, which its surface follows: Surface.ratio (@workbench/gpu/surface)"
+					},
+					{
+						"name": "requestAnimationFrame",
+						"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
+					},
+					{
+						"name": "cancelAnimationFrame",
+						"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
+					},
+					{
+						"name": "fetch",
+						"message": "Take what is drawn, or the function that reads it, from the app: a package makes no request of its own"
 					}
 				]
 			}
