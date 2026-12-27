@@ -1609,7 +1609,7 @@ test('while its points arrive slowly no group is shown in a colour it does not k
 		}).observe(document, { subtree: true, childList: true, attributes: true });
 	});
 	const chunk = /\/api\/viewer\/api\/atlas\/points\/[0-9a-f]{32}\?/;
-	// The first chunk alone holds more of Shipping than of Farming; the rest, held back, turn that round.
+	// The first chunk alone holds more of Farming than of Shipping; the rest, held back, turn that round.
 	let [most, release] = [() => {}, () => {}];
 	const first = new Promise<void>((done) => (most = done));
 	const held = new Promise<void>((done) => (release = done));

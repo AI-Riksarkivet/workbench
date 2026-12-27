@@ -1322,7 +1322,10 @@ const TOPICAL = 'topical';
 /** The finest topic whose name is longer than a map has room for. */
 const TOPICAL_LONG = 'Rye, and what the millers paid for it in a hard winter';
 const TOPICAL_POINTS: Point[] = Array.from({ length: 720 }, (_, i) => {
-	const about = i % 10 === 9 ? null : [0, 1, 1, 1, 2, 3, 4, 4, 5][i % 10]!;
+	// Three of the first chunk's sixteen points trade topics with three of the next, so it alone holds more of the second
+	// broad topic, and the whole more of the first.
+	const place = i > 1 && i < 5 ? i + 4 : i > 25 && i < 29 ? i - 24 : i;
+	const about = place % 10 === 9 ? null : [0, 1, 1, 1, 2, 3, 4, 4, 5][place % 10]!;
 	const turn = i * 2.399;
 	const reach = 0.9 * Math.sqrt(((i * 7) % 100) / 100);
 	const [x, y] =
