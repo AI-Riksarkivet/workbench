@@ -1,7 +1,7 @@
 /**
  * A dataset's dock opened on what its link says (`#lib/dock/link.ts`): the search and the filters, the row opened and
- * the graph's entity, whose rows are listed where the link names no words, narrowed by its filters. The panels the link names are the page's to bring in front, over the layout it restores: the
- * link is answered for that.
+ * the graph's entity, whose rows are listed where the link names no words, narrowed by its filters. The panels the
+ * link names are the page's to bring in front, over the layout it restores: the link is answered for that.
  *
  * Two halves, so a load stays pure: `linkFor` reads the link and says what of it this dataset cannot use, touching no
  * state, and `applyLink` makes the explorer, the graph and the atlas follow it, which only the page on screen does

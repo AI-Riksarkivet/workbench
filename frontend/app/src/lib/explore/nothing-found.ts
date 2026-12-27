@@ -20,7 +20,10 @@ export function noRowsOf(selection: {
 	if (selection.found > 0)
 		return {
 			title: 'No rows',
-			next: `None of the ${counted(selection.found, 'row')} meets the filters.`,
+			next:
+				selection.found === 1
+					? 'The one row found does not meet the filters.'
+					: `None of the ${counted(selection.found, 'row')} meets the filters.`,
 		};
 	const next =
 		selection.cut !== null

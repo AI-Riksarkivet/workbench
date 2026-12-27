@@ -37,6 +37,15 @@
 			title: what,
 		};
 	}
+	/** The query of a view somebody shared, which waits for the reader to run it. */
+	const notRun = ({ asked, run }: NonNullable<typeof explore.unasked>): OtherChip => ({
+		id: 'unasked',
+		label: 'Query not run',
+		title: `This shared view shows what a query finds: ${asked.text}`,
+		clear: 'Remove the query',
+		onclear: () => (explore.unasked = null),
+		act: { label: 'Run', name: 'Run the query', run },
+	});
 	const others = $derived.by((): OtherChip[] => {
 		if (selection !== null) {
 			const { of } = selection;
@@ -49,20 +58,7 @@
 				},
 			];
 		}
-		const { unasked } = explore;
-		const waiting: OtherChip[] =
-			unasked === null
-				? []
-				: [
-						{
-							id: 'unasked',
-							label: 'Query not run',
-							title: `This shared view shows what a query finds: ${unasked.asked.text}`,
-							clear: 'Remove the query',
-							onclear: () => (explore.unasked = null),
-							act: { label: 'Run', name: 'Run the query', run: unasked.run },
-						},
-					];
+		const waiting = explore.unasked === null ? [] : [notRun(explore.unasked)];
 		const { q, image } = explore.spec;
 		if (on === 'results' || (!q && !image)) return waiting;
 		return [
