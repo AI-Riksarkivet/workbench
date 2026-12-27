@@ -140,7 +140,7 @@ def start(tmp_path: Path) -> Generator[Callable[..., Stack]]:
     """Start a stack by its name, on ports of its own, in the one checkout; nothing it started outlives the test."""
     for path in ("tools", "postgres/bin", "tmp", ".localbin", "frontend/app/build"):
         (tmp_path / path).mkdir(parents=True)
-    for shared in ("Makefile", "scripts"):
+    for shared in ("Makefile", "mise.toml", "mise.lock", "scripts"):
         (tmp_path / shared).symlink_to(ROOT / shared)
     (tmp_path / "frontend/app/build/index.html").touch()
     for program in ("tools/uv", "tools/bun", ".localbin/bao", *(f"postgres/bin/{name}" for name in ("initdb", "postgres", "pg_isready", "psql"))):

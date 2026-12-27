@@ -1,0 +1,18 @@
+# The command-line tools a machine needs beside this checkout, one version each, installed by `make install` and used by every
+# make target. mise.lock (`mise lock`) holds each download's digest, and a tool it lacks is refused.
+#
+# bun is the version of frontend/package.json's `packageManager` and of the images; kubectl is within one minor version of the
+# development cluster. Dagger is not here: dagger.json names it (scripts/dagger.sh).
+min_version = "2026.12.14"
+
+[tools]
+bun = "1.4.2"
+helm = "3.22.0"
+kubectl = "1.37.0"
+prek = "0.5.3"
+uv = "0.13.10"
+
+[settings]
+lockfile = true
+locked = true
+lockfile_platforms = ["linux-arm64", "linux-x64", "macos-arm64"]

@@ -57,8 +57,9 @@ Each item gets the model's proposals, with the model, its version and its score,
 ## Working on it
 
 The work is tracked as GitHub issues, in the order of the pinned "Workbench map" issue; the decisions are in
-`docs/adr/`. Development: `make install`, then `make local` to run it on demo data, `make check` and `make test`. Images
-are built with Dagger: `dagger call image --name=<stem>`. A new clone names Sjöbod's repository before its first
+`docs/adr/`. Development: install [mise](https://mise.jdx.dev/installing-mise.html), which gets the tools at their
+versions (`mise.toml`), then `make install`, then `make local` to run it on demo data, `make check` and `make test`.
+Images are built with Dagger: `dagger call image --name=<stem>`. A new clone names Sjöbod's repository before its first
 `make check`, as `export SJOBOD_CONTRACT_SOURCE := <a sjobod checkout's path, or its git URL>` in
 `~/.config/workbench/local.mk` (`make check` compares the vendored contract with it, `docs/sjobod/PROVENANCE.md`); ask
 the owner for Sjöbod's address.

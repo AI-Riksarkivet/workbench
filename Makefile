@@ -15,6 +15,21 @@ HOST_SETTINGS ?= $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/workbench/local.mk
 -include local.mk
 PYTEST_WORKERS ?= 8
 
+# The command-line tools (uv, bun, helm, kubectl, prek) at the versions mise.toml names, first on every recipe's PATH: a
+# missing one is installed here, against mise.lock, since a tool mise lacks would else be whichever the host has. Running a
+# checkout's make is trusting it, so a new worktree needs no `mise trust`. Without mise a target runs on the host's own
+# tools and says so; a CI container has its own by its image.
+ifneq ($(shell command -v mise),)
+export MISE_TRUSTED_CONFIG_PATHS := $(CURDIR)
+TOOLS := $(shell mise -C $(CURDIR) install --quiet >&2 && mise -C $(CURDIR) bin-paths | paste -sd: -)
+ifeq ($(TOOLS),)
+$(error mise could not provide the tools mise.toml names, as it says above)
+endif
+export PATH := $(TOOLS):$(PATH)
+else ifeq ($(CI),)
+$(warning mise is not installed, so this runs on the tools of this machine, whatever their versions: https://mise.jdx.dev/installing-mise.html)
+endif
+
 help:
 	@echo "Targets: install local local-stop test lint fmt typecheck check chart-check frontend-check app-dev app-e2e SPEC= GREP= dagger-e2e fga-test fga-model openfga openbao postgres image NAME=<stem> claude-bootstrap"
 	@echo "Dev cluster (docs/DEPLOY.md): deploy-dev undeploy-dev, or one step at a time: dev-images dev-postgres dev-openfga dev-model-stand-in dev-release dev-readback; the live lakehouse suite: dev-live-suite"
