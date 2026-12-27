@@ -306,10 +306,17 @@ def _kept_of(base: Declared, declared: Declared) -> Declared:
 def _about(space: AtlasSpace, columns: Sequence[str], held: Collection[str], *, stamped: bool) -> AtlasSpace:
     """``space`` with ``columns`` as its topics, the broadest first: one a channel already reads, of the columns ``held``,
     is that channel, and any other is one more after them. A topic taken out is still a colour of a ``stamped`` space,
-    whose channels are its writer's; where there is no stamp it was put there as a topic alone, and goes."""
+    whose channels are its writer's; where there is no stamp it was put there as a topic alone, and goes. A new channel is
+    called by its column, or that and a number where a colour of another column is called so."""
     channels = space.channels if stamped else [channel for channel in space.channels if channel.name not in space.topics or channel.source(held) in columns]
     named = {channel.source(held): channel for channel in reversed(channels)}
-    topics = [named.get(column) or AtlasChannel(name=column, column=column) for column in columns]
+    taken = {channel.name for channel in channels}
+    for column in columns:
+        if column not in named:
+            name = next(name for name in (column, *(f"{column}_{n}" for n in range(2, len(taken) + 3))) if name not in taken)
+            taken.add(name)
+            named[column] = AtlasChannel(name=name, column=column)
+    topics = [named[column] for column in columns]
     return space.model_copy(update={"channels": [*channels, *(topic for topic in topics if topic not in channels)], "topics": [topic.name for topic in topics]})
 
 
@@ -493,17 +500,18 @@ def declare(
     )
     if base is not None:
         declared = _kept_of(base, declared)
-    return _with_topics(declared, search, answers, stamped=stamped)
+    return _with_topics(declared, search, answers, standing, stamped=stamped)
 
 
-def _with_topics(declared: Declared, search: SearchOption, answers: Answers, *, stamped: bool) -> Declared:
+def _with_topics(declared: Declared, search: SearchOption, answers: Answers, standing: Declared | None, *, stamped: bool) -> Declared:
     """``declared`` with the topics a person named, now or when they described it last, on every atlas of the items' own
-    rows."""
+    rows: none where the description ``standing`` draws those rows and names none, which is an answer too."""
     path = "search.atlas_topics"
     topics = _columns(path, search.atlas_topics, answers)
     if topics and path in answers and all(space.table != search.row_table for space in declared.atlas):
         raise AnswerRefused(path, "says what the points of an atlas are about: name their x and y, or leave it out")
-    if path not in answers and not topics:
+    drawn = [space for space in standing.atlas if space.table == search.row_table] if standing is not None else []
+    if path not in answers and not topics and (not drawn or any(space.topics for space in drawn)):
         return declared
     held = {*search.atlas_topics.candidates, *(search.atlas_topics.value or [])}
     atlas = [_about(space, topics, held, stamped=stamped) if space.table == search.row_table else space for space in declared.atlas]

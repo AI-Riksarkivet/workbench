@@ -573,7 +573,7 @@ def _stated(graph: dict[str, Any]) -> dict[str, Any]:
                     "search.atlas_y: 'weight' is a point's x: its y is another column",
                 ),
                 (
-                    "atlas-topics-of-numbers",
+                    "a-list-names-what-is-not-offered",
                     {"search.atlas_x": "weight", "search.atlas_y": "item_id", "search.atlas_topics": ["item_id"]},
                     "search.atlas_topics: item_id not among its candidates",
                 ),
@@ -709,10 +709,11 @@ def test_the_topics_a_person_names_are_on_every_atlas_of_the_items_and_a_stamps_
     people: _People, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The stamp names one topic, by a name of its own: olga puts a broader one before it, which another answer leaves as it
-    is, and then takes both out: the stamp's is the colour it was."""
+    is, and then takes both out, which another answer leaves so too: the stamp's is the colour it was. A topic whose name
+    the stamp gives a colour of another column gets one of its own."""
     monkeypatch.setattr(registry, "RECORD_RECHECK_S", 0.0)
     rows = LETTER_ROWS.append_column("era", pa.array(["old"] * LETTER_ROWS.num_rows)).append_column("hand", pa.array(["a"] * LETTER_ROWS.num_rows))
-    colours = [{"name": "word", "column": "text"}, {"name": "period", "column": "era"}]
+    colours = [{"name": "hand", "column": "text"}, {"name": "period", "column": "era"}]
     atlas = {"name": "voyage", "table": "letters", "x": "east", "y": "north", "channels": colours, "topics": ["period"]}
     stamp = {"identity": {"key_fields": ["letter"]}, "display": {"title": ["text"]}, "search": {"row_table": "letters"}, "atlas": [atlas]}
     write_table(tmp_path / "archive", ["acme", "letters", "letters"], rows, descriptor=stamp)
@@ -727,13 +728,15 @@ def test_the_topics_a_person_names_are_on_every_atlas_of_the_items_and_a_stamps_
     broader = overridden({"search.atlas_topics": ["hand", "era"]})
     unasked = overridden({"search.title": ["text"]})
     none = overridden({"search.atlas_topics": None})
+    still_none = overridden({"search.title": ["hand"]})
     _, [chunk] = read_by_chunks(people.viewer, "/api/atlas/points", {"dataset": LETTERS})
 
     assert (offered["value"], "hand" in offered["candidates"]) == (["era"], True)
-    assert broader == ([("word", "text"), ("period", "era"), ("hand", "hand")], ["hand", "period"], ["search.atlas_topics"])
+    assert broader == ([("hand", "text"), ("period", "era"), ("hand_2", "hand")], ["hand_2", "period"], ["search.atlas_topics"])
     assert unasked == broader
-    assert none == ([("word", "text"), ("period", "era")], [], ["search.atlas_topics"])
-    assert {name for name in chunk_rows([chunk])[0] if name.startswith("channel:")} == {"channel:word", "channel:period"}
+    assert none == ([("hand", "text"), ("period", "era")], [], ["search.atlas_topics"])
+    assert still_none == (*none[:2], ["search.title", "search.atlas_topics"])
+    assert {name for name in chunk_rows([chunk])[0] if name.startswith("channel:")} == {"channel:hand", "channel:period"}
 
 
 def test_a_record_naming_its_graph_by_the_published_contract_reads_as_the_graph_it_is(people: _People, state_database: StateDatabase, tmp_path: Path) -> None:
