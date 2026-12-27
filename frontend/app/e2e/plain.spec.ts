@@ -273,7 +273,7 @@ test('a plain table opens on its rows beside its schema; a row opened from the k
 	await page.keyboard.press('Enter');
 	await expect.poll(() => dockGroups(page)).toEqual([['Rows'], ['Schema'], ['Row']]);
 	const row = page.getByRole('region', { name: 'Row', exact: true });
-	await expect(row.getByRole('term').first()).toHaveText(/^\s*n\s*int64\s*$/);
+	await expect(row.getByRole('term').first()).toHaveText(/^\s*n\s*whole number\s*$/);
 	await expect(row.getByRole('button', { name: 'Copy note', exact: true })).toBeAttached();
 	await expect(last).toBeFocused();
 	await expect(last).toBeInViewport();
@@ -383,10 +383,10 @@ test('what a plain table cannot do is disabled with its reason', async ({ page, 
 	await expect(page.getByRole('menu')).toHaveCount(0);
 	await page.getByRole('table').getByRole('row').nth(1).click();
 	const send = footer(page, 'Row').getByRole('button', { name: 'Send to a project' });
-	await expect(send).toHaveAccessibleDescription("source 'archive' is not marked annotatable");
+	await expect(send).toHaveAccessibleDescription("source 'archive' can be read here but not labeled: whoever runs the workbench may allow labeling it");
 	await send.focus();
 	await expect(page.getByRole('status').filter({ hasText: /^Send to a project — / })).toHaveText(
-		"Send to a project — source 'archive' is not marked annotatable",
+		"Send to a project — source 'archive' can be read here but not labeled: whoever runs the workbench may allow labeling it",
 	);
 	await send.blur();
 	await expect(page.getByRole('status').filter({ hasText: /^Send to a project — / })).toBeHidden();

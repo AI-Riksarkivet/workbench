@@ -678,7 +678,7 @@ const PLAIN_ROWS = [
 	media: {},
 	score: null as number | null,
 }));
-const READ_ONLY = "source 'archive' is not marked annotatable";
+const READ_ONLY = "source 'archive' can be read here but not labeled: whoever runs the workbench may allow labeling it";
 const NOT_WRITTEN =
 	'the catalog lists it, but holds no version of it to read: declared and never written, or its data removed';
 const REFUSED_EVERY_TABLE =

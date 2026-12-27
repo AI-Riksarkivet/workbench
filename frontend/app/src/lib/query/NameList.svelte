@@ -8,6 +8,7 @@
 	import * as Collapsible from '@ui-kit/core/collapsible';
 	import { MiddleTruncation } from '@ui-kit/core/middle-truncation';
 	import { schemaKind } from '#lib/explore/pane-capabilities.ts';
+	import { typeText } from '#lib/schema/words.ts';
 	import { kindIcon } from '#lib/plain/column-icons.ts';
 	import type { Nameable } from './scope.ts';
 
@@ -91,8 +92,8 @@
 										<KindIcon class="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
 										<span class="truncate">{column.name}</span>
 										<span
-											class="text-muted-foreground ml-auto max-w-[45%] shrink truncate pl-2 font-mono"
-											>{column.is_blob ? 'media' : column.arrow_type}</span
+											class="text-muted-foreground ml-auto max-w-[45%] shrink truncate pl-2"
+											>{typeText({ vector_dim: null, ...column, is_blob: column.is_blob === true })}</span
 										>
 									</button>
 								</li>

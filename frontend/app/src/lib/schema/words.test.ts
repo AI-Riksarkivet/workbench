@@ -60,12 +60,12 @@ describe('what the schema says of an index and of a table’s files', () => {
 describe('a field’s type as a card says it', () => {
 	it.each([
 		['fixed_size_list<item: float>[768]', { vector_dim: 768 }, 'vector 768'],
-		['extension<lance.blob.v2<BlobType>>', { is_blob: true }, 'blob'],
-		['list<item: string>', {}, 'list<string>'],
-		['timestamp[us, tz=UTC]', {}, 'timestamp'],
-		['dictionary<values=string, indices=int32, ordered=0>', {}, 'string'],
-		['struct<a: int64, b: string>', {}, 'struct'],
-		['fixed_size_list<item: uint8>[64]', {}, 'list<uint8>'],
+		['extension<lance.blob.v2<BlobType>>', { is_blob: true }, 'file'],
+		['list<item: string>', {}, 'list of text'],
+		['timestamp[us, tz=UTC]', {}, 'date and time'],
+		['dictionary<values=string, indices=int32, ordered=0>', {}, 'text'],
+		['struct<a: int64, b: string>', {}, 'record'],
+		['fixed_size_list<item: uint8>[64]', {}, 'list of numbers'],
 		['extension<arrow.uuid>', {}, 'uuid'],
 		[
 			'extension<arrow.fixed_shape_tensor[value_type=float, shape=[2,2]]>',
@@ -73,7 +73,7 @@ describe('a field’s type as a card says it', () => {
 			'fixed_shape_tensor',
 		],
 		['extension<geoarrow.wkb<WkbType>>', {}, 'geoarrow.wkb'],
-		['int64', {}, 'int64'],
+		['decimal128(9, 2)', {}, 'number'],
 	])('%s', (arrow_type, extra, said) => {
 		expect(typeText({ arrow_type, vector_dim: null, is_blob: false, ...extra })).toBe(said);
 	});

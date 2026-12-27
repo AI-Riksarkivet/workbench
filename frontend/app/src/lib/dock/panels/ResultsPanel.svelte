@@ -311,13 +311,15 @@
 		const kept = columns.filter((c) => !('key' in c && DRAWN.includes(String(c.key))));
 		const rows = browsingDocuments ? docs : listedHits;
 		const first = paged ? (explore.docsPage - 1) * PER_PAGE + 1 : 1;
+		const table = itemsTable(ds, activeTable());
+		const version = table === null ? undefined : ds.descriptor.tables[table]?.version;
 		return {
 			name: csvName(
 				ds.id,
 				browsingDocuments
 					? (ds.descriptor.declared.document?.table ?? 'documents')
-					: (ds.descriptor.declared.search?.row_table ?? 'rows'),
-				...(browsingDocuments || ds.rowTableVersion === null ? [] : [`v${ds.rowTableVersion}`]),
+					: (table ?? 'rows'),
+				...(browsingDocuments || version === undefined ? [] : [`v${version}`]),
 				...(explore.filters.length > 0 && !browsingDocuments ? ['filtered'] : []),
 				`${browsingDocuments ? 'documents' : 'rows'} ${first}-${first + rows.length - 1}`,
 			),

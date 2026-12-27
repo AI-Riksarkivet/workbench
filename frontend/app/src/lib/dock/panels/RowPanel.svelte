@@ -216,7 +216,7 @@
 							>{column.name}</span
 						>
 						<span
-							class="text-muted-foreground block truncate font-mono text-xs"
+							class="text-muted-foreground block truncate text-xs"
 							title={column.arrow_type}
 							>{typeText({
 								...column,

@@ -250,13 +250,19 @@ describe('DatasetView — structurally different corpus (acid-test shape)', () =
 			name,
 			row_table: 'pages',
 			fts: column === null ? null : { table: 'pages', column },
+			vectors: {},
+			rerank: false,
+			filterable: [],
 		});
 		const searches = [search('names', 'name'), search('lines', 'body'), search('faces', null)];
 		const display = { ...IMAGES.declared.display, title };
 		const declared = { ...IMAGES.declared, display, search: searches[0], searches };
 		setActiveTable(on);
 		onTestFinished(() => setActiveTable(null));
-		expect(view({ ...IMAGES, declared }).leavesTitlesOut).toBe(out);
+		const of = view({ ...IMAGES, declared });
+		expect(of.leavesTitlesOut).toBe(out);
+		// The search the page is on says which ways there are, whatever the default search has.
+		expect(of.hasMode('fts')).toBe(on !== 'faces');
 	});
 
 	it('handles a single-field identity', () => {

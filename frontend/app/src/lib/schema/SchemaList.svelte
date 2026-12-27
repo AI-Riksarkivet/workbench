@@ -12,7 +12,16 @@
 	import { placed, type Lit, type Picking } from '#lib/describe/picking.ts';
 	import { counted } from '#lib/dock/panel-footer.ts';
 	import { tableIcon } from './role-icons.ts';
-	import { coverage, indexKind, isKey, referencesOf, rolesOf, storage, usesOf } from './words.ts';
+	import {
+		coverage,
+		indexKind,
+		isKey,
+		referencesOf,
+		rolesOf,
+		storage,
+		typeText,
+		usesOf,
+	} from './words.ts';
 
 	let {
 		schema,
@@ -145,9 +154,9 @@
 							>{field.name}</th
 						>
 						<Table.Cell
-							class="text-muted-foreground min-w-28 py-1.5 font-mono text-xs [overflow-wrap:anywhere] whitespace-normal"
-							>{field.arrow_type}{#if !field.nullable}<span class="font-sans">, never null</span
-								>{/if}</Table.Cell
+							class="text-muted-foreground min-w-28 py-1.5 text-xs whitespace-normal"
+							title={field.arrow_type}
+							>{typeText(field)}{field.nullable ? '' : ', never null'}</Table.Cell
 						>
 						<Table.Cell class="min-w-24 py-1.5 whitespace-normal"
 							>{#if picking && picking.offers(table.name, field.name).length > 0}

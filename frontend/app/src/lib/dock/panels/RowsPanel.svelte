@@ -79,6 +79,7 @@
 	import SendAction from '#lib/explore/components/send-action.svelte';
 	import PanelHelp from '#lib/dock/PanelHelp.svelte';
 	import { refusesRequest, statusOf } from '#lib/failure.ts';
+	import { typeText } from '#lib/schema/words.ts';
 	import { writtenVersion } from '#lib/api/reading.ts';
 
 	const uid = $props.id();
@@ -471,8 +472,12 @@
 					aria-label="Column {column.name}"
 					aria-describedby={why === null ? undefined : `${uid}-unsorted`}
 				>
-					<DropdownMenu.Label class="font-mono text-xs normal-case"
-						>{column.name} · {column.arrow_type}</DropdownMenu.Label
+					<DropdownMenu.Label class="text-xs normal-case" title={column.arrow_type}
+						>{column.name} · {typeText({
+							...column,
+							is_blob: column.kind === 'blob',
+							vector_dim: column.dim,
+						})}</DropdownMenu.Label
 					>
 					{#if why === null}
 						<DropdownMenu.Item class="text-xs" onSelect={() => plain.sort(column.name, 'asc')}>

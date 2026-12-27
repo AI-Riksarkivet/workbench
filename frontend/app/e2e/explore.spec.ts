@@ -162,11 +162,11 @@ test('the Row tab lists each value of a described hit’s row with its type and 
 	await expect(shown(page, 'Row')).toHaveText('Page 2 of 2 in Player · chunks, row id 1');
 	// Each type in the short words the schema's cards have for it, the whole of it the tooltip.
 	await expect(row.getByRole('term')).toHaveText([
-		/doc_id\s*string/,
-		/chunk_id\s*int64/,
-		/title\s*string/,
-		/text\s*string/,
-		/transcriber\s*string/,
+		/doc_id\s*text/,
+		/chunk_id\s*whole number/,
+		/title\s*text/,
+		/text\s*text/,
+		/transcriber\s*text/,
 		/embedding\s*vector 8/,
 	]);
 	await expect(row.getByTitle('fixed_size_list<item: float>[8]')).toHaveText('vector 8');

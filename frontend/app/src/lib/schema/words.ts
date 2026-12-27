@@ -115,20 +115,36 @@ export function referencesOf(
 	});
 }
 
-/** A field's type as a card and the Row panel say it, short; the whole Arrow type is its tooltip and the list's. */
+/** The plain word for each of Arrow's own types that has one. */
+const TYPE_WORDS: readonly (readonly [RegExp, string])[] = [
+	[/^(large_)?string(_view)?$/, 'text'],
+	[/^u?int\d+$/, 'whole number'],
+	[/^(halffloat|float|double|decimal\d*)$/, 'number'],
+	[/^bool$/, 'yes or no'],
+	[/^date\d+$/, 'date'],
+	[/^timestamp$/, 'date and time'],
+	[/^time\d+$/, 'time'],
+	[/^(large_|fixed_size_)?binary(_view)?$/, 'bytes'],
+	[/^struct$/, 'record'],
+];
+const typeWord = (type: string): string =>
+	TYPE_WORDS.find(([is]) => is.test(type))?.[1] ?? type;
+
+/** A field's type in a plain word, short; the whole Arrow type is its tooltip wherever this is said. */
 export function typeText(
 	field: Pick<SchemaField, 'is_blob' | 'vector_dim' | 'arrow_type'>,
 ): string {
-	if (field.is_blob) return 'blob';
+	if (field.is_blob) return 'file';
 	if (field.vector_dim !== null) return `vector ${field.vector_dim}`;
 	const type = field.arrow_type;
 	const list = /^(?:large_|fixed_size_)?list<(?:\w+: )?(\w+)/.exec(type);
-	if (list) return `list<${list[1]}>`;
+	const held = list && typeWord(list[1]!);
+	if (held) return held === 'text' ? 'list of text' : /number/.test(held) ? 'list of numbers' : 'list';
 	const values = /^dictionary<values=(\w+)/.exec(type);
-	if (values) return values[1]!;
+	if (values) return typeWord(values[1]!);
 	const extension = /^extension<(?:arrow\.)?([\w.]+)/.exec(type);
 	if (extension) return extension[1]!;
-	return /^\w+/.exec(type)?.[0] ?? type;
+	return typeWord(/^\w+/.exec(type)?.[0] ?? type);
 }
 
 const INDEX_WORDS: Readonly<Record<string, string>> = {

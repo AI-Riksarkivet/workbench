@@ -495,12 +495,15 @@ export class DatasetView {
 	}
 
 	// ── search ────────────────────────────────────────────────────────
-	get filterFields(): string[] {
-		return this.declared.search?.filterable ?? [];
+	/** The search the page is on; for a name the dataset does not declare the default's, where the service refuses the
+	 *  search by that name. */
+	get #search(): SearchDecl | null {
+		return this.searchTable(activeTable()) ?? this.defaultSearchTable;
 	}
 
-	get hasFts(): boolean {
-		return this.declared.search?.fts != null;
+	/** The columns the default search may be narrowed by, which are those the viewer reads of an atlas's points. */
+	get filterFields(): string[] {
+		return this.defaultSearchTable?.filterable ?? [];
 	}
 
 	/** Whether a search by words leaves the titles out: it reads one column of the search the page is on, and that is none
@@ -518,14 +521,10 @@ export class DatasetView {
 		return !indexes.some((i) => i.columns.includes(fts.column) && i.positions === false);
 	}
 
-	get rerankable(): boolean {
-		return this.declared.search?.rerank ?? false;
-	}
-
-	/** Every declared embedding space, uniform — text/pixel/audio all alike. The
+	/** Every embedding space of the search the page is on, uniform — text/pixel/audio all alike. The
 	 *  only per-space behaviour (direct vs frame-join) rides on `onRowTable`. */
 	get vectorSpaces(): VectorSpace[] {
-		const search = this.declared.search;
+		const search = this.#search;
 		if (!search) return [];
 		return Object.entries(search.vectors).map(([key, b]) => ({
 			key,
@@ -541,7 +540,8 @@ export class DatasetView {
 	/** Whether the dataset declares vectors its items can be compared by, as the viewer picks them for an item's
 	 *  neighbours (`workbench.lancekit.nearest.similarity_binding`): its default search's, else its sampling's. */
 	get comparesItems(): boolean {
-		return this.vectorSpaces.length > 0 || this.declared.sampling?.embeddings != null;
+		const { vectors } = this.defaultSearchTable ?? {};
+		return Object.keys(vectors ?? {}).length > 0 || this.declared.sampling?.embeddings != null;
 	}
 
 	/** The modes the search bar should offer, derived GENERICALLY from the
@@ -550,7 +550,7 @@ export class DatasetView {
 	 *  hybrid/all composites. A dataset that declares a new embedding key gets a
 	 *  new mode with no code change here. */
 	get searchModes(): SearchMode[] {
-		const search = this.declared.search;
+		const search = this.#search;
 		if (!search) return [];
 		// Only spaces the search box can actually drive: text- or image-encoder
 		// spaces. A space with a foreign query encoder (e.g. an audio voiceprint) is

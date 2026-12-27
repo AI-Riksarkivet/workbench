@@ -468,7 +468,7 @@ def annotatable(source: SjobodSource | NamespaceSource | TablesSource) -> str | 
     source's only when git marks it ``annotatable``."""
     if isinstance(source, SjobodSource) or source.annotatable:
         return None
-    return f"source {source.name!r} is not marked annotatable"
+    return f"source {source.name!r} can be read here but not labeled: whoever runs the workbench may allow labeling it"
 
 
 def connect_source(

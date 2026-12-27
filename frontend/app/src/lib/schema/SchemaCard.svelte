@@ -186,7 +186,7 @@
 					>
 				{/if}
 				<span
-					class="text-muted-foreground relative ml-auto max-w-[55%] shrink-0 truncate pl-1 text-right font-mono text-xs @[17rem]:w-[5.5rem]"
+					class="text-muted-foreground relative ml-auto max-w-[55%] shrink-0 truncate pl-1 text-right text-xs @[17rem]:w-[5.5rem]"
 					title="{field.arrow_type}{field.nullable ? '' : ', never null'}">{typeText(field)}</span
 				>
 			</li>

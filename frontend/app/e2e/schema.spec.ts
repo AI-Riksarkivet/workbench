@@ -44,7 +44,7 @@ test('a described dataset’s schema draws its role tables joined by what they n
 	await expect(card(page, 'chunks')).toContainText('Items');
 	const fields = card(page, 'chunks').getByRole('list', { name: 'Fields of chunks' });
 	await expect(fields.getByRole('listitem').first()).toHaveText(
-		/doc_id\s*Part of the key\s*Names documents\.doc_id.*string/,
+		/doc_id\s*Part of the key\s*Names documents\.doc_id.*text\s*$/,
 	);
 	await expect(shown(page, 'Schema')).toHaveText('32 rows');
 	const describedBy = footer(page, 'Schema').getByText('Described by its pipeline');
@@ -99,7 +99,7 @@ test('the list carries the same facts and is read, folded and opened with the ke
 	await expect(rows).toHaveCount(28);
 	await expect(rows.nth(1)).toContainText(/chunks\s*Items, Atlas points\s*4 rows · v3 · 5 fields/);
 	await expect(rows.nth(2).getByRole('cell')).toHaveText([
-		'string',
+		'text',
 		'Key, Names its document',
 		'documents.doc_id',
 		'',

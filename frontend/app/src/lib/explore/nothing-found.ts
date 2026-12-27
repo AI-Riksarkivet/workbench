@@ -54,7 +54,7 @@ export function noHitsOf(
 	const said = [
 		...(words && offers.untitled ? ['Keyword reads the text, not the titles.'] : []),
 		...(ways.length > 0
-			? [`Try ${new Intl.ListFormat('en', { type: 'disjunction' }).format(ways)}.`]
+			? [`Try ${[ways.slice(0, -1).join(', '), ways.at(-1)].filter(Boolean).join(', or ')}.`]
 			: []),
 	];
 	return { title: 'No results', next: said.length === 0 ? null : said.join(' ') };
