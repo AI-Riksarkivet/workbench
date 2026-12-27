@@ -22,7 +22,8 @@ MEASURED on OpenBao 2.2.0 (`bao server -dev`, 2026-12-03): transit `sign` answer
 key; `verify` answers 200 `{"valid": true}` for a good signature of any version from `min_decryption_version` on, 200
 `{"valid": false}` for a bad one, and 400 for a version under `min_decryption_version` ("disallowed by policy (too
 old)"), one past the latest ("version is too new") and a malformed one ("no prefix"). A key's `min_decryption_version`
-retires every version under it at once.
+retires every version under it at once. Read again on 2.7.4 (2026-12-28), the same: a sign, a good and a bad signature,
+one of a retired version, and the 403 of a token the store does not hold.
 """
 
 import json

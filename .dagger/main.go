@@ -42,7 +42,7 @@ const (
 	PostgresImage = "postgres:17.6-bookworm"
 	// The secret store the suite signs media links and issues database logins against (tests/openbao.py): the OpenBao
 	// the platform's development stand-in runs (Sjöbod's deploy/fixtures/openbao). `make openbao` exports its binary.
-	OpenbaoImage = "openbao/openbao:2.2.0"
+	OpenbaoImage = "openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908"
 	// The object store an export writes to, with its STS taking the suite's ServiceAccount tokens (tests/rustfs.py):
 	// the RustFS Sjöbod's development store runs (Sjöbod's deploy/fixtures/rustfs). `make rustfs` exports its binary, a
 	// static build that runs on the host.
@@ -144,7 +144,7 @@ func (m *Workbench) Test(
 	// PostgreSQL refuses to run as root, so the suite runs as a user of its own, on the synced environment.
 	return m.python(src).
 		WithFile("/usr/local/bin/openfga", dag.Container().From(OpenfgaImage).File("/openfga")).
-		WithFile("/usr/local/bin/bao", dag.Container().From(OpenbaoImage).File("/bin/bao")).
+		WithFile("/usr/local/bin/bao", dag.Container().From(OpenbaoImage).File("/usr/bin/bao")).
 		WithFile("/usr/local/bin/rustfs", dag.Container().From(RustfsImage).File("/usr/bin/rustfs")).
 		WithDirectory("/opt/postgres", m.postgresServer(src.File("scripts/postgres-server.sh"))).
 		WithEnvVariable("WORKBENCH_POSTGRES_DIR", "/opt/postgres").

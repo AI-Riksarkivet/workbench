@@ -54,7 +54,7 @@ OPENBAO_BIN := $(CURDIR)/.localbin/bao
 OPENBAO_IMAGE = $(shell sed -n 's/^[[:space:]]*OpenbaoImage[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' .dagger/main.go)
 $(OPENBAO_BIN): .dagger/main.go
 	@mkdir -p $(dir $@)
-	cd /tmp && $(DAGGER) core container from --address=$(OPENBAO_IMAGE) file --path=/bin/bao export --path=$@
+	cd /tmp && $(DAGGER) core container from --address=$(OPENBAO_IMAGE) file --path=/usr/bin/bao export --path=$@
 	@chmod +x $@ && touch $@
 openbao: $(OPENBAO_BIN)
 
