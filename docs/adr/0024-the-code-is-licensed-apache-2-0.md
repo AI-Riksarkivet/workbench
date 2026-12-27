@@ -1,6 +1,6 @@
 # 0024. The code is licensed Apache-2.0 (2026-11-20)
 
-**Status:** accepted. Source: the owner, 2026-11-20, in the grilling session: "yes apache 2".
+**Status:** accepted. Source: the owner, 2026-11-20, in an interview: "yes apache 2".
 
 ## Context
 

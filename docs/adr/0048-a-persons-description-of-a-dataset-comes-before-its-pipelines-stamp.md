@@ -1,6 +1,6 @@
 # 0048. A person's description of a dataset comes before its pipeline's stamp (2026-12-20)
 
-**Status:** accepted, built (#143); amends 0014. Source: the owner, 2026-12-20, in the grilling of the workbench's
+**Status:** accepted, built (#143); amends 0014. Source: the owner, 2026-12-20, in an interview on the workbench's
 shell after the DataProbe review ("Yes i think so", to overriding a pipeline's description in the Schema panel, and
 "okey" to the order below).
 

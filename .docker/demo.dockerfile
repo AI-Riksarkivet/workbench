@@ -5,7 +5,7 @@
 # lakehouse's catalog doors on its pod's own token. Its closure is `search`'s (pylance, Pillow, workbench) and
 # `derive`'s (PyAV, numpy): neither the media image, which must carry no media parser (ADR 0043), nor derive's, which
 # ships only what derive runs, is the place for a tool that writes tables.
-# Build context = repo root:  scripts/dagger-image.sh --name demo --tag demo:dev
+# Build context = repo root:  make image NAME=demo
 
 # ── builder: two-step uv sync against the ROOT uv.lock ───────────────────────
 FROM ghcr.io/astral-sh/uv:python3.13-trixie-slim@sha256:c6596cb2d83b5631eadfed47fc0e764ff04410627982464a773739d93a8a23a6 AS builder

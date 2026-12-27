@@ -1,7 +1,7 @@
 # 0021. The old frontends are deleted while flows is parked (2026-11-20)
 
 **Status:** accepted; amends ADR 0011's "its code is not deleted" for the frontends only. Source: the owner, 2026-11-20,
-in the grilling session, asked whether the old explorer's workflow editor, the old studio app and the frozen
+in an interview, asked whether the old explorer's workflow editor, the old studio app and the frozen
 design-system copy may be deleted with the flows service kept: "Please delete and remove."
 
 ## Context

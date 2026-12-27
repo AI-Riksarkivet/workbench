@@ -4,7 +4,7 @@
 # derive.main:app (:8103, chart/templates/derive.yaml). It holds no grant: the chart gives its pod no ServiceAccount
 # token, no secret-store login, no database login and no lakehouse identity, and it reads a cell only on the link the
 # viewer signed for it. Each decode runs in a process of its own (`python -m derive.decode`) under an address-space limit.
-# Build context = repo root:  scripts/dagger-image.sh --name derive --tag derive:dev
+# Build context = repo root:  make image NAME=derive
 
 # ── builder: two-step uv sync against the ROOT uv.lock ───────────────────────
 FROM ghcr.io/astral-sh/uv:python3.13-trixie-slim@sha256:c6596cb2d83b5631eadfed47fc0e764ff04410627982464a773739d93a8a23a6 AS builder

@@ -1,6 +1,6 @@
 # 0019. An item with an unconfirmed proposal cannot be submitted (2026-11-20)
 
-**Status:** accepted. Source: the owner, 2026-11-20, in the grilling session, asked whether an item whose only label is
+**Status:** accepted. Source: the owner, 2026-11-20, in an interview, asked whether an item whose only label is
 a model's unconfirmed proposal may be submitted and published: "What best practices i guess", taking the
 recommendation.
 

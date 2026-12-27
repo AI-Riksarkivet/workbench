@@ -1,6 +1,6 @@
 # 0023. The workbench calls model endpoints and deploys no model (2026-11-20)
 
-**Status:** accepted. Source: the owner, 2026-11-20, in the grilling session, asked where models run for assist and
+**Status:** accepted. Source: the owner, 2026-11-20, in an interview, asked where models run for assist and
 semantic search: "endpoint ofc. we only connect".
 
 ## Context

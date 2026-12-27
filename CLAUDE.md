@@ -866,7 +866,16 @@ Two language-pure planes, as in Sjöbod; never blur them.
 - `docs/sjobod/`: Sjöbod's published contract, vendored (`PROVENANCE.md` says from which sha, how it is checked against the lakehouse as it runs and how to refresh it), and `used-doors.json`, the doors and terms the workbench uses, which the suite's stand-in lakehouses hold every request to (`tests/sjobod_doors.py`).
 - `GLOSSARY.md` (the glossary), `docs/adr/` (the decisions) and `docs/agents/` (how the workflow's skills use this
   repository): see § Agent skills.
-- `scripts/`: dev and ops scripts.
+- `scripts/`: what a make target, a hook, Dagger or an image runs, and no code a service imports. The local stack
+  (`local-stack.sh`, `local_secret_store.py`, `postgres-server.sh`, `dagger.sh`, `claude_bootstrap.py`); the demo data
+  (`seed_demo_corpus.py`, `load_demo_lakehouse.py`, `demo_recordings/`, both in the demo image); the checks
+  (`agent_check.sh`, `chart-refusals.sh` and what it calls, `fixture-policies.sh`, `forbidden_names.py`,
+  `mounted_credentials.py`, `sjobod_contract.py`, `test_delta.py`, `dev_live_suite.py`); what tests and examples are made
+  from (`test_films.py`, `record_derived_answers.py`, `make_timeline_example.py`); the readings (`*_readings.py`,
+  `scale_*`, `seed_scale_corpus.py`, `sql_case.py`, `stress_items.py`); the development OpenFGA's issuer mirror
+  (`issuer_mirror.py`, in the media image); and two for a person's own use: `read_published.py`, and
+  `coco_to_annotations.py`, which turns COCO labels into what `POST /tasks/{id}/import` takes. A script nothing runs or
+  names is deleted.
 
 Workspace membership is globbed: `[tool.uv.workspace] members = ["packages/*", "services/*"]` and
 `frontend/package.json` `workspaces = ["app", "packages/*", "examples/*"]`. A new Python member must ship a

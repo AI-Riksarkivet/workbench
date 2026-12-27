@@ -1,6 +1,6 @@
 # 0025. Live updates cover a project's screens and the canvas; dataset pages wait (2026-11-20)
 
-**Status:** accepted; sets the scope of ADR 0012. Source: the owner, 2026-11-20, in the grilling session: "we can do this
+**Status:** accepted; sets the scope of ADR 0012. Source: the owner, 2026-11-20, in an interview: "we can do this
 for now", after asking whether listening to the lakehouse's events later would couple the two too tightly.
 
 ## Context

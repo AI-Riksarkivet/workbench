@@ -1,6 +1,6 @@
 # 0027. Sampling orders a queue and selects items, by a project's strategy (2026-11-20)
 
-**Status:** accepted. Source: the owner, 2026-11-20, in the grilling session, on "active labeling and sampling": "Yes
+**Status:** accepted. Source: the owner, 2026-11-20, in an interview, on "active labeling and sampling": "Yes
 please" to ordering the queue and choosing which items enter a project, with the strategy set per project and always
 overridable; knowing when to stop is left for later.
 

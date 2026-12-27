@@ -1,6 +1,6 @@
 # 0022. A saved view is shared by its link (2026-11-20)
 
-**Status:** accepted. Source: the owner, 2026-11-20, in the grilling session: saved views are shared ("Dont we have
+**Status:** accepted. Source: the owner, 2026-11-20, in an interview: saved views are shared ("Dont we have
 postgres server for this?"), and by link ("share with link?").
 
 ## Context

@@ -1,6 +1,6 @@
 # 0026. A judge flags labels for a reviewer and decides nothing (2026-11-20)
 
-**Status:** accepted. Source: the owner, 2026-11-20, in the grilling session: the workbench does "ai labeling, ai as
+**Status:** accepted. Source: the owner, 2026-11-20, in an interview: the workbench does "ai labeling, ai as
 judge"; of three meanings offered, "Yes looks correct" to: a model reviews people's labels and flags the ones it
 disagrees with, first; a model accepting labels above a threshold in a reviewer's place, later, as a per-project
 setting.

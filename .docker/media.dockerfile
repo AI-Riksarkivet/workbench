@@ -5,7 +5,7 @@
 #   viewer.main:app (:8101) · search.main:app (:8102)
 # — under plain uvicorn: each app exports its own telemetry when `WORKBENCH_OTEL_ENABLED` is on, the SDK wired in process
 # by the app factory (`workbench.otel`), so no launcher wraps the command.
-# Build context = repo root:  scripts/dagger-image.sh --name media --tag media:dev
+# Build context = repo root:  make image NAME=media
 
 # ── builder: two-step uv sync against the ROOT uv.lock ───────────────────────
 FROM ghcr.io/astral-sh/uv:python3.13-trixie-slim@sha256:c6596cb2d83b5631eadfed47fc0e764ff04410627982464a773739d93a8a23a6 AS builder

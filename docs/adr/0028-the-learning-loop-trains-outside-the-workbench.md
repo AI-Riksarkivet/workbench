@@ -1,6 +1,6 @@
 # 0028. The learning loop trains outside the workbench (2026-11-20)
 
-**Status:** accepted. Source: the owner, 2026-11-20, in the grilling session, on "reinforcement learning": "Yes sound
+**Status:** accepted. Source: the owner, 2026-11-20, in an interview, on "reinforcement learning": "Yes sound
 right" to a model that improves from people's corrections through periodic training; and "Correct" to the workbench
 only publishing labels, with a pipeline on the owner's compute training from the published table.
 

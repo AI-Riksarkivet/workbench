@@ -1,6 +1,6 @@
 # 0018. The supported browsers are current Chrome and Edge on a machine with a GPU (2026-11-20)
 
-**Status:** accepted. Source: the owner, 2026-11-20, in the grilling session, to "state current Chrome or Edge on a
+**Status:** accepted. Source: the owner, 2026-11-20, in an interview, to "state current Chrome or Edge on a
 machine with a GPU as the supported target and show a clear page otherwise, with no fallback renderer": "for now yes?".
 
 ## Context

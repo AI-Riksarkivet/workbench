@@ -1,7 +1,7 @@
 # 0029. A first model slice comes before the loop on the lakehouse (2026-11-20)
 
-**Status:** accepted; changes the order agreed earlier the same day. Source: the owner, 2026-11-20, in the grilling
-session, asked whether the model work should move earlier now that it is a core purpose: "I think yes".
+**Status:** accepted; changes the order agreed earlier the same day. Source: the owner, 2026-11-20, in an
+interview, asked whether the model work should move earlier now that it is a core purpose: "I think yes".
 
 ## Context
 

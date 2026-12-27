@@ -1,7 +1,7 @@
 # 0031. A project may accept confident proposals, with a sample checked by a person (2026-11-20)
 
-**Status:** accepted; amends ADR 0019 for projects that switch it on. Source: the owner, 2026-11-20, in the grilling
-session, asked whether proposals above a confidence threshold may be accepted automatically with a random share still
+**Status:** accepted; amends ADR 0019 for projects that switch it on. Source: the owner, 2026-11-20, in an
+interview, asked whether proposals above a confidence threshold may be accepted automatically with a random share still
 sent to a person, as a per-project setting that is off by default: "Yes".
 
 ## Context

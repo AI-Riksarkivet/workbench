@@ -1,6 +1,6 @@
 # 0020. A reload keeps the session through the issuer's own session, with no token stored (2026-11-20)
 
-**Status:** accepted. Source: the owner, 2026-11-20, in the grilling session, on staying signed in across a reload:
+**Status:** accepted. Source: the owner, 2026-11-20, in an interview, on staying signed in across a reload:
 "ofc fix it. best practices".
 
 ## Context
