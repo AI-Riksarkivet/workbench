@@ -24,7 +24,7 @@
 	import { hitKey } from '#lib/explore/utils.ts';
 	import { failureText, refusesRequest, statusOf } from '#lib/failure.ts';
 	import { itemName } from '#lib/item-name.ts';
-	import type { AtlasMapState } from './atlas-tools.ts';
+	import { outsideNote, type AtlasMapState } from './atlas-tools.ts';
 	import AtlasTooltip from './AtlasTooltip.svelte';
 	import { crossFilter } from './cross-filter.svelte.ts';
 	import { pointItem, thumbSource } from './pictures.ts';
@@ -273,6 +273,7 @@
 				: null,
 			selectionListed(MAP_ROWS_MAX, selected, SEND_TASK_CAP),
 		),
+		notes: outsideNote(f),
 		ms: f.ms,
 		settling: f.arrived < f.total,
 	});

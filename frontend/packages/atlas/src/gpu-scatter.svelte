@@ -18,6 +18,9 @@
 
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { on } from 'svelte/events';
+	import { ownWindow } from '@ui-kit/core/element-size';
+	import PointerCard from '@workbench/gpu/PointerCard.svelte';
 	import {
 		storageBufferWith,
 		vertexBufferWith,
@@ -36,7 +39,7 @@
 	import { TextLayer, type Drawn } from '@workbench/gpu/text/text-layer';
 	import { themeRgba } from '@workbench/gpu/theme-colours';
 	import ZoomControls from '@workbench/gpu/ZoomControls.svelte';
-	import { pointLook } from './atlas-look.ts';
+	import { litLook, pointLook } from './atlas-look.ts';
 	import {
 		MARK_FLOATS,
 		markLayout,
@@ -50,7 +53,7 @@
 		type Mark,
 		type NearMarks,
 	} from './atlas-spokes.pipeline.ts';
-	import { levelAt, nameOpacity, type MapName } from './atlas-names.ts';
+	import { levelAt, nameOpacity, saidOf, type MapName } from './atlas-names.ts';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { Button } from '@ui-kit/core/button';
 	import { rested } from '@workbench/gpu/rests';
@@ -88,7 +91,7 @@
 		type PointsInputs,
 		type PositionBuffer,
 	} from './atlas-points.pipeline.ts';
-	import { drawOrder } from './atlas-order.ts';
+	import { drawOrder, litIn } from './atlas-order.ts';
 	/**
 	 * gpu-scatter — a self-contained WebGPU point-scatter renderer for the atlas.
 	 *
@@ -143,6 +146,7 @@
 		x: xs,
 		y: ys,
 		home,
+		label,
 		baseRgb,
 		// aliased: a bare `state` binding shadows the `$state` rune (svelte error).
 		state: pointState,
@@ -174,6 +178,8 @@
 		/** What a fit shows, and which points it is of: another box of the same points (more of them arrived) is eased to
 		 *  while the reader has not moved the camera, never after. */
 		home: { of: string; box: Extent };
+		/** The map in words. */
+		label: string;
 		baseRgb: Uint8Array; // length 4*count, each point's hue; the fourth byte is unused
 		state: Uint8Array; // length count, membership enum (0 NORMAL / 1 NOISE / 2 DIMMED / 3 HIDDEN)
 		filterAlpha: number; // 0..120 byte-scale opacity of DIMMED points (slider)
@@ -260,9 +266,13 @@
 	const MAP_NUMBER_PX = 10;
 	/** A cluster called by nothing but its number says little: it is written smaller, and in the muted colour. */
 	const UNNAMED_PX = 11;
+	/** The space between a name moved off its place and the line it left, CSS px. */
+	const LINES_APART = 4;
 	/** How much of the room around a name and its number is shared, CSS px, so they stand a space apart. */
 	const NUMBER_OVERLAP = 3;
 	const MAP_NAME_CHARS = 36;
+	/** What it is cut to where there is no room for that. */
+	const SHORT_NAME_CHARS = 20;
 	/** A group of fewer points than this is named beside its points, not over them. */
 	const NAMED_OVER = 60;
 
@@ -282,6 +292,8 @@
 	let count = 0;
 	/** How large a dot was last drawn, CSS px across. */
 	let dotSize = 0;
+	/** How many of the points drawn were lit among others; null while none is left out. */
+	let lit: number | null = null;
 	/** How many points are drawn, and whether which they are or their states changed since: put in order in the next
 	 *  frame, once however many arrivals and selections it holds. */
 	let ordered = 0;
@@ -356,6 +368,7 @@
 	/** Put the points of `runs` in the order they are drawn, those that stand back first. */
 	function writeOrder({ on }: GpuHandles, runs: readonly (readonly [number, number])[]): void {
 		const order = drawOrder(pointState, runs);
+		lit = litIn(order);
 		ordered = order.length;
 		orderBuffer = vertexBufferWith(on.root, orderLayout, orderBuffer, ordered, order);
 		orderStale = false;
@@ -376,8 +389,13 @@
 	/** How much of the view a region the reader goes to fills, and how much closer than the fit that may be. */
 	const REGION_SHARE = 0.5;
 	const REGION_CLOSEST = 12;
-	/** Go to the part of the map that `box` is, never farther off than the whole of it. */
-	export function goTo(box: Extent): void {
+	/** What the map was last taken to, said once to who does not see it move. */
+	let wentTo = $state('');
+	/** Go to the part of the map that `box` is, called `name`, never farther off than the whole of it. */
+	export function goTo(box: Extent, name: string): void {
+		// What comes to lie under a pointer that did not move is not what the reader points at.
+		pointer.leave();
+		wentTo = name;
 		const whole = fitCamera();
 		const closest = (whole.scale / camera.ratio) * REGION_CLOSEST;
 		const to = camera.around(box, insets, { share: REGION_SHARE, closest });
@@ -418,6 +436,9 @@
 		dotSize = pointSize > 0 ? Math.max(1.5, pointSize) : drawnAs.size;
 		meter?.begin();
 		s.resize(width, height, camera.ratio);
+		if (orderStale) writeOrder(gpu, runs);
+		const own = { size: dotSize, opacity: drawnAs.opacity };
+		const litAs = lit === null ? own : litLook(lit, width * height, zoomed, own);
 
 		const page = themeRgba('--card', '#000000');
 		// Byte alphas → 0..1 here. A slider tick changes only filterAlpha and is
@@ -428,6 +449,8 @@
 			ratio: camera.ratio,
 			pointSize: dotSize * camera.ratio,
 			opacity: drawnAs.opacity,
+			litSize: litAs.size * camera.ratio,
+			litOpacity: litAs.opacity,
 			// Under a few joined points the rest is the ground they are read against, not points to pick from.
 			filterAlpha: (filterAlpha / 255) * (near ? NEAR_DIMS : 1),
 			back: drawnAs.back,
@@ -436,7 +459,6 @@
 				? d.vec4f(hovered.rgb[0] / 255, hovered.rgb[1] / 255, hovered.rgb[2] / 255, 1)
 				: d.vec4f(0, 0, 0, 0),
 		});
-		if (orderStale) writeOrder(gpu, runs);
 		if (dots === null && posBuffer && colorBuffer) dots = dotsOf(gpu, posBuffer, colorBuffer);
 		const marked = writeMarks(gpu);
 		const spokes = writeSpokes(gpu);
@@ -548,8 +570,6 @@
 	/** Lay the names out for this camera and hand them to the text layer; what is written. The active point's name is
 	 *  placed first, then the regions', the larger group's first; none lies under an overlay. */
 	function writeNames(layer: TextLayer): string[] {
-		const short = (name: string): string =>
-			name.length <= MAP_NAME_CHARS ? name : `${name.slice(0, MAP_NAME_CHARS - 1).trimEnd()}…`;
 		const ink = themeRgba('--foreground', '#dddddd');
 		const quiet = themeRgba('--muted-foreground', '#999999');
 		const halo = themeRgba('--card', '#000000', 0.85);
@@ -559,7 +579,7 @@
 		const written: string[] = [];
 		placedNames = [];
 		if (marker && marker.name !== '') {
-			const name = short(marker.name);
+			const name = short(marker.name, MAP_NAME_CHARS);
 			const at = { x: camera.left(marker.x), y: camera.top(marker.y) };
 			const [placed] = placer.place(
 				[{ ...at, ...layer.measure(name, MAP_NAME_PX), gap: 12, pinned: true }],
@@ -588,67 +608,85 @@
 				return { name, few, px, opacity: nameOpacity(across * px, Math.min(width, height)) };
 			})
 			.filter(({ opacity }) => opacity > 0)
-			.sort((a, b) => b.name.count - a.name.count);
-		// A number that only tells two clusters of one name apart stands after it, smaller and quieter.
-		const asks = regions.map(({ name, few, px }) => {
-			const word = layer.measure(short(name.text), sizeOf(name));
+			// Those over their points first, whose place is theirs alone.
+			.sort((a, b) => Number(a.few) - Number(b.few) || b.name.count - a.name.count);
+		for (const { name, few, px, opacity } of regions) {
+			if (written.length >= MAP_NAMES) break;
+			// A number stands after the name, smaller and quieter.
 			const mark = name.number ? layer.measure(name.number, MAP_NUMBER_PX) : null;
-			return {
-				x: camera.left(few ? (name.box.minX + name.box.maxX) / 2 : name.x),
-				y: camera.top(few ? (name.box.minY + name.box.maxY) / 2 : name.y),
-				width: word.width + (mark ? mark.width - NUMBER_OVERLAP : 0),
-				height: word.height,
-				gap: few ? ((name.box.maxY - name.box.minY) / 2) * px + 8 : 0,
-				word,
-				mark,
-			};
-		});
-		const over = asks.filter((ask) => ask.gap === 0);
-		const beside = asks.filter((ask) => ask.gap > 0);
-		for (const [group, sides] of [
-			[over, ['centre']],
-			[beside, ['above', 'below']],
-		] as const)
-			for (const placed of placer.place(group, { sides, budget: MAP_NAMES - written.length })) {
-				const ask = group[placed.ask]!;
-				const { name, opacity } = regions[asks.indexOf(ask)]!;
-				const alpha = opacity * (hovered?.grouped && !sameColour(name.rgb, hovered.rgb) ? 0.35 : 1);
-				const y = placed.top + placed.height / 2;
-				const faded = ([r, g, b, a]: readonly number[]) => [r!, g!, b!, a! * alpha] as const;
-				if (ask.mark && name.number)
-					list.push({
-						x: placed.left + placed.width - ask.mark.width / 2,
-						// On the word's own baseline.
-						y: y + 1,
-						what: { text: name.number },
-						px: MAP_NUMBER_PX,
-						ink: faded(quiet),
-						halo: faded(halo),
-					});
+			const x = camera.left(few ? (name.box.minX + name.box.maxX) / 2 : name.x);
+			const y = camera.top(few ? (name.box.minY + name.box.maxY) / 2 : name.y);
+			let text = '';
+			let wide = 0;
+			let placed: PlacedLabel | undefined;
+			// Where a larger group's name holds its place it stands a line or two off it, still over its own points, and is cut
+			// shorter before it is left out.
+			for (const chars of [MAP_NAME_CHARS, SHORT_NAME_CHARS]) {
+				const cut = short(name.text, chars);
+				if (placed || cut === text) break;
+				text = cut;
+				const word = layer.measure(text, sizeOf(name));
+				wide = word.width;
+				[placed] = placer.place(
+					[
+						{
+							x,
+							y,
+							width: word.width + (mark ? mark.width - NUMBER_OVERLAP : 0),
+							height: word.height,
+							gap: few ? ((name.box.maxY - name.box.minY) / 2) * px + 8 : 0,
+							others: few
+								? []
+								: [-1, 1, -2, 2]
+										.map((lines) => lines * (word.height + LINES_APART))
+										.filter((off) => Math.abs(off) <= name.spread * px)
+										.map((off) => [x, y + off] as const),
+						},
+					],
+					{ sides: few ? ['above', 'below'] : ['centre'], budget: 1 },
+				);
+			}
+			if (!placed) continue;
+			const alpha = opacity * (hovered?.grouped && !sameColour(name.rgb, hovered.rgb) ? 0.35 : 1);
+			const middle = placed.top + placed.height / 2;
+			const faded = ([r, g, b, a]: readonly number[]) => [r!, g!, b!, a! * alpha] as const;
+			if (mark && name.number)
 				list.push({
-					x: placed.left + ask.word.width / 2,
-					y,
-					what: { text: short(name.text) },
-					px: sizeOf(name),
-					ink: faded(unnamed(name) ? quiet : ink),
+					x: placed.left + placed.width - mark.width / 2,
+					// On the word's own baseline.
+					y: middle + 1,
+					what: { text: name.number },
+					px: MAP_NUMBER_PX,
+					ink: faded(quiet),
 					halo: faded(halo),
 				});
-				placedNames.push({ ...placed, name });
-				written.push(name.number ? `${name.text} ${name.number}` : name.text);
-			}
+			list.push({
+				x: placed.left + wide / 2,
+				y: middle,
+				what: { text },
+				px: sizeOf(name),
+				ink: faded(unnamed(name) ? quiet : ink),
+				halo: faded(halo),
+			});
+			placedNames.push({ ...placed, name, cut: text !== name.text });
+			written.push(name.number ? `${text} ${name.number}` : text);
+		}
 		layer.set(list, camera.ratio);
 		return written;
 	}
 
+	const short = (name: string, chars: number): string =>
+		name.length <= chars ? name : `${name.slice(0, chars - 1).trimEnd()}…`;
 	const unnamed = (name: MapName): boolean => name.text.startsWith('#') && name.number === null;
 	const sizeOf = (name: MapName): number => (unnamed(name) ? UNNAMED_PX : MAP_NAME_PX);
 	/** The names as they were last drawn. */
-	let placedNames: (PlacedLabel & { name: MapName })[] = [];
-	const nameAt = ({ x, y }: Spot): MapName | null =>
+	type PlacedName = PlacedLabel & { name: MapName; cut: boolean };
+	let placedNames: PlacedName[] = [];
+	const nameAt = ({ x, y }: Spot): PlacedName | null =>
 		placedNames.find(
 			({ left, top, width, height }) =>
 				x >= left && x <= left + width && y >= top && y <= top + height,
-		)?.name ?? null;
+		) ?? null;
 
 	const sameColour = (a: readonly number[], b: readonly number[]): boolean =>
 		a.every((v, i) => v === b[i]);
@@ -1185,7 +1223,8 @@
 		canvas: () => gpuCanvas,
 		hover: (at) => {
 			// A name lies over the points: what is under the pointer is its region then.
-			overName = at !== null && nameAt(at) !== null;
+			const name = at === null ? null : nameAt(at);
+			overName = at === null || name === null ? null : { ...name, at };
 			if (at === null || overName) onHoverEnd();
 			else onHover(pointedAt(at));
 		},
@@ -1196,9 +1235,9 @@
 			return toolWith(e.shiftKey) === 'pan' ? panning : lasso(at);
 		},
 		click: (at) => {
-			const name = nameAt(at);
-			if (name === null) onPick(pointedAt(at));
-			else goTo(name.box);
+			const pressed = nameAt(at);
+			if (pressed === null) onPick(pointedAt(at));
+			else goTo(pressed.name.box, saidOf(pressed.name));
 		},
 	});
 	function pointedAt(at: Spot): Pointed {
@@ -1268,10 +1307,21 @@
 
 	/** What a drag does with Shift held or not: Shift is the other of the two. */
 	const toolWith = (shift: boolean): Mode => ((mode === 'pan') === shift ? 'lasso' : 'pan');
-	/** Whether the pointer rests on a region's name, which a press goes to. */
-	let overName = $state(false);
-	/** Whether Shift was held where the pointer last moved. */
+	/** The region's name the pointer rests on, which a press goes to, and where on it. */
+	let overName = $state.raw<(PlacedName & { at: Spot }) | null>(null);
+	/** Whether Shift is held: told by its key wherever the focus is, and by the pointer as it comes. */
 	let shifted = $state(false);
+	const shifts = (node: HTMLCanvasElement): (() => void) => {
+		const tell = (event: KeyboardEvent): void => {
+			if (!pointer.dragging) shifted = event.shiftKey;
+		};
+		const stops = [
+			on(ownWindow(node), 'keydown', tell),
+			on(ownWindow(node), 'keyup', tell),
+			on(ownWindow(node), 'blur', () => (shifted = false)),
+		];
+		return () => stops.forEach((stop) => stop());
+	};
 	const cursor = $derived.by(() => {
 		if (pointer.dragging) return toolWith(shifted) === 'lasso' ? 'crosshair' : 'grabbing';
 		if (toolWith(shifted) === 'lasso' && !overName) return 'crosshair';
@@ -1283,32 +1333,52 @@
      Its position is inline as well as a utility class: laid out where the app's stylesheet does not apply (a popped-out
      window before its copied stylesheets load), a canvas in flow would size the box its own size is measured from, and
      grow with it each frame. -->
-<canvas
-	bind:this={gpuCanvas}
-	data-testid="atlas-canvas"
-	class="absolute inset-0 block touch-none"
-	style:position="absolute"
-	style:width="{width}px"
-	style:height="{height}px"
-	style:cursor
-	data-ready={drawnOnce ? 'true' : 'false'}
-	onpointerdown={pointer.down}
-	onpointermove={(event) => {
-		if (!pointer.dragging) shifted = event.shiftKey;
-		pointer.move(event);
-	}}
-	onpointerup={pointer.up}
-	onpointerleave={pointer.leave}
-	onpointercancel={pointer.cancel}
-	onwheel={onWheel}
-></canvas>
-<canvas
-	bind:this={overlayCanvas}
-	class="pointer-events-none absolute inset-0 block"
-	style:position="absolute"
-	style:width="{width}px"
-	style:height="{height}px"
-></canvas>
+<div role="img" aria-label={label} style:position="absolute" style:inset="0">
+	<canvas
+		bind:this={gpuCanvas}
+		{@attach shifts}
+		data-testid="atlas-canvas"
+		class="absolute inset-0 block touch-none"
+		style:position="absolute"
+		style:width="{width}px"
+		style:height="{height}px"
+		style:cursor
+		data-ready={drawnOnce ? 'true' : 'false'}
+		onpointerdown={pointer.down}
+		onpointermove={(event) => {
+			if (!pointer.dragging) shifted = event.shiftKey;
+			pointer.move(event);
+		}}
+		onpointerup={pointer.up}
+		onpointerleave={pointer.leave}
+		onpointercancel={pointer.cancel}
+		onwheel={onWheel}
+	></canvas>
+	<canvas
+		bind:this={overlayCanvas}
+		class="pointer-events-none absolute inset-0 block"
+		style:position="absolute"
+		style:width="{width}px"
+		style:height="{height}px"
+	></canvas>
+</div>
+<p class="sr-only" role="status">{wentTo === '' ? '' : `Showing ${wentTo}`}</p>
+{#if overName?.cut}
+	<PointerCard
+		x={overName.at.x}
+		y={overName.at.y}
+		within={{ width, height }}
+		mark={{
+			left: overName.left,
+			top: overName.top,
+			right: overName.left + overName.width,
+			bottom: overName.top + overName.height,
+		}}
+		data-testid="atlas-name"
+	>
+		<p class="p-2.5 text-sm">{overName.name.text}</p>
+	</PointerCard>
+{/if}
 {#if meter}
 	<!-- Bottom right over the zoom controls: the map's legend is top right. -->
 	<PerfReadout {meter} class="absolute right-2 bottom-14 z-20" />

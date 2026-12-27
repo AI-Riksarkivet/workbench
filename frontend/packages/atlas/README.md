@@ -113,9 +113,11 @@ moves, which changes no statistic. A number needs the points' `rowid`.
 - `pictures(identity)` answers a point's picture, a `key` and a `sign()` that gives its link when it is wanted.
 - A drag moves the map, and with Shift held selects the points it is drawn round; `mode` `lasso` has the two the other way.
 - A name on the map, or its row in the legend, goes to its region when pressed; the row's own buttons select its points and
-  hide them.
+  hide them. A name too long for the map is read whole under the pointer.
+- `ATLAS_KEYS` are the keys the map answers while it or its legend has the focus (Escape clears the selection), for your
+  page's list of shortcuts.
 - `mode`, `pointSize`, `filterAlpha`, `legendOpen`, `placement` are for your own toolbar, and `onfacts` tells
-  it, as plain values, what may be said and offered. `legendOpen` null has the legend open where the map is wide. The map draws no toolbar.
+  it, as plain values, what may be said and offered: `outside`, how many points the map opened without, among them. `legendOpen` null has the legend open where the map is wide. The map draws no toolbar.
 - `card`, `instead` and `over` put your own words beside the pointer, in the map's place and over it.
 - `@workbench/atlas/test-hooks` has a page you test tell what its map drew (`installTestHooks`, `__atlasStats`); no other
   page does.

@@ -13,74 +13,102 @@ const CELLS = 16;
 /** The share of the points in a cell and those round it from which they are a crowd, and at least how many. */
 const CROWDED = 1 / 1000;
 const CROWDED_LEAST = 4;
-/** The share of the points that crowds joined to one another hold, for them to be a part of the map: fewer, apart from
- *  the rest, are strays as a lone point is (a line said a hundred times is a hundred points in one place). */
-const PART = 1 / 50;
+/** The most of the points the camera may open without: a camera that hid more would hide a part of the map. */
+const LEFT_OUT = 1 / 50;
 /** How much wider or higher the strays must make the map for the camera to open without them. */
 const WIDER = 1.3;
 
-/** The box to open on of points that lie in `whole`: all of it, or that of every point but the strays. `drawn`, the points
- *  that count, is all of them where it is null. */
-export function openingBox(
+/** What a camera opens on: the box, and how many of the points lie outside it. */
+export interface Opening {
+	box: Box;
+	outside: number;
+}
+
+/** What to open on of points that lie in `whole`: all of it, or all but the strays, at most {@link LEFT_OUT} of the points.
+ *  `drawn`, the points that count, is all of them where it is null, and of those the first `count`. */
+export function openingOf(
 	xs: ArrayLike<number>,
 	ys: ArrayLike<number>,
 	whole: Box,
 	drawn: Uint8Array | null = null,
 	count: number = xs.length,
-): Box {
+): Opening {
+	const all = { box: whole, outside: 0 };
 	const step = Math.max(1, Math.floor(count / READ));
+	const counts = (i: number): boolean =>
+		(drawn === null || drawn[i] === 1) && Number.isFinite(xs[i]) && Number.isFinite(ys[i]);
 	const read: number[] = [];
-	for (let i = 0; i < count; i += step)
-		if ((drawn === null || drawn[i] === 1) && Number.isFinite(xs[i]) && Number.isFinite(ys[i]))
-			read.push(i);
-	if (read.length < FEWEST) return whole;
+	for (let i = 0; i < count; i += step) if (counts(i)) read.push(i);
+	if (read.length < FEWEST) return all;
 
 	const side =
 		Math.max(
 			middleOf(Float64Array.from(read, (i) => xs[i]!)),
 			middleOf(Float64Array.from(read, (i) => ys[i]!)),
 		) / CELLS;
-	if (!(side > 0)) return whole;
+	if (!(side > 0)) return all;
 	const cols = Math.ceil((whole.maxX - whole.minX) / side) + 3;
-	const cellOf = (i: number): number =>
-		(Math.floor((ys[i]! - whole.minY) / side) + 1) * cols +
-		Math.floor((xs[i]! - whole.minX) / side) +
-		1;
-	const held = new Map<number, number>();
-	for (const i of read) held.set(cellOf(i), (held.get(cellOf(i)) ?? 0) + 1);
+	const cells = new Map<number, { points: number; box: Box }>();
+	for (const i of read) {
+		const [x, y] = [xs[i]!, ys[i]!];
+		const cell =
+			(Math.floor((y - whole.minY) / side) + 1) * cols + Math.floor((x - whole.minX) / side) + 1;
+		const held = cells.get(cell) ?? { points: 0, box: NOWHERE };
+		cells.set(cell, {
+			points: held.points + 1,
+			box: around(held.box, { minX: x, minY: y, maxX: x, maxY: y }),
+		});
+	}
 	const round = [-cols - 1, -cols, -cols + 1, -1, 0, 1, cols - 1, cols, cols + 1];
 	const least = Math.max(CROWDED_LEAST, read.length * CROWDED);
 	const crowded = new Set(
-		[...held.keys()].filter(
-			(cell) => round.reduce((near, by) => near + (held.get(cell + by) ?? 0), 0) >= least,
+		[...cells.keys()].filter(
+			(cell) => round.reduce((near, by) => near + (cells.get(cell + by)?.points ?? 0), 0) >= least,
 		),
 	);
-	const kept = new Set<number>();
+	// The crowds, those joined to one another as one part, the largest first.
+	const parts: { points: number; box: Box }[] = [];
 	for (const from of crowded) {
 		const joined = [from];
 		crowded.delete(from);
-		let holds = 0;
+		let part = { points: 0, box: NOWHERE };
 		for (const cell of joined) {
-			holds += held.get(cell)!;
+			const held = cells.get(cell)!;
+			part = { points: part.points + held.points, box: around(part.box, held.box) };
 			for (const by of round) if (crowded.delete(cell + by)) joined.push(cell + by);
 		}
-		if (holds >= read.length * PART) for (const cell of joined) kept.add(cell);
+		parts.push(part);
 	}
-	if (kept.size === 0) return whole;
-	const box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
-	for (const i of read) {
-		if (!kept.has(cellOf(i))) continue;
-		box.minX = Math.min(box.minX, xs[i]!);
-		box.minY = Math.min(box.minY, ys[i]!);
-		box.maxX = Math.max(box.maxX, xs[i]!);
-		box.maxY = Math.max(box.maxY, ys[i]!);
+	parts.sort((a, b) => b.points - a.points);
+	// As many of them as it takes for the rest to be few.
+	let box = NOWHERE;
+	let left = read;
+	for (const part of parts) {
+		if (left.length <= read.length * LEFT_OUT) break;
+		box = around(box, part.box);
+		left = left.filter((i) => !within(box, xs[i]!, ys[i]!));
 	}
-	const much = (all: number, most: number): boolean => all > most * WIDER;
-	return much(whole.maxX - whole.minX, box.maxX - box.minX) ||
-		much(whole.maxY - whole.minY, box.maxY - box.minY)
-		? box
-		: whole;
+	if (left.length > read.length * LEFT_OUT) return all;
+	const wider = (most: number, some: number): boolean => most > some * WIDER;
+	if (
+		!wider(whole.maxX - whole.minX, box.maxX - box.minX) &&
+		!wider(whole.maxY - whole.minY, box.maxY - box.minY)
+	)
+		return all;
+	let outside = 0;
+	for (let i = 0; i < count; i++) if (counts(i) && !within(box, xs[i]!, ys[i]!)) outside += 1;
+	return { box, outside };
 }
+
+const NOWHERE: Box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+const around = (a: Box, b: Box): Box => ({
+	minX: Math.min(a.minX, b.minX),
+	minY: Math.min(a.minY, b.minY),
+	maxX: Math.max(a.maxX, b.maxX),
+	maxY: Math.max(a.maxY, b.maxY),
+});
+const within = (box: Box, x: number, y: number): boolean =>
+	x >= box.minX && x <= box.maxX && y >= box.minY && y <= box.maxY;
 
 /** How far the middle nine tenths of `values` reach. */
 function middleOf(values: Float64Array): number {

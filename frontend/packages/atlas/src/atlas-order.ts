@@ -38,3 +38,16 @@ export function drawOrder(
 		}
 	return order;
 }
+
+/** How many points of `order` a filter, a selection or a list of neighbours lit, those it left out being under them; null
+ *  where it left out none. */
+export function litIn(order: Uint32Array): number | null {
+	if (order.length === 0 || order[0]! >>> INDEX_BITS !== ST_DIMMED) return null;
+	let [under, over] = [0, order.length];
+	while (under < over) {
+		const middle = (under + over) >> 1;
+		if (order[middle]! >>> INDEX_BITS === ST_NORMAL) over = middle;
+		else under = middle + 1;
+	}
+	return order.length - under;
+}

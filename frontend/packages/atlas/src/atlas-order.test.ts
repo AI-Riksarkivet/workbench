@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { buildGrid, nearestIndex } from './atlas-grid.ts';
-import { drawOrder, ST_DIMMED, ST_HIDDEN, ST_NOISE, ST_NORMAL, standsBack } from './atlas-order.ts';
+import {
+	drawOrder,
+	litIn,
+	ST_DIMMED,
+	ST_HIDDEN,
+	ST_NOISE,
+	ST_NORMAL,
+	standsBack,
+} from './atlas-order.ts';
 
 describe('the order the points are drawn in', () => {
 	it('puts those of no group and those left out under the rest, and leaves out what is hidden or not arrived', () => {
@@ -25,6 +33,15 @@ describe('the order the points are drawn in', () => {
 			[0, ST_NORMAL],
 			[5, ST_NORMAL],
 		]);
+	});
+
+	it('says how many were lit among others, and none where nothing is left out', () => {
+		const lit = (...states: number[]) =>
+			litIn(drawOrder(Uint8Array.from(states), [[0, states.length]]));
+
+		expect(lit(ST_NORMAL, ST_DIMMED, ST_DIMMED, ST_NORMAL, ST_DIMMED)).toBe(2);
+		expect(lit(ST_DIMMED)).toBe(0);
+		expect(lit(ST_NORMAL, ST_NOISE)).toBeNull();
 	});
 });
 

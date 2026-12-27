@@ -9,7 +9,8 @@
 	var C = array<vec2f,6>(
 		vec2f(-0.5,-0.5), vec2f(0.5,-0.5), vec2f(-0.5,0.5),
 		vec2f(-0.5,0.5),  vec2f(0.5,-0.5), vec2f(0.5,0.5));
-	let corner = C[in.vi] * (u.pointSize + 1.0);
+	let size = select(u.pointSize, u.litSize, state == 0u);
+	let corner = C[in.vi] * (size + 1.0);
 	// A dot whose cell draws a picture is left out: the picture stands for it. Its cell is found as the layout found
 	// it (the same position over the same power-of-two side), and the quad is put outside the clip volume.
 	if (cv.on == 1u) {

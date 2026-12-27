@@ -14,7 +14,7 @@
 	import { Button } from '@ui-kit/core/button';
 	import type { AtlasState, Picked } from './atlas-state.svelte.ts';
 	import { channelLabel } from './atlas-legend.ts';
-	import { clusterNames } from './atlas-names.ts';
+	import { clusterNames, saidOf } from './atlas-names.ts';
 	import { numberWords } from './atlas-numbers.ts';
 	import { standsOf } from './points.ts';
 	import {
@@ -78,9 +78,10 @@
 			const topic = channels[points.topics?.[0] ?? ''];
 			const names = clusterNames(points.cluster, topic ?? null);
 			// Clusters that are the topics under another number are not said twice.
-			const topics = [...names].every(
-				([id, { text, number }]) => number === null && text !== `#${id}`,
-			);
+			const called = [...names.values()];
+			const topics =
+				called.every(({ number }) => number !== null) &&
+				new Set(called.map(({ text }) => text)).size === called.length;
 			if (topic === undefined || !topics)
 				made.push({
 					name: 'cluster',
@@ -92,8 +93,10 @@
 					),
 					labelOf: (code) => {
 						if (code < 0) return 'In no cluster';
-						const named = names.get(code);
-						return named ? [named.text, named.number].filter(Boolean).join(' ') : `#${code}`;
+						return saidOf(names.get(code) ?? { text: `#${code}`, number: null }).replace(
+							/^cluster /,
+							'',
+						);
 					},
 				});
 		}

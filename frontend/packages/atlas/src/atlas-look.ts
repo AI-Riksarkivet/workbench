@@ -6,6 +6,8 @@
 /** The largest and smallest a point is drawn, CSS px across. */
 const LARGEST = 11;
 const SMALLEST = 2.2;
+/** The largest a point that was looked for is drawn over those that were not: it is found, and hides little. */
+const LARGEST_LIT = 5;
 /** A point's diameter as a share of the distance between points spread evenly over the canvas. */
 const SHARE = 0.5;
 /** How much more crowded a map's groups are than its points spread evenly would be: what the overlap is judged at. */
@@ -38,5 +40,20 @@ export function pointLook(
 		size,
 		opacity: Math.max(FAINTEST, 1 / Math.sqrt(Math.max(1, over))),
 		back: QUIETEST + (1 - QUIETEST) * near,
+	};
+}
+
+/** How a point that a filter, a selection or a list of neighbours lit is drawn over the rest, which are drawn as `rest`:
+ *  as one of the `lit` that share the view and not of the crowd it stands in, so a hundred of a million are seen. */
+export function litLook(
+	lit: number,
+	area: number,
+	zoom: number,
+	rest: { size: number; opacity: number },
+): { size: number; opacity: number } {
+	const { size, opacity } = pointLook(lit, area, zoom);
+	return {
+		size: Math.max(rest.size, Math.min(LARGEST_LIT, size)),
+		opacity: Math.max(rest.opacity, opacity),
 	};
 }

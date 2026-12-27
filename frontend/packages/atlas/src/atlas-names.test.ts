@@ -1,24 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { clusterNames, levelAt, nameOpacity } from './atlas-names.ts';
+import { clusterNames, levelAt, nameOpacity, saidOf } from './atlas-names.ts';
 
 describe('a cluster’s name', () => {
 	const topics = { codes: [0, 0, 1, 1, 1, 0], labels: ['Courts', 'Shipping', ''] };
 
-	it('is the topic nearly all of its points carry, and its number where they carry none or several', () => {
+	it('is the topic nearly all of its points carry beside its number, and its number alone where they carry none or several', () => {
 		const names = clusterNames([0, 0, 1, 1, 2, 2], topics);
 
-		expect(names.get(0)).toEqual({ text: 'Courts', number: null });
-		expect(names.get(1)).toEqual({ text: 'Shipping', number: null });
-		expect(names.get(2)).toEqual({ text: '#2', number: null });
-	});
-
-	it('keeps the number apart from a topic two clusters share', () => {
-		const names = clusterNames([0, 1], { codes: [0, 0], labels: ['Courts'] });
-
-		expect([...names.values()]).toEqual([
-			{ text: 'Courts', number: '#0' },
-			{ text: 'Courts', number: '#1' },
-		]);
+		expect([...names.values()].map(saidOf)).toEqual(['Courts #0', 'Shipping #1', 'cluster #2']);
 	});
 });
 

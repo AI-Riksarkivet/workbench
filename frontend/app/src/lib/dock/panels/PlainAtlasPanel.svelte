@@ -22,9 +22,10 @@
 	import { Hand, Lasso, List as ListIcon, Settings2 } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { Spinner } from '@ui-kit/core/spinner';
-	import { AtlasMap, spreadHeld, Statistics } from '@workbench/atlas';
+	import { ATLAS_KEYS, AtlasMap, spreadHeld, Statistics } from '@workbench/atlas';
 	import type { AtlasTool, MapFacts, PointSource } from '@workbench/atlas';
 	import { derivedPoints, tableProfile } from '#lib/api/derived.api.ts';
+	import { outsideNote } from '#lib/atlas/atlas-tools.ts';
 	import MapPanes from '#lib/atlas/MapPanes.svelte';
 	import OpenSelection from '#lib/atlas/OpenSelection.svelte';
 	import SelectionSwitch from '#lib/atlas/SelectionSwitch.svelte';
@@ -49,6 +50,7 @@
 	import FilterChip from '#lib/dock/FilterChip.svelte';
 	import SendAction from '#lib/explore/components/send-action.svelte';
 	import { plain } from '#lib/plain/plain.svelte.ts';
+	import { shortcuts } from '#lib/shell/shortcuts.svelte.ts';
 	import type { AtlasSetup } from '#lib/api/setups.ts';
 	import { missingColumns } from '#lib/plain/setup.ts';
 	import { qualifiedTable } from '#lib/plain/tables.ts';
@@ -124,8 +126,6 @@
 
 	const maximized = $derived(dockControl.maximized === 'atlas');
 	let mode = $state<AtlasTool>('pan');
-	/** Whether the legend shows, once the reader has said; until then a wide map shows it (`AtlasMap`). */
-	let legendOpen = $state<boolean | null>(null);
 	/** What the map says of itself, for the toolbar. */
 	let drawn = $state.raw<MapFacts | null>(null);
 	const opened = $derived(plain.opened);
@@ -181,13 +181,25 @@
 					: null,
 				extentCut(pts.extent),
 			),
-			notes:
-				pts.method === 'pca' && pts.variance !== null && setup?.place === 'vector'
+			notes: [
+				...(pts.method === 'pca' && pts.variance !== null && setup?.place === 'vector'
 					? [`PCA of ${setup.vector}, ${Math.round(pts.variance * 100)}% of variance kept`]
-					: [],
+					: []),
+				...outsideNote(drawn),
+			],
 			ms: read?.ms ?? null,
 		};
 	});
+
+	$effect(() =>
+		shortcuts.offer(() => [
+			{
+				heading: 'The Atlas',
+				note: 'While the map or its legend has the focus.',
+				items: Object.values(ATLAS_KEYS),
+			},
+		]),
+	);
 
 	const GESTURES = [
 		'Drag to move the map, and scroll to zoom.',
@@ -236,7 +248,7 @@
 						size="xs"
 						aria-label="Legend"
 						aria-pressed={shown}
-						onclick={() => (legendOpen = !shown)}
+						onclick={() => (selectionPane.legend = !shown)}
 						><ListIcon /><span data-fit-word>Legend</span></Button
 					>
 				{/snippet}
@@ -279,7 +291,7 @@
 		onpress={({ index }) => openPoint(index)}
 		channelName={() => setup?.color ?? ''}
 		bind:mode
-		bind:legendOpen
+		bind:legendOpen={selectionPane.legend}
 		onfacts={(next) => (drawn = next)}
 	>
 		{#snippet card({ index, at, within })}

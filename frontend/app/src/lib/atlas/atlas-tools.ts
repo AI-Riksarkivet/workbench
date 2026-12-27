@@ -5,7 +5,7 @@
  */
 import type { MapFacts } from '@workbench/atlas';
 import type { AtlasSpace } from '@workbench/explorer-api';
-import type { FooterFields } from '#lib/dock/panel-footer.ts';
+import { counted, type FooterFields } from '#lib/dock/panel-footer.ts';
 import type { ThumbSource } from './pictures.ts';
 
 export interface AtlasMapState {
@@ -26,4 +26,14 @@ export interface AtlasMapState {
 	legendShown: boolean;
 	/** What the footer says of the map; null while it draws nothing. */
 	footer: FooterFields | null;
+}
+
+/** What a map's footer says of the points its camera opened without, for its notes; nothing where it opened on them all. */
+export function outsideNote(facts: Pick<MapFacts, 'outside'> | null): string[] {
+	const { points, about } = facts?.outside ?? { points: 0, about: false };
+	if (points === 0) return [];
+	const lie = `${counted(points, 'point')} ${points === 1 ? 'lies' : 'lie'}`;
+	return [
+		`${about ? 'About ' : ''}${lie} far from the rest, outside the opening view: zoom out to see ${points === 1 ? 'it' : 'them'}.`,
+	];
 }

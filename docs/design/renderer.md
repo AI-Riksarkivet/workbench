@@ -696,26 +696,32 @@ finds the point on top of those under it.
 **What its regions are called.** Where the description says which columns hold what a point is about (an atlas space's
 `topics`, channels of it, the broadest first), the regions are named by them and the points coloured by the broadest: at the
 fit by that one, from 1.8 times closer by the next and from twice that by the one after (`levelAt`, `atlas-names.ts`), and
-from the level the reader colours by on. The seven largest have the checked
+from the level the reader colours by on. Coloured by a grouping that is no topic, the names are its own groups', so what is
+written on the map is what the legend lists; a cluster whose points agree on a topic is called by it with its number beside
+it, since the topic itself is other points. The seven largest have the checked
 hues and the rest the hues that follow them (`hueRgb`), by size alone, so a topic has one colour on every map of the
-dataset; the names say which is which. Grey is for the points of no topic. A value that says nothing
-("None", an empty one) is no topic and stands back. A space with no topics is named by its clusters, each by its number,
+dataset; the names say which is which. Grey is for the points of no topic, a value that is empty,
+and they stand back until a search, a selection or a list of neighbours is lit: then what is lit stands in front whatever its
+group, as large and as solid as so few points are drawn (`litLook`, up to 5 CSS px), and only the rest stands back. A space with no topics is named by its clusters, each by its number,
 smaller and in the muted colour, or by the channel the reader colours by. A name stands at the middle of where most of its
 points crowd with few of another group's (`atlas-regions.ts`), never at their mean, which may lie on another group or on
 nothing; a group scattered over the map has none, and a few points are named beside them. It is found once the points are in,
 from 160,000 of them at the most (38 to 45 ms a level at 1,000,000 points, where all of them took 137 to 219; bun,
-2026-12-26). At most 24 names are drawn, the larger group's where two would meet, each fading once its group fills more than the view.
-Pressed, a name or its row in the legend is gone to: the camera eases to its region. The row's own buttons select its points
+2026-12-26). At most 24 names are drawn, the larger group's where two would meet: the other's stands a line or two off its place while that is still over its own
+points, then cut shorter, before it is left out. A cut name is read whole where the pointer rests on it. Each fades once its group fills more than the view.
+Pressed, a name or its row in the legend is gone to: the camera eases to its region, a screen reader is told where, and what
+comes to lie under the pointer is pointed at only once the pointer moves. The row's own buttons select its points
 and hide them.
 
 **What it opens on.** A projection leaves a few points far from every other, and a camera that shows them all shows the rest
 as a blot. The camera opens on, and a fit goes back to, the box of all but the strays (`atlas-opening.ts`): of 400 points or
-more, those in no part that holds a fiftieth of them, and only where they make the map a third wider or higher; two groups far
-apart are two parts. While points arrive the box is that of the manifest, or of what has arrived, and is eased to the better
+more, the largest crowds as many as it takes to leave out at most a fiftieth of the points in all, and only where that rest
+makes the map a third wider or higher; two groups far apart are two crowds. The footer's note says how many it opened without. While points arrive the box is that of the manifest, or of what has arrived, and is eased to the better
 one once, never after the reader has moved. Every point is still reached by zooming out.
 
 **Its gestures.** A drag moves the map and with Shift held draws a lasso; Lasso in the toolbar has the two the other way.
-The legend stands open from 960 CSS px of map and closed below, until the reader opens or closes it; open, the camera keeps
+The legend stands open from 960 CSS px of map and closed below, until the reader opens or closes it, which is kept in the browser. Escape clears a
+selection made on the map or in its legend. Open, the camera keeps
 the points clear of it wherever at least 300 px are left beside it.
 
 While an item's neighbours are listed (`crossFilter.map.near`) each is ringed and joined to the item by a spoke of a pixel and

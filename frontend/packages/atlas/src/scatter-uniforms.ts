@@ -8,6 +8,8 @@ export const ScatterUniforms = d.struct({
 	ratio: d.f32, // device px per CSS px
 	pointSize: d.f32, // point diameter, device px: the CSS size times the canvas's ratio
 	opacity: d.f32, // 0..1 opacity of a point in view, by how many share it (`atlas-look.ts`)
+	litSize: d.f32, // the same of a point drawn as itself: larger where a filter or a selection lit it among others
+	litOpacity: d.f32,
 	filterAlpha: d.f32, // 0..1 opacity for DIMMED points (slider)
 	back: d.f32, // 0..1 how strong a point that stands back is drawn beside the rest (`atlas-look.ts`)
 	page: d.vec4f, // the page's colour, the rim between points that overlap

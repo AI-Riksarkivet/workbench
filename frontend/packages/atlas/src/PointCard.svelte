@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
-	 * The card beside the point under the pointer: what it is called, the group it lies in, in the group's colour, and
-	 * its value in every other channel. An app that knows more of a point gives its picture (`picture`) and its own words
+	 * The card beside the point under the pointer: what it is called, the group it lies in, in the group's colour where that is
+	 * what the map is coloured by, and its value in every other channel. An app that knows more of a point gives its picture (`picture`) and its own words
 	 * in place of the key (`words`).
 	 */
 	import type { Snippet } from 'svelte';
@@ -23,14 +23,12 @@
 	} = $props();
 
 	const facts = $derived(
-		hovered.index === null
-			? null
-			: pointFacts(hovered.points, hovered.index, hovered.names, hovered.channelName),
+		hovered.index === null ? null : pointFacts(hovered.points, hovered.index, hovered),
 	);
-	// The title is often one of the channels (a volume's name), and so is the cluster's name: each is said once.
+	// The title is often one of the channels (a volume's name), and so is the group's name: each is said once.
 	const others = $derived(
 		(facts?.channels ?? []).filter(
-			({ value }) => !(facts?.cluster ?? '').startsWith(value) && !(title ?? '').startsWith(value),
+			({ value }) => !(facts?.group ?? '').startsWith(value) && !(title ?? '').startsWith(value),
 		),
 	);
 </script>
@@ -42,15 +40,15 @@
 			{#if words}{@render words()}{:else}
 				<p class="truncate text-sm">{hovered.points.identity(hovered.index)?.join(' · ')}</p>
 			{/if}
-			{#if facts.cluster !== null}
+			{#if facts.group !== null}
 				<p class="flex items-center gap-1.5">
-					{#if hovered.rgb}
+					{#if hovered.rgb && facts.coloured}
 						<span
 							class="size-2 shrink-0 rounded-full"
 							style:background="rgb({hovered.rgb.join(' ')})"
 						></span>
 					{/if}
-					<span class="truncate">{facts.cluster}</span>
+					<span class="truncate">{facts.group}</span>
 				</p>
 			{/if}
 			{#each others as { name, value } (name)}

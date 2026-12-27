@@ -27,7 +27,7 @@
 	import AtlasTools from '#lib/atlas/AtlasTools.svelte';
 	import type { AtlasMapState } from '#lib/atlas/atlas-tools.ts';
 	import DatasetMap from '#lib/atlas/DatasetMap.svelte';
-	import { DIM_ALPHA, type AtlasTool } from '@workbench/atlas';
+	import { ATLAS_KEYS, DIM_ALPHA, type AtlasTool } from '@workbench/atlas';
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import { dockRail } from '#lib/dock/dock-rail.svelte.ts';
@@ -43,6 +43,7 @@
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
 	import SendAction from '#lib/explore/components/send-action.svelte';
 	import { itemName } from '#lib/item-name.ts';
+	import { shortcuts } from '#lib/shell/shortcuts.svelte.ts';
 	import { namesByKey, selectionKeys } from '#lib/explore/send.ts';
 
 	const view = activeView();
@@ -76,8 +77,15 @@
 	let mode = $state<AtlasTool>('pan');
 	let pointSize = $state(0);
 	let filterAlpha = $state(DIM_ALPHA);
-	/** Whether the legend shows, once the reader has said; until then a wide map shows it (`AtlasMap`). */
-	let legendOpen = $state<boolean | null>(null);
+	$effect(() =>
+		shortcuts.offer(() => [
+			{
+				heading: 'The Atlas',
+				note: 'While the map or its legend has the focus.',
+				items: Object.values(ATLAS_KEYS),
+			},
+		]),
+	);
 
 	/** How far the toolbar's line gave way: what it folded into More, the tools draw there. */
 	const fit = new FitState();
@@ -121,7 +129,7 @@
 		bind:mode
 		bind:pointSize
 		bind:filterAlpha
-		bind:legendOpen
+		bind:legendOpen={selectionPane.legend}
 		onstate={(next) => (mapState = next)}
 	/>
 {/snippet}
@@ -134,7 +142,7 @@
 			bind:mode
 			bind:pointSize
 			bind:filterAlpha
-			bind:legendOpen
+			bind:legendOpen={selectionPane.legend}
 			{fit}
 			onspace={(space) => atlas?.switchSpace(space)}
 			onseed={() => atlas?.seedSearch()}

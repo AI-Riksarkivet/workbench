@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pointLook } from './atlas-look.ts';
+import { litLook, pointLook } from './atlas-look.ts';
 
 const AREA = 1000 * 600;
 
@@ -26,5 +26,14 @@ describe('how large and how solid a point is drawn', () => {
 		expect(pointLook(100_000, AREA, 1).back).toBeLessThan(0.5);
 		expect(pointLook(100_000, AREA, 16).back).toBe(1);
 		expect(pointLook(60, AREA, 1).back).toBe(1);
+	});
+
+	it('draws a hundred lit among a million as a few points are drawn, and most of them as the rest', () => {
+		const million = pointLook(1_000_000, AREA, 1);
+		const few = litLook(100, AREA, 1, million);
+
+		expect(few.size).toBeGreaterThan(million.size * 2);
+		expect(few.opacity).toBe(1);
+		expect(litLook(900_000, AREA, 1, million).size).toBe(million.size);
 	});
 });

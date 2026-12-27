@@ -572,6 +572,11 @@ def _stated(graph: dict[str, Any]) -> dict[str, Any]:
                     {"search.atlas_x": "weight", "search.atlas_y": "weight"},
                     "search.atlas_y: 'weight' is a point's x: its y is another column",
                 ),
+                (
+                    "atlas-topics-of-numbers",
+                    {"search.atlas_x": "weight", "search.atlas_y": "item_id", "search.atlas_topics": ["item_id"]},
+                    "search.atlas_topics: item_id not among its candidates",
+                ),
             )
         ),
         # A table no text column of which could name an item is described with no title.

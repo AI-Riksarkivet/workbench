@@ -1317,8 +1317,10 @@ const CROWDED_POINTS: Point[] = Array.from({ length: 480 }, (_, i) => {
 });
 
 /** The points a person's atlas answers with once a test asks for a `topical` one: 720 in two broad topics far apart, each
- *  of three finer ones side by side, the middle one the densest, a tenth of them about nothing said ('None') between, and two strays far from all. */
+ *  of three finer ones side by side, the middle one the densest, a tenth of them about nothing said (an empty one, as the viewer sends a null) between (the last of those by a rope, the eleventh point), and two strays far from all. */
 const TOPICAL = 'topical';
+/** The finest topic whose name is longer than a map has room for. */
+const TOPICAL_LONG = 'Rye, and what the millers paid for it in a hard winter';
 const TOPICAL_POINTS: Point[] = Array.from({ length: 720 }, (_, i) => {
 	const about = i % 10 === 9 ? null : [0, 1, 1, 1, 2, 3, 4, 4, 5][i % 10]!;
 	const turn = i * 2.399;
@@ -1327,7 +1329,9 @@ const TOPICAL_POINTS: Point[] = Array.from({ length: 720 }, (_, i) => {
 		i < 2
 			? [i === 0 ? 400 : -400, 300]
 			: about === null
-				? [Math.cos(turn) * 3, Math.sin(turn) * 3]
+				? i === 719
+					? [-14.2 + Math.cos(23.99) * 0.753 + 0.1, Math.sin(23.99) * 0.753]
+					: [Math.cos(turn) * 3, Math.sin(turn) * 3]
 				: [
 						(about < 3 ? -12 : 12) + ((about % 3) - 1) * 2.2 + Math.cos(turn) * reach,
 						Math.sin(turn) * reach,
@@ -1340,9 +1344,11 @@ const TOPICAL_POINTS: Point[] = Array.from({ length: 720 }, (_, i) => {
 		y,
 		channels: {
 			detail:
-				about === null ? 'None' : ['Ropes', 'Sails', 'Anchors', 'Wheat', 'Barley', 'Rye'][about]!,
-			subject: about === null ? 'None' : about < 3 ? 'Shipping' : 'Farming',
-			year: about === null ? 'None' : `${1700 + about * 2 + (i % 20 < 10 ? 0 : 1)}`,
+				about === null
+					? ''
+					: ['Ropes', 'Sails', 'Anchors', 'Wheat', 'Barley', TOPICAL_LONG][about]!,
+			subject: about === null ? '' : about < 3 ? 'Shipping' : 'Farming',
+			year: about === null ? '' : `${1700 + about * 2 + (i % 20 < 10 ? 0 : 1)}`,
 		},
 	};
 });

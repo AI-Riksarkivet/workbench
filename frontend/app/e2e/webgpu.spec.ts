@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test';
+import type { BrowserContext, Locator, Page } from '@playwright/test';
 import { atlasAtRest, atlasStats, lassoBetween, placeOf, type AtlasStats } from './atlas-map';
 import {
 	backingRatio,
@@ -989,7 +989,21 @@ test('the atlas fetches only the chunks in view, a few bytes at a time, gives up
 	expect(
 		(await callsOf(page, who)).filter((c) => c.path === '/api/atlas/points').length,
 	).toBeGreaterThan(1);
+	// The far group was the first told: the near one arriving after it takes a colour of its own and leaves it its.
+	const legend = page.getByRole('region', { name: 'Legend' });
+	const swatch = (cluster: number) =>
+		legend
+			.getByRole('listitem')
+			.filter({ hasText: `#${cluster}` })
+			.locator('span')
+			.first()
+			.evaluate((el) => el.style.background);
+	const first = await swatch(1);
 	release();
+	await page.getByRole('button', { name: 'Fit to view' }).click();
+	await expect(shown(page, 'Atlas')).toHaveText('32 points');
+	expect(await swatch(1)).toBe(first);
+	expect(await swatch(0)).not.toBe(first);
 });
 
 test('a space past what the page reads whole draws its sample at once, marked with its total, fills in the chunk the view holds, draws a region it left again from what it kept, and a lasso says it selected among the sample', async ({
@@ -1436,10 +1450,8 @@ test('the atlas writes each cluster’s name on its region, none inside one grou
 	await expect.poll(names).toEqual(every);
 });
 
-test('a map whose description says its topics opens on all but its strays, named and coloured by the broadest; a name goes to its part, where the finer ones are named', async ({
-	page,
-	context,
-}) => {
+/** Have the map of `page`'s person answer with the points of two topics, each of three finer ones, and its description say so. */
+async function topical(page: Page, context: BrowserContext): Promise<void> {
 	const who = person('Grace');
 	await signIn(context, who);
 	const asked = new URLSearchParams({ sub: who.sub, path: '/api/atlas/points', kind: 'topical' });
@@ -1452,12 +1464,30 @@ test('a map whose description says its topics opens on all but its strays, named
 		space.topics = ['subject', 'detail', 'year'];
 		await route.fulfill({ response: answer, json: described });
 	});
+}
+/** What the map writes of the topic whose name it has no room for. */
+const RYE = 'Rye, and what the millers paid for it in a hard winter';
+const RYE_CUT = 'Rye, and what the millers paid for…';
+
+test('a map whose description says its topics opens on all but its strays, named and coloured by the broadest; a name goes to its part, where the finer ones are named', async ({
+	page,
+	context,
+}) => {
+	await topical(page, context);
 	await page.goto('/datasets/lake~acme%24letters?max=atlas');
 	await expect(shown(page, 'Atlas')).toHaveText('720 points');
 	const names = async () => (await atlasStats(page))?.names.toSorted();
 	await expect.poll(names).toEqual(['Farming', 'Shipping']);
 	await expect(
 		tools(page, 'Atlas').getByRole('combobox', { name: 'Colour by Subject' }),
+	).toBeVisible();
+
+	// It says which points it opened without.
+	await footer(page, 'Atlas').getByRole('button', { name: 'Note' }).focus();
+	await expect(
+		page.getByText(
+			'2 points lie far from the rest, outside the opening view: zoom out to see them.',
+		),
 	).toBeVisible();
 
 	// Twelve to either side, and not the two strays 400 away: the fit fills the map with the topics.
@@ -1477,9 +1507,14 @@ test('a map whose description says its topics opens on all but its strays, named
 	// Its name lies at the middle of where its points crowd, and pressing it goes there and selects nothing.
 	const farming = placeOf(box, camera, 12, 0);
 	await page.mouse.click(farming.x, farming.y);
-	await expect.poll(names).toEqual(['Barley', 'Rye', 'Wheat']);
+	await expect.poll(names).toEqual(['Barley', RYE_CUT, 'Wheat']);
+	await expect(page.getByRole('status').filter({ hasText: 'Showing Farming' })).toBeAttached();
 	await atlasAtRest(page);
 	expect((await atlasStats(page))!.camera.x).toBeGreaterThan(camera.x + 8);
+	// What came to lie under the pointer is not pointed at until the reader moves it.
+	expect((await atlasStats(page))!.hovered).toBeNull();
+	await page.mouse.move(farming.x + 1, farming.y);
+	await expect.poll(async () => (await atlasStats(page))!.hovered).not.toBeNull();
 	await expect(shown(page, 'Atlas')).toHaveText('720 points');
 
 	// Its row in the legend goes there as well; the points about nothing said lie nowhere to go to, and are selected still.
@@ -1500,6 +1535,87 @@ test('a map whose description says its topics opens on all but its strays, named
 
 	await legend.getByRole('button', { name: 'Select No topic, 72 points' }).click();
 	await expect(shown(page, 'Atlas')).toHaveText('720 points · 72 selected');
+});
+
+test('what is selected stands in front whatever its group, Escape clears it, and a card says a point’s topic and a cut name whole', async ({
+	page,
+	context,
+}) => {
+	await topical(page, context);
+	await page.goto('/datasets/lake~acme%24letters?max=atlas');
+	await expect(shown(page, 'Atlas')).toHaveText('720 points');
+	await atlasAtRest(page);
+	await expect(
+		page.getByRole('img', { name: 'Map of 720 points, coloured by Subject' }),
+	).toBeVisible();
+	const canvas = page.getByTestId('atlas-canvas');
+	const card = page.getByTestId('atlas-card');
+	const hoverAt = async (x: number, y: number) => {
+		await atlasAtRest(page);
+		const at = placeOf((await canvas.boundingBox())!, (await atlasStats(page))!.camera, x, y);
+		await page.mouse.move(at.x, at.y);
+	};
+	// The stand-in's eleventh point is a rope, and one about nothing said lies beside it, partly under it.
+	const rope = [-14.2 + Math.cos(23.99) * 0.753, Math.sin(23.99) * 0.753] as const;
+	await hoverAt(...rope);
+	await expect(card).toContainText('Shipping');
+	await expect(card).not.toContainText('Unclustered');
+
+	// Once those about nothing said are what is selected, theirs is the one on top, and the one pointed at.
+	const legend = page.getByRole('region', { name: 'Legend' });
+	await legend.getByRole('button', { name: 'Select No topic, 72 points' }).click();
+	await expect(shown(page, 'Atlas')).toHaveText('720 points · 72 selected');
+	await expect(page.getByRole('region', { name: 'Selection' })).toBeVisible();
+	await hoverAt(...rope);
+	await expect(card).toBeVisible();
+	await expect(card).not.toContainText('Shipping');
+	await legend.getByRole('button', { name: 'Select No topic, 72 points' }).focus();
+	await page.keyboard.press('Escape');
+	await expect(shown(page, 'Atlas')).toHaveText('720 points');
+
+	// A hidden one is shown again by going to it, which its row says beforehand.
+	await legend.getByRole('button', { name: /^Hide Farming/ }).click();
+	const go = legend.getByRole('button', { name: /^Show and go to Farming, / });
+	await expect(go).toHaveAttribute('title', 'Show and go to Farming');
+	await go.click();
+	await expect.poll(async () => (await atlasStats(page))!.names).toContain(RYE_CUT);
+	await hoverAt(14.2, 0);
+	await expect(page.getByTestId('atlas-name')).toHaveText(RYE);
+});
+
+test('a reader who moves the map while its points arrive is left there by the fit they settle', async ({
+	page,
+	context,
+}) => {
+	await topical(page, context);
+	const chunk = /\/api\/viewer\/api\/atlas\/points\/[0-9a-f]{32}\?/;
+	let release = () => {};
+	const held = new Promise<void>((done) => (release = done));
+	await page.route(chunk, async (route) => {
+		if (new URL(route.request().url()).searchParams.get('start') === '704') await held;
+		await route.continue().catch(() => {});
+	});
+	await page.goto('/datasets/lake~acme%24letters?max=atlas');
+	await expect(shown(page, 'Atlas')).toContainText('704 of 720 points');
+	await atlasAtRest(page);
+	const box = (await page.getByTestId('atlas-canvas').boundingBox())!;
+	const opened = (await atlasStats(page))!.camera;
+	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(box.x + box.width / 2 + 80, box.y + box.height / 2 + 40, { steps: 4 });
+	await page.mouse.up();
+	await atlasAtRest(page);
+	const moved = (await atlasStats(page))!.camera;
+	expect(moved.x).not.toBeCloseTo(opened.x, 0);
+	release();
+	await expect(shown(page, 'Atlas')).toHaveText('720 points');
+	await atlasAtRest(page);
+	expect((await atlasStats(page))!.camera).toEqual(moved);
+	// Its own Fit goes to what the points settled: all but the strays.
+	await page.getByRole('button', { name: 'Fit to view' }).click();
+	await expect
+		.poll(async () => (await atlasStats(page))!.camera.scale)
+		.toBeGreaterThan(moved.scale * 5);
 });
 
 test('a drag moves the map and with Shift selects, the other way round once Lasso is on, and a narrow map keeps its legend closed until it is asked for', async ({
@@ -1536,8 +1652,22 @@ test('a drag moves the map and with Shift selects, the other way round once Lass
 	await expect(legend).toHaveCount(0);
 	await tools(page, 'Atlas').getByRole('button', { name: 'Legend' }).click();
 	await expect(legend).toBeVisible();
+	// The choice is the reader's, wherever the dock draws the map next.
+	await page.getByRole('button', { name: 'Maximize Atlas' }).click();
+	await page.getByRole('button', { name: 'Restore', exact: true }).click();
+	await expect(legend).toBeVisible();
 	await tools(page, 'Atlas').getByRole('button', { name: 'Legend' }).click();
 	await expect(legend).toHaveCount(0);
+
+	// The cursor says what a drag would do as Shift goes down, the pointer resting.
+	await atlasAtRest(page);
+	const corner = (await canvas.boundingBox())!;
+	await page.mouse.move(corner.x + 20, corner.y + corner.height - 20);
+	await expect(canvas).toHaveCSS('cursor', 'grab');
+	await page.keyboard.down('Shift');
+	await expect(canvas).toHaveCSS('cursor', 'crosshair');
+	await page.keyboard.up('Shift');
+	await expect(canvas).toHaveCSS('cursor', 'grab');
 
 	expect(await drag(true)).toBe(false);
 	await expect(points).toContainText('selected');
@@ -1952,7 +2082,7 @@ test('a cluster hidden on the map keeps its legend row legible (WCAG 2.2 1.4.3)'
 	const hide = page.getByRole('button', { name: 'Hide cluster #0 on the map' });
 	await hide.click();
 	await expect(hide).toHaveAttribute('aria-pressed', 'true');
-	const label = page.getByRole('button', { name: /^Go to cluster #0, / }).getByText('#0');
+	const label = page.getByRole('button', { name: /^Show and go to cluster #0, / }).getByText('#0');
 	await expect(label).toHaveCSS('text-decoration-line', 'line-through');
 	expect(await contrastOf(label)).toBeGreaterThanOrEqual(4.5);
 });
@@ -2437,8 +2567,8 @@ test('a lost GPU device brings the atlas, the graph, a recording’s time strip 
 	const refusedPicture = page.getByTestId('image-stage-refused');
 	await expect(refusedPicture.getByRole('button', { name: 'Try again' })).toHaveCount(1);
 	await page
-		.getByTestId('atlas-canvas')
-		.locator('..')
+		.locator('[data-map]')
+		.filter({ has: page.getByTestId('atlas-canvas') })
 		.getByRole('button', { name: 'Try again' })
 		.click();
 	await expect.poll(async () => (await gpu()).devices).toBe(3);

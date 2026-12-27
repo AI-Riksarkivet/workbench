@@ -6,7 +6,7 @@ import type { CategoryChannel } from './atlas-legend.ts';
 import type { GroupPlace } from './atlas-regions.ts';
 import { tally, tallyPairs } from './codes.ts';
 
-/** What a group is called, and the number that tells it from another of the same name; null where none is. */
+/** What a group is called, and the number a cluster called by its topic has beside it; null where there is none. */
 export interface GroupName {
 	text: string;
 	number: string | null;
@@ -23,7 +23,7 @@ const ONE_TOPIC = 0.8;
 
 /**
  * What each cluster is called: the topic at least {@link ONE_TOPIC} of its points carry, where the points carry
- * topics, with its number beside it where another cluster carries the same; else its number. Nothing else names
+ * topics, with its number beside it, since the topic itself is other points; else its number. Nothing else names
  * a cluster, so this is read from the points themselves, and a cluster of several topics stays a number.
  */
 export function clusterNames(
@@ -36,22 +36,23 @@ export function clusterNames(
 	const span = topics?.labels.length ?? 0;
 	const carried = topics ? tallyPairs(cluster, topics.codes, span) : new Map<number, number>();
 	const topicOf = new Map<number, string>();
-	const shared = new Map<string, number>();
 	for (const [both, n] of carried) {
 		const id = Math.floor(both / span);
 		const label = topics?.labels[both % span];
-		if (!label || n < (counts.get(id) ?? 0) * ONE_TOPIC) continue;
-		topicOf.set(id, label);
-		shared.set(label, (shared.get(label) ?? 0) + 1);
+		if (label && n >= (counts.get(id) ?? 0) * ONE_TOPIC) topicOf.set(id, label);
 	}
 	return new Map(
 		[...counts.keys()].map((id) => {
 			const topic = topicOf.get(id);
-			if (topic === undefined) return [id, { text: `#${id}`, number: null }];
-			return [id, { text: topic, number: (shared.get(topic) ?? 0) > 1 ? `#${id}` : null }];
+			const number = `#${id}`;
+			return [id, topic === undefined ? { text: number, number: null } : { text: topic, number }];
 		}),
 	);
 }
+
+/** A group as it is said in words: "Courts", "Courts #4", "cluster #4". */
+export const saidOf = ({ text, number }: GroupName): string =>
+	text.startsWith('#') ? `cluster ${text}` : number === null ? text : `${text} ${number}`;
 
 /** How strongly a group's name is drawn where the group reaches `across` px of a view `view` px wide: whole until
  *  it fills the view, as a broad one may at the fit already, then fading, and gone once the reader is well inside it. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { openingBox } from './atlas-opening.ts';
+import { openingOf } from './atlas-opening.ts';
 
 /** `n` points spread over a disc of radius `r` about `(x, y)`, the same every time. */
 const disc = (n: number, x: number, y: number, r: number): [number, number][] =>
@@ -16,14 +16,16 @@ function opened(points: [number, number][], drawn: Uint8Array | null = null) {
 		maxX: Math.max(...xs),
 		maxY: Math.max(...ys),
 	};
-	return { box: openingBox(xs, ys, whole, drawn), whole };
+	return { ...openingOf(xs, ys, whole, drawn), whole };
 }
 
 describe('what the camera opens on', () => {
 	const cloud = disc(2000, 0, 0, 5);
 
 	it('is the box of all but the strays, a lone one or a few in one place, where they make the map much wider', () => {
-		const { box } = opened([...cloud, [60, 0], [0, -70], ...disc(12, 40, 40, 0.1)]);
+		const { box, outside } = opened([...cloud, [60, 0], [0, -70], ...disc(12, 40, 40, 0.1)]);
+
+		expect(outside).toBe(14);
 
 		for (const side of [box.maxX, box.maxY, -box.minX, -box.minY]) {
 			expect(side).toBeGreaterThan(4.8);
@@ -44,6 +46,18 @@ describe('what the camera opens on', () => {
 		expect(box).toBe(whole);
 	});
 
+	it('never leaves out more than one point of fifty, in many small groups or spread thin', () => {
+		const groups = Array.from({ length: 10 }, (_, k) =>
+			disc(150, 30 * Math.cos(k), 30 * Math.sin(k), 0.5),
+		).flat();
+		const small = opened([...disc(8500, 0, 0, 2), ...groups]);
+		expect(small.outside).toBeLessThanOrEqual(200);
+		expect(small.box.maxX - small.box.minX).toBeGreaterThan(55);
+
+		const halo = opened([...disc(9200, 0, 0, 0.5), ...disc(800, 0, 0, 60)]);
+		expect([halo.box, halo.outside]).toEqual([halo.whole, 0]);
+	});
+
 	it('judges by the points that have arrived alone', () => {
 		const points: [number, number][] = [...cloud, [60, 0], [Number.NaN, Number.NaN]];
 		const drawn = new Uint8Array(points.length).fill(1);
@@ -51,12 +65,12 @@ describe('what the camera opens on', () => {
 		const whole = { minX: -5, minY: -5, maxX: 5, maxY: 5 };
 
 		expect(
-			openingBox(
+			openingOf(
 				points.map(([x]) => x),
 				points.map(([, y]) => y),
 				whole,
 				drawn,
-			),
+			).box,
 		).toBe(whole);
 	});
 });

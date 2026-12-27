@@ -15,7 +15,7 @@
 	import { observeSize } from '@ui-kit/core/element-size';
 	import { ATLAS_PALETTE } from './atlas-colors.ts';
 	import type { ClusterLegendRow, CategoryLegendRow } from './atlas-legend.ts';
-	import type { GroupName } from './atlas-names.ts';
+	import { saidOf, type GroupName } from './atlas-names.ts';
 	import type { ColorBy } from './atlas-state.svelte.ts';
 
 	let {
@@ -102,9 +102,7 @@
 		const rows = clusterRows.map((c): Entry => {
 			const own = `#${c.id}`;
 			const name = clusterNames?.get(c.id) ?? { text: own, number: null };
-			// By the name that is seen, and the number that tells it from another of that name.
-			const called =
-				name.text === own ? `cluster ${own}` : [name.text, name.number].filter(Boolean).join(' ');
+			const called = saidOf(name);
 			return {
 				...c,
 				...name,
@@ -138,7 +136,11 @@
 		return `${categoryTitle} · ${legendFiltered ? `${categoryRows.length} of ${total}` : total}`;
 	});
 
-	const titleOf = (e: Entry): string => (e.number ? `${e.text} ${e.number}` : e.text);
+	/** What a row's tooltip says: its whole name, and where a press shows a hidden one again, that it does. */
+	const titleOf = (e: Entry, goes = false): string => {
+		const name = e.number ? `${e.text} ${e.number}` : e.text;
+		return goes && hidden.has(e.code) ? `Show and go to ${name}` : name;
+	};
 	const ACT =
 		'text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 shrink-0 rounded-md p-1 outline-none focus-visible:ring-2';
 
@@ -237,8 +239,9 @@
 							type="button"
 							class="focus-visible:ring-ring/50 flex min-w-0 flex-1 items-center gap-2 rounded-sm px-1.5 py-0.5 text-left outline-none focus-visible:ring-2"
 							onclick={() => onGo(e.code)}
-							title={titleOf(e)}
-							aria-label={e.go}>{@render row(e, isHidden)}</button
+							title={titleOf(e, true)}
+							aria-label={isHidden ? e.go.replace('Go to', 'Show and go to') : e.go}
+							>{@render row(e, isHidden)}</button
 						>
 					{:else}
 						<div class="flex min-w-0 flex-1 items-center gap-2 px-1.5 py-0.5" title={titleOf(e)}>

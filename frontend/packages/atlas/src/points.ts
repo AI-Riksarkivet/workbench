@@ -114,9 +114,6 @@ export interface PointShape {
 	topics?: readonly string[];
 }
 
-/** What a table says of a point of no topic where it does not leave it empty: a null written as the word. */
-const NO_TOPIC = /^\s*(none|null|nan)?\s*$/i;
-
 /** An answer whose columns disagree with its own count or manifest: nothing of it is drawn. */
 class MalformedPoints extends Error {
 	constructor(what: string) {
@@ -691,9 +688,7 @@ export class AtlasAssembly {
 			const index = this.#labelIndex[name];
 			if (!into || !index) continue;
 			this.#seen.add(name);
-			const topics = this.#shape.topics?.includes(name) ?? false;
-			const codeOf = column.labels.map((said) => {
-				const label = topics && NO_TOPIC.test(said) ? '' : said;
+			const codeOf = column.labels.map((label) => {
 				let code = index.get(label);
 				if (code === undefined) {
 					code = into.labels.length;
