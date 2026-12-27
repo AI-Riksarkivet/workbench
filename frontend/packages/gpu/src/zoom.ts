@@ -9,6 +9,13 @@ export function zoomedBy(zoom: number, factor: number): number {
 	return Math.max(least, Math.min(most, zoom * factor));
 }
 
+/** The end of a view's zoom it stands at: it goes no closer, or no wider. */
+export type ZoomEnd = 'closest' | 'widest';
+
+/** The end of its zoom a picture at `zoom` stands at, or null between them. */
+export const pictureEnd = (zoom: number): ZoomEnd | null =>
+	zoom <= PICTURE_ZOOM.least ? 'widest' : zoom >= PICTURE_ZOOM.most ? 'closest' : null;
+
 /**
  * What the zoom controls drive: a view that can be zoomed and fitted and, where it is of a still, shown at its own size.
  * Each canvas hands its own to the same controls.
@@ -17,6 +24,8 @@ export interface Zoomable {
 	/** Image pixels per CSS pixel: 1 is the picture at its own size. A map or a graph has no size of its own: 1 is its
 	 *  fit. */
 	readonly scale: number;
+	/** The end of its zoom it stands at, past which it goes no further that way; null between them. */
+	readonly end: ZoomEnd | null;
 	zoomIn(): void;
 	zoomOut(): void;
 	/** Fit the whole of it to the view. */

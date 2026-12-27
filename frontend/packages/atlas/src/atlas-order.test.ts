@@ -59,4 +59,10 @@ describe('the point under the pointer', () => {
 		expect(nearestIndex(grid, xs, ys, 10.5, 10, { back, reach: 1 })).toBe(0);
 		expect(nearestIndex(grid, xs, ys, 89, 90, { back, reach: 3 })).toBe(2);
 	});
+
+	it('is none where the nearest is further off than the pointer means, however few cells away', () => {
+		const zoomedIn = { back, reach: 0.001, within: 0.01 };
+		expect(nearestIndex(grid, xs, ys, 10.5, 10, zoomedIn)).toBeNull();
+		expect(nearestIndex(grid, xs, ys, 10.005, 10, zoomedIn)).toBe(0);
+	});
 });

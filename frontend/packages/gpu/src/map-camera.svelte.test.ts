@@ -32,7 +32,9 @@ describe('the camera of a flat map', () => {
 		expect(drawn(camera, x, y).x).toBeCloseTo(pointer.x, 6);
 		expect(drawn(camera, x, y).y).toBeCloseTo(pointer.y, 6);
 
+		expect(camera.zoom.end).toBeNull();
 		camera.wheel(-5000, pointer);
+		expect(camera.zoom.end).toBe('closest');
 		expect(camera.zoom.scale).toBe(2);
 		expect(drawn(camera, x, y).x).toBeCloseTo(pointer.x, 6);
 	});

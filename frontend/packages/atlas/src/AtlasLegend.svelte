@@ -136,6 +136,10 @@
 			});
 		return rows;
 	});
+	/** The bars' room, one for every row so their lengths compare, and never less than the longest count over them. */
+	const countWidth = $derived(
+		`max(3.5rem, ${Math.max(0, ...entries.map((e) => e.count.toLocaleString().length))}ch + 0.5rem)`,
+	);
 	const heading = $derived(clusters ? 'Clusters' : categoryTitle);
 	const title = $derived.by((): string => {
 		if (clusters) return `${heading} · ${clusterStats.total.toLocaleString()}`;
@@ -194,9 +198,10 @@
 	<!-- How many, over a bar of that share of the largest: the eye compares lengths down the column. -->
 	<span
 		class={[
-			'relative w-14 shrink-0 py-0.5 pr-1 text-right font-mono group-focus-within:invisible group-hover:invisible',
+			'relative shrink-0 py-0.5 pr-1 text-right font-mono group-focus-within:invisible group-hover:invisible',
 			{ invisible: isHidden },
 		]}
+		style:width={countWidth}
 	>
 		<span
 			class="bg-foreground/10 absolute inset-y-0.5 right-0 rounded-2xs"

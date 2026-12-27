@@ -48,7 +48,7 @@
 	import { tellOpened } from './opened.ts';
 	import { PictureStage as Picture, type PictureSize } from './picture.ts';
 	import ZoomControls from '@workbench/gpu/ZoomControls.svelte';
-	import type { Zoomable } from '@workbench/gpu/zoom';
+	import { pictureEnd, type Zoomable } from '@workbench/gpu/zoom';
 
 	let {
 		src = '',
@@ -150,6 +150,9 @@
 		get scale() {
 			return scale;
 		},
+		get end() {
+			return pictureEnd(scale);
+		},
 		zoomIn: () => stageView?.zoomIn(),
 		zoomOut: () => stageView?.zoomOut(),
 		resetView: () => stageView?.resetView(),
@@ -184,6 +187,9 @@
 			if (asked !== request) return;
 			awaits(false);
 			current = false;
+			// What the stage says of it takes the zoom controls' place, and the focus one of them had goes to the stage.
+			if (saysFailure && containerEl.contains(containerEl.ownerDocument.activeElement))
+				containerEl.focus();
 			failure = { said: err instanceof PictureRefused ? err.said : null };
 			onerror?.({ kind: 'load', message: err instanceof Error ? err.message : String(err) });
 			return;

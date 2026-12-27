@@ -3,7 +3,7 @@
  * data is drawn, and what takes it elsewhere: the reader's drag, wheel and zoom buttons, a fit, a canvas made another size
  * and a window moved to another screen. What a fit shows, and how close the reader may come, is each map's own to say.
  */
-import type { Zoomable } from './zoom.ts';
+import type { Zoomable, ZoomEnd } from './zoom.ts';
 import { CameraEase, heldOnResize, RESIZE_STEP, type Camera } from './camera-ease.ts';
 import type { Spot } from './map-pointer.svelte.ts';
 
@@ -58,9 +58,18 @@ export class MapCamera {
 	constructor(map: CameraMap) {
 		this.#map = map;
 		const zoomed = (): number => this.scale / this.fitScale;
+		const end = (): ZoomEnd | null =>
+			map.clamp(this.scale / ZOOM_STEP) >= this.scale
+				? 'widest'
+				: map.clamp(this.scale * ZOOM_STEP) <= this.scale
+					? 'closest'
+					: null;
 		this.zoom = {
 			get scale() {
 				return zoomed();
+			},
+			get end() {
+				return end();
 			},
 			zoomIn: () => this.#zoomBy(ZOOM_STEP),
 			zoomOut: () => this.#zoomBy(1 / ZOOM_STEP),

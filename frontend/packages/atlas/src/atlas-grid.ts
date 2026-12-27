@@ -85,10 +85,13 @@ export interface PickedAmong {
 	back?: (i: number) => boolean;
 	/** How far off a point is still under the pointer, in data units. */
 	reach?: number;
+	/** How far off the nearest may be, in data units: a cell of the grid is many screens wide once the map is zoomed far
+	 *  in, so the pointer's place alone would find a point nowhere near it. */
+	within?: number;
 }
 
 /** Nearest point index to data `(qx, qy)`: scan the target cell + widening
- *  neighbour rings until a hit within the pick radius; `null` past it. Of the
+ *  neighbour rings until a hit; `null` where the nearest is past `within`. Of the
  *  points under the pointer, one drawn over the others is found before them. */
 export function nearestIndex(
 	grid: SpatialGrid,
@@ -96,11 +99,11 @@ export function nearestIndex(
 	ys: Float32Array,
 	qx: number,
 	qy: number,
-	{ skip = () => false, back = () => false, reach = 0 }: PickedAmong = {},
+	{ skip = () => false, back = () => false, reach = 0, within = Infinity }: PickedAmong = {},
 ): number | null {
 	const g = grid;
 	const unit = 1 / Math.max(g.invW, g.invH); // ~one grid cell in data units
-	const maxR = unit * 12;
+	const maxR = Math.min(unit * 12, within);
 	const cx = Math.min(g.cols - 1, Math.max(0, ((qx - g.minX) * g.invW) | 0));
 	const cy = Math.min(g.rows - 1, Math.max(0, ((qy - g.minY) * g.invH) | 0));
 	let best = -1;
@@ -136,7 +139,7 @@ export function nearestIndex(
 		const ringEdge = r / Math.max(g.invW, g.invH);
 		// Nothing past this ring is nearer than the nearest, nor on top and under the pointer.
 		if (best >= 0 && ringEdge * ringEdge > Math.max(bestD, topD)) break;
-		if (ringEdge > maxR) break;
+		if (ringEdge > Math.max(maxR, reach)) break;
 	}
 	if (top >= 0) return top;
 	if (best < 0 || Math.sqrt(bestD) > maxR) return null;

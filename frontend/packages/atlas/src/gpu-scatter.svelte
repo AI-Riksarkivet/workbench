@@ -13,6 +13,8 @@
 		covered: (x: number, y: number) => boolean;
 		/** How far off a point is still under the pointer, in data units: a dot's own radius, and a little for the hand. */
 		reach: number;
+		/** How far off the nearest point may be to be meant all the same, in data units. */
+		near: number;
 	}
 </script>
 
@@ -138,6 +140,8 @@
 	const NEAR_RADIUS = 2.5;
 	/** The least a point is under the pointer from, CSS px. */
 	const REACH = 5;
+	/** How far off, CSS px, the nearest point is still meant by a pointer on none. */
+	const NEAR = 32;
 
 	type Mode = 'pan' | 'lasso';
 	type Insets = { top: number; right: number; bottom: number; left: number };
@@ -1255,8 +1259,9 @@
 	});
 	function pointedAt(at: Spot): Pointed {
 		const [x, y] = camera.dataAt(at.x, at.y);
-		const reach = (Math.max(REACH, dotSize / 2) * camera.ratio) / camera.scale;
-		return { x, y, at, over: thumbAt(x, y), covered: coveredAt, reach };
+		const unit = camera.ratio / camera.scale;
+		const reach = Math.max(REACH, dotSize / 2) * unit;
+		return { x, y, at, over: thumbAt(x, y), covered: coveredAt, reach, near: NEAR * unit };
 	}
 
 	/** A lasso drawn from `from`: what lies inside it is picked once it is let go. */

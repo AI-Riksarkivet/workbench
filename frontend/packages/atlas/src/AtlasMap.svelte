@@ -1020,7 +1020,7 @@
 	}
 	/** The dot nearest data `(qx, qy)`; none where the position lies under a cell's picture (its dots are not drawn,
 	 *  and the picture itself, where it reaches, is found before this), and never a dot left out under one. */
-	function pickIndex(qx: number, qy: number, covered: Covered, reach: number): number | null {
+	function pickIndex({ x: qx, y: qy, covered, reach, near }: Pointed): number | null {
 		const xs = x;
 		const ys = y;
 		if (!grid || !xs || !ys || covered(qx, qy)) return null;
@@ -1033,12 +1033,12 @@
 				covered(xs[i]!, ys[i]!),
 			back: (i) => standsBack(states?.[i] ?? ST_NORMAL),
 			reach,
+			within: near,
 		});
 	}
 
 	// ── GpuScatter callbacks ──────────────────────────────────────────────────
-	const pointOf = ({ x, y, over, covered, reach }: Pointed): number | null =>
-		over?.index ?? pickIndex(x, y, covered, reach);
+	const pointOf = (on: Pointed): number | null => on.over?.index ?? pickIndex(on);
 	// hover → nearest index → tooltip (anchored at cursor)
 	function onScatterHover(on: Pointed): void {
 		hoverOn(pointOf(on));

@@ -297,12 +297,15 @@ test('a picture that does not come is said so, with no labels over the one befor
 	);
 	await expect(morning.getByTestId('name-chip')).toHaveCount(0);
 
+	// The zoom controls make way for what is said of it, and the stage takes the focus one of them had.
+	await morning.getByRole('button', { name: 'Zoom in' }).focus();
 	refused.resolve();
 	const said = morning.getByRole('alert');
 	await expect(said).toContainText('The picture could not be loaded.');
 	await expect(said).toContainText('The harbour is closed today');
 	await expect(morning.getByTestId('name-chip')).toHaveCount(0);
 	await expect(morning.getByRole('toolbar', { name: 'Zoom' })).toHaveCount(0);
+	await expect(morning.getByRole('group', { name: 'Morning' })).toBeFocused();
 
 	await page.unroute('**/morning.png');
 	await said.getByRole('button', { name: 'Try again' }).press('Enter');

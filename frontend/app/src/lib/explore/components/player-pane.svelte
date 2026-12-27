@@ -240,8 +240,13 @@
 		void frame?.url;
 		return null;
 	});
+	/** What holds the picture's stage. */
+	let pictureEl = $state<HTMLElement | null>(null);
 	function onStageError(failure: ImageStageFailure): void {
-		if (failure.kind === 'load') pictureFailure = failure.message;
+		if (failure.kind !== 'load') return;
+		// What is said of it stands in the stage's place, and the focus the stage or its controls had goes to the viewer.
+		if (pictureEl?.contains(pictureEl.ownerDocument.activeElement)) root?.focus();
+		pictureFailure = failure.message;
 	}
 
 	/** Read again everything the pane shows for the hit: its media link, its parts and its speaker turns. */
@@ -883,7 +888,11 @@
 					{@render failure("This item's media could not be loaded.", linkFailure)}
 				</div>
 			{:else if mediaKind === 'image'}
-				<div class="media bg-muted/40 relative min-h-48 flex-1" data-testid="viewer-media">
+				<div
+					bind:this={pictureEl}
+					class="media bg-muted/40 relative min-h-48 flex-1"
+					data-testid="viewer-media"
+				>
 					{#if pictureFailure !== null}
 						{@render failure("This item's media could not be loaded.", pictureFailure)}
 					{:else}
