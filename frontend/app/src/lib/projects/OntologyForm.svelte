@@ -10,6 +10,7 @@
 	import { shapeTypeLabel } from '@workbench/labeling/shape-types';
 	import { Select } from '@ui-kit/core/select';
 
+	import { toast } from '@ui-kit/core/toast';
 	import { updateProjectOntology } from '#lib/api/projects.api.ts';
 	import type { Project } from '#lib/api/projects.types.ts';
 	import ClassMeaning from './ClassMeaning.svelte';
@@ -188,6 +189,11 @@
 			error = result.detail;
 			return;
 		}
+		const lost = result.data.suggestions_unlabelled;
+		if (lost > 0)
+			toast.success(
+				`The labels are saved. ${lost} suggestion${lost === 1 ? '' : 's'} lost a label the project no longer has.`,
+			);
 		onsaved();
 	}
 </script>

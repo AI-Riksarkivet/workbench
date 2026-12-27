@@ -39,7 +39,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Ite
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any, Final, Literal, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, cast, get_args
 
 import psycopg.errors
 from psycopg import AsyncConnection, sql
@@ -106,6 +106,7 @@ from annotator.projects.ontology import (
     LinkLike,
     MediaKind,
     ShapeLike,
+    ShapeType,
     membership_violation,
     unmarkable,
     unmarked_kinds,
@@ -756,9 +757,10 @@ class AnnotatorStore:
 
         return await self._update_project(project_id, change, fence=fence)
 
-    async def set_ontology(self, project_id: str, ontology: LabelOntology) -> AnnotationProject:
-        """Replace the ontology while the project still takes work. An item sent and not started yet takes it too; one
-        someone has started keeps the copy it captured.
+    async def set_ontology(self, project_id: str, ontology: LabelOntology) -> tuple[AnnotationProject, int]:
+        """Replace the ontology while the project still takes work. An item sent and not started yet takes it too, and its
+        suggestions lose a class the ontology no longer lets them carry; one someone has started keeps the copy it
+        captured. The project, and how many suggestions lost their class.
 
         Raises:
             IllegalTransition: The project no longer takes work.
@@ -767,7 +769,10 @@ class AnnotatorStore:
                 right beside them.
         """
 
+        unlabelled = 0
+
         async def change(conn: Connection, project: AnnotationProject) -> None:
+            nonlocal unlabelled
             if project.state not in PROJECT_SEND_STATES:
                 raise IllegalTransition(
                     "project",
@@ -780,9 +785,10 @@ class AnnotatorStore:
             if (refused := unmarkable(ontology, await _unstarted_of(conn, project_id, left))) is not None:
                 raise ConflictError(f"the labels were not changed, because of items nobody has started yet: {refused}")
             project.ontology = ontology
+            unlabelled = await _unlabel_suggestions(conn, project_id, ontology)
             await _update_unstarted(conn, project_id, {"ontology": ontology.model_dump(mode="json")})
 
-        return await self._update_project(project_id, change)
+        return await self._update_project(project_id, change), unlabelled
 
     async def update_settings(self, project_id: str, settings: ProjectSettings, *, actor: str) -> AnnotationProject:
         """Change the settings ``settings`` names, each when the project still lets it change:
@@ -2148,6 +2154,33 @@ async def _unstarted_of(conn: Connection, project_id: str, kinds: Sequence[Media
         )
     ).fetchall()
     return {kind: (count, names) for kind, count, names in rows}
+
+
+async def _unlabel_suggestions(conn: Connection, project_id: str, ontology: LabelOntology) -> int:
+    """Take the class off every suggestion of the project's unstarted items that ``ontology`` lets it carry no longer
+    (`LabelOntology.class_takes`, as a model's answer is judged): its shape, model and score stay. How many lost it, a
+    suggestion of a consensus item's replicas once. Called under the project's write lock, as `_update_unstarted` is."""
+    if not ontology.classes:
+        return 0
+    carried = {shape: [label for label in ontology.offered if ontology.class_takes(label, shape)] for shape in get_args(ShapeType)}
+    row = await (
+        await conn.execute(
+            "WITH judged AS ("
+            "SELECT t.task_id, coalesce(t.replica_of, t.task_id) AS item, s.shape, s.place, "
+            "coalesce(s.shape ->> 'label', '') <> '' AND NOT coalesce(%s::jsonb -> (s.shape ->> 'shape_type') ? (s.shape ->> 'label'), false) AS lost "
+            "FROM tasks t, jsonb_array_elements(coalesce(t.document -> 'prediction', '[]'::jsonb)) WITH ORDINALITY AS s (shape, place) "
+            f"WHERE {_UNSTARTED}"
+            "), changed AS ("
+            "SELECT task_id, item, count(*) FILTER (WHERE lost) AS lost, "
+            "jsonb_agg(CASE WHEN lost THEN jsonb_set(shape, '{label}', 'null') ELSE shape END ORDER BY place) AS prediction "
+            "FROM judged GROUP BY task_id, item HAVING bool_or(lost)"
+            "), written AS ("
+            "UPDATE tasks t SET document = jsonb_set(t.document, '{prediction}', changed.prediction) FROM changed WHERE t.task_id = changed.task_id"
+            ") SELECT coalesce(sum(lost), 0) FROM (SELECT max(lost) AS lost FROM changed GROUP BY item) items",
+            (Jsonb(carried), project_id),
+        )
+    ).fetchone()
+    return int(row[0]) if row else 0
 
 
 async def _update_unstarted(conn: Connection, project_id: str, fields: dict[str, Any]) -> None:

@@ -288,6 +288,14 @@ export const ProjectSchema = v.object({
 });
 export type Project = v.InferOutput<typeof ProjectSchema>;
 
+/** The project whose classes were replaced, and how many suggestions of items nobody has started lost a class that is no
+ *  longer the project's. */
+export const OntologyReplacedSchema = v.object({
+	...ProjectSchema.entries,
+	suggestions_unlabelled: v.optional(v.number(), 0),
+});
+export type OntologyReplaced = v.InferOutput<typeof OntologyReplacedSchema>;
+
 /** What became of one model version's proposals on a project (`GET /projects/{id}/models`), and how often a person's
  *  check of its automatic acceptances overturned it. */
 const VersionOutcomeSchema = v.object({

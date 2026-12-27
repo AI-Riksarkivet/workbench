@@ -29,7 +29,7 @@ from fastapi.testclient import TestClient
 
 from annotator.api.security import current_subject, get_authorizer, get_checker
 from annotator.api.v1.endpoints.projects import router
-from annotator.projects.models import AnnotationProject, ItemSource, MediaRef, ProjectState, Task, TaskState
+from annotator.projects.models import AnnotationProject, ItemSource, MediaRef, ProjectState, Shape, Task, TaskState
 from annotator.projects.ontology import MAX_COLOUR
 from annotator.state.store import AnnotatorStore
 
@@ -105,7 +105,8 @@ def test_a_manager_replaces_the_ontology_while_the_project_takes_work(door: Any,
 def test_an_edit_reaches_every_item_nobody_has_started_and_no_item_someone_has(door: Any) -> None:
     """A project made with no classes (the send dialog's create-and-send) and given them afterwards: its items nobody has
     started take the new ontology, so they can be classed; an item someone claimed (and released) or submitted keeps the
-    copy its work was done under."""
+    copy its work was done under. A suggestion of an item nobody has started keeps its shape, model and score, and loses
+    a class that is no more; the answer counts those."""
     d = door()
     d.seed(ProjectState.LABELING)
 
@@ -114,18 +115,28 @@ def test_an_edit_reaches_every_item_nobody_has_started_and_no_item_someone_has(d
             {"task_id": task_id, "project_id": "p1", "source": ItemSource(kind="chunks", keys=[task_id]), "media": MediaRef(kind="image"), **fields}
         )
 
+    stamp = {"shape_id": "s2", "shape_type": "bbox", "x": 3, "label": "stamp", "source": "model:finder", "model_version": "2", "confidence": 0.9}
+    suggested = [{"shape_id": "s1", "shape_type": "bbox", "label": "region", "source": "bulk"}, stamp]
     d.store(
         lambda s: s.send_tasks(
             "p1",
-            [item("fresh"), item("released", holders=["dave"]), item("submitted", state=TaskState.IN_REVIEW, holders=["dave"], submitted_by="dave")],
+            [
+                item("fresh", prediction=suggested),
+                item("released", holders=["dave"], prediction=suggested),
+                item("submitted", state=TaskState.IN_REVIEW, holders=["dave"], submitted_by="dave"),
+            ],
         )
     )
 
     r = d.client.patch("/projects/p1/ontology", json={"ontology": BBOX})
 
     assert r.status_code == 200, r.text
-    classes = {t.task_id: [c.name for c in t.ontology.classes] for t in d.store(lambda s: s.get_tasks("p1", ["fresh", "released", "submitted"]))}
-    assert classes == {"fresh": ["region"], "released": [], "submitted": []}
+    held = {t.task_id: t for t in d.store(lambda s: s.get_tasks("p1", ["fresh", "released", "submitted"]))}
+    assert {key: [c.name for c in t.ontology.classes] for key, t in held.items()} == {"fresh": ["region"], "released": [], "submitted": []}
+    assert [s.label for s in held["fresh"].prediction] == ["region", None]
+    assert held["fresh"].prediction[1] == Shape.model_validate({**stamp, "label": None})
+    assert [s.label for s in held["released"].prediction] == ["region", "stamp"]
+    assert r.json()["suggestions_unlabelled"] == 1
 
 
 def test_a_denied_caller_gets_403_and_writes_nothing(door: Any) -> None:

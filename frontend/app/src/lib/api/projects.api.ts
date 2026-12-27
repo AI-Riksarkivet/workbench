@@ -39,6 +39,7 @@ import {
 	ProjectDetailSchema,
 	ProjectExportSchema,
 	ProjectListSchema,
+	OntologyReplacedSchema,
 	ProjectSchema,
 	SendReceiptSchema,
 	TaskDetailSchema,
@@ -49,6 +50,7 @@ import {
 	type MemberList,
 	type ModelOutcomes,
 	type Ontology,
+	type OntologyReplaced,
 	type Project,
 	type ProjectDetail,
 	type ProjectExport,
@@ -443,12 +445,12 @@ export async function updateProjectOntology({
 }: {
 	projectId: string;
 	ontology: Ontology;
-}): Promise<ApiResult<Project>> {
+}): Promise<ApiResult<OntologyReplaced>> {
 	const result = await send(
 		'PATCH',
 		`/projects/${enc(projectId)}/ontology`,
 		{ ontology },
-		ProjectSchema,
+		OntologyReplacedSchema,
 	);
 	if (result.ok) void fetchProject({ projectId }).refresh();
 	return result;

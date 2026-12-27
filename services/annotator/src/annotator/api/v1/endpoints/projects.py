@@ -241,6 +241,13 @@ class UpdateOntologyRequest(BaseModel):
     ontology: RequestOntology
 
 
+class OntologyReplaced(AnnotationProject):
+    """The project with its new ontology, and what the change did to the items nobody has started."""
+
+    #: How many of their suggestions lost their class, which the new ontology does not let them carry.
+    suggestions_unlabelled: int = 0
+
+
 #: Editing the task definition is a MANAGE act, not a labeling one: it changes what every future
 #: item promises downstream. Same relation the `open`/`freeze`/`publish` transitions carry.
 MANAGE_RELATION = "can_manage"
@@ -253,14 +260,15 @@ async def update_project_ontology(
     checker: CheckerDep,
     subject: CurrentSubject,
     store: StoreDep,
-) -> AnnotationProject:
+) -> OntologyReplaced:
     """Replace a project's ontology. 403 without `can_manage`, 409 once the project is past labeling or where no class of
     the new one can mark some item nobody has started.
 
     WHOLE-DOCUMENT replace, deliberately: a partial merge would have to answer what an absent `classes` means, and the
     ontology is cross-checked as a unit, so the thing validated and the thing stored are the same object.
 
-    An item nobody has started takes the new ontology too; one someone has started keeps the copy it captured, so work in
+    An item nobody has started takes the new ontology too, its suggestions keeping their shapes and losing a class they can
+    no longer carry (the answer counts them); one someone has started keeps the copy it captured, so work in
     review is judged by the contract it was issued under.
     """
     obj = f"project:{project_id}"
@@ -269,9 +277,9 @@ async def update_project_ontology(
         raise lacking(subject, MANAGE_RELATION, obj)
     if await store.get_project(project_id) is None:
         raise NotFoundError(f"annotation project {project_id} does not exist")
-    stored = await store.set_ontology(project_id, payload.ontology.stored())
+    stored, unlabelled = await store.set_ontology(project_id, payload.ontology.stored())
     audit(AnnotatorAuditAction.ANNOTATION_PROJECT_UPDATE_ONTOLOGY, AuditOutcome.SUCCESS, subject=subject, resource=project_id, relation=MANAGE_RELATION)
-    return stored
+    return OntologyReplaced(**dict(stored), suggestions_unlabelled=unlabelled)
 
 
 @router.patch("/{project_id}")

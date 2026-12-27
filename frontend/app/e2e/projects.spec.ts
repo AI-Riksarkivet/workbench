@@ -1848,7 +1848,10 @@ test('a save of the classes keeps what the reader left alone as it stands now, a
 	await page.route('**/projects/letters/ontology', async (route) => {
 		const response = await route.fetch();
 		await answered;
-		await route.fulfill({ response });
+		await route.fulfill({
+			response,
+			json: { ...(await response.json()), suggestions_unlabelled: 2 },
+		});
 	});
 	const patched = page.waitForRequest('**/projects/letters/ontology');
 	await editor.getByRole('button', { name: 'Save' }).click();
@@ -1869,6 +1872,9 @@ test('a save of the classes keeps what the reader left alone as it stands now, a
 	await expect(editor.getByRole('status')).toHaveCount(0);
 	answer();
 	await expect(editor).toHaveCount(0);
+	await expect(
+		page.getByText('The labels are saved. 2 suggestions lost a label the project no longer has.'),
+	).toBeVisible();
 });
 
 // THE JUDGE (ADR 0026): `vetting` names the stand-in judge, which doubts every caption (suggesting a figure) and an item

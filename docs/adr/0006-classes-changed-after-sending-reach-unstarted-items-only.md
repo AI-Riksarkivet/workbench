@@ -12,6 +12,8 @@ and send", which then had no classes, left its items with nothing to label with.
 
 - When a project's classes change, items nobody has labeled take the new classes; started or finished items keep the
   classes they were sent with.
+- A suggestion of an item nobody has labeled keeps its shape, model and score when the project's classes change, and loses
+  a class it can no longer carry, as a model's answer does (2026-12-28). It neither holds the change back nor goes.
 - "Create and send" asks for classes before it sends.
 
 ## Consequences
