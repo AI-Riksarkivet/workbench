@@ -79,9 +79,9 @@
 	} from '@workbench/image';
 	import {
 		MediaTransport,
+		Playback,
 		presentedFrames,
 		soundNotes,
-		startOver,
 		TimeStrip,
 		StripNotes,
 	} from '@workbench/timeline';
@@ -102,7 +102,7 @@
 	import { wholeView } from '@workbench/timeline/view';
 	import { documentPeaks, documentSpectrogram, spectrogramTile } from '#lib/api/timeline.api.ts';
 	import TranscriptView, { type TranscriptLine } from '#lib/media/time/TranscriptView.svelte';
-	import { mediaLength, spanAt, type Span } from '@workbench/timeline/clock';
+	import { clampTo, mediaLength, spanAt, type Span } from '@workbench/timeline/clock';
 	import { seekThrough } from '@workbench/timeline/seek';
 	import { spectrogramChoice } from '#lib/media/spectrogram-choice.ts';
 	import { on } from 'svelte/events';
@@ -283,18 +283,20 @@
 		};
 	});
 
-	// ── time: the element's own state, bound, and handed to the transport and the synced views ──
-	let mediaEl = $state<HTMLVideoElement | HTMLAudioElement | null>(null);
+	// ── time: what the item is played by, whose element's state the transport and the synced views show ──
+	const playback = new Playback({
+		base: () => stripBase,
+		// The strip's base is its waveform's samples: how long a film's frame is, the player is not told.
+		declared: () => false,
+		clamp: (t): number => clampTo(t, duration),
+	});
+	/** The strip shows the playhead where it was put, and where the element stopped, a little past where the strip last
+	 *  drew it. */
+	playback.onplaced = (t, stopped) => strip?.reveal(t, stopped);
+	const { media: mediaEl, currentTime, paused } = $derived(playback);
 	let mediaError = $state<string | null>(null);
-	let currentTime = $state(0);
-	/** The element's own word on its length; `duration`, below, is the recording's. */
-	let elementDuration = $state(0);
-	let paused = $state(true);
 	/** Whether the item opened is where this player put it, so where it is now is worth keeping (`playhead`). */
 	let placed = $state(false);
-	let volume = $state(1);
-	let muted = $state(false);
-	let playbackRate = $state(1);
 	/** The bar of the recording's controls, whose sound button M presses. */
 	let bar = $state<ReturnType<typeof MediaTransport> | null>(null);
 
@@ -324,7 +326,7 @@
 	);
 	const wave = $derived(peaksRead?.current?.ok ? peaksRead.current.data : null);
 	/** How long the recording is (`mediaLength`): what the strip, the transport and the skips are bounded by. */
-	const duration = $derived(mediaLength(elementDuration, wave));
+	const duration = $derived(mediaLength(playback.stated, wave));
 	// A recording's spectrogram, under its waveform, while the person shows it: its plan, then the tiles its view
 	// wants.
 	const spectrogramRead = $derived(
@@ -504,29 +506,13 @@
 		}
 	}
 
-	/** Go there, past what the element states where the recording is longer (`seekThrough`), and show it on the strip. */
-	const seek = (t: number) => {
-		if (!mediaEl) return;
-		seekThrough(mediaEl, t);
-		strip?.reveal(t);
-	};
-
-	/** The element stopped, a little past where the strip last drew the playhead. */
-	const onpause = () => {
-		paused = true;
-		if (mediaEl) strip?.reveal(mediaEl.currentTime, true);
-	};
-
-	/** `seconds` on from where the element's own clock is, or back: a seek moves that one at once, and `currentTime` only at
-	 *  the element's next `timeupdate`, so quick presses add up. */
-	const skip = (seconds: number) =>
-		seek(Math.min(duration || 0, Math.max(0, (mediaEl?.currentTime ?? 0) + seconds)));
+	const seek = (t: number) => playback.transport?.seek(t);
 
 	/** Jump there and play: a transcript line, a speaker's turn. */
 	const seekTo = (t: number) => {
 		if (!mediaEl) return;
 		seek(t);
-		paused = false;
+		playback.paused = false;
 	};
 
 	// ── fullscreen: the whole viewer, so the transport and the captions come along ──
@@ -600,9 +586,9 @@
 				goToPage(pageCount - 1);
 			else return;
 		} else if (plays) {
-			if (pressed(e, PLAY_KEYS.play) && control === null) paused = !paused;
-			else if (pressed(e, PLAY_KEYS.on) && control === null) skip(5);
-			else if (pressed(e, PLAY_KEYS.back) && control === null) skip(-5);
+			if (pressed(e, PLAY_KEYS.play) && control === null) playback.paused = !paused;
+			else if (pressed(e, PLAY_KEYS.on) && control === null) playback.transport?.skip(5);
+			else if (pressed(e, PLAY_KEYS.back) && control === null) playback.transport?.skip(-5);
 			else if (pressed(e, PLAY_KEYS.mute)) bar?.toggleMute();
 			else return;
 		} else return;
@@ -666,8 +652,7 @@
 			} catch {
 				// A browser may refuse a seek before the metadata is ready; the bound currentTime corrects it.
 			}
-			// Asked of `paused`, the element's one owner (below), never of the element itself.
-			paused = from !== null && !from.playing;
+			playback.paused = from !== null && !from.playing;
 			placed = true;
 			carried = null;
 		};
@@ -708,29 +693,6 @@
 		const playing = !paused;
 		if (item === '' || !placed) return;
 		playhead = { item, time, playing };
-	});
-
-	/**
-	 * THE ONE OWNER OF WHETHER THE ELEMENT PLAYS: `paused`, which the transport, the keys, a line of the transcript and a
-	 * newly opened part all write, and which the element's own `play`, `pause` and `emptied` events report back. The
-	 * element is moved only from here, so nothing plays or pauses it behind the state and no stale value pauses what
-	 * was just asked to play (Svelte's `bind:paused` does, when a `play()` lands before its `play` event: its effect
-	 * sees the old value and pauses, and it rethrows the rejected play). A play a later pause interrupts (`AbortError`)
-	 * is that pause's doing and needs nothing; one the browser refuses leaves the state as the element is.
-	 */
-	$effect(() => {
-		const el = mediaEl;
-		if (!el) return;
-		if (paused) {
-			if (!el.paused) el.pause();
-			return;
-		}
-		if (!el.paused) return;
-		if (mediaKind === 'video') startOver(el);
-		el.play().catch((err: unknown) => {
-			if (err instanceof DOMException && err.name === 'AbortError') return;
-			paused = el.paused;
-		});
 	});
 </script>
 
@@ -924,20 +886,12 @@
 						<!-- The frames are drawn by the shared image stage, as the labeling canvas draws them, so the picture
 					     zooms and pans like a page; the element itself is hidden. -->
 						<video
-							bind:this={mediaEl}
-							bind:currentTime
-							bind:duration={elementDuration}
-							bind:volume
-							bind:muted
-							bind:playbackRate
+							{@attach playback.follow}
 							preload="auto"
 							crossorigin="anonymous"
 							src={mediaSrc}
 							class="hidden"
 							onseeked={() => videoStage?.image.showVideoFrame()}
-							onplay={() => (paused = false)}
-							{onpause}
-							onemptied={() => (paused = true)}
 						>
 							<track kind="captions" />
 						</video>
@@ -970,20 +924,7 @@
 					</div>
 				{:else}
 					<!-- Audio has nothing to look at: the element is the transport's, and the transcript takes the height. -->
-					<audio
-						bind:this={mediaEl}
-						bind:currentTime
-						bind:duration={elementDuration}
-						bind:volume
-						bind:muted
-						bind:playbackRate
-						preload="metadata"
-						src={mediaSrc}
-						class="hidden"
-						onplay={() => (paused = false)}
-						{onpause}
-						onemptied={() => (paused = true)}
-					></audio>
+					<audio {@attach playback.follow} preload="metadata" src={mediaSrc} class="hidden"></audio>
 					{#if shown === null && viewsFailure === null}
 						<div
 							class="media bg-muted/40 text-muted-foreground flex min-h-24 flex-1 items-center justify-center"
@@ -1087,14 +1028,14 @@
 					<MediaTransport
 						bind:this={bar}
 						{currentTime}
-						bind:paused
-						bind:volume
-						bind:muted
-						bind:playbackRate
+						bind:paused={playback.paused}
+						bind:volume={playback.volume}
+						bind:muted={playback.muted}
+						bind:playbackRate={playback.playbackRate}
 						{duration}
 						{noun}
 						onseek={seek}
-						onskip={skip}
+						onskip={(seconds) => playback.transport?.skip(seconds)}
 						compact={mediaKind === 'video'}
 					/>
 				</div>

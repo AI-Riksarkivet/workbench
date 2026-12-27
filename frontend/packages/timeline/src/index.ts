@@ -7,7 +7,6 @@ export { default as Sound } from './transport/Sound.svelte';
 export { ElementTransport } from './transport/element-transport.svelte.ts';
 export { Playback, type PlaybackOptions } from './transport/playback.svelte.ts';
 export {
-	startOver,
 	type TransportHost,
 	type TransportStage,
 	type VideoTransport,
