@@ -9,7 +9,7 @@ project; where one says otherwise than this repository does, this repository's r
 | The work | Read |
 | --- | --- |
 | Any change | `incremental-implementation`, `test-driven-development` with `testing-python`, then `code-simplification` on what was written |
-| A screen | `frontend-ui-engineering`, with `svelte-core-bestpractices` and the design system's `DESIGN.md`; `accessibility-engineering` where a control is new |
+| A screen | `svelte-core-bestpractices` and the design system's `DESIGN.md`; `accessibility-engineering` where a control is new |
 | A door or a package's surface | `api-and-interface-design`, with `fastapi` for a door |
 | Sign-in, authorization, a source, a link, what a person types | `security-and-hardening` |
 | A read that is slow or large, a canvas | `performance-optimization`: measured first, by the readings of `docs/PERFORMANCE.md` |
@@ -22,8 +22,10 @@ project; where one says otherwise than this repository does, this repository's r
 | A commit | `git-workflow-and-versioning`, with `CLAUDE.md` § Git |
 
 The two reviewers of a change read `code-review-and-quality` and `review.md`; the one for standards and security reads
-`security-and-hardening` too, the one for the spec and usability `frontend-ui-engineering` and
-`accessibility-engineering` where a person sees the change.
+`security-and-hardening` too, the one for the spec and usability `accessibility-engineering` where a person sees the change.
+
+`frontend-ui-engineering` is turned off here (`.claude/settings.json`): it designs for a phone first, and how a screen looks
+and works is the design system's to say.
 
 ## Where this repository holds
 
@@ -38,7 +40,7 @@ The two reviewers of a change read `code-review-and-quality` and `review.md`; th
 | `/ship` asks three personas for a go or no-go | The two reviewers, the gates and the live read-back are that decision; undoing a release is a further commit, deployed the same way |
 | Chrome DevTools MCP | `playwright-cli`, and Playwright for what stays as a test |
 | A test pyramid, 80% unit tests | Integration tests through real collaborators (`CLAUDE.md` § Engineering principles, `testing-python`) |
-| Mobile first, tried from 320 px up | Desktop only: tried at 1440 px and wider, and a panel at any width the dock gives it |
+| A layout tried on a phone or from 320 px up | Desktop only: tried at 1440 px and wider, and a panel at any width the dock gives it |
 | `npm` and `npx` in every example | `bun` and `bunx`, `uv run` for Python, and `make` targets for what has one |
 | Settings in `.env` files | Settings by the chart, every credential a mounted file |
 | Feature flags, staged rollouts, a deprecation period | None before production: change the thing and move every consumer in the same commit |

@@ -62,6 +62,11 @@
       }
     }
   },
+  "permissions": {
+    "deny": [
+      "Skill(agent-skills:frontend-ui-engineering)"
+    ]
+  },
   "hooks": {
     "Stop": [
       {
