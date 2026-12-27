@@ -1,10 +1,10 @@
 # The commit-event contract: following writes and telling people
 
 A pipeline that reacts to writes (trigger the next table's build, refresh a cache, run a check) follows the catalog's
-commit feed. This page is the contract it polls; Sjöbod code is not needed to read it (LH-472, ADR 0156, ADR 0231). It is
-also the contract the lakehouse's events publish for any notifier, a client that tells a person what the lakehouse did
-([§ Telling people](#telling-people-the-notifier-contract),
-[ADR 0193](adr/0193-the-inbox-is-retired-and-the-console-joins-the-product.md)).
+commit feed. This page is the contract it polls; Sjöbod code is not needed to read it
+([ADR 0231](adr/0231-the-catalog-keeps-provenance-and-the-lakehouse-runs-no-lineage-service.md)). It is also the
+contract the lakehouse's events publish for any notifier, a client that tells a person what the lakehouse did
+([§ Telling people](#telling-people-the-notifier-contract)).
 
 ## The call
 
@@ -25,9 +25,9 @@ Authorization: Bearer <token>
   events naming at most 50 tables, its `cursor` at the head. The first event a page would serve is always kept,
   however many tables it names.
 - `table` keeps the events naming the table that id (`warehouse$ns$table`) names now, under every name it has had: the
-  catalog resolves the id to the table's uuid, which a rename keeps. `namespace` keeps the events naming a table in the
-  namespace that id names now, by its uuid. Each resolves as your token sees it, and an id naming nothing you may see
-  is refused as an absent one is (404); a namespace filter naming a warehouse is refused (400). Both may be given.
+  catalog resolves the id to the table's uuid, which a rename keeps. `namespace` keeps the events naming a table directly
+  in the namespace that id names now, by its uuid. Each resolves as your token sees it, and an id naming nothing you may
+  see is refused as an absent one is (404); a namespace filter naming a warehouse is refused (400). Both may be given.
 - The token is any bearer the catalog verifies: a person's, or a service account's.
 
 ## The cursor rule
@@ -38,8 +38,7 @@ Authorization: Bearer <token>
 
 - **Always pass `cursor` back as `since`.** It is the stream's sequence of the last message this page read, served or
   not, so the next poll never re-reads or skips one, and a page your filters or your grants emptied still moves it.
-- **`cursor` equal to the `since` you sent, with no events, means you are caught up.** Poll again later. A caller at the
-  head costs one request of the stream.
+- **`cursor` equal to the `since` you sent, with no events, means you are caught up.** Poll again later.
 - **`reset: true` means the stream no longer holds what followed your cursor.** Either retention removed it (the stream
   keeps messages for `nats.streamMaxAgeSeconds`, seven days by default): the page reads on from the oldest message the
   stream still holds after your cursor, and its `cursor` is where that read ended. Or the stream was made again, so its
@@ -68,10 +67,9 @@ the stream takes, so it can tell how many events pass, and when, though not what
 
 **The event-feed account.** A subject holding `can_read_event_feed` on the estate root (the estate's owner, and an
 account granted `event_reader`) is served every event whose signature verifies, with no per-table judging; the filters
-still apply. It is served whole events, as every reader is: each output's schema facet and its storage location among
-them, in every warehouse, so granting `event_reader` discloses every table's schema and location on the estate. No cut
-of the event is served in its place (ADR 0231): a client's lineage tool reads this account and needs the OpenLineage
-event whole. A notifier that tells people about every tenant reads the feed this way (§ What a notifier asks).
+still apply. The events are whole, each output's schema facet and its storage location among them, in every warehouse:
+granting `event_reader` discloses every table's schema and location on the estate, so grant it only to an account
+trusted with that. A lineage tool or a notifier that serves every tenant reads the feed this way.
 
 **Signatures.** Every event is served as its producer signed it. The catalog verifies each against the published keys
 of the signers the estate lists before serving it, under the rule its other verifying doors apply
@@ -109,18 +107,16 @@ renamed or taken by another table; its uuid cannot, so key what you keep about a
 absent when the catalog could not read it. The OpenLineage dataset `name` stays the table id.
 
 Every dataset the catalog and maintenance name is under one OpenLineage `namespace`, the catalog's endpoint:
-`lance-namespace://<host>/api/catalog`, the release's public host ([[LH-553]]; OpenLineage names a catalog's tables by the
-catalog serving them, https://openlineage.io/docs/spec/naming). Two estates' `acme$bronze$events` are then two datasets
-in one graph backend. An event that names a table's location (a create, a write, a register) also lists
+`lance-namespace://<host>/api/catalog`, the release's public host. Two estates' `acme$bronze$events` are then two
+datasets in one graph backend. An event that names a table's location (a create, a write, a register) also lists
 it in the dataset's standard `symlinks` facet as OpenLineage's clients name a storage location, type `LOCATION`:
 `s3://<bucket>` and the key, or `file` and the path. So an engine that reads the table by its location (Spark, Ray or
 DataFusion through the namespace) names the same dataset in a lineage graph built from the feed: Marquez joins a dataset
-by every identifier it was first seen under (`DatasetSymlinkDao`, 0.51.1). A drop or a deregister names no location;
-the event that made the table laid its symlink, and a rename keeps the location, so in Marquez the location stays
-joined to the name it was first seen under. A rename is one dataset change on the new name whose standard
-`lifecycleStateChange` is `RENAME`, with the old name as `previousIdentifier` (LH-554); Marquez 0.51.1 reads only `DROP`
-from that facet (`OpenLineageDao`), so there the new name is a dataset of its own, and the old name is not marked
-deleted.
+by every identifier it was first seen under (`DatasetSymlinkDao`, 0.51.1). A drop or a deregister names no location,
+and a rename keeps it, so in Marquez the location stays joined to the name it was first seen under. A rename is one
+dataset change on the new name whose standard `lifecycleStateChange` is `RENAME`, with the old name as
+`previousIdentifier`; Marquez 0.51.1 reads only `DROP` from that facet (`OpenLineageDao`), so there the new name is a
+dataset of its own, and the old name is not marked deleted.
 
 ### A write that committed rows
 
@@ -139,7 +135,7 @@ The envelope's `type` names the run state (`sjobod.lineage.run.complete.v1`; the
 - `run.facets.parent`: the standard `ParentRunFacet` naming the writer's own run, when the commit declared one: the
   spec Context headers `x-sjobod-run-id` (a UUID), `x-sjobod-job-namespace` and `x-sjobod-job` on a catalog door, or the
   transaction properties `sjobod.run_id`, `sjobod.job_namespace` and `sjobod.job` on a stock client's `version/create`, all
-  three or none (LH-554). A graph backend files the catalog's commit run under the pipeline's run by it.
+  three or none. A graph backend files the catalog's commit run under the pipeline's run by it.
 - `outputs[0].facets.version.datasetVersion`: the same version as a string, when known.
 - `run.facets.sjobod_author.sub`: the subject of the verified token that made the call.
 - `inputs`: the tables the write derived from, at their versions.
@@ -176,7 +172,7 @@ as the feed serves it (each facet's `_producer` and `_schemaURL` left out here; 
           },
           "processing_engine": {
             "name": "lance",
-            "version": "14.0.3"
+            "version": "15.0.0"
           },
           "parent": {
             "run": {
@@ -260,7 +256,7 @@ The rename of `acme$silver$orders` to `acme$silver$orders_v2`, as the feed serve
   "event": {
     "specversion": "1.0",
     "datacontenttype": "application/json",
-    "id": "cc84d2fc-9a11-517d-a972-6864f63b8e96@COMPLETE",
+    "id": "13732c49-2830-5096-848d-bfdfd6abccc5@COMPLETE",
     "source": "urn:sjobod:catalog",
     "type": "sjobod.lineage.dataset.v1",
     "subject": "table:9e6d2c71-4f08-4b3a-a5e1-2d7c9b0f6e43",
@@ -305,128 +301,64 @@ The rename of `acme$silver$orders` to `acme$silver$orders_v2`, as the feed serve
 
 The feed serves what is on the commit topic: the catalog's announcements of its own commits and maintenance's of its
 passes, each signed by a signer the estate lists. The lakehouse takes no OpenLineage event from another producer: a
-pipeline reports its own runs to a lineage tool of its own (ADR 0231). A pipeline's own run reaches a follower through
-the catalog: the run it names in the spec
-Context or the `sjobod.*` transaction properties of its commit is the announcement's `parent` run facet.
+pipeline reports its own runs to a lineage tool of its own. A pipeline's own run reaches a follower through the catalog,
+as the announcement's `parent` run facet.
 
 ## Delivery
 
-- Each write's announcement is a row the catalog owes the bus
+- **At least once.** Each write's announcement is a row the catalog owes the bus
   ([ADR 0230](adr/0230-the-catalogs-governance-records-live-in-postgres.md) §7), written signed right after the Lance
-  commit, in a transaction of its own, and published by the door once that transaction commits; a publish the bus did
-  not take leaves the row for the catalog's relay (below). From there, delivery into the feed is at least once: the
-  stream stores a copy published twice inside its two-minute duplicate window once, and a follower identifies an event
-  beyond it by its envelope's `id`. A write
-  nobody authenticated, where the catalog signs, is announced unsigned and held by no row: the relay sends only what
-  verifies as the catalog's own. With the catalog's database not answering after the commit, the announcement is
-  published once with no row behind it, and the door answers as it would have.
-- A Lance commit is the object store's and shares no transaction with the database, so a crash between the commit and
-  its row loses that announcement, not the write: the catalog recorded the
-  caller it authorized the commit for and the commit names its operation, and the catalog's reconcile timer (`catalog.commitReconcile`, every 10 minutes by default) announces,
-  from the table's version log, every committed version between `catalog.commitReconcile.graceSeconds` and
-  `horizonSeconds` old (10 minutes to a day by default) that the catalog's database holds no provenance row of (LH-497).
-  An insert with no `Idempotency-Key` is the exception: Lance commits it before the catalog can record who asked, so a
-  crash right there leaves a version the timer counts and does not announce. The provenance row is written in one
-  transaction with the commit's row of events owed, so the reconcile reads no other service's table. It reads the tables a door committed to lately; a walk of every table
-  (`catalog.commitReconcile.walkPeriodSeconds`, hourly by default) does the same and is what counts a version written
-  past every door. A write's run id is derived from its commit (the table's uuid, ref, ref incarnation and
-  version, and the uuid of the transaction Lance recorded for the commit, keyed by a secret only the catalog holds), so
-  the write's own announcement and a re-announcement are one run and carry one envelope id, whichever arrives first, and
-  two commits that held one version number carry two (§ A restore). Two bounded cases give one commit a second id
-  (§ Run ids across releases). The reconcile announces such a version by the state of the row of its
-  id: where no row stands it writes one owed and publishes it, as a door does (a row the bus then does not take is
-  the relay's, and not counted as re-announced); where a row stands owed it does nothing,
-  since the relay sends it, and does not count it as re-announced; a commit whose row was sent or refused has its
-  provenance recorded and is not announced again, a refused one waiting for the estate admin at the refused events door.
-  An event published with no row (the database refused the row after the commit) has no provenance either, so it is
-  announced again: the stream then may hold it twice under one id, which a follower identifies once by that id. A versioned dataset change carries its commit's time as `eventTime`
-  for the same reason. A re-announcement names the same commit, at the same version, for the same author and
-  the same originator, as the write's own announcement would: the catalog signs it only for the caller it recorded authorizing that commit, at that
-  version and for the manifest it judged. Where the catalog authenticates its callers, a version it recorded no author
-  for, whatever `sjobod.author` or transaction uuid it carries, is never announced: it is counted unauthored, which pages
-  the estate's operator (LH-550). A table registered over a dataset written elsewhere is
-  looked at from its register on (LH-550): the versions it held then were committed past the catalog, so none is
-  announced, whatever author it names, and the register's own `register_table` event is the one the feed carries.
-- A table's lifecycle markers (a declare, a register, a rename, a drop, a deregister, an undrop), a namespace's create,
-  drop and undrop, a table's create (`table_created`), a tag's create, move and delete, a branch's create and a delete
-  that destroys it, each tag an erasure's verification drops, each ref an erasure release's tick deletes or recreates, a
-  deregister of a table no uuid identifies, and the control
-  events the doors that change grants, roles, projects and principals send are filed before their change, as rows of the
-  events the catalog owes written `intended` in a transaction that commits before the change
-  ([ADR 0205](adr/0205-a-changes-announcements-are-filed-before-it-and-a-failed-doors-are-finished.md), ADR 0230 §7).
-  The door marks each owed and publishes it once its change is made; a door whose change is itself a row (an
-  offboarding, a role's end, a project's create or delete, a warehouse's create, change or delete, a protection, a data
-  contract, a maintenance policy, a label's definition, attachment or removal) owes it in that change's own transaction. A
-  namespace create that stopped once its namespace stood is ended by the relay before it is told: the namespace is
-  named its parent's child, the edge the door had not written. A table's create is judged landed once its name resolves
-  to the uuid the create declared it under and the table's first version carries the create's own attempt
-  (`sjobod.create_attempt`), so a create that stopped before it wrote a table someone else then wrote is told by nobody;
-  a tag's or a branch's change once the table's own refs at its location show it (`_refs/tags`, `_refs/branches`,
-  `lance_docs/lance/format/table/branch_tag.md`): a create once a ref of that name was created since
-  the door filed (a tag's `createdAt`, a branch's `createAt`), a tag's move once it names the version asked for and was
-  updated since (`updatedAt`), a delete once no ref of that name and incarnation stands (a tag's `createdAt`, a
-  branch's identifier), so another request moving the tag, or creating the name again, inside the lease leaves the
-  door's change landed; a table no uuid identifies once its name leads to its location no more and no row holds it. A
-  table gone from the store is a definite answer: a ref's delete there landed, and a ref's create or move is told by
-  nobody; a create whose table's first version cleanup has removed is told by nobody too, since whose attempt wrote it
-  can no longer be shown and a create told twice is worse than one told never. A store that does not answer leaves the
-  filing for the next judgement (a door judging an earlier filing answers 503). A door refused before its change
-  withdraws its filing. With the control lane off (`LANCE_CONTROL_EMIT_ENABLED=false`) the
-  doors file the same rows and the relay judges them all the same, so what it ends (a namespace's `child` edge) never
-  waits on the lane's switch; it publishes none of them. A door that fails after its change has them sent by the catalog's relay of events owed within about
-  15 minutes, once the store shows the change landed: a filing is judged only once its lease has passed (15 minutes,
-  `announcement_intents.LEASE`, the catalog's request lease `request_lease.LEASE`), on the relay's next tick, as the events the door built:
-  a marker's run id and a control event's `event_id` are the ones the door would have sent, so a copy that did go out
-  lands one row; the namespace and warehouse cascades file theirs the same way. A filing whose change did not land is
-  deleted unsent. A filing whose table's location the store does not answer at (an outage, a scope revoked)
-  stands, judged again on each tick, and the relay judges the filings after it. In a bucket the store itself says does not
-  exist, a filed end is judged landed and a filed create or change is not. A drop's or a deregister's announcement is sent once the table's row is gone or kept only until its bytes are deleted, and the store
-  cannot tell who retired it: when such a door died and another request then deregistered or destroyed the same table,
-  both announcements go out, under different ids, and the dead door's names its own verb. A ref's delete is the same: a
-  dead door's tag or branch delete is announced when another request deleted that ref since. A follower that must not miss
-  a table coming or going still reads `ListTables` and `DescribeTable` as the truth, and the marker as its cue.
-- Every control event on `catalog.control.v1` the catalog sends, every lifecycle marker a door files and every write's
-  announcement is a row it owes the bus
-  ([ADR 0230](adr/0230-the-catalogs-governance-records-live-in-postgres.md) §7): written in the transaction of the
-  change it announces where that change is a row of the catalog's database (a principal's offboarding, a role, a data
-  contract, a maintenance policy, a protection, a label, a project, a warehouse, an erasure release's schedule, a branch
-  a delete hides), or filed before the change as above. No producer in the catalog writes one after its change: an
-  erasure release's tick, once it recorded the release's plan, files the event of each ref it is about to delete or
-  recreate, under the door `release_erasure_pins`, and a tick that stops after a ref moved has it told by the relay
-  (the release itself is recorded step by step and finished by the next tick, which files the same changes under the
-  same ids). Each is published by its writer once its
-  transaction commits. A change that rolled back announces nothing. The catalog's relay
-  (`catalog.eventsRelay.periodSeconds`, 10 s by default) publishes what the bus did not take, in the order the rows were
-  written, under each event's `event_id` as the message id, so a copy sent twice inside the stream's two-minute duplicate
-  window is stored once, and a reader keys on `event_id` beyond it. A row that cannot be sent is refused and kept with one of
-  five reasons: `invalid` (no control or lineage event), `signature` (not signed by the identity of the role its event
-  names: the catalog's own, or maintenance's for its purge and run reports), `identity` (it holds an event under another
-  id than the row's), `oversize` (past the bus's size) or `duplicate` (the stream holds another event under its id). The
-  estate admin lists it at `GET /management/v1/events-owed/refused`, asks for it again at
-  `POST /management/v1/events-owed/{event_id}/retry` or ends it at `DELETE /management/v1/events-owed/{event_id}`. The
-  console's Events page lists refused rows with a retry for each; ending one is the door's alone.
-  The event's content and the targeting fields below are the same whichever sends it.
-- Maintenance publishes nothing itself. Each of its run reports (`expire_versions`, `COMPLETE` or `FAIL`) and each
-  `table_purged` / `namespace_purged` control event, of its purge or of its sweep of a drop whose warehouse is deleted and
-  whose location is empty, is signed as maintenance and written as a row the catalog owes the bus, which the catalog's
-  relay publishes within its period, under the event's `event_id`, as it does its own
-  ([ADR 0230](adr/0230-the-catalogs-governance-records-live-in-postgres.md) §9). Such a control event goes to the catalog
-  with the request that ends the trash record, which is refused without one, and its row is written in the transaction
-  that ends it, so it is announced exactly when its record ended. A deleted warehouse ends every table and namespace in
-  it: its live tables are told one by one, and those in its trash get no event of their own, since their drop was told
-  and `warehouse_deleted` tells that nothing in the warehouse comes back. A dataset that keeps failing is one
-  `FAIL` row, its run id derived from the dataset. A report no row holds (the database did not take it, or maintenance
-  could not sign it) is lost, counted on maintenance's undelivered counter by `reason` (`no_row`, `unsigned`) and warned
-  of by `MaintenanceLineageEventsLost` (a warning, not a page), and the run itself stays recorded on the `lance.audit`
-  trail. Nothing in the lakehouse reads these reports.
-- **Order.** A door publishes its own row in its request, after its commit, so while the bus takes what each door
-  publishes, writes made one after another reach the bus in the order they were committed; two requests committing to
-  one table at once publish in whichever order their requests finish. A row whose door's publish failed is sent later
-  by the relay, in the order the rows were written, after events of later commits that published at once, and an event
-  the reconciler recovers arrives later still; either takes a new, larger seq. So no reader may rely on arrival order:
-  order the writes of one table by `sjobod_lance.version`, never by `seq` or by the bus's sequence.
-- The feed keeps a message for as long as the commit topic's stream does (`nats.streamMaxAgeSeconds`, seven days by
-  default), so a follower that stops for longer is answered `reset` (see the cursor rule).
+  commit and published by the door. What the bus did not take, the catalog's relay sends later
+  (`catalog.eventsRelay.periodSeconds`, 10 s by default), under the same id. The stream stores a copy published twice
+  inside its two-minute duplicate window once; beyond it, identify an event by its envelope's `id`. A write nobody
+  authenticated, where the catalog signs, is announced unsigned and held by no row, so the relay never sends it again.
+  With the catalog's database not answering after the commit, the announcement is published once with no row behind it,
+  and the door answers as it would have.
+- **A crash between a commit and its row loses that announcement, not the write, and the catalog finds it.** Its reconcile
+  timer (`catalog.commitReconcile`, every 10 minutes by default) announces, from the table's version log, every committed
+  version between `catalog.commitReconcile.graceSeconds` and `horizonSeconds` old (10 minutes to a day by default) that
+  has no provenance row. It reads the tables a door committed to lately; a walk of every table
+  (`catalog.commitReconcile.walkPeriodSeconds`, hourly by default) does the same. The re-announcement names the same
+  commit, version, author and originator as the write's own would, a versioned dataset change with its commit's time as
+  `eventTime`. A run id is derived from the commit, so both are one run and carry one envelope id, whichever arrives
+  first, and the stream may hold the event twice under it. Two commits that held one version number carry two ids
+  (§ A restore), and two bounded cases give one commit a second id (§ Run ids across releases).
+- **Some versions are never announced.** The catalog signs a re-announcement only for the caller it recorded authorizing
+  that commit
+  ([ADR 0187](adr/0187-a-re-announcement-is-signed-only-for-the-author-the-catalog-recorded.md)). A version it recorded no
+  author for, whatever `sjobod.author` it carries, is counted and pages the estate's operator: one committed past every
+  door, or an insert with no `Idempotency-Key` cut short by a crash right after Lance committed it. The versions a table
+  already held when it was registered are not announced either: the register's own `register_table` event is the one the
+  feed carries.
+- **A change that is not a commit of rows is filed before it is made.** This holds for a table's lifecycle markers (a
+  declare, a register, a rename, a drop, a deregister, an undrop) and its `table_created` event, a namespace's create,
+  drop and undrop, a tag's create, move and delete, a branch's create and delete, and the control events of grants,
+  roles, projects and principals
+  ([ADR 0205](adr/0205-a-changes-announcements-are-filed-before-it-and-a-failed-doors-are-finished.md)). The door
+  publishes the event once its change is made; a change that is itself a row of the catalog's database owes its event in
+  that change's own transaction. If the door fails after its change, the relay sends the event within about 15 minutes,
+  under the id the door would have used, once the store shows that the change landed. A change that did not land, or
+  rolled back, announces nothing. While the store does not answer, the filing waits, and a door that has to judge an
+  earlier one answers 503.
+- **What a filing cannot tell.** The store does not say who made a change. When a door died after its drop, deregister,
+  or delete of a tag or branch, and another request then ended the same object, both announcements go out under different
+  ids, the dead door's naming its own verb. A create cut short, whose table's first version cleanup has since removed, is
+  told by nobody. A follower that must not miss a table coming or going reads `ListTables` and `DescribeTable` as the
+  truth, and the marker as its cue.
+- **Control events need the control lane on** (`LANCE_CONTROL_EMIT_ENABLED`): with it off, none is published.
+- **An event the bus can never take is refused and kept**, with its reason, until the estate admin sends it again or ends
+  it ([Events owed not sent](runbooks/RUNBOOK-oncall.md#events-owed-not-sent)).
+- **Maintenance's events are published by the catalog's relay**, each signed as maintenance: its run reports
+  (`expire_versions`, `COMPLETE` or `FAIL`) and the `table_purged` and `namespace_purged` control events. A purge is
+  announced exactly when its trash record ended. A deleted warehouse ends every table and namespace in it: its live tables
+  are told one by one, and those in its trash get no event of their own, since their drop was told and `warehouse_deleted`
+  tells that nothing in the warehouse comes back. A table that keeps failing is one `FAIL` row, its run id derived from the
+  table. A run report that could not be signed or written is lost
+  ([Maintenance run reports lost](runbooks/RUNBOOK-oncall.md#maintenance-run-reports-lost)).
+- **Order.** While the bus takes what each door publishes, writes made one after another reach it in the order they were
+  committed; two requests committing to one table at once publish in whichever order their requests finish. An event the
+  relay or the reconcile sends later takes a new, larger seq. So no reader may rely on arrival order: order the writes of
+  one table by `sjobod_lance.version`, never by `seq`.
 
 ### A restore
 
@@ -448,27 +380,22 @@ no store a restore brings back, so what it served stays served, and after a rest
 
 ### Run ids across releases
 
-A commit's run id names its transaction's uuid from the release that added it to the derivation (XC-243) on, and is
-the same on every release after it. Two cases announce one commit under two ids, and a follower that keeps state per
-version (re-reading the table at `sjobod_lance.version`) is right in both:
+A commit's run id is derived from its transaction's uuid as well as its version. Two cases announce one commit under two
+ids, and a follower that keeps state per version (re-reading the table at `sjobod_lance.version`) is right in both:
 
-- **The upgrade to that release.** A commit the previous release announced, whose record of announcement it lost (the
-  database refused the row after the commit), is found by the new release's reconcile, within
+- **An upgrade that changes the derivation.** A commit the previous release announced, whose record of announcement it
+  lost (the database refused the row after the commit), is found by the new release's reconcile, within
   `catalog.commitReconcile.graceSeconds` and one period of the deploy, and announced under the new derivation's id.
-- **A transaction the door could not read back.** The door reads the commit's transaction uuid on the handle it reads
-  the version back on; pylance 15.0.0 answers it from the manifest, not the transaction file (measured 2026-12-12: the
-  `_transactions/` directory deleted, a 1.5 MB transaction still read), so only a fault of the store at that read
-  leaves it unread. The door then announces under a fresh id and logs `transaction_unread` at WARNING; should the
-  reconcile also announce that commit (its record lost), the re-announcement carries the derived id, a second one.
+- **A transaction the door could not read back.** Only a fault of the store at that read leaves it unread. The door then
+  announces under a fresh id and logs `transaction_unread` at WARNING; should the reconcile also announce that commit
+  (its record lost), the re-announcement carries the derived id, a second one.
 
 ## Telling people: the notifier contract
 
 A notifier tells a person what the lakehouse did: a run wrote a table they may read, a grant changed what they may do.
-The lakehouse runs no notifier. It publishes its events, the fields in them that name whom each is about, and the
-authorization verbs a notifier asks before it tells anyone; a notifier is a client of all three, deployed in its own
-release. This repository hosts
-none: the console's bell lists only the reader's own writes, kept in the browser
-([ADR 0193](adr/0193-the-inbox-is-retired-and-the-console-joins-the-product.md)).
+The lakehouse runs none ([ADR 0193](adr/0193-the-inbox-is-retired-and-the-console-joins-the-product.md)). It publishes
+its events, the fields in them that name whom each is about, and the authorization verbs a notifier asks before it tells
+anyone; a notifier is a client of all three, deployed in its own release.
 
 An event that names nobody is undeliverable, whoever subscribes to it: coverage is decided by the producer that stamps
 these fields, never by the notifier.
@@ -511,18 +438,18 @@ percent-encoded, which `fga_ids.subject_of` decodes, or a userset):
 
 An event's `actor` is who made the change, spelled as `extra.subject` is: the OpenFGA user of the caller the catalog
 authenticated, which every grant naming that caller holds, so an actor, a subject and a grant name one person by one
-string ([[LH-608]]). The doors answer who acted on a record the same way: a trash entry's `dropped_by`, a protection's
+string. The doors answer who acted on a record the same way: a trash entry's `dropped_by`, a protection's
 `set_by` and `protected_by`, an erasure obligation's `requested_by`, a contract's `set_by`, a label's
-`set_by` and a label definition's `defined_by`. A service acting for itself names itself (`system:declaration`, `service:maintenance`) or no actor, and a
-stack that authenticates nobody names no actor (a trash entry and a protection say `anonymous`). The actor is who
-acted, never whom to tell: a notifier targets `extra.subject`. A role's `created_by` and an offboarding record's
-`deleted_by` name the principal key itself, as the audit trail does, and so does a run's `sjobod_author.sub` (§ Whom a run names);
-where no caller was verified, each names `anonymous`, the one spelling the trail gives an unverified caller.
+`set_by` and a label definition's `defined_by`. A service acting for itself names itself (`system:declaration`,
+`service:maintenance`) or no actor, and a stack that authenticates nobody names no actor (a trash entry and a protection
+say `anonymous`). The actor is who acted, never whom to tell: a notifier targets `extra.subject`. A role's `created_by`
+and an offboarding record's `deleted_by` name the principal key itself, as the audit trail does, and so does a run's
+`sjobod_author.sub` (§ Whom a run names); where no caller was verified, each names `anonymous`.
 
 ### What a notifier asks
 
 A notifier holds no OpenFGA credential. It asks the catalog's decision door as its own identity, on roles granted to
-that identity at the catalog's access doors ([[LH-563]]); no values file grants one and no upgrade revokes one. A
+that identity at the catalog's access doors; no values file grants one and no upgrade revokes one. A
 notifier serving every tenant holds them on the estate root, granted at the estate admin's tuple door
 (`POST /management/v1/access/tuples`). One serving some tenants holds `decider` on their projects or warehouses
 (`POST /management/v1/projects/{id}/access/grant`, `POST /management/v1/warehouse/{id}/access/grant`), and is answered
@@ -536,18 +463,14 @@ about their objects alone: every other object is answered refused, as one that d
 
 ### The whole commit feed
 
-A notifier serving every tenant reads the commit feed (§ The call) as an account holding `event_reader`
-(`can_read_event_feed` on the estate root): it is served every event whose signature verifies, in every warehouse,
-with no per-table judging, as the events were signed, so the `sjobod_signature` facet it verifies is the one each carries.
-A service holding only grants on tables would see only the tables those reach, and never a run in a warehouse it holds
-nothing on. Who is told stays gated per person by `can_be_notified`, so the role widens what the notifier observes and
-never what a person receives. What it observes is each event whole, every table's schema facet and storage location
-among them (§ What you can see), so grant `event_reader` only to an account trusted with that.
+A notifier serving every tenant reads the commit feed as the event-feed account (§ What you can see). A service holding
+only grants on tables would see only the tables those reach, and never a run in a warehouse it holds nothing on. Who is
+told stays gated per person by `can_be_notified`, so the role widens what the notifier observes and never what a person
+receives.
 
 The topics are internal, and nothing about them but the envelope (below) is a contract: the commit feed is how a client
-reads the commit topic. The NATS stream Job removes only a consumer that carries the release's mark
-(`sjobod.dev/release`) and that the chart no longer declares (`chart/templates/nats-stream-job.yaml`), so a consumer a
-subscriber outside the release creates on a stream is left in place, reading a topic that may change with any release.
+reads the commit topic. A consumer that a subscriber outside the release creates on a stream is left in place by the
+release's stream Job, reading a topic that may change with any release.
 
 ### The envelope on the bus
 
@@ -565,15 +488,11 @@ event rides the envelope its first publish rode.
 | `time` | the event's `eventTime` when it names an instant, offset included; absent otherwise | the event's `occurred_at` |
 | `dataschema` | the event's `schemaURL` | absent |
 
-- **`id` is the message's `Nats-Msg-Id`**, which a stream deduplicates on inside its duplicate window (two minutes): one
-  event published twice inside it is stored once. A run's `START` and its `COMPLETE` share a run id and are two events,
-  which is why the state is part of it. One event is told under one id by design: every failure of maintenance's pass
-  over a table carries the run id derived from that table, so a failure repeated inside the window is stored once, as
-  the feed keeps its row once. A publisher counts a publish the stream answers as a duplicate as delivered only when
-  the stored message carries the same event (`lakehouse.events.bus` reads it back), so a repeat that differs is not
-  delivered: the relay marks its row, the catalog's or maintenance's, refused as `duplicate` (§ Delivery), and it is
-  sent only when the estate admin asks for it again. The id is the one a follower of the
-  commit feed keys an event by, since the feed serves each message the stream holds.
+- **`id` is the message's `Nats-Msg-Id`**, which a stream deduplicates on inside its duplicate window (two minutes). A
+  run's `START` and its `COMPLETE` share a run id and are two events, which is why the state is part of it. Every failure
+  of maintenance's pass over a table carries one id by design, so a failure repeated inside the window is stored once. An
+  event that differs from the one the stream holds under its id is not delivered: it is refused as `duplicate`
+  (§ Delivery).
 - **A signature covers `data`, never the envelope.** Verify the event; an envelope attribute is a routing hint that
   anything able to publish can write.
 - **`traceparent` and `tracestate`** (CloudEvents' distributed tracing extension) carry the W3C trace context of the
@@ -587,25 +506,9 @@ event rides the envelope its first publish rode.
 ### The names that carry the contract
 
 A client reads these events with no import from the lakehouse: this section and the facet schemas
-(`spec/facets/sjobod/`) are the contract. Inside the lakehouse its producers and doors share one definition of each
-name, in the `lakehouse` library:
-
-- `lakehouse.events.cloud_events`: `CloudEvent`, and `lineage_envelope` and `control_envelope`, the one derivation of each
-  lane's envelope (§ The envelope on the bus above), which a producer's publish and a relay's copy share;
-- `lakehouse.events.control_events`: `CatalogControlEvent`, `ControlAction`, `CONTROL_TOPIC` and `control_signer_role`;
-- `lakehouse.events.lineage_events`: the `sjobod_lance` and `sjobod_author` facet keys and their schema URLs,
-  `dataset_uuids`, and `event_identity` and `static_event_id`, the one derivation of an event's identity
-  (§ An event's identity below), so a notifier reading the bus and one walking the feed key a change alike;
-- `lakehouse.events.openlineage_models`: the models every lineage event is built from, generated from the OpenLineage
-  schemas and Sjöbod's facet schemas that `spec/lakehouse-events.json` gathers (`make openlineage-models`), so an emitter
-  writes no member its schema does not name;
-- `lakehouse.governed.subjects`: `is_person_subject`, the address rule above;
-- `lakehouse.events.signature_doors`: `SignatureDoorSettings`, a verifying door's mode (`SJOBOD_SIGNATURE_DOORS`) and the
-  identities that sign the lakehouse's events (`SJOBOD_EVENT_SIGNERS`, `SJOBOD_EVENT_DELEGATORS`,
-  `SJOBOD_CONTROL_SIGNER_ROLES`), against which a notifier verifies each event's `sjobod_signature` (`lakehouse.events.signing`)
-  before it tells anyone. Each signer's public key is the secret `signing-public-<key name>` (the signer's
-  ServiceAccount name, `lance.signingKeys`) in the platform's secret store. No store role the product chart renders
-  names a client (`lance.storeReads`), so a notifier's release provisions its own role to read those keys.
+(`spec/facets/sjobod/`) are the contract. Inside the lakehouse, its producers and doors share one definition of each name:
+the modules `cloud_events`, `control_events`, `lineage_events`, `openlineage_models` and `signature_doors` of
+`lakehouse.events`, and the address rule in `lakehouse.governed.subjects`.
 
 ### An event's identity
 
@@ -624,8 +527,7 @@ Every field a `DatasetEvent`'s identity is derived from can be read by a writer 
 could build an event under the identity the catalog's own announcement carries. Only the signature tells them apart:
 the feed serves only what verifies as signed by a signer the estate lists.
 
-The signature an event carries is verified as § Verifying a signature below describes; who signs which event and what
-each door does with a refusal is `docs/LINEAGE.md` § Signed events.
+Who signs which event, and what each door does with a refusal, is [LINEAGE.md](LINEAGE.md) § Signed events.
 
 ### Verifying a signature
 
@@ -653,7 +555,9 @@ To verify an event as it arrived (the envelope's `data`, or a feed row's `event.
    author: a `user:` actor is signed only by a delegator with `onBehalfOf` equal to the whole actor, any other actor by a
    listed signer with no delegation, and only by the role its action names (§ Whom a control event names).
 3. **Find the key** the `kid` names among the keys the identity publishes: the field `keys` of the secret
-   `signing-public-<key name>` in the platform's secret store, comma-separated NKEY public keys, current first. An NKEY
+   `signing-public-<key name>` (the signer's ServiceAccount name) in the platform's secret store, comma-separated NKEY
+   public keys, current first. The product chart renders no store role for a client, so a notifier's release provisions
+   its own to read those keys. An NKEY
    public key is the RFC 4648 base32 text, without padding, of the byte `0xA0`, the 32-byte key and a CRC-16/XMODEM of
    those 33 bytes in little-endian order. Read the list again once for a `kid` it does not hold, since the signer may
    have rotated since your read.
@@ -663,7 +567,5 @@ To verify an event as it arrived (the envelope's `data`, or a feed row's `event.
    lakehouse signs no integer beyond 2^53-1, so every reader rebuilds the same bytes.
 5. **Check the signature** with Ed25519 over those bytes.
 
-The lakehouse checks its own JCS against RFC 8785's vectors and against an event a JavaScript signer canonicalized
-(`canonicalize`) and signed (`packages/lakehouse/tests/events/test_a_producer_signature_binds_the_author_it_stamps.py`).
 JCS libraries exist for every common language: `canonicalize` for JavaScript, `github.com/cyberphone/json-canonicalization`
 for Go and for Java, `serde_jcs` for Rust, `rfc8785` for Python.

@@ -11,13 +11,11 @@ keeps as labels ([ADR 0211](adr/0211-labels-a-project-defines-replace-tiers-and-
 
 **The user's pipeline.** A job writes through the catalog's Lance Namespace doors (`CreateTable`, `InsertIntoTable`,
 `MergeInsertIntoTable`, `DeclareTable` + vended credentials, `RegisterTable`; `lance_docs/ns_catalog/spec.yaml`),
-exactly as any client does. The lakehouse runs no stage, no training and no engine, and it imports none: the import
-contract `the-lakehouse-knows-no-client` (`.importlinter`) forbids its services and the `lakehouse` library from
-importing `ray` or any client.
+exactly as any client does. The lakehouse runs no stage, no training and no engine, and the import
+contract `the-lakehouse-knows-no-client` (`.importlinter`) keeps `ray`, `lance_ray` and `lancedb` out of it.
 
 Data enters the same way ([ADR 0154](adr/0154-the-lakehouse-runs-no-ingest-and-no-workflow-engine.md)): a client seeds a
-table through those doors itself, as the live lane `tests/e2e-py/test_a_bring_your_own_pipeline_runs_end_to_end.py`
-does with stock pylance on the credential the catalog vends. A create that commits no rows is a definition change; a
+table through those doors itself. A create that commits no rows is a definition change; a
 commit that adds rows, a create included, is the arrival. A register adopts a dataset some other writer committed, so
 it is announced as a definition change naming no version.
 
@@ -27,14 +25,11 @@ that object.
 
 ## How a pipeline learns a table changed
 
-The catalog announces every committed write as an OpenLineage event, and serves those announcements at its commit
-feed, `GET /management/v1/commit-events`, which a pipeline follows forward with its own token from a `since=` cursor;
-the contract is [`COMMIT-EVENTS.md`](COMMIT-EVENTS.md). The NATS topics the announcement travels on are internal to the
-estate.
+The catalog announces every committed write at its commit feed, `GET /management/v1/commit-events`, which a pipeline
+follows with its own token; the contract is [`COMMIT-EVENTS.md`](COMMIT-EVENTS.md).
 
 A pipeline reports its own OpenLineage run events to a lineage tool of its own, which the lakehouse does not run and
-takes nothing from; what the lakehouse records of the pipeline's work is the run and inputs its commits name. A
-notifier, a client the lakehouse does not run, targets a person from the catalog's announcements' `sjobod_author.sub` (the contract is [`COMMIT-EVENTS.md`](COMMIT-EVENTS.md#telling-people-the-notifier-contract)).
+takes nothing from; what the lakehouse records of the pipeline's work is the run and inputs its commits name.
 
 ## What the catalog enforces
 
@@ -100,10 +95,10 @@ creates (`CreateTableBranch`).
 
 ## Try it
 
-`make e2e-byo-pipeline` proves the whole contract on a deployed estate
-(`tests/e2e-py/test_a_bring_your_own_pipeline_runs_end_to_end.py`): a stock pylance client seeds a table through the
+`make e2e-byo-pipeline` proves the whole contract on a deployed estate, with `LANCE_E2E_CATALOG_URL` and `LANCE_E2E_DEX`
+set: a stock pylance client seeds a table through the
 namespace, follows the catalog's commit feed to that commit, derives a table under the run rule naming its run and that input
 in the spec Context, tags the version it vetted while a reader of the tag keeps that version, and cannot forge a tag
 with the write credential it was vended.
-`bash scripts/e2e_live.sh tests/e2e-py/test_a_bring_your_own_pipeline_runs_end_to_end.py` discovers every address from
-the release.
+`bash scripts/e2e_live.sh tests/e2e-py/test_a_bring_your_own_pipeline_runs_end_to_end.py` runs the same and discovers every
+address from the release.

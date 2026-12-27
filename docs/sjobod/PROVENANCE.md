@@ -10,9 +10,8 @@ The workbench is a client of a Sjöbod lakehouse and reaches it only through wha
 
 Data goes through stock `lance_namespace` and pylance on credentials the catalog vends.
 
-These three files are copied unchanged from Sjöbod's repository at `4e96ac3f9` (`docs/`, 2026-12-26), the first commit
-installed under that name. `make dev-live-suite` passed (2 tests) against the build before it (`37731ebe6`), on a
-throwaway cluster; no door the workbench uses differs between the two. It runs on pylance 15.0.0, whose
+These three files are copied unchanged from Sjöbod's repository at `8529cd876` (`docs/`, 2026-12-27), the commit the
+development estate runs, and `make dev-live-suite` passed (2 tests) against it. It runs on pylance 15.0.0, whose
 `version/create` takes a pylance-15 client's scalar index (manifest writer flag 2^18). There a request
 that fails validation is answered 400 code 13 at every door (Sjöbod's ADR 0232), and a query parameter a door does not
 declare is refused 400 code 13 by name; `table/describe` reads `version`, `tag`, `vend_credentials` and `branch` only
