@@ -684,7 +684,7 @@ test('the rows a search answered are sent to a project, labelled, appear in its 
 	).items;
 	expect(items).toHaveLength(3);
 	expect(items[0]).toMatchObject({
-		source: { where: 'lake~acme$maps', dataset_version: 2 },
+		source: { where: 'lake~acme$maps', table: 'chunks', dataset_version: 2 },
 		prediction: [{ shape_type: 'tag', label: 'letter' }],
 	});
 	await expect(dialog.getByTestId('send-done')).toContainText('Sent 3 items.');
@@ -749,7 +749,19 @@ test('a corpus of texts is browsed by its rows a page at a time, in the table to
 	context,
 }) => {
 	const who = await as(context, 'Annotator');
-	await page.goto('/datasets/lake~acme%24memos?project=letters');
+	// The page is on another search of the corpus, over a table of its own: what is sent names that one, at its version.
+	await page.route(/\/api\/datasets\/lake~acme%24memos\/descriptor(\?|$)/, async (route) => {
+		const response = await route.fetch();
+		const memos = await response.json();
+		const { search } = memos.declared;
+		memos.tables.drafts = { ...memos.tables.memos, name: 'drafts', version: 5 };
+		memos.declared.searches = [
+			{ ...search, name: 'default' },
+			{ ...search, name: 'drafts', row_table: 'drafts' },
+		];
+		await route.fulfill({ response, json: memos });
+	});
+	await page.goto('/datasets/lake~acme%24memos?project=letters&table=drafts');
 
 	await expect(shown(page, 'Results')).toHaveText('1–24 of 30 rows');
 	const results = page.getByRole('list', { name: 'Search results' });
@@ -775,9 +787,14 @@ test('a corpus of texts is browsed by its rows a page at a time, in the table to
 
 	const items = (
 		(await posted).postDataJSON() as {
-			items: { source: { where: string; keys: string[] }; media: { kind: string } }[];
+			items: {
+				source: { where: string; table: string; keys: string[]; dataset_version: number };
+				media: { kind: string };
+			}[];
 		}
 	).items;
+	for (const { source } of items)
+		expect([source.table, source.dataset_version]).toEqual(['drafts', 5]);
 	expect(items.map((item) => [item.source.where, item.source.keys[0], item.media.kind])).toEqual(
 		[4, 5, 6, 7, 8, 9].map((line) => ['lake~acme$memos', `memo2/${line}`, 'text']),
 	);

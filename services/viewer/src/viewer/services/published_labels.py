@@ -164,7 +164,7 @@ _AS_DRAWN: Final[dict[str, str]] = {
     },
 }
 #: What is read beside them, to say the rest of the answer from.
-_BESIDE: Final = ("item_table_version", "item_table_uuid", "model_id", "accepted_kind")
+_BESIDE: Final = ("item_table", "item_table_version", "item_table_uuid", "model_id", "accepted_kind")
 
 type _Judge = Callable[[pa.DataType], bool]
 
@@ -182,7 +182,19 @@ _HOLDS: Final[dict[str, tuple[_Judge, tuple[str, ...]]]] = {
     "text": (
         is_text_type,
         (
-            *("annotation_id", "accepted_by", "accepted_kind", "annotated_by", "group", "item_dataset", "item_table_uuid", "label", "mask", "model_id"),
+            *(
+                "annotation_id",
+                "accepted_by",
+                "accepted_kind",
+                "annotated_by",
+                "group",
+                "item_dataset",
+                "item_table",
+                "item_table_uuid",
+                "label",
+                "mask",
+                "model_id",
+            ),
             *("model_version", "parent_id", "reviewed_by", "shape_type", "source", "task_id", "text"),
         ),
     ),
@@ -310,10 +322,11 @@ def _written_from(source: SjobodSource, caller: LakehouseCaller, handle: Dataset
     )
 
 
-def _row_table(handle: DatasetHandle) -> str | None:
-    """The table a send records an item's row in (`annotator.corpus.input_tables`), so what a publish names as its input."""
+def _row_tables(handle: DatasetHandle) -> list[str]:
+    """The tables a send may record an item as read from (`annotator.corpus.input_tables`), so what a publish names as its
+    inputs: each declared search's."""
     declared = handle.descriptor.declared
-    return declared.search.row_table if declared is not None and declared.search is not None else None
+    return list(dict.fromkeys(search.row_table for search in declared.searches)) if declared is not None else []
 
 
 #: What an open fails with for a table that is not the caller's to read, or not there.
@@ -399,13 +412,13 @@ def published_labels(state: AppState, handle: DatasetHandle, caller: LakehouseCa
     """
     for qualified in named:
         _labels_table(state, qualified)
-    source, row_table = handle.source, _row_table(handle)
-    found = _Found()
-    if isinstance(source, SjobodSource) and source.uri is not None and row_table is not None:
-        found = _written_from(source, caller, handle, row_table)
-    said = list(found.said)
+    source = handle.source
+    written: list[_Found] = []
+    if isinstance(source, SjobodSource) and source.uri is not None:
+        written = [_written_from(source, caller, handle, table) for table in _row_tables(handle)]
+    said = list(dict.fromkeys(line for found in written for line in found.said))
     ends = tuple(f"_{publish_id[:_ID_IN_NAME]}" for publish_id in sought)
-    names = sorted(found.names, key=lambda name: not name.endswith(ends))
+    names = sorted(dict.fromkeys(name for found in written for name in found.names), key=lambda name: not name.endswith(ends))
     if len(names) > MOST_LOOKED_AT:
         said.append(f"The {MOST_LOOKED_AT} tables written last from this dataset were looked at, of {len(names)}")
         cut("tables looked at for labels", f"{MOST_LOOKED_AT} of {len(names)}")
@@ -429,17 +442,16 @@ def published_labels(state: AppState, handle: DatasetHandle, caller: LakehouseCa
 def labels_opened(state: AppState, handle: DatasetHandle, caller: LakehouseCaller, qualified: str, at: TableAt) -> tuple[lance.LanceDataset, AboutLabels]:
     """The labels table ``qualified`` at ``at``, opened as ``caller`` or held open for them
     (`workbench.lancekit.registry.DatasetRegistry.table`), and what it says of itself. The lakehouse is asked at the same time
-    which table the items' is now, which :func:`_made_on` compares.
+    which tables the items' are now, which :func:`_made_on` compares.
 
     Raises:
         NotFoundError: It holds no labels, or no such table is there for the caller, which reads the same.
         UnprocessableError: Its labels cannot be drawn: they are of a format this release does not read, or the table lacks
             what that format has.
     """
-    located, row_table = _labels_table(state, qualified), _row_table(handle)
+    located = _labels_table(state, qualified)
     asks: list[tuple[str, Callable[[], Any]]] = [("labels", lambda: state.registry.table(located.source, located.identifier, caller, at))]
-    if row_table is not None:
-        asks.append(("items", lambda: handle.table_identity(row_table)))
+    asks += [(f"items {table}", lambda table=table: handle.table_identity(table)) for table in _row_tables(handle)]
     ds = at_once(asks)["labels"]
     if isinstance(ds, BaseException):
         if _not_theirs(ds):
@@ -621,20 +633,27 @@ def item_labels(
     return with_metadata(_as_drawn(read), labels=facts, **{FORMAT_VERSION_KEY: said.format_version})
 
 
-def made_on_now(handle: DatasetHandle) -> tuple[int | None, str | None]:
-    """The version and the identity of the items' table as this read has it, which an answer that says what the labels were
-    made on depends on."""
-    row_table = _row_table(handle)
-    info = handle.descriptor.tables.get(row_table) if row_table is not None else None
-    return (info.version if info is not None else None, handle.table_identity(row_table) if row_table is not None else None)
+def made_on_now(handle: DatasetHandle) -> list[tuple[str, int, str | None]]:
+    """The items' tables by their qualified names, each with its version and identity as this read has it, which an answer
+    that says what the labels were made on depends on."""
+    tables = handle.descriptor.tables
+    return [(handle.qualified_table(name), tables[name].version, handle.table_identity(name)) for name in _row_tables(handle) if name in tables]
 
 
 def _made_on(handle: DatasetHandle, read: pa.Table) -> dict[str, Any]:
-    """Which other versions of the items' table the labels were made on, and whether of a table since made again."""
-    version, identity = made_on_now(handle)
-    uuids = {uuid for uuid in read.column("item_table_uuid").unique().to_pylist() if uuid}
-    versions = sorted(made for made in read.column("item_table_version").unique().to_pylist() if made is not None and version not in {None, made})
-    return {"other_versions": versions, "made_again": bool(uuids) and identity not in {None, *uuids}}
+    """Which other versions of the table its items were read from the labels were made on, and whether of a table since made
+    again. Of a table the dataset lists its items by no more, neither is said."""
+    now = {name: (version, identity) for name, version, identity in made_on_now(handle)}
+    versions: set[int] = set()
+    made_again = False
+    for row in read.group_by(["item_table", "item_table_version", "item_table_uuid"]).aggregate([]).to_pylist():
+        if (standing := now.get(row["item_table"])) is None:
+            continue
+        version, identity = standing
+        if (made := row["item_table_version"]) not in {None, version}:
+            versions.add(made)
+        made_again |= bool(row["item_table_uuid"]) and identity not in {None, row["item_table_uuid"]}
+    return {"other_versions": sorted(versions), "made_again": made_again}
 
 
 def _links(text: str | None) -> str:

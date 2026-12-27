@@ -24,9 +24,10 @@ locations, on its declared storage options). **What is labelled** (owner, 2026-1
 datasets always; any other source's only when git marks it `annotatable: true` (`workbench.sources.annotatable`, the
 one function the send door, `annotator.corpus.resolve`, the default-dataset check and the app's send gate read, through
 the descriptor's `read_only` reason "source '<name>' can be read here but not labeled: whoever runs the workbench may
-allow labeling it"). Its items record their table and
-version at send like a lakehouse's, and a publish names only the lakehouse's tables as lineage inputs while every published row names its item's table and
-version (`item_table`, `item_table_version`). **Work in progress is the annotator's own** (owner, 2026-11-17: "Postgres
+allow labeling it"). Its items record at send, like a lakehouse's, the table they were read from (one of those their
+dataset's searches list, by the sender's word, else the default search's) and the version of it, and a publish names only the
+lakehouse's tables as lineage inputs while every published row names its item's table and version (`item_table`,
+`item_table_version`). **Work in progress is the annotator's own** (owner, 2026-11-17: "Postgres
 until publish"): the labels people make live only in its Postgres, in each task's draft, until the project is published;
 the lakehouse is written once, at publish, through the catalog's doors. So labeling needs no lakehouse at all (a
 deployment with no `sjobod` source labels any source marked annotatable, and its publish says plainly there is nowhere to

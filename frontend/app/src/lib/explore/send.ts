@@ -111,10 +111,11 @@ export function selectionKeys<T>(rows: readonly T[], keyPath: (row: T) => string
 	return [...new Set(rows.map((row) => keyPath(row).join('/')).filter(Boolean))];
 }
 
-/** Where a send's items come from: the dataset, its version when captured (the reproducibility pin a publish records;
- *  null is an honest "not captured"), and the kind of media its rows carry. */
+/** Where a send's items come from: the dataset, the table of it they were read from and its version when captured (what a
+ *  publish records them by; null is an honest "not captured"), and the kind of media its rows carry. */
 export interface SendSource {
 	dataset: string;
+	table: string | null;
 	version: number | null;
 	mediaKind: 'image' | 'audio' | 'video' | 'none';
 }
@@ -126,7 +127,13 @@ export function sendItemsFor(keys: readonly string[], from: SendSource, label: s
 	const prediction = predictionFor(label);
 	const kind = kindOf(from.mediaKind);
 	return keys.map((key) => ({
-		source: { kind: 'chunks', keys: [key], where: from.dataset, dataset_version: from.version },
+		source: {
+			kind: 'chunks',
+			keys: [key],
+			where: from.dataset,
+			table: from.table,
+			dataset_version: from.version,
+		},
 		media: { kind },
 		...(prediction ? { prediction } : {}),
 	}));

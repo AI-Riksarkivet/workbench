@@ -888,7 +888,7 @@ def test_a_save_keeps_what_the_tables_lost_as_it_was_named_and_each_part_comes_b
     assert [_declared(people, FILMS), _declared(people, REELS)] == titled
 
 
-@pytest.mark.parametrize("where", [LETTERS, f"{LETTERS}$letters", None], ids=["named", "by-its-table", "the-deployments-default"])
+@pytest.mark.parametrize("where", [LETTERS, None], ids=["named", "the-deployments-default"])
 def test_items_whose_text_the_tables_lost_are_not_sent(people: _People, tmp_path: Path, where: str | None) -> None:
     """Letters have no media: with their body text left out there is nothing of them to label. The first is sent, and the
     annotator holds the letters open as their column goes."""
@@ -908,7 +908,7 @@ def test_items_whose_text_the_tables_lost_are_not_sent(people: _People, tmp_path
     assert before.status_code == 201, before.text
     assert (after.status_code, after.json().get("detail")) == (
         409,
-        f"nothing was sent: the items of {where or LETTERS} have no text to label: the body text, the column text, is not in letters",
+        f"nothing was sent: the items of {LETTERS} have no text to label: the body text, the column text, is not in letters",
     )
 
 

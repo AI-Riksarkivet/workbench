@@ -88,12 +88,23 @@ describe('the keys and items a selection produces', () => {
 		expect(selectionKeys([{ doc: '', n: 0 }], () => [])).toEqual([]);
 	});
 
-	it('sends each key from its dataset at its version, with the label when one was chosen', () => {
-		const from = { dataset: 'acme$letters', version: 7, mediaKind: 'none' } as const;
+	it('sends each key from the table it was read from at its version, with the label when one was chosen', () => {
+		const from = {
+			dataset: 'acme$letters',
+			table: 'pages',
+			version: 7,
+			mediaKind: 'none',
+		} as const;
 
 		expect(sendItemsFor(['d1/3'], from, 'letter')).toEqual([
 			{
-				source: { kind: 'chunks', keys: ['d1/3'], where: 'acme$letters', dataset_version: 7 },
+				source: {
+					kind: 'chunks',
+					keys: ['d1/3'],
+					where: 'acme$letters',
+					table: 'pages',
+					dataset_version: 7,
+				},
 				media: { kind: 'text' },
 				prediction: [{ shape_type: 'tag', label: 'letter' }],
 			},

@@ -36,7 +36,7 @@ from workbench.media.deps import get_state
 from workbench.media.state import AppState
 
 
-DESCRIPTOR = {"identity": {"key_fields": ["doc_id"]}, "search": {"row_table": "chunks"}}
+DESCRIPTOR = {"identity": {"key_fields": ["doc_id"]}, "searches": [{"name": "default", "row_table": "chunks"}, {"name": "pages", "row_table": "pages"}]}
 
 
 def _send(state_app: Callable[..., FastAPI], settings: MediaSettings, body: dict[str, Any]) -> tuple[Any, list[Task]]:
@@ -90,8 +90,9 @@ def test_an_item_naming_an_unknown_dataset_is_refused(state_app: Callable[..., F
 
 
 def _beside_the_lake(tmp_path: Path, *, annotatable: bool | None) -> list[dict[str, Any]]:
-    """A lakehouse stand-in and an ``archive`` directory catalog holding ``archive~field$survey`` (its row table at
-    versions 1 and 2), marked annotatable or not, or naming no mark."""
+    """A lakehouse stand-in and an ``archive`` directory catalog holding ``archive~field$survey`` (its default search's table
+    at versions 1 and 2, its other's at 1), marked annotatable or not, or naming no mark."""
+    write_table(tmp_path / "archive", ["field", "survey", "pages"], pa.table({"doc_id": ["doc1"]}))
     write_table(tmp_path / "archive", ["field", "survey", "chunks"], pa.table({"doc_id": ["doc0"]}), descriptor=DESCRIPTOR)
     archive: dict[str, Any] = {"kind": "namespace", "name": "archive", "impl": "dir", "properties": {"root": str(tmp_path / "archive")}}
     if annotatable is not None:
@@ -121,17 +122,27 @@ def test_an_item_of_a_source_not_marked_annotatable_is_refused_with_the_reason(s
     )
 
 
-def test_an_item_of_a_source_marked_annotatable_is_sent_with_its_table_and_version(state_app: Callable[..., FastAPI], tmp_path: Path) -> None:
-    """A source git marks annotatable is sent from like the lakehouse: the item records the row table it was read from and
-    the version the sender saw, held to that table as any version is."""
+@pytest.mark.parametrize(
+    ("version", "status", "kept"),
+    [
+        pytest.param(1, 201, [("archive~field$survey$chunks", 2), ("archive~field$survey$pages", 1)], id="its-own"),
+        pytest.param(2, 409, [], id="the-other-tables"),
+    ],
+)
+def test_an_item_records_the_table_it_was_read_from_and_the_version_of_that_table(
+    state_app: Callable[..., FastAPI], tmp_path: Path, version: int, status: int, kept: list[tuple[str, int]]
+) -> None:
+    """A source git marks annotatable is sent from like the lakehouse: an item records its dataset's default table, or the
+    one its sender names, and the version the sender saw, held to that table as any version is."""
     settings = MediaSettings.model_validate({"WORKBENCH_SOURCES": _beside_the_lake(tmp_path, annotatable=True)})
-    body = _items("archive~field$survey")
-    body["items"][0]["source"]["dataset_version"] = 1
+    body = _items("archive~field$survey", "archive~field$survey")
+    body["items"][0]["source"]["dataset_version"] = 2
+    body["items"][1]["source"] |= {"table": "pages", "dataset_version": version}
 
     r, held = _send(state_app, settings, body)
 
-    assert r.status_code == 201, r.text
-    assert [(t.source.where, t.source.table, t.source.dataset_version) for t in held] == [("archive~field$survey", "archive~field$survey$chunks", 1)]
+    assert r.status_code == status, r.text
+    assert sorted((t.source.table or "", t.source.dataset_version) for t in held) == kept
 
 
 @pytest.mark.parametrize("key", [pytest.param("d" * (MAX_UNIT_KEY + 1), id="too-long"), pytest.param("港" * (MAX_UNIT_KEY // 2), id="too-many-bytes")])

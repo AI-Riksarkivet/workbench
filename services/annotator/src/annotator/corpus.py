@@ -16,7 +16,8 @@ items cannot be sent or labelled until someone describes it (:class:`NoDescripto
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from collections.abc import Collection
+from typing import TYPE_CHECKING, NamedTuple
 
 import lance
 import lance_namespace
@@ -100,18 +101,6 @@ def _labelled(state: AppState, dataset_id: str, caller: LakehouseCaller) -> tupl
     return corpus, None
 
 
-def _lost_text_of(state: AppState, located: Located, caller: LakehouseCaller) -> str | None:
-    """Why the rows of a table cannot be labelled where they are the texts of the dataset that holds it, by the same rule as
-    :func:`_labelled`. None where no such dataset is described, or its items are the rows of another table."""
-    *namespace, table = located.identifier
-    try:
-        corpus, lost = _labelled(state, f"{located.source.name}{SOURCE_SEPARATOR}{located.source.delimiter.join(namespace)}", caller)
-    except (NotFoundError, ForbiddenError, ConflictError):
-        return None
-    search = corpus.declared.search
-    return lost if search is not None and search.row_table == table else None
-
-
 def _table_uuid(client: lance_namespace.LanceNamespace, source: SjobodSource | NamespaceSource | TablesSource, identifier: list[str]) -> str | None:
     """The table the catalog holds at ``identifier``, by the identity its source gives it (`table_identity`: a
     lakehouse's ``sjobod.uuid``, none elsewhere), or :class:`lance_namespace.TableNotFoundError` when it holds no table there.
@@ -150,53 +139,75 @@ class InputTable(BaseModel):
     uuid: str | None = None
 
 
+class ItemsOf(NamedTuple):
+    """Where a send's items were read: a dataset, and the table of it the sender names (None names none)."""
+
+    dataset: str
+    table: str | None = None
+
+
 class Inputs(BaseModel):
-    """What the caller's sources show of the names a send carries: each one's input table, and why the items of
-    each dataset in ``plain`` cannot be sent."""
+    """What the caller's sources show of the places a send's items were read: the input table of each, and why the items of
+    each dataset in ``refused`` cannot be sent."""
 
-    found: dict[str, InputTable | None]
-    plain: dict[str, str]
+    found: dict[ItemsOf, InputTable | None]
+    refused: dict[str, str]
 
 
-def input_tables(state: AppState, names: list[str], caller: LakehouseCaller) -> Inputs | None:
-    """For each of ``names`` its source shows the caller, the table an item's captured version is a version of.
+def _is_table(client: lance_namespace.LanceNamespace, located: Located) -> bool:
+    """Whether the catalog holds a table at ``located``, which a lakehouse names by its warehouse, its namespace and itself."""
+    if len(located.identifier) < (3 if isinstance(located.source, SjobodSource) else 1):
+        return False
+    try:
+        _table_uuid(client, located.source, located.identifier)
+    except (lance_namespace.TableNotFoundError, lance_namespace.PermissionDeniedError):
+        return False
+    return True
 
-    A name is qualified by its source (`workbench.sources`) and, in a lakehouse, written with its warehouse first. A name
-    its source holds as a table (in a lakehouse, one of three or more segments) is its own table; any other is a dataset
-    (a namespace, possibly nested, or a source's root), whose items are rows of its default search's row table: the table
-    whose version a sender captures (the zone's `rowTableVersion`). Every item thus records its table and version, from
-    any source marked annotatable; a publish names a lakehouse's as its lineage inputs, which a target under the run rule
-    requires, and writes every item's into its rows (`annotator.projects.publish`). None for a dataset that declares no
-    search. A dataset with no descriptor, or whose items are texts its tables do not hold, is answered in ``plain``
-    with why. A name missing from both is one the caller cannot open on the canvas: absent, refused, or of a source not
-    marked annotatable. None when a catalog could not be asked.
+
+def input_tables(state: AppState, places: Collection[ItemsOf], caller: LakehouseCaller) -> Inputs | None:
+    """For each of ``places`` its source shows the caller, the table its items' captured version is a version of.
+
+    A dataset (a namespace, possibly nested, or a source's root) is named by its source (`workbench.sources`), in a
+    lakehouse with its warehouse first. Its items are the rows of its searches' tables, and each records the one the sender
+    names, or the default search's: the table and version it was read from, from any source marked annotatable. A publish
+    names a lakehouse's as its lineage inputs, which a target under the run rule requires, and writes every item's into its
+    rows (`annotator.projects.publish`). None for a dataset that declares no search.
+
+    ``refused`` says why no item of a dataset can be sent: it has no descriptor, its items are texts its tables do not
+    hold, a sender names a table that lists none of its items, or the name is a table's, which no door opens an item by. A
+    name in neither is one the caller cannot open on the canvas: absent, refused, or of a source not marked annotatable.
+    None when a catalog could not be asked.
     """
     sources = state.settings.sources
-    found: dict[str, InputTable | None] = {}
-    plain: dict[str, str] = {}
-    for name in names:
+    found: dict[ItemsOf, InputTable | None] = {}
+    refused: dict[str, str] = {}
+    for name in sorted({place.dataset for place in places}):
         try:
             located = sources.locate(name)
             client = connect_as(located.source, caller)
-            table: InputTable | None = None
-            if len(located.identifier) >= (3 if isinstance(located.source, SjobodSource) else 1):
-                try:
-                    table = InputTable(name=name, uuid=_table_uuid(client, located.source, located.identifier))
-                except lance_namespace.TableNotFoundError:
-                    table = None
-            if table is not None:
-                lost = _lost_text_of(state, located, caller)
-            else:
+            try:
                 corpus, lost = _labelled(state, name, caller)
-                if search := corpus.declared.search:
-                    row_table = corpus.handle.table_id(search.row_table)
-                    table = InputTable(name=corpus.handle.qualified_table(search.row_table), uuid=_table_uuid(client, located.source, row_table))
-            if lost is None:
-                found[name] = table
-            else:
-                plain[name] = f"the items of {name} have no text to label: {lost}"
+            except NotFoundError:
+                if _is_table(client, located):
+                    holder = f"{located.source.name}{SOURCE_SEPARATOR}{located.source.delimiter.join(located.identifier[:-1])}"
+                    refused[name] = f"{name} is a table, and items are sent by the dataset that holds it, {holder}"
+                continue
+            if lost is not None:
+                refused[name] = f"the items of {name} have no text to label: {lost}"
+                continue
+            listed = {search.row_table for search in corpus.declared.searches}
+            for place in (place for place in places if place.dataset == name):
+                table = place.table or (corpus.declared.search.row_table if corpus.declared.search else None)
+                if table is None:
+                    found[place] = None
+                elif table in listed:
+                    uuid = _table_uuid(client, located.source, corpus.handle.table_id(table))
+                    found[place] = InputTable(name=corpus.handle.qualified_table(table), uuid=uuid)
+                else:
+                    refused[name] = f"{table} is not a table {name} lists its items by"
         except NoDescriptor as exc:
-            plain[name] = str(exc)
+            refused[name] = str(exc)
         except (
             ValueError,
             lance_namespace.TableNotFoundError,
@@ -210,14 +221,14 @@ def input_tables(state: AppState, names: list[str], caller: LakehouseCaller) -> 
         except (lance_namespace.LanceNamespaceError, ServiceUnavailableError):
             logger.warning("send could not ask the catalog about %s; not refusing on a check that did not run", name, exc_info=True)
             return None
-    return Inputs(found=found, plain=plain)
+    return Inputs(found=found, refused=refused)
 
 
 def unheld_versions(state: AppState, captured: set[tuple[str, int]], caller: LakehouseCaller) -> list[str] | None:
     """Which of ``captured`` (a table and the version a sender says they saw of it) the catalog does not hold, as the
     caller; None when the catalog could not be asked.
 
-    A sender names the version of the row table they were looking at, and a publish names it as its run's input, so the
+    A sender names the version of the table they were looking at, and a publish names it as its run's input, so the
     send accepts it only when the table has that version: opened at it through the namespace, as the caller, with Lance's
     own checkout (`lance.dataset(..., version=)`), which reads that version's manifest and finds none past the table's
     latest or one cleanup removed. Measured 2026-11-16 on the ``dir`` catalog (pylance 13.0.0): DescribeTable ignores

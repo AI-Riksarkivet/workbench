@@ -44,7 +44,7 @@ from annotator.api.v1.endpoints.tasks import TaskId, caller_facts, work_readable
 from annotator.api.v1.responses import DropReceipt, JudgeState, SamplingState, SendReceipt, SimilarTo, TaskListing
 from annotator.audit_actions import AnnotatorAuditAction
 from annotator.core.config import get_annotator_settings
-from annotator.corpus import InputTable, input_tables, item_dataset, not_annotatable, unheld_versions
+from annotator.corpus import InputTable, ItemsOf, input_tables, item_dataset, not_annotatable, unheld_versions
 from annotator.item_time import TIMED_KINDS, UndeclaredTimeBase, doc_of, held_to, read_time_bases
 from annotator.judgement import NO_JUDGE
 from annotator.model_endpoint.client import NO_ENDPOINT, ModelEndpoint
@@ -361,8 +361,13 @@ async def drop_task(
     return DropReceipt.model_validate(result.model_dump())
 
 
-def _refuse_unknown_datasets(state: AppState, payload: SendItemsRequest, caller: LakehouseCaller) -> dict[str, InputTable | None]:
-    """Refuse the WHOLE send if any item names a media dataset that does not resolve; else each source's input table.
+def _read_at(state: AppState, item: SendItem) -> ItemsOf:
+    """Where a sent item was read: its dataset, the default's where it names none, and the table of it the sender names."""
+    return ItemsOf(item_dataset(item.source.where, state.settings.default_dataset) or "", item.source.table)
+
+
+def _refuse_unknown_datasets(state: AppState, payload: SendItemsRequest, caller: LakehouseCaller) -> dict[ItemsOf, InputTable | None]:
+    """Refuse the WHOLE send if any item names a media dataset that does not resolve; else each one's input table.
 
     Removal (`DELETE .../tasks/{id}`) is the escape hatch; this is the thing that stops the trap
     being set. An item naming a dataset that was renamed or removed cannot be opened on the canvas,
@@ -370,31 +375,32 @@ def _refuse_unknown_datasets(state: AppState, payload: SendItemsRequest, caller:
     task terminal, so one of them wedges the project. Creating it is the mistake; refusing at send
     is where it costs nothing.
 
-    The catalog is asked, as the sender (`annotator.corpus.input_tables`): a dataset or table the sender cannot see is
-    one their items could never open, and each one it shows names the governed table its captured version is of, which
+    The catalog is asked, as the sender (`annotator.corpus.input_tables`): a dataset the sender cannot see is
+    one their items could never open, and each one it shows names the governed table an item's captured version is of, which
     the send stamps on the item (`ItemSource.table`).
 
     An UNVERIFIABLE source refuses the send (503): the check is whether the sender may read what they send, and a check
     that did not run proves nothing (zero trust fails closed). The sender tries again once the catalog answers.
     """
-    names = sorted({item_dataset(item.source.where, state.settings.default_dataset) or "" for item in payload.items} - {""})
+    places = {place for item in payload.items if (place := _read_at(state, item)).dataset}
+    names = sorted({place.dataset for place in places})
     if read_only := not_annotatable(state, names):
         raise ConflictError("nothing was sent: " + "; ".join(read_only))
-    inputs = input_tables(state, names, caller)
+    inputs = input_tables(state, places, caller)
     if inputs is None:
         raise ServiceUnavailableError("the catalog could not be consulted about the items' datasets, so nothing was sent: try again")
-    if inputs.plain:
-        raise ConflictError("nothing was sent: " + "; ".join(inputs.plain[name] for name in sorted(inputs.plain)))
-    found = inputs.found
+    if inputs.refused:
+        raise ConflictError("nothing was sent: " + "; ".join(inputs.refused[name] for name in sorted(inputs.refused)))
+    found = {place.dataset for place in inputs.found}
     if unseen := [name for name in names if name not in found]:
         raise ConflictError(f"dataset(s) {unseen} do not exist or cannot be read — an item naming one could never be opened, claimed or completed")
-    return found
+    return inputs.found
 
 
-def _refuse_unheld_versions(state: AppState, payload: SendItemsRequest, tables: dict[str, InputTable | None], caller: LakehouseCaller) -> None:
+def _refuse_unheld_versions(state: AppState, payload: SendItemsRequest, tables: dict[ItemsOf, InputTable | None], caller: LakehouseCaller) -> None:
     """Refuse the WHOLE send (409) when an item names a version its table does not have.
 
-    The version an item carries is the sender's: the row table's version they were looking at, which the publish then
+    The version an item carries is the sender's: the version of the table they were looking at, which the publish then
     names as its run's input. So the server holds it to the catalog before anything is written: the table the send
     stamps (`ItemSource.table`) must have that version, as the sender reads it. A version of an item whose source names
     no table is never an input, and the send drops it. Unverifiable is a 503, as `_refuse_unknown_datasets` is.
@@ -402,7 +408,7 @@ def _refuse_unheld_versions(state: AppState, payload: SendItemsRequest, tables: 
     captured = {
         (table.name, item.source.dataset_version)
         for item in payload.items
-        if item.source.dataset_version is not None and (table := tables.get(item.source.where or "")) is not None
+        if item.source.dataset_version is not None and (table := tables.get(_read_at(state, item))) is not None
     }
     if not captured:
         return
@@ -543,9 +549,9 @@ async def send_items(
     # the project (review, lease, ontology, its replicas) the store decides on the row it locks (`send_tasks`).
     tasks: list[Task] = []
     for index, item in enumerate(payload.items):
-        # The input table is the server's to name, whatever the sender put there, and a version is kept only as a version
-        # of that table, which `_refuse_unheld_versions` checked the catalog holds.
-        table = tables.get(item.source.where or "")
+        # The input table is named as the catalog showed it, and a version is kept only as a version of that table, which
+        # `_refuse_unheld_versions` checked the catalog holds.
+        table = tables.get(_read_at(state, item))
         source = ItemSource.model_validate(
             item.source.model_dump()
             | {

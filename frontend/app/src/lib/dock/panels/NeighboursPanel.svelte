@@ -56,7 +56,11 @@
 			(h) => itemName(view, h),
 		)}
 		total={listed.length}
-		from={{ dataset: view.id, version: view.rowTableVersion, mediaKind: view.mediaKind }}
+		from={{
+			dataset: view.id,
+			...view.readFrom(view.defaultSearchTable?.row_table ?? null),
+			mediaKind: view.mediaKind,
+		}}
 		origin="neighbours"
 		empty="Select an item that others are like, then send what is listed to a project."
 		busy={read && !answer && !read.error ? 'The nearest items are still being found.' : null}

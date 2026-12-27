@@ -653,19 +653,11 @@ export class DatasetView {
 		return saidOf(Object.fromEntries(said), roles);
 	}
 
-	/**
-	 * The version of the corpus's ROW table — an item's provenance when it is sent for labelling.
-	 *
-	 * `publish.py` records this into the publish plan's `dataset_versions`, so an item sent without
-	 * one leaves the published artifact unable to say which version of the corpus it describes.
-	 *
-	 * An ACCESSOR rather than something each sender computes: it was computed inline in the explorer
-	 * and not at all in the annotator, which is exactly how two senders come to disagree about one
-	 * contract.
-	 */
-	get rowTableVersion(): number | null {
-		const table = this.defaultSearchTable?.row_table;
-		return table ? (this.descriptor.tables[table]?.version ?? null) : null;
+	/** Where an item read from `table` was read, the version its page reads it at, as a send records it for the labels
+	 *  published on it. */
+	readFrom(table: string | null): { table: string | null; version: number | null } {
+		const version = table === null ? undefined : this.descriptor.tables[table]?.version;
+		return version === undefined ? { table: null, version: null } : { table, version };
 	}
 
 	// ── searchable tables ─────────────────────────────────────────────

@@ -243,7 +243,11 @@
 			(h) => itemName(view, h),
 		)}
 		total={selected}
-		from={{ dataset: view.id, version: view.rowTableVersion, mediaKind: view.mediaKind }}
+		from={{
+			dataset: view.id,
+			...view.readFrom(view.defaultSearchTable?.row_table ?? null),
+			mediaKind: view.mediaKind,
+		}}
 		origin="atlas"
 		empty={mapState && mapState.colorOptions.length > 1
 			? 'Hold Shift and drag round some points, or select a group in the legend, to choose the items to send.'

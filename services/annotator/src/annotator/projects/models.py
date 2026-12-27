@@ -101,9 +101,9 @@ class ItemSource(BaseModel):
     #: (table, version) of the published items is an input the publish names (`publish.publish_inputs`); an item with
     #: none names none, and a target under the run rule then refuses the publish before it writes.
     dataset_version: int | None = Field(default=None, ge=1)
-    #: The governed table `dataset_version` is a version of, written by the server at send and never taken from the
-    #: sender: the source itself when it names a table, else its dataset's default row table as the catalog showed the
-    #: sender (`annotator.corpus.input_tables`); None for a dataset that declares no search. Only this table is ever a
+    #: The governed table the item was read from, which `dataset_version` is a version of, by its qualified name: written by
+    #: the server at send, as the catalog showed the sender the one of the dataset's tables they named, or its default
+    #: search's (`annotator.corpus.input_tables`); None for a dataset that declares no search. Only this table is ever a
     #: publish's input.
     table: Text | None = None
     #: The identity the lakehouse gives `table` (DescribeTable's ``sjobod.uuid``) as the sender's read answered it at send,
@@ -122,6 +122,9 @@ class SentSource(ItemSource):
 
     keys: list[UnitKeyText] = Field(default_factory=list, max_length=MAX_SOURCE_KEYS)
     where: Annotated[Text, Field(max_length=MAX_NAME)] | None = None
+    #: The table of the dataset the item was read from, by its name in the dataset: one its searches list. The default
+    #: search's where the sender names none.
+    table: Annotated[Text, Field(max_length=MAX_NAME)] | None = None
 
 
 class Transition(BaseModel):

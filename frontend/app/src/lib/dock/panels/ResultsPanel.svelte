@@ -158,6 +158,9 @@
 	);
 	const docsTotalPages = $derived(Math.max(1, Math.ceil(docsTotal / PER_PAGE)));
 	const activeDocId = $derived(active ? ds.docId(active) : null);
+	/** The table the rows listed are of, and its version: a selection's are the default search's; a search's, or those
+	 *  browsed, the one's the page is on. */
+	const from = $derived(ds.readFrom(itemsTable(ds, explore.mapSelection ? null : activeTable())));
 	/** What is listed a page at a time: the documents or rows browsed. */
 	const paged = $derived(browseRows !== null || documents !== null);
 	const pageRead = $derived(browseRows ?? documents);
@@ -311,15 +314,14 @@
 		const kept = columns.filter((c) => !('key' in c && DRAWN.includes(String(c.key))));
 		const rows = browsingDocuments ? docs : listedHits;
 		const first = paged ? (explore.docsPage - 1) * PER_PAGE + 1 : 1;
-		const table = itemsTable(ds, activeTable());
-		const version = table === null ? undefined : ds.descriptor.tables[table]?.version;
+		const { table, version } = from;
 		return {
 			name: csvName(
 				ds.id,
 				browsingDocuments
 					? (ds.descriptor.declared.document?.table ?? 'documents')
 					: (table ?? 'rows'),
-				...(browsingDocuments || version === undefined ? [] : [`v${version}`]),
+				...(browsingDocuments || version === null ? [] : [`v${version}`]),
 				...(explore.filters.length > 0 && !browsingDocuments ? ['filtered'] : []),
 				`${browsingDocuments ? 'documents' : 'rows'} ${first}-${first + rows.length - 1}`,
 			),
@@ -523,7 +525,11 @@
 		keys={sendKeys}
 		names={sendNames}
 		total={sendable ? sendTotal : 0}
-		from={{ dataset: ds.id, version: ds.rowTableVersion, mediaKind: ds.mediaKind }}
+		from={{
+			dataset: ds.id,
+			...from,
+			mediaKind: ds.mediaKind,
+		}}
 		origin={explore.mapSelection ? explore.mapSelection.of : browseRows ? 'rows' : 'search'}
 		empty={nothingListed(ds)}
 		busy={selectionBusy}

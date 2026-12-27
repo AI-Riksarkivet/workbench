@@ -650,9 +650,9 @@ export const SendItemSchema = v.object({
 		kind: v.string(),
 		keys: v.array(v.string()),
 		where: v.optional(v.nullable(v.string())),
-		/** WHICH VERSION of the dataset the item was taken from.
-		 *
-		 *  The reproducibility pin a publish records (`publish.py`); null is an honest "not captured". */
+		/** The table of the dataset the item was read from, and the version of it: what a publish records it by
+		 *  (`publish.py`). A null version is an honest "not captured"; a null table is the dataset's default search's. */
+		table: v.optional(v.nullable(v.string())),
 		dataset_version: v.optional(v.nullable(v.number())),
 	}),
 	media: v.object({

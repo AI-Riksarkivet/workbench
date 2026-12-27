@@ -148,7 +148,7 @@
 			total={1}
 			from={{
 				dataset: item.view.id,
-				version: item.view.rowTableVersion,
+				...item.view.readFrom(row?.table ?? null),
 				mediaKind: item.view.mediaKind,
 			}}
 			origin="rows"
