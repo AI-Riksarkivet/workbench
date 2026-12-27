@@ -4,28 +4,38 @@ A stamped dataset that declares no document (a corpus of texts: letters, notes, 
 behind them) has nothing the documents gallery (`GET /api/documents`) can list: each of its items is one row of its
 declared row table. ``GET /api/rows`` lists those rows in the shape a search hit has (`atlas.hit_columns`), in the
 table's own order at its current version, so the app browses them, opens one, and sends a page of them to a project
-as it does search results.
+as it does search results. Narrowed by filters it lists the rows of any described dataset that meet them, with no search.
+
+``GET /api/columns`` says which of its columns a filter may name, and what each may be asked.
 
 ``GET /api/row`` is one row of a described dataset in full, named by the key a hit, an atlas point or a link carries: the
 answer the plain table's row door gives (`plain_rows.read_row`), which a hit cannot ask since it carries no row id.
 """
 
+import threading
+from collections.abc import Callable
 from typing import Annotated, Final
 
 import lance
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Query, Request, Response
+from starlette.concurrency import run_in_threadpool
 
+from viewer.api.dependencies import ScanSlotsDep
 from viewer.api.security import READS_DATASET, CallerDep
 from viewer.api.v1.endpoints.atlas import finalize_hits, hit_columns, hit_tables, read_hits
+from viewer.api.v1.endpoints.chunks import alignments_binding
 from viewer.api.v1.endpoints.datasets import table_at
 from viewer.api.v1.pagination import PaginationDep, page_of, rows_asked
-from viewer.services.plain_rows import ROW_ID, read_row
+from viewer.schemas.browse import FilterColumn
+from viewer.services.plain_rows import ROW_ID, RowsQuery, admitted, filterable_columns, read_row
 from workbench.arrow_answers import arrow_body, with_metadata
+from workbench.build_slots import in_turn
 from workbench.exceptions import NotFoundError
-from workbench.lancekit.answers import IfNoneMatch, answer_bytes, keyed_reads
+from workbench.lancekit.answers import AnswerKey, IfNoneMatch, answer_bytes, keyed_reads, not_modified, tagged
 from workbench.lancekit.keys import doc_of_key, item_filter, key_is
 from workbench.lancekit.read_at import AtParam
 from workbench.lancekit.read_summary import asked, scan_batches
+from workbench.lancekit.row_filters import FiltersParam, RowFilter
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.read_route import ReadRoute
 from workbench.media.state import dataset_handle
@@ -38,33 +48,90 @@ LISTED_TEXT_CHARS: Final = 8192
 
 
 @router.get("/rows", dependencies=[READS_DATASET])
-def rows(
-    caller: CallerDep, state: StateDep, pagination: PaginationDep, dataset: DatasetParam = None, at: AtParam = None, if_none_match: IfNoneMatch = None
+async def rows(
+    request: Request,
+    caller: CallerDep,
+    state: StateDep,
+    slots: ScanSlotsDep,
+    pagination: PaginationDep,
+    filters: FiltersParam = None,
+    table: Annotated[str | None, Query(max_length=256, description="The declared search whose rows are listed; its default when none.")] = None,
+    dataset: DatasetParam = None,
+    at: AtParam = None,
+    if_none_match: IfNoneMatch = None,
 ) -> Response:
-    """The declared row table's rows as hits, paged (the shared offset bounds, `viewer.api.v1.pagination`): one Arrow IPC
-    stream with the row table's own types, each text cell cut at the read to `LISTED_TEXT_CHARS` and a binary cell never
-    read (`atlas.read_hits`), the page's envelope in the metadata's ``page``. A person's own read, tagged by the tables
-    read (`workbench.lancekit.answers`), so kept by their browser alone (`private`) and revalidated on each use.
+    """The declared row table's rows as hits, those that meet every ``filter`` where any is given, paged (the shared offset
+    bounds, `viewer.api.v1.pagination`): one Arrow IPC stream with the row table's own types, each text cell cut at the
+    read to `LISTED_TEXT_CHARS` and a binary cell never read (`atlas.read_hits`), the page's envelope in the metadata's
+    ``page``, with whether its ``total`` was ``counted`` whole (`viewer.services.plain_rows.admitted`). A person's own read,
+    tagged by the tables read (`workbench.lancekit.answers`), so kept by their browser alone (`private`) and revalidated on
+    each use. A filtered read stops once every caller waiting for it has left.
 
     404 for a dataset that declares no row table: there is nothing to list, and the app offers no browse of rows on it.
     """
+    query = RowsQuery(offset=pagination.offset, limit=pagination.page_size, filters=RowFilter.parse(filters))
+    asked(*(one.words for one in query.filters), rows_asked(pagination))
+
+    def _open() -> tuple[AnswerKey, Callable[[threading.Event | None], bytes]]:
+        handle = dataset_handle(state, dataset, caller, at=at)
+        declared = handle.declared
+        search = declared.search_named(table)
+        if search is None:
+            raise NotFoundError(f"dataset {handle.id!r} declares no row table to list")
+        row_table = search.row_table
+        opened, key = keyed_reads(handle, [row_table, *hit_tables(handle)], "browse", query.model_dump(mode="json"))
+
+        def build(stop: threading.Event | None) -> bytes:
+            ds = opened[row_table]
+            columns = hit_columns(declared, set(ds.schema.names))
+            if query.filters:
+                rowids, total, counted = admitted(ds, handle.descriptor.tables[row_table], query, slots, stop)
+                found = read_hits(handle, ds, columns, text_max=LISTED_TEXT_CHARS, rowids=rowids.to_pylist())
+            else:
+                # An unfiltered count is answered from the fragments' metadata, not a scan (`system.documents`).
+                total, counted = ds.count_rows(), True
+                found = read_hits(handle, ds, columns, text_max=LISTED_TEXT_CHARS, limit=query.limit, offset=query.offset)
+            page = {**page_of(total=total, params=pagination), "counted": counted}
+            return arrow_body(with_metadata(finalize_hits(handle, found), page=page))
+
+        return key, build
+
+    key, build = await run_in_threadpool(_open)
+    if not query.filters:
+        return await run_in_threadpool(lambda: answer_bytes(state.answers, key, if_none_match, lambda: build(None)))
+    if (unchanged := not_modified(key, if_none_match)) is not None:
+        return unchanged
+    return tagged(await in_turn(lambda: state.answers.get_or_build_async(key, build, len, gone=request.is_disconnected)), key)
+
+
+@router.get("/columns", dependencies=[READS_DATASET])
+def columns(
+    caller: CallerDep,
+    state: StateDep,
+    table: Annotated[str | None, Query(max_length=256, description="The declared search whose items are filtered; its default when none.")] = None,
+    dataset: DatasetParam = None,
+    at: AtParam = None,
+) -> list[FilterColumn]:
+    """The columns of the dataset's items a filter may name, each with the operators its type offers
+    (`workbench.lancekit.row_filters`), those the description names first. A column whose filter would read or hold more
+    than its bounds is left out (`viewer.services.plain_rows.filterable_columns`), and so are the word timings."""
     handle = dataset_handle(state, dataset, caller, at=at)
     declared = handle.declared
-    if declared.search is None:
-        raise NotFoundError(f"dataset {handle.id!r} declares no row table to list")
-    row_table = declared.search.row_table
-    asked(rows_asked(pagination))
-    opened, key = keyed_reads(handle, [row_table, *hit_tables(handle)], "browse", pagination.offset, pagination.page_size)
-
-    def build() -> bytes:
-        ds = opened[row_table]
-        # An unfiltered count is answered from the fragments' metadata, not a scan (`system.documents`).
-        total = ds.count_rows()
-        columns = hit_columns(declared, set(ds.schema.names))
-        table = read_hits(handle, ds, columns, text_max=LISTED_TEXT_CHARS, limit=pagination.page_size, offset=pagination.offset)
-        return arrow_body(with_metadata(finalize_hits(handle, table), page=page_of(total=total, params=pagination)))
-
-    return answer_bytes(state.answers, key, if_none_match, build)
+    search = declared.search_named(table)
+    if search is None:
+        return []
+    asked("the columns a filter may name")
+    ds = handle.dataset(search.row_table)
+    names = set(ds.schema.names)
+    channels = [column for space in declared.atlas if space.table == search.row_table for channel in space.channels if (column := channel.source(names))]
+    described = list(dict.fromkeys([*search.filterable, *channels, *hit_columns(declared, names)]))
+    timings = alignments_binding(declared)
+    offered = [
+        FilterColumn(name=c.name, arrow_type=c.arrow_type, kind=c.kind, operators=c.operators, described=c.name in described)
+        for c in filterable_columns(ds, handle.descriptor.tables[search.row_table])
+        if timings != (search.row_table, c.name)
+    ]
+    return sorted(offered, key=lambda c: described.index(c.name) if c.described else len(described))
 
 
 @router.get("/row", dependencies=[READS_DATASET])

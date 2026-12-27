@@ -1,5 +1,6 @@
 """``POST /api/datasets/{id}/query``: a person's read-only query of a dataset, SQL over its tables or Cypher over its graph
-(`viewer.services.queries`), and ``/query/graph``, what an answer in Cypher draws (`viewer.services.drawn_answer`).
+(`viewer.services.queries`), ``/query/graph``, what an answer in Cypher draws (`viewer.services.drawn_answer`), and
+``/query/items``, the dataset's items an answer names (`viewer.services.matches`).
 
 The statement is the request's body, so it is in no address, no access log and no browser history. It reads as the
 caller, behind the gate every read of a dataset is behind, at the versions ``at=`` names, else the latest. The answer is
@@ -19,17 +20,18 @@ import pyarrow as pa
 from fastapi import APIRouter, Depends, Request, Response
 from starlette.concurrency import run_in_threadpool
 
-from viewer.api.dependencies import DerivedSlotsDep
+from viewer.api.dependencies import DerivedSlotsDep, ScanSlotsDep
 from viewer.api.security import READS_DATASET, CallerDep, CurrentSubject
 from viewer.audit_actions import ViewerAuditAction
 from viewer.schemas.graph import MOST_SHOWN, drawn_nodes, not_built
 from viewer.services.dataset_graph import kept_graph
 from viewer.services.drawn_answer import drawn_answer
+from viewer.services.matches import rows_of_keys
 from viewer.services.queries import AnswerRequest, Cancelled, Query, QueryRequest, opened_query, page_of, run_query, told_of
 from viewer.services.query_text import Language, QueryRefused
-from workbench.arrow_answers import arrow_answer, part
+from workbench.arrow_answers import arrow_answer, part, with_metadata
 from workbench.build_slots import BuildsBusy
-from workbench.exceptions import DomainError, ServiceUnavailableError
+from workbench.exceptions import DomainError, NotFoundError, ServiceUnavailableError, UnprocessableError
 from workbench.governed.audit import AuditOutcome, audit
 from workbench.lancekit.answers import UNKEPT, CallerGone, table_bytes
 from workbench.lancekit.read_at import AtParam
@@ -174,6 +176,30 @@ async def draw_answer(asker: Annotated[_Asker, Depends()], body: AnswerRequest) 
         )
 
     return await asker.answered(body, "the nodes it names, drawn", drawing)
+
+
+@router.post("/{dataset_id}/query/items", dependencies=[READS_DATASET])
+async def answered_items(asker: Annotated[_Asker, Depends()], scans: ScanSlotsDep, body: AnswerRequest) -> Response:
+    """The dataset's items an answer names, by the row id a map's points and a selection name them by (``rowid``), in the
+    order its rows do: of an answer that holds every key column of an item under its own name. The metadata says how many
+    different items it names (``named``) and how many of them the items' table holds none of (``missing``).
+
+    422 where the answer lacks a key column. Refused as the query itself is."""
+
+    def listed(handle: DatasetHandle, _query: Query, answer: pa.Table) -> Response:
+        told_of(answer, body)
+        declared = handle.declared
+        if declared.search is None:
+            raise NotFoundError(f"dataset {handle.id!r} declares no items a query could name")
+        items = handle.dataset(declared.search.row_table)
+        fields = [name for name in declared.identity.item_fields if name in items.schema.names]
+        if lacking := [name for name in fields if name not in answer.column_names]:
+            raise UnprocessableError(f"an answer names items by {' and '.join(fields)}, and this one has no {' and no '.join(lacking)}")
+        rowids, named, missing = rows_of_keys(items, answer.select(fields), scans)
+        found = pa.table({"rowid": pa.array(rowids, pa.uint64())})
+        return arrow_answer(with_metadata(found, named=named, missing=missing), headers=UNKEPT)
+
+    return await asker.answered(body, "the items it names", listed)
 
 
 __all__ = ["router"]

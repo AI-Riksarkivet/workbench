@@ -5,7 +5,7 @@ import { textContrast } from './contrast';
 import { serveRecording } from './recording';
 import { animationFrames, callsOf, expect, test, person, signIn } from './session';
 import { EDGE } from './ports';
-import { dockGroups, footer, openMore, shown } from './panel';
+import { dockGroups, footer, openMore, shown, toolbar } from './panel';
 import { versionAt } from './table-at';
 import { popOut } from './popout';
 import { png } from './png';
@@ -621,6 +621,11 @@ test('a topic link opens the page filtered to it, and the keyboard reaches the s
 }) => {
 	await signIn(context, person('Margaret'));
 	await page.goto('/datasets/lake~acme%24letters?topic=Maps');
+	// A topic was a parameter of its own once: what a link of then names is not used, and is said.
+	await expect(
+		page.getByText(/This link’s filters were not all used: a topic is a filter/),
+	).toBeVisible();
+	await page.goto('/datasets/lake~acme%24letters?where=topic.eq.Maps');
 
 	await expect(results(page).getByRole('listitem')).toHaveCount(1);
 	await results(page)
@@ -659,9 +664,9 @@ test('a failed search, a refused one, a dataset with nothing and a missing datas
 		'the test fails the search with a 500',
 	);
 	consoleGuard.allowRefusal(
-		400,
+		422,
 		/\/api\/search\/api\/search/,
-		'the test filters by a column that is not there',
+		'the test asks a number column for a word',
 	);
 	await signIn(context, person('Ada'));
 	await page.goto(RESULTS_ALONE);
@@ -678,15 +683,9 @@ test('a failed search, a refused one, a dataset with nothing and a missing datas
 	);
 
 	// A filter with a mistake in it is refused however often it is asked.
-	await searchFor(page, 'harbour');
-	await page.getByRole('button', { name: 'Filters' }).click();
-	await page.getByText('Advanced — raw SQL (WHERE)').click();
-	const clause = page.getByRole('textbox', { name: 'The WHERE clause' });
-	await clause.fill('nosuch = 1');
-	await clause.press('Tab');
-	await page.keyboard.press('Escape');
+	await page.goto('/datasets/lake~acme%24letters?q=harbour&where=chunk_id.gte.soon');
 	await expect(page.getByRole('alert')).toHaveText(
-		'Search failed: the filter names a column that is not there: nosuch',
+		"Search failed: column 'chunk_id' holds whole numbers, and 'soon' is not one",
 	);
 	await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0);
 
@@ -718,59 +717,44 @@ test('a browse the viewer cannot answer says why and offers to try again', async
 	await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
 });
 
-test('a filter narrows the results, shows as a pill, and clearing it brings them back', async ({
+test('a filter narrows a search, lists what it finds with no search, and is kept by the address', async ({
 	page,
 	context,
 }) => {
 	await signIn(context, person('Grace'));
-	await page.goto('/datasets/lake~acme%24letters');
-	await searchFor(page, 'harbour');
-	await expect(results(page).getByRole('listitem')).toHaveCount(3);
-
-	await page.getByRole('button', { name: 'Filters' }).click();
-	// A select is named by its label and the value it shows.
-	await page.getByRole('combobox', { name: /^Column\b/ }).click();
-	await page.getByRole('option', { name: /collection/ }).click();
-	await page.getByPlaceholder('value…').fill('Maps');
-	await page.getByRole('button', { name: 'Add', exact: true }).click();
-	await page.keyboard.press('Escape');
-
-	await expect(results(page).getByRole('listitem')).toHaveCount(1);
-	await expect(results(page)).toContainText('Soundings along the harbour mouth.');
-	// The toolbar's pill: the popover, which lists the same filter, may still be fading out.
-	await page
-		.getByRole('group', { name: 'Filters' })
-		.getByRole('button', { name: /^Remove .* filter$/ })
-		.click();
-	await expect(results(page).getByRole('listitem')).toHaveCount(3);
-});
-
-test('a filter on a column of moments is typed as one, and asked in UTC of the column by its quoted name', async ({
-	page,
-	context,
-}) => {
-	await signIn(context, person('Grace'));
-	await page.route(/\/api\/viewer\/api\/columns(\?|$)/, (route) =>
-		route.fulfill({ json: [{ name: 'seen at', type: 'timestamp' }] }),
-	);
 	await page.goto(RESULTS_ALONE);
 	await searchFor(page, 'harbour');
 	await expect(results(page).getByRole('listitem')).toHaveCount(3);
+	const filters = toolbar(page, 'Results').getByRole('group', { name: 'Filters' });
 
-	await page.getByRole('button', { name: 'Filters' }).click();
-	await page.getByRole('combobox', { name: /^Column\b/ }).click();
-	await page.getByRole('option', { name: /seen at/ }).click();
-	await page.getByRole('combobox', { name: /^Operator\b/ }).click();
-	await page.getByRole('option', { name: '≥' }).click();
-	const add = page.getByRole('button', { name: 'Add', exact: true });
-	await expect(add).toBeDisabled();
-	await page.getByLabel('Value (UTC)').fill('2026-01-31T12:00');
-	const asked = page.waitForRequest(/\/api\/search\/api\/search\?.*where=/);
-	await add.click();
+	// A column's few values are offered with how many rows hold each, and one is picked at once.
+	await filters.getByRole('button', { name: 'Filters' }).click();
+	const form = page.getByRole('form', { name: 'Filter by a column' });
+	await form.getByRole('combobox', { name: /^Column/ }).click();
+	await page.getByRole('option', { name: /^title/ }).click();
+	await form.getByRole('button', { name: /^A map of the harbour\s*1$/ }).click();
+	await expect(results(page).getByRole('listitem')).toHaveCount(1);
+	await expect(results(page)).toContainText('Soundings along the harbour mouth.');
+	await filters.getByRole('button', { name: /^Remove the filter/ }).click();
+	await expect(results(page).getByRole('listitem')).toHaveCount(3);
 
-	expect(new URL((await asked).url()).searchParams.get('where')).toBe(
-		"`seen at` >= timestamp '2026-01-31 12:00:00Z'",
-	);
+	// A number is asked for from one value to another, with the least and the greatest there are said.
+	await searchFor(page, '');
+	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
+	await filters.getByRole('button', { name: 'Filters' }).click();
+	await form.getByRole('combobox', { name: /^Column/ }).click();
+	await page.getByRole('option', { name: /^chunk_id/ }).click();
+	await expect(form.getByLabel('To')).toHaveAttribute('placeholder', '1');
+	await form.getByLabel('From').fill('1');
+	await form.getByRole('button', { name: 'Add filter' }).click();
+	await expect(shown(page, 'Results')).toHaveText('1–1 of 1 matching rows');
+	await expect(results(page)).toContainText('The harbour master counted twelve.');
+
+	await page.reload();
+	await expect(shown(page, 'Results')).toHaveText('1–1 of 1 matching rows');
+	await filters.getByRole('button', { name: 'Remove the filter chunk_id ≥ 1' }).click();
+	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
+	await expect(page).not.toHaveURL(/where=/);
 });
 
 test('a search with a picture asks the dataset on the page, at the versions the page reads, for the phrase its settings ask for', async ({

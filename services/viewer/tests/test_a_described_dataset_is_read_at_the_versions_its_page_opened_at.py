@@ -225,6 +225,7 @@ BODIES: dict[str, dict[str, Any]] = {
     "/api/graph/neighbours": {"entity_id": "0" * 16},
     "/api/graph/rows": {"entity_ids": ["0" * 16]},
     "/api/datasets/{dataset_id}/query": {"language": "sql", "text": "SELECT count(*) FROM documents"},
+    "/api/datasets/{dataset_id}/query/items": {"language": "sql", "text": "SELECT doc_id FROM documents"},
     "/api/datasets/{dataset_id}/query/graph": {"language": "cypher", "text": "MATCH (e:Entity) RETURN e"},
 }
 #: Doors whose `at=` refusal another test holds, and why not here.
@@ -243,6 +244,10 @@ def _value(name: str, schema: dict[str, Any]) -> object:
     if name in NAMED_VALUES:
         return NAMED_VALUES[name]
     return 1 if schema.get("type") == "integer" else OLD_DOCUMENTS[0]
+
+
+#: What a door that needs something asked of it, and no one parameter, is asked.
+ASKING = {"/api/atlas/matches": {"q": "salt"}}
 
 
 #: The doors that name a dataset and read none of its tables at a page's versions, each with why.
@@ -297,7 +302,7 @@ def test_every_door_taking_at_hands_it_to_the_dataset_it_reads(corpus: Read, met
     handed its versions on."""
     address = path.format(**({name: DATASET if name == "dataset_id" else value for name, value in values.items()}))
     query = {name: value for name, value in values.items() if f"{{{name}}}" not in path}
-    refused = corpus.client.request(method.upper(), address, params={**query, **_params(["documents@0"])}, json=BODIES.get(path))
+    refused = corpus.client.request(method.upper(), address, params={**query, **ASKING.get(path, {}), **_params(["documents@0"])}, json=BODIES.get(path))
 
     assert refused.status_code == 422, refused.text
     assert "documents@0" in refused.text

@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * A plain table's rows: the dataset's tables to choose from, its rows a page at a time in the
-	 * table's own order or sorted by a column Lance orders, narrowed by filters on its columns (`#lib/plain/filters.ts`:
+	 * table's own order or sorted by a column Lance orders, narrowed by filters on its columns (`#lib/explore/filters/filters.ts`:
 	 * added from the toolbar, a column's menu or a cell's), a text search where a column carries a
 	 * full-text index, and the rows ranked by similarity to one where a vector column carries a vector
 	 * index (`#lib/plain/plain.svelte.ts`), or the rows a Graph or Tree node stands for, read from the
@@ -25,19 +25,18 @@
 		TriangleAlert,
 	} from '@lucide/svelte';
 	import { SvelteSet } from 'svelte/reactivity';
-	import { Button, buttonVariants } from '@ui-kit/core/button';
+	import { Button } from '@ui-kit/core/button';
 	import * as Combobox from '@ui-kit/core/combobox';
 	import * as DropdownMenu from '@ui-kit/core/dropdown-menu';
 	import * as Empty from '@ui-kit/core/empty';
 	import { MiddleTruncation } from '@ui-kit/core/middle-truncation';
-	import * as Popover from '@ui-kit/core/popover';
 	import { SearchInput } from '@ui-kit/core/search-input';
 	import { Skeleton } from '@ui-kit/core/skeleton';
 	import { Switch } from '@ui-kit/core/switch';
 	import { isPlainClick } from '@ui-kit/core/utils';
 	import { tableRows, type ColumnView, type PlainPage } from '#lib/api/datasets.api.ts';
 	import { aloneKey, nodeRows, type Extent, type NodeRows } from '#lib/api/derived.api.ts';
-	import type { RowFilter } from '#lib/api/row-filters.ts';
+	import type { RowFilter } from '@workbench/explorer-api/row-filters';
 	import ColumnsMenu from '#lib/explore/components/columns-menu.svelte';
 	import { plainPanes } from '#lib/explore/pane-capabilities.ts';
 	import BlobCell from '#lib/plain/BlobCell.svelte';
@@ -52,8 +51,9 @@
 	} from '#lib/plain/cells.ts';
 	import UnreadCell from '#lib/plain/UnreadCell.svelte';
 	import { kindIcon } from '#lib/plain/column-icons.ts';
-	import FilterEditor from '#lib/plain/FilterEditor.svelte';
-	import { cellFilter, filterLabel, goneFilters, MAX_FILTERS } from '#lib/plain/filters.ts';
+	import type { OtherChip } from '#lib/explore/filters/Filters.svelte';
+	import TableFilters from '#lib/plain/TableFilters.svelte';
+	import { cellFilter, goneFilters, MAX_FILTERS } from '#lib/explore/filters/filters.ts';
 	import NoTable from '#lib/plain/NoTable.svelte';
 	import { plain } from '#lib/plain/plain.svelte.ts';
 	import { download } from '#lib/csv.ts';
@@ -71,11 +71,11 @@
 		extentCut,
 		range,
 		rangeOfMore,
+		UNCOUNTED,
 		type FooterFields,
 	} from '#lib/dock/panel-footer.ts';
 	import { CELL, FIRST_CELL, FIRST_HEAD, HEAD_CELL, rowLook, TABLE } from '#lib/dock/table-look.ts';
 	import SendAction from '#lib/explore/components/send-action.svelte';
-	import FilterChip from '#lib/dock/FilterChip.svelte';
 	import PanelHelp from '#lib/dock/PanelHelp.svelte';
 	import { refusesRequest, statusOf } from '#lib/failure.ts';
 	import { writtenVersion } from '#lib/api/reading.ts';
@@ -160,19 +160,33 @@
 	/** The blob columns whose cells the browser could not draw as pictures. */
 	const notPictures = new SvelteSet<string>();
 
-	/** The filter form, open on the filter being changed (`at`), or on a new one, of a column where one was chosen. */
-	let editing = $state.raw<{
-		at: number | null;
-		start: RowFilter | { column: string } | null;
-	} | null>(null);
 	const isFull = $derived(plain.rows.filters.length >= MAX_FILTERS);
 
-	function applyFilter(filter: RowFilter): void {
-		const at = editing?.at ?? null;
-		const held = plain.rows.filters;
-		editing = null;
-		plain.filterBy(at === null ? [...held, filter] : held.map((f, i) => (i === at ? filter : f)));
-	}
+	/** The toolbar's filters, whose form a column's menu opens on that column. */
+	let filterForm = $state<ReturnType<typeof TableFilters> | null>(null);
+	/** What lists the rows in place of the whole table: a search, a likeness or a node. */
+	const others = $derived.by((): OtherChip[] => {
+		if (isRanked) {
+			const { q, near } = plain.rows;
+			const [label, clear] = q
+				? [`“${q}”`, 'Clear the search']
+				: [`Like row ${near}`, 'Clear the similar rows'];
+			return [{ id: 'chip', label, clear, onclear: clearSearch }];
+		}
+		if (!node) return [];
+		const at = node.of === 'graph' ? 'Node' : nodeWord === 'at' ? 'At' : 'Under';
+		return [
+			{
+				id: 'chip',
+				label: several ? `Graph: ${node.name}` : `${at} “${node.name}”`,
+				title: several
+					? undefined
+					: `The rows ${nodeWord} ${node.name}, as the ${node.of} counted them`,
+				clear: `Clear the ${node.of}’s ${several ? 'selection' : 'node'}`,
+				onclear: clearSearch,
+			},
+		];
+	});
 
 	/** The cell whose menu is open: a right click's, one menu for the table. A column's own menu, which the keyboard
 	 *  reaches, filters by any value. */
@@ -248,15 +262,7 @@
 			? {
 					shown: page.counted ? range(from, to, page.total, things) : rangeOfMore(from, to, things),
 					cut: bothCuts(
-						nodeExtent
-							? extentCut(nodeExtent)
-							: page.counted
-								? null
-								: {
-										text: 'Not counted',
-										detail:
-											'Counting every row these filters admit would read the whole of a large column, so the table is read as far as this page. An index on the column would let it be counted.',
-									},
+						nodeExtent ? extentCut(nodeExtent) : page.counted ? null : UNCOUNTED,
 						leftOut(page),
 					),
 					ms: read?.ms ?? null,
@@ -350,70 +356,12 @@
 {/snippet}
 
 {#snippet filters()}
-	<Popover.Root
-		open={editing !== null}
-		onOpenChange={(open) => (editing = open ? { at: null, start: null } : null)}
-	>
-		<FitItem id="rows-add-filter" steps="icon:2">
-			<FitTip tip="Add a filter on a column">
-				{#snippet control(props)}
-					<Popover.Trigger
-						{...props}
-						class={buttonVariants({ variant: 'ghost', size: 'xs' })}
-						aria-label="Add filter"
-						disabled={isFull || columns.length === 0}
-					>
-						<Filter /><span data-fit-word>Add filter</span>
-					</Popover.Trigger>
-				{/snippet}
-			</FitTip>
-		</FitItem>
-		<Popover.Content align="start" class="w-80 p-3" aria-label="Filter the rows">
-			{#if editing}
-				<FilterEditor {columns} start={editing.start} onapply={applyFilter} />
-			{/if}
-		</Popover.Content>
-	</Popover.Root>
-	{#each plain.rows.filters as filter, i (i)}
-		{@const label = filterLabel(filter)}
-		{@const isGone = gone.includes(filter)}
-		<FitItem id="rows-filter-{i}" steps="truncate:4:72">
-			<FilterChip
-				{label}
-				title={isGone
-					? `The table no longer has the column ${filter.column}: this filter is not used`
-					: label}
-				gone={isGone}
-				clear="Remove the filter {label}"
-				onclear={() => plain.filterBy(plain.rows.filters.filter((_, at) => at !== i))}
-				onedit={isGone || columns.length === 0
-					? undefined
-					: () => (editing = { at: i, start: filter })}
-			/>
-		</FitItem>
-	{/each}
-	{#if isRanked}
-		<FitItem id="rows-chip" steps="truncate:5:72">
-			<FilterChip
-				label={plain.rows.q ? `“${plain.rows.q}”` : `Like row ${plain.rows.near}`}
-				clear={plain.rows.q ? 'Clear the search' : 'Clear the similar rows'}
-				onclear={clearSearch}
-			/>
-		</FitItem>
-	{:else if node}
-		<FitItem id="rows-chip" steps="truncate:5:72">
-			<FilterChip
-				label={several
-					? `Graph: ${node.name}`
-					: `${node.of === 'graph' ? 'Node' : nodeWord === 'at' ? 'At' : 'Under'} “${node.name}”`}
-				title={several
-					? undefined
-					: `The rows ${nodeWord} ${node.name}, as the ${node.of} counted them`}
-				clear="Clear the {node.of}’s {several ? 'selection' : 'node'}"
-				onclear={clearSearch}
-			/>
-		</FitItem>
-	{/if}
+	<TableFilters
+		bind:this={filterForm}
+		id="rows"
+		columns={columns.length > 0 ? columns : null}
+		{others}
+	/>
 {/snippet}
 
 {#snippet modes()}
@@ -438,7 +386,7 @@
 		items={[
 			'Click a column’s name to sort by it, where Lance can order it; its menu filters by it or hides it.',
 			'Right-click a value to list only the rows holding it, or every other one.',
-			'Filters are met together, and narrow a search, a sort and the nearest rows alike.',
+			'Filters are met together, and narrow a search, a sort and the nearest rows alike; an Atlas set up lights the rows they find.',
 			'Search finds rows by the words of a column with a full-text index, best first.',
 			'Click a row to see it in full in Row, which finds the rows most like it where a vector index is.',
 			'Download CSV writes the rows listed as they are shown; a text a spreadsheet would run gets an apostrophe before it.',
@@ -537,7 +485,7 @@
 					<DropdownMenu.Item
 						class="text-xs"
 						disabled={column.operators.length === 0 || isFull}
-						onSelect={() => (editing = { at: null, start: { column: column.name } })}
+						onSelect={() => filterForm?.filterBy(column.name)}
 					>
 						<Filter /> Filter by this column
 					</DropdownMenu.Item>
@@ -816,7 +764,7 @@
 				<DropdownMenu.Item
 					class="text-xs"
 					disabled={isFull}
-					onSelect={() => menu && (editing = { at: null, start: { column: menu.column.name } })}
+					onSelect={() => menu && filterForm?.filterBy(menu.column.name)}
 				>
 					<ListFilter /> Filter by {menu.column.name}…
 				</DropdownMenu.Item>

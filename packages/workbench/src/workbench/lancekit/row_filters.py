@@ -1,10 +1,13 @@
-"""A plain table's filters: what a reader may ask of a column by its Arrow type, and the one Lance predicate it becomes.
+"""A table's filters: what a reader may ask of a column by its Arrow type, and the one Lance predicate it becomes. Every
+door that narrows rows takes them, of a described dataset and of a plain table alike.
 
 A filter is a column, an operator and a value (:class:`RowFilter`), never SQL: the operator is one its column's kind
-(`viewer.services.column_kinds`) offers (:func:`operators_of`, which each column of a page is answered with), the value
+(`workbench.lancekit.cell_kinds`) offers (:func:`operators_of`, which each column of a page is answered with), the value
 is converted by the column's own Arrow type and refused where it cannot be (:func:`_literal`), and only then rendered,
-through the one escaping of values (`workbench.lancekit.predicate`) and the one quoting of columns
-(`viewer.services.plain_rows.quote_column`).
+through the one escaping of values (`workbench.lancekit.predicate`) and the one quoting of columns (:func:`quote_column`).
+
+A filter on ``topic`` (`workbench.lancekit.capability_tables.TOPIC_FILTER`) of a table that has no column of that name is
+one on any of its topic layers: a topic chosen in the tree is a name, whichever layer holds it (:func:`asked_of`).
 
 What Lance does with each, measured 2026-12-21 on pylance 15.0.0 and read in `lance_docs/lance/guide/read_and_write.md`
 § Filter push-down:
@@ -35,17 +38,19 @@ import decimal
 import math
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from enum import StrEnum
 from typing import Annotated, Any, Final
 
 import numpy as np
 import pyarrow as pa
 from fastapi import Query
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic import ValidationError as PydanticValidationError
 
-from viewer.services.column_kinds import ColumnKind, column_kind, is_bfloat16, is_json, value_type
-from workbench.exceptions import UnprocessableError
+from workbench.exceptions import UnprocessableError, ValidationError
+from workbench.lancekit.capability_tables import TOPIC_FILTER, topic_layer_columns
+from workbench.lancekit.cell_kinds import ColumnKind, column_kind, is_bfloat16, is_json, value_type
 from workbench.lancekit.predicate import and_, or_, quote_literal
 
 
@@ -92,13 +97,13 @@ _WORDS: Final = {
 }
 
 
-#: The query the rows door takes its filters on: ``filter=<a RowFilter as JSON>``, repeated.
+#: The query a door takes its filters on: ``filter=<a RowFilter as JSON>``, repeated.
 FiltersParam = Annotated[
     list[str] | None,
     Query(
         alias="filter",
         max_length=MAX_FILTERS,
-        description='A filter as `{"column": …, "op": …, "value": …}`, repeated: a row must meet every one. The column view\'s `operators` names what each column takes.',
+        description='A filter as `{"column": …, "op": …, "value": …}`, repeated: a row must meet every one. A column\'s `operators` names what it takes.',
     ),
 ]
 
@@ -127,7 +132,7 @@ class RowFilter(BaseModel):
         """
         try:
             return tuple(cls.model_validate_json(value) for value in values or ())
-        except ValidationError as exc:
+        except PydanticValidationError as exc:
             wrong = "; ".join(f"{'.'.join(str(at) for at in error['loc']) or 'filter'}: {error['msg']}" for error in exc.errors(include_url=False))
             raise UnprocessableError(f"a filter could not be read: {wrong}") from exc
 
@@ -203,6 +208,49 @@ def predicate_of(asked: RowFilter, field: pa.Field, quoted: str) -> str:
         return f"({or_(f'{read} <> {literal}', f'{quoted} IS NULL')})"
     compared = f"{read} {_ORDERED[op]} {literal}"
     return f"({and_(compared, f'NOT isnan({quoted})')})" if column_kind(field) is ColumnKind.FLOAT else compared
+
+
+def quote_column(name: str) -> str:
+    """``name`` as pylance's SQL reads a column: in backticks (`lance_docs/lance/guide/read_and_write.md` § Filter
+    push-down). The one quoting of a column a request names.
+
+    Raises:
+        ValidationError: The name holds a backtick or a period, which pylance's SQL cannot name (a period it reads as a
+            nested field, the same page's warning; a backtick ends the quote).
+    """
+    if "`" in name or "." in name:
+        raise ValidationError(f"column {name!r} cannot be named in a filter")
+    return f"`{name}`"
+
+
+def asked_of(schema: pa.Schema, asked: RowFilter) -> list[RowFilter]:
+    """``asked`` as filters of columns a table of ``schema`` holds, one of which a row must meet: itself, or for a topic
+    one of each topic layer.
+
+    Raises:
+        UnprocessableError: The table has no such column, or a topic is asked for otherwise than by its name.
+    """
+    if asked.column in schema.names:
+        return [asked]
+    layers = topic_layer_columns(schema.names) if asked.column == TOPIC_FILTER else []
+    if not layers:
+        raise UnprocessableError(f"the table has no column {asked.column!r} to filter by")
+    if asked.op is not FilterOperator.EQ:
+        raise UnprocessableError(f"a topic is filtered by its name alone: {FilterOperator.EQ.value!r}, not {asked.op.value!r}")
+    return [asked.model_copy(update={"column": layer}) for layer in layers]
+
+
+def where_of(schema: pa.Schema, filters: Sequence[RowFilter]) -> str:
+    """The one Lance predicate ``filters`` make over a table of ``schema``, every one of them met; empty for none.
+
+    Raises:
+        UnprocessableError: One names no column of the table, or an operator or a value its column does not take.
+    """
+    clauses = []
+    for asked in filters:
+        met = [predicate_of(one, schema.field(one.column), quote_column(one.column)) for one in asked_of(schema, asked)]
+        clauses.append(met[0] if len(met) == 1 else f"({or_(*met)})")
+    return and_(*clauses)
 
 
 #: The most digits a decimal's literal holds (Decimal128), and the type that holds a decimal of any scale below 0.
@@ -360,4 +408,15 @@ def served_by_index(asked: RowFilter, field: pa.Field, index_types: set[str]) ->
     return bool(index_types & _ORDERING_INDEXES) and _compared_as(field.name, value_type(field)) == field.name
 
 
-__all__ = ["MAX_FILTERS", "VALUELESS", "FilterOperator", "FiltersParam", "RowFilter", "operators_of", "predicate_of", "served_by_index"]
+__all__ = [
+    "MAX_FILTERS",
+    "VALUELESS",
+    "FilterOperator",
+    "FiltersParam",
+    "RowFilter",
+    "asked_of",
+    "operators_of",
+    "quote_column",
+    "served_by_index",
+    "where_of",
+]

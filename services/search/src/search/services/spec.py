@@ -25,7 +25,7 @@ class SearchSpec(BaseModel):
     """One search request.
 
     Numbers outside their range are clamped, so the app may keep raising ``n`` to load more hits. Parameters this model does
-    not name are ignored; the router reads the dataset's filters itself.
+    not name are ignored; the router reads the filters (`workbench.lancekit.row_filters`) itself.
     """
 
     model_config = ConfigDict(extra="ignore")
@@ -44,10 +44,6 @@ class SearchSpec(BaseModel):
     weight: float | None = None
     # Text for the vector legs to embed in place of ``q``, which the keyword leg always uses.
     q_vec: str = Field(default="", max_length=MAX_QUERY_CHARS)
-    # SQL the hits must match, as the person wrote it, beside the dataset's filters.
-    where: str | None = None
-    # Whether the row table's legs filter before they rank, or filter the hits they ranked.
-    prefilter: bool = True
     # ``None`` searches the default dataset.
     dataset: str | None = None
     # One of the dataset's declared searches by name; ``None`` takes the first.

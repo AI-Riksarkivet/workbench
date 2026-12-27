@@ -3,11 +3,13 @@
 	// delete a saved one. A thin view over the savedViews store; the query logic lives in
 	// `#lib/explore/saved-views.ts`. Saved searches are kept per dataset.
 	//
-	// The design system's popover, like the search bar's other menus (Settings, Filters, Help), so
+	// The design system's popover, like the search bar's other menus (Settings, Help), so
 	// the four triggers share one open/close behaviour and one surface treatment.
 	import { Bookmark, Check, X } from '@lucide/svelte';
 	import * as Popover from '@ui-kit/core/popover';
 	import { activeView, type SearchSpec } from '@workbench/explorer-api';
+	import { filterLabel } from '#lib/explore/filters/filters.ts';
+	import { readSpec } from '#lib/explore/saved-views.ts';
 	import { savedViews } from '#lib/explore/saved-views.svelte.ts';
 	import { Badge, Button, buttonVariants } from '@ui-kit/core';
 	import { Input } from '@ui-kit/core/input';
@@ -24,6 +26,10 @@
 	$effect(() => {
 		if (!savedViews.ready && savedViews.unreadable === null) void savedViews.load();
 	});
+
+	/** What a saved search asks for, in one line. */
+	const searchedAs = ({ q, filters = [] }: SearchSpec): string =>
+		[...(q ? [`“${q}”`] : []), ...filters.map((f) => filterLabel(f))].join(', ') || 'Everything';
 
 	async function save(): Promise<void> {
 		if (!name.trim()) return;
@@ -77,13 +83,16 @@
 		{:else if views.length}
 			<ul class="mt-2 flex flex-col gap-0.5">
 				{#each views as v (v.name)}
+					{@const read = readSpec(v.spec)}
 					<li class="hover:bg-muted/60 flex items-center gap-1 rounded-md">
 						<button
 							class="flex-1 truncate px-2 py-1 text-left text-xs"
-							title={v.spec.q || '(browse)'}
-							onclick={() => apply(v.spec)}
+							title={searchedAs(read.spec)}
+							onclick={() => apply(read.spec)}
 						>
 							{v.name}
+							{#if read.left}<span class="text-muted-foreground">· without its old filters</span
+								>{/if}
 						</button>
 						<Button
 							variant="ghost"

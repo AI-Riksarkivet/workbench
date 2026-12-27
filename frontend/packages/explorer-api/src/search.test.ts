@@ -23,7 +23,7 @@ async function askedBy(spec: SearchSpec): Promise<{ address: string[][]; form: s
 	return asked;
 }
 
-it('a search with a picture asks all that one without asks, and names its dataset and table in the address too', async () => {
+it('a search with a picture asks all that one without asks, and names its dataset, its table and its filters in the address too', async () => {
 	const spec: SearchSpec = {
 		q: 'harbour master',
 		n: 50,
@@ -34,16 +34,18 @@ it('a search with a picture asks all that one without asks, and names its datase
 		rerankN: 10,
 		weight: 0.4,
 		qVec: 'who keeps the port',
-		where: 'year > 1850',
-		prefilter: false,
-		filters: { collection: 'Maps' },
-		topic: 'Harbours',
+		filters: [
+			{ column: 'collection', op: 'eq', value: 'Maps' },
+			{ column: 'year', op: 'not_null' },
+		],
 		dataset: 'lake~acme$letters',
 		table: 'pages',
 	};
 	const place = [
 		['dataset', 'lake~acme$letters'],
 		['table', 'pages'],
+		['filter', '{"column":"collection","op":"eq","value":"Maps"}'],
+		['filter', '{"column":"year","op":"not_null"}'],
 	];
 	const ask = [
 		['q', 'harbour master'],
@@ -55,10 +57,6 @@ it('a search with a picture asks all that one without asks, and names its datase
 		['rerank_n', '10'],
 		['weight', '0.4'],
 		['q_vec', 'who keeps the port'],
-		['where', 'year > 1850'],
-		['prefilter', 'false'],
-		['collection', 'Maps'],
-		['topic', 'Harbours'],
 	].sort();
 
 	const written = await askedBy(spec);

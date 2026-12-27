@@ -16,7 +16,7 @@ test.each([
 			].sort() as [number, number][],
 		),
 	);
-	expect(tally(codes, new Set([0, 1, 99]))).toEqual(
+	expect(tally(codes, Uint8Array.of(1, 1, 0, 0, 0, 0))).toEqual(
 		new Map([
 			[far, 1],
 			[-1, 1],
@@ -30,7 +30,7 @@ test.each([
 			[far, 2],
 		]),
 	);
-	expect(tally(codes, new Set([0, 1]), loaded)).toEqual(new Map([[far, 1]]));
+	expect(tally(codes, Uint8Array.of(1, 1, 0, 0, 0, 0), loaded)).toEqual(new Map([[far, 1]]));
 	expect([...paint(codes, (code) => code + 1)]).toEqual([far + 1, 0, 1, far + 1, 1, far + 1]);
 	expect(tallyPairs(codes, [1, 1, 0, 1, 0, 0], 2)).toEqual(
 		new Map([

@@ -69,6 +69,8 @@ async function viewsOver(storage: Storage, dataset = D, door: SharedViewsDoor | 
 			thumbs: live.thumbs,
 			placement: live.placement,
 			labels: live.labels,
+			only: false,
+			asked: null,
 		}),
 	};
 	const views = new DockViews(
@@ -147,7 +149,7 @@ describe('the named views', () => {
 			view: { setups: { atlas: ATLAS }, thumbs: true, placement: 'points', labels: [LABELS] },
 		});
 		expect(reopened.select(plainId ?? '')).toMatchObject({
-			view: { thumbs: false, placement: 'grid', labels: [] },
+			view: { thumbs: false, placement: 'grid', labels: [], only: false, asked: null },
 		});
 		expect([reopened.defaultId, other.views]).toEqual([plainId, []]);
 

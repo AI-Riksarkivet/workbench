@@ -121,7 +121,7 @@ and when its caller leaves, which is what Cancel does; it answers at most 10,000
 rows refuses the page (409); it takes a derived build slot; every refusal names its rule or bound (`reason`) and the place in the text where it is known; media columns are read by none; and the audit trail holds the statement's digest, never its text, and no log what a person typed or a cell holds. The nodes an answer in Cypher names are drawn (`POST .../query/graph`, `viewer.services.drawn_answer`): at most 500, found by their keys in the graph the pod keeps, with the relationships the answer names between them, each the way its row has it, or every one there where it names none. A dataset with none (or an invalid one) is shown from its
 schema as a plain table (`viewer.services.plain_rows`, the dock's Rows and Row panels, `#lib/plain`): paging, sorting where
 Lance orders a column, narrowing by typed filters (a column, an operator its type offers and a value, never SQL:
-`viewer.services.row_filters`, each column's `operators` in the answer; the chips and form of `#lib/plain/filters.ts`,
+`workbench.lancekit.row_filters`, each column's `operators` in the answer; the chips and form of `#lib/explore/filters`,
 `where=<column>.<operator>.<value>` in the address and in a saved view), text search only where a full-text index is (of texts or lists of them; a phrase only where it keeps positions), similar rows only where a vector index is, neither in a table with its own column under the name Lance gives what it ranks by (`_score`, `_distance`), a blob
 cell's image or audio previewed through a signed media URL, every read bounded (a page's depth; a sort's keys, judged
 before it runs, a column past 1 GiB on disk (the table's own statistics) or a page whose kept rows, estimated from a
@@ -632,7 +632,7 @@ Two language-pure planes, as in Sjöbod; never blur them.
     of the line whenever what it holds changes and watches its width, `FitItem.svelte` is an item declaring its steps
     and their order): an item gives up what it must, in the order declared, and takes it back when there is room, each
     step one of a word dropped to its icon (the word then its name and its design-system tooltip, on hover and focus,
-    `FitTip.svelte`), shorter words, a move into More (a search's chips into the Filters button's count, listed and
+    `FitTip.svelte`), shorter words, a move into More (chips into the Filters button's count, listed and
     removable in its popover), a cut to a floor (or its own width where that is less) with its whole text as its
     tooltip, or hiding; no item's width depends on the panel's (one the panel's width decides on, the Atlas's Legend,
     is drawn or not), and an item holding the focus or an open popup is never moved into More until it lets go. In the toolbar the view
@@ -732,15 +732,15 @@ Two language-pure planes, as in Sjöbod; never blur them.
     A person states the graph in the description editor's own part
     (`#lib/describe/GraphEditor.svelte`, `graph-form.ts`), the tables' suggestion filled in where one is, and the Graph
     panel's words, its colours and the questions the Query panel offers in Cypher come from it (`#lib/graph/graph-declared.ts`, `#lib/query/cypher-text.ts`). The panels share one selection (`explore`, the atlas's `crossFilter`, `#lib/graph/graph-explorer.svelte.ts`):
-    a topic chosen in the tree is the search's `topic=`, an entity picked in the graph, or several (a path's, an expansion's), lists the
+    a topic chosen in the tree is a filter like any other, an entity picked in the graph, or several (a path's, an expansion's), lists the
     rows of the passages the graph says mention it (`POST /api/graph/rows`, never a search for its name; a link naming an entity
-    and no search lists them too), and the Atlas lights up the results. With "Show pictures" on (`thumbs=1` in the address and in a saved view), the atlas
+    and no search lists them too), and the Atlas lights up every match. **A dataset has one set of filters** (ADR 0053; `#lib/explore/filters`: `Filters.svelte` is the button, its form and the chips of every panel that has them, `ItemFilters.svelte` a described dataset's, on Results and the Atlas, `explore.filters`; `#lib/plain/TableFilters.svelte` a plain table's, on its Rows and its set-up Atlas, `plain.rows.filters`): typed (a column the viewer offers within its bounds, `GET /api/columns`, an operator its type offers, a value, picked from the column's few with their counts, or a range of a number or a date), never SQL, which is the Query panel's; they list rows with no search too (`GET /api/rows?filter=`). What the map lights is `#lib/atlas/lit.svelte.ts`: every row the words and the filters find, asked of the viewer as a set of row ids (`GET /api/atlas/matches`, `viewer.services.matches`, `docs/design/data-path.md` §6.2) that each point is judged by, so a sampled map and points still arriving are right, the footer counting them ("20,412 of 145,175 match"); a search that ranks by closeness (by meaning, or a picture) has no every match, so its results are lit and the footer says that. "Only the matches" hides the rest in place of dimming them, the camera kept (`only=1` in the address and in a saved view), and "Use as filter" makes a filter of the legend's group selected. An answer of the Query panel that holds every column of the items' key offers "Show on map" (`#lib/query/on-map.ts`, `POST .../query/items`): its items are the panels' one selection, in a chip that names the query and removes them, kept by a saved view as the query and in no address. With "Show pictures" on (`thumbs=1` in the address and in a saved view), the atlas
     draws a point as its own item's picture once the camera is close enough: a chunk's own frame (its thumbnail) where the dataset
     declares frames, a document's thumbnail where a point is a document (`frontend/packages/atlas/src/atlas-thumbs.ts`), one picture per
     screen cell with the count of points it stands for, read through signed media links in bounded batches that a pan
     abandons (`atlas-thumb-loader.ts`), from one capped texture array drawn by a second TypeGPU pipeline
-    (`atlas-thumb-layer.ts`); a dataset that offers neither shows the switch disabled with that reason. The address is the view (`#lib/dock/link.ts`): the search, the topic, the row opened,
-    the graph's entity, a plain table's set-ups, its rows' filters and the node they are filtered to (validated, bounded, and left out
+    (`atlas-thumb-layer.ts`); a dataset that offers neither shows the switch disabled with that reason. The address is the view (`#lib/dock/link.ts`): the search, the filters (`where=<column>.<operator>.<value>`, each once), the row opened,
+    the graph's entity, a plain table's set-ups and the node its rows list (validated, bounded, and left out
     with a notice when they are not readable, `#lib/plain/setup.ts`), the publishes whose labels are shown (`labels=<publish id>`,
     once each, which says nothing of whose they are), the panels shown and the one maximized are written
     into it and restored from it. The Player's Labels control (`#lib/explore/components/LabelsMenu.svelte`, `labels.svelte.ts`)

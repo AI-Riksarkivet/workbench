@@ -63,7 +63,7 @@
 		total: number;
 		from: SendSource;
 		/** Which surface the selection is from, said in the title. */
-		origin: 'search' | 'atlas' | 'graph' | 'rows' | 'neighbours';
+		origin: 'search' | 'atlas' | 'graph' | 'query' | 'rows' | 'neighbours';
 		/** The organisations the reader belongs to: whose projects are offered, and where a new one is made. */
 		orgs: string[];
 		/** The project the page works in (`?project=`), offered first. */
@@ -287,6 +287,7 @@
 	const FROM = {
 		atlas: 'the atlas selection',
 		graph: 'the graph selection',
+		query: 'the items of the query’s answer',
 		rows: 'the rows listed',
 		neighbours: 'the similar items listed',
 		search: 'the search results',

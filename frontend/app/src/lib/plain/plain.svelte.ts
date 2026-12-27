@@ -10,6 +10,7 @@
  * the node's own door by the node's key and the set-up it was drawn from (`#lib/api/derived.api.ts`'s
  * `nodeRows`), never a name search, so the rows listed are the rows the node's count counted.
  */
+import { AtlasState } from '@workbench/atlas';
 import type { DatasetFacts, RowsQuery, TableInfo } from '#lib/api/datasets.api.ts';
 import type { NodePick } from '#lib/api/derived.api.ts';
 import type { LinkedNode } from '#lib/dock/link.ts';
@@ -17,7 +18,7 @@ import { isRemade } from '#lib/dock/status.ts';
 import type { AtlasSetup, GraphSetup, TreeSetup } from '#lib/api/setups.ts';
 import type { SetupPanel, Setups } from './setup.ts';
 import type { TableAt } from '#lib/api/reading.ts';
-import type { RowFilter } from '#lib/api/row-filters.ts';
+import type { RowFilter } from '@workbench/explorer-api/row-filters';
 
 const PAGE_ROWS = 50;
 /** The most nodes one listing of rows names, as the viewer bounds it. */
@@ -59,6 +60,9 @@ function keyName(of: 'graph' | 'tree', key: string): string {
 const CLOSED: Record<SetupPanel, boolean> = { atlas: false, graph: false, tree: false };
 
 class PlainTable {
+	/** What the reader did to the map set up: kept across the dock remounting its panel, and started afresh by the map
+	 *  itself for another set-up, whose points have another name. */
+	readonly map = new AtlasState();
 	facts = $state.raw<DatasetFacts | null>(null);
 	table = $state<string | null>(null);
 	rows = $state<RowsQuery>({ ...FIRST_PAGE });

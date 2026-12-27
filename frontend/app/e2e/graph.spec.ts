@@ -825,7 +825,7 @@ test('the rows of what an entity relates to are listed from its detail, lit in t
 	await toolbar(page, 'Atlas').getByRole('button', { name: 'Legend' }).click();
 	// The legend's counts are the points lit, as the footer says.
 	const legend = page.getByRole('region', { name: 'Legend' });
-	await expect(shown(page, 'Atlas')).toHaveText('60 points · 4 results lit');
+	await expect(shown(page, 'Atlas')).toHaveText('4 of 60 points lit');
 	await expect.poll(() => summed(legend)).toBe(4);
 	// Its entity is let go of too: its detail, its mark and its place in the address.
 	await expect(page).toHaveURL(/entity=/);
@@ -1116,7 +1116,7 @@ test('a graph of tables called anything draws its own node types, and a node’s
 	await expect(page).toHaveURL(/entity=Place%3A1&/);
 	await expect(shown(page, 'Results')).toHaveText('1 row of the graph selection');
 	await page.getByRole('tab', { name: /^Atlas/ }).click();
-	await expect(shown(page, 'Atlas')).toHaveText('24 points · 1 result lit');
+	await expect(shown(page, 'Atlas')).toHaveText('1 of 24 points lit');
 });
 
 test('a link naming no node of the graph draws its overview, and says why', async ({

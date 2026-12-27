@@ -1,11 +1,3 @@
-<script module lang="ts">
-	import { AtlasState } from '@workbench/atlas';
-
-	/** What the reader did to the map: kept across the dock remounting the panel, and started afresh by the map itself for
-	 *  another set-up, whose points have another name. */
-	const atlas = new AtlasState();
-</script>
-
 <script lang="ts">
 	/**
 	 * The Atlas of a table nobody stamped, from the columns a person picked (`#lib/plain/setup.ts`): each row
@@ -13,12 +5,16 @@
 	 * and labelled by the columns chosen. Until it is set up, the panel is its set-up form
 	 * (`#lib/plain/SetupForm.svelte`), filled in where the schema suggests exactly one answer.
 	 *
+	 * The table's filters are the Rows panel's (`#lib/plain/TableFilters.svelte`), and every row they and the search's
+	 * words find is lit on the map, the rest dimmed or not drawn.
+	 *
 	 * It is drawn by the same map as the stamped atlas (`@workbench/atlas`), over points it holds in memory:
 	 * lasso and pan, a legend whose category selects its points, a hovered point's label, and a clicked
 	 * point opened in full in the Row panel. A table past the viewer's cap is drawn from an evenly spaced
 	 * sample, and the panel's footer says so. A set-up naming a column the table no longer holds is reported, with
 	 * the way to set it up again, and nothing is read for it.
 	 */
+	import { untrack } from 'svelte';
 	import { Hand, Lasso, List as ListIcon, Settings2 } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { Spinner } from '@ui-kit/core/spinner';
@@ -26,6 +22,13 @@
 	import type { AtlasTool, MapFacts, PointSource } from '@workbench/atlas';
 	import { derivedPoints, tableProfile } from '#lib/api/derived.api.ts';
 	import { outsideNote } from '#lib/atlas/atlas-tools.ts';
+	import { tableColumns } from '#lib/api/datasets.api.ts';
+	import { tableMatches } from '#lib/api/matches.api.ts';
+	import MapNote from '#lib/atlas/MapNote.svelte';
+	import OnlyMatches from '#lib/atlas/OnlyMatches.svelte';
+	import type { OtherChip } from '#lib/explore/filters/Filters.svelte';
+	import { goneFilters } from '#lib/explore/filters/filters.ts';
+	import TableFilters from '#lib/plain/TableFilters.svelte';
 	import MapPanes from '#lib/atlas/MapPanes.svelte';
 	import OpenSelection from '#lib/atlas/OpenSelection.svelte';
 	import SelectionSwitch from '#lib/atlas/SelectionSwitch.svelte';
@@ -43,6 +46,7 @@
 		bothCuts,
 		counted,
 		extentCut,
+		matching,
 		notesCut,
 		type FooterFields,
 	} from '#lib/dock/panel-footer.ts';
@@ -58,6 +62,7 @@
 	import RowPanel from './RowPanel.svelte';
 	import { writtenVersion } from '#lib/api/reading.ts';
 
+	const atlas = plain.map;
 	const facts = $derived(plain.facts);
 	const table = $derived(plain.table);
 	const info = $derived(facts && table ? (facts.tables[table] ?? null) : null);
@@ -86,6 +91,48 @@
 			: null,
 	);
 	const pts = $derived(read?.current ?? null);
+
+	const columns = $derived(args && !editing ? tableColumns(args) : null);
+	/** What the rows are narrowed by, on columns the table has. */
+	const filters = $derived(
+		info
+			? plain.rows.filters.filter(
+					(f) =>
+						goneFilters(
+							[f],
+							info.columns.map((c) => c.name),
+						).length === 0,
+				)
+			: [],
+	);
+	/** Every row the filters and the words searched for find. The nearest rows are the best of all, and no match. */
+	const matches = $derived(
+		args && pts && (filters.length > 0 || plain.rows.q)
+			? tableMatches({ ...args, q: plain.rows.q, filters: $state.snapshot(filters) })
+			: null,
+	);
+	const found = $derived(matches && !matches.error ? (matches.current ?? null) : null);
+	const finding = $derived(matches !== null && !matches.error && found === null);
+	$effect(() => {
+		// What was lit stays while another match of the same table is found.
+		if (finding) return;
+		const has = found?.tester();
+		untrack(() => (has ? atlas.setFilterRows(has) : atlas.clearFilter()));
+	});
+	/** The words searched for, which Rows lists by, as one more chip. */
+	const searched = $derived<OtherChip[]>(
+		plain.rows.q
+			? [
+					{
+						id: 'search',
+						label: `“${plain.rows.q}”`,
+						title: 'What Rows searches for',
+						clear: 'Clear the search',
+						onclear: () => plain.search(''),
+					},
+				]
+			: [],
+	);
 	const key = $derived(
 		args && setup ? `${args.dataset}\u0000${args.table}\u0000${JSON.stringify(setup)}` : '',
 	);
@@ -173,8 +220,10 @@
 	/** What the map places; what its read left out; and how it placed the rows, a note, not something left out. */
 	const footer = $derived.by((): FooterFields | undefined => {
 		if (!pts) return undefined;
+		const rows = `${n(pts.count)} of ${counted(pts.extent.total, 'row')}`;
 		return {
-			shown: `${n(pts.count)} of ${counted(pts.extent.total, 'row')}`,
+			shown: finding ? `${rows} · finding what matches…` : found ? matching(found) : rows,
+			settling: finding,
 			cut: bothCuts(
 				pts.dropped > 0
 					? notesCut([`${counted(pts.dropped, 'row')} left out: no finite position`])
@@ -187,7 +236,7 @@
 					: []),
 				...outsideNote(drawn),
 			],
-			ms: read?.ms ?? null,
+			ms: Math.max(read?.ms ?? 0, matches?.ms ?? 0),
 		};
 	});
 
@@ -237,6 +286,9 @@
 			)}
 		</div>
 	</FitItem>
+	{#if drawn && drawn.lit !== null}
+		<FitItem id="plain-atlas-only" steps="icon:1"><OnlyMatches map={atlas} /></FitItem>
+	{/if}
 	{#if pts?.color && drawn}
 		{@const shown = drawn.legendShown}
 		<FitItem id="plain-atlas-legend" steps="icon:1">
@@ -264,7 +316,19 @@
 	<PanelHelp title="How to use the map" items={GESTURES} />
 {/snippet}
 
-{#snippet filters()}
+{#snippet narrowing()}
+	<TableFilters
+		id="plain-atlas"
+		columns={columns?.current?.columns ?? null}
+		others={searched}
+		failed={columns?.error && !columns.current
+			? { error: columns.error, again: () => void columns.refresh() }
+			: null}
+	/>
+	{#if selected.size > 0}{@render selecting()}{/if}
+{/snippet}
+
+{#snippet selecting()}
 	<FitItem id="plain-atlas-selection" steps="truncate:6:76">
 		<FilterChip
 			label="{n(selected.size)} selected"
@@ -305,6 +369,19 @@
 					</p>
 				</PointerCard>
 			{/if}
+		{/snippet}
+		{#snippet over()}
+			<MapNote
+				failure={matches?.error
+					? {
+							what: 'What matches could not be found.',
+							error: matches.error,
+							again: () => void matches.refresh(),
+						}
+					: null}
+				blank={atlas.only && !finding && drawn?.lit === 0}
+				legend={drawn?.legendShown ?? false}
+			/>
 		{/snippet}
 	</AtlasMap>
 {/snippet}
@@ -355,7 +432,7 @@
 
 <PanelFrame
 	name="Atlas"
-	filters={pts && !editing && selected.size > 0 ? filters : undefined}
+	filters={pts && !editing ? narrowing : undefined}
 	modes={pts && !editing ? modes : undefined}
 	more={pts && !editing ? more : undefined}
 	{footer}

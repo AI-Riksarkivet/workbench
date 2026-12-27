@@ -140,7 +140,8 @@
 	const title = $derived.by((): string => {
 		if (clusters) return `${heading} · ${clusterStats.total.toLocaleString()}`;
 		const total = categoryTotal.toLocaleString();
-		return `${heading} · ${legendFiltered ? `${categoryRows.length} of ${total}` : total}`;
+		const named = categoryRows.filter((row) => !row.empty).length;
+		return `${heading} · ${legendFiltered ? `${named} of ${total}` : total}`;
 	});
 
 	/** What a row's tooltip says: its whole name, and where a press shows a hidden one again, that it does. */

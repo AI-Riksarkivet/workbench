@@ -132,6 +132,36 @@ it('hides the same category and selects the same rows in two assemblies whose ch
 	expect([...state.selectedIds].map((i) => second.points.rowid![i]).sort()).toEqual([1, 5]);
 });
 
+it('lights a filter’s matches among the points held as others come and go, and with only them drawn selects no other', () => {
+	const state = new AtlasState();
+	const { assembly, points, keys } = assembled(['a']);
+	const lit = (): number[] =>
+		[...state.points!.rowid!].filter((_, i) => state.matches!.mask[i] === 1).sort();
+	state.setFilterRows((rowid) => [1, 3, 5].includes(rowid));
+	state.points = points;
+	state.resetForSpace(keys, 'acme$letters/umap', assembly);
+	// Row 5 is the sample's, drawn until its own chunk is.
+	expect([lit(), state.matches!.count]).toEqual([[1, 5], 2]);
+
+	const whole = assembled(['a', 'b']);
+	state.points = whole.points;
+	state.resetForSpace(whole.keys, 'acme$letters/umap', whole.assembly);
+	expect([lit(), state.matches!.count]).toEqual([[1, 3, 5], 3]);
+
+	const every = [...whole.points.rowid!.keys()];
+	state.setSelectedIndices(every);
+	expect(state.selectedRowids()!.sort()).toEqual([0, 1, 2, 3, 4, 5]);
+	state.only = true;
+	expect(state.dropHidden()).toBe(true);
+	expect(state.selectedRowids()!.sort()).toEqual([1, 3, 5]);
+	expect(state.picked!.stands).toHaveLength(3);
+	state.setSelectedIndices(every);
+	expect(state.selectedRowids()!.sort()).toEqual([1, 3, 5]);
+
+	state.setFilter(['a|0', 'b|9']);
+	expect([lit(), state.matches!.count]).toEqual([[0], 1]);
+});
+
 it('finds each item’s point by its key where the keys are texts', () => {
 	const { keys } = assembled(['a', 'b'], ['i', 'ii', 'iii']);
 	expect(['a|i', 'a|ii', 'a|iii', 'b|i', 'b|ii', 'b|iii'].map((key) => keys.get(key))).toEqual([

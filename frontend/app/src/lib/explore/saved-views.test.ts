@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SearchSpec } from '@workbench/explorer-api';
 import {
+	readSpec,
 	removeView,
 	stripEphemeral,
 	upsertView,
@@ -12,7 +13,7 @@ describe('stripEphemeral', () => {
 		const spec = {
 			q: 'report',
 			mode: 'hybrid',
-			filters: { speaker: 'A' },
+			filters: [{ column: 'speaker', op: 'eq', value: 'A' }],
 			image: new File([], 'x.png'),
 			qVec: 'quarterly earnings summary', // the hybrid vector-leg TEXT — reproducible
 		} as unknown as SearchSpec;
@@ -20,8 +21,16 @@ describe('stripEphemeral', () => {
 		expect(clean.image).toBeUndefined(); // a File can't serialize
 		expect(clean.qVec).toBe('quarterly earnings summary'); // kept — else hybrid views break
 		expect(clean.q).toBe('report');
-		expect(clean.filters).toEqual({ speaker: 'A' });
+		expect(clean.filters).toEqual([{ column: 'speaker', op: 'eq', value: 'A' }]);
 	});
+});
+
+it('a saved search whose filters were written as SQL or as a topic is read without them, and says so', () => {
+	const filters = [{ column: 'year', op: 'gt', value: '1850' }];
+	const read = (kept: object) => readSpec({ q: 'oak', ...kept } as unknown as SearchSpec);
+	expect(read({ filters })).toEqual({ spec: { q: 'oak', filters }, left: false });
+	for (const old of [{ where: 'year > 1850' }, { topic: 'Letters' }, { filters: { year: '1850' } }])
+		expect(read({ prefilter: true, ...old })).toEqual({ spec: { q: 'oak' }, left: true });
 });
 
 describe('upsert / remove / forDataset', () => {

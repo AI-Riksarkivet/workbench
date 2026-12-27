@@ -393,7 +393,9 @@ may refuse it (Traefik 3.7.8 answers 404, measured 2026-12-23).
 |---|---|
 | `GET` and `POST /api/search` | one stream of hits: the row table's hit projection with its own types (a union of them where fused corpora type a column apart), `_score` or `_distance` as the leg ranked, `_rrf` (`float64`) where hits were fused, `_dataset` and `_table` (dictionary), and `caption` and the document-only titles and details with their tables' types where declared |
 | `POST /api/atlas/chunks` (the lasso), `POST /api/atlas/chunks/by-key` | one stream of the row table's hit projection with its own types and the document-only titles, details and caption as above, without `_dataset`, `_table` or a score: each door reads the one dataset its request names, from its row table, and ranks nothing; the lasso's rows come in the order their ids are asked in, an id asked twice once, at its first place, by-key's in no order; with `alignments` (the alignments column, its own type) where the dataset declares one on the row table; by-key adds `key_fields` (JSON) to the metadata, the columns an item is named by in the order a key gives its values, and leaves out a key no row can have |
-| `GET /api/rows`, `GET /api/documents`, `GET /api/document?key=…` | one stream of hits or documents; a page carries `page` (JSON: `total`, `page`, `page_size`, `pages`, `has_next`, `has_prev`) and `cut_at` (the characters a text cell is cut to) |
+| `GET /api/rows`, `GET /api/documents`, `GET /api/document?key=…` | one stream of hits or documents, the rows narrowed by `filter` (repeated, §6.2); a page carries `page` (JSON: `total`, `page`, `page_size`, `pages`, `has_next`, `has_prev`, and for rows `counted`, false where `total` says only that more follow) and `cut_at` (the characters a text cell is cut to) |
+| `GET /api/atlas/matches?space=…`, `GET /api/datasets/{id}/tables/{t}/matches` (`q`, `filter`) | every row that matches, as a set of row ids (§6.2): `block` (`int64`) and `rows` (`binary`), one row a block; `matched` and `total` in the metadata |
+| `POST /api/datasets/{id}/query/items` | the items a query's answer names by their whole key: one stream, `rowid` (`uint64`) in the order the answer names them; `named` and `missing`, how many different ones it names and how many of them no row holds |
 | `GET /api/doc-chunks?key=…`, then `GET /api/doc-chunks/{chunk}` | the manifest of the document's rows (§8), then each chunk: the document's rows in it ordered by the declared start, with `alignments`; `doc_id` in the metadata of both |
 | `GET /api/datasets/{id}/tables/{t}/rows` (narrowed by `filter`, repeated: §6.1), `…/rows/{rowid}`, `…/graph/rows`, `…/tree/rows` | one stream: `_rowid`, every column as read (text cut to the page's or the detail's characters plus one, a list to 50 items, a blob as its size), and for a search or a ranking the column `ranked_by` names (`_score`, `_distance`: a table may hold a column of its own under either name, and is then not ranked by it); what an answer does not read is nulls of its own type: a plain binary column, one Lance cannot name (a backtick in it), in a page a vector (its dimension is its column's), and the nested cells past the 16 MiB one answer holds of them (`PAGE_WHOLE_BYTES`); `page` (JSON: `table`, `qualified`, `version`, `columns` (each with the `operators` a filter may ask of it), `total`, `counted` (false where a filter's scan stopped at the page: `total` is then the least there are), `offset`, `limit`, `max_offset`, `unread`, the columns not read, `ranked_by`, and a node's `extent`); a row's detail reads its vectors and adds `media` (JSON: column → media type) |
 | `GET /api/row?key=…` | a described dataset's one row by its key (repeated: its document's key, then a value for each other field of the item's, which is how every door, link and task names an item, whatever the declared key's order: `Identity.item_fields`): the row's detail as above, from the declared search's row table, or the document's row where that holds none by the key; `page.table` names which |
@@ -926,7 +928,7 @@ a search over a table not found, or with a filter of the moment, is not kept).
 
 ### 6.1 A plain table's rows narrowed by a column (WB-224)
 
-A filter is a column, an operator and a value as text (`viewer.services.row_filters.RowFilter`, JSON in the rows door's
+A filter is a column, an operator and a value as text (`workbench.lancekit.row_filters.RowFilter`, JSON in the rows door's
 repeated `filter`), never SQL: the column is looked up in the schema, the operator is one its Arrow type offers, the value
 is converted by that type, and the predicate is rendered through the one quoting (422 by name for what does not pass).
 Several are met together, and they narrow a sort, a text search and a ranking BEFORE those pick their rows (`prefilter`).
@@ -972,6 +974,40 @@ compares directions (`workbench.lancekit.nearest.compared_by`, the one rule of s
 grid's find-similar). And Lance names its score `_score` and its distance `_distance`: it cannot rank a table by words
 that holds a `_score` of its own of another type, and answers its own number in place of one of the same (measured
 2026-12-23 on pylance 15.0.0), so neither is offered there.
+
+### 6.2 Every match, for the map (ADR 0053)
+
+The Atlas lights every row that a search's words and the dataset's filters find, whatever Results has listed. The viewer
+answers them as a set of row ids (`viewer.services.matches`), and each point asks it about its own: a set over the map's
+own order would be another answer for each way its chunks arrive, and for a sample. The set is a table of blocks of 65,536
+row ids, each its matches as sorted 16-bit numbers while they take under 8,192 bytes, else a bit a row (the array and
+bitmap containers of a Roaring bitmap). A row id may be an address, a fragment and a place in it: a block is then a stretch
+of one fragment.
+
+Judged and bounded as §6.1's filter is, in the same slot and with the same deadline, except that every row is read, so
+nothing stops at a page. It is whole or refused. A full-text search answers the row ids its index finds with the filter
+before it (`prefilter`), whatever number a ranked search would list. A map of another table than the items' is marked by
+the items' key columns, hashed: at most 4,194,304 different ones. The answer is kept in the answer budget by its tables'
+versions. Results' page and the Atlas's match of one filter are two reads of the one slot, so each asks for it again for up
+to 3 s before it is refused (`workbench.build_slots.in_turn`), on the event loop, holding no thread.
+
+Measured 2026-12-27 on pylance 15.0.0 on the local NVMe disk, the first read of a process and the next, milliseconds:
+
+| Match | Rows | First | Next | The answer |
+|---|---|---|---|---|
+| 145,175 rows, a number | 115,742 | 8 | 6 | 24 KiB |
+| 145,175, `contains` | 506 | 52 | 31 | 1 KiB |
+| 145,175, a common word, by its index | 97,117 | 54 | 22 | 24 KiB |
+| 145,175, that word and a number | 83,124 | 38 | 34 | |
+| 1M, one topic of twenty | 50,000 | 23 | 9 | 98 KiB |
+| 1M, a word, by its index | 2,452 | 11 | 1 | |
+| 10M, one topic of twenty | 500,000 | 104 | 116 | 977 KiB |
+| 10M, a number, half of them | 5,197,711 | 1,156 | 534 | 1.2 MiB |
+| 10M, `contains` | 23,653 | 588 | 482 | 47 KiB |
+
+`GET /api/columns` names the columns of the items' table whose filter stays within §6.1's bounds, those the description
+names first, and `GET .../tables/{table}/values` what one holds, by the reader of a selection's numbers (§8.10): its 50 most
+frequent names with their counts, or a number's least and greatest.
 
 ### A few rows' cells, whatever they hold
 

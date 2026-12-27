@@ -1,8 +1,8 @@
 <script lang="ts">
 	/**
 	 * Search and browse one dataset: the search bar (text, semantic, image), its filters and
-	 * saved views, and the results as a list, a grid or a table; before any search, the dataset's
-	 * documents, a page at a time. Picking a result opens it in the inspector.
+	 * saved views, and the results as a list, a grid or a table; with no search, the rows its filters
+	 * find, or with none of those its documents, a page at a time. Picking a result opens it in the inspector.
 	 *
 	 * What must survive a remount lives in `explore` (the dock's first invariant); the table's columns,
 	 * widths and wrap and the grid's column count are the reader's preferences, kept in this browser.
@@ -20,8 +20,14 @@
 	import { nothingListed } from '#lib/explore/pane-capabilities.ts';
 	import { pageActions } from '#lib/shell/page-actions.svelte.ts';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
-	import { counted, range, selectionListed, type FooterFields } from '#lib/dock/panel-footer.ts';
-	import FilterChip from '#lib/dock/FilterChip.svelte';
+	import {
+		counted,
+		range,
+		rangeOfMore,
+		selectionListed,
+		UNCOUNTED,
+		type FooterFields,
+	} from '#lib/dock/panel-footer.ts';
 	import PanelHelp from '#lib/dock/PanelHelp.svelte';
 	import { itemName, itemTitle } from '#lib/item-name.ts';
 	import { namesByKey, selectionKeys, SEND_TASK_CAP } from '#lib/explore/send.ts';
@@ -38,15 +44,14 @@
 		Table as TableIcon,
 	} from '@lucide/svelte';
 	import { untrack } from 'svelte';
+	import { activeTable } from '@workbench/explorer-api/descriptor';
 	import { activeView, type Document, type Hit } from '@workbench/explorer-api';
-	import { Rows } from '@workbench/arrow/rows';
 	import { Button } from '@ui-kit/core';
 	import { Switch } from '@ui-kit/core/switch';
 	import { isPlainClick } from '@ui-kit/core/utils';
 	import FitItem from '#lib/dock/FitItem.svelte';
 	import FitTip from '#lib/dock/FitTip.svelte';
 	import { FitState } from '#lib/dock/fit.svelte.ts';
-	import { filterPills, withoutPills, type ActiveFilter } from '#lib/explore/filter-pills.ts';
 	import DocTile from '#lib/explore/components/doc-tile.svelte';
 	import HitCard from '#lib/explore/components/hit-card.svelte';
 	import HitList from '#lib/explore/components/hit-list.svelte';
@@ -60,7 +65,8 @@
 	} from '#lib/explore/columns.ts';
 	import SavedViews from '#lib/explore/components/saved-views.svelte';
 	import SearchBar from '#lib/explore/components/search-bar.svelte';
-	import FilterPopover from '#lib/explore/components/filter-popover.svelte';
+	import ItemFilters from '#lib/explore/filters/ItemFilters.svelte';
+	import { itemsTable } from '#lib/explore/filters/item-columns.ts';
 	import HelpPopover from '#lib/explore/components/help-popover.svelte';
 	import SearchSettings from '#lib/explore/components/search-settings.svelte';
 	import { EXAMPLES, SearchDials } from '#lib/explore/search-dials.svelte.ts';
@@ -79,17 +85,17 @@
 	/** A dataset that declares no search, or none its tables hold, is browsed only: no search bar is offered for it. */
 	const searchable = ds.searchModes.length > 0;
 	const unsearched = ds.whyWithout('search.fts', 'vectors.');
-	/** A dataset whose items are its rows (a corpus of texts, no document) is browsed by its rows, as hits, a page at a
-	 *  time, and they are sent to a project from there. */
-	const itemsAreRows = ds.itemsAreRows;
+	/** Whether the dataset's items stand in a table, whose columns filter them. */
+	const filterable = itemsTable(ds, activeTable()) !== null;
 
-	// What the results list shows: the search's hits, or while browsing a dataset of rows, a page of its rows.
-	const browseRows = $derived(explore.browsing && itemsAreRows ? explore.rows() : null);
-	const answer = $derived(browseRows ? (browseRows.current?.rows ?? Rows.empty()) : explore.hits);
+	// What the results list shows: the search's hits, or a page of the rows browsed: those of a dataset whose items are
+	// its rows (a corpus of texts, no document), or of any those its filters find.
+	const browseRows = $derived(explore.pagingRows ? explore.rows() : null);
+	const answer = $derived(explore.listed);
 	/** The rows the list, the grid and the table show: every row of the answer, each built once from its columns. */
 	const hits = $derived(answer.objects());
 	/** Browsing documents (a dataset whose items are documents' parts), not rows. */
-	const browsingDocuments = $derived(explore.browsing && !itemsAreRows);
+	const browsingDocuments = $derived(explore.browsing && !explore.pagingRows);
 	const active = $derived(explore.active);
 	const activeKey = $derived(active ? hitKey(active) : null);
 	const gridHighlight = $derived(makeHighlighter(queryTerms(explore.spec.q)));
@@ -103,28 +109,6 @@
 	);
 	/** How far each item of the panel's lines has given way: the More menu draws the stepper it folded. */
 	const fit = new FitState();
-	/** What narrows the list: the search's pills and the atlas selection shown as the results. */
-	const activeFilters = $derived.by<ActiveFilter[]>(() => {
-		const out: ActiveFilter[] = searchable
-			? filterPills(explore.spec, ds).map((pill) => ({
-					id: pill.id,
-					label: `${pill.label}: ${pill.value}`,
-					clear: `Remove ${pill.label} filter`,
-					onclear: () => void explore.runSearch(pill.without(explore.spec)),
-				}))
-			: [];
-		if (explore.mapSelection)
-			out.push({
-				id: 'atlas',
-				label:
-					explore.mapSelection.of === 'graph'
-						? `Graph: ${explore.mapSelection.what}`
-						: `Atlas: ${counted(explore.mapSelection.points, 'point')} selected`,
-				clear: `Clear the ${explore.mapSelection.of} selection`,
-				onclear: () => explore.clearMapSelection(),
-			});
-		return out;
-	});
 	const imageSpace = ds.vectorSpaces.find((s) => s.encoder === 'image')?.key ?? null;
 	let adopted = untrack(() => explore.adopt);
 	$effect(() => {
@@ -152,7 +136,6 @@
 		),
 	);
 	const sendTotal = $derived(explore.mapSelection?.points ?? hits.length);
-	const hasFilters = $derived(searchable || explore.mapSelection !== null);
 	/** The atlas selection's rows are being read, or could not be: what is listed is not the selection yet. */
 	const selectionBusy = $derived(
 		explore.mapSelection === null
@@ -171,7 +154,7 @@
 	const docsTotalPages = $derived(Math.max(1, Math.ceil(docsTotal / PER_PAGE)));
 	const activeDocId = $derived(active ? ds.docId(active) : null);
 	/** What is listed a page at a time: the documents or rows browsed. */
-	const paged = $derived(explore.browsing && (browseRows !== null || documents !== null));
+	const paged = $derived(browseRows !== null || documents !== null);
 	const pageRead = $derived(browseRows ?? documents);
 
 	/** What the footer says of what is listed. */
@@ -188,13 +171,16 @@
 			if (!pageRead?.current) return { shown: null };
 			const first = (explore.docsPage - 1) * PER_PAGE + 1;
 			const listed = browseRows ? hits.length : docs.length;
+			const [from, to] = [listed > 0 ? first : 0, first + listed - 1];
+			const things = !browseRows
+				? 'documents'
+				: explore.filters.length > 0
+					? 'matching rows'
+					: 'rows';
+			const uncounted = browseRows?.current?.counted === false;
 			return {
-				shown: range(
-					listed > 0 ? first : 0,
-					first + listed - 1,
-					docsTotal,
-					browseRows ? 'rows' : 'documents',
-				),
+				shown: uncounted ? rangeOfMore(from, to, things) : range(from, to, docsTotal, things),
+				cut: uncounted ? UNCOUNTED : null,
 				ms: pageRead.ms,
 			};
 		}
@@ -203,7 +189,7 @@
 		if (explore.error && hits.length === 0) return { shown: null };
 		if (explore.mapSelection) {
 			return {
-				shown: `${counted(hits.length, 'row')} of the ${explore.mapSelection.of} selection`,
+				shown: `${counted(hits.length, 'row')} of the ${explore.mapSelection.of === 'query' ? 'query' : `${explore.mapSelection.of} selection`}`,
 				cut: explore.mapSelection.cut
 					? {
 							text: 'Some rows may be missing',
@@ -232,7 +218,7 @@
 			? noRowsOf(explore.mapSelection)
 			: noHitsOf(explore.spec, {
 					meaning: ds.hasMode('semantic') && serviceHealth.canEmbed,
-					narrowed: filterPills(explore.spec, ds).length > 0,
+					narrowed: explore.filters.length > 0,
 					untitled: ds.leavesTitlesOut,
 				}),
 	);
@@ -308,6 +294,7 @@
 					? (ds.descriptor.declared.document?.table ?? 'documents')
 					: (ds.descriptor.declared.search?.row_table ?? 'rows'),
 				...(browsingDocuments || ds.rowTableVersion === null ? [] : [`v${ds.rowTableVersion}`]),
+				...(explore.filters.length > 0 && !browsingDocuments ? ['filtered'] : []),
 				`${browsingDocuments ? 'documents' : 'rows'} ${first}-${first + rows.length - 1}`,
 			),
 			text: listedCsv(rows, kept),
@@ -336,25 +323,7 @@
 {/snippet}
 
 {#snippet filters()}
-	{#if searchable}
-		<FilterPopover
-			bind:spec={explore.spec}
-			onchange={submit}
-			active={activeFilters}
-			onclearall={() => void explore.runSearch(withoutPills(explore.spec))}
-		/>
-	{/if}
-	<!-- Each chip truncates, then folds into the Filters count when the line has no room for it. -->
-	{#each activeFilters as filter (filter.id)}
-		<FitItem id="chip-{filter.id}" steps={searchable ? 'truncate:5:72,more:7' : 'truncate:5:72'}>
-			<FilterChip
-				label={filter.label}
-				title={filter.label}
-				clear={filter.clear}
-				onclear={filter.onclear}
-			/>
-		</FitItem>
-	{/each}
+	<ItemFilters on="results" />
 {/snippet}
 
 {#snippet layoutButton(layout: 'list' | 'grid' | 'table', word: string, title: string)}
@@ -561,7 +530,7 @@
 	scopeLabel={searchable ? 'Search' : 'Scope'}
 	scopeRow={searchable}
 	{scope}
-	filters={hasFilters ? filters : undefined}
+	filters={filterable ? filters : undefined}
 	{modes}
 	{more}
 	footer={footerFields}
@@ -701,7 +670,7 @@
 				pictures={ds.hasPreview}
 				label="Reading the rows…"
 			/>
-		{:else if browseRows && hits.length === 0}
+		{:else if browseRows && hits.length === 0 && explore.filters.length === 0}
 			<p class="text-muted-foreground px-6 py-8 text-center text-sm">
 				This dataset has no rows to browse.
 			</p>

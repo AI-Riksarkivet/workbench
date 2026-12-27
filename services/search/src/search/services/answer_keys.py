@@ -12,15 +12,16 @@ from typing import TYPE_CHECKING
 from search.services.encoders.embedding import EMBED_MODEL
 from search.services.encoders.reranker import RERANK_MODEL
 from workbench.exceptions import ServiceUnavailableError
-from workbench.lancekit.answers import AnswerKey, keyed_reads, moment_free
+from workbench.lancekit.answers import AnswerKey, keyed_reads
 from workbench.lancekit.document_fields import document_only_fields
 
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Sequence
 
     from search.services.spec import SearchSpec
     from workbench.lancekit.registry import DatasetHandle
+    from workbench.lancekit.row_filters import RowFilter
     from workbench.media.config import MediaSettings
 
 
@@ -52,7 +53,7 @@ def normalized_query(text: str) -> str:
 
 
 def search_request(
-    settings: MediaSettings, handle: DatasetHandle, spec: SearchSpec, filters: Mapping[str, str] | None, image_bytes: bytes | None
+    settings: MediaSettings, handle: DatasetHandle, spec: SearchSpec, filters: Sequence[RowFilter], image_bytes: bytes | None
 ) -> dict[str, object]:
     """Every part of the question the hits depend on."""
     search = handle.declared.search_named(spec.table)
@@ -62,27 +63,23 @@ def search_request(
         "q": normalized_query(spec.q),
         "q_vec": normalized_query(spec.q_vec),
         "n": spec.n,
-        "where": spec.where,
         "rerank": spec.rerank,
         "rerank_n": spec.rerank_n,
         "weight": spec.weight,
         "fuzziness": spec.fuzziness,
         "phrase": spec.phrase,
-        "prefilter": spec.prefilter,
-        "filters": dict(sorted((filters or {}).items())),
+        "filters": sorted(one.model_dump_json() for one in filters),
         "image": hashlib.sha256(image_bytes).hexdigest() if image_bytes else None,
         # A model replaced behind the same endpoint under the same name gives the same key, so older answers are still served.
         "models": [settings.embed_url, EMBED_MODEL, settings.rerank_url, RERANK_MODEL],
     }
 
 
-def search_key(
-    settings: MediaSettings, handle: DatasetHandle, spec: SearchSpec, filters: Mapping[str, str] | None, image_bytes: bytes | None
-) -> AnswerKey | None:
+def search_key(settings: MediaSettings, handle: DatasetHandle, spec: SearchSpec, filters: Sequence[RowFilter], image_bytes: bytes | None) -> AnswerKey | None:
     """The key of this search's hits, read as the caller, or ``None`` where they must not be kept.
 
-    They are not kept where a filter depends on the moment it runs, where a table cannot be named
-    (:func:`searched_tables`), and where the catalog could not be asked about one.
+    They are not kept where a table cannot be named (:func:`searched_tables`), and where the catalog could not be asked
+    about one.
 
     Raises:
         DomainError: The catalog or the source refuses the caller a table the search reads.
@@ -94,4 +91,4 @@ def search_key(
         _, key = keyed_reads(handle, tables, "search", search_request(settings, handle, spec, filters, image_bytes))
     except ServiceUnavailableError:
         return None
-    return moment_free(key, spec.where, *(filters or {}).values())
+    return key

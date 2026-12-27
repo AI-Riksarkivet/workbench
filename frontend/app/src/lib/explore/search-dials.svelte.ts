@@ -139,12 +139,9 @@ export class SearchDials {
 			weight: this.kind === 'both' && this.weightPct !== null ? this.weightPct / 100 : undefined,
 			n: Number(this.resultN) || 30,
 			image: this.imageFile,
-			// The filters are the Filters popover's, on `spec`, the topic chosen in the tree among them: a new search
-			// keeps them, and each leaves by its own remove, Clear all, or (the topic) the tree.
+			// The filters are the panels' (`#lib/explore/filters`), the topic chosen in the tree among them: a new search
+			// keeps them, and each leaves by its own remove.
 			filters: spec.filters,
-			where: spec.where,
-			prefilter: spec.prefilter,
-			topic: spec.topic,
 		};
 	}
 

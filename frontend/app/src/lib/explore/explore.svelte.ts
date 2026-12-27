@@ -1,7 +1,7 @@
 /**
- * Exploring one dataset: the search the reader ran (text, image or topic), its hits and their
- * paging, the documents browsed before any search, the item open in the player, and how the results
- * are laid out.
+ * Exploring one dataset: the search the reader ran (words or a picture, or none) and its filters, its hits and their
+ * paging, the documents browsed before any search, or the rows the filters alone find, the item open in the player, and
+ * how the results are laid out.
  *
  * A module and not a panel's state, because the dock renders only a group's active tab and remounts a
  * panel when it is moved, maximized or popped out (a popped-out panel lives in another window): what a
@@ -30,6 +30,8 @@ import { failureText } from '#lib/failure.ts';
 import { WHOLE_DOCUMENT } from '#lib/item-name.ts';
 import { timed, timedRead } from '#lib/reads.svelte.ts';
 import { documentsPage, rowsPage, searchHits } from '#lib/api/explore.api.ts';
+import type { Asked } from '#lib/api/query.api.ts';
+import type { RowFilter } from '@workbench/explorer-api/row-filters';
 import { rowKeysOf } from './utils.ts';
 
 /** How many more hits one "show more" asks for. */
@@ -42,13 +44,23 @@ export const MAP_ROWS_MAX = 1000;
 export type ResultsLayout = 'list' | 'grid' | 'table';
 
 /** What the results list in place of a search ({@link Explore.mapSelection}). */
-interface Selection {
-	of: 'atlas' | 'graph';
+export interface Selection {
+	of: 'atlas' | 'graph' | 'query';
 	points: number;
 	what: string;
 	/** Why not every row of it was looked for, where that is so. */
 	cut: string | null;
+	/** Every row of it, listed or not. */
+	rowids: readonly number[];
+	/** The query whose answer it is, which a saved view keeps. */
+	asked: Asked | null;
 }
+
+/** A selection as whatever makes it names it, before its rows are known. */
+type Selecting =
+	| { of: 'atlas'; points: number }
+	| { of: 'graph'; what: string }
+	| { of: 'query'; what: string; asked: Asked };
 
 /** A selection's rows by their row ids, why some may be missing, and what it is called where only the read tells. */
 interface Selected {
@@ -56,6 +68,9 @@ interface Selected {
 	cut: string | null;
 	what?: string;
 }
+
+const NO_ROWS = Rows.empty();
+const NO_FILTERS: readonly RowFilter[] = [];
 
 class Explore {
 	/** The dataset being explored. */
@@ -65,8 +80,8 @@ class Explore {
 	/** The search's hits (or the atlas selection's rows) as the answer's columns; a list builds the rows it shows. */
 	hits = $state.raw<Rows>(Rows.empty());
 	#active = $state.raw<Hit | null>(null);
-	/** What was listed when it was opened. */
-	#openedFrom = $state.raw<Rows | null>(null);
+	/** What was listed when it was opened ({@link Explore.#listing}). */
+	#openedFrom = $state.raw<Rows | string | null>(null);
 	/** The item open in the player. It stays open whatever is listed next (a newer search, a selection of the graph's), a
 	 *  recording playing on, until another is opened or the reader closes it. Another row opened lets go of the atlas's
 	 *  request to centre on the one a link opened (`centreOn`): the camera then stays where the person is working. */
@@ -76,11 +91,11 @@ class Explore {
 	/** The item open, while the rows it was opened from are the ones listed: where it stands in the list's own place (a
 	 *  maximized view's rows), it gives way to what is listed next. */
 	get openHere(): Hit | null {
-		return this.#openedFrom === this.hits ? this.#active : null;
+		return this.#openedFrom === this.#listing ? this.#active : null;
 	}
 	set active(hit: Hit | null) {
 		this.#active = hit;
-		this.#openedFrom = this.hits;
+		this.#openedFrom = this.#listing;
 		const centring = this.centreOn;
 		if (hit !== null && centring !== null && activeView().rowKey(hit) !== centring.key)
 			this.centreOn = null;
@@ -103,10 +118,12 @@ class Explore {
 
 	layout = $state<ResultsLayout>('list');
 	docsPage = $state(1);
-	/** A selection shown as the results instead of a search: the atlas's, by how many points it holds, or the graph's
-	 *  (`what` names it: an entity, a path's two ends, an expansion's), by how many rows its entities are mentioned in. The rows
-	 *  listed are its first {@link MAP_ROWS_MAX}, the most the viewer answers for one selection. */
-	mapSelection = $state<Selection | null>(null);
+	/** A selection shown as the results instead of a search: the atlas's, by how many points it holds, the graph's
+	 *  (`what` names it: an entity, a path's two ends, an expansion's), by how many rows its entities are mentioned in, or
+	 *  the items a query's answer names. The rows listed are its first {@link MAP_ROWS_MAX}, the most the viewer answers for
+	 *  one selection. */
+	mapSelection = $state.raw<Selection | null>(null);
+	#selecting: Selecting = { of: 'atlas', points: 0 };
 	#select: () => Promise<Selected | null> = async () => ({ rowids: [], cut: null });
 	#letGo: () => void = () => {};
 	/** The row a link opened, opened again once the search the link names has answered (`seq`, the search
@@ -146,9 +163,36 @@ class Explore {
 		return seq;
 	}
 
-	/** Browsing documents: nothing is searched. */
+	/** Nothing is searched by words or a picture, and no selection is listed: the dataset's documents or rows are browsed,
+	 *  or the rows its filters find. */
 	get browsing(): boolean {
-		return !this.spec.q && !this.spec.image && !this.spec.topic && this.mapSelection === null;
+		return !this.spec.q && !this.spec.image && this.mapSelection === null;
+	}
+
+	/** What every row listed meets. */
+	get filters(): readonly RowFilter[] {
+		return this.spec.filters ?? NO_FILTERS;
+	}
+
+	/** Browsing rows a page at a time, and not documents: every row of a dataset whose items are its rows, or of any the
+	 *  rows its filters find. */
+	get pagingRows(): boolean {
+		return this.browsing && (this.filters.length > 0 || activeView().itemsAreRows);
+	}
+
+	/** The rows listed: a page of those browsed, else the search's hits or the selection's rows. */
+	get listed(): Rows {
+		return this.pagingRows ? (this.rows()?.current?.rows ?? NO_ROWS) : this.hits;
+	}
+
+	/** What is listed, told from what is listed next: a page browsed by what it is a page of, anything else by its rows. */
+	get #listing(): Rows | string {
+		return this.browsing ? JSON.stringify([this.docsPage, this.filters]) : this.hits;
+	}
+
+	/** List what meets `filters` in place of those in force, with the search as it is. */
+	filterBy(filters: readonly RowFilter[]): Promise<void> {
+		return this.runSearch({ ...this.spec, filters: filters.length > 0 ? filters : undefined });
 	}
 
 	/** Another dataset starts with nothing searched, nothing open and the first browse page. */
@@ -206,12 +250,12 @@ class Explore {
 			: documentsPage({ dataset: this.dataset, page: this.docsPage, perPage: PER_PAGE });
 	}
 
-	/** The browse page's rows, read for the current dataset: what a dataset whose items are its rows (it declares no
-	 *  document, a corpus of texts) is browsed by, in place of its documents. */
+	/** The browse page's rows that meet the filters, read for the current dataset: what a dataset whose items are its rows
+	 *  (it declares no document, a corpus of texts) is browsed by, in place of its documents. */
 	rows() {
-		return this.dataset === null
-			? null
-			: rowsPage({ dataset: this.dataset, page: this.docsPage, perPage: PER_PAGE });
+		if (this.dataset === null) return null;
+		const { dataset, docsPage: page, filters } = this;
+		return rowsPage({ dataset, page, perPage: PER_PAGE, filters: $state.snapshot(filters) });
 	}
 
 	/** Open `hit`, chosen in whatever lists or draws it: the inspector shows it, opened where it is closed. */
@@ -254,12 +298,15 @@ class Explore {
 	async runSearch(next: SearchSpec): Promise<void> {
 		const seq = this.#next();
 		this.mapSelection = null;
+		if (JSON.stringify(next.filters ?? []) !== JSON.stringify(this.filters)) this.docsPage = 1;
 		this.spec = { ...next, n: next.n ?? PAGE_STEP };
 		this.allLoaded = false;
-		if (!this.spec.q && !this.spec.image && !this.spec.topic) {
+		if (!this.spec.q && !this.spec.image) {
 			this.hits = Rows.empty();
 			this.hitsMs = null;
 			this.loadingHits = false;
+			this.error = null;
+			this.failure = null;
 			return;
 		}
 		this.loadingHits = true;
@@ -319,12 +366,14 @@ class Explore {
 	 *  null where there is no such thing to select, and what was shown before is shown again. `letGo` lets go of what was
 	 *  selected, once the reader clears it. */
 	async showSelection(
-		selection: { of: 'atlas'; points: number } | { of: 'graph'; what: string },
+		selection: Selecting,
 		select: () => Promise<Selected | null>,
 		letGo: () => void = () => {},
 	): Promise<void> {
 		const seq = this.#next();
-		this.mapSelection = { points: 0, what: '', cut: null, ...selection };
+		const named = { points: 0, what: '', cut: null, rowids: [], asked: null, ...selection };
+		this.mapSelection = named;
+		this.#selecting = selection;
 		this.#select = select;
 		this.#letGo = letGo;
 		// The search's hits are not the selection's: nothing is listed, and nothing can be sent, until its rows answer.
@@ -346,13 +395,9 @@ class Explore {
 			});
 			if (seq !== this.#seq) return;
 			if (found === null) return this.dismissMapSelection();
-			if (selection.of === 'graph')
-				this.mapSelection = {
-					points: found.rowids.length,
-					what: found.what ?? selection.what,
-					of: 'graph',
-					cut: found.cut,
-				};
+			const { rowids, cut } = found;
+			const points = named.of === 'atlas' ? named.points : rowids.length;
+			this.mapSelection = { ...named, points, what: found.what ?? named.what, cut, rowids };
 			this.hits = rows;
 			this.hitsMs = ms;
 			this.#openWaiting();
@@ -383,16 +428,11 @@ class Explore {
 	 *  never rejects: a failure is the panel's to say, from the search's `error` or the browse read's own. */
 	async refresh(): Promise<void> {
 		if (this.mapSelection !== null) {
-			const { of, points, what } = this.mapSelection;
-			await this.showSelection(
-				of === 'atlas' ? { of, points } : { of, what },
-				this.#select,
-				this.#letGo,
-			);
+			await this.showSelection(this.#selecting, this.#select, this.#letGo);
 			return;
 		}
 		if (this.browsing) {
-			await (activeView().itemsAreRows ? this.rows() : this.documents())?.refresh().catch(() => {});
+			await (this.pagingRows ? this.rows() : this.documents())?.refresh().catch(() => {});
 			return;
 		}
 		await this.runSearch(this.spec);

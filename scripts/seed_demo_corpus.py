@@ -461,7 +461,7 @@ PAGE_COLUMNS = pa.schema(
         pa.field("atlas_x", pa.float32()),
         pa.field("atlas_y", pa.float32()),
         pa.field("atlas_cluster", pa.int32()),
-        # The topic layers, broadest first: the search's `topic=` filter matches any of them.
+        # The topic layers, broadest first: a filter on `topic` matches any of them.
         pa.field("topic_l0", pa.utf8()),
         pa.field("topic_l1", pa.utf8()),
     ]

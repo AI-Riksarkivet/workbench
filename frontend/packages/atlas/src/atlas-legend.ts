@@ -2,11 +2,12 @@
  * atlas-legend — PURE legend math for AtlasMap (no Svelte, no DOM, no store).
  *
  * The legends summarise WHAT'S IN VIEW: counts + distribution bars are tallied
- * over the `visible` index set (the intersection of the search-filter and the
- * map-selection; null ⇒ nothing active ⇒ every point). Swatch colours read the
+ * over the `visible` points (those both the filter and the selection leave lit;
+ * null ⇒ nothing active ⇒ every point). Swatch colours read the
  * SAME `hueCss` hues the WebGPU scatter uses, so a swatch can never disagree
  * with its points. Every function here is single-responsibility + unit-testable.
  */
+import type { Matches } from './atlas-state.svelte.ts';
 import { tally } from './codes.ts';
 import { ATLAS_PALETTE, hueCss } from './atlas-colors.ts';
 
@@ -68,20 +69,22 @@ function weighed(codes: ArrayLike<number>, stands: Float32Array): Map<number, nu
 	return counts;
 }
 
-/** Intersection of the search-filter set and the map-selection set (null ⇒ all points). */
-export function visibleIds(
-	filteredIds: Set<number> | null,
-	selectedIds: Set<number> | null,
-): Set<number> | null {
-	const f = filteredIds;
-	const s = selectedIds;
-	if (f && s) {
-		const [small, big] = f.size <= s.size ? [f, s] : [s, f];
-		const both = new Set<number>();
-		for (const i of small) if (big.has(i)) both.add(i);
-		return both;
-	}
-	return f ?? s ?? null;
+/** The points a filter and a selection both leave lit, a byte a point, 1 for one that is, and how many they are; null while
+ *  neither is on. */
+export function visibleOf(
+	matches: Matches | null,
+	selected: ReadonlySet<number> | null,
+	count: number,
+): Matches | null {
+	if (selected === null) return matches;
+	const mask = new Uint8Array(count);
+	let lit = 0;
+	for (const i of selected)
+		if (matches === null || matches.mask[i] === 1) {
+			mask[i] = 1;
+			lit += 1;
+		}
+	return { mask, count: lit };
 }
 
 /** Largest value (≥1) — normalises the distribution bars. */
@@ -96,7 +99,7 @@ function maxCount(values: Iterable<number>): number {
 export function buildClusterLegend(
 	cluster: ArrayLike<number>,
 	{ slotOf, hues }: Ranking,
-	visible: Set<number> | null,
+	visible: Uint8Array | null,
 	isDark: boolean,
 	loaded: Uint8Array | null = null,
 ): ClusterLegendRow[] {
@@ -116,7 +119,7 @@ export function buildClusterLegend(
  *  the legend's "showing X of Y" line and the noise summary row. */
 export function clusterStats(
 	cluster: ArrayLike<number> | undefined,
-	visible: Set<number> | null,
+	visible: Uint8Array | null,
 	loaded: Uint8Array | null = null,
 ): { total: number; noise: number } {
 	if (!cluster) return { total: 0, noise: 0 };
@@ -134,7 +137,7 @@ export function clusterStats(
 export function buildCategoryLegend(
 	channel: CategoryChannel | null,
 	{ slotOf, hues }: Ranking,
-	visible: Set<number> | null,
+	visible: Uint8Array | null,
 	isDark: boolean,
 	loaded: Uint8Array | null = null,
 ): CategoryLegendRow[] {

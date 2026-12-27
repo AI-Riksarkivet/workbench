@@ -6,7 +6,15 @@
 	 * line has no room for them, `FitItem`), and the display settings and Help (More). What a tool
 	 * sets is the panel's, bound here and in the map; what it asks of the map is a call the panel makes on it.
 	 */
-	import { Hand, Images, Lasso, List as ListIcon, ListPlus, Settings2 } from '@lucide/svelte';
+	import {
+		Hand,
+		Images,
+		Lasso,
+		List as ListIcon,
+		ListFilter,
+		ListPlus,
+		Settings2,
+	} from '@lucide/svelte';
 	import { Button, buttonVariants } from '@ui-kit/core/button';
 	import { GatedAction } from '@ui-kit/core/gated-action';
 	import * as Popover from '@ui-kit/core/popover';
@@ -20,8 +28,10 @@
 	import type { FitState } from '#lib/dock/fit.svelte.ts';
 	import PanelHelp from '#lib/dock/PanelHelp.svelte';
 	import { activeView } from '@workbench/explorer-api/descriptor';
+	import type { RowFilter } from '@workbench/explorer-api/row-filters';
 	import type { AtlasTool, ThumbPlacement } from '@workbench/atlas';
 	import type { AtlasMapState } from './atlas-tools.ts';
+	import OnlyMatches from './OnlyMatches.svelte';
 	import { crossFilter } from './cross-filter.svelte.ts';
 
 	let {
@@ -35,6 +45,8 @@
 		onspace,
 		onseed,
 		onclear,
+		group,
+		onfilter,
 	}: {
 		part: 'scope' | 'filters' | 'modes' | 'more';
 		mapState: AtlasMapState;
@@ -47,6 +59,9 @@
 		onspace: (space: AtlasSpace) => void;
 		onseed: () => void;
 		onclear: () => void;
+		/** The filter that asks for the legend's group selected, where one does. */
+		group: RowFilter | null;
+		onfilter: (filter: RowFilter) => void;
 	} = $props();
 
 	const id = $props.id();
@@ -67,6 +82,9 @@
 			'Drag to move the map, and scroll to zoom.',
 			'Hold Shift and drag round some points to select them; with Lasso on, a drag alone does.',
 			colours ? 'Click a name, or its row in the legend, to go to that part of the map.' : null,
+			colours
+				? 'Select a group in the legend and press Use as filter to keep its rows alone.'
+				: null,
 			'Click a point to play it.',
 		].filter((line) => line !== null),
 	);
@@ -146,6 +164,22 @@
 	</FitTip>
 {/snippet}
 
+{#snippet asFilter(filter: RowFilter)}
+	<FitTip tip="Keep only the rows of “{filter.value}”, here and in Results">
+		{#snippet control(props)}
+			<Button
+				{...props}
+				variant="ghost"
+				size="xs"
+				aria-label="Use as filter"
+				onclick={() => onfilter(filter)}
+			>
+				<ListFilter /><span data-fit-word>Use as filter</span>
+			</Button>
+		{/snippet}
+	</FitTip>
+{/snippet}
+
 {#snippet legend()}
 	<FitTip tip="Legend">
 		{#snippet control(props)}
@@ -192,6 +226,8 @@
 	{#if mapState.selectionRows === 'reading'}
 		<Spinner size="sm" label="Reading the points selected" class="shrink-0" />
 	{/if}
+	{#if group}<FitItem id="atlas-group" steps="icon:1,more:6">{@render asFilter(group)}</FitItem
+		>{/if}
 	<FitItem id="atlas-seed" steps="icon:1,more:5">{@render seed()}</FitItem>
 {:else if part === 'modes'}
 	<FitItem id="atlas-tool" steps="icon:1">
@@ -204,6 +240,9 @@
 			)}
 		</div>
 	</FitItem>
+	{#if mapState.lit}
+		<FitItem id="atlas-only" steps="icon:1,more:4"><OnlyMatches map={crossFilter.map} /></FitItem>
+	{/if}
 	<FitItem id="atlas-pictures" steps="icon:1,more:2">{@render pictures()}</FitItem>
 	{#if colours}
 		<FitItem id="atlas-colour" steps="icon:1,more:3">{@render colour()}</FitItem>
@@ -212,6 +251,8 @@
 		<FitItem id="atlas-legend" steps="icon:1,more:4">{@render legend()}</FitItem>
 	{/if}
 {:else}
+	{#if group && fit.stage('atlas-group') >= 2}{@render asFilter(group)}{/if}
+	{#if mapState.lit && fit.stage('atlas-only') >= 2}<OnlyMatches map={crossFilter.map} />{/if}
 	{#if fit.stage('atlas-seed') >= 2}{@render seed()}{/if}
 	{#if colours && fit.stage('atlas-legend') >= 2}{@render legend()}{/if}
 	{#if fit.stage('atlas-pictures') >= 2}{@render pictures()}{/if}
@@ -243,7 +284,7 @@
 				</div>
 				<Slider bind:value={filterAlpha} min={0} max={160} aria-label="Dimmed opacity" />
 				<p class="text-muted-foreground mt-2">
-					How visible the points a search or a selection leaves out are (left: hidden).
+					How visible the points a filter, a search or a selection leaves out are.
 				</p>
 			</div>
 			{#if mapState.picturesOn}

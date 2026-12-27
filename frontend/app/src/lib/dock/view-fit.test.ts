@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LayoutConfig } from '@ui-kit/core/dock';
 import type { ViewSnapshot } from './store.ts';
-import { fitView } from './view-fit.ts';
+import { fitItems, fitView } from './view-fit.ts';
 
 const layout: LayoutConfig = { root: { tabs: ['results'], activeTabIndex: 0 } };
 const view: ViewSnapshot = {
@@ -21,6 +21,8 @@ const view: ViewSnapshot = {
 	thumbs: false,
 	placement: 'grid',
 	labels: [],
+	only: false,
+	asked: null,
 };
 
 describe('a view held against the dataset it opens on', () => {
@@ -61,6 +63,8 @@ describe('a view held against the dataset it opens on', () => {
 			thumbs: false,
 			placement: 'grid',
 			labels: [],
+			only: false,
+			asked: null,
 		});
 		expect(fitted.missing).toEqual([
 			'This view names the table observations, which this dataset no longer holds: its set-ups, search and filters were left out.',
@@ -81,9 +85,20 @@ describe('a view held against the dataset it opens on', () => {
 			thumbs: false,
 			placement: 'grid',
 			labels: [],
+			only: false,
+			asked: null,
 		});
 		expect(fitted.missing).toEqual([
 			`This view names the table observations, which you cannot read here (${refused}): its set-ups, search and filters were left out.`,
+		]);
+	});
+
+	it('leaves out of a described dataset’s view the filters its items have no column for, by name', () => {
+		const items = { ...view, table: null, setups: {}, node: null };
+		const fitted = fitItems(items, 'chunks', () => ['src', 'topic']);
+		expect(fitted.view.filters).toEqual([{ column: 'src', op: 'eq', value: 'Kalmar' }]);
+		expect(fitted.missing).toEqual([
+			'This view’s filters were not all used: the table chunks does not have the column site.',
 		]);
 	});
 

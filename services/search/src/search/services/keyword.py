@@ -22,7 +22,6 @@ def keyword_search(
     payload_columns: Sequence[str],
     n: int,
     where: str | None,
-    prefilter: bool = True,
     with_row_id: bool = False,
 ) -> pa.Table:
     """The ``n`` rows of ``table`` that ``query`` finds, best first, each with ``payload_columns`` and its ``_score``.
@@ -38,6 +37,6 @@ def keyword_search(
         full_text_query=query,
         limit=n,
         filter=where or None,
-        prefilter=prefilter,
+        prefilter=True,
     )
     return rows if with_row_id else rows.drop_columns([ROW_ID])

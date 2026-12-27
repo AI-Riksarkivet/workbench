@@ -17,6 +17,7 @@ import { store, type Entry } from '@workbench/arrow/store';
 import { edgesOf, nodesOf, type GraphPart } from '@workbench/graph/arrow';
 
 import { apiFetch, apiUrl, type Fetcher } from './base';
+import { askFilters, COLUMN_KINDS, FILTER_OPERATORS, type RowFilter } from './row-filters';
 import { activeTable, activeView, type DatasetView, type SearchMode } from './descriptor';
 
 export type { Alignment, SearchMode } from './descriptor';
@@ -45,12 +46,8 @@ export interface SearchSpec {
 	/** Hybrid weight ∈ [0,1]: 0 = pure FTS, 1 = pure vector. Undefined = RRF. */
 	weight?: number | undefined;
 	qVec?: string | undefined;
-	where?: string | undefined;
-	prefilter?: boolean | undefined;
-	/** Structured metadata filters keyed by descriptor filterable field name. */
-	filters?: Record<string, string> | undefined;
-	/** Topic browse token — matches the dataset's topic layers server-side. */
-	topic?: string | undefined;
+	/** What every row found meets. */
+	filters?: readonly RowFilter[] | undefined;
 	/** WHICH of the corpus's declared searchable tables to search; undefined = its default.
 	 *
 	 *  Part of what is being searched, not a filter on it. Without this the picker would relabel and
@@ -158,15 +155,16 @@ function metaOf<T>(rows: Rows, key: string, schema: v.GenericSchema<T>, door: st
 	return parsed.output;
 }
 
-/** Where a search looks: the dataset and its searchable table, the spec's own or else the ones the page has open. Always
- *  the address's, whichever shape carries the rest: the door reads it there, and the app's transport names the versions
- *  the page reads at beside the dataset it finds there, as it does for every read. */
+/** Where a search looks: the dataset, its searchable table, the spec's own or else the ones the page has open, and the
+ *  filters its rows meet. Always the address's, whichever shape carries the rest: the door reads them there, and the app's
+ *  transport names the versions the page reads at beside the dataset it finds there, as it does for every read. */
 function placeOf(spec: SearchSpec): URLSearchParams {
 	const place = new URLSearchParams();
 	const dataset = spec.dataset || activeView().datasetParam();
 	if (dataset) place.append('dataset', dataset);
 	const table = spec.table ?? activeTable();
 	if (table) place.append('table', table);
+	askFilters(place, spec.filters ?? []);
 	return place;
 }
 
@@ -183,13 +181,6 @@ function askOf(spec: SearchSpec): [name: string, value: string][] {
 	if (spec.rerank && spec.rerankN !== undefined) ask.push(['rerank_n', String(spec.rerankN)]);
 	if (spec.weight !== undefined) ask.push(['weight', String(spec.weight)]);
 	if (spec.qVec) ask.push(['q_vec', spec.qVec]);
-	if (spec.where) ask.push(['where', spec.where]);
-	if (spec.prefilter === false) ask.push(['prefilter', 'false']);
-	// Descriptor-declared filterable fields, marshalled by their own names.
-	for (const [field, value] of Object.entries(spec.filters ?? {})) {
-		if (value) ask.push([field, value]);
-	}
-	if (spec.topic) ask.push(['topic', spec.topic]);
 	return ask;
 }
 
@@ -383,11 +374,14 @@ const ListingPageSchema = v.object({
 	pages: v.optional(v.pipe(v.number(), v.integer())),
 	has_next: v.optional(v.boolean()),
 	has_prev: v.optional(v.boolean()),
+	counted: v.optional(v.boolean()),
 });
 
 /** One page of a listing: where it stands, and its rows as columns. */
 export interface ListingPage {
 	total: number;
+	/** False where a filter's scan stopped at the page: more rows follow, and `total` is the least there are. */
+	counted: boolean;
 	page: number;
 	rows: Rows;
 }
@@ -403,7 +397,7 @@ async function listingOf(
 	const entry = await answerOf(kind, await fetcher(url), url);
 	return entry.derive('listing', ({ rows }) => {
 		const page = metaOf(rows, 'page', ListingPageSchema, door);
-		return { total: page.total, page: page.page, rows };
+		return { total: page.total, counted: page.counted ?? true, page: page.page, rows };
 	});
 }
 
@@ -435,20 +429,31 @@ export async function getDocument(docId: string, fetcher: Fetcher = apiFetch): P
 
 export type RowsPage = ListingPage;
 
-/** One page of the active dataset's declared row table, each row in a search hit's shape (`GET /api/rows`). */
+/** The query a read of the items' own table is asked by: the active dataset and searchable table, and `filters`. */
+function ofItems(filters: readonly RowFilter[] = []): URLSearchParams {
+	const [asked, dataset, table] = [
+		new URLSearchParams(),
+		activeView().datasetParam(),
+		activeTable(),
+	];
+	if (dataset) asked.set('dataset', dataset);
+	if (table) asked.set('table', table);
+	askFilters(asked, filters);
+	return asked;
+}
+
+/** One page of the active dataset's declared row table, of the rows that meet every one of `filters`, each in a search
+ *  hit's shape (`GET /api/rows`). */
 export async function listRows(
 	page = 1,
 	perPage = 24,
+	filters: readonly RowFilter[] = [],
 	fetcher: Fetcher = apiFetch,
 ): Promise<RowsPage> {
-	const suffix = activeView().datasetParam();
-	const ds = suffix ? `&dataset=${encodeURIComponent(suffix)}` : '';
-	return listingOf(
-		fetcher,
-		apiUrl(`/api/rows?page=${page}&per_page=${perPage}${ds}`),
-		'rows',
-		'/api/rows',
-	);
+	const asked = ofItems(filters);
+	asked.set('page', String(page));
+	asked.set('per_page', String(perPage));
+	return listingOf(fetcher, apiUrl(`/api/rows?${asked}`), 'rows', '/api/rows');
 }
 
 /** How an item's neighbours were found (`viewer.services.neighbours.Compared`). */
@@ -491,16 +496,21 @@ export async function listNeighbours(
 }
 
 // ── Filterable columns ───────────────────────────────────────────────────
-const ColumnSchema = v.object({
+const FilterColumnSchema = v.object({
 	name: v.string(),
-	/** What the column holds, `time` a time of day: a value it is compared with is typed and written by it. */
-	type: v.picklist(['text', 'number', 'boolean', 'date', 'timestamp', 'time']),
+	arrow_type: v.string(),
+	kind: v.picklist(COLUMN_KINDS),
+	/** What a filter may ask of the column, by its type. */
+	operators: v.array(v.picklist(FILTER_OPERATORS)),
+	/** Whether the dataset's description names it. */
+	described: v.boolean(),
 });
-export type ColumnInfo = v.InferOutput<typeof ColumnSchema>;
+export type FilterColumn = v.InferOutput<typeof FilterColumnSchema>;
 
-export async function listColumns(fetcher: Fetcher = apiFetch): Promise<ColumnInfo[]> {
-	const r = await fetcher(apiUrl(`/api/columns${datasetSuffix()}`));
-	return asJson(r, v.array(ColumnSchema));
+/** The columns of the active dataset's items a filter may name within its bounds, the described ones first. */
+export async function listColumns(fetcher: Fetcher = apiFetch): Promise<FilterColumn[]> {
+	const r = await fetcher(apiUrl(`/api/columns?${ofItems()}`));
+	return asJson(r, v.array(FilterColumnSchema));
 }
 
 // ── Descriptor + dataset discovery ──────────────────────────────────────────

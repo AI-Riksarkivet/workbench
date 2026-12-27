@@ -69,7 +69,6 @@ def vector_search(
     payload_columns: list[str],
     n: int,
     where: str | None,
-    prefilter: bool = True,
     metric: str | None = "cosine",
     with_row_id: bool = False,
     scan: Mapping[str, Any] | None = None,
@@ -104,7 +103,7 @@ def vector_search(
         ranked=["_distance"],
         nearest=query if metric is None else query | {"metric": metric},
         filter=where or None,
-        prefilter=prefilter,
+        prefilter=True,
         **(scan or {}),
     )
     return rows if with_row_id else rows.drop_columns([ROW_ID])

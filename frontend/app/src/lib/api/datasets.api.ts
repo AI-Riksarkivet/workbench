@@ -20,7 +20,12 @@ import type { Entry } from '@workbench/arrow/store';
 import { FaultsSchema } from '@workbench/explorer-api/descriptor';
 import { answerEntry, readBytes, readJSON, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';
-import { FILTER_OPERATORS, type RowFilter } from './row-filters.ts';
+import {
+	askFilters,
+	COLUMN_KINDS,
+	FILTER_OPERATORS,
+	type RowFilter,
+} from '@workbench/explorer-api/row-filters';
 import { turns } from '#lib/turns.ts';
 import { descriptorRevisionQuery } from './descriptor-revision.ts';
 import { forgetOtherVersions, reading, withVersions } from './reading.ts';
@@ -146,24 +151,6 @@ const DatasetFacts = v.object({
 });
 export type AsOf = NonNullable<v.InferOutput<typeof DatasetFacts>['as_of']>;
 export type DatasetFacts = v.InferOutput<typeof DatasetFacts>;
-
-export const COLUMN_KINDS = [
-	'text',
-	'integer',
-	'float',
-	'decimal',
-	'boolean',
-	'timestamp',
-	'date',
-	'time',
-	'duration',
-	'uuid',
-	'vector',
-	'json',
-	'binary',
-	'blob',
-	'other',
-] as const;
 
 const ColumnView = v.object({
 	name: v.string(),
@@ -442,7 +429,7 @@ export async function datasetVersions(id: string): Promise<ApiResult<DatasetVers
 }
 
 /** How long a filtered page is waited for: the viewer reads one for up to 15 s (`plain_rows.FILTER_SECONDS`). */
-const FILTERED_TIMEOUT_MS = 20_000;
+export const FILTERED_TIMEOUT_MS = 20_000;
 
 /** The query string one page of rows asks with: a search, a similarity ranking, or a sort, and the filters. */
 function rowsParams(rows: RowsQuery): URLSearchParams {
@@ -453,7 +440,7 @@ function rowsParams(rows: RowsQuery): URLSearchParams {
 		params.set('sort', rows.sort);
 		params.set('order', rows.order);
 	}
-	for (const filter of rows.filters) params.append('filter', JSON.stringify(filter));
+	askFilters(params, rows.filters);
 	return params;
 }
 
@@ -485,6 +472,13 @@ export const tableRows = stored(
 		);
 	},
 );
+
+/** A table's columns, with what a filter may ask of each: a page's own, read with the least of one. */
+export const tableColumns = (of: { dataset: string; table: string; version: string }) =>
+	tableRows({
+		...of,
+		rows: { offset: 0, limit: 1, sort: null, order: 'asc', q: null, near: null, filters: [] },
+	});
 
 /** One row in full, at the version its page was read at. */
 export const tableRow = stored(

@@ -4,7 +4,7 @@ import { drawnAnswer, type Edge, type Graph } from './mock-graph';
 
 // The stand-in viewer's query doors (`viewer.services.queries`): they run nothing, and answer what a query says it is about,
 // as the viewer answers it. In SQL, `FOREVER` never ends; `BIG` answers the most rows a query may, cut; `NONE` answers no
-// row; any other counts the rows of each letter. In Cypher, one that returns a node or a relationship answers every
+// row; `ITEMS` names two items by their key, and one the dataset does not hold; any other counts the rows of each letter. In Cypher, one that returns a node or a relationship answers every
 // relationship of the graph, or those of the node `$name` says, with the two nodes each joins; any other counts the nodes of
 // each type. `typo` is a name nothing has, refused at its place, and a relationship of no type is refused, the letters' keys
 // being text.
@@ -21,6 +21,8 @@ export interface AskedQuery {
 export const FOREVER = 'SELECT 1 AS forever';
 export const BIG = 'SELECT n FROM big';
 export const NONE = 'SELECT doc_id FROM documents WHERE false';
+
+export const ITEMS = 'SELECT doc_id, chunk_id FROM chunks LIMIT 3';
 
 /** The digest a page of `BIG` names, and the one a page asked for past {@link CHANGED} is refused for. */
 const ANSWER = 'a'.repeat(32);
@@ -166,6 +168,16 @@ export async function askedQuery(
 		return refusal('The engine does not follow this over nodes whose keys are text.');
 	if (language === 'cypher') return cypherRows(graph, asked);
 	if (text === NONE) return answered([column('doc_id', 'text')], [], {});
+	if (text === ITEMS)
+		return answered(
+			[column('doc_id', 'text'), column('chunk_id', 'integer')],
+			[
+				{ doc_id: 'letter-001', chunk_id: 1n },
+				{ doc_id: 'map-003', chunk_id: 0n },
+				{ doc_id: 'letter-009', chunk_id: 0n },
+			],
+			{},
+		);
 	if (text === BIG) {
 		if (offset > 0 && (answer !== ANSWER || offset >= CHANGED))
 			return {

@@ -13,6 +13,10 @@
 			"types": "./src/descriptor.ts",
 			"default": "./src/descriptor.ts"
 		},
+		"./row-filters": {
+			"types": "./src/row-filters.ts",
+			"default": "./src/row-filters.ts"
+		},
 		"./base": {
 			"types": "./src/base.ts",
 			"default": "./src/base.ts"

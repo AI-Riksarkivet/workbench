@@ -26,7 +26,8 @@
 import type { LayoutConfig, LayoutRead, LayoutStore } from '@ui-kit/core/dock';
 import type { ThumbPlacement } from '@workbench/atlas';
 import type { Setups } from '#lib/plain/setup.ts';
-import type { RowFilter } from '#lib/api/row-filters.ts';
+import type { RowFilter } from '@workbench/explorer-api/row-filters';
+import type { Asked } from '#lib/api/query.api.ts';
 import { personKey } from '#lib/person-key.ts';
 import { savedOf, type SavedQuery } from '#lib/query/saved.ts';
 import { readStoredLayout } from './layout.ts';
@@ -48,8 +49,12 @@ export interface ViewSnapshot {
 	node: LinkedNode | null;
 	/** The knowledge graph's entity selected, whose rows are listed where there is no search. */
 	entity: string | null;
-	/** What a plain table's rows were narrowed by. */
+	/** What the items, or a plain table's rows, were narrowed by. */
 	filters: readonly RowFilter[];
+	/** Whether the map drew only what the search and the filters found. */
+	only: boolean;
+	/** The query whose answer's items were shown in place of the search. */
+	asked: Asked | null;
 	/** Whether the atlas draws its points as their pictures, and where it draws them. */
 	thumbs: boolean;
 	placement: ThumbPlacement;
@@ -74,6 +79,9 @@ export interface StoredView {
 	readonly entity?: unknown;
 	/** Read with `parseFilters` when applied. */
 	readonly filters?: unknown;
+	readonly only?: unknown;
+	/** Read with `AskedSchema` when applied. */
+	readonly asked?: unknown;
 	readonly thumbs?: unknown;
 	/** Read with `readPlacement` when applied. */
 	readonly placement?: unknown;

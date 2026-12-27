@@ -195,7 +195,7 @@ test('an example waits for its value, which is found by the graph’s own search
 	await expect(shown(page, 'Query')).toHaveText('1–1 of 1 row');
 
 	await page.getByRole('tab', { name: 'Atlas' }).click();
-	await expect(shown(page, 'Atlas')).toHaveText('60 points · 2 results lit');
+	await expect(shown(page, 'Atlas')).toHaveText('2 of 60 points lit');
 
 	// A node of the answer is expanded as one of the Graph panel's is, and what of its neighbours is not drawn is said.
 	await page.getByRole('tab', { name: 'Query' }).click();

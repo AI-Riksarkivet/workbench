@@ -58,6 +58,7 @@ import {
 	Float16,
 	Float32,
 	Float64,
+	Binary,
 	Int32,
 	Int64,
 	List,
@@ -596,7 +597,7 @@ function shownOf(id: keyof typeof DATASETS) {
  *  embedding a vector index, so search and similar rows work; its tags are a list, which Lance does not order. */
 const PLAIN_ID = 'archive~field$survey';
 const PLAIN_TABLE = 'observations';
-/** What a filter may ask of a column, by its kind (`viewer.services.row_filters.operators_of`). */
+/** What a filter may ask of a column, by its kind (`workbench.lancekit.row_filters.operators_of`). */
 const OPERATORS: Record<string, string[]> = {
 	text: ['contains', 'eq', 'ne', 'is_null', 'not_null'],
 	integer: ['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'is_null', 'not_null'],
@@ -838,10 +839,13 @@ function refusedFilter(params: URLSearchParams): string | null {
 	return wrong ? `column 'n' holds whole numbers, and '${wrong.value}' is not one` : null;
 }
 
-/** Whether a row meets a filter; the plain table holds no null. */
-function meets(row: PlainRow, { column: name, op, value = '' }: AskedFilter): boolean {
-	const cell = row.cells[name];
-	const order = name === 'n' ? Number(cell) - Number(value) : 0;
+/** Whether a row of `cells` meets a filter; no table here holds a null. */
+function meets(
+	cells: Readonly<Record<string, unknown>>,
+	{ column: name, op, value = '' }: AskedFilter,
+): boolean {
+	const cell = cells[name];
+	const order = typeof cell === 'number' ? cell - Number(value) : 0;
 	const tests: Record<string, boolean> = {
 		eq: String(cell) === value,
 		ne: String(cell) !== value,
@@ -856,12 +860,40 @@ function meets(row: PlainRow, { column: name, op, value = '' }: AskedFilter): bo
 	return tests[op] ?? false;
 }
 
+/** What a column holds, as the values door counts it: its names, the most frequent first, or its least and greatest. */
+function valuesHeld(name: string, held: readonly unknown[]) {
+	const numbers = held.every((value) => typeof value === 'number');
+	const counts = new Map<string, number>();
+	if (!numbers)
+		for (const value of held) counts.set(String(value), (counts.get(String(value)) ?? 0) + 1);
+	const listed = [...counts].sort(([a, m], [b, n]) => n - m || (a < b ? -1 : 1));
+	const [least, greatest] = numbers
+		? [Math.min(...(held as number[])), Math.max(...(held as number[]))]
+		: [null, null];
+	return {
+		column: name,
+		kind: numbers ? 'number' : 'category',
+		whole: numbers,
+		edges: numbers ? [least, greatest] : [],
+		least,
+		greatest,
+		categories: listed.map(([value]) => value),
+		counts: numbers ? [held.length] : listed.map(([, count]) => count),
+		others: 0,
+		missing: 0,
+		read: held.length,
+		rows: held.length,
+		gone: 0,
+		cut: [],
+	};
+}
+
 /** One page of the plain table, as the viewer answers it: filtered, then sorted, searched or ranked. */
 function plainPage(params: URLSearchParams): Uint8Array {
 	const offset = Number(params.get('offset') ?? 0);
 	const limit = Number(params.get('limit') ?? 50);
 	const filters = askedFilters(params);
-	let rows = PLAIN_ROWS.filter((row) => filters.every((f) => meets(row, f)));
+	let rows = PLAIN_ROWS.filter((row) => filters.every((f) => meets(row.cells, f)));
 	const q = params.get('q');
 	const near = params.get('near');
 	const sort = params.get('sort');
@@ -1239,6 +1271,49 @@ const chunkRow = ({ doc, chunk_id }: Chunk, score?: number) => ({
 	collection: doc.collection,
 	...(score === undefined ? {} : { _score: score }),
 });
+
+/** The columns a filter of the chunks may name, as the viewer offers them. */
+const CHUNK_COLUMNS = [
+	{ ...column('title', 'string', 'text'), described: true },
+	{ ...column('chunk_id', 'int64', 'integer'), described: false },
+	{ ...column('text', 'string', 'text'), described: false },
+].map(({ name, arrow_type, kind, operators, described }) => ({
+	name,
+	arrow_type,
+	kind,
+	operators,
+	described,
+}));
+
+/** Whether the words and the filters a read asks (`q`, `phrase`, `filter`) admit a chunk: any of the words, or for a
+ *  phrase the words side by side, and every filter. A topic is the collection its document is in. */
+function admitted(chunk: Chunk, params: URLSearchParams): boolean {
+	const { title, text, chunk_id, doc_id } = chunkRow(chunk);
+	const q = (params.get('q') ?? '').toLowerCase();
+	const sought = params.get('phrase') === 'true' ? [q] : q.split(/\s+/);
+	const read = `${title} ${text}`.toLowerCase();
+	return (
+		sought.some((words) => read.includes(words)) &&
+		askedFilters(params).every((filter) =>
+			meets({ title, text, chunk_id, doc_id, topic: chunk.doc.collection }, filter),
+		)
+	);
+}
+
+/** The rows `rowids` of `total` as a match door answers them: one block, their places in it ascending. */
+const matchesAnswer = (rowids: readonly number[], total: number): Uint8Array =>
+	answerBytes(
+		tableOf(
+			rowids.length === 0
+				? []
+				: [{ block: 0n, rows: new Uint8Array(new Uint16Array(rowids).buffer) }],
+			{
+				columns: ['block', 'rows'],
+				types: { block: new Int64(), rows: new Binary() },
+				metadata: { matched: String(rowids.length), total: String(total) },
+			},
+		),
+	);
 
 // ── the atlas ───────────────────────────────────────────────────────────────────────────────────
 
@@ -2504,6 +2579,39 @@ serving({
 		const plainRows = /^\/api\/datasets\/([^/]+)\/tables\/([^/]+)\/rows(?:\/(\d+))?$/.exec(
 			url.pathname,
 		);
+		const plainFilter = /^\/api\/datasets\/([^/]+)\/tables\/([^/]+)\/(matches|values)$/.exec(
+			url.pathname,
+		);
+		if (plainFilter && req.method === 'GET') {
+			const plain = decodeURIComponent(plainFilter[1]!) === PLAIN_ID;
+			const cells = plain
+				? PLAIN_ROWS.map((row) => ({ rowid: row.rowid, cells: row.cells }))
+				: CHUNKS.map((chunk, rowid) => ({ rowid, cells: chunkRow(chunk) }));
+			ok(200);
+			if (plainFilter[3] === 'values')
+				return json(
+					valuesHeld(
+						url.searchParams.get('column') ?? '',
+						cells.map(
+							(row) => (row.cells as Record<string, unknown>)[url.searchParams.get('column') ?? ''],
+						),
+					),
+				);
+			const q = url.searchParams.get('q') ?? '';
+			const filters = askedFilters(url.searchParams);
+			return arrow(
+				matchesAnswer(
+					cells
+						.filter(
+							(row) =>
+								String((row.cells as Record<string, unknown>).note).includes(q) &&
+								filters.every((f) => meets(row.cells, f)),
+						)
+						.map(({ rowid }) => rowid),
+					cells.length,
+				),
+			);
+		}
 		if (plainRows && req.method === 'GET' && decodeURIComponent(plainRows[1] ?? '') === PLAIN_ID) {
 			if (plainRows[3] === undefined) {
 				// Tagged by the version of the table it read, as the viewer tags every data answer, and revalidated by it.
@@ -2954,16 +3062,20 @@ serving({
 			return arrow(answerBytes(tableOf([{ doc_id, title, collection, mime }])));
 		}
 		if (url.pathname === '/api/rows' && req.method === 'GET') {
-			if (dataset !== 'lake~acme$memos') {
-				ok(404);
-				return json(
-					{ detail: `dataset ${JSON.stringify(dataset)} declares no row table to list` },
-					404,
-				);
-			}
 			const page = Number(url.searchParams.get('page') ?? 1);
 			const perPage = Number(url.searchParams.get('per_page') ?? 20);
 			ok(200);
+			if (dataset !== 'lake~acme$memos') {
+				const found = CHUNKS.filter((chunk) => admitted(chunk, url.searchParams));
+				return arrow(
+					answerBytes(
+						chunkTable(
+							found.slice((page - 1) * perPage, page * perPage).map((chunk) => chunkRow(chunk)),
+							{ page: JSON.stringify(listingPage(found.length, page, perPage)) },
+						),
+					),
+				);
+			}
 			return arrow(
 				answerBytes(
 					tableOf(
@@ -3036,7 +3148,7 @@ serving({
 		}
 		if (url.pathname === '/api/columns' && req.method === 'GET') {
 			ok(200);
-			return json([{ name: 'collection', type: 'text' }]);
+			return json(CHUNK_COLUMNS);
 		}
 		// Found, then fetched: the manifest lists the document's rows in chunks, each fetched by its id alone.
 		const chunk = /^\/api\/doc-chunks\/([0-9a-f]{32})$/.exec(url.pathname)?.[1];
@@ -3153,6 +3265,16 @@ serving({
 						).map((c) => chunkRow(c)),
 						{ key_fields: JSON.stringify(['doc_id', 'chunk_id']) },
 					),
+				),
+			);
+		}
+		if (url.pathname === '/api/atlas/matches' && req.method === 'GET') {
+			const points = pointsOf(otherPoints(who.sub) ?? dataset);
+			ok(200);
+			return arrow(
+				matchesAnswer(
+					points.flatMap((point, rowid) => (admitted(point, url.searchParams) ? [rowid] : [])),
+					points.length,
 				),
 			);
 		}
@@ -3397,10 +3519,22 @@ serving({
 				),
 			);
 		}
-		const queried = /^\/api\/datasets\/([^/]+)\/query(\/graph)?$/.exec(url.pathname);
+		const queried = /^\/api\/datasets\/([^/]+)\/query(\/graph|\/items)?$/.exec(url.pathname);
 		if (queried && req.method === 'POST') {
 			const asked = (await req.json()) as AskedQuery;
 			const graph = graphOf(decodeURIComponent(queried[1]!));
+			if (queried[2] === '/items') {
+				ok(200);
+				// The items of `ITEMS` (`mock-query.ts`): two the dataset holds, by their row ids, and one it does not.
+				return arrow(
+					answerBytes(
+						tableOf([{ rowid: 1n }, { rowid: 3n }], {
+							types: { rowid: new Uint64() },
+							metadata: { named: '3', missing: '1' },
+						}),
+					),
+				);
+			}
 			if (queried[2] !== undefined) {
 				ok(200);
 				return arrow(askedDrawing(graph, asked));
@@ -3505,43 +3639,31 @@ serving({
 			}
 			const q = (said('q') ?? '').toLowerCase();
 			// `fail` meets a search that fails; `repeated` answers several rows of one document, as a search over
-			// a document's chunks does; a filter naming `nosuch` names a column that is not there.
+			// a document's chunks does; a filter on a number whose value is none is refused.
 			if (q === 'fail') {
 				ok(500);
 				return json({ detail: 'the search index could not be read' }, 500);
 			}
-			const asked = said('where') ?? '';
-			if (/\bnosuch\b/.test(asked)) {
-				ok(400);
-				return json({ detail: 'the filter names a column that is not there: nosuch' }, 400);
+			const params = new URLSearchParams(url.searchParams);
+			for (const [name, value] of form ?? [])
+				if (typeof value === 'string') params.append(name, value);
+			const wrong = askedFilters(params).find(
+				(f) => f.column === 'chunk_id' && f.value !== undefined && !/^-?\d+$/.test(f.value),
+			);
+			if (wrong) {
+				ok(422);
+				return json(
+					{ detail: `column 'chunk_id' holds whole numbers, and '${wrong.value}' is not one` },
+					422,
+				);
 			}
 			ok(200);
 			// Several rows of one document: its chunks.
 			const found = { dataset: url.searchParams.get('dataset') ?? '' };
 			if (q === 'repeated') return arrow(searchStream(CHUNKS.slice(0, 3), found));
 			const n = Number(said('n') ?? 30);
-			const topic = said('topic');
-			// Any of the words, or, for a phrase, the words side by side.
-			const sought = said('phrase') === 'true' ? [q] : q.split(/\s+/);
-			// The filters read here are on the filterable column, which the Filters form names in backticks and a person may
-			// type bare.
-			const is = /^`?collection`? = '([^']*)'$/.exec(asked)?.[1];
-			const holds = /^contains\(`collection`, '([^']*)'\)$/.exec(asked)?.[1];
-			const kept = ({ doc }: Chunk): boolean =>
-				is === undefined ? doc.collection.includes(holds ?? '') : doc.collection === is;
 			return arrow(
-				searchStream(
-					CHUNKS.filter(({ doc, chunk_id }) =>
-						topic
-							? doc.collection.toLowerCase() === topic.toLowerCase()
-							: sought.some((words) =>
-									`${doc.title} ${doc.chunks[chunk_id]}`.toLowerCase().includes(words),
-								),
-					)
-						.filter(kept)
-						.slice(0, n),
-					found,
-				),
+				searchStream(CHUNKS.filter((chunk) => admitted(chunk, params)).slice(0, n), found),
 			);
 		}
 		ok(404);

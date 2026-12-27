@@ -116,7 +116,7 @@ function settledQuietly(promise: Promise<unknown>): Promise<void> {
  *
  *  While a view reads `.current` or awaits the read, the read holds the store's entry its value was made from (none
  *  for a control answer), and lets it go when no view does. */
-class Query<T> implements Promise<T> {
+export class Query<T> implements Promise<T> {
 	#current = $state.raw<T | undefined>(undefined);
 	/** The entry `current` was made from, and the hold on it while a view watches. */
 	#entry: Entry | null = null;

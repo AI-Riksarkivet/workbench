@@ -33,11 +33,12 @@ import pyarrow.compute as pc
 from pydantic import BaseModel, ConfigDict
 
 from viewer.services.derived_views import STRUCTURE_ROWS, Budget, ReadExtent, budget, read_spread
-from viewer.services.plain_rows import ROW_ID, quote_column
+from viewer.services.plain_rows import ROW_ID
 from workbench.arrow_answers import CLOSED_TEXT, compute
 from workbench.exceptions import NotFoundError, ServiceUnavailableError
 from workbench.lancekit.answers import AnswerKey, Answers, compacted, held_bytes, keyed_reads, request_digest
 from workbench.lancekit.descriptor import GraphBinding, GraphNodes, GraphRelationships
+from workbench.lancekit.row_filters import quote_column
 
 
 if TYPE_CHECKING:

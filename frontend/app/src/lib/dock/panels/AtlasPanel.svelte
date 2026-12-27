@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
 	 * The dock's atlas: the dataset's embedding map (`#lib/atlas/DatasetMap.svelte`), linked both ways to the
-	 * Results panel through `explore`. The search's hits light up on the map and the rest dims; a point
+	 * Results panel through `explore`. Every item the search's words and the filters find lights up on the map and the
+	 * rest dims, or is not drawn (`#lib/atlas/lit.svelte.ts`); a point
 	 * clicked opens in the inspector; a lasso or a legend pick can be shown as the results.
 	 *
 	 * Maximized, the map fills the panel (`#lib/atlas/MapPanes.svelte`): a point opened plays in a pane beside it, which
@@ -14,7 +15,8 @@
 	 * (`#lib/atlas/cross-filter.svelte.ts`), so maximizing and restoring keeps them.
 	 */
 	import type { Hit } from '@workbench/explorer-api';
-	import { activeView } from '@workbench/explorer-api/descriptor';
+	import { activeTable, activeView } from '@workbench/explorer-api/descriptor';
+	import type { RowFilter } from '@workbench/explorer-api/row-filters';
 	import { Button } from '@ui-kit/core/button';
 	import { GatedAction } from '@ui-kit/core/gated-action';
 	import NeighboursList from '#lib/dock/NeighboursList.svelte';
@@ -28,6 +30,10 @@
 	import type { AtlasMapState } from '#lib/atlas/atlas-tools.ts';
 	import DatasetMap from '#lib/atlas/DatasetMap.svelte';
 	import { ATLAS_KEYS, DIM_ALPHA, type AtlasTool } from '@workbench/atlas';
+	import { LitMap } from '#lib/atlas/lit.svelte.ts';
+	import { filterColumns } from '#lib/api/explore.api.ts';
+	import { groupFilter, itemsTable } from '#lib/explore/filters/item-columns.ts';
+	import ItemFilters from '#lib/explore/filters/ItemFilters.svelte';
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import { dockRail } from '#lib/dock/dock-rail.svelte.ts';
@@ -50,13 +56,23 @@
 	const similar = similarGate(view);
 	const maximized = $derived(dockControl.maximized === 'atlas');
 
-	// The results' hits dim the map's other points: the map's filter follows the results. Hits listed before the points
-	// arrived are kept by the filter, which projects them again as each chunk is keyed (`resetForSpace`).
-	$effect(() => {
-		const hits = explore.hits;
-		if (!explore.browsing && hits.length > 0) crossFilter.setFilteredFromHits(hits);
-		else crossFilter.map.clearFilter();
+	const lit = new LitMap(crossFilter.map, () => crossFilter.spaceOf(view));
+	const table = itemsTable(view, activeTable());
+	/** The filter that asks for the legend's group selected, where the viewer offers its column. */
+	const group = $derived.by((): RowFilter | null => {
+		const picked = crossFilter.map.pickedGroup;
+		if (picked === null || table === null) return null;
+		const filter = groupFilter(view, table, crossFilter.spaceOf(view), picked);
+		const offered = filterColumns(view.id).current ?? [];
+		return offered.some((c) => c.name === filter?.column && c.operators.includes('eq'))
+			? filter
+			: null;
 	});
+	/** Keep a group's rows by a filter, which takes the place of its selection. */
+	function keep(filter: RowFilter): void {
+		atlas?.clearSelection();
+		void explore.filterBy([...explore.filters, filter]);
+	}
 
 	/** The selection's rows the map read (its first thousand), and how many points it holds. */
 	let rows = $state.raw<Hit[]>([]);
@@ -112,6 +128,7 @@
 
 {#snippet map()}
 	<DatasetMap
+		lit={lit.said}
 		active={explore.active}
 		onopen={(hit) => explore.openItem(hit)}
 		centreOn={explore.centreOn}
@@ -147,17 +164,22 @@
 			onspace={(space) => atlas?.switchSpace(space)}
 			onseed={() => atlas?.seedSearch()}
 			onclear={() => atlas?.clearSelection()}
+			{group}
+			onfilter={keep}
 		/>
 	{/if}
 {/snippet}
 
 {#snippet scope()}{@render tools('scope')}{/snippet}
 {#snippet filters()}
-	{@render tools('filters')}
-	{#if !maximized}
-		<StatisticsButton bind:open={selectionPane.docked} />
+	<ItemFilters on="atlas" />
+	{#if (mapState?.selectionCount ?? 0) > 0}
+		{@render tools('filters')}
+		{#if !maximized}
+			<StatisticsButton bind:open={selectionPane.docked} />
+		{/if}
+		{#if maximized && !selectionPane.maximized}<OpenSelection id="atlas-rows" />{/if}
 	{/if}
-	{#if maximized && !selectionPane.maximized}<OpenSelection id="atlas-rows" />{/if}
 {/snippet}
 {#snippet modes()}{@render tools('modes')}{/snippet}
 {#snippet more()}{@render tools('more')}{/snippet}
@@ -233,7 +255,9 @@
 	{fit}
 	name="Atlas"
 	scope={mapState?.drawing && mapState.spaceTabs.length > 1 ? scope : undefined}
-	filters={mapState?.drawing && mapState.selectionCount > 0 ? filters : undefined}
+	filters={mapState?.drawing && (table !== null || mapState.selectionCount > 0)
+		? filters
+		: undefined}
 	modes={mapState?.drawing ? modes : undefined}
 	more={mapState?.drawing ? more : undefined}
 	footer={mapState?.footer ?? undefined}

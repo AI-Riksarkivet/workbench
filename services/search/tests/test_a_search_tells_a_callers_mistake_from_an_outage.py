@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import shutil
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
@@ -21,11 +22,9 @@ from PIL import Image
 
 from search.api.dependencies import get_embedder
 from search.core.rate_limit import limiter
-from search.services.filter_mistakes import mistakes_refused
 from tests.loopback import refusing
 from tests.media_catalog import write_table
 from tests.media_services import running
-from workbench.exceptions import DomainError
 
 
 _DIM: Final = 8
@@ -50,70 +49,10 @@ _DESCRIPTOR: Final[dict[str, Any]] = {
 #: A request for each way that rows are found.
 _WAYS: Final[dict[str, tuple[str, dict[str, str]]]] = {
     **{mode: ("/api/search", {"q": "ship", "mode": mode}) for mode in ("fts", "semantic", "hybrid", "all", "visual", "scene_fts")},
-    "browse": ("/api/search", {"topic": "sea"}),
 }
 
 #: A search that no caption answers, so that there is no row to apply a filter to.
 _NO_CAPTION: Final = {"q": "zebra", "mode": "scene_fts"}
-
-#: Filters that no search can use, each with what the person is told.
-_REFUSED: Final = {
-    # It does not parse.
-    "text = = 'a'": "the filter does not parse at = (expected a column or a value)",
-    "pages =": "the filter ends too soon (expected a column or a value)",
-    "(pages = 1": "the filter ends too soon (expected AND, OR or a closing bracket)",
-    "pages = 1 ORDER BY pages": "the filter does not parse at ORDER (expected AND, OR or a closing bracket)",
-    "pages = 1) OR (pages = 0": "the filter closes a bracket that it never opened",
-    f"{'(' * 100}pages = 1{')' * 100}": "the filter has too many brackets inside one another",
-    "text = 'a": "a text in the filter has no closing quote",
-    "`text = 'a'": "a column's name in the filter has no closing quote",
-    "regexp_like(text, '(')": "a pattern in the filter does not parse: unclosed group",
-    "regexp_replace(text, '(', 'a') = 'a'": "a pattern in the filter does not parse: unclosed group",
-    "regexp_count(text, '(') = 1": "a pattern in the filter does not parse",
-    # It names what is not there.
-    "nosuch = 1": "the filter names a column that is not there: nosuch",
-    '`the "2nd" page` = 1': 'the filter names a column that is not there: the "2nd" page',
-    "part.nosuch = 1": "the filter names a field that is not there: nosuch",
-    "topic_l0.x = 1": "the filter asks for a field of a column that has none",
-    "nosuch(text) = 1": "the filter calls a function that is not there: nosuch",
-    "lower(pages) = 'a'": "the filter calls lower with values it does not take",
-    "arrow_cast(pages, 'Nosuch') = 1": "the filter names a type it cannot use: Nosuch",
-    "CAST(pages AS nosuch) = 1": "the filter names a type it cannot use: nosuch",
-    # It is no condition on a row.
-    "pages + 1": "the filter is not a condition, true or false for each row",
-    "count(*) > 1": "the filter asks for more than one row holds, such as a sum or a count",
-    "pages IN (SELECT 1)": "a filter cannot hold pages IN (SELECT 1)",
-    "text SIMILAR TO 'a'": "a filter cannot hold text SIMILAR TO 'a'",
-    "text & 1 = 1": "a filter cannot hold &",
-    "pages = $1": "a filter cannot hold $1",
-    # It compares values of two kinds.
-    "pages = 'a'": "the filter compares 'a' with a column that holds a whole number",
-    "text = 1": "the filter compares 1 with a column that holds text, which a filter writes as 'like this'",
-    "at > '2026-01-01'": "the filter compares '2026-01-01' with a column that holds a date and time, which a filter writes as timestamp '2026-01-31 12:00:00'",
-    "day > '2026-01-01'": "the filter compares '2026-01-01' with a column that holds a date, which a filter writes as date '2026-01-31'",
-    "meaning = 1": "the filter compares 1 with a column that holds a list",
-    "text - 1 = 1": "the filter puts together values of different kinds",
-    # It fails on a value.
-    "CAST('abc' AS BIGINT) = pages": "the filter reads 'abc' as a whole number, which it is not",
-    "CAST(text AS BIGINT) = 1": "the filter reads 'a ship sails' as a whole number, which it is not",
-    "CAST(page AS BIGINT) = 1": f"the filter reads '{_PAGE[:60]}…' as a whole number, which it is not",
-    "CAST(text AS TIMESTAMP) = at": "the filter reads 'a ship sails' as a date and time, which it is not",
-    "to_date(text) = day": "the filter reads a text as a date, which it is not",
-    "1 / pages = 1": "the filter divides by zero",
-    "date_trunc('nosuch', at) = at": (
-        "the filter cannot be worked out: Unsupported date_trunc granularity: 'nosuch'. Supported values are: "
-        "microsecond, millisecond, second, minute, hour, day, week, month, quarte…"
-    ),
-    "date_part('nosuch', at) = 1": "the filter cannot be worked out: Date part 'nosuch' not supported",
-    "decode(text, 'nosuch') = 'a'": (
-        "the filter cannot be worked out: There is no built-in encoding named 'nosuch', currently supported encodings are: base64, base64pad, hex"
-    ),
-    "encode(text, 'nosuch') = 'a'": (
-        "the filter cannot be worked out: There is no built-in encoding named 'nosuch', currently supported encodings are: base64, base64pad, hex"
-    ),
-    "chr(-1) = 'a'": "the filter cannot be worked out: invalid Unicode scalar value: -1",
-    "chr(99999999) = 'a'": "the filter cannot be worked out: invalid Unicode scalar value: 99999999",
-}
 
 
 class _Embedder:
@@ -204,48 +143,30 @@ def _search(root: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient
         yield TestClient(app, raise_server_exceptions=False)
 
 
+def _filter(column: str, value: str) -> str:
+    return json.dumps({"column": column, "op": "eq", "value": value})
+
+
 @pytest.mark.parametrize("way", _WAYS)
-def test_a_filter_no_search_can_use_is_refused_with_what_is_wrong_with_it(way: str, corpus: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_every_way_of_searching_ranks_only_what_a_filter_admits_and_refuses_one_it_cannot_ask(way: str, corpus: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A topic is a name, whichever topic layer holds it; the frames hold none of these columns, and their rows do."""
     path, asked = _WAYS[way]
+    wanted = {"right": _filter("topic", "sea"), "wrong": _filter("topic", "land"), "gone": _filter("nosuch", "1"), "no number": _filter("pages", "many")}
     with _search(corpus, monkeypatch) as client:
-        answers = {where: client.get(path, params={**asked, "where": where}) for where in _REFUSED}
+        answers = {name: client.get(path, params={**asked, "filter": one}) for name, one in wanted.items()}
+        right_and_wrong = client.get(path, params={**asked, "filter": [wanted["right"], _filter("pages", "99")]})
 
-    assert {where: _told(answer) for where, answer in answers.items()} == {where: (400, why) for where, why in _REFUSED.items()}
-
-
-def test_a_mistaken_filter_is_refused_though_no_caption_is_found_to_apply_it_to(corpus: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    with _search(corpus, monkeypatch) as client:
-        right, mistaken = (client.get("/api/search", params=_NO_CAPTION | {"where": where}) for where in ("pages = 0", "nosuch = 1"))
-
-    assert _hits(right) == 0
-    assert _told(mistaken) == (400, _REFUSED["nosuch = 1"])
-
-
-@pytest.mark.parametrize("mode", ["fts", "semantic", "hybrid"])
-def test_a_filter_that_fails_on_the_hits_it_is_applied_to_is_refused_too(mode: str, corpus: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Lance words the failure otherwise where a filter runs after the ranking."""
-    where = "CAST(text AS BIGINT) = 1"
-    with _search(corpus, monkeypatch) as client:
-        answer = client.get("/api/search", params={"q": "ship", "mode": mode, "where": where, "prefilter": "false"})
-
-    assert _told(answer) == (400, _REFUSED[where])
-
-
-@pytest.mark.parametrize(("mode", "score"), [("fts", "_score"), ("semantic", "_distance")])
-def test_only_a_filter_applied_to_the_hits_may_name_their_score(mode: str, score: str, corpus: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    asked = {"q": "ship", "mode": mode, "where": f"{score} >= 0"}
-    with _search(corpus, monkeypatch) as client:
-        of_the_hits, of_the_rows = (client.get("/api/search", params=asked | {"prefilter": prefilter}) for prefilter in ("false", "true"))
-
-    assert _hits(of_the_hits) == 20
-    assert _told(of_the_rows) == (400, f"the filter names a column that is not there: {score}")
+    assert _hits(answers["right"]) > 0
+    assert (_hits(answers["wrong"]), _hits(right_and_wrong)) == (0, 0)
+    assert _told(answers["gone"]) == (422, "the table has no column 'nosuch' to filter by")
+    assert _told(answers["no number"]) == (422, "column 'pages' holds whole numbers, and 'many' is not one")
 
 
 @pytest.mark.parametrize("rerank", ["false", "true"])
 def test_a_search_that_finds_nothing_answers_no_row(rerank: str, corpus: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ways = _WAYS | {"no caption": ("/api/search", _NO_CAPTION)}
     with _search(corpus, monkeypatch) as client:
-        found = {way: _hits(client.get(path, params={**asked, "where": "pages = 99", "rerank": rerank})) for way, (path, asked) in ways.items()}
+        found = {way: _hits(client.get(path, params={**asked, "filter": _filter("pages", "99"), "rerank": rerank})) for way, (path, asked) in ways.items()}
 
     assert found == dict.fromkeys(ways, 0)
 
@@ -279,7 +200,6 @@ def _vectors_with(**changed: dict[str, str]) -> dict[str, Any]:
 #: Each way of :data:`_WAYS`, and the ones only a description that names more offers.
 _ASKED: Final = _WAYS | {
     "scene": ("/api/search", {"q": "ship", "mode": "scene"}),
-    "narrowed": ("/api/search", {"q": "ship", "mode": "semantic", "kind": "letter"}),
 }
 _NO_WORDS: Final = "the searched text, the column words, is not in chunks"
 _NO_MEANING: Final = "the vectors, the column sense, are not in chunks"
@@ -296,7 +216,7 @@ _NO_WAY: Final = "this dataset cannot be searched this way"
         ),
         pytest.param(
             _described(vectors=_vectors_with(semantic={"column": "sense"})),
-            dict.fromkeys(("semantic", "hybrid", "narrowed"), f"{_NO_WAY}: {_NO_MEANING}"),
+            dict.fromkeys(("semantic", "hybrid"), f"{_NO_WAY}: {_NO_MEANING}"),
             id="the texts' vectors",
         ),
         pytest.param(
@@ -305,13 +225,8 @@ _NO_WAY: Final = "this dataset cannot be searched this way"
             id="the captions beside the vectors",
         ),
         pytest.param(
-            _described(filterable=["topic", "kind"]),
-            {"narrowed": "the search cannot be narrowed by kind: the filter kind is not in chunks"},
-            id="a filter",
-        ),
-        pytest.param(
             _described(fts=None, vectors=_vectors_with(semantic={"column": "sense"}, visual={"column": "view"}, scene={"column": "place"})),
-            dict.fromkeys(("semantic", "hybrid", "narrowed"), f"{_NO_WAY}: {_NO_MEANING}")
+            dict.fromkeys(("semantic", "hybrid"), f"{_NO_WAY}: {_NO_MEANING}")
             | {"visual": f"{_NO_WAY}: {_NO_LOOK}"}
             | dict.fromkeys(("scene", "scene_fts"), f"{_NO_WAY}: {_NO_SCENE}")
             | {"all": f"{_NO_WAY}: {_NO_MEANING}; {_NO_LOOK}; {_NO_SCENE}", "fts": "keyword search is not configured for this dataset"},
@@ -342,26 +257,12 @@ def test_a_text_too_long_to_search_for_is_refused_by_name(door: str, corpus: Pat
 def test_a_table_whose_files_are_gone_or_damaged_is_an_outage(
     harm: Callable[[lance.LanceDataset], None], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The filter is right, so nobody is told to mend it."""
     for table in _corpus(tmp_path):
         harm(table)
     with _search(tmp_path, monkeypatch) as client:
-        answers = {way: client.get(path, params={**asked, "where": "pages = 0"}).status_code for way, (path, asked) in _WAYS.items()}
+        answers = {way: client.get(path, params={**asked, "filter": _filter("pages", "0")}).status_code for way, (path, asked) in _WAYS.items()}
 
     assert answers == dict.fromkeys(_WAYS, 500) | dict.fromkeys(("visual", "scene_fts"), 503)
-
-
-def test_a_right_filter_is_not_refused_where_planning_it_meets_a_store_that_is_away(tmp_path: Path) -> None:
-    """Planning reads the table's list of indexes, where a manifest of many fragments left it out of the open."""
-    uri = str(tmp_path / "many.lance")
-    lance.write_dataset(pa.table({"pages": range(400)}), uri, max_rows_per_file=2).create_scalar_index("pages", index_type="BTREE")
-    rows = lance.dataset(uri, session=lance.Session())
-    shutil.rmtree(uri)
-
-    with pytest.raises(Exception, match="Not found") as failed, mistakes_refused(rows, "pages = 1"):
-        pytest.fail("the search was run")
-
-    assert not isinstance(failed.value, DomainError)
 
 
 def test_an_all_search_that_loses_one_ranking_is_an_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -379,32 +280,42 @@ def test_a_vector_space_declared_at_another_length_is_the_datasets_fault(tmp_pat
     spaces = search["vectors"] | {"short": {"table": "chunks", "column": "short", "dim": 4, "query_encoder": "text"}}
     _corpus(tmp_path, descriptor=_DESCRIPTOR | {"search": search | {"vectors": spaces}})
     with _search(tmp_path, monkeypatch) as client:
-        answer = client.get("/api/search", params={"q": "ship", "mode": "all", "where": "pages = 0"})
+        answer = client.get("/api/search", params={"q": "ship", "mode": "all"})
 
     assert _told(answer) == (500, "Internal Server Error")
 
 
-def test_a_filter_on_a_column_that_only_the_rows_have_narrows_a_search_by_picture(corpus: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_empty_picture_is_no_picture_and_a_search_for_nothing_finds_nothing(corpus: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    empty = {"image": ("empty.png", b"", "image/png")}
     with _search(corpus, monkeypatch) as client:
-        hits = [_hits(client.get("/api/search", params={"q": "ship", "mode": "visual", "where": f"topic_l0 = '{topic}'"})) for topic in ("sea", "land")]
+        words = client.post("/api/search", data={"q": "ship", "mode": "fts"}, files=empty)
+        nothing = client.post("/api/search", data={"mode": "visual"}, files=empty)
+        a_filter_alone = client.get("/api/search", params={"filter": _filter("topic", "sea")})
 
-    assert hits[0] > 0
-    assert hits[1] == 0
-
-
-def test_an_empty_picture_is_no_picture(corpus: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """What the form answered is kept for everyone who lists the topic after it."""
-    with _search(corpus, monkeypatch) as client:
-        with_an_empty_file = client.post("/api/search", data={"topic": "sea"}, files={"image": ("empty.png", b"", "image/png")})
-        after_it = client.get("/api/search", params={"topic": "sea"})
-
-    assert (_hits(with_an_empty_file), _hits(after_it)) == (20, 20)
+    assert (_hits(words), _hits(nothing), _hits(a_filter_alone)) == (20, 0, 0)
 
 
 def _picture(kind: str, side: int) -> bytes:
     sink = io.BytesIO()
     Image.new("L", (side, side)).save(sink, format=kind)
     return sink.getvalue()
+
+
+def test_a_search_by_picture_ranks_the_frames_a_filter_admits_and_not_the_nearest_of_all(corpus: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with _search(corpus, monkeypatch) as client:
+        found = [
+            _hits(
+                client.post(
+                    "/api/search",
+                    params={"filter": _filter("doc_id", f"d{n}")},
+                    data={"mode": "visual", "n": "1"},
+                    files={"image": ("it.png", _picture("PNG", 64), "image/png")},
+                )
+            )
+            for n in range(3)
+        ]
+
+    assert found == [1, 1, 1]
 
 
 def test_a_picture_is_searched_with_though_a_table_was_given_a_column_since_the_last_search(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

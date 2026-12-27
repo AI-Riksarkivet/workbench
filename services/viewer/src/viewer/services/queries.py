@@ -41,7 +41,6 @@ import pyarrow as pa
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from viewer.core.config import DERIVED_BUILD_BYTES
-from viewer.services.column_kinds import ColumnKind, column_kind, vector_dim
 from viewer.services.query_process import GraphColumn, QueryJob, QueryOutcome, SourceTable, Value
 from viewer.services.query_refusals import at_a_cell, engines_words, plan_refusal, said_plainly
 from viewer.services.query_text import (
@@ -62,6 +61,7 @@ from workbench.arrow_ipc import ArrowBodyError, decode_arrow_body
 from workbench.child_process import ended, read_bounded, read_tail, spawn
 from workbench.exceptions import ConflictError, ServiceUnavailableError
 from workbench.lancekit.answers import AnswerKey, depends_on_the_moment, keyed_reads
+from workbench.lancekit.cell_kinds import ColumnKind, column_kind, vector_dim
 from workbench.lancekit.descriptor import GraphBinding
 from workbench.lancekit.introspect import TableAt
 from workbench.lancekit.read_at import MADE_AGAIN, VersionGoneError

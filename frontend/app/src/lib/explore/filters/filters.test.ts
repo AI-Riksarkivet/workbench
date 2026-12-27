@@ -105,7 +105,7 @@ describe('filters in a link', () => {
 		(query) => {
 			expect(readFilters(new URLSearchParams(query))).toEqual({
 				filters: [],
-				problem: 'its filters are not ones the workbench can read, so they were not used',
+				problem: 'they are not ones this workbench can read',
 			});
 		},
 	);

@@ -48,17 +48,18 @@ import pyarrow.compute as pc
 from pydantic import AwareDatetime, BaseModel, Field
 
 from viewer.core.config import DERIVED_BUILD_BYTES
-from viewer.services.column_kinds import ColumnKind, plain_values, value_type
-from viewer.services.plain_rows import MAX_OFFSET, MAX_PAGE, ROW_ID, ColumnView, cut_text, quote_column
+from viewer.services.plain_rows import MAX_OFFSET, MAX_PAGE, ROW_ID, ColumnView, cut_text
 from workbench.arrow_answers import arrow_body, dictionary_encoded, part
 from workbench.arrow_ipc import decode_arrow_body, encode_arrow_stream
 from workbench.exceptions import ServiceUnavailableError, ValidationError
 from workbench.lancekit import read_summary
 from workbench.lancekit.answers import compacted
+from workbench.lancekit.cell_kinds import ColumnKind, plain_values, value_type
 from workbench.lancekit.cells import LONG_ROW, as_it_is, read_rows, row_bytes, shorter, size_in_words
 from workbench.lancekit.introspect import committed_at
 from workbench.lancekit.read_at import VersionAt
 from workbench.lancekit.read_summary import answered, columns_read, read_apart
+from workbench.lancekit.row_filters import quote_column
 
 
 #: How long a derived read may take, reading and working on what it read.
@@ -355,7 +356,7 @@ def _fitting(part: pa.Table, room: int) -> int:
 
 
 def _plain(table: pa.Table) -> pa.Table:
-    """``table`` with each column's values as Arrow's kernels and numpy take them (`viewer.services.column_kinds`)."""
+    """``table`` with each column's values as Arrow's kernels and numpy take them (`workbench.lancekit.cell_kinds`)."""
     return pa.table({field.name: plain_values(table.column(field.name), field) for field in table.schema})
 
 

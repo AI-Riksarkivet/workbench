@@ -14,7 +14,6 @@ import pytest
 
 from search.core.config import SearchSettings
 from search.services.answer_keys import search_key
-from search.services.filters import extract_filters
 from search.services.spec import SearchSpec
 from search.services.target import resolve_target
 from tests.media_catalog import lake, lakehouse_dir, write_table
@@ -23,6 +22,7 @@ from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.answers import AnswerKey
 from workbench.lancekit.descriptor import DatasetDescriptor
 from workbench.lancekit.registry import DatasetHandle, DatasetRegistry, DescribedAnewError
+from workbench.lancekit.row_filters import FilterOperator, RowFilter
 
 
 COMMITTED = datetime(2026, 12, 5, tzinfo=UTC)
@@ -96,16 +96,6 @@ def test_naming_a_table_searches_THAT_table(tmp_path: Path) -> None:
     target = resolve_target(_handle(tmp_path, PAGES_AND_LINES), "lines")
 
     assert target.row_table_name == "lines"
-
-
-def test_each_table_brings_its_OWN_filterable_fields(tmp_path: Path) -> None:
-    handle = _handle(tmp_path, PAGES_AND_LINES)
-
-    pages = resolve_target(handle, "pages")
-    lines = resolve_target(handle, "lines")
-
-    assert pages.filterable == ["language"]
-    assert lines.filterable == ["hand"]
 
 
 def _lines_with_frames(root: Path) -> DatasetHandle:
@@ -219,7 +209,7 @@ def _as_handle(fake: _CacheHandle) -> DatasetHandle:
     return cast("DatasetHandle", fake)
 
 
-def cache_key(handle: DatasetHandle, spec: SearchSpec, filters: dict[str, str] | None, image: bytes | None) -> AnswerKey | None:
+def cache_key(handle: DatasetHandle, spec: SearchSpec, filters: tuple[RowFilter, ...], image: bytes | None) -> AnswerKey | None:
     return search_key(_SETTINGS, handle, spec, filters, image)
 
 
@@ -229,27 +219,23 @@ def _spec(table: str | None) -> SearchSpec:
 
 def test_two_searchable_tables_never_share_a_cache_entry() -> None:
     handle = _CacheHandle(_descriptor(PAGES_AND_LINES))
-    key_alpha = cache_key(_as_handle(handle), _spec(None), None, None)
-    key_beta = cache_key(_as_handle(handle), _spec("lines"), None, None)
+    key_alpha = cache_key(_as_handle(handle), _spec(None), (), None)
+    key_beta = cache_key(_as_handle(handle), _spec("lines"), (), None)
     assert key_alpha != key_beta, "two different tables' searches share one cache entry — the second caller gets the first table's rows, labelled as its own"
 
 
 def test_the_signature_consults_the_SELECTED_tables_versions() -> None:
     """A commit to ``lines`` has to change the key of a search of ``lines``."""
     handle = _CacheHandle(_descriptor(PAGES_AND_LINES))
-    cache_key(_as_handle(handle), _spec("lines"), None, None)
+    cache_key(_as_handle(handle), _spec("lines"), (), None)
     assert "lines" in handle.asked, f"the signature versioned {handle.asked} while the caller searched `lines` — its writes can never invalidate this entry"
 
 
 def test_the_default_and_its_own_name_share_one_entry() -> None:
     handle = _CacheHandle(_descriptor(PAGES_AND_LINES))
-    named = cache_key(_as_handle(handle), _spec("pages"), None, None)
-    omitted = cache_key(_as_handle(handle), _spec(None), None, None)
+    named = cache_key(_as_handle(handle), _spec("pages"), (), None)
+    omitted = cache_key(_as_handle(handle), _spec(None), (), None)
     assert named == omitted, "naming the default split one question into two cache entries"
-
-
-def test_a_filter_is_taken_only_for_a_declared_field_and_only_when_it_has_a_value() -> None:
-    assert extract_filters({"language": "sv", "hand": "scribe-2", "doc_id": ""}, ["language", "doc_id"]) == {"language": "sv"}
 
 
 def test_a_key_names_its_dataset_and_an_answer_whose_tables_are_not_all_known_is_not_kept() -> None:
@@ -257,8 +243,7 @@ def test_a_key_names_its_dataset_and_an_answer_whose_tables_are_not_all_known_is
     in_lake, in_archive = _CacheHandle(descriptor, "lake"), _CacheHandle(descriptor, "archive")
     unopened = _CacheHandle(descriptor.model_copy(update={"tables": {}}), "lake")
 
-    assert cache_key(_as_handle(in_lake), _spec(None), None, None) != cache_key(_as_handle(in_archive), _spec(None), None, None)
-    assert cache_key(_as_handle(unopened), _spec(None), None, None) is None
-    # A filter that reads the clock, whose quotes make ``now()`` look like part of a text.
-    hidden = SearchSpec.model_validate({"q": "cat", "where": "E'\\'' > now() OR '' = ''"})
-    assert cache_key(_as_handle(in_lake), hidden, None, None) is None
+    assert cache_key(_as_handle(in_lake), _spec(None), (), None) != cache_key(_as_handle(in_archive), _spec(None), (), None)
+    assert cache_key(_as_handle(unopened), _spec(None), (), None) is None
+    kinds = [RowFilter(column="language", op=FilterOperator.EQ, value=value) for value in ("sv", "la")]
+    assert len({cache_key(_as_handle(in_lake), _spec(None), (*one,), None) for one in ([], kinds[:1], kinds[1:], kinds, kinds[::-1])}) == 4

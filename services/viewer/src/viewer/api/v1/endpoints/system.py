@@ -8,7 +8,6 @@ on the documents table.
 """
 
 import logging
-import re
 
 import httpx
 import pyarrow as pa
@@ -17,17 +16,14 @@ from starlette.concurrency import run_in_threadpool
 
 from viewer.api.dependencies import DocKeyParam
 from viewer.api.security import READS_DATASET, CallerDep, CheckerDep, OptionalCallerDep
-from viewer.api.v1.endpoints.chunks import alignments_binding
 from viewer.api.v1.pagination import PaginationDep, page_of, rows_asked
-from viewer.schemas.system import ColumnKind, DbFacts, FilterColumn, HealthResponse, VllmPing
+from viewer.schemas.system import DbFacts, HealthResponse, VllmPing
 from workbench.arrow_answers import arrow_answer, arrow_body, with_metadata
 from workbench.exceptions import NotFoundError
 from workbench.governed.deps import ANONYMOUS_SUBJECT
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.answers import IfNoneMatch, answer_bytes, keyed_reads
 from workbench.lancekit.cells import ROW_ID, as_it_is, read_found, read_slice, shortened
-from workbench.lancekit.column_kinds import FLOAT_TYPES, WHOLE_TYPES
-from workbench.lancekit.introspect import ColumnInfo
 from workbench.lancekit.keys import key_is, validate_doc_key
 from workbench.lancekit.read_at import AtParam
 from workbench.lancekit.read_summary import asked
@@ -132,57 +128,6 @@ def _health(caller: LakehouseCaller, state: AppState, dataset: str | None) -> He
         embed=embed,
         rerank=rerank,
     )
-
-
-#: The Arrow types that a filter compares, by their name without its parameters. A duration is not one of them.
-_KINDS = dict.fromkeys((*WHOLE_TYPES, *FLOAT_TYPES, "decimal128", "decimal256"), ColumnKind.number) | {
-    "bool": ColumnKind.boolean,
-    "date32": ColumnKind.date,
-    "date64": ColumnKind.date,
-    "timestamp": ColumnKind.timestamp,
-    "time32": ColumnKind.time,
-    "time64": ColumnKind.time,
-}
-
-
-def _column_kind(column: ColumnInfo) -> ColumnKind | None:
-    """The kind of ``column``, or None where no filter compares its type.
-
-    Text is the column's own reading of its type: a dictionary of names is text, which a filter's equality reads as its
-    names.
-    """
-    return ColumnKind.text if column.text else _KINDS.get(re.split(r"[\[(]", column.arrow_type, maxsplit=1)[0])
-
-
-def _filterable(column: ColumnInfo, exclude: set[str]) -> ColumnKind | None:
-    # A filter writes a column's name between backticks, and Lance reads none that holds one.
-    if column.name in exclude or column.vector_dim is not None or column.is_blob or "`" in column.name:
-        return None
-    return _column_kind(column)
-
-
-@router.get("/columns", dependencies=[READS_DATASET])
-def columns(caller: CallerDep, state: StateDep, dataset: DatasetParam = None, at: AtParam = None) -> list[FilterColumn]:
-    """Filterable scalar columns of the declared row table (name + friendly kind).
-
-    Lets the UI show *what* can go in a WHERE filter. Vector / blob / list /
-    alignments columns are omitted — they can't appear in a SQL filter anyway.
-    """
-    handle = dataset_handle(state, dataset, caller, at=at)
-    declared = handle.declared
-    if declared.search is None:
-        return []
-    info = handle.descriptor.tables.get(declared.search.row_table)
-    if info is None:
-        return []
-    align = alignments_binding(declared)
-    exclude = {align[1]} if align is not None and align[0] == declared.search.row_table else set()
-    out: list[FilterColumn] = []
-    for column in info.columns:
-        kind = _filterable(column, exclude)
-        if kind is not None:
-            out.append(FilterColumn(name=column.name, type=kind))
-    return out
 
 
 @router.get("/documents", dependencies=[READS_DATASET])

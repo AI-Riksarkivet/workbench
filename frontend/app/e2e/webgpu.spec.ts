@@ -13,12 +13,14 @@ import {
 	removeScreens,
 } from './canvas-pixels';
 import { graphDrawn } from './graph-drawn';
+import { ITEMS, NONE } from './mock-query';
 import { EDGE } from './ports';
 import { png } from './png';
 import { emulateOpenerWithoutFrames, popOut, whileOpenerRendersNothing } from './popout';
 import { panelRow } from './rail';
 import { asRecording, serveFilm } from './recording';
 import { storeReading } from './readings';
+import { newView, pickerOf } from './view-picker';
 import {
 	animationFrames,
 	callsOf,
@@ -294,7 +296,7 @@ test('the atlas draws in the space between its toolbar and its footer, and the p
 	).toBe(true);
 	// The map's tools are in the toolbar's order, the drag tool in View; its display settings and its gestures are
 	// in More, not a line on the map.
-	expect(await groupsAsDrawn(page, 'Atlas')).toEqual(['View', 'More']);
+	expect(await groupsAsDrawn(page, 'Atlas')).toEqual(['Filters', 'View', 'More']);
 	await expect(tools(page, 'Atlas').getByRole('group', { name: 'View' })).toHaveText(
 		/Pan[\s\S]*Lasso/,
 	);
@@ -824,7 +826,7 @@ test('a dataset of a source not marked annotatable offers no send: each send con
 	await expect(page.getByTestId('send-to-project')).toHaveCount(0);
 
 	await page.getByRole('button', { name: 'Maximize Atlas' }).click();
-	await expect(shown(page, 'Atlas')).toContainText('60 points');
+	await expect(shown(page, 'Atlas')).toContainText('40 of 60 match');
 	await page.getByRole('button', { name: /^Select cluster #0, / }).click();
 	await expect(
 		footer(page, 'Atlas').getByRole('button', { name: 'Send 20 items to a project' }),
@@ -2788,93 +2790,119 @@ for (const [width, height] of [
 	});
 }
 
-test('a long SQL filter is a chip whose remove is in reach, and filters that do not fit are counted on Filters and removed from its list', async ({
+test('what a filter and a search find is lit on the whole map and counted, the rest dimmed or not drawn, whichever panel asks and in the link', async ({
+	page,
+	context,
+}) => {
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	await signIn(context, person('Ada'));
+	await page.goto('/datasets/lake~acme%24letters');
+	await expect(shown(page, 'Atlas')).toHaveText('60 points');
+	const filters = tools(page, 'Atlas').getByRole('group', { name: 'Filters' });
+	const only = tools(page, 'Atlas').getByRole('button', { name: 'Only the matches' });
+	await expect(only).toHaveCount(0);
+
+	// Asked on the map, and listed by the results: every point that matches is lit, not the rows listed alone.
+	await filters.getByRole('button', { name: 'Filters' }).click();
+	const form = page.getByRole('form', { name: 'Filter by a column' });
+	await form.getByRole('combobox', { name: /^Column/ }).click();
+	await page.getByRole('option', { name: /^chunk_id/ }).click();
+	await form.getByLabel('From').fill('140');
+	await form.getByRole('button', { name: 'Add filter' }).click();
+	await expect(shown(page, 'Atlas')).toHaveText('20 of 60 match');
+	await expect(tools(page, 'Results')).toContainText('chunk_id ≥ 140');
+	await atlasAtRest(page);
+	const dimmed = (await atlasStats(page))!;
+	expect(dimmed.pointsDrawn).toBe(60);
+	await only.click();
+	await expect.poll(async () => (await atlasStats(page))!.pointsDrawn).toBe(20);
+	expect((await atlasStats(page))!.camera).toEqual(dimmed.camera);
+
+	// Words searched for narrow it further, and are a chip on the map.
+	await page.getByRole('searchbox', { name: /this dataset/ }).fill('map');
+	await page.getByRole('searchbox', { name: /this dataset/ }).press('Enter');
+	await expect(shown(page, 'Atlas')).toHaveText('7 of 60 match');
+	await expect(filters).toContainText('“map”');
+	await expect(page).toHaveURL(/only=1/);
+	await page.reload();
+	await expect(shown(page, 'Atlas')).toHaveText('7 of 60 match');
+	await expect(only).toHaveAttribute('aria-pressed', 'true');
+
+	// Nothing matches: the blank map says so.
+	await page.getByRole('searchbox', { name: /this dataset/ }).fill('xylograph');
+	await page.getByRole('searchbox', { name: /this dataset/ }).press('Enter');
+	await expect(shown(page, 'Atlas')).toHaveText('0 of 60 match');
+	await expect(page.getByText('Nothing on this map matches')).toBeVisible();
+	await filters.getByRole('button', { name: 'Clear the search' }).click();
+	await filters.getByRole('button', { name: 'Remove the filter chunk_id ≥ 140' }).click();
+	await expect(shown(page, 'Atlas')).toHaveText('60 points');
+	await expect(page).not.toHaveURL(/only=|where=|q=/);
+});
+
+test('the items a query’s answer names are shown on the map in a chip that removes them, and a view asks the query again', async ({
+	page,
+	context,
+}) => {
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	await signIn(context, person('Grace'));
+	await page.goto('/datasets/lake~acme%24letters?panel=query');
+	const editor = page.getByRole('textbox', { name: 'SQL' });
+	const toMap = footer(page, 'Query').getByRole('button', { name: 'Show on map' });
+	await editor.fill(NONE);
+	await page.getByRole('button', { name: 'Run', exact: true }).click();
+	await expect(shown(page, 'Query')).toContainText('0');
+	await expect(toMap).toHaveCount(0);
+	await editor.fill(ITEMS);
+	await page.getByRole('button', { name: 'Run', exact: true }).click();
+	await toMap.click();
+
+	await expect(shown(page, 'Atlas')).toHaveText('2 of 60 points lit');
+	await expect(shown(page, 'Results')).toContainText('2 rows');
+	const chip = tools(page, 'Atlas').getByRole('group', { name: 'Filters' });
+	await expect(chip).toContainText(`Query: ${ITEMS}`);
+	await expect(page).not.toHaveURL(/SELECT/);
+	await newView(page, 'Two items');
+	await chip.getByRole('button', { name: 'Clear the query’s items' }).click();
+	await expect(shown(page, 'Atlas')).toHaveText('60 points');
+	await pickerOf(page).click();
+	await page.getByRole('menuitemradio', { name: /^Two items/ }).click();
+	await expect(shown(page, 'Atlas')).toHaveText('2 of 60 points lit');
+});
+
+test('a long filter is a chip whose remove is in reach, and filters that do not fit, a topic chosen in the tree among them, are counted on Filters and removed from its list', async ({
 	page,
 	context,
 }) => {
 	await page.setViewportSize({ width: 1280, height: 800 });
 	await signIn(context, person('Ada'));
-	await page.goto('/datasets/lake~acme%24letters?project=letters');
-	await page.getByRole('searchbox', { name: /this dataset/ }).fill('harbour');
-	await page.getByRole('searchbox', { name: /this dataset/ }).press('Enter');
-	await expect(shown(page, 'Results')).toHaveText('3 results in 2 documents');
-	const filters = tools(page, 'Results').getByRole('group', { name: 'Filters' });
-	const where = async (sql: string): Promise<void> => {
-		await filters.getByRole('button', { name: /^Filters/ }).click();
-		// The raw SQL's disclosure stays as the person left it.
-		const advanced = page.getByText('Advanced — raw SQL (WHERE)');
-		const clause = page.getByRole('textbox', { name: 'The WHERE clause' });
-		await expect(advanced).toBeVisible();
-		if (!(await clause.isVisible())) await advanced.click();
-		await clause.fill(sql);
-		await clause.press('Tab');
-		await page.keyboard.press('Escape');
-	};
-	await where(
-		"collection LIKE '%harbour%' AND title NOT LIKE '%draft%' AND year BETWEEN 1850 AND 1899",
+	const long =
+		'the harbour master counted the ships, the barrels and the grain in the winter of 1850';
+	const asked = [`text.contains.${long}`, 'title.contains.harbour', 'chunk_id.gte.0'];
+	await page.goto(
+		`/datasets/lake~acme%24letters?project=letters&${new URLSearchParams(asked.map((filter) => ['where', filter]))}`,
 	);
-	const remove = filters.getByRole('button', { name: 'Remove SQL filter' });
+	await expect(shown(page, 'Results')).toHaveText('0 matching rows');
+	const filters = tools(page, 'Results').getByRole('group', { name: 'Filters' });
+	const remove = filters.getByRole('button', { name: /^Remove the filter text contains/ });
 	await expect(remove).toBeVisible();
 	await toolbarHolds(page, 'Results', [/^Filters/]);
-	await remove.click();
-	await expect(remove).toHaveCount(0);
-	// A second filter beside it: the topic chosen in the tree.
-	await where("collection = 'Letters' AND title NOT LIKE '%draft%' AND year BETWEEN 1850 AND 1899");
 	await page.getByRole('tab', { name: /^Tree/ }).click();
 	await page.getByRole('button', { name: /^Collections — 4 rows/ }).click();
 	await page.getByRole('button', { name: /^Letters — 3 rows/ }).focus();
 	await page.keyboard.press('Enter');
 	await narrow(page, 'Results', 1, 'ArrowLeft', 420);
 	const button = filters.getByRole('button', { name: /^Filters/ });
-	await expect(button).toHaveText(/Filters\s*·\s*2/);
+	await expect(button).toHaveText(/·\s*4/);
 	await toolbarHolds(page, 'Results', [/^Filters/]);
 	await button.click();
-	const listed = page.getByRole('list', { name: 'Active filters' });
-	await expect(listed.getByRole('listitem')).toHaveCount(2);
-	await listed.getByRole('button', { name: 'Remove SQL filter' }).click();
-	await expect(listed.getByRole('listitem')).toHaveCount(1);
-	await expect(button).toHaveText(/Filters\s*·\s*1/);
-	// The SQL added again beside the topic, and Clear all removes both.
-	await page.keyboard.press('Escape');
-	await where("collection = 'Letters'");
-	await expect(button).toHaveText(/Filters\s*·\s*2/);
-	await button.click();
-	await page.getByRole('button', { name: 'Clear all' }).click();
-	await expect(button).toHaveText(/^\s*Filters\s*$/);
-	await expect(listed).toHaveCount(0);
-});
-
-test('a topic chosen in the tree is a filter: adding a SQL filter after it keeps it, both listed and both asked of search', async ({
-	page,
-	context,
-}) => {
-	await page.setViewportSize({ width: 1280, height: 800 });
-	await signIn(context, person('Ada'));
-	await page.goto('/datasets/lake~acme%24letters?project=letters');
-	await page.getByRole('tab', { name: /^Tree/ }).click();
-	await page.getByRole('button', { name: /^Collections — 4 rows/ }).click();
-	await page.getByRole('button', { name: /^Letters — 3 rows/ }).focus();
-	await page.keyboard.press('Enter');
-	const button = tools(page, 'Results')
-		.getByRole('group', { name: 'Filters' })
-		.getByRole('button', { name: /^Filters/ });
-	await expect(button).toHaveText(/Filters\s*·\s*1/);
-	const asked = page.waitForRequest((req) => {
-		const url = new URL(req.url());
-		return (
-			url.pathname.startsWith('/api/search') &&
-			url.searchParams.get('where') === "collection = 'Letters'"
-		);
-	});
-	await button.click();
-	await page.getByText('Advanced — raw SQL (WHERE)').click();
-	const clause = page.getByRole('textbox', { name: 'The WHERE clause' });
-	await clause.fill("collection = 'Letters'");
-	await clause.press('Tab');
-	expect(new URL((await asked).url()).searchParams.get('topic')).toBe('Letters');
-	await expect(button).toHaveText(/Filters\s*·\s*2/);
-	const listed = page.getByRole('list', { name: 'Active filters' });
-	await expect(listed.getByRole('listitem')).toHaveCount(2);
+	const listed = page.getByRole('list', { name: 'Filters on' });
+	await listed.getByRole('button', { name: /^Remove the filter text contains/ }).click();
+	await expect(page).not.toHaveURL(/text\.contains/);
+	await expect(page).toHaveURL(/topic\.eq\.Letters/);
+	await expect(button).toHaveAccessibleName('Filters, 3 on');
+	await page.getByRole('button', { name: 'Remove all filters' }).click();
+	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
+	await expect(button).toHaveAccessibleName('Filters');
 });
 
 test('an atlas widened past where its legend stands beside its points and narrowed again keeps its toolbar inside it', async ({

@@ -51,7 +51,7 @@
 		total: number;
 		/** How many points the sample drawn was taken from; null where every point is drawn. */
 		sampledOf: number | null;
-		/** How many points a filter and a selection leave lit; null while neither is on. */
+		/** How many of the points that have arrived the filter finds; null while none is on. */
 		lit: number | null;
 		/** How many of the neighbours asked for are shown; null while none are asked for. */
 		near: { shown: number; asked: number } | null;
@@ -94,7 +94,7 @@
 	import type { PointSource } from './source.ts';
 	import { untrack } from 'svelte';
 	import { themeRgba } from '@workbench/gpu/theme-colours';
-	import { packed, paint } from './codes.ts';
+	import { packed, paint, tally } from './codes.ts';
 	import { Arrivals } from './arrivals.ts';
 	import { clusterNames, saidOf, type MapName } from './atlas-names.ts';
 	import { groupPlaces, type GroupPlace } from './atlas-regions.ts';
@@ -117,7 +117,7 @@
 	import NumberLegend from './NumberLegend.svelte';
 	import { numberColours, numberRange } from './atlas-numbers.ts';
 	import {
-		visibleIds,
+		visibleOf,
 		buildClusterLegend,
 		clusterStats as buildClusterStats,
 		buildCategoryLegend,
@@ -729,7 +729,7 @@
 
 	/**
 	 * Per-point membership state (length count, 1 byte/point). Rebuilt only on
-	 * filteredIds / selectedIds / hidden / colouredBy / space change — NOT on the
+	 * matches / only / selectedIds / hidden / colouredBy / space change — NOT on the
 	 * filterAlpha slider (a uniform) and NOT on theme. This is the buffer a
 	 * selection/filter change re-uploads (8× smaller than the old RGBA).
 	 */
@@ -744,6 +744,7 @@
 	$effect(() => {
 		atlas.colouredBy = colouredBy;
 		void hiddenCodes;
+		void (atlas.only && atlas.matches);
 		untrack(() => {
 			if (atlas.dropHidden()) onselection?.();
 		});
@@ -753,9 +754,10 @@
 		const p = pts;
 		if (!p) return null;
 		// Both read once: a million calls cost more than the sets.
-		const lit = atlas.filteredIds;
+		const found = atlas.matches?.mask ?? null;
+		const leftOut = atlas.only ? ST_HIDDEN : ST_DIMMED;
 		const picked = atlas.hasSelection ? atlas.selectedIds : null;
-		const narrowed = lit !== null || picked !== null;
+		const narrowed = found !== null || picked !== null;
 		const hidden = hiddenCodes;
 		const groups = groupsOf(p, colouredBy);
 		const [codes, labels] = [groups?.codes ?? null, groups?.labels ?? null];
@@ -764,8 +766,8 @@
 			const code = codes === null ? 0 : codes[i]!;
 			// The clusters' noise is one group to hide, whatever its number.
 			if (codes !== null && hidden.has(Math.max(code, -1))) states[i] = ST_HIDDEN;
-			else if ((lit !== null && !lit.has(i)) || (picked !== null && !picked.has(i)))
-				states[i] = ST_DIMMED;
+			else if (found !== null && found[i] === 0) states[i] = leftOut;
+			else if (picked !== null && !picked.has(i)) states[i] = ST_DIMMED;
 			// What was looked for stands in front whatever its group; with nothing looked for, one of no group stands back.
 			else if (narrowed || codes === null) states[i] = ST_NORMAL;
 			else states[i] = code < 0 || (labels !== null && !labels[code]) ? ST_NOISE : ST_NORMAL;
@@ -857,10 +859,13 @@
 			memberState,
 		];
 		if (!groups || !places || !rgb || !states) return [];
+		// With the filter's matches alone drawn, a region none of them is of has no name.
+		const drawn = atlas.only && atlas.matches ? tally(groups.codes, atlas.matches.mask) : null;
 		return [...places].flatMap(([code, place]) => {
 			const called = calledIn(groups, code);
 			const i = place.nearest;
-			if (!called || called.text === '' || states[i] === ST_HIDDEN) return [];
+			if (!called || called.text === '') return [];
+			if (drawn === null ? states[i] === ST_HIDDEN : !drawn.has(code)) return [];
 			return [{ ...place, ...called, rgb: [rgb[i * 4]!, rgb[i * 4 + 1]!, rgb[i * 4 + 2]!] }];
 		});
 	}
@@ -964,18 +969,20 @@
 	// the channel + ranking, and hand them to the builders. The presentational
 	// <AtlasLegend/> renders the rows — it computes nothing.
 	const visible = $derived(
-		visibleIds(atlas.filteredIds, atlas.hasSelection ? atlas.selectedIds : null),
+		visibleOf(atlas.matches, atlas.hasSelection ? atlas.selectedIds : null, pts?.count ?? 0),
 	);
 	const legendFiltered = $derived(visible !== null);
 	const clusterRows = $derived(
 		pts?.cluster && colouredBy === 'cluster'
-			? buildClusterLegend(pts.cluster, ranking, visible, isDark, pts.loaded)
+			? buildClusterLegend(pts.cluster, ranking, visible?.mask ?? null, isDark, pts.loaded)
 			: [],
 	);
-	const clusterStatsValue = $derived(buildClusterStats(pts?.cluster, visible, pts?.loaded));
+	const clusterStatsValue = $derived(
+		buildClusterStats(pts?.cluster, visible?.mask ?? null, pts?.loaded),
+	);
 	const categoryChannel = $derived(channelFor(pts, colouredBy));
 	const categoryRows = $derived(
-		buildCategoryLegend(categoryChannel, ranking, visible, isDark, pts?.loaded),
+		buildCategoryLegend(categoryChannel, ranking, visible?.mask ?? null, isDark, pts?.loaded),
 	);
 	const categoryTotal = $derived(
 		categoryChannel?.labels.filter((label) => label !== '').length ?? 0,
@@ -1072,7 +1079,7 @@
 		showAgain(code);
 		const idx: number[] = [];
 		for (let i = 0; i < ch.codes.length; i++) if (ch.codes[i] === code) idx.push(i);
-		atlas.setSelectedIndices(idx);
+		atlas.setSelectedIndices(idx, { by: colouredBy, label: hiddenLabelOf(code, modeLabels) });
 		onselection?.();
 	}
 
@@ -1103,7 +1110,7 @@
 			arrived,
 			total,
 			sampledOf,
-			lit: visible === null ? null : visible.size,
+			lit: atlas.matches?.count ?? null,
 			near:
 				nearMarks === null
 					? null

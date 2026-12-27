@@ -119,11 +119,11 @@ test('a plain table’s rows are narrowed by a column, by a cell and from the ad
 	const chips = toolbar(page, 'Rows').getByRole('button', { name: /^Remove the filter/ });
 	await expect(table.getByRole('row')).toHaveCount(5);
 
-	await toolbar(page, 'Rows').getByRole('button', { name: 'Add filter' }).click();
-	const form = page.getByRole('form', { name: 'Filter the rows' });
+	await toolbar(page, 'Rows').getByRole('button', { name: 'Filters' }).click();
+	const form = page.getByRole('form', { name: 'Filter by a column' });
 	await form.getByRole('combobox', { name: /^Column/ }).click();
 	await page.getByRole('option', { name: /^note/ }).click();
-	await form.getByLabel('Value').fill('salt');
+	await form.getByLabel('Value', { exact: true }).fill('salt');
 	await form.getByRole('button', { name: 'Add filter' }).click();
 	await expect(shown(page, 'Rows')).toHaveText('1–2 of 2 matching rows');
 

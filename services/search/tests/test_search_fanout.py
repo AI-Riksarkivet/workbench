@@ -90,7 +90,7 @@ def test_a_dataset_with_nothing_to_search_is_left_out(catalog: Path, monkeypatch
 @pytest.mark.parametrize(
     ("datasets", "asked", "refused"),
     [
-        (["a", "b"], {"where": "only_a = 1"}, (400, "src~wh$b: the filter names a column that is not there: only_a")),
+        (["a", "b"], {"filter": '{"column": "only_a", "op": "eq", "value": "1"}'}, (422, "src~wh$b: the table has no column 'only_a' to filter by")),
         (["a", "b"], {"phrase": "true"}, (400, "src~wh$b: this dataset's text index keeps no word positions, so it cannot find a phrase")),
         (["a", "b"], {"table": "pages"}, (400, "src~wh$a: dataset declares no searchable table 'pages' — declared: default")),
         (["a", "gone"], {}, (404, "src~wh$gone: dataset 'src~wh$gone' holds no table")),

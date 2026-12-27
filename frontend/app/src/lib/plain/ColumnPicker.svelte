@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	/** One column to pick: its name and kind, and why it is suggested, where it is. */
+	/** One column to pick: its name and kind, and why it comes first, where it does. */
 	export interface ColumnOption {
 		name: string;
 		kind: string;
@@ -10,7 +10,8 @@
 <script lang="ts">
 	/**
 	 * Picks one of a table's columns: the design system's combobox, its trigger the column with its kind's mark, its list
-	 * the suggested columns first, each with why, then the rest with their kinds, found by typing.
+	 * the columns with a reason first (a suggestion's, or what the dataset's description calls them), each with it, then the
+	 * rest with their kinds, found by typing.
 	 */
 	import * as Combobox from '@ui-kit/core/combobox';
 	import { Check } from '@lucide/svelte';
@@ -22,6 +23,7 @@
 		label,
 		placeholder = 'Choose a column…',
 		none,
+		reasoned = 'Suggested',
 		onpick,
 	}: {
 		/** The column picked, '' for none. */
@@ -32,6 +34,8 @@
 		placeholder?: string;
 		/** The row that picks no column, where that is a choice. */
 		none?: string;
+		/** The heading over the columns that carry a reason. */
+		reasoned?: string;
 		onpick: (name: string) => void;
 	} = $props();
 
@@ -83,7 +87,7 @@
 				</Combobox.Item>
 			{/if}
 			{#if suggested.length > 0}
-				<Combobox.Group heading="Suggested">
+				<Combobox.Group heading={reasoned}>
 					{#each suggested as option (option.name)}{@render row(option)}{/each}
 				</Combobox.Group>
 			{/if}

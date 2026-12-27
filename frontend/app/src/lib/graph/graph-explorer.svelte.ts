@@ -371,7 +371,7 @@ class GraphExplorer {
 		// The row the results already hold for this passage (the entity's rows are listed) is opened as it
 		// is: a page corpus's passage names its document, not which of its pages, and the hit names both.
 		// Read from the hits' columns: the document key and the body.
-		const hits = explore.hits;
+		const hits = explore.listed;
 		const docs = hits.texts(view.docKeyField);
 		const bodies = view.bodyField ? hits.texts(view.bodyField) : [];
 		const at = docs.findIndex(

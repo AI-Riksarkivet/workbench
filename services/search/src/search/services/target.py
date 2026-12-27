@@ -9,7 +9,6 @@ from search.services.constants import DURATION_COLUMN
 from search.services.spec import SearchMode
 from workbench.exceptions import NotFoundError, ValidationError
 from workbench.lancekit import column_kinds as kinds
-from workbench.lancekit.capability_tables import topic_layer_columns
 from workbench.lancekit.descriptor import DatasetDescriptor, Declared, FtsBinding, Search, VectorBinding
 from workbench.lancekit.document_fields import document_only_fields
 from workbench.lancekit.introspect import TableInfo
@@ -87,11 +86,9 @@ class SearchTarget(BaseModel):
     #: The key's fields, the document's first where it is one of them (`attach_captions` narrows its read by the first).
     key_fields: list[str]
     payload_columns: list[str]
-    filterable: list[str]
-    topic_columns: list[str]
+    #: The row table's facts at the version opened, its text index's among them.
+    row_info: TableInfo
     fts: FtsBinding | None
-    #: Whether a phrase can be found: not by a text index that keeps no word positions.
-    finds_phrases: bool
     vectors: dict[str, VectorBinding]
     #: Why the search cannot rank by each mode it was described with and its tables cannot rank by.
     lost_modes: dict[str, str] = {}
@@ -171,10 +168,8 @@ def resolve_target(handle: DatasetHandle, table: str | None = None) -> SearchTar
         row_table_name=search.row_table,
         key_fields=[field for field in declared.identity.item_fields if field in declared.identity.key_fields],
         payload_columns=hit_columns(declared, row_info),
-        filterable=list(search.filterable),
-        topic_columns=topic_layer_columns([c.name for c in row_info.columns]),
+        row_info=row_info,
         fts=search.fts,
-        finds_phrases=search.fts is None or not any(index.positions is False and index.columns == [search.fts.column] for index in row_info.indexes),
         vectors=dict(search.vectors),
         lost_modes=_lost_modes(handle.descriptor, search),
         alignments_column=alignments_column,

@@ -93,6 +93,7 @@ export function followDatasetLink(opened: OpenedDataset, link: DockLink): void {
 		return;
 	}
 	if (plain.facts?.id !== opened.id) return;
+	plain.map.only = link.only;
 	// The link the page holds already (a page mounted again on newer versions follows its own address once more) moves
 	// nothing: the rows' page, sort and open row the reader has are kept.
 	const node = plain.linked;

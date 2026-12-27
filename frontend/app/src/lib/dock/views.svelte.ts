@@ -26,12 +26,14 @@
  * and the marker clears itself. Of the layout only what the reader arranged counts (`rearranged`,
  * `./layout.ts`): the inspector an item opens by itself is none of it.
  */
+import * as v from 'valibot';
 import type { LayoutConfig } from '@ui-kit/core/dock';
 import type { ApiResult } from '#lib/api/client.ts';
 import type { SharedView, SharedViewsListing } from '#lib/api/views.api.ts';
+import { AskedSchema } from '#lib/api/query.api.ts';
 import { readPlacement } from '#lib/atlas/pictures.ts';
 import { readPublishIds } from '#lib/explore/published-labels.ts';
-import { parseFilters } from '#lib/plain/filters.ts';
+import { parseFilters } from '#lib/explore/filters/filters.ts';
 import { parseSetups } from '#lib/plain/setup.ts';
 import { overfull, savedOf, withQuery, type SavedQuery } from '#lib/query/saved.ts';
 import { readStoredLayout } from './layout.ts';
@@ -97,7 +99,13 @@ function readView(view: StoredView): ViewRead {
 	if (filters === null)
 		return {
 			status: 'unreadable',
-			detail: 'the filters of its rows are not ones this workbench can read',
+			detail: 'its filters are not ones this workbench can read',
+		};
+	const asked = v.safeParse(v.nullish(AskedSchema, null), view.asked);
+	if (!asked.success)
+		return {
+			status: 'unreadable',
+			detail: 'the query whose items it showed is not one this workbench can read',
 		};
 	const queries = savedOf(view.queries);
 	if (queries === null)
@@ -117,6 +125,8 @@ function readView(view: StoredView): ViewRead {
 			node: view.node ?? null,
 			entity: readEntity(view.entity),
 			filters,
+			only: view.only === true,
+			asked: asked.output,
 			// A view saved before the atlas had pictures holds none: it draws dots.
 			thumbs: view.thumbs === true,
 			placement: readPlacement(view.placement),

@@ -1,12 +1,13 @@
 /**
  * Saved views — named read-plane selections (a FiftyOne-class curation convenience).
  *
- * A "view" is just a named `SearchSpec` (query + mode + filters + topic + where), so a
+ * A "view" is just a named `SearchSpec` (query + mode + filters), so a
  * reviewer can return to "the low-confidence HTR lines" or "the ambiguous speaker
  * cluster". Pure logic (no Svelte, no storage) so it's testable; the runes store
  * (saved-views.svelte.ts) wraps this over localStorage. See `explore.svelte.ts`'s `spec` and `runSearch`.
  */
 import type { SearchSpec } from '@workbench/explorer-api';
+import { parseFilters } from './filters/filters.ts';
 
 export interface SavedView {
 	name: string;
@@ -22,6 +23,23 @@ export function stripEphemeral(spec: SearchSpec): SearchSpec {
 	const clean: SearchSpec = { ...spec };
 	delete clean.image;
 	return clean;
+}
+
+/** A search as it was kept, with what of it can be searched for now, and whether filters it was kept with are left out: one
+ *  kept as SQL, or by a topic of its own, says nothing a filter is made of. */
+export function readSpec(kept: SearchSpec): { spec: SearchSpec; left: boolean } {
+	const {
+		where,
+		topic,
+		prefilter: _,
+		filters,
+		...rest
+	} = kept as SearchSpec & Record<string, unknown>;
+	const read = filters === undefined ? [] : parseFilters(filters);
+	return {
+		spec: { ...(rest as SearchSpec), ...(read?.length ? { filters: read } : {}) },
+		left: Boolean(where) || Boolean(topic) || read === null,
+	};
 }
 
 /** Insert or overwrite a view by (name, dataset), newest first. */

@@ -17,7 +17,7 @@ import lance
 import pyarrow as pa
 
 from lance_atlas import SELECTED_ROWS, Atlas, Channel, Distribution, GoneError, RangeError, Reads, Space, SpaceError, TableIdentity
-from lance_atlas.distribution import NAMES_BYTES, NAMES_ROWS, READ_BYTES, READ_SECONDS
+from lance_atlas.distribution import NAMES_BYTES, NAMES_ROWS, READ_BYTES, READ_SECONDS, over_table
 from workbench.exceptions import NotFoundError, ValidationError
 from workbench.lancekit.answers import dataset_of
 from workbench.lancekit.blobs import blobs_sized
@@ -74,8 +74,19 @@ def counted(
     that cut it told to the request's summary."""
     with as_problems():
         found = atlas.distribution(column, rowids=rowids, of=of, like=like, check=check)
+    return _cut_told(found, selected=rowids is not None)
+
+
+def values_of(ds: lance.LanceDataset, column: str, check: Callable[[], None]) -> Distribution:
+    """How ``column`` of ``ds`` is spread, as :func:`counted` says it of a map's table."""
+    with as_problems():
+        found = over_table(ds, column, READS, like=None, grouped=False, check=check)
+    return _cut_told(found, selected=False)
+
+
+def _cut_told(found: Distribution, *, selected: bool) -> Distribution:
     for bound in found.cut:
-        cut(*(_ROWS[rowids is not None] if bound == "rows" else _CUTS[bound]))
+        cut(*(_ROWS[selected] if bound == "rows" else _CUTS[bound]))
     return found
 
 

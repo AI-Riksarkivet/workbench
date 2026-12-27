@@ -28,11 +28,14 @@ from fastapi import APIRouter, Path, Query, Request, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from lance_atlas import Distribution
 from viewer.api.dependencies import ScanSlotsDep
 from viewer.api.security import AUTHENTICATED, READS_DATASET, CallerDep
+from viewer.services.atlas_reads import values_of
 from viewer.services.derived_views import VECTOR_MAX_DIM
 from viewer.services.history import MOST_VERSIONS, PAGE_VERSIONS, AsOf, TableHistory, as_of, table_history
 from viewer.services.integrity import check_integrity
+from viewer.services.matches import every_match, match_body
 from viewer.services.plain_rows import (
     MAX_OFFSET,
     MAX_PAGE,
@@ -41,13 +44,14 @@ from viewer.services.plain_rows import (
     in_scan_slot,
     read_page,
     read_row,
+    words_of,
 )
 from viewer.services.published_labels import NO_LAKEHOUSE
-from viewer.services.row_filters import FiltersParam, RowFilter
 from viewer.services.schema import DatasetSchema, keys_and_references
 from viewer.services.schema import dataset_schema as schema_of
 from workbench.arrow_answers import arrow_body
-from workbench.exceptions import NotFoundError
+from workbench.build_slots import in_turn
+from workbench.exceptions import NotFoundError, UnprocessableError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.answers import (
     UNKEPT,
@@ -79,6 +83,7 @@ from workbench.lancekit.registry import (
     reason_for,
     undescribed,
 )
+from workbench.lancekit.row_filters import FiltersParam, RowFilter
 from workbench.lancekit.suggestion import DescriptorSuggestion
 from workbench.media.deps import StateDep
 from workbench.media.read_route import ReadRoute
@@ -529,7 +534,7 @@ async def table_rows(
 ) -> Response:
     """One page of a table's rows, from its schema alone, read as the caller: in table order or sorted, a full-text
     search's hits where a full-text index is, or the rows most like one where a vector index is (400 otherwise), each
-    narrowed by every ``filter``, a column, an operator and a value (`viewer.services.row_filters.RowFilter`;
+    narrowed by every ``filter``, a column, an operator and a value (`workbench.lancekit.row_filters.RowFilter`;
     422 for one the table cannot answer, 400 for one past its bounds). One Arrow IPC stream of the rows as Lance reads
     them (`viewer.services.plain_rows.read_page`), tagged by the table at the version read
     (`workbench.lancekit.answers`): the same page after no commit is answered 304. A filtered read stops once every
@@ -565,7 +570,87 @@ async def table_rows(
         return await run_in_threadpool(lambda: answer_bytes(state.answers, key, if_none_match, lambda: build(None)))
     if (unchanged := not_modified(key, if_none_match)) is not None:
         return unchanged
-    return tagged(await state.answers.get_or_build_async(key, build, len, gone=request.is_disconnected), key)
+    return tagged(await in_turn(lambda: state.answers.get_or_build_async(key, build, len, gone=request.is_disconnected)), key)
+
+
+@router.get("/datasets/{dataset_id}/tables/{table}/matches", dependencies=[READS_DATASET])
+async def table_matches(
+    request: Request,
+    caller: CallerDep,
+    state: StateDep,
+    slots: ScanSlotsDep,
+    dataset_id: str,
+    table: TableParam,
+    filters: FiltersParam = None,
+    q: Annotated[str | None, Query(min_length=1, max_length=500)] = None,
+    column: Annotated[str | None, Query(max_length=256)] = None,
+    version: VersionAt | None = None,
+    if_none_match: IfNoneMatch = None,
+) -> Response:
+    """Every row of a table the words find and the filters admit, as the set of their row ids a map of the table marks
+    (`viewer.services.matches`): the rows the page of the same ``q``, ``column`` and ``filter`` is cut from, but not the best
+    of them alone. How many ``matched`` and the table's ``total`` are in the metadata. Bounded, stopped, tagged and refused as
+    the filtered page is."""
+    wanted = RowFilter.parse(filters)
+    if not wanted and q is None:
+        raise UnprocessableError("a match needs words or a filter")
+    asked(f"every match in {table}", *([f"“{q}”"] if q else []), *(one.words for one in wanted))
+
+    def _open() -> tuple[AnswerKey, Callable[[threading.Event], bytes]]:
+        handle = dataset_handle(state, dataset_id, caller)
+        ds, info = table_at(handle, table, version)
+        words = None if q is None else words_of(ds, info, q, column)
+        key = AnswerKey(
+            dataset=dataset_of(handle),
+            reads=(TableRead.of(handle.qualified_table(table), ds),),
+            request=request_digest(declared_digest(handle), "matches", q, column, *(one.model_dump_json() for one in wanted)),
+        )
+        return key, lambda stop: match_body(every_match(ds, info, wanted, words, slots, stop), total=ds.count_rows())
+
+    key, build = await run_in_threadpool(_open)
+    if (unchanged := not_modified(key, if_none_match)) is not None:
+        return unchanged
+    return tagged(await in_turn(lambda: state.answers.get_or_build_async(key, build, len, gone=request.is_disconnected)), key)
+
+
+@router.get("/datasets/{dataset_id}/tables/{table}/values", dependencies=[READS_DATASET], response_model=Distribution)
+async def column_values(
+    request: Request,
+    caller: CallerDep,
+    state: StateDep,
+    slots: ScanSlotsDep,
+    dataset_id: str,
+    table: TableParam,
+    column: Annotated[str, Query(min_length=1, max_length=256)],
+    version: VersionAt | None = None,
+    if_none_match: IfNoneMatch = None,
+) -> Response:
+    """The values a filter on ``column`` is chosen from: its most frequent ones with how many rows hold each, or a number's
+    least and greatest (`lance_atlas.Distribution`), within the bounds a distribution is read by and with what they left out
+    said. Read in the pod's scan slot, stopped once nobody waits, and kept but for one its time cut. 400 for a column whose
+    values are neither numbers nor names."""
+    asked(f"the values of {column}")
+
+    def _open() -> tuple[AnswerKey, Callable[[threading.Event], Distribution]]:
+        handle = dataset_handle(state, dataset_id, caller)
+        ds, _ = table_at(handle, table, version)
+        key = AnswerKey(
+            dataset=dataset_of(handle),
+            reads=(TableRead.of(handle.qualified_table(table), ds),),
+            request=request_digest(declared_digest(handle), "values", column),
+        )
+        return key, lambda stop: in_scan_slot(slots, stop, lambda check: values_of(ds, column, check), doing="counting this column", helps="try again")
+
+    key, build = await run_in_threadpool(_open)
+    if (unchanged := not_modified(key, if_none_match)) is not None:
+        return unchanged
+
+    def size(found: Distribution) -> int:
+        # One time cut is not kept: asked again, it may be reached.
+        return sys.maxsize if "seconds" in found.cut else len(found.model_dump_json())
+
+    found = await in_turn(lambda: state.answers.get_or_build_async(key, build, size, gone=request.is_disconnected))
+    return tagged(found.model_dump_json().encode(), None if "seconds" in found.cut else key, media_type="application/json")
 
 
 @router.get("/datasets/{dataset_id}/tables/{table}/rows/{rowid}", dependencies=[READS_DATASET])

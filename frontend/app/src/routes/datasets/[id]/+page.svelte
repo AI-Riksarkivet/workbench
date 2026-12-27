@@ -11,8 +11,8 @@
 	 * inspector, and so does a link that names a row; while nothing is selected it is put away, where it stood kept for the
 	 * next selection (`putAway`), unless the reader opens it.
 	 *
-	 * THE ADDRESS IS THE VIEW (`#lib/dock/link.ts`): the search, the topic, the row opened, the graph's
-	 * entity, a plain table's set-ups and the node its rows are filtered to, the panels shown and the one
+	 * THE ADDRESS IS THE VIEW (`#lib/dock/link.ts`): the search, the filters, the row opened, the graph's
+	 * entity, a plain table's set-ups and the node its rows list, the panels shown and the one
 	 * maximized are written into it as they change (replacing the
 	 * history entry, so Back leaves the dataset), and a link or a reload opens on them: the panels it names
 	 * are brought in front over the restored layout.
@@ -74,7 +74,7 @@
 	import { readDockLink, unusedOf, writeDockLink, type DockLink } from '#lib/dock/link.ts';
 	import { startWorkbench, type WorkbenchSession } from '#lib/dock/session.ts';
 	import { openWorkbenchStore, type ViewSnapshot } from '#lib/dock/store.ts';
-	import { fitView } from '#lib/dock/view-fit.ts';
+	import { fitItems, fitView } from '#lib/dock/view-fit.ts';
 	import { readSharedView, type DockViews, type ViewRead } from '#lib/dock/views.svelte.ts';
 	import type { ApiResult } from '#lib/api/client.ts';
 	import { openSharedView, type SharedView } from '#lib/api/views.api.ts';
@@ -85,6 +85,10 @@
 	import { graphGate, itemsHaveMedia, panelGates } from '#lib/explore/pane-capabilities.ts';
 	import { serviceHealth } from '#lib/explore/service-health.svelte.ts';
 	import { graphExplorer } from '#lib/graph/graph-explorer.svelte.ts';
+	import { itemColumns, itemsTable } from '#lib/explore/filters/item-columns.ts';
+	import { showItems } from '#lib/query/on-map.ts';
+	import { activeTable } from '@workbench/explorer-api/descriptor';
+	import type { RowFilter } from '@workbench/explorer-api/row-filters';
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 	import { thumbSource } from '#lib/atlas/pictures.ts';
 	import { titleOf } from '#lib/nav.ts';
@@ -201,6 +205,23 @@
 	/** What applying a view did that the person should know: a shared view opened, a refusal, or what is gone. */
 	let viewNotice = $state<{ text: string; problem: boolean } | null>(null);
 
+	/** The search and the filters shown or lit: a selection made in the graph or by a query stands in their place, while
+	 *  one made on the map is of what they lit. */
+	const searchedFor = (): { q: string; filters: readonly RowFilter[] } =>
+		explore.mapSelection === null || explore.mapSelection.of === 'atlas'
+			? { q: explore.spec.q, filters: explore.filters }
+			: { q: '', filters: [] };
+	/** Whether the map draws nothing but what is lit, while something is. */
+	const onlyMatches = (): boolean =>
+		isPlain
+			? plain.map.only && (!!plain.rows.q || plain.rows.filters.length > 0)
+			: crossFilter.map.only &&
+				(!explore.browsing || explore.filters.length > 0) &&
+				(explore.mapSelection?.of !== 'atlas' ||
+					!!explore.spec.q ||
+					!!explore.spec.image ||
+					explore.filters.length > 0);
+
 	/** What a view holds of what is on screen now. The header reads it for a moment after this page is gone
 	 *  (`#lib/shell/shown.svelte.ts`), so none of it is a derived of the page's. */
 	function snapshot(): ViewSnapshot | null {
@@ -209,10 +230,12 @@
 			layout: storedOf(arranged),
 			table: isPlain ? plain.table : null,
 			setups: isPlain ? $state.snapshot(plain.setups) : {},
-			q: isPlain ? plain.rows.q : explore.mapSelection === null ? explore.spec.q || null : null,
+			q: isPlain ? plain.rows.q : searchedFor().q || null,
 			node: isPlain ? plain.linked : null,
 			entity: isPlain ? null : graphExplorer.selectedId,
-			filters: isPlain ? $state.snapshot(plain.rows.filters) : [],
+			filters: $state.snapshot(isPlain ? plain.rows.filters : searchedFor().filters),
+			only: onlyMatches(),
+			asked: isPlain ? null : (explore.mapSelection?.asked ?? null),
 			thumbs: canShowPictures && crossFilter.picturesOn(id),
 			placement: crossFilter.picturePlacement,
 			labels: isPlain ? [] : labels.shown(id),
@@ -227,7 +250,6 @@
 		link.node !== null ||
 		link.filters.length > 0 ||
 		link.q !== null ||
-		link.topic !== null ||
 		link.row !== null ||
 		link.entity !== null ||
 		link.labels.length > 0 ||
@@ -401,15 +423,19 @@
 
 	/** Apply what a view holds that the dataset still holds; answers what it names that is gone, as sentences. */
 	function applySnapshot(saved: ViewSnapshot): readonly string[] {
+		const items = view === null ? null : itemsTable(view, activeTable());
 		const { view: held, missing } = isPlain
 			? fitView(saved, heldTables(), plain.facts?.unreadable ?? {})
-			: { view: saved, missing: [] };
+			: fitItems(saved, items, () =>
+					view === null || items === null ? [] : itemColumns(view, items),
+				);
 		let gone: string[] = [];
 		if (isPlain) {
 			// A table that is gone takes its set-ups, node and search with it: the table in view keeps its own.
 			if (saved.table === null || held.table !== null) {
 				if (held.table !== null && held.table !== plain.table) plain.choose(held.table);
 				plain.restore(held.setups, held.node, held.filters);
+				plain.map.only = held.only;
 				if (held.q || (held.node === null && plain.rows.q)) plain.search(held.q ?? '');
 			}
 		} else {
@@ -417,9 +443,21 @@
 			const entity = noGraph === null ? held.entity : null;
 			if (noGraph !== null) gone = [`The graph’s node ${held.entity} is not selected: ${noGraph}.`];
 			if (entity !== null) graphExplorer.open(id, entity);
-			if (held.q === null && entity !== null) graphExplorer.listEntity(entity);
-			else if (held.q && (held.q !== explore.spec.q || explore.mapSelection !== null))
-				explore.apply({ ...explore.spec, q: held.q });
+			const { q, filters } = held;
+			if (held.asked !== null) void showItems(id, held.asked);
+			else if (q === null && filters.length === 0 && entity !== null)
+				graphExplorer.listEntity(entity);
+			else if (
+				(q ?? '') !== explore.spec.q ||
+				JSON.stringify(filters) !== JSON.stringify(explore.filters) ||
+				explore.mapSelection !== null
+			)
+				explore.apply({
+					...explore.spec,
+					q: q ?? '',
+					filters: filters.length > 0 ? filters : undefined,
+				});
+			crossFilter.map.only = held.only;
 		}
 		if (view !== null) {
 			crossFilter.setPictures(id, held.thumbs && canShowPictures);
@@ -532,7 +570,7 @@
 		/** A row a link opened that still waits for its search keeps its place in the address. */
 		const linked = showing && active === null ? explore.linked : null;
 		const time = active && view?.hasTime ? view.time(active) : null;
-		const searched = !isPlain && explore.mapSelection === null;
+		const searched = isPlain ? { q: '', filters: plain.rows.filters } : searchedFor();
 		// The address as it is now (a shallow replace is not a navigation), not as the page opened.
 		const here = new URLSearchParams(location.search);
 		if (sharedApplied) here.delete('view');
@@ -543,10 +581,10 @@
 		return writeDockLink(here, {
 			setups: isPlain ? plain.setups : {},
 			node: isPlain ? plain.linked : null,
-			filters: isPlain ? plain.rows.filters : [],
-			q: isPlain ? plain.rows.q : searched && explore.spec.q ? explore.spec.q : null,
-			mode: searched && explore.spec.q ? (explore.spec.mode ?? null) : null,
-			topic: searched ? (explore.spec.topic ?? null) : null,
+			filters: searched.filters,
+			only: onlyMatches(),
+			q: isPlain ? plain.rows.q : searched.q || null,
+			mode: searched.q ? (explore.spec.mode ?? null) : null,
 			row:
 				active && view
 					? view.keyFields.map((k) => String(active[k] ?? ''))
@@ -698,6 +736,7 @@
 				{kind}
 				{gates}
 				savedViews={views}
+				{view}
 			/>
 		{/if}
 	</div>

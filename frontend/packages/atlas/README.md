@@ -71,12 +71,13 @@ fails with an error whose `status` is 404 is no longer listed: the map asks `ope
 
 ## What the reader did
 
-`AtlasState` holds the selection, the points your search lit (`setFilter(keys)`), an item's neighbours (`near`), the
+`AtlasState` holds the selection, the points your filter finds (`setFilter(keys)`, or
+`setFilterRows(has)` for one that finds more than a page names, told by row id; `only` draws them alone), an item's neighbours (`near`), the
 colouring and what is hidden. Make one a map and keep it where it should outlive the map; two maps on a page share
 nothing but the bytes they read. A point's key is `keyOf(identity)`.
 
 `selectedIds` are places in the points held now, of points that are loaded and shown: a category hidden is not selected, and hiding one
-takes its points out of the selection. A large table is drawn from a sample whose places are given to other
+takes its points out of the selection, as `only` does those the filter leaves out. A large table is drawn from a sample whose places are given to other
 points as the view moves, so keep, send or compare a selection by `selectedIdentities()` or `selectedRowids()`.
 
 `onselection` tells of another selection, `onhover` of the point under the pointer (null for none), `onpress` of the point

@@ -6,8 +6,8 @@ The table is one tiny row, read on demand per request so a topics rebuild is
 picked up without restarting the server; an undeclared capability or absent
 table returns ``built: false``. One the description names and its tables do not hold is a 404 with why.
 
-The topic *filter* lives on the search group (``topic=`` matches any topic
-layer column); this route is only the hierarchy.
+A topic chosen in it is a filter on ``topic``, which any topic layer's column meets
+(`workbench.lancekit.row_filters.asked_of`); this route is only the hierarchy.
 
 No ``from __future__ import annotations`` here: FastAPI introspects these
 signatures at runtime, so the annotations stay real objects.

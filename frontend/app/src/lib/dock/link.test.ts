@@ -56,7 +56,6 @@ const views: fc.Arbitrary<DockLink> = fc
 	.record({
 		q: fc.option(words(20), { nil: null }),
 		mode: fc.option(words(8), { nil: null }),
-		topic: fc.option(words(20), { nil: null }),
 		row: fc.option(
 			fc.array(fc.string({ unit: 'binary', maxLength: 12 }), { minLength: 1, maxLength: 3 }),
 			{
@@ -94,7 +93,9 @@ const views: fc.Arbitrary<DockLink> = fc
 			),
 			{ maxLength: 3 },
 		),
+		only: fc.boolean(),
 		setupProblem: fc.constant(null),
+		filtersProblem: fc.constant(null),
 		entityProblem: fc.constant(null),
 	})
 	.map((view) => ({
@@ -130,6 +131,7 @@ const addresses = fc
 					'node',
 					'nodeof',
 					'where',
+					'only',
 				),
 				fc.constantFrom(...SETUP_PARAMS),
 				fc.string({ maxLength: 6 }),
@@ -146,7 +148,6 @@ const addresses = fc
 const EMPTY: DockLink = {
 	q: null,
 	mode: null,
-	topic: null,
 	row: null,
 	doc: null,
 	t: null,
@@ -156,11 +157,13 @@ const EMPTY: DockLink = {
 	setups: {},
 	node: null,
 	filters: [],
+	only: false,
 	thumbs: false,
 	placement: 'grid',
 	labels: [],
 	labelsProblem: null,
 	setupProblem: null,
+	filtersProblem: null,
 	entityProblem: null,
 };
 
@@ -169,7 +172,6 @@ describe('a dataset page’s link', () => {
 		const link: DockLink = {
 			q: 'harbour master',
 			mode: 'fts',
-			topic: 'Letters',
 			row: ['letter/001', '2'],
 			doc: null,
 			t: 12.5,
@@ -186,11 +188,13 @@ describe('a dataset page’s link', () => {
 				{ column: 'price', op: 'lt', value: '1.50' },
 				{ column: 'kind', op: 'not_null' },
 			],
+			only: true,
 			thumbs: true,
 			placement: 'points',
 			labels: ['019b000000017000800000000000000a'],
 			labelsProblem: null,
 			setupProblem: null,
+			filtersProblem: null,
 			entityProblem: null,
 		};
 		const written = writeDockLink(new URLSearchParams('project=acme&q=old&table=chunks'), link);
@@ -286,7 +290,7 @@ describe('a dataset page’s link', () => {
 					expect(link.entityProblem).toEqual(expect.any(String));
 				expect(link.t ?? 0).toBeGreaterThanOrEqual(0);
 				expect(Number.isFinite(link.t ?? 0)).toBe(true);
-				expect([link.q, link.mode, link.topic, link.doc].every((value) => value !== '')).toBe(true);
+				expect([link.q, link.mode, link.doc].every((value) => value !== '')).toBe(true);
 				expect(v.safeParse(Setups, link.setups).success).toBe(true);
 				for (const [panel, names] of Object.entries(SETUP_OF)) {
 					// An empty value names no column: a set-up of empty values alone is no set-up.
@@ -294,8 +298,8 @@ describe('a dataset page’s link', () => {
 					const kept = link.setups[panel as keyof typeof SETUP_OF] !== undefined;
 					if (given && !kept) expect(link.setupProblem).toEqual(expect.any(String));
 				}
-				if (params.has('where') && link.filters.length === 0)
-					expect(link.setupProblem).toEqual(expect.any(String));
+				if ((params.has('where') && link.filters.length === 0) || params.get('topic'))
+					expect(link.filtersProblem).toEqual(expect.any(String));
 			}),
 			RUNS,
 		);

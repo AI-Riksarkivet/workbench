@@ -15,6 +15,8 @@
  * dataset's points carry whatever its identity key, so a point opens on any dataset. A selection is a
  * gesture, not a read anyone holds again, so it is a call on the same transport, not a cached read.
  *
+ * Matches: every point a search by words and its filters find, by row id (`GET /api/atlas/matches`, `./row-ids.ts`).
+ *
  * Spreads: how a column's values are spread over a space's table, or over the points selected of it
  * (`/api/atlas/distribution`), for the statistics of a selection.
  */
@@ -32,10 +34,12 @@ import type { ChunkRef } from '@workbench/arrow/chunks';
 import type { DatasetView } from '@workbench/explorer-api/descriptor';
 import type { Rows } from '@workbench/arrow/rows';
 import { query, stored } from '#lib/reads.svelte.ts';
-import { orFail } from './datasets.api.ts';
+import { askFilters, type RowFilter } from '@workbench/explorer-api/row-filters';
+import { FILTERED_TIMEOUT_MS, orFail } from './datasets.api.ts';
 import { heldView } from './explore.api.ts';
 import { answerEntry, readBytes, readJSON } from './client.ts';
 import { forgetOtherVersions, reading } from './reading.ts';
+import { RowIds } from './row-ids.ts';
 import { serviceUrl } from './services.ts';
 
 /** How `view` names a point of `space`: by its key as its rows are named, grouped by document. */
@@ -105,8 +109,38 @@ export function atlasRows(rowids: number[]): Promise<Rows> {
 	return getAtlasChunks(rowids);
 }
 
+/** What a match on the map asks: words, as a search by keyword finds them, and filters. */
+export interface MatchAsked {
+	dataset: string;
+	space: string;
+	/** The searchable table whose items match, the dataset's default where null. */
+	table: string | null;
+	q: string;
+	phrase: boolean;
+	fuzziness: number;
+	filters: readonly RowFilter[];
+}
+
+/** Every point of a space whose item the words find and the filters admit. */
+export const atlasMatches = stored(
+	'unchecked',
+	async ({ dataset, space, table, q, phrase, fuzziness, filters }: MatchAsked) => {
+		const asked = new URLSearchParams({ dataset, space });
+		if (table !== null) asked.set('table', table);
+		if (q) {
+			asked.set('q', q);
+			if (phrase) asked.set('phrase', 'true');
+			if (fuzziness > 0) asked.set('fuzziness', String(fuzziness));
+		}
+		askFilters(asked, filters);
+		const url = serviceUrl('viewer', `/api/atlas/matches?${asked}`);
+		const read = await readBytes(url, 'the viewer', { timeoutMs: FILTERED_TIMEOUT_MS });
+		return RowIds.of(answerEntry('atlas-matches', url, orFail(read)));
+	},
+);
+
 const count = v.pipe(v.number(), v.integer(), v.minValue(0));
-const DistributionAnswer: v.GenericSchema<unknown, Distribution> = v.object({
+export const DistributionAnswer: v.GenericSchema<unknown, Distribution> = v.object({
 	column: v.string(),
 	kind: v.picklist(['number', 'category']),
 	whole: v.boolean(),

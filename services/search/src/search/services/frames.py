@@ -31,22 +31,15 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _ranked_or_fallback(rank: Callable[..., pa.Table], *, scoped: bool) -> pa.Table:
-    """What ``rank`` answers within its scope, or without it where the scoped ranking fails.
-
-    A scope may name a column the frame table lacks. The join to the row table applies it all the same.
+def _ranked(rank: Callable[[], pa.Table]) -> pa.Table:
+    """What ``rank`` answers.
 
     Raises:
-        ServiceUnavailableError: The unscoped ranking failed. A missing index is no such failure: Lance then reads every
-            row (measured on pylance 15.0.0).
+        ServiceUnavailableError: The ranking failed. A missing index is no such failure: Lance then reads every row
+            (measured on pylance 15.0.0).
     """
-    if scoped:
-        try:
-            return rank(scoped=True)
-        except Exception:
-            logger.info("scoped rank failed; retrying unscoped (the prefilter names a non-frame column)", exc_info=True)
     try:
-        return rank(scoped=False)
+        return rank()
     except Exception as exc:
         logger.warning("ranking frames failed", exc_info=True)
         raise ServiceUnavailableError("the frames could not be ranked") from exc
@@ -66,12 +59,7 @@ def frame_search(
 
     ``scope_where`` narrows the frames that are ranked, and ``where`` the rows they are joined to.
     """
-
-    def rank(*, scoped: bool) -> pa.Table:
-        scope = scope_where if scoped else None
-        return vector_search(frames, vec, column, payload_columns=target.key_fields, n=n, where=scope)
-
-    ranked = _ranked_or_fallback(rank, scoped=bool(scope_where))
+    ranked = _ranked(lambda: vector_search(frames, vec, column, payload_columns=target.key_fields, n=n, where=scope_where))
     return frames_to_row_hits(target, ranked, where)
 
 
@@ -91,12 +79,7 @@ def frame_fts_search(
     """
     if not query:
         return pa.table({})
-
-    def rank(*, scoped: bool) -> pa.Table:
-        scope = scope_where if scoped else None
-        return keyword_search(frames, MatchQuery(query, column), payload_columns=target.key_fields, n=n, where=scope)
-
-    ranked = _ranked_or_fallback(rank, scoped=bool(scope_where))
+    ranked = _ranked(lambda: keyword_search(frames, MatchQuery(query, column), payload_columns=target.key_fields, n=n, where=scope_where))
     return frames_to_row_hits(target, ranked, where)
 
 

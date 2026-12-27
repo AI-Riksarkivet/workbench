@@ -1,8 +1,9 @@
 /**
- * A plain table's filters: a column, an operator and a value, as the rows door takes them
- * (`viewer.services.row_filters`), and how each is worded, typed in, carried by a link and kept in a view.
+ * The filters of a dataset's items or of a plain table's rows: a column, an operator and a value, as every door that
+ * takes them does (`workbench.lancekit.row_filters`), and how each is worded, typed in, carried by a link and kept in a
+ * view.
  *
- * Which operators a column takes is the server's answer (`ColumnView.operators`): nothing here decides it. A value is
+ * Which operators a column takes is the server's answer (`operators`): nothing here decides it. A value is
  * kept as the text a person typed or a cell holds, and the server converts it by the column's own type, refusing by
  * name what the type does not hold.
  *
@@ -13,10 +14,11 @@
  * Pure, so each wording and the round trip are testable without a browser.
  */
 import * as v from 'valibot';
-import type { ColumnView } from '#lib/api/datasets.api.ts';
-import { RowFilter, type FilterOperator } from '#lib/api/row-filters.ts';
+import type { Distribution } from '@workbench/atlas';
+import type { FilterColumn } from '@workbench/explorer-api';
+import { RowFilter, type FilterOperator } from '@workbench/explorer-api/row-filters';
 
-/** The most filters one read takes (`viewer.services.row_filters.MAX_FILTERS`). */
+/** The most filters one read takes (`workbench.lancekit.row_filters.MAX_FILTERS`). */
 export const MAX_FILTERS = 12;
 
 /** An operator as a person reads it: `long` in the list it is picked from, `short` between a chip's column and value. */
@@ -48,22 +50,25 @@ const VALUELESS: ReadonlySet<FilterOperator> = new Set([
 
 export const takesValue = (op: FilterOperator): boolean => !VALUELESS.has(op);
 
-const isMoment = (kind: ColumnView['kind']): boolean =>
+const isMoment = (kind: FilterColumn['kind']): boolean =>
 	kind === 'timestamp' || kind === 'date' || kind === 'time';
 
 /** `op` as the list of a column's operators writes it: a date comes before another, a number is less than one. */
-export const operatorWords = (op: FilterOperator, kind: ColumnView['kind']): string =>
+export const operatorWords = (op: FilterOperator, kind: FilterColumn['kind']): string =>
 	(isMoment(kind) ? MOMENTS[op] : undefined) ?? WORDS[op].long;
 
-/** A filter in one line, as its chip says it: "n ≥ 3", "note contains “salt”", "note is null". */
-export function filterLabel({ column, op, value }: RowFilter): string {
-	if (!takesValue(op)) return `${column} ${WORDS[op].short}`;
+/** A filter in one line, as its chip says it, its column called `name`: "n ≥ 3", "note contains “salt”", "note is null". */
+export function filterLabel({ column, op, value }: RowFilter, name = column): string {
+	if (!takesValue(op)) return `${name} ${WORDS[op].short}`;
 	const words = WORDS[op].short;
-	return `${column} ${words} ${/^[\d.:TZ+-]+$/.test(value ?? '') ? value : `“${value ?? ''}”`}`;
+	return `${name} ${words} ${/^[\d.:TZ+-]+$/.test(value ?? '') ? value : `“${value ?? ''}”`}`;
 }
 
 /** The field a value of `kind` is typed in: its `type`, and the least step a browser lets through. */
-export function valueInput(kind: ColumnView['kind'], stored = ''): { type: string; step?: string } {
+export function valueInput(
+	kind: FilterColumn['kind'],
+	stored = '',
+): { type: string; step?: string } {
 	// The browser's own field for a moment holds milliseconds at the finest, and shows nothing of one stored finer.
 	if (isMoment(kind) && /\.\d{4,}/.test(stored)) return { type: 'text' };
 	if (kind === 'date') return { type: 'date' };
@@ -76,14 +81,46 @@ export function valueInput(kind: ColumnView['kind'], stored = ''): { type: strin
 }
 
 /** A stored value as its field shows it: a moment's field takes no zone, and a zoned column's values are UTC. */
-export const valueShown = (kind: ColumnView['kind'], value: string): string =>
+export const valueShown = (kind: FilterColumn['kind'], value: string): string =>
 	kind === 'timestamp' ? value.replace(' ', 'T').replace(/(Z|[+-]00:?00)$/, '') : value;
+
+/** What a filter may be made of: a column, its kind and its type, and what may be asked of it. */
+export type Filterable = Pick<FilterColumn, 'name' | 'kind' | 'arrow_type' | 'operators'> & {
+	/** What the dataset's description calls it, where it names it. */
+	described?: string | undefined;
+};
+
+/** Whether a range may be asked of a column: from a value to another, both among what is asked for. */
+export const takesRange = (column: Filterable): boolean =>
+	column.operators.includes('gte') && column.operators.includes('lte');
+
+/** Whether the viewer counts a column's values for a filter to be chosen from: names and numbers, and no moment. */
+export const hasValues = ({ kind, operators }: Filterable): boolean =>
+	operators.includes('eq') && ['text', 'integer', 'float', 'decimal'].includes(kind);
+
+/** The longest name a distribution holds whole (`lance_atlas.distribution.NAME_CHARS`): one this long may be cut. */
+const WHOLE_NAME = 200;
+
+/** The values a filter on a column is picked from, each with how many rows hold it: its most frequent ones, where they
+ *  are few enough that these say most of the column; none where they are not, so that a list of them would tell little. */
+export function valuesOf(spread: Distribution): { value: string; count: number }[] {
+	if (spread.kind !== 'category') return [];
+	const values = spread.categories.map((value, i) => ({ value, count: spread.counts[i] ?? 0 }));
+	const listed = values.reduce((sum, { count }) => sum + count, 0);
+	return listed < spread.others ? [] : values.filter(({ value }) => value.length < WHOLE_NAME);
+}
+
+/** The filters that ask for `column` from `low` to `high`, an end left empty being open. */
+export const rangeFilters = (column: string, low: string, high: string): RowFilter[] => [
+	...(low === '' ? [] : [{ column, op: 'gte' as const, value: low }]),
+	...(high === '' ? [] : [{ column, op: 'lte' as const, value: high }]),
+];
 
 /** The filter a cell's menu offers: the rows holding its value (`eq`), or every other one (`ne`); null where a filter
  *  cannot ask for it (a column taking no equality, a number that is none, a cell the page holds in `partial` or not at
  *  all, whose value nobody here knows). */
 export function cellFilter(
-	column: Pick<ColumnView, 'name' | 'kind' | 'operators'>,
+	column: Pick<FilterColumn, 'name' | 'kind' | 'operators'>,
 	value: unknown,
 	op: 'eq' | 'ne',
 	partial = false,
@@ -143,7 +180,7 @@ export function readFilters(params: Pick<URLSearchParams, 'getAll'>): {
 	return filters === null || filters.some((f) => takesValue(f.op) !== (f.value !== undefined))
 		? {
 				filters: [],
-				problem: 'its filters are not ones the workbench can read, so they were not used',
+				problem: 'they are not ones this workbench can read',
 			}
 		: { filters, problem: null };
 }

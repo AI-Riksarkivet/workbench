@@ -31,6 +31,7 @@
 	import PlayerPanel from './panels/PlayerPanel.svelte';
 	import { plain as plainTable } from '#lib/plain/plain.svelte.ts';
 	import ResultsPanel from './panels/ResultsPanel.svelte';
+	import type { DatasetView } from '@workbench/explorer-api/descriptor';
 	import QueryPanel from './panels/QueryPanel.svelte';
 	import ReadsPanel from './panels/ReadsPanel.svelte';
 	import RowPanel from './panels/RowPanel.svelte';
@@ -65,7 +66,8 @@
 	 * disabled with its reason, and shows that reason inside where a saved view or a link opened it.
 	 * `arranged`: the arrangement, with where the inspector stood when it left the dock (`layout.ts`).
 	 * `selected`: whether something is selected for the inspector to show.
-	 * `savedViews`: the dataset's, whose queries the Query panel lists.
+	 * `savedViews`: the dataset's, whose queries the Query panel lists. `view`: its description, where it has one, by which
+	 * that panel knows an answer's items.
 	 */
 	let {
 		arranged = $bindable(),
@@ -75,6 +77,7 @@
 		kind,
 		gates,
 		savedViews,
+		view,
 	}: {
 		arranged: Arranged;
 		selected: boolean;
@@ -83,6 +86,7 @@
 		kind: DatasetKind;
 		gates: PanelGates;
 		savedViews: DockViews;
+		view: DatasetView | null;
 	} = $props();
 
 	const plain = $derived(kind === 'plain');
@@ -214,7 +218,7 @@
 	{#if gates.query !== null}
 		<UnavailablePanel title={titleOf('query')} reason={gates.query} />
 	{:else}
-		<QueryPanel views={savedViews} />
+		<QueryPanel views={savedViews} {view} />
 	{/if}
 {/snippet}
 {#snippet schema()}

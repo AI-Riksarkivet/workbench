@@ -3,11 +3,12 @@
  * draws the map, so two maps on a page share nothing and one that is mounted again (a panel moved in a dock) finds what
  * it left. Over one universe of points, by their index (an index costs no text on the path that recolours them):
  *
- *   - `filteredIds`: the points an app's search found, given as keys ({@link AtlasState.setFilter}; null: none is on);
+ *   - `matches`: the points an app's filter finds, told by their keys ({@link AtlasState.setFilter}) or by their row ids
+ *     ({@link AtlasState.setFilterRows}); null: none is on. The rest are dimmed, or not drawn at all (`only`);
  *   - `selectedIds`: what the reader picked on the map (a lasso, or a category of the legend);
  *   - `near`: while an item's neighbours are listed, they and it alone are lit, over both.
  *
- * A point left out of either set is dimmed, so a lasso after a search shows the hits inside it and a search after a
+ * A point either leaves out is dimmed, so a lasso after a search shows the hits inside it and a search after a
  * lasso the selection's hits. A key is the text {@link keyOf} makes of a point's identity.
  */
 import { keyOf, standsOf, type DictColumn, type Identity, type Points } from './points.ts';
@@ -137,6 +138,12 @@ function pickOf(
 	};
 }
 
+/** The points a filter finds: a byte a point, 1 for one it does, and how many they are. */
+export interface Matches {
+	mask: Uint8Array;
+	count: number;
+}
+
 /** Shared sentinel for colour modes with nothing hidden. The store always
  *  reassigns the Map (never this Set), so a plain frozen-by-contract empty Set
  *  is safe to hand out — callers only ever read `.size` / `.has`. */
@@ -152,8 +159,13 @@ export class AtlasState {
 	selectedIds = $state.raw<Set<number>>(new Set());
 	/** What was picked, as it was then; null while nothing is, or no points are shown. */
 	picked = $state.raw<Picked | null>(null);
-	/** Point indices of the current search+facet results; null ⇒ no active filter. */
-	filteredIds = $state.raw<Set<number> | null>(null);
+	/** The points the filter finds; null ⇒ no active filter. */
+	matches = $state.raw<Matches | null>(null);
+	/** Whether the points the filter leaves out are not drawn at all, in place of dimmed. */
+	only = $state(false);
+	/** The group of the legend whose points the reader selected, by its label in the colouring `by`; null for a selection made
+	 *  otherwise. */
+	pickedGroup = $state.raw<{ by: ColorBy; label: string } | null>(null);
 	/** The item whose neighbours are listed and theirs, nearest first, by key: the map
 	 *  joins them to it and dims every other point, over whatever the filter and the selection leave lit. Null while no
 	 *  list of neighbours is in front. */
@@ -175,9 +187,6 @@ export class AtlasState {
 	get hasSelection(): boolean {
 		return this.selectedIds.size > 0;
 	}
-	get hasFilter(): boolean {
-		return this.filteredIds !== null;
-	}
 	/** The labels hidden in the colour mode `mode` (shared EMPTY set if none). */
 	hiddenIn(mode: ColorBy): ReadonlySet<string> {
 		return this.hiddenByMode.get(mode) ?? EMPTY;
@@ -185,31 +194,67 @@ export class AtlasState {
 
 	// ── setters ──────────────────────────────────────────────────────────────
 
-	/** Leave lit the points `keys` name, those that arrive later included; the rest are dimmed. */
+	/** Leave lit the points `keys` name, those that arrive later included. */
 	setFilter(keys: readonly string[]): void {
-		this.#filter = keys;
-		const map = this.keyToIndex;
-		const next = new Set<number>();
-		for (const key of keys) {
-			const i = map.get(key);
-			if (i !== undefined) next.add(i);
-		}
-		this.filteredIds = next;
+		this.#filter = { keys };
+		this.#match();
+	}
+
+	/** Leave lit the points whose row id `has` says the filter finds, those that arrive later included: a filter that finds
+	 *  hundreds of thousands is a set of numbers, not of keys. */
+	setFilterRows(has: (rowid: number) => boolean): void {
+		this.#filter = { has };
+		this.#match();
 	}
 
 	/** Clear the filter (back to every point). */
 	clearFilter(): void {
 		this.#filter = null;
-		this.filteredIds = null;
+		this.matches = null;
+	}
+
+	/** Which of the points held now the filter finds. */
+	#match(): void {
+		const [filter, points] = [this.#filter, this.points];
+		if (filter === null || points === null) {
+			this.matches = null;
+			return;
+		}
+		const mask = new Uint8Array(points.count);
+		let count = 0;
+		if ('keys' in filter) {
+			for (const key of filter.keys) {
+				const i = this.keyToIndex.get(key);
+				if (i === undefined || mask[i] === 1) continue;
+				mask[i] = 1;
+				count += 1;
+			}
+		} else {
+			const { rowid, loaded } = points;
+			if (rowid)
+				for (let i = 0; i < points.count; i++)
+					if ((!loaded || loaded[i] === 1) && filter.has(rowid[i]!)) {
+						mask[i] = 1;
+						count += 1;
+					}
+		}
+		this.matches = { mask, count };
 	}
 
 	/** Replace the map selection with an explicit FULL index set (no truncation), but for the points not seen: those that
-	 *  have not arrived, and those of a category hidden. */
-	setSelectedIndices(idx: readonly number[]): void {
+	 *  have not arrived, those of a category hidden, and those a filter leaves out that are not drawn. */
+	setSelectedIndices(
+		idx: readonly number[],
+		group: { by: ColorBy; label: string } | null = null,
+	): void {
 		const { points } = this;
 		const loaded = points?.loaded;
 		const hidden = points && this.#hiddenAmong(points.cluster ?? null, points.channels ?? {});
-		const seen = idx.filter((i) => (!loaded || loaded[i] === 1) && !hidden?.(i));
+		const drawn = this.only ? (this.matches?.mask ?? null) : null;
+		const seen = idx.filter(
+			(i) => (!loaded || loaded[i] === 1) && !hidden?.(i) && (drawn === null || drawn[i] === 1),
+		);
+		this.pickedGroup = seen.length > 0 ? group : null;
 		this.#selectedKeys = null;
 		this.selectedIds = new Set(seen);
 		this.#pickedIds = this.selectedIds;
@@ -227,20 +272,31 @@ export class AtlasState {
 				: null;
 	}
 
-	/** Take the points of the categories hidden now out of the selection, which holds what is seen alone; whether any
-	 *  was. */
+	/** Take the points that are not drawn now out of the selection, which holds what is seen alone (those of a category
+	 *  hidden, and those the filter leaves out while `only` its matches are drawn); whether any was. */
 	dropHidden(): boolean {
 		const { points, picked } = this;
 		if (!points || picked === null) return false;
-		const gone = this.#hiddenAmong(picked.cluster, picked.channels);
-		if (gone === null) return false;
+		const ofHidden = this.#hiddenAmong(picked.cluster, picked.channels);
+		const { mask } = (this.only ? this.matches : null) ?? { mask: null };
+		if (ofHidden === null && mask === null) return false;
+		const places = this.#pickedIds === null ? null : [...this.#pickedIds];
+		const filter = this.#filter;
+		/** Whether the filter leaves out what was picked as `row`: by its row id, which outlives its place on the map. */
+		const leftOut = (row: number): boolean => {
+			if (mask === null || filter === null) return false;
+			if ('has' in filter && picked.rowids) return !filter.has(picked.rowids[row]!);
+			return places !== null && mask[places[row]!] !== 1;
+		};
+		const gone = (row: number): boolean => ofHidden?.(row) === true || leftOut(row);
 		// A point is judged by the codes it was picked with, which a sample's has no more once its chunk is drawn; one of a
 		// selection laid out afresh, by those it has now.
 		const hidden = new Set<number>();
 		const kept: number[] = [];
 		if (this.#pickedIds === null) {
 			const now = this.#hiddenAmong(points.cluster ?? null, points.channels ?? {});
-			for (const i of this.selectedIds) if (now?.(i)) hidden.add(i);
+			for (const i of this.selectedIds)
+				if (now?.(i) || (mask !== null && mask[i] !== 1)) hidden.add(i);
 		} else {
 			let row = 0;
 			for (const i of this.#pickedIds) {
@@ -276,6 +332,7 @@ export class AtlasState {
 	clearSelection(): void {
 		this.#selectedKeys = null;
 		this.picked = null;
+		this.pickedGroup = null;
 		if (this.selectedIds.size > 0) this.selectedIds = new Set();
 	}
 
@@ -334,7 +391,7 @@ export class AtlasState {
 	}
 
 	/** Forget the points `[from, to)`, given up by the map (a sampled space's detail the view left): no key names them,
-	 *  and the selection and the filter no longer hold them, so the indices may be given to other points. A key one of
+	 *  and the selection no longer holds them, so the indices may be given to other points. A key one of
 	 *  them named is named again by `restored` (the sample's points drawn again in their place). */
 	forgetRange(from: number, to: number, restored: Map<string, number>): void {
 		this.keyToIndex = this.keyToIndex.without(from, to, restored);
@@ -342,7 +399,6 @@ export class AtlasState {
 			new Set([...ids].filter((i) => i < from || i >= to));
 		if ([...this.selectedIds].some((i) => i >= from && i < to))
 			this.selectedIds = outside(this.selectedIds);
-		if (this.filteredIds !== null) this.filteredIds = outside(this.filteredIds);
 	}
 
 	/** Which points the selection indexes, so the same points loaded again keep it. */
@@ -356,8 +412,8 @@ export class AtlasState {
 	 *  another, whose points arrive chunk by chunk; null once the reader picks again. */
 	#selectedKeys: string[] | null = null;
 
-	/** The keys the filter was given, so points of the same universe that arrive later are looked for too. */
-	#filter: readonly string[] | null = null;
+	/** What the filter finds, so points of the same universe that arrive later are looked for too. */
+	#filter: { keys: readonly string[] } | { has: (rowid: number) => boolean } | null = null;
 
 	/** Reset everything tied to the loaded universe (`universe`, the name of the points' source)
 	 *  when it changes. The same points loaded again (a panel remounted by the dock when it is moved,
@@ -380,7 +436,7 @@ export class AtlasState {
 				this.selectedIds = next;
 			}
 			// More of the same points (a chunk arrived): the filter holds the ones of them the search found.
-			if (this.#filter && this.filteredIds !== null) this.setFilter(this.#filter);
+			this.#match();
 			return;
 		}
 		this.#universe = universe;
@@ -388,8 +444,9 @@ export class AtlasState {
 		this.#selectedKeys = null;
 		this.selectedIds = new Set();
 		this.picked = null;
-		this.#filter = null;
-		this.filteredIds = null;
+		this.pickedGroup = null;
 		this.hiddenByMode = new Map();
+		// The filter is the app's, over whichever points it draws.
+		this.#match();
 	}
 }

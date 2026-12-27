@@ -432,11 +432,6 @@ def answer_bytes(
     return tagged(answers.get_or_build(key, build, len), key, media_type=media_type)
 
 
-def moment_free(key: AnswerKey, *filters: str | None) -> AnswerKey | None:
-    """``key``, or ``None`` where a filter depends on the moment it runs (:func:`depends_on_the_moment`)."""
-    return None if depends_on_the_moment(*filters) else key
-
-
 def merged(keys: Mapping[str, AnswerKey], *request: object) -> AnswerKey:
     """The key of an answer made from several kept ones (hits fused from several corpora): every table each read, and a
     digest of their requests and ``request``."""
@@ -466,7 +461,6 @@ __all__ = [
     "held_bytes",
     "keyed_reads",
     "merged",
-    "moment_free",
     "not_modified",
     "request_digest",
     "table_bytes",

@@ -1,9 +1,6 @@
-"""Response models for the system endpoints (``/api/health``, ``/api/columns``,
-``/api/documents``)."""
+"""Response models for the system endpoints (``/api/health``, ``/api/documents``)."""
 
 from __future__ import annotations
-
-from enum import StrEnum
 
 from pydantic import BaseModel
 
@@ -39,26 +36,3 @@ class HealthResponse(BaseModel):
     db_error: str | None = None
     embed: VllmPing
     rerank: VllmPing
-
-
-class ColumnKind(StrEnum):
-    """What a filterable column holds, which decides how a value is typed for it and written in a filter.
-
-    A date, a moment and a time of day are kinds of their own, since Lance compares each with another form of literal
-    (`lance_docs/lance/guide/read_and_write.md` § Filter push-down).
-    """
-
-    number = "number"
-    boolean = "boolean"
-    date = "date"
-    timestamp = "timestamp"
-    #: A time of day.
-    time = "time"
-    text = "text"
-
-
-class FilterColumn(BaseModel):
-    """A scalar ``chunks`` column the UI may put in a WHERE filter (name + kind)."""
-
-    name: str
-    type: ColumnKind

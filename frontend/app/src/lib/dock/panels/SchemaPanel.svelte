@@ -58,9 +58,9 @@
 	import { writtenVersion } from '#lib/api/reading.ts';
 	import { formatDay } from '#lib/dates.ts';
 	import DescriptionPane from '#lib/describe/DescriptionPane.svelte';
-	import type { RowFilter } from '#lib/api/row-filters.ts';
+	import type { RowFilter } from '@workbench/explorer-api/row-filters';
 	import FilterChip from '#lib/dock/FilterChip.svelte';
-	import { filterLabel } from '#lib/plain/filters.ts';
+	import { filterLabel } from '#lib/explore/filters/filters.ts';
 	import CheckPane from '#lib/schema/CheckPane.svelte';
 	import { checking } from '#lib/schema/check.svelte.ts';
 	import { columnFaults } from '#lib/schema/findings.ts';

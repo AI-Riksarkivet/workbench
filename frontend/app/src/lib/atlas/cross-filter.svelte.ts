@@ -1,6 +1,6 @@
 /**
  * What the dataset's map and the rest of the page know of each other: the map's own state (`@workbench/atlas`'s
- * `AtlasState`: the selection, the points a search lit, an item's neighbours, the colouring), the projection shown and
+ * `AtlasState`: the selection, the points a filter lit (`./lit.svelte.ts`), an item's neighbours, the colouring), the projection shown and
  * how its points are drawn.
  *
  * One for the page, not one a map: the dock mounts a panel again when it is moved, maximized or popped out, and the
@@ -8,9 +8,8 @@
  * outside the map.
  */
 import { AtlasState, type ThumbPlacement } from '@workbench/atlas';
-import type { Rows } from '@workbench/arrow/rows';
 import type { AtlasSpace } from '@workbench/explorer-api';
-import { rowKeysOf } from '#lib/explore/utils.ts';
+import type { DatasetView } from '@workbench/explorer-api/descriptor';
 
 class CrossFilter {
 	/** The dataset's map: its selection, its filter, its colouring. */
@@ -34,9 +33,11 @@ class CrossFilter {
 		this.picturesFor = on ? dataset : null;
 	}
 
-	/** Light a search's hits on the map, by their key columns (`rowKeysOf`, which a point's key is made as). */
-	setFilteredFromHits(hits: Rows): void {
-		this.map.setFilter(rowKeysOf(hits));
+	/** The projection of `view`'s that is read: the one chosen where the dataset declares it, else its first. The choice may
+	 *  be another dataset's, or the one the page starts with, and the viewer refuses a space the dataset does not declare. */
+	spaceOf(view: Pick<DatasetView, 'atlasSpaces'>): AtlasSpace {
+		const { atlasSpaces: spaces } = view;
+		return spaces.some((s) => s.name === this.space) ? this.space : (spaces[0]?.name ?? this.space);
 	}
 }
 

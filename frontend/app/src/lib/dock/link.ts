@@ -4,10 +4,12 @@
  * this browser, `#lib/dock/store.ts`); the link carries what it must for another person to land on the
  * same view, and nothing that is a credential or a preference:
  *
- * - `q`, `mode`, `topic`: the search (a topic is the tree's selection);
+ * - `q`, `mode`: the search; `where`, once each: what filters the dataset's items or a plain table's rows
+ *   (`#lib/explore/filters/filters.ts`; a topic chosen in the tree is one of them); `only`: `1` while the map draws
+ *   nothing but what they and the search find;
  * - `row`, once per field an item is named by (`DatasetView.keyFields`: the opened row's document, then the rest of its
  *   key), and `t` (the moment of a recording it opened at); `doc` with `t` names a moment of a document alone;
- * - `entity`: the id of the knowledge graph's selected node, whose rows are listed where the link names no search and no topic;
+ * - `entity`: the id of the knowledge graph's selected node, whose rows are listed where the link names no search and no filter;
  * - `thumbs`: `1` while the atlas draws its points as their pictures (`crossFilter.picturesOn`), and beside it
  *   `at`: `points` while those pictures are drawn at their points rather than on the grid, absent (and any other
  *   value read) for the grid (`crossFilter.picturePlacement`);
@@ -16,8 +18,9 @@
  * - a table nobody stamped: the Atlas, Graph and Tree set-ups (`#lib/plain/setup.ts`, `ax`, `gs`, `tn`, …), so a
  *   link draws what its sender drew on a browser that never saved it, and `node` with `nodeof` (`graph` or
  *   `tree`): the node whose rows the Rows panel lists. A set-up that does not validate, or is longer than a
- *   link should carry, is left out and `setupProblem` says why; and its rows' filters (`#lib/plain/filters.ts`,
- *   `where`, once each).
+ *   link should carry, is left out and `setupProblem` says why.
+ *
+ * What a query's answer lit is in no address, as no query is; a saved view keeps it.
  *
  * A list is the parameter repeated rather than one value joined by a separator, so no value needs a
  * separator escaped and the query stays as `URLSearchParams` writes it.
@@ -29,8 +32,8 @@
  * browser.
  */
 import { readSetups, SETUP_PARAMS, writeSetups, type Setups } from '#lib/plain/setup.ts';
-import { FILTER_PARAM, readFilters, writeFilters } from '#lib/plain/filters.ts';
-import type { RowFilter } from '#lib/api/row-filters.ts';
+import { FILTER_PARAM, readFilters, writeFilters } from '#lib/explore/filters/filters.ts';
+import type { RowFilter } from '@workbench/explorer-api/row-filters';
 import { LABELS_PARAM, readPublishIds } from '#lib/explore/published-labels.ts';
 import type { ThumbPlacement } from '@workbench/atlas';
 import { readPlacement } from '#lib/atlas/pictures.ts';
@@ -49,7 +52,6 @@ const MAX_NODE = 3072;
 export interface DockLink {
 	q: string | null;
 	mode: string | null;
-	topic: string | null;
 	/** The opened row's key, a value for each of its view's `keyFields`. */
 	row: string[] | null;
 	doc: string | null;
@@ -65,10 +67,14 @@ export interface DockLink {
 	max: PanelId | null;
 	setups: Setups;
 	node: LinkedNode | null;
-	/** What a plain table's rows are narrowed by. */
+	/** What the items, or a plain table's rows, are narrowed by. */
 	filters: readonly RowFilter[];
-	/** Why a link's set-up or its filters were left out; never written. */
+	/** Whether the map draws only what the search and the filters find. */
+	only: boolean;
+	/** Why a link's set-up was left out; never written. */
 	setupProblem?: string | null;
+	/** Why its filters, or some of them, were left out; never written. */
+	filtersProblem?: string | null;
 	/** Why the node a link names was left out; never written. */
 	entityProblem?: string | null;
 	/** Why the row a link names was left out; never written. */
@@ -94,6 +100,7 @@ const OWNED = [
 	'node',
 	'nodeof',
 	FILTER_PARAM,
+	'only',
 	...SETUP_PARAMS,
 ] as const;
 
@@ -125,7 +132,6 @@ export function readDockLink(params: Pick<URLSearchParams, 'get' | 'getAll' | 'h
 	return {
 		q: text(params.get('q')),
 		mode: text(params.get('mode')),
-		topic: text(params.get('topic')),
 		row: row.length > 0 ? row : null,
 		doc: text(params.get('doc')),
 		t: params.has('t') && Number.isFinite(t) ? Math.max(0, t) : null,
@@ -142,8 +148,18 @@ export function readDockLink(params: Pick<URLSearchParams, 'get' | 'getAll' | 'h
 				? { of: nodeOf, id: node }
 				: null,
 		filters: where.filters,
+		only: params.get('only') === '1',
 		entityProblem: entityProblem(params.get('entity')),
-		setupProblem: [problem, where.problem].filter((p) => p !== null).join('; and ') || null,
+		setupProblem: problem,
+		filtersProblem:
+			[
+				params.get('topic')
+					? 'a topic is a filter like any other now, and is chosen in the Tree or on the map'
+					: null,
+				where.problem,
+			]
+				.filter((p) => p !== null)
+				.join('; and ') || null,
 	};
 }
 
@@ -152,6 +168,7 @@ export function unusedOf(link: DockLink): string | null {
 	const said = [
 		link.rowProblem ? `This link’s item was not opened: ${link.rowProblem}.` : null,
 		link.setupProblem ? `This link’s set-up was not used: ${link.setupProblem}.` : null,
+		link.filtersProblem ? `This link’s filters were not all used: ${link.filtersProblem}.` : null,
 		link.entityProblem
 			? `This link’s node of the graph was not selected: ${link.entityProblem}.`
 			: null,
@@ -169,7 +186,6 @@ export function writeDockLink(params: URLSearchParams, link: DockLink): URLSearc
 	};
 	set('q', link.q);
 	set('mode', link.mode);
-	set('topic', link.topic);
 	for (const key of link.row ?? []) out.append('row', key);
 	set('doc', link.row === null ? link.doc : null);
 	set('t', link.t === null ? null : String(Math.round(link.t * 100) / 100));
@@ -185,5 +201,6 @@ export function writeDockLink(params: URLSearchParams, link: DockLink): URLSearc
 		out.set('nodeof', link.node.of);
 	}
 	writeFilters(out, link.filters);
+	set('only', link.only ? '1' : null);
 	return out;
 }

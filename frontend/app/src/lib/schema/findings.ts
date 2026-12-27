@@ -5,7 +5,7 @@
  * each wording is held by its unit test.
  */
 import type { Finding, IntegrityReport } from '#lib/api/datasets.api.ts';
-import type { RowFilter } from '#lib/api/row-filters.ts';
+import type { RowFilter } from '@workbench/explorer-api/row-filters';
 import { counted } from '#lib/dock/panel-footer.ts';
 
 /** One thing wrong, and the filters whose rows it is about; null where no filter lists them. */

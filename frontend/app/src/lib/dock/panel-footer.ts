@@ -29,6 +29,10 @@ export function counted(n: number, one: string, other = `${one}s`): string {
 	return `${n.toLocaleString()} ${n === 1 ? one : other}`;
 }
 
+/** How many of all there are match, as a map lights them: "20,412 of 145,175 match". */
+export const matching = ({ matched, total }: { matched: number; total: number }): string =>
+	`${matched.toLocaleString()} of ${total.toLocaleString()} match`;
+
 /** A page of `total` things, by the positions of its first and last: "1–50 of 12,430 rows". `things` is the plural. */
 export function range(first: number, last: number, total: number, things: string): string {
 	if (total === 0) return `0 ${things}`;
@@ -40,6 +44,13 @@ export function range(first: number, last: number, total: number, things: string
 export function rangeOfMore(first: number, last: number, things: string): string {
 	return `${first.toLocaleString()}–${last.toLocaleString()} shown, more ${things} follow`;
 }
+
+/** Why the rows a filter admits are not counted. */
+export const UNCOUNTED: Cut = {
+	text: 'Not counted',
+	detail:
+		'Counting every row these filters admit would read the whole of a large column, so the table is read as far as this page. An index on the column would let it be counted.',
+};
 
 /** How long a read took, at the precision a person reads it: "42 ms", "1.2 s", "12 s". */
 export function readTime(ms: number): string {

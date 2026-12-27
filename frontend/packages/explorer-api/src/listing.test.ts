@@ -25,7 +25,7 @@ describe('a listing', () => {
 				new Response(new Blob([new Uint8Array(tableToIPC(page, 'stream'))])),
 			)) as unknown as typeof fetch;
 		await listDocuments(1, 24, answer);
-		await listRows(1, 24, answer);
+		await listRows(1, 24, [], answer);
 		expect(store.stats().kinds).toMatchObject({ documents: 1, rows: 1 });
 		expect(Object.keys(store.stats().kinds).filter((kind) => kind.startsWith('/'))).toEqual([]);
 	});

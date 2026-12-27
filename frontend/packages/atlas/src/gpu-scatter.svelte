@@ -442,9 +442,10 @@
 		const runs = (spans ?? [[0, count] as const])
 			.map(([from, to]) => [from, Math.min(to, count)] as const)
 			.filter(([from, to]) => to > from);
-		const held = runs.reduce((sum, [from, to]) => sum + to - from, 0);
+		if (orderStale) writeOrder(gpu, runs);
 		const zoomed = camera.zoom.scale;
-		const drawnAs = pointLook(held, width * height, zoomed);
+		// Those not drawn make room: a few matches alone are read as a few points are.
+		const drawnAs = pointLook(ordered, width * height, zoomed);
 		dotSize = pointSize > 0 ? Math.max(1.5, pointSize) : drawnAs.size;
 		meter?.begin();
 		s.resize(width, height, camera.ratio);

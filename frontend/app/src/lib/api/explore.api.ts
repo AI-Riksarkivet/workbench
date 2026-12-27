@@ -23,6 +23,7 @@ import {
 	type SearchSpec,
 } from '@workbench/explorer-api';
 import { query, stored } from '#lib/reads.svelte.ts';
+import type { RowFilter } from '@workbench/explorer-api/row-filters';
 import { readsAtLatest } from './datasets.api.ts';
 import { forgetOtherVersions, reading } from './reading.ts';
 
@@ -57,10 +58,20 @@ export const documentsPage = stored(
 	({ page, perPage }) => listDocuments(page, perPage),
 );
 
-/** One page of the dataset's rows, the browse list of a dataset whose items are its rows (it declares no document). */
+/** One page of the dataset's rows that meet every filter: the browse list of a dataset whose items are its rows (it
+ *  declares no document), and what a filter alone lists of any. */
 export const rowsPage = stored(
-	v.object({ dataset: v.string(), page: v.number(), perPage: v.number() }),
-	({ page, perPage }) => listRows(page, perPage),
+	'unchecked',
+	({
+		page,
+		perPage,
+		filters,
+	}: {
+		dataset: string;
+		page: number;
+		perPage: number;
+		filters: readonly RowFilter[];
+	}) => listRows(page, perPage, filters),
 );
 
 /** The items nearest one, by its key, at the versions the page reads (`at`, which the address names). */
@@ -88,7 +99,7 @@ export const speakerTurns = stored(
 	({ docId }) => getDiarization(docId),
 );
 
-/** The columns a filter can name, per dataset. */
+/** The columns a filter of the dataset's items may name (`GET /api/columns`). */
 const columnsAt = query(v.object({ dataset: v.string(), at: v.string() }), () => listColumns());
 export const filterColumns = (dataset: string) => columnsAt({ dataset, at: reading.at(dataset) });
 

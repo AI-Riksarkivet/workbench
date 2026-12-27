@@ -48,12 +48,12 @@ import numpy.typing as npt
 import pyarrow as pa
 from pydantic import AwareDatetime, BaseModel, Field
 
-from viewer.services.plain_rows import FILTER_READ_BYTES, SCAN_OPTIONS, bytes_on_disk, quote_column, require_read_within
-from viewer.services.row_filters import MAX_FILTER_CHARS
+from viewer.services.plain_rows import FILTER_READ_BYTES, SCAN_OPTIONS, bytes_on_disk, require_read_within
 from viewer.services.schema import Connection
 from workbench.exceptions import ValidationError
 from workbench.lancekit.introspect import TableAt, is_text_type
 from workbench.lancekit.read_summary import cut, scan_batches
+from workbench.lancekit.row_filters import MAX_FILTER_CHARS, quote_column
 
 
 type Hashes = npt.NDArray[np.uint64]

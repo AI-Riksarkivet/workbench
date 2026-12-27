@@ -18,6 +18,7 @@
 		LayoutTemplate,
 		List,
 		Play,
+		ScatterChart,
 		Table2,
 		Waypoints,
 	} from '@lucide/svelte';
@@ -42,6 +43,9 @@
 	import { drawnWords, unshownCut } from '#lib/graph/graph-footer.ts';
 	import { afterClosing } from '#lib/query/after-closing.ts';
 	import { drawnFooter, rowsFooter } from '#lib/query/answer-words.ts';
+	import { namesItems, showItems } from '#lib/query/on-map.ts';
+	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
+	import type { DatasetView } from '@workbench/explorer-api/descriptor';
 	import { answers } from '#lib/query/drawing.svelte.ts';
 	import NameList from '#lib/query/NameList.svelte';
 	import Parameters from '#lib/query/Parameters.svelte';
@@ -56,8 +60,8 @@
 	import { ariaKeys, keyText, pressed } from '@workbench/keys';
 	import { shortcuts } from '#lib/shell/shortcuts.svelte.ts';
 
-	/** `views`: the dataset's saved views, which hold queries by name. */
-	let { views }: { views: DockViews } = $props();
+	/** `views`: the dataset's saved views, which hold queries by name; `view`: its description, where it has one. */
+	let { views, view }: { views: DockViews; view: DatasetView | null } = $props();
 
 	/** The width from which what a query may name is listed beside the editor; under it, in the toolbar's popover. */
 	const BESIDE = 640;
@@ -81,6 +85,8 @@
 	const page = $derived(answered?.page ?? null);
 	/** The answer is shown as the graph it names, which there is one of. */
 	const drawn = $derived(page !== null && q.drawn);
+	/** Whether the answer names items of the dataset's that its map can light. */
+	const mappable = $derived(page !== null && page.total > 0 && namesItems(view, page.columns));
 	const paged = $derived(!drawn && page !== null && (page.total > page.limit || page.offset > 0));
 	const refused = $derived(q.outcome?.is === 'failed' && !q.edited ? q.outcome.failure.at : null);
 
@@ -147,6 +153,13 @@
 	function show(asGraph: boolean): void {
 		answers.drawn = asGraph;
 		if (asGraph) void q.draw();
+	}
+
+	/** Light the items the answer names on the map, which comes in front. */
+	function showOnMap(): void {
+		if (answered === null) return;
+		void showItems(q.dataset, answered.asked, answered.page.answer);
+		dockControl.reveal('atlas');
 	}
 
 	/** Cancel goes with the query it cancels, however that ended, and the browser takes the focus off what it removes:
@@ -324,6 +337,11 @@
 			'What may be written next is listed as you type; press a name in the list beside the editor to put it in the query.',
 			'Write $name for a value of your own, which is then asked for under the query.',
 			'An answer in Cypher that names nodes is drawn, and its rows are listed in the Results panel. Return a node or a relationship itself to have it drawn: RETURN a, or RETURN r, and not only a.name.',
+			...(view !== null && view.atlasSpaces.length > 0
+				? [
+						`An answer that holds ${new Intl.ListFormat('en').format(view.keyFields)} names items of this dataset: Show on map lights every one of them on the Atlas and lists them in Results.`,
+					]
+				: []),
 			'With no ORDER BY the rows stand in the order of their columns.',
 			'Columns that hold pictures, sound or film cannot be asked for.',
 			'A query saved by name is kept in one of this dataset’s views. The view’s link holds the queries it had when it was shared: share it again for one saved since.',
@@ -361,6 +379,12 @@
 	{/if}
 {/snippet}
 
+{#snippet onMap()}
+	<Button variant="ghost" size="xs" aria-label="Show on map" onclick={showOnMap}>
+		<ScatterChart /><span data-fit-long>Show on map</span><span data-fit-short>Map</span>
+	</Button>
+{/snippet}
+
 {#snippet action()}
 	<Button
 		variant="ghost"
@@ -380,7 +404,13 @@
 	{more}
 	{footer}
 	controls={paged ? controls : undefined}
-	action={drawn && q.drawing.answer !== null && !q.drawing.rowsShown ? action : undefined}
+	action={drawn
+		? q.drawing.answer !== null && !q.drawing.rowsShown
+			? action
+			: undefined
+		: mappable
+			? onMap
+			: undefined}
 >
 	<div class="flex h-full min-h-0" {@attach observeSize((w) => (width = w))}>
 		<div class="flex min-w-0 flex-1 flex-col">

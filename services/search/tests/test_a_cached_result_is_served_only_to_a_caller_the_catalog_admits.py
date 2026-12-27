@@ -33,11 +33,11 @@ def test_a_refused_caller_is_not_served_what_another_caller_cached(tmp_path: Pat
     as_a, as_b = (registry.get("lake~wh$ns", LakehouseCaller(subject=f"keycloak~{t}", token=lambda t=t: t)) for t in ("caller-a", "caller-b"))
     answers = Answers(1 << 20)
     spec = SearchSpec.model_validate({"q": "cat"})
-    warmed = answers.get_or_build(search_key(settings, as_a, spec, None, None), lambda: pa.table({"doc_id": ["a"]}), table_bytes)
+    warmed = answers.get_or_build(search_key(settings, as_a, spec, (), None), lambda: pa.table({"doc_id": ["a"]}), table_bytes)
     catalog.answers["caller-b"] = "refuse"
 
     with pytest.raises(ForbiddenError):
-        search_key(settings, as_b, spec, None, None)
+        search_key(settings, as_b, spec, (), None)
 
     catalog.close()
     assert warmed.num_rows == 1

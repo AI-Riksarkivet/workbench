@@ -9,7 +9,7 @@
 	import { Button } from '@ui-kit/core/button';
 	import { Spinner } from '@ui-kit/core/spinner';
 	import type { DatasetSchema, Finding } from '#lib/api/datasets.api.ts';
-	import type { RowFilter } from '#lib/api/row-filters.ts';
+	import type { RowFilter } from '@workbench/explorer-api/row-filters';
 	import { formatMoment } from '#lib/dates.ts';
 	import { counted } from '#lib/dock/panel-footer.ts';
 	import { checking } from './check.svelte.ts';

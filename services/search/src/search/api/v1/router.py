@@ -1,6 +1,7 @@
 """The search routes: by query string, and by form with a picture.
 
-A dataset's filters are parameters named after the fields its searched table declares ``filterable``.
+Its filters are the viewer's own, each a column, an operator and a value in the query string
+(`workbench.lancekit.row_filters`). They narrow what is ranked: a request with no words and no picture finds nothing.
 """
 
 import logging
@@ -22,19 +23,18 @@ from search.services.answer_keys import search_key
 from search.services.encoders.base import Deadline
 from search.services.encoders.embedding import EmbeddingClient
 from search.services.encoders.reranker import VLLMReranker
-from search.services.filters import extract_filters, search_in_words
+from search.services.filters import search_in_words
 from search.services.fuse import reciprocal_rank_fusion
 from search.services.service import run_search
 from search.services.spec import MAX_QUERY_CHARS, PostSearchSpec, SearchMode, SearchSpec
-from search.services.target import why_lost
 from workbench.arrow_answers import arrow_answer
 from workbench.exceptions import DomainError, UnprocessableError, ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, compacted, merged, not_modified, table_bytes
-from workbench.lancekit.capability_tables import TOPIC_FILTER
 from workbench.lancekit.read_at import AtParam
 from workbench.lancekit.read_summary import asked
 from workbench.lancekit.registry import DatasetHandle
+from workbench.lancekit.row_filters import FiltersParam, RowFilter
 from workbench.media.read_route import ReadRoute
 from workbench.media.state import AppState, dataset_handle
 
@@ -48,24 +48,6 @@ router = APIRouter(prefix="/api", tags=["search"], route_class=ReadRoute)
 _MAX_IMAGE_BYTES = 25 * 1024 * 1024
 
 
-def _filters(handle: DatasetHandle, table: str | None, given: Mapping[str, str]) -> dict[str, str]:
-    """The filters ``given`` sets, of the fields that the searched table declares, which another table of the dataset may
-    not have.
-
-    Raises:
-        ValidationError: One is of a field the search was described with and its table cannot be filtered by: hits it does
-            not narrow would look as if it had.
-    """
-    search, whole = handle.declared.search_named(table), handle.descriptor.whole
-    if search is None:
-        return {}
-    described = whole.search_named(search.name) if whole is not None else None
-    lost = extract_filters(given, [field for field in described.filterable if field not in search.filterable]) if described is not None else {}
-    if lost and (why := why_lost(handle.descriptor, search, "search.filterable")) is not None:
-        raise ValidationError(f"the search cannot be narrowed by {', '.join(lost)}: {why}")
-    return extract_filters(given, search.filterable)
-
-
 class _Hits(BaseModel):
     """A search's hits, and the key they are kept and tagged under (``None``: neither kept nor tagged)."""
 
@@ -75,7 +57,7 @@ class _Hits(BaseModel):
     key: AnswerKey | None = None
 
 
-def _search_key(state: AppState, handle: DatasetHandle, spec: SearchSpec, filters: dict[str, str], image_bytes: bytes | None) -> AnswerKey | None:
+def _search_key(state: AppState, handle: DatasetHandle, spec: SearchSpec, filters: tuple[RowFilter, ...], image_bytes: bytes | None) -> AnswerKey | None:
     return search_key(state.settings, handle, spec, filters, image_bytes)
 
 
@@ -83,7 +65,7 @@ def _cached_search(
     state: AppState,
     handle: DatasetHandle,
     spec: SearchSpec,
-    filters: dict[str, str],
+    filters: tuple[RowFilter, ...],
     image_bytes: bytes | None,
     get_embedder: Callable[[], EmbeddingClient],
     get_reranker: Callable[[], VLLMReranker],
@@ -159,12 +141,13 @@ def search_get(
     get_embedder: EmbedderFactoryDep,
     get_reranker: RerankerFactoryDep,
     corpus: FanOut = None,
+    filters: FiltersParam = None,
     at: AtParam = None,
     if_none_match: IfNoneMatch = None,
 ) -> Response:
     """Answer the hits as one Arrow IPC stream, best first, with a tag that holds until a table read is written again."""
     spec = _spec_from_query(request)
-    hits = _search_rows(caller, request, state, get_embedder, get_reranker, corpus, at, spec, if_none_match)
+    hits = _search_rows(caller, request, state, get_embedder, get_reranker, corpus, at, spec, RowFilter.parse(filters), if_none_match)
     return hits if isinstance(hits, Response) else _answered(hits, if_none_match)
 
 
@@ -177,16 +160,17 @@ def _search_rows(
     corpus: list[str] | None,
     at: list[str] | None,
     spec: SearchSpec,
+    filters: tuple[RowFilter, ...],
     if_none_match: str | None,
 ) -> _Hits | Response:
     if corpus is not None:
         if at:
             raise UnprocessableError("at= names the versions of one dataset's tables, and a fan-out over corpora reads each at its latest")
-        return _fused_search(state, corpus, request, spec, get_embedder, get_reranker, caller, if_none_match) if corpus else _Hits(rows=pa.table({}))
+        if not corpus or (not spec.q and not spec.q_vec):
+            return _Hits(rows=pa.table({}))
+        return _fused_search(state, corpus, spec, filters, get_embedder, get_reranker, caller, if_none_match)
     handle = dataset_handle(state, spec.dataset, caller, known_revision=_known_revision(request), at=at)
-    filters = _filters(handle, spec.table, request.query_params)
-    # Without a query only a topic is browsed. Any other filter alone finds nothing.
-    if not spec.q and not spec.q_vec and not filters.get(TOPIC_FILTER):
+    if not spec.q and not spec.q_vec:
         return _Hits(rows=pa.table({}))
     asked(*search_in_words(spec, filters))
     key = _search_key(state, handle, spec, filters, None)
@@ -210,8 +194,8 @@ def _of(dataset_id: str) -> Generator[None]:
 def _fused_search(
     state: AppState,
     corpora: list[str],
-    request: Request,
     spec: SearchSpec,
+    filters: tuple[RowFilter, ...],
     get_embedder: Callable[[], EmbeddingClient],
     get_reranker: Callable[[], VLLMReranker],
     caller: LakehouseCaller,
@@ -219,11 +203,11 @@ def _fused_search(
 ) -> _Hits | Response:
     """Search several datasets one after another, and fuse their hits by rank.
 
-    Each is searched with the filters its own table declares. One that declares no search is left out. One that refuses the
+    Each is searched with the same filters, so one that lacks a column of theirs refuses the search. One that declares no search is left out. One that refuses the
     search, or fails, makes the whole answer that refusal or failure, since hits that lack a dataset look complete. The
     fused hits are kept and tagged only where the hits of every dataset read may be.
     """
-    corpora_read: dict[str, tuple[DatasetHandle, dict[str, str], AnswerKey | None]] = {}
+    corpora_read: dict[str, tuple[DatasetHandle, AnswerKey | None]] = {}
     for dataset_id in dict.fromkeys(corpora):
         with _of(dataset_id):
             handle = dataset_handle(state, dataset_id, caller)
@@ -231,20 +215,17 @@ def _fused_search(
             if declared is None or declared.search is None:
                 logger.info("fan-out: corpus %s declares no search", dataset_id)
                 continue
-            filters = _filters(handle, spec.table, request.query_params)
-            if not spec.q and not spec.q_vec and not filters.get(TOPIC_FILTER):
-                continue
-            corpora_read[dataset_id] = (handle, filters, _search_key(state, handle, spec, filters, None))
-    keys = {dataset_id: key for dataset_id, (_, _, key) in corpora_read.items() if key is not None}
+            corpora_read[dataset_id] = (handle, _search_key(state, handle, spec, filters, None))
+    keys = {dataset_id: key for dataset_id, (_, key) in corpora_read.items() if key is not None}
     fused_key = merged(keys, "fused", spec.n) if corpora_read and len(keys) == len(corpora_read) else None
-    asked(*search_in_words(spec, {field: value for _, filters, _ in corpora_read.values() for field, value in filters.items()}))
+    asked(*search_in_words(spec, filters))
     if (unchanged := not_modified(fused_key, if_none_match)) is not None:
         return unchanged
 
     def fuse() -> pa.Table:
         ranked: list[pa.Table] = []
         key_fields: list[str] = []
-        for dataset_id, (handle, filters, key) in corpora_read.items():
+        for dataset_id, (handle, key) in corpora_read.items():
             with _of(dataset_id):
                 hits = _cached_search(state, handle, spec, filters, None, get_embedder, get_reranker, key)
             if hits.num_rows:
@@ -268,8 +249,6 @@ def _post_spec(
     fuzziness: Annotated[int, Form()] = 0,
     phrase: Annotated[bool, Form()] = False,
     q_vec: Annotated[str, Form()] = "",
-    where: Annotated[str | None, Form()] = None,
-    prefilter: Annotated[bool, Form()] = True,
 ) -> PostSearchSpec:
     """The search the form's fields ask for.
 
@@ -287,8 +266,6 @@ def _post_spec(
             "fuzziness": fuzziness,
             "phrase": phrase,
             "q_vec": q_vec,
-            "where": where,
-            "prefilter": prefilter,
         },
     )
 
@@ -305,6 +282,7 @@ async def search_post(
     image: Annotated[UploadFile | None, File()] = None,
     dataset: Annotated[str | None, Query(description="Dataset id (the configured default when omitted)")] = None,
     table: Annotated[str | None, Query(description="Searchable table name (the corpus default when omitted)")] = None,
+    filters: FiltersParam = None,
     at: AtParam = None,
 ) -> Response:
     """Answer the hits for a form, which may carry a picture, as one Arrow IPC stream with no tag."""
@@ -317,17 +295,15 @@ async def search_post(
         if image_bytes is not None and len(image_bytes) > _MAX_IMAGE_BYTES:
             raise ValidationError(f"image upload exceeds {_MAX_IMAGE_BYTES // (1024 * 1024)} MB")
     handle = await run_in_threadpool(lambda: dataset_handle(state, dataset, caller, known_revision=_known_revision(request), at=at))
-    form = await request.form()  # the form FastAPI parsed, held by the request
-    form_values = {k: v for k, v in form.items() if isinstance(v, str)}
-    filters = _filters(handle, table, form_values)
-    # The table is named in the query string, and the rest of the search in the form.
+    wanted = RowFilter.parse(filters)
+    # The table and the filters are named in the query string, and the rest of the search in the form.
     spec = spec.model_copy(update={"table": table})
-    if not spec.q and not spec.q_vec and not image_bytes and not filters.get(TOPIC_FILTER):
+    if not spec.q and not spec.q_vec and not image_bytes:
         return arrow_answer(pa.table({}))
-    asked(*search_in_words(spec, filters), "with a picture" if image_bytes else None)
+    asked(*search_in_words(spec, wanted), "with a picture" if image_bytes else None)
 
     def _hits() -> pa.Table:
-        key = _search_key(state, handle, spec, filters, image_bytes)
-        return _cached_search(state, handle, spec, filters, image_bytes, get_embedder, get_reranker, key)
+        key = _search_key(state, handle, spec, wanted, image_bytes)
+        return _cached_search(state, handle, spec, wanted, image_bytes, get_embedder, get_reranker, key)
 
     return arrow_answer(await run_in_threadpool(_hits), headers=UNKEPT)

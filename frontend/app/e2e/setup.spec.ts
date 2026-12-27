@@ -223,14 +223,15 @@ test('a view keeps the set-ups and opens with the dataset, a link draws them in 
 	await page.goto(DATASET);
 	await expect(page).toHaveURL(/av=embedding/);
 	await expect(page).toHaveURL(/where=note\.contains\.salt/);
-	await expect(shown(page, 'Atlas')).toContainText('4 of 4 rows');
+	// The table's filters are its map's too.
+	await expect(shown(page, 'Atlas')).toContainText('2 of 4 match');
 
 	// Another browser, which saved nothing, draws the same atlas from the link alone.
 	const other = await browser.newContext();
 	await signIn(other, person('Stranger'));
 	const fresh = await other.newPage();
 	await fresh.goto(link);
-	await expect(shown(fresh, 'Atlas')).toContainText('4 of 4 rows');
+	await expect(shown(fresh, 'Atlas')).toContainText('2 of 4 match');
 
 	// A set-up naming a column the table does not hold reads nothing and says so.
 	await fresh.goto(`${DATASET}?panel=atlas&ax=east&ay=north`);
@@ -317,7 +318,7 @@ test('a view shared by its link opens for another reader as it was saved and is 
 	await expect(pickerOf(reader)).toHaveAccessibleName('View: Salt atlas (from a link)');
 	await expect(reader.getByRole('status').filter({ hasText: 'Salt atlas' })).toHaveCount(0);
 	await expect(reader.getByRole('tab', { name: /^Atlas/ })).toBeVisible();
-	await expect(shown(reader, 'Atlas')).toContainText('4 of 4 rows');
+	await expect(shown(reader, 'Atlas')).toContainText('2 of 4 match');
 	const theirRows = reader.getByRole('region', { name: 'Rows' });
 	await expect(theirRows.getByRole('searchbox')).toHaveValue('salt');
 	await expect(theirRows.getByRole('table').getByRole('row')).toHaveCount(3);

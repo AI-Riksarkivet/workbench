@@ -12,24 +12,29 @@
 	import { Rows } from '@workbench/arrow/rows';
 	import type { AtlasSpace, Hit } from '@workbench/explorer-api';
 	import { activeView } from '@workbench/explorer-api/descriptor';
-	import { NOTE } from '@workbench/gpu/over-canvas';
-	import { Button } from '@ui-kit/core/button';
 	import { atlasChunk, atlasManifest, atlasRows, atlasStatus } from '#lib/api/atlas.api.ts';
 	import { mediaLinks } from '#lib/api/media.api.ts';
-	import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
-	import { bothCuts, counted, selectionListed } from '#lib/dock/panel-footer.ts';
+	import {
+		bothCuts,
+		counted,
+		matching,
+		selectionListed,
+		type Cut,
+	} from '#lib/dock/panel-footer.ts';
 	import ReadFailure from '#lib/dock/ReadFailure.svelte';
 	import { MAP_ROWS_MAX } from '#lib/explore/explore.svelte.ts';
 	import { SEND_TASK_CAP } from '#lib/explore/send.ts';
 	import { hitKey } from '#lib/explore/utils.ts';
-	import { failureText, refusesRequest, statusOf } from '#lib/failure.ts';
 	import { itemName } from '#lib/item-name.ts';
 	import { outsideNote, type AtlasMapState } from './atlas-tools.ts';
+	import type { Lit } from './lit.svelte.ts';
+	import MapNote from './MapNote.svelte';
 	import AtlasTooltip from './AtlasTooltip.svelte';
 	import { crossFilter } from './cross-filter.svelte.ts';
 	import { pointItem, thumbSource } from './pictures.ts';
 
 	let {
+		lit,
 		active = null,
 		onopen,
 		centreOn = null,
@@ -42,6 +47,8 @@
 		legendOpen = $bindable(null),
 		onstate,
 	}: {
+		/** What the panel lights on the map, and what is to be said of it. */
+		lit: Lit | null;
 		/** The item open, whose point is ringed and named. */
 		active?: Hit | null;
 		/** Told the item of a point pressed, once it is read. */
@@ -88,14 +95,7 @@
 	// state and NEVER fetches /api/atlas/* — no spurious 404s.
 	const hasAtlas = $derived(view.atlasSpaces.length > 0);
 
-	// The space to read: the chosen one when this dataset declares it, else its first. The store's
-	// choice may be another dataset's (or the default) until the effect above corrects it, and the viewer
-	// refuses a space the dataset does not declare.
-	const space = $derived(
-		view.atlasSpaces.some((s) => s.name === crossFilter.space)
-			? crossFilter.space
-			: (view.atlasSpaces[0]?.name ?? crossFilter.space),
-	);
+	const space = $derived(crossFilter.spaceOf(view));
 
 	// Which declared spaces are built (their x column holds rows), read before any points: it gates each
 	// space's tab, and a space with nothing projected is the map's empty state, with no points asked for.
@@ -205,12 +205,13 @@
 			const { point, error } = opening;
 			return { what: 'The item could not be opened.', error, again: () => void openPoint(point) };
 		}
-		if (rowsError === null) return null;
-		return {
-			what: 'The rows of the selection could not be read.',
-			error: rowsError,
-			again: () => void readSelection(),
-		};
+		if (rowsError !== null)
+			return {
+				what: 'The rows of the selection could not be read.',
+				error: rowsError,
+				again: () => void readSelection(),
+			};
+		return lit?.failure ? { what: 'What matches could not be found.', ...lit.failure } : null;
 	});
 
 	export function clearSelection(): void {
@@ -251,15 +252,39 @@
 
 	// ── what the panel says of the map ───────────────────────────────────────
 	// Handed up as a value whenever it changes: the panel draws its own tools from it (`AtlasTools.svelte`).
+	const settled = $derived(facts !== null && facts.arrived >= facts.total && !lit?.finding);
+	/** How many points there are, and how many of them are lit. */
+	function pointsSaid(f: MapFacts): string[] {
+		const points =
+			(f.arrived < f.total ? `${f.arrived.toLocaleString()} of ` : '') + counted(f.total, 'point');
+		if (lit?.finding) return [points, 'finding what matches…'];
+		if (f.lit === null) return [points];
+		if (f.arrived < f.total && f.sampledOf === null)
+			return [points, `${(lit?.matches?.matched ?? f.lit).toLocaleString()} match`];
+		return lit?.matches
+			? [matching(lit.matches)]
+			: [`${f.lit.toLocaleString()} of ${counted(f.total, 'point')} lit`];
+	}
+	/** The matches with no point: a row this projection does not place. Points of a sample are not all drawn, so nothing is
+	 *  told by theirs. */
+	function unplaced(f: MapFacts): Cut | null {
+		if (!settled || f.sampledOf !== null || f.lit === null || !lit?.matches) return null;
+		const missing = lit.matches.matched - f.lit;
+		return missing <= 0
+			? null
+			: {
+					text: `${missing.toLocaleString()} not on this map`,
+					detail: `${counted(missing, 'match', 'matches')} have no place in this projection, so no point is lit for them.`,
+				};
+	}
 	const footerOf = (f: MapFacts, selected: number): AtlasMapState['footer'] => ({
 		shown: [
-			`${f.arrived < f.total ? `${f.arrived.toLocaleString()} of ` : ''}${counted(f.total, 'point')}`,
+			...pointsSaid(f),
 			...(selected > 0
 				? [
 						`${selected.toLocaleString()} selected${f.sampledOf !== null ? ' of the points drawn' : ''}`,
 					]
 				: []),
-			...(f.lit !== null && f.lit !== selected ? [`${counted(f.lit, 'result')} lit`] : []),
 			...(f.near !== null
 				? [`${f.near.shown} of ${counted(f.near.asked, 'similar item')} lit`]
 				: []),
@@ -271,11 +296,14 @@
 						detail: `A sample of the ${counted(f.sampledOf, 'point')} is drawn; zoom in and the points in view fill in. A selection counts the points drawn.`,
 					}
 				: null,
-			selectionListed(MAP_ROWS_MAX, selected, SEND_TASK_CAP),
+			bothCuts(
+				bothCuts(lit?.cut ?? null, unplaced(f)),
+				selectionListed(MAP_ROWS_MAX, selected, SEND_TASK_CAP),
+			),
 		),
 		notes: outsideNote(f),
-		ms: f.ms,
-		settling: f.arrived < f.total,
+		ms: f.ms === null && !lit?.ms ? null : Math.max(f.ms ?? 0, lit?.ms ?? 0),
+		settling: !settled,
 	});
 	const mapState = $derived.by((): AtlasMapState => {
 		const selectionCount = map.selectedIds.size;
@@ -290,6 +318,7 @@
 			selectionCount,
 			selectionRows: rowsReading ? 'reading' : rowsError === null ? 'read' : 'failed',
 			legendShown: facts?.legendShown ?? false,
+			lit: facts !== null && facts.lit !== null,
 			footer: drawing && facts !== null ? footerOf(facts, selectionCount) : null,
 		};
 	});
@@ -360,21 +389,11 @@
 			{/if}
 		{/snippet}
 		{#snippet over()}
-			{#if refused}
-				<div
-					class="pointer-events-none absolute top-2 right-2 left-2 z-10 flex"
-					class:right-64={facts?.legendShown}
-				>
-					<div class={NOTE} data-over-canvas>
-						<span class="text-destructive min-w-0" role="alert"
-							>{refused.what} {failureText(refused.error)}</span
-						>
-						{#if !isVersionGone(refused.error) && !refusesRequest(statusOf(refused.error) ?? 0)}
-							<Button variant="ghost" size="xs" onclick={refused.again}>Try again</Button>
-						{/if}
-					</div>
-				</div>
-			{/if}
+			<MapNote
+				failure={refused}
+				blank={map.only && (lit?.matches ? lit.matches.matched === 0 : settled && facts?.lit === 0)}
+				legend={facts?.legendShown ?? false}
+			/>
 		{/snippet}
 	</AtlasMap>
 {/if}

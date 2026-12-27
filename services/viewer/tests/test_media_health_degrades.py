@@ -17,6 +17,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from tests.media_catalog import lakehouse_dir
+from viewer.api.v1.endpoints.browse import router as browse_router
 from viewer.api.v1.endpoints.system import router as system_router
 from workbench.exceptions import register_handlers
 from workbench.media.config import MediaSettings
@@ -38,6 +39,7 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
         app = FastAPI()
         register_handlers(app)
         app.include_router(system_router)
+        app.include_router(browse_router)
         app.dependency_overrides[get_state] = lambda: state
         with TestClient(app) as c:
             yield c

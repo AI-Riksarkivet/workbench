@@ -10,8 +10,11 @@ export interface Nothing {
 	next: string | null;
 }
 
-/** Of a selection made in the graph or the atlas, `cut` saying why not every row of it was looked for. */
-export function noRowsOf(selection: { of: 'atlas' | 'graph'; cut: string | null }): Nothing {
+/** Of a selection made in the graph or the atlas, or named by a query's answer, `cut` saying why not every row of it was looked for. */
+export function noRowsOf(selection: {
+	of: 'atlas' | 'graph' | 'query';
+	cut: string | null;
+}): Nothing {
 	const next =
 		selection.cut !== null
 			? `Not all were found: ${selection.cut}.`
@@ -23,8 +26,8 @@ export function noRowsOf(selection: { of: 'atlas' | 'graph'; cut: string | null 
 
 /** Of a search: `meaning` where the dataset has vectors of its text to search by and their model answers, `narrowed`
  *  where filters leave rows out, `untitled` where a search by words leaves the titles out: they are what a reader sees
- *  in the list, so a word of one that is not found reads as a fault unless it is said. With no words typed (a topic or a
- *  filter alone), nothing about words is said. */
+ *  in the list, so a word of one that is not found reads as a fault unless it is said. With no words typed (a filter
+ *  alone), nothing about words is said. */
 export function noHitsOf(
 	spec: Pick<SearchSpec, 'q' | 'mode' | 'fuzziness'>,
 	offers: { meaning: boolean; narrowed: boolean; untitled: boolean },

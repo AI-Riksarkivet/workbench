@@ -94,6 +94,13 @@ not drawn.
 _Lives in_: the descriptor's `graph`, `workbench.lancekit.descriptor.GraphBinding`; `#lib/describe/GraphEditor.svelte`.
 _Avoid_: graph config, clip, chunk (a passage)
 
+**Filter**:
+What an item, or a plain table's row, must meet to be listed or lit: a column, an operator its type offers and a value.
+A dataset has one set of them, shared by its Results and its Atlas (a plain table's Rows and Atlas); a topic chosen in
+the Tree is one. Every row that meets them, and the words searched for, is a _match_: the Atlas lights all of them.
+_Lives in_: `workbench.lancekit.row_filters`, `viewer.services.matches`; `#lib/explore/filters`, `#lib/atlas/lit.svelte.ts`.
+_Avoid_: where clause, facet, query (what the Query panel asks)
+
 **Graph selection**:
 The rows one or several of a graph's nodes are mentioned in (an entity picked, what an expansion added, a node and its
 neighbours, a path followed), listed as the results in place of a search, lit in the Atlas and sent to a project like any others.

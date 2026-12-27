@@ -4,13 +4,13 @@ A dataset whose writer stamped no workbench descriptor still has a schema, and L
 full-text query and a nearest-neighbour query on its own (pylance 13.0.0 ``LanceDataset.to_table``: ``offset``,
 ``limit``, ``order_by``, ``full_text_query``, ``nearest``). So the plain view guesses nothing a schema does not say:
 
-- each column is rendered by its Arrow type (`viewer.services.column_kinds`): text, numbers, booleans, times, a UUID, a
+- each column is rendered by its Arrow type (`workbench.lancekit.cell_kinds`): text, numbers, booleans, times, a UUID, a
   vector as its dimension and its first values, a JSON value as its text, a list or struct as JSON, Lance blobs as their
   size and plain binary as bytes nobody read;
 - a column sorts only where Lance orders it (a primitive: numbers, text, booleans, times, a UUID);
 - text search is offered only on a column that carries an inverted index, and similar rows only on a vector column
   that carries a vector index (the table's own ``describe_indices``); nothing builds one;
-- a filter names a column, one of the operators its type offers and a value (`viewer.services.row_filters`), and is judged
+- a filter names a column, one of the operators its type offers and a value (`workbench.lancekit.row_filters`), and is judged
   by what it reads and holds before it runs;
 - every read is bounded at the read (`read_page`, `read_row`): a page's depth, the keys a sort reads, the hits a search
   ranks, each cell's text and list length, how many rows are decoded at once and what nested cells an answer holds; a
@@ -33,23 +33,23 @@ import pyarrow.compute as pc
 from lance.dataset import ColumnOrdering
 from pydantic import AwareDatetime, BaseModel, Field
 
-from viewer.services.column_kinds import ColumnKind, column_kind, is_bfloat16, is_json, plain_values, value_type, vector_dim
 from viewer.services.media_bytes import SNIFF_BYTES, sniff_media_type
-from viewer.services.row_filters import MAX_FILTERS, FilterOperator, RowFilter, operators_of, predicate_of, served_by_index
 from workbench.arrow_answers import compute, take_matching, with_metadata
 from workbench.build_slots import BuildSlots
-from workbench.exceptions import NotFoundError, ServiceUnavailableError, UnprocessableError, ValidationError
+from workbench.exceptions import NotFoundError, ServiceUnavailableError, ValidationError
 from workbench.lancekit.answers import CallerGone
 from workbench.lancekit.blob_reads import MediaFileMissing, MediaFileUnreadable, open_blob
 from workbench.lancekit.blobs import is_blob_field
 from workbench.lancekit.catalog import CallTimeoutError, bounded
+from workbench.lancekit.cell_kinds import ColumnKind, column_kind, is_bfloat16, is_json, plain_values, value_type, vector_dim
 from workbench.lancekit.cells import ROW_ID, Cut, bytes_on_disk, decoded_widths, put_together, read_rows, read_slice, shortened, size_in_words
 from workbench.lancekit.confined import OutsideDeclaredMedia
 from workbench.lancekit.introspect import DISTANCE_COLUMN, SCORE_COLUMN, VECTOR_INDEX, TableAt, TableInfo, committed_at, is_text_type
 from workbench.lancekit.nearest import NothingToCompare, compared_by
-from workbench.lancekit.predicate import and_
 from workbench.lancekit.read_at import VersionAt, checkout
 from workbench.lancekit.read_summary import cut, scan, scan_batches
+from workbench.lancekit.row_filters import MAX_FILTERS, FilterOperator, RowFilter, asked_of, operators_of, served_by_index, where_of
+from workbench.lancekit.words import finds_phrases
 from workbench.media.memory import release_memory
 from workbench.sources import NamespaceSource, SjobodSource, TablesSource
 
@@ -122,7 +122,7 @@ SCAN_OPTIONS: Final[dict[str, Any]] = {
     "batch_size_bytes": SORT_BATCH_BYTES,
 }
 #: A filter on a column with no index that answers it reads that column whole where few rows match, so before it runs
-#: its cost is judged, as a sort's is, over the columns it reads (:func:`_judged`), a sort's own among them:
+#: its cost is judged, as a sort's is, over the columns it reads (:func:`judged`), a sort's own among them:
 #:
 #: - :data:`FILTER_READ_BYTES`, their bytes on disk. Measured 2026-12-21 on pylance 15.0.0 with the scan options below: a
 #:   filter that matched nothing read the 10,000,000-row table's text (590 MB) in 0.8-0.9 s from the page cache, its
@@ -169,7 +169,7 @@ class ColumnView(BaseModel):
     #: A vector index is on this column, so similar rows may be ranked by it.
     similar: bool
     dim: int | None = None
-    #: What a filter may ask of this column (`viewer.services.row_filters.operators_of`).
+    #: What a filter may ask of this column (`workbench.lancekit.row_filters.operators_of`).
     operators: list[FilterOperator] = Field(default_factory=list)
 
 
@@ -285,19 +285,6 @@ def columns_of(schema: pa.Schema, info: TableInfo) -> list[ColumnView]:
             )
         )
     return views
-
-
-def quote_column(name: str) -> str:
-    """``name`` as pylance's SQL reads a column: in backticks (`lance_docs/lance/guide/read_and_write.md` § Filter
-    push-down). The one quoting every plain door's SQL goes through.
-
-    Raises:
-        ValidationError: The name holds a backtick or a period, which pylance's SQL cannot name (a period it reads as a
-            nested field, the same page's warning; a backtick ends the quote).
-    """
-    if "`" in name or "." in name:
-        raise ValidationError(f"column {name!r} cannot be named in a filter")
-    return f"`{name}`"
 
 
 def cut_text(quoted: str, chars: int, *, dictionary: bool) -> str:
@@ -432,14 +419,14 @@ def read_page(
     Every read is bounded: a page starts no deeper than :data:`MAX_OFFSET`; a sort reads only its key column and row ids
     for the rows it skips, then the page's rows, within its bytes bounds and one of ``sort_slots``; a search or a ranking
     reads at most :data:`MAX_HITS` row ids and scores, then the page's rows; a filtered read is judged before it runs
-    (:func:`_judged`), takes one of ``sort_slots`` and ends at :data:`FILTER_SECONDS`, or at its next step once ``stop``
+    (:func:`judged`), takes one of ``sort_slots`` and ends at :data:`FILTER_SECONDS`, or at its next step once ``stop``
     is set; and each row is read through :func:`_projection`.
 
     Raises:
         ValidationError: The page asks for what the table cannot answer: a sort on a column Lance does not order or past
             its bytes bounds (:func:`_require_sort_within`), text search where no full-text index is, a phrase where the
             index keeps no word positions, similar rows where no vector index is or to a row whose vector none can be
-            compared with; or its filters read or hold more than their bounds (:func:`_judged`).
+            compared with; or its filters read or hold more than their bounds (:func:`judged`).
         UnprocessableError: A filter names no column of the table, or an operator or a value its column does not take.
         BuildsBusy: Every sort slot is taken (503 with Retry-After).
         CallerGone: ``stop`` was set: nobody waits for the page.
@@ -458,14 +445,9 @@ def read_page(
         offset=query.offset,
         limit=query.limit,
     )
-    where = _where(ds.schema, columns, query.filters)
+    where = where_of(ds.schema, query.filters)
     if query.q is not None:
-        searchable = [c for c in columns if c.text_search]
-        target = _named(columns, query.column, "search") if query.column else (searchable[0] if searchable else None)
-        if target is None or not target.text_search:
-            raise _unranked(ds.schema, SCORE_COLUMN, "text search needs a full-text index, and this table has none on that column")
-        if is_phrase(query.q) and all(i.positions is False for i in info.indexes if i.index_type == FULL_TEXT_INDEX and target.name in i.columns):
-            raise ValidationError(f"the text index on {target.name!r} keeps no word positions, so it cannot find a phrase: search without the quotation marks")
+        words = words_of(ds, info, query.q, query.column)
         ranked = _hits(
             ds,
             info,
@@ -474,7 +456,7 @@ def read_page(
             sort_slots,
             stop,
             columns=[SCORE_COLUMN],
-            full_text_query={"query": query.q, "columns": [target.name]},
+            full_text_query=words,
             limit=MAX_HITS,
         )
         return _ranked(cells, page, ranked, SCORE_COLUMN, query)
@@ -511,8 +493,7 @@ def read_page(
     if sort is not None and not sort.sortable:
         raise ValidationError(f"column {sort.name!r} holds {sort.kind} values, which Lance does not order")
     if where:
-        read = _judged(ds, info, query)
-        rowids, page.total, page.counted = in_scan_slot(sort_slots, stop, lambda check: _admitted(ds, where, query, read <= FILTER_COUNT_BYTES, check))
+        rowids, page.total, page.counted = admitted(ds, info, query, sort_slots, stop)
         return cells.answer(cells.by_rowid(rowids), page)
     page.total = ds.count_rows()
     if sort is None:
@@ -532,6 +513,44 @@ def read_page(
         finally:
             release_memory()
     return cells.answer(cells.by_rowid(keys.column(ROW_ID).combine_chunks()), page)
+
+
+def words_of(ds: lance.LanceDataset, info: TableInfo, words: str, column: str | None) -> dict[str, Any]:
+    """``words`` as Lance's full-text query over ``column``, or over the first column with a full-text index; in straight
+    quotes they are a phrase (:func:`is_phrase`).
+
+    Raises:
+        ValidationError: No full-text index is on that column, or a phrase is asked of one that keeps no word positions.
+    """
+    columns = columns_of(ds.schema, info)
+    searchable = [c for c in columns if c.text_search]
+    target = _named(columns, column, "search") if column else (searchable[0] if searchable else None)
+    if target is None or not target.text_search:
+        raise _unranked(ds.schema, SCORE_COLUMN, "text search needs a full-text index, and this table has none on that column")
+    if is_phrase(words) and not finds_phrases(info, target.name):
+        raise ValidationError(f"the text index on {target.name!r} keeps no word positions, so it cannot find a phrase: search without the quotation marks")
+    return {"query": words, "columns": [target.name]}
+
+
+def filterable_columns(ds: lance.LanceDataset, info: TableInfo) -> list[ColumnView]:
+    """The columns a filter may name, each with the operators that stay within a filter's bounds on this table
+    (:func:`judged`): no column is offered whose filter would be refused for its size."""
+
+    def within(name: str, op: FilterOperator) -> bool:
+        try:
+            judged(ds, info, RowsQuery(filters=(RowFilter(column=name, op=op, value="000"),)))
+        except ValidationError:
+            return False
+        return True
+
+    offered = []
+    for column in columns_of(ds.schema, info):
+        # Whatever else is asked of a column is answered by the same indexes and reads as much of it.
+        contains = FilterOperator.CONTAINS in column.operators and within(column.name, FilterOperator.CONTAINS)
+        rest = any(op is not FilterOperator.CONTAINS for op in column.operators) and within(column.name, FilterOperator.EQ)
+        if operators := [op for op in column.operators if (contains if op is FilterOperator.CONTAINS else rest)]:
+            offered.append(column.model_copy(update={"operators": operators}))
+    return offered
 
 
 def _require_sort_within(ds: lance.LanceDataset, name: str, rows: int, query: RowsQuery) -> None:
@@ -562,25 +581,10 @@ def _require_sort_within(ds: lance.LanceDataset, name: str, rows: int, query: Ro
         )
 
 
-def _where(schema: pa.Schema, columns: list[ColumnView], filters: tuple[RowFilter, ...]) -> str:
-    """The one Lance predicate ``filters`` make, every one of them met; empty for none.
-
-    Raises:
-        UnprocessableError: One names no column of the table, or an operator or a value its column does not take.
-    """
-    named = {column.name for column in columns}
-    clauses = []
-    for asked in filters:
-        if asked.column not in named:
-            raise UnprocessableError(f"the table has no column {asked.column!r} to filter by")
-        clauses.append(predicate_of(asked, schema.field(asked.column), quote_column(asked.column)))
-    return and_(*clauses)
-
-
-def _judged(ds: lance.LanceDataset, info: TableInfo, query: RowsQuery) -> int:
+def judged(ds: lance.LanceDataset, info: TableInfo, query: RowsQuery) -> int:
     """How many bytes on disk ``query``'s filters read where nothing stops them early, a sort's column among them,
     judged from the table's statistics and a sample of a text column's width before the read runs. A column an index
-    answers (`viewer.services.row_filters.served_by_index`) is read for the rows the index does not cover alone.
+    answers (`workbench.lancekit.row_filters.served_by_index`) is read for the rows the index does not cover alone.
 
     Raises:
         ValidationError: It reads more than :data:`FILTER_READ_BYTES`, or holds more than :data:`FILTER_HELD_BYTES`; the
@@ -589,7 +593,7 @@ def _judged(ds: lance.LanceDataset, info: TableInfo, query: RowsQuery) -> int:
     rows = ds.count_rows()
     covered = {index.name: index.num_rows_indexed for index in ds.describe_indices()}
     unread: dict[str, int] = {}
-    for asked in query.filters:
+    for asked in [one for named in query.filters for one in asked_of(ds.schema, named)]:
         field = ds.schema.field(asked.column)
         over = [index for index in info.indexes if index.columns == [asked.column] and served_by_index(asked, field, {index.index_type})]
         left = max(0, rows - max((covered.get(index.name, 0) for index in over), default=0))
@@ -698,8 +702,23 @@ def _hits(ds: lance.LanceDataset, info: TableInfo, query: RowsQuery, where: str,
     search |= {"with_row_id": True, "disable_scoring_autoprojection": True}
     if not where:
         return scan(ds, **search)
-    _judged(ds, info, query.model_copy(update={"sort": None}))
+    judged(ds, info, query.model_copy(update={"sort": None}))
     return in_scan_slot(slots, stop, lambda _: scan(ds, filter=where, prefilter=True, **search, **SCAN_OPTIONS))
+
+
+def admitted(ds: lance.LanceDataset, info: TableInfo, query: RowsQuery, slots: BuildSlots, stop: threading.Event | None) -> tuple[pa.Array, int, bool]:
+    """The row ids of ``query``'s page of the rows its filters admit, how many they admit, and whether that is all of them,
+    judged before it is read and read in one of ``slots``.
+
+    Raises:
+        ValidationError: The filters read or hold more than their bounds (:func:`judged`).
+        UnprocessableError: A filter names no column of the table, or an operator or a value its column does not take.
+        BuildsBusy: Every slot is taken.
+        CallerGone: ``stop`` was set.
+        ServiceUnavailableError: The read ran past :data:`FILTER_SECONDS`.
+    """
+    where, read = where_of(ds.schema, query.filters), judged(ds, info, query)
+    return in_scan_slot(slots, stop, lambda check: _admitted(ds, where, query, read <= FILTER_COUNT_BYTES, check))
 
 
 def _admitted(ds: lance.LanceDataset, where: str, query: RowsQuery, count: bool, check: Callable[[], None]) -> tuple[pa.Array, int, bool]:
@@ -712,7 +731,7 @@ def _admitted(ds: lance.LanceDataset, where: str, query: RowsQuery, count: bool,
     need = query.offset + query.limit
     window: list[pa.Array] = [pa.array([], pa.uint64())]
     seen = 0
-    for fragments in _steps(ds):
+    for fragments in fragment_steps(ds):
         for batch in scan_batches(ds, columns=[], filter=where, with_row_id=True, fragments=fragments, **SCAN_OPTIONS):
             check()
             first, last = max(0, query.offset - seen), min(batch.num_rows, need - seen)
@@ -738,7 +757,7 @@ def _admitted(ds: lance.LanceDataset, where: str, query: RowsQuery, count: bool,
     return keys.column(ROW_ID).combine_chunks(), seen, True
 
 
-def _steps(ds: lance.LanceDataset) -> list[list[lance.LanceFragment]]:
+def fragment_steps(ds: lance.LanceDataset) -> list[list[lance.LanceFragment]]:
     """The table's fragments in order, as many together as hold :data:`FILTER_STEP_ROWS` rows."""
     steps: list[list[lance.LanceFragment]] = [[]]
     rows = 0
@@ -851,14 +870,18 @@ __all__ = [
     "RowsPage",
     "RowsQuery",
     "SortOrder",
+    "admitted",
     "at_version",
     "bytes_on_disk",
     "columns_of",
     "cut_text",
+    "filterable_columns",
+    "fragment_steps",
     "in_scan_slot",
+    "judged",
     "page_of_rowids",
-    "quote_column",
     "read_page",
     "read_row",
     "require_read_within",
+    "words_of",
 ]

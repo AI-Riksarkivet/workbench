@@ -24,6 +24,8 @@ export interface AtlasMapState {
 	selectionRows: 'reading' | 'read' | 'failed';
 	/** The map's legend shows: by the reader's own choice, or else by its width. */
 	legendShown: boolean;
+	/** Whether a filter lights some of the points, or none, and leaves the rest out. */
+	lit: boolean;
 	/** What the footer says of the map; null while it draws nothing. */
 	footer: FooterFields | null;
 }

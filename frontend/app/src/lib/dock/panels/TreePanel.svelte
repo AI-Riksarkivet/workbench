@@ -12,11 +12,12 @@
 <script lang="ts">
 	/**
 	 * The dataset's topic hierarchy as a dock panel: a zoomable treemap or a flow (Sankey), read from the
-	 * viewer's topics door as the person (`#lib/api/topics.api.ts`). Choosing a topic is the dataset's
-	 * search for it (`explore`, `topic=`): the Results panel lists its rows, the Atlas lights them up, and a
+	 * viewer's topics door as the person (`#lib/api/topics.api.ts`). Choosing a topic is a
+	 * filter like any other, beside those in force: the Results panel lists its rows, the Atlas lights them up, and a
 	 * row opens in the Player. Maximized, the panel stands in for the page it replaced: the map alone until a topic is
 	 * chosen, then the topic's rows beside it, playable in place.
 	 */
+	import { TOPIC, type RowFilter } from '@workbench/explorer-api/row-filters';
 	import { observeSize } from '@ui-kit/core/element-size';
 	import { topicTree } from '#lib/api/topics.api.ts';
 	import MapPanes from '#lib/atlas/MapPanes.svelte';
@@ -36,9 +37,10 @@
 	import PanelHelp from '#lib/dock/PanelHelp.svelte';
 	import { counted, type FooterFields } from '#lib/dock/panel-footer.ts';
 
+	const isTopic = ({ column, op }: RowFilter): boolean => column === TOPIC && op === 'eq';
 	const dataset = $derived(explore.dataset ?? '');
 	const read = $derived(topicTree(dataset));
-	const chosen = $derived(explore.spec.topic ?? null);
+	const chosen = $derived(explore.filters.find(isTopic)?.value ?? null);
 	const maximized = $derived(dockControl.maximized === 'tree');
 
 	// Another dataset's treemap starts at its root, in the default layout. The dataset page mounts its
@@ -53,15 +55,15 @@
 	let width = $state(0);
 	const narrow = $derived(width > 0 && width < 768);
 
-	/** Search the dataset for `topic`; docked, the Results panel comes in front to list it. */
+	/** Filter the dataset by `topic`, in place of the one chosen before; docked, the Results panel comes in front to list
+	 *  its rows. */
 	function choose(topic: string): void {
-		explore.apply({ ...explore.spec, q: '', topic, image: undefined });
+		const others = explore.filters.filter((f) => !isTopic(f));
+		void explore.filterBy([...others, { column: TOPIC, op: 'eq', value: topic }]);
 		if (!maximized) dockControl.reveal('results');
 	}
 
-	function clear(): void {
-		explore.apply({ ...explore.spec, topic: undefined });
-	}
+	const clear = (): void => void explore.filterBy(explore.filters.filter((f) => !isTopic(f)));
 
 	const hierarchy = $derived(
 		read.current?.built && read.current.hierarchy ? read.current.hierarchy : null,

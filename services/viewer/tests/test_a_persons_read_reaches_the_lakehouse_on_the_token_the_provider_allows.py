@@ -406,7 +406,7 @@ DEFAULT_READS = [
     "/api/doc-chunks?key=a&corpus=junk",
     "/api/columns?table=x",
     "/api/rows",
-    "/api/rows?table=junk",
+    "/api/rows?corpus=junk",
     "/api/rows?dataset=src~wh%24ns",
 ]
 #: The default dataset's text: longer than a listing answers of one cell (`browse.LISTED_TEXT_CHARS`).

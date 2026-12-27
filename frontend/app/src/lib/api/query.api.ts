@@ -1,7 +1,8 @@
 /**
  * A person's read-only query of a dataset, asked of the viewer as them (`docs/design/data-path.md` §11): SQL over its
- * tables, or Cypher over the graph its description states. Its two doors answer one page of the rows, and what it is a page
- * of (`POST /api/datasets/{id}/query`), and what an answer in Cypher draws (`…/query/graph`).
+ * tables, or Cypher over the graph its description states. Its doors answer one page of the rows, and what it is a page of
+ * (`POST /api/datasets/{id}/query`), what an answer in Cypher draws (`…/query/graph`), and the dataset's items an answer
+ * names (`…/query/items`).
  *
  * Not a cached read: pressing Run again runs it again, where the viewer may answer what it keeps. Its statement is the
  * request's body, never an address. Aborting the request is how a query is cancelled: the viewer ends the process of one
@@ -10,7 +11,7 @@
 import * as v from 'valibot';
 import type { Rows } from '@workbench/arrow/rows';
 import type { Entry } from '@workbench/arrow/store';
-import { COLUMN_KINDS } from './datasets.api.ts';
+import { COLUMN_KINDS } from '@workbench/explorer-api/row-filters';
 import { answerEntry, readBytes, type ApiResult } from './client.ts';
 import type { GraphPart } from '@workbench/graph';
 import { partsOf } from './graph.api.ts';
@@ -152,7 +153,7 @@ export function refusalOf(extensions: Record<string, unknown> | undefined): {
 /** Ask `door`, and `read` what it answers. A refusal, a viewer that is away and an answer that cannot be read are each the
  *  result's failure, never a throw. */
 async function ask<T>(
-	door: 'query' | 'query/graph',
+	door: 'query' | 'query/graph' | 'query/items',
 	{ dataset, versions, asked, answer }: Asking,
 	page: object,
 	signal: AbortSignal,
@@ -215,3 +216,24 @@ export const drawAnswer = (asking: Asking, signal: AbortSignal): Promise<ApiResu
 			cut: nodes.meta('cut'),
 		};
 	});
+
+const ItemsMeta = v.object({ named: v.number(), missing: v.number() });
+
+/** The dataset's items an answer names by their key, which it holds every column of. */
+export interface AnsweredItems {
+	/** Their row ids, in the order the answer's rows name them. */
+	rowids: number[];
+	/** How many different ones it names, and how many of them the items' table holds none of. */
+	named: number;
+	missing: number;
+}
+
+/** The items an answer of the query names. */
+export const answeredItems = (
+	asking: Asking,
+	signal: AbortSignal,
+): Promise<ApiResult<AnsweredItems>> =>
+	ask('query/items', asking, {}, signal, ({ rows }) => ({
+		rowids: Array.from(rows.numbers('rowid')),
+		...v.parse(ItemsMeta, { named: rows.metaJson('named'), missing: rows.metaJson('missing') }),
+	}));

@@ -196,7 +196,7 @@ test('the tree drills into a branch, and a topic chosen lists its rows in the re
 	context,
 }) => {
 	await signIn(context, person('Edsger'));
-	await page.goto('/datasets/lake~acme%24letters?panel=tree&project=acme&table=chunks');
+	await page.goto('/datasets/lake~acme%24letters?panel=tree&project=acme&table=default');
 
 	await page.getByRole('button', { name: /^Collections — 4 rows/ }).click();
 	await page.getByRole('button', { name: /^Letters — 3 rows/ }).focus();
@@ -208,13 +208,15 @@ test('the tree drills into a branch, and a topic chosen lists its rows in the re
 			name: 'Clear the topic Letters',
 		}),
 	).toBeVisible();
-	await expect(page).toHaveURL(/topic=Letters/);
+	// It is a filter of the dataset's, which the results name as they do any other.
+	await expect(toolbar(page, 'Results')).toContainText('Topic is “Letters”');
+	await expect(page).toHaveURL(/where=topic\.eq\.Letters/);
 	// The drill is kept while the topic is shown.
 	await expect(page.getByRole('button', { name: /^Letters — 3 rows/ })).toBeVisible();
 
 	await page.getByRole('button', { name: 'Clear the topic Letters' }).click();
 	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
-	await expect(page).not.toHaveURL(/topic=/);
+	await expect(page).not.toHaveURL(/where=/);
 });
 
 test('a closed popout docks its panel back where it left, in front, and the stored layout is as before', async ({
@@ -1039,7 +1041,7 @@ test('every panel’s toolbar draws its tools in one order, search or scope, fil
 	// Icon buttons the design system draws with a name and a tooltip: a stepper's steps, a chip's remove and a folded
 	// path's ellipsis.
 	const ICON_ONLY =
-		/^(Fewer grid columns|More grid columns|Remove .* filter|Clear .*|Show the levels above)$/;
+		/^(Fewer grid columns|More grid columns|Remove .*|Clear .*|Show the levels above)$/;
 	const inOrder = async (panel: string, expected: string[]): Promise<void> => {
 		await expect(toolbar(page, panel)).toBeVisible();
 		// A view's controls fold into More where the panel has no room for them, the order kept.
@@ -1081,7 +1083,7 @@ test('every panel’s toolbar draws its tools in one order, search or scope, fil
 	).toBeVisible();
 	await expect(page.getByText('an entity to list the rows it is found in.')).toBeVisible();
 	await page.keyboard.press('Escape');
-	await page.goto('/datasets/lake~acme%24letters?panel=tree&table=chunks');
+	await page.goto('/datasets/lake~acme%24letters?panel=tree&table=default');
 	await page.getByRole('button', { name: /^Collections — 4 rows/ }).click();
 	await page.getByRole('button', { name: /^Letters — 3 rows/ }).focus();
 	await page.keyboard.press('Enter');

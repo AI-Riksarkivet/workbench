@@ -15,6 +15,8 @@ columns and source table), so nothing here knows the corpus:
   labels in ``docFiles``), kept by the browser for good.
 * ``GET /distribution?space=&column=`` — how one column's values are spread over the
   space's whole table, and ``POST`` over a selection's points, by row id, in the steps of that.
+* ``GET /matches?space=&q=&filter=`` — every point whose item the words find and the filters admit, as a set of
+  row ids (`viewer.services.matches`).
 * ``POST /chunks`` — full hits for a lasso selection, addressed by ``_rowid``.
 * ``POST /chunks/by-key`` — the same full hits addressed BY KEY, for callers
   that hold a descriptor key-path rather than a row address. A labelling task
@@ -27,7 +29,7 @@ import logging
 import sys
 import threading
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from typing import Annotated
 
@@ -45,6 +47,7 @@ from viewer.core.config import ViewerSettings
 from viewer.schemas.atlas import AtlasStatusResponse, ChunkKeys, ChunkRowIds, SelectedPoints
 from viewer.services.atlas_reads import LONG_LIVED, READS, as_problems, counted, described_space, table_identity
 from viewer.services.derived_views import ATLAS_POINTS
+from viewer.services.matches import every_match, match_body
 from viewer.services.plain_rows import at_version, in_scan_slot
 from workbench.arrow_answers import (
     arrow_answer,
@@ -56,6 +59,7 @@ from workbench.arrow_answers import (
     take_matching,
     with_metadata,
 )
+from workbench.build_slots import in_turn
 from workbench.exceptions import NotFoundError, UnprocessableError, ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit import read_summary
@@ -70,6 +74,8 @@ from workbench.lancekit.predicate import and_, eq, one_of, or_
 from workbench.lancekit.read_at import AtParam, VersionAt
 from workbench.lancekit.read_summary import answered, asked, cut, scan
 from workbench.lancekit.registry import DatasetHandle, DescribedAnewError, table_dataset
+from workbench.lancekit.row_filters import FiltersParam, RowFilter
+from workbench.lancekit.words import MAX_WORDS, MOST_FUZZY, words_query
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.read_route import ReadRoute
 from workbench.media.state import AppState, dataset_handle
@@ -312,6 +318,68 @@ async def atlas_selection_distribution(
     # Of this request alone, built through the answers for the stop they set once its caller has left.
     mine = key.model_copy(update={"request": uuid.uuid4().hex})
     return await state.answers.get_or_build_async(mine, build, lambda _found: sys.maxsize, gone=request.is_disconnected)
+
+
+@router.get("/matches", dependencies=[READS_DATASET])
+async def atlas_matches(
+    request: Request,
+    caller: CallerDep,
+    state: StateDep,
+    slots: ScanSlotsDep,
+    filters: FiltersParam = None,
+    q: Annotated[str, Query(max_length=MAX_WORDS, description="The words a match holds, as a search by keyword finds them.")] = "",
+    phrase: Annotated[bool, Query(description="The words as one phrase.")] = False,
+    fuzziness: Annotated[int, Query(ge=0, le=MOST_FUZZY, description="How many misspelt letters a word is found by.")] = 0,
+    table: Annotated[str | None, Query(max_length=256, description="The declared search whose items match; its default when none.")] = None,
+    space: SpaceParam = None,
+    dataset: DatasetParam = None,
+    at: AtParam = None,
+    if_none_match: IfNoneMatch = None,
+) -> Response:
+    """Every point of the space whose item meets every ``filter`` and holds the words ``q``, not the best of them: the set
+    of their row ids as one Arrow IPC stream (`viewer.services.matches`), with how many ``matched`` of how many rows in all
+    (``total``) in the metadata. Where the space is drawn from a table that is not the items' own, a point matches where an
+    item of its key does.
+
+    Read in the pod's scan slot, or answered 503 with Retry-After, ended once nobody waits, tagged by the tables read and
+    kept. 422 for a filter the items' table cannot answer, or where nothing is asked; 400 for one past its bounds."""
+    wanted, words = RowFilter.parse(filters), q.strip()
+    if not wanted and not words:
+        raise UnprocessableError("a match needs words or a filter")
+    asked(f"every match on the map{f' “{space}”' if space else ''}", f"“{words}” by keyword" if words else None, *(one.words for one in wanted))
+
+    def _open() -> tuple[AnswerKey, Callable[[threading.Event], bytes]]:
+        handle = dataset_handle(state, dataset, caller, at=at)
+        requested, search = _space(handle, space), handle.declared.search_named(table)
+        if search is None:
+            raise NotFoundError(f"dataset {handle.id!r} declares no items to match")
+        if words and search.fts is None:
+            raise ValidationError("keyword search is not configured for this dataset")
+        opened, key = keyed_reads(
+            handle,
+            [requested.table, search.row_table],
+            "atlas-matches",
+            requested.name,
+            search.name,
+            words,
+            phrase,
+            fuzziness,
+            *(one.model_dump_json() for one in wanted),
+        )
+        items, points, info = opened[search.row_table], opened[requested.table], handle.descriptor.tables[search.row_table]
+        query = words_query(words, info, search.fts.column, phrase=phrase, fuzziness=fuzziness) if words and search.fts is not None else None
+        fields = [name for name in handle.declared.identity.item_fields if name in items.schema.names and name in points.schema.names]
+
+        def build(stop: threading.Event) -> bytes:
+            among = None if requested.table == search.row_table else (points, fields)
+            return match_body(every_match(items, info, wanted, query, slots, stop, among=among), total=points.count_rows())
+
+        return key, build
+
+    key, build = await run_in_threadpool(_open)
+    if (unchanged := not_modified(key, if_none_match)) is not None:
+        return unchanged
+    return tagged(await in_turn(lambda: state.answers.get_or_build_async(key, build, len, gone=request.is_disconnected)), key)
 
 
 def _shown_column(
