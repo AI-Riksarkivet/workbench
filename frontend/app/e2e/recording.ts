@@ -61,14 +61,14 @@ export const LATE_SOUND = {
 	samplesPerBucket: 80,
 } as const;
 
-/** The late recording's waveform as the viewer answers it: buckets of 10 ms over its 5.008 s, the tone from 2 s to
- *  2.5 s, quiet before and after. */
-function latePeaks(): Uint8Array {
-	const { length, sampleRate, samplesPerBucket } = LATE_SOUND;
+/** The waveform of a recording `length` seconds long as the viewer answers it, loud from 2 s to 2.5 s and quiet before
+ *  and after: the late recording's, whose tone is there. */
+function peaksOf(length: number, sampleRate: number, samplesPerBucket: number): Uint8Array {
 	const buckets = Math.ceil((length * sampleRate) / samplesPerBucket);
 	const levels = new Uint8Array(buckets * 3);
 	for (let i = 0; i < buckets; i += 1) {
-		const loud = i >= 200 && i < 250;
+		const at = (i * samplesPerBucket) / sampleRate;
+		const loud = at >= 2 && at < 2.5;
 		levels.set(loud ? [230, 230, 200] : [10, 10, 6], i * 3);
 	}
 	return answerBytes(
@@ -106,7 +106,9 @@ function latePeaks(): Uint8Array {
 export async function serveLateSound(page: Page, answered?: Promise<void>): Promise<void> {
 	const sound = readFileSync(new URL('./late-sound.mp4', import.meta.url));
 	await page.route('**/api/viewer/api/signed-media/*', inRanges(sound, 'audio/mp4'));
-	const peaks = Buffer.from(latePeaks());
+	const peaks = Buffer.from(
+		peaksOf(LATE_SOUND.length, LATE_SOUND.sampleRate, LATE_SOUND.samplesPerBucket),
+	);
 	await page.route(
 		/\/api\/viewer\/api\/datasets\/[^/?]*\/documents\/peaks(\?.*)?$/,
 		async (route) => {
@@ -245,15 +247,11 @@ export async function asRecording(
 			{ seconds, sampleRate: seconds > 60 ? 3000 : 8000, audio: true },
 			() => 0,
 		);
-	// The waveform, as the viewer answered it for the suite's own recording (`seeded-answers.json`).
-	const recorded = JSON.parse(
-		readFileSync(new URL('./seeded-answers.json', import.meta.url), 'utf8'),
-	) as Record<string, { arrow?: string }>;
-	const peaks = Buffer.from(
-		recorded['/api/datasets/lake~demo$recordings/documents/peaks?key=c41f0e2a9b7d3e15']?.arrow ??
-			'',
-		'base64',
-	);
+	// Its waveform is as long as it is, as the viewer's is: a length of its own would be the strip's until the element
+	// says another (`mediaLength`). Its buckets are a millisecond, or as many as `derive` answers at the most.
+	const rate = seconds > 60 ? 3000 : 8000;
+	const perBucket = Math.max(rate / 1000, Math.ceil((seconds * rate) / 360_000));
+	const peaks = Buffer.from(peaksOf(seconds, rate, perBucket));
 	await page.route(/\/api\/viewer\/api\/datasets\/[^/?]*\/documents\/peaks(\?.*)?$/, (route) =>
 		route.fulfill({ body: peaks, contentType: ARROW }),
 	);

@@ -678,7 +678,8 @@ const PLAIN_ROWS = [
 	media: {},
 	score: null as number | null,
 }));
-const READ_ONLY = "source 'archive' can be read here but not labeled: whoever runs the workbench may allow labeling it";
+const READ_ONLY =
+	"source 'archive' can be read here but not labeled: whoever runs the workbench may allow labeling it";
 const NOT_WRITTEN =
 	'the catalog lists it, but holds no version of it to read: declared and never written, or its data removed';
 const REFUSED_EVERY_TABLE =
@@ -1295,13 +1296,14 @@ const CHUNK_COLUMNS = [
 	described,
 }));
 
-/** Whether the words and the filters a read asks (`q`, `phrase`, `filter`) admit a chunk: any of the words, or for a
- *  phrase the words side by side, and every filter. A topic is the collection its document is in. */
+/** Whether the words and the filters a read asks (`q`, `phrase`, `filter`) admit a chunk: any of the words in its
+ *  text, the one column the search reads, or for a phrase the words side by side, and every filter. A topic is the
+ *  collection its document is in. */
 function admitted(chunk: Chunk, params: URLSearchParams): boolean {
 	const { title, text, chunk_id, doc_id } = chunkRow(chunk);
 	const q = (params.get('q') ?? '').toLowerCase();
 	const sought = params.get('phrase') === 'true' ? [q] : q.split(/\s+/);
-	const read = `${title} ${text}`.toLowerCase();
+	const read = text.toLowerCase();
 	return (
 		sought.some((words) => read.includes(words)) &&
 		askedFilters(params).every((filter) =>
