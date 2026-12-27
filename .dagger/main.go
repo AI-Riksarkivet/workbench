@@ -46,7 +46,7 @@ const (
 	// The object store an export writes to, with its STS taking the suite's ServiceAccount tokens (tests/rustfs.py):
 	// the RustFS Sjöbod's development store runs (Sjöbod's deploy/fixtures/rustfs). `make rustfs` exports its binary, a
 	// static build that runs on the host.
-	RustfsImage = "rustfs/rustfs:1.0.3@sha256:9ca9559533b537d10482fe923288b676ad08f92a7069d9a17327fbae3cab688b"
+	RustfsImage = "rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c"
 	// promtool, which tests the alert rules (tests/alerts/rules_test.yml): the Prometheus Sjöbod tests its own with.
 	PrometheusImage = "prom/prometheus:v2.55.1@sha256:2659f4c2ebb718e7695cb9b25ffa7d6be64db013daba13e05c875451cf51b0d3"
 	// Where the workbench's authorization model lives in the source tree.
