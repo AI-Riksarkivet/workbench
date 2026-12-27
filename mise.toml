@@ -9,7 +9,7 @@ min_version = "2026.12.14"
 bun = "1.4.2"
 helm = "3.22.0"
 kubectl = "1.37.0"
-prek = "0.5.3"
+prek = "0.6.2"
 uv = "0.13.10"
 
 [settings]
