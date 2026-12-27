@@ -620,9 +620,9 @@ export class AnnotatorController implements Zoomable {
 	});
 
 	private _hiddenShapes: ReadonlySet<number> = new Set();
-	/** The item's shapes the person has left out of the picture, the time strip or the lines of text, by the rows they are listed as: those of a hidden class,
-	 *  in a hidden layer, or of which the look leaves nothing to see, but the ones selected; and the tracks hidden each by
-	 *  its own eye. */
+	/** The item's shapes the person has left out of the picture, the time strip or the lines of text, by the rows they are
+	 *  listed as: those of a hidden class, in a hidden layer, or of which the look leaves nothing to see, but the ones
+	 *  selected; and the tracks hidden each by its own eye. */
 	readonly hiddenShapes = $derived.by<ReadonlySet<number>>(() => {
 		const column = this.groupByColumn;
 		const classes = labelLook.hidden(this._project);
@@ -2418,15 +2418,15 @@ export class AnnotatorController implements Zoomable {
 	/** Ops pushed while a group is being made (`_group`), which go on the stack as one. */
 	private _collecting: UndoOp[] | null = null;
 
-	/** Push an op and drop the redo branch — a new action invalidates any undone future. */
-	/** An edit was made. A refusal or a loss said before it, `said`, has been read by then and is over; one the edit's own
-	 *  action said (a locked track among several) is not. */
-	private _pushUndo(op: UndoOp, said: CanvasNotice | null = this.notice): void {
+	/** An edit was made: it goes on the stack, and what was undone can no longer be redone. A refusal or a loss said before
+	 *  it has been read by then and is over; what an action over several rows left undone it says once it is done
+	 *  (`_bulkNotice`). */
+	private _pushUndo(op: UndoOp): void {
 		if (this._collecting !== null) {
 			this._collecting.push(op);
 			return;
 		}
-		if (said?.tone === 'error' && said.of !== 'save' && said === this.notice) this.notice = null;
+		if (this.notice?.tone === 'error' && this.notice.of !== 'save') this.notice = null;
 		this._undo = [...this._undo, op];
 		this._redo = [];
 		this.edits += 1;
@@ -2436,14 +2436,13 @@ export class AnnotatorController implements Zoomable {
 	private _group<T>(make: () => T): T {
 		if (this._collecting !== null) return make();
 		const ops: UndoOp[] = [];
-		const said = this.notice;
 		this._collecting = ops;
 		try {
 			return this._batch(make);
 		} finally {
 			this._collecting = null;
-			if (ops.length === 1 && ops[0]) this._pushUndo(ops[0], said);
-			else if (ops.length > 1) this._pushUndo({ kind: 'group', ops }, said);
+			if (ops.length === 1 && ops[0]) this._pushUndo(ops[0]);
+			else if (ops.length > 1) this._pushUndo({ kind: 'group', ops });
 		}
 	}
 

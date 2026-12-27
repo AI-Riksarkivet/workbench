@@ -584,7 +584,11 @@ test('a box drawn, classed and undone twice before the autosave sends nothing an
 
 	// A second, classed with a digit, then both undone: its class, then its draw.
 	await draw({ x: 100, y: 60 }, { x: 115, y: 80 });
+	const notice = page.getByTestId('canvas-notice');
+	await expect(notice).toHaveText('Labeled “figure”');
 	await page.keyboard.press('Control+z');
+	// What the edit did is no longer said once it is undone.
+	await expect(notice).toHaveCount(0);
 	await page.keyboard.press('Control+z');
 	await expect(list).toHaveCount(3);
 	// The canvas holds nothing unsaved at once, so no autosave waits: nothing was sent and nothing refused.

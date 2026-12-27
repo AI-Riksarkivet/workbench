@@ -267,6 +267,11 @@ test('a mark is drawn, taken by its edge and by its body, given up with Escape, 
 	const before = await page.getByRole('list', { name: 'Marks' }).textContent();
 	await drag(page, await at(5, 'Gull'), await at(2, 'Gull'), () => page.keyboard.press('Escape'));
 	expect(await page.getByRole('list', { name: 'Marks' }).textContent()).toBe(before);
+	// A press the browser takes away, as for a gesture of its own, is given up too.
+	await drag(page, await at(5, 'Gull'), await at(2, 'Gull'), () =>
+		stripOf(page).dispatchEvent('pointercancel', { pointerId: 1 }),
+	);
+	expect(await page.getByRole('list', { name: 'Marks' }).textContent()).toBe(before);
 	await drag(page, await at(5, 'Gull'), await at(2, 'Gull'), () =>
 		page
 			.getByRole('button', { name: 'Remove Two short calls' })
