@@ -119,6 +119,10 @@ export function bothCuts(a: Cut | null, b: Cut | null): Cut | null {
 	return { text: `${a.text} · ${b.text}`, detail: `${a.detail} ${b.detail}` };
 }
 
+/** What a selection made in the graph or named by a query lacks, as the list of it and the map it lights both say. */
+export const selectionCut = (cut: string | null): Cut | null =>
+	cut === null ? null : { text: 'Some rows may be missing', detail: `Not all were found: ${cut}.` };
+
 /** The send action's words, with the count it sends; with nothing to send, the action alone. */
 export function sendLabel(n: number): string {
 	return n === 0 ? 'Send to a project' : `Send ${counted(n, 'item')} to a project`;

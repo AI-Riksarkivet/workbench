@@ -7,8 +7,8 @@ import { ApiError } from '@workbench/explorer-api';
 import type { DatasetView } from '@workbench/explorer-api/descriptor';
 import { answeredItems, type Asked, type QueryPage } from '#lib/api/query.api.ts';
 import { reading } from '#lib/api/reading.ts';
-import { counted } from '#lib/dock/panel-footer.ts';
 import { explore } from '#lib/explore/explore.svelte.ts';
+import { itemsLeftOut } from './answer-words.ts';
 
 /** Whether an answer of `columns` names items of the dataset's that its map can light. */
 export const namesItems = (
@@ -37,11 +37,6 @@ export function showItems(
 		);
 		if (!read.ok) throw new ApiError(read.status, read.detail);
 		kept = null;
-		const { rowids, named, missing } = read.data;
-		const cut =
-			missing === 0
-				? null
-				: `${missing.toLocaleString()} of the ${counted(named, 'item')} the answer names are not in this dataset’s table of items`;
-		return { rowids, cut };
+		return { rowids: read.data.rowids, cut: itemsLeftOut(read.data) };
 	});
 }

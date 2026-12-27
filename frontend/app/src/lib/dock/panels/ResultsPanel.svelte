@@ -24,6 +24,7 @@
 		counted,
 		range,
 		rangeOfMore,
+		selectionCut,
 		selectionListed,
 		UNCOUNTED,
 		type FooterFields,
@@ -190,12 +191,9 @@
 		if (explore.mapSelection) {
 			return {
 				shown: `${counted(hits.length, 'row')} of the ${explore.mapSelection.of === 'query' ? 'query' : `${explore.mapSelection.of} selection`}`,
-				cut: explore.mapSelection.cut
-					? {
-							text: 'Some rows may be missing',
-							detail: `Not all were found: ${explore.mapSelection.cut}.`,
-						}
-					: selectionListed(hits.length, explore.mapSelection.points, SEND_TASK_CAP),
+				cut:
+					selectionCut(explore.mapSelection.cut) ??
+					selectionListed(hits.length, explore.mapSelection.points, SEND_TASK_CAP),
 				ms: explore.hitsMs,
 			};
 		}

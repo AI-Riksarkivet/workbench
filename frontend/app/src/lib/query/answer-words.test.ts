@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DrawnAnswer, QueryPage } from '#lib/api/query.api.ts';
-import { drawnFooter, rowsFooter } from './answer-words.ts';
+import { drawnFooter, itemsLeftOut, rowsFooter } from './answer-words.ts';
 
 /** Three rows of an answer, but for what `over` says of it. */
 const page = (over: Partial<Record<keyof QueryPage, unknown>> = {}): QueryPage =>
@@ -88,6 +88,15 @@ describe('what is said of an answer drawn', () => {
 	it('says that the passages an answer names are listed and not drawn', () => {
 		expect(drawnFooter(answer(2, { passages: ['Chunk:1'], more: 4 }), page(), 'two').notes).toEqual(
 			['The 5 passages it names are not drawn: its rows are listed by them.'],
+		);
+	});
+});
+
+describe('what is said of an answer’s items shown on the map', () => {
+	it('says that rows past the bound name items not shown, and how many items the dataset lacks', () => {
+		expect(itemsLeftOut({ named: 60, missing: 0, cut: null })).toBeNull();
+		expect(itemsLeftOut({ named: 10_000, missing: 12, cut: CUT })).toBe(
+			'the query answers more rows than are kept (rows an answer holds: 10,000); 12 of the 10,000 items the answer names are not in this dataset’s table of items',
 		);
 	});
 });

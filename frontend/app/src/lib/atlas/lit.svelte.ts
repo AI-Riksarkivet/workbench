@@ -9,7 +9,7 @@ import type { AtlasState } from '@workbench/atlas';
 import { activeTable, activeView } from '@workbench/explorer-api/descriptor';
 import { atlasMatches, type MatchAsked } from '#lib/api/atlas.api.ts';
 import type { RowIds } from '#lib/api/row-ids.ts';
-import type { Cut } from '#lib/dock/panel-footer.ts';
+import { bothCuts, selectionCut, type Cut } from '#lib/dock/panel-footer.ts';
 import { explore } from '#lib/explore/explore.svelte.ts';
 import { itemsTable } from '#lib/explore/filters/item-columns.ts';
 import { rowKeysOf } from '#lib/explore/utils.ts';
@@ -91,7 +91,10 @@ export class LitMap {
 		return {
 			matches: null,
 			finding: explore.loadingHits,
-			cut: selection === null ? RANKED : this.#byRow ? null : LISTED,
+			cut:
+				selection === null
+					? RANKED
+					: bothCuts(selectionCut(selection.cut), this.#byRow ? null : LISTED),
 			failure: null,
 			ms: null,
 		};

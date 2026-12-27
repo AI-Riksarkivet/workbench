@@ -97,6 +97,9 @@ const ResultColumn = v.object({
 });
 export type ResultColumn = v.InferOutput<typeof ResultColumn>;
 
+/** The bound that left rows out of an answer, and its value in words. */
+const QueryCut = v.object({ bound: v.string(), value: v.string() });
+
 const QueryPageMeta = v.object({
 	columns: v.array(ResultColumn),
 	total: v.number(),
@@ -106,7 +109,7 @@ const QueryPageMeta = v.object({
 	answer: v.string(),
 	/** Whether the query orders its rows; else they stand in the order of their columns. */
 	ordered: v.boolean(),
-	cut: v.nullable(v.object({ bound: v.string(), value: v.string() })),
+	cut: v.nullable(QueryCut),
 	/** The columns a `*` named that hold media, and are left out. */
 	left_out: v.array(v.string()),
 });
@@ -217,7 +220,11 @@ export const drawAnswer = (asking: Asking, signal: AbortSignal): Promise<ApiResu
 		};
 	});
 
-const ItemsMeta = v.object({ named: v.number(), missing: v.number() });
+const ItemsMeta = v.object({
+	named: v.number(),
+	missing: v.number(),
+	cut: v.nullable(QueryCut),
+});
 
 /** The dataset's items an answer names by their key, which it holds every column of. */
 export interface AnsweredItems {
@@ -226,6 +233,8 @@ export interface AnsweredItems {
 	/** How many different ones it names, and how many of them the items' table holds none of. */
 	named: number;
 	missing: number;
+	/** The bound that left rows out of the answer, whose items are then not among these. */
+	cut: v.InferOutput<typeof QueryCut> | null;
 }
 
 /** The items an answer of the query names. */
@@ -235,5 +244,9 @@ export const answeredItems = (
 ): Promise<ApiResult<AnsweredItems>> =>
 	ask('query/items', asking, {}, signal, ({ rows }) => ({
 		rowids: Array.from(rows.numbers('rowid')),
-		...v.parse(ItemsMeta, { named: rows.metaJson('named'), missing: rows.metaJson('missing') }),
+		...v.parse(ItemsMeta, {
+			named: rows.metaJson('named'),
+			missing: rows.metaJson('missing'),
+			cut: rows.metaJson('cut'),
+		}),
 	}));

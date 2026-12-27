@@ -1,6 +1,6 @@
 /** What the Query panel's footer says of an answer: which of its rows are shown, or how much of the graph it draws, and
  *  what of it a bound left out. Pure. */
-import type { DrawnAnswer, QueryPage } from '#lib/api/query.api.ts';
+import type { AnsweredItems, DrawnAnswer, QueryPage } from '#lib/api/query.api.ts';
 import { counted, notesCut, range, type FooterFields } from '#lib/dock/panel-footer.ts';
 
 type Said = Required<Pick<FooterFields, 'shown' | 'cut' | 'notes'>>;
@@ -55,3 +55,17 @@ export function drawnFooter(answer: DrawnAnswer, page: QueryPage, drawn: string)
 		],
 	};
 }
+
+/** What the items an answer names, shown on the map and listed, leave out of what the query asks; null for nothing. */
+export const itemsLeftOut = ({
+	named,
+	missing,
+	cut,
+}: Omit<AnsweredItems, 'rowids'>): string | null =>
+	[
+		cut && `the query answers more rows than are kept (${cut.bound}: ${cut.value})`,
+		missing > 0 &&
+			`${missing.toLocaleString()} of the ${counted(named, 'item')} the answer names are not in this dataset’s table of items`,
+	]
+		.filter((said) => typeof said === 'string')
+		.join('; ') || null;

@@ -257,11 +257,14 @@ def test_the_items_an_answer_names_are_the_points_of_their_rows_in_its_order(vie
     points = _points(viewer, "letters")
     named = _items(viewer, "SELECT no, box, 'gone' AS why FROM letters WHERE no = 7 AND year < 1704 ORDER BY box DESC")
     with_one_gone = _items(viewer, "SELECT '3' AS box, 5 AS no UNION ALL SELECT '3', 5000 UNION ALL SELECT NULL, 5")
+    cut_short = _items(viewer, "SELECT box, no FROM letters ORDER BY box, no")
     no_items = _items(viewer, "SELECT box, count(*) AS letters FROM letters GROUP BY box")
 
     assert [points[rowid] for rowid in read_table(named).column("rowid").to_pylist()] == [2007, 1007, 7]
     found = read_table(with_one_gone)
     assert ([points[rowid] for rowid in found.column("rowid").to_pylist()], meta(found, "named"), meta(found, "missing")) == ([3005], 2, 1)
+    assert meta(found, "cut") is None
+    assert (read_table(cut_short).num_rows, meta(read_table(cut_short), "cut")["value"]) == (10_000, "10,000")
     assert (no_items.status_code, no_items.json()["detail"]) == (422, "an answer names items by box and no, and this one has no no")
 
 

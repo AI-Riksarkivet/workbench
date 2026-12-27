@@ -3530,7 +3530,7 @@ serving({
 					answerBytes(
 						tableOf([{ rowid: 1n }, { rowid: 3n }], {
 							types: { rowid: new Uint64() },
-							metadata: { named: '3', missing: '1' },
+							metadata: { named: '3', missing: '1', cut: 'null' },
 						}),
 					),
 				);

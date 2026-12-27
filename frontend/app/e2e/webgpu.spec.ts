@@ -2858,6 +2858,12 @@ test('the items a query’s answer names are shown on the map in a chip that rem
 
 	await expect(shown(page, 'Atlas')).toHaveText('2 of 60 points lit');
 	await expect(shown(page, 'Results')).toContainText('2 rows');
+	await footer(page, 'Atlas').getByRole('button', { name: 'Some rows may be missing' }).hover();
+	await expect(
+		page.getByText('Not all were found: 1 of the 3 items the answer names are not in', {
+			exact: false,
+		}),
+	).toBeVisible();
 	const chip = tools(page, 'Atlas').getByRole('group', { name: 'Filters' });
 	await expect(chip).toContainText(`Query: ${ITEMS}`);
 	await expect(page).not.toHaveURL(/SELECT/);
