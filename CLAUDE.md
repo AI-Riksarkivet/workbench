@@ -637,7 +637,7 @@ Two language-pure planes, as in Sjöbod; never blur them.
     tooltip, or hiding; no item's width depends on the panel's (one the panel's width decides on, the Atlas's Legend,
     is drawn or not), and an item holding the focus or an open popup is never moved into More until it lets go. In the toolbar the view
     modes' words and More's own (its "…" stays) go first, then the secondary view controls into More (Pictures, Colour by, the grid's columns, then
-    the Graph's views, the Tree's layouts and whether Query draws its answer), then the chips and the scope are cut (a tree's path folding its levels
+    the Graph's views, the Tree's layouts and whether Query draws its answer, and last the Atlas's choice of map), then the chips and the scope are cut (a tree's path folding its levels
     above behind one ellipsis, so the level shown stays whole); More, Filters and a selection's count stay. In the
     footer the action takes its short words first ("Send 20 items", its whole name kept), then the time hides, then
     what was left out folds to its mark, and the count gives way last. Page arrows show only past one page. The tables a panel lists (Rows, the hits, the documents) are drawn one way (`#lib/dock/table-look.ts`), and what a list waits for is placeholders in its own layout, the page shown staying while the next is read. A panel with
