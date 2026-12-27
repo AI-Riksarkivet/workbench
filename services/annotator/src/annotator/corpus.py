@@ -30,7 +30,15 @@ from workbench.lancekit.descriptor import Declared
 from workbench.lancekit.registry import TABLE_UUID_PROPERTY, DatasetHandle
 from workbench.media.read_route import once_more
 from workbench.media.state import dataset_handle
-from workbench.sources import NamespaceSource, SjobodSource, TablesSource, annotatable, connect_as  # noqa: TID251 - the annotator's own reads, outside WB-157
+from workbench.sources import (
+    SOURCE_SEPARATOR,
+    Located,
+    NamespaceSource,
+    SjobodSource,
+    TablesSource,
+    annotatable,
+    connect_as,  # noqa: TID251 - the annotator's own reads, outside WB-157
+)
 
 
 if TYPE_CHECKING:
@@ -90,6 +98,18 @@ def _labelled(state: AppState, dataset_id: str, caller: LakehouseCaller) -> tupl
         corpus.handle.dataset(corpus.declared.search.row_table)
         return corpus, corpus.handle.descriptor.left_out.get("search.body")
     return corpus, None
+
+
+def _lost_text_of(state: AppState, located: Located, caller: LakehouseCaller) -> str | None:
+    """Why the rows of a table cannot be labelled where they are the texts of the dataset that holds it, by the same rule as
+    :func:`_labelled`. None where no such dataset is described, or its items are the rows of another table."""
+    *namespace, table = located.identifier
+    try:
+        corpus, lost = _labelled(state, f"{located.source.name}{SOURCE_SEPARATOR}{located.source.delimiter.join(namespace)}", caller)
+    except (NotFoundError, ForbiddenError, ConflictError):
+        return None
+    search = corpus.declared.search
+    return lost if search is not None and search.row_table == table else None
 
 
 def _table_uuid(client: lance_namespace.LanceNamespace, source: SjobodSource | NamespaceSource | TablesSource, identifier: list[str]) -> str | None:
@@ -164,16 +184,17 @@ def input_tables(state: AppState, names: list[str], caller: LakehouseCaller) -> 
                     table = InputTable(name=name, uuid=_table_uuid(client, located.source, located.identifier))
                 except lance_namespace.TableNotFoundError:
                     table = None
-            if table is None:
+            if table is not None:
+                lost = _lost_text_of(state, located, caller)
+            else:
                 corpus, lost = _labelled(state, name, caller)
-                search = corpus.declared.search
-                if lost is not None:
-                    plain[name] = f"the items of {name} have no text to label: {lost}"
-                    continue
-                if search:
+                if search := corpus.declared.search:
                     row_table = corpus.handle.table_id(search.row_table)
                     table = InputTable(name=corpus.handle.qualified_table(search.row_table), uuid=_table_uuid(client, located.source, row_table))
-            found[name] = table
+            if lost is None:
+                found[name] = table
+            else:
+                plain[name] = f"the items of {name} have no text to label: {lost}"
         except NoDescriptor as exc:
             plain[name] = str(exc)
         except (
@@ -187,7 +208,7 @@ def input_tables(state: AppState, names: list[str], caller: LakehouseCaller) -> 
         ):
             continue
         except (lance_namespace.LanceNamespaceError, ServiceUnavailableError):
-            logger.warning("send could not ask the catalog about %s; not refusing on a check that did not run", name)
+            logger.warning("send could not ask the catalog about %s; not refusing on a check that did not run", name, exc_info=True)
             return None
     return Inputs(found=found, plain=plain)
 
@@ -217,10 +238,10 @@ def unheld_versions(state: AppState, captured: set[tuple[str, int]], caller: Lak
             bounded(lambda c=client, i=located.identifier, v=version, s=session: lance.dataset(namespace_client=c, table_id=i, version=v, session=s))  # noqa: TID251 - the annotator's own reads, outside WB-157
         except (ValueError, OSError) as exc:
             if not reads_as_absent(exc):
-                logger.warning("send could not read version %s of %s; not accepting a version it did not check", version, table)
+                logger.warning("send could not read version %s of %s; not accepting a version it did not check", version, table, exc_info=True)
                 return None
             unheld.append(f"version {version} of {table}")
         except (lance_namespace.LanceNamespaceError, ServiceUnavailableError):
-            logger.warning("send could not ask the catalog about %s; not accepting a version it did not check", table)
+            logger.warning("send could not ask the catalog about %s; not accepting a version it did not check", table, exc_info=True)
             return None
     return unheld

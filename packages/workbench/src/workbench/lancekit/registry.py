@@ -629,7 +629,7 @@ class DatasetHandle(BaseModel):
         try:
             self.latest_versions(fresh_within=VERSIONS_FRESH_S)
         except ServiceUnavailableError:
-            logger.warning("%s is read at the versions last read: a check of its latest versions did not end", self.id)
+            logger.warning("%s is read at the versions last read: a check of its latest versions did not end", self.id, exc_info=True)
         return self._opened_again() if self._outgrown else self
 
     def _opened_again(self) -> DatasetHandle:

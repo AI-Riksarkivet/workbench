@@ -176,7 +176,9 @@ class AnnotatorSettings(GovernedMediaSettings):
         """A default dataset is what an item naming none is sent from, so it must be one that can be annotated: a
         lakehouse's, or one of a source git marks annotatable (`workbench.sources.annotatable`)."""
         if self.default_dataset is not None and (reason := annotatable(self.sources.locate(self.default_dataset).source)):
-            raise ValueError(f"WORKBENCH_DEFAULT_DATASET {self.default_dataset!r} cannot be the annotator's default: {reason} (`annotatable: true` in the sources declaration)")
+            raise ValueError(
+                f"WORKBENCH_DEFAULT_DATASET {self.default_dataset!r} cannot be the annotator's default: {reason} (`annotatable: true` in the sources declaration)"
+            )
         return self
 
     @model_validator(mode="after")

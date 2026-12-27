@@ -104,7 +104,7 @@ async def media_lifespan(
                 try:
                     close()
                 except Exception:
-                    log.warning("error closing %s on shutdown", type(resource).__name__)
+                    log.warning("error closing %s on shutdown", type(resource).__name__, exc_info=True)
 
 
 class ProofStoreMissingError(RuntimeError):

@@ -267,7 +267,7 @@ class LakehouseTokens:
         try:
             answer = request_within(self._http, "POST", self._endpoint(), seconds=HTTP_TIMEOUT_SECONDS, data=form, auth=(self._client_id, self._secret()))
         except httpx.HTTPError as exc:
-            log.error("token_exchange_unreachable")
+            log.exception("token_exchange_unreachable")
             raise ServiceUnavailableError("the identity provider could not be reached") from exc
         error = _error_code(answer)
         if answer.status_code == 400 and error == "invalid_grant":
