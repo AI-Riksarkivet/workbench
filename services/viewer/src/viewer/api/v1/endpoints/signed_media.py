@@ -324,8 +324,8 @@ async def sign_media_urls(
     settings: SettingsDep,
     at: AtParam = None,
 ) -> MediaUrls:
-    """Short signed URLs for the cells a page shows, each resolved by the person's own read; an item naming none says why, one whose
-    table the viewer itself may not read among them, since the viewer serves the link as itself.
+    """Short signed URLs for the cells a page shows, each resolved by the person's own read; an item naming none says why, one
+    whose table the viewer itself may not read among them, since the viewer serves the link as itself.
     A source the workbench decides for is signed only for one of its readers (403 otherwise)."""
     named = [body.dataset or state.settings.default_dataset or "", *(item.table for item in body.items if isinstance(item, CellItem))]
     await require_read(state.settings.sources, check, subject, [name for name in named if name])

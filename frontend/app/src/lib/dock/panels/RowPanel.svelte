@@ -215,9 +215,7 @@
 						<span class="text-foreground block font-medium [overflow-wrap:anywhere]"
 							>{column.name}</span
 						>
-						<span
-							class="text-muted-foreground block truncate text-xs"
-							title={column.arrow_type}
+						<span class="text-muted-foreground block truncate text-xs" title={column.arrow_type}
 							>{typeText({
 								...column,
 								is_blob: column.kind === 'blob',

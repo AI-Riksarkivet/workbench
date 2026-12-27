@@ -91,9 +91,12 @@
 									>
 										<KindIcon class="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
 										<span class="truncate">{column.name}</span>
-										<span
-											class="text-muted-foreground ml-auto max-w-[45%] shrink truncate pl-2"
-											>{typeText({ vector_dim: null, ...column, is_blob: column.is_blob === true })}</span
+										<span class="text-muted-foreground ml-auto max-w-[45%] shrink truncate pl-2"
+											>{typeText({
+												vector_dim: null,
+												...column,
+												is_blob: column.is_blob === true,
+											})}</span
 										>
 									</button>
 								</li>

@@ -809,7 +809,8 @@ test('a dataset of a source not marked annotatable offers no send: each send con
 	context,
 }) => {
 	await signIn(context, person('Ada'));
-	const why = "source 'scans' can be read here but not labeled: whoever runs the workbench may allow labeling it";
+	const why =
+		"source 'scans' can be read here but not labeled: whoever runs the workbench may allow labeling it";
 	await page.route('**/api/viewer/api/datasets/lake~acme%24letters', async (route) => {
 		const answer = await route.fetch();
 		await route.fulfill({

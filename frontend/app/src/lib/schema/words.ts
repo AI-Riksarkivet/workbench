@@ -127,8 +127,7 @@ const TYPE_WORDS: readonly (readonly [RegExp, string])[] = [
 	[/^(large_|fixed_size_)?binary(_view)?$/, 'bytes'],
 	[/^struct$/, 'record'],
 ];
-const typeWord = (type: string): string =>
-	TYPE_WORDS.find(([is]) => is.test(type))?.[1] ?? type;
+const typeWord = (type: string): string => TYPE_WORDS.find(([is]) => is.test(type))?.[1] ?? type;
 
 /** A field's type in a plain word, short; the whole Arrow type is its tooltip wherever this is said. */
 export function typeText(
@@ -139,7 +138,8 @@ export function typeText(
 	const type = field.arrow_type;
 	const list = /^(?:large_|fixed_size_)?list<(?:\w+: )?(\w+)/.exec(type);
 	const held = list && typeWord(list[1]!);
-	if (held) return held === 'text' ? 'list of text' : /number/.test(held) ? 'list of numbers' : 'list';
+	if (held)
+		return held === 'text' ? 'list of text' : /number/.test(held) ? 'list of numbers' : 'list';
 	const values = /^dictionary<values=(\w+)/.exec(type);
 	if (values) return typeWord(values[1]!);
 	const extension = /^extension<(?:arrow\.)?([\w.]+)/.exec(type);
