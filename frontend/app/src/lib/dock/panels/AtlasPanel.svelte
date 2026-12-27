@@ -29,7 +29,7 @@
 	import AtlasTools from '#lib/atlas/AtlasTools.svelte';
 	import type { AtlasMapState } from '#lib/atlas/atlas-tools.ts';
 	import DatasetMap from '#lib/atlas/DatasetMap.svelte';
-	import { ATLAS_KEYS, DIM_ALPHA, type AtlasTool } from '@workbench/atlas';
+	import { ATLAS_KEYS, clearsSelection, DIM_ALPHA, type AtlasTool } from '@workbench/atlas';
 	import { LitMap } from '#lib/atlas/lit.svelte.ts';
 	import { filterColumns } from '#lib/api/explore.api.ts';
 	import { groupFilter, itemsTable } from '#lib/explore/filters/item-columns.ts';
@@ -101,7 +101,7 @@
 		shortcuts.offer(() => [
 			{
 				heading: 'The Atlas',
-				note: 'While the map or its legend has the focus.',
+				note: 'While the focus is in the Atlas.',
 				items: Object.values(ATLAS_KEYS),
 			},
 		]),
@@ -259,6 +259,7 @@
 <PanelFrame
 	{fit}
 	name="Atlas"
+	keys={clearsSelection(crossFilter.map)}
 	scope={mapState?.drawing && mapState.spaceTabs.length > 1 ? scope : undefined}
 	filters={mapState?.drawing && (table !== null || mapState.selectionCount > 0)
 		? filters

@@ -10,12 +10,14 @@
 		target,
 		keys = true,
 		class: className,
+		ref = $bindable(null),
 	}: {
 		target: Zoomable;
 		/** Whether the picture's zoom keys (+ − 0 1) are its own where it is, so each title names its key; on a recording's
 		 *  frame those keys move in time, and the titles name none. */
 		keys?: boolean;
 		class?: string;
+		ref?: HTMLElement | null;
 	} = $props();
 
 	const key = (k: string): string => (keys ? ` (${k})` : '');
@@ -24,6 +26,7 @@
 </script>
 
 <div
+	bind:this={ref}
 	class={cn(
 		'over-canvas pointer-events-auto absolute right-2 bottom-2 z-10 flex items-center gap-0.5',
 		className,

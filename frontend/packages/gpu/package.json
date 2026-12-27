@@ -8,6 +8,7 @@
 		"**/*.css"
 	],
 	"exports": {
+		"./DeviceRefused.svelte": "./src/DeviceRefused.svelte",
 		"./PerfReadout.svelte": "./src/PerfReadout.svelte",
 		"./PointerCard.svelte": "./src/PointerCard.svelte",
 		"./ZoomControls.svelte": "./src/ZoomControls.svelte",
@@ -15,6 +16,7 @@
 		"./camera-ease": "./src/camera-ease.ts",
 		"./categorical": "./src/categorical.ts",
 		"./css-color": "./src/css-color.ts",
+		"./device-refusal": "./src/device-refusal.svelte.ts",
 		"./frame": "./src/frame.ts",
 		"./gpu-support": "./src/gpu-support.ts",
 		"./host": "./src/core/host.ts",

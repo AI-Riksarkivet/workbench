@@ -2600,7 +2600,9 @@ test('a lost GPU device brings the atlas, the graph, a recording’s time strip 
 
 	// Lost again with no GPU to be had, each canvas says so beside a Try again, the player's picture what works without
 	// it; one Try again (the atlas's), once the GPU is back, sets all four up on the one new device, and the player's
-	// picture no longer says it has none.
+	// picture no longer says it has none. The focus one of the atlas's zoom controls had goes to its Try again and back.
+	const map = page.locator('[data-map]').filter({ has: page.getByTestId('atlas-canvas') });
+	await map.getByRole('button', { name: 'Zoom in' }).focus();
 	await page.evaluate(() => {
 		const hook = (window as unknown as { __gpu: { lose: () => void; refuse: boolean } }).__gpu;
 		hook.refuse = true;
@@ -2620,11 +2622,9 @@ test('a lost GPU device brings the atlas, the graph, a recording’s time strip 
 	});
 	const refusedPicture = page.getByTestId('image-stage-refused');
 	await expect(refusedPicture.getByRole('button', { name: 'Try again' })).toHaveCount(1);
-	await page
-		.locator('[data-map]')
-		.filter({ has: page.getByTestId('atlas-canvas') })
-		.getByRole('button', { name: 'Try again' })
-		.click();
+	await expect(map.getByRole('button', { name: 'Try again' })).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(map.getByRole('button', { name: 'Zoom out' })).toBeFocused();
 	await expect.poll(async () => (await gpu()).devices).toBe(3);
 	await expect.poll(async () => (await gpu()).drew.sort()).toEqual(all);
 	await expect(retries).toHaveCount(0);
@@ -3317,6 +3317,13 @@ test('a popped-out atlas opens its Help and More in its own window, and Escape t
 		.getByRole('button', { name: /^Select / })
 		.first()
 		.click();
+	await expect(shown(window, 'Atlas')).toContainText('selected');
+	// Escape closes what is open over the panel first, and from the toolbar too then clears the selection.
+	const more = tools(window, 'Atlas').getByRole('button', { name: 'More' });
+	await more.click();
+	await window.keyboard.press('Escape');
+	await expect(window.getByRole('dialog')).toHaveCount(0);
+	await expect(more).toBeFocused();
 	await expect(shown(window, 'Atlas')).toContainText('selected');
 	await window.keyboard.press('Escape');
 	await expect(shown(window, 'Atlas')).toHaveText('60 points');

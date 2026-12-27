@@ -118,7 +118,8 @@ moves, which changes no statistic. A number needs the points' `rowid`.
 - A name on the map, or its row in the legend, goes to its region when pressed; the row's own buttons select its points and
   hide them. A name too long for the map is read whole under the pointer.
 - `ATLAS_KEYS` are the keys the map answers while it or its legend has the focus (Escape clears the selection), for your
-  page's list of shortcuts.
+  page's list of shortcuts. `{@attach clearsSelection(atlas)}` has Escape do so from
+  anywhere in an element of yours, the panel with your toolbar say.
 - `mode`, `pointSize`, `filterAlpha`, `legendOpen`, `placement` are for your own toolbar, and `onfacts` tells
   it, as plain values, what may be said and offered: `outside`, how many points lie outside what the camera opened on, among them. `legendOpen` null has the legend open where the map is wide. The map draws no toolbar.
 - `card`, `instead` and `over` put your own words beside the pointer, in the map's place and over it.

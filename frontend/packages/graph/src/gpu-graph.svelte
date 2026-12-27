@@ -29,7 +29,6 @@
 	 * new one from the props this holds, with the camera where the reader left it.
 	 */
 	import { appearance } from '@ui-kit/core/appearance';
-	import { Button } from '@ui-kit/core/button';
 	import { untrack, type Snippet } from 'svelte';
 	import { on } from 'svelte/events';
 	import { ownWindow } from '@ui-kit/core/element-size';
@@ -45,6 +44,8 @@
 	import { RASTER_BYTES } from '@workbench/gpu/text/text-atlas';
 	import { TextLayer } from '@workbench/gpu/text/text-layer';
 	import { themeRgba } from '@workbench/gpu/theme-colours';
+	import DeviceRefused from '@workbench/gpu/DeviceRefused.svelte';
+	import { DeviceRefusal } from '@workbench/gpu/device-refusal';
 	import ZoomControls from '@workbench/gpu/ZoomControls.svelte';
 	import { tellDrawn } from './drawn.ts';
 	import { FOOT, type LaidOut } from './force-layout.ts';
@@ -170,7 +171,7 @@
 	$effect(() => () => meter?.dispose());
 
 	let gpuCanvas = $state<HTMLCanvasElement | null>(null);
-	let gpuError = $state<string | null>(null);
+	const refusal = new DeviceRefusal();
 	/** Whether the graph has drawn on the device it holds: with no page transition covering it, it takes the pointer
 	 *  (`data-ready`, as a map's canvas has it). */
 	let drawnOnce = $state(false);
@@ -516,10 +517,10 @@
 			ratioChanged,
 			meter,
 			draw,
-			refused: (reason) => (gpuError = reason),
+			refused: (reason) => (refusal.reason = reason),
 			// Set up at open and again on the device made after a loss, from what the props hold.
 			ready: (made) => {
-				gpuError = null;
+				refusal.reason = null;
 				layer = new GraphLayer(made);
 				text = new TextLayer(made, camera.ratio, requestDraw);
 				settleNodes();
@@ -882,22 +883,13 @@
 	<!-- Top right: the graph lays its legend and their controls along the bottom. -->
 	<PerfReadout {meter} class="absolute top-2 right-2 z-20" />
 {/if}
-{#if !gpuError}
+{#if refusal.reason === null}
 	<div
+		bind:this={refusal.controls}
 		class="pointer-events-none absolute right-2 bottom-2 left-2 z-10 flex items-end justify-end gap-2"
 	>
 		{@render foot?.()}
 		<ZoomControls target={camera.zoom} keys={false} class="static shrink-0" />
 	</div>
 {/if}
-{#if gpuError}
-	<div
-		class="bg-card absolute inset-0 z-30 grid place-items-center p-6 text-center text-sm"
-		role="alert"
-	>
-		<div class="flex flex-col items-center gap-2">
-			<p class="text-destructive">{gpuError}.</p>
-			<Button variant="secondary" size="sm" onclick={() => surface?.retry()}>Try again</Button>
-		</div>
-	</div>
-{/if}
+<DeviceRefused {refusal} onretry={() => surface?.retry()} />

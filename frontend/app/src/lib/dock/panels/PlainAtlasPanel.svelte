@@ -18,7 +18,7 @@
 	import { Hand, Lasso, List as ListIcon, Settings2 } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { Spinner } from '@ui-kit/core/spinner';
-	import { ATLAS_KEYS, AtlasMap, spreadHeld, Statistics } from '@workbench/atlas';
+	import { ATLAS_KEYS, AtlasMap, clearsSelection, spreadHeld, Statistics } from '@workbench/atlas';
 	import type { AtlasTool, MapFacts, PointSource } from '@workbench/atlas';
 	import { derivedPoints, tableProfile } from '#lib/api/derived.api.ts';
 	import { outsideNote } from '#lib/atlas/atlas-tools.ts';
@@ -249,7 +249,7 @@
 		shortcuts.offer(() => [
 			{
 				heading: 'The Atlas',
-				note: 'While the map or its legend has the focus.',
+				note: 'While the focus is in the Atlas.',
 				items: Object.values(ATLAS_KEYS),
 			},
 		]),
@@ -437,6 +437,7 @@
 
 <PanelFrame
 	name="Atlas"
+	keys={clearsSelection(atlas)}
 	filters={pts && !editing ? narrowing : undefined}
 	modes={pts && !editing ? modes : undefined}
 	more={pts && !editing ? more : undefined}

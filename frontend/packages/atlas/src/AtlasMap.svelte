@@ -78,11 +78,8 @@
 	 * What is lit is a byte a point beside its colour (the shader reads each point's own opacity), so a filter or a
 	 * selection writes the states alone.
 	 */
-	import { on } from 'svelte/events';
 	import { observeSize } from '@ui-kit/core/element-size';
-	import { controlTakes } from '@workbench/keys/owner';
-	import { pressed } from '@workbench/keys';
-	import { ATLAS_KEYS } from './atlas-keys.ts';
+	import { clearsSelection } from './atlas-keys.ts';
 	import GpuScatter, { type Pointed } from './gpu-scatter.svelte';
 	import type { NearMarks } from './atlas-spokes.pipeline.ts';
 	import { program as dotProgram } from './atlas-points.pipeline.ts';
@@ -1101,15 +1098,8 @@
 		atlas.setSelectedIndices(idx, { by: colouredBy, label: hiddenLabelOf(code, modeLabels) });
 	}
 
-	/** A press anywhere on the map or its legend gives the map the focus, and Escape then clears the selection, before it closes anything of the page's. */
-	const clears = (node: HTMLElement): (() => void) =>
-		on(node, 'keydown', (event) => {
-			if (!pressed(event, ATLAS_KEYS.clear) || event.defaultPrevented || controlTakes(event))
-				return;
-			if (!atlas.hasSelection) return;
-			event.preventDefault();
-			atlas.clearSelection();
-		});
+	/** A press anywhere on the map or its legend gives the map the focus, where Escape clears the selection. */
+	const clears = $derived(clearsSelection(atlas));
 
 	/** The map in words, for a reader who does not see it. */
 	const described = $derived.by((): string => {

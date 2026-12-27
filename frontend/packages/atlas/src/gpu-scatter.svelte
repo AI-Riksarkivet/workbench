@@ -40,6 +40,8 @@
 	import { RASTER_BYTES } from '@workbench/gpu/text/text-atlas';
 	import { TextLayer, type Drawn } from '@workbench/gpu/text/text-layer';
 	import { themeRgba } from '@workbench/gpu/theme-colours';
+	import DeviceRefused from '@workbench/gpu/DeviceRefused.svelte';
+	import { DeviceRefusal } from '@workbench/gpu/device-refusal';
 	import ZoomControls from '@workbench/gpu/ZoomControls.svelte';
 	import { litLook, pointLook } from './atlas-look.ts';
 	import {
@@ -57,7 +59,6 @@
 	} from './atlas-spokes.pipeline.ts';
 	import { levelAt, nameOpacity, saidOf, type MapName } from './atlas-names.ts';
 	import { appearance } from '@ui-kit/core/appearance';
-	import { Button } from '@ui-kit/core/button';
 	import { rested } from '@workbench/gpu/rests';
 	import { perfMeter } from '@workbench/gpu/perf';
 	import PerfReadout from '@workbench/gpu/PerfReadout.svelte';
@@ -265,7 +266,7 @@
 
 	let gpuCanvas = $state<HTMLCanvasElement | null>(null);
 	let overlayCanvas = $state<HTMLCanvasElement | null>(null);
-	let gpuError = $state<string | null>(null);
+	const refusal = new DeviceRefusal();
 
 	/** The most names drawn on the regions, their size, CSS px, and how long one is drawn, in characters. */
 	const MAP_NAMES = 24;
@@ -1019,12 +1020,12 @@
 			meter,
 			draw,
 			ratioChanged,
-			refused: (reason) => (gpuError = reason),
+			refused: (reason) => (refusal.reason = reason),
 			// Set up at open and again on the device made after a loss, from what the props hold, once the dot pipeline
 			// is compiled: off the frame (`pipelinesCompiled`), which the atlas started when it began to read
 			// (`compileAhead`), so the first frame to draw points does not wait on the driver.
 			ready: (on) => {
-				gpuError = null;
+				refusal.reason = null;
 				pipelinesCompiled(on, program).then(
 					(pipeline) => {
 						// Closed, lost or set up again on another device while it compiled.
@@ -1032,7 +1033,7 @@
 					},
 					(error: unknown) => {
 						if (opening.gpu === on)
-							gpuError = error instanceof Error ? error.message : String(error);
+							refusal.reason = error instanceof Error ? error.message : String(error);
 					},
 				);
 			},
@@ -1403,15 +1404,9 @@
 	<!-- Bottom right over the zoom controls: the map's legend is top right. -->
 	<PerfReadout {meter} class="absolute right-2 bottom-14 z-20" />
 {/if}
-{#if !gpuError}<ZoomControls target={camera.zoom} keys={false} />{/if}
-{#if gpuError}
-	<div
-		class="bg-card absolute inset-0 z-30 grid place-items-center p-6 text-center text-sm"
-		role="alert"
-	>
-		<div class="flex flex-col items-center gap-2">
-			<p class="text-destructive">{gpuError}.</p>
-			<Button variant="secondary" size="sm" onclick={() => surface?.retry()}>Try again</Button>
-		</div>
-	</div>
-{/if}
+{#if refusal.reason === null}<ZoomControls
+		bind:ref={refusal.controls}
+		target={camera.zoom}
+		keys={false}
+	/>{/if}
+<DeviceRefused {refusal} onretry={() => surface?.retry()} />

@@ -19,7 +19,8 @@ What every canvas here stands on, and nothing one canvas alone uses.
   package registered fails it by name.
 
 - **A flat map's parts**: `map-camera`, `map-pointer`, `over-canvas` (what lies over a map, which no name is written
-  under), `text/*` (names on the GPU), `categorical` and `theme-colours`, `PointerCard.svelte`, `ZoomControls.svelte`.
+  under), `text/*` (names on the GPU), `categorical` and `theme-colours`, `PointerCard.svelte`, `ZoomControls.svelte`,
+  `DeviceRefused.svelte` (what a map says with no device to draw on, and its Try again).
 - **What a canvas costs**: `perf`, `frame` and `PerfReadout.svelte`, off until the address says
   `perf=1`. The app hands `startPerf` the key it is kept under for the tab, and what it adds to a reading.
 - `next-task` (a task of its own between two pieces of work) and `text-width` (how wide a text is in the page's font).

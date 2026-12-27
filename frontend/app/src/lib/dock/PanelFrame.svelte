@@ -24,6 +24,7 @@
 	 * open in its own window (bits-ui's portal target, `BitsConfig`).
 	 */
 	import type { Snippet } from 'svelte';
+	import type { Attachment } from 'svelte/attachments';
 	import { BitsConfig } from 'bits-ui';
 	import { Ellipsis, Info } from '@lucide/svelte';
 	import { buttonVariants } from '@ui-kit/core/button';
@@ -48,6 +49,7 @@
 		controls,
 		action,
 		fit = new FitState(),
+		keys,
 		children,
 	}: {
 		/** The panel's name: its heading, and the names of its toolbar and footer. */
@@ -69,6 +71,8 @@
 		/** How far each item of its rows has given way (`fit.svelte.ts`): a panel that draws folded items itself (in More,
 		 *  in a popover) hands its own in to read it. */
 		fit?: FitState;
+		/** Hears the keys pressed anywhere in the panel. */
+		keys?: Attachment<HTMLElement>;
 		children: Snippet;
 	} = $props();
 
@@ -122,6 +126,7 @@
 		class="@container flex h-full min-h-0 flex-col"
 		aria-labelledby="panel-{id}"
 		{@attach inItsWindow}
+		{@attach keys}
 	>
 		<h2 id="panel-{id}" class="sr-only">{name}</h2>
 		{#if hasToolbar}
