@@ -21,7 +21,7 @@ table's and the document table's are answered apart, as the form shows them, and
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from http import HTTPStatus
 from typing import Final
@@ -303,19 +303,20 @@ def _kept_of(base: Declared, declared: Declared) -> Declared:
     )
 
 
-def _about(space: AtlasSpace, columns: Sequence[str]) -> AtlasSpace:
-    """``space`` with ``columns`` as its topics, the broadest first: a channel that names one keeps its own name, and what
-    was a topic and is none now is no colour of it either."""
-    named = {channel.column: channel for channel in space.channels}
+def _about(space: AtlasSpace, columns: Sequence[str], held: Collection[str], *, stamped: bool) -> AtlasSpace:
+    """``space`` with ``columns`` as its topics, the broadest first: one a channel already reads, of the columns ``held``,
+    is that channel, and any other is one more after them. A topic taken out is still a colour of a ``stamped`` space,
+    whose channels are its writer's; where there is no stamp it was put there as a topic alone, and goes."""
+    channels = space.channels if stamped else [channel for channel in space.channels if channel.name not in space.topics or channel.source(held) in columns]
+    named = {channel.source(held): channel for channel in reversed(channels)}
     topics = [named.get(column) or AtlasChannel(name=column, column=column) for column in columns]
-    names = [channel.name for channel in topics]
-    others = [channel for channel in space.channels if channel.name not in {*space.topics, *names}]
-    return space.model_copy(update={"channels": [*topics, *others], "topics": names})
+    return space.model_copy(update={"channels": [*channels, *(topic for topic in topics if topic not in channels)], "topics": [topic.name for topic in topics]})
 
 
-def _roles(declared: Declared) -> dict[str, object]:
+def _roles(declared: Declared, topics: Collection[str] = ()) -> dict[str, object]:
     """Each role ``declared`` gives, by the path of the choice that answers it, and ``search.other`` and ``atlas`` for what
-    no single choice does."""
+    no single choice does. ``topics`` are the channels the topics of the items' atlases name there or in the description it
+    is held against: the one choice that answers those is their own."""
     document, search, sampling = declared.document, declared.search, declared.sampling
     capabilities = declared.capabilities
     scores, embeddings = (sampling.scores, sampling.embeddings) if sampling else (None, None)
@@ -350,7 +351,7 @@ def _roles(declared: Declared) -> dict[str, object]:
         "diarization": capabilities.get("diarization"),
         "topics": capabilities.get("topics"),
         "graph": declared.graph,
-        "atlas": [_apart(a, own=search is not None and a.table == search.row_table, placed=a is placed) for a in declared.atlas],
+        "atlas": [_apart(a, topics if search is not None and a.table == search.row_table else None, placed=a is placed) for a in declared.atlas],
         "embeddings": None if embeddings is None else (embeddings.table, embeddings.column),
         "embeddings.model": embeddings and embeddings.model,
         "scores": None if scores is None else (scores.table, scores.column),
@@ -358,18 +359,19 @@ def _roles(declared: Declared) -> dict[str, object]:
     }
 
 
-def _apart(space: AtlasSpace, *, own: bool, placed: bool) -> AtlasSpace:
-    """``space`` without what choices of their own answer: the topics of the items' ``own``, and where the one ``placed`` by
-    their columns stands."""
-    topics: dict[str, object] = {"channels": [c for c in space.channels if c.name not in space.topics], "topics": []}
-    return space.model_copy(update={**(topics if own else {}), **({"x": "", "y": "", "cluster": None} if placed else {})})
+def _apart(space: AtlasSpace, topics: Collection[str] | None, *, placed: bool) -> AtlasSpace:
+    """``space`` without what choices of their own answer: the ``topics`` of the items' own (None for another's), and where
+    the one ``placed`` by their columns stands."""
+    about: dict[str, object] = {} if topics is None else {"channels": [c for c in space.channels if c.name not in topics], "topics": []}
+    return space.model_copy(update={**about, **({"x": "", "y": "", "cluster": None} if placed else {})})
 
 
 def differing(one: Declared, other: Declared) -> list[str]:
     """The roles ``one`` and ``other`` give differently, by their paths. A role that brings others of its own (another
     document table) is named alone: what hangs from it differs with it. So is an atlas of the items only one of them
     draws."""
-    a, b = _roles(one), _roles(other)
+    topics = {name for declared in (one, other) for space in declared.atlas for name in space.topics}
+    a, b = _roles(one, topics), _roles(other, topics)
     paths = [path for path in a if a[path] != b[path]]
     if (a["search.atlas_x"] is None) != (b["search.atlas_x"] is None):
         paths = [path for path in paths if not path.startswith("search.atlas_")]
@@ -377,10 +379,12 @@ def differing(one: Declared, other: Declared) -> list[str]:
     return [path for path in paths if path.partition(".")[0] not in swapped or path in swapped]
 
 
-def declare(suggestion: DescriptorSuggestion, answers: Answers, base: Declared | None = None, standing: Declared | None = None) -> Declared:
+def declare(
+    suggestion: DescriptorSuggestion, answers: Answers, base: Declared | None = None, standing: Declared | None = None, *, stamped: bool = False
+) -> Declared:
     """The descriptor ``answers`` give ``suggestion``'s dataset, which :func:`refuse_unfit` judges against the tables next.
     ``base`` is the pipeline's stamp it overrides, else the description that stands (:func:`_kept_of`); ``standing`` is that
-    description, which the suggestion was made from.
+    description, which the suggestion was made from; ``stamped`` whether ``base`` is a stamp.
 
     Raises:
         AnswerRefused: An answer names no choice, answers a stated one, or picks what is not a candidate; or the row
@@ -489,17 +493,20 @@ def declare(suggestion: DescriptorSuggestion, answers: Answers, base: Declared |
     )
     if base is not None:
         declared = _kept_of(base, declared)
-    return _with_topics(declared, search, answers)
+    return _with_topics(declared, search, answers, stamped=stamped)
 
 
-def _with_topics(declared: Declared, search: SearchOption, answers: Answers) -> Declared:
-    """``declared`` with the topics a person named on every atlas of the items' own rows; as it is where they named none."""
-    if (path := "search.atlas_topics") not in answers:
-        return declared
+def _with_topics(declared: Declared, search: SearchOption, answers: Answers, *, stamped: bool) -> Declared:
+    """``declared`` with the topics a person named, now or when they described it last, on every atlas of the items' own
+    rows."""
+    path = "search.atlas_topics"
     topics = _columns(path, search.atlas_topics, answers)
-    if topics and all(space.table != search.row_table for space in declared.atlas):
+    if topics and path in answers and all(space.table != search.row_table for space in declared.atlas):
         raise AnswerRefused(path, "says what the points of an atlas are about: name their x and y, or leave it out")
-    atlas = [_about(space, topics) if space.table == search.row_table else space for space in declared.atlas]
+    if path not in answers and not topics:
+        return declared
+    held = {*search.atlas_topics.candidates, *(search.atlas_topics.value or [])}
+    atlas = [_about(space, topics, held, stamped=stamped) if space.table == search.row_table else space for space in declared.atlas]
     return declared.model_copy(update={"atlas": atlas})
 
 

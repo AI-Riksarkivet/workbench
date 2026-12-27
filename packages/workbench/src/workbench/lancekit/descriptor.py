@@ -1029,8 +1029,7 @@ class _Fitting:
             )
             channels = self._colours(role, the, space, info)
             if x and y:
-                named = {channel.name for channel in channels}
-                topics = [name for name in dict.fromkeys(space.topics) if name in named]
+                topics = self._topics(role, the, space, channels, info)
                 fits.append(space.model_copy(update={"cluster": next(iter(groups), None), "channels": channels, "topics": topics}))
         return fits
 
@@ -1038,13 +1037,28 @@ class _Fitting:
         """The ``column`` that says one thing of each point, where it holds."""
         return self._held(role, _Role(says=says, naming=_Naming.OF_A_COLUMN), [column] if column is not None else [], [info], kind)
 
+    def _role_of_topics(self, at: str, space: AtlasSpace) -> str:
+        """Where what is wrong with a topic of ``space`` is said: ``at`` the atlas, for one that is not of the items."""
+        search = self._declared.search
+        return "search.atlas_topics" if search is not None and space.table == search.row_table else at
+
+    def _topics(self, at: str, the: str, space: AtlasSpace, channels: Sequence[AtlasChannel], info: TableInfo) -> list[str]:
+        """The topics of ``space`` that are ones: a channel of it whose column holds text. Of numbers, it stays a colour."""
+        role, fits = self._role_of_topics(at, space), list[str]()
+        for name in dict.fromkeys(space.topics):
+            if all(channel.name != name for channel in space.channels):
+                self._say(role, f'the topic "{name}" of {the} {self._verb("is")} none of its colours')
+            column = next((c.source([column.name for column in info.columns]) for c in channels if c.name == name), None)
+            if column is not None and self._held(role, _Role(says=f'the topic "{name}" of {the}'), [column], [info], kinds.TEXT):
+                fits.append(name)
+        return fits
+
     def _colours(self, at: str, the: str, space: AtlasSpace, info: TableInfo) -> list[AtlasChannel]:
         fits: list[AtlasChannel] = []
-        items = self._declared.search.row_table if self._declared.search is not None else None
         for channel in space.channels:
             topic = channel.name in space.topics
             says = f'the {"topic" if topic else "colour"} "{channel.name}" of {the}'
-            role = "search.atlas_topics" if topic and space.table == items else at
+            role = self._role_of_topics(at, space) if topic else at
             column = channel.column or channel.source([column.name for column in info.columns])
             if any(kept.name == channel.name for kept in fits):
                 self._say(role, f"two colours of {the} are called {channel.name}, {_CHOSEN_BY_NAME}")

@@ -291,6 +291,16 @@ _LEFT_OUT: Final[dict[str, tuple[_Changes, dict[str, str], _Changes]]] = {
         {"search.atlas_topics": 'the topic "theme" of the atlas, the column gone, is not in lines'},
         {"atlas/0/topics": ["kind"]},
     ),
+    "topics-that-are-no-topics": (
+        {
+            "atlas/0/channels": [{"name": "kind", "column": "word"}, {"name": "pages", "column": "whole"}],
+            "atlas/0/topics": ["mood", "pages", "kind"],
+        },
+        {
+            "search.atlas_topics": 'the topic "mood" of the atlas is none of its colours; the topic "pages" of the atlas, the column whole, holds whole numbers, not text'
+        },
+        {"atlas/0/channels": [{"name": "kind", "column": "word"}, {"name": "pages", "column": "whole"}], "atlas/0/topics": ["kind"]},
+    ),
     "colour-of-tensors": (
         {"atlas/0/channels": [{"name": "kind", "column": "word"}, {"name": "grid", "column": "tensor"}]},
         {"atlas.map": 'the colour "grid" of the atlas, the column tensor, holds grids of numbers, not single values'},

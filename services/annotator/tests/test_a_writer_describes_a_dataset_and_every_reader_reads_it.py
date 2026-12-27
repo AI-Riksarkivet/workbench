@@ -643,6 +643,10 @@ def test_the_columns_a_person_places_the_items_by_draw_every_readers_atlas_until
     parts, read = read_by_chunks(people.viewer, "/api/doc-chunks", {**of, "key": "l2"})
     described({"search.atlas_cluster": None})
     ungrouped = points()
+    coloured: list[list[str]] = []
+    for topics in (["text"], None):
+        described({"search.atlas_topics": topics})
+        coloured.append([channel["name"] for channel in _declared(people, LETTERS)["atlas"][0]["channels"]])
     described(dict.fromkeys((*placed, "search.atlas_cluster")))
     left_out = people.viewer.get("/api/atlas/status", params=of).status_code
 
@@ -650,6 +654,8 @@ def test_the_columns_a_person_places_the_items_by_draw_every_readers_atlas_until
     assert grouped == [{**place, "cluster": theme} for place, theme in zip(places, (0, 1, 1), strict=True)]
     assert answered == answers
     assert ([part["rows"] for part in parts.to_pylist()], [chunk.status_code for chunk in read]) == ([1], [200])
+    # Nothing but her own answer made a topic's column a colour, so it goes with it.
+    assert coloured == [["text"], []]
     assert (ungrouped, left_out) == (places, 404)
 
 
@@ -697,7 +703,8 @@ def test_a_stamps_own_atlas_is_changed_under_its_name_and_colours_and_left_out_w
 def test_the_topics_a_person_names_are_on_every_atlas_of_the_items_and_a_stamps_other_colours_are_kept(
     people: _People, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The stamp names one topic, by a name of its own: olga puts a broader one before it, and then takes both out."""
+    """The stamp names one topic, by a name of its own: olga puts a broader one before it, which another answer leaves as it
+    is, and then takes both out: the stamp's is the colour it was."""
     monkeypatch.setattr(registry, "RECORD_RECHECK_S", 0.0)
     rows = LETTER_ROWS.append_column("era", pa.array(["old"] * LETTER_ROWS.num_rows)).append_column("hand", pa.array(["a"] * LETTER_ROWS.num_rows))
     colours = [{"name": "word", "column": "text"}, {"name": "period", "column": "era"}]
@@ -706,19 +713,22 @@ def test_the_topics_a_person_names_are_on_every_atlas_of_the_items_and_a_stamps_
     write_table(tmp_path / "archive", ["acme", "letters", "letters"], rows, descriptor=stamp)
     offered = people.viewer.get(f"/api/datasets/{LETTERS}/descriptor/suggestion").json()["search"]["value"]["atlas_topics"]
 
-    def overridden(topics: list[str] | None) -> tuple[Any, Any, Any]:
-        saved = people.as_("olga").put(f"/descriptors/{LETTERS}", json={"answers": {"search.atlas_topics": topics}})
+    def overridden(answers: dict[str, Any]) -> tuple[Any, Any, Any]:
+        saved = people.as_("olga").put(f"/descriptors/{LETTERS}", json={"answers": answers})
         assert saved.status_code == 200, saved.text
         [drawn] = _declared(people, LETTERS)["atlas"]
         return [(c["name"], c["column"]) for c in drawn["channels"]], drawn["topics"], _described(people, LETTERS)["overrides"]["differs"]
 
-    broader, none = overridden(["hand", "era"]), overridden(None)
+    broader = overridden({"search.atlas_topics": ["hand", "era"]})
+    unasked = overridden({"search.title": ["text"]})
+    none = overridden({"search.atlas_topics": None})
     _, [chunk] = read_by_chunks(people.viewer, "/api/atlas/points", {"dataset": LETTERS})
 
     assert (offered["value"], "hand" in offered["candidates"]) == (["era"], True)
-    assert broader == ([("hand", "hand"), ("period", "era"), ("word", "text")], ["hand", "period"], ["search.atlas_topics"])
-    assert none == ([("word", "text")], [], ["search.atlas_topics"])
-    assert {name for name in chunk_rows([chunk])[0] if name.startswith("channel:")} == {"channel:word"}
+    assert broader == ([("word", "text"), ("period", "era"), ("hand", "hand")], ["hand", "period"], ["search.atlas_topics"])
+    assert unasked == broader
+    assert none == ([("word", "text"), ("period", "era")], [], ["search.atlas_topics"])
+    assert {name for name in chunk_rows([chunk])[0] if name.startswith("channel:")} == {"channel:word", "channel:period"}
 
 
 def test_a_record_naming_its_graph_by_the_published_contract_reads_as_the_graph_it_is(people: _People, state_database: StateDatabase, tmp_path: Path) -> None:

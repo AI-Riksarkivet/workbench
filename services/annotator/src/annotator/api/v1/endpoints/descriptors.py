@@ -375,7 +375,7 @@ async def set_descriptor(
     # caller who may not save says nothing of a record they may not see; only then does the record in the way count.
     suggestion = await run_in_threadpool(descriptor_suggestion, handle)
     stands = standing(handle)
-    declared = declare(suggestion, payload.answers, _base(handle, stands), stands)
+    declared = declare(suggestion, payload.answers, _base(handle, stands), stands, stamped=handle.descriptor.whole_stamp is not None)
     documents, doc_key = handle.descriptor.tables.get(declared.document.table) if declared.document is not None else None, declared.identity.doc_key
     if documents is not None and documents.column(doc_key) is None:
         why = f"{documents.name} has no {doc_key}"
