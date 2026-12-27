@@ -740,14 +740,16 @@
 	/** The codes of the categories hidden in the colour mode shown: a hidden category is kept by its label
 	 *  (`atlas-state.svelte.ts`), and its code is this assembly's. */
 	const hiddenCodes = $derived(hiddenCodesOf(atlas.hiddenIn(colouredBy), modeLabels));
-	// The selection holds what is seen: what the reader hides leaves it, and a lasso passes it over.
 	$effect(() => {
 		atlas.colouredBy = colouredBy;
-		void hiddenCodes;
-		void atlas.matches;
-		untrack(() => {
-			if (atlas.dropHidden()) onselection?.();
-		});
+	});
+	// Told of another selection whatever made it one: a gesture, a filter, a category hidden or shown again.
+	let toldOf = untrack(() => atlas.picked);
+	$effect(() => {
+		const { picked } = atlas;
+		if (picked === toldOf) return;
+		toldOf = picked;
+		untrack(() => onselection?.());
 	});
 
 	const memberState = $derived.by((): Uint8Array | null => {
@@ -1057,7 +1059,6 @@
 					)
 				: inside;
 		atlas.setSelectedIndices(idx);
-		onselection?.();
 	}
 
 	/** Select a whole cluster, picked in the legend. */
@@ -1066,7 +1067,6 @@
 		if (!cl) return;
 		showAgain(id);
 		atlas.selectCluster(id, cl);
-		onselection?.();
 	}
 
 	/** A category picked is one to see: hidden, it is shown again. */
@@ -1082,7 +1082,6 @@
 		const idx: number[] = [];
 		for (let i = 0; i < ch.codes.length; i++) if (ch.codes[i] === code) idx.push(i);
 		atlas.setSelectedIndices(idx, { by: colouredBy, label: hiddenLabelOf(code, modeLabels) });
-		onselection?.();
 	}
 
 	/** A press anywhere on the map or its legend gives the map the focus, and Escape then clears the selection, before it closes anything of the page's. */
@@ -1093,7 +1092,6 @@
 			if (!atlas.hasSelection) return;
 			event.preventDefault();
 			atlas.clearSelection();
-			onselection?.();
 		});
 
 	/** The map in words, for a reader who does not see it. */

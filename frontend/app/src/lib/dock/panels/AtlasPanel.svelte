@@ -33,6 +33,7 @@
 	import { LitMap } from '#lib/atlas/lit.svelte.ts';
 	import { filterColumns } from '#lib/api/explore.api.ts';
 	import { groupFilter, itemsTable } from '#lib/explore/filters/item-columns.ts';
+	import { chipFocus } from '#lib/explore/filters/chip-focus.svelte.ts';
 	import ItemFilters from '#lib/explore/filters/ItemFilters.svelte';
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
@@ -70,8 +71,9 @@
 			? filter
 			: null;
 	});
-	/** Keep a group's rows by a filter, which takes the place of its selection. */
-	function keep(filter: RowFilter): void {
+	/** Keep a group's rows by a filter, which takes the place of its selection, and the focus of the button pressed. */
+	function keep(filter: RowFilter, from: HTMLElement): void {
+		chipFocus.asked = { panel: 'atlas', made: 'filter', from };
 		atlas?.clearSelection();
 		void explore.filterBy([...explore.filters, filter]);
 	}
@@ -114,11 +116,12 @@
 	/** Whether the pane beside the maximized map lists the open item's neighbours in place of playing it. */
 	let listsNear = $state(false);
 	const playing = $derived(explore.active !== null && explore.active !== closedPlayer);
-	/** The rows of the selection last shown as the results. */
-	let handed = $state.raw<Hit[] | null>(null);
+	/** What was picked on the map, as it was last shown as the results. */
+	let handed = $state.raw<object | null>(null);
 	/** Whether Results lists this selection in view: it is sent from there then, never from both. */
 	const listed = $derived(
-		handed === rows &&
+		handed !== null &&
+			handed === crossFilter.map.gesture &&
 			explore.mapSelection?.of === 'atlas' &&
 			(dockRail.current?.shown.includes('results') ?? false),
 	);
@@ -135,9 +138,9 @@
 		onopen={(hit) => explore.openItem(hit)}
 		centreOn={explore.centreOn}
 		onCentred={(seq) => explore.centred(seq)}
-		onSeedSearch={(rowids) => {
-			handed = rows;
-			void explore.showMapSelection(rowids, rowids.length);
+		onSeedSearch={(shown, whole) => {
+			handed = crossFilter.map.gesture;
+			void explore.showMapSelection(crossFilter.spaceOf(view), shown, whole);
 			dockControl.reveal('results');
 		}}
 		onSelectionHits={(hits, total) => {

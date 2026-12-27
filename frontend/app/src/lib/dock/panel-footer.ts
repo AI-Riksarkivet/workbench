@@ -36,9 +36,22 @@ export const matching = (
 	does = 'match',
 ): string => `${matched.toLocaleString()} of ${total.toLocaleString()} ${does}`;
 
-/** How many of the rows a selection found meet the filters: "12 of 529 rows meet the filters". */
-export const meeting = ({ points, found }: { points: number; found: number }): string =>
-	`${points.toLocaleString()} of ${counted(found, 'row')} ${points === 1 ? 'meets' : 'meet'} the filters`;
+/** How many of the rows a selection found it lists: "12 of 529 rows meet the filters", and of the map's, which the words
+ *  searched for narrow too, "12 of 529 selected rows match". */
+export function meeting({
+	of,
+	points,
+	found,
+}: {
+	of: 'atlas' | 'graph' | 'query';
+	points: number;
+	found: number;
+}): string {
+	const one = points === 1;
+	return of === 'atlas'
+		? `${points.toLocaleString()} of ${counted(found, 'selected row')} ${one ? 'matches' : 'match'}`
+		: `${points.toLocaleString()} of ${counted(found, 'row')} ${one ? 'meets' : 'meet'} the filters`;
+}
 
 /** A page of `total` things, by the positions of its first and last: "1–50 of 12,430 rows". `things` is the plural. */
 export function range(first: number, last: number, total: number, things: string): string {

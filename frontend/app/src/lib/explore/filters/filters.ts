@@ -184,12 +184,16 @@ export function withoutRefused(
 	return left.length === filters.length ? null : left;
 }
 
-/** What is said of a filter on the column called `name` that was refused with `detail`
- *  (`workbench.lancekit.row_filters.FilterRefused`): what the column holds where the value is none of it. */
+/** Why a filter on the column called `name` was refused with `detail` (`workbench.lancekit.row_filters.FilterRefused`):
+ *  what the column holds where the value is none of it. */
 export function refusedWords(name: string, detail: string): string {
 	const holds = /^column '[^']*' (holds .* is not one)$/.exec(detail)?.[1];
-	return `A filter was left out: ${name} ${holds ?? 'cannot be filtered that way'}.`;
+	return `${name} ${holds ?? 'cannot be filtered that way'}`;
 }
+
+/** What is said of the filters a link, a view or a service left out, each for its reason of `why`. */
+export const leftOutWords = (why: readonly string[]): string =>
+	`${why.length === 1 ? 'A filter was' : 'Filters were'} left out: ${why.join('; ')}.`;
 
 /** The field a value of `kind` is typed in: its `type`, and the least step a browser lets through. */
 export function valueInput(
@@ -269,6 +273,18 @@ export function cellFilter(
 	return { column: column.name, op, value: String(value) };
 }
 
+/** `filters` without those naming a column that `columns` lacks, and why each such column's are left out. */
+export function fitFilters(
+	filters: readonly RowFilter[],
+	columns: readonly string[],
+): { filters: readonly RowFilter[]; leftOut: readonly string[] } {
+	const gone = goneFilters(filters, columns);
+	return {
+		filters: filters.filter((f) => !gone.includes(f)),
+		leftOut: [...new Set(gone.map((f) => `there is no column ${f.column}`))],
+	};
+}
+
 /** The filters of `filters` naming a column that `columns` lacks. */
 export function goneFilters(
 	filters: readonly RowFilter[],
@@ -295,11 +311,11 @@ export function writeFilters(out: URLSearchParams, filters: readonly RowFilter[]
 	for (const filter of filters) out.append(FILTER_PARAM, written(filter));
 }
 
-/** The filters a link carries; one it cannot read leaves every one out, and `problem` says so: rows narrowed by some of
+/** The filters a link carries; one it cannot read leaves every one out, and `leftOut` says why: rows narrowed by some of
  *  a link's filters are not the rows its sender saw. */
 export function readFilters(params: Pick<URLSearchParams, 'getAll'>): {
 	filters: RowFilter[];
-	problem: string | null;
+	leftOut: readonly string[];
 } {
 	const asked = params.getAll(FILTER_PARAM).map((one) => {
 		const [column = '', op = '', ...rest] = one.split('.');
@@ -309,7 +325,7 @@ export function readFilters(params: Pick<URLSearchParams, 'getAll'>): {
 	return filters === null || filters.some((f) => takesValue(f.op) !== (f.value !== undefined))
 		? {
 				filters: [],
-				problem: 'they are not ones this workbench can read',
+				leftOut: ['not every filter of this link can be read here, so none is used'],
 			}
-		: { filters, problem: null };
+		: { filters, leftOut: [] };
 }

@@ -102,7 +102,7 @@ class PlainTable {
 		this.setups = {};
 		this.editing = CLOSED;
 		this.node = null;
-		this.leftOut = null;
+		this.leftOut = [];
 		this.#undraw();
 		return null;
 	}
@@ -187,14 +187,14 @@ class PlainTable {
 		this.rows = { ...this.rows, offset: 0, filters };
 	}
 
-	/** Why a filter asked for is no longer among those in force, until the reader dismisses it. */
-	leftOut = $state<string | null>(null);
+	/** Why each filter asked for that is not in force is not, until the reader dismisses it. */
+	leftOut = $state.raw<readonly string[]>([]);
 	/** Let go of the filter that a read was refused for (`failure`), and say so: whatever read asked for it, once. */
 	letGoOfRefused(failure: unknown): void {
 		const refused = refusedFilter(failure);
 		const left = refused === null ? null : withoutRefused(this.rows.filters, refused);
 		if (refused === null || left === null) return;
-		this.leftOut = refusedWords(refused.column, failureText(failure));
+		this.leftOut = [...this.leftOut, refusedWords(refused.column, failureText(failure))];
 		this.filterBy(left);
 	}
 

@@ -59,7 +59,7 @@
 		/** Told the request is done: the camera was moved for it, or it will not be. */
 		onCentred?: (seq: number) => void;
 		/** Promote the current map selection to a search (by stable `_rowid`). */
-		onSeedSearch?: (rowids: number[]) => void;
+		onSeedSearch?: (shown: number[], whole: number[]) => void;
 		/** Told the selection's rows, and how many points it holds. */
 		onSelectionHits?: (hits: Rows, total: number) => void;
 		/** What a drag does: the panel's toolbar sets it (`AtlasTools.svelte`), as it does the three below. */
@@ -166,7 +166,7 @@
 		const ids = map.selectedRowids(MAP_ROWS_MAX);
 		if (total === 0 || ids === null) {
 			// Points that carry no row id have no rows to list: nothing stays selected.
-			map.clearSelection();
+			if (ids === null) map.clearSelection();
 			onSelectionHits?.(Rows.empty(), 0);
 			return;
 		}
@@ -216,12 +216,11 @@
 
 	export function clearSelection(): void {
 		map.clearSelection();
-		void readSelection();
 	}
 
 	export function seedSearch(): void {
-		const ids = map.selectedRowids();
-		if (ids?.length) onSeedSearch?.(ids);
+		const [shown, whole] = [map.selectedRowids(), map.gestureRowids()];
+		if (shown?.length && whole) onSeedSearch?.(shown, whole);
 	}
 
 	// ── what the points are called and pictured by ───────────────────────────

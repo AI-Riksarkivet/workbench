@@ -44,6 +44,7 @@
 	import { afterClosing } from '#lib/query/after-closing.ts';
 	import { drawnFooter, rowsFooter } from '#lib/query/answer-words.ts';
 	import { namesItems, showItems } from '#lib/query/on-map.ts';
+	import { chipFocus } from '#lib/explore/filters/chip-focus.svelte.ts';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import type { DatasetView } from '@workbench/explorer-api/descriptor';
 	import { answers } from '#lib/query/drawing.svelte.ts';
@@ -155,9 +156,10 @@
 		if (asGraph) void q.draw();
 	}
 
-	/** Light the items the answer names on the map, which comes in front. */
-	function showOnMap(): void {
+	/** Light the items the answer names on the map, which comes in front, the focus of the button `from` on their chip. */
+	function showOnMap(from: HTMLElement): void {
 		if (answered === null) return;
+		chipFocus.asked = { panel: 'atlas', made: 'other', from };
 		void showItems(q.dataset, answered.asked, answered.page.answer);
 		dockControl.reveal('atlas');
 	}
@@ -380,7 +382,12 @@
 {/snippet}
 
 {#snippet onMap()}
-	<Button variant="ghost" size="xs" aria-label="Show on map" onclick={showOnMap}>
+	<Button
+		variant="ghost"
+		size="xs"
+		aria-label="Show on map"
+		onclick={(event) => showOnMap(event.currentTarget)}
+	>
 		<ScatterChart /><span data-fit-long>Show on map</span><span data-fit-short>Map</span>
 	</Button>
 {/snippet}

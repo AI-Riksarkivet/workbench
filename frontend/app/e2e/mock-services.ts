@@ -1286,6 +1286,7 @@ const CHUNK_COLUMNS = [
 	{ ...column('title', 'string', 'text'), described: true },
 	{ ...column('chunk_id', 'int64', 'integer'), described: false },
 	{ ...column('text', 'string', 'text'), described: false },
+	{ ...column('topic', 'string', 'text'), described: false },
 ].map(({ name, arrow_type, kind, operators, described }) => ({
 	name,
 	arrow_type,

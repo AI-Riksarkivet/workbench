@@ -115,6 +115,7 @@ function assembled(
 it('hides the same category and selects the same rows in two assemblies whose chunks arrived in opposite orders', () => {
 	const state = new AtlasState();
 	const first = assembled(['a', 'b']);
+	state.points = first.points;
 	state.resetForSpace(first.keys, 'acme$letters/umap', first.assembly);
 	const labels = first.points.channels!.collection!.labels;
 	state.toggleHidden('collection', hiddenLabelOf(labels.indexOf('Letters'), labels));
@@ -122,6 +123,7 @@ it('hides the same category and selects the same rows in two assemblies whose ch
 	state.setSelectedIndices(picked);
 
 	const second = assembled(['b', 'a']);
+	state.points = second.points;
 	state.resetForSpace(second.keys, 'acme$letters/umap', second.assembly);
 	const again = second.points.channels!.collection!.labels;
 	expect(again).not.toEqual(labels);
@@ -132,7 +134,7 @@ it('hides the same category and selects the same rows in two assemblies whose ch
 	expect([...state.selectedIds].map((i) => second.points.rowid![i]).sort()).toEqual([1, 5]);
 });
 
-it('lights a filter’s matches among the points held as others come and go, and selects no other while it is on', () => {
+it('lights a filter’s matches among the points held as others come and go, and selects of a lasso those alone while it is on', () => {
 	const state = new AtlasState();
 	const { assembly, points, keys } = assembled(['a']);
 	const lit = (): number[] =>
@@ -155,13 +157,15 @@ it('lights a filter’s matches among the points held as others come and go, and
 
 	state.setFilter(['a|1', 'b|9']);
 	expect([lit(), state.matches!.count]).toEqual([[1], 1]);
-	expect(state.dropHidden()).toBe(true);
 	expect(state.selectedRowids()).toEqual([1]);
 	expect(state.picked!.stands).toHaveLength(1);
+	state.setFilter([]);
+	expect([state.hasSelection, state.picked]).toEqual([false, null]);
+	expect(state.gestureRowids()!.sort()).toEqual([0, 1, 2, 3, 4, 5]);
 
 	state.clearFilter();
-	state.setSelectedIndices(every);
 	expect(state.selectedRowids()!.sort()).toEqual([0, 1, 2, 3, 4, 5]);
+	expect(state.picked!.rowids!.toSorted()).toEqual([0, 1, 2, 3, 4, 5]);
 });
 
 it('finds each item’s point by its key where the keys are texts', () => {

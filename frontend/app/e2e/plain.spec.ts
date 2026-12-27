@@ -156,9 +156,11 @@ test('a plain table’s rows are narrowed by a column, by a cell and from the ad
 	await expect(rows).toContainText('depth is a column this table no longer has');
 	await expect(shown(page, 'Rows')).toHaveText('1–4 of 4 rows');
 
-	await page.goto('/datasets/archive~field%24survey?where=n.eq.many');
+	await page.goto('/datasets/archive~field%24survey?where=n.eq.many&where=n.gt.few');
 	await expect(
-		page.getByText("A filter was left out: n holds whole numbers, and 'many' is not one."),
+		page.getByText(
+			"Filters were left out: n holds whole numbers, and 'many' is not one; n holds whole numbers, and 'few' is not one.",
+		),
 	).toBeVisible();
 	await expect(chips).toHaveCount(0);
 	await expect(shown(page, 'Rows')).toHaveText('1–4 of 4 rows');

@@ -116,7 +116,7 @@ describe('filters in a link', () => {
 		(query) => {
 			expect(readFilters(new URLSearchParams(query))).toEqual({
 				filters: [],
-				problem: 'they are not ones this workbench can read',
+				leftOut: ['not every filter of this link can be read here, so none is used'],
 			});
 		},
 	);
@@ -214,11 +214,11 @@ it('lets go of the one filter refused, and not of another like it', () => {
 it.each([
 	[
 		"column 'length' holds whole numbers, and '0x10' is not one",
-		"A filter was left out: Duration holds whole numbers, and '0x10' is not one.",
+		"Duration holds whole numbers, and '0x10' is not one",
 	],
 	[
 		"column 'length' holds int64 values, which the filter 'contains' does not apply to: eq, ne",
-		'A filter was left out: Duration cannot be filtered that way.',
+		'Duration cannot be filtered that way',
 	],
 ])('says %s of a column by what it is called', (detail, said) => {
 	expect(refusedWords('Duration', detail)).toBe(said);

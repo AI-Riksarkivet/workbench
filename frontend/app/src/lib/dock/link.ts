@@ -74,8 +74,8 @@ export interface DockLink {
 	only: boolean;
 	/** Why a link's set-up was left out; never written. */
 	setupProblem?: string | null;
-	/** Why its filters, or some of them, were left out; never written. */
-	filtersProblem?: string | null;
+	/** Why each of its filters left out was; never written. */
+	leftOut?: readonly string[];
 	/** Why the node a link names was left out; never written. */
 	entityProblem?: string | null;
 	/** Why the row a link names was left out; never written. */
@@ -152,24 +152,19 @@ export function readDockLink(params: Pick<URLSearchParams, 'get' | 'getAll' | 'h
 		only: params.get('only') === '1',
 		entityProblem: entityProblem(params.get('entity')),
 		setupProblem: problem,
-		filtersProblem:
-			[
-				params.get('topic')
-					? 'a topic is a filter like any other now, and is chosen in the Tree or on the map'
-					: null,
-				where.problem,
-			]
-				.filter((p) => p !== null)
-				.join('; and ') || null,
+		leftOut: [
+			...(params.get('topic') ? ['a topic is chosen in the Tree or on the map'] : []),
+			...where.leftOut,
+		],
 	};
 }
 
-/** What of `link` was not used and why, as the page says it; null where all of it was. */
+/** What of `link` was not used and why, as the page says it, but for its filters, which are said where any other that is
+ *  left out is; null where all of it was. */
 export function unusedOf(link: DockLink): string | null {
 	const said = [
 		link.rowProblem ? `This link’s item was not opened: ${link.rowProblem}.` : null,
 		link.setupProblem ? `This link’s set-up was not used: ${link.setupProblem}.` : null,
-		link.filtersProblem ? `This link’s filters were not all used: ${link.filtersProblem}.` : null,
 		link.entityProblem
 			? `This link’s node of the graph was not selected: ${link.entityProblem}.`
 			: null,

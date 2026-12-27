@@ -2,8 +2,8 @@
 	/**
 	 * The atlas's tools, drawn by its panel in its toolbar's groups (`part`) from what the map hands up (`mapState`,
 	 * `atlas-tools.ts`): the projection (Scope), the selection as a chip with Show as results beside it (Filters), the
-	 * drag tool, pictures, the colouring and the legend (View; the pictures and then the colouring fold into More when the
-	 * line has no room for them, `FitItem`), and the display settings and Help (More). What a tool
+	 * drag tool, pictures, the colouring and the legend (View; the pictures, then the colouring and last the projection fold
+	 * into More when the line has no room for them, `FitItem`), and the display settings and Help (More). What a tool
 	 * sets is the panel's, bound here and in the map; what it asks of the map is a call the panel makes on it.
 	 */
 	import {
@@ -61,10 +61,9 @@
 		onclear: () => void;
 		/** The filter that asks for the legend's group selected, where one does. */
 		group: RowFilter | null;
-		onfilter: (filter: RowFilter) => void;
+		onfilter: (filter: RowFilter, from: HTMLElement) => void;
 	} = $props();
 
-	const id = $props.id();
 	const view = activeView();
 	const PLACEMENTS: readonly { value: ThumbPlacement; label: string; title: string }[] = [
 		{ value: 'grid', label: 'Grid', title: 'Each picture at its cell’s centre, in a tidy grid' },
@@ -172,7 +171,7 @@
 				variant="ghost"
 				size="xs"
 				aria-label="Use as filter"
-				onclick={() => onfilter(filter)}
+				onclick={(event) => onfilter(filter, event.currentTarget)}
 			>
 				<ListFilter /><span data-fit-word>Use as filter</span>
 			</Button>
@@ -197,9 +196,9 @@
 	</FitTip>
 {/snippet}
 
-{#if part === 'scope'}
-	<div class="flex items-center gap-0.5" role="group" aria-labelledby="{id}-maps">
-		<span id="{id}-maps" class="text-muted-foreground mr-1 shrink-0">Map by</span>
+{#snippet spaces()}
+	<div class="flex items-center gap-0.5" role="group" aria-label="Map by">
+		<span class="text-muted-foreground mr-1 shrink-0" data-fit-word>Map by</span>
 		{#each mapState.spaceTabs as t (t.value)}
 			<Button
 				variant={crossFilter.space === t.value ? 'secondary' : 'ghost'}
@@ -214,6 +213,10 @@
 			</Button>
 		{/each}
 	</div>
+{/snippet}
+
+{#if part === 'scope'}
+	<FitItem id="atlas-space" steps="icon:4,more:8">{@render spaces()}</FitItem>
 {:else if part === 'filters'}
 	<!-- The selection's count is never folded away: the chip truncates to its floor, its count kept. -->
 	<FitItem id="atlas-selection" steps="truncate:6:76">
@@ -251,6 +254,9 @@
 		<FitItem id="atlas-legend" steps="icon:1,more:4">{@render legend()}</FitItem>
 	{/if}
 {:else}
+	{#if mapState.spaceTabs.length > 1 && fit.stage('atlas-space') >= 2}
+		<div class="px-2 py-1">{@render spaces()}</div>
+	{/if}
 	{#if group && fit.stage('atlas-group') >= 2}{@render asFilter(group)}{/if}
 	{#if mapState.lit && fit.stage('atlas-only') >= 2}<OnlyMatches map={crossFilter.map} />{/if}
 	{#if fit.stage('atlas-seed') >= 2}{@render seed()}{/if}

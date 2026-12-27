@@ -20,10 +20,10 @@
 	 * changes the others follow.
 	 *
 	 * A chip the line has no room for is listed in the button's popover, which the button counts. The focus goes from a chip
-	 * removed to the next, from the form to the chip it changed, and with none there to the button; in the panel's own
-	 * window, where that is another than the page's.
+	 * removed to the next, from the form to the chip it changed, from an act to the chip it makes (`./chip-focus.svelte.ts`),
+	 * and with none there to the button; in the panel's own window, where that is another than the page's.
 	 */
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { ListFilter, X } from '@lucide/svelte';
 	import type { Distribution } from '@workbench/atlas';
 	import type { RowFilter } from '@workbench/explorer-api/row-filters';
@@ -35,6 +35,7 @@
 	import { useFit } from '#lib/dock/fit.svelte.ts';
 	import ReadFailure from '#lib/dock/ReadFailure.svelte';
 	import type { Query } from '#lib/reads.svelte.ts';
+	import { chipFocus, isWaiting } from './chip-focus.svelte.ts';
 	import FilterEditor from './FilterEditor.svelte';
 	import { chipLabel, chipsOf, goneFilters, MAX_FILTERS, type Filterable } from './filters.ts';
 
@@ -82,8 +83,9 @@
 		gone?: boolean;
 		onedit?: (() => void) | undefined;
 	}
+	const filterChips = $derived(chipsOf(filters));
 	const chips = $derived<Chip[]>([
-		...chipsOf(filters).map((chip, at): Chip => {
+		...filterChips.map((chip, at): Chip => {
 			const column = chip[0]!.column;
 			const name = nameOf(column);
 			const label = chipLabel(chip, name);
@@ -125,6 +127,26 @@
 		chip.onclear();
 		void focusChip(at, 'last');
 	}
+	/** Do what a chip waits to be asked for with: what it asks for takes its place. */
+	function act(chip: Chip): void {
+		const at = chips.indexOf(chip);
+		if (editing !== null) {
+			// Asked for in the form, which closes: the focus goes on from there.
+			from = at;
+			editing = null;
+		}
+		chip.act?.run();
+		void focusChip(at, 'first');
+	}
+	$effect(() => {
+		const { asked } = chipFocus;
+		if (asked?.panel !== id || trigger === null) return;
+		untrack(() => {
+			chipFocus.asked = null;
+			const others = filterChips.length;
+			if (isWaiting(asked)) void focusChip(asked.made === 'filter' ? others - 1 : others, 'first');
+		});
+	});
 
 	/** Where the focus goes once the form closed: the chip it was opened on, while there is one. */
 	let from = -1;
@@ -162,10 +184,12 @@
 					{...props}
 					bind:ref={trigger}
 					class={buttonVariants({ variant: 'ghost', size: 'xs' })}
-					aria-label={chips.length > 0 ? `Filters, ${chips.length} on` : 'Filters'}
+					aria-label={filterChips.length > 0 ? `Filters, ${filterChips.length} on` : 'Filters'}
 				>
 					<ListFilter /><span data-fit-word>Filters</span>
-					{#if folded.length > 0}<span class="tabular-nums">· {chips.length}</span>{/if}
+					{#if folded.length > 0 && filterChips.length > 0}
+						<span class="tabular-nums">· {filterChips.length}</span>
+					{/if}
 				</Popover.Trigger>
 			{/snippet}
 		</FitTip>
@@ -187,8 +211,11 @@
 								>{chip.label}</span
 							>
 							{#if chip.act}
-								<Button variant="ghost" size="xs" aria-label={chip.act.name} onclick={chip.act.run}
-									>{chip.act.label}</Button
+								<Button
+									variant="ghost"
+									size="xs"
+									aria-label={chip.act.name}
+									onclick={() => act(chip)}>{chip.act.label}</Button
 								>
 							{/if}
 							<Button
@@ -228,7 +255,7 @@
 					/>
 				{/key}
 			{/if}
-			{#if adding && chips.length > 1 && filters.length > 0}
+			{#if adding && filterChips.length > 1}
 				<Button
 					variant="ghost"
 					size="xs"
@@ -251,7 +278,7 @@
 			clear={chip.clear}
 			onclear={() => remove(chip)}
 			onedit={chip.onedit && (() => edit(chip))}
-			act={chip.act}
+			act={chip.act && { ...chip.act, run: () => act(chip) }}
 		/>
 	</FitItem>
 {/each}

@@ -74,7 +74,6 @@
 	import { EXAMPLES, SearchDials } from '#lib/explore/search-dials.svelte.ts';
 	import ColumnsMenu from '#lib/explore/components/columns-menu.svelte';
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
-	import { matchAsked } from '#lib/atlas/lit.svelte.ts';
 	import { atlasMatches } from '#lib/api/atlas.api.ts';
 	import { explore, PAGE_STEP, PER_PAGE } from '#lib/explore/explore.svelte.ts';
 	import { heldWords } from '#lib/explore/utils.ts';
@@ -171,7 +170,7 @@
 	const every = $derived.by(() => {
 		const space = crossFilter.spaceOf(ds);
 		const ofItems = ds.atlasSpace(space)?.table === itemsTable(ds, activeTable());
-		const asked = ofItems && heldWords(explore.spec) !== null ? matchAsked(space) : null;
+		const asked = ofItems && heldWords(explore.spec) !== null ? explore.matchOn(space) : null;
 		return asked && atlasMatches(asked);
 	});
 	/** What the footer says of what is listed. */

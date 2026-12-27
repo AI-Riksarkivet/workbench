@@ -7,7 +7,7 @@
 import { untrack } from 'svelte';
 import type { AtlasState } from '@workbench/atlas';
 import { activeTable, activeView } from '@workbench/explorer-api/descriptor';
-import { atlasMatches, type MatchAsked } from '#lib/api/atlas.api.ts';
+import { atlasMatches } from '#lib/api/atlas.api.ts';
 import type { RowIds } from '#lib/api/row-ids.ts';
 import { bothCuts, type Cut } from '#lib/dock/panel-footer.ts';
 import { explore } from '#lib/explore/explore.svelte.ts';
@@ -39,30 +39,6 @@ const LISTED: Cut = {
 		'This map is drawn from another table than the dataset’s items, so of a selection it lights the rows that Results lists.',
 };
 
-/** Whether what is searched ranks items by how close they are, so that none is a match and none is not. */
-function isRanked(): boolean {
-	const { q, image, mode } = explore.spec;
-	return !!image || (q.trim() !== '' && mode !== 'fts');
-}
-
-/** The match the map's space `space` lights, as asked of the viewer; null where what is searched has none, or nothing is
- *  searched. */
-export function matchAsked(space: string): MatchAsked | null {
-	const { spec, filters, mapSelection, dataset } = explore;
-	if (dataset === null || (mapSelection !== null && mapSelection.of !== 'atlas')) return null;
-	const q = spec.q.trim();
-	if (isRanked() || (q === '' && filters.length === 0)) return null;
-	return {
-		dataset,
-		space,
-		table: spec.table ?? activeTable(),
-		q,
-		phrase: spec.phrase ?? false,
-		fuzziness: spec.fuzziness ?? 0,
-		filters: $state.snapshot(filters) as MatchAsked['filters'],
-	};
-}
-
 export class LitMap {
 	readonly #map: AtlasState;
 	readonly #space: () => string;
@@ -80,7 +56,7 @@ export class LitMap {
 		});
 	}
 
-	readonly #asked = $derived.by(() => matchAsked(this.#space()));
+	readonly #asked = $derived.by(() => explore.matchOn(this.#space()));
 	readonly #read = $derived(this.#asked === null ? null : atlasMatches(this.#asked));
 
 	readonly said = $derived.by((): Lit | null => {
@@ -97,7 +73,7 @@ export class LitMap {
 			};
 		}
 		const selection = explore.mapSelection?.of === 'atlas' ? null : explore.mapSelection;
-		if (selection === null && (explore.browsing || !isRanked())) return null;
+		if (selection === null && (explore.browsing || !explore.ranks)) return null;
 		// A search or a selection that could not be read lights nothing, and Results says why.
 		if (explore.error !== null && explore.hits.length === 0) return null;
 		return {

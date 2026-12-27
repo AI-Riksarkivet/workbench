@@ -14,53 +14,21 @@
  * Pure, so each branch is testable without a browser.
  */
 import { missingColumns, type SetupPanel, type Setups } from '#lib/plain/setup.ts';
-import { goneFilters } from '#lib/explore/filters/filters.ts';
-import type { RowFilter } from '@workbench/explorer-api/row-filters';
+import { fitFilters } from '#lib/explore/filters/filters.ts';
 import type { ViewSnapshot } from './store.ts';
 
-/** What of a view is applied, and what it names that is gone, as sentences; none when nothing is. */
+/** What of a view is applied; what it names that is gone, as sentences; and why each filter of it left out was. None when
+ *  nothing is. */
 export interface FittedView {
 	readonly view: ViewSnapshot;
 	readonly missing: readonly string[];
+	readonly leftOut: readonly string[];
 }
 
 const PANELS: readonly SetupPanel[] = ['atlas', 'graph', 'tree'];
 
 const listed = (names: readonly string[]): string =>
 	names.length === 1 ? `the column ${names[0]}` : `the columns ${names.join(', ')}`;
-
-/** `filters` but those on a column that the table `table` lacks, none where there is no such table, and what is said of
- *  them; null where every one stands. */
-export function fitFilters(
-	filters: readonly RowFilter[],
-	table: string | null,
-	columns: () => readonly string[],
-): { filters: readonly RowFilter[]; gone: string | null } {
-	const gone = filters.length === 0 ? [] : goneFilters(filters, columns());
-	if (gone.length === 0) return { filters, gone: null };
-	const names = listed([...new Set(gone.map((f) => f.column))]);
-	return {
-		filters: filters.filter((f) => !gone.includes(f)),
-		gone:
-			table === null
-				? 'this dataset has no table of items to filter'
-				: `the table ${table} does not have ${names}`,
-	};
-}
-
-/** `view`, of a dataset with a description, without the filters its table of items (`table`, of `columns`) has no column
- *  for. */
-export function fitItems(
-	view: ViewSnapshot,
-	table: string | null,
-	columns: () => readonly string[],
-): FittedView {
-	const { filters, gone } = fitFilters(view.filters, table, columns);
-	return {
-		view: { ...view, filters },
-		missing: gone === null ? [] : [`This view’s filters were not all used: ${gone}.`],
-	};
-}
 
 /**
  * `view` with what `tables` (each table the reader can open, by name, and its columns) does not hold left out; a table
@@ -72,7 +40,7 @@ export function fitView(
 	tables: Readonly<Record<string, readonly string[]>>,
 	unreadable: Readonly<Record<string, string>> = {},
 ): FittedView {
-	if (view.table === null) return { view, missing: [] };
+	if (view.table === null) return { view, missing: [], leftOut: [] };
 	const columns = tables[view.table];
 	if (columns === undefined) {
 		const why = Object.hasOwn(unreadable, view.table) ? unreadable[view.table] : undefined;
@@ -83,6 +51,7 @@ export function fitView(
 					? `This view names the table ${view.table}, which this dataset no longer holds: its set-ups, search and filters were left out.`
 					: `This view names the table ${view.table}, which you cannot read here (${why}): its set-ups, search and filters were left out.`,
 			],
+			leftOut: [],
 		};
 	}
 	const setups: Setups = {};
@@ -98,11 +67,12 @@ export function fitView(
 			);
 	}
 	const node = view.node !== null && view.node.of in setups ? view.node : null;
-	const gone = goneFilters(view.filters, columns);
-	if (gone.length > 0)
-		missing.push(
-			`This view filters the rows by ${listed([...new Set(gone.map((f) => f.column))])}, which the table ${view.table} no longer has: ${gone.length === 1 ? 'that filter was' : 'those filters were'} left out.`,
-		);
-	const filters = view.filters.filter((f) => !gone.includes(f));
-	return { view: { ...view, setups, node, filters }, missing };
+	const { filters, leftOut } = fitFilters(view.filters, columns);
+	return { view: { ...view, setups, node, filters }, missing, leftOut };
+}
+
+/** `view` of a described dataset, whose items have `columns`, without its filters on any other. */
+export function fitItems(view: ViewSnapshot, columns: readonly string[]): FittedView {
+	const { filters, leftOut } = fitFilters(view.filters, columns);
+	return { view: { ...view, filters }, missing: [], leftOut };
 }

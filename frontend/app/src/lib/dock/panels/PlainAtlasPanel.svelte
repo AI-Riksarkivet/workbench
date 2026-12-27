@@ -225,8 +225,9 @@
 	const footer = $derived.by((): FooterFields | undefined => {
 		if (!pts) return undefined;
 		const rows = `${n(pts.count)} of ${counted(pts.extent.total, 'row')}`;
+		const shown = finding ? `${rows} · finding what matches…` : found ? matching(found) : rows;
 		return {
-			shown: finding ? `${rows} · finding what matches…` : found ? matching(found) : rows,
+			shown: selected.size > 0 ? `${shown} · ${n(selected.size)} selected` : shown,
 			settling: finding,
 			cut: bothCuts(
 				pts.dropped > 0

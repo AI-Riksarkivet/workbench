@@ -21,7 +21,8 @@ at most 100 of what matches, so it told nothing of where the matches lie; and wh
   that is no longer, as a bit each. Each point asks the set about its own row id, so the answer is the same for a map
   that is whole, sampled or still arriving.
 - While a filter is on, what is selected on the map, from the legend or by a lasso, is what matches of it, and the
-  legend, the footer, the results and "Send" count those.
+  legend, the footer, the results and "Send" count those. The gesture's own points are kept whole and the selection
+  derived from them, so a filter removed gives back what it left out.
 - A map drawn from another table than the items' is marked by the items' key columns, up to 4,194,304 different ones.
 - A set of matches is whole or it is refused, by the bounds a plain table's filter has. Those bounds are one function,
   `workbench.lancekit.scans.judged`, which the viewer and search both call, each with a slot, a deadline and an end when
@@ -33,13 +34,15 @@ at most 100 of what matches, so it told nothing of where the matches lie; and wh
 - The columns offered are those whose filter stays within the bounds, the ones the description names first.
 - An answer of Query that holds every column of the items' key names items, which are lit and listed as a selection: the
   items of the rows the page lists, with no second run. Only an answer of SQL that its bytes cut short is asked again, for
-  those columns alone (`SELECT <keys> FROM (<statement>)`), and the rows the page held must then be the first of it, or
-  the query is refused as one that gives other rows each time. A view keeps the query; the address does not hold it.
-- A selection of the graph's or a query's is a set as the matches are, so the filters narrow it too, and stay in the
-  address, the view and the chips.
+  those columns alone (`SELECT <keys> FROM (<statement>)`), and the rows the page held must then be the first of it (among
+  it, where the statement states no order), or the query is refused as one that gives other rows each time. A view keeps
+  the query; the address does not hold it.
+- A selection of the graph's or a query's is a set as the matches are, so the filters narrow it by the same rule, and
+  stay in the address, the view and the chips.
 - A view its owner applies runs its query. One opened from a link does not: the statement is somebody else's, so the page
   opens with a chip saying it was not run, whose one press runs it. The filters apply meanwhile.
-- A filter the viewer refuses is let go of and said once, by the name the page gives its column; the others stand.
+- A filter the viewer refuses is let go of, and one on a column the items lack is not used; the others stand. All that a
+  link, a view or the viewer left out is said in one notice, each by the name the page gives its column.
 
 Rejected: a bitmap over the map's own order (another answer for each way its points load); a list of keys (5,197,711
 matches of 10,000,000 rows are 1.2 MiB as a set, and tens of MiB as keys); judging the filter in the browser over columns

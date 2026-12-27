@@ -221,7 +221,7 @@ describe('a map drawn from a sample', () => {
 			).toBeLessThan(0.02);
 	});
 
-	it('selects what is seen: no place whose points have not arrived, and none of a category hidden, which leaves the selection', () => {
+	it('selects what is seen: no place whose points have not arrived, and none of a category hidden until it is shown again', () => {
 		const assembly = drawn();
 		const atlas = new AtlasState();
 		atlas.colouredBy = 'cluster';
@@ -232,11 +232,12 @@ describe('a map drawn from a sample', () => {
 		lasso(atlas, 0, 1);
 		const all = atlas.selectedIds.size;
 		atlas.toggleHidden('cluster', '0');
-		expect(atlas.dropHidden()).toBe(true);
 		expect([all, atlas.selectedIds.size, atlas.picked!.rowids!.length]).toEqual([500, 300, 300]);
 		expect(shares(atlas)[0]).toMatchObject({ code: 1, selectedShare: 1 });
 		lasso(atlas, 0, 1);
 		expect(atlas.selectedIds.size).toBe(300);
+		atlas.toggleHidden('cluster', '0');
+		expect(atlas.selectedIds.size).toBe(500);
 	});
 
 	it('hides a sample’s points picked before their chunk was drawn by what they were, and keeps those not hidden', () => {
@@ -250,10 +251,10 @@ describe('a map drawn from a sample', () => {
 		atlas.points = assembly.points();
 		atlas.resetForSpace(atlas.keyToIndex, 'table', assembly);
 		atlas.toggleHidden('cluster', '-1');
-		expect([atlas.dropHidden(), atlas.selectedIds.size]).toEqual([false, 500]);
+		expect(atlas.selectedIds.size).toBe(500);
 		atlas.toggleHidden('cluster', '0');
-		expect([atlas.dropHidden(), atlas.selectedIds.size]).toEqual([true, 300]);
+		expect(atlas.selectedIds.size).toBe(300);
 		atlas.toggleHidden('cluster', '1');
-		expect([atlas.dropHidden(), atlas.selectedIds.size, atlas.picked]).toEqual([true, 0, null]);
+		expect([atlas.selectedIds.size, atlas.picked]).toEqual([0, null]);
 	});
 });

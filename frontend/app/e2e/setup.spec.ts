@@ -186,6 +186,7 @@ test('a set-up atlas says of a selection how the column it is coloured by is spr
 	// All four, by a number whose values are 1 to 4.
 	await page.goto(`${DATASET}?panel=atlas&av=embedding&ac=n`);
 	await lassoBetween(page, 0.02, 0.98, 0.98);
+	await expect(footer(page, 'Atlas').getByRole('status')).toHaveText('4 of 4 rows · 4 selected');
 	const button = toolbar(page, 'Atlas').getByRole('button', { name: 'Statistics' });
 	await button.click();
 	const pane = page.getByRole('region', { name: 'Statistics', exact: true });

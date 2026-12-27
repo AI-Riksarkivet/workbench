@@ -95,7 +95,7 @@ const views: fc.Arbitrary<DockLink> = fc
 		),
 		only: fc.boolean(),
 		setupProblem: fc.constant(null),
-		filtersProblem: fc.constant(null),
+		leftOut: fc.constant([]),
 		entityProblem: fc.constant(null),
 	})
 	.map((view) => ({
@@ -163,7 +163,7 @@ const EMPTY: DockLink = {
 	labels: [],
 	labelsProblem: null,
 	setupProblem: null,
-	filtersProblem: null,
+	leftOut: [],
 	entityProblem: null,
 };
 
@@ -194,7 +194,7 @@ describe('a dataset page’s link', () => {
 			labels: ['019b000000017000800000000000000a'],
 			labelsProblem: null,
 			setupProblem: null,
-			filtersProblem: null,
+			leftOut: [],
 			entityProblem: null,
 		};
 		const written = writeDockLink(new URLSearchParams('project=acme&q=old&table=chunks'), link);
@@ -299,7 +299,7 @@ describe('a dataset page’s link', () => {
 					if (given && !kept) expect(link.setupProblem).toEqual(expect.any(String));
 				}
 				if ((params.has('where') && link.filters.length === 0) || params.get('topic'))
-					expect(link.filtersProblem).toEqual(expect.any(String));
+					expect(link.leftOut).not.toEqual([]);
 			}),
 			RUNS,
 		);

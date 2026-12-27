@@ -5,12 +5,13 @@
  *
  *   - `matches`: the points an app's filter finds, told by their keys ({@link AtlasState.setFilter}) or by their row ids
  *     ({@link AtlasState.setFilterRows}); null: none is on. The rest are dimmed, or not drawn at all (`only`);
- *   - `selectedIds`: what the reader picked on the map (a lasso, or a category of the legend);
+ *   - `selectedIds`: what of the reader's last gesture (a lasso, or a category of the legend) is seen;
  *   - `near`: while an item's neighbours are listed, they and it alone are lit, over both.
  *
- * A point either leaves out is dimmed. While a filter is on, only what it finds is selected, however it was picked: by a
- * lasso, from the legend, or before the filter, which then lets go of the rest; so what the map lights, counts and hands
- * on as selected are the same points. A key is the text {@link keyOf} makes of a point's identity.
+ * A point either leaves out is dimmed. What a gesture picked is kept whole, and what is selected is derived from it: the
+ * points of it that the filter finds and that no hidden category holds, whichever came first. So what the map lights,
+ * counts and hands on as selected are the same points, and a filter removed, or a category shown again, gives back what it
+ * left out. A key is the text {@link keyOf} makes of a point's identity.
  */
 import { keyOf, standsOf, type DictColumn, type Identity, type Points } from './points.ts';
 
@@ -69,11 +70,12 @@ export class KeyIndex {
 		return this.#keyed().get(key);
 	}
 
-	/** The keys of the points `indices` (keying what is still to be keyed). */
-	keysOf(indices: ReadonlySet<number>): string[] {
-		const keys: string[] = [];
-		for (const [key, i] of this.#keyed()) if (indices.has(i)) keys.push(key);
-		return keys;
+	/** The key of each of the points `places`, none for one that has none (keying what is still to be keyed). */
+	keysOf(places: Int32Array): (string | undefined)[] {
+		const wanted = new Set(places);
+		const named = new Map<number, string>();
+		for (const [key, i] of this.#keyed()) if (wanted.has(i)) named.set(i, key);
+		return Array.from(places, (i) => named.get(i));
 	}
 
 	/** Whether any point is (or is to be) keyed, without keying them. */
@@ -139,6 +141,14 @@ function pickOf(
 	};
 }
 
+/** What one gesture picked, whatever a filter or a hidden category leaves out of it. */
+interface Gesture {
+	/** Its points, row by row, as they were when it was made. */
+	readonly points: Picked;
+	/** The group of the legend it picked, by its label in the colouring `by`; null for a lasso. */
+	readonly group: { by: ColorBy; label: string } | null;
+}
+
 /** The points a filter finds: a byte a point, 1 for one it does, and how many they are. */
 export interface Matches {
 	mask: Uint8Array;
@@ -156,17 +166,14 @@ export class AtlasState {
 	// replace-don't-mutate contract.
 	/** The points the map shows, as it last had them; null before any. */
 	points = $state.raw<Points | null>(null);
-	/** Point indices the user picked on the map (untruncated — drives dimming). */
-	selectedIds = $state.raw<Set<number>>(new Set());
-	/** What was picked, as it was then; null while nothing is, or no points are shown. */
-	picked = $state.raw<Picked | null>(null);
+	/** The reader's last gesture; null before any, and once it is let go of. */
+	#gesture = $state.raw<Gesture | null>(null);
+	/** Where the map holds each of its points now; -1 for one it holds no more. */
+	#places = $state.raw<Int32Array>(new Int32Array());
 	/** The points the filter finds; null ⇒ no active filter. */
 	matches = $state.raw<Matches | null>(null);
 	/** Whether the points the filter leaves out are not drawn at all, in place of dimmed. */
 	only = $state(false);
-	/** The group of the legend whose points the reader selected, by its label in the colouring `by`; null for a selection made
-	 *  otherwise. */
-	pickedGroup = $state.raw<{ by: ColorBy; label: string } | null>(null);
 	/** The item whose neighbours are listed and theirs, nearest first, by key: the map
 	 *  joins them to it and dims every other point, over whatever the filter and the selection leave lit. Null while no
 	 *  list of neighbours is in front. */
@@ -185,6 +192,33 @@ export class AtlasState {
 	/** Key → index of the points shown. */
 	keyToIndex = $state.raw<KeyIndex>(new KeyIndex());
 
+	/** The rows of the gesture that are seen, the same list while they are the same rows. */
+	#seen: readonly number[] = [];
+	readonly #rows = $derived.by((): readonly number[] => {
+		const rows = this.#seenOf(true);
+		const same = rows.length === this.#seen.length && rows.every((row, i) => row === this.#seen[i]);
+		if (!same) this.#seen = rows;
+		return this.#seen;
+	});
+	/** The points selected, by their places on the map (untruncated: it drives dimming). */
+	readonly selectedIds = $derived.by((): ReadonlySet<number> => {
+		const places = this.#places;
+		return new Set(this.#rows.map((row) => places[row]!).filter((place) => place >= 0));
+	});
+	/** What is selected, as it was when it was picked, the same while the selection is; null while nothing is. */
+	readonly picked = $derived.by((): Picked | null => {
+		const [gesture, rows] = [this.#gesture, this.#rows];
+		if (gesture === null || rows.length === 0) return null;
+		const { points } = gesture;
+		return rows.length === points.stands.length ? points : pickOf(points, rows);
+	});
+	/** The group of the legend whose points are selected, by its label in the colouring `by`; null for a selection made
+	 *  otherwise. */
+	readonly pickedGroup = $derived(this.#rows.length > 0 ? (this.#gesture?.group ?? null) : null);
+	/** Names the gesture the selection is of, whatever is left out of it: another gesture is another. */
+	get gesture(): object | null {
+		return this.#gesture;
+	}
 	get hasSelection(): boolean {
 		return this.selectedIds.size > 0;
 	}
@@ -242,77 +276,42 @@ export class AtlasState {
 		this.matches = { mask, count };
 	}
 
-	/** Replace the map selection with an explicit FULL index set (no truncation), but for the points not seen: those that
-	 *  have not arrived, those of a category hidden, and those a filter leaves out. */
+	/** Pick the points `idx` in place of what was picked, all of them but those that have not arrived. */
 	setSelectedIndices(
 		idx: readonly number[],
 		group: { by: ColorBy; label: string } | null = null,
 	): void {
 		const { points } = this;
-		const loaded = points?.loaded;
-		const hidden = points && this.#hiddenAmong(points.cluster ?? null, points.channels ?? {});
-		const found = this.matches?.mask ?? null;
-		const seen = idx.filter(
-			(i) => (!loaded || loaded[i] === 1) && !hidden?.(i) && (found === null || found[i] === 1),
-		);
-		this.pickedGroup = seen.length > 0 ? group : null;
-		this.#selectedKeys = null;
-		this.selectedIds = new Set(seen);
-		this.#pickedIds = this.selectedIds;
-		this.picked =
-			points && seen.length > 0
-				? pickOf(
-						{
-							stands: standsOf(points),
-							rowids: points.rowid ?? null,
-							cluster: points.cluster ?? null,
-							channels: points.channels ?? {},
-						},
-						seen,
-					)
-				: null;
+		if (points === null) return;
+		const { loaded } = points;
+		const places = Int32Array.from(loaded ? idx.filter((i) => loaded[i] === 1) : idx);
+		const from = {
+			stands: standsOf(points),
+			rowids: points.rowid ?? null,
+			cluster: points.cluster ?? null,
+			channels: points.channels ?? {},
+		};
+		this.#keys = null;
+		this.#places = places;
+		this.#gesture = places.length > 0 ? { points: pickOf(from, places), group } : null;
 	}
 
-	/** Take out of the selection what it no longer holds, the points of a category hidden and those the filter leaves out;
-	 *  whether any was. */
-	dropHidden(): boolean {
-		const { points, picked } = this;
-		if (!points || picked === null) return false;
-		const ofHidden = this.#hiddenAmong(picked.cluster, picked.channels);
-		const { mask } = this.matches ?? { mask: null };
-		if (ofHidden === null && mask === null) return false;
-		const places = this.#pickedIds === null ? null : [...this.#pickedIds];
-		const filter = this.#filter;
-		/** Whether the filter leaves out what was picked as `row`: by its row id, which outlives its place on the map. */
-		const leftOut = (row: number): boolean => {
-			if (mask === null || filter === null) return false;
-			if ('has' in filter && picked.rowids) return !filter.has(picked.rowids[row]!);
-			return places !== null && mask[places[row]!] !== 1;
+	/** The rows of the gesture that no hidden category holds, and, where `filtered`, that the filter finds. Each is judged by
+	 *  what it was picked as, which outlives its place on the map; a filter that names points by their keys, by the place it
+	 *  has now. */
+	#seenOf(filtered: boolean): number[] {
+		const gesture = this.#gesture;
+		if (gesture === null) return [];
+		const { stands, rowids, cluster, channels } = gesture.points;
+		const ofHidden = this.#hiddenAmong(cluster, channels);
+		const mask = filtered ? (this.matches?.mask ?? null) : null;
+		const [filter, places] = [this.#filter, this.#places];
+		const found = (row: number): boolean => {
+			if (mask === null || filter === null) return true;
+			if ('has' in filter && rowids) return filter.has(rowids[row]!);
+			return places[row]! >= 0 && mask[places[row]!] === 1;
 		};
-		const gone = (row: number): boolean => ofHidden?.(row) === true || leftOut(row);
-		// A point is judged by the codes it was picked with, which a sample's has no more once its chunk is drawn; one of a
-		// selection laid out afresh, by those it has now.
-		const hidden = new Set<number>();
-		const kept: number[] = [];
-		if (this.#pickedIds === null) {
-			const now = this.#hiddenAmong(points.cluster ?? null, points.channels ?? {});
-			for (const i of this.selectedIds)
-				if (now?.(i) || (mask !== null && mask[i] !== 1)) hidden.add(i);
-		} else {
-			let row = 0;
-			for (const i of this.#pickedIds) {
-				if (gone(row++)) hidden.add(i);
-				else kept.push(i);
-			}
-		}
-		const rows = Array.from(picked.stands.keys()).filter((row) => !gone(row));
-		const left = [...this.selectedIds].filter((i) => !hidden.has(i));
-		if (rows.length === picked.stands.length && left.length === this.selectedIds.size) return false;
-		this.#selectedKeys = null;
-		this.selectedIds = new Set(left);
-		this.picked = left.length > 0 ? pickOf(picked, rows) : null;
-		if (this.#pickedIds !== null) this.#pickedIds = new Set(kept);
-		return true;
+		return [...stands.keys()].filter((row) => !ofHidden?.(row) && found(row));
 	}
 
 	/** Which of points with these codes are of a category hidden in the colours drawn; null where none is. */
@@ -331,10 +330,9 @@ export class AtlasState {
 	}
 
 	clearSelection(): void {
-		this.#selectedKeys = null;
-		this.picked = null;
-		this.pickedGroup = null;
-		if (this.selectedIds.size > 0) this.selectedIds = new Set();
+		this.#keys = null;
+		this.#places = new Int32Array();
+		this.#gesture = null;
 	}
 
 	/** Select every point in a cluster — a first-class lasso-equivalent.
@@ -371,6 +369,15 @@ export class AtlasState {
 		return ids;
 	}
 
+	/** The row ids of the points the gesture picked that the map holds and no hidden category does, whether the filter finds
+	 *  them or not; null where they carry none. */
+	gestureRowids(): number[] | null {
+		const rowids = this.#gesture?.points.rowids ?? null;
+		if (rowids === null) return null;
+		const held = this.#seenOf(false).filter((row) => this.#places[row]! >= 0);
+		return held.map((row) => rowids[row]!);
+	}
+
 	/** Toggle a category's visibility on the map in the colour mode `mode`, by its label
 	 *  (reassigns Set + Map so reactivity fires). */
 	toggleHidden(mode: ColorBy, label: string): void {
@@ -392,26 +399,22 @@ export class AtlasState {
 	}
 
 	/** Forget the points `[from, to)`, given up by the map (a sampled space's detail the view left): no key names them,
-	 *  and the selection no longer holds them, so the indices may be given to other points. A key one of
+	 *  and what was picked of them has no place, so the indices may be given to other points. A key one of
 	 *  them named is named again by `restored` (the sample's points drawn again in their place). */
 	forgetRange(from: number, to: number, restored: Map<string, number>): void {
 		this.keyToIndex = this.keyToIndex.without(from, to, restored);
-		const outside = (ids: Set<number>): Set<number> =>
-			new Set([...ids].filter((i) => i < from || i >= to));
-		if ([...this.selectedIds].some((i) => i >= from && i < to))
-			this.selectedIds = outside(this.selectedIds);
+		const within = (i: number): boolean => i >= from && i < to;
+		if (this.#places.some(within)) this.#places = this.#places.map((i) => (within(i) ? -1 : i));
 	}
 
 	/** Which points the selection indexes, so the same points loaded again keep it. */
 	#universe: string | null = null;
-	/** The indices `picked` was made of, row by row; null once the points are laid out afresh. */
-	#pickedIds: Set<number> | null = null;
 	/** The assembly the indices are of: another one of the same universe (a table version found again, a manifest the
 	 *  store let go and read again) lays the same rows at other indices. */
 	#layout: object | null = null;
-	/** The selection's rows by their identity keys, kept while a selection made in one assembly is projected onto
-	 *  another, whose points arrive chunk by chunk; null once the reader picks again. */
-	#selectedKeys: string[] | null = null;
+	/** The gesture's points by their identity keys, kept while one made in one assembly is projected onto another, whose
+	 *  points arrive chunk by chunk; null once the reader picks again. */
+	#keys: (string | undefined)[] | null = null;
 
 	/** What the filter finds, so points of the same universe that arrive later are looked for too. */
 	#filter: { keys: readonly string[] } | { has: (rowid: number) => boolean } | null = null;
@@ -423,29 +426,21 @@ export class AtlasState {
 		const before = this.keyToIndex;
 		this.keyToIndex = keyToIndex;
 		if (this.#universe === universe) {
-			// The same rows laid out afresh: the selection is carried by their keys, not their old indices.
-			if (layout !== this.#layout && this.#selectedKeys === null && this.selectedIds.size > 0)
-				this.#selectedKeys = before.keysOf(this.selectedIds);
-			if (layout !== this.#layout) this.#pickedIds = null;
+			// The same rows laid out afresh: what was picked is carried by their keys, not their old indices.
+			if (layout !== this.#layout && this.#gesture !== null)
+				this.#keys ??= before.keysOf(this.#places);
 			this.#layout = layout;
-			if (this.#selectedKeys !== null) {
-				const next = new Set<number>();
-				for (const key of this.#selectedKeys) {
-					const i = keyToIndex.get(key);
-					if (i !== undefined) next.add(i);
-				}
-				this.selectedIds = next;
-			}
+			if (this.#keys !== null)
+				this.#places = Int32Array.from(this.#keys, (key) =>
+					key === undefined ? -1 : (keyToIndex.get(key) ?? -1),
+				);
 			// More of the same points (a chunk arrived): the filter holds the ones of them the search found.
 			this.#match();
 			return;
 		}
 		this.#universe = universe;
 		this.#layout = layout;
-		this.#selectedKeys = null;
-		this.selectedIds = new Set();
-		this.picked = null;
-		this.pickedGroup = null;
+		this.clearSelection();
 		this.hiddenByMode = new Map();
 		// The filter is the app's, over whichever points it draws.
 		this.#match();

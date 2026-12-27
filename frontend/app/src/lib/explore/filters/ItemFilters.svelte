@@ -29,8 +29,8 @@
 			: null,
 	);
 	/** A selection as its chip says it, and the whole of what it is of. */
-	function said({ of, found, what }: Selection): { label: string; title?: string } {
-		if (of === 'atlas') return { label: `Atlas: ${counted(found, 'point')} selected` };
+	function said({ of, points, found, what }: Selection): { label: string; title?: string } {
+		if (of === 'atlas') return { label: `Atlas: ${counted(points, 'point')} selected` };
 		if (of === 'graph') return { label: `Graph: ${what}` };
 		return {
 			label: explore.loadingHits && found === 0 ? 'Query' : `Query: ${counted(found, 'row')}`,

@@ -28,7 +28,7 @@ const view: ViewSnapshot = {
 describe('a view held against the dataset it opens on', () => {
 	it('is applied whole when its table and every column it names are held', () => {
 		const tables = { observations: ['embedding', 'site', 'src', 'east'] };
-		expect(fitView(view, tables)).toEqual({ view, missing: [] });
+		expect(fitView(view, tables)).toEqual({ view, missing: [], leftOut: [] });
 	});
 
 	it('leaves out a set-up naming a column the table no longer has, and the node drawn from it, by name', () => {
@@ -45,9 +45,7 @@ describe('a view held against the dataset it opens on', () => {
 			{ observations: ['embedding', 'src', 'east'] },
 		);
 		expect(fitted.view.filters).toEqual([{ column: 'src', op: 'eq', value: 'Kalmar' }]);
-		expect(fitted.missing).toEqual([
-			'This view filters the rows by the column site, which the table observations no longer has: that filter was left out.',
-		]);
+		expect([fitted.missing, fitted.leftOut]).toEqual([[], ['there is no column site']]);
 	});
 
 	it('keeps only the arrangement of a view whose table the dataset no longer holds, and names the table', () => {
@@ -95,15 +93,13 @@ describe('a view held against the dataset it opens on', () => {
 
 	it('leaves out of a described dataset’s view the filters its items have no column for, by name', () => {
 		const items = { ...view, table: null, setups: {}, node: null };
-		const fitted = fitItems(items, 'chunks', () => ['src', 'topic']);
+		const fitted = fitItems(items, ['src', 'topic']);
 		expect(fitted.view.filters).toEqual([{ column: 'src', op: 'eq', value: 'Kalmar' }]);
-		expect(fitted.missing).toEqual([
-			'This view’s filters were not all used: the table chunks does not have the column site.',
-		]);
+		expect(fitted.leftOut).toEqual(['there is no column site']);
 	});
 
 	it('holds a view naming no table against nothing', () => {
 		const stamped = { ...view, table: null, setups: {}, node: null };
-		expect(fitView(stamped, {})).toEqual({ view: stamped, missing: [] });
+		expect(fitView(stamped, {})).toEqual({ view: stamped, missing: [], leftOut: [] });
 	});
 });

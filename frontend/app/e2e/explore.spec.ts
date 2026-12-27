@@ -623,7 +623,7 @@ test('a topic link opens the page filtered to it, and the keyboard reaches the s
 	await page.goto('/datasets/lake~acme%24letters?topic=Maps');
 	// A topic was a parameter of its own once: what a link of then names is not used, and is said.
 	await expect(
-		page.getByText(/This link’s filters were not all used: a topic is a filter/),
+		page.getByText(/^A filter was left out: a topic is chosen in the Tree/),
 	).toBeVisible();
 	await page.goto('/datasets/lake~acme%24letters?where=topic.eq.Maps');
 
@@ -682,13 +682,14 @@ test('a failed search, a refused one, a dataset with nothing and a missing datas
 		/No results\s*Keyword reads the text, not the titles\. Try a fuzzy match style under More, Settings\./,
 	);
 
-	// A filter with a mistake in it is let go of, said once in the words the page calls its column by, and the rest stands.
+	// Every filter with a mistake in it is let go of, all said in one notice, and the rest stands.
+	const where = ['ghost.eq.x', 'chunk_id.gte.soon', 'chunk_id.gt.0x10', 'chunk_id.lte.0'];
 	await page.goto(
-		'/datasets/lake~acme%24letters?q=harbour&where=chunk_id.gte.soon&where=chunk_id.lte.0',
+		`/datasets/lake~acme%24letters?q=harbour&${new URLSearchParams(where.map((one) => ['where', one]))}`,
 	);
-	await expect(
-		page.getByText(/Chunk id holds whole numbers, and 'soon' is not one\.$/),
-	).toHaveCount(1);
+	await expect(page.getByText(/^Filters? w[a-z]+ left out/)).toHaveText(
+		"Filters were left out: there is no column ghost; Chunk id holds whole numbers, and 'soon' is not one; Chunk id holds whole numbers, and '0x10' is not one.",
+	);
 	await expect(page.getByRole('alert')).toHaveCount(0);
 	await expect(page).toHaveURL(/q=harbour.*where=chunk_id\.lte\.0/);
 	await expect(page).not.toHaveURL(/soon/);

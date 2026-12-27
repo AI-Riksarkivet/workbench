@@ -26,7 +26,7 @@ import {
 	type SearchSpec,
 } from '@workbench/explorer-api';
 import { activeTable } from '@workbench/explorer-api/descriptor';
-import { atlasRows } from '#lib/api/atlas.api.ts';
+import { atlasMatches, atlasRows, type MatchAsked } from '#lib/api/atlas.api.ts';
 import { tableMatches } from '#lib/api/matches.api.ts';
 import { reading } from '#lib/api/reading.ts';
 import { dockControl } from '#lib/dock/dock-control.svelte.ts';
@@ -63,11 +63,13 @@ export interface Selection {
 	rowids: readonly number[];
 	/** The query whose answer it is, which a saved view keeps. */
 	asked: Asked | null;
+	/** The space of the map it was made on. */
+	space?: string;
 }
 
 /** A selection as whatever makes it names it, before its rows are known. */
 type Selecting =
-	| { of: 'atlas'; points: number }
+	| { of: 'atlas'; points: number; space: string }
 	| { of: 'graph'; what: string }
 	| { of: 'query'; what: string; asked: Asked };
 
@@ -137,11 +139,11 @@ class Explore {
 	docsPage = $state(1);
 	/** A selection shown as the results instead of a search: the atlas's, by how many points it holds, the graph's
 	 *  (`what` names it: an entity, a path's two ends, an expansion's), by how many rows its entities are mentioned in, or
-	 *  the items a query's answer names. The filters narrow the last two, as they do a search; a selection of the map's is
-	 *  made among what they find. The rows listed are its first {@link MAP_ROWS_MAX}, the most the viewer answers for one
-	 *  selection. */
+	 *  the items a query's answer names. The filters narrow it, as they do a search, and give back what they left out of it
+	 *  once removed; a selection of the map's stands among what the search finds. The rows listed are its first
+	 *  {@link MAP_ROWS_MAX}, the most the viewer answers for one selection. */
 	mapSelection = $state.raw<Selection | null>(null);
-	#selecting: Selecting = { of: 'atlas', points: 0 };
+	#selecting: Selecting = { of: 'atlas', points: 0, space: '' };
 	#select: Select = async () => ({ rowids: [], cut: null });
 	/** What was selected, found once: other filters narrow it again. */
 	#found: Promise<Selected | null> = Promise.resolve(null);
@@ -149,8 +151,8 @@ class Explore {
 	/** The query of a view somebody else shared, which nothing runs but the reader's own press; null once it was run, or
 	 *  let go of. */
 	unasked = $state.raw<{ asked: Asked; run: () => void } | null>(null);
-	/** Why a filter asked for is no longer among those in force, until the reader dismisses it. */
-	leftOut = $state<string | null>(null);
+	/** Why each filter asked for that is not in force is not, until the reader dismisses it. */
+	leftOut = $state.raw<readonly string[]>([]);
 	/** The row a link opened, opened again once the search the link names has answered (`seq`, the search
 	 *  it waits for): the search's own hit for it where it is among them (with its text and score), else
 	 *  `fallback`, built from its key. Any later search or browse supersedes it. */
@@ -238,13 +240,39 @@ class Explore {
 		return this.browsing ? JSON.stringify([this.docsPage, this.filters]) : this.hits;
 	}
 
-	/** List what meets `filters` in place of those in force: of the search as it is, or of the selection made in the graph
-	 *  or by a query, which stays. */
+	/** Whether what is searched ranks items by how close they are, so that none is a match and none is not. */
+	get ranks(): boolean {
+		const { q, image, mode } = this.spec;
+		return !!image || (q.trim() !== '' && mode !== 'fts');
+	}
+
+	/** What a map of the space `space` lights of the search and the filters, as asked of the viewer; null where what is
+	 *  searched has no every match, nothing is searched, or a selection made elsewhere is lit in its place. */
+	matchOn(space: string): MatchAsked | null {
+		const { spec, filters, mapSelection, dataset } = this;
+		if (dataset === null || (mapSelection !== null && mapSelection.of !== 'atlas')) return null;
+		const q = spec.q.trim();
+		if (this.ranks || (q === '' && filters.length === 0)) return null;
+		return {
+			dataset,
+			space,
+			table: spec.table ?? activeTable(),
+			q,
+			phrase: spec.phrase ?? false,
+			fuzziness: spec.fuzziness ?? 0,
+			filters: $state.snapshot(filters) as MatchAsked['filters'],
+		};
+	}
+
+	/** List what meets `filters` in place of those in force: of the search as it is, or of the selection listed, which
+	 *  stays. One of the map's gives way to a search that ranks, whose results alone are lit. */
 	filterBy(filters: readonly RowFilter[]): Promise<void> {
 		const next = { ...this.spec, filters: filters.length > 0 ? filters : undefined };
-		if (this.mapSelection === null || this.mapSelection.of === 'atlas') return this.runSearch(next);
+		const { mapSelection } = this;
+		if (mapSelection === null || (mapSelection.of === 'atlas' && this.ranks))
+			return this.runSearch(next);
 		this.spec = next;
-		return this.#listSelection(this.mapSelection);
+		return this.#listSelection(mapSelection);
 	}
 
 	/** Put `filters` in force for the selection about to be listed, listing nothing. */
@@ -259,7 +287,7 @@ class Explore {
 		if (refused === null || left === null) return;
 		const view = activeView();
 		const name = columnName(view, itemsTable(view, activeTable()), refused.column);
-		this.leftOut = refusedWords(name, failureText(failure));
+		this.leftOut = [...this.leftOut, refusedWords(name, failureText(failure))];
 		void this.filterBy(left);
 	}
 
@@ -281,7 +309,7 @@ class Explore {
 		this.docsPage = 1;
 		this.mapSelection = null;
 		this.unasked = null;
-		this.leftOut = null;
+		this.leftOut = [];
 		this.#linked = null;
 		this.centreOn = null;
 	}
@@ -434,10 +462,14 @@ class Explore {
 		}
 	}
 
-	/** Show the rows of an atlas selection as the results, by the points' stable row ids (`points` is the
-	 *  selection's whole size, of which the viewer answers the first {@link MAP_ROWS_MAX}). */
-	showMapSelection(rowids: number[], points: number): Promise<void> {
-		return this.showSelection({ of: 'atlas', points }, async () => ({ rowids, cut: null }));
+	/** Show a selection of the map of `space` as the results, by its points' stable row ids: `shown`, those selected now,
+	 *  and `whole`, all that was picked, which the filters narrow. */
+	showMapSelection(space: string, shown: number[], whole: number[]): Promise<void> {
+		const rowids = this.ranks ? shown : whole;
+		return this.showSelection({ of: 'atlas', points: shown.length, space }, async () => ({
+			rowids,
+			cut: null,
+		}));
 	}
 
 	/** Show a selection's rows as the results: `select` answers their row ids, asked again when the reader tries again; or
@@ -476,7 +508,7 @@ class Explore {
 			} = await timed(async () => {
 				const found = await this.#found;
 				const all = found?.rowids ?? [];
-				const rowids = named.of === 'atlas' ? all : await this.#meeting(all, signal);
+				const rowids = await this.#meeting(all, named.space, signal);
 				const rows =
 					rowids.length === 0
 						? Rows.empty()
@@ -485,11 +517,8 @@ class Explore {
 			});
 			if (seq !== this.#seq) return;
 			if (found === null) return this.dismissMapSelection();
-			const counts =
-				named.of === 'atlas'
-					? { points: named.points, found: named.points }
-					: { points: rowids.length, found: found.rowids.length };
 			const { cut, what = named.what } = found;
+			const counts = { points: rowids.length, found: found.rowids.length };
 			this.mapSelection = { ...named, ...counts, what, cut, rowids };
 			this.hits = rows;
 			this.hitsMs = ms;
@@ -503,9 +532,19 @@ class Explore {
 		}
 	}
 
-	/** Those of the items' rows `rowids` that meet the filters, in their order. */
-	async #meeting(rowids: readonly number[], signal: AbortSignal): Promise<readonly number[]> {
+	/** Those of `rowids` that meet the filters, in their order: rows of the items', or of the map's table where they were
+	 *  selected on the map of `space`, among what the search finds. */
+	async #meeting(
+		rowids: readonly number[],
+		space: string | undefined,
+		signal: AbortSignal,
+	): Promise<readonly number[]> {
 		const { dataset, filters } = this;
+		if (space !== undefined) {
+			const lit = this.matchOn(space);
+			if (lit === null || rowids.length === 0) return rowids;
+			return rowids.filter((await atlasMatches(lit).until(signal)).tester());
+		}
 		const table = itemsTable(activeView(), activeTable());
 		if (dataset === null || table === null || filters.length === 0 || rowids.length === 0)
 			return rowids;

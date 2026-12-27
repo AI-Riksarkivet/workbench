@@ -98,7 +98,7 @@
 
 {#snippet group(key: string, label: string, body: Snippet)}
 	<!-- What gives way in a group is its items' to say (`FitItem`); the scope and the filters may shrink to their items'
-	     floors, the rest keep their size. -->
+	     floors, and one with no item that is cut, as the rest, keeps its size: shrunk, it would lie under the next. -->
 	<div
 		role="group"
 		aria-label={label}
@@ -107,7 +107,7 @@
 			key === 'scope' && scopeRow
 				? 'flex-1'
 				: key === 'scope' || key === 'filters'
-					? 'shrink'
+					? 'shrink not-has-[[data-fit*=truncate]]:shrink-0'
 					: 'shrink-0',
 		]}
 	>

@@ -14,11 +14,11 @@ import { thumbSource, type ThumbView } from '#lib/atlas/pictures.ts';
 import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 import { graphExplorer } from '#lib/graph/graph-explorer.svelte.ts';
 import { labels } from '#lib/explore/labels.svelte.ts';
+import { fitFilters } from '#lib/explore/filters/filters.ts';
 import { itemColumns, itemsTable } from '#lib/explore/filters/item-columns.ts';
 import { graphGate } from '#lib/explore/pane-capabilities.ts';
 import { readDockLink, type DockLink } from './link.ts';
 import { counted } from './panel-footer.ts';
-import { fitFilters } from './view-fit.ts';
 
 type LinkedView = ThumbView &
 	Parameters<typeof graphGate>[0] & {
@@ -38,13 +38,14 @@ export function linkFor(
 	// A node of the graph is one of the graph the description states: none is, where it states none or it is not built.
 	const graph = read.entity === null ? null : graphGate(view);
 	const table = itemsTable(view, params.get('table'));
-	const { filters, gone } = fitFilters(read.filters, table, () =>
+	const { filters, leftOut } = fitFilters(
+		read.filters,
 		table === null ? [] : itemColumns(view, table),
 	);
 	const link: DockLink = {
 		...read,
 		filters,
-		...(gone !== null && { filtersProblem: gone }),
+		leftOut: [...(read.leftOut ?? []), ...leftOut],
 		...(misnamed && {
 			row: null,
 			rowProblem: `it names it by ${counted(read.row?.length ?? 0, 'value')}, where an item of this dataset is named by ${fields}`,
@@ -84,6 +85,7 @@ export function applyLink(view: LinkedView, link: DockLink): void {
 	crossFilter.picturePlacement = link.placement;
 	labels.show(view.id, link.labels);
 	crossFilter.map.only = link.only;
+	explore.leftOut = link.leftOut ?? [];
 	const mode =
 		link.mode !== null && view.hasMode(link.mode as SearchMode) ? (link.mode as SearchMode) : null;
 	const asks = link.q !== null || link.filters.length > 0;

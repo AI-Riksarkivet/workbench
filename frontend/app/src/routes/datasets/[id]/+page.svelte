@@ -85,6 +85,7 @@
 	import { graphGate, itemsHaveMedia, panelGates } from '#lib/explore/pane-capabilities.ts';
 	import { serviceHealth } from '#lib/explore/service-health.svelte.ts';
 	import { graphExplorer } from '#lib/graph/graph-explorer.svelte.ts';
+	import { leftOutWords } from '#lib/explore/filters/filters.ts';
 	import { itemColumns, itemsTable } from '#lib/explore/filters/item-columns.ts';
 	import { showItems } from '#lib/query/on-map.ts';
 	import { activeTable } from '@workbench/explorer-api/descriptor';
@@ -420,11 +421,13 @@
 	 *  somebody else's (`theirs`: the view came by its link) waits for the reader to run it. */
 	function applySnapshot(saved: ViewSnapshot, theirs = false): readonly string[] {
 		const items = view === null ? null : itemsTable(view, activeTable());
-		const { view: held, missing } = isPlain
+		const {
+			view: held,
+			missing,
+			leftOut,
+		} = isPlain
 			? fitView(saved, heldTables(), plain.facts?.unreadable ?? {})
-			: fitItems(saved, items, () =>
-					view === null || items === null ? [] : itemColumns(view, items),
-				);
+			: fitItems(saved, view === null || items === null ? [] : itemColumns(view, items));
 		let gone: string[] = [];
 		if (isPlain) {
 			// A table that is gone takes its set-ups, node and search with it: the table in view keeps its own.
@@ -465,6 +468,7 @@
 			crossFilter.picturePlacement = held.placement;
 			labels.show(id, held.labels);
 		}
+		narrowed.leftOut = leftOut;
 		arranged = openedAs(held.layout);
 		return [...missing, ...gone];
 	}
@@ -719,10 +723,10 @@
 				This browser keeps no storage for this site: the layout and views last until the tab closes.
 			</p>
 		{/if}
-		{#if narrowed.leftOut !== null}
+		{#if narrowed.leftOut.length > 0}
 			<p class="note problem" role="status">
-				<span>{narrowed.leftOut}</span>
-				<Button variant="ghost" size="xs" onclick={() => (narrowed.leftOut = null)}>Dismiss</Button>
+				<span>{leftOutWords(narrowed.leftOut)}</span>
+				<Button variant="ghost" size="xs" onclick={() => (narrowed.leftOut = [])}>Dismiss</Button>
 			</p>
 		{/if}
 		{#if graphExplorer.unnamed !== null}

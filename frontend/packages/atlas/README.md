@@ -77,7 +77,8 @@ colouring and what is hidden. Make one a map and keep it where it should outlive
 nothing but the bytes they read. A point's key is `keyOf(identity)`.
 
 `selectedIds` are places in the points held now, of points that are loaded and shown: a category hidden is not selected,
-and hiding one takes its points out of the selection, as a filter does those it leaves out. A large table is drawn from
+nor is what a filter leaves out, and both are selected again once shown: the state keeps what the gesture picked whole
+(`gestureRowids()`). A large table is drawn from
 a sample whose places are given to other points as the view moves, so keep, send or compare a selection by
 `selectedIdentities()` or `selectedRowids()`.
 
