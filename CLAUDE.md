@@ -839,7 +839,12 @@ Two language-pure planes, as in Sjöbod; never blur them.
     `#lib/browser-check.ts` by `vite.config.ts`, loaded by `app.html` after the appearance boot script) stops the
     document's loading where relative colour syntax or `navigator.gpu` is missing, and the `init` hook
     (`src/hooks.client.ts`) waits up to `ADAPTER_WAIT_MS` for the GPU adapter, through the probe every canvas reads, and
-    shows the page when none comes; an answer later than that starts the app, and each canvas refuses plainly. The
+    shows the page when none comes; an answer later than that starts the app, and each canvas refuses plainly. A file of the app's own
+    that does not come is asked for again (`#lib/again.ts`: after 0.5, 1.5 and 3.5 s, or until SvelteKit says another
+    release is served), every `import()` through Vite's preload helper (`importsAgain`, `vite.config.ts`) and what the document
+    names by `/browser-check.js` (`#lib/load-watch.ts`); past that the page of `app.html`, SvelteKit's error page or the panel
+    says so and offers Try again, and nothing loads the document again by itself but SvelteKit's own navigation to a page
+    of a newer release. The
     browser suite runs the app in Chromium with its software adapter (`chromium`, `webgpu`), and the page in Chromium
     without an adapter (`no-webgpu`) and in Firefox (`firefox`), `e2e/unsupported.spec.ts`.
   - `frontend/packages/*`: the app's libraries, `@workbench/*`: `config`, `explorer-api`, `labeling`, and seven for any app, over Lance or not, which name no service and nothing of the app (`frontend/.oxlintrc.json` holds it): `arrow` (the page's store of Arrow answers, the one decoder, and the chunk reader), `gpu` (the WebGPU core and what several canvases share), `keys` (the keys a page is worked by, as tables), `atlas` (the map, its state one a map, `AtlasState`), `graph` (the graph and the reader's steps on it, its state one a graph, `GraphState`) and `image` (a picture or a film's frames with labels over it, those of one picture an `ImageLabels`; what draws and changes a shape is `@workbench/image/edit`, its parts put together for an app in `EditableImage`, which the rest imports nothing of, so an app that only shows builds none of it) and `timeline` (a recording's or a video's time line: the strip with its waveform, spectrogram and rows, the transport, and `Playback`, one media element's state and how its playhead moves; put together for an app in `Timeline`; what draws and changes a mark is `@workbench/timeline/edit`, and a film decoded frame by frame, its picture on `@workbench/image`, `@workbench/timeline/film`, neither of which the rest imports; tracks, saving and undo are the canvas's own); each canvas's README is its contract.

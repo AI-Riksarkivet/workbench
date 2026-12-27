@@ -123,6 +123,33 @@ function browserCheck(): Plugin {
 	};
 }
 
+/**
+ * Every `import()` of the built app asks for its files again when they do not come (`src/lib/again.ts`). Vite calls one
+ * helper for each, SvelteKit's for a page's code included, and offers no way to ask again: its `vite:preloadError` only
+ * tells of a failure. So the helper it exports is wrapped, and a Vite whose helper reads otherwise fails the build here.
+ */
+function importsAgain(): Plugin {
+	const again = fileURLToPath(new URL('./src/lib/again.ts', import.meta.url));
+	const exported = 'export const __vitePreload =';
+	return {
+		name: 'imports-again',
+		apply: 'build',
+		transform: {
+			filter: { id: /^\0vite\/preload-helper\.js$/ },
+			handler(code) {
+				if (!code.includes(exported)) this.error('Vite’s preload helper is not exported as it was');
+				return {
+					code:
+						`import { again } from ${JSON.stringify(again)};\n` +
+						`${code.replace(exported, 'const once =')};\n` +
+						`${exported} (...asked) => again(() => once(...asked));`,
+					map: null,
+				};
+			},
+		},
+	};
+}
+
 // Every `/api/*` call is same-origin. The dev server forwards them to the Gateway at
 // `WORKBENCH_EDGE_URL`, the same routes a deployed app takes: the local stack's `edge.ts` serves them.
 // (The Playwright suite runs the built app behind `edge.ts` with its mocks instead.)
@@ -137,6 +164,7 @@ export default defineConfig({
 		// admits it with no hash), with the options the root layout starts the store with.
 		uiKit(APPEARANCE),
 		browserCheck(),
+		importsAgain(),
 		tailwindcss(),
 		sveltekit({
 			preprocess: vitePreprocess(),

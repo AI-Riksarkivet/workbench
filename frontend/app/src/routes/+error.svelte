@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { refreshAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { AppError } from '#lib/shell/index.ts';
@@ -22,4 +23,5 @@
 	{heading}
 	message={page.error?.message}
 	home={resolve('/datasets')}
+	retry={page.error?.unloaded ? refreshAll : undefined}
 />

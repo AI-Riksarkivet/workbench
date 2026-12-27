@@ -1,4 +1,6 @@
-import type { ClientInit } from '@sveltejs/kit/hooks';
+import type { ClientInit, HandleClientError } from '@sveltejs/kit/hooks';
+import { updated } from '$app/state';
+import { askReleased, NotLoaded } from '#lib/again.ts';
 import {
 	ADAPTER_WAIT_MS,
 	answerWithin,
@@ -29,6 +31,7 @@ import { storeReadings } from '#lib/store-readings.ts';
  * production build leaves the branch and the module it imports out.
  */
 export const init: ClientInit = async () => {
+	askReleased(updated.check);
 	if (import.meta.env.DEV || import.meta.env.MODE === 'e2e') {
 		const { programs, shaderFiles } = await import('#lib/programs.ts');
 		(await import('@workbench/gpu/test-hooks')).installTestHooks(programs, shaderFiles);
@@ -47,4 +50,18 @@ export const init: ClientInit = async () => {
 	}
 	showUnsupported(reason);
 	await new Promise<never>(() => {});
+};
+
+/** A page whose own files did not come is said to be that, with a way to try again (`+error.svelte`); any other error is
+ *  SvelteKit's to word. */
+export const handleError: HandleClientError = ({ kind, error }) => {
+	if (kind !== 'unknown') return;
+	// The browser's own console names the file already.
+	if (error instanceof NotLoaded)
+		return {
+			title: 'This page could not be loaded',
+			message: 'Some of its files did not arrive. The network may have been away for a moment.',
+			unloaded: true,
+		};
+	console.error(error);
 };

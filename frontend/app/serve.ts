@@ -4,7 +4,9 @@
  *
  *  - `build/` is served as files; any other path answers `index.html`, which routes in the browser —
  *    except `/api/*`, which answers 404: the Gateway routes those to their services, so one reaching
- *    this server names a route nothing serves, and a 200 of HTML would hide it.
+ *    this server names a route nothing serves, and a 200 of HTML would hide it. So does a file of the
+ *    build that is not here, as one of an earlier release a tab still asks for, kept by no cache: while
+ *    a release is rolled out the next pod may have it.
  *  - `/config.json` is the file at `$WORKBENCH_APP_CONFIG_FILE` (the release mounts it from its values), so
  *    the image carries no environment.
  *  - The content security policy is the one SvelteKit wrote into `index.html` at build (with the hash
@@ -103,6 +105,12 @@ Bun.serve({
 					},
 				});
 			}
+		}
+		if (pathname.startsWith('/_app/')) {
+			return new Response('no such file in this release', {
+				status: 404,
+				headers: { ...SECURITY_HEADERS, 'cache-control': 'no-store' },
+			});
 		}
 		return page(index, 'text/html; charset=utf-8', 'no-cache');
 	},

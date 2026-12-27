@@ -36,7 +36,8 @@ The example is a page that draws labels and one that only shows them, both stati
 
 ## What it needs
 
-- Svelte 5, Vite 8 (its shaders are found by `import.meta.glob`, its two workers by `new URL`) and Tailwind 4.
+- Svelte 5, Vite 8 (its shaders are found by `import.meta.glob`, its two workers are built into its own code by
+  `?worker&inline`, so a content security policy needs `worker-src blob:`) and Tailwind 4.
 - `@ui-kit/core`, the design system its buttons, chips and colours are, with the peers that asks for: `bits-ui` and
   `@internationalized/date`. No registry has it: it is read from its own public repository on GitHub, pinned to one commit.
   Copy its line from the `dependencies` of `frontend/app/package.json` (`github:<owner>/ui#<commit>`), so that yours is the

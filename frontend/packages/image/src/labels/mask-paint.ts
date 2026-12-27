@@ -1,3 +1,5 @@
+// Built into this code rather than a file of its own, which could fail to come when the first one is needed.
+import PaintWorker from './mask-paint.worker.ts?worker&inline';
 import { decodeCounts, paintMask } from './mask-rle.ts';
 
 /** One mask of a rectangle: where it lies in it, the size it states, the scale it is drawn at, and its run lengths
@@ -53,7 +55,7 @@ export interface PaintAnswer {
 }
 
 /**
- * Paints masks off the thread that draws: a module worker (`mask-paint.worker.ts`) takes a batch's run lengths and
+ * Paints masks off the thread that draws: a worker (`mask-paint.worker.ts`) takes a batch's run lengths and
  * hands back the texels of each of its rectangles, moved rather than copied. One mask of 8192 × 8192 pixels is 145 to
  * 185 ms of decoding (bun, measured 2026-12-10), past a frame's budget (`docs/design/renderer.md` §6.2) many times
  * over. Jobs are answered in the order sent.
@@ -97,9 +99,7 @@ export class MaskPainter {
 
 	#started(): Worker {
 		if (this.#worker !== null) return this.#worker;
-		const worker = new Worker(new URL('./mask-paint.worker.ts', import.meta.url), {
-			type: 'module',
-		});
+		const worker = new PaintWorker();
 		worker.onmessage = ({ data }: MessageEvent<PaintAnswer>) => {
 			const waiting = this.#waiting.get(data.id);
 			this.#waiting.delete(data.id);

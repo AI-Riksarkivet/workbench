@@ -9,7 +9,7 @@
  * Two callers: the classic script `/browser-check.js` (`browser-check.ts`, built by `vite.config.ts`), which `app.html`
  * runs in <head> before the app's stylesheets and modules, and the app's `init` hook (`hooks.client.ts`), which runs
  * before the first component renders. So a browser that cannot run the app never sees a half-drawn shell. This module
- * imports nothing, so the classic script is this file and a few lines.
+ * imports nothing of the app, so the classic script stays small.
  */
 
 /** What is supported, in the words the page uses. */

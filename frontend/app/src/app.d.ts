@@ -7,6 +7,8 @@ declare global {
 			/** The error page's heading and `<title>`, when the code that refused names what was refused;
 			 *  absent, the page words the status. */
 			title?: string;
+			/** The page's own files did not come (`hooks.client.ts`): the error page offers to ask for them again. */
+			unloaded?: boolean;
 		}
 	}
 }

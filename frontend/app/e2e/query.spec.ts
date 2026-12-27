@@ -300,28 +300,30 @@ test('what was run is listed after a reload with how it ended, and is run again 
 	await expect(none).toBeVisible();
 });
 
-test('an editor whose file is gone from the server, as after a release, says so and offers to load the page again; the query it opened on runs all the same', async ({
+test('an editor whose file does not come says so and offers to try again; the query it opened on runs all the same', async ({
 	page,
 	context,
 	consoleGuard,
 }) => {
-	consoleGuard.allowRefusal(404, /\/_app\/immutable\//, 'the editor’s file, gone with its release');
+	consoleGuard.allowRefusal(404, /\/_app\/immutable\//, 'the editor’s file, failed by this test');
 	await signIn(context, person('Ada'));
 	await page.goto(`${REELS}?panel=results`);
 	await expect(shown(page, 'Results')).toBeVisible();
-	let released = true;
+	let lost = true;
 	await page.route('**/_app/immutable/**', (route) =>
-		released ? route.fulfill({ status: 404, body: '' }) : route.continue(),
+		lost ? route.fulfill({ status: 404, body: '' }) : route.continue(),
 	);
 
 	await rail(page).getByRole('link', { name: 'Query', exact: true }).click();
-	await expect(panel(page).getByRole('alert')).toContainText('The editor could not be loaded');
+	await expect(panel(page).getByRole('alert')).toContainText('The editor could not be loaded.', {
+		timeout: 20_000,
+	});
 	await expect(panel(page)).toContainText('FROM chunks');
 	await button(page, 'Run').click();
 	await expect(answer(page).getByRole('row')).toHaveCount(4);
 
-	released = false;
-	await button(page, 'Reload the page').click();
+	lost = false;
+	await button(page, 'Try again').click();
 	await expect(editor(page)).toHaveText(/^SELECT doc_id/);
 	await expect(panel(page).getByRole('alert')).toHaveCount(0);
 });

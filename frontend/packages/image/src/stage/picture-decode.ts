@@ -1,3 +1,6 @@
+// Built into this code rather than a file of its own, which could fail to come when the first one is needed.
+import DecodeWorker from './picture-decode.worker.ts?worker&inline';
+
 /** A picture's bytes and how to decode them, sent to be decoded. */
 export interface PictureJob {
 	bytes: Blob;
@@ -23,7 +26,7 @@ interface Queued {
 }
 
 /**
- * Decodes a still's bytes off the thread that draws: a module worker (`picture-decode.worker.ts`) runs
+ * Decodes a still's bytes off the thread that draws: a worker (`picture-decode.worker.ts`) runs
  * `createImageBitmap` on them, at the size asked for, and hands the bitmap back, moved rather than copied. On the main
  * thread a decode that also resizes held it for the whole decode (measured 2026-12-10 on the GB10, headless Chromium 159:
  * 4003 ms for a 20000 × 14000 PNG drawn at 16384 × 11468).
@@ -77,9 +80,7 @@ export class PictureDecoder {
 
 	private started(): Worker {
 		if (this.worker !== null) return this.worker;
-		const worker = new Worker(new URL('./picture-decode.worker.ts', import.meta.url), {
-			type: 'module',
-		});
+		const worker = new DecodeWorker();
 		worker.onmessage = ({ data }: MessageEvent<PictureAnswer>) => {
 			const running = this.running;
 			if (running === null || running.id !== data.id) {

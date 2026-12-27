@@ -10,19 +10,34 @@
 		heading = 'Something went wrong',
 		message = 'Something went wrong.',
 		home = '/',
+		retry,
 	}: {
 		status?: number;
 		/** The page's one h1, in words: what happened, not its code. */
 		heading?: string;
 		message?: string;
 		home?: string;
+		/** Loads the page again, where that may help: then the one thing offered. */
+		retry?: () => Promise<void>;
 	} = $props();
+
+	let trying = $state(false);
+	async function tryAgain(load: () => Promise<void>): Promise<void> {
+		trying = true;
+		await load().finally(() => (trying = false));
+	}
 </script>
 
 <GatePage {heading}>
 	<p class="text-muted-foreground text-sm break-words">{message}</p>
-	<div class="flex items-center gap-4">
-		<Button variant="secondary" href={home}>Back to the datasets</Button>
-		<span class="text-muted-foreground font-mono text-xs">HTTP {status}</span>
-	</div>
+	{#if retry}
+		<Button variant="secondary" disabled={trying} onclick={() => tryAgain(retry)}>
+			{trying ? 'Trying again…' : 'Try again'}
+		</Button>
+	{:else}
+		<div class="flex items-center gap-4">
+			<Button variant="secondary" href={home}>Back to the datasets</Button>
+			<span class="text-muted-foreground font-mono text-xs">HTTP {status}</span>
+		</div>
+	{/if}
 </GatePage>
