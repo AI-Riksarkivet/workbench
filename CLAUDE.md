@@ -364,7 +364,7 @@ Assign yourself the row you take (`gh issue edit <n> --add-assignee @me`).
   before asking: what the code, a measurement or the docs can answer is decided, with the evidence reported.
 - **Stopping rules.** When a step needs no owner input, keep going; put status in the same message as the next action.
   Stop and ask only when you cannot continue without the owner, or before anything destructive or outward-facing.
-- **The workbench is desktop only** (owner): no phone or tablet layout is designed, built, tested or shown in a picture,
+- **The workbench is a web app for computer screens** (owner): no phone or tablet layout is designed, built, tested or shown in a picture,
   whatever a skill says of mobile first. A panel still fits any width the dock gives it.
 - **The repository is org-neutral.** No file names the organisation or the institution it was made at, nor links to
   them, in its contents or its path: `scripts/forbidden_names.py` (run by `make lint`, so `make check`, by `dagger call

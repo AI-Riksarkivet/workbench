@@ -40,7 +40,7 @@ and works is the design system's to say.
 | `/ship` asks three personas for a go or no-go | The two reviewers, the gates and the live read-back are that decision; undoing a release is a further commit, deployed the same way |
 | Chrome DevTools MCP | `playwright-cli`, and Playwright for what stays as a test |
 | A test pyramid, 80% unit tests | Integration tests through real collaborators (`CLAUDE.md` § Engineering principles, `testing-python`) |
-| A layout tried on a phone or from 320 px up | Desktop only: tried at 1440 px and wider, and a panel at any width the dock gives it |
+| A layout tried on a phone or from 320 px up | A web app for computer screens: tried at 1440 px and wider, and a panel at any width the dock gives it |
 | `npm` and `npx` in every example | `bun` and `bunx`, `uv run` for Python, and `make` targets for what has one |
 | Settings in `.env` files | Settings by the chart, every credential a mounted file |
 | Feature flags, staged rollouts, a deprecation period | None before production: change the thing and move every consumer in the same commit |
