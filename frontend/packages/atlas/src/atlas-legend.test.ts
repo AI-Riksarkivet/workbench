@@ -8,25 +8,30 @@ describe('which group takes which colour', () => {
 		const ranks = new Ranks();
 		const points = {};
 
-		const first = ranks.read(points, 'topic', [1, 1, 1, 0, 0, 2, -1], isNone, { settled: true });
+		const first = ranks.read(points, 'topic', [1, 1, 1, 0, 0, 2, -1], isNone, { settled: true })!;
 		expect([...first]).toEqual([
 			[1, 0],
 			[0, 1],
 			[2, 2],
 		]);
-		const later = ranks.read(points, 'topic', [2, 2, 2, 2, 3, 1], isNone, { settled: true });
+		const later = ranks.read(points, 'topic', [2, 2, 2, 2, 3, 1], isNone, { settled: true })!;
 		expect([...later]).toEqual([...first, [3, 3]]);
 	});
 
-	it('is told anew while points are arriving, and for other points', () => {
+	it('is not told while the points to tell it by are arriving, and told anew for other points', () => {
 		const ranks = new Ranks();
 		const points = {};
 
-		ranks.read(points, 'topic', [0, 0, 1], isNone, { settled: false });
-		expect([...ranks.read(points, 'topic', [0, 1, 1], isNone, { settled: true }).keys()]).toEqual([
-			1, 0,
-		]);
-		expect([...ranks.read({}, 'topic', [0, 0, 1], isNone, { settled: true }).keys()]).toEqual([
+		expect(ranks.read(points, 'topic', [0, 0, 1], isNone, { settled: false })).toBeNull();
+		const told = ranks.read(points, 'topic', [0, 1, 1], isNone, { settled: true })!;
+		expect([...told.keys()]).toEqual([1, 0]);
+		// One met while more are on their way is appended there and then, and stays where it was put.
+		const met = ranks.read(points, 'topic', [0, 1, 1, 3], isNone, { settled: false });
+		expect(met).toEqual(new Map([...told, [3, 2]]));
+		expect(ranks.read(points, 'topic', [2, 2, 2, 3], isNone, { settled: true })).toEqual(
+			new Map([...met!, [2, 3]]),
+		);
+		expect([...ranks.read({}, 'topic', [0, 0, 1], isNone, { settled: true })!.keys()]).toEqual([
 			0, 1,
 		]);
 	});
@@ -34,7 +39,7 @@ describe('which group takes which colour', () => {
 	it('weighs a sample’s points by the rows each stands for', () => {
 		const stands = Float32Array.from([10, 1, 1, 1, 0]);
 
-		const told = new Ranks().read({}, 'topic', [0, 1, 1, 1, 2], isNone, { stands, settled: true });
+		const told = new Ranks().read({}, 'topic', [0, 1, 1, 1, 2], isNone, { stands, settled: true })!;
 
 		expect([...told.keys()]).toEqual([0, 1]);
 	});

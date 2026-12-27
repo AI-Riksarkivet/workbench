@@ -25,7 +25,7 @@ describe('what the camera opens on', () => {
 	it('is the box of all but the strays, a lone one or a few in one place, where they make the map much wider', () => {
 		const { box, outside } = opened([...cloud, [60, 0], [0, -70], ...disc(12, 40, 40, 0.1)]);
 
-		expect(outside).toBe(14);
+		expect(outside).toHaveLength(14);
 
 		for (const side of [box.maxX, box.maxY, -box.minX, -box.minY]) {
 			expect(side).toBeGreaterThan(4.8);
@@ -51,11 +51,11 @@ describe('what the camera opens on', () => {
 			disc(150, 30 * Math.cos(k), 30 * Math.sin(k), 0.5),
 		).flat();
 		const small = opened([...disc(8500, 0, 0, 2), ...groups]);
-		expect(small.outside).toBeLessThanOrEqual(200);
+		expect(small.outside.length).toBeLessThanOrEqual(200);
 		expect(small.box.maxX - small.box.minX).toBeGreaterThan(55);
 
 		const halo = opened([...disc(9200, 0, 0, 0.5), ...disc(800, 0, 0, 60)]);
-		expect([halo.box, halo.outside]).toEqual([halo.whole, 0]);
+		expect([halo.box, halo.outside.length]).toEqual([halo.whole, 0]);
 	});
 
 	it('judges by the points that have arrived alone', () => {

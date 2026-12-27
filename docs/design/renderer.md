@@ -700,7 +700,10 @@ from the level the reader colours by on. Coloured by a grouping that is no topic
 written on the map is what the legend lists; a cluster whose points agree on a topic is called by it with its number beside
 it, since the topic itself is other points. The seven largest have the checked
 hues and the rest the hues that follow them (`hueRgb`), by size alone, so a topic has one colour on every map of the
-dataset; the names say which is which. Grey is for the points of no topic, a value that is empty,
+dataset; the names say which is which. The sizes are told from every point (a sampled map's sample; all the view asks for,
+where the reader came closer before the rest had come), so until those are in the points stand grey and the legend holds its
+rows' places: a colour once shown is kept, and a group met later takes the next (`Ranks`, `atlas-legend.ts`). The manifest
+names no sizes, since it is answered from what the table records of itself and reads no row. Grey is for the points of no topic, a value that is empty,
 and they stand back until a search, a selection or a list of neighbours is lit: then what is lit stands in front whatever its
 group, as large and as solid as so few points are drawn (`litLook`, up to 5 CSS px), and only the rest stands back. A space with no topics is named by its clusters, each by its number,
 smaller and in the muted colour, or by the channel the reader colours by. A name stands at the middle of where most of its
@@ -716,7 +719,7 @@ and hide them.
 **What it opens on.** A projection leaves a few points far from every other, and a camera that shows them all shows the rest
 as a blot. The camera opens on, and a fit goes back to, the box of all but the strays (`atlas-opening.ts`): of 400 points or
 more, the largest crowds as many as it takes to leave out at most a fiftieth of the points in all, and only where that rest
-makes the map a third wider or higher; two groups far apart are two crowds. The footer's note says how many it opened without. While points arrive the box is that of the manifest, or of what has arrived, and is eased to the better
+makes the map a third wider or higher; two groups far apart are two crowds. The footer's note says how many lie outside what the camera then shows, which is more than the box. While points arrive the box is that of the manifest, or of what has arrived, and is eased to the better
 one once, never after the reader has moved. Every point is still reached by zooming out.
 
 **Its gestures.** A drag moves the map and with Shift held draws a lasso; Lasso in the toolbar has the two the other way.

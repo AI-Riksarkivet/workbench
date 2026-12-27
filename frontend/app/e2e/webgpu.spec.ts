@@ -1482,7 +1482,7 @@ test('a map whose description says its topics opens on all but its strays, named
 		tools(page, 'Atlas').getByRole('combobox', { name: 'Colour by Subject' }),
 	).toBeVisible();
 
-	// It says which points it opened without.
+	// It says which points it opened without: the two strays, and not the one that is in view beside the topics.
 	await footer(page, 'Atlas').getByRole('button', { name: 'Note' }).focus();
 	await expect(
 		page.getByText(
@@ -1519,8 +1519,16 @@ test('a map whose description says its topics opens on all but its strays, named
 
 	// Its row in the legend goes there as well; the points about nothing said lie nowhere to go to, and are selected still.
 	const legend = page.getByRole('region', { name: 'Legend' });
-	await legend.getByRole('button', { name: /^Go to Shipping, / }).click();
+	const shipping = legend.getByRole('button', { name: /^Go to Shipping, / });
+	await shipping.click();
 	await expect.poll(names).toEqual(['Anchors', 'Ropes', 'Sails']);
+
+	// Gone to again, it is said again: a reader is told of what is put into the page, not of what stands there.
+	const said = page.getByRole('status').getByText('Showing Shipping');
+	const first = await said.elementHandle();
+	await shipping.click();
+	await expect.poll(() => first!.evaluate((node) => node.isConnected)).toBe(false);
+	await expect(said).toBeAttached();
 	await expect(legend.getByRole('button', { name: /^Go to / })).toHaveCount(2);
 
 	// A colour each, however many topics there are, and grey for the points of none alone.
@@ -1583,19 +1591,39 @@ test('what is selected stands in front whatever its group, Escape clears it, and
 	await expect(page.getByTestId('atlas-name')).toHaveText(RYE);
 });
 
-test('a reader who moves the map while its points arrive is left there by the fit they settle', async ({
+test('while its points arrive slowly no group is shown in a colour it does not keep, and a reader who moves the map is left there by the fit they settle', async ({
 	page,
 	context,
 }) => {
 	await topical(page, context);
+	// Every colour the legend's rows are ever drawn in.
+	await page.addInitScript(() => {
+		const seen: Record<string, string[]> = {};
+		Object.assign(window, { __swatches: seen });
+		new MutationObserver(() => {
+			for (const row of document.querySelectorAll('[data-map] li')) {
+				const name = row.querySelector('.truncate')?.textContent ?? '';
+				const colour = row.querySelector('span')!.style.background;
+				if (!seen[name]?.includes(colour)) (seen[name] ??= []).push(colour);
+			}
+		}).observe(document, { subtree: true, childList: true, attributes: true });
+	});
 	const chunk = /\/api\/viewer\/api\/atlas\/points\/[0-9a-f]{32}\?/;
-	let release = () => {};
+	// The first chunk alone holds more of Shipping than of Farming; the rest, held back, turn that round.
+	let [most, release] = [() => {}, () => {}];
+	const first = new Promise<void>((done) => (most = done));
 	const held = new Promise<void>((done) => (release = done));
 	await page.route(chunk, async (route) => {
-		if (new URL(route.request().url()).searchParams.get('start') === '704') await held;
+		const start = new URL(route.request().url()).searchParams.get('start');
+		if (start !== '0') await (start === '704' ? held : first);
 		await route.continue().catch(() => {});
 	});
 	await page.goto('/datasets/lake~acme%24letters?max=atlas');
+	await expect(shown(page, 'Atlas')).toContainText('16 of 720 points');
+	const legend = page.getByRole('region', { name: 'Legend' });
+	await expect(legend).toContainText('Subject');
+	expect(await legend.getByRole('listitem').count()).toBe(0);
+	most();
 	await expect(shown(page, 'Atlas')).toContainText('704 of 720 points');
 	await atlasAtRest(page);
 	const box = (await page.getByTestId('atlas-canvas').boundingBox())!;
@@ -1611,6 +1639,12 @@ test('a reader who moves the map while its points arrive is left there by the fi
 	await expect(shown(page, 'Atlas')).toHaveText('720 points');
 	await atlasAtRest(page);
 	expect((await atlasStats(page))!.camera).toEqual(moved);
+	await expect(legend.getByRole('listitem')).toHaveCount(3);
+	const swatches = await page.evaluate(
+		() => (window as unknown as { __swatches: Record<string, string[]> }).__swatches,
+	);
+	expect(Object.keys(swatches).toSorted()).toEqual(['Farming', 'No topic', 'Shipping']);
+	for (const colours of Object.values(swatches)) expect(colours).toHaveLength(1);
 	// Its own Fit goes to what the points settled: all but the strays.
 	await page.getByRole('button', { name: 'Fit to view' }).click();
 	await expect
@@ -3073,7 +3107,10 @@ test('the send dialog proposes N items by the strategy, the person unticks one, 
 	await expect(dialog.getByTestId('send-done')).toContainText('Sent 19 items');
 });
 
-test('a popped-out atlas opens its Help and More in its own window', async ({ page, context }) => {
+test('a popped-out atlas opens its Help and More in its own window, and Escape there clears its selection whatever is open in the page', async ({
+	page,
+	context,
+}) => {
 	await signIn(context, person('Ada'));
 	await page.goto('/datasets/lake~acme%24letters?panel=atlas');
 	await expect(shown(page, 'Atlas')).toHaveText('60 points');
@@ -3085,4 +3122,22 @@ test('a popped-out atlas opens its Help and More in its own window', async ({ pa
 	await window.getByRole('button', { name: 'Help' }).click();
 	await expect(window.getByRole('dialog', { name: 'How to use the map' })).toBeVisible();
 	await expect(page.getByRole('dialog', { name: 'How to use the map' })).toHaveCount(0);
+	await window.keyboard.press('Escape');
+	await expect(window.getByRole('dialog', { name: 'How to use the map' })).toHaveCount(0);
+	await window.keyboard.press('Escape');
+	await expect(window.getByRole('dialog')).toHaveCount(0);
+
+	await page.bringToFront();
+	await page.keyboard.press('?');
+	await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible();
+	await window.bringToFront();
+	await window.setViewportSize({ width: 1200, height: 800 });
+	const legend = window.getByRole('region', { name: 'Legend' });
+	await legend
+		.getByRole('button', { name: /^Select / })
+		.first()
+		.click();
+	await expect(shown(window, 'Atlas')).toContainText('selected');
+	await window.keyboard.press('Escape');
+	await expect(shown(window, 'Atlas')).toHaveText('60 points');
 });

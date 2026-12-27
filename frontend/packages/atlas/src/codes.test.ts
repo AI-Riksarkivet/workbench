@@ -22,6 +22,15 @@ test.each([
 			[-1, 1],
 		]),
 	);
+	// A place held for a point that has not been read counts for none.
+	const loaded = Uint8Array.from([1, 0, 1, 1, 0, 0]);
+	expect(tally(codes, null, loaded)).toEqual(
+		new Map([
+			[0, 1],
+			[far, 2],
+		]),
+	);
+	expect(tally(codes, new Set([0, 1]), loaded)).toEqual(new Map([[far, 1]]));
 	expect([...paint(codes, (code) => code + 1)]).toEqual([far + 1, 0, 1, far + 1, 1, far + 1]);
 	expect(tallyPairs(codes, [1, 1, 0, 1, 0, 0], 2)).toEqual(
 		new Map([

@@ -1329,9 +1329,11 @@ const TOPICAL_POINTS: Point[] = Array.from({ length: 720 }, (_, i) => {
 		i < 2
 			? [i === 0 ? 400 : -400, 300]
 			: about === null
-				? i === 719
-					? [-14.2 + Math.cos(23.99) * 0.753 + 0.1, Math.sin(23.99) * 0.753]
-					: [Math.cos(turn) * 3, Math.sin(turn) * 3]
+				? i === 9
+					? [0, 6]
+					: i === 719
+						? [-14.2 + Math.cos(23.99) * 0.753 + 0.1, Math.sin(23.99) * 0.753]
+						: [Math.cos(turn) * 3, Math.sin(turn) * 3]
 				: [
 						(about < 3 ? -12 : 12) + ((about % 3) - 1) * 2.2 + Math.cos(turn) * reach,
 						Math.sin(turn) * reach,

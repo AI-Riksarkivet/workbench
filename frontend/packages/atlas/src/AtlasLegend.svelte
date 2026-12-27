@@ -11,6 +11,7 @@
 	 */
 	import { Eye, EyeOff, SquareDashedMousePointer } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core';
+	import { Skeleton } from '@ui-kit/core/skeleton';
 	import { SearchInput } from '@ui-kit/core/search-input';
 	import { observeSize } from '@ui-kit/core/element-size';
 	import { ATLAS_PALETTE } from './atlas-colors.ts';
@@ -19,6 +20,7 @@
 	import type { ColorBy } from './atlas-state.svelte.ts';
 
 	let {
+		waiting,
 		legendMode,
 		clusterRows,
 		clusterNames,
@@ -37,6 +39,8 @@
 		onToggleHidden,
 		onShowAll,
 	}: {
+		/** The groups' colours are not told yet: the rows' places are held for them. */
+		waiting: boolean;
 		legendMode: ColorBy;
 		clusterRows: ClusterLegendRow[];
 		/** What each cluster is called (`atlas-names.ts`); its number where it is missing. */
@@ -61,6 +65,8 @@
 
 	/** The rows from which a legend is looked through by name. */
 	const FILTER_FROM = 13;
+	/** How many rows' places are held while the colours are not told. */
+	const WAITING_ROWS = 6;
 
 	interface Entry extends GroupName {
 		code: number;
@@ -130,10 +136,11 @@
 			});
 		return rows;
 	});
+	const heading = $derived(clusters ? 'Clusters' : categoryTitle);
 	const title = $derived.by((): string => {
-		if (clusters) return `Clusters · ${clusterStats.total.toLocaleString()}`;
+		if (clusters) return `${heading} · ${clusterStats.total.toLocaleString()}`;
 		const total = categoryTotal.toLocaleString();
-		return `${categoryTitle} · ${legendFiltered ? `${categoryRows.length} of ${total}` : total}`;
+		return `${heading} · ${legendFiltered ? `${categoryRows.length} of ${total}` : total}`;
 	});
 
 	/** What a row's tooltip says: its whole name, and where a press shows a hidden one again, that it does. */
@@ -205,7 +212,7 @@
 		class="over-canvas absolute top-1 right-1 flex max-h-[60%] w-60 max-w-[calc(100%-0.5rem)] flex-col text-xs"
 	>
 		<header class="flex h-8 shrink-0 items-center gap-2 px-2.5">
-			<span class="text-muted-foreground font-medium">{title}</span>
+			<span class="text-muted-foreground font-medium">{waiting ? heading : title}</span>
 			{#if hidden.size > 0}
 				<Button
 					variant="ghost"
@@ -216,68 +223,74 @@
 				>
 			{/if}
 		</header>
-		{#if entries.length >= FILTER_FROM}
-			<SearchInput
-				size="xs"
-				class="mx-2 mb-1.5 w-auto shrink-0"
-				label="Find in the legend"
-				placeholder="Find…"
-				bind:value={wanted}
-			/>
-		{/if}
-		<ul
-			bind:this={list}
-			{@attach observeSize(edges)}
-			onscroll={edges}
-			class={['legend min-h-0 overflow-y-auto px-1 pb-1', { above, below }]}
-		>
-			{#each filtered as e (e.code)}
-				{@const isHidden = hidden.has(e.code)}
-				<li class="group hover:bg-muted/60 relative flex items-center rounded-md">
-					{#if regions?.has(e.code)}
-						<button
-							type="button"
-							class="focus-visible:ring-ring/50 flex min-w-0 flex-1 items-center gap-2 rounded-sm px-1.5 py-0.5 text-left outline-none focus-visible:ring-2"
-							onclick={() => onGo(e.code)}
-							title={titleOf(e, true)}
-							aria-label={isHidden ? e.go.replace('Go to', 'Show and go to') : e.go}
-							>{@render row(e, isHidden)}</button
-						>
-					{:else}
-						<div class="flex min-w-0 flex-1 items-center gap-2 px-1.5 py-0.5" title={titleOf(e)}>
-							{@render row(e, isHidden)}
+		{#if waiting}
+			<div class="flex flex-col gap-2 overflow-hidden px-2.5 pb-2.5" aria-hidden="true">
+				{#each { length: WAITING_ROWS } as _, i (i)}<Skeleton class="h-4 shrink-0" />{/each}
+			</div>
+		{:else}
+			{#if entries.length >= FILTER_FROM}
+				<SearchInput
+					size="xs"
+					class="mx-2 mb-1.5 w-auto shrink-0"
+					label="Find in the legend"
+					placeholder="Find…"
+					bind:value={wanted}
+				/>
+			{/if}
+			<ul
+				bind:this={list}
+				{@attach observeSize(edges)}
+				onscroll={edges}
+				class={['legend min-h-0 overflow-y-auto px-1 pb-1', { above, below }]}
+			>
+				{#each filtered as e (e.code)}
+					{@const isHidden = hidden.has(e.code)}
+					<li class="group hover:bg-muted/60 relative flex items-center rounded-md">
+						{#if regions?.has(e.code)}
+							<button
+								type="button"
+								class="focus-visible:ring-ring/50 flex min-w-0 flex-1 items-center gap-2 rounded-sm px-1.5 py-0.5 text-left outline-none focus-visible:ring-2"
+								onclick={() => onGo(e.code)}
+								title={titleOf(e, true)}
+								aria-label={isHidden ? e.go.replace('Go to', 'Show and go to') : e.go}
+								>{@render row(e, isHidden)}</button
+							>
+						{:else}
+							<div class="flex min-w-0 flex-1 items-center gap-2 px-1.5 py-0.5" title={titleOf(e)}>
+								{@render row(e, isHidden)}
+							</div>
+						{/if}
+						<!-- In place of the count while the row is pointed at or worked by the keyboard, so a name keeps its room. -->
+						<div class="absolute right-0 flex items-center">
+							<button
+								type="button"
+								class={[ACT, 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100']}
+								onclick={e.pick}
+								title="Select its points"
+								aria-label={e.select}><SquareDashedMousePointer class="size-3.5" /></button
+							>
+							<button
+								type="button"
+								class={[
+									ACT,
+									{
+										'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100': !isHidden,
+									},
+								]}
+								onclick={() => onToggleHidden(e.code)}
+								title={isHidden ? 'Show on map' : 'Hide on map'}
+								aria-label={e.hide}
+								aria-pressed={isHidden}
+							>
+								{#if isHidden}<EyeOff class="size-3.5" />{:else}<Eye class="size-3.5" />{/if}
+							</button>
 						</div>
-					{/if}
-					<!-- In place of the count while the row is pointed at or worked by the keyboard, so a name keeps its room. -->
-					<div class="absolute right-0 flex items-center">
-						<button
-							type="button"
-							class={[ACT, 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100']}
-							onclick={e.pick}
-							title="Select its points"
-							aria-label={e.select}><SquareDashedMousePointer class="size-3.5" /></button
-						>
-						<button
-							type="button"
-							class={[
-								ACT,
-								{
-									'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100': !isHidden,
-								},
-							]}
-							onclick={() => onToggleHidden(e.code)}
-							title={isHidden ? 'Show on map' : 'Hide on map'}
-							aria-label={e.hide}
-							aria-pressed={isHidden}
-						>
-							{#if isHidden}<EyeOff class="size-3.5" />{:else}<Eye class="size-3.5" />{/if}
-						</button>
-					</div>
-				</li>
-			{:else}
-				<li class="text-muted-foreground px-1.5 py-1">None is called that.</li>
-			{/each}
-		</ul>
+					</li>
+				{:else}
+					<li class="text-muted-foreground px-1.5 py-1">None is called that.</li>
+				{/each}
+			</ul>
+		{/if}
 	</section>
 {/if}
 

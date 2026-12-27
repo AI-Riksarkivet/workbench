@@ -18,10 +18,10 @@ const LEFT_OUT = 1 / 50;
 /** How much wider or higher the strays must make the map for the camera to open without them. */
 const WIDER = 1.3;
 
-/** What a camera opens on: the box, and how many of the points lie outside it. */
+/** What a camera opens on: the box, and which of the points lie outside it. */
 export interface Opening {
 	box: Box;
-	outside: number;
+	outside: Uint32Array;
 }
 
 /** What to open on of points that lie in `whole`: all of it, or all but the strays, at most {@link LEFT_OUT} of the points.
@@ -33,7 +33,7 @@ export function openingOf(
 	drawn: Uint8Array | null = null,
 	count: number = xs.length,
 ): Opening {
-	const all = { box: whole, outside: 0 };
+	const all = { box: whole, outside: new Uint32Array(0) };
 	const step = Math.max(1, Math.floor(count / READ));
 	const counts = (i: number): boolean =>
 		(drawn === null || drawn[i] === 1) && Number.isFinite(xs[i]) && Number.isFinite(ys[i]);
@@ -95,9 +95,9 @@ export function openingOf(
 		!wider(whole.maxY - whole.minY, box.maxY - box.minY)
 	)
 		return all;
-	let outside = 0;
-	for (let i = 0; i < count; i++) if (counts(i) && !within(box, xs[i]!, ys[i]!)) outside += 1;
-	return { box, outside };
+	const outside: number[] = [];
+	for (let i = 0; i < count; i++) if (counts(i) && !within(box, xs[i]!, ys[i]!)) outside.push(i);
+	return { box, outside: Uint32Array.from(outside) };
 }
 
 const NOWHERE: Box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };

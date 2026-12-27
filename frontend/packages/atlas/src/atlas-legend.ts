@@ -26,34 +26,36 @@ export type CategoryChannel = { codes: ArrayLike<number>; labels: readonly strin
 export type Ranking = { slotOf: ReadonlyMap<number, number>; hues: number };
 
 /**
- * Which group takes which hue: the largest the first, told once from every point there is to tell from and kept, so no
- * group changes its colour as a sampled map reads more of what the reader looks at.
+ * Which group takes which hue: the largest the first, told once from the points there are to tell from and kept, so no
+ * group changes a colour that was seen; one met later comes after those told.
  */
 export class Ranks {
 	#of: object | null = null;
 	readonly #held = new Map<string, Map<number, number>>();
 
 	/** The order of the groups `codes` puts the points in, under `mode`, of the points held in `of`; a code `isNone` says
-	 *  names no group has no place. `stands` is how many rows each point stands for (one each where it is null), and
-	 *  `settled` whether these are all the points there will be to tell by. */
+	 *  names no group has no place; null until it is told. `stands` is how many rows each point stands for (one each where
+	 *  it is null), and `settled` whether these are all the points there will be to tell by. */
 	read(
 		of: object,
 		mode: string,
 		codes: ArrayLike<number>,
 		isNone: (code: number) => boolean,
 		{ stands = null, settled }: { stands?: Float32Array | null; settled: boolean },
-	): ReadonlyMap<number, number> {
+	): ReadonlyMap<number, number> | null {
 		if (this.#of !== of) {
 			this.#of = of;
 			this.#held.clear();
 		}
+		const told = this.#held.get(mode);
+		if (told === undefined && !settled) return null;
 		const counts = stands === null ? tally(codes) : weighed(codes, stands);
-		const held = new Map(this.#held.get(mode));
+		const held = new Map(told);
 		[...counts]
 			.filter(([code, n]) => n > 0 && !held.has(code) && !isNone(code))
 			.sort((a, b) => b[1] - a[1] || a[0] - b[0])
 			.forEach(([code]) => held.set(code, held.size));
-		if (settled) this.#held.set(mode, held);
+		this.#held.set(mode, held);
 		return held;
 	}
 }
@@ -96,8 +98,9 @@ export function buildClusterLegend(
 	{ slotOf, hues }: Ranking,
 	visible: Set<number> | null,
 	isDark: boolean,
+	loaded: Uint8Array | null = null,
 ): ClusterLegendRow[] {
-	const rows = [...tally(cluster, visible).entries()].filter(([id]) => id >= 0);
+	const rows = [...tally(cluster, visible, loaded).entries()].filter(([id]) => id >= 0);
 	const max = maxCount(rows.map(([, count]) => count));
 	return rows
 		.map(([id, count]) => {
@@ -114,11 +117,12 @@ export function buildClusterLegend(
 export function clusterStats(
 	cluster: ArrayLike<number> | undefined,
 	visible: Set<number> | null,
+	loaded: Uint8Array | null = null,
 ): { total: number; noise: number } {
 	if (!cluster) return { total: 0, noise: 0 };
 	let total = 0;
 	let noise = 0;
-	for (const [id, count] of tally(cluster, visible)) {
+	for (const [id, count] of tally(cluster, visible, loaded)) {
 		if (id < 0) noise += count;
 		else total++;
 	}
@@ -132,11 +136,12 @@ export function buildCategoryLegend(
 	{ slotOf, hues }: Ranking,
 	visible: Set<number> | null,
 	isDark: boolean,
+	loaded: Uint8Array | null = null,
 ): CategoryLegendRow[] {
 	if (!channel) return [];
 	const { codes, labels } = channel;
 	const { other: grey, noise: noiseCss } = isDark ? ATLAS_PALETTE.dark : ATLAS_PALETTE.light;
-	const counts = tally(codes, visible);
+	const counts = tally(codes, visible, loaded);
 	const max = maxCount([...counts].filter(([code]) => labels[code]).map(([, n]) => n));
 	return [...counts.entries()]
 		.map(([code, count]) => {

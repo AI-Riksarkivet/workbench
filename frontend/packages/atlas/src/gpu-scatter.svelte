@@ -170,6 +170,7 @@
 		thumbs = null,
 		thumbPlacement = 'grid',
 		onView,
+		onFit,
 		arrivals = null,
 		spans = null,
 	}: {
@@ -216,6 +217,8 @@
 		/** Told the box of data the canvas shows, each time the camera or the canvas changes: what its points' chunks
 		 *  are fetched for. */
 		onView?: (box: { minX: number; minY: number; maxX: number; maxY: number }) => void;
+		/** What the canvas shows at its fit, told as that changes: more than the box it is fitted to. */
+		onFit?: (box: Extent) => void;
 		/** The ranges of points whose positions alone changed since the last `x` (a chunk of them arriving into
 		 *  arrays of the same length), numbered so each is written once: only those are written to the GPU. */
 		arrivals?: { seq: number; ranges: readonly (readonly [number, number])[] } | null;
@@ -377,8 +380,17 @@
 	/** The camera that shows the map in the middle of what the overlays leave free. */
 	const fitCamera = (): Camera => camera.around(home.box, insets, { share: 0.92 });
 
+	function tellFit({ x, y, scale }: Camera): void {
+		const [w, h] = [width, height].map((size) => (size * camera.ratio) / scale / 2) as [
+			number,
+			number,
+		];
+		onFit?.({ minX: x - w, minY: y - h, maxX: x + w, maxY: y + h });
+	}
+
 	function fit(eased = false): void {
 		const to = fitCamera();
+		tellFit(to);
 		camera.fitScale = to.scale;
 		camera.moved = false;
 		centred = false;
@@ -389,13 +401,13 @@
 	/** How much of the view a region the reader goes to fills, and how much closer than the fit that may be. */
 	const REGION_SHARE = 0.5;
 	const REGION_CLOSEST = 12;
-	/** What the map was last taken to, said once to who does not see it move. */
-	let wentTo = $state('');
+	/** What the map was last taken to, said to who does not see it move, each time it is. */
+	let wentTo = $state.raw<{ name: string } | null>(null);
 	/** Go to the part of the map that `box` is, called `name`, never farther off than the whole of it. */
 	export function goTo(box: Extent, name: string): void {
 		// What comes to lie under a pointer that did not move is not what the reader points at.
 		pointer.leave();
-		wentTo = name;
+		wentTo = { name };
 		const whole = fitCamera();
 		const closest = (whole.scale / camera.ratio) * REGION_CLOSEST;
 		const to = camera.around(box, insets, { share: REGION_SHARE, closest });
@@ -1120,6 +1132,7 @@
 		seen = size;
 		if (!ready) return;
 		untrack(() => {
+			tellFit(fitCamera());
 			if (camera.moved && !centred) return camera.hold(was, marker);
 			const to = centred ? camera.heading : fitCamera();
 			if (!centred) camera.fitScale = to.scale;
@@ -1362,7 +1375,9 @@
 		style:height="{height}px"
 	></canvas>
 </div>
-<p class="sr-only" role="status">{wentTo === '' ? '' : `Showing ${wentTo}`}</p>
+<p class="sr-only" role="status">
+	{#key wentTo}{#if wentTo}<span>Showing {wentTo.name}</span>{/if}{/key}
+</p>
 {#if overName?.cut}
 	<PointerCard
 		x={overName.at.x}

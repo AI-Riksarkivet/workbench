@@ -50,18 +50,20 @@ export function keyBelongsElsewhere(target: FocusTarget | null, open: boolean): 
 const targetOf = (e: KeyboardEvent): (Element & FocusTarget) | null =>
 	e.target instanceof Element ? (e.target as Element & FocusTarget) : null;
 
-const someOpen = (): boolean => document.querySelector(OPEN_OWNERS) !== null;
+/** Whether one is open in the document the key was pressed in: a popped-out panel's window has its own. */
+const someOpen = (e: KeyboardEvent): boolean =>
+	(e.view ?? window).document.querySelector(OPEN_OWNERS) !== null;
 
 /** The same question for a key event in the page. */
 export function keyIsTaken(e: KeyboardEvent): boolean {
-	return keyBelongsElsewhere(targetOf(e), someOpen());
+	return keyBelongsElsewhere(targetOf(e), someOpen(e));
 }
 
 /** The same question for a key the canvas acts on from anywhere on its page. A closed select, a few choices and a slider
  *  take only the keys that move them, so a tool's letter works right after one of them was used. ``picking``: the canvas's
  *  own class picker is open, whose keys the canvas hands it. */
 export function controlTakes(e: KeyboardEvent, picking = false): boolean {
-	if (!picking && someOpen()) return true;
+	if (!picking && someOpen(e)) return true;
 	const target = targetOf(e);
 	return (
 		target !== null &&

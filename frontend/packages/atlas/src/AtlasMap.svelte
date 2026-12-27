@@ -301,6 +301,19 @@
 		return merged;
 	}
 
+	const NONE = new Uint32Array(0);
+	/** How many points the camera opened without: those outside the box it opened on that its view does not reach either. */
+	let fitted = $state.raw<Box | null>(null);
+	const outside = $derived.by((): number => {
+		const [xs, ys, view] = [x, y, fitted];
+		if (!xs || !ys || !view || !home) return 0;
+		return home.outside.reduce(
+			(n, i) =>
+				n + Number(!overlaps({ minX: xs[i]!, maxX: xs[i]!, minY: ys[i]!, maxY: ys[i]! }, view)),
+			0,
+		);
+	});
+
 	/** Have the camera open on `opening`, of the source `of`; the same box again changes nothing. */
 	function openOn(of: string, opening: Opening): void {
 		if (home?.of !== of || !sameBox(home.box, opening.box)) home = { of, ...opening };
@@ -315,7 +328,7 @@
 		} else if (arrived >= (p.total ?? p.count))
 			openOn(universe, openingOf(p.x, p.y, assembly.box, p.loaded));
 		else if (home?.of !== universe || assembly.manifest.box === null)
-			openOn(universe, { box: assembly.box, outside: 0 });
+			openOn(universe, { box: assembly.box, outside: NONE });
 	}
 
 	/** The points shown, here and to whoever holds the map's state. */
@@ -525,7 +538,10 @@
 					if (reader !== next) return;
 					// The table changed since its manifest was read: find its chunks again, once.
 					if (isGone(e) && !refound) void load(from, true, true);
-					else error = e;
+					else {
+						error = e;
+						viewFilled = arrived > 0 && !next.outstanding;
+					}
 				},
 				{ has: (id) => assembly.has(id) },
 			);
@@ -643,11 +659,13 @@
 		return { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255) };
 	});
 	const ranks = new Ranks();
-	/** Which hue each group of the colour mode shown takes: a cluster by its id, a channel's value by its code. */
-	const ranking = $derived.by((): Ranking => {
+	const UNRANKED: Ranking = { slotOf: new Map(), hues: 0 };
+	/** Which hue each group of the colour mode shown takes: a cluster by its id, a channel's value by its code. Null until it
+	 *  is told, by when the points stand grey and the legend waits: what was seen in a colour never takes another. */
+	const told = $derived.by((): Ranking | null => {
 		const p = pts;
 		const groups = groupsOf(p, colouredBy);
-		if (!p || !groups) return { slotOf: new Map(), hues: 0 };
+		if (!p || !groups) return UNRANKED;
 		const { codes, labels } = groups;
 		const slotOf = ranks.read(
 			p.x.buffer,
@@ -656,8 +674,9 @@
 			(code) => code < 0 || (labels !== null && !labels[code]),
 			{ stands: p.sample ? standsOf(p) : null, settled },
 		);
-		return { slotOf, hues: MAX_DISTINCT };
+		return slotOf && { slotOf, hues: MAX_DISTINCT };
 	});
+	const ranking = $derived(told ?? UNRANKED);
 
 	/** The factorized (codes, labels) pair backing a categorical colour mode, read by name from `points.channels`.
 	 *  `cluster`/`none` are NOT channels (cluster carries its own noise/#id/hide semantics). */
@@ -797,16 +816,15 @@
 		if (topics.includes(colouredBy)) return topics.slice(topics.indexOf(colouredBy));
 		return groupsOf(pts, colouredBy) ? [colouredBy] : [...topics];
 	});
-	/** Where the groups of each grouping lie, found once every point is in or none has come for a while: over a million
-	 *  points it is too much to do again at each arrival. A sampled map's are the sample's, whatever is read since. */
+	/** Where the groups of each grouping lie, found once the points to tell them by are in, so no name moves under the
+	 *  reader's eyes as they come. A sampled map's are the sample's, whatever is read since. */
 	let regions = $state.raw<ReadonlyMap<ColorBy, ReadonlyMap<number, GroupPlace>>>(new Map());
 	let regionsOf: { points: unknown; within: Box; arrived: number } | null = null;
-	const REGIONS_WAIT_MS = 250;
 	$effect(() => {
 		const [p, xs, ys, within] = [pts, x, y, home?.box];
 		const wanted = groupsOf(pts, colouredBy) ? [...new Set([...namedBy, colouredBy])] : namedBy;
-		if (!p || !xs || !ys || !within) return;
-		const find = (): void => {
+		if (!p || !xs || !ys || !within || !settled) return;
+		untrack(() => {
 			const now = { points: p.x.buffer, within, arrived: p.sample ? 0 : arrived };
 			const same =
 				regionsOf?.points === now.points &&
@@ -827,10 +845,7 @@
 				return [[mode, places] as const];
 			});
 			regions = new Map([...held, ...found]);
-		};
-		if (settled) return untrack(find);
-		const waiting = setTimeout(find, REGIONS_WAIT_MS);
-		return () => clearTimeout(waiting);
+		});
 	});
 	/** The regions' names, a level each of `namedBy`. */
 	const mapNames = $derived(namedBy.map(namesOf));
@@ -954,12 +969,14 @@
 	const legendFiltered = $derived(visible !== null);
 	const clusterRows = $derived(
 		pts?.cluster && colouredBy === 'cluster'
-			? buildClusterLegend(pts.cluster, ranking, visible, isDark)
+			? buildClusterLegend(pts.cluster, ranking, visible, isDark, pts.loaded)
 			: [],
 	);
-	const clusterStatsValue = $derived(buildClusterStats(pts?.cluster, visible));
+	const clusterStatsValue = $derived(buildClusterStats(pts?.cluster, visible, pts?.loaded));
 	const categoryChannel = $derived(channelFor(pts, colouredBy));
-	const categoryRows = $derived(buildCategoryLegend(categoryChannel, ranking, visible, isDark));
+	const categoryRows = $derived(
+		buildCategoryLegend(categoryChannel, ranking, visible, isDark, pts?.loaded),
+	);
 	const categoryTotal = $derived(
 		categoryChannel?.labels.filter((label) => label !== '').length ?? 0,
 	);
@@ -1092,7 +1109,7 @@
 					? null
 					: { shown: nearMarks.marks.length, asked: atlas.near?.keys.length ?? 0 },
 			outside: {
-				points: Math.round((home?.outside ?? 0) * (pts?.sample?.each ?? 1)),
+				points: Math.round(outside * (pts?.sample?.each ?? 1)),
 				about: pts?.sample !== undefined,
 			},
 			ms: readMs,
@@ -1177,6 +1194,7 @@
 					{thumbs}
 					thumbPlacement={placement}
 					onView={(box) => (viewBox = box)}
+					onFit={(box) => (fitted = box)}
 					{arrivals}
 					{spans}
 				/>
@@ -1190,7 +1208,7 @@
 				within: { width: mapW, height: mapH },
 				names: clusterCalled,
 				colouredBy,
-				rgb: hoveredMark?.rgb ?? null,
+				rgb: told === null ? null : (hoveredMark?.rgb ?? null),
 				channelName,
 			}}
 			{#if card}{@render card(hovered)}{:else}<PointCard {hovered} />{/if}
@@ -1203,6 +1221,7 @@
 					<NumberLegend title={channelName(colouredBy)} {range} />
 				{/if}
 				<AtlasLegend
+					waiting={told === null}
 					legendMode={colouredBy}
 					{clusterRows}
 					clusterNames={clusterCalled}

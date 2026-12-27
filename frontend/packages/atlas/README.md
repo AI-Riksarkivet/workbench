@@ -46,7 +46,7 @@ it; hand it a new one to read the points again.
 
 **In memory**, `points`: `count`, `x` and `y` (`Float32Array`), and `identity(i)`, the values that name point `i`.
 Optional: `rowid` (a stable row id each), `cluster` (`Int32Array`, below 0 for none), `channels` (categories: `codes` into `labels`),
-`topics` (those of the channels that say what a point is about, the broadest first: they name and colour the map's regions, each a hue by its size, grey being for the points of none), `numbers`
+`topics` (those of the channels that say what a point is about, the broadest first: they name and colour the map's regions, each a hue by its size, told once the points are in and never told again, grey being for the points of none), `numbers`
 (`Float32Array` each), `version` (which data they are of, so that what was read of a column is read again when it changes).
 
 **In chunks**, `open(signal, again)` and `chunk(ref, signal)`: for more points than a page should read at once. The signal
@@ -117,7 +117,7 @@ moves, which changes no statistic. A number needs the points' `rowid`.
 - `ATLAS_KEYS` are the keys the map answers while it or its legend has the focus (Escape clears the selection), for your
   page's list of shortcuts.
 - `mode`, `pointSize`, `filterAlpha`, `legendOpen`, `placement` are for your own toolbar, and `onfacts` tells
-  it, as plain values, what may be said and offered: `outside`, how many points the map opened without, among them. `legendOpen` null has the legend open where the map is wide. The map draws no toolbar.
+  it, as plain values, what may be said and offered: `outside`, how many points lie outside what the camera opened on, among them. `legendOpen` null has the legend open where the map is wide. The map draws no toolbar.
 - `card`, `instead` and `over` put your own words beside the pointer, in the map's place and over it.
 - `@workbench/atlas/test-hooks` has a page you test tell what its map drew (`installTestHooks`, `__atlasStats`); no other
   page does.

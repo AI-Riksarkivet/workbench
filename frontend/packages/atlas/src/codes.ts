@@ -18,26 +18,30 @@ function spanOf(codes: ArrayLike<number>): { least: number; wide: number } {
 	return { least, wide: codes.length === 0 ? 0 : most - least + 1 };
 }
 
-/** How many of the points carry each code, over those `visible` names (null: every one). */
+/** How many of the points carry each code, over those `visible` names (null: every one) and, where a map holds places for
+ *  points it has not read, those `loaded` marks as there. */
 export function tally(
 	codes: ArrayLike<number>,
 	visible: ReadonlySet<number> | null = null,
+	loaded: Uint8Array | null = null,
 ): Map<number, number> {
 	const counts = new Map<number, number>();
+	const there = (i: number): boolean => loaded === null || loaded[i] === 1;
 	if (visible !== null) {
 		for (const i of visible) {
 			const code = codes[i];
-			if (code !== undefined) counts.set(code, (counts.get(code) ?? 0) + 1);
+			if (code !== undefined && there(i)) counts.set(code, (counts.get(code) ?? 0) + 1);
 		}
 		return counts;
 	}
 	const { least, wide } = spanOf(codes);
 	if (wide > WIDEST) {
-		for (let i = 0; i < codes.length; i++) counts.set(codes[i]!, (counts.get(codes[i]!) ?? 0) + 1);
+		for (let i = 0; i < codes.length; i++)
+			if (there(i)) counts.set(codes[i]!, (counts.get(codes[i]!) ?? 0) + 1);
 		return counts;
 	}
 	const held = new Uint32Array(wide);
-	for (let i = 0; i < codes.length; i++) held[codes[i]! - least]! += 1;
+	for (let i = 0; i < codes.length; i++) if (there(i)) held[codes[i]! - least]! += 1;
 	held.forEach((n, at) => n > 0 && counts.set(at + least, n));
 	return counts;
 }
