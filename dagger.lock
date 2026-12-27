@@ -6,4 +6,4 @@
 ["","oci-sha",["docker.io/openbao/openbao:2.2.0"],"sha256:19612d67a4a95d05a7b77c6ebc6c2ac5dac67a8712d8df2e4c31ad28bee7edaa"]
 ["","oci-sha",["docker.io/openfga/cli:v0.6.4"],"sha256:0f3fcdc56de98a5d4cbc9e7463fe57d49a89a1ed158895fbc68efa50a2d5a225"]
 ["","oci-sha",["docker.io/openfga/openfga:v1.23.1"],"sha256:f13741663ffebe9ad606fe9f6ed8b38120f55555cf91cdc6e7f322f642517f54"]
-["","oci-sha",["docker.io/oven/bun:1.4.2"],"sha256:9114c058aeae42162ee16dd5084b95fe9473970bb6bcb5b232ab1630f0546895"]
+["","oci-sha",["docker.io/oven/bun:1.5.0"],"sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8"]
