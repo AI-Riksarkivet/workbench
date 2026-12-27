@@ -165,7 +165,7 @@ def test_a_description_that_needs_such_a_table_says_which_and_why(lake: Lake, pr
     facts = lake.facts()
 
     assert (facts["declared_by"], facts["problem"], facts["unreadable"], sorted(facts["tables"])) == (None, problem, {"pages": DAMAGED}, ["notes"])
-    refused = f"404 dataset 'lake~wh$ns' declares no workbench descriptor it can use ({problem}): it is shown as a plain table"
+    refused = f"409 dataset 'lake~wh$ns' declares no workbench descriptor it can use ({problem}): it is shown as a plain table"
     assert (_found(lake.search.get("/api/search", params=FOR_SALT)), _found(lake.viewer.get("/api/row", params=ROW_B))) == (refused, refused)
     assert _found(lake.viewer.get(f"{DATASET}/tables/notes/rows")) == ["a"]
 
@@ -262,7 +262,7 @@ def test_a_page_whose_own_version_was_damaged_since_it_opened_is_refused_with_wh
 
 #: What the dataset says once its pages, which carry its stamp or might, cannot be read, and a read by its description.
 UNREAD = f"it may be stamped on 'pages', which cannot be read: {DAMAGED}"
-UNDESCRIBED = f"404 dataset 'lake~wh$ns' declares no workbench descriptor it can use ({UNREAD}): it is shown as a plain table"
+UNDESCRIBED = f"409 dataset 'lake~wh$ns' declares no workbench descriptor it can use ({UNREAD}): it is shown as a plain table"
 
 
 @pytest.mark.parametrize("lake", [Laid(stamped=None)], indirect=True)

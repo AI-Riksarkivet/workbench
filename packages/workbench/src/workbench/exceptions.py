@@ -125,6 +125,20 @@ class ServiceUnavailableError(DomainError):
     title = "Service Unavailable"
 
 
+class StoreRefusedError(DomainError):
+    """The object store answered a read with a refusal of the key it was made with (`workbench.outage.reads_as_store_refusal`):
+    502, since the fault is between the store and whoever gave the key, never the person's, and asking again meets it again."""
+
+    status_code = HTTPStatus.BAD_GATEWAY
+    title = "Bad Gateway"
+    problem_type = "about:blank#store-refused"
+    #: As a person reads it wherever the read is answered for.
+    reason = "the store that holds the data refused the workbench's key to it: ask whoever runs the lakehouse or the store"
+
+    def __init__(self) -> None:
+        super().__init__(self.reason)
+
+
 def _problem(exc: DomainError) -> dict[str, Any]:
     body: dict[str, Any] = {
         "type": exc.problem_type or f"about:blank#{exc.__class__.__name__.lower()}",

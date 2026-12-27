@@ -290,6 +290,28 @@ class ServiceReads:
         self._opens: OrderedDict[_Table, _Open] = OrderedDict()
         self._cells: OrderedDict[tuple[_Table, str, int], _Kept] = OrderedDict()
         self._registry = registry
+        #: The tables the viewer was found to be let read, each until the open that found it lapses.
+        self._readable: OrderedDict[tuple[str, tuple[str, ...]], float] = OrderedDict()
+
+    def require_readable(self, source: SjobodSource | NamespaceSource | TablesSource, caller: LakehouseCaller, table: list[str], version: str) -> None:
+        """Open ``source``'s ``table`` as ``caller`` (the viewer's own identity), unless it was found readable a while ago: a
+        link to a cell of it serves nothing else. The open is let go of, so what a link serves is still asked for as it is
+        served.
+
+        Raises:
+            ForbiddenError: The catalog does not let the viewer read it, or NotFoundError where it does not even say so.
+        """
+        key = (source.name, tuple(table))
+        with self._lock:
+            if self._readable.get(key, 0.0) > elapsed():
+                return
+        with translate_catalog_errors():
+            ds = open_at(source, caller, table, TableAt.parse(version), self._registry.session(source))
+        with self._lock:
+            self._readable[key] = reusable_until(ds.initial_storage_options, clock=elapsed)
+            self._readable.move_to_end(key)
+            while len(self._readable) > SERVICE_OPENS:
+                self._readable.popitem(last=False)
 
     def dataset(self, source: SjobodSource | NamespaceSource | TablesSource, caller: LakehouseCaller, table: list[str], version: str) -> lance.LanceDataset:
         """``source``'s ``table`` at ``version``, opened as ``caller`` (the viewer's own identity) on the storage options

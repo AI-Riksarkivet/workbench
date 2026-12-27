@@ -2,7 +2,8 @@
 (``GET /api/signed-media/{token}``).
 
 The batch door is a door like any other: a verified person, and every cell it names resolved as that person, from their
-own catalog read of the table at the version it names, so a cell the catalog does not let them read is never named.
+own catalog read of the table at the version it names, so a cell the catalog does not let them read is never named; nor
+is one of a table the viewer itself may not read, whose link would serve nothing (:class:`_Served`).
 The link is then the permission (owner decision on #9): the GET reads exactly the signed cell, at the signed version, as
 the viewer's own identity, its pod's projected ServiceAccount token (`workbench.governed.deps.lakehouse_service_caller`),
 for as long as the signature is valid (`viewer.services.signed_media`). No person's token is held for it, so any replica
@@ -44,7 +45,7 @@ from viewer.api.security import CallerDep, CheckerDep, CurrentSubject, SettingsD
 from viewer.services import signed_media
 from viewer.services.media_bytes import SNIFF_BYTES, ByteRange, RangeVerdict, parse_range, served_media_type, sniff_media_type
 from viewer.services.signed_media import MediaLinks, ServiceReads, SignedBlob
-from workbench.exceptions import ForbiddenError, NotFoundError, ServiceUnavailableError
+from workbench.exceptions import DomainError, ForbiddenError, NotFoundError, ServiceUnavailableError, StoreRefusedError
 from workbench.governed.deps import lakehouse_service_caller
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.absence import reads_as_absent
@@ -62,6 +63,7 @@ from workbench.media.frames import frame_row
 from workbench.media.read_route import ReadRoute
 from workbench.media.source_gate import may_read, require_read
 from workbench.media.state import AppState, dataset_handle
+from workbench.outage import reads_as_store_refusal
 from workbench.sources import Located, NamespaceSource, SjobodSource, TablesSource, require_bases_declared
 
 
@@ -236,13 +238,51 @@ def _table_cell(state: AppState, caller: LakehouseCaller, item: CellItem) -> _Ce
     return _Cell(source=located.source.name, table=located.identifier, column=item.column, row=item.row, version=TableAt.of(ds).written, mime=None, size=size)
 
 
-def _sign_all(state: AppState, caller: LakehouseCaller, reader: str, body: MediaUrlRequest, links: MediaLinks, ttl: int, at: list[str] | None) -> MediaUrls:
+class _Served:
+    """Whether the viewer itself may read the tables one batch signs cells of, each asked once: a link is served by the
+    viewer's own read (:func:`_open_cell`)."""
+
+    def __init__(self, state: AppState, service: LakehouseCaller) -> None:
+        self._state = state
+        self._service = service
+        self._asked: dict[tuple[str, tuple[str, ...]], ForbiddenError | None] = {}
+
+    def require(self, cell: _Cell) -> None:
+        """Refuse a cell whose link would serve nothing, since the lakehouse does not let the viewer read its table: a
+        lakehouse says so, or says it knows no such table, which the person has just read.
+
+        Raises:
+            ForbiddenError: The viewer may not read the cell's table.
+        """
+        key = (cell.source, tuple(cell.table))
+        if key not in self._asked:
+            self._asked[key] = self._ask(cell)
+        if (refused := self._asked[key]) is not None:
+            raise refused
+
+    def _ask(self, cell: _Cell) -> ForbiddenError | None:
+        source = self._state.settings.sources.named(cell.source)
+        try:
+            _service_reads(self._state).require_readable(source, self._service, cell.table, cell.version)
+        except (ForbiddenError, NotFoundError) as exc:
+            logger.warning("the viewer may not read a table a person asked media of", extra={"error": type(exc).__name__})
+            return ForbiddenError(
+                f"you may read {cell.table[-1]!r}, but the workbench may not, and it reads the media it shows you as itself: "
+                "ask whoever runs the lakehouse to let the workbench's viewer read it"
+            )
+        return None
+
+
+def _sign_all(
+    state: AppState, caller: LakehouseCaller, service: LakehouseCaller, reader: str, body: MediaUrlRequest, links: MediaLinks, ttl: int, at: list[str] | None
+) -> MediaUrls:
     """One answer per item: a URL, or why there is none. One item that cannot be signed (absent, refused, unreadable right
     now) is that item's answer, never the batch's; the cells found are signed together, in one call to the store. A
     dataset's item is read at the versions ``at`` names (`workbench.lancekit.read_at`), and its link names the version
     read; versions the read cannot use refuse the batch, as they refuse any read of the dataset, and a dataset found
     described anew has it read once more (`workbench.media.read_route`)."""
     handle: DatasetHandle | None = None
+    served = _Served(state, service)
     expires_at = math.floor(signed_media.now()) + ttl
     urls: list[MediaUrl] = []
     blobs: list[tuple[int, SignedBlob]] = []
@@ -253,6 +293,7 @@ def _sign_all(state: AppState, caller: LakehouseCaller, reader: str, body: Media
             else:
                 handle = handle or dataset_handle(state, body.dataset, caller, at=at)
                 cell = _document_cell(handle, item) if isinstance(item, DocumentItem) else _frame_cell(handle, item)
+            served.require(cell)
         except (VersionGoneError, DescribedAnewError):
             raise
         except NotFoundError as exc:
@@ -274,6 +315,7 @@ def _sign_all(state: AppState, caller: LakehouseCaller, reader: str, body: Media
 
 @router.post("")
 async def sign_media_urls(
+    request: Request,
     body: MediaUrlRequest,
     caller: CallerDep,
     subject: CurrentSubject,
@@ -282,11 +324,14 @@ async def sign_media_urls(
     settings: SettingsDep,
     at: AtParam = None,
 ) -> MediaUrls:
-    """Short signed URLs for the cells a page shows, each resolved by the person's own read; an item naming none says why.
+    """Short signed URLs for the cells a page shows, each resolved by the person's own read; an item naming none says why, one whose
+    table the viewer itself may not read among them, since the viewer serves the link as itself.
     A source the workbench decides for is signed only for one of its readers (403 otherwise)."""
     named = [body.dataset or state.settings.default_dataset or "", *(item.table for item in body.items if isinstance(item, CellItem))]
     await require_read(state.settings.sources, check, subject, [name for name in named if name])
-    return await run_in_threadpool(_sign_all, state, caller, subject, body, media_links(state), settings.media_url_ttl_seconds, at)
+    return await run_in_threadpool(
+        _sign_all, state, caller, lakehouse_service_caller(request, settings), subject, body, media_links(state), settings.media_url_ttl_seconds, at
+    )
 
 
 def media_links(state: AppState) -> MediaLinks:
@@ -414,6 +459,12 @@ def _stream(cell: _OpenCell, start: int, end: int, first: bytes = b"") -> Iterat
         cell.close()
 
 
+def _not_read(exc: OSError) -> DomainError:
+    """What a cell whose bytes the store did not give is answered with: that it refused the viewer's key; else, of an
+    External blob whose object cannot be read, that it is absent, as the media routes answer it."""
+    return StoreRefusedError() if reads_as_store_refusal(exc) else NotFoundError("media not available")
+
+
 @router.get("/{token}")
 async def serve_signed_media(
     token: str,
@@ -439,8 +490,7 @@ async def serve_signed_media(
     try:
         cell = await run_in_threadpool(_open_cell, state, caller, signed)
     except OSError as exc:
-        # An External blob whose object cannot be read: absent, as the media routes answer it.
-        raise NotFoundError("media not available") from exc
+        raise _not_read(exc) from exc
     left = max(0, signed.exp - math.ceil(signed_media.now()))
     headers = {**_SANDBOXED, "Accept-Ranges": "bytes", "Cache-Control": f"private, max-age={left}, immutable" if cell.lasting else "private, no-cache"}
     if cell.etag is not None:
@@ -462,7 +512,7 @@ async def serve_signed_media(
         try:
             cell, first = await run_in_threadpool(_begun, state, caller, signed, cell, start, end)
         except OSError as exc:
-            raise NotFoundError("media not available") from exc
+            raise _not_read(exc) from exc
     if isinstance(rng, ByteRange):
         return StreamingResponse(
             _stream(cell, start, end, first),

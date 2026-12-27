@@ -48,7 +48,7 @@ over: its source is `PermissionDenied`, not `Generic`, and its status is not a 5
 from __future__ import annotations
 
 
-__all__ = ["reads_as_store_outage"]
+__all__ = ["reads_as_store_outage", "reads_as_store_refusal"]
 
 #: Each marker in all three dialects: pylance's flattened `LanceError(IO)` text, the native backend's Debug form, and
 #: pyarrow's S3 error. An object-store failure, as opposed to one of Lance's own.
@@ -75,3 +75,13 @@ def reads_as_store_outage(exc: BaseException) -> bool:
     if not any(marker in message for marker in _IO_MARKERS):
         return False
     return any(marker in message for marker in _TRANSPORT_MARKERS + _SERVER_ERROR_MARKERS)
+
+
+#: The store answered that the key may not read, in each dialect as measured above.
+_REFUSED_MARKERS = ("non-2xx status code: 403", "IO { source: PermissionDenied", "AWS Error ACCESS_DENIED")
+
+
+def reads_as_store_refusal(exc: BaseException) -> bool:
+    """Is this the object store refusing the key it was asked with? It says nothing of the target, and will be said again."""
+    message = str(exc)
+    return any(marker in message for marker in _REFUSED_MARKERS)

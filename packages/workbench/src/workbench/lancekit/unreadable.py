@@ -43,8 +43,8 @@ class TableUnreadableError(ConflictError):
     #: What is wrong with it and what may be asked for, as a person reads it wherever the table is named.
     reason: ClassVar[str]
 
-    def __init__(self, table: str) -> None:
-        super().__init__(f"table {table!r} cannot be read: {self.reason}", extensions={"table": table})
+    def __init__(self, table: str, detail: str | None = None) -> None:
+        super().__init__(detail or f"table {table!r} cannot be read: {self.reason}", extensions={"table": table})
 
 
 class TableTooNewError(TableUnreadableError):
@@ -73,6 +73,11 @@ _BEGINS: Final = (
 )
 
 
+def refusal_for(reason: str) -> type[TableUnreadableError] | None:
+    """The refusal whose words ``reason`` is, where a table is held apart for one."""
+    return next((kind for kind, _begins in _BEGINS if kind.reason == reason), None)
+
+
 def unreadable(exc: BaseException) -> type[TableUnreadableError] | None:
     """What Lance's failure ``exc`` says is wrong with the version it was asked for, where it is one that lasts."""
     return next((kind for kind, begins in _BEGINS if begins.match(str(exc))), None)
@@ -93,4 +98,4 @@ def naming_unreadable(table: str) -> Generator[None]:
         raise
 
 
-__all__ = ["TableDamagedError", "TableTooNewError", "TableUnreadableError", "naming_unreadable", "unreadable"]
+__all__ = ["TableDamagedError", "TableTooNewError", "TableUnreadableError", "naming_unreadable", "refusal_for", "unreadable"]

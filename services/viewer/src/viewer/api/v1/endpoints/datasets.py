@@ -397,7 +397,8 @@ async def dataset_descriptor(
     """The full merged descriptor (discovered tables + declared roles), read as the caller, its tables at the versions
     ``at`` names (`workbench.lancekit.read_at`: the page's, from its facts), else at the versions the caller's open
     holds, or at each one's latest with ``latest``; 404 via the domain handler for an unknown id or one that declares no
-    descriptor it can use, with why, and the lakehouse's own refusal for one it will not open."""
+    descriptor it can use, with why, 409 where that is a table Lance cannot read, and the lakehouse's own refusal for one
+    it will not open."""
     handle = await run_in_threadpool(
         lambda: current(dataset_handle(state, dataset_id, caller, known_revision=descriptor_revision, at=at), latest=latest and not at)
     )

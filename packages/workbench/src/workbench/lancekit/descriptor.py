@@ -517,6 +517,8 @@ class DatasetDescriptor(BaseModel):
     whole: Declared | None = Field(default=None, exclude=True)
     #: The tables the catalog lists here that could not be opened, each with the reason a person can read.
     unreadable: dict[str, str] = Field(default_factory=dict)
+    #: Those of them whose own state is why no description can be used.
+    rests_on_unreadable: list[str] = Field(default_factory=list, exclude=True)
     #: The tables this caller may be told of: those above, and those the pipeline's stamp names, which is on a table they
     #: opened. A person's record may name others (`workbench.lancekit.registry.unknown_to`).
     known_tables: frozenset[str] = Field(default=frozenset(), exclude=True)

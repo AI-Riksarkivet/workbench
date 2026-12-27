@@ -54,7 +54,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
 from workbench import lance_metrics as lance_metrics  # Its import has each app report Lance's metrics.
 from workbench import signals
 from workbench.descriptors import DescriptorStore, PersonDescriptor, PostgresDescriptors
-from workbench.exceptions import DomainError, ForbiddenError, NotFoundError, ServiceUnavailableError, UnauthorizedError
+from workbench.exceptions import DomainError, ForbiddenError, NotFoundError, ServiceUnavailableError, StoreRefusedError, UnauthorizedError
 from workbench.governed.pooled import pool_bound
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit import read_summary
@@ -77,10 +77,10 @@ from workbench.lancekit.graph_contract import read_in
 from workbench.lancekit.introspect import TableAt, TableInfo, dataset_info
 from workbench.lancekit.one_read import at_once, once, one_read, told
 from workbench.lancekit.read_at import MOST_TABLES, ReadAt, VersionGoneError, checked_out, checkout, require_version, version_failure
-from workbench.lancekit.unreadable import TableDamagedError, TableTooNewError, TableUnreadableError, naming_unreadable
+from workbench.lancekit.unreadable import TableDamagedError, TableTooNewError, TableUnreadableError, naming_unreadable, refusal_for
 from workbench.media.config import MediaSettings
 from workbench.media.memory import HELD_COLUMN_BYTES, HELD_DATASET_BYTES, HELD_DATASETS_BYTES, HELD_OPEN_BYTES
-from workbench.outage import reads_as_store_outage
+from workbench.outage import reads_as_store_outage, reads_as_store_refusal
 from workbench.source_names import check_segments
 from workbench.sources import (
     NamespaceSource,
@@ -369,10 +369,15 @@ class LatestVersions(BaseModel):
     held: bool = True
 
 
-def undescribed(descriptor: DatasetDescriptor) -> NotFoundError:
-    """What a read that goes by a dataset's roles is refused with where it has none, or none that can be used, with why."""
+def undescribed(descriptor: DatasetDescriptor) -> NotFoundError | TableUnreadableError:
+    """What a read that goes by a dataset's roles is refused with where it has none, or none that can be used, with why: 404,
+    or, where what stands in the way is a table Lance cannot read, the 409 a read of that table is refused with."""
     why = f" ({descriptor.problem})" if descriptor.problem else ""
-    return NotFoundError(f"dataset {descriptor.id!r} declares no workbench descriptor it can use{why}: it is shown as a plain table")
+    said = f"dataset {descriptor.id!r} declares no workbench descriptor it can use{why}: it is shown as a plain table"
+    for table in descriptor.rests_on_unreadable:
+        if (kind := refusal_for(descriptor.unreadable[table])) is not None:
+            return kind(table, said)
+    return NotFoundError(said)
 
 
 class DatasetHandle(BaseModel):
@@ -435,6 +440,7 @@ class DatasetHandle(BaseModel):
 
         Raises:
             NotFoundError: The dataset declares none: it is shown as a plain table, and a door that needs a role refuses.
+            TableUnreadableError: What describes it needs a table Lance cannot read.
             DescribedAnewError: As :meth:`described` raises it.
         """
         descriptor = self.described()
@@ -1281,7 +1287,9 @@ _TABLE_REFUSALS: Final = (ForbiddenError, lance_namespace.PermissionDeniedError)
 
 def reason_for(exc: BaseException) -> str:
     """The reason a person reads for ``exc``."""
-    return next((reason for kind, reason in _REASONS if isinstance(exc, kind)), COULD_NOT_READ)
+    if (reason := next((reason for kind, reason in _REASONS if isinstance(exc, kind)), None)) is not None:
+        return reason
+    return StoreRefusedError.reason if reads_as_store_refusal(exc) else COULD_NOT_READ
 
 
 def _left_out(exc: Exception) -> str:
@@ -1581,6 +1589,8 @@ class _Descriptions(BaseModel):
             theirs = fit_descriptor(declares, tables, {**kept_out, **self.made_again, **dict.fromkeys(unknown)}, then=then)
             answers = answers_in(self.record.answers, declares, unknown)
         person_problem = "; ".join(theirs.unusable.values()) or None
+        # A description rests on these tables, or, where none was found, may be stamped on any that is not read.
+        rests_on = {table for roles in (written, declares) if roles is not None for table in roles.tables_required()} or self.lasting
         declared, declared_by = applying(given=self.given and fitted.declared, person=theirs.declared, stamp=stamp)
         applied = self.record if declared_by is DeclaredBy.PERSON else None
         named = declared.tables_named() & tables.keys() if applied and declared else set()
@@ -1598,6 +1608,7 @@ class _Descriptions(BaseModel):
             faults=(theirs if applied else fitted).faults,
             whole=declares if applied else written,
             unreadable=unreadable,
+            rests_on_unreadable=sorted(self.lasting & unreadable.keys() & rests_on) if declared is None else [],
             known_tables=known,
             read_only=annotatable(self.source),
             transient=self.transient,

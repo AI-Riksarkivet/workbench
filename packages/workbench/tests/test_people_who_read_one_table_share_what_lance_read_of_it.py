@@ -36,7 +36,7 @@ from tests.vending_catalog import KeyedStore, VendingCatalog, keyed_store, vend
 from viewer.api import security as viewer_security
 from viewer.core.config import ViewerSettings, get_viewer_settings
 from viewer.main import create_viewer_app
-from workbench.governed.token_exchange import LakehouseCaller
+from workbench.governed.token_exchange import LakehouseCaller, ServiceToken
 from workbench.lancekit.catalog import CALL_TIMEOUT_S
 from workbench.lancekit.registry import EXPIRY_MARGIN_S
 
@@ -189,6 +189,9 @@ def _signing(uri: str, store: WorkbenchStore, work: Path) -> Generator[Any]:
     settings = ViewerSettings.model_validate({**lakehouse_rest(uri), **store.settings(work, "viewer"), "VIEWER_MEDIA_LINK_TRANSIT": store.transit})
     app = create_viewer_app(settings)
     app.dependency_overrides[get_viewer_settings] = lambda: settings
+    own_token = work / "own-token"
+    own_token.write_text("viewer\n")
+    app.state.service_token = ServiceToken(path=own_token)
     with TestClient(app) as viewer:
         app.dependency_overrides[viewer_security._deps.lakehouse_caller] = People(viewer=viewer, search=viewer, clock=Clock()).caller
 
@@ -201,6 +204,7 @@ def _signing(uri: str, store: WorkbenchStore, work: Path) -> Generator[Any]:
 
 
 def test_a_cell_is_signed_for_nobody_the_catalog_refuses_though_it_is_held_for_others(vending: Vending, tmp_path: Path, secret_store: WorkbenchStore) -> None:
+    vending.catalog.answers["viewer"] = vend(vending.store.url, "KEY-ADA")
     with _signing(vending.catalog.url, secret_store, tmp_path) as signed:
         before = [signed(person, ["d1"]) for person in ("ada", "bo")]
         vending.catalog.answers.update({"bo": "refuse", "cy": "describe"})

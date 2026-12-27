@@ -139,18 +139,23 @@ def test_a_range_after_its_tables_open_was_replaced_opens_the_cell_again(
 
 
 def test_a_range_the_store_refuses_is_refused_before_a_byte_is_promised_and_the_next_opens_the_cell_again(
-    on_a_store: tuple[KeyedStore, Callable[..., httpx.Response]],
+    on_a_store: tuple[KeyedStore, Callable[..., httpx.Response]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store, ranged = on_a_store
     before = ranged(100)
     store.admitted.clear()
     refused = ranged(100)
+    lapsed = signed_media.elapsed() + UNEXPIRING_OPEN_TTL_S + 1
+    with monkeypatch.context() as later:
+        later.setattr(signed_media, "elapsed", lambda: lapsed)
+        unopened = ranged(100)
     store.admitted.add("KEY")
     store.paths.clear()
     after = ranged(100)
 
-    # As a cell no range had opened is answered, never a 206 that ends short.
-    assert (before.status_code, refused.status_code, after.status_code) == (206, 500, 206), refused.text
+    # As a cell no range had opened is answered, never a 206 that ends short; and by who refused, not that nothing is there.
+    assert [(answer.status_code, answer.json()["type"]) for answer in (refused, unopened)] == [(502, "about:blank#store-refused")] * 2
+    assert (before.status_code, after.status_code) == (206, 206)
     assert before.content == after.content == _PAYLOADS["d1"][100:1100]
     assert ".lance" in {Path(path).suffix for path in store.paths}
 
@@ -164,11 +169,19 @@ def test_a_replica_that_never_saw_the_person_serves_the_url_as_itself(tmp_path: 
     own_token.parent.mkdir()
     own_token.write_text("service-token\n")
     signer, other_replica = (_app(tmp_path, secret_store, lakehouse_rest(catalog.url)) for _ in range(2))
+    signer.state.service_token = ServiceToken(path=own_token)
     signer.dependency_overrides[security._deps.lakehouse_caller] = lambda: LakehouseCaller(subject="keycloak~ada", token=lambda: "person-token")
     other_replica.state.service_token = ServiceToken(path=own_token)
     try:
         with TestClient(signer) as client:
             url = str(_sign(client, [{"role": "media", "doc_id": "d1"}])[0]["url"])
+            # The lakehouse lets the viewer read it no more, where the person still may, and says so as it signs.
+            catalog.answers["service-token"] = "refuse"
+            lapsed = signed_media.elapsed() + UNEXPIRING_OPEN_TTL_S + 1
+            with monkeypatch.context() as later:
+                later.setattr(signed_media, "elapsed", lambda: lapsed)
+                [refused] = _sign(client, [{"role": "media", "doc_id": "d1"}])
+            catalog.answers["service-token"] = {}
         signed_calls = len(catalog.calls)
         with TestClient(other_replica) as client:
             served = client.get(url)
@@ -176,6 +189,7 @@ def test_a_replica_that_never_saw_the_person_serves_the_url_as_itself(tmp_path: 
         catalog.close()
 
     assert (served.status_code, served.content) == (200, _PAYLOADS["d1"]), served.text
+    assert (refused["url"], "you may read 'chunks', but the workbench may not" in str(refused["detail"])) == (None, True)
     assert {bearer for _op, bearer, _trace in catalog.calls[signed_calls:]} == {"Bearer service-token"}
 
 

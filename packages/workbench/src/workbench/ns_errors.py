@@ -17,8 +17,8 @@ from fastapi.responses import JSONResponse
 from lance_namespace import ErrorCode, LanceNamespaceError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from workbench.exceptions import route_template
-from workbench.outage import reads_as_store_outage
+from workbench.exceptions import StoreRefusedError, problem_response, route_template
+from workbench.outage import reads_as_store_outage, reads_as_store_refusal
 from workbench.problem import PROBLEM_CACHE_CONTROL, PROBLEM_JSON, problem_body
 
 
@@ -114,11 +114,21 @@ def _store_unavailable(log: logging.Logger, request: Request, exc: Exception) ->
     )
 
 
+def _store_refused(log: logging.Logger, request: Request, exc: Exception) -> JSONResponse:
+    log.error("object_store_refused_the_key", extra={"method": request.method, "route": route_template(request), "error": exc})
+    answer = problem_response(StoreRefusedError())
+    # Answered from the catch-all, outside the middleware that marks every other problem (`workbench.middleware`).
+    answer.headers["Cache-Control"] = PROBLEM_CACHE_CONTROL
+    return answer
+
+
 async def _handle_domain_error(log: logging.Logger, request: Request, exc: LanceNamespaceError) -> JSONResponse:
     # The native backend reports an object store that did not answer as a typed InternalError (500);
     # it is the same outage `_handle_unexpected_error` answers 503 for, in the backend's own dialect.
     if int(exc.code) == ErrorCode.INTERNAL and reads_as_store_outage(exc):
         return _store_unavailable(log, request, exc)
+    if int(exc.code) == ErrorCode.INTERNAL and reads_as_store_refusal(exc):
+        return _store_refused(log, request, exc)
     status, body = problem_detail(exc)
     # A capability answer, not a fault: an info line, never a traceback, so an unsupported operation does not read
     # as an outage.
@@ -163,6 +173,8 @@ async def _handle_unexpected_error(log: logging.Logger, request: Request, exc: E
     # the caller to retry and the operator to look at the store, where a 500 says this service broke.
     if reads_as_store_outage(exc):
         return _store_unavailable(log, request, exc)
+    if reads_as_store_refusal(exc):
+        return _store_refused(log, request, exc)
     # Internals (native/Arrow/S3 error text, paths) leak via logs only — never the body.
     log.exception("unhandled_error", extra={"method": request.method, "route": route_template(request)})
     return JSONResponse(
