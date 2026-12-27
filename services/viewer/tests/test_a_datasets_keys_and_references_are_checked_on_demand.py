@@ -22,8 +22,9 @@ from fastapi.testclient import TestClient
 from tests.media_catalog import LAKE, lakehouse_dir, write_table
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
-from viewer.services import integrity, plain_rows
+from viewer.services import integrity
 from workbench.build_slots import BuildSlots
+from workbench.lancekit import scans
 from workbench.lancekit.read_summary import READ_SUMMARY_HEADER
 
 
@@ -170,7 +171,7 @@ def test_a_check_out_of_time_part_way_answers_what_it_read_until_then(viewer: Te
 
 
 def test_a_check_takes_the_pods_scan_slot_or_is_refused_with_when_to_ask_again(viewer: TestClient) -> None:
-    slots = viewer.app.state.resources.sort_slots = BuildSlots("sort or filter", plain_rows.SORT_SLOTS)
+    slots = viewer.app.state.resources.sort_slots = BuildSlots("sort or filter", scans.SCAN_SLOTS)
 
     with slots.acquire():
         busy = viewer.get(f"/api/datasets/{BROKEN}/check")
@@ -182,7 +183,7 @@ def test_a_check_takes_the_pods_scan_slot_or_is_refused_with_when_to_ask_again(v
 def test_a_reference_that_cannot_be_judged_says_why_and_is_not_counted_broken(viewer: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """A document named by text whose key is a number, and one whose documents are more to read than a check may."""
     apart = _found(_check(viewer, APART))["chunks.doc_id>documents.doc_id"]
-    monkeypatch.setattr(plain_rows, "FILTER_READ_BYTES", 1)
+    monkeypatch.setattr(scans, "FILTER_READ_BYTES", 1)
     past = _found(_check(viewer, LONG))["chunks.doc_id>documents.doc_id"]
 
     assert (apart["bad_rows"], apart["unchecked"]) == (None, "chunks.doc_id holds string and documents.doc_id int64, so no row of one can name the other")

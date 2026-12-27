@@ -278,6 +278,17 @@ def states_an_order(text: str, language: Language) -> bool:
     return any(word.is_("ORDER") and after.is_("BY") and word.depth <= whole for word, after in pairwise(among))
 
 
+def columns_of(sql: str, names: Iterable[str], rows: int, values: Mapping[str, object]) -> str:
+    """A statement that answers the columns ``names`` of what ``sql`` answers and no other, whose cells are then not read:
+    asked of ``sql`` within brackets, each name quoted. ``sql`` is one the engine has planned by itself, so that nothing of
+    it closes those brackets. It is asked for at most ``rows`` rows (:func:`at_most`), without which the engine drops an
+    order that stands inside another query."""
+    said = [word for word in words(sql, Language.SQL) if word.kind != "mark" or word.text != ";"]
+    one = sql[: said[-1].end]
+    named = ", ".join('"' + name.replace('"', '""') + '"' for name in names)
+    return f"SELECT {named} FROM (\n{at_most(one, Language.SQL, rows, values) or one}\n)"
+
+
 def _more(digits: str, rows: int) -> bool:
     """Whether a number written in ``digits`` is over ``rows``, however many of them there are."""
     said = digits.lstrip("0")
@@ -322,6 +333,7 @@ __all__ = [
     "QueryRefused",
     "Word",
     "at_most",
+    "columns_of",
     "find_name",
     "named",
     "named_tables",

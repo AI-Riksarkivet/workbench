@@ -16,7 +16,6 @@ from starlette.concurrency import run_in_threadpool
 
 from viewer.api.dependencies import ScanSlotsDep
 from viewer.api.security import READS_DATASET, CallerDep
-from viewer.services.plain_rows import in_scan_slot
 from viewer.services.published_labels import (
     MOST_NAMED,
     MOST_SOUGHT,
@@ -34,6 +33,7 @@ from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, TableRead
 from workbench.lancekit.introspect import TableAt
 from workbench.lancekit.read_at import AtParam, VersionAt
 from workbench.lancekit.read_summary import asked
+from workbench.lancekit.scans import in_scan_slot
 from workbench.media.deps import StateDep
 from workbench.media.read_route import ReadRoute
 from workbench.media.state import dataset_handle

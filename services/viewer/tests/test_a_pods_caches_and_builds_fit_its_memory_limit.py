@@ -109,7 +109,7 @@ def test_the_datasets_held_open_are_let_go_the_longest_unread_first_past_what_th
     ("limit_mib", "named"),
     [
         # Nothing but the sessions fits: 1024 MiB does not hold the reserved parts at all.
-        (1024, r"datasets held open 256 MiB, derived builds 352 MiB, derive answers 48 MiB, sort 256 MiB, signed reads 14 MiB"),
+        (1024, r"datasets held open 256 MiB, derived builds 352 MiB, derive answers 48 MiB, sort or filter 256 MiB, signed reads 14 MiB"),
         # 1549 - 1438.5 reserved leaves 110.5 MiB, 63 of cache weight at 7/4, under the 64 MiB two sources need at 32 each.
         (1549, r"at least 32 MiB of Lance cache for each of 2 sources"),
     ],

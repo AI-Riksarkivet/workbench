@@ -8,14 +8,14 @@ from typing import TYPE_CHECKING, Annotated
 from fastapi import Depends
 
 from search.services.clients import ensure_embedder, ensure_reranker
-from workbench.media.deps import StateDep
+from workbench.media.deps import ScanSlotsDep, StateDep
 
 
 if TYPE_CHECKING:
     from search.services.encoders.embedding import EmbeddingClient
     from search.services.encoders.reranker import VLLMReranker
 
-__all__ = ["EmbedderFactoryDep", "RerankerFactoryDep", "StateDep", "get_embedder", "get_reranker"]
+__all__ = ["EmbedderFactoryDep", "RerankerFactoryDep", "ScanSlotsDep", "StateDep", "get_embedder", "get_reranker"]
 
 
 def get_embedder(state: StateDep) -> Callable[[], EmbeddingClient]:

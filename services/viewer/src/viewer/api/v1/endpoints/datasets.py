@@ -36,16 +36,7 @@ from viewer.services.derived_views import VECTOR_MAX_DIM
 from viewer.services.history import MOST_VERSIONS, PAGE_VERSIONS, AsOf, TableHistory, as_of, table_history
 from viewer.services.integrity import check_integrity
 from viewer.services.matches import every_match, match_body
-from viewer.services.plain_rows import (
-    MAX_OFFSET,
-    MAX_PAGE,
-    RowsQuery,
-    SortOrder,
-    in_scan_slot,
-    read_page,
-    read_row,
-    words_of,
-)
+from viewer.services.plain_rows import MAX_OFFSET, MAX_PAGE, RowsQuery, SortOrder, read_page, read_row, words_of
 from viewer.services.published_labels import NO_LAKEHOUSE
 from viewer.services.schema import DatasetSchema, keys_and_references
 from viewer.services.schema import dataset_schema as schema_of
@@ -84,6 +75,7 @@ from workbench.lancekit.registry import (
     undescribed,
 )
 from workbench.lancekit.row_filters import FiltersParam, RowFilter
+from workbench.lancekit.scans import in_scan_slot
 from workbench.lancekit.suggestion import DescriptorSuggestion
 from workbench.media.deps import StateDep
 from workbench.media.read_route import ReadRoute

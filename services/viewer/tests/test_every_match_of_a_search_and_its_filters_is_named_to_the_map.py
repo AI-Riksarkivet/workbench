@@ -22,11 +22,12 @@ from tests.arrow_answer import meta, read_by_chunks, read_table
 from tests.media_catalog import lake, lakehouse_dir, write_table
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
+from viewer.services import atlas_reads
 from viewer.services import matches as viewer_matches
-from viewer.services import plain_rows
 from viewer.services.matches import every_match
 from workbench.build_slots import BuildsBusy, BuildSlots
-from workbench.lancekit.answers import CallerGone
+from workbench.lancekit import scans
+from workbench.lancekit.answers import Answers, CallerGone
 from workbench.lancekit.introspect import dataset_info
 from workbench.lancekit.read_summary import READ_SUMMARY_HEADER
 from workbench.lancekit.row_filters import RowFilter
@@ -41,6 +42,8 @@ MATCHES: Final = "/api/atlas/matches"
 _SPACES: Final = [
     {"name": "letters", "x": "x", "y": "y", "table": "letters", "channels": [{"name": "Topic", "column": "topic_l1"}]},
     {"name": "boxes", "x": "x", "y": "y", "table": "boxes"},
+    # One of a table that holds none of the letters' key columns.
+    {"name": "places", "x": "x", "y": "y", "table": "places"},
 ]
 _DESCRIBED: Final[dict[str, Any]] = {
     "identity": {"key_fields": ["box", "no"], "doc_key": "box"},
@@ -79,6 +82,7 @@ def viewer(tmp_path_factory: pytest.TempPathFactory) -> Iterator[TestClient]:
     write_table(
         root, ["wh", "letters", "boxes"], pa.table({"box": pa.array(boxes, pa.int64()), "x": pa.array(boxes, pa.float32()), "y": pa.array(boxes, pa.float32())})
     )
+    write_table(root, ["wh", "letters", "places"], pa.table({"place": ["harbour"], "x": pa.array([0.0], pa.float32()), "y": pa.array([0.0], pa.float32())}))
     with TestClient(create_viewer_app(ViewerSettings.model_validate(lakehouse_dir(root)))) as client:
         yield client
 
@@ -140,6 +144,14 @@ def test_a_map_of_another_table_marks_each_point_an_item_of_whose_key_matches(vi
     assert meta(read_table(answer), "total") == 80
 
 
+def test_a_map_of_a_table_that_names_no_item_is_no_map_of_the_datasets(viewer: TestClient) -> None:
+    """So every map's points share a key column with the items, which a match marks them by."""
+    answers = [viewer.get(door, params={**DATASET, "space": "places", "filter": _filter("year", "lte", "1702")}) for door in (MATCHES, "/api/atlas/points")]
+
+    why = 'the atlas "places" is read from places, which has no column box (the document key)'
+    assert [(answer.status_code, answer.json()["detail"]) for answer in answers] == [(404, why)] * 2
+
+
 def test_a_filter_alone_lists_the_rows_the_map_marks_a_page_at_a_time(viewer: TestClient) -> None:
     wanted = {"filter": [_filter("year", "gte", "1702"), _filter("topic", "eq", "ropes")]}
     marked = len(_named(viewer.get(MATCHES, params={**DATASET, **wanted})))
@@ -198,10 +210,13 @@ def test_a_match_is_kept_by_the_tables_versions_and_says_what_it_read(viewer: Te
 def test_a_match_that_cannot_be_whole_is_refused_with_why(
     viewer: TestClient, asked: dict[str, Any], status: int, why: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(plain_rows, "FILTER_READ_BYTES", 1024)
+    monkeypatch.setattr(scans, "FILTER_READ_BYTES", 1024)
     answer = viewer.get(MATCHES, params={**DATASET, **asked})
 
-    assert (answer.status_code, answer.json()["detail"][: len(why)]) == (status, why)
+    told = answer.json()
+    assert (answer.status_code, told["detail"][: len(why)]) == (status, why)
+    # A page lets go of the one filter that cannot be asked.
+    assert told.get("filter") == (None if status == 400 or not asked else {name: json.loads(asked["filter"])[name] for name in ("column", "op")})
 
 
 def test_a_plain_tables_matches_are_all_its_search_and_filters_find(tmp_path: Path) -> None:
@@ -219,7 +234,8 @@ def test_a_plain_tables_matches_are_all_its_search_and_filters_find(tmp_path: Pa
 
 def test_a_filter_is_offered_the_columns_it_can_ask_the_described_ones_first(viewer: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     offered = viewer.get("/api/columns", params=DATASET).json()
-    monkeypatch.setattr(plain_rows, "FILTER_HELD_BYTES", 5 * ROWS)
+    monkeypatch.setattr(scans, "FILTER_HELD_BYTES", 5 * ROWS)
+    monkeypatch.setattr(viewer.app.state.resources, "answers", Answers(0))
     within = [column["name"] for column in viewer.get("/api/columns", params=DATASET).json()]
 
     assert [(column["name"], column["kind"], column["described"]) for column in offered] == [
@@ -239,7 +255,14 @@ def test_a_filter_is_offered_the_columns_it_can_ask_the_described_ones_first(vie
     assert within == ["year", "no", "x", "y"]
 
 
-def test_the_values_a_filter_is_chosen_from_come_with_how_many_rows_hold_each(viewer: TestClient) -> None:
+def test_the_columns_a_filter_may_name_are_told_again_only_for_other_versions(viewer: TestClient) -> None:
+    first = viewer.get("/api/columns", params=DATASET)
+    again = viewer.get("/api/columns", params=DATASET, headers={"If-None-Match": first.headers["etag"]})
+
+    assert (again.status_code, again.content) == (304, b"")
+
+
+def test_the_values_a_filter_is_chosen_from_come_with_how_many_rows_hold_each(viewer: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     door = f"/api/datasets/{DATASET['dataset']}/tables/letters/values"
     topics, years, vectors = (viewer.get(door, params={"column": column}) for column in ("topic_l0", "year", "embedding"))
 
@@ -247,6 +270,10 @@ def test_the_values_a_filter_is_chosen_from_come_with_how_many_rows_hold_each(vi
     assert dict(zip(held["categories"], held["counts"], strict=True)) == {"sails": 46_665, "ropes": 23_334}
     assert (years.json()["least"], years.json()["greatest"]) == (1700, 1799)
     assert vectors.status_code == 400
+    monkeypatch.setattr(atlas_reads, "LISTED_BYTES", 1024)
+    sentences, numbers = (viewer.get(door, params={"column": column}) for column in ("text", "no"))
+    assert (sentences.status_code, numbers.status_code) == (400, 200)
+    assert sentences.json()["detail"].startswith("the values of 'text' are not listed: they are")
 
 
 def _items(client: TestClient, text: str) -> Any:
@@ -266,6 +293,41 @@ def test_the_items_an_answer_names_are_the_points_of_their_rows_in_its_order(vie
     assert meta(found, "cut") is None
     assert (read_table(cut_short).num_rows, meta(read_table(cut_short), "cut")["value"]) == (10_000, "10,000")
     assert (no_items.status_code, no_items.json()["detail"]) == (422, "an answer names items by box and no, and this one has no no")
+
+
+@pytest.mark.parametrize("ends", ["", " LIMIT 5000", " LIMIT 5000; -- the longest"])
+def test_an_answer_of_wide_rows_names_every_item_of_its_rows(viewer: TestClient, ends: str) -> None:
+    """2,100 rows of 14 KB are more than an answer holds, and their keys are not. A bracket in a text closes nothing."""
+    points = _points(viewer, "letters")
+    wide = f"SELECT *, repeat('wide)', 2800) AS note FROM letters WHERE no >= 970 ORDER BY no DESC, box{ends}"
+    shown = viewer.post(f"/api/datasets/{DATASET['dataset']}/query", json={"language": "sql", "text": wide})
+    page = meta(read_table(shown), "page")
+    named = read_table(viewer.post(f"/api/datasets/{DATASET['dataset']}/query/items", json={"language": "sql", "text": wide, "answer": page["answer"]}))
+
+    assert (page["cut"]["value"], page["total"] < 2_100) == ("16 MiB", True)
+    listed = [points[rowid] for rowid in named.column("rowid").to_pylist()]
+    assert ([at % 1000 for at in listed], len(set(listed))) == ([no for no in range(999, 969, -1) for _ in range(70)], 2_100)
+    assert (meta(named, "named"), meta(named, "cut")) == (2_100, None)
+
+
+@pytest.mark.parametrize(
+    ("text", "why"),
+    [
+        pytest.param("SELECT box, no, no FROM letters", "Projections require unique expression names", id="a-key-column-twice-in-one-table"),
+        pytest.param(
+            "SELECT * FROM letters a JOIN letters b ON a.box = b.box AND a.no = b.no",
+            "an answer names items by box and no, and this one has two columns named box and no: leave one out, or rename it with AS",
+            id="a-key-column-of-two-tables",
+        ),
+        pytest.param("SELECT box, no FROM letters) UNION (SELECT box, no FROM letters", "", id="a-bracket-it-did-not-open"),
+        pytest.param("SELECT box, no FROM letters; SELECT box, no FROM letters", "", id="two-statements"),
+        pytest.param("DELETE FROM letters", "DELETE is not run here", id="a-write"),
+    ],
+)
+def test_items_are_named_only_by_a_statement_that_is_one_by_itself_and_names_each_key_once(viewer: TestClient, text: str, why: str) -> None:
+    refused = _items(viewer, text)
+
+    assert (refused.status_code, refused.json()["detail"][: len(why)]) == (422, why)
 
 
 def test_a_match_nobody_waits_for_is_stopped_and_frees_its_slot(tmp_path: Path) -> None:

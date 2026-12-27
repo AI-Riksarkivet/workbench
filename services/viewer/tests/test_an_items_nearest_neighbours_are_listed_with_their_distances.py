@@ -25,7 +25,7 @@ from tests.arrow_answer import meta, read_table
 from tests.media_catalog import lake, lakehouse_dir
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
-from viewer.services import plain_rows
+from workbench.lancekit import scans
 from workbench.lancekit.descriptor import Declared
 
 
@@ -134,7 +134,7 @@ def test_an_item_the_dataset_does_not_hold_is_not_found(opened: Open) -> None:
 
 
 def test_vectors_no_index_answers_are_judged_before_they_are_read(opened: Open, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(plain_rows, "FILTER_READ_BYTES", 1)
+    monkeypatch.setattr(scans, "FILTER_READ_BYTES", 1)
     with opened() as client:
         refused = _ask(client, *PAGES[0])
     with opened(metric="cosine") as client:

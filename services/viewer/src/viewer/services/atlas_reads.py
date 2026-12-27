@@ -21,7 +21,9 @@ from lance_atlas.distribution import NAMES_BYTES, NAMES_ROWS, READ_BYTES, READ_S
 from workbench.exceptions import NotFoundError, ValidationError
 from workbench.lancekit.answers import dataset_of
 from workbench.lancekit.blobs import blobs_sized
+from workbench.lancekit.cells import bytes_on_disk, size_in_words
 from workbench.lancekit.descriptor import AtlasSpace, Declared
+from workbench.lancekit.introspect import is_text_type
 from workbench.lancekit.read_summary import columns_read, cut, read_apart, scan
 from workbench.lancekit.registry import DatasetHandle
 
@@ -77,8 +79,25 @@ def counted(
     return _cut_told(found, selected=rowids is not None)
 
 
+#: The most bytes on disk of a text column that are read to list its values. One of few values is far under it, since Lance
+#: writes each once a page (measured 2026-12-27: the topics of 10,000,000 rows take 0.3 MiB, those of 145,175 rows as much),
+#: and one of sentences past it (those rows' texts take 563 MiB and 23), which would be read whole to list nothing.
+LISTED_BYTES: Final = 4 * 1024 * 1024
+
+
 def values_of(ds: lance.LanceDataset, column: str, check: Callable[[], None]) -> Distribution:
-    """How ``column`` of ``ds`` is spread, as :func:`counted` says it of a map's table."""
+    """How ``column`` of ``ds`` is spread, as :func:`counted` says it of a map's table.
+
+    Raises:
+        ValidationError: It is a text of more than :data:`LISTED_BYTES` on disk, which is not read to be listed.
+    """
+    field = next((field for field in ds.schema if field.name == column), None)
+    if field is not None and is_text_type(field.type) and not pa.types.is_dictionary(field.type):
+        held = bytes_on_disk(ds)[column]
+        if held > LISTED_BYTES:
+            raise ValidationError(
+                f"the values of {column!r} are not listed: they are {size_in_words(held)} of text, past the {size_in_words(LISTED_BYTES)} read to list them"
+            )
     with as_problems():
         found = over_table(ds, column, READS, like=None, grouped=False, check=check)
     return _cut_told(found, selected=False)

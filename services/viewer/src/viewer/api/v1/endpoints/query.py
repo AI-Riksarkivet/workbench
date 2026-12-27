@@ -16,6 +16,7 @@ from enum import StrEnum
 from http import HTTPStatus
 from typing import Annotated, Final
 
+import lance
 import pyarrow as pa
 from fastapi import APIRouter, Depends, Request, Response
 from starlette.concurrency import run_in_threadpool
@@ -82,9 +83,16 @@ class _Asker:
         self.request, self.caller, self.subject = request, caller, subject
         self.state, self.slots, self.dataset_id, self.at = state, slots, dataset_id, at
 
-    async def answered(self, body: AnswerRequest, what: str, made: Callable[[DatasetHandle, Query, pa.Table], Response]) -> Response:
+    async def answered(
+        self,
+        body: AnswerRequest,
+        what: str,
+        made: Callable[[DatasetHandle, Query, pa.Table], Response],
+        only: Callable[[DatasetHandle], list[str]] = lambda _handle: [],
+    ) -> Response:
         """``made`` of the whole answer to ``body``'s statement, kept or run now, in a record of the audit trail that says how
-        it ended; ``what`` says what of the answer is asked for."""
+        it ended; ``what`` says what of the answer is asked for, and ``only`` the columns of it that are read, where they
+        are not all."""
         opened: tuple[DatasetHandle, Query] | None = None
 
         def tell(outcome: AuditOutcome, ended: str, end: QueryEnd) -> None:
@@ -103,7 +111,7 @@ class _Asker:
         @once_more  # Here, so that a query whose tables changed since they were last read is one query on the trail.
         def open_it() -> tuple[DatasetHandle, Query]:
             handle = dataset_handle(self.state, self.dataset_id, self.caller, at=self.at)
-            return handle, opened_query(handle, body)
+            return handle, opened_query(handle, body, only(handle))
 
         asked(f"{_LANGUAGES[body.language]}: {body.text}", *(f"${name} = {given.value}" for name, given in body.parameters.items()), what)
         try:
@@ -181,26 +189,31 @@ async def draw_answer(asker: Annotated[_Asker, Depends()], body: AnswerRequest) 
 @router.post("/{dataset_id}/query/items", dependencies=[READS_DATASET])
 async def answered_items(asker: Annotated[_Asker, Depends()], scans: ScanSlotsDep, body: AnswerRequest) -> Response:
     """The dataset's items an answer names, by the row id a map's points and a selection name them by (``rowid``), in the
-    order its rows do: of an answer that holds every key column of an item under its own name. The metadata says how many
+    order its rows do: of an answer that holds every key column of an item under its own name, once. Of a statement of SQL
+    those columns alone are read (`viewer.services.query_text.columns_of`), so an answer of wide rows names as many items
+    as one of narrow ones: the ``answer`` a page of its rows was of is not asked for. The metadata says how many
     different items it names (``named``), how many of them the items' table holds none of (``missing``), and the bound
     that left rows out of the answer, whose items are then not named (``cut``).
 
-    422 where the answer lacks a key column. Refused as the query itself is."""
+    422 where the answer lacks a key column or holds one twice. Refused as the query itself is."""
 
-    def listed(handle: DatasetHandle, _query: Query, answer: pa.Table) -> Response:
-        page = told_of(answer, body)
+    def keys(handle: DatasetHandle) -> tuple[lance.LanceDataset, list[str]]:
         declared = handle.declared
         if declared.search is None:
             raise NotFoundError(f"dataset {handle.id!r} declares no items a query could name")
         items = handle.dataset(declared.search.row_table)
-        fields = [name for name in declared.identity.item_fields if name in items.schema.names]
+        return items, [name for name in declared.identity.item_fields if name in items.schema.names]
+
+    def listed(handle: DatasetHandle, query: Query, answer: pa.Table) -> Response:
+        page = told_of(answer, body.model_copy(update={"answer": None}) if query.only else body)
+        items, fields = keys(handle)
         if lacking := [name for name in fields if name not in answer.column_names]:
             raise UnprocessableError(f"an answer names items by {' and '.join(fields)}, and this one has no {' and no '.join(lacking)}")
         rowids, named, missing = rows_of_keys(items, answer.select(fields), scans)
         found = pa.table({"rowid": pa.array(rowids, pa.uint64())})
         return arrow_answer(with_metadata(found, named=named, missing=missing, cut=page.cut and page.cut.model_dump()), headers=UNKEPT)
 
-    return await asker.answered(body, "the items it names", listed)
+    return await asker.answered(body, "the items it names", listed, lambda handle: keys(handle)[1])
 
 
 __all__ = ["router"]

@@ -7,6 +7,7 @@ with that its tables cannot rank by. Any other mode finds nothing.
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -27,9 +28,11 @@ from search.services.postprocess import postprocess_hits
 from search.services.rerank import rerank_by_text
 from search.services.spec import SearchMode, SearchSpec
 from search.services.target import SearchTarget, resolve_target
+from workbench.build_slots import BuildSlots
 from workbench.exceptions import ServiceUnavailableError, ValidationError
 from workbench.lancekit.nearest import vector_search
 from workbench.lancekit.row_filters import RowFilter, where_of
+from workbench.lancekit.scans import SCAN_OPTIONS, in_scan_slot, judged
 from workbench.lancekit.words import words_query
 
 
@@ -42,7 +45,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["run_search"]
+__all__ = ["SearchContext", "plan_search", "run_search"]
 
 
 class SearchContext(BaseModel):
@@ -51,7 +54,6 @@ class SearchContext(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     target: SearchTarget
-    get_reranker: Callable[[], VLLMReranker]
     spec: SearchSpec
     filters: tuple[RowFilter, ...]
     #: The filters over the row table, ``None`` for none.
@@ -62,9 +64,26 @@ class SearchContext(BaseModel):
     deadline: Deadline
     text_vec: Any | None = None
     image_vec: Any | None = None
+    #: Ends a filtered search nobody waits for any more, asked before each of its rankings.
+    check: Callable[[], None] = lambda: None
+
+    @property
+    def scan(self) -> dict[str, Any] | None:
+        """The scanner's options of a filtered ranking, which bound what it holds."""
+        return SCAN_OPTIONS if self.where else None
 
 
-def _maybe_rerank(ctx: SearchContext, hits: pa.Table) -> pa.Table:
+class _Ranked(BaseModel):
+    """What a mode ranked, before anything is asked of the reranker."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    hits: pa.Table
+    #: Whether a search that asks for it has these reranked by their text.
+    by_text: bool = True
+
+
+def _maybe_rerank(ctx: SearchContext, hits: pa.Table, get_reranker: Callable[[], VLLMReranker]) -> pa.Table:
     """``hits``, their head reranked where the search asks for it.
 
     Raises:
@@ -74,7 +93,7 @@ def _maybe_rerank(ctx: SearchContext, hits: pa.Table) -> pa.Table:
         return hits
     try:
         return rerank_by_text(
-            ctx.get_reranker,
+            get_reranker,
             ctx.rerank_query,
             hits,
             body_column=ctx.target.body_column,
@@ -113,6 +132,7 @@ def _query_vec(ctx: SearchContext, binding: VectorBinding) -> np.ndarray | None:
 
 def _vector_leg(ctx: SearchContext, binding: VectorBinding, vec: np.ndarray, *, n: int) -> pa.Table:
     """The hits nearest ``vec`` in one space, ranked on the row table or on the frames that join to it."""
+    ctx.check()
     target = ctx.target
     if binding.table == target.row_table_name:
         return vector_search(
@@ -122,6 +142,7 @@ def _vector_leg(ctx: SearchContext, binding: VectorBinding, vec: np.ndarray, *, 
             payload_columns=target.payload_columns,
             n=n,
             where=ctx.where,
+            scan=ctx.scan,
         )
     return frame_search(
         target.datasets[binding.table],
@@ -130,6 +151,7 @@ def _vector_leg(ctx: SearchContext, binding: VectorBinding, vec: np.ndarray, *, 
         column=binding.column,
         n=n,
         where=ctx.where,
+        scan=ctx.scan,
         scope_where=where_both_hold(target.datasets[binding.table].schema, ctx.filters),
     )
 
@@ -146,41 +168,40 @@ def _keyword_query(ctx: SearchContext, column: str) -> MatchQuery | PhraseQuery:
 
 def _keyword_leg(ctx: SearchContext, fts: FtsBinding, *, n: int) -> pa.Table:
     """The best ``n`` rows by keyword."""
+    ctx.check()
     return keyword_search(
         ctx.target.row_ds,
         _keyword_query(ctx, fts.column),
         payload_columns=ctx.target.payload_columns,
         n=n,
         where=ctx.where,
+        scan=ctx.scan,
     )
 
 
-def _search_fts(ctx: SearchContext) -> pa.Table:
+def _search_fts(ctx: SearchContext) -> _Ranked:
     """Rank rows by keyword."""
-    return _maybe_rerank(ctx, _keyword_leg(ctx, _fts_binding(ctx.target), n=ctx.spec.n))
+    return _Ranked(hits=_keyword_leg(ctx, _fts_binding(ctx.target), n=ctx.spec.n))
 
 
-def _search_vector_mode(ctx: SearchContext) -> pa.Table:
+def _search_vector_mode(ctx: SearchContext) -> _Ranked:
     """Rank by the vector space the mode names, or find nothing where the query cannot search it.
 
     Hits of a picture space keep the order of their likeness and are never reranked by text.
     """
     binding = ctx.target.binding(ctx.spec.mode)
-    if binding is None:
-        return pa.table({})
-    vec = _query_vec(ctx, binding)
-    if vec is None:
-        return pa.table({})
-    hits = _vector_leg(ctx, binding, vec, n=ctx.spec.n)
-    return _maybe_rerank(ctx, hits) if binding.query_encoder != "image" else hits
+    vec = _query_vec(ctx, binding) if binding is not None else None
+    if binding is None or vec is None:
+        return _Ranked(hits=pa.table({}))
+    return _Ranked(hits=_vector_leg(ctx, binding, vec, n=ctx.spec.n), by_text=binding.query_encoder != "image")
 
 
-def _search_vector_fts_mode(ctx: SearchContext) -> pa.Table:
+def _search_vector_fts_mode(ctx: SearchContext) -> _Ranked:
     """Rank a vector space's captions by keyword, for a mode named ``<key>_fts``."""
     key = ctx.spec.mode[: -len("_fts")]
     binding = ctx.target.binding(key)
     if binding is None or not binding.caption_source:
-        return pa.table({})
+        return _Ranked(hits=pa.table({}))
     hits = frame_fts_search(
         ctx.target.datasets[binding.table],
         ctx.target,
@@ -188,9 +209,10 @@ def _search_vector_fts_mode(ctx: SearchContext) -> pa.Table:
         column=binding.caption_source,
         n=ctx.spec.n,
         where=ctx.where,
+        scan=ctx.scan,
         scope_where=where_both_hold(ctx.target.datasets[binding.table].schema, ctx.filters),
     )
-    return _maybe_rerank(ctx, hits)
+    return _Ranked(hits=hits)
 
 
 def _row_text_binding(target: SearchTarget) -> VectorBinding | None:
@@ -207,7 +229,7 @@ def _row_text_binding(target: SearchTarget) -> VectorBinding | None:
     return None
 
 
-def _search_hybrid(ctx: SearchContext) -> pa.Table:
+def _search_hybrid(ctx: SearchContext) -> _Ranked:
     """Rank rows by keyword and by vector, fused by the request's weight or else by rank.
 
     Raises:
@@ -225,15 +247,16 @@ def _search_hybrid(ctx: SearchContext) -> pa.Table:
     if binding.column not in target.row_ds.schema.names:
         raise ValidationError("text embeddings are not built for this dataset")
     query = _keyword_query(ctx, fts.column)
-    leg: dict[str, Any] = {"payload_columns": target.payload_columns, "n": spec.n, "where": ctx.where}
+    leg: dict[str, Any] = {"payload_columns": target.payload_columns, "n": spec.n, "where": ctx.where, "scan": ctx.scan}
     # By the distance the column's index was built for, since no other ranking of this space is compared with it.
     nearest = vector_search(target.row_ds, ctx.text_vec, binding.column, metric=None, with_row_id=True, **leg)
+    ctx.check()
     keyword = keyword_search(target.row_ds, query, with_row_id=True, **leg)
     fused = fused_by_rank(nearest, keyword, n=spec.n) if spec.weight is None else fused_by_weight(nearest, keyword, weight=spec.weight, n=spec.n)
-    return _maybe_rerank(ctx, fused)
+    return _Ranked(hits=fused)
 
 
-def _search_all(ctx: SearchContext) -> pa.Table:
+def _search_all(ctx: SearchContext) -> _Ranked:
     """Rank by keyword and by every vector space the query can search, and fuse the rankings.
 
     One ranking that fails fails the search, because hits that lack a ranking look complete.
@@ -246,20 +269,18 @@ def _search_all(ctx: SearchContext) -> pa.Table:
         vec = _query_vec(ctx, binding)
         if vec is not None:
             rankings.append(_vector_leg(ctx, binding, vec, n=spec.n * 3))
-    fused = _maybe_rerank(ctx, reciprocal_rank_fusion(rankings, key_fields=target.key_fields))
-    # A table with no columns has as many rows as it is sliced to (pyarrow 25.0.0), and no ranking may find a hit.
-    return fused.slice(0, spec.n) if fused.num_rows else fused
+    return _Ranked(hits=reciprocal_rank_fusion(rankings, key_fields=target.key_fields))
 
 
 #: Every mode that is not named after a vector space.
-_COMPOSITE_HANDLERS: dict[str, Callable[[SearchContext], pa.Table]] = {
+_COMPOSITE_HANDLERS: dict[str, Callable[[SearchContext], _Ranked]] = {
     SearchMode.FTS.value: _search_fts,
     SearchMode.HYBRID.value: _search_hybrid,
     SearchMode.ALL.value: _search_all,
 }
 
 
-def _dispatch(ctx: SearchContext) -> pa.Table:
+def _dispatch(ctx: SearchContext) -> _Ranked:
     """Rank by one of `_COMPOSITE_HANDLERS`, else by the vector space the mode names, or by its captions with ``_fts``."""
     mode = ctx.spec.mode
     composite = _COMPOSITE_HANDLERS.get(mode)
@@ -320,46 +341,76 @@ def _embedded(
     return text_vec, image_vec
 
 
-def run_search(
+def _require_filters_within_bounds(handle: DatasetHandle, target: SearchTarget, filters: tuple[RowFilter, ...]) -> None:
+    """Judge the filters on each table they narrow (`workbench.lancekit.scans.judged`): the row table, which every way of
+    searching reads them on, and each other a search may rank that holds their columns.
+
+    Raises:
+        ValidationError: They read or hold more than their bounds.
+    """
+    for name, table in target.datasets.items():
+        if name == target.row_table_name or where_both_hold(table.schema, filters):
+            judged(table, handle.descriptor.tables[name], filters)
+
+
+def plan_search(
     handle: DatasetHandle,
     *,
     get_embedder: Callable[[], EmbeddingClient],
-    get_reranker: Callable[[], VLLMReranker],
     spec: SearchSpec,
     filters: tuple[RowFilter, ...] = (),
     image_bytes: bytes | None,
     deadline: Deadline,
-) -> pa.Table:
-    """Search one dataset, and answer its hits as `postprocess_hits` completes them.
-
-    A request with neither text nor a picture ranks nothing, and finds nothing: the rows its filters admit are the viewer's to
-    list (``GET /api/rows``).
+) -> SearchContext | None:
+    """One search of one dataset, its tables opened, its filters judged and its query embedded; ``None`` for a request with
+    neither text nor a picture, which ranks nothing: the rows its filters admit are the viewer's to list (``GET /api/rows``).
 
     Raises:
-        ValidationError: The dataset cannot answer the search, or the person's picture is wrong.
+        ValidationError: The dataset cannot answer the search, the person's picture is wrong, or the filters are more to
+            read than a filter may.
         UnprocessableError: A filter names no column of the searched table, or an operator or a value its column does not take.
-        ServiceUnavailableError: The embedding server or the reranker did not answer within ``deadline``, or the frames
-            could not be ranked.
+        ServiceUnavailableError: The embedding server did not answer within ``deadline``.
         VersionGoneError: The read names a version that a table does not hold any more.
     """
     target = resolve_target(handle, spec.table)
     where = where_of(target.row_ds.schema, filters) or None
     if not spec.q and not spec.q_vec and image_bytes is None:
-        return pa.table({})
+        return None
     if (why := target.lost_modes.get(spec.mode)) is not None:
         raise ValidationError(f"this dataset cannot be searched this way: {why}")
+    if where:
+        _require_filters_within_bounds(handle, target, filters)
     text_vec, image_vec = _embedded(target, spec, image_bytes, get_embedder, deadline)
-    hits = _dispatch(
-        SearchContext(
-            target=target,
-            get_reranker=get_reranker,
-            spec=spec,
-            filters=filters,
-            where=where,
-            rerank_query=" ".join(p for p in (spec.q, spec.q_vec) if p),
-            deadline=deadline,
-            text_vec=text_vec,
-            image_vec=image_vec,
-        )
+    return SearchContext(
+        target=target,
+        spec=spec,
+        filters=filters,
+        where=where,
+        rerank_query=" ".join(p for p in (spec.q, spec.q_vec) if p),
+        deadline=deadline,
+        text_vec=text_vec,
+        image_vec=image_vec,
     )
-    return postprocess_hits(hits, target)
+
+
+def run_search(ctx: SearchContext | None, *, get_reranker: Callable[[], VLLMReranker], slots: BuildSlots, stop: threading.Event | None) -> pa.Table:
+    """The hits of the search ``ctx`` plans, as `postprocess_hits` completes them. A filtered one ranks in one of ``slots``,
+    until its deadline or until ``stop`` is set (`workbench.lancekit.scans.in_scan_slot`), and gives it back before the
+    reranker is asked.
+
+    Raises:
+        ValidationError: The dataset cannot answer the search.
+        BuildsBusy: The search is filtered and every slot is taken.
+        CallerGone: ``stop`` was set.
+        ServiceUnavailableError: The reranker did not answer by the search's deadline, the filtered ranking ran past its
+            own, or the frames could not be ranked.
+    """
+    if ctx is None:
+        return pa.table({})
+    if ctx.where:
+        ranked = in_scan_slot(slots, stop, lambda check: _dispatch(ctx.model_copy(update={"check": check})), doing="this filtered search")
+    else:
+        ranked = _dispatch(ctx)
+    hits = _maybe_rerank(ctx, ranked.hits, get_reranker) if ranked.by_text else ranked.hits
+    # A table with no columns has as many rows as it is sliced to (pyarrow 25.0.0), and no ranking may find a hit.
+    return postprocess_hits(hits.slice(0, ctx.spec.n) if hits.num_rows else hits, ctx.target)

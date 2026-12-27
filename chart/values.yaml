@@ -580,8 +580,9 @@ media:
     # the table reads around the model calls, or the Gateway cuts a search the service would have answered.
     routeTimeoutSeconds: 130
     # The one byte budget of the hits search keeps (`workbench.lancekit.answers`), each a page of rows with its text.
-    # Search divides its limit as the viewer does, with the one picture it reads at a time reserved (480 MiB) and no
-    # builds or sort: at 3Gi, (3072 - 320 - 64 - 256 - 480) x 4/7 = 1115 MiB, 557 for each of two sources.
+    # Search divides its limit as the viewer does, with the one picture it reads at a time reserved (480 MiB), its one
+    # filtered search at a time (256 MiB) and no builds: at 3Gi, (3072 - 320 - 64 - 256 - 480 - 256) x 4/7 = 969 MiB, 484
+    # for each of two sources.
     answerBytes: 67108864
     resources:
       requests: { cpu: 100m, memory: 1Gi }

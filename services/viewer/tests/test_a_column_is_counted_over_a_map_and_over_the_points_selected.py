@@ -24,10 +24,10 @@ from tests.vending_catalog import VendingCatalog
 from viewer.api import security
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
-from viewer.services import plain_rows
 from viewer.services.atlas_reads import SummarisedReads
 from workbench.build_slots import BuildSlots
 from workbench.governed.token_exchange import LakehouseCaller
+from workbench.lancekit import scans
 from workbench.lancekit.read_summary import READ_SUMMARY_HEADER
 
 
@@ -189,7 +189,7 @@ def test_a_whole_its_time_bound_cut_says_so_and_is_not_kept(viewer: TestClient, 
 
 def test_a_count_takes_the_pods_scan_slot_or_is_refused_with_when_to_ask_again(viewer: TestClient) -> None:
     kept = _whole(viewer, "minutes")
-    slots = viewer.app.state.resources.sort_slots = BuildSlots("sort or filter", plain_rows.SORT_SLOTS)
+    slots = viewer.app.state.resources.sort_slots = BuildSlots("sort or filter", scans.SCAN_SLOTS)
 
     with slots.acquire():
         busy = [_whole(viewer, "genre"), _selected(viewer, kept, [0])]
@@ -202,11 +202,11 @@ def test_a_count_takes_the_pods_scan_slot_or_is_refused_with_when_to_ask_again(v
 
 def test_a_count_nobody_waits_for_ends_at_its_next_step(viewer: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     left, ended = threading.Event(), threading.Event()
-    scans: list[object] = []
+    read_with: list[object] = []
     read = SummarisedReads.scan
 
     def scan(self: SummarisedReads, source: Any, **options: Any) -> pa.Table:
-        scans.append(options)
+        read_with.append(options)
         assert left.wait(30)
         return read(self, source, **options)
 
@@ -216,14 +216,14 @@ def test_a_count_nobody_waits_for_ends_at_its_next_step(viewer: TestClient, monk
     monkeypatch.setattr(distribution, "STEP_ROWS", 8)
     monkeypatch.setattr(SummarisedReads, "scan", scan)
     monkeypatch.setattr(Request, "is_disconnected", gone)
-    monkeypatch.setattr(plain_rows, "release_memory", ended.set)
+    monkeypatch.setattr(scans, "release_memory", ended.set)
 
     answer = _whole(viewer, "minutes")
     left.set()
 
     assert answer.status_code == 503
     assert ended.wait(30)
-    assert len(scans) == 1
+    assert len(read_with) == 1
 
 
 def test_a_kept_count_answers_nobody_the_catalog_refuses(tmp_path: Path) -> None:

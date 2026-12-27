@@ -6,6 +6,7 @@ from typing import Final, Self
 
 from pydantic import Field, HttpUrl, model_validator
 
+from workbench.lancekit.scans import SCAN_SLOT_BYTES, SCAN_SLOTS
 from workbench.media.config import GovernedMediaSettings
 from workbench.media.memory import HELD_OPEN_BYTES, MiB
 
@@ -27,11 +28,6 @@ DERIVE_READS: Final = 2
 #: its coarse levels 2.75 MB of cells, 3.7 MB of JSON): 5.5 MB of Python objects and 6.9 MB of Arrow at their peak beside
 #: the body, 16 MB in all; reserved with room for the parser's own.
 DERIVE_READ_BYTES: Final = 24 * MiB
-#: What the one sorted read at a time may hold (`viewer.services.plain_rows.SORT_HELD_BYTES` bounds the rows it keeps).
-#: Measured 2026-12-07 on pylance 15.0.0 with the image's allocator settings and the sort's own scan options, at the
-#: deepest offset each admits: +150 MB on the 10,000,000-row text column (offset 100,000), +218 MB on a 1,000,000-row
-#: 350-character column (83,929) and +215 MB on 150,000 rows of repetitive 3,000-character text (9,977).
-SORT_SLOT_BYTES: Final = 256 * MiB
 #: How many (table, version) opens the viewer keeps for signed reads, least recently used dropped first.
 SERVICE_OPENS: Final = 64
 #: How many blob cells of those tables the viewer keeps open for the next range of the same link, least recently read
@@ -84,7 +80,7 @@ class ViewerSettings(GovernedMediaSettings):
             **super().reserved_memory(),
             "derived builds": self.derived_builds * DERIVED_BUILD_BYTES,
             "derive answers": DERIVE_READS * DERIVE_READ_BYTES,
-            "sort": SORT_SLOT_BYTES,
+            "sort or filter": SCAN_SLOTS * SCAN_SLOT_BYTES,
             "signed reads": SERVICE_OPENS * HELD_OPEN_BYTES + SERVICE_CELLS * HELD_CELL_BYTES,
         }
 

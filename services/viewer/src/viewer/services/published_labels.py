@@ -54,7 +54,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 from pydantic import ValidationError as MalformedError
 
 from viewer.services.integrity import EXAMPLES, OutOfTime, Watch, key_hashes
-from viewer.services.plain_rows import SCAN_OPTIONS, cut_text, in_scan_slot, require_read_within
+from viewer.services.plain_rows import cut_text
 from workbench.arrow_answers import compute, with_metadata
 from workbench.build_slots import BuildSlots
 from workbench.deadline import request_within
@@ -71,6 +71,7 @@ from workbench.lancekit.predicate import and_, eq, or_, quote_literal
 from workbench.lancekit.read_summary import cut, opened, scan, scan_batches
 from workbench.lancekit.registry import DatasetHandle, open_once
 from workbench.lancekit.row_filters import quote_column
+from workbench.lancekit.scans import SCAN_OPTIONS, in_scan_slot, require_read_within
 from workbench.media.state import AppState
 from workbench.published_labels import FORMAT_VERSION_KEY, MAX_LEVELS, NO_SHAPE, AboutLabels, PublishedClass, about
 from workbench.sources import Located, SjobodSource, SourceIdentity

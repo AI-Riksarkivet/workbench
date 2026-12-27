@@ -31,7 +31,7 @@ import re
 import subprocess
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Annotated, Final, Literal
 from uuid import uuid4
@@ -59,7 +59,7 @@ from viewer.services.query_text import (
 from workbench.arrow_answers import with_metadata
 from workbench.arrow_ipc import ArrowBodyError, decode_arrow_body
 from workbench.child_process import ended, read_bounded, read_tail, spawn
-from workbench.exceptions import ConflictError, ServiceUnavailableError
+from workbench.exceptions import ConflictError, ServiceUnavailableError, UnprocessableError
 from workbench.lancekit.answers import AnswerKey, depends_on_the_moment, keyed_reads
 from workbench.lancekit.cell_kinds import ColumnKind, column_kind, vector_dim
 from workbench.lancekit.descriptor import GraphBinding
@@ -193,6 +193,8 @@ class Query(BaseModel):
     values: dict[str, Value]
     tables: dict[str, lance.LanceDataset]
     graph: GraphBinding | None = None
+    #: The columns of its answer that are read; all of them where none is named.
+    only: list[str] = Field(default_factory=list)
     key: AnswerKey
     #: What tells this run of a statement whose answer depends on the moment (``now()``, ``random()``) from the next.
     run: str | None = None
@@ -249,8 +251,9 @@ def _tables_named(handle: DatasetHandle, text: str) -> list[str]:
     return names
 
 
-def opened_query(handle: DatasetHandle, request: AnswerRequest) -> Query:
-    """``request``'s statement with the tables it may read opened as ``handle``'s caller, at the versions the read is made at.
+def opened_query(handle: DatasetHandle, request: AnswerRequest, only: Sequence[str] = ()) -> Query:
+    """``request``'s statement with the tables it may read opened as ``handle``'s caller, at the versions the read is made at;
+    of one of SQL ``only`` those columns of its answer are read, all of them where none is named.
 
     Raises:
         QueryRefused: It is no read, waits for a value it was not given, or asks a graph the dataset does not hold.
@@ -266,7 +269,7 @@ def opened_query(handle: DatasetHandle, request: AnswerRequest) -> Query:
         run = request.answer.partition(".")[2] if request.answer else ""
         run = run or uuid4().hex
     names = graph.tables() if graph is not None else _tables_named(handle, request.text)
-    tables, key = keyed_reads(handle, names, "query", language, request.text, values, run)
+    tables, key = keyed_reads(handle, names, "query", language, request.text, values, run, *only)
     return Query(
         language=language,
         text=without_comments(request.text, language),
@@ -275,6 +278,7 @@ def opened_query(handle: DatasetHandle, request: AnswerRequest) -> Query:
         graph=graph,
         key=key,
         run=run,
+        only=list(only) if language is Language.SQL else [],
         unreadable={name: why for name, why in handle.descriptor.unreadable.items() if why != LISTED_NOT_YOURS},
     )
 
@@ -292,6 +296,7 @@ def _job(query: Query) -> QueryJob:
         values=query.values,
         tables=tables,
         graph=query.graph,
+        only=query.only,
         ordered=states_an_order(query.text, query.language),
         max_rows=MAX_ROWS,
         max_bytes=MAX_BYTES,
@@ -396,6 +401,7 @@ def run_query(query: Query, stop: threading.Event) -> pa.Table:
     Raises:
         Cancelled: ``stop`` was set: nobody waits for it.
         QueryRefused: The engine could not plan or run it, or it passed a bound.
+        UnprocessableError: Its answer lacks a column of :attr:`Query.only`, or holds one twice.
         VersionGoneError: A table was made again since the caller opened it.
         ServiceUnavailableError: A table could not be read from its store.
     """
@@ -417,6 +423,12 @@ def run_query(query: Query, stop: threading.Event) -> pa.Table:
             "media",
             f"{named or 'A column this query answers'} holds media, which a query does not read. Its rows' other columns can be asked for.",
             at=find_name(query.text, query.language, named) if named else None,
+        )
+    if outcome.failed == "lacking":
+        raise UnprocessableError(f"an answer names items by {' and '.join(query.only)}, and this one has no {outcome.detail}")
+    if outcome.failed == "twice":
+        raise UnprocessableError(
+            f"an answer names items by {' and '.join(query.only)}, and this one has two columns named {outcome.detail}: leave one out, or rename it with AS"
         )
     if outcome.failed == "plan":
         raise plan_refusal(query.text, outcome.detail, query.graph, query.unreadable)

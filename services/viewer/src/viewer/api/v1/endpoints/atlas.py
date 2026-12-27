@@ -48,7 +48,7 @@ from viewer.schemas.atlas import AtlasStatusResponse, ChunkKeys, ChunkRowIds, Se
 from viewer.services.atlas_reads import LONG_LIVED, READS, as_problems, counted, described_space, table_identity
 from viewer.services.derived_views import ATLAS_POINTS
 from viewer.services.matches import every_match, match_body
-from viewer.services.plain_rows import at_version, in_scan_slot
+from viewer.services.plain_rows import at_version
 from workbench.arrow_answers import (
     arrow_answer,
     arrow_bytes_answer,
@@ -75,6 +75,7 @@ from workbench.lancekit.read_at import AtParam, VersionAt
 from workbench.lancekit.read_summary import answered, asked, cut, scan
 from workbench.lancekit.registry import DatasetHandle, DescribedAnewError, table_dataset
 from workbench.lancekit.row_filters import FiltersParam, RowFilter
+from workbench.lancekit.scans import in_scan_slot
 from workbench.lancekit.words import MAX_WORDS, MOST_FUZZY, words_query
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.read_route import ReadRoute

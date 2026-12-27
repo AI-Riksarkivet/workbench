@@ -137,6 +137,15 @@ class RowFilter(BaseModel):
             raise UnprocessableError(f"a filter could not be read: {wrong}") from exc
 
 
+class FilterRefused(UnprocessableError):
+    """A filter its table does not take, named (``column``, ``op``) so that a page can let go of that one and no other."""
+
+    problem_type = "about:blank#filter-refused"
+
+    def __init__(self, asked: RowFilter, detail: str) -> None:
+        super().__init__(detail, extensions={"filter": {"column": asked.column, "op": asked.op.value}})
+
+
 #: What a filter may ask of a column, by its kind.
 _OPERATORS: Final[dict[ColumnKind, tuple[FilterOperator, ...]]] = {
     ColumnKind.TEXT: (FilterOperator.CONTAINS, *_EQUAL, *_NULLS),
@@ -174,17 +183,17 @@ def predicate_of(asked: RowFilter, field: pa.Field, quoted: str) -> str:
     """``asked`` as Lance's SQL reads it, over ``field`` written as ``quoted``.
 
     Raises:
-        UnprocessableError: The column's type does not offer the operator, the operator lacks its value or takes none,
+        FilterRefused: The column's type does not offer the operator, the operator lacks its value or takes none,
             or the value is not one the type holds; each names the column.
     """
     name, op = field.name, asked.op
     offered = operators_of(field)
     if op not in offered:
         can = f"it takes {', '.join(offered)}" if offered else "no filter reads it"
-        raise UnprocessableError(f"column {name!r} holds {field.type} values, which the filter {op.value!r} does not apply to: {can}")
+        raise FilterRefused(asked, f"column {name!r} holds {field.type} values, which the filter {op.value!r} does not apply to: {can}")
     if op in VALUELESS:
         if asked.value is not None:
-            raise UnprocessableError(f"the filter {op.value!r} on column {name!r} takes no value")
+            raise FilterRefused(asked, f"the filter {op.value!r} on column {name!r} takes no value")
         # A boolean stored as a byte (Arrow's `bool8`) is true for every value but 0.
         in_a_byte = pa.types.is_integer(value_type(field))
         return {
@@ -194,13 +203,13 @@ def predicate_of(asked: RowFilter, field: pa.Field, quoted: str) -> str:
             FilterOperator.NOT_NULL: f"{quoted} IS NOT NULL",
         }[op]
     if asked.value is None or (op is FilterOperator.CONTAINS and not asked.value):
-        raise UnprocessableError(f"the filter {op.value!r} on column {name!r} needs a value")
+        raise FilterRefused(asked, f"the filter {op.value!r} on column {name!r} needs a value")
     if op is FilterOperator.CONTAINS:
         if (item := _item(field)) is not None:
-            return f"array_has({quoted}, {_literal(asked.value, field, item)})"
+            return f"array_has({quoted}, {_literal(asked, asked.value, field, item)})"
         text = f"json_extract({quoted}, '$')" if is_json(field) else quoted
         return f"contains({text}, {quote_literal(asked.value)})"
-    literal = _literal(asked.value, field, field)
+    literal = _literal(asked, asked.value, field, field)
     read = _compared_as(quoted, value_type(field))
     if op is FilterOperator.EQ:
         return f"{read} = {literal}"
@@ -228,15 +237,15 @@ def asked_of(schema: pa.Schema, asked: RowFilter) -> list[RowFilter]:
     one of each topic layer.
 
     Raises:
-        UnprocessableError: The table has no such column, or a topic is asked for otherwise than by its name.
+        FilterRefused: The table has no such column, or a topic is asked for otherwise than by its name.
     """
     if asked.column in schema.names:
         return [asked]
     layers = topic_layer_columns(schema.names) if asked.column == TOPIC_FILTER else []
     if not layers:
-        raise UnprocessableError(f"the table has no column {asked.column!r} to filter by")
+        raise FilterRefused(asked, f"the table has no column {asked.column!r} to filter by")
     if asked.op is not FilterOperator.EQ:
-        raise UnprocessableError(f"a topic is filtered by its name alone: {FilterOperator.EQ.value!r}, not {asked.op.value!r}")
+        raise FilterRefused(asked, f"a topic is filtered by its name alone: {FilterOperator.EQ.value!r}, not {asked.op.value!r}")
     return [asked.model_copy(update={"column": layer}) for layer in layers]
 
 
@@ -244,7 +253,7 @@ def where_of(schema: pa.Schema, filters: Sequence[RowFilter]) -> str:
     """The one Lance predicate ``filters`` make over a table of ``schema``, every one of them met; empty for none.
 
     Raises:
-        UnprocessableError: One names no column of the table, or an operator or a value its column does not take.
+        FilterRefused: One names no column of the table, or an operator or a value its column does not take.
     """
     clauses = []
     for asked in filters:
@@ -273,12 +282,12 @@ _UNITS: Final = {"s": "Second", "ms": "Millisecond", "us": "Microsecond", "ns": 
 _OFFSET: Final = re.compile(r"(?:Z|[+-]\d{2}:?\d{2})$")
 
 
-def _literal(value: str, field: pa.Field, held: pa.Field) -> str:
+def _literal(asked: RowFilter, value: str, field: pa.Field, held: pa.Field) -> str:
     """``value`` as a SQL literal of what column ``field`` holds, ``held`` (itself, or its list's item), converted by
     that type first.
 
     Raises:
-        UnprocessableError: The type cannot hold it; the message names the column, what it holds and the value.
+        FilterRefused: The type cannot hold it; the message names the column, what it holds and the value.
     """
     t = value_type(held)
     kind = column_kind(held)
@@ -287,7 +296,7 @@ def _literal(value: str, field: pa.Field, held: pa.Field) -> str:
     try:
         return _WRITTEN.get(kind, _integer)(value.strip(), t)
     except (ValueError, ArithmeticError, pa.ArrowException) as exc:
-        raise UnprocessableError(f"column {field.name!r} holds {_asked_as(value.strip(), kind, t)}, and {value!r} is not one") from exc
+        raise FilterRefused(asked, f"column {field.name!r} holds {_asked_as(value.strip(), kind, t)}, and {value!r} is not one") from exc
 
 
 def _asked_as(text: str, kind: ColumnKind, t: Any) -> str:
@@ -315,16 +324,27 @@ def _asked_as(text: str, kind: ColumnKind, t: Any) -> str:
     return f"whole numbers from {held.min} to {held.max}" if re.fullmatch(r"[+-]?\d+", text) else "whole numbers"
 
 
+#: What a number is written as: Python's own reader takes digits apart (``1_0``) and Arrow's hexadecimal (``0x10``), and
+#: neither is what a person who types one by mistake asked for.
+_NUMBER: Final = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?", re.ASCII)
+
+
+def _as_number(text: str) -> str:
+    if _NUMBER.fullmatch(text) is None:
+        raise ValueError("not a number")
+    return text
+
+
 def _cast(text: str, t: pa.DataType) -> pa.Scalar:
     return pa.scalar(text, pa.string()).cast(t)
 
 
 def _integer(text: str, t: pa.DataType) -> str:
-    return quote_literal(_cast(text, t).as_py())
+    return quote_literal(_cast(_as_number(text), t).as_py())
 
 
 def _float(text: str, t: pa.DataType) -> str:
-    number = float(text)
+    number = float(_as_number(text))
     if not math.isfinite(number) or not math.isfinite(pa.scalar(number, pa.float64()).cast(t).as_py()):
         raise ValueError("not a finite number")
     return quote_literal(number)
@@ -336,7 +356,7 @@ def _date(text: str, t: pa.DataType) -> str:
 
 def _decimal(text: str, t: pa.Decimal128Type) -> str:
     """A decimal of the column's own type: by a cast where a literal has not the digits or the scale (the module's note)."""
-    digits = quote_literal(f"{_cast(text, t).as_py():f}")
+    digits = quote_literal(f"{_cast(_as_number(text), t).as_py():f}")
     if t.scale < 0:
         return f"arrow_cast({digits}, '{_WHOLE_DECIMAL}')"
     return f"arrow_cast({digits}, 'Decimal256({t.precision}, {t.scale})')" if t.precision > _LITERAL_DIGITS else f"decimal({t.precision},{t.scale}) {digits}"
@@ -344,7 +364,7 @@ def _decimal(text: str, t: pa.Decimal128Type) -> str:
 
 def _duration(text: str, t: pa.DurationType) -> str:
     """A duration, asked in seconds, as a count of the column's own unit."""
-    count = decimal.Decimal(text).scaleb(_DECIMALS[t.unit])
+    count = decimal.Decimal(_as_number(text)).scaleb(_DECIMALS[t.unit])
     if count != count.to_integral_value():
         raise ValueError(f"finer than the column's {t.unit}")
     return f"arrow_cast({pa.scalar(int(count), pa.int64()).as_py()}, 'Duration({_UNITS[t.unit]})')"
@@ -412,6 +432,7 @@ __all__ = [
     "MAX_FILTERS",
     "VALUELESS",
     "FilterOperator",
+    "FilterRefused",
     "FiltersParam",
     "RowFilter",
     "asked_of",

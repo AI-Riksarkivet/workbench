@@ -18,6 +18,7 @@ from typing import Annotated, Final
 
 import lance
 from fastapi import APIRouter, Query, Request, Response
+from pydantic import TypeAdapter
 from starlette.concurrency import run_in_threadpool
 
 from viewer.api.dependencies import ScanSlotsDep
@@ -32,9 +33,11 @@ from workbench.arrow_answers import arrow_body, with_metadata
 from workbench.build_slots import in_turn
 from workbench.exceptions import NotFoundError
 from workbench.lancekit.answers import AnswerKey, IfNoneMatch, answer_bytes, keyed_reads, not_modified, tagged
+from workbench.lancekit.descriptor import Search
 from workbench.lancekit.keys import doc_of_key, item_filter, key_is
 from workbench.lancekit.read_at import AtParam
 from workbench.lancekit.read_summary import asked, scan_batches
+from workbench.lancekit.registry import DatasetHandle
 from workbench.lancekit.row_filters import FiltersParam, RowFilter
 from workbench.media.deps import DatasetParam, StateDep
 from workbench.media.read_route import ReadRoute
@@ -104,25 +107,36 @@ async def rows(
     return tagged(await in_turn(lambda: state.answers.get_or_build_async(key, build, len, gone=request.is_disconnected)), key)
 
 
-@router.get("/columns", dependencies=[READS_DATASET])
+_FILTER_COLUMNS: Final = TypeAdapter(list[FilterColumn])
+
+
+@router.get("/columns", dependencies=[READS_DATASET], response_model=list[FilterColumn])
 def columns(
     caller: CallerDep,
     state: StateDep,
     table: Annotated[str | None, Query(max_length=256, description="The declared search whose items are filtered; its default when none.")] = None,
     dataset: DatasetParam = None,
     at: AtParam = None,
-) -> list[FilterColumn]:
+    if_none_match: IfNoneMatch = None,
+) -> Response:
     """The columns of the dataset's items a filter may name, each with the operators its type offers
     (`workbench.lancekit.row_filters`), those the description names first. A column whose filter would read or hold more
-    than its bounds is left out (`viewer.services.plain_rows.filterable_columns`), and so are the word timings."""
+    than its bounds is left out (`viewer.services.plain_rows.filterable_columns`), and so are the word timings. Tagged by the
+    items' table as it was read, and kept."""
     handle = dataset_handle(state, dataset, caller, at=at)
     declared = handle.declared
     search = declared.search_named(table)
-    if search is None:
-        return []
     asked("the columns a filter may name")
-    ds = handle.dataset(search.row_table)
-    names = set(ds.schema.names)
+    opened, key = keyed_reads(handle, [search.row_table] if search is not None else [], "columns", table)
+
+    def build() -> bytes:
+        return _FILTER_COLUMNS.dump_json([] if search is None else _filter_columns(handle, search, opened[search.row_table]))
+
+    return answer_bytes(state.answers, key, if_none_match, build, media_type="application/json")
+
+
+def _filter_columns(handle: DatasetHandle, search: Search, ds: lance.LanceDataset) -> list[FilterColumn]:
+    declared, names = handle.declared, set(ds.schema.names)
     channels = [column for space in declared.atlas if space.table == search.row_table for channel in space.channels if (column := channel.source(names))]
     described = list(dict.fromkeys([*search.filterable, *channels, *hit_columns(declared, names)]))
     timings = alignments_binding(declared)

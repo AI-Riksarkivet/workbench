@@ -16,11 +16,11 @@ import pyarrow as pa
 from pydantic import BaseModel, Field
 
 from viewer.services.dataset_graph import GraphStructure, NodeTable, as_keys
-from viewer.services.plain_rows import SCAN_OPTIONS
 from workbench.lancekit.cells import GROUP_ROWS, ROW_ID, as_it_is, read_rows
 from workbench.lancekit.introspect import is_text_type
 from workbench.lancekit.predicate import eq, or_
 from workbench.lancekit.read_summary import cut, scan, scan_batches
+from workbench.lancekit.scans import SCAN_OPTIONS
 
 
 if TYPE_CHECKING:

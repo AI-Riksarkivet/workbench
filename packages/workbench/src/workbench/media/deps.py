@@ -12,7 +12,10 @@ from typing import Annotated
 
 from fastapi import Depends, Query, Request
 
+from workbench.build_slots import BuildSlots
+from workbench.lancekit.scans import SCAN_SLOTS
 from workbench.media.state import AppState
+from workbench.signals import Bound
 
 
 def get_state(request: Request) -> AppState:
@@ -21,6 +24,17 @@ def get_state(request: Request) -> AppState:
 
 
 StateDep = Annotated[AppState, Depends(get_state)]
+
+
+async def scan_slots(state: StateDep) -> BuildSlots:
+    """The pod's slots for a sort and for a read that may scan (`workbench.lancekit.scans.SCAN_SLOTS`): a filter's and an
+    item's neighbours' alike. Made on the event loop, so two requests never make two."""
+    if not isinstance(state.sort_slots, BuildSlots):
+        state.sort_slots = BuildSlots("sort or filter", SCAN_SLOTS, Bound.SORT_OR_FILTER)
+    return state.sort_slots
+
+
+ScanSlotsDep = Annotated[BuildSlots, Depends(scan_slots)]
 
 #: Optional ``?dataset=`` query param addressing a registry dataset (None = default).
 DatasetParam = Annotated[str | None, Query(description="Dataset id (default DB when omitted).")]

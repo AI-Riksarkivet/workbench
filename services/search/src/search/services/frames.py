@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import lance
 import pyarrow as pa
@@ -22,7 +22,7 @@ from workbench.lancekit.predicate import eq
 _MAX_JOIN_KEYS = 300
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     import numpy as np
 
@@ -54,12 +54,14 @@ def frame_search(
     n: int,
     where: str | None,
     scope_where: str | None = None,
+    scan: Mapping[str, Any] | None = None,
 ) -> pa.Table:
     """The rows whose frames are nearest ``vec`` in ``column``, best first, each with its best frame's ``_distance``.
 
-    ``scope_where`` narrows the frames that are ranked, and ``where`` the rows they are joined to.
+    ``scope_where`` narrows the frames that are ranked, and ``where`` the rows they are joined to. ``scan`` is the ranking's
+    own further options of the scanner.
     """
-    ranked = _ranked(lambda: vector_search(frames, vec, column, payload_columns=target.key_fields, n=n, where=scope_where))
+    ranked = _ranked(lambda: vector_search(frames, vec, column, payload_columns=target.key_fields, n=n, where=scope_where, scan=scan))
     return frames_to_row_hits(target, ranked, where)
 
 
@@ -72,6 +74,7 @@ def frame_fts_search(
     n: int,
     where: str | None,
     scope_where: str | None = None,
+    scan: Mapping[str, Any] | None = None,
 ) -> pa.Table:
     """The rows whose frames match ``query`` by keyword in ``column``, best first, each with its best frame's ``_score``.
 
@@ -79,7 +82,7 @@ def frame_fts_search(
     """
     if not query:
         return pa.table({})
-    ranked = _ranked(lambda: keyword_search(frames, MatchQuery(query, column), payload_columns=target.key_fields, n=n, where=scope_where))
+    ranked = _ranked(lambda: keyword_search(frames, MatchQuery(query, column), payload_columns=target.key_fields, n=n, where=scope_where, scan=scan))
     return frames_to_row_hits(target, ranked, where)
 
 

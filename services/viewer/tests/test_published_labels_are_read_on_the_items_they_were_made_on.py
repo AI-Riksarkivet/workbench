@@ -33,9 +33,10 @@ from tests.stand_in_lakehouse import StandInLakehouse, stand_in_lakehouse
 from tests.vending_catalog import keyed_store, vend
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
-from viewer.services import plain_rows, published_labels
+from viewer.services import published_labels
 from workbench.build_slots import BuildSlots
 from workbench.lancekit import cells as cell_reader
+from workbench.lancekit import scans
 from workbench.lancekit.keys import unit_key
 from workbench.media_time import TimeBase
 
@@ -296,7 +297,7 @@ def test_labels_in_a_file_too_large_to_read_beside_others_are_read_one_by_one_in
     monkeypatch.setattr(cell_reader, "scan_batches", told)
     monkeypatch.setattr(cell_reader, "FETCHED_BYTES", 1)
     monkeypatch.setattr(published_labels, "SLOT_FETCHED_BYTES", 1)
-    slots = estate.viewer.app.state.resources.sort_slots = BuildSlots("sort or filter", plain_rows.SORT_SLOTS)
+    slots = estate.viewer.app.state.resources.sort_slots = BuildSlots("sort or filter", scans.SCAN_SLOTS)
 
     with slots.acquire():
         busy = estate.item(published, estate.pages[0])
@@ -524,7 +525,7 @@ def test_the_labels_of_items_the_dataset_holds_no_more_are_counted_when_asked(es
 @pytest.mark.parametrize(
     ("module", "bound", "said"),
     [
-        (plain_rows, "FILTER_READ_BYTES", "bytes on disk, past the 1 byte"),
+        (scans, "FILTER_READ_BYTES", "bytes on disk, past the 1 byte"),
         (published_labels, "MOST_ITEMS", "the publish labels more than 1 items, too many to compare here"),
     ],
     ids=["more bytes than may be read", "more items than are compared"],

@@ -10,9 +10,8 @@ from fastapi import Depends, Query
 
 from viewer.api.security import SettingsDep
 from viewer.core.config import DERIVE_READS
-from viewer.services.plain_rows import SORT_SLOTS
 from workbench.build_slots import BuildSlots
-from workbench.media.deps import DatasetParam, StateDep
+from workbench.media.deps import DatasetParam, ScanSlotsDep, StateDep, scan_slots
 from workbench.signals import Bound
 
 
@@ -32,15 +31,6 @@ async def derive_slots(state: StateDep) -> BuildSlots:
     return state.derive_slots
 
 
-async def scan_slots(state: StateDep) -> BuildSlots:
-    """The pod's slots for a sort and for a read no index answers (`viewer.services.plain_rows.SORT_SLOTS`): a filter's
-    and an item's neighbours' alike. Made on the event loop, as the derived slots are."""
-    if not isinstance(state.sort_slots, BuildSlots):
-        state.sort_slots = BuildSlots("sort or filter", SORT_SLOTS, Bound.SORT_OR_FILTER)
-    return state.sort_slots
-
-
-ScanSlotsDep = Annotated[BuildSlots, Depends(scan_slots)]
 DerivedSlotsDep = Annotated[BuildSlots, Depends(derived_slots)]
 
 #: A document's key, which the dataset's identity then judges (`workbench.lancekit.keys.validate_doc_key`). In the query,

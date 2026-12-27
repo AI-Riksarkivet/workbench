@@ -13,9 +13,9 @@ dot product, which may be below 0 (measured on pylance 15.0.0).
 
 COST. Vectors an index does not cover are read whole and compared one by one, so that read is judged before it runs by
 the bound a filter with no index is (`plain_rows.require_read_within`) and takes its slot and its time
-(`plain_rows.in_scan_slot`). What it holds does not grow with a fragment, as a filter's columns do: measured 2026-12-22
+(`workbench.lancekit.scans.in_scan_slot`). What it holds does not grow with a fragment, as a filter's columns do: measured 2026-12-22
 with the scan options it runs on, +198 MiB over 250,000 vectors of 768 numbers in one fragment of 732 MiB, +203 over the
-same in five, +105 over 1,000,000 of 32: within the slot's reserve (`viewer.core.config.SORT_SLOT_BYTES`).
+same in five, +105 over 1,000,000 of 32: within the slot's reserve (`workbench.lancekit.scans.SCAN_SLOT_BYTES`).
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 from pydantic import BaseModel
 
-from viewer.services.plain_rows import ROW_ID, SCAN_OPTIONS, in_scan_slot, require_read_within
+from viewer.services.plain_rows import ROW_ID
 from workbench.arrow_answers import compute, key_of
 from workbench.build_slots import BuildSlots
 from workbench.lancekit.descriptor import Declared, EmbeddingBinding
@@ -37,6 +37,7 @@ from workbench.lancekit.introspect import VECTOR_INDEX, TableInfo
 from workbench.lancekit.keys import item_filter
 from workbench.lancekit.nearest import compared_by, vector_search
 from workbench.lancekit.read_summary import scan
+from workbench.lancekit.scans import SCAN_OPTIONS, in_scan_slot, require_read_within
 
 
 #: The most neighbours one item answers.

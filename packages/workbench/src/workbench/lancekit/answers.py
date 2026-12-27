@@ -363,7 +363,7 @@ class Answers:
 
     async def get_or_build_async[T](
         self,
-        key: AnswerKey,
+        key: AnswerKey | None,
         build: Callable[[threading.Event], T],
         size_of: Callable[[T], int],
         *,
@@ -371,6 +371,7 @@ class Answers:
         start: Callable[[], Callable[[], None] | None] | None = None,
     ) -> T:
         """The answer under ``key``, built in the threadpool once however many callers ask for it cold, and kept.
+        ``key`` ``None`` is an answer of this request alone, built and kept nowhere.
 
         ``start`` runs when a build starts (a build slot taken, `workbench.build_slots`), and what it returns when
         the build ends. A build is handed an event set once every caller waiting on it has left (``gone``, asked every
@@ -379,17 +380,19 @@ class Answers:
         Raises:
             CallerGone: This caller's client went away while it waited.
         """
-        found = self.get(key)
+        found = None if key is None else self.get(key)
         if found is not None:
             return cast("T", found)
-        flight = self._flights.get(key)
+        flight = None if key is None else self._flights.get(key)
         if flight is None or flight.cancelled.is_set():
             release = start() if start is not None else None
             cancelled = threading.Event()
             task = asyncio.ensure_future(self._build(key, build, size_of, cancelled, release))
             # A build every caller abandoned still ends, and its failure is read here rather than reported as never retrieved.
             task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
-            flight = self._flights[key] = _Flight(task=task, cancelled=cancelled)
+            flight = _Flight(task=task, cancelled=cancelled)
+            if key is not None:
+                self._flights[key] = flight
         flight.waiters += 1
         try:
             while True:
@@ -406,19 +409,25 @@ class Answers:
                 flight.cancelled.set()
 
     async def _build[T](
-        self, key: AnswerKey, build: Callable[[threading.Event], T], size_of: Callable[[T], int], cancelled: threading.Event, release: Callable[[], None] | None
+        self,
+        key: AnswerKey | None,
+        build: Callable[[threading.Event], T],
+        size_of: Callable[[T], int],
+        cancelled: threading.Event,
+        release: Callable[[], None] | None,
     ) -> tuple[T, Facts]:
         from starlette.concurrency import run_in_threadpool
 
         try:
             value, facts = await run_in_threadpool(lambda: _learned(lambda: build(cancelled)))
-            self.keep(key, value, size_of(value), facts)
+            if key is not None:
+                self.keep(key, value, size_of(value), facts)
             return value, facts
         finally:
             if release is not None:
                 release()
-            current = self._flights.get(key)
-            if current is not None and current.task is asyncio.current_task():
+            current = None if key is None else self._flights.get(key)
+            if key is not None and current is not None and current.task is asyncio.current_task():
                 self._flights.pop(key, None)
 
 

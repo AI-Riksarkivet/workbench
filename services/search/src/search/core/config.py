@@ -5,6 +5,7 @@ from typing import Final
 
 from pydantic import Field
 
+from workbench.lancekit.scans import SCAN_SLOT_BYTES, SCAN_SLOTS
 from workbench.media.config import GovernedMediaSettings
 from workbench.media.memory import MiB
 
@@ -23,7 +24,7 @@ class SearchSettings(GovernedMediaSettings):
     memory_limit_bytes: int = Field(default=3072 * MiB, gt=0, alias="WORKBENCH_MEMORY_LIMIT_BYTES")
 
     def reserved_memory(self) -> dict[str, int]:
-        return {**super().reserved_memory(), "one picture": PICTURE_BYTES}
+        return {**super().reserved_memory(), "one picture": PICTURE_BYTES, "filter": SCAN_SLOTS * SCAN_SLOT_BYTES}
 
 
 @lru_cache

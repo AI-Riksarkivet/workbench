@@ -5,9 +5,11 @@ Its filters are the viewer's own, each a column, an operator and a value in the 
 """
 
 import logging
+import threading
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from copy import copy
+from functools import cache, partial
 from typing import Annotated
 
 import pyarrow as pa
@@ -16,21 +18,20 @@ from pydantic import BaseModel, ConfigDict
 from pydantic import ValidationError as PydanticValidationError
 from starlette.concurrency import run_in_threadpool
 
-from search.api.dependencies import EmbedderFactoryDep, RerankerFactoryDep, StateDep
+from search.api.dependencies import EmbedderFactoryDep, RerankerFactoryDep, ScanSlotsDep, StateDep
 from search.api.security import READS_DATASET, CallerDep, FanOut
 from search.core.rate_limit import SEARCH_LIMIT, SEARCH_SCOPE, limiter
 from search.services.answer_keys import search_key
 from search.services.encoders.base import Deadline
-from search.services.encoders.embedding import EmbeddingClient
-from search.services.encoders.reranker import VLLMReranker
 from search.services.filters import search_in_words
 from search.services.fuse import reciprocal_rank_fusion
-from search.services.service import run_search
+from search.services.service import plan_search, run_search
 from search.services.spec import MAX_QUERY_CHARS, PostSearchSpec, SearchMode, SearchSpec
 from workbench.arrow_answers import arrow_answer
+from workbench.build_slots import in_turn
 from workbench.exceptions import DomainError, UnprocessableError, ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
-from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, compacted, merged, not_modified, table_bytes
+from workbench.lancekit.answers import UNKEPT, AnswerKey, CallerGone, IfNoneMatch, compacted, merged, not_modified, table_bytes
 from workbench.lancekit.read_at import AtParam
 from workbench.lancekit.read_summary import asked
 from workbench.lancekit.registry import DatasetHandle
@@ -61,32 +62,37 @@ def _search_key(state: AppState, handle: DatasetHandle, spec: SearchSpec, filter
     return search_key(state.settings, handle, spec, filters, image_bytes)
 
 
-def _cached_search(
-    state: AppState,
-    handle: DatasetHandle,
-    spec: SearchSpec,
-    filters: tuple[RowFilter, ...],
-    image_bytes: bytes | None,
-    get_embedder: Callable[[], EmbeddingClient],
-    get_reranker: Callable[[], VLLMReranker],
-    key: AnswerKey | None,
-) -> pa.Table:
-    """The search's hits, kept under ``key`` or searched now. It blocks."""
+class _Searching:
+    """What a search route asks with: the pod's state, its model clients and its slots, and when nobody waits any more."""
 
-    def _run() -> pa.Table:
-        return compacted(
-            run_search(
+    def __init__(self, request: Request, state: StateDep, get_embedder: EmbedderFactoryDep, get_reranker: RerankerFactoryDep, slots: ScanSlotsDep) -> None:
+        self._gone = request.is_disconnected
+        self._get_embedder, self._get_reranker, self._slots = get_embedder, get_reranker, slots
+        self.state = state
+
+    def one(
+        self, handle: DatasetHandle, spec: SearchSpec, filters: tuple[RowFilter, ...], image_bytes: bytes | None = None
+    ) -> Callable[[threading.Event | None], pa.Table]:
+        """One search of one dataset, to be run in a thread: run again, as a search that found the slot taken is
+        (`workbench.build_slots.in_turn`), it does not ask the embedding server again."""
+        plan = cache(
+            lambda: plan_search(
                 handle,
-                get_embedder=get_embedder,
-                get_reranker=get_reranker,
+                get_embedder=self._get_embedder,
                 spec=spec,
                 filters=filters,
                 image_bytes=image_bytes,
-                deadline=Deadline(state.settings.models_deadline_seconds),
+                deadline=Deadline(self.state.settings.models_deadline_seconds),
             )
         )
+        return lambda stop: compacted(run_search(plan(), get_reranker=self._get_reranker, slots=self._slots, stop=stop))
 
-    return state.answers.get_or_build(key, _run, table_bytes)
+    async def hits(self, key: AnswerKey | None, run: Callable[[threading.Event | None], pa.Table]) -> pa.Table:
+        """What ``run`` finds, kept under ``key`` or searched now, and ended once nobody waits."""
+        return await in_turn(lambda: self.state.answers.get_or_build_async(key, run, table_bytes, gone=self._gone))
+
+
+_SearchingDep = Annotated[_Searching, Depends()]
 
 
 def _answered(hits: _Hits, if_none_match: str | None) -> Response:
@@ -134,49 +140,35 @@ def _spec_from_query(request: Request) -> SearchSpec:
 
 @router.get("/search", dependencies=[READS_DATASET])
 @limiter.shared_limit(SEARCH_LIMIT, scope=SEARCH_SCOPE)
-def search_get(
+async def search_get(
     caller: CallerDep,
     request: Request,
-    state: StateDep,
-    get_embedder: EmbedderFactoryDep,
-    get_reranker: RerankerFactoryDep,
+    searching: _SearchingDep,
     corpus: FanOut = None,
     filters: FiltersParam = None,
     at: AtParam = None,
     if_none_match: IfNoneMatch = None,
 ) -> Response:
-    """Answer the hits as one Arrow IPC stream, best first, with a tag that holds until a table read is written again."""
-    spec = _spec_from_query(request)
-    hits = _search_rows(caller, request, state, get_embedder, get_reranker, corpus, at, spec, RowFilter.parse(filters), if_none_match)
-    return hits if isinstance(hits, Response) else _answered(hits, if_none_match)
-
-
-def _search_rows(
-    caller: LakehouseCaller,
-    request: Request,
-    state: AppState,
-    get_embedder: Callable[[], EmbeddingClient],
-    get_reranker: Callable[[], VLLMReranker],
-    corpus: list[str] | None,
-    at: list[str] | None,
-    spec: SearchSpec,
-    filters: tuple[RowFilter, ...],
-    if_none_match: str | None,
-) -> _Hits | Response:
+    """Answer the hits as one Arrow IPC stream, best first, with a tag that holds until a table read is written again. A
+    filtered search is judged before it runs, ranks in the pod's scan slot, or is answered 503 with Retry-After, and ends
+    once nobody waits."""
+    spec, wanted = _spec_from_query(request), RowFilter.parse(filters)
     if corpus is not None:
         if at:
             raise UnprocessableError("at= names the versions of one dataset's tables, and a fan-out over corpora reads each at its latest")
         if not corpus or (not spec.q and not spec.q_vec):
-            return _Hits(rows=pa.table({}))
-        return _fused_search(state, corpus, spec, filters, get_embedder, get_reranker, caller, if_none_match)
-    handle = dataset_handle(state, spec.dataset, caller, known_revision=_known_revision(request), at=at)
-    if not spec.q and not spec.q_vec:
-        return _Hits(rows=pa.table({}))
-    asked(*search_in_words(spec, filters))
-    key = _search_key(state, handle, spec, filters, None)
+            return _answered(_Hits(rows=pa.table({})), if_none_match)
+        key, run = await run_in_threadpool(_fused_search, searching, corpus, spec, wanted, caller)
+    else:
+        state = searching.state
+        handle = await run_in_threadpool(lambda: dataset_handle(state, spec.dataset, caller, known_revision=_known_revision(request), at=at))
+        if not spec.q and not spec.q_vec:
+            return _answered(_Hits(rows=pa.table({})), if_none_match)
+        key, run = await run_in_threadpool(_search_key, state, handle, spec, wanted, None), searching.one(handle, spec, wanted)
+    asked(*search_in_words(spec, wanted))
     if (unchanged := not_modified(key, if_none_match)) is not None:
         return unchanged
-    return _Hits(rows=_cached_search(state, handle, spec, filters, None, get_embedder, get_reranker, key), key=key)
+    return _answered(_Hits(rows=await searching.hits(key, run), key=key), if_none_match)
 
 
 @contextmanager
@@ -192,22 +184,17 @@ def _of(dataset_id: str) -> Generator[None]:
 
 
 def _fused_search(
-    state: AppState,
-    corpora: list[str],
-    spec: SearchSpec,
-    filters: tuple[RowFilter, ...],
-    get_embedder: Callable[[], EmbeddingClient],
-    get_reranker: Callable[[], VLLMReranker],
-    caller: LakehouseCaller,
-    if_none_match: str | None,
-) -> _Hits | Response:
-    """Search several datasets one after another, and fuse their hits by rank.
+    searching: _Searching, corpora: list[str], spec: SearchSpec, filters: tuple[RowFilter, ...], caller: LakehouseCaller
+) -> tuple[AnswerKey | None, Callable[[threading.Event | None], pa.Table]]:
+    """The key of a search of several datasets, and what runs it: it searches them one after another, and fuses their hits
+    by rank.
 
     Each is searched with the same filters, so one that lacks a column of theirs refuses the search. One that declares no search is left out. One that refuses the
     search, or fails, makes the whole answer that refusal or failure, since hits that lack a dataset look complete. The
     fused hits are kept and tagged only where the hits of every dataset read may be.
     """
-    corpora_read: dict[str, tuple[DatasetHandle, AnswerKey | None]] = {}
+    state = searching.state
+    corpora_read: dict[str, tuple[DatasetHandle, AnswerKey | None, Callable[[threading.Event | None], pa.Table]]] = {}
     for dataset_id in dict.fromkeys(corpora):
         with _of(dataset_id):
             handle = dataset_handle(state, dataset_id, caller)
@@ -215,19 +202,19 @@ def _fused_search(
             if declared is None or declared.search is None:
                 logger.info("fan-out: corpus %s declares no search", dataset_id)
                 continue
-            corpora_read[dataset_id] = (handle, _search_key(state, handle, spec, filters, None))
-    keys = {dataset_id: key for dataset_id, (_, key) in corpora_read.items() if key is not None}
+            corpora_read[dataset_id] = (handle, _search_key(state, handle, spec, filters, None), searching.one(handle, spec, filters))
+    keys = {dataset_id: key for dataset_id, (_, key, _) in corpora_read.items() if key is not None}
     fused_key = merged(keys, "fused", spec.n) if corpora_read and len(keys) == len(corpora_read) else None
-    asked(*search_in_words(spec, filters))
-    if (unchanged := not_modified(fused_key, if_none_match)) is not None:
-        return unchanged
 
-    def fuse() -> pa.Table:
+    def fuse(stop: threading.Event | None) -> pa.Table:
         ranked: list[pa.Table] = []
         key_fields: list[str] = []
-        for dataset_id, (handle, key) in corpora_read.items():
+        for dataset_id, (handle, key, run) in corpora_read.items():
+            if stop is not None and stop.is_set():
+                raise CallerGone("nobody waits for this search")
             with _of(dataset_id):
-                hits = _cached_search(state, handle, spec, filters, None, get_embedder, get_reranker, key)
+                # Never told to stop: another fused search may wait for this dataset's hits.
+                hits = state.answers.get_or_build(key, partial(run, None), table_bytes)
             if hits.num_rows:
                 # Each dataset names its own key fields, which the others may lack.
                 key_fields = list(dict.fromkeys([*key_fields, *handle.declared.identity.key_fields]))
@@ -236,7 +223,7 @@ def _fused_search(
             return pa.table({})
         return compacted(reciprocal_rank_fusion(ranked, key_fields=key_fields, limit=spec.n))
 
-    return _Hits(rows=state.answers.get_or_build(fused_key, fuse, table_bytes), key=fused_key)
+    return fused_key, fuse
 
 
 def _post_spec(
@@ -275,9 +262,7 @@ def _post_spec(
 async def search_post(
     caller: CallerDep,
     request: Request,
-    state: StateDep,
-    get_embedder: EmbedderFactoryDep,
-    get_reranker: RerankerFactoryDep,
+    searching: _SearchingDep,
     spec: Annotated[PostSearchSpec, Depends(_post_spec)],
     image: Annotated[UploadFile | None, File()] = None,
     dataset: Annotated[str | None, Query(description="Dataset id (the configured default when omitted)")] = None,
@@ -294,7 +279,7 @@ async def search_post(
         image_bytes = await image.read(_MAX_IMAGE_BYTES + 1) or None
         if image_bytes is not None and len(image_bytes) > _MAX_IMAGE_BYTES:
             raise ValidationError(f"image upload exceeds {_MAX_IMAGE_BYTES // (1024 * 1024)} MB")
-    handle = await run_in_threadpool(lambda: dataset_handle(state, dataset, caller, known_revision=_known_revision(request), at=at))
+    handle = await run_in_threadpool(lambda: dataset_handle(searching.state, dataset, caller, known_revision=_known_revision(request), at=at))
     wanted = RowFilter.parse(filters)
     # The table and the filters are named in the query string, and the rest of the search in the form.
     spec = spec.model_copy(update={"table": table})
@@ -302,8 +287,5 @@ async def search_post(
         return arrow_answer(pa.table({}))
     asked(*search_in_words(spec, wanted), "with a picture" if image_bytes else None)
 
-    def _hits() -> pa.Table:
-        key = _search_key(state, handle, spec, wanted, image_bytes)
-        return _cached_search(state, handle, spec, wanted, image_bytes, get_embedder, get_reranker, key)
-
-    return arrow_answer(await run_in_threadpool(_hits), headers=UNKEPT)
+    key = await run_in_threadpool(_search_key, searching.state, handle, spec, wanted, image_bytes)
+    return arrow_answer(await searching.hits(key, searching.one(handle, spec, wanted, image_bytes)), headers=UNKEPT)

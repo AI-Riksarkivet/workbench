@@ -19,12 +19,12 @@ hashed here                            0.09 s, +17 MiB     0.72 s, +100 MiB
 =====================================  ==================  ===================
 
 What is held is 8 bytes a row read, so a check reads at most :data:`CHECK_ROWS` rows of a table, and at most the bytes on
-disk any scan may (`plain_rows.FILTER_READ_BYTES`): past either, blocks of :data:`BLOCK_ROWS` rows spread evenly over it,
+disk any scan may (`scans.FILTER_READ_BYTES`): past either, blocks of :data:`BLOCK_ROWS` rows spread evenly over it,
 which the finding says (``sampled``). A key found twice in what was read is a fact; none found in a sample is not that
 none is there. A reference is judged against EVERY key of the table it names, streamed past the references held, so one
 with no target is a fact too; a table with more keys than a scan may read is not judged against at all.
 
-It runs in the pod's scan slot (`plain_rows.in_scan_slot`), and stops itself after :data:`CHECK_SECONDS`, saying of each
+It runs in the pod's scan slot (`workbench.lancekit.scans.in_scan_slot`), and stops itself after :data:`CHECK_SECONDS`, saying of each
 finding what it did not reach.
 
 Two different keys share a hash about once in 10^17 pairs (the hash's coefficients are drawn when the process starts). The
@@ -48,12 +48,14 @@ import numpy.typing as npt
 import pyarrow as pa
 from pydantic import AwareDatetime, BaseModel, Field
 
-from viewer.services.plain_rows import FILTER_READ_BYTES, SCAN_OPTIONS, bytes_on_disk, require_read_within
 from viewer.services.schema import Connection
 from workbench.exceptions import ValidationError
+from workbench.lancekit import scans
+from workbench.lancekit.cells import bytes_on_disk
 from workbench.lancekit.introspect import TableAt, is_text_type
 from workbench.lancekit.read_summary import cut, scan_batches
 from workbench.lancekit.row_filters import MAX_FILTER_CHARS, quote_column
+from workbench.lancekit.scans import SCAN_OPTIONS, require_read_within
 
 
 type Hashes = npt.NDArray[np.uint64]
@@ -62,7 +64,7 @@ type Hashes = npt.NDArray[np.uint64]
 CHECK_ROWS: Final = 16 * 1024 * 1024
 #: A table past a bound is read in blocks of this many rows, one in every so many.
 BLOCK_ROWS: Final = 64 * 1024
-#: How long a check may take, in seconds: inside the scan slot's own time (`plain_rows.FILTER_SECONDS`), so that what was
+#: How long a check may take, in seconds: inside the scan slot's own time (`scans.FILTER_SECONDS`), so that what was
 #: found by then is answered.
 CHECK_SECONDS: Final = 10.0
 #: The most repeated keys, or values with no target, whose rows are read again by value; past it the count stands on their
@@ -148,7 +150,7 @@ class OutOfTime(Exception):
 
 
 class Watch:
-    """The check's time, and whether anyone still waits for it (``check``, `plain_rows.in_scan_slot`'s)."""
+    """The check's time, and whether anyone still waits for it (``check``, `workbench.lancekit.scans.in_scan_slot`'s)."""
 
     def __init__(self, check: Callable[[], None]) -> None:
         self._check = check
@@ -233,7 +235,7 @@ def _spread(ds: lance.LanceDataset, columns: list[str]) -> tuple[int, int]:
     """The rows of ``ds``, and that one block of them in how many is read, for the bounds a check is held to."""
     rows, on_disk = ds.count_rows(), bytes_on_disk(ds)
     read = sum(on_disk.get(name, 0) for name in columns)
-    return rows, max(1, -(-rows // CHECK_ROWS), -(-read // FILTER_READ_BYTES))
+    return rows, max(1, -(-rows // CHECK_ROWS), -(-read // scans.FILTER_READ_BYTES))
 
 
 def _batches(ds: lance.LanceDataset, columns: list[str], rows: int, step: int, watch: Watch) -> Iterator[pa.RecordBatch]:

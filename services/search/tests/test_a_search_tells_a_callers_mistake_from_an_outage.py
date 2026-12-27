@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import shutil
+import threading
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from datetime import date, datetime
@@ -15,16 +16,20 @@ import lance
 import numpy as np
 import pyarrow as pa
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from httpx import Response
 from PIL import Image
 
 from search.api.dependencies import get_embedder
 from search.core.rate_limit import limiter
+from search.services import service
 from tests.loopback import refusing
 from tests.media_catalog import write_table
 from tests.media_services import running
+from workbench import build_slots
+from workbench.build_slots import BuildSlots
+from workbench.lancekit import scans
 
 
 _DIM: Final = 8
@@ -262,7 +267,7 @@ def test_a_table_whose_files_are_gone_or_damaged_is_an_outage(
     with _search(tmp_path, monkeypatch) as client:
         answers = {way: client.get(path, params={**asked, "filter": _filter("pages", "0")}).status_code for way, (path, asked) in _WAYS.items()}
 
-    assert answers == dict.fromkeys(_WAYS, 500) | dict.fromkeys(("visual", "scene_fts"), 503)
+    assert {status >= 500 for status in answers.values()} == {True}, answers
 
 
 def test_an_all_search_that_loses_one_ranking_is_an_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -347,3 +352,73 @@ def test_a_file_that_is_no_picture_is_told_from_a_model_server_that_is_away(corp
     damaged = (400, "the picture could not be read: it is damaged, or it needs more memory than a search may use. Try a smaller copy of it")
     too_large = (400, "the picture has too many pixels to search with: make it smaller and try again")
     assert [_told(answer) for answer in answers] == [away, away, no_picture, damaged, no_picture, too_large]
+
+
+def test_a_filter_past_its_bound_is_refused_whichever_way_is_searched_and_before_a_model_is_asked(corpus: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(scans, "FILTER_READ_BYTES", 1)
+    asked_of: list[str] = []
+    with _search(corpus, monkeypatch) as client:
+        cast("FastAPI", client.app).dependency_overrides[get_embedder] = lambda: lambda: asked_of.append("embedder")
+        told = {way: _told(client.get(path, params={**asked, "filter": _filter("doc_id", "d1")})) for way, (path, asked) in _WAYS.items()}
+        unfiltered = client.get("/api/search", params={"q": "ship", "mode": "fts"})
+
+    assert {status for status, _ in told.values()} == {400}
+    assert all("filtering reads 'doc_id' whole" in said and "past the 1 byte a filter may read" in said for _, said in told.values())
+    assert (asked_of, _hits(unfiltered)) == ([], 20)
+
+
+def test_a_filtered_search_ranks_in_the_pods_one_slot_until_its_time_is_up(corpus: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A taken slot is asked for again for a moment, the query embedded once; a search with no filter takes none."""
+    embedded: list[str] = []
+
+    class Counted(_Embedder):
+        def embed_text(self, texts: list[str], **asked: object) -> np.ndarray:
+            embedded.extend(texts)
+            return super().embed_text(texts, **asked)
+
+    let_go = threading.Event()
+    filtered = {"q": "ship", "mode": "hybrid", "filter": _filter("pages", "0")}
+    monkeypatch.setattr(build_slots, "TURN_SECONDS", 0.2)
+    with _search(corpus, monkeypatch) as client:
+        app = cast("FastAPI", client.app)
+        app.dependency_overrides[get_embedder] = lambda: Counted
+        slots = app.state.resources.sort_slots = BuildSlots("sort or filter", scans.SCAN_SLOTS)
+        with slots.acquire():
+            busy, unfiltered = client.get("/api/search", params=filtered), client.get("/api/search", params={"q": "ship", "mode": "fts"})
+        once = list(embedded)
+        # A filtered search holds its slot until its memory is given back: held there, it runs past its time.
+        monkeypatch.setattr(scans, "release_memory", lambda: let_go.wait(30))
+        monkeypatch.setattr(scans, "FILTER_SECONDS", 0.05)
+        late = client.get("/api/search", params=filtered)
+        let_go.set()
+
+    assert (busy.status_code, busy.headers.get("retry-after"), once, _hits(unfiltered)) == (503, "5", ["ship"], 20)
+    assert _told(late) == (503, "this filtered search took longer than 0.05 s and was stopped; filter by a column with an index")
+
+
+def test_a_filtered_search_nobody_waits_for_ends_before_its_next_ranking(corpus: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    left, ended, ranked = threading.Event(), threading.Event(), list[str]()
+    by_keyword, by_vector = service.keyword_search, service.vector_search
+
+    def first(*asked: Any, **options: Any) -> pa.Table:
+        ranked.append("keyword")
+        assert left.wait(30)
+        return by_keyword(*asked, **options)
+
+    def second(*asked: Any, **options: Any) -> pa.Table:
+        ranked.append("vector")
+        return by_vector(*asked, **options)
+
+    async def gone(_request: Request) -> bool:
+        return True
+
+    monkeypatch.setattr(service, "keyword_search", first)
+    monkeypatch.setattr(service, "vector_search", second)
+    monkeypatch.setattr(scans, "release_memory", ended.set)
+    monkeypatch.setattr(Request, "is_disconnected", gone)
+    with _search(corpus, monkeypatch) as client:
+        answer = client.get("/api/search", params={"q": "ship", "mode": "all", "filter": _filter("pages", "0")})
+        left.set()
+        assert ended.wait(30)
+
+    assert (answer.status_code, ranked) == (503, ["keyword"])

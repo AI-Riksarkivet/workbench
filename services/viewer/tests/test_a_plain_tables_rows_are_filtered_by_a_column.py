@@ -26,6 +26,7 @@ from viewer.core.config import ViewerSettings, get_viewer_settings
 from viewer.main import create_viewer_app
 from viewer.services import plain_rows
 from workbench.build_slots import BuildSlots
+from workbench.lancekit import scans
 from workbench.lancekit.answers import CallerGone
 from workbench.lancekit.introspect import dataset_info
 
@@ -144,6 +145,10 @@ def test_a_filter_admits_the_rows_whose_value_meets_it(client: TestClient, asked
         pytest.param(
             ("seen", "gt", "noon"), "column 'seen' holds moments such as 2024-01-31T14:25:30, to the microsecond, and 'noon' is not one", id="not-a-moment"
         ),
+        pytest.param(("reading", "gt", "1_0"), "column 'reading' holds numbers, and '1_0' is not one", id="digits-apart"),
+        pytest.param(("count", "eq", "0x10"), "column 'count' holds whole numbers, and '0x10' is not one", id="hexadecimal"),
+        pytest.param(("took", "eq", "1_0"), "column 'took' holds seconds, to the microsecond, and '1_0' is not one", id="digits-apart-of-a-duration"),
+        pytest.param(("price", "eq", "1_0"), "and '1_0' is not one", id="digits-apart-of-a-decimal"),
         pytest.param(("day", "gt", "May"), "column 'day' holds dates such as 2024-01-31, and 'May' is not one", id="not-a-date"),
         pytest.param(("at", "gt", "25:00"), "column 'at' holds times of day such as 14:25:30, to the microsecond, and '25:00' is not one", id="not-a-time"),
         pytest.param(("count", "contains", "3"), "the filter 'contains' does not apply to", id="an-operator-of-another-kind"),
@@ -258,7 +263,7 @@ def test_a_filter_past_a_bound_is_refused_naming_it_unless_an_index_answers_it(
     detail: str,
 ) -> None:
     ds = lance.dataset(str(tmp_path / "survey.lance"))
-    monkeypatch.setattr(plain_rows, bound, 1)
+    monkeypatch.setattr(scans, bound, 1)
 
     refused = client.get(ROWS, params={"filter": _filters(asked)})
     ds.create_scalar_index(asked[0], index)
@@ -280,8 +285,8 @@ def test_a_filtered_read_past_its_time_is_refused_and_keeps_its_slot_until_it_en
         ended.set()
 
     # A filtered read holds its slot until its memory is given back: held there, it runs past its time.
-    monkeypatch.setattr(plain_rows, "release_memory", held_open)
-    monkeypatch.setattr(plain_rows, "FILTER_SECONDS", 0.05)
+    monkeypatch.setattr(scans, "release_memory", held_open)
+    monkeypatch.setattr(scans, "FILTER_SECONDS", 0.05)
     late = client.get(ROWS, params={"filter": _filters(("key", "gte", "1"))})
     busy = client.get(ROWS, params={"filter": _filters(("key", "gte", "2"))})
     released.set()

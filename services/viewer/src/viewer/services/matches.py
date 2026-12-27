@@ -11,7 +11,7 @@ pylance 15.0.0: 115,742 of 145,175 rows weigh 24 KiB, 5,197,711 of 10,000,000 we
 its own or an address (a fragment and a place in it).
 
 It is whole or it is refused. A filter is judged before it runs by the bounds the plain rows' filters are
-(`viewer.services.plain_rows.judged`), and runs in the pod's one scan slot until its deadline or until nobody waits; a set cut
+(`workbench.lancekit.scans.judged`), and runs in the pod's one scan slot until its deadline or until nobody waits; a set cut
 short would leave points dark that match, with nothing on the map to tell them by.
 """
 
@@ -27,7 +27,6 @@ import numpy as np
 import pyarrow as pa
 
 from viewer.services.integrity import key_hashes
-from viewer.services.plain_rows import SCAN_OPTIONS, RowsQuery, fragment_steps, in_scan_slot, judged, require_read_within
 from workbench.arrow_answers import arrow_body, compute, with_metadata
 from workbench.build_slots import BuildSlots
 from workbench.exceptions import ValidationError
@@ -36,6 +35,7 @@ from workbench.lancekit.introspect import TableInfo
 from workbench.lancekit.predicate import one_of
 from workbench.lancekit.read_summary import answered, scan_batches
 from workbench.lancekit.row_filters import RowFilter, quote_column, where_of
+from workbench.lancekit.scans import SCAN_OPTIONS, fragment_steps, in_scan_slot, judged, require_read_within
 
 
 #: The row ids of one block, and the bytes of its bitmap; that many bytes of 16-bit numbers or more are sent as the bitmap.
@@ -117,7 +117,7 @@ def every_match(
     """
     where = where_of(ds.schema, filters)
     if where:
-        judged(ds, info, RowsQuery(filters=filters))
+        judged(ds, info, filters)
     if among is not None:
         helps = "draw the map from the items' own table"
         for table in (ds, among[0]):
