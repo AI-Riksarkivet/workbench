@@ -11,13 +11,13 @@ and fills `{owner}` and `{repo}` in a `gh api` path from it.
   and never reused. Commits, comments and docs cite the row id; `#n` is GitHub's handle for the same row.
   - The ids already taken stay as they are: `WB-A` to `WB-E` (issues #6 to #10) and `WB-1` to `WB-11` (rows inside
     the move spec, #1). Three digits from 101 cannot collide with either.
-  - A spec that `/to-spec` writes is an issue too. Its title is `Spec: …` and it carries no row id; the rows
-    `/to-tickets` cuts from it are its sub-issues.
+  - A spec (`spec-driven-development`) is an issue too. Its title is `Spec: …` and it carries no row id; the rows it is
+    split into (`planning-and-task-breakdown`) are its sub-issues.
 - **No unnamed sub-steps inside an umbrella issue.** A piece of work is a row, or it waits until it is one. A comment
   on a spec or a parent records a decision or a landed row; it never carries a backlog of its own. (From 2026-11-16 to
   2026-11-20 the work ran as unnamed steps inside #9, with the backlog in its comments; this rule exists so that does
   not happen again.)
-- **The order lives in one pinned map issue** (label `wayfinder:map`, title `Workbench map`): its body holds the
+- **The order lives in one pinned map issue** (label `map`, title `Workbench map`): its body holds the
   rows in the order they are to be worked, the owner's rulings in force, and the decisions still open. The next row is
   the first one in the map's order that is unassigned and has no open blocker.
 - **No new counted row without the owner.** A skill or an agent that finds a problem proposes the row; it does not
@@ -33,7 +33,7 @@ and fills `{owner}` and `{repo}` in a `gh api` path from it.
   principles says which tests are kept.
 - **Out of scope**: what a reader might expect the row to do and it does not.
 - **Where it came from**: the walk, audit, issue comment or owner decision (with its date).
-- **Blocked by**: native issue dependencies (see *Wayfinding operations*), never a line of prose alone.
+- **Blocked by**: native issue dependencies (see *The map*), never a line of prose alone.
 
 ## Working a row
 
@@ -42,11 +42,11 @@ The assignee field is the only record of who works on what. These hold for every
 - **Claim first.** The first write on a row is `gh issue edit <n> --add-assignee @me`, before a branch, a test or a
   commit. An assigned row is its assignee's; a question about it goes on the issue. Unassign
   (`--remove-assignee @me`) when you stop, so it is free again.
-- **Who works a row** (owner, 2026-11-20): the agent works rows without waiting for `/implement`, by these same
-  rules. It claims the row, writes the RED test first (`/tdd`), runs the type checker and single test files as it
-  goes and the full suite once, has the change reviewed by the Standards and the Spec reviewers in parallel (as
-  `/code-review` does, each reporting by `review.md`; a UI change gets a `playwright-cli` walk in the Spec review),
-  fixes every finding in the row's own code (LOWs included), and lands one commit. `/grill-with-docs`, `/to-spec`, `/to-tickets` and `/triage`
+- **Who works a row** (owner, 2026-11-20): the agent works rows without being asked for each, by these same rules. It
+  claims the row, writes the RED test first (`test-driven-development`), runs the type checker and single test files as it
+  goes and the full suite once, has the change reviewed by the Standards and the Spec reviewers in parallel
+  (`code-review-and-quality`, each reporting by `review.md`; a UI change gets a `playwright-cli` walk in the Spec review),
+  fixes every finding in the row's own code (LOWs included), and lands one commit. Interviewing, a spec, a plan and triage
   stay the owner's to start.
 - **Coherent rows ship together, straight to `main`.** One person works this repository, so there is no branch and no
   pull request. Open rows that touch the same seam or the same deploy are one change: one review round, one commit on
@@ -70,8 +70,8 @@ was walking unless the defect is in that row's own code. Otherwise:
 
 1. Write it down where the walk is recorded (the row's closing comment), with what was done, what was seen and on
    which revision.
-2. Propose it as a row: run `/triage` on it, which verifies it, recommends a category and a state, and writes the
-   brief (`triage-labels.md`). Every triage comment starts with the triage disclaimer.
+2. Propose it as a row: triage it by `triage-labels.md`, which verifies it, recommends a category and a state, and
+   writes the brief.
 3. The owner admits it (the row is counted and placed in the map) or parks it (`parked`).
 
 ## Conventions
@@ -89,8 +89,7 @@ was walking unless the defect is in that row's own code. Otherwise:
 
 ## Pull requests as a triage surface
 
-**PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads
-this flag.)_ Dependabot's pull requests are dependency updates, not requests: they are handled by a hygiene row, not by
+**PRs are not a request surface.** Dependabot's pull requests are dependency updates, not requests: they are handled by a hygiene row, not by
 triage.
 
 ## When a skill says "publish to the issue tracker"
@@ -101,15 +100,14 @@ Create a GitHub issue on this repository, titled by the rules above.
 
 Run `gh issue view <number> --comments`.
 
-## Wayfinding operations
+## The map
 
-Used by `/wayfinder` and by the map. The **map** is a single issue with **child** issues as rows.
+The **map** is a single issue with **child** issues as rows.
 
-- **Map**: the issue labelled `wayfinder:map` (title `Workbench map`), pinned, holding the order, the rulings in force
+- **Map**: the issue labelled `map` (title `Workbench map`), pinned, holding the order, the rulings in force
   and the open decisions.
 - **Child row**: an issue linked to the map as a GitHub sub-issue. Where sub-issues are not enabled, add the child to a
-  task list in the map body and put `Part of #<map>` at the top of the child body. `/wayfinder` tickets also carry
-  `wayfinder:<type>` (`research`, `prototype`, `grilling`, `task`).
+  task list in the map body and put `Part of #<map>` at the top of the child body.
 - **Blocking**: GitHub's native issue dependencies. Add an edge with
   `gh api --method POST repos/{owner}/{repo}/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`,
   where `<blocker-db-id>` is the blocker's numeric database id

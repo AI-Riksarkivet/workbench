@@ -22,7 +22,7 @@
     "gsap@ra-skills": true,
     "architecture-diagram@ra-skills": true,
     "svelte-flow@ra-skills": true,
-    "mattpocock-skills@claude-plugins-official": true
+    "agent-skills@addy-agent-skills": true
   },
   "extraKnownMarketplaces": {
     "claude-code-toolkit": {
@@ -53,6 +53,12 @@
       "source": {
         "source": "github",
         "repo": "anthropics/claude-plugins-official"
+      }
+    },
+    "addy-agent-skills": {
+      "source": {
+        "source": "github",
+        "repo": "addyosmani/agent-skills"
       }
     }
   },

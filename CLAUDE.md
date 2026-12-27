@@ -891,26 +891,34 @@ it otherwise). Add a new Python import name to ruff's `known-first-party` in the
 ### Issue tracker
 
 GitHub Issues on this repository, one issue per row, titled `WB-1NN: …` (from `WB-101`; `WB-A` to `WB-E`
-and `WB-1` to `WB-11` are the ids already taken), ordered by one pinned map issue (`wayfinder:map`). See
+and `WB-1` to `WB-11` are the ids already taken), ordered by one pinned map issue (label `map`). See
 `docs/agents/issue-tracker.md`.
 
-### Workflow (the mattpocock skills, plugin `mattpocock-skills`)
+### Workflow (the `agent-skills` plugin)
 
-Work moves from idea to shipped along one path. Every step holds its output to the four facts in § Engineering
-principles, GitOps first.
+Work moves from idea to shipped along one path, each step by its skill of `agent-skills` (`agent-skills:<name>`), and every
+step holds its output to the four facts in § Engineering principles, GitOps first.
 
-1. `/grill-with-docs` sharpens an idea by interview, and records terms in `GLOSSARY.md` and decisions as ADRs in
-   `docs/adr/`.
-2. `/to-spec` writes the spec as an issue; `/to-tickets` splits it into rows with native blocking edges, each a
-   sub-issue of the spec and placed in the map.
-3. A row is built test-first (`/tdd` at the agreed seams), with the type checker and single test files as it goes and
-   the full suite once, then reviewed by the Standards and the Spec reviewers in parallel (as `/code-review` does), every
-   finding in the row's own code fixed, then committed, deployed and read back.
-4. `/triage` admits a row nobody on the team wrote, including every defect a live walk finds; `/diagnosing-bugs` takes
-   a hard bug to a red test first.
+1. **Define**: `interview-me` finds what the owner wants (`idea-refine` where there is only a rough idea), then
+   `spec-driven-development` writes the spec, as an issue. `documentation-and-adrs` records a decision in `docs/adr/` and a
+   settled term in `GLOSSARY.md`.
+2. **Plan**: `planning-and-task-breakdown` splits the spec into rows, each a sub-issue of it with native blocking edges,
+   placed in the map.
+3. **Build**: a row is built by `incremental-implementation` and `test-driven-development`, the failing test first at the
+   agreed seam, with the type checker and single test files as it goes and the full suite once.
+4. **Review**: `code-review-and-quality`, by two reviewers in parallel, one for standards and security and one for the spec
+   and usability, each reporting by `docs/agents/review.md`; every finding in the row's own code is fixed.
+5. **Ship**: the gates, one commit, a push, a deploy and a live read-back.
 
-**Who works a row** (owner, 2026-11-20): the agent works rows without waiting for `/implement`, by the rules in
-`docs/agents/issue-tracker.md`. `/grill-with-docs`, `/to-spec`, `/to-tickets` and `/triage` are started by the owner.
+A hard bug goes through `debugging-and-error-recovery`, to a red test first. A row nobody on the team wrote, and every
+defect a live walk finds, is triaged by `docs/agents/triage-labels.md`.
+
+**Where a skill and this file differ, this file holds** (`docs/agents/workflow.md` lists each difference): specs and tasks
+are GitHub issues, never `SPEC.md` or `tasks/`; the browser is driven with `playwright-cli`; tests follow the testing
+skills named in § Engineering principles; a row is one commit on `main`, never a branch or a pull request.
+
+**Who works a row** (owner, 2026-11-20): the agent works rows without being asked for each, by the rules in
+`docs/agents/issue-tracker.md`. Interviewing, a spec, a plan and triage are the owner's to start.
 
 **Every row, whoever works it, follows the collaboration rules in `docs/agents/issue-tracker.md`:**
 
@@ -922,9 +930,8 @@ principles, GitOps first.
 - **A row closes by hand** once its fix is deployed to the dev cluster and read back live, with a comment naming the
   workbench release's helm revision.
 
-**Run the planning skills from this repository.** `/grill-with-docs`, `/to-spec`, `/to-tickets` and `/triage` write
-`GLOSSARY.md`, ADRs and issues relative to the session's working directory: started in a session whose working directory
-is Sjöbod's checkout, they write into Sjöbod. Start them only in a session opened in a workbench checkout.
+**Run the define and plan skills from this repository**: they write `GLOSSARY.md`, ADRs and issues relative to the session's
+working directory, and a session opened in Sjöbod's checkout writes them into Sjöbod.
 
 ### Triage labels
 
@@ -933,5 +940,4 @@ categories `bug` and `enhancement`. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
-Single-context: root `GLOSSARY.md` plus `docs/adr/`. The installed skills call the glossary `GLOSSARY.md`; here it is
-`GLOSSARY.md`, and no `GLOSSARY.md` is created. See `docs/agents/domain.md`.
+Single-context: root `GLOSSARY.md` plus `docs/adr/`. There is one glossary. See `docs/agents/domain.md`.

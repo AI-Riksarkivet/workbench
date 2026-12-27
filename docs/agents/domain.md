@@ -6,13 +6,11 @@ The workbench is **single-context**: one glossary, `GLOSSARY.md` at the reposito
 `docs/adr/` (index and format in `docs/adr/README.md`). `docs/adr/` is the only decision log; it also holds the history
 the comment rule in `CLAUDE.md` keeps out of code comments.
 
-**The glossary is `GLOSSARY.md`,** the name the installed `mattpocock-skills` (1.3.1) read and write. There is one
-glossary and no `GLOSSARY-MAP.md`.
+There is one glossary, and settled terms and decisions are written as `documentation-and-adrs` says, in the format
+`docs/adr/README.md` gives.
 
-**Run the planning skills from this repository.** `/grill-with-docs`, `/domain-modeling`, `/to-spec`, `/to-tickets`
-and `/triage` write `GLOSSARY.md`, ADRs and issues relative to the session's working directory and its `git remote`. A
-session opened in Sjöbod's checkout writes them into Sjöbod. Start them only in a session whose working directory is a
-checkout of this repository.
+**Run the define and plan skills from this repository** (`workflow.md`). They write `GLOSSARY.md`, ADRs and issues relative to
+the session's working directory and its `git remote`, so a session opened in Sjöbod's checkout writes them into Sjöbod.
 
 ## Before exploring, read these
 
@@ -23,7 +21,7 @@ checkout of this repository.
   what Sjöbod does is settled there, never from memory; compare the pinned commit with Sjöbod's `origin/main` before work
   that touches Sjöbod.
 
-If one of these is missing, proceed silently; `/domain-modeling` creates terms and ADRs when they are resolved.
+If one of these is missing, proceed silently; terms and ADRs are written when they are settled.
 
 ## Judge every output by the four facts
 
@@ -39,7 +37,7 @@ term as `GLOSSARY.md` defines it, and do not drift to a word it lists under _Avo
 word, that is a rename to propose, not a reason to use the word.
 
 If the concept you need is not in the glossary, either you are inventing language the project does not use
-(reconsider) or there is a real gap (note it for `/domain-modeling`).
+(reconsider) or there is a real gap (propose the term to the owner).
 
 ## Flag ADR conflicts
 
