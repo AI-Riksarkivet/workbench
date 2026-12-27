@@ -18,6 +18,7 @@
 	import { asksForPalette, matching } from './palette.ts';
 	import Keycaps from '@workbench/keys/Keycaps.svelte';
 	import { pageActions } from './page-actions.svelte.ts';
+	import { hearKeysInPopouts } from './popouts.svelte.ts';
 	import { EVERYWHERE, shortcuts } from './shortcuts.svelte.ts';
 	import type { Recent } from './recents.ts';
 
@@ -157,22 +158,24 @@
 		chosen = act;
 		close();
 	}
-	/** Open or close it by the key, whatever page has the focus: taken before the page's own keys, and left alone while
-	 *  another dialog holds the page. */
+	/** Open or close it by the key, whatever has the focus: taken before the page's own keys, and left alone while another
+	 *  dialog holds the page or the window the key was pressed in. It is the page's, and acts on it: asked for in a
+	 *  popped-out panel's window, the page's comes in front. */
 	function onkeydown(e: KeyboardEvent): void {
 		if (!asksForPalette(e)) return;
-		if (
-			!open &&
-			document.querySelector(
+		const holds = (where: Document): boolean =>
+			where.querySelector(
 				'[role="dialog"][data-state="open"][aria-modal="true"], [role="alertdialog"][data-state="open"]',
-			)
-		)
-			return;
+			) !== null;
+		if (!open && (holds(document) || holds(e.view?.document ?? document))) return;
 		e.preventDefault();
 		e.stopPropagation();
-		if (open) close();
+		const here = e.view === window;
+		if (!here) window.focus();
+		if (open && here) close();
 		else open = true;
 	}
+	hearKeysInPopouts(onkeydown, { capture: true });
 	/** A row that acts on its page (a dataset's panel) runs its act; any other is a link. */
 	function pick(leaf: PageNavLeaf): void {
 		close();

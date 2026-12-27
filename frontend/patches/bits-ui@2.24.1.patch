@@ -67,6 +67,24 @@ index bb814cedbc7b8bf349d8666e1558daea077c6c53..8086b974bb163351a8314de17d49bf62
                  unsubEvents = this.#addEventListener();
              }
              return () => {
+diff --git a/dist/bits/utilities/focus-scope/focus-scope-manager.js b/dist/bits/utilities/focus-scope/focus-scope-manager.js
+index 8f61049027d02bb4ccb1b8ed89d1d0ba24b3abc5..5ecf9ea1b4a11c60baf2f92833cf5284a7f195da 100644
+--- a/dist/bits/utilities/focus-scope/focus-scope-manager.js
++++ b/dist/bits/utilities/focus-scope/focus-scope-manager.js
+@@ -17,8 +17,11 @@ export class FocusScopeManager {
+             current.pause();
+         }
+         // capture the currently focused element before this scope becomes active
+-        const activeElement = getActiveElement(document);
+-        if (activeElement && activeElement !== document.body) {
++        // workbench patch: asked of the document the scope is in. A panel in a window of its own opens its popovers there,
++        // and what held the focus in that window is what gets it back, never what holds it in the page.
++        const doc = scope.container?.ownerDocument ?? document;
++        const activeElement = getActiveElement(doc);
++        if (activeElement && activeElement !== doc.body) {
+             this.#preFocusHistory.set(scope, activeElement);
+         }
+         this.#scopeStack.current = this.#scopeStack.current.filter((s) => s !== scope);
 diff --git a/dist/bits/utilities/portal/portal.svelte b/dist/bits/utilities/portal/portal.svelte
 index f8135ab7160f2a2baa476d27a7eff75e0843300a..95863b91daeb2c26da1e38f1b74cf5c82b50fe81 100644
 --- a/dist/bits/utilities/portal/portal.svelte

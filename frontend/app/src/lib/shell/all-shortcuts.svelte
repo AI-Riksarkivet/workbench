@@ -8,9 +8,7 @@
 
 	function show(): void {
 		onopen?.();
-		// The sheet is the page's: a popped-out panel's Help brings the page's window forward.
-		window.focus();
-		shortcuts.open = true;
+		shortcuts.show();
 	}
 </script>
 

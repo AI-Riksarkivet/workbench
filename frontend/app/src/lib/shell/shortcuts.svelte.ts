@@ -27,6 +27,12 @@ class Offered {
 	/** Whether the sheet is open. */
 	open = $state(false);
 
+	/** Open the sheet, which is the page's: asked for in a popped-out panel's window, the page's comes in front. */
+	show(): void {
+		window.focus();
+		this.open = true;
+	}
+
 	/** Offer `groups` until the returned function is called; read again as what they are made of changes. */
 	offer(groups: () => readonly ShortcutGroup[]): () => void {
 		const mine = { groups };

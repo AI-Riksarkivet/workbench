@@ -13,6 +13,9 @@ reasons are also in the hunks. Here they are in one place.
   `isResponsibleEscapeLayer` reads every registered layer's `.current`. A layer whose subtree is closing is already
   inert while still registered, and reading a derived there raises Svelte's `derived_inert` warning once for each
   layer on each Escape.
+- **`focus-scope-manager.js`: what held the focus is asked of the layer's own document.** A layer gives the focus back
+  to what held it when it opened, which it read from the page's document alone. In a popped-out panel's window that is
+  nothing, and the focus was left on the window's body.
 - **`portal.svelte`: what a menu opens in is judged by the node, not by the page's own `Element` class.** A panel in a
   window of its own opens its menus in that window's document, whose elements are instances of that window's class. A
   development build (`make app-dev`) refused them, and popping a panel out ended the page. A production build never

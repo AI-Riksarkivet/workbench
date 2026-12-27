@@ -6,13 +6,14 @@
 	 */
 	import { CircleSlash } from '@lucide/svelte';
 	import * as Empty from '@ui-kit/core/empty';
+	import { inItsWindow } from '#lib/shell/popouts.svelte.ts';
 	import { asSentence } from '#lib/words.ts';
 
 	let { title, reason }: { title: string; reason: string } = $props();
 	const id = $props.id();
 </script>
 
-<section class="flex h-full" aria-labelledby="unavailable-{id}">
+<section class="flex h-full" aria-labelledby="unavailable-{id}" {@attach inItsWindow}>
 	<Empty.Root size="sm">
 		<Empty.Header>
 			<Empty.Media variant="icon"><CircleSlash /></Empty.Media>

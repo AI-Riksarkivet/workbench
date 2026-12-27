@@ -193,12 +193,12 @@
 		return i < 0 ? null : { key: String(opened.rowid), name: label(i) ?? '' };
 	});
 
-	/** Open the row of the point `i` in full. */
-	function openPoint(i: number): void {
-		if (!pts || !facts || !table || !info) return;
+	/** Open a point's row in full. */
+	function openRow(rowid: number | null): void {
+		if (rowid === null || !facts || !table || !info) return;
 		plain.opened = {
 			table,
-			rowid: pts.rowid[i]!,
+			rowid,
 			version: info.version,
 			committed_at: info.committed_at,
 			qualified: qualifiedTable(facts.id, table),
@@ -357,7 +357,7 @@
 		{source}
 		{atlas}
 		{active}
-		onpress={({ index }) => openPoint(index)}
+		onpress={({ rowid }) => openRow(rowid)}
 		channelName={() => setup?.color ?? ''}
 		bind:mode
 		bind:legendOpen={selectionPane.legend}
@@ -418,7 +418,7 @@
 							<button
 								type="button"
 								class="focus-visible:ring-ring/50 rounded-sm text-left outline-none focus-visible:ring-2"
-								onclick={() => openPoint(i)}>{label(i) ?? `row ${pts.rowid[i]}`}</button
+								onclick={() => openRow(pts.rowid[i]!)}>{label(i) ?? `row ${pts.rowid[i]}`}</button
 							>
 						</td>
 						{#if setup?.color}<td class="text-muted-foreground px-3 py-1">{colourOf(i) ?? ''}</td

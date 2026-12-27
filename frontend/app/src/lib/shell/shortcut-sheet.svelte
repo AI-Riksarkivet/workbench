@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * THE SHEET OF SHORTCUTS: every key the page in front answers to, by what it does, opened by `?` from anywhere but a
-	 * field, a menu or a dialog, from the account menu and from the command palette. What it lists is what the page's own
+	 * field, a menu or a dialog, a popped-out panel's window included, from the account menu and from the command palette. What it lists is what the page's own
 	 * handlers are made of (`shortcuts.svelte.ts`), narrowed as the reader types.
 	 */
 	import * as Sheet from '@ui-kit/core/sheet';
@@ -9,6 +9,7 @@
 	import Keycaps from '@workbench/keys/Keycaps.svelte';
 	import { keyIsTaken } from '@workbench/keys/owner';
 	import { pressed, printed, type Shortcut } from '@workbench/keys';
+	import { hearKeysInPopouts } from './popouts.svelte.ts';
 	import { EVERYWHERE, shortcuts } from './shortcuts.svelte.ts';
 
 	let term = $state('');
@@ -40,8 +41,9 @@
 		if (e.defaultPrevented || !pressed(e, EVERYWHERE.sheet)) return;
 		if (keyIsTaken(e) && !onClosedSelect(e)) return;
 		e.preventDefault();
-		shortcuts.open = true;
+		shortcuts.show();
 	}
+	hearKeysInPopouts(onkeydown);
 </script>
 
 <svelte:window {onkeydown} />

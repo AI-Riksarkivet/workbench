@@ -29,6 +29,7 @@
 	import { buttonVariants } from '@ui-kit/core/button';
 	import * as Popover from '@ui-kit/core/popover';
 	import * as Tooltip from '@ui-kit/core/tooltip';
+	import { inItsWindow } from '#lib/shell/popouts.svelte.ts';
 	import { slowTime, type FooterFields } from './panel-footer.ts';
 	import FitItem from './FitItem.svelte';
 	import FitTip from './FitTip.svelte';
@@ -120,6 +121,7 @@
 		bind:this={section}
 		class="@container flex h-full min-h-0 flex-col"
 		aria-labelledby="panel-{id}"
+		{@attach inItsWindow}
 	>
 		<h2 id="panel-{id}" class="sr-only">{name}</h2>
 		{#if hasToolbar}
