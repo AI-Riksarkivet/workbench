@@ -896,6 +896,12 @@ and `WB-1` to `WB-11` are the ids already taken), ordered by one pinned map issu
 
 ### Workflow (the `agent-skills` plugin)
 
+**Before any work, take the skill that fits it** (`using-agent-skills` is the index; `docs/agents/workflow.md` § Which skill
+says which go with which kind of change) and follow its steps, its verification included. That holds for a small fix and
+for every builder and reviewer an agent starts, whose brief names the skills to read. The skills for one tool or language
+(`writing-python`, `fastapi`, `testing-python`, `svelte-core-bestpractices`, `playwright-cli` and the rest) are read
+beside them, and on their own ground outrank them.
+
 Work moves from idea to shipped along one path, each step by its skill of `agent-skills` (`agent-skills:<name>`), and every
 step holds its output to the four facts in § Engineering principles, GitOps first.
 
