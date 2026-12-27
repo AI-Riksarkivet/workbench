@@ -7,9 +7,8 @@
 	/** What a drag on the map does. */
 	export type AtlasTool = 'pan' | 'lasso';
 
-	/** A point of the map: its index, and what names it. */
+	/** A point of the map: what names it. */
 	export interface MapPoint {
-		index: number;
 		/** Its key ({@link keyOf}), and the values it is of. */
 		key: string;
 		identity: Identity;
@@ -117,7 +116,7 @@
 	import NumberLegend from './NumberLegend.svelte';
 	import { numberColours, numberRange } from './atlas-numbers.ts';
 	import {
-		visibleOf,
+		codesNow,
 		buildClusterLegend,
 		clusterStats as buildClusterStats,
 		buildCategoryLegend,
@@ -972,21 +971,39 @@
 	// resolve the reactive store reads (filtered/selected sets, colorBy, theme),
 	// the channel + ranking, and hand them to the builders. The presentational
 	// <AtlasLegend/> renders the rows — it computes nothing.
-	const visible = $derived(
-		visibleOf(atlas.matches, atlas.hasSelection ? atlas.selectedIds : null, pts?.count ?? 0),
-	);
-	const legendFiltered = $derived(visible !== null);
+	const categoryChannel = $derived(channelFor(pts, colouredBy));
+	/** What the legend counts: the points picked, as they were when they were, since a map drawn from its sample holds them
+	 *  only while they are in view; else those held that the filter leaves lit, or every one held. */
+	const counted = $derived.by(() => {
+		const picked = atlas.hasSelection ? atlas.picked : null;
+		if (picked === null)
+			return {
+				cluster: pts?.cluster,
+				channel: categoryChannel,
+				visible: atlas.matches?.mask ?? null,
+				loaded: pts?.loaded,
+			};
+		const own = picked.channels[colouredBy];
+		return {
+			cluster: picked.cluster ?? undefined,
+			channel:
+				own && categoryChannel
+					? { codes: codesNow(own, categoryChannel), labels: categoryChannel.labels }
+					: null,
+			visible: null,
+		};
+	});
+	const legendFiltered = $derived(atlas.hasSelection || atlas.matches !== null);
 	const clusterRows = $derived(
-		pts?.cluster && colouredBy === 'cluster'
-			? buildClusterLegend(pts.cluster, ranking, visible?.mask ?? null, isDark, pts.loaded)
+		counted.cluster && colouredBy === 'cluster'
+			? buildClusterLegend(counted.cluster, ranking, counted.visible, isDark, counted.loaded)
 			: [],
 	);
 	const clusterStatsValue = $derived(
-		buildClusterStats(pts?.cluster, visible?.mask ?? null, pts?.loaded),
+		buildClusterStats(counted.cluster, counted.visible, counted.loaded),
 	);
-	const categoryChannel = $derived(channelFor(pts, colouredBy));
 	const categoryRows = $derived(
-		buildCategoryLegend(categoryChannel, ranking, visible?.mask ?? null, isDark, pts?.loaded),
+		buildCategoryLegend(counted.channel, ranking, counted.visible, isDark, counted.loaded),
 	);
 	const categoryTotal = $derived(
 		categoryChannel?.labels.filter((label) => label !== '').length ?? 0,
@@ -1039,7 +1056,7 @@
 	function named(index: number): MapPoint | null {
 		const identity = pts?.identity(index);
 		if (!identity) return null;
-		return { index, key: keyOf(identity), identity, rowid: pts?.rowid?.[index] ?? null };
+		return { key: keyOf(identity), identity, rowid: pts?.rowid?.[index] ?? null };
 	}
 
 	function onScatterPick(on: Pointed): void {

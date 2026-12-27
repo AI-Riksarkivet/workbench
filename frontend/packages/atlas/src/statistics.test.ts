@@ -1,7 +1,7 @@
 import { ArrowStore } from '@workbench/arrow/store';
 import { Float32, Int32, Int64, Table, tableToIPC, Uint32, vectorFromArray } from 'apache-arrow';
 import { describe, expect, it, test } from 'vitest';
-import { AtlasState } from './atlas-state.svelte.ts';
+import { AtlasState, KeyIndex } from './atlas-state.svelte.ts';
 import { AtlasAssembly, standsOf } from './points.ts';
 import { groupsOf, leftOut, percent, readPicked, spreadHeld, stepsOf } from './statistics.ts';
 
@@ -240,21 +240,50 @@ describe('a map drawn from a sample', () => {
 		expect(atlas.selectedIds.size).toBe(500);
 	});
 
-	it('hides a sample’s points picked before their chunk was drawn by what they were, and keeps those not hidden', () => {
+	it('keeps a selection whole as the view moves off it and back, and filters and hides of it by what it was', () => {
 		const assembly = drawn();
 		const atlas = new AtlasState();
 		atlas.colouredBy = 'cluster';
-		atlas.points = assembly.points();
-		atlas.resetForSpace(atlas.keyToIndex, 'table', assembly);
-		lasso(atlas, 0, 1);
-		assembly.add(chunks[0]!, first);
-		atlas.points = assembly.points();
-		atlas.resetForSpace(atlas.keyToIndex, 'table', assembly);
+		const show = (from = 0, to = 0): void => {
+			const points = assembly.points();
+			atlas.points = points;
+			const keys = new KeyIndex();
+			keys.add(points, 0, points.sample!.count);
+			keys.add(points, from, to);
+			atlas.resetForSpace(keys, 'table', assembly);
+		};
+		show(...assembly.add(chunks[0]!, first)!);
+		lasso(atlas, 0.1, 0.2);
+		const held = (): number[] => {
+			const { selectedCount, selectedIds } = atlas;
+			const [ids, names] = [atlas.selectedRowids()!, atlas.selectedIdentities()];
+			expect(names).toEqual(ids.map((id) => [id]));
+			return [selectedCount, ids.length, selectedIds.size];
+		};
+		expect(held()).toEqual([1000, 1000, 1000]);
+		// Its chunk is let go of: of what was picked, the map draws the sample's own alone.
+		assembly.release('c0');
+		show();
+		expect(held()).toEqual([1000, 1000, 50]);
+		// A filter is asked of what was picked, drawn or not, and taken away gives back all it left out.
+		atlas.setFilterRows((rowid) => rowid < 0.15 * CHUNK);
+		expect(held()).toEqual([500, 500, 25]);
+		atlas.setFilter([String(0.1 * CHUNK), String(0.1 * CHUNK + 1), '1']);
+		expect(held()).toEqual([2, 2, 1]);
+		expect(atlas.gestureRowids()).toHaveLength(1000);
+		atlas.clearFilter();
+		expect(held()).toEqual([1000, 1000, 50]);
+		show(...assembly.add(chunks[0]!, first)!);
+		expect(held()).toEqual([1000, 1000, 1000]);
+
+		lasso(atlas, 0.38995, 0.40995);
+		assembly.release('c0');
+		show();
 		atlas.toggleHidden('cluster', '-1');
-		expect(atlas.selectedIds.size).toBe(500);
+		expect(held()).toEqual([200, 200, 10]);
 		atlas.toggleHidden('cluster', '0');
-		expect(atlas.selectedIds.size).toBe(300);
+		expect(held()).toEqual([100, 100, 5]);
 		atlas.toggleHidden('cluster', '1');
-		expect([atlas.selectedIds.size, atlas.picked]).toEqual([0, null]);
+		expect([...held(), atlas.picked]).toEqual([0, 0, 0, null]);
 	});
 });

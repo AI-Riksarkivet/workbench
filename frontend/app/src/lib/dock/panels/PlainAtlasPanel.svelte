@@ -227,7 +227,7 @@
 		const rows = `${n(pts.count)} of ${counted(pts.extent.total, 'row')}`;
 		const shown = finding ? `${rows} · finding what matches…` : found ? matching(found) : rows;
 		return {
-			shown: selected.size > 0 ? `${shown} · ${n(selected.size)} selected` : shown,
+			shown: atlas.selectedCount > 0 ? `${shown} · ${n(atlas.selectedCount)} selected` : shown,
 			settling: finding,
 			cut: bothCuts(
 				pts.dropped > 0
@@ -330,14 +330,14 @@
 			? { error: columns.error, again: () => void columns.refresh() }
 			: null}
 	/>
-	{#if selected.size > 0}{@render selecting()}{/if}
+	{#if atlas.selectedCount > 0}{@render selecting()}{/if}
 {/snippet}
 
 {#snippet selecting()}
 	<FitItem id="plain-atlas-selection" steps="truncate:6:76">
 		<FilterChip
-			label="{n(selected.size)} selected"
-			title="{selectedLabels.join(', ')}{selected.size > selectedLabels.length ? ', …' : ''}"
+			label="{n(atlas.selectedCount)} selected"
+			title="{selectedLabels.join(', ')}{atlas.selectedCount > selectedLabels.length ? ', …' : ''}"
 			clear="Clear the selection"
 			onclear={() => atlas.clearSelection()}
 		/>
@@ -349,7 +349,7 @@
 {/snippet}
 
 {#snippet action()}
-	<SendAction keys={[]} total={selected.size} from={null} origin="atlas" />
+	<SendAction keys={[]} total={atlas.selectedCount} from={null} origin="atlas" />
 {/snippet}
 
 {#snippet map()}
@@ -427,9 +427,9 @@
 				{/each}
 			</tbody>
 		</table>
-		{#if selected.size > listed.length}
+		{#if atlas.selectedCount > listed.length}
 			<p class="text-muted-foreground p-3 text-xs">
-				The first {n(listed.length)} of {n(selected.size)} selected are listed.
+				The first {n(listed.length)} of {n(atlas.selectedCount)} selected are listed.
 			</p>
 		{/if}
 	{/if}
@@ -505,7 +505,7 @@
 					beside={maximized && rowOpen
 						? { title: 'Row', content: row, onclose: () => (closedRow = opened) }
 						: null}
-					under={selected.size > 0 &&
+					under={atlas.selectedCount > 0 &&
 					(maximized ? selectionPane.maximized : selectionPane.docked && describes)
 						? {
 								title: maximized ? 'Selection' : 'Statistics',

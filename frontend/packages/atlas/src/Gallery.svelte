@@ -31,7 +31,10 @@
 	} = $props();
 
 	const uid = $props.id();
-	const items = $derived([...atlas.selectedIds]);
+	/** What was picked of a map drawn from its sample is told by its names, wherever its view is now; of any other, by its
+	 *  place among the points. */
+	const named = $derived(atlas.picked?.identities ?? null);
+	const items = $derived<readonly (Identity | number)[]>(named ?? [...atlas.selectedIds]);
 	const tileHeight = $derived(pictures === null ? 32 : 112);
 
 	let width = $state(0);
@@ -47,18 +50,18 @@
 	const tiles = $derived.by(() => {
 		const points = atlas.points;
 		if (points === null || width === 0) return [];
-		const made: { index: number; place: number; key: string; name: string; point: MapPoint }[] = [];
+		const made: { place: number; key: string; name: string; point: MapPoint }[] = [];
 		for (let place = shown[0]; place < shown[1]; place++) {
-			const index = items[place]!;
-			const identity = points.identity(index);
+			const item = items[place]!;
+			const identity = typeof item === 'number' ? points.identity(item) : item;
 			if (identity === null) continue;
 			const key = keyOf(identity);
+			const rowid = typeof item === 'number' ? points.rowid?.[item] : atlas.picked?.rowids?.[place];
 			made.push({
-				index,
 				place,
 				key,
 				name: name(identity),
-				point: { index, key, identity, rowid: points.rowid?.[index] ?? null },
+				point: { key, identity, rowid: rowid ?? null },
 			});
 		}
 		return made;
@@ -103,7 +106,7 @@
 		data-atlas-gallery
 	>
 		<div class="relative" style:height="{layout.height}px">
-			{#each tiles as tile (tile.index)}
+			{#each tiles as tile (tile.place)}
 				{@const wide = (width - TILE.gap) / layout.across}
 				{@const picture = pictures?.(tile.point.identity) ?? null}
 				<!-- svelte-ignore a11y_click_events_have_key_events (the listbox takes the keys) -->

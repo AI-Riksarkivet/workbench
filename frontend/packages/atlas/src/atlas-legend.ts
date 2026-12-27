@@ -2,12 +2,12 @@
  * atlas-legend — PURE legend math for AtlasMap (no Svelte, no DOM, no store).
  *
  * The legends summarise WHAT'S IN VIEW: counts + distribution bars are tallied
- * over the `visible` points (those both the filter and the selection leave lit;
+ * over the points picked, else over the `visible` ones (those the filter leaves lit;
  * null ⇒ nothing active ⇒ every point). Swatch colours read the
  * SAME `hueCss` hues the WebGPU scatter uses, so a swatch can never disagree
  * with its points. Every function here is single-responsibility + unit-testable.
  */
-import type { Matches } from './atlas-state.svelte.ts';
+import type { DictColumn } from './points.ts';
 import { tally } from './codes.ts';
 import { ATLAS_PALETTE, hueCss } from './atlas-colors.ts';
 
@@ -69,22 +69,12 @@ function weighed(codes: ArrayLike<number>, stands: Float32Array): Map<number, nu
 	return counts;
 }
 
-/** The points a filter and a selection both leave lit, a byte a point, 1 for one that is, and how many they are; null while
- *  neither is on. */
-export function visibleOf(
-	matches: Matches | null,
-	selected: ReadonlySet<number> | null,
-	count: number,
-): Matches | null {
-	if (selected === null) return matches;
-	const mask = new Uint8Array(count);
-	let lit = 0;
-	for (const i of selected)
-		if (matches === null || matches.mask[i] === 1) {
-			mask[i] = 1;
-			lit += 1;
-		}
-	return { mask, count: lit };
+/** The codes of `picked`, a channel's as it was read when its points were picked, as `now` gives them: the same labels read
+ *  again may stand at other codes. */
+export function codesNow(picked: DictColumn, now: { labels: readonly string[] }): Int32Array {
+	const codeOf = new Map(now.labels.map((label, code) => [label, code]));
+	const codes = picked.labels.map((label) => codeOf.get(label) ?? -1);
+	return picked.codes.map((code) => codes[code] ?? -1);
 }
 
 /** Largest value (≥1) — normalises the distribution bars. */

@@ -162,7 +162,7 @@
 		const seq = ++rowsSeq;
 		rowsReading = false;
 		rowsError = null;
-		const total = map.selectedIds.size;
+		const total = map.selectedCount;
 		const ids = map.selectedRowids(MAP_ROWS_MAX);
 		if (total === 0 || ids === null) {
 			// Points that carry no row id have no rows to list: nothing stays selected.
@@ -295,7 +295,7 @@
 			f.sampledOf !== null
 				? {
 						text: `Drawn from a sample of ${counted(f.sampledOf, 'point')}`,
-						detail: `A sample of the ${counted(f.sampledOf, 'point')} is drawn; zoom in and the points in view fill in. A selection counts the points drawn.`,
+						detail: `A sample of the ${counted(f.sampledOf, 'point')} is drawn; zoom in and the points in view fill in. A selection counts the points that were drawn when it was made.`,
 					}
 				: null,
 			bothCuts(
@@ -308,7 +308,7 @@
 		settling: !settled,
 	});
 	const mapState = $derived.by((): AtlasMapState => {
-		const selectionCount = map.selectedIds.size;
+		const selectionCount = map.selectedCount;
 		const drawing = hasAtlas && !unbuilt && facts !== null && facts.drawing;
 		return {
 			drawing,

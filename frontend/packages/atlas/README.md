@@ -78,9 +78,9 @@ nothing but the bytes they read. A point's key is `keyOf(identity)`.
 
 `selectedIds` are places in the points held now, of points that are loaded and shown: a category hidden is not selected,
 nor is what a filter leaves out, and both are selected again once shown: the state keeps what the gesture picked whole
-(`gestureRowids()`). A large table is drawn from
-a sample whose places are given to other points as the view moves, so keep, send or compare a selection by
-`selectedIdentities()` or `selectedRowids()`.
+(`gestureRowids()`). A large table is drawn from a sample whose places are given to other points as the view moves, and a
+selection does not move with it: `selectedCount` is how many are selected, wherever the view is, and `selectedIds` those of
+them held now. So keep, send or compare a selection by `selectedIdentities()` or `selectedRowids()`.
 
 `onselection` tells of another selection, `onhover` of the point under the pointer (null for none), `onpress` of the point
 pressed.

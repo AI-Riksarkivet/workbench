@@ -1087,6 +1087,14 @@ test('a space past what the page reads whole draws its sample at once, marked wi
 	await page.keyboard.up('Shift');
 	await expect(shown(page, 'Atlas')).toContainText('16 selected of the points drawn');
 	await expect(footer(page, 'Atlas')).toContainText('Drawn from a sample of 32 points');
+	// Where the view goes does not change what was picked: its chunk is let go of, and the legend and the footer say sixteen.
+	const cluster = page.getByRole('region', { name: 'Legend' }).getByRole('listitem');
+	const counted = await cluster.allInnerTexts();
+	await zoom(-40, false);
+	await zoom(40, true);
+	await expect(shown(page, 'Atlas')).toContainText('23 of 32 points');
+	await expect(shown(page, 'Atlas')).toContainText('16 selected');
+	expect(await cluster.allInnerTexts()).toEqual(counted);
 });
 
 /** How many times a canvas's view came to rest and its rest's work was done (`@workbench/gpu/test-hooks`). */

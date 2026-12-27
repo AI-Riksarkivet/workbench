@@ -17,7 +17,7 @@
 	let facts = $state.raw<MapFacts | null>(null);
 	let mode = $state<AtlasTool>('pan');
 	let pressed = $state.raw<{ key: string; name: string } | null>(null);
-	const selected = $derived(atlas.selectedIds.size);
+	const selected = $derived(atlas.selectedCount);
 
 	const documentAt = shape.identity.indexOf(shape.document ?? '');
 	const nameOf = (identity: Identity): string => identity.join(' · ');
