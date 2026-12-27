@@ -414,7 +414,7 @@ def _read(ds: lance.LanceDataset, columns: Mapping[str, str], cut_cells: Cut, *,
         read.append(read_together(ds, longest.columns, longest.cutting(cut_cells), a_batch=a_batch, filter=named)[0].select([*columns, ROW_ID]))
         at += asked
         step = max(1, min(2 * step, most, STEP_BYTES // max(1, longest.bytes)))
-    return pa.concat_tables(read) if read else read_together(ds, columns, cut_cells, filter="false")[0]
+    return pa.concat_tables(read) if read else read_slice(ds, columns, cut_cells, limit=0)
 
 
 def read_slice(ds: lance.LanceDataset, columns: Mapping[str, str], cut_cells: Cut, *, limit: int, offset: int | None = None, **where: Any) -> pa.Table:
@@ -424,9 +424,12 @@ def read_slice(ds: lance.LanceDataset, columns: Mapping[str, str], cut_cells: Cu
 
 
 def read_rows(ds: lance.LanceDataset, columns: Mapping[str, str], cut_cells: Cut, rowids: pa.Array | pa.ChunkedArray) -> pa.Table:
-    """The rows ``rowids`` name, in that order, as :func:`read_slice` answers them; one the table does not hold is left out."""
+    """The rows ``rowids`` name, in that order, as :func:`read_slice` answers them; one the table does not hold is left out.
+    None named is a read of no rows: a filter nothing meets has Lance look at the whole table (7.5 s of 10,000,000 rows)."""
     ids = (rowids.combine_chunks() if isinstance(rowids, pa.ChunkedArray) else rowids).cast(pa.uint64())
-    found = _read(ds, columns, cut_cells, rows=len(ids), filter=rows_named(ids.to_pylist()) if len(ids) else "false")
+    if not len(ids):
+        return read_slice(ds, columns, cut_cells, limit=0)
+    found = _read(ds, columns, cut_cells, rows=len(ids), filter=rows_named(ids.to_pylist()))
     return found.take(compute("index_in", ids, options=pc.SetLookupOptions(found.column(ROW_ID).combine_chunks())).drop_null())
 
 

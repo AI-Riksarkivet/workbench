@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { User, UserManager, WebStorageStateStore, InMemoryWebStorage } from 'oidc-client-ts';
 import { MemoryDPoPStore, sessionSigner } from '../auth.svelte.ts';
-import { authorizedFetch, htuOf, readJSON, setSigner, writeJSON, type ReadInit } from './client.ts';
+import {
+	authorizedFetch,
+	htuOf,
+	readJSON,
+	setSigner,
+	timedFetch,
+	writeJSON,
+	type ReadInit,
+} from './client.ts';
 import { WriteKey } from '../write-key.svelte.ts';
 import * as v from 'valibot';
 
@@ -206,6 +214,21 @@ describe('a read', () => {
 		await vi.advanceTimersByTimeAsync(9_000);
 
 		expect((await read).ok).toBe(ok);
+	});
+
+	it.each([
+		{ name: 'is given up after 8 s', path: '/api/rows?page=1', met: 'given up' },
+		{ name: 'that names a filter is answered past 8 s', path: '/api/rows?filter=%7B%7D', met: 200 },
+	])("of the explorer's client $name", async ({ path, met }) => {
+		answeringAfter(16_000);
+
+		const read = timedFetch(ORIGIN + path).then(
+			(answer) => answer.status,
+			(err: Error) => err.message,
+		);
+		await vi.advanceTimersByTimeAsync(16_000);
+
+		expect(await read).toBe(met);
 	});
 
 	/** A door whose sends meet each of `outcomes` in turn, a dropped connection or an answer, the last one again. */

@@ -7,8 +7,8 @@ import type { Distribution } from '@workbench/atlas';
 import { askFilters, type RowFilter } from '@workbench/explorer-api/row-filters';
 import { query, stored } from '#lib/reads.svelte.ts';
 import { DistributionAnswer } from './atlas.api.ts';
-import { answerEntry, readBytes, readJSON } from './client.ts';
-import { FILTERED_TIMEOUT_MS, orFail } from './datasets.api.ts';
+import { answerEntry, FILTERED_TIMEOUT_MS, readBytes, readJSON } from './client.ts';
+import { orFail } from './datasets.api.ts';
 import { RowIds } from './row-ids.ts';
 import { serviceUrl } from './services.ts';
 

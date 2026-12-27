@@ -91,6 +91,19 @@ def test_rows_are_answered_in_the_order_asked_with_their_texts_cut_to_what_the_a
     assert [None if cell is None else len(cell) for cell in read.column("list").to_pylist()] == [None, None, 5, 5]
 
 
+def test_no_rows_are_answered_without_reading_the_table(tmp_path: Path) -> None:
+    """What a filter nothing meets lists."""
+    lance.write_dataset(pa.table({"n": pa.array(range(64), pa.int64()), "text": [os.urandom(64 * 1024).hex() for _ in range(64)]}), tmp_path / "t.lance")
+    ds = lance.dataset(tmp_path / "t.lance")
+    asked = {name: cells.as_it_is(name) for name in ds.schema.names}
+    ds.io_stats_incremental()  # The open's own reads.
+
+    none = cells.read_rows(ds, asked, cells.shortened(9), pa.array([], pa.uint64()))
+
+    assert (none.num_rows, ds.io_stats_incremental().read_bytes) == (0, 0)
+    assert none.schema == cells.read_rows(ds, asked, cells.shortened(9), pa.array([1], pa.uint64())).schema
+
+
 def test_a_column_is_answered_as_it_is_whatever_its_name(tmp_path: Path) -> None:
     """The reader measures a long table's rows in a column of its own."""
     named = {"_octets_of_a_row": [f"mine {n}" for n in range(300)], "_octets_of_a_row_": list(range(300))}

@@ -19,7 +19,7 @@ import type { Rows } from '@workbench/arrow/rows';
 import type { Entry } from '@workbench/arrow/store';
 import { RefusedFilter } from '@workbench/explorer-api';
 import { FaultsSchema } from '@workbench/explorer-api/descriptor';
-import { answerEntry, readBytes, readJSON, type ApiResult } from './client.ts';
+import { answerEntry, FILTERED_TIMEOUT_MS, readBytes, readJSON, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';
 import {
 	askFilters,
@@ -432,9 +432,6 @@ export async function datasetVersions(id: string): Promise<ApiResult<DatasetVers
 		'the viewer',
 	);
 }
-
-/** How long a filtered page is waited for: the viewer reads one for up to 15 s (`workbench.lancekit.scans.FILTER_SECONDS`). */
-export const FILTERED_TIMEOUT_MS = 20_000;
 
 /** The query string one page of rows asks with: a search, a similarity ranking, or a sort, and the filters. */
 function rowsParams(rows: RowsQuery): URLSearchParams {

@@ -26,6 +26,10 @@ import { versionGone } from './version-gone.svelte.ts';
 /** Per-request timeout for a read: a hung service must not stack reads. */
 const FETCH_TIMEOUT_MS = 8000;
 
+/** How long a read that names filters is waited for: a service reads one for up to 15 s
+ *  (`workbench.lancekit.scans.FILTER_SECONDS`). */
+export const FILTERED_TIMEOUT_MS = 20_000;
+
 /** A read that carries a file (an image to search by) uploads it and runs its encoder
  *  first, which the first call after a service restart loads: given longer than a plain read. */
 const UPLOAD_TIMEOUT_MS = 30_000;
@@ -255,14 +259,13 @@ async function readFetch(
 
 /** {@link authorizedFetch} given up after a read's timeout: the fetch the explorer's client calls
  *  through (`@workbench/explorer-api`'s transport), so none of its reads can hang a panel. A request
- *  with a body is a read that uploads, given {@link UPLOAD_TIMEOUT_MS}. */
+ *  with a body is a read that uploads, given {@link UPLOAD_TIMEOUT_MS}; one whose address names a filter is given
+ *  {@link FILTERED_TIMEOUT_MS}. */
 export function timedFetch(input: string, init: RequestInit = {}): Promise<Response> {
 	const uploads = init.body !== undefined && init.body !== null;
-	return readFetch(
-		input,
-		init,
-		() => init.signal ?? timeoutSignal(uploads ? UPLOAD_TIMEOUT_MS : FETCH_TIMEOUT_MS),
-	);
+	const filtered = new URLSearchParams(input.split('?')[1]).has('filter');
+	const wait = uploads ? UPLOAD_TIMEOUT_MS : filtered ? FILTERED_TIMEOUT_MS : FETCH_TIMEOUT_MS;
+	return readFetch(input, init, () => init.signal ?? timeoutSignal(wait));
 }
 
 /** A fetch outcome that keeps the HTTP status — `status: 0` is UNREACHABLE (no answer came), `n` is an
