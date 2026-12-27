@@ -71,7 +71,7 @@ for (const [what, files] of [
 	}) => {
 		await signIn(context, person('Ada'));
 		const lost = await failing(page, consoleGuard, files);
-		await page.goto('/datasets');
+		await page.goto('/datasets#kept');
 		// With no script at all the page shows by the clock of its own style, which is wound on here.
 		if (files.source.includes('browser-check'))
 			await page.evaluate(() => {
@@ -84,6 +84,8 @@ for (const [what, files] of [
 		await page.getByRole('link', { name: 'Try again' }).click();
 		await expect(datasets(page)).toBeVisible();
 		await expect(unloaded(page)).toBeHidden();
+		// The whole address, but where no script was there to load it again as it stood.
+		if (!files.source.includes('browser-check')) await expect(page).toHaveURL(/\/datasets#kept$/);
 	});
 
 test('a page whose code does not come is opened when it comes in time, else says so and Try again opens it, the app never loaded again', async ({

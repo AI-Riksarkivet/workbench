@@ -4,8 +4,9 @@
  * Vite calls for each, so a page of the app, a panel's editor and SvelteKit's own client are all asked for this way), and
  * `browser-check.js` asks again for what the document itself names (`load-watch.ts`).
  *
- * The same address is asked for again: Chromium keeps no failed module (measured on 160, for a dropped connection, a 404
- * and an answer of HTML, in the file imported and in one it imports), so what comes the second time is the one module.
+ * The same address is asked for again: Chromium 160 keeps no failed module (measured for a dropped connection, a 404 and an
+ * answer of HTML, in the file imported and in one it imports), so what comes the second time is the one module. Chromium
+ * 154 keeps it: there the waits pass, what did not come is said, and Try again loads the page.
  */
 import { GATEWAY_WAITS_MS } from './api/gateway-waits.ts';
 
@@ -39,8 +40,10 @@ export async function again<T>(load: () => Promise<T>): Promise<T> {
 		} catch (error) {
 			if (!didNotCome(error)) throw error;
 			const wait = GATEWAY_WAITS_MS[attempt];
-			// Asked from the second failure on: while a release is rolled out, a pod of this one may answer the first.
-			if (wait === undefined || (attempt > 0 && (await released())))
+			// Asked before the last wait only: while a release is rolled out, pods of both answer in turn, for the file and
+			// for the version alike, and one of this release may have the file on the next ask.
+			const last = attempt === GATEWAY_WAITS_MS.length - 1;
+			if (wait === undefined || (last && (await released())))
 				throw new NotLoaded('a file of the app did not come', { cause: error });
 			await new Promise((done) => setTimeout(done, wait));
 		}

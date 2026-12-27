@@ -11,6 +11,12 @@ export function watchLoad(): void {
 	const page = document.documentElement;
 	// `app.html` shows its page by the clock only where this script did not come either.
 	page.dataset.watched = '';
+	// That page's link alone would drop the address's fragment, and one naming it would load nothing.
+	addEventListener('click', (event) => {
+		if (!(event.target instanceof Element) || !event.target.closest('#unloaded a')) return;
+		event.preventDefault();
+		location.reload();
+	});
 
 	const later = (tried: number, put: () => void): void => {
 		const wait = GATEWAY_WAITS_MS[tried];
