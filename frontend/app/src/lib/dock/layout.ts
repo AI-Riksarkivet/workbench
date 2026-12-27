@@ -163,6 +163,8 @@ export type DatasetKind = 'image' | 'time' | 'text' | 'plain';
 export interface LayoutFit {
 	kind: DatasetKind;
 	gates: PanelGates;
+	/** Published labels are shown on the items, which only the Player draws. */
+	labelled?: boolean;
 }
 
 /** Every panel's gate open: the fit a layout is checked against when no dataset is in view. */
@@ -266,9 +268,10 @@ export interface Stood {
 const inspectorOf = ({ gates }: LayoutFit): readonly PanelId[] =>
 	INSPECTOR.filter((id) => gates[id] === null);
 
-/** The inspector's tab in front when it opens on the right: Row where the items have no media to play, else Player. */
+/** The inspector's tab in front when it opens on the right: Row where the items have no media to play and no labels are
+ *  shown on them, else Player. */
 const frontOf = (fit: LayoutFit): PanelId =>
-	fit.kind === 'text' ? 'row' : (inspectorOf(fit)[0] ?? 'row');
+	fit.kind === 'text' && !fit.labelled ? 'row' : (inspectorOf(fit)[0] ?? 'row');
 
 /** Whether what is selected is shown in full: an inspector's tab is open, or a maximized view shows it beside itself. */
 export function inspecting(config: LayoutConfig): boolean {

@@ -72,8 +72,8 @@
 					class="hover:bg-muted/50 flex min-h-6 items-center gap-1.5 rounded-sm pr-1"
 					style:padding-left={layer.level > 0 ? `${layer.level * 0.875}rem` : undefined}
 				>
-					<!-- What neither the picture nor the time strip draws (a tag, a span of text) has its class's colour and nothing
-					     else of these; a region of time has no opacity. -->
+					<!-- What is drawn nowhere (a tag of the whole item) has its class's colour and nothing else of these; a region of
+					     time and a span of text have no opacity. -->
 					{#if layer.hideable}
 						<EyeButton
 							what="layer {name}{layer.under > 0 ? ` and the ${layer.under} under it` : ''}"

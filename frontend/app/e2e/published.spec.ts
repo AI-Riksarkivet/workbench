@@ -348,7 +348,10 @@ test('labels published from texts are marked in the words the Player shows, the 
 	context,
 }) => {
 	await signIn(context, person('Ada'));
-	await page.goto(at('lake~acme$memos', ['memo0', '1'], [WORDS, OTHER]));
+	// The link names no panel: an item that is only a text opens on its Row, but where labels are shown on it.
+	await page.goto(
+		at('lake~acme$memos', ['memo0', '1'], [WORDS, OTHER]).replace('&panel=player', ''),
+	);
 
 	const text = player(page).getByRole('region', { name: 'Text of Memo 1' });
 	await expect(text.getByTestId('item-text')).toHaveCount(1);

@@ -4521,6 +4521,13 @@ test('a text item is labelled by selecting its words: the picker classes a span,
 	await page.keyboard.press('Control+z');
 	await expect(stretch('ships')).toHaveAttribute('title', 'person · place');
 
+	// A class hidden in the Layers leaves its spans out of the text, and shown again they are back.
+	const eyes = page.getByTestId('layer-panel');
+	await eyes.getByRole('button', { name: 'Hide layer person' }).click();
+	await expect(stretch('ships came')).toHaveAttribute('title', 'place');
+	await eyes.getByRole('button', { name: 'Show layer person' }).click();
+	await expect(stretch('ships')).toHaveAttribute('title', 'person · place');
+
 	const saved = () =>
 		page.waitForRequest(
 			(req) => req.method() === 'POST' && req.url().includes(`/api/annotations/${UNIT}?`),

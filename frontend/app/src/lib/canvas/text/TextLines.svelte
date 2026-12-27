@@ -45,7 +45,8 @@
 	);
 
 	function marksOf(line: TextLine): SpanMark[] {
-		const marks = line.index < 0 ? [] : spansOf(controller.rows, line.id, pointLength(line.text));
+		const all = line.index < 0 ? [] : spansOf(controller.rows, line.id, pointLength(line.text));
+		const marks = all.filter((m) => !controller.hiddenShapes.has(m.index));
 		const d = drag;
 		return d
 			? marks.map((m) => (m.index === d.index ? { ...m, start: d.start, end: d.end } : m))

@@ -114,7 +114,7 @@
 	import ClassPicker from '../ClassPicker.svelte';
 	import CornerCount from '../CornerCount.svelte';
 	import type { AnnotatorController } from '../controller.svelte.ts';
-	import { labelLook, styleOf } from '../label-look.svelte.ts';
+	import { labelLook, onPicture, styleOf } from '../label-look.svelte.ts';
 	import { inOrder, laneOf, neighbour, type Region } from '@workbench/timeline/regions';
 	import { KEYFRAMES, keyframeTicks, lifeOf, UNCLASSED } from '#lib/labels/strip-lanes.ts';
 	import { namedRegions, regionRows } from '@workbench/timeline/region-rows';
@@ -465,8 +465,11 @@
 	/** The regions the strip draws: all but those of a hidden class or layer. */
 	const drawnRegions = $derived(regions.filter((r) => !controller.hiddenShapes.has(r.index)));
 	const hiddenRegions = $derived(regions.length - drawnRegions.length);
-	/** What else is hidden is the frame's. */
-	const hiddenOnFrame = $derived(controller.hiddenShapes.size - hiddenRegions);
+	/** How many shapes the frame leaves out. */
+	const hiddenOnFrame = $derived(
+		controller.rows.filter((r) => onPicture(r.shape) && controller.hiddenShapes.has(r.index))
+			.length,
+	);
 
 	/** A region being drawn, resized or moved, before it is let go. */
 	let drag = $state<Drag | null>(null);

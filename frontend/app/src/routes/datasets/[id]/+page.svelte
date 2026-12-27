@@ -140,7 +140,7 @@
 			: view !== null && !itemsHaveMedia(view)
 				? 'text'
 				: 'image';
-	const fit = $derived({ kind, gates });
+	const fit = $derived({ kind, gates, labelled: labels.shown(id).length > 0 });
 	/**
 	 * The link this page opened on, followed as the page mounts (`followDatasetLink`): the load only read it. Back or
 	 * Forward to an entry whose address this page wrote (a shallow entry) loads the page at the address it first opened

@@ -157,7 +157,7 @@ describe('the inspector', () => {
 		expect(shownPanels(back)).toContain('neighbours');
 	});
 
-	it('opens with Row in front on a dataset whose items have no media, Player a tab beside it', () => {
+	it('opens with Row in front on a dataset whose items have no media, Player a tab beside it, and in front while labels are shown on them', () => {
 		const text: LayoutFit = { kind: 'text', gates: NO_VIEWS };
 		const layout = inspect(docked(defaultLayout(text)), text).layout;
 		expect(layout.root).toEqual({
@@ -167,6 +167,8 @@ describe('the inspector', () => {
 				{ tabs: ['player', 'row'], activeTabIndex: 1 },
 			],
 		});
+		const labelled = inspect(docked(defaultLayout(text)), { ...text, labelled: true }).layout;
+		expect(shownPanels(labelled)).toEqual(['results', 'player']);
 	});
 
 	it('open, a selection moves nothing: the tab the reader chose stays in front; behind another tab, it comes in front', () => {

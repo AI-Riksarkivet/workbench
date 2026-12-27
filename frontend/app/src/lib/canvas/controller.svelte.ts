@@ -29,11 +29,12 @@ import { hideable, labelLook, onPicture, unseen, type ClassLook } from './label-
 import type { LabelDelta, LabelOp, LabelOutcome, Selection } from '@workbench/labeling/types';
 import { canonicalShapeType, engineToolsFor } from '@workbench/labeling/shape-types';
 import { PRODUCERS } from '@workbench/labeling/producers';
-import type { Zoomable } from '@workbench/gpu/zoom';
+import { pictureEnd, type Zoomable, type ZoomEnd } from '@workbench/gpu/zoom';
 import { rowSignature } from '@workbench/labeling/history';
 import { remapSpans } from './span-remap.ts';
 import { proposalFields } from './proposal-rows.ts';
 import { pointLength, pointSlice } from '#lib/labels/codepoints.ts';
+import { textLines } from '#lib/labels/spans.ts';
 import {
 	type InsertRow,
 	type SavePayload,
@@ -351,6 +352,11 @@ const linkKey = (link: AnnoLink): string =>
 const isItemText = (r: AnnoRow): boolean =>
 	r.shape === 'text' && r.parentId === '' && r.source === 'dataset';
 
+/** Whether a row may be left out of what the canvas draws (`hideable`): of the rows of text only the spans, since the rest
+ *  are the words those are marked in. */
+const canHide = (r: AnnoRow): boolean =>
+	hideable(r.shape) && (r.shape !== 'text' || r.parentId !== '');
+
 /** What of this canvas's edits a changed item could not take, in the canvas's words; empty when it took them all. */
 function notKept(gone: number, links: number): string {
 	const parts: string[] = [];
@@ -532,13 +538,18 @@ export class AnnotatorController implements Zoomable {
 			return layer;
 		};
 		// Every class of the project, held by the item or not: its colour is chosen before the first shape of it is drawn.
+		const worded = textLines(this.rows).length > 0;
 		if (column === 'label' && this.table !== null)
 			for (const { name } of this.classDefs) {
 				const layer = layerAt(name);
 				layer.classes.add(name);
 				const drawn = this.ctx !== null && this._drawnClasses.has(name);
 				if (drawn) layer.drawn.add(name);
-				if (drawn || (this.timeBase !== null && this._timedClasses.has(name)))
+				if (
+					drawn ||
+					(this.timeBase !== null && this._timedClasses.has(name)) ||
+					(worded && this._textClasses.has(name))
+				)
 					layer.hideable.add(name);
 			}
 		for (const r of this.shapes) {
@@ -546,7 +557,7 @@ export class AnnotatorController implements Zoomable {
 			layer.count += 1;
 			layer.classes.add(r.label);
 			if (onPicture(r.shape)) layer.drawn.add(r.label);
-			if (hideable(r.shape)) layer.hideable.add(r.label);
+			if (canHide(r)) layer.hideable.add(r.label);
 		}
 		if (column !== 'label' || !isTree(this.classDefs))
 			return [...layers].sort(([a], [b]) => byName(a, b));
@@ -559,6 +570,8 @@ export class AnnotatorController implements Zoomable {
 	private readonly _drawnClasses = $derived(this._classesMarking(onPicture));
 	/** The classes the time strip draws regions of, or of a class under them. */
 	private readonly _timedClasses = $derived(this._classesMarking((shape) => shape === 'segment'));
+	/** The classes a line of text is marked with, or a class under them. */
+	private readonly _textClasses = $derived(this._classesMarking((shape) => shape === 'text'));
 
 	private _classesMarking(is: (shape: string) => boolean): ReadonlySet<string> {
 		return new Set(
@@ -607,7 +620,7 @@ export class AnnotatorController implements Zoomable {
 	});
 
 	private _hiddenShapes: ReadonlySet<number> = new Set();
-	/** The item's shapes the person has left out of the picture or the time strip, by the rows they are listed as: those of a hidden class,
+	/** The item's shapes the person has left out of the picture, the time strip or the lines of text, by the rows they are listed as: those of a hidden class,
 	 *  in a hidden layer, or of which the look leaves nothing to see, but the ones selected; and the tracks hidden each by
 	 *  its own eye. */
 	readonly hiddenShapes = $derived.by<ReadonlySet<number>>(() => {
@@ -627,8 +640,7 @@ export class AnnotatorController implements Zoomable {
 			classes.has(r.label) || layers.has(layerOf(r, column)) || unseen(r.shape, look);
 		const hidden = new Set(
 			this.shapes.flatMap((r) =>
-				hideable(r.shape) &&
-				(this.hiddenTracks.has(r.group) || (!selected.has(r.index) && leftOut(r)))
+				canHide(r) && (this.hiddenTracks.has(r.group) || (!selected.has(r.index) && leftOut(r)))
 					? r.index
 					: [],
 			),
@@ -4486,6 +4498,9 @@ export class AnnotatorController implements Zoomable {
 	}
 
 	// ── zoom ──
+	get end(): ZoomEnd | null {
+		return pictureEnd(this.scale);
+	}
 	zoomIn(): void {
 		this.ctx?.image.zoomIn();
 	}

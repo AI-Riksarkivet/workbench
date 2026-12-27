@@ -20,6 +20,7 @@
 	import { Button } from '@ui-kit/core/button';
 	import { Dock, type DockHandle, type DockPanel } from '@ui-kit/core/dock';
 	import { goto } from '$app/navigation';
+	import { labels } from '#lib/explore/labels.svelte.ts';
 	import type { PanelGates } from '#lib/explore/pane-capabilities.ts';
 	import { dockControl } from './dock-control.svelte.ts';
 	import AtlasPanel from './panels/AtlasPanel.svelte';
@@ -90,7 +91,7 @@
 	} = $props();
 
 	const plain = $derived(kind === 'plain');
-	const fit = $derived({ kind, gates });
+	const fit = $derived({ kind, gates, labelled: labels.shown(dataset).length > 0 });
 	const titleOf = (id: PanelId): string => panelTitle(id, plain);
 
 	/** A plain table's view that is not set up yet. */

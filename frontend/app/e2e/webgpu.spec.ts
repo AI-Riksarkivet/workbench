@@ -1035,7 +1035,7 @@ test('a space past what the page reads whole draws its sample at once, marked wi
 	expect(await chunkStarts()).toEqual(['0']);
 
 	await atlasAtRest(page);
-	const box = (await canvas.boundingBox())!;
+	let box = (await canvas.boundingBox())!;
 	const onScreen: OnScreen = (camera, dx, dy) => placeOf(box, camera, dx, dy);
 	const fitted = (await atlasStats(page))!.camera.scale;
 	const zoom = async (dataX: number, inwards: boolean) => {
@@ -1090,7 +1090,10 @@ test('a space past what the page reads whole draws its sample at once, marked wi
 	// Where the view goes does not change what was picked: its chunk is let go of, and the legend and the footer say sixteen.
 	const cluster = page.getByRole('region', { name: 'Legend' }).getByRole('listitem');
 	const counted = await cluster.allInnerTexts();
-	await zoom(-40, false);
+	await page.getByRole('button', { name: 'Fit to view' }).click();
+	await atlasAtRest(page);
+	// Its items opened beside the map, which is narrower for them.
+	box = (await canvas.boundingBox())!;
 	await zoom(40, true);
 	await expect(shown(page, 'Atlas')).toContainText('23 of 32 points');
 	await expect(shown(page, 'Atlas')).toContainText('16 selected');
@@ -1527,7 +1530,9 @@ test('a map whose description says its topics opens on all but its strays, named
 	expect((await atlasStats(page))!.camera.x).toBeGreaterThan(camera.x + 8);
 	// What came to lie under the pointer is not pointed at until the reader moves it.
 	expect((await atlasStats(page))!.hovered).toBeNull();
-	await page.mouse.move(farming.x + 1, farming.y);
+	// Clear of the name over them.
+	const crowd = placeOf(box, (await atlasStats(page))!.camera, 12, 0);
+	await page.mouse.move(crowd.x, crowd.y + 16);
 	await expect.poll(async () => (await atlasStats(page))!.hovered).not.toBeNull();
 	await expect(shown(page, 'Atlas')).toHaveText('720 points');
 
@@ -3292,9 +3297,17 @@ test('a popped-out atlas opens its Help and More in its own window, and Escape t
 	await expect(window.getByRole('dialog', { name: 'How to use the map' })).toHaveCount(0);
 	await window.keyboard.press('Escape');
 	await expect(window.getByRole('dialog')).toHaveCount(0);
+	// The focus is back on what opened it, so the keys go on from there.
+	await expect(tools(window, 'Atlas').getByRole('button', { name: 'More' })).toBeFocused();
 
+	// What every page answers to is answered from the panel's own window too, in the page.
+	await window.keyboard.press('Control+k');
+	await expect(page.getByRole('dialog', { name: 'Go to' })).toBeVisible();
 	await page.bringToFront();
-	await page.keyboard.press('?');
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await window.bringToFront();
+	await window.keyboard.press('?');
 	await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible();
 	await window.bringToFront();
 	await window.setViewportSize({ width: 1200, height: 800 });
