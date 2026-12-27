@@ -11,7 +11,7 @@ release when it fails (its retries spent, or past `state.migrate.deadlineSeconds
 maps the same hook to PreSync, which blocks the sync the same way. Its ServiceAccount is a hook too, so it exists before
 the Job on a first install, and it exists only around a run: the identity the store issues the migrator's logins to is
 deleted with the Job's success, and with its failure, so between releases no pod can name it. Helm deletes a hook by
-`hook-succeeded` only once every hook of the event has run (`pkg/action/hooks.go`, v3.22.0: after the loop, and for the
+`hook-succeeded` only once every hook of the event has run (`pkg/action/hooks.go`, v4.3.3: after the loop, and for the
 hooks before a failed one), and Argo CD only once the whole sync has succeeded, so the ServiceAccount outlives the Job's
 pods either way. The Job is kept on failure, so its refusal can be read; a run at the image's revision applies nothing.
 */ -}}

@@ -11,7 +11,7 @@
 # ---- builder: bun install (workspace) + build the app ------------------------------
 # The bun the workspace's lock was written by (frontend/package.json `packageManager`, .dagger's BunImage).
 # Of this stage only the build, the bun binary and tini-static ship.
-FROM oven/bun:1.4.2-debian@sha256:4f6e31d1a54d6a3dd312daef655fc998101b5043d52e12592ac293ef04b9bc73 AS builder
+FROM oven/bun:1.5.0-debian@sha256:5093ee12bc622d7a9bff71ead39a6f248e68d4161646ed6a208daa9464464709 AS builder
 
 # tini-static for the runtime stage, which has no package manager to install it with.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \

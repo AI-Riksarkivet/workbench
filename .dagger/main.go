@@ -26,9 +26,9 @@ type Workbench struct{}
 
 const (
 	// The uv image the dockerfiles' builder stages use, pinned by digest.
-	UvImage = "ghcr.io/astral-sh/uv:python3.13-trixie-slim@sha256:7820aa74c8a3147ab13553c127432656969548971fbe350ba46a975b59dd42b2"
+	UvImage = "ghcr.io/astral-sh/uv:python3.13-trixie-slim@sha256:c6596cb2d83b5631eadfed47fc0e764ff04410627982464a773739d93a8a23a6"
 	// The bun the frontend workspace's lock was written by.
-	BunImage = "oven/bun:1.4.2"
+	BunImage = "oven/bun:1.5.0"
 	// The browsers the app's Playwright suite runs in: Microsoft's image for the @playwright/test the lock resolves
 	// (1.66.0), so the browser revision is the one the runner expects. Pinned by digest.
 	PlaywrightImage = "mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe"

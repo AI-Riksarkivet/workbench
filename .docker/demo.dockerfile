@@ -8,7 +8,7 @@
 # Build context = repo root:  scripts/dagger-image.sh --name demo --tag demo:dev
 
 # ── builder: two-step uv sync against the ROOT uv.lock ───────────────────────
-FROM ghcr.io/astral-sh/uv:python3.13-trixie-slim@sha256:7820aa74c8a3147ab13553c127432656969548971fbe350ba46a975b59dd42b2 AS builder
+FROM ghcr.io/astral-sh/uv:python3.13-trixie-slim@sha256:c6596cb2d83b5631eadfed47fc0e764ff04410627982464a773739d93a8a23a6 AS builder
 
 ENV UV_LINK_MODE=copy \
     UV_COMPILE_BYTECODE=1 \
