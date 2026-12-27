@@ -18,6 +18,8 @@ import { isRemade } from '#lib/dock/status.ts';
 import type { AtlasSetup, GraphSetup, TreeSetup } from '#lib/api/setups.ts';
 import type { SetupPanel, Setups } from './setup.ts';
 import type { TableAt } from '#lib/api/reading.ts';
+import { refusedWords, withoutRefused } from '#lib/explore/filters/filters.ts';
+import { failureText, refusedFilter } from '#lib/failure.ts';
 import type { RowFilter } from '@workbench/explorer-api/row-filters';
 
 const PAGE_ROWS = 50;
@@ -100,6 +102,7 @@ class PlainTable {
 		this.setups = {};
 		this.editing = CLOSED;
 		this.node = null;
+		this.leftOut = null;
 		this.#undraw();
 		return null;
 	}
@@ -182,6 +185,17 @@ class PlainTable {
 	filterBy(filters: readonly RowFilter[]): void {
 		this.node = null;
 		this.rows = { ...this.rows, offset: 0, filters };
+	}
+
+	/** Why a filter asked for is no longer among those in force, until the reader dismisses it. */
+	leftOut = $state<string | null>(null);
+	/** Let go of the filter that a read was refused for (`failure`), and say so: whatever read asked for it, once. */
+	letGoOfRefused(failure: unknown): void {
+		const refused = refusedFilter(failure);
+		const left = refused === null ? null : withoutRefused(this.rows.filters, refused);
+		if (refused === null || left === null) return;
+		this.leftOut = refusedWords(refused.column, failureText(failure));
+		this.filterBy(left);
 	}
 
 	/** Sort by `column`: ascending first, then descending, then the table's own order. A node's rows keep the

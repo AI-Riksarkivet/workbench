@@ -9,7 +9,7 @@
  *   nothing but what they and the search find;
  * - `row`, once per field an item is named by (`DatasetView.keyFields`: the opened row's document, then the rest of its
  *   key), and `t` (the moment of a recording it opened at); `doc` with `t` names a moment of a document alone;
- * - `entity`: the id of the knowledge graph's selected node, whose rows are listed where the link names no search and no filter;
+ * - `entity`: the id of the knowledge graph's selected node, whose rows are listed where the link names no words, narrowed by its filters;
  * - `thumbs`: `1` while the atlas draws its points as their pictures (`crossFilter.picturesOn`), and beside it
  *   `at`: `points` while those pictures are drawn at their points rather than on the grid, absent (and any other
  *   value read) for the grid (`crossFilter.picturePlacement`);

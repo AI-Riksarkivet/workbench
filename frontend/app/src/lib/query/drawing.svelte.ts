@@ -9,7 +9,7 @@ import { drawAnswer, type Asking, type DrawnAnswer } from '#lib/api/query.api.ts
 import { graphRows } from '#lib/api/graph.api.ts';
 import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 import { dockRail } from '#lib/dock/dock-rail.svelte.ts';
-import { counted } from '#lib/dock/panel-footer.ts';
+import { counted, selectionCut } from '#lib/dock/panel-footer.ts';
 import { explore } from '#lib/explore/explore.svelte.ts';
 import { graphExplorer, graphSource, listRowsOf } from '#lib/graph/graph-explorer.svelte.ts';
 import { GraphState, NO_GRAPH, type Named } from '@workbench/graph';
@@ -126,7 +126,8 @@ export class Drawing {
 		void explore.showSelection({ of: 'graph', what: ANSWER }, async () => {
 			const { rowids, cut } = await graphRows(this.#dataset, ids);
 			const past = more > 0 ? [`the answer names ${counted(more, 'passage')} more`] : [];
-			return { rowids, cut: [...(cut === null ? [] : [cut]), ...past].join('; ') || null };
+			const missed = [...(cut === null ? [] : [cut]), ...past].join('; ');
+			return { rowids, cut: selectionCut(missed || null) };
 		});
 	}
 

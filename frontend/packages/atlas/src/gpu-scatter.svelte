@@ -449,7 +449,6 @@
 		dotSize = pointSize > 0 ? Math.max(1.5, pointSize) : drawnAs.size;
 		meter?.begin();
 		s.resize(width, height, camera.ratio);
-		if (orderStale) writeOrder(gpu, runs);
 		const own = { size: dotSize, opacity: drawnAs.opacity };
 		const litAs = lit === null ? own : litLook(lit, width * height, zoomed, own);
 

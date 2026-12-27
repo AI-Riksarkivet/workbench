@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { ColumnView } from '#lib/api/datasets.api.ts';
-import { cellFilter, filterLabel, readFilters, valueInput } from './filters.ts';
+import {
+	cellFilter,
+	chipLabel,
+	chipsOf,
+	filterLabel,
+	nothingMeets,
+	readFilters,
+	refusedWords,
+	valueInput,
+} from './filters.ts';
 
 const text: Pick<ColumnView, 'name' | 'kind' | 'operators'> = {
 	name: 'note',
@@ -109,4 +118,101 @@ describe('filters in a link', () => {
 			});
 		},
 	);
+});
+
+describe('filters as chips', () => {
+	const at = (op: 'gte' | 'lte' | 'ne', value: string, column = 'length') => ({
+		column,
+		op,
+		value,
+	});
+
+	it('says the two ends of a range as one, wherever they stand, and every other filter by itself', () => {
+		const filters = [at('lte', '40'), at('gte', '3', 'n'), at('gte', '20'), at('gte', '30')];
+		expect(chipsOf(filters).map((chip) => chipLabel(chip, chip[0]!.column))).toEqual([
+			'length 20 to 40',
+			'n ≥ 3',
+			'length ≥ 30',
+		]);
+	});
+
+	it.each([
+		['2026-03-09', '09/03/2026'],
+		['2026-03-09T14:05', '09/03/2026, 14:05'],
+		['2026-03-09 14:05:00+00:00', '09/03/2026, 14:05'],
+		['2026-03-09T14:05:07', '2026-03-09T14:05:07'],
+	])('says the moment %s as the app writes it: %s', (value, said) => {
+		expect(filterLabel({ column: 'on', op: 'gte', value })).toBe(`on ≥ ${said}`);
+	});
+});
+
+it.each([
+	[
+		'integer',
+		[
+			{ op: 'gte', value: '100' },
+			{ op: 'lte', value: '25' },
+		],
+		true,
+	],
+	[
+		'integer',
+		[
+			{ op: 'gte', value: '9' },
+			{ op: 'lte', value: '25' },
+		],
+		false,
+	],
+	[
+		'integer',
+		[
+			{ op: 'gt', value: '25' },
+			{ op: 'lte', value: '25' },
+		],
+		true,
+	],
+	[
+		'float',
+		[
+			{ op: 'gte', value: '25' },
+			{ op: 'lte', value: '25' },
+		],
+		false,
+	],
+	[
+		'date',
+		[
+			{ op: 'gte', value: '2026-05-02' },
+			{ op: 'lt', value: '2026-05-01' },
+		],
+		true,
+	],
+	[
+		'text',
+		[
+			{ op: 'eq', value: 'b' },
+			{ op: 'eq', value: 'a' },
+		],
+		false,
+	],
+] as const)('tells what no %s can meet: %j', (kind, filters, nothing) => {
+	expect(
+		nothingMeets(
+			filters.map((f) => ({ column: 'x', ...f })),
+			kind,
+		),
+	).toBe(nothing);
+});
+
+it.each([
+	[
+		"column 'length' holds whole numbers, and '0x10' is not one",
+		"A filter was left out: Duration holds whole numbers, and '0x10' is not one.",
+	],
+	[
+		"column 'length' holds int64 values, which the filter 'contains' does not apply to: eq, ne",
+		'A filter was left out: Duration cannot be filtered that way.',
+	],
+])('says %s of a column by what it is called', (detail, said) => {
+	expect(refusedWords('Duration', detail)).toBe(said);
 });

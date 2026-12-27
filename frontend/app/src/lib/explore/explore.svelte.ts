@@ -24,14 +24,20 @@ import {
 	type Hit,
 	type SearchSpec,
 } from '@workbench/explorer-api';
+import { activeTable } from '@workbench/explorer-api/descriptor';
 import { atlasRows } from '#lib/api/atlas.api.ts';
+import { tableMatches } from '#lib/api/matches.api.ts';
+import { reading } from '#lib/api/reading.ts';
 import { dockControl } from '#lib/dock/dock-control.svelte.ts';
-import { failureText } from '#lib/failure.ts';
+import type { Cut } from '#lib/dock/panel-footer.ts';
+import { failureText, refusedFilter } from '#lib/failure.ts';
 import { WHOLE_DOCUMENT } from '#lib/item-name.ts';
 import { timed, timedRead } from '#lib/reads.svelte.ts';
 import { documentsPage, rowsPage, searchHits } from '#lib/api/explore.api.ts';
 import type { Asked } from '#lib/api/query.api.ts';
 import type { RowFilter } from '@workbench/explorer-api/row-filters';
+import { refusedWords, withoutRefused } from './filters/filters.ts';
+import { columnName, itemsTable } from './filters/item-columns.ts';
 import { rowKeysOf } from './utils.ts';
 
 /** How many more hits one "show more" asks for. */
@@ -46,11 +52,13 @@ export type ResultsLayout = 'list' | 'grid' | 'table';
 /** What the results list in place of a search ({@link Explore.mapSelection}). */
 export interface Selection {
 	of: 'atlas' | 'graph' | 'query';
+	/** How many rows it holds that meet the filters, and how many whatever the filters. */
 	points: number;
+	found: number;
 	what: string;
-	/** Why not every row of it was looked for, where that is so. */
-	cut: string | null;
-	/** Every row of it, listed or not. */
+	/** What of it was not found, where that is so. */
+	cut: Cut | null;
+	/** Every row of it that meets the filters, listed or not. */
 	rowids: readonly number[];
 	/** The query whose answer it is, which a saved view keeps. */
 	asked: Asked | null;
@@ -65,7 +73,7 @@ type Selecting =
 /** A selection's rows by their row ids, why some may be missing, and what it is called where only the read tells. */
 interface Selected {
 	rowids: readonly number[];
-	cut: string | null;
+	cut: Cut | null;
 	what?: string;
 }
 
@@ -120,12 +128,20 @@ class Explore {
 	docsPage = $state(1);
 	/** A selection shown as the results instead of a search: the atlas's, by how many points it holds, the graph's
 	 *  (`what` names it: an entity, a path's two ends, an expansion's), by how many rows its entities are mentioned in, or
-	 *  the items a query's answer names. The rows listed are its first {@link MAP_ROWS_MAX}, the most the viewer answers for
-	 *  one selection. */
+	 *  the items a query's answer names. The filters narrow the last two, as they do a search; a selection of the map's is
+	 *  made among what they find. The rows listed are its first {@link MAP_ROWS_MAX}, the most the viewer answers for one
+	 *  selection. */
 	mapSelection = $state.raw<Selection | null>(null);
 	#selecting: Selecting = { of: 'atlas', points: 0 };
 	#select: () => Promise<Selected | null> = async () => ({ rowids: [], cut: null });
+	/** What was selected, found once: other filters narrow it again. */
+	#found: Promise<Selected | null> = Promise.resolve(null);
 	#letGo: () => void = () => {};
+	/** The query of a view somebody else shared, which nothing runs but the reader's own press; null once it was run, or
+	 *  let go of. */
+	unasked = $state.raw<{ asked: Asked; run: () => void } | null>(null);
+	/** Why a filter asked for is no longer among those in force, until the reader dismisses it. */
+	leftOut = $state<string | null>(null);
 	/** The row a link opened, opened again once the search the link names has answered (`seq`, the search
 	 *  it waits for): the search's own hit for it where it is among them (with its text and score), else
 	 *  `fallback`, built from its key. Any later search or browse supersedes it. */
@@ -169,6 +185,13 @@ class Explore {
 		return !this.spec.q && !this.spec.image && this.mapSelection === null;
 	}
 
+	/** The search and the filters as an address and a view name what is shown: a selection made in the graph or by a query
+	 *  stands in the search's place, while one made on the map is of what the search found. */
+	get named(): { q: string; filters: readonly RowFilter[] } {
+		const searched = this.mapSelection === null || this.mapSelection.of === 'atlas';
+		return { q: searched ? this.spec.q : '', filters: this.filters };
+	}
+
 	/** What every row listed meets. */
 	get filters(): readonly RowFilter[] {
 		return this.spec.filters ?? NO_FILTERS;
@@ -190,9 +213,29 @@ class Explore {
 		return this.browsing ? JSON.stringify([this.docsPage, this.filters]) : this.hits;
 	}
 
-	/** List what meets `filters` in place of those in force, with the search as it is. */
+	/** List what meets `filters` in place of those in force: of the search as it is, or of the selection made in the graph
+	 *  or by a query, which stays. */
 	filterBy(filters: readonly RowFilter[]): Promise<void> {
-		return this.runSearch({ ...this.spec, filters: filters.length > 0 ? filters : undefined });
+		const next = { ...this.spec, filters: filters.length > 0 ? filters : undefined };
+		if (this.mapSelection === null || this.mapSelection.of === 'atlas') return this.runSearch(next);
+		this.spec = next;
+		return this.#listSelection(this.mapSelection);
+	}
+
+	/** Put `filters` in force for the selection about to be listed, listing nothing. */
+	narrowBy(filters: readonly RowFilter[]): void {
+		this.spec = { ...this.spec, filters: filters.length > 0 ? filters : undefined };
+	}
+
+	/** Let go of the filter that a read was refused for (`failure`), and say so: whatever read asked for it, once. */
+	letGoOfRefused(failure: unknown): void {
+		const refused = refusedFilter(failure);
+		const left = refused === null ? null : withoutRefused(this.filters, refused);
+		if (refused === null || left === null) return;
+		const view = activeView();
+		const name = columnName(view, itemsTable(view, activeTable()), refused.column);
+		this.leftOut = refusedWords(name, failureText(failure));
+		void this.filterBy(left);
 	}
 
 	/** Another dataset starts with nothing searched, nothing open and the first browse page. */
@@ -211,6 +254,8 @@ class Explore {
 		this.hitsMs = null;
 		this.docsPage = 1;
 		this.mapSelection = null;
+		this.unasked = null;
+		this.leftOut = null;
 		this.#linked = null;
 		this.centreOn = null;
 	}
@@ -322,13 +367,19 @@ class Explore {
 			if (result.length < requested) this.allLoaded = true;
 		} catch (e) {
 			if (seq !== this.#seq) return;
-			this.hits = Rows.empty();
-			this.#openWaiting();
-			this.error = failureText(e);
-			this.failure = e;
+			this.#failed(e);
 		} finally {
 			if (seq === this.#seq) this.loadingHits = false;
 		}
+	}
+
+	/** The rows asked for could not be read. */
+	#failed(e: unknown): void {
+		this.hits = Rows.empty();
+		this.#openWaiting();
+		this.error = failureText(e);
+		this.failure = e;
+		this.letGoOfRefused(e);
 	}
 
 	/** Ask for {@link PAGE_STEP} more hits, by searching again with a larger `n`. */
@@ -370,12 +421,19 @@ class Explore {
 		select: () => Promise<Selected | null>,
 		letGo: () => void = () => {},
 	): Promise<void> {
-		const seq = this.#next();
-		const named = { points: 0, what: '', cut: null, rowids: [], asked: null, ...selection };
-		this.mapSelection = named;
 		this.#selecting = selection;
 		this.#select = select;
 		this.#letGo = letGo;
+		this.unasked = null;
+		this.#found = select();
+		const none = { points: 0, found: 0, what: '', cut: null, rowids: [], asked: null };
+		await this.#listSelection({ ...none, ...selection });
+	}
+
+	/** List the rows of what was selected, `named` until it is found, that meet the filters. */
+	async #listSelection(named: Selection): Promise<void> {
+		const seq = this.#next();
+		this.mapSelection = named;
 		// The search's hits are not the selection's: nothing is listed, and nothing can be sent, until its rows answer.
 		this.hits = Rows.empty();
 		this.hitsMs = null;
@@ -384,33 +442,45 @@ class Explore {
 		this.failure = null;
 		try {
 			const {
-				value: { found, rows },
+				value: { found, rowids, rows },
 				ms,
 			} = await timed(async () => {
-				const found = await select();
-				const rowids = found?.rowids ?? [];
+				const found = await this.#found;
+				const all = found?.rowids ?? [];
+				const rowids = named.of === 'atlas' ? all : await this.#meeting(all);
 				const rows =
 					rowids.length === 0 ? Rows.empty() : await atlasRows(rowids.slice(0, MAP_ROWS_MAX));
-				return { found, rows };
+				return { found, rowids, rows };
 			});
 			if (seq !== this.#seq) return;
 			if (found === null) return this.dismissMapSelection();
-			const { rowids, cut } = found;
-			const points = named.of === 'atlas' ? named.points : rowids.length;
-			this.mapSelection = { ...named, points, what: found.what ?? named.what, cut, rowids };
+			const counts =
+				named.of === 'atlas'
+					? { points: named.points, found: named.points }
+					: { points: rowids.length, found: found.rowids.length };
+			const { cut, what = named.what } = found;
+			this.mapSelection = { ...named, ...counts, what, cut, rowids };
 			this.hits = rows;
 			this.hitsMs = ms;
 			this.#openWaiting();
 			this.allLoaded = true;
 		} catch (e) {
 			if (seq !== this.#seq) return;
-			this.hits = Rows.empty();
-			this.#openWaiting();
-			this.error = failureText(e);
-			this.failure = e;
+			this.#failed(e);
 		} finally {
 			if (seq === this.#seq) this.loadingHits = false;
 		}
+	}
+
+	/** Those of the items' rows `rowids` that meet the filters, in their order. */
+	async #meeting(rowids: readonly number[]): Promise<readonly number[]> {
+		const { dataset, filters } = this;
+		const table = itemsTable(activeView(), activeTable());
+		if (dataset === null || table === null || filters.length === 0 || rowids.length === 0)
+			return rowids;
+		const version = reading.versionOf(dataset, table);
+		const asked = { dataset, table, version, q: null, filters: $state.snapshot(filters) };
+		return rowids.filter((await tableMatches(asked)).tester());
 	}
 
 	/** The reader cleared the selection listed: it is let go of where it was made too. */

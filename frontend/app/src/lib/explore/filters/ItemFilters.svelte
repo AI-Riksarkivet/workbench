@@ -1,52 +1,72 @@
 <script lang="ts">
 	/**
 	 * The filters of the described dataset open, in the panel `on` (`./Filters.svelte`): one set for Results, which lists
-	 * what meets them, and the Atlas, which lights it (`explore.filters`). A selection listed in place of the search is
-	 * the one chip there is, since the filters have no part in it; on the map the words searched for are a chip too.
+	 * what meets them, and the Atlas, which lights it (`explore.filters`). What they narrow is a chip beside them: a selection
+	 * listed in place of the search, or on the map the words searched for; and so is a query that waits to be run
+	 * (`explore.unasked`).
 	 */
 	import { activeTable, activeView } from '@workbench/explorer-api/descriptor';
 	import { columnValues } from '#lib/api/matches.api.ts';
 	import { filterColumns } from '#lib/api/explore.api.ts';
 	import { reading } from '#lib/api/reading.ts';
 	import { counted } from '#lib/dock/panel-footer.ts';
-	import { explore } from '#lib/explore/explore.svelte.ts';
+	import { explore, type Selection } from '#lib/explore/explore.svelte.ts';
 	import Filters, { type OtherChip } from './Filters.svelte';
-	import { describedAs, itemColumns, itemsTable } from './item-columns.ts';
+	import { columnName, itemColumns, itemsTable } from './item-columns.ts';
 
 	let { on }: { on: 'results' | 'atlas' } = $props();
 
 	const view = activeView();
 	const table = itemsTable(view, activeTable());
 	const read = $derived(filterColumns(view.id));
-	const columns = $derived(
-		read.current?.map((c) => ({
-			...c,
-			described: c.described && table !== null ? describedAs(view, table, c.name) : undefined,
-		})) ?? null,
-	);
+	const nameOf = (column: string): string => columnName(view, table, column);
+	const columns = $derived(read.current?.map((c) => ({ ...c, label: nameOf(c.name) })) ?? null);
 
-	/** The selection in the filters' place: any that Results lists, and on the map one made elsewhere. */
+	/** The selection in the search's place: any that Results lists, and on the map one made elsewhere. */
 	const selection = $derived(
 		explore.mapSelection !== null && (on === 'results' || explore.mapSelection.of !== 'atlas')
 			? explore.mapSelection
 			: null,
 	);
-	const WORD = { atlas: 'Atlas', graph: 'Graph', query: 'Query' };
+	/** A selection as its chip says it, and the whole of what it is of. */
+	function said({ of, found, what }: Selection): { label: string; title?: string } {
+		if (of === 'atlas') return { label: `Atlas: ${counted(found, 'point')} selected` };
+		if (of === 'graph') return { label: `Graph: ${what}` };
+		return {
+			label: explore.loadingHits && found === 0 ? 'Query' : `Query: ${counted(found, 'row')}`,
+			title: what,
+		};
+	}
 	const others = $derived.by((): OtherChip[] => {
 		if (selection !== null) {
-			const { of, points, what } = selection;
+			const { of } = selection;
 			return [
 				{
 					id: 'selection',
-					label: `${WORD[of]}: ${of === 'atlas' ? `${counted(points, 'point')} selected` : what}`,
+					...said(selection),
 					clear: of === 'query' ? 'Clear the query’s items' : `Clear the ${of} selection`,
 					onclear: () => explore.clearMapSelection(),
 				},
 			];
 		}
+		const { unasked } = explore;
+		const waiting: OtherChip[] =
+			unasked === null
+				? []
+				: [
+						{
+							id: 'unasked',
+							label: 'Query not run',
+							title: `This shared view shows what a query finds: ${unasked.asked.text}`,
+							clear: 'Remove the query',
+							onclear: () => (explore.unasked = null),
+							act: { label: 'Run', name: 'Run the query', run: unasked.run },
+						},
+					];
 		const { q, image } = explore.spec;
-		if (on === 'results' || (!q && !image)) return [];
+		if (on === 'results' || (!q && !image)) return waiting;
 		return [
+			...waiting,
 			{
 				id: 'search',
 				label: q ? `“${q}”` : 'Picture',
@@ -56,23 +76,18 @@
 			},
 		];
 	});
-
-	/** The version the page reads the table at, as its reads name it. */
-	const version = (name: string): string | null =>
-		reading
-			.versions(view.id)
-			.find((at) => at.startsWith(`${name}@`))
-			?.slice(name.length + 1) ?? null;
 </script>
 
 {#if table !== null}
 	<Filters
 		id={on}
-		filters={selection === null ? explore.filters : []}
+		filters={explore.filters}
 		{others}
 		{columns}
+		{nameOf}
 		held={itemColumns(view, table)}
-		values={(column) => columnValues({ dataset: view.id, table, version: version(table), column })}
+		values={(column) =>
+			columnValues({ dataset: view.id, table, version: reading.versionOf(view.id, table), column })}
 		failed={read.error && !read.current
 			? { error: read.error, again: () => void read.refresh() }
 			: null}

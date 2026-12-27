@@ -20,13 +20,25 @@ at most 100 of what matches, so it told nothing of where the matches lie; and wh
   (`GET /api/atlas/matches`): a block for each 65,536 row ids that hold one, its rows as sorted 16-bit numbers or, where
   that is no longer, as a bit each. Each point asks the set about its own row id, so the answer is the same for a map
   that is whole, sampled or still arriving.
+- While a filter is on, what is selected on the map, from the legend or by a lasso, is what matches of it, and the
+  legend, the footer, the results and "Send" count those.
 - A map drawn from another table than the items' is marked by the items' key columns, up to 4,194,304 different ones.
-- A set of matches is whole or it is refused, by the bounds a plain table's filter has. One cut short would leave points
+- A set of matches is whole or it is refused, by the bounds a plain table's filter has. Those bounds are one function,
+  `workbench.lancekit.scans.judged`, which the viewer and search both call, each with a slot, a deadline and an end when
+  nobody waits. One cut short would leave points
   dark that match, with nothing to tell them by.
+- A search by several words finds the rows that hold any of them, best first. The map lights them all and Results lists
+  the best, and both say so: "2,993 of 145,175 hold any of these words" and "The best 100 of 2,993".
 - A search that ranks by closeness has no "every match". The map lights the results listed, and the footer says so.
 - The columns offered are those whose filter stays within the bounds, the ones the description names first.
-- An answer of Query that holds every column of the items' key names items, which are lit and listed as a selection. A
-  view keeps the query and asks it again; the address does not hold it.
+- An answer of Query that holds every column of the items' key names items, which are lit and listed as a selection. The
+  statement is asked again for those columns alone (`SELECT <keys> FROM (<statement>)`, checked as any statement is), so
+  the bytes of its other columns do not cut it. A view keeps the query; the address does not hold it.
+- A selection of the graph's or a query's is a set as the matches are, so the filters narrow it too, and stay in the
+  address, the view and the chips.
+- A view its owner applies runs its query. One opened from a link does not: the statement is somebody else's, so the page
+  opens with a chip saying it was not run, whose one press runs it. The filters apply meanwhile.
+- A filter the viewer refuses is let go of and said once, by the name the page gives its column; the others stand.
 
 Rejected: a bitmap over the map's own order (another answer for each way its points load); a list of keys (5,197,711
 matches of 10,000,000 rows are 1.2 MiB as a set, and tens of MiB as keys); judging the filter in the browser over columns
@@ -34,8 +46,10 @@ it would have to load for every point.
 
 ## Consequences
 
-- A filter holds one value. "Any of these" is two reads or a query.
-- A search with a filter whose column has no index reads that column: the bounds judge what is offered, not a link's
-  search.
+- A filter holds one value. "Any of these" is a query: an operator of several values would change the
+  filters every service reads.
+- A search with a filter whose column has no index reads that column within the bounds, or is refused naming the bound.
+  Search reserves a slot for it in its memory budget, which leaves a source's cache less: 484 MiB for 557 with two
+  sources.
 - An address or a saved search that names SQL or `topic=` is opened without it, and says so.
 - Two filters of one column make its range, so a set holds at most 12 filters, a range counting as two.

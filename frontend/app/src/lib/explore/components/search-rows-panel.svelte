@@ -10,7 +10,7 @@
 	import HitList from '#lib/explore/components/hit-list.svelte';
 	import PlayerPane from '#lib/explore/components/player-pane.svelte';
 	import { Button } from '@ui-kit/core/button';
-	import { range, rangeOfMore } from '#lib/dock/panel-footer.ts';
+	import { meeting, range, rangeOfMore } from '#lib/dock/panel-footer.ts';
 	import { explore, PER_PAGE } from '#lib/explore/explore.svelte.ts';
 	import ReadFailure from '#lib/dock/ReadFailure.svelte';
 
@@ -34,6 +34,9 @@
 	const loading = $derived(browsed ? browsed.loading : explore.loadingHits);
 	const failure = $derived(browsed ? (browsed.error ?? null) : explore.failure);
 	const found = $derived.by(() => {
+		const { mapSelection } = explore;
+		if (mapSelection !== null && mapSelection.points < mapSelection.found)
+			return meeting(mapSelection);
 		if (!browsed)
 			return `${hits.length.toLocaleString()}${explore.allLoaded ? '' : '+'} ${hits.length === 1 ? 'row' : 'rows'}`;
 		const at = (explore.docsPage - 1) * PER_PAGE;
@@ -66,10 +69,7 @@
 			{title}
 		</h2>
 		{#if !loading && !failure}
-			<span
-				class="text-muted-foreground shrink-0 text-xs"
-				title={cut === null ? undefined : `Not all were found: ${cut}.`}
-			>
+			<span class="text-muted-foreground shrink-0 text-xs" title={cut?.detail}>
 				· {found}{cut === null ? '' : ', some may be missing'}
 			</span>
 		{/if}

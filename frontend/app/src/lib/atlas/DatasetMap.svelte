@@ -260,9 +260,12 @@
 		if (lit?.finding) return [points, 'finding what matches…'];
 		if (f.lit === null) return [points];
 		if (f.arrived < f.total && f.sampledOf === null)
-			return [points, `${(lit?.matches?.matched ?? f.lit).toLocaleString()} match`];
+			return [
+				points,
+				`${(lit?.matches?.matched ?? f.lit).toLocaleString()} ${lit?.does ?? 'match'}`,
+			];
 		return lit?.matches
-			? [matching(lit.matches)]
+			? [matching(lit.matches, lit.does)]
 			: [`${f.lit.toLocaleString()} of ${counted(f.total, 'point')} lit`];
 	}
 	/** The matches with no point: a row this projection does not place. Points of a sample are not all drawn, so nothing is

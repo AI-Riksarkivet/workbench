@@ -17,6 +17,7 @@ import { error } from '@sveltejs/kit';
 import { query, stored } from '#lib/reads.svelte.ts';
 import type { Rows } from '@workbench/arrow/rows';
 import type { Entry } from '@workbench/arrow/store';
+import { RefusedFilter } from '@workbench/explorer-api';
 import { FaultsSchema } from '@workbench/explorer-api/descriptor';
 import { answerEntry, readBytes, readJSON, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';
@@ -254,7 +255,11 @@ export interface RowsQuery {
  *  (0, unreachable, reads as 503). */
 export function orFail<T>(result: ApiResult<T>): T {
 	if (result.ok) return result.data;
-	error(result.status === 0 ? 503 : result.status, result.detail);
+	const filter = v.safeParse(RefusedFilter, result.extensions?.filter);
+	error(result.status === 0 ? 503 : result.status, {
+		message: result.detail,
+		...(filter.success && { filter: filter.output }),
+	});
 }
 
 const datasetPath = (id: string): string => `/api/datasets/${encodeURIComponent(id)}`;
@@ -428,7 +433,7 @@ export async function datasetVersions(id: string): Promise<ApiResult<DatasetVers
 	);
 }
 
-/** How long a filtered page is waited for: the viewer reads one for up to 15 s (`plain_rows.FILTER_SECONDS`). */
+/** How long a filtered page is waited for: the viewer reads one for up to 15 s (`workbench.lancekit.scans.FILTER_SECONDS`). */
 export const FILTERED_TIMEOUT_MS = 20_000;
 
 /** The query string one page of rows asks with: a search, a similarity ranking, or a sort, and the filters. */

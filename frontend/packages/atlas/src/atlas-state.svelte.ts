@@ -8,8 +8,9 @@
  *   - `selectedIds`: what the reader picked on the map (a lasso, or a category of the legend);
  *   - `near`: while an item's neighbours are listed, they and it alone are lit, over both.
  *
- * A point either leaves out is dimmed, so a lasso after a search shows the hits inside it and a search after a
- * lasso the selection's hits. A key is the text {@link keyOf} makes of a point's identity.
+ * A point either leaves out is dimmed. While a filter is on, only what it finds is selected, however it was picked: by a
+ * lasso, from the legend, or before the filter, which then lets go of the rest; so what the map lights, counts and hands
+ * on as selected are the same points. A key is the text {@link keyOf} makes of a point's identity.
  */
 import { keyOf, standsOf, type DictColumn, type Identity, type Points } from './points.ts';
 
@@ -242,7 +243,7 @@ export class AtlasState {
 	}
 
 	/** Replace the map selection with an explicit FULL index set (no truncation), but for the points not seen: those that
-	 *  have not arrived, those of a category hidden, and those a filter leaves out that are not drawn. */
+	 *  have not arrived, those of a category hidden, and those a filter leaves out. */
 	setSelectedIndices(
 		idx: readonly number[],
 		group: { by: ColorBy; label: string } | null = null,
@@ -250,9 +251,9 @@ export class AtlasState {
 		const { points } = this;
 		const loaded = points?.loaded;
 		const hidden = points && this.#hiddenAmong(points.cluster ?? null, points.channels ?? {});
-		const drawn = this.only ? (this.matches?.mask ?? null) : null;
+		const found = this.matches?.mask ?? null;
 		const seen = idx.filter(
-			(i) => (!loaded || loaded[i] === 1) && !hidden?.(i) && (drawn === null || drawn[i] === 1),
+			(i) => (!loaded || loaded[i] === 1) && !hidden?.(i) && (found === null || found[i] === 1),
 		);
 		this.pickedGroup = seen.length > 0 ? group : null;
 		this.#selectedKeys = null;
@@ -272,13 +273,13 @@ export class AtlasState {
 				: null;
 	}
 
-	/** Take the points that are not drawn now out of the selection, which holds what is seen alone (those of a category
-	 *  hidden, and those the filter leaves out while `only` its matches are drawn); whether any was. */
+	/** Take out of the selection what it no longer holds, the points of a category hidden and those the filter leaves out;
+	 *  whether any was. */
 	dropHidden(): boolean {
 		const { points, picked } = this;
 		if (!points || picked === null) return false;
 		const ofHidden = this.#hiddenAmong(picked.cluster, picked.channels);
-		const { mask } = (this.only ? this.matches : null) ?? { mask: null };
+		const { mask } = this.matches ?? { mask: null };
 		if (ofHidden === null && mask === null) return false;
 		const places = this.#pickedIds === null ? null : [...this.#pickedIds];
 		const filter = this.#filter;

@@ -2,6 +2,7 @@
  * What the Results panel says where it has nothing to list: that a selection has no rows, or that a search found none
  * and which other way of searching this dataset might, naming only what the dataset offers. Pure.
  */
+import { counted } from '#lib/dock/panel-footer.ts';
 import type { SearchSpec } from '@workbench/explorer-api';
 
 export interface Nothing {
@@ -13,11 +14,17 @@ export interface Nothing {
 /** Of a selection made in the graph or the atlas, or named by a query's answer, `cut` saying why not every row of it was looked for. */
 export function noRowsOf(selection: {
 	of: 'atlas' | 'graph' | 'query';
-	cut: string | null;
+	found: number;
+	cut: { detail: string } | null;
 }): Nothing {
+	if (selection.found > 0)
+		return {
+			title: 'No rows',
+			next: `None of the ${counted(selection.found, 'row')} meets the filters.`,
+		};
 	const next =
 		selection.cut !== null
-			? `Not all were found: ${selection.cut}.`
+			? selection.cut.detail
 			: selection.of === 'graph'
 				? 'No row of this dataset mentions what you selected in the graph.'
 				: null;

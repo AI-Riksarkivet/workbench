@@ -682,12 +682,16 @@ test('a failed search, a refused one, a dataset with nothing and a missing datas
 		/No results\s*Keyword reads the text, not the titles\. Try a fuzzy match style under More, Settings\./,
 	);
 
-	// A filter with a mistake in it is refused however often it is asked.
-	await page.goto('/datasets/lake~acme%24letters?q=harbour&where=chunk_id.gte.soon');
-	await expect(page.getByRole('alert')).toHaveText(
-		"Search failed: column 'chunk_id' holds whole numbers, and 'soon' is not one",
+	// A filter with a mistake in it is let go of, said once in the words the page calls its column by, and the rest stands.
+	await page.goto(
+		'/datasets/lake~acme%24letters?q=harbour&where=chunk_id.gte.soon&where=chunk_id.lte.0',
 	);
-	await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+	await expect(
+		page.getByText(/Chunk id holds whole numbers, and 'soon' is not one\.$/),
+	).toHaveCount(1);
+	await expect(page.getByRole('alert')).toHaveCount(0);
+	await expect(page).toHaveURL(/q=harbour.*where=chunk_id\.lte\.0/);
+	await expect(page).not.toHaveURL(/soon/);
 
 	await page.goto('/datasets/lake~acme%24notes');
 	await expect(page.getByText('Not searchable', { exact: true })).toBeVisible();
@@ -731,7 +735,7 @@ test('a filter narrows a search, lists what it finds with no search, and is kept
 	await filters.getByRole('button', { name: 'Filters' }).click();
 	const form = page.getByRole('form', { name: 'Filter by a column' });
 	await form.getByRole('combobox', { name: /^Column/ }).click();
-	await page.getByRole('option', { name: /^title/ }).click();
+	await page.getByRole('option', { name: /^Title/ }).click();
 	await form.getByRole('button', { name: /^A map of the harbour\s*1$/ }).click();
 	await expect(results(page).getByRole('listitem')).toHaveCount(1);
 	await expect(results(page)).toContainText('Soundings along the harbour mouth.');
@@ -743,16 +747,40 @@ test('a filter narrows a search, lists what it finds with no search, and is kept
 	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
 	await filters.getByRole('button', { name: 'Filters' }).click();
 	await form.getByRole('combobox', { name: /^Column/ }).click();
-	await page.getByRole('option', { name: /^chunk_id/ }).click();
+	await page.getByRole('option', { name: /^Chunk id/ }).click();
 	await expect(form.getByLabel('To')).toHaveAttribute('placeholder', '1');
-	await form.getByLabel('From').fill('1');
+	await form.getByLabel('From').fill('5');
+	await form.getByLabel('To').fill('1');
+	await expect(form.getByRole('status')).toHaveText('Nothing can match: From is more than To.');
+	await expect(form.getByRole('button', { name: 'Add filter' })).toBeDisabled();
+	await form.getByLabel('From').fill('0');
 	await form.getByRole('button', { name: 'Add filter' }).click();
+	await expect(shown(page, 'Results')).toHaveText('1–4 of 4 matching rows');
+
+	// The two ends are one chip, changed together; a second filter of its column takes its place.
+	const range = filters.getByRole('button', { name: 'Change the filter Chunk id 0 to 1' });
+	await expect(filters.getByRole('button', { name: /^Filters/ })).toBeFocused();
+	await range.focus();
+	await range.press('Enter');
+	await expect(form.getByRole('combobox', { name: /^Column/ })).toBeFocused();
+	await expect(form.getByLabel('To')).toHaveValue('1');
+	await page.keyboard.press('Escape');
+	await expect(range).toBeFocused();
+	await filters.getByRole('button', { name: /^Filters/ }).click();
+	await form.getByRole('combobox', { name: /^Column/ }).click();
+	await page.getByRole('option', { name: /^Chunk id/ }).click();
+	await form.getByLabel('From').fill('1');
+	await expect(form).toContainText('On already: Chunk id 0 to 1.');
+	await form.getByRole('button', { name: 'Replace' }).click();
 	await expect(shown(page, 'Results')).toHaveText('1–1 of 1 matching rows');
 	await expect(results(page)).toContainText('The harbour master counted twelve.');
 
 	await page.reload();
 	await expect(shown(page, 'Results')).toHaveText('1–1 of 1 matching rows');
-	await filters.getByRole('button', { name: 'Remove the filter chunk_id ≥ 1' }).click();
+	const remove = filters.getByRole('button', { name: 'Remove the filter Chunk id ≥ 1' });
+	await remove.focus();
+	await remove.press('Enter');
+	await expect(filters.getByRole('button', { name: 'Filters' })).toBeFocused();
 	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
 	await expect(page).not.toHaveURL(/where=/);
 });

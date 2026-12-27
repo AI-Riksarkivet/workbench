@@ -1,3 +1,4 @@
+import type { SearchSpec } from '@workbench/explorer-api';
 import type { Rows } from '@workbench/arrow/rows';
 import { activeView } from '@workbench/explorer-api/descriptor';
 import type { Row } from '@workbench/arrow/rows';
@@ -62,4 +63,11 @@ export function pastTitle(caption: string, title: string): string {
 /** What one item of a dataset is called, from its media kind: a recording, a video, else a document. */
 export function mediaNoun(kind: 'video' | 'audio' | 'image' | 'none'): string {
 	return kind === 'audio' ? 'recording' : kind === 'video' ? 'video' : 'document';
+}
+
+/** What an item that a search by several words finds does: it holds any of them, and the results are the best of those; null
+ *  for one word or a phrase, which an item holds or does not, and for a search that ranks by closeness. */
+export function heldWords({ q, mode, phrase, image, filters }: SearchSpec): string | null {
+	if (image || mode !== 'fts' || phrase || q.trim().split(/\s+/).length < 2) return null;
+	return `hold any of these words${filters?.length ? ' and meet the filters' : ''}`;
 }

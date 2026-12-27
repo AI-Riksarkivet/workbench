@@ -111,6 +111,10 @@
 			? tableMatches({ ...args, q: plain.rows.q, filters: $state.snapshot(filters) })
 			: null,
 	);
+	$effect(() => {
+		const failed = matches?.error;
+		if (failed) untrack(() => plain.letGoOfRefused(failed));
+	});
 	const found = $derived(matches && !matches.error ? (matches.current ?? null) : null);
 	const finding = $derived(matches !== null && !matches.error && found === null);
 	$effect(() => {

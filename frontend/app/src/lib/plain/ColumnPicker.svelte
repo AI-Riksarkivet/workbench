@@ -1,7 +1,9 @@
 <script lang="ts" module>
-	/** One column to pick: its name and kind, and why it comes first, where it does. */
+	/** One column to pick: its name, what it is called where that is another, its kind, and why it comes first, where it
+	 *  does. */
 	export interface ColumnOption {
 		name: string;
+		label?: string | undefined;
 		kind: string;
 		reason?: string;
 	}
@@ -10,8 +12,8 @@
 <script lang="ts">
 	/**
 	 * Picks one of a table's columns: the design system's combobox, its trigger the column with its kind's mark, its list
-	 * the columns with a reason first (a suggestion's, or what the dataset's description calls them), each with it, then the
-	 * rest with their kinds, found by typing.
+	 * the columns with a reason first (a suggestion's, or that the dataset's description names them), then the rest, found by
+	 * typing. A column called something else than its name has that as its tooltip, and is found by both.
 	 */
 	import * as Combobox from '@ui-kit/core/combobox';
 	import { Check } from '@lucide/svelte';
@@ -43,6 +45,8 @@
 	const suggested = $derived(options.filter((o) => o.reason !== undefined));
 	const other = $derived(options.filter((o) => o.reason === undefined));
 	const picked = $derived(options.find((o) => o.name === value) ?? null);
+	/** What the trigger says: the column, or that none is picked. */
+	const called = $derived(picked?.label ?? value);
 	const Mark = $derived(picked ? kindIcon(picked.kind) : null);
 
 	function pick(name: string): void {
@@ -53,9 +57,16 @@
 
 {#snippet row(option: ColumnOption)}
 	{@const Icon = kindIcon(option.kind)}
-	<Combobox.Item value={option.name} onSelect={() => pick(option.name)}>
+	<Combobox.Item
+		value={option.name}
+		keywords={option.label ?? ''}
+		title={option.label === undefined ? undefined : option.name}
+		onSelect={() => pick(option.name)}
+	>
 		<Icon class="text-muted-foreground" aria-hidden="true" />
-		<span class="truncate font-mono">{option.name}</span>
+		<span class={['truncate', option.label === undefined && 'font-mono']}
+			>{option.label ?? option.name}</span
+		>
 		<span class="text-muted-foreground ms-auto shrink-0 pl-3 text-xs"
 			>{option.reason ?? option.kind}</span
 		>
@@ -66,13 +77,17 @@
 <Combobox.Root bind:open>
 	<Combobox.Trigger
 		size="sm"
-		aria-label="{label}: {value || (none ?? 'none picked')}"
+		aria-label="{label}: {called || (none ?? 'none picked')}"
+		title={picked?.label === undefined ? undefined : value}
 		disabled={options.length === 0}
 	>
 		<span class="flex min-w-0 items-center gap-1.5">
 			{#if Mark}<Mark class="text-muted-foreground" aria-hidden="true" />{/if}
-			<span class={['truncate text-xs', value ? 'font-mono' : 'text-muted-foreground']}
-				>{value || (none ?? placeholder)}</span
+			<span
+				class={[
+					'truncate text-xs',
+					!value ? 'text-muted-foreground' : picked?.label === undefined && 'font-mono',
+				]}>{called || (none ?? placeholder)}</span
 			>
 		</span>
 	</Combobox.Trigger>

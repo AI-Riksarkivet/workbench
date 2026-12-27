@@ -63,6 +63,8 @@
 		const picked = crossFilter.map.pickedGroup;
 		if (picked === null || table === null) return null;
 		const filter = groupFilter(view, table, crossFilter.spaceOf(view), picked);
+		const same = (f: RowFilter): boolean => f.column === filter?.column && f.op === 'eq';
+		if (explore.filters.some(same)) return null;
 		const offered = filterColumns(view.id).current ?? [];
 		return offered.some((c) => c.name === filter?.column && c.operators.includes('eq'))
 			? filter

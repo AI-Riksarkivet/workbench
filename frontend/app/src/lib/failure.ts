@@ -1,5 +1,5 @@
 import { isHttpError } from '@sveltejs/kit';
-import { ApiError } from '@workbench/explorer-api';
+import { ApiError, type RefusedFilter } from '@workbench/explorer-api';
 
 /** The HTTP status a failed read was refused with, or null where no service answered it. */
 export function statusOf(err: unknown): number | null {
@@ -12,6 +12,12 @@ export function failureText(err: unknown): string {
 	if (isHttpError(err)) return err.body.message;
 	if (err instanceof ApiError) return err.detail;
 	return err instanceof Error ? err.message : String(err);
+}
+
+/** The filter a failed read was refused for, or null where it failed otherwise. */
+export function refusedFilter(err: unknown): RefusedFilter | null {
+	if (isHttpError(err)) return err.body.filter ?? null;
+	return err instanceof ApiError ? (err.filter ?? null) : null;
 }
 
 /** Whether an answer of `status` says nothing of what was asked, so asking again may answer it: none came (0), or the

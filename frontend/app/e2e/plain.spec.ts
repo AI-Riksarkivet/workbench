@@ -123,6 +123,11 @@ test('a plain table’s rows are narrowed by a column, by a cell and from the ad
 	const form = page.getByRole('form', { name: 'Filter by a column' });
 	await form.getByRole('combobox', { name: /^Column/ }).click();
 	await page.getByRole('option', { name: /^note/ }).click();
+	// Of a column of few values the form asks which of them.
+	const condition = form.getByLabel('Condition');
+	await expect(condition).toHaveText('is');
+	await condition.click();
+	await page.getByRole('option', { name: 'contains' }).click();
 	await form.getByLabel('Value', { exact: true }).fill('salt');
 	await form.getByRole('button', { name: 'Add filter' }).click();
 	await expect(shown(page, 'Rows')).toHaveText('1–2 of 2 matching rows');
@@ -152,10 +157,10 @@ test('a plain table’s rows are narrowed by a column, by a cell and from the ad
 	await expect(shown(page, 'Rows')).toHaveText('1–4 of 4 rows');
 
 	await page.goto('/datasets/archive~field%24survey?where=n.eq.many');
-	await expect(rows.getByRole('alert')).toHaveText(
-		"column 'n' holds whole numbers, and 'many' is not one",
-	);
-	await rows.getByRole('button', { name: 'Clear the filters' }).click();
+	await expect(
+		page.getByText("A filter was left out: n holds whole numbers, and 'many' is not one."),
+	).toBeVisible();
+	await expect(chips).toHaveCount(0);
 	await expect(shown(page, 'Rows')).toHaveText('1–4 of 4 rows');
 });
 

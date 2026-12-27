@@ -832,11 +832,20 @@ const askedFilters = (params: URLSearchParams): AskedFilter[] =>
 	params.getAll('filter').map((one) => JSON.parse(one) as AskedFilter);
 
 /** The first filter the viewer would refuse, as it words it: a number's value that is none. */
-function refusedFilter(params: URLSearchParams): string | null {
+function refusedFilter(params: URLSearchParams): object | null {
 	const wrong = askedFilters(params).find(
-		(f) => f.column === 'n' && f.value !== undefined && !/^-?\d+$/.test(f.value),
+		(f) =>
+			['n', 'chunk_id'].includes(f.column) && f.value !== undefined && !/^-?\d+$/.test(f.value),
 	);
-	return wrong ? `column 'n' holds whole numbers, and '${wrong.value}' is not one` : null;
+	return wrong
+		? {
+				type: 'about:blank#filter-refused',
+				title: 'Unprocessable Content',
+				status: 422,
+				detail: `column '${wrong.column}' holds whole numbers, and '${wrong.value}' is not one`,
+				filter: { column: wrong.column, op: wrong.op },
+			}
+		: null;
 }
 
 /** Whether a row of `cells` meets a filter; no table here holds a null. */
@@ -2586,7 +2595,10 @@ serving({
 			const plain = decodeURIComponent(plainFilter[1]!) === PLAIN_ID;
 			const cells = plain
 				? PLAIN_ROWS.map((row) => ({ rowid: row.rowid, cells: row.cells }))
-				: CHUNKS.map((chunk, rowid) => ({ rowid, cells: chunkRow(chunk) }));
+				: (plainFilter[3] === 'values' ? CHUNKS : POINTS).map((chunk, rowid) => ({
+						rowid,
+						cells: chunkRow(chunk),
+					}));
 			ok(200);
 			if (plainFilter[3] === 'values')
 				return json(
@@ -2604,7 +2616,7 @@ serving({
 					cells
 						.filter(
 							(row) =>
-								String((row.cells as Record<string, unknown>).note).includes(q) &&
+								(!q || String((row.cells as Record<string, unknown>).note).includes(q)) &&
 								filters.every((f) => meets(row.cells, f)),
 						)
 						.map(({ rowid }) => rowid),
@@ -2627,7 +2639,7 @@ serving({
 				const refused = refusedFilter(url.searchParams);
 				if (refused !== null) {
 					ok(422);
-					return json({ title: 'Unprocessable Content', status: 422, detail: refused }, 422);
+					return json(refused, 422);
 				}
 				ok(200);
 				return arrow(plainPage(url.searchParams), headers);
@@ -3647,15 +3659,10 @@ serving({
 			const params = new URLSearchParams(url.searchParams);
 			for (const [name, value] of form ?? [])
 				if (typeof value === 'string') params.append(name, value);
-			const wrong = askedFilters(params).find(
-				(f) => f.column === 'chunk_id' && f.value !== undefined && !/^-?\d+$/.test(f.value),
-			);
-			if (wrong) {
+			const refused = refusedFilter(params);
+			if (refused !== null) {
 				ok(422);
-				return json(
-					{ detail: `column 'chunk_id' holds whole numbers, and '${wrong.value}' is not one` },
-					422,
-				);
+				return json(refused, 422);
 			}
 			ok(200);
 			// Several rows of one document: its chunks.

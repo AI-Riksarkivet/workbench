@@ -29,9 +29,16 @@ export function counted(n: number, one: string, other = `${one}s`): string {
 	return `${n.toLocaleString()} ${n === 1 ? one : other}`;
 }
 
-/** How many of all there are match, as a map lights them: "20,412 of 145,175 match". */
-export const matching = ({ matched, total }: { matched: number; total: number }): string =>
-	`${matched.toLocaleString()} of ${total.toLocaleString()} match`;
+/** How many of all there are match, as a map lights them: "20,412 of 145,175 match", or what a match does where that is
+ *  said otherwise: "2,993 of 145,175 hold any of these words". */
+export const matching = (
+	{ matched, total }: { matched: number; total: number },
+	does = 'match',
+): string => `${matched.toLocaleString()} of ${total.toLocaleString()} ${does}`;
+
+/** How many of the rows a selection found meet the filters: "12 of 529 rows meet the filters". */
+export const meeting = ({ points, found }: { points: number; found: number }): string =>
+	`${points.toLocaleString()} of ${counted(found, 'row')} ${points === 1 ? 'meets' : 'meet'} the filters`;
 
 /** A page of `total` things, by the positions of its first and last: "1–50 of 12,430 rows". `things` is the plural. */
 export function range(first: number, last: number, total: number, things: string): string {
@@ -119,7 +126,7 @@ export function bothCuts(a: Cut | null, b: Cut | null): Cut | null {
 	return { text: `${a.text} · ${b.text}`, detail: `${a.detail} ${b.detail}` };
 }
 
-/** What a selection made in the graph or named by a query lacks, as the list of it and the map it lights both say. */
+/** What a selection made in the graph lacks, as the list of it and the map it lights both say. */
 export const selectionCut = (cut: string | null): Cut | null =>
 	cut === null ? null : { text: 'Some rows may be missing', detail: `Not all were found: ${cut}.` };
 

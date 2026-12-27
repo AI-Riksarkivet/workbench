@@ -21,6 +21,7 @@
 import { tick } from 'svelte';
 import type { GraphEntityResponse, GraphMatch } from '@workbench/explorer-api';
 import { activeView } from '@workbench/explorer-api/descriptor';
+import { selectionCut } from '#lib/dock/panel-footer.ts';
 import {
 	GraphState,
 	NO_GRAPH,
@@ -60,7 +61,11 @@ export function listRowsOf(
 	what: string,
 	letGo: () => void,
 ): void {
-	void explore.showSelection({ of: 'graph', what }, () => graphRows(dataset, ids), letGo);
+	const select = async () => {
+		const { rowids, cut } = await graphRows(dataset, ids);
+		return { rowids, cut: selectionCut(cut) };
+	};
+	void explore.showSelection({ of: 'graph', what }, select, letGo);
 }
 
 class GraphExplorer {
@@ -344,7 +349,7 @@ class GraphExplorer {
 				// The node by its own id, which a link that gave its key alone does not.
 				listed.ids = [entity.entity_id];
 				listed.what = entity.name;
-				return { ...rows, what: listed.what };
+				return { rowids: rows.rowids, cut: selectionCut(rows.cut), what: listed.what };
 			}
 			if (this.dataset === dataset) this.#nameless(id, why);
 			if (this.listed === listed) this.listed = null;

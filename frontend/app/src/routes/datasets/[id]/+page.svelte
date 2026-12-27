@@ -88,7 +88,6 @@
 	import { itemColumns, itemsTable } from '#lib/explore/filters/item-columns.ts';
 	import { showItems } from '#lib/query/on-map.ts';
 	import { activeTable } from '@workbench/explorer-api/descriptor';
-	import type { RowFilter } from '@workbench/explorer-api/row-filters';
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
 	import { thumbSource } from '#lib/atlas/pictures.ts';
 	import { titleOf } from '#lib/nav.ts';
@@ -205,12 +204,8 @@
 	/** What applying a view did that the person should know: a shared view opened, a refusal, or what is gone. */
 	let viewNotice = $state<{ text: string; problem: boolean } | null>(null);
 
-	/** The search and the filters shown or lit: a selection made in the graph or by a query stands in their place, while
-	 *  one made on the map is of what they lit. */
-	const searchedFor = (): { q: string; filters: readonly RowFilter[] } =>
-		explore.mapSelection === null || explore.mapSelection.of === 'atlas'
-			? { q: explore.spec.q, filters: explore.filters }
-			: { q: '', filters: [] };
+	/** What holds this page's filters, and says which of them was let go of. */
+	const narrowed = isPlain ? plain : explore;
 	/** Whether the map draws nothing but what is lit, while something is. */
 	const onlyMatches = (): boolean =>
 		isPlain
@@ -230,12 +225,12 @@
 			layout: storedOf(arranged),
 			table: isPlain ? plain.table : null,
 			setups: isPlain ? $state.snapshot(plain.setups) : {},
-			q: isPlain ? plain.rows.q : searchedFor().q || null,
+			q: isPlain ? plain.rows.q : explore.named.q || null,
 			node: isPlain ? plain.linked : null,
 			entity: isPlain ? null : graphExplorer.selectedId,
-			filters: $state.snapshot(isPlain ? plain.rows.filters : searchedFor().filters),
+			filters: $state.snapshot(isPlain ? plain.rows.filters : explore.named.filters),
 			only: onlyMatches(),
-			asked: isPlain ? null : (explore.mapSelection?.asked ?? null),
+			asked: isPlain ? null : (explore.mapSelection?.asked ?? explore.unasked?.asked ?? null),
 			thumbs: canShowPictures && crossFilter.picturesOn(id),
 			placement: crossFilter.picturePlacement,
 			labels: isPlain ? [] : labels.shown(id),
@@ -421,8 +416,9 @@
 		);
 	}
 
-	/** Apply what a view holds that the dataset still holds; answers what it names that is gone, as sentences. */
-	function applySnapshot(saved: ViewSnapshot): readonly string[] {
+	/** Apply what a view holds that the dataset still holds; answers what it names that is gone, as sentences. A query of
+	 *  somebody else's (`theirs`: the view came by its link) waits for the reader to run it. */
+	function applySnapshot(saved: ViewSnapshot, theirs = false): readonly string[] {
 		const items = view === null ? null : itemsTable(view, activeTable());
 		const { view: held, missing } = isPlain
 			? fitView(saved, heldTables(), plain.facts?.unreadable ?? {})
@@ -443,11 +439,15 @@
 			const entity = noGraph === null ? held.entity : null;
 			if (noGraph !== null) gone = [`The graph’s node ${held.entity} is not selected: ${noGraph}.`];
 			if (entity !== null) graphExplorer.open(id, entity);
-			const { q, filters } = held;
-			if (held.asked !== null) void showItems(id, held.asked);
-			else if (q === null && filters.length === 0 && entity !== null)
+			const { q, filters, asked } = held;
+			const waits = theirs && asked !== null;
+			if (asked !== null && !waits) {
+				explore.narrowBy(filters);
+				void showItems(id, asked);
+			} else if (q === null && entity !== null) {
+				explore.narrowBy(filters);
 				graphExplorer.listEntity(entity);
-			else if (
+			} else if (
 				(q ?? '') !== explore.spec.q ||
 				JSON.stringify(filters) !== JSON.stringify(explore.filters) ||
 				explore.mapSelection !== null
@@ -457,6 +457,7 @@
 					q: q ?? '',
 					filters: filters.length > 0 ? filters : undefined,
 				});
+			explore.unasked = waits ? { asked, run: () => void showItems(id, asked) } : null;
 			crossFilter.map.only = held.only;
 		}
 		if (view !== null) {
@@ -502,7 +503,7 @@
 			);
 			return;
 		}
-		const missing = applySnapshot(read.view);
+		const missing = applySnapshot(read.view, true);
 		consoles.start(read.queries);
 		sharedApplied = true;
 		// The picker names the view opened; only what it named that is gone is said here.
@@ -570,7 +571,7 @@
 		/** A row a link opened that still waits for its search keeps its place in the address. */
 		const linked = showing && active === null ? explore.linked : null;
 		const time = active && view?.hasTime ? view.time(active) : null;
-		const searched = isPlain ? { q: '', filters: plain.rows.filters } : searchedFor();
+		const searched = isPlain ? { q: '', filters: plain.rows.filters } : explore.named;
 		// The address as it is now (a shallow replace is not a navigation), not as the page opened.
 		const here = new URLSearchParams(location.search);
 		if (sharedApplied) here.delete('view');
@@ -716,6 +717,12 @@
 		{:else if store && !store.persistent}
 			<p class="note" role="status">
 				This browser keeps no storage for this site: the layout and views last until the tab closes.
+			</p>
+		{/if}
+		{#if narrowed.leftOut !== null}
+			<p class="note problem" role="status">
+				<span>{narrowed.leftOut}</span>
+				<Button variant="ghost" size="xs" onclick={() => (narrowed.leftOut = null)}>Dismiss</Button>
 			</p>
 		{/if}
 		{#if graphExplorer.unnamed !== null}

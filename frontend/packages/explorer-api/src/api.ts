@@ -63,10 +63,16 @@ export interface SearchSpec {
 // Fetch wrappers
 // ─────────────────────────────────────────────────────────────────────
 
+/** A filter as a refusal names it. */
+export const RefusedFilter = v.object({ column: v.string(), op: v.string() });
+export type RefusedFilter = v.InferOutput<typeof RefusedFilter>;
+
 export class ApiError extends Error {
 	constructor(
 		public readonly status: number,
 		public readonly detail: string,
+		/** The filter of those asked that the service refused, where it refused one. */
+		public readonly filter?: RefusedFilter,
 	) {
 		super(`api ${status}: ${detail}`);
 		this.name = 'ApiError';
@@ -75,7 +81,11 @@ export class ApiError extends Error {
 
 // RFC 9457 problem+json: DomainError → { detail, title }; FastAPI 422 →
 // { title, errors:[...] } with no string `detail`. Parse both keys.
-const ProblemSchema = v.object({ detail: v.optional(v.string()), title: v.optional(v.string()) });
+const ProblemSchema = v.object({
+	detail: v.optional(v.string()),
+	title: v.optional(v.string()),
+	filter: v.optional(RefusedFilter),
+});
 
 /** Which service a path belongs to: search's door, else the viewer, which owns the rest. The media plane
  *  fans out to more than one service, so a bare "502 Bad Gateway" tells an operator nothing — it does not
@@ -116,7 +126,11 @@ async function apiErrorFrom(r: Response): Promise<ApiError> {
 				: `upstream did not respond (${r.statusText || r.status} at ${path})`,
 		);
 	}
-	return new ApiError(r.status, fromBody || r.statusText || `HTTP ${r.status}`);
+	return new ApiError(
+		r.status,
+		fromBody || r.statusText || `HTTP ${r.status}`,
+		parsed.success ? parsed.output.filter : undefined,
+	);
 }
 
 async function asJson<T>(r: Response, schema: v.GenericSchema<T>): Promise<T> {

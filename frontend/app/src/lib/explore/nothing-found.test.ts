@@ -34,7 +34,9 @@ it.each([
 );
 
 it('a selection whose rows were not all looked for is not said to have none', () => {
-	expect(noRowsOf({ of: 'graph', cut: 'the dataset names no text of its rows' }).next).toBe(
-		'Not all were found: the dataset names no text of its rows.',
+	const cut = { detail: 'Not all were found: the dataset names no text of its rows.' };
+	expect(noRowsOf({ of: 'graph', found: 0, cut }).next).toBe(cut.detail);
+	expect(noRowsOf({ of: 'graph', found: 4, cut }).next).toBe(
+		'None of the 4 rows meets the filters.',
 	);
 });

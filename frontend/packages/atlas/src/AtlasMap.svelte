@@ -744,7 +744,7 @@
 	$effect(() => {
 		atlas.colouredBy = colouredBy;
 		void hiddenCodes;
-		void (atlas.only && atlas.matches);
+		void atlas.matches;
 		untrack(() => {
 			if (atlas.dropHidden()) onselection?.();
 		});
@@ -861,11 +861,13 @@
 		if (!groups || !places || !rgb || !states) return [];
 		// With the filter's matches alone drawn, a region none of them is of has no name.
 		const drawn = atlas.only && atlas.matches ? tally(groups.codes, atlas.matches.mask) : null;
+		const off = mode === colouredBy ? hiddenCodes : new Set<number>();
 		return [...places].flatMap(([code, place]) => {
 			const called = calledIn(groups, code);
 			const i = place.nearest;
 			if (!called || called.text === '') return [];
-			if (drawn === null ? states[i] === ST_HIDDEN : !drawn.has(code)) return [];
+			const hidden = drawn === null ? states[i] === ST_HIDDEN : !drawn.has(code) || off.has(code);
+			if (hidden) return [];
 			return [{ ...place, ...called, rgb: [rgb[i * 4]!, rgb[i * 4 + 1]!, rgb[i * 4 + 2]!] }];
 		});
 	}

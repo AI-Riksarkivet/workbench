@@ -1,6 +1,6 @@
 /**
  * A dataset's dock opened on what its link says (`#lib/dock/link.ts`): the search and the filters, the row opened and
- * the graph's entity, whose rows are listed where the link names no search. The panels the link names are the page's to bring in front, over the layout it restores: the
+ * the graph's entity, whose rows are listed where the link names no words, narrowed by its filters. The panels the link names are the page's to bring in front, over the layout it restores: the
  * link is answered for that.
  *
  * Two halves, so a load stays pure: `linkFor` reads the link and says what of it this dataset cannot use, touching no
@@ -8,6 +8,7 @@
  * (`#lib/dock/open-dataset.ts`).
  */
 import type { SearchMode } from '@workbench/explorer-api';
+import type { RowFilter } from '@workbench/explorer-api/row-filters';
 import { explore } from '#lib/explore/explore.svelte.ts';
 import { thumbSource, type ThumbView } from '#lib/atlas/pictures.ts';
 import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
@@ -86,20 +87,25 @@ export function applyLink(view: LinkedView, link: DockLink): void {
 	const mode =
 		link.mode !== null && view.hasMode(link.mode as SearchMode) ? (link.mode as SearchMode) : null;
 	const asks = link.q !== null || link.filters.length > 0;
+	const { named } = explore;
+	const filters = (of: readonly RowFilter[]): string => JSON.stringify(of);
 	// The search the page holds already (a page mounted again on newer versions follows its own address once more) is not
 	// asked again, and a selection listed over it stays.
 	const held =
-		(link.q ?? '') === explore.spec.q &&
+		(link.q ?? '') === named.q &&
 		(mode === null || mode === explore.spec.mode) &&
-		JSON.stringify(link.filters) === JSON.stringify(explore.filters);
-	if (!held && (asks || (explore.filters.length > 0 && explore.mapSelection === null))) {
+		filters(link.filters) === filters(named.filters);
+	if (entity !== null && link.q === null) {
+		explore.narrowBy(link.filters);
+		graphExplorer.listEntity(entity);
+	} else if (!held && (asks || (named.filters.length > 0 && explore.mapSelection === null))) {
 		explore.apply({
 			...explore.spec,
 			q: link.q ?? '',
 			filters: link.filters.length > 0 ? link.filters : undefined,
 			...(mode ? { mode } : {}),
 		});
-	} else if (!asks && entity !== null) graphExplorer.listEntity(entity);
+	}
 	if (link.row !== null) explore.openLinked(link.row, link.t);
 	else if (link.doc !== null)
 		explore.active = explore.playerRow(link.doc, link.t ?? 0, link.t ?? 0);

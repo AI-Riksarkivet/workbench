@@ -48,6 +48,10 @@ export function describedAs(view: View, table: string, column: string): string |
 	return undefined;
 }
 
+/** What a column of the items is called on the screen: what the description calls it, else its name in words. */
+export const columnName = (view: View, table: string | null, column: string): string =>
+	(table === null ? undefined : describedAs(view, table, column)) ?? channelLabel(column);
+
 /** The filter that asks for one group of a map (the colouring `by` it stands in, and its name): null where the map is not
  *  of the items' own table, or no column of it holds the group. */
 export function groupFilter(

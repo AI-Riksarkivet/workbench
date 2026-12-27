@@ -98,6 +98,7 @@ _Avoid_: graph config, clip, chunk (a passage)
 What an item, or a plain table's row, must meet to be listed or lit: a column, an operator its type offers and a value.
 A dataset has one set of them, shared by its Results and its Atlas (a plain table's Rows and Atlas); a topic chosen in
 the Tree is one. Every row that meets them, and the words searched for, is a _match_: the Atlas lights all of them.
+What is selected, on the map or by the graph or a query, is narrowed by them too.
 _Lives in_: `workbench.lancekit.row_filters`, `viewer.services.matches`; `#lib/explore/filters`, `#lib/atlas/lit.svelte.ts`.
 _Avoid_: where clause, facet, query (what the Query panel asks)
 

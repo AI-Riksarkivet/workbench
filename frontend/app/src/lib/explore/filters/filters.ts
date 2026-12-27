@@ -16,6 +16,7 @@
 import * as v from 'valibot';
 import type { Distribution } from '@workbench/atlas';
 import type { FilterColumn } from '@workbench/explorer-api';
+import { formatDateTime, formatDay } from '#lib/dates.ts';
 import { RowFilter, type FilterOperator } from '@workbench/explorer-api/row-filters';
 
 /** The most filters one read takes (`workbench.lancekit.row_filters.MAX_FILTERS`). */
@@ -57,11 +58,90 @@ const isMoment = (kind: FilterColumn['kind']): boolean =>
 export const operatorWords = (op: FilterOperator, kind: FilterColumn['kind']): string =>
 	(isMoment(kind) ? MOMENTS[op] : undefined) ?? WORDS[op].long;
 
+/** A value as a chip says it: a day or a moment as the app writes every other, a number as it stands, a text quoted. A
+ *  moment told to the second or finer stands as it was asked, since the app's own way of writing one leaves that out. */
+function valueLabel(value: string): string {
+	const [, day, time, finer = ''] =
+		/^(\d{4}-\d\d-\d\d)(?:[T ](\d\d:\d\d)(?::([\d.]+))?(?:Z|[+-]00:?00)?)?$/.exec(value) ?? [];
+	if (day !== undefined && !Number.isNaN(Date.parse(day)))
+		if (time === undefined) return formatDay(`${day}T00:00`);
+		else if (/^[0.]*$/.test(finer)) return formatDateTime(`${day}T${time}`);
+	return /^[\d.:TZ+-]+$/.test(value) ? value : `“${value}”`;
+}
+
 /** A filter in one line, as its chip says it, its column called `name`: "n ≥ 3", "note contains “salt”", "note is null". */
 export function filterLabel({ column, op, value }: RowFilter, name = column): string {
-	if (!takesValue(op)) return `${name} ${WORDS[op].short}`;
-	const words = WORDS[op].short;
-	return `${name} ${words} ${/^[\d.:TZ+-]+$/.test(value ?? '') ? value : `“${value ?? ''}”`}`;
+	const words = `${name} ${WORDS[op].short}`;
+	return takesValue(op) ? `${words} ${valueLabel(value ?? '')}` : words;
+}
+
+/** The filters as a panel's chips: each by itself, but for the two ends of a range, which are one. */
+export function chipsOf(filters: readonly RowFilter[]): RowFilter[][] {
+	const chips: RowFilter[][] = [];
+	for (const filter of filters) {
+		const other = { gte: 'lte', lte: 'gte' }[filter.op as string];
+		const half = chips.find(
+			([held, more]) => more === undefined && held?.op === other && held?.column === filter.column,
+		);
+		if (half) half.push(filter);
+		else chips.push([filter]);
+	}
+	return chips;
+}
+
+/** The ends of the range a chip's filters ask for, an open one empty; null where they ask for none. */
+export function rangeOf(chip: readonly RowFilter[]): { low: string; high: string } | null {
+	const end = (op: FilterOperator): string => chip.find((f) => f.op === op)?.value ?? '';
+	const [low, high] = [end('gte'), end('lte')];
+	return low === '' && high === '' ? null : { low, high };
+}
+
+/** A chip's words: {@link filterLabel}'s, or a range's, "Duration 20 to 40". */
+export function chipLabel(chip: readonly RowFilter[], name: string): string {
+	const [first, second] = chip;
+	const range = rangeOf(chip);
+	if (first === undefined) return '';
+	if (second === undefined || range === null) return filterLabel(first, name);
+	return `${name} ${valueLabel(range.low)} to ${valueLabel(range.high)}`;
+}
+
+const NUMBERS: ReadonlySet<FilterColumn['kind']> = new Set([
+	'integer',
+	'float',
+	'decimal',
+	'duration',
+]);
+
+/** Whether no value of a column of `kind` can meet all of `filters`, which are of it: one is asked to be more than another
+ *  lets it be. Told of numbers and moments, whose order the browser knows. */
+export function nothingMeets(filters: readonly RowFilter[], kind: FilterColumn['kind']): boolean {
+	if (!NUMBERS.has(kind) && !isMoment(kind)) return false;
+	const less = (a: string, b: string): boolean =>
+		NUMBERS.has(kind) ? Number(a) < Number(b) : valueShown(kind, a) < valueShown(kind, b);
+	const of = (...ops: FilterOperator[]): RowFilter[] =>
+		filters.filter(({ op }) => ops.includes(op));
+	return of('gt', 'gte', 'eq').some(({ op, value: least = '' }) =>
+		of('lt', 'lte', 'eq').some(
+			({ op: under, value: most = '' }) =>
+				less(most, least) || ((op === 'gt' || under === 'lt') && !less(least, most)),
+		),
+	);
+}
+
+/** `filters` without the one a service refused, or null where they hold none such. */
+export function withoutRefused(
+	filters: readonly RowFilter[],
+	refused: { column: string; op: string },
+): RowFilter[] | null {
+	const left = filters.filter((f) => f.column !== refused.column || f.op !== refused.op);
+	return left.length === filters.length ? null : left;
+}
+
+/** What is said of a filter on the column called `name` that was refused with `detail`
+ *  (`workbench.lancekit.row_filters.FilterRefused`): what the column holds where the value is none of it. */
+export function refusedWords(name: string, detail: string): string {
+	const holds = /^column '[^']*' (holds .* is not one)$/.exec(detail)?.[1];
+	return `A filter was left out: ${name} ${holds ?? 'cannot be filtered that way'}.`;
 }
 
 /** The field a value of `kind` is typed in: its `type`, and the least step a browser lets through. */
@@ -86,8 +166,10 @@ export const valueShown = (kind: FilterColumn['kind'], value: string): string =>
 
 /** What a filter may be made of: a column, its kind and its type, and what may be asked of it. */
 export type Filterable = Pick<FilterColumn, 'name' | 'kind' | 'arrow_type' | 'operators'> & {
-	/** What the dataset's description calls it, where it names it. */
-	described?: string | undefined;
+	/** What it is called on the screen, where that is not its name. */
+	label?: string;
+	/** Whether the dataset's description names it. */
+	described?: boolean;
 };
 
 /** Whether a range may be asked of a column: from a value to another, both among what is asked for. */

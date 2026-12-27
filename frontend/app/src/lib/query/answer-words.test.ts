@@ -95,8 +95,8 @@ describe('what is said of an answer drawn', () => {
 describe('what is said of an answer’s items shown on the map', () => {
 	it('says that rows past the bound name items not shown, and how many items the dataset lacks', () => {
 		expect(itemsLeftOut({ named: 60, missing: 0, cut: null })).toBeNull();
-		expect(itemsLeftOut({ named: 10_000, missing: 12, cut: CUT })).toBe(
-			'the query answers more rows than are kept (rows an answer holds: 10,000); 12 of the 10,000 items the answer names are not in this dataset’s table of items',
+		expect(itemsLeftOut({ named: 10_000, missing: 12, cut: CUT })?.text).toBe(
+			'Cut: rows an answer holds, 10,000 · 12 not in this dataset',
 		);
 	});
 });

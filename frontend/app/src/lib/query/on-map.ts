@@ -27,10 +27,9 @@ export function showItems(
 	asked: Asked,
 	answer: QueryPage['answer'] | null = null,
 ): Promise<void> {
-	const what = asked.text.replace(/\s+/g, ' ').trim();
 	// The answer kept is of the versions read now: asked for again, on Refresh, the query is run again.
 	let kept = answer;
-	return explore.showSelection({ of: 'query', what, asked }, async () => {
+	return explore.showSelection({ of: 'query', what: asked.text.trim(), asked }, async () => {
 		const read = await answeredItems(
 			{ dataset, versions: reading.versions(dataset), asked, answer: kept },
 			new AbortController().signal,

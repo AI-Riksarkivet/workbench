@@ -24,6 +24,7 @@
 		SearchX,
 		TriangleAlert,
 	} from '@lucide/svelte';
+	import { untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { Button } from '@ui-kit/core/button';
 	import * as Combobox from '@ui-kit/core/combobox';
@@ -122,6 +123,10 @@
 		const same =
 			facts !== null && table !== null && last?.qualified === qualifiedTable(facts.id, table);
 		return same ? last : null;
+	});
+	$effect(() => {
+		const failed = read?.error;
+		if (failed) untrack(() => plain.letGoOfRefused(failed));
 	});
 	const page = $derived(read !== null && !(read.error && !read.current) ? held : null);
 	const isStale = $derived(page !== null && page !== (read?.current ?? null));

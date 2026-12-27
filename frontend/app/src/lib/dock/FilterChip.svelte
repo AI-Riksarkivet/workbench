@@ -1,10 +1,9 @@
 <script lang="ts">
 	/**
 	 * What narrows a panel, as a chip in its toolbar's Filters group: its words, and a remove button named for what it
-	 * clears. The same chip as the search's own filters (`#lib/explore/filter-pills.ts`), so a topic, a
-	 * map selection or a node reads as one more filter. `title` is the whole of it where the words are cut. A filter that
-	 * can be changed (`onedit`) has its words as the button that opens it; one that applies to nothing any more (`gone`)
-	 * is struck through.
+	 * clears: a filter, a topic, a map selection and a node all read as one. `title` is the whole of it where the words are
+	 * cut. A filter that can be changed (`onedit`) has its words as the button that opens it; one that applies to nothing
+	 * any more (`gone`) is struck through; what waits to be asked for has the button that asks (`act`).
 	 */
 	import { X } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core';
@@ -16,6 +15,7 @@
 		clear,
 		onclear,
 		onedit,
+		act,
 		gone = false,
 	}: {
 		label: string;
@@ -23,7 +23,8 @@
 		/** The remove button's name: what it clears. */
 		clear: string;
 		onclear: () => void;
-		onedit?: () => void;
+		onedit?: (() => void) | undefined;
+		act?: { label: string; name: string; run: () => void } | undefined;
 		gone?: boolean;
 	} = $props();
 </script>
@@ -45,6 +46,14 @@
 		>
 	{:else}
 		<span class={['truncate', gone && 'line-through']}>{label}</span>
+	{/if}
+	{#if act}
+		<button
+			type="button"
+			class="text-primary focus-visible:ring-ring shrink-0 outline-none hover:underline focus-visible:ring-2"
+			aria-label={act.name}
+			onclick={act.run}>{act.label}</button
+		>
 	{/if}
 	<Button
 		variant="ghost"

@@ -142,6 +142,13 @@ class Reading {
 		return this.#shown && this.#dataset === dataset ? [...this.#versions] : [];
 	}
 
+	/** The version `dataset`'s page reads `table` at, `<version>@<commit time>`; null where no page shows it. */
+	versionOf(dataset: string, table: string): string | null {
+		const named = `${table}@`;
+		const at = this.versions(dataset).find((version) => version.startsWith(named));
+		return at?.slice(named.length) ?? null;
+	}
+
 	/** Whether `dataset` was last opened by the status bar's Refresh (the page mounted again on it), so the page keeps
 	 *  what the reader had rather than opening as the dataset opens (its default view). */
 	refreshed(dataset: string): boolean {

@@ -24,7 +24,8 @@
 		counted,
 		range,
 		rangeOfMore,
-		selectionCut,
+		bothCuts,
+		meeting,
 		selectionListed,
 		UNCOUNTED,
 		type FooterFields,
@@ -72,7 +73,11 @@
 	import SearchSettings from '#lib/explore/components/search-settings.svelte';
 	import { EXAMPLES, SearchDials } from '#lib/explore/search-dials.svelte.ts';
 	import ColumnsMenu from '#lib/explore/components/columns-menu.svelte';
+	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
+	import { matchAsked } from '#lib/atlas/lit.svelte.ts';
+	import { atlasMatches } from '#lib/api/atlas.api.ts';
 	import { explore, PAGE_STEP, PER_PAGE } from '#lib/explore/explore.svelte.ts';
+	import { heldWords } from '#lib/explore/utils.ts';
 	import { noHitsOf, noRowsOf } from '#lib/explore/nothing-found.ts';
 	import { serviceHealth } from '#lib/explore/service-health.svelte.ts';
 	import { TableColumns } from '#lib/explore/table-columns.svelte.ts';
@@ -157,7 +162,18 @@
 	/** What is listed a page at a time: the documents or rows browsed. */
 	const paged = $derived(browseRows !== null || documents !== null);
 	const pageRead = $derived(browseRows ?? documents);
+	$effect(() => {
+		const failed = pageRead?.error;
+		if (failed) untrack(() => explore.letGoOfRefused(failed));
+	});
 
+	/** Every item holding any of several words, which the map lights and the results are the best of: the map's own read. */
+	const every = $derived.by(() => {
+		const space = crossFilter.spaceOf(ds);
+		const ofItems = ds.atlasSpace(space)?.table === itemsTable(ds, activeTable());
+		const asked = ofItems && heldWords(explore.spec) !== null ? matchAsked(space) : null;
+		return asked && atlasMatches(asked);
+	});
 	/** What the footer says of what is listed. */
 	const footerFields = $derived.by((): FooterFields => {
 		if (listedHits.length < hits.length)
@@ -189,14 +205,25 @@
 			return { shown: explore.mapSelection ? 'Reading the selection…' : 'Searching…' };
 		if (explore.error && hits.length === 0) return { shown: null };
 		if (explore.mapSelection) {
+			const { of, points, found, cut } = explore.mapSelection;
 			return {
-				shown: `${counted(hits.length, 'row')} of the ${explore.mapSelection.of === 'query' ? 'query' : `${explore.mapSelection.of} selection`}`,
-				cut:
-					selectionCut(explore.mapSelection.cut) ??
-					selectionListed(hits.length, explore.mapSelection.points, SEND_TASK_CAP),
+				shown:
+					points < found
+						? meeting(explore.mapSelection)
+						: `${counted(points, 'row')} of the ${of === 'query' ? 'query' : `${of} selection`}`,
+				cut: bothCuts(cut, selectionListed(hits.length, points, SEND_TASK_CAP)),
 				ms: explore.hitsMs,
 			};
 		}
+		const best = every?.current?.matched ?? 0;
+		if (best > hits.length)
+			return {
+				shown: `The best ${hits.length.toLocaleString()} of ${best.toLocaleString()}`,
+				notes: [
+					`${counted(best, 'item')} ${heldWords(explore.spec)}: the map lights them all, and these match best.`,
+				],
+				ms: explore.hitsMs,
+			};
 		return {
 			shown: `${counted(hits.length, 'result')}${hits.length === 0 ? '' : ` in ${counted(docCount, 'document')}`}`,
 			cut:
