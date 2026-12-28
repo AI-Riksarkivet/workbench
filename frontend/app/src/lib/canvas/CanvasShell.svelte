@@ -290,23 +290,12 @@
 	function onLoaded(): void {
 		loaded = true;
 		readUnder = standing;
-		askedAs = person;
 		putBackKept();
 	}
 
 	// Kept edits that waited for the item to take edits (claimed, or taken up for review) are put back once it does.
 	$effect(() => {
 		if (keptWaiting && loaded && controller.readOnly === null) untrack(putBackKept);
-	});
-
-	// Kept under a person the page did not know yet when the item loaded: asked for once it does.
-	let askedAs: string | null = null;
-	$effect(() => {
-		const known = person;
-		if (askedAs !== null && askedAs !== known) {
-			askedAs = known;
-			untrack(putBackKept);
-		}
 	});
 
 	// Signing in again (the shell's one prompt, `#lib/reauth.svelte.ts`) keeps the unsaved edits for after the round

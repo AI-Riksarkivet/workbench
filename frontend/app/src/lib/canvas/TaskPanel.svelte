@@ -303,7 +303,9 @@
 			{#if blockers.unrelated.length > 0}
 				<li class="flex gap-2">
 					{@render blocks()}
-					Required, not drawn yet: {blockers.unrelated.join(', ')}
+					Required {blockers.unrelated.length === 1 ? 'relation' : 'relations'}, not drawn yet: {blockers.unrelated.join(
+						', ',
+					)}
 				</li>
 			{/if}
 			{#if blockers.missing.length > 0}

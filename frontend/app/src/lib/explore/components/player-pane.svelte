@@ -136,7 +136,10 @@
 
 	// ── the document's parts: its pages, or a recording's segments, in order ──
 	const docKey = $derived(hit ? { dataset: view.id, docId: view.docId(hit) } : null);
-	const chunksRead = $derived(docKey ? documentChunks(docKey) : null);
+	// A dataset with nothing to search lists no parts: the document is all there is.
+	const chunksRead = $derived(
+		docKey && view.defaultSearchTable !== null ? documentChunks(docKey) : null,
+	);
 	// The parts the transcript and the pager list: one object for each, built from the answer's columns.
 	const docChunks = $derived<Hit[]>(chunksRead?.current?.rows.objects() ?? []);
 	const turnsRead = $derived(docKey && panes.speakers ? speakerTurns(docKey) : null);

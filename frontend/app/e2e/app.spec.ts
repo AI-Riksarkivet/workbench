@@ -548,6 +548,29 @@ test('the datasets are shown while the annotator has not said who the reader is,
 	await expect.poll(() => accountMenu(page)).toMatch(/barbara@example\.com/);
 });
 
+test('a project’s page and an item wait for who the reader is, rather than call their work someone else’s', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Annotator'));
+	for (const [path, waiting, then] of [
+		['/projects/pages/tasks/pages-t1', 'Reading the item…', 'Labeling'],
+		['/projects', 'Waiting for the annotator, which has not answered yet…', 'Pages'],
+	] as const) {
+		const { promise: held, resolve: answer } = Promise.withResolvers<void>();
+		await page.route('**/api/annotator/me', async (route) => {
+			await held;
+			await route.fallback();
+		});
+		await page.goto(path);
+		await expect.poll(() => accountMenu(page)).toContain('Not known yet');
+		await expect(page.getByText(waiting)).toBeVisible();
+		answer();
+		await expect(page.getByRole('main').getByText(then, { exact: true }).first()).toBeVisible();
+		await page.unroute('**/api/annotator/me');
+	}
+});
+
 test('an answer of who the reader is that comes while the page is still being opened is shown once it is', async ({
 	page,
 	context,

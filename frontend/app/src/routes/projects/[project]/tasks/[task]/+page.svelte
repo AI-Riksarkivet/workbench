@@ -18,6 +18,7 @@
 	 * WHO EDITS. The reader's permissions on the project and the task's state and holder decide whether the canvas takes
 	 * edits (`readOnlyReason`); otherwise it opens read-only and says why. The doors decide on their own.
 	 */
+	import { who } from '#lib/shell/who.svelte.ts';
 	import { untrack } from 'svelte';
 	import { NO_TURNS } from '@workbench/explorer-api';
 	import {
@@ -78,7 +79,7 @@
 	const taskId = $derived(page.params.task ?? '');
 	const link = $derived(linkWith(projectId));
 	const exitHref = $derived(link(`/projects/${encodeURIComponent(projectId)}`));
-	const me = $derived(data.me?.sub ?? null);
+	const me = $derived(who.me?.sub ?? null);
 
 	let gpuReason = $state<string | null | undefined>(undefined);
 	void gpuUnsupportedReason().then((reason) => (gpuReason = reason));
@@ -504,7 +505,7 @@
 		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
 		<a class="mt-2 underline underline-offset-2" href={exitHref}>Back to the project</a>
 	</div>
-{:else if answer === undefined || gpuReason === undefined}
+{:else if answer === undefined || gpuReason === undefined || who.awaited}
 	<p class="text-muted-foreground p-6 text-sm" role="status">Reading the item…</p>
 {:else if !answer.ok && answer.status === 401}
 	<!-- A 401 is a session that ended: the shell's one prompt asks to sign in again. -->

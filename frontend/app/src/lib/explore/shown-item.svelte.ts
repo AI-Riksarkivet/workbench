@@ -22,7 +22,7 @@ export function shownItem(selected: () => Hit | null): ShownItem {
 	const hit = $derived(selected());
 	const view = $derived(hit ? viewForHit(hit) : null);
 	const partsRead = $derived(
-		hit && view && view.mediaKind === 'image'
+		hit && view?.mediaKind === 'image' && view.defaultSearchTable !== null
 			? documentChunks({ dataset: view.id, docId: view.docId(hit) })
 			: null,
 	);

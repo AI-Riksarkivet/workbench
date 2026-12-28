@@ -7,6 +7,7 @@
 	 * count it says and the items it sends are always the same rows. Where the footer is too narrow it says "Send n items"
 	 * (its `short` step, `FitItem`), its whole name kept as its accessible name.
 	 */
+	import { who } from '#lib/shell/who.svelte.ts';
 	import { page } from '$app/state';
 	import { Inbox } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
@@ -53,7 +54,7 @@
 	);
 	const counts = $derived(from === null || busy !== null ? 0 : total);
 	const label = $derived(sendLabel(counts));
-	const orgs = $derived((page.data.me?.orgs ?? []).map((o: { org: string }) => o.org));
+	const orgs = $derived((who.me?.orgs ?? []).map((o: { org: string }) => o.org));
 </script>
 
 <GatedAction allowed={why === null} action="Send to a project" reason={why ?? ''}>

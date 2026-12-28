@@ -1,6 +1,6 @@
 <script lang="ts">
 	import '../app.css';
-	import { invalidate, onNavigate } from '$app/navigation';
+	import { onNavigate } from '$app/navigation';
 	import { navigating, page } from '$app/state';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { APPEARANCE } from '#lib/appearance-options.ts';
@@ -29,7 +29,7 @@
 	} from '#lib/shell/recents.ts';
 	import { fetchProject } from '#lib/api/projects.api.ts';
 	import { linkWith, projectOf } from '#lib/project.ts';
-	import { late, ME } from '#lib/shell/who.svelte.ts';
+	import { who } from '#lib/shell/who.svelte.ts';
 	import type { LayoutData } from './$types';
 
 	let { children, data }: { children: Snippet; data: LayoutData } = $props();
@@ -130,24 +130,17 @@
 	// The identity comes from the workbench's own `GET /me`. When it could not be read, the reader is
 	// still signed in: the navbar says the identity is unavailable, and sign-out stays reachable.
 	const user = $derived.by((): NavUser | null => {
-		const me = data.me;
+		const me = who.me;
 		if (me) {
 			const name = me.name ?? me.email ?? me.sub;
 			return { name, initials: initialsOf(name), ...(me.email ? { email: me.email } : {}) };
 		}
-		if (data.meAwaited && auth.session)
+		if (who.awaited && auth.session)
 			return { name: 'Not known yet', email: 'Waiting for the annotator', initials: '…' };
-		if (data.meFailure !== null && auth.session) {
-			return { name: 'Identity unavailable', email: data.meFailure.detail, initials: '!' };
+		if (who.failure !== null && auth.session) {
+			return { name: 'Identity unavailable', email: who.failure.detail, initials: '!' };
 		}
 		return null;
-	});
-
-	// Who the reader is came after the page stopped waiting: the page reads it once no navigation is under way, since one
-	// that is would put the page back as it was read before.
-	$effect(() => {
-		if (!data.meAwaited) late.answer = null;
-		else if (late.answer !== null && navigating.to === null) void invalidate(ME);
 	});
 
 	// The session ends when its token does: it is renewed in place where the provider gave a refresh token, and
@@ -230,7 +223,7 @@
 		<CommandPalette
 			{link}
 			{pageNav}
-			orgs={(data.me?.orgs ?? []).map((o) => o.org)}
+			orgs={(who.me?.orgs ?? []).map((o) => o.org)}
 			recents={{ datasets: recentDatasets, projects: recentProjects }}
 		/>
 		<ShortcutSheet />

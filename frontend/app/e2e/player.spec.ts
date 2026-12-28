@@ -176,6 +176,35 @@ test('a document’s pages are turned with the buttons and the keys, and each pa
 	expect(await violations()).toEqual([]);
 });
 
+test('a picture of a dataset with nothing to search is shown alone, its pages neither asked for nor said to be missing', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Ada'));
+	await page.route(/\/api\/viewer\/api\/datasets\/[^/]+\/descriptor(\?|$)/, async (route) => {
+		const answer = await route.fetch();
+		const body = (await answer.json()) as { declared: Record<string, unknown> };
+		delete body.declared['search'];
+		body.declared['searches'] = [];
+		await route.fulfill({ response: answer, json: body });
+	});
+	const listed: string[] = [];
+	page.on('request', (req) => {
+		if (req.url().includes('/api/doc-chunks')) listed.push(req.url());
+	});
+	await page.goto('/datasets/lake~acme%24letters');
+	await page
+		.getByRole('list', { name: 'Documents' })
+		.getByRole('button', { name: /A map of the harbour/ })
+		.click();
+	await expect(player(page).getByTestId('image-stage')).toHaveAttribute(
+		'data-fitted',
+		/^[\d.]+x[\d.]+$/,
+	);
+	await expect(player(page).getByRole('alert')).toHaveCount(0);
+	expect(listed).toEqual([]);
+});
+
 test('a document whose pages cannot be listed shows the page opened and says so, and lists them when asked again; what is slow to come says that it is awaited, and how long it took', async ({
 	consoleGuard,
 	page,

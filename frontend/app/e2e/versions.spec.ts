@@ -108,6 +108,18 @@ test('the newest version of a table’s history opens on a page that reads an ol
 	await history.getByRole('link', { name: /latest, version 4/ }).click();
 	await expect(documents(page)).toHaveCount(4);
 	await expect(page).not.toHaveURL(/asof=/);
+
+	// From an older version shown, with a newer one written since the page last read the latest.
+	const older = await openHistory(page, 'documents');
+	await older.history.getByRole('link', { name: /version 3/ }).click();
+	await expect(bar(page)).toContainText('documents version 3');
+	await writeOnce(page, who.sub, 'lake~acme$letters', '5');
+	const again = await openHistory(page, 'documents');
+	await again.history.getByRole('link', { name: /latest, version 5/ }).click();
+	await expect(page).not.toHaveURL(/asof=/);
+	await expect(again.dialog).toHaveCount(0);
+	const read = await openHistory(page, 'documents');
+	await expect(read.history.getByRole('link', { name: /version 5.*shown now/ })).toBeVisible();
 });
 
 test('a search kept over a move between versions is asked again at each, and a page at an old version is told what the latest is, not to refresh', async ({

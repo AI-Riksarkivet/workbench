@@ -11,6 +11,7 @@
 	 * What the reader may do comes with the project's read (`permissions`, from the workbench's store): an action the
 	 * reader's role does not allow is not offered, and the door refuses it regardless.
 	 */
+	import { who } from '#lib/shell/who.svelte.ts';
 	import { isTree, placesOf, standing } from '#lib/labels/class-tree.ts';
 	import { page } from '$app/state';
 	import { linkWith } from '#lib/project.ts';
@@ -56,7 +57,7 @@
 	let { data } = $props();
 
 	const projectId = $derived(page.params.project ?? '');
-	const me = $derived(data.me?.sub ?? null);
+	const me = $derived(who.me?.sub ?? null);
 
 	const detailRead = $derived(fetchProject({ projectId }));
 	// The project's index and each person's part over every item: the counts and names the screens share. Each screen reads
@@ -213,7 +214,7 @@
 <ProjectStatus live={feed.status} />
 
 {#key projectId}
-	{#if answer === undefined}
+	{#if answer === undefined || who.awaited}
 		<h1 class="sr-only">{projectId}</h1>
 		<div class="flex flex-col gap-5 px-6 py-5">
 			<div class="flex items-center gap-3">

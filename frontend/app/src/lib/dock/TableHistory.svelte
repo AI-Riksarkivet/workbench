@@ -15,7 +15,7 @@
 	import ReadFailure from '#lib/dock/ReadFailure.svelte';
 	import Subject from '#lib/identity/Subject.svelte';
 	import { pageRefresh } from './page-refresh.svelte.ts';
-	import { AS_OF, asOfQuery, asOfTag, asOfVersion, openAsOf } from './as-of.ts';
+	import { asOfQuery, asOfTag, asOfVersion, openAsOf } from './as-of.ts';
 	import { doneText, rowsText, unreadableText } from './history-words.ts';
 
 	let {
@@ -65,8 +65,8 @@
 		if (event.metaKey || event.ctrlKey || event.shiftKey) return;
 		event.preventDefault();
 		onopen?.();
-		// The page follows the latest already, so its address would not move: the newest is what its Refresh reads.
-		if (asof === null && !page.url.searchParams.has(AS_OF)) pageRefresh.run();
+		// The newest is what the page's Refresh reads: following the latest, the page may still read an older one.
+		if (asof === null) pageRefresh.run();
 		else void openAsOf(page.url, dataset, asof);
 	}
 </script>

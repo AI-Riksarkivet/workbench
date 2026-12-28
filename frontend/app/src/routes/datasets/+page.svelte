@@ -10,6 +10,7 @@
 	 * makes no request that fails for it. The viewer answers by a deadline with the sources that answered, so a slow or
 	 * failing source says so on its own shelf, with a way to read the list again, and never hides the others.
 	 */
+	import { who } from '#lib/shell/who.svelte.ts';
 	import { onMount, tick, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { afterNavigate, goto, replaceState } from '$app/navigation';
@@ -55,7 +56,7 @@
 	const datasets = $derived(fetchDatasets());
 	// The projects the reader can see, across their organisations: the one chosen is what a send from this
 	// dataset's search or atlas goes into, and what every link keeps (`?project=`).
-	const projectReads = $derived((data.me?.orgs ?? []).map((o) => listProjects({ tenant: o.org })));
+	const projectReads = $derived((who.me?.orgs ?? []).map((o) => listProjects({ tenant: o.org })));
 	const projects = $derived(
 		projectReads.flatMap((read) =>
 			read.current?.ok
