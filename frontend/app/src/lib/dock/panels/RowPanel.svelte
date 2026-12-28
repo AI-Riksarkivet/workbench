@@ -7,7 +7,7 @@
 	 *
 	 * A plain table's row is the one opened from its rows, by its Lance row id at the version its page was read at. A
 	 * described dataset's is what is selected (`explore.active`), read by its key at the versions its page reads
-	 * (`rowByKey`): the row the hit is of, or the document's where a whole document was opened and no row carries its key;
+	 * (`itemRow`): the row the hit is of, or the document's where a whole document was opened and no row carries its key;
 	 * where the Player turns a still-image document's pages, the page it shows, each a row of the row table. Its footer
 	 * says which.
 	 *
@@ -16,7 +16,6 @@
 	 * index. With no row open it has neither.
 	 */
 	import { Sparkles } from '@lucide/svelte';
-	import { searchOf } from '#lib/explore/filters/item-columns.ts';
 	import { Button } from '@ui-kit/core/button';
 	import { CopyButton } from '@ui-kit/core/copy-button';
 	import * as Empty from '@ui-kit/core/empty';
@@ -25,12 +24,14 @@
 	import PanelHelp from '#lib/dock/PanelHelp.svelte';
 	import { PANEL_ICONS } from '#lib/dock/panel-icons.ts';
 	import VersionGoneNote from '#lib/dock/VersionGoneNote.svelte';
+	import NoSuchItem from '#lib/explore/components/NoSuchItem.svelte';
 	import SendAction from '#lib/explore/components/send-action.svelte';
 	import { mediaLinks } from '#lib/api/media.api.ts';
-	import { rowByKey, tableRow } from '#lib/api/datasets.api.ts';
-	import { reading, writtenVersion } from '#lib/api/reading.ts';
+	import { tableRow } from '#lib/api/datasets.api.ts';
+	import { writtenVersion } from '#lib/api/reading.ts';
 	import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
 	import { explore } from '#lib/explore/explore.svelte.ts';
+	import { isMissing, itemRow, keyOf } from '#lib/explore/item-row.ts';
 	import { plainPanes } from '#lib/explore/pane-capabilities.ts';
 	import { namesByKey, selectionKeys } from '#lib/explore/send.ts';
 	import { shownItem } from '#lib/explore/shown-item.svelte.ts';
@@ -65,14 +66,13 @@
 				version: writtenVersion(opened),
 			});
 		if (shownHit === null || view === null) return null;
-		return rowByKey({
-			dataset,
-			key: view.keyFields.map((field) => String(shownHit[field] ?? '')),
-			search: searchOf(view, shownHit),
-			at: reading.at(dataset),
-		});
+		return itemRow(view, shownHit);
 	});
 	const row = $derived(read?.current ?? null);
+	/** The key a link names, where the dataset has no item by it. */
+	const missing = $derived(
+		!opened && shownHit !== null && view !== null && isMissing(read) ? keyOf(view, shownHit) : null,
+	);
 	const rowid = $derived(row ? row.rowids[0]! : null);
 	const fields = $derived(
 		(row?.columns ?? []).map((column) => ({
@@ -154,9 +154,11 @@
 			origin="rows"
 			busy={row !== null
 				? null
-				: read?.error
-					? 'The row could not be read.'
-					: 'The row is still being read.'}
+				: missing
+					? 'This dataset has no such item.'
+					: read?.error
+						? 'The row could not be read.'
+						: 'The row is still being read.'}
 		/>
 	{:else}
 		<SendAction
@@ -199,6 +201,8 @@
 		</Empty.Root>
 	{:else if read.error && !row && isVersionGone(read.error)}
 		<VersionGoneNote />
+	{:else if missing}
+		<NoSuchItem named={missing} />
 	{:else if read.error && !row}
 		<p class="text-destructive p-3 text-sm" role="alert">
 			The row could not be read: {failureText(read.error)}

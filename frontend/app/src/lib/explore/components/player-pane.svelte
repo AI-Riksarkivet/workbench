@@ -57,7 +57,7 @@
 	import * as Collapsible from '@ui-kit/core/collapsible';
 	import { GatedAction } from '@ui-kit/core/gated-action';
 	import { Spinner } from '@ui-kit/core/spinner';
-	import { itemTitle } from '#lib/item-name.ts';
+	import { itemTitle, WHOLE_DOCUMENT } from '#lib/item-name.ts';
 	import { panesFor, shownTab } from '#lib/explore/pane-capabilities.ts';
 	import DiarizationTimeline from '#lib/explore/components/diarization-timeline.svelte';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
@@ -69,9 +69,11 @@
 	import { slowTime } from '#lib/dock/panel-footer.ts';
 	import SlowLoad from '#lib/dock/SlowLoad.svelte';
 	import ItemText from '#lib/explore/components/ItemText.svelte';
+	import NoSuchItem from '#lib/explore/components/NoSuchItem.svelte';
 	import LabelFacts from '#lib/explore/components/LabelFacts.svelte';
 	import LabelList from '#lib/explore/components/LabelList.svelte';
 	import LabelsMenu from '#lib/explore/components/LabelsMenu.svelte';
+	import { isMissing, itemRow, keyOf } from '#lib/explore/item-row.ts';
 	import { labelAt } from '#lib/explore/drawn-labels.ts';
 	import { labelsShown } from '#lib/explore/labels.svelte.ts';
 	import { LabelsOnPicture, type PointedLabel } from '#lib/explore/labels-on-picture.svelte.ts';
@@ -172,6 +174,22 @@
 	);
 	const docRead = $derived(
 		untitled && docKey && view.descriptor.declared.document ? documentRow(docKey) : null,
+	);
+	/** The row of an item opened from an address that its document's parts do not list: read to say whether the dataset
+	 *  has such an item at all. One a list answered is there. */
+	const itemRead = $derived(
+		hit !== null && untitled && hitPart < 0 && chunksRead !== null && !chunksRead.loading
+			? itemRow(view, hit)
+			: null,
+	);
+	const missing = $derived(isMissing(itemRead));
+	/** The document is there and its pages are listed, and the page an address names is none of them. */
+	const pageMissing = $derived(
+		mediaKind === 'image' &&
+			hit !== null &&
+			!hit[WHOLE_DOCUMENT] &&
+			hitPart < 0 &&
+			docChunks.length > 0,
 	);
 	const described = $derived(hit ? { ...docChunks[0], ...docRead?.current, ...hit } : hit);
 	const shownRow = $derived(described && partShown(view, docChunks, described, page));
@@ -635,6 +653,9 @@
 	 * would leave the element sourceless. The effect reads the hit's document and start, so it re-runs on a new
 	 * document (the source changes, the metadata loads, the seek waits for it) and on a new part of the same, loaded
 	 * document (the seek is immediate; `loadedmetadata` will not fire again).
+	 *
+	 * A new document's link is signed after its hit is open, and until then the element holds the last one's media, read
+	 * and ready: what it can do says nothing of the hit unless the source it holds is the hit's (`holdsItem`).
 	 */
 	$effect(() => {
 		mediaError = null;
@@ -653,10 +674,11 @@
 		// Once, at whichever of `loadedmetadata` and `canplay` comes first: a `canplay` after it would take the playhead
 		// back from wherever the person has moved it since (measured in the browser suite under load, a press on the
 		// strip undone by the `canplay` its own seek brought).
-	 *
-	 * A new document's link is signed after its hit is open, and until then the element holds the last one's media, read
-	 * and ready: what it can do says nothing of the hit unless the source it holds is the hit's (`holdsItem`).
 		let started = false;
+		const holdsItem = () => {
+			const src = untrack(() => mediaSrc);
+			return src !== undefined && el.getAttribute('src') === src;
+		};
 		const toStart = () => {
 			if (cancelled || started || !holdsItem()) return;
 			started = true;
@@ -674,10 +696,6 @@
 			2: 'MEDIA_ERR_NETWORK',
 			3: 'MEDIA_ERR_DECODE',
 			4: 'MEDIA_ERR_SRC_NOT_SUPPORTED',
-		};
-		const holdsItem = () => {
-			const src = untrack(() => mediaSrc);
-			return src !== undefined && el.getAttribute('src') === src;
 		};
 		const onError = () => {
 			const err = el.error;
@@ -761,6 +779,8 @@
 			<Empty.Description>{idle}</Empty.Description>
 		</Empty.Header>
 	</Empty.Root>
+{:else if missing}
+	<NoSuchItem named={keyOf(view, hit)} />
 {:else}
 	<!-- One element holds the whole viewer, so it is the one that goes fullscreen and the one whose keys are the
 	     viewer's. Focusable by script and pointer only (tabindex -1): its controls are the tab stops. In a panel too
@@ -864,6 +884,15 @@
 			{#if gone}
 				<div class="media min-h-40 flex-1">
 					<VersionGoneNote />
+				</div>
+			{:else if pageMissing && linkFailure !== null}
+				<div class="media min-h-40 flex-1">
+					<NoSuchItem named={keyOf(view, hit)} title="No such page" where="This document" />
+				</div>
+			{:else if linkFailure !== null && (chunksRead?.loading || itemRead?.loading)}
+				<!-- Whether there is such an item at all is still being read. -->
+				<div class="media relative min-h-40 flex-1">
+					{@render waiting(mediaKind === 'image' ? 'page' : noun)}
 				</div>
 			{:else if linkFailure !== null}
 				<div class="media min-h-40 flex-1">

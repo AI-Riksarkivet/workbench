@@ -703,7 +703,8 @@ Two language-pure planes, as in Sjöbod; never blur them.
     stored (`storedOf`); an item stays open, a recording playing on, whatever is searched or picked next, until another
     is opened or the reader closes it. The focus and the scroll stay where they were though the dock mounts a panel again
     or another stood maximized meanwhile, and the address names the open row only while something shows it, so a link that names
-    one opens the inspector on it. Row (`RowPanel.svelte`, one component for both kinds of dataset) lists every column
+    one opens the inspector on it, where Player, Row and Similar each say so in the same words of an item the dataset does
+    not hold (`NoSuchItem.svelte`). Row (`RowPanel.svelte`, one component for both kinds of dataset) lists every column
     with its type (the Arrow type its tooltip), its value and, under the pointer or the focus, the design system's copy
     button, a cut value saying what was cut; a described
     hit's row is read whole by its key (`GET /api/row`, answered as a plain table's row door answers), and where the

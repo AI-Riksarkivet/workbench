@@ -3132,6 +3132,23 @@ serving({
 				);
 			}
 			const found = CHUNKS.find((c) => c.doc.doc_id === key[0] && String(c.chunk_id) === key[1]);
+			const doc = DOCS.findIndex((d) => d.doc_id === key[0]);
+			if (!found && doc >= 0) {
+				// No part of the document by that key: the document's own row.
+				ok(200);
+				const { doc_id, title, collection } = DOCS[doc]!;
+				const cells = { doc_id, title, collection };
+				const at = tableAt(versionRead(who.sub, dataset ?? '', url, 'documents', 3));
+				return arrow(
+					rowInFull(
+						{ table: 'documents', qualified: `${dataset}$documents`, ...at },
+						doc,
+						cells,
+						Object.keys(cells).map((name) => column(name, 'string', 'text')),
+						{},
+					),
+				);
+			}
 			if (!found) {
 				ok(404);
 				return json({ detail: `the dataset holds no row by the key ${key.join(', ')}` }, 404);
@@ -3174,9 +3191,17 @@ serving({
 					? spansOf(rows.length).some((_, i) => chunkIdOf(id, 'parts', i) === chunk)
 					: id === url.searchParams.get('key'),
 			);
+			// A key no document has is one no row carries: a manifest of no chunk.
+			if (!parts && !chunk) {
+				ok(200);
+				return arrow(
+					answerBytes(tableOf([], { metadata: { doc_id: url.searchParams.get('key') ?? '' } })),
+					{ 'cache-control': 'private, no-cache' },
+				);
+			}
 			if (!parts) {
 				ok(404);
-				return json({ detail: 'doc_id not found' }, 404);
+				return json({ detail: 'the chunk is no longer part of the table' }, 404);
 			}
 			const { id, rows, types } = parts;
 			const spans = spansOf(rows.length);

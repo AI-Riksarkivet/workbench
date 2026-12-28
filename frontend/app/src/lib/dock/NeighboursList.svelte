@@ -17,8 +17,10 @@
 	import ReadFailure from '#lib/dock/ReadFailure.svelte';
 	import { documentRow } from '#lib/api/explore.api.ts';
 	import { crossFilter } from '#lib/atlas/cross-filter.svelte.ts';
+	import NoSuchItem from '#lib/explore/components/NoSuchItem.svelte';
 	import RowPreview from '#lib/explore/components/row-preview.svelte';
 	import { explore } from '#lib/explore/explore.svelte.ts';
+	import { isMissing, itemRow, keyOf } from '#lib/explore/item-row.ts';
 	import { NEAREST, NEAREST_MOST, neighbours } from '#lib/explore/neighbours.svelte.ts';
 	import { distanceText, nearness, scaleOf } from '#lib/explore/nearness.ts';
 	import { shownItem } from '#lib/explore/shown-item.svelte.ts';
@@ -56,6 +58,10 @@
 	const asked = $derived(of ? compared({ ...docRead?.current, ...of }) : null);
 	const called = $derived(asked ? (nameless ? view.title(asked) : itemName(view, asked)) : '');
 	const refused = $derived(of ? neighbours.refused(of) : null);
+	/** The item asked of where no row is by its key: its document's, or none at all. */
+	const itemRead = $derived(
+		of && !answer && statusOf(read?.error) === 404 ? itemRow(view, of) : null,
+	);
 	/** The item the inspector is about, where the list is of another. */
 	const other = $derived(
 		of && selected.hit && hitKey(selected.hit) !== hitKey(of) ? selected.hit : null,
@@ -127,7 +133,9 @@
 			{#if refused !== null}
 				{@render nothing('Not compared', refused)}
 			{:else if read?.error && !answer}
-				{#if statusOf(read.error) === 404}
+				{#if isMissing(itemRead)}
+					<NoSuchItem named={keyOf(view, of)} />
+				{:else if statusOf(read.error) === 404}
 					{@render nothing(
 						'No item to compare',
 						'This is a document as a whole. Open one of its parts, listed in Results, to list what is nearest it.',
