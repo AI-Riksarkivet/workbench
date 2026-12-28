@@ -49,6 +49,13 @@ class FrameRow(BaseModel):
     mime: str
 
 
+def document_is_its_thumbnail(handle: DatasetHandle) -> bool:
+    """Whether a document is shown small as itself: a still picture whose dataset names no smaller copy. One it names and
+    its tables do not hold is said instead (`DatasetDescriptor.why_without`)."""
+    document = handle.declared.still_document
+    return document is not None and document.thumbnail is None and handle.descriptor.why_without("document.thumbnail") is None
+
+
 def _document_picture(handle: DatasetHandle, key: Sequence[str], frame_idx: int) -> FrameRow:
     """The item's document itself, where the dataset declares no frames and its documents are still pictures."""
     declared = handle.declared

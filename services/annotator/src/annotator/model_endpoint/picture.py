@@ -15,7 +15,7 @@ from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.blob_reads import open_blob
 from workbench.lancekit.read_summary import scan
 from workbench.lancekit.registry import table_dataset
-from workbench.media.frames import frame_row
+from workbench.media.frames import document_is_its_thumbnail, frame_row
 from workbench.media.read_route import once_more
 from workbench.media.state import AppState
 
@@ -38,7 +38,7 @@ def _picture_of(corpus: Corpus, unit: Unit) -> protocol.ImageContent:
     document (the document itself, a still picture with none)."""
     handle, declared = corpus.handle, corpus.declared
     key = [str(value) for value in unit.values.values()]
-    if len(key) > 1 or (declared.still_document is not None and declared.still_document.thumbnail is None):
+    if len(key) > 1 or document_is_its_thumbnail(handle):
         frame = frame_row(handle, key, 0)
         ds, column, row, mime = frame.ds, frame.column, frame.row, frame.mime
     else:

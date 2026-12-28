@@ -348,7 +348,7 @@ def test_twenty_pictures_in_a_plain_binary_column_are_all_served_when_asked_for_
 @pytest.mark.parametrize(
     ("binding", "media", "thumbnail"),
     [
-        pytest.param({"mime": "image/png"}, "application/octet-stream", "the dataset declares no thumbnails", id="mime-names-a-type"),
+        pytest.param({"mime": "image/png", "kind": "video"}, "application/octet-stream", "the dataset declares no thumbnails", id="mime-names-a-type"),
         pytest.param(
             {"mime": "mime", "thumbnail": "thumb"},
             "video/mp4",

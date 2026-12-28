@@ -59,7 +59,7 @@ from workbench.lancekit.read_at import AtParam, VersionAt, VersionGoneError
 from workbench.lancekit.read_summary import scan
 from workbench.lancekit.registry import DatasetHandle, DescribedAnewError, open_once, reason_for, table_dataset
 from workbench.media.deps import StateDep
-from workbench.media.frames import frame_row
+from workbench.media.frames import document_is_its_thumbnail, frame_row
 from workbench.media.read_route import ReadRoute
 from workbench.media.source_gate import may_read, require_read
 from workbench.media.state import AppState, dataset_handle
@@ -151,8 +151,7 @@ def _document_cell(handle: DatasetHandle, item: DocumentItem) -> _Cell:
     binding = declared.document
     if binding is None:
         raise NotFoundError("the dataset declares no documents table")
-    if item.role == "media" or (binding.thumbnail is None and declared.still_document is not None):
-        # A still picture with no smaller copy is its own thumbnail.
+    if item.role == "media" or document_is_its_thumbnail(handle):
         column, mime_column, default_mime = binding.media_blob, binding.mime, "application/octet-stream"
     elif binding.thumbnail is None:
         raise NotFoundError(handle.descriptor.why_without("document.thumbnail") or "the dataset declares no thumbnails")

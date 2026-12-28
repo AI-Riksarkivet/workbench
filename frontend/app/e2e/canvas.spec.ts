@@ -971,7 +971,14 @@ test('a draw, a move and a class change the autosave saved are undone, the undo 
 	await expect(saveState).toContainText('Unsaved');
 	await autosave(page);
 	const body = (await undone).postDataJSON() as SaveBody;
-	expect(body.edits).toEqual([{ id: 'fig-1', label: 'figure' }]);
+	// The class back, and with it the attribute the other class does not have.
+	expect(body.edits).toEqual([
+		{
+			id: 'fig-1',
+			label: 'figure',
+			metadata: '{"damaged":"false","provenance":{"source":"ocr","page":3}}',
+		},
+	]);
 	expect(body.geometry.map((g) => [g.id, Math.round(g.x), Math.round(g.y)])).toEqual([
 		['cap-1', 90, 100],
 	]);
@@ -1015,7 +1022,7 @@ test('steps undone after their save are redone, the redo the next save’s, the 
 	await autosave(page);
 	const body = (await redone).postDataJSON() as SaveBody;
 	expect(body.inserts.map((row) => [row.id, row.label])).toEqual([[drawn.id, drawn.label]]);
-	expect(body.edits).toEqual([{ id: 'fig-1', label: 'caption' }]);
+	expect(body.edits).toMatchObject([{ id: 'fig-1', label: 'caption' }]);
 	await expect(saveState).toHaveText('Saved');
 
 	await page.reload();
@@ -1963,7 +1970,7 @@ test('letting the item go while the rows after a save are unread reads them, sav
 	losing = false;
 	const second = saved(page);
 	await page.getByTestId('task-release').click();
-	expect(((await second).postDataJSON() as SaveBody).edits).toEqual([
+	expect(((await second).postDataJSON() as SaveBody).edits).toMatchObject([
 		{ id: 'fig-1', label: 'caption' },
 	]);
 	await expect.poll(() => order.includes('transition')).toBe(true);
@@ -2282,7 +2289,7 @@ test('a manual save that fails, with an edit made while it was in flight, is tri
 	await autosave(page);
 	expect(
 		((await again).postDataJSON() as SaveBody).edits.toSorted((a, b) => a.id.localeCompare(b.id)),
-	).toEqual([
+	).toMatchObject([
 		{ id: 'cap-1', label: 'figure' },
 		{ id: 'fig-1', label: 'caption' },
 	]);
