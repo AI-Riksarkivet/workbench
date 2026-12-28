@@ -601,6 +601,19 @@ def _attach_frame_captions(handle: DatasetHandle, rows: pa.Table) -> pa.Table:
     return rows.set_column(index, field, captions) if index >= 0 else rows.append_column(field, captions)
 
 
+def _listed_table(handle: DatasetHandle, qualified: str) -> str:
+    """The table ``qualified`` names, where a search of the dataset lists its rows; else a 404 saying why none does."""
+
+    def named(described: Declared | None) -> str | None:
+        searches = described.searches if described is not None else []
+        return next((s.row_table for s in searches if handle.qualified_table(s.row_table) == qualified), None)
+
+    if (table := named(handle.declared)) is not None:
+        return table
+    lost = handle.descriptor.why_without("search.other") if named(handle.descriptor.whole) is not None else None
+    raise NotFoundError(lost or f"dataset {handle.id!r} does not list its items by the table {qualified!r}")
+
+
 @router.post("/chunks/by-key", dependencies=[READS_DATASET])
 def atlas_chunks_by_key(caller: CallerDep, state: StateDep, body: ChunkKeys, dataset: DatasetParam = None, at: AtParam = None) -> Response:
     """Full hits for rows addressed BY KEY — the join a labelling queue needs (#60).
@@ -621,6 +634,9 @@ def atlas_chunks_by_key(caller: CallerDep, state: StateDep, body: ChunkKeys, dat
     must treat a missing row as "no corpus columns for this task" rather than an error — a task can legitimately outlive
     the row it points at, and #37 already made that a first-class state.
 
+    ``table`` is the table the items record they were read from, since a key may name a row in each of two; 404 for one the
+    dataset does not list its items by, never another table's rows.
+
     The answer is one Arrow IPC stream whose metadata carries ``key_fields`` beside the rows: the columns a key's values
     are of, in its order. Re-associating requires reading each row's own key back out of it (order cannot be trusted),
     which means knowing WHICH columns form the key — and a caller holding a task has no reason to have fetched the
@@ -630,11 +646,12 @@ def atlas_chunks_by_key(caller: CallerDep, state: StateDep, body: ChunkKeys, dat
     declared = handle.declared
     if declared.search is None:
         raise NotFoundError("no row table declared for dataset")
+    row_table = declared.search.row_table if body.table is None else _listed_table(handle, body.table)
     wanted = body.keys[:1000]
     asked(f"{len(wanted):,} row{'' if len(wanted) == 1 else 's'} by key")
     if len(body.keys) > len(wanted):
         cut("rows one selection reads", "1,000")
-    ds = table_dataset(handle, declared.search.row_table)
+    ds = table_dataset(handle, row_table)
     columns = hit_columns(declared, set(ds.schema.names))
     named: list[str] = []
     for item in wanted:

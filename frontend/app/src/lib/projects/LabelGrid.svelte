@@ -87,7 +87,7 @@
 	import { formatClock } from '@workbench/timeline/clock';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import { bulkActions, targetsFor } from './bulk-events.ts';
-	import { indexRows, rowFor, rowKeysFor } from './corpus-rows.ts';
+	import { indexRows, rowFor, rowsAsked } from './corpus-rows.ts';
 	import { suggestedTags } from './item-columns.ts';
 	import { itemNameParts } from '#lib/item-name.ts';
 	import GridAskPanel from './GridAskPanel.svelte';
@@ -294,13 +294,13 @@
 	// NAMES AND WORDS: each item's row and its dataset's declaration, for its name, a text's excerpt and a recording's
 	// length. Decoration: an unreachable viewer costs them, never the grid.
 	const rowReads = $derived(
-		[...Map.groupBy(tasks, (t) => t.source.where ?? null)].map(([dataset, group]) =>
-			corpusRows({ dataset, keys: rowKeysFor(group) }),
-		),
+		rowsAsked(tasks).map((asked) => ({ dataset: asked.dataset, read: corpusRows(asked) })),
 	);
 	const rowIndex = $derived(
 		new Map(
-			rowReads.flatMap((r) => [...indexRows(r.current?.rows ?? [], r.current?.keyFields ?? [])]),
+			rowReads.flatMap(({ dataset, read }) => [
+				...indexRows(dataset, read.current?.rows ?? [], read.current?.keyFields ?? []),
+			]),
 		),
 	);
 	const viewReads = $derived(

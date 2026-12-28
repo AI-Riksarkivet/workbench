@@ -88,7 +88,13 @@ export interface Task {
 	state: string;
 	assignee: string | null;
 	lease_expires_at: string | null;
-	source: { kind: string; keys: string[]; where: string | null; dataset_version: number | null };
+	source: {
+		kind: string;
+		keys: string[];
+		where: string | null;
+		table?: string;
+		dataset_version: number | null;
+	};
 	media: { kind: string; image_url: null; media_url: null };
 	review_required: boolean;
 	replica_of: string | null;
@@ -859,6 +865,13 @@ function seed(sub: string): World {
 			assignee: sub,
 			lease_expires_at: later(),
 			ontology: notesOntology,
+			source: {
+				kind: 'chunks',
+				keys: ['letter-001/0'],
+				where: 'lake~acme$letters',
+				table: 'lake~acme$letters$chunks',
+				dataset_version: 3,
+			},
 			media: { kind: 'text', image_url: null, media_url: null },
 		}),
 	);

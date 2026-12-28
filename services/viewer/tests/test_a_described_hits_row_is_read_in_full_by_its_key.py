@@ -103,6 +103,27 @@ def test_an_item_is_named_by_its_document_first_and_by_the_texts_of_its_key(tmp_
         assert [{field: item[field] for field in key} for item in rows.to_pylist()] == [key]
 
 
+def test_an_items_row_is_read_from_the_table_the_item_records_and_from_no_table_its_searches_do_not_list(tmp_path: Path) -> None:
+    searches = [{"name": name, "row_table": name} for name in ("letters", "replies")]
+    described = {"identity": {"key_fields": ["n"]}, "searches": searches, "display": {"body": "text"}}
+    write_table(tmp_path, ["wh", "letters", "letters"], pa.table({"n": [1, 2], "text": ["Ada sails.", "Bo waits."]}), descriptor=described)
+    write_table(tmp_path, ["wh", "letters", "replies"], pa.table({"n": [2, 3], "text": ["Come home.", "Not yet."]}))
+    write_table(tmp_path, ["wh", "letters", "drafts"], pa.table({"n": [3], "text": ["Never sent."]}))
+
+    with TestClient(create_viewer_app(ViewerSettings.model_validate(lakehouse_dir(tmp_path)))) as client:
+
+        def by_key(table: str | None) -> Any:
+            keys = [{"doc_id": n, "keys": []} for n in ("2", "3")]
+            named = {} if table is None else {"table": f"{lake('wh$letters')}${table}"}
+            return client.post("/api/atlas/chunks/by-key", params={"dataset": lake("wh$letters")}, json={"keys": keys, **named})
+
+        read = {table: sorted(read_table(by_key(table)).column("text").to_pylist()) for table in (None, "letters", "replies")}
+        unlisted = by_key("drafts")
+
+    assert read == {None: ["Bo waits."], "letters": ["Bo waits."], "replies": ["Come home.", "Not yet."]}
+    assert (unlisted.status_code, "drafts" in unlisted.json()["detail"]) == (404, True), unlisted.text
+
+
 @pytest.mark.parametrize(
     ("key", "params", "status", "why"),
     [

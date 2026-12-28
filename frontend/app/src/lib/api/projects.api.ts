@@ -61,7 +61,7 @@ import {
 	type TaskDetail,
 	type TaskListing,
 	type CorpusRow,
-	type RowKey,
+	type RowsAsked,
 } from './projects.types.ts';
 
 const UPSTREAM = 'the annotator';
@@ -252,15 +252,14 @@ export async function allMatching(
 
 /** The dataset rows behind a page of tasks, addressed by key (the viewer's `POST /api/atlas/chunks/by-key`), read as
  *  the person: an Arrow stream of the rows found, `key_fields` in its metadata. They decorate the queue's list, which
- *  builds one object for each row it shows; a failure costs the extra columns, never the queue. `dataset` null asks the
- *  viewer's own default. */
+ *  builds one object for each row it shows; a failure costs the extra columns, never the queue. */
 export const corpusRows = stored(
 	'unchecked',
-	async ({ dataset, keys }: { dataset: string | null; keys: RowKey[] }): Promise<CorpusRows> => {
+	async ({ dataset, table, keys }: RowsAsked): Promise<CorpusRows> => {
 		if (keys.length === 0) return { rows: [], keyFields: [] };
 		const suffix = dataset === null ? '' : `?dataset=${enc(dataset)}`;
 		const url = serviceUrl('viewer', `/api/atlas/chunks/by-key${suffix}`);
-		const body = JSON.stringify({ keys });
+		const body = JSON.stringify(table === null ? { keys } : { keys, table });
 		const result = await readBytes(url, 'the viewer', {
 			method: 'POST',
 			repeatable: true,

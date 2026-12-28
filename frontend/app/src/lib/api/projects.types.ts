@@ -473,6 +473,9 @@ export const TaskDetailSchema = v.object({
 		 *  shape of the origin problem in miniature — the fact travels, the contract drops it, and
 		 *  the omission is invisible because nothing errors. */
 		dataset_version: v.nullish(v.number()),
+		/** The table the item was read from, by its qualified name, which its row is read from again; null where the
+		 *  dataset declares no search. */
+		table: v.nullish(v.string()),
 	}),
 	media: v.object({
 		kind: v.string(),
@@ -779,6 +782,14 @@ export type Candidates = v.InferOutput<typeof CandidatesSchema>;
 export interface RowKey {
 	doc_id: string;
 	keys: string[];
+}
+
+/** The rows of items of one dataset that were read from one table of it (null: its default search's). `dataset` null asks
+ *  the viewer's own default. */
+export interface RowsAsked {
+	dataset: string | null;
+	table: string | null;
+	keys: RowKey[];
 }
 
 /** A corpus row as the viewer returns it: the declared display fields, untyped by design. */

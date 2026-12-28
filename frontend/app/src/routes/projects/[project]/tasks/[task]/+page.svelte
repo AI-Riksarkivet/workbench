@@ -264,7 +264,11 @@
 	// The item's own row and its dataset's declaration: its name, and on a recording or a video its own stretch.
 	const viewRead = $derived(dataset ? datasetView(dataset) : null);
 	const view = $derived(viewRead?.current ?? null);
-	const rowsRead = $derived(dataset && rowKey ? corpusRows({ dataset, keys: [rowKey] }) : null);
+	const rowsRead = $derived(
+		dataset && rowKey
+			? corpusRows({ dataset, table: task?.source.table ?? null, keys: [rowKey] })
+			: null,
+	);
 	const row = $derived(rowsRead?.current?.rows[0] ?? null);
 	const partsRead = $derived(
 		dataset && rowKey ? documentParts({ dataset, docId: rowKey.doc_id }) : null,

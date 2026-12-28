@@ -62,3 +62,6 @@ class ChunkKeys(BaseModel):
     """
 
     keys: list[RowKey] = Field(default_factory=list)
+    #: The table the items were read from, by its qualified name, as each records it at send: one the dataset's searches
+    #: list, whose rows another's keys may name too. The default search's where none is named.
+    table: str | None = Field(default=None, max_length=1024)

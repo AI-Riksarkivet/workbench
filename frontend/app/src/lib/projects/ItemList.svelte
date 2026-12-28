@@ -10,7 +10,7 @@
 
 	import { corpusRows } from '#lib/api/projects.api.ts';
 	import { datasetView } from '#lib/api/explore.api.ts';
-	import { indexRows, rowFor, rowKeysFor } from './corpus-rows.ts';
+	import { indexRows, rowFor, rowsAsked } from './corpus-rows.ts';
 	import AutoMark from './AutoMark.svelte';
 	import { itemName } from '#lib/item-name.ts';
 	import PersonName from '#lib/identity/PersonName.svelte';
@@ -44,13 +44,13 @@
 	} = $props();
 
 	const rowReads = $derived(
-		[...Map.groupBy(tasks, (t) => t.source.where ?? null)].map(([dataset, group]) =>
-			corpusRows({ dataset, keys: rowKeysFor(group) }),
-		),
+		rowsAsked(tasks).map((asked) => ({ dataset: asked.dataset, read: corpusRows(asked) })),
 	);
 	const rowIndex = $derived(
 		new Map(
-			rowReads.flatMap((r) => [...indexRows(r.current?.rows ?? [], r.current?.keyFields ?? [])]),
+			rowReads.flatMap(({ dataset, read }) => [
+				...indexRows(dataset, read.current?.rows ?? [], read.current?.keyFields ?? []),
+			]),
 		),
 	);
 	function nameOf(task: TaskDetail): string {

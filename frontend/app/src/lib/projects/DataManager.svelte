@@ -76,7 +76,7 @@
 	import { datasetView } from '#lib/api/explore.api.ts';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import { bulkActions, targetsFor } from './bulk-events.ts';
-	import { indexRows, rowFor, rowKeysFor } from './corpus-rows.ts';
+	import { indexRows, rowFor, rowsAsked } from './corpus-rows.ts';
 	import { corpusText, datasetShortNames, mediaText, predictedLabels } from './item-columns.ts';
 	import AnnotatorMetrics from './AnnotatorMetrics.svelte';
 	import ItemThumb from './ItemThumb.svelte';
@@ -252,13 +252,13 @@
 	// The dataset row behind each item on this page, and its dataset's declaration, to call it by its document's title.
 	// Decoration on a table that works without them: an unreachable viewer costs the names, never the table.
 	const rowReads = $derived(
-		[...Map.groupBy(tasks, (t) => t.source.where ?? null)].map(([dataset, group]) =>
-			corpusRows({ dataset, keys: rowKeysFor(group) }),
-		),
+		rowsAsked(tasks).map((asked) => ({ dataset: asked.dataset, read: corpusRows(asked) })),
 	);
 	const rowIndex = $derived(
 		new Map(
-			rowReads.flatMap((r) => [...indexRows(r.current?.rows ?? [], r.current?.keyFields ?? [])]),
+			rowReads.flatMap(({ dataset, read }) => [
+				...indexRows(dataset, read.current?.rows ?? [], read.current?.keyFields ?? []),
+			]),
 		),
 	);
 	const viewReads = $derived(

@@ -4389,7 +4389,10 @@ test('a text item whose row cannot be read says so, and Try again shows its text
 	await page.goto('/projects/notes/tasks/notes-t1');
 	await expect(page.getByRole('alert')).toContainText("The item's text could not be read.");
 	await page.unroute(rows);
+	const again = page.waitForRequest(rows);
 	await page.getByRole('button', { name: 'Try again' }).click();
+	// In the table the item records it was read from, which is not always the one the dataset lists its items by first.
+	expect((await again).postDataJSON()).toMatchObject({ table: 'lake~acme$letters$chunks' });
 	await expect(page.getByTestId('text-document-line-0')).toHaveText(
 		'The ships came into the harbour at dawn.',
 	);
