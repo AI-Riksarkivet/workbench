@@ -278,7 +278,7 @@ def _rank(state: AppState, caller: LakehouseCaller, project: AnnotationProject, 
     table = whole.handle.qualified_table(ask.table) if ask.table else default
     corpus = whole.of_items_from(table)
     if corpus is None:
-        raise ConflictError(f"{ask.table} is not a table {whole.id} lists its items by")
+        raise ConflictError(f"{whole.id} has no list of items called {ask.table}")
     units = units_of(corpus, list(dict.fromkeys(ask.keys)))
     ranking, notes = Ranking(keys=[unit.key for unit in units]), []
     scored = confidences(corpus, project.sampling_model, units) if project.sampling in SCORED else None

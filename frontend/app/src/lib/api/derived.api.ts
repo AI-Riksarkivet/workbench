@@ -32,6 +32,7 @@ export type Extent = v.InferOutput<typeof Extent>;
 const ProfiledColumn = v.object({
 	name: v.string(),
 	kind: v.string(),
+	arrow_type: v.string(),
 	dim: v.nullable(v.number()),
 	distinct: v.nullable(v.number()),
 	distinct_capped: v.boolean(),

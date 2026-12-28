@@ -468,7 +468,10 @@ def annotatable(source: SjobodSource | NamespaceSource | TablesSource) -> str | 
     source's only when git marks it ``annotatable``."""
     if isinstance(source, SjobodSource) or source.annotatable:
         return None
-    return f"source {source.name!r} can be read here but not labeled: whoever runs the workbench may allow labeling it"
+    words = source.name.replace("_", " ").replace("-", " ").strip() or source.name
+    # As the app calls a source: its title, else its name in words (`#lib/dataset-label.ts` `inWords`).
+    shown = source.title or f"{words[0].upper()}{words[1:]}"
+    return f"{shown} can be read here but not labeled: whoever runs the workbench may allow labeling it"
 
 
 def connect_source(

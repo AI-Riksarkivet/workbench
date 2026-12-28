@@ -111,13 +111,13 @@ def test_an_item_of_a_source_not_marked_annotatable_is_refused_with_the_reason(s
     r, held = _send(state_app, settings, _items("archive~field$survey" if named else None))
     with pytest.raises(
         ValidationError,
-        match="cannot be the annotator's default: source 'archive' can be read here but not labeled: whoever runs the workbench may allow labeling it",
+        match="cannot be the annotator's default: Archive can be read here but not labeled: whoever runs the workbench may allow labeling it",
     ):
         AnnotatorSettings.model_validate({"WORKBENCH_SOURCES": sources, "WORKBENCH_DEFAULT_DATASET": "archive~field$survey"})
 
     assert (r.status_code, r.json()["detail"], held) == (
         409,
-        "nothing was sent: archive~field$survey: source 'archive' can be read here but not labeled: whoever runs the workbench may allow labeling it",
+        "nothing was sent: archive~field$survey: Archive can be read here but not labeled: whoever runs the workbench may allow labeling it",
         [],
     )
 

@@ -13,6 +13,7 @@
 	import { Button } from '@ui-kit/core/button';
 	import { Input } from '@ui-kit/core/input';
 	import { Select } from '@ui-kit/core/select';
+	import { columnType } from '#lib/schema/words.ts';
 	import ColumnPicker from '#lib/plain/ColumnPicker.svelte';
 	import type { Query } from '#lib/reads.svelte.ts';
 	import {
@@ -58,11 +59,12 @@
 	const id = $props.id();
 	const offered = $derived(columns.filter((c) => c.operators.length > 0));
 	const options = $derived(
-		offered.map(({ name, label, kind, described }) => ({
-			name,
-			label,
-			kind,
-			...(described && { reason: kind }),
+		offered.map((column) => ({
+			name: column.name,
+			label: column.label,
+			kind: column.kind,
+			arrow_type: column.arrow_type,
+			...(column.described && { reason: columnType(column) }),
 		})),
 	);
 

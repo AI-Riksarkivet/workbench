@@ -47,15 +47,13 @@ export function noHitsOf(
 	const ways = [
 		...(words && offers.meaning ? ['Vector, which matches by meaning'] : []),
 		...((words || (typed && spec.mode === 'hybrid')) && spec.fuzziness !== 2
-			? ['a fuzzy match style under More, Settings']
+			? ['a fuzzy match style, under More, Settings']
 			: []),
 		...(offers.narrowed ? ['removing a filter'] : []),
 	];
 	const said = [
 		...(words && offers.untitled ? ['Keyword reads the text, not the titles.'] : []),
-		...(ways.length > 0
-			? [`Try ${[ways.slice(0, -1).join(', '), ways.at(-1)].filter(Boolean).join(', or ')}.`]
-			: []),
+		...ways.map((way, i) => `${i === 0 ? 'Try' : 'Or try'} ${way}.`),
 	];
 	return { title: 'No results', next: said.length === 0 ? null : said.join(' ') };
 }

@@ -223,9 +223,9 @@
 	function options(field: Field): ColumnOption[] {
 		const fits = profile.columns.filter((col) => field.kinds.includes(col.kind));
 		const why = new Map(field.candidates.map((c) => [c.value, c.reason]));
-		const option = ({ name, kind }: (typeof fits)[number]): ColumnOption => {
+		const option = ({ name, kind, arrow_type }: (typeof fits)[number]): ColumnOption => {
 			const reason = why.get(name);
-			return reason === undefined ? { name, kind } : { name, kind, reason };
+			return { name, kind, arrow_type, ...(reason !== undefined && { reason }) };
 		};
 		const suggested = field.candidates.flatMap((c) => fits.filter((col) => col.name === c.value));
 		return [...suggested, ...fits.filter((col) => !why.has(col.name))].map(option);

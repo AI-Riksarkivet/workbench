@@ -4532,6 +4532,7 @@ test('a text item is labelled by selecting its words: the picker classes a span,
 	const eyes = page.getByTestId('layer-panel');
 	await eyes.getByRole('button', { name: 'Hide layer person' }).click();
 	await expect(stretch('ships came')).toHaveAttribute('title', 'place');
+	await expect(page.getByTestId('text-span-count')).toHaveText(/^2 spans · 1 hidden/);
 	await eyes.getByRole('button', { name: 'Show layer person' }).click();
 	await expect(stretch('ships')).toHaveAttribute('title', 'person · place');
 

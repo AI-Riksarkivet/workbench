@@ -679,7 +679,7 @@ const PLAIN_ROWS = [
 	score: null as number | null,
 }));
 const READ_ONLY =
-	"source 'archive' can be read here but not labeled: whoever runs the workbench may allow labeling it";
+	'Archive can be read here but not labeled: whoever runs the workbench may allow labeling it';
 const NOT_WRITTEN =
 	'the catalog lists it, but holds no version of it to read: declared and never written, or its data removed';
 const REFUSED_EVERY_TABLE =
@@ -957,6 +957,7 @@ function plainProfile(): unknown {
 		return {
 			name: c.name,
 			kind: c.kind,
+			arrow_type: c.arrow_type,
 			dim: c.dim,
 			distinct: values.length ? distinct.size : null,
 			distinct_capped: false,

@@ -202,7 +202,7 @@ def test_a_replica_that_never_saw_the_person_serves_the_url_as_itself(tmp_path: 
         catalog.close()
 
     assert (served.status_code, served.content) == (200, _PAYLOADS["d1"]), served.text
-    assert (refused["url"], "you may read 'chunks', but the workbench may not" in str(refused["detail"])) == (None, True)
+    assert (refused["url"], "You may read the table chunks, but the workbench may not" in str(refused["detail"])) == (None, True)
     assert [url["url"] for url in (*unanswered, *unopened)] == [None] * 8
     assert (asked_as_itself, asked_as_the_person) == (1, 1), unanswered
     assert {bearer for _op, bearer, _trace in catalog.calls[signed_calls:]} == {"Bearer service-token"}

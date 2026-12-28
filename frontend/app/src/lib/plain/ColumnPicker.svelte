@@ -1,10 +1,11 @@
 <script lang="ts" module>
-	/** One column to pick: its name, what it is called where that is another, its kind, and why it comes first, where it
-	 *  does. */
+	/** One column to pick: its name, what it is called where that is another, its kind, which its mark is told by, the type
+	 *  it is said to hold, and why it comes first, where it does. */
 	export interface ColumnOption {
 		name: string;
 		label?: string | undefined;
 		kind: string;
+		arrow_type: string;
 		reason?: string;
 	}
 </script>
@@ -17,6 +18,7 @@
 	 */
 	import * as Combobox from '@ui-kit/core/combobox';
 	import { Check } from '@lucide/svelte';
+	import { columnType } from '#lib/schema/words.ts';
 	import { kindIcon } from './column-icons.ts';
 
 	let {
@@ -68,7 +70,7 @@
 			>{option.label ?? option.name}</span
 		>
 		<span class="text-muted-foreground ms-auto shrink-0 pl-3 text-xs"
-			>{option.reason ?? option.kind}</span
+			>{option.reason ?? columnType(option)}</span
 		>
 		{#if option.name === value}<Check aria-label="picked" />{/if}
 	</Combobox.Item>

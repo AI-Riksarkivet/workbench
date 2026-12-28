@@ -147,6 +147,19 @@ export function typeText(
 	return typeWord(/^\w+/.exec(type)?.[0] ?? type);
 }
 
+/** The type in words of a column as the viewer lists a table's or a filter's: its kind says a file, `dim` how long a vector
+ *  is, where that is known. */
+export const columnType = (column: {
+	kind: string;
+	arrow_type: string;
+	dim?: number | null;
+}): string =>
+	typeText({
+		arrow_type: column.arrow_type,
+		is_blob: column.kind === 'blob',
+		vector_dim: column.dim ?? null,
+	});
+
 const INDEX_WORDS: Readonly<Record<string, string>> = {
 	Inverted: 'Full text',
 	Vector: 'Vector',

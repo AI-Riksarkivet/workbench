@@ -37,7 +37,7 @@
 	import { failureText } from '#lib/failure.ts';
 	import { itemName } from '#lib/item-name.ts';
 	import { cellDetail } from '#lib/plain/cells.ts';
-	import { typeText } from '#lib/schema/words.ts';
+	import { columnType } from '#lib/schema/words.ts';
 	import { plain as plainTable } from '#lib/plain/plain.svelte.ts';
 
 	let { plain }: { plain: boolean } = $props();
@@ -216,11 +216,7 @@
 							>{column.name}</span
 						>
 						<span class="text-muted-foreground block truncate text-xs" title={column.arrow_type}
-							>{typeText({
-								...column,
-								is_blob: column.kind === 'blob',
-								vector_dim: column.dim,
-							})}</span
+							>{columnType(column)}</span
 						>
 					</dt>
 					<dd class="min-w-0 py-0.5">

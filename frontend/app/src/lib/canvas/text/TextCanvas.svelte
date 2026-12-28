@@ -121,12 +121,14 @@
 		};
 	});
 
-	const spanCount = $derived(
-		lines.reduce(
-			(n, l) => n + (l.index >= 0 ? spansOf(controller.rows, l.id, pointLength(l.text)).length : 0),
-			0,
-		),
-	);
+	/** How many spans the lines hold, and how many of them are left out (`hiddenShapes`), as a picture's corner says it. */
+	const spanCount = $derived.by(() => {
+		const spans = lines.flatMap((l) =>
+			l.index >= 0 ? spansOf(controller.rows, l.id, pointLength(l.text)) : [],
+		);
+		const hidden = spans.filter((span) => controller.hiddenShapes.has(span.index)).length;
+		return `${spans.length} span${spans.length === 1 ? '' : 's'}${hidden > 0 ? ` · ${hidden} hidden` : ''}`;
+	});
 </script>
 
 <!-- The text canvas: one focusable region, its text selectable; the keys that label are the page's (`CanvasShell`). -->
@@ -172,7 +174,7 @@
 				{/if}
 				{#if controller.table !== null}
 					<span class="text-muted-foreground ml-auto text-xs" data-testid="text-span-count"
-						>{spanCount} span{spanCount === 1 ? '' : 's'}{controller.editing && lines.length > 0
+						>{spanCount}{controller.editing && lines.length > 0
 							? ' · select text, then a digit or Enter'
 							: ''}</span
 					>

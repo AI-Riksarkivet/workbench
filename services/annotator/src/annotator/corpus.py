@@ -237,7 +237,7 @@ def input_tables(state: AppState, places: Collection[ItemsOf], caller: Lakehouse
                     uuid = _table_uuid(client, located.source, corpus.handle.table_id(table))
                     found[place] = InputTable(name=corpus.handle.qualified_table(table), uuid=uuid, default=table == default)
                 else:
-                    refused[name] = f"{table} is not a table {name} lists its items by"
+                    refused[name] = f"{name} has no list of items called {table}"
         except NoDescriptor as exc:
             refused[name] = str(exc)
         except (

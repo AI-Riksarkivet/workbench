@@ -860,8 +860,8 @@ overwrite both read the newest manifest first, and fail). A dataset somebody has
 minute.
 
 **What is labelled.** A lakehouse's datasets always are. Any other source's are only when git marks it
-`annotatable: true` (owner, 2026-11-17: "Only if marked"); an unmarked one's datasets say "source '<name>' is not marked
-annotatable" on every send control, and the annotator refuses to send from it. A marked source's items record their
+`annotatable: true` (owner, 2026-11-17: "Only if marked"); an unmarked one's datasets say "<the source's title> can be read
+here but not labeled" on every send control, and the annotator refuses to send from it. A marked source's items record their
 table and version at send, as a lakehouse's do; a publish names only the lakehouse's tables as its lineage inputs (a
 commit names only its own lakehouse's tables), so under the run rule a project holding such items is refused with that
 reason, and without it the publish lands naming no input from that source. Every published row names the table and

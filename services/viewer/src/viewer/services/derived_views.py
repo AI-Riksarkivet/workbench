@@ -1983,6 +1983,7 @@ class ColumnProfile(BaseModel):
 
     name: str
     kind: ColumnKind
+    arrow_type: str
     dim: int | None = None
     #: Distinct values among the sample's, at most :data:`PROFILE_DISTINCT` (``distinct_capped`` says it stopped).
     distinct: int | None = None
@@ -2031,7 +2032,7 @@ def profile_table(ds: lance.LanceDataset, columns: list[ColumnView], table_name:
     profiles: list[ColumnProfile] = []
     position = {c.name: f"c{i}" for i, c in enumerate(readable)}
     for column in columns:
-        profile = ColumnProfile(name=column.name, kind=column.kind, dim=column.dim)
+        profile = ColumnProfile(name=column.name, kind=column.kind, arrow_type=column.arrow_type, dim=column.dim)
         if column.kind is ColumnKind.VECTOR:
             profile.projectable = 2 <= (column.dim or 0) <= VECTOR_MAX_DIM
         if column.name in position:

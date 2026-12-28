@@ -23,7 +23,7 @@ token, through `workbench.lancekit.confined.ConfinedNamespace` (only the names i
 locations, on its declared storage options). **What is labelled** (owner, 2026-11-17: "Only if marked"): a lakehouse's
 datasets always; any other source's only when git marks it `annotatable: true` (`workbench.sources.annotatable`, the
 one function the send door, `annotator.corpus.resolve`, the default-dataset check and the app's send gate read, through
-the descriptor's `read_only` reason "source '<name>' can be read here but not labeled: whoever runs the workbench may
+the descriptor's `read_only` reason "<the source's title> can be read here but not labeled: whoever runs the workbench may
 allow labeling it"). Its items record at send, like a lakehouse's, the table they were read from (one of those their
 dataset's searches list, by the sender's word, else the default search's) and the version of it; the canvas and a page
 of a project's items read an item's row in that table again (`POST /api/atlas/chunks/by-key`'s `table`); and a publish names only the

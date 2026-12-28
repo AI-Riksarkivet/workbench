@@ -67,4 +67,4 @@ def test_an_item_of_a_table_the_dataset_lists_no_items_by_is_refused(catalog: Ap
     inputs = corpus.input_tables(catalog, [corpus.ItemsOf("lake~acme$media", "nested")], ANONYMOUS_CALLER)
 
     assert inputs is not None
-    assert inputs.refused == {"lake~acme$media": "nested is not a table lake~acme$media lists its items by"}
+    assert inputs.refused == {"lake~acme$media": "lake~acme$media has no list of items called nested"}

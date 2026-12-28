@@ -384,11 +384,11 @@ test('what a plain table cannot do is disabled with its reason', async ({ page, 
 	await page.getByRole('table').getByRole('row').nth(1).click();
 	const send = footer(page, 'Row').getByRole('button', { name: 'Send to a project' });
 	await expect(send).toHaveAccessibleDescription(
-		"source 'archive' can be read here but not labeled: whoever runs the workbench may allow labeling it",
+		'Archive can be read here but not labeled: whoever runs the workbench may allow labeling it',
 	);
 	await send.focus();
 	await expect(page.getByRole('status').filter({ hasText: /^Send to a project — / })).toHaveText(
-		"Send to a project — source 'archive' can be read here but not labeled: whoever runs the workbench may allow labeling it",
+		'Send to a project — Archive can be read here but not labeled: whoever runs the workbench may allow labeling it',
 	);
 	await send.blur();
 	await expect(page.getByRole('status').filter({ hasText: /^Send to a project — / })).toBeHidden();

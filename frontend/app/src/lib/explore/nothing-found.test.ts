@@ -6,7 +6,7 @@ it.each([
 		'by words, with vectors and a filter',
 		{ q: 'oak', mode: 'fts' },
 		{ meaning: true, narrowed: true, untitled: true },
-		'Keyword reads the text, not the titles. Try Vector, which matches by meaning, a fuzzy match style under More, Settings, or removing a filter.',
+		'Keyword reads the text, not the titles. Try Vector, which matches by meaning. Or try a fuzzy match style, under More, Settings. Or try removing a filter.',
 	],
 	[
 		'by words, fuzzily, with nothing else to try',

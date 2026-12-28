@@ -128,7 +128,7 @@ def client(tmp_path: Path, secret_store: WorkbenchStore) -> Iterator[TestClient]
 ROWS = "/api/datasets/archive~a$b$c/tables/observations/rows"
 
 
-UNMARKED = "source 'archive' can be read here but not labeled: whoever runs the workbench may allow labeling it"
+UNMARKED = "Archive can be read here but not labeled: whoever runs the workbench may allow labeling it"
 
 
 def test_every_source_lists_its_datasets_whatever_their_depth_and_each_opens_as_it_is_read(client: TestClient) -> None:

@@ -291,8 +291,8 @@ class _Served:
         except (ForbiddenError, NotFoundError) as exc:
             logger.warning("the viewer may not read a table a person asked media of", extra={"error": type(exc).__name__})
             raise ForbiddenError(
-                f"you may read {cell.table[-1]!r}, but the workbench may not, and it reads the media it shows you as itself: "
-                "ask whoever runs the lakehouse to let the workbench's viewer read it"
+                f"You may read the table {cell.table[-1]}, but the workbench may not, so it cannot show its media. "
+                "Ask whoever runs the lakehouse to give the workbench's viewer access."
             ) from exc
 
 
