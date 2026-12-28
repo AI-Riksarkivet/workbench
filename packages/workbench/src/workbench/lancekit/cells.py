@@ -13,7 +13,9 @@ Measured on pylance 15.0.0, 2026-12-25 and 2026-12-26, a read holds two things p
 - What is FETCHED. Lance fetches all it is asked for of a file before the first batch comes, whatever `io_buffer_size` says,
   and holds up to about twice that. A read fetches no more than its files hold, which the manifest says, so the rows are asked
   for together while that is little (:func:`row_bytes`, :func:`asked_together`); else in steps, which grow while what came was
-  short (:func:`_read`).
+  short (:func:`_read`). What the columns take of the files only the files' footers say, a request each, so a read of a few
+  rows of a table of more than :data:`FOOTERS_ASKED` files goes by the files' whole sizes. Those are never less, so the steps may be smaller for it and never
+  larger.
 
 The rows' cells are read on the caller's own thread and the columns of fixed width beside them on one of :data:`_BESIDE`'s; when
 all of those are taken that read waits for one, its page with it, and nothing else does.
@@ -69,6 +71,10 @@ FIRST_ROWS: Final = 2
 STEP_BYTES: Final = 16 * MiB
 MOST_ROWS: Final = 16
 STEPS_TOLD_BY: Final = 3
+#: The most data files whose footers a read of a few rows asks for, once a version: with them each page of inline media is asked
+#: for at once and without them in about six steps. Measured on a public table of 226 files, 3.8 TB, over the internet: 227
+#: requests once, then 7 a page (0.5 to 1.2 s), where it is 42 a page without (2.3 to 2.9 s).
+FOOTERS_ASKED: Final = 256
 #: A row so short that no page of them needs its columns' own bytes looked up.
 _SHORT_ROW: Final = 4 * 1024
 #: The most rows asked for at once.
@@ -115,32 +121,19 @@ def file_bytes(fragment: lance.LanceFragment) -> int | None:
     return sum(size for size in sizes if size) if all(sizes) else None
 
 
-def bytes_on_disk(ds: lance.LanceDataset) -> dict[str, int]:
-    """Each column's bytes in the table's data files, by its name, from the table's own statistics, which count a list's
-    items and a struct's members under fields of their own (measured on pylance 15.0.0: a list column's own field holds 0)."""
-    # pylance 15.0.0 annotates `fields` as one FieldStatistics; it is a list of them, one per field id (measured).
-    stats = cast("list[FieldStatistics]", ds.stats.data_stats().fields)
-    held = {stat.id: stat.bytes_on_disk for stat in stats}
-
-    def within(field: LanceField) -> int:
-        return held.get(field.id(), 0) + sum(within(child) for child in field.children())
-
-    return {field.name(): within(field) for field in ds.lance_schema.fields()}
-
-
 class _Kept:
     """What a version of a table was found to be, kept by the process, since a version never changes: the last 1,024."""
 
     def __init__(self) -> None:
         self._guard = threading.Lock()
-        self._found: OrderedDict[tuple[object, ...], int] = OrderedDict()
+        self._found: OrderedDict[tuple[object, ...], Any] = OrderedDict()
 
-    def get(self, ds: lance.LanceDataset, what: tuple[str, ...], find: Callable[[], int]) -> int:
+    def get[T](self, ds: lance.LanceDataset, what: tuple[str, ...], find: Callable[[], T]) -> T:
         key = (ds.uri, TableAt.of(ds), *what)
         with self._guard:
-            if (kept := self._found.get(key)) is not None:
+            if key in self._found:
                 self._found.move_to_end(key)
-                return kept
+                return self._found[key]
         found = find()
         with self._guard:
             self._found[key] = found
@@ -148,44 +141,83 @@ class _Kept:
                 self._found.popitem(last=False)
         return found
 
+    def holds(self, ds: lance.LanceDataset, what: tuple[str, ...]) -> bool:
+        with self._guard:
+            return (ds.uri, TableAt.of(ds), *what) in self._found
+
 
 kept: Final = _Kept()
+#: What :func:`bytes_on_disk` found, among the :data:`kept`.
+_ON_DISK: Final = ("on disk",)
 
 
-def row_bytes(ds: lance.LanceDataset, wide: Iterable[str]) -> int:
-    """How many bytes on disk a row's cells of the columns ``wide`` take at the average of the table; 0 where no more than
-    :data:`FETCHED_BYTES` could be fetched of them whatever is asked for.
+def bytes_on_disk(ds: lance.LanceDataset) -> Mapping[str, int]:
+    """Each column's bytes in the table's data files, by its name, from the table's own statistics, which count a list's
+    items and a struct's members under fields of their own (measured on pylance 15.0.0: a list column's own field holds 0).
 
-    An average is what whoever writes a table makes it, so it decides the first rows asked for and no more (:func:`_read`)."""
+    Lance reads the footer of every data file for them, a request each (measured: 300 requests of 300 files, and a scan of a
+    column after them reads its files' own again). So a read of a few rows of a table of many files does without (:func:`row_bytes`)."""
+
+    def found() -> dict[str, int]:
+        # pylance 15.0.0 annotates `fields` as one FieldStatistics; it is a list of them, one per field id (measured).
+        stats = cast("list[FieldStatistics]", ds.stats.data_stats().fields)
+        held = {stat.id: stat.bytes_on_disk for stat in stats}
+        return {field.name(): sum(held.get(each, 0) for each in _field_ids(field)) for field in ds.lance_schema.fields()}
+
+    return kept.get(ds, _ON_DISK, found)
+
+
+def _field_ids(field: LanceField) -> list[int]:
+    """The ids of ``field`` and of everything within it, which a data file names what it holds by."""
+    return [field.id(), *(each for child in field.children() for each in _field_ids(child))]
+
+
+def _in_files(ds: lance.LanceDataset, names: tuple[str, ...]) -> tuple[int | None, int]:
+    """The bytes of the data files that hold anything of the columns ``names``, whole, ``None`` where the table's manifest does
+    not say one's; and how many data files the table has. It costs no request."""
+    of = {each for field in ds.lance_schema.fields() if field.name() in names for each in _field_ids(field)}
+    files = [file for fragment in ds.get_fragments() for file in fragment.data_files()]
+    sizes = [file.file_size_bytes for file in files if not of.isdisjoint(file.fields)]
+    return sum(size for size in sizes if size) if all(sizes) else None, len(files)
+
+
+def row_bytes(ds: lance.LanceDataset, wide: Iterable[str], *, asked: int) -> int:
+    """How many bytes on disk a row's cells of the columns ``wide`` take at the average of the table, or more, for a read of
+    ``asked`` rows; 0 where no more than :data:`FETCHED_BYTES` could be fetched of them whatever is asked for.
+
+    It is the average of the files that hold those columns, everything else in them counted too, where that is little, or where
+    the files are more than :data:`FOOTERS_ASKED` and than the rows ``asked``, whose footers (:func:`bytes_on_disk`) would cost
+    more requests than the read itself. An average is what whoever writes a table makes it, so it decides the first rows asked for and no more
+    (:func:`_read`)."""
     names = tuple(sorted(wide))
-
-    def in_files() -> int:
-        sizes = [file_bytes(fragment) for fragment in ds.get_fragments()]
-        return -1 if None in sizes else sum(size or 0 for size in sizes)
-
-    files, rows = kept.get(ds, ("in files",), in_files), max(1, ds.count_rows())
-    if 0 <= files <= FETCHED_BYTES:
+    held, files = kept.get(ds, ("in files", *names), lambda: _in_files(ds, names))
+    rows = max(1, ds.count_rows())
+    if held is not None and held <= FETCHED_BYTES:
         return 0
-    if 0 <= files <= rows * _SHORT_ROW:
-        return -(-files // rows)
-
-    def on_disk() -> int:
-        held = bytes_on_disk(ds)
-        return sum(held.get(name, 0) for name in names)
-
-    read = kept.get(ds, ("on disk", *names), on_disk)
+    # Of files whose size nothing says, a row may be of any length.
+    most = LONG_ROW + 1 if held is None else -(-held // rows)
+    if most <= _SHORT_ROW or (most <= LONG_ROW and asked * most <= EXPECTED_BYTES):
+        return most
+    if files > max(asked, FOOTERS_ASKED) and not kept.holds(ds, _ON_DISK):
+        return most
+    read = sum(bytes_on_disk(ds).get(name, 0) for name in names)
     return 0 if read <= FETCHED_BYTES else -(-read // rows)
 
 
-def asked_together(ds: lance.LanceDataset, found: pa.Table, wide: Iterable[str], *, slot_bytes: int | None = None) -> tuple[list[list[int]], bool]:
+def asked_together(
+    ds: lance.LanceDataset, found: pa.Table, wide: Iterable[str] | None = None, *, slot_bytes: int | None = None
+) -> tuple[list[list[int]], bool]:
     """The rows ``found`` (their row ids and addresses) in the groups each read asks for, so that the files of one group hold
     at most :data:`FETCHED_BYTES` and a row in a larger file is a group of its own. Where a caller may take a slot for its read,
     ``slot_bytes`` is what a group's files may hold in it, and the second answer says whether any file needs one. A file larger
-    than the bound without the slot counts as the bytes of the columns ``wide`` in the whole table, where they are fewer."""
+    than the bound without the slot counts, where the columns ``wide`` are named, as their bytes in the whole table if those are
+    fewer, which costs every file's footer (:func:`bytes_on_disk`)."""
     ids, fragments = found.column(ROW_ID).to_pylist(), [address >> 32 for address in found.column(ROW_ADDRESS).to_pylist()]
     read = set(fragments)
     sizes = {fragment.fragment_id: file_bytes(fragment) for fragment in ds.get_fragments() if fragment.fragment_id in read}
-    if any(size is None or size > FETCHED_BYTES for size in sizes.values()):
+    if wide is None:
+        sizes = {fragment: FETCHED_BYTES + 1 if size is None else size for fragment, size in sizes.items()}
+    elif any(size is None or size > FETCHED_BYTES for size in sizes.values()):
         on_disk = bytes_on_disk(ds)
         cells = sum(on_disk.get(name, 0) for name in wide)
         sizes = {fragment: cells if size is None else min(size, cells) for fragment, size in sizes.items()}
@@ -395,14 +427,14 @@ def _read(ds: lance.LanceDataset, columns: Mapping[str, str], cut_cells: Cut, *,
     of_any_length = {as_it_is(field.name): field for field in ds.schema if not of_fixed_width(field.type)}
     # An answered column may have a name of its own, so the table's are found in what is read of it.
     wide = [field for quoted, field in of_any_length.items() if any(quoted in said for said in columns.values())]
-    a_row = row_bytes(ds, [field.name for field in wide]) if rows and wide else 0
+    a_row = row_bytes(ds, [field.name for field in wide], asked=rows) if rows and wide else 0
     step = rows if a_row == 0 else EXPECTED_BYTES // a_row if a_row <= LONG_ROW else FIRST_ROWS
     if rows <= step:
         return read_together(ds, columns, cut_cells, a_batch=a_batch, **which)[0]
     found = scan(ds, columns=[], with_row_id=True, with_row_address=True, **which)
     ids = found.column(ROW_ID).to_pylist()
     # Rows of small files are asked for together whatever they hold, since no more than their files can be fetched.
-    groups = asked_together(ds, found, [field.name for field in wide])[0] if a_row > LONG_ROW else []
+    groups = asked_together(ds, found)[0] if a_row > LONG_ROW else []
     together = {group[0]: len(group) for group in groups if len(group) > 1}
     longest = _Longest(ds, columns, wide)
     most, read, at = max(step, MOST_ROWS), [], 0
@@ -515,6 +547,7 @@ def decoded_widths(ds: lance.LanceDataset, name: str, positions: list[int]) -> l
 
 
 __all__ = [
+    "FOOTERS_ASKED",
     "GROUP_ROWS",
     "LONG_ROW",
     "ROW_ID",

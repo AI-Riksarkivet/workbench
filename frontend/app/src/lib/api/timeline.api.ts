@@ -18,7 +18,7 @@ import {
 	type SpectrogramTile,
 } from '@workbench/timeline/spectrogram';
 import { stored } from '#lib/reads.svelte.ts';
-import { answerEntry, readBytes, type ApiResult } from './client.ts';
+import { answerEntry, noAnswer, readBytes, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';
 
 const enc = encodeURIComponent;
@@ -107,7 +107,7 @@ export const documentParts = stored(
 		} catch (e) {
 			return e instanceof ApiError
 				? { ok: false, status: e.status, detail: e.detail }
-				: { ok: false, status: 0, detail: `the viewer is unreachable (${String(e)})` };
+				: { ok: false, status: 0, detail: noAnswer('the viewer', e) };
 		}
 	},
 );

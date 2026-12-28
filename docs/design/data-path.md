@@ -1038,6 +1038,16 @@ holding **under 150 MiB**, 200 hits of a search with sixteen such cells among th
   4, 8 and 16, each step at most what 16 MiB holds were its rows as long as the longest of the three steps before it, which Lance
   measures before it cuts them. So a table's average decides the first step alone, one long row makes the next three steps small,
   and rows that are short again are soon asked for 16 at a time.
+- **A page of a table of many files asks the store for no file but those its rows are in.** What a column takes on disk only the
+  data files' footers say, a request each (`bytes_on_disk`), so a read of a few rows of a table of more than 256 files
+  (`FOOTERS_ASKED`) goes by the whole size of the files that hold its wide columns, which the manifest says (`row_bytes`). That
+  is never less than the columns take, so it makes a step smaller and never larger: a page takes more steps for it. Up to 256
+  files the footers are read once a version: a public table of 226 files (3.8 TB, films inline), read over the internet, takes
+  227 requests once and then 7 a page (0.5 to 1.2 s), where it takes 42 a page without them (2.3 to 2.9 s). A first page of
+  1,500 files takes 51 requests where it took 1,551, and one of 1,455 files and 1.5 billion rows over the internet 23 (0.9 s),
+  which had not come in 45 s (2026-12-28, pylance 15.0.0, the pinned RustFS). What a scan is judged by (a sort, a filter, a
+  ranking, a check) stays the footers' exact figure: of 300 files it is 300 requests at once, 0.2 s at 20 ms each, beside the
+  900 of the scan itself, 19.5 s, and the manifest's would refuse what fits.
 - **A search or a filter finds its rows by their ids first**, then reads them so: Lance answers a ranking's rows in one batch,
   and a filter read one row a batch looks at the whole table so (12 s of 1,000,000 rows, 45 ms by their ids). It costs no
   request more: a filter's scan answers its own key and the columns of fixed width as it finds the rows.

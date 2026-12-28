@@ -302,7 +302,7 @@ def read_spread(
     wanted = {**projection, ROW_ID: ROW_ID}
     positions = np.arange(total, dtype=np.int64) if total <= cap else (np.arange(cap, dtype=np.int64) * total) // cap
     texts = [name for name in ds.schema.names if any(isinstance(said, _Text) and said == as_it_is(name) for said in projection.values())]
-    long = bool(texts) and row_bytes(ds, texts) > LONG_ROW
+    long = bool(texts) and row_bytes(ds, texts, asked=len(positions)) > LONG_ROW
     parts: list[pa.Table] = []
     cut: str | None = None
     start, own, decoded, step = 0, 0, 0, min(LONG_CHUNK_ROWS if long else FIRST_CHUNK_ROWS, CHUNK_ROWS)

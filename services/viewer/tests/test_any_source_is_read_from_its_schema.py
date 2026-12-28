@@ -16,6 +16,7 @@ import io
 import json
 import logging
 import math
+import os
 import shutil
 import threading
 import uuid
@@ -36,11 +37,13 @@ from tests.harbour import DATASET as HARBOUR
 from tests.lance_manifests import cut_short, leave_newest
 from tests.media_catalog import LAKE, RefusingCatalog, namespace_client, write_table
 from tests.openbao import WorkbenchStore
+from tests.vending_catalog import REGION, keyed_store
 from viewer.core.config import ViewerSettings, get_viewer_settings
 from viewer.main import create_viewer_app
 from viewer.services import plain_rows
 from viewer.services.plain_rows import DETAIL_CHARS, LIST_ITEMS, MAX_OFFSET, PAGE_CHARS
 from workbench.lancekit import registry
+from workbench.lancekit.cells import FOOTERS_ASKED
 
 
 VECTOR = pa.list_(pa.float32(), 2)
@@ -350,6 +353,23 @@ def test_a_rows_image_is_named_by_its_bytes_and_served_through_a_signed_url(clie
 
     assert ([meta(r, "media") for r in rows], page["qualified"]) == ([{"image": "image/png"}, {}], "scans~scans")
     assert (served.status_code, served.headers["content-type"], served.content) == (200, "image/png", _png())
+
+
+def test_a_page_asks_the_store_for_no_file_but_those_its_rows_are_in() -> None:
+    """However many files the table has, past those whose footers are read once: a row a file here, each longer than a page's rows
+    are asked for together by, and all of them more than any page may fetch."""
+    files = FOOTERS_ASKED + 1
+    rows = pa.table(
+        {"n": pa.array(range(files), pa.int64()), "note": [f"note {n}" for n in range(files)], "picture": [os.urandom(140_000) for _ in range(files)]}
+    )
+    with keyed_store({None}, rows, rows_per_file=1) as (store, location):
+        storage = {"aws_endpoint": store.url, "aws_region": REGION, "allow_http": "true", "aws_skip_signature": "true"}
+        source = {"kind": "tables", "name": "scans", "uri": location, "storage": storage}
+        with TestClient(create_viewer_app(ViewerSettings.model_validate({"WORKBENCH_SOURCES": [source]}))) as client:
+            page = read_table(client.get("/api/datasets/scans~/tables/chunks/rows", params={"limit": 10}))
+
+    assert page.column("note").to_pylist() == [f"note {n}" for n in range(10)]
+    assert len({path for path in store.paths if "/data/" in path}) == 10
 
 
 def test_a_read_is_bounded_and_what_the_table_does_not_hold_is_not_found(client: TestClient) -> None:

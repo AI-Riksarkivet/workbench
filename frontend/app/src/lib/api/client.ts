@@ -333,6 +333,13 @@ export type ReadInit = RequestInit & { timeoutMs?: number; repeatable?: boolean 
 const sendSignal = (timeoutMs?: number, given?: AbortSignal | null): AbortSignal =>
 	given ? AbortSignal.any([timeoutSignal(timeoutMs), given]) : timeoutSignal(timeoutMs);
 
+/** Why a request got no answer. A service that is slow was reached, so its reader is told to wait and not that it is gone. */
+export function noAnswer(upstream: string, err: unknown): string {
+	return err instanceof Error && err.name === 'TimeoutError'
+		? `${upstream} did not answer in time`
+		: `${upstream} is unreachable (${String(err)})`;
+}
+
 /** A read of JSON, given up after its timeout or by a `signal` in `init`, parsed against `schema`. Never throws. */
 export async function readJSON<T>(
 	url: string,
@@ -346,7 +353,7 @@ export async function readJSON<T>(
 	try {
 		res = await readFetch(url, request, () => sendSignal(timeoutMs, request.signal), repeatable);
 	} catch (err) {
-		return { ok: false, status: 0, detail: `${upstream} is unreachable (${String(err)})` };
+		return { ok: false, status: 0, detail: noAnswer(upstream, err) };
 	}
 	if (!res.ok) return failure(res, upstream);
 	onResponse?.(res);
@@ -394,7 +401,7 @@ export async function readBytes(
 	try {
 		res = await readFetch(url, request, () => sendSignal(timeoutMs, request.signal), repeatable);
 	} catch (err) {
-		return { ok: false, status: 0, detail: `${upstream} is unreachable (${String(err)})` };
+		return { ok: false, status: 0, detail: noAnswer(upstream, err) };
 	}
 	if (!res.ok) return failure(res, upstream);
 	return {

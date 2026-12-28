@@ -171,6 +171,35 @@ describe('a write', () => {
 	});
 });
 
+describe('a read that got no answer', () => {
+	it.each([
+		{
+			name: 'before its time was up says the service was slow',
+			send: (init: RequestInit) =>
+				new Promise<Response>((_, reject) => {
+					init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+				}),
+			detail: 'the viewer did not answer in time',
+		},
+		{
+			name: 'because nothing listens says the service is unreachable',
+			send: () => Promise.reject(new Error('Failed to fetch')),
+			detail: 'the viewer is unreachable (Error: Failed to fetch)',
+		},
+	])('$name', async ({ send, detail }) => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn((_url: string, init: RequestInit) => send(init)),
+		);
+
+		const read = await readJSON(`${ORIGIN}/api/viewer/rows`, v.unknown(), 'the viewer', {
+			timeoutMs: 1,
+		});
+
+		expect(read).toEqual({ ok: false, status: 0, detail });
+	});
+});
+
 describe('a read', () => {
 	/** A service that answers after `ms`, or not at all once the read gives up. */
 	function answeringAfter(ms: number): void {
