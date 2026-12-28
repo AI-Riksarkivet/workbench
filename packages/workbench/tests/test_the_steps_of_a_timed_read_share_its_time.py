@@ -24,13 +24,13 @@ class _Clock:
 
 
 def test_a_step_after_ones_that_took_the_reads_time_is_given_up_and_never_begun() -> None:
-    clock, begun = _Clock(), list[str]()
+    clock, begun = _Clock(), threading.Event()
     read = TimedReads(1, clock).of("this search")
 
     read.within(lambda: clock.on(READ_SECONDS))
     with pytest.raises(ServiceUnavailableError, match="this search took longer than 16 s and was given up"):
-        read.within(lambda: begun.append("step"))
-    assert begun == []
+        read.within(begun.set)
+    assert not begun.wait(0.5)  # A step begun would be on its own thread, and tell of itself there.
 
 
 def test_a_read_that_joins_anothers_waits_no_longer_than_its_own_time() -> None:
