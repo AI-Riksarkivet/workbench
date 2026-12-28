@@ -16,7 +16,7 @@ import re
 import threading
 import time
 import uuid
-from collections.abc import AsyncGenerator, Iterator
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -720,9 +720,15 @@ FOUR_ITEMS = [(f"t{i}", TaskState.ACCEPTED, 1, PAGES, 24) for i in range(4)]
 
 
 async def _publish_over_http(
-    store: AnnotatorStore, project_id: str, running: StandInLakehouse, *, batch_bytes: int = ROW_BY_ROW, key_trusted_seconds: float = KEY_TRUSTED
+    store: AnnotatorStore,
+    project_id: str,
+    running: StandInLakehouse,
+    *,
+    batch_bytes: int = ROW_BY_ROW,
+    key_trusted_seconds: float = KEY_TRUSTED,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> Any:
-    publisher = CatalogPublisher(running.url, source="lake", session=lance.Session(), originator="henry", token=_annotator_pod(running).read)
+    publisher = CatalogPublisher(running.url, source="lake", session=lance.Session(), originator="henry", token=_annotator_pod(running).read, sleep=sleep)
     return await run_publish(
         store=store,
         project_id=project_id,
@@ -883,6 +889,26 @@ async def test_a_write_whose_key_is_held_by_an_unfinished_request_is_sent_again_
 
     held = [w for w in lakehouse.writes if w.key == lakehouse.applied("table/insert")[0].key]
     assert (held[0].applied, any(not w.applied for w in held[1:])) == (True, True)
+    assert (len(lakehouse.applied("table/insert")), lakehouse.table(out.table_id).count_rows()) == (3, 4)
+
+
+@pytest.mark.asyncio
+async def test_a_write_the_lakehouse_still_settles_is_waited_for_as_long_as_that_may_take(
+    store: AnnotatorStore, lakehouse: StandInLakehouse, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first insert lands, its request never answers, and the lakehouse holds its key for the 15 minutes it may take
+    to settle such a write: the publish waits them out and is answered from that insert, where giving up sooner would
+    fail a publish that only had to wait. The waits move the lakehouse's clock and take no time here."""
+    monkeypatch.setattr(catalog_module, "WRITE_TIMEOUT_S", 0.3)
+    project_id = await _publishing(store, *FOUR_ITEMS)
+    lakehouse.key_lease_s = 900.0
+    lakehouse.slow_answers = {"table/insert": (1, 5.0)}
+
+    async def sleep(seconds: float) -> None:
+        lakehouse.clock_offset += seconds
+
+    out = await _publish_over_http(store, project_id, lakehouse, sleep=sleep)
+
     assert (len(lakehouse.applied("table/insert")), lakehouse.table(out.table_id).count_rows()) == (3, 4)
 
 

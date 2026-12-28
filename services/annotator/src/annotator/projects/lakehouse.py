@@ -112,10 +112,11 @@ WRITE_BACKOFF_S = 1.0
 type Renew = Callable[[], Awaitable[None]]
 #: The waits before each resend of a write the catalog answered 409 code 14, an earlier request under its key not
 #: finished. pylance's error carries no response headers, so no `Retry-After` can be read (and Sjöbod's problem mapping sets
-#: one on a 503 only: `lakehouse/problems/ns_errors.py` at `a4b14703c`); these together outlast the 300 s lease Sjöbod
-#: holds an unanswered claim for (`catalog/services/idempotency_records.py` `LEASE`), after which a resend takes the key
-#: over and is answered from the commit the first attempt stamped, or runs.
-IN_FLIGHT_WAITS_S: tuple[float, ...] = (5.0, 10.0, 20.0, 40.0, 80.0, 160.0)
+#: one on a 503 only: `lakehouse/problems/ns_errors.py` at `a4b14703c`); together, 1,115 s, these outlast the about 15
+#: minutes Sjöbod may take to settle what a cut-short request left, after which a resend is answered from the commit the
+#: first attempt made, or runs. They end there because the same code also says that an outcome cannot be known, which no
+#: wait changes. None is longer than 160 s, so that each fits the run's lease (`publish_lease_seconds`, 240 s at the least).
+IN_FLIGHT_WAITS_S: tuple[float, ...] = (5.0, 10.0, 20.0, 40.0, 80.0, *(160.0,) * 6)
 
 
 class CatalogPublisher:
@@ -133,8 +134,11 @@ class CatalogPublisher:
         token: Callable[[], str] | None = None,
         originator: str | None = None,
         session: lance.Session,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._source = source
+        #: What passes the waits between two sends of one write.
+        self._sleep = sleep
         #: The session its read-back opens on: one of the annotator's own the pod's memory budget counts
         #: (`AnnotatorSettings.reserved_memory`).
         self._session = session
@@ -178,7 +182,7 @@ class CatalogPublisher:
         2026-12-03)."""
         client = self._client({IDEMPOTENCY_KEY_HEADER: key})
         request = CreateNamespaceRequest(id=namespace.split(self._delimiter), mode="ExistOk")
-        await _sent_again(f"the namespace {namespace}'s create", lambda: _create_namespace(client, request), renew)
+        await _sent_again(f"the namespace {namespace}'s create", lambda: _create_namespace(client, request), renew, self._sleep)
 
     async def write_batch(self, table_id: str, body: bytes, *, create: bool, key: str, run: PublishRun, renew: Renew | None = None) -> int:
         """Write one batch under ``key``: the table's create (``exist_ok``) or an insert. Answers its version."""
@@ -191,7 +195,7 @@ class CatalogPublisher:
         def write() -> int | None:
             return door.create(body, mode="exist_ok") if create else door.insert(body)
 
-        version = await _sent_again(what, write, renew)
+        version = await _sent_again(what, write, renew, self._sleep)
         if version is None:
             raise CommitOutcomeUnknownError(f"{what} was answered with no version, so what it committed is unknown")
         return version
@@ -301,7 +305,7 @@ def _declares_run_rule(client: LanceNamespace, path: list[str], delimiter: str) 
     return False
 
 
-async def _sent_again[T](what: str, write: Callable[[], T], renew: Renew | None) -> T:
+async def _sent_again[T](what: str, write: Callable[[], T], renew: Renew | None, sleep: Callable[[float], Awaitable[None]]) -> T:
     """``write`` (a blocking call, run off the loop), sent again as it was, the same bytes under the same key, after an
     answer that did not say whether it applied, until :data:`WRITE_ATTEMPTS` are spent; and after a 409 code 14 (an
     earlier request under the key not finished) once the next wait of that episode of 409s has passed
@@ -338,7 +342,7 @@ async def _sent_again[T](what: str, write: Callable[[], T], renew: Renew | None)
             attempt += 1
         if renew is not None:
             await renew()
-        await asyncio.sleep(wait)
+        await sleep(wait)
 
 
 # --------------------------------------------------------------------------------------------------

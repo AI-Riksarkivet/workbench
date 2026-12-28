@@ -248,10 +248,10 @@ class CommitOutcomeUnknownError(DomainError):
 
 class KeyInFlightError(ConflictError):
     """The catalog answered a keyed write 409 code 14 (`ConcurrentModification`): an earlier request under the same key
-    has not finished (Sjöbod's `InFlightError`, held until it answers or its claim's 300 s lease runs out, which a claim
-    whose request was answered 5xx keeps too: Sjöbod `api/idempotency.py` `release_if_refused` at `a4b14703c`), or the
-    catalog could not tell how an earlier attempt ended. Either way the same request is sent again under the same key once it has
-    waited: the catalog answers it from the first attempt's outcome, or runs it."""
+    has not finished, or the catalog still settles what one cut short left, which may take about 15 minutes. The same
+    request is sent again under the same key once it has waited: the catalog answers it from the first attempt's outcome,
+    or runs it. The code also says that an outcome cannot be known (the name is another object now), which only its words
+    tell apart and no wait changes, so whoever waits stops at a bound."""
 
 
 class NamespaceExistsError(ConflictError):

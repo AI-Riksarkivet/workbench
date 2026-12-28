@@ -30,8 +30,8 @@ bytes under a key with the first answer and refuse another body under it.
   `Idempotency-Key = uuid5(publish id, step)`. A batch is recorded in the annotator's Postgres with the SHA-256 of its
   body and the instant before it is first sent, and with its version once answered, so a run cut short resumes at the
   first batch not answered, and resends it only with the bytes first sent.
-- A write answered 409 code 14 (an earlier request under its key not finished) is sent again under its key after a
-  bounded wait that outlasts Sjöbod's 300 s claim lease. A batch first sent longer ago than the lakehouse keeps a key
+- A write answered 409 code 14 (an earlier request under its key not finished) is sent again under its key after
+  bounded waits, 1,115 s in all, that outlast the about 15 minutes Sjöbod may take to settle a request cut short. A batch first sent longer ago than the lakehouse keeps a key
   (`ANNOTATOR_LAKEHOUSE_KEY_LIFETIME_SECONDS`, Sjöbod's 86,400 s default) less an hour is not resent on its key's word: the
   table is read, and holds either the rows before the batch (it is sent) or after it (it is recorded).
 - A publish that cannot be resumed (its batches would be sent otherwise, its target moved, its rows changed) is
