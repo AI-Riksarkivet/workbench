@@ -121,8 +121,9 @@
 				     spinner. The page's poll keeps it current. -->
 				<span class="text-muted-foreground text-xs">{project.publish_progress ?? 'starting…'}</span>
 				{#if project.publish_progress_at}
-					<!-- A live run renews its lease while any step runs and records each step as it starts, so a step
-					     shown long ago is a stalled call, which ends in a failure the page then shows. -->
+					<!-- A live run renews its lease while any step runs and records each step as it starts, and
+					     that a write waits for the lakehouse when it does; every call and wait is bounded, so a step
+					     shown long ago ends, in the next one or in a failure the page then shows. -->
 					<span class="text-muted-foreground text-xs" data-testid="publish-progress-at">
 						since {formatTime(project.publish_progress_at)}
 					</span>
@@ -142,7 +143,7 @@
 						{written.length} of {project.pending_writes.batches} batches written to
 						<span class="font-mono">{project.pending_writes.table_id}</span>{written.length > 0
 							? ` (version ${written[written.length - 1]?.version})`
-							: ''}. A retry writes only the rest.
+							: ''}. A retry never writes those again.
 					</p>
 				{/if}
 				<Button

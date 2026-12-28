@@ -5,10 +5,10 @@ stock ``RestNamespace`` speaks), so every row is written and read by real pylanc
 :class:`StandInLakehouse` keeps what Sjöbod adds and the adapter lacks (`docs/sjobod/catalog-openapi.json`):
 
 - the ``Idempotency-Key`` of the keyed doors a publish writes through (a namespace's create, a table's create and its
-  insert), as Sjöbod keeps it (`api/idempotency.py`, `services/idempotency_records.py` at `28ac5c505`): under the caller's
+  insert), as Sjöbod keeps it (`api/idempotency.py`, `services/idempotency_records.py` at `c9ccb8bc0`): under the caller's
   subject; a resend of the same request (its digest over the body bytes, the query and the run headers) on the same door
   and object is answered with the first answer and applies nothing; the key sent with another request, door or object
-  is refused 400 (code 13); a resend while the first is unanswered and inside its 300 s lease is refused 409 (code 14)
+  is refused 400 (code 13); a resend while the first is unanswered and inside its 60 s lease is refused 409 (code 14)
   with ``Retry-After``, and one after the lease is answered from what the first committed, or runs where it committed
   nothing; a record older than the key's lifetime is gone, and a resend under it runs as a new request;
 - the version a write committed, in its answer (the adapter answers none);
@@ -224,9 +224,13 @@ class StandInLakehouse:
         #: status and code, applying nothing: as Sjöbod answers a create under a warehouse that does not stand yet (404 code
         #: 1, its names absent) or by a caller not yet granted there (403 code 15).
         self.refused_next: dict[str, list[tuple[int, int]]] = {}
-        #: Sjöbod's lease on an unanswered claim (300 s) and a key record's lifetime (`LANCE_IDEMPOTENCY_LIFETIME_SECONDS`,
-        #: 86,400 s by default), each at `28ac5c505`.
-        self.key_lease_s = 300.0
+        #: How many of the next writes on each door are cut short, their key left claimed and the caller told nothing (500
+        #: code 18), and whether they applied first: a resend is answered 409 code 14 for as long as the lease holds.
+        self.cut_short: dict[str, tuple[int, bool]] = {}
+        #: Sjöbod's lease on an unanswered claim (60 s) and a key record's lifetime (`LANCE_IDEMPOTENCY_LIFETIME_SECONDS`,
+        #: 86,400 s by default), each at `c9ccb8bc0`. What a request cut short left is settled after a lease of its own, 15
+        #: minutes (`services/request_lease.py`), and a key whose outcome cannot be known is never let go: a test sets those.
+        self.key_lease_s = 60.0
         self.key_lifetime_s = 86_400.0
         #: Seconds added to the stand-in's clock, so a test can let a key's lifetime pass.
         self.clock_offset = 0.0
@@ -505,6 +509,12 @@ class StandInLakehouse:
             await asyncio.sleep(refused[1])
             self.writes.append(Write(door=where, object_id=object_id, key=key, digest=digest, applied=False))
             return JSONResponse({"error": "the catalog could not take the write", "code": 17}, status_code=503)
+        cut, applies = self.cut_short.get(where, (0, True))
+        if cut:
+            self.cut_short[where] = (cut - 1, applies)
+            if not applies:
+                self.writes.append(Write(door=where, object_id=object_id, key=key, digest=digest, applied=False))
+                return JSONResponse({"error": "the commit's outcome is unknown", "code": 18}, status_code=500)
         if (held := self.slow_requests.get(where)) is not None and held[0] > 0:
             self.slow_requests[where] = (held[0] - 1, held[1])
             await asyncio.sleep(held[1])
@@ -526,6 +536,8 @@ class StandInLakehouse:
                 )
         if record is not None:
             self._keys[record] = self._keys[record].model_copy(update={"landed_status": answer.status_code, "landed_body": content})
+        if cut:
+            return JSONResponse({"error": "the commit's outcome is unknown", "code": 18}, status_code=500)
         if (slow := self.slow_answers.get(where)) is not None and slow[0] > 0:
             self.slow_answers[where] = (slow[0] - 1, slow[1])
             await asyncio.sleep(slow[1])

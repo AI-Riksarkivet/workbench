@@ -31,9 +31,13 @@ bytes under a key with the first answer and refuse another body under it.
   body and the instant before it is first sent, and with its version once answered, so a run cut short resumes at the
   first batch not answered, and resends it only with the bytes first sent.
 - A write answered 409 code 14 (an earlier request under its key not finished) is sent again under its key after
-  bounded waits, 1,115 s in all, that outlast the about 15 minutes Sjöbod may take to settle a request cut short. A batch first sent longer ago than the lakehouse keeps a key
-  (`ANNOTATOR_LAKEHOUSE_KEY_LIFETIME_SECONDS`, Sjöbod's 86,400 s default) less an hour is not resent on its key's word: the
-  table is read, and holds either the rows before the batch (it is sent) or after it (it is recorded).
+  bounded waits, 1,275 s in all, which outlast the 15 minutes after which Sjöbod takes over what a request cut short left;
+  the project says meanwhile what it waits for. The same code also says that an outcome cannot be known, so after the last
+  wait the lakehouse is read: a namespace that exists or a batch the table holds is gone on from, and any other fails the
+  publish in the lakehouse's own words, with both ways on (publish again later, or abandon).
+- A batch first sent longer ago than the lakehouse keeps a key (`ANNOTATOR_LAKEHOUSE_KEY_LIFETIME_SECONDS`, Sjöbod's
+  86,400 s default) less an hour is not resent on its key's word: the table is read, and holds either the rows before the
+  batch (it is sent) or after it (it is recorded).
 - A publish that cannot be resumed (its batches would be sent otherwise, its target moved, its rows changed) is
   abandoned by a person who may publish (`abandon_publish`, from `publish_failed` back to `frozen`): its partial table
   stays where it is, named on the project, and the next publish takes a new token and a new table.

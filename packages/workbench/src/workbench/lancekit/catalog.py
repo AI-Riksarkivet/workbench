@@ -248,7 +248,8 @@ class CommitOutcomeUnknownError(DomainError):
 
 class KeyInFlightError(ConflictError):
     """The catalog answered a keyed write 409 code 14 (`ConcurrentModification`): an earlier request under the same key
-    has not finished, or the catalog still settles what one cut short left, which may take about 15 minutes. The same
+    has not finished, or the catalog still settles what one cut short left, which it takes over after 15
+    minutes (Sjöbod `services/request_lease.py` at `c9ccb8bc0`). The same
     request is sent again under the same key once it has waited: the catalog answers it from the first attempt's outcome,
     or runs it. The code also says that an outcome cannot be known (the name is another object now), which only its words
     tell apart and no wait changes, so whoever waits stops at a bound."""
@@ -264,7 +265,7 @@ def create_namespace(namespace: LanceNamespace, request: CreateNamespaceRequest)
 
     Raises:
         NamespaceExistsError: The namespace exists.
-        KeyInFlightError: An earlier request under the key has not finished.
+        KeyInFlightError: An earlier request under the key has not finished, or how it ended cannot be known.
         CommitOutcomeUnknownError: The answer was code 18, or none came in time.
     """
     _committed("namespace's create", lambda: namespace.create_namespace(request))
@@ -312,7 +313,7 @@ def _committed[T](what: str, call: Callable[[], T]) -> T:
         if exc.code == ErrorCode.INTERNAL:
             raise CommitOutcomeUnknownError(f"the {what}'s outcome is unknown: the catalog could not say whether its commit applied") from exc
         if exc.code == ErrorCode.CONCURRENT_MODIFICATION:
-            raise KeyInFlightError(f"the {what} met an earlier request under its key that has not finished: {exc}") from exc
+            raise KeyInFlightError(f"the {what} met an earlier request under its key: {exc}") from exc
         if exc.code == ErrorCode.NAMESPACE_ALREADY_EXISTS:
             raise NamespaceExistsError(f"the {what} found it exists: {exc}") from exc
         raise _translated(exc) from exc

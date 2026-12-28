@@ -40,7 +40,7 @@ import os
 import random
 import socket
 import uuid
-from collections.abc import Awaitable, Callable, Coroutine, Iterator
+from collections.abc import Awaitable, Callable, Coroutine
 from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import quote
 
@@ -54,7 +54,7 @@ from annotator.core.config import get_annotator_settings
 from annotator.projects.models import PublishFence, PublishFenced
 from annotator.projects.publish import PublishRefusal
 from annotator.projects.run_ends import PUBLISHES, RunEnd, counted
-from annotator.projects.saga import LostLease, Publisher, PublishOutcome, PublishRun, VersionProvenance, run_publish
+from annotator.projects.saga import LostLease, Publisher, PublishOutcome, PublishRun, VersionProvenance, not_taken, run_publish
 from workbench import signals
 from workbench.deadline import request_within
 from workbench.exceptions import ForbiddenError, NotFoundError, ServiceUnavailableError
@@ -110,13 +110,17 @@ WRITE_ATTEMPTS = 5
 WRITE_BACKOFF_S = 1.0
 #: Extends the run's publish lease, raising `LostLease` once the run holds none.
 type Renew = Callable[[], Awaitable[None]]
+#: Told once a write, when the catalog first answers that an earlier request under its key has not finished.
+type Waiting = Callable[[], Awaitable[None]]
 #: The waits before each resend of a write the catalog answered 409 code 14, an earlier request under its key not
 #: finished. pylance's error carries no response headers, so no `Retry-After` can be read (and Sjöbod's problem mapping sets
-#: one on a 503 only: `lakehouse/problems/ns_errors.py` at `a4b14703c`); together, 1,115 s, these outlast the about 15
-#: minutes Sjöbod may take to settle what a cut-short request left, after which a resend is answered from the commit the
-#: first attempt made, or runs. They end there because the same code also says that an outcome cannot be known, which no
-#: wait changes. None is longer than 160 s, so that each fits the run's lease (`publish_lease_seconds`, 240 s at the least).
-IN_FLIGHT_WAITS_S: tuple[float, ...] = (5.0, 10.0, 20.0, 40.0, 80.0, *(160.0,) * 6)
+#: one on a 503 only: `lakehouse/problems/ns_errors.py` at `a4b14703c`); together, 1,275 s, these outlast the 15 minutes
+#: after which Sjöbod takes over what a cut-short request left (`catalog/services/request_lease.py` `LEASE` at `c9ccb8bc0`), when a
+#: resend is answered from the commit the first attempt made, or runs. They end there because the same code also says that
+#: an outcome cannot be known, which no wait changes: what stands in the lakehouse is read then. None is longer than 160 s,
+#: so that each fits the run's lease (`publish_lease_seconds`, 240 s at the least), and one write has them once however its
+#: answers alternate, so that it ends within the hour its key outlives its trust (`AnnotatorSettings.key_trusted_seconds`).
+IN_FLIGHT_WAITS_S: tuple[float, ...] = (5.0, 10.0, 20.0, 40.0, 80.0, *(160.0,) * 7)
 
 
 class CatalogPublisher:
@@ -175,16 +179,26 @@ class CatalogPublisher:
     def _client(self, headers: dict[str, str] | None = None) -> LanceNamespace:
         return connect_catalog(self._base_url, token=self._token, delimiter=self._delimiter, headers={**self._headers(), **(headers or {})})
 
-    async def create_namespace(self, namespace: str, *, key: str, renew: Renew | None = None) -> None:
+    async def create_namespace(self, namespace: str, *, key: str, renew: Renew | None = None, waiting: Waiting | None = None) -> None:
         """Create ``namespace`` with ``ExistOk`` under ``key``, declaring no property; one the catalog answers exists
         (code 2, and only that) is success too, as a catalog may answer an ``ExistOk`` create of an existing namespace
         (lance-namespace's ``dir`` on pylance 13.0.0, measured 2026-11-30; on 15.0.0 it answers the create, measured
-        2026-12-03)."""
+        2026-12-03). One still held by an earlier request's key after every wait is looked for.
+
+        Raises:
+            CannotGoOn: The catalog did not take the create after every wait, and the namespace does not exist.
+        """
         client = self._client({IDEMPOTENCY_KEY_HEADER: key})
         request = CreateNamespaceRequest(id=namespace.split(self._delimiter), mode="ExistOk")
-        await _sent_again(f"the namespace {namespace}'s create", lambda: _create_namespace(client, request), renew, self._sleep)
+        try:
+            await _sent_again(f"the namespace {namespace}'s create", lambda: _create_namespace(client, request), renew, waiting, self._sleep)
+        except KeyInFlightError as exc:
+            if not await asyncio.to_thread(_exists, client, namespace.split(self._delimiter)):
+                raise not_taken(f"the namespace {namespace}", exc) from exc
 
-    async def write_batch(self, table_id: str, body: bytes, *, create: bool, key: str, run: PublishRun, renew: Renew | None = None) -> int:
+    async def write_batch(
+        self, table_id: str, body: bytes, *, create: bool, key: str, run: PublishRun, renew: Renew | None = None, waiting: Waiting | None = None
+    ) -> int:
         """Write one batch under ``key``: the table's create (``exist_ok``) or an insert. Answers its version."""
         headers = {IDEMPOTENCY_KEY_HEADER: key, RUN_ID_HEADER: run.run_id, JOB_NAMESPACE_HEADER: PUBLISH_JOB[0], JOB_HEADER: PUBLISH_JOB[1]}
         if run.inputs:
@@ -195,7 +209,7 @@ class CatalogPublisher:
         def write() -> int | None:
             return door.create(body, mode="exist_ok") if create else door.insert(body)
 
-        version = await _sent_again(what, write, renew, self._sleep)
+        version = await _sent_again(what, write, renew, waiting, self._sleep)
         if version is None:
             raise CommitOutcomeUnknownError(f"{what} was answered with no version, so what it committed is unknown")
         return version
@@ -287,6 +301,15 @@ def _create_namespace(client: LanceNamespace, request: CreateNamespaceRequest) -
         logger.info("namespace %s exists already", request.id)
 
 
+def _exists(client: LanceNamespace, path: list[str]) -> bool:
+    try:
+        with translate_catalog_errors():
+            bounded(lambda: client.describe_namespace(DescribeNamespaceRequest(id=path)))
+    except NotFoundError:
+        return False
+    return True
+
+
 def _declares_run_rule(client: LanceNamespace, path: list[str], delimiter: str) -> bool:
     for depth in range(1, len(path) + 1):
         try:
@@ -305,11 +328,11 @@ def _declares_run_rule(client: LanceNamespace, path: list[str], delimiter: str) 
     return False
 
 
-async def _sent_again[T](what: str, write: Callable[[], T], renew: Renew | None, sleep: Callable[[float], Awaitable[None]]) -> T:
+async def _sent_again[T](what: str, write: Callable[[], T], renew: Renew | None, waiting: Waiting | None, sleep: Callable[[float], Awaitable[None]]) -> T:
     """``write`` (a blocking call, run off the loop), sent again as it was, the same bytes under the same key, after an
     answer that did not say whether it applied, until :data:`WRITE_ATTEMPTS` are spent; and after a 409 code 14 (an
-    earlier request under the key not finished) once the next wait of that episode of 409s has passed
-    (:data:`IN_FLIGHT_WAITS_S`, from its first again for each episode, an episode beginning after any other answer).
+    earlier request under the key not finished) once the next of :data:`IN_FLIGHT_WAITS_S` has passed, ``waiting`` told
+    before the first of them.
 
     ``renew`` extends the run's publish lease before every send and every wait, and raises `LostLease` once the run holds
     none, so no send or wait outlasts the lease: the longest stretch between two renewals is one send
@@ -318,23 +341,25 @@ async def _sent_again[T](what: str, write: Callable[[], T], renew: Renew | None,
     Raises:
         CommitOutcomeUnknownError: The last attempt's outcome is unknown.
         ServiceUnavailableError: The last attempt was refused 503.
-        KeyInFlightError: The key was still held by an unfinished request after every wait of an episode.
+        KeyInFlightError: The key was still held by an unfinished request after every wait.
     """
     attempt = 1
-    waits: Iterator[float] | None = None
+    waits = iter(IN_FLIGHT_WAITS_S)
+    told = False
     while True:
         if renew is not None:
             await renew()
         try:
             return await asyncio.to_thread(write)
         except KeyInFlightError as exc:
-            waits = waits if waits is not None else iter(IN_FLIGHT_WAITS_S)
             wait = next(waits, None)
             if wait is None:
                 raise
+            if waiting is not None and not told:
+                told = True
+                await waiting()
             logger.warning("%s met an earlier request under its key that has not finished; sending it again in %.0f s", what, wait, exc_info=exc)
         except (CommitOutcomeUnknownError, ServiceUnavailableError) as exc:
-            waits = None
             if attempt == WRITE_ATTEMPTS:
                 raise
             wait = WRITE_BACKOFF_S * 2 ** (attempt - 1)

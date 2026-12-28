@@ -93,10 +93,12 @@ class _Publisher:
     async def unreadable(self, tables: list[str]) -> list[str]:
         return [table for table in tables if table in self.unreadable_tables]
 
-    async def create_namespace(self, namespace: str, *, key: str, renew: Any = None) -> None:  # noqa: ANN401 - the protocol's renew
+    async def create_namespace(self, namespace: str, *, key: str, renew: Any = None, waiting: Any = None) -> None:  # noqa: ANN401 - the protocol's own
         return None
 
-    async def write_batch(self, table_id: str, body: bytes, *, create: bool, key: str, run: PublishRun, renew: Any = None) -> int:  # noqa: ANN401
+    async def write_batch(  # noqa: ANN401 - the protocol's own
+        self, table_id: str, body: bytes, *, create: bool, key: str, run: PublishRun, renew: Any = None, waiting: Any = None
+    ) -> int:
         self.inputs = run.inputs
         if self.fail_on == "create":
             raise RuntimeError("catalog unreachable")
@@ -502,7 +504,9 @@ class _HeldPublisher(_Publisher):
         self.in_create = 0
         self.most_in_create = 0
 
-    async def write_batch(self, table_id: str, body: bytes, *, create: bool, key: str, run: PublishRun, renew: Any = None) -> int:  # noqa: ANN401
+    async def write_batch(  # noqa: ANN401 - the protocol's own
+        self, table_id: str, body: bytes, *, create: bool, key: str, run: PublishRun, renew: Any = None, waiting: Any = None
+    ) -> int:
         self.in_create += 1
         self.most_in_create = max(self.most_in_create, self.in_create)
         self.entered.set()
@@ -893,23 +897,84 @@ async def test_a_write_whose_key_is_held_by_an_unfinished_request_is_sent_again_
 
 
 @pytest.mark.asyncio
-async def test_a_write_the_lakehouse_still_settles_is_waited_for_as_long_as_that_may_take(
-    store: AnnotatorStore, lakehouse: StandInLakehouse, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The first insert lands, its request never answers, and the lakehouse holds its key for the 15 minutes it may take
-    to settle such a write: the publish waits them out and is answered from that insert, where giving up sooner would
-    fail a publish that only had to wait. The waits move the lakehouse's clock and take no time here."""
-    monkeypatch.setattr(catalog_module, "WRITE_TIMEOUT_S", 0.3)
+async def test_a_write_the_lakehouse_still_settles_is_waited_for_and_the_project_says_so(store: AnnotatorStore, lakehouse: StandInLakehouse) -> None:
+    """The first insert lands, its request is cut short, and the lakehouse holds its key for the 15 minutes it may take to
+    settle that: the publish waits them out, the project saying what it waits for, and is answered from that insert. The
+    waits move the lakehouse's clock and take no time here."""
     project_id = await _publishing(store, *FOUR_ITEMS)
     lakehouse.key_lease_s = 900.0
-    lakehouse.slow_answers = {"table/insert": (1, 5.0)}
+    lakehouse.cut_short = {"table/insert": (1, True)}
+    shown: list[tuple[str | None, Any]] = []
 
     async def sleep(seconds: float) -> None:
         lakehouse.clock_offset += seconds
+        project = await _state(store, project_id)
+        shown.append((project.publish_progress, project.publish_progress_at))
 
     out = await _publish_over_http(store, project_id, lakehouse, sleep=sleep)
 
     assert (len(lakehouse.applied("table/insert")), lakehouse.table(out.table_id).count_rows()) == (3, 4)
+    waiting = shown[1:]
+    assert len(set(waiting)) == 1, "the step and its instant are when the wait began, through every wait of it"
+    assert waiting[0][0] == (
+        f"writing batch 2 of 4 to {out.table_id}: the lakehouse has not finished an earlier try of this yet, so it is asked again for up to about 20 minutes"
+    )
+
+
+def _never_settled(lakehouse: StandInLakehouse, door: str, *, applied: bool) -> Callable[[float], Awaitable[None]]:
+    """The next write on ``door`` is cut short, having ``applied`` or not, and its key is never let go: the lakehouse
+    cannot tell how it ended, and says so to every resend. Answers the sleep that moves its clock."""
+    lakehouse.key_lease_s = float("inf")
+    lakehouse.cut_short = {door: (1, applied)}
+
+    async def sleep(seconds: float) -> None:
+        lakehouse.clock_offset += seconds
+
+    return sleep
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("door", ["namespace/create", "table/create", "table/insert"])
+async def test_a_write_that_landed_and_is_never_answered_is_read_in_the_lakehouse_and_the_publish_goes_on(
+    store: AnnotatorStore, lakehouse: StandInLakehouse, door: str
+) -> None:
+    project_id = await _publishing(store, *FOUR_ITEMS)
+    sleep = _never_settled(lakehouse, door, applied=True)
+
+    out = await _publish_over_http(store, project_id, lakehouse, sleep=sleep)
+
+    table = lakehouse.table(out.table_id)
+    assert (table.count_rows(), len(lakehouse.applied("table/insert"))) == (4, 3)
+    record = (await _state(store, project_id)).published
+    assert record is not None and record.versions == [1, 2, 3, 4]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("door", "write"),
+    [
+        pytest.param("namespace/create", f"the namespace {TARGET}", id="the-namespace"),
+        pytest.param("table/insert", "batch 2 of 4", id="a-batch"),
+    ],
+)
+async def test_a_write_that_did_not_land_and_is_never_answered_fails_saying_the_way_out(
+    store: AnnotatorStore, lakehouse: StandInLakehouse, door: str, write: str
+) -> None:
+    """The waits end within the hour a key is given past its trust, and the failure holds the lakehouse's own words and
+    both ways on, never the promise that publishing again writes the rest."""
+    project_id = await _publishing(store, *FOUR_ITEMS)
+    sleep = _never_settled(lakehouse, door, applied=False)
+
+    with pytest.raises(PublishRefusal):
+        await _publish_over_http(store, project_id, lakehouse, sleep=sleep)
+
+    failed = await _state(store, project_id)
+    error = failed.publish_error or ""
+    assert (failed.state, error.startswith(f"the lakehouse did not take {write}: ")) == (ProjectState.PUBLISH_FAILED, True), error
+    assert "is held by an attempt that has not finished" in error
+    assert "If it says the same then, abandon this publish on the Publish screen" in error
+    assert "publishing again writes the rest" not in error
+    assert 900 < lakehouse.clock_offset < 3600
 
 
 @pytest.mark.asyncio
@@ -1062,9 +1127,11 @@ class _GatedPublisher(CatalogPublisher):
         super().__init__(running.url, source="lake", session=lance.Session(), originator=subject, token=_annotator_pod(running).read)
         self._gate = gate
 
-    async def write_batch(self, table_id: str, body: bytes, *, create: bool, key: str, run: PublishRun, renew: Any = None) -> int:  # noqa: ANN401
+    async def write_batch(  # noqa: ANN401 - the protocol's own
+        self, table_id: str, body: bytes, *, create: bool, key: str, run: PublishRun, renew: Any = None, waiting: Any = None
+    ) -> int:
         await self._gate.pass_through()
-        return await super().write_batch(table_id, body, create=create, key=key, run=run, renew=renew)
+        return await super().write_batch(table_id, body, create=create, key=key, run=run, renew=renew, waiting=waiting)
 
 
 #: How many orders of rules the state machine tries, and how many rules each takes: bounded for the gate's time.

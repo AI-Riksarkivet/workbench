@@ -1007,7 +1007,7 @@ test('a failed publish says what stands, and a retry publishes and reads its lin
 	await expect(page.getByText(/^the catalog is unavailable/)).toBeVisible();
 	await expect(page.getByText('at: writing batch 3 of 4')).toBeVisible();
 	await expect(page.getByTestId('publish-written')).toHaveText(
-		'2 of 4 batches written to annotations$acme$minutes_0a1b2c3d4e5f (version 2). A retry writes only the rest.',
+		'2 of 4 batches written to annotations$acme$minutes_0a1b2c3d4e5f (version 2). A retry never writes those again.',
 	);
 
 	await page.getByRole('button', { name: 'Retry publish' }).click();

@@ -65,6 +65,7 @@ from annotator.projects.publish import (
     publish_inputs,
     table_metadata,
 )
+from workbench.lancekit.catalog import KeyInFlightError
 from workbench.naming import CATALOG_DELIMITER
 
 
@@ -126,18 +127,37 @@ class Publisher(Protocol):
         one as an input."""
         ...
 
-    async def create_namespace(self, namespace: str, *, key: str, renew: Callable[[], Awaitable[None]] | None = None) -> None:
+    async def create_namespace(
+        self, namespace: str, *, key: str, renew: Callable[[], Awaitable[None]] | None = None, waiting: Callable[[], Awaitable[None]] | None = None
+    ) -> None:
         """Create ``namespace`` (its parent the warehouse) if it is missing, declaring no run rule; one that exists is
-        success."""
+        success. ``renew`` and ``waiting`` are :meth:`write_batch`'s.
+
+        Raises:
+            CannotGoOn: The lakehouse still did not take it after every wait, and it does not exist.
+        """
         ...
 
     async def write_batch(
-        self, table_id: str, body: bytes, *, create: bool, key: str, run: PublishRun, renew: Callable[[], Awaitable[None]] | None = None
+        self,
+        table_id: str,
+        body: bytes,
+        *,
+        create: bool,
+        key: str,
+        run: PublishRun,
+        renew: Callable[[], Awaitable[None]] | None = None,
+        waiting: Callable[[], Awaitable[None]] | None = None,
     ) -> int:
         """Write one batch's Arrow body under ``key``: the table's create (``exist_ok``) for the first, an insert for each
         later one. Answers the version it committed. A resend after an answer that did not say whether the write applied
         sends the same bytes under the same key; ``renew`` is called before every send and every wait, so none outlasts
-        the run's lease."""
+        the run's lease, and ``waiting`` once, when the lakehouse first answers that an earlier request under the key has
+        not finished.
+
+        Raises:
+            KeyInFlightError: It still answered so after every wait: whether the write landed is the table's to say.
+        """
         ...
 
     async def provenance(self, table_id: str, version: int) -> VersionProvenance | None:
@@ -209,6 +229,10 @@ def _run_rule_refusal(namespace: str, uncaptured: int, outside: int) -> str:
     )
 
 
+class CannotGoOn(PublishRefusal):
+    """A publish that cannot go on as it was, whose words name the ways on themselves."""
+
+
 class LostLease(Exception):
     """This run no longer holds its project's publish lease: another run drives the publish now, so this one stops
     without recording anything."""
@@ -243,10 +267,14 @@ async def run_publish(
         raise PublishRefusal("annotation project does not exist")
     fence = PublishFence(publish_id=project.pending_publish_id, owner=owner)
 
-    async def step(name: str) -> None:
+    async def step(name: str) -> Callable[[], Awaitable[None]]:
+        """Begin a step, answering what a write of it calls when the lakehouse has it wait."""
         if renew is not None:
             await renew()
         await _note(store, project_id, fence, name)
+        return lambda: _note(
+            store, project_id, fence, f"{name}: the lakehouse has not finished an earlier try of this yet, so it is asked again for up to about 20 minutes"
+        )
 
     if project.published is not None:
         # A retry that got all the way through last time. A crash between recording the publish and
@@ -295,8 +323,8 @@ async def run_publish(
         _require_the_plan_it_started(writes, plan, table_id)
         run = await _judged_run(plan, publisher, namespace, publish_id)
 
-        await step(f"preparing namespace {namespace}")
-        await publisher.create_namespace(namespace, key=write_key(publish_id, f"namespace:{namespace}"), renew=renew)
+        waiting = await step(f"preparing namespace {namespace}")
+        await publisher.create_namespace(namespace, key=write_key(publish_id, f"namespace:{namespace}"), renew=renew, waiting=waiting)
 
         metadata = table_metadata(project, plan, batches=writes.batches)
         versions = {batch.index: batch.version for batch in writes.written}
@@ -304,9 +332,19 @@ async def run_publish(
         for batch in writes.planned:
             if batch.index in versions:
                 continue
-            await step(f"writing batch {batch.index + 1} of {writes.batches} to {table_id}")
+            waiting = await step(f"writing batch {batch.index + 1} of {writes.batches} to {table_id}")
             versions[batch.index] = await _write(
-                store, publisher, plan, writes, batch, fence=fence, metadata=metadata, run=run, key_trusted_seconds=key_trusted_seconds, renew=renew
+                store,
+                publisher,
+                plan,
+                writes,
+                batch,
+                fence=fence,
+                metadata=metadata,
+                run=run,
+                key_trusted_seconds=key_trusted_seconds,
+                renew=renew,
+                waiting=waiting,
             )
             written += 1
 
@@ -384,14 +422,39 @@ def _require_the_plan_it_started(writes: PublishWrites, plan: PublishPlan, table
     """Refuse a resumed publish whose rows are not the ones its batches were planned over.
 
     Raises:
-        PublishRefusal: The planned batches do not cover the plan's rows, or name another table.
+        CannotGoOn: The planned batches do not cover the plan's rows, or name another table.
     """
     covered = [(batch.start, batch.end) for batch in writes.planned]
     contiguous = bool(covered) and covered[0][0] == 0 and all(a[1] == b[0] for a, b in itertools.pairwise(covered))
     if writes.table_id != table_id or writes.rows != len(plan.rows) or not contiguous or covered[-1][1] != len(plan.rows):
-        raise PublishRefusal(
+        raise CannotGoOn(
             f"this publish was planned as {writes.rows} rows into {writes.table_id}, and its project now builds {len(plan.rows)} into {table_id}: {ABANDON}"
         )
+
+
+def not_taken(what: str, exc: Exception) -> CannotGoOn:
+    """The failure of a write the lakehouse still answered with an earlier request's key after every wait, and that did
+    not land. The one answer stands for a request it still settles, which a later publish goes on from, and for one whose
+    outcome it can never tell, which only a new publish gets past; its own words say which."""
+    return CannotGoOn(f"the lakehouse did not take {what}: {exc}. Publish again in a while, in case it only needed longer. If it says the same then, {ABANDON}")
+
+
+async def _landed(publisher: Publisher, writes: PublishWrites, batch: PublishBatch) -> int | None:
+    """The table's version where it holds ``batch``, None where it holds only the rows before it, by its count of rows.
+
+    Raises:
+        CannotGoOn: It holds neither count.
+    """
+    stands = await publisher.table_rows(writes.table_id)
+    held = stands[1] if stands is not None else 0
+    if stands is not None and held == batch.end:
+        return stands[0]
+    if held != batch.start:
+        raise CannotGoOn(
+            f"whether batch {batch.index + 1} was written cannot be told by its key, and {writes.table_id} holds {held} rows, "
+            f"neither the {batch.start} before it nor the {batch.end} after it: {ABANDON}"
+        )
+    return None
 
 
 async def _write(
@@ -406,14 +469,17 @@ async def _write(
     run: PublishRun,
     key_trusted_seconds: float,
     renew: Callable[[], Awaitable[None]] | None,
+    waiting: Callable[[], Awaitable[None]],
 ) -> int:
     """Write one planned batch: recorded with its body's digest before it is sent, sent under its key, its version
-    recorded. A batch first sent longer ago than its key is trusted is not resent on the key's word: the table is read,
-    and holds either the rows before the batch (it did not land; it is sent) or the rows after it (it landed).
+    recorded. Where the key cannot tell whether the batch landed, the table is read, and holds either the rows before the
+    batch or the rows after it: before a batch first sent longer ago than its key is trusted is resent, and once the
+    lakehouse has answered through every wait that an earlier request under the key has not finished.
 
     Raises:
-        PublishRefusal: The batch encodes to other bytes than were first sent under its key, past the catalog's cap, or
-            the table holds neither count of rows the batch would leave it at.
+        PublishRefusal: The batch is past the catalog's cap.
+        CannotGoOn: It encodes to other bytes than were first sent under its key, the table holds neither count of rows
+            the batch would leave it at, or the lakehouse did not take it after every wait.
     """
     body = await asyncio.to_thread(encode_batch, plan.rows[batch.start : batch.end], metadata)
     if len(body) > CATALOG_BODY_CAP:
@@ -421,23 +487,18 @@ async def _write(
     digest = hashlib.sha256(body).hexdigest()
     first, age = await store.intend_batch(plan.project_id, fence, batch.index, digest)
     if first.digest != digest:
-        raise PublishRefusal(
+        raise CannotGoOn(
             f"batch {batch.index + 1} of {writes.batches} encodes to other bytes than were first sent under its key, which the catalog refuses: {ABANDON}"
         )
-    if age > key_trusted_seconds:
-        stands = await publisher.table_rows(writes.table_id)
-        held = stands[1] if stands is not None else 0
-        if stands is not None and held == batch.end:
-            logger.info("batch %d of publish %s landed before its key lapsed; recording it unsent", batch.index, plan.publish_id)
-            await store.record_batch(plan.project_id, fence, batch.index, stands[0])
-            return stands[0]
-        if held != batch.start:
-            raise PublishRefusal(
-                f"batch {batch.index + 1} was first sent {age / 3600:.0f} h ago, past its key's lifetime, and {writes.table_id} holds {held} rows, "
-                f"neither the {batch.start} before it nor the {batch.end} after it: {ABANDON}"
-            )
-    key = write_key(plan.publish_id, f"batch:{batch.index}")
-    version = await publisher.write_batch(writes.table_id, body, create=batch.index == 0, key=key, run=run, renew=renew)
+    version = await _landed(publisher, writes, batch) if age > key_trusted_seconds else None
+    if version is None:
+        key = write_key(plan.publish_id, f"batch:{batch.index}")
+        try:
+            version = await publisher.write_batch(writes.table_id, body, create=batch.index == 0, key=key, run=run, renew=renew, waiting=waiting)
+        except KeyInFlightError as exc:
+            version = await _landed(publisher, writes, batch)
+            if version is None:
+                raise not_taken(f"batch {batch.index + 1} of {writes.batches}", exc) from exc
     await store.record_batch(plan.project_id, fence, batch.index, version)
     return version
 
@@ -451,6 +512,8 @@ async def _failure(store: AnnotatorStore, project_id: str, exc: Exception) -> st
         return str(exc)
     if project is None or project.pending_writes is None:
         return str(exc)
+    if isinstance(exc, CannotGoOn):
+        return f"{exc} ({project.pending_writes.standing()})"
     return f"{exc} ({project.pending_writes.standing()}; publishing again writes the rest, and abandoning the publish starts a new table)"
 
 
