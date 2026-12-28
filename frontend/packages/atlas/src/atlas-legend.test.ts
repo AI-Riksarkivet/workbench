@@ -36,12 +36,17 @@ describe('which group takes which colour', () => {
 		]);
 	});
 
-	it('weighs a sample’s points by the rows each stands for', () => {
-		const stands = Float32Array.from([10, 1, 1, 1, 0]);
+	it('is told of a sampled map from its sample alone, whatever part of the rest its view shows', () => {
+		const toldBeside = (read: number[]): number[] => [
+			...new Ranks()
+				.read({}, 'topic', read, isNone, { sample: () => [0, 0, 1], settled: true })!
+				.keys(),
+		];
 
-		const told = new Ranks().read({}, 'topic', [0, 1, 1, 1, 2], isNone, { stands, settled: true })!;
-
-		expect([...told.keys()]).toEqual([0, 1]);
+		expect([toldBeside([1, 1, 1, 2]), toldBeside([0, 2])]).toEqual([
+			[0, 1, 2],
+			[0, 1, 2],
+		]);
 	});
 });
 

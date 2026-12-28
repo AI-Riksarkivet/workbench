@@ -129,7 +129,8 @@
 	const partial = $derived.by(() => {
 		if (points === null || points.total === undefined) return null;
 		const total = points.total.toLocaleString();
-		if (points.sample) return `Shares are from a sample of the ${total} points.`;
+		if (points.sample)
+			return `Shares are of all ${total} rows, estimated from the points drawn. The legend counts the points.`;
 		let held = points.count;
 		if (points.loaded) {
 			held = 0;

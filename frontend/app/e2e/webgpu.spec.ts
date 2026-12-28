@@ -529,7 +529,7 @@ test('in the dock, a map selection becomes the results, and a search afterwards 
 	await page.getByRole('button', { name: 'Select cluster #1, 20 points' }).click();
 	await page.getByRole('button', { name: 'Show as results' }).click();
 	const results = page.getByRole('list', { name: 'Search results' }).getByRole('listitem');
-	await expect(page.getByText('Atlas: 20 points selected')).toBeVisible();
+	await expect(page.getByText('Atlas: 20 points', { exact: true })).toBeVisible();
 	await expect(results).toHaveCount(20);
 	await expect(shown(page, 'Results')).toHaveText('20 rows of the atlas selection');
 
@@ -1462,6 +1462,16 @@ test('the atlas writes each cluster’s name on its region, none inside one grou
 	await zoom.getByRole('button', { name: 'Fit to view' }).click();
 	await expect(zoom.getByTestId('zoom-level')).toHaveText('100%');
 	await expect.poll(names).toEqual(every);
+
+	// Farther off than every point in half the view there is nothing more to see.
+	await atlasAtRest(page);
+	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+	await page.mouse.wheel(0, 9000);
+	await expect(zoom.getByTestId('zoom-level')).toHaveText('54%');
+	await expect(zoom.getByRole('button', { name: 'Zoom out' })).toHaveAttribute(
+		'aria-disabled',
+		'true',
+	);
 });
 
 /** Have the map of `page`'s person answer with the points of two topics, each of three finer ones, and its description say so. */
@@ -3362,5 +3372,6 @@ test('a popped-out atlas opens its Help and More in its own window, and Escape t
 		await window.keyboard.press(key);
 		await expect(chip).toHaveCount(0);
 		await expect(map).toBeFocused();
+		await expect(map).toHaveAccessibleName('Map');
 	}
 });

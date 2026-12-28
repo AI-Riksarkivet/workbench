@@ -16,6 +16,12 @@ export type ZoomEnd = 'closest' | 'widest';
 export const pictureEnd = (zoom: number): ZoomEnd | null =>
 	zoom <= PICTURE_ZOOM.least ? 'widest' : zoom >= PICTURE_ZOOM.most ? 'closest' : null;
 
+/** A view's scale as its controls say it: in percent, one past 100 times in times, and one under half a percent as less. */
+export function zoomLevel(scale: number): string {
+	if (scale >= 100) return `${Math.round(scale).toLocaleString()}×`;
+	return scale < 0.005 ? '<1%' : `${Math.round(scale * 100)}%`;
+}
+
 /**
  * What the zoom controls drive: a view that can be zoomed and fitted and, where it is of a still, shown at its own size.
  * Each canvas hands its own to the same controls.

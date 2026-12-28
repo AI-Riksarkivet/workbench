@@ -151,6 +151,7 @@
 		x: xs,
 		y: ys,
 		home,
+		whole,
 		label,
 		baseRgb,
 		// aliased: a bare `state` binding shadows the `$state` rune (svelte error).
@@ -184,6 +185,8 @@
 		/** What a fit shows, and which points it is of: another box of the same points (more of them arrived) is eased to
 		 *  while the reader has not moved the camera, never after. */
 		home: { of: string; box: Extent };
+		/** The box every point known lies in. */
+		whole: Extent;
 		/** The map in words. */
 		label: string;
 		baseRgb: Uint8Array; // length 4*count, each point's hue; the fourth byte is unused
@@ -235,14 +238,17 @@
 	/** Whether the camera is where a request centred it (`focus`), and the reader has not moved it since: a resize keeps
 	 *  the point in the middle. */
 	let centred = false;
-	/** How far out of the fit, and into it, the camera goes. */
-	const ZOOM_MOST = 1e5;
+	/** How far into the fit the camera goes: past it a step between two positions is seen, which are 32-bit floats. */
+	const CLOSEST = 1e4;
+	/** How much of the view every point takes, those the fit leaves out too, where the camera is farthest off. */
+	const WIDEST_SHARE = 0.5;
+	const widest = (): number =>
+		Math.min(camera.fitScale, camera.around(whole, insets, { share: WIDEST_SHARE }).scale);
 	const camera: MapCamera = new MapCamera({
 		canvas: () => gpuCanvas,
 		size: () => ({ width, height }),
 		seen: () => drawnOnce,
-		clamp: (scale) =>
-			Math.max(camera.fitScale / ZOOM_MOST, Math.min(camera.fitScale * ZOOM_MOST, scale)),
+		clamp: (scale) => Math.max(widest(), Math.min(camera.fitScale * CLOSEST, scale)),
 		fit: () => {
 			onMoved?.();
 			fit(true);

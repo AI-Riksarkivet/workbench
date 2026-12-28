@@ -4,7 +4,7 @@
 	import { Maximize, ZoomIn, ZoomOut } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { cn } from '@ui-kit/core/utils';
-	import type { Zoomable } from './zoom.ts';
+	import { zoomLevel, type Zoomable } from './zoom.ts';
 
 	let {
 		target,
@@ -22,7 +22,7 @@
 
 	const key = (k: string): string => (keys ? ` (${k})` : '');
 
-	const percent = $derived(`${Math.round(target.scale * 100)}%`);
+	const level = $derived(zoomLevel(target.scale));
 </script>
 
 <div
@@ -51,7 +51,7 @@
 	<output
 		class="text-muted-foreground min-w-11 text-center text-xs tabular-nums"
 		aria-label="Zoom level"
-		data-testid="zoom-level">{percent}</output
+		data-testid="zoom-level">{level}</output
 	>
 	<Button
 		variant="ghost"

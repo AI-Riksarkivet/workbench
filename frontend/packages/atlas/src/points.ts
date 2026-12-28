@@ -52,7 +52,13 @@ export interface Points {
 	/** Where the points are drawn from a sample: how many of the first are the sample's, and how many of the source's rows
 	 *  each of those stands for. One is drawn no more (`loaded`) while the rows round it are held themselves, each of which
 	 *  stands for itself. */
-	sample?: { count: number; each: number };
+	sample?: {
+		count: number;
+		each: number;
+		/** What the channel `name` says of every one of the sample's, null their clusters: those drawn no more too, whose
+		 *  own codes say none. The same whatever part of the source is held. */
+		codesOf(name: string | null): Int32Array;
+	};
 	/** The state of the source they are of, where it has one: what is read beside them is read again for another. */
 	version?: string;
 	/** Whether they are grouped, said where `cluster` may be yet to arrive. */
@@ -396,7 +402,15 @@ export class AtlasAssembly {
 			keys: {},
 			channels,
 			loaded: new Uint8Array(n),
-			...(this.sampled ? { sample: { count: this.#sampleCount, each } } : {}),
+			...(this.sampled
+				? {
+						sample: {
+							count: this.#sampleCount,
+							each,
+							codesOf: (name: string | null) => this.#sampleCodes(name),
+						},
+					}
+				: {}),
 			...(manifest.version === null ? {} : { version: manifest.version }),
 			...(manifest.space ? { space: manifest.space } : {}),
 		};
@@ -576,6 +590,16 @@ export class AtlasAssembly {
 		this.#free.push(from);
 		this.#free.sort((a, b) => b - a);
 		return [from, from + count];
+	}
+
+	#sampleCodes(name: string | null): Int32Array {
+		const { cluster, channels } = this.#points;
+		const codes = (name === null ? cluster! : channels[name]!.codes).slice(0, this.#sampleCount);
+		for (const [id, kept] of this.#hiddenCodes) {
+			const own = name === null ? kept.cluster : kept.channels[name]!;
+			this.#sampleOf.get(id)!.forEach((i, k) => (codes[i] = own[k]!));
+		}
+		return codes;
 	}
 
 	/** The points as they stand: a new value over the same arrays, so a view that compares what it was given sees each

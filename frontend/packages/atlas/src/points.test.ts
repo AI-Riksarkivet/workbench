@@ -243,6 +243,12 @@ describe('AtlasAssembly', () => {
 		// The sample point the far chunk holds is hidden: drawn by no flag and counted in no cluster.
 		expect(Array.from(assembly.points().loaded!)).toEqual([1, 0, 1, 1, 1]);
 		expect(Array.from(assembly.points().cluster!)).toEqual([0, -1, 0, 0, 1]);
+		// What the sample says of the whole is asked of all of it, that point included.
+		const { codesOf } = assembly.points().sample!;
+		expect([Array.from(codesOf(null)), Array.from(codesOf('collection'))]).toEqual([
+			[0, 1],
+			[0, 1],
+		]);
 		expect(assembly.add(near, store.admit('atlas-chunk', 'near', 'near', payload('3')))).toBeNull();
 		expect(assembly.release('far')).toEqual([2, 5]);
 		expect(Array.from(assembly.points().loaded!)).toEqual([1, 1, 0, 0, 0]);

@@ -79,7 +79,7 @@
 	 * selection writes the states alone.
 	 */
 	import { observeSize } from '@ui-kit/core/element-size';
-	import { clearsSelection } from './atlas-keys.ts';
+	import { ATLAS_KEYS, clearsSelection } from './atlas-keys.ts';
 	import GpuScatter, { type Pointed } from './gpu-scatter.svelte';
 	import type { NearMarks } from './atlas-spokes.pipeline.ts';
 	import { program as dotProgram } from './atlas-points.pipeline.ts';
@@ -668,7 +668,10 @@
 			colouredBy,
 			codes,
 			(code) => code < 0 || (labels !== null && !labels[code]),
-			{ stands: p.sample ? standsOf(p) : null, settled },
+			{
+				sample: p.sample && (() => p.sample!.codesOf(colouredBy === 'cluster' ? null : colouredBy)),
+				settled,
+			},
 		);
 		return slotOf && { slotOf, hues: MAX_DISTINCT };
 	});
@@ -1167,8 +1170,11 @@
 		{@attach observeSize((w, h) => ([mapW, mapH] = [w, h]))}
 		{@attach clears}
 		data-map
+		role="group"
+		aria-label="Map"
+		aria-keyshortcuts={ATLAS_KEYS.clear.press[0]}
 		tabindex="-1"
-		class="@container relative h-full min-h-0 outline-none"
+		class="focus-visible:after:ring-ring @container relative h-full min-h-0 outline-none focus-visible:after:pointer-events-none focus-visible:after:absolute focus-visible:after:inset-0 focus-visible:after:z-20 focus-visible:after:ring-2 focus-visible:after:ring-inset"
 	>
 		{#if gpuReason}
 			{@render undrawn({ kind: 'unsupported', reason: gpuReason })}
@@ -1183,6 +1189,7 @@
 					{x}
 					{y}
 					{home}
+					whole={extent}
 					label={described}
 					{baseRgb}
 					state={pointState}

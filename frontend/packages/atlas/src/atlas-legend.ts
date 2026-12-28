@@ -35,14 +35,15 @@ export class Ranks {
 	readonly #held = new Map<string, Map<number, number>>();
 
 	/** The order of the groups `codes` puts the points in, under `mode`, of the points held in `of`; a code `isNone` says
-	 *  names no group has no place; null until it is told. `stands` is how many rows each point stands for (one each where
-	 *  it is null), and `settled` whether these are all the points there will be to tell by. */
+	 *  names no group has no place; null until it is told. `settled` is whether these are all the points there will be to
+	 *  tell by. `sample` gives the codes of a sample of the whole, which tell the order alone: they are the same wherever the
+	 *  map is drawn, and the points read beside them are what its view happens to show. */
 	read(
 		of: object,
 		mode: string,
 		codes: ArrayLike<number>,
 		isNone: (code: number) => boolean,
-		{ stands = null, settled }: { stands?: Float32Array | null; settled: boolean },
+		{ sample, settled }: { sample?: (() => ArrayLike<number>) | undefined; settled: boolean },
 	): ReadonlyMap<number, number> | null {
 		if (this.#of !== of) {
 			this.#of = of;
@@ -50,23 +51,17 @@ export class Ranks {
 		}
 		const told = this.#held.get(mode);
 		if (told === undefined && !settled) return null;
-		const counts = stands === null ? tally(codes) : weighed(codes, stands);
 		const held = new Map(told);
-		[...counts]
-			.filter(([code, n]) => n > 0 && !held.has(code) && !isNone(code))
-			.sort((a, b) => b[1] - a[1] || a[0] - b[0])
-			.forEach(([code]) => held.set(code, held.size));
+		const place = (counts: Map<number, number>): void =>
+			[...counts]
+				.filter(([code, n]) => n > 0 && !held.has(code) && !isNone(code))
+				.sort((a, b) => b[1] - a[1] || a[0] - b[0])
+				.forEach(([code]) => held.set(code, held.size));
+		if (told === undefined && sample) place(tally(sample()));
+		place(tally(codes));
 		this.#held.set(mode, held);
 		return held;
 	}
-}
-
-/** How many rows the points of each code stand for. */
-function weighed(codes: ArrayLike<number>, stands: Float32Array): Map<number, number> {
-	const counts = new Map<number, number>();
-	for (let i = 0; i < codes.length; i++)
-		if (stands[i]! > 0) counts.set(codes[i]!, (counts.get(codes[i]!) ?? 0) + stands[i]!);
-	return counts;
 }
 
 /** The codes of `picked`, a channel's as it was read when its points were picked, as `now` gives them: the same labels read
