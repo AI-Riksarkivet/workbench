@@ -20,6 +20,10 @@ reasons are also in the hunks. Here they are in one place.
   window of its own opens its menus in that window's document, whose elements are instances of that window's class. A
   development build (`make app-dev`) refused them, and popping a panel out ended the page. A production build never
   makes the check.
+- **`body-scroll-lock.svelte.js`, `scroll-lock.svelte` and `portal.svelte`: a document's body is locked by its own
+  layers.** An open dialog or menu keeps the page behind it from taking a press or scrolling, by a style on the page's
+  body. One opened in a popped-out panel's window locked the page, which takes presses beside it, and left that window's
+  body as it was. The locks are now held once a document, and a layer locks the one its portal put it in.
 - **`use-text-selection-layer.svelte.js`: the layer's node is a plain value that the document's pointerdown
   listener reads.** A pointerdown that closes the layer reaches the listener after the subtree went inert. Reading the
   `$derived` ref there raises the same warning.

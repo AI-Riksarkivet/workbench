@@ -86,7 +86,7 @@ index 8f61049027d02bb4ccb1b8ed89d1d0ba24b3abc5..5ecf9ea1b4a11c60baf2f92833cf5284
          }
          this.#scopeStack.current = this.#scopeStack.current.filter((s) => s !== scope);
 diff --git a/dist/bits/utilities/portal/portal.svelte b/dist/bits/utilities/portal/portal.svelte
-index f8135ab7160f2a2baa476d27a7eff75e0843300a..95863b91daeb2c26da1e38f1b74cf5c82b50fe81 100644
+index f8135ab7160f2a2baa476d27a7eff75e0843300a..46d20aae4bcb1616889fd85f99e4d191dad4898e 100644
 --- a/dist/bits/utilities/portal/portal.svelte
 +++ b/dist/bits/utilities/portal/portal.svelte
 @@ -29,7 +29,10 @@
@@ -101,6 +101,41 @@ index f8135ab7160f2a2baa476d27a7eff75e0843300a..95863b91daeb2c26da1e38f1b74cf5c8
  			const type = localTarget === null ? "null" : typeof localTarget;
  			throw new TypeError(
  				`Unknown portal target type: ${type}. Allowed types: string (query selector) or Element.`
+@@ -56,7 +59,8 @@
+ 		instance = mount(PortalConsumer, {
+ 			target: target,
+ 			props: { children },
+-			context,
++			// workbench patch: what is in it asks which document it is in before it has a node there (`scroll-lock.svelte`).
++			context: new Map(context).set("workbench.portal-document", target.ownerDocument),
+ 		});
+ 
+ 		return () => {
+diff --git a/dist/bits/utilities/scroll-lock/scroll-lock.svelte b/dist/bits/utilities/scroll-lock/scroll-lock.svelte
+index edcde85bb940d4a8758cee8641f8d1780bd77c29..d94ac0f8616a9a007de0691505ed22339c68846e 100644
+--- a/dist/bits/utilities/scroll-lock/scroll-lock.svelte
++++ b/dist/bits/utilities/scroll-lock/scroll-lock.svelte
+@@ -1,5 +1,5 @@
+ <script lang="ts">
+-	import { untrack } from "svelte";
++	import { getContext, untrack } from "svelte";
+ 	import type { ScrollLockProps } from "./index.js";
+ 	import { BodyScrollLock } from "../../../internal/body-scroll-lock.svelte.js";
+ 
+@@ -9,9 +9,12 @@
+ 		blockPointer = () => true,
+ 	}: ScrollLockProps & { blockPointer?: () => boolean } = $props();
+ 
++	// workbench patch: the document the portal it is in put it in, whose body is the one to lock.
++	const portalledTo = getContext<Document | undefined>("workbench.portal-document");
++
+ 	untrack(() => {
+ 		if (preventScroll) {
+-			new BodyScrollLock(preventScroll, () => restoreScrollDelay, blockPointer);
++			new BodyScrollLock(preventScroll, () => restoreScrollDelay, blockPointer, portalledTo);
+ 		}
+ 	});
+ </script>
 diff --git a/dist/bits/utilities/text-selection-layer/use-text-selection-layer.svelte.js b/dist/bits/utilities/text-selection-layer/use-text-selection-layer.svelte.js
 index f4ceb9f0dbafca1ecd980258f68bf434c67385b8..0eedd945ec98b882e949b4976ca4400c553a3943 100644
 --- a/dist/bits/utilities/text-selection-layer/use-text-selection-layer.svelte.js
@@ -157,6 +192,62 @@ index f4ceb9f0dbafca1ecd980258f68bf434c67385b8..0eedd945ec98b882e949b4976ca4400c
      };
      #resetSelectionLock = () => {
          this.#unsubSelectionLock();
+diff --git a/dist/internal/body-scroll-lock.svelte.d.ts b/dist/internal/body-scroll-lock.svelte.d.ts
+index 75d1f6eddad4ddb1dbf1b2cc937922f78a4467ef..c20ce11c574211d9e19bae15e9e7a57edf8c7d7f 100644
+--- a/dist/internal/body-scroll-lock.svelte.d.ts
++++ b/dist/internal/body-scroll-lock.svelte.d.ts
+@@ -6,5 +6,5 @@ export interface ScrollBodyOption {
+ export declare class BodyScrollLock {
+     #private;
+     readonly locked: ReadableBox<boolean> | undefined;
+-    constructor(initialState?: boolean | undefined, restoreScrollDelay?: Getter<number | null>, blockPointer?: Getter<boolean>);
++    constructor(initialState?: boolean | undefined, restoreScrollDelay?: Getter<number | null>, blockPointer?: Getter<boolean>, document?: Document);
+ }
+diff --git a/dist/internal/body-scroll-lock.svelte.js b/dist/internal/body-scroll-lock.svelte.js
+index 6251a80a953e7b0f107890e766338d8fc2aad726..140cd2f4f99321ce4418869a24331ba3d6887270 100644
+--- a/dist/internal/body-scroll-lock.svelte.js
++++ b/dist/internal/body-scroll-lock.svelte.js
+@@ -6,6 +6,22 @@ import { watch } from "runed";
+ import { SharedState } from "./shared-state.svelte.js";
+ import { BROWSER } from "esm-env";
+ import { on } from "svelte/events";
++// workbench patch: a document's locks are its own. A panel in a window of its own opens its menus and dialogs there: the
++// page's body was locked for them and that window's never was, so the page took no press while the window's did. All
++// that is held here is held once a document, whose `document` and `window` shadow the page's; in a root of its own, since
++// the first layer to ask is gone before the last.
++const locks = new WeakMap();
++function locksOf(document) {
++    let held = locks.get(document);
++    if (held === undefined) {
++        $effect.root(() => {
++            held = makeLocks(document, document.defaultView ?? globalThis.window);
++        });
++        locks.set(document, held);
++    }
++    return held;
++}
++function makeLocks(document, window) {
+ /** A map of lock ids to their `locked` state. */
+ const lockMap = new SvelteMap();
+ /** Whether each lock needs `pointer-events: none` on the body. Entries track `lockMap`'s keys. */
+@@ -230,13 +246,16 @@ const bodyLockStackCount = new SharedState(() => {
+         ensureInitialStyleCaptured,
+     };
+ });
++return { bodyLockStackCount, pointerBlockers };
++}
+ export class BodyScrollLock {
+     #id = useId();
+     #initialState;
+     #restoreScrollDelay = () => null;
+     #countState;
+     locked;
+-    constructor(initialState, restoreScrollDelay = () => null, blockPointer = () => true) {
++    constructor(initialState, restoreScrollDelay = () => null, blockPointer = () => true, document = globalThis.document) {
++        const { bodyLockStackCount, pointerBlockers } = locksOf(document);
+         this.#initialState = initialState;
+         this.#restoreScrollDelay = restoreScrollDelay;
+         this.#countState = bodyLockStackCount.get();
 diff --git a/dist/internal/events.js b/dist/internal/events.js
 index b5003ed265ed71f1c4a7dd34770d52afeca8ee3c..0f884e7249d373e398a7f87fbd393b4d7a945a4f 100644
 --- a/dist/internal/events.js

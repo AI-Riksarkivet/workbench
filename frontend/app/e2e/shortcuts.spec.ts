@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, person, signIn, test } from './session';
 import { openMore } from './panel';
+import { popOut } from './popout';
 
 // The one sheet of the page's keyboard shortcuts (`#lib/shell/shortcut-sheet.svelte`), made of the tables the page's own
 // handlers ask, and what the open page offers to do in the command palette (`#lib/shell/page-actions.svelte.ts`).
@@ -123,3 +124,55 @@ test('the sheet lists the Label grid’s shortcuts, and the labeling canvas’s 
 		'true',
 	);
 });
+
+for (const { key, name } of [
+	{ key: 'Control+k', name: 'Go to' },
+	{ key: '?', name: 'Keyboard shortcuts' },
+])
+	test(`${key} opens “${name}” in the window it is pressed in, also while it is open in another, and takes the pointer and gives back the focus there alone`, async ({
+		page,
+		context,
+	}) => {
+		await signIn(context, person('Ada'));
+		await page.goto(`${LETTERS}?row=letter-001&row=0`);
+		const popout = await popOut(page, 'Player');
+		const here = page.getByRole('button', { name: /^Tables and versions/ });
+		const there = popout.getByRole('button', { name: 'Next page' });
+		const layer = (on: Page): Locator => on.getByRole('dialog', { name });
+		/** Whether the page and the popped-out window are held by a dialog: what is behind one takes no press. */
+		const held = (): Promise<boolean[]> =>
+			Promise.all(
+				[page, popout].map((on) =>
+					on.evaluate(() => getComputedStyle(document.body).pointerEvents === 'none'),
+				),
+			);
+		await there.focus();
+		await here.focus();
+
+		await page.keyboard.press(key);
+		await expect(layer(page)).toBeVisible();
+		await expect.poll(held).toEqual([true, false]);
+		await popout.keyboard.press(key);
+		await expect(layer(popout)).toBeVisible();
+		await expect(layer(page)).toHaveCount(0);
+		await expect.poll(held).toEqual([false, true]);
+		await popout.keyboard.press('Escape');
+		await expect(layer(popout)).toHaveCount(0);
+		await expect(there).toBeFocused();
+		await expect(here).toBeFocused();
+		await expect.poll(held).toEqual([false, false]);
+
+		await popout.keyboard.press(key);
+		await expect(layer(popout)).toBeVisible();
+		await page.keyboard.press(key);
+		await expect(layer(page)).toBeVisible();
+		await expect(layer(popout)).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await expect(here).toBeFocused();
+
+		await popout.keyboard.press(key);
+		await expect(layer(popout)).toBeVisible();
+		await popout.close();
+		await here.click();
+		await expect(page.getByRole('button', { name: 'Check for newer versions' })).toBeVisible();
+	});
