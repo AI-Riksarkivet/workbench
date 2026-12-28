@@ -24,7 +24,8 @@
 	import FitTip from '#lib/dock/FitTip.svelte';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
 	import PanelHelp from '#lib/dock/PanelHelp.svelte';
-	import { counted, type FooterFields } from '#lib/dock/panel-footer.ts';
+	import { counted } from '#lib/words.ts';
+	import { type FooterFields } from '#lib/dock/panel-footer.ts';
 	import ReadRow from '#lib/read-list/ReadRow.svelte';
 	import { SHOWN_IN } from '#lib/read-list/doors.ts';
 	import { byPlace, listReads, readsAsText } from '#lib/read-list/list.ts';

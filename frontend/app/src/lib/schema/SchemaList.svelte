@@ -10,7 +10,7 @@
 	import type { DatasetSchema, SchemaTable } from '#lib/api/datasets.api.ts';
 	import UsePicker from '#lib/describe/UsePicker.svelte';
 	import { placed, type Lit, type Picking } from '#lib/describe/picking.ts';
-	import { counted } from '#lib/dock/panel-footer.ts';
+	import { counted } from '#lib/words.ts';
 	import { tableIcon } from './role-icons.ts';
 	import {
 		coverage,

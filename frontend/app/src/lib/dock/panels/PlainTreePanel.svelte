@@ -28,13 +28,8 @@
 	import NoTable from '#lib/plain/NoTable.svelte';
 	import SetupForm from '#lib/plain/SetupForm.svelte';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
-	import {
-		bothCuts,
-		counted,
-		extentCut,
-		notesCut,
-		type FooterFields,
-	} from '#lib/dock/panel-footer.ts';
+	import { counted } from '#lib/words.ts';
+	import { bothCuts, extentCut, notesCut, type FooterFields } from '#lib/dock/panel-footer.ts';
 	import FilterChip from '#lib/dock/FilterChip.svelte';
 	import PanelHelp from '#lib/dock/PanelHelp.svelte';
 	import TreeCrumbs from '#lib/topics/TreeCrumbs.svelte';

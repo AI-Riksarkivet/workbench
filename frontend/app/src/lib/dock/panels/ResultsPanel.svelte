@@ -21,7 +21,6 @@
 	import { pageActions } from '#lib/shell/page-actions.svelte.ts';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
 	import {
-		counted,
 		range,
 		rangeOfMore,
 		bothCuts,
@@ -83,7 +82,7 @@
 	import { fmtTime, hitKey, makeHighlighter, queryTerms } from '#lib/explore/utils.ts';
 	import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
 	import { failureText, refusesRequest, statusOf } from '#lib/failure.ts';
-	import { asSentence } from '#lib/words.ts';
+	import { counted, asSentence } from '#lib/words.ts';
 	import VersionGoneNote from '#lib/dock/VersionGoneNote.svelte';
 
 	const ds = activeView();

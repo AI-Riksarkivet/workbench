@@ -1,7 +1,8 @@
 <script lang="ts">
 	/** The whole of what is known of one listed read: each fact under its name, in words. */
 	import { StatusMark } from '@ui-kit/core/status-mark';
-	import { counted, readTime } from '#lib/dock/panel-footer.ts';
+	import { counted } from '#lib/words.ts';
+	import { readTime } from '#lib/dock/panel-footer.ts';
 	import { againText, bytesText, partsText, type Listed } from './list.ts';
 
 	let { item }: { item: Listed } = $props();

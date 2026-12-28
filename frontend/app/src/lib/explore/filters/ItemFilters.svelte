@@ -9,7 +9,7 @@
 	import { columnValues } from '#lib/api/matches.api.ts';
 	import { filterColumns } from '#lib/api/explore.api.ts';
 	import { reading } from '#lib/api/reading.ts';
-	import { counted } from '#lib/dock/panel-footer.ts';
+	import { counted } from '#lib/words.ts';
 	import { explore, type Selection } from '#lib/explore/explore.svelte.ts';
 	import Filters, { type OtherChip } from './Filters.svelte';
 	import { columnName, itemColumns, itemsTable } from './item-columns.ts';

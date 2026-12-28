@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { counted } from '#lib/words.ts';
 import {
 	bothCuts,
-	counted,
 	extentCut,
 	notesCut,
 	range,

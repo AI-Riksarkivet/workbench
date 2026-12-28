@@ -7,6 +7,7 @@
 	// refusal (one the store makes) is the door's own words, shown as they are.
 	import { Badge } from '@ui-kit/core/badge';
 	import { formatDateTime } from '#lib/dates.ts';
+	import { counted } from '#lib/words.ts';
 	import { Button } from '@ui-kit/core/button';
 	import { Card } from '@ui-kit/core/card';
 	import { Input } from '@ui-kit/core/input';
@@ -229,7 +230,7 @@
 	{#if last && last.state === 'written'}
 		<p class="text-xs" data-testid="export-result">
 			<Badge variant="success">Exported</Badge>
-			{last.rows} rows written to <span class="font-mono">{last.uri}</span>
+			{counted(last.rows ?? 0, 'row')} written to <span class="font-mono">{last.uri}</span>
 		</p>
 	{/if}
 
@@ -247,7 +248,9 @@
 									: 'warning'}>{made.state}</Badge
 						>
 						<span class="font-mono">{made.uri}</span>
-						{#if made.rows != null}<span class="text-muted-foreground">{made.rows} rows</span>{/if}
+						{#if made.rows != null}<span class="text-muted-foreground"
+								>{counted(made.rows, 'row')}</span
+							>{/if}
 						<span class="text-muted-foreground">
 							by <PersonName principal={made.started_by} {people} />, {formatDateTime(
 								made.exported_at,

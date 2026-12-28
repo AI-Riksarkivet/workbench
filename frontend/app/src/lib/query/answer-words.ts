@@ -1,14 +1,8 @@
 /** What the Query panel's footer says of an answer: which of its rows are shown, or how much of the graph it draws, and
  *  what of it a bound left out. Pure. */
 import type { AnsweredItems, DrawnAnswer, QueryPage } from '#lib/api/query.api.ts';
-import {
-	bothCuts,
-	counted,
-	notesCut,
-	range,
-	type Cut,
-	type FooterFields,
-} from '#lib/dock/panel-footer.ts';
+import { counted } from '#lib/words.ts';
+import { bothCuts, notesCut, range, type Cut, type FooterFields } from '#lib/dock/panel-footer.ts';
 
 type Said = Required<Pick<FooterFields, 'shown' | 'cut' | 'notes'>>;
 

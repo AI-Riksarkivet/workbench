@@ -5,7 +5,7 @@
 	 */
 	import { Table2, TriangleAlert } from '@lucide/svelte';
 	import type { DatasetSchema, SchemaTable } from '#lib/api/datasets.api.ts';
-	import { counted } from '#lib/dock/panel-footer.ts';
+	import { counted } from '#lib/words.ts';
 	import OpenRows from './OpenRows.svelte';
 
 	let {

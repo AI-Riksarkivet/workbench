@@ -3,7 +3,7 @@
  * each wording is held by its unit test; `TableHistory.svelte` draws them.
  */
 import type { HistoryVersion } from '#lib/api/datasets.api.ts';
-import { counted } from './panel-footer.ts';
+import { counted } from '#lib/words.ts';
 
 /** Lance's operations (`lance_docs/lance/format/table/transaction.md`) as a person reads them. */
 const DONE: Readonly<Record<string, string>> = {

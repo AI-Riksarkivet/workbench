@@ -5,6 +5,8 @@
  * `PanelFrame.svelte` draws them.
  */
 
+import { counted } from '#lib/words.ts';
+
 /** What a bound or a sample left out: the few words the line holds, and the whole of it, shown on hover and focus. */
 export interface Cut {
 	text: string;
@@ -22,11 +24,6 @@ export interface FooterFields {
 	notes?: readonly string[];
 	ms?: number | null;
 	settling?: boolean;
-}
-
-/** `n` things, the noun agreeing with the number: "1 row", "12,430 rows". */
-export function counted(n: number, one: string, other = `${one}s`): string {
-	return `${n.toLocaleString()} ${n === 1 ? one : other}`;
 }
 
 /** How many of all there are match, as a map lights them: "20,412 of 145,175 match", or what a match does where that is

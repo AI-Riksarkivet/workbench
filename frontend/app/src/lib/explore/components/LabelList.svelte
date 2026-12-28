@@ -12,7 +12,7 @@
 	import { Chip } from '@ui-kit/core/chip';
 	import { ClassMark } from '@ui-kit/core/class-mark';
 	import * as Collapsible from '@ui-kit/core/collapsible';
-	import { counted } from '#lib/dock/panel-footer.ts';
+	import { counted } from '#lib/words.ts';
 	import {
 		listedLabels,
 		madeOn,

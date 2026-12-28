@@ -35,13 +35,8 @@
 	import NoTable from '#lib/plain/NoTable.svelte';
 	import SetupForm from '#lib/plain/SetupForm.svelte';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
-	import {
-		bothCuts,
-		counted,
-		extentCut,
-		notesCut,
-		type FooterFields,
-	} from '#lib/dock/panel-footer.ts';
+	import { counted } from '#lib/words.ts';
+	import { bothCuts, extentCut, notesCut, type FooterFields } from '#lib/dock/panel-footer.ts';
 	import PanelHelp from '#lib/dock/PanelHelp.svelte';
 	import { plain } from '#lib/plain/plain.svelte.ts';
 	import type { GraphSetup } from '#lib/api/setups.ts';

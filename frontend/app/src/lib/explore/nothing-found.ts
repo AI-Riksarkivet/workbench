@@ -2,7 +2,7 @@
  * What the Results panel says where it has nothing to list: that a selection has no rows, or that a search found none
  * and which other way of searching this dataset might, naming only what the dataset offers. Pure.
  */
-import { counted } from '#lib/dock/panel-footer.ts';
+import { counted } from '#lib/words.ts';
 import type { SearchSpec } from '@workbench/explorer-api';
 
 export interface Nothing {

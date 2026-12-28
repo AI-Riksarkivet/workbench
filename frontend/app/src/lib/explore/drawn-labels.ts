@@ -15,7 +15,7 @@ import type { GoneLabels, ItemLabels, Publish } from '#lib/api/labels.api.ts';
 import type { People } from '#lib/api/projects.types.ts';
 import { inWords } from '#lib/dataset-label.ts';
 import { formatDateTime } from '#lib/dates.ts';
-import { counted } from '#lib/dock/panel-footer.ts';
+import { counted } from '#lib/words.ts';
 import type { LinkEdge } from '@workbench/image';
 import { RowProjection, type AnnoRow } from '#lib/labels/annotation-rows.ts';
 import { pathText } from '#lib/labels/class-tree.ts';

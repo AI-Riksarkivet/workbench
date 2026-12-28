@@ -9,7 +9,7 @@ import type {
 	SchemaIndex,
 	SchemaTable,
 } from '#lib/api/datasets.api.ts';
-import { counted } from '#lib/dock/panel-footer.ts';
+import { counted } from '#lib/words.ts';
 
 type Role = SchemaTable['roles'][number]['role'];
 

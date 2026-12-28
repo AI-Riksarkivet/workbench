@@ -49,9 +49,9 @@
 	import FitItem from '#lib/dock/FitItem.svelte';
 	import FitTip from '#lib/dock/FitTip.svelte';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
+	import { counted } from '#lib/words.ts';
 	import {
 		bothCuts,
-		counted,
 		extentCut,
 		matching,
 		notesCut,

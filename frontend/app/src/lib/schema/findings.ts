@@ -6,7 +6,7 @@
  */
 import type { Finding, IntegrityReport } from '#lib/api/datasets.api.ts';
 import type { RowFilter } from '@workbench/explorer-api/row-filters';
-import { counted } from '#lib/dock/panel-footer.ts';
+import { counted } from '#lib/words.ts';
 
 /** One thing wrong, and the filters whose rows it is about; null where no filter lists them. */
 export interface Fault {

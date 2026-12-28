@@ -11,7 +11,7 @@
 	import type { DatasetSchema, Finding } from '#lib/api/datasets.api.ts';
 	import type { RowFilter } from '@workbench/explorer-api/row-filters';
 	import { formatMoment } from '#lib/dates.ts';
-	import { counted } from '#lib/dock/panel-footer.ts';
+	import { counted } from '#lib/words.ts';
 	import { checking } from './check.svelte.ts';
 	import {
 		exampleFilters,

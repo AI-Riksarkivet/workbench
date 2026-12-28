@@ -9,7 +9,8 @@
 	import { formatRelative, formatZoned } from '@ui-kit/core/utils';
 	import type { Asked } from '#lib/api/query.api.ts';
 	import FitTip from '#lib/dock/FitTip.svelte';
-	import { counted, readTime } from '#lib/dock/panel-footer.ts';
+	import { counted } from '#lib/words.ts';
+	import { readTime } from '#lib/dock/panel-footer.ts';
 	import { afterClosing } from './after-closing.ts';
 	import type { PastQuery } from './history.ts';
 	import { past } from './past.svelte.ts';

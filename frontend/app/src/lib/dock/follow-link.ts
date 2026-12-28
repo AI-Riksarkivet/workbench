@@ -18,7 +18,7 @@ import { fitFilters } from '#lib/explore/filters/filters.ts';
 import { itemColumns, itemsTable } from '#lib/explore/filters/item-columns.ts';
 import { graphGate } from '#lib/explore/pane-capabilities.ts';
 import { readDockLink, type DockLink } from './link.ts';
-import { counted } from './panel-footer.ts';
+import { counted } from '#lib/words.ts';
 
 type LinkedView = ThumbView &
 	Parameters<typeof graphGate>[0] & {

@@ -12,6 +12,7 @@
 	//     as the annotator read it back from the provenance door.
 	import { Badge } from '@ui-kit/core/badge';
 	import { formatTime } from '#lib/dates.ts';
+	import { counted } from '#lib/words.ts';
 	import { Button } from '@ui-kit/core/button';
 	import { Card } from '@ui-kit/core/card';
 	import { Dialog } from '@ui-kit/core/dialog';
@@ -93,7 +94,7 @@
 					<span class="ml-1 font-mono text-xs">{project.published.table_id}</span>
 				</p>
 				<p class="text-muted-foreground text-xs">
-					{project.published.rows} rows · version {project.published.version} · by
+					{counted(project.published.rows, 'row')} · version {project.published.version} · by
 					<PersonName principal={project.published.published_by} {people} />
 				</p>
 				{#if project.published.lineage?.holds}
@@ -140,7 +141,8 @@
 				<p class="text-destructive text-xs">{project.publish_error}</p>
 				{#if project.pending_writes}
 					<p class="text-muted-foreground text-xs" data-testid="publish-written">
-						{written.length} of {project.pending_writes.batches} batches written to
+						{written.length} of {counted(project.pending_writes.batches, 'batch', 'batches')} written
+						to
 						<span class="font-mono">{project.pending_writes.table_id}</span>{written.length > 0
 							? ` (version ${written[written.length - 1]?.version})`
 							: ''}. A retry never writes those again.
@@ -172,7 +174,7 @@
 			</div>
 		{:else}
 			<p class="text-muted-foreground text-xs">
-				{listing?.terminal ?? 0} of {listing?.total ?? 0} items are accepted or skipped.
+				{listing?.terminal ?? 0} of {counted(listing?.total ?? 0, 'item')} accepted or skipped.
 			</p>
 			<Button
 				size="sm"
@@ -199,7 +201,7 @@
 				{#each project.abandoned_publishes as abandoned (abandoned.publish_id)}
 					<p class="text-muted-foreground text-xs">
 						<span class="font-mono">{abandoned.table_id}</span> — {abandoned.batches_written} of
-						{abandoned.batches} batches{abandoned.version != null
+						{counted(abandoned.batches, 'batch', 'batches')}{abandoned.version != null
 							? `, version ${abandoned.version}`
 							: ''}, never whole.
 					</p>

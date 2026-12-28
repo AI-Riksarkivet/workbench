@@ -12,7 +12,7 @@
 	import { placed, type Picking } from '#lib/describe/picking.ts';
 	import type { Place } from '#lib/describe/form.ts';
 	import UsePicker from '#lib/describe/UsePicker.svelte';
-	import { counted } from '#lib/dock/panel-footer.ts';
+	import { counted } from '#lib/words.ts';
 	import VersionButton from '#lib/dock/VersionButton.svelte';
 	import { FOLD, INDEX_LINES, PART, type CardPlan } from './diagram.ts';
 	import FieldMarks from './FieldMarks.svelte';

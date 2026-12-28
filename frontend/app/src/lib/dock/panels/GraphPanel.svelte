@@ -35,7 +35,8 @@
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import PanelFrame from '#lib/dock/PanelFrame.svelte';
 	import PanelHelp from '#lib/dock/PanelHelp.svelte';
-	import { bothCuts, counted, type FooterFields } from '#lib/dock/panel-footer.ts';
+	import { counted } from '#lib/words.ts';
+	import { bothCuts, type FooterFields } from '#lib/dock/panel-footer.ts';
 
 	// The dataset the graph's state is for (`graphExplorer.open`), not one a navigation is still loading.
 	const dataset = $derived(g.dataset ?? '');

@@ -16,7 +16,7 @@
 	import type { Publish } from '#lib/api/labels.api.ts';
 	import { formatDateTime } from '#lib/dates.ts';
 	import FitTip from '#lib/dock/FitTip.svelte';
-	import { counted } from '#lib/dock/panel-footer.ts';
+	import { counted } from '#lib/words.ts';
 	import { goneText, publishName } from '#lib/explore/drawn-labels.ts';
 	import { labels } from '#lib/explore/labels.svelte.ts';
 	import { MOST_SHOWN } from '#lib/explore/published-labels.ts';

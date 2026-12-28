@@ -18,7 +18,7 @@
 	 * noise" to bring it back (shown muted). Topic names are the data's own;
 	 * the chrome is English.
 	 */
-	import { counted } from '#lib/dock/panel-footer.ts';
+	import { counted } from '#lib/words.ts';
 	import { observeSize } from '@ui-kit/core/element-size';
 	import { Chart, Svg } from 'layerchart';
 	import { Treemap } from 'layerchart/hierarchy';

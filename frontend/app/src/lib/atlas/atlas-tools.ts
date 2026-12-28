@@ -5,7 +5,8 @@
  */
 import type { MapFacts } from '@workbench/atlas';
 import type { AtlasSpace } from '@workbench/explorer-api';
-import { counted, type FooterFields } from '#lib/dock/panel-footer.ts';
+import { counted } from '#lib/words.ts';
+import { type FooterFields } from '#lib/dock/panel-footer.ts';
 import type { ThumbSource } from './pictures.ts';
 
 export interface AtlasMapState {

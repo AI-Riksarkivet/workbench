@@ -8,8 +8,7 @@ import type { AsOf, DatasetFacts } from '#lib/api/datasets.api.ts';
 import type { TableAt } from '#lib/api/reading.ts';
 import type { GoneVersion } from '#lib/api/version-gone.svelte.ts';
 import { formatMoment } from '#lib/dates.ts';
-import { asSentence } from '#lib/words.ts';
-import { counted } from './panel-footer.ts';
+import { counted, asSentence } from '#lib/words.ts';
 
 /** What the bar says of a dataset no description applies to, or one that applies in part, and offers who may describe
  *  it. */

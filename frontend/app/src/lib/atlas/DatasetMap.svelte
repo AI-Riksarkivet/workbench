@@ -14,13 +14,8 @@
 	import { activeView } from '@workbench/explorer-api/descriptor';
 	import { atlasChunk, atlasManifest, atlasRows, atlasStatus } from '#lib/api/atlas.api.ts';
 	import { mediaLinks } from '#lib/api/media.api.ts';
-	import {
-		bothCuts,
-		counted,
-		matching,
-		selectionListed,
-		type Cut,
-	} from '#lib/dock/panel-footer.ts';
+	import { counted } from '#lib/words.ts';
+	import { bothCuts, matching, selectionListed, type Cut } from '#lib/dock/panel-footer.ts';
 	import ReadFailure from '#lib/dock/ReadFailure.svelte';
 	import { MAP_ROWS_MAX } from '#lib/explore/explore.svelte.ts';
 	import { SEND_TASK_CAP } from '#lib/explore/send.ts';

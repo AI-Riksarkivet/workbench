@@ -1065,7 +1065,7 @@ test('a manager picks a granted location for an export target, and an export say
 	);
 	await exports.getByTestId('export-to-target').click();
 	await expect(exports.getByTestId('export-result')).toHaveText(
-		'Exported 40 rows written to s3://workbench-exports/minutes/minutes_5e6f7a8b9c0d',
+		'Exported 1 row written to s3://workbench-exports/minutes/minutes_5e6f7a8b9c0d',
 	);
 	await expect(exports.getByTestId('export-record').getByTitle(who.sub)).toHaveText('Manager');
 

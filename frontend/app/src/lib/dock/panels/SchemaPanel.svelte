@@ -77,7 +77,7 @@
 	import PanelHelp from '#lib/dock/PanelHelp.svelte';
 	import ReadFailure from '#lib/dock/ReadFailure.svelte';
 	import { reasonsOf, undescribed } from '#lib/dock/status.ts';
-	import { counted, range, rangeOfMore, type FooterFields } from '#lib/dock/panel-footer.ts';
+	import { range, rangeOfMore, type FooterFields } from '#lib/dock/panel-footer.ts';
 	import { observeSize } from '@ui-kit/core/element-size';
 	import Subject from '#lib/identity/Subject.svelte';
 	import { plain as plainTable } from '#lib/plain/plain.svelte.ts';
@@ -87,7 +87,7 @@
 	import TableRows from '#lib/schema/TableRows.svelte';
 	import { planDiagram, type Diagram } from '#lib/schema/diagram.ts';
 	import { DESCRIBED_BY } from '#lib/schema/words.ts';
-	import { asSentence } from '#lib/words.ts';
+	import { counted, asSentence } from '#lib/words.ts';
 
 	let { dataset, plain, facts }: { dataset: string; plain: boolean; facts: DatasetFacts | null } =
 		$props();

@@ -2391,7 +2391,7 @@ export async function projectsDoor(
 				exported_at: new Date().toISOString(),
 				started_by: sub,
 				state: 'written',
-				rows: 40,
+				rows: 1,
 				batches: [{ version: 1 }],
 				version: 1,
 				error: null,
