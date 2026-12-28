@@ -48,7 +48,6 @@ from workbench.lancekit.read_summary import cut, scan, scan_batches
 from workbench.lancekit.row_filters import MAX_FILTERS, FilterOperator, RowFilter, asked_of, operators_of, where_of
 from workbench.lancekit.scans import SCAN_OPTIONS, SORT_ROW_FACTOR, SORT_ROW_OVERHEAD, decoded_width, fragment_steps, in_scan_slot, judged, scan_options
 from workbench.lancekit.words import finds_phrases
-from workbench.media.memory import release_memory
 from workbench.sources import NamespaceSource, SjobodSource, TablesSource
 
 
@@ -366,8 +365,8 @@ def read_page(
     Every read is bounded: a page starts no deeper than :data:`MAX_OFFSET`; a sort reads only its key column and row ids
     for the rows it skips, then the page's rows, within its bytes bounds and one of ``sort_slots``; a search or a ranking
     reads at most :data:`MAX_HITS` row ids and scores, then the page's rows; a filtered read is judged before it runs
-    (:func:`judged`), takes one of ``sort_slots`` and ends at :data:`FILTER_SECONDS`, or at its next step once ``stop``
-    is set; and each row is read through :func:`_projection`.
+    (:func:`judged`), takes one of ``sort_slots`` and ends at its next step once ``stop`` is set; nobody waits for a sort or a filter past
+    :data:`FILTER_SECONDS`; and each row is read through :func:`_projection`.
 
     Raises:
         ValidationError: The page asks for what the table cannot answer: a sort on a column Lance does not order or past
@@ -377,7 +376,7 @@ def read_page(
         UnprocessableError: A filter names no column of the table, or an operator or a value its column does not take.
         BuildsBusy: Every sort slot is taken (503 with Retry-After).
         CallerGone: ``stop`` was set: nobody waits for the page.
-        ServiceUnavailableError: A filtered read ran past :data:`FILTER_SECONDS`.
+        ServiceUnavailableError: A sort or a filtered read ran past :data:`FILTER_SECONDS`.
         NotFoundError: The row similar rows are asked for is not in the table.
     """
     columns = columns_of(ds.schema, info)
@@ -446,19 +445,21 @@ def read_page(
     if sort is None:
         return cells.answer(cells.rows(offset=query.offset, limit=query.limit), page)
     _require_sort_within(ds, sort.name, page.total, query)
-    with sort_slots.acquire():
-        try:
-            keys = scan(
-                ds,
-                columns=[sort.name],
-                offset=query.offset,
-                limit=query.limit,
-                order_by=[ColumnOrdering(sort.name, ascending=query.order is SortOrder.ASC)],
-                with_row_id=True,
-                **SCAN_OPTIONS,
-            )
-        finally:
-            release_memory()
+    keys = in_scan_slot(
+        sort_slots,
+        stop,
+        lambda _: scan(
+            ds,
+            columns=[sort.name],
+            offset=query.offset,
+            limit=query.limit,
+            order_by=[ColumnOrdering(sort.name, ascending=query.order is SortOrder.ASC)],
+            with_row_id=True,
+            **scan_options(ds, [sort.name]),
+        ),
+        doing="sorting",
+        helps="search or page it unsorted instead",
+    )
     return cells.answer(cells.by_rowid(keys.column(ROW_ID).combine_chunks()), page)
 
 
@@ -598,7 +599,7 @@ def _admitted(ds: lance.LanceDataset, where: str, query: RowsQuery, count: bool,
         limit=query.limit,
         order_by=[ColumnOrdering(query.sort, ascending=query.order is SortOrder.ASC)],
         with_row_id=True,
-        **SCAN_OPTIONS,
+        **scan_options(ds, [*reads, query.sort]),
     )
     return keys.column(ROW_ID).combine_chunks(), seen, True
 

@@ -43,7 +43,7 @@ from viewer.main import create_viewer_app
 from viewer.services import plain_rows
 from viewer.services.plain_rows import DETAIL_CHARS, LIST_ITEMS, MAX_OFFSET, PAGE_CHARS
 from workbench import build_slots
-from workbench.lancekit import registry
+from workbench.lancekit import registry, scans
 from workbench.lancekit.cells import FETCHED_BYTES, FOOTERS_ASKED
 
 
@@ -262,7 +262,7 @@ def test_a_dataset_whose_description_its_views_cannot_read_by_is_shown_plain_and
 def test_a_page_is_sorted_where_lance_orders_the_column_one_sort_at_a_time(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     answer = read_table(client.get(ROWS, params={"sort": "n", "order": "desc", "limit": 2, "offset": 1}))
     page = meta(answer, "page")
-    released = plain_rows.release_memory
+    released = scans.release_memory
     holding, finish = threading.Event(), threading.Event()
 
     def held_open() -> None:
@@ -272,7 +272,7 @@ def test_a_page_is_sorted_where_lance_orders_the_column_one_sort_at_a_time(clien
         released()
 
     # A sort holds its slot until its memory is given back: held there, a second sort meanwhile finds none free.
-    monkeypatch.setattr(plain_rows, "release_memory", held_open)
+    monkeypatch.setattr(scans, "release_memory", held_open)
     held: list[int] = []
     first = threading.Thread(target=lambda: held.append(client.get(ROWS, params={"sort": "n", "offset": 2}).status_code))
     first.start()

@@ -59,7 +59,7 @@ from workbench.governed.pooled import pool_bound
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit import read_summary
 from workbench.lancekit.absence import reads_as_absent
-from workbench.lancekit.catalog import CALL_TIMEOUT_S, OpeningNamespace, answer_of, begun, bounded, translate_catalog_errors
+from workbench.lancekit.catalog import CALL_TIMEOUT_S, DATA_SOURCE, OpeningNamespace, answer_of, begun, bounded, translate_catalog_errors
 from workbench.lancekit.confined import OutsideDeclaredBase, OutsideDeclaredLocations
 from workbench.lancekit.declaring import answers_in
 from workbench.lancekit.descriptor import (
@@ -240,7 +240,7 @@ def _open(
     opening = OpeningNamespace(client) if isinstance(source, SjobodSource) else client
     if at is None:
         with naming_unreadable(table_id[-1]):
-            ds = bounded(lambda: lance.dataset(namespace_client=opening, table_id=table_id, session=session))
+            ds = bounded(lambda: lance.dataset(namespace_client=opening, table_id=table_id, session=session), who=DATA_SOURCE)
     else:
         ds = _open_version(opening, table_id, at, session)
     require_bases_declared(ds, source, table_id[-1])
@@ -284,11 +284,11 @@ def _open_version(client: LanceNamespace, table_id: list[str], at: TableAt, sess
     table = table_id[-1]
     with naming_unreadable(table):
         try:
-            ds = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id, version=at.version, session=session))
+            ds = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id, version=at.version, session=session), who=DATA_SOURCE)
         except (OSError, ValueError) as exc:
             # Why, from the versions the table holds now (`read_at.version_failure`), asked of an open of it at its latest:
             # a table gone as a whole fails that open, which the catalog says by name.
-            latest = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id, session=session))
+            latest = bounded(lambda: lance.dataset(namespace_client=client, table_id=table_id, session=session), who=DATA_SOURCE)
             if (why := version_failure(latest, table, at.version, exc)) is not None:
                 raise why from exc
             raise
@@ -968,7 +968,7 @@ class DatasetHandle(BaseModel):
         newest version Lance cannot read, which an open would only be told again."""
         try:
             with naming_unreadable(table):
-                return answer_of(moved)
+                return answer_of(moved, who=DATA_SOURCE)
         except (ValueError, OSError) as exc:
             if reads_as_store_outage(exc):
                 raise ServiceUnavailableError(f"the store behind {table!r} is not answering") from exc
@@ -1270,7 +1270,7 @@ _REASONS: Final = (
     (NotFoundError, "it is not there any more"),
     (lance_namespace.TableNotFoundError, "it is not there any more"),
     (lance_namespace.NamespaceNotFoundError, "it is not there any more"),
-    (ServiceUnavailableError, "the catalog or its store did not answer"),
+    (ServiceUnavailableError, "the data's source did not answer"),
     (DatasetAbsentError, LISTED_NOT_WRITTEN),
     (TableTooNewError, TableTooNewError.reason),
     (TableDamagedError, TableDamagedError.reason),

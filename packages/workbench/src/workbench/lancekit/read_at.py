@@ -25,7 +25,7 @@ from fastapi import Query
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from workbench.exceptions import DomainError, UnprocessableError
-from workbench.lancekit.catalog import answer_of, begun, bounded
+from workbench.lancekit.catalog import DATA_SOURCE, answer_of, begun, bounded
 from workbench.lancekit.introspect import VERSION_WRITTEN, TableAt
 from workbench.lancekit.unreadable import naming_unreadable, unreadable
 from workbench.source_names import check_segments
@@ -160,7 +160,7 @@ def checked_out(ds: lance.LanceDataset, table: str, at: TableAt, asked: Future[l
     :func:`checkout` refuses it."""
     with naming_unreadable(table):
         try:
-            opened = answer_of(asked)
+            opened = answer_of(asked, who=DATA_SOURCE)
         except (OSError, ValueError) as exc:
             if (why := version_failure(ds, table, at.version, exc)) is not None:
                 raise why from exc

@@ -982,14 +982,17 @@ from the page cache unless said, the host under a load of 10 to 20:
 - **How many rows match** is counted by the same scan while the columns are under 128 MiB on disk (`FILTER_COUNT_BYTES`);
   past it the scan stops at the batch that shows one row more than the page, and the page says that more follow. A sorted
   page is always counted, since a sort reads every key.
-- **How long it runs** is at most 15 s (`FILTER_SECONDS`, through `catalog.bounded`), in the one slot a sort takes, which
+- **How long it runs** is at most 15 s (`FILTER_SECONDS`, through `catalog.bounded`), in the one slot a sort takes too, which
   the scan itself holds until Lance answers. It is read a million rows' fragments at a time, and stops between two steps
-  once every caller waiting for it has left: a scan that finds nothing answers no batch to stop at.
+  once every caller waiting for it has left: a scan that finds nothing answers no batch to stop at. A sort is answered by
+  15 s too, but it is one step: past that it runs on, and holds the slot, until Lance answers.
 
 - **How many files it reads ahead** is as many as hold 64 MiB of its columns on disk, at most 16
-  (`scans.scan_options`), so a table of many small files is not read one round trip after another. Measured 2026-12-28 behind a
-  store that waits 20 ms a request, 1,000,000 rows in 500 fragments: a filter that finds nothing was refused at 15 s one file
-  ahead and answers in 2.0 s; every match took 11.2 s and takes 0.75. The bound is in bytes since one in rows is none: five
+  (`scans.scan_options`), so a table of many small files is not read one round trip after another. Measured 2026-12-28
+  behind a store that waits 20 ms a request, 1,000,000 rows in 500 fragments: a filter that finds nothing was refused at
+  15 s one file ahead and answers in 2.0 s; every match took 11.2 s and takes 0.75. A sort reads its column so too: the
+  first 50 of those rows took 11.1 s and take 0.75, holding 31 and 32 MiB; of 600,000 texts of 900 characters in 6 files
+  0.42 s and 0.18, holding 85 and 118. The bound is in bytes since one in rows is none: five
   fragments of 90 texts of 2 MB held 275 MiB one file ahead, 476 to 576 MiB sixteen ahead, and 275 by this rule. That is
   still past the slot's 256 MiB, on a filter judged to hold 180: the judgement is short on texts that long.
 

@@ -276,24 +276,39 @@ def test_a_filter_past_a_bound_is_refused_naming_it_unless_an_index_answers_it(
     assert substring.status_code == 400
 
 
-def test_a_filtered_read_past_its_time_is_refused_and_keeps_its_slot_until_it_ends(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("asked", "told"),
+    [
+        pytest.param(
+            {"filter": _filters(("key", "gte", "1"))},
+            "filtering took longer than 0.05 s and was given up; filter by a column with an index",
+            id="a filter",
+        ),
+        pytest.param(
+            {"sort": "key"},
+            "sorting took longer than 0.05 s and was given up; search or page it unsorted instead",
+            id="a sort",
+        ),
+    ],
+)
+def test_a_read_that_scans_past_its_time_is_refused_and_keeps_its_slot_until_it_ends(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, asked: dict[str, str], told: str
+) -> None:
     released, ended = threading.Event(), threading.Event()
 
     def held_open() -> None:
         assert released.wait(30)
         ended.set()
 
-    # A filtered read holds its slot until its memory is given back: held there, it runs past its time.
+    # Such a read holds its slot until its memory is given back: held there, it runs past its time.
     monkeypatch.setattr(scans, "release_memory", held_open)
     monkeypatch.setattr(scans, "FILTER_SECONDS", 0.05)
-    late = client.get(ROWS, params={"filter": _filters(("key", "gte", "1"))})
+    late = client.get(ROWS, params=asked)
     busy = client.get(ROWS, params={"filter": _filters(("key", "gte", "2"))})
     released.set()
 
-    assert (late.status_code, late.json()["detail"]) == (
-        503,
-        "filtering took longer than 0.05 s and was stopped; filter by a column with an index",
-    )
+    assert late.status_code == 503
+    assert late.json()["detail"] == told
     assert (busy.status_code, busy.headers.get("retry-after")) == (503, "5")
     assert ended.wait(30)
 

@@ -192,9 +192,10 @@ def in_scan_slot[T](
     doing: str = "filtering",
     helps: str = "filter by a column with an index",
 ) -> T:
-    """``read``, a read that scans what no index answers, in one of ``slots`` and for at most :data:`FILTER_SECONDS`. It is handed a check that
-    ends it between two steps once nobody waits for it. The slot is the read's own: a step past the deadline keeps it
-    until Lance answers, so no second read's memory is added to its.
+    """``read``, a read that scans what no index answers, in one of ``slots``, its caller waiting at most
+    :data:`FILTER_SECONDS`. It is handed a check that ends it between two steps once nobody waits for it; one of a single
+    step, as a sort is, runs until Lance answers. The slot is the read's own: a step past the deadline keeps it until
+    Lance answers, so no second read's memory is added to its.
 
     Raises:
         BuildsBusy: Every slot is taken.
@@ -208,6 +209,7 @@ def in_scan_slot[T](
             raise CallerGone("nobody waits for this read")
 
     def held() -> T:
+        check()  # It may have waited for a thread past its time.
         with slots.acquire():
             try:
                 return read(check)
@@ -218,7 +220,7 @@ def in_scan_slot[T](
         return bounded(held, timeout=FILTER_SECONDS)
     except CallTimeoutError as exc:
         late.set()
-        raise ServiceUnavailableError(f"{doing} took longer than {FILTER_SECONDS:g} s and was stopped; {helps}") from exc
+        raise ServiceUnavailableError(f"{doing} took longer than {FILTER_SECONDS:g} s and was given up; {helps}") from exc
 
 
 def fragment_steps(ds: lance.LanceDataset) -> list[list[lance.LanceFragment]]:

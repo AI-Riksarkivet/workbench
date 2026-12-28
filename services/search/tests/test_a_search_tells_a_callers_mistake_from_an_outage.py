@@ -411,7 +411,7 @@ def test_a_filtered_search_ranks_in_the_pods_one_slot_until_its_time_is_up(corpu
         let_go.set()
 
     assert (busy.status_code, busy.headers.get("retry-after"), once, _hits(unfiltered)) == (503, "5", ["ship"], 20)
-    assert _told(late) == (503, "this filtered search took longer than 0.05 s and was stopped; filter by a column with an index")
+    assert _told(late) == (503, "this filtered search took longer than 0.05 s and was given up; filter by a column with an index")
 
 
 def test_a_filtered_search_nobody_waits_for_ends_before_its_next_ranking(corpus: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -88,11 +88,21 @@ test('a plain table pages, sorts, searches and ranks its rows, and opens one in 
 	await rows.getByRole('searchbox').press('Enter');
 	await expect(table.getByRole('row')).toHaveCount(3);
 
+	// While the row is being read, what it cannot do yet says that, and nothing of a table not read yet.
+	const { promise: held, resolve: answer } = Promise.withResolvers<void>();
+	const aRow = /\/tables\/observations\/rows\/0\?/;
+	await page.route(aRow, async (route) => {
+		await held;
+		await route.fallback();
+	});
 	await table.getByRole('row', { name: /salt in the harbour/ }).click();
 	const row = page.getByRole('region', { name: 'Row', exact: true });
+	const similar = row.getByRole('button', { name: 'Similar rows' });
+	await expect(similar).toHaveAccessibleDescription('The row is still being read.');
+	answer();
 	await expect(row).toContainText('salt in the harbour');
 	await expect(shown(page, 'Row')).toHaveText('observations, row id 0');
-	await row.getByRole('button', { name: 'Similar rows' }).click();
+	await similar.click();
 	await expect(shown(page, 'Rows')).toHaveText('1–3 of 3 nearest rows');
 
 	const calls = (await callsOf(page, who)).filter((c) => c.path.includes('/rows'));

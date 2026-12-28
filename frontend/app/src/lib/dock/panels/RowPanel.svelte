@@ -87,7 +87,19 @@
 			),
 		})),
 	);
-	const similar = $derived(plainPanes(row?.columns ?? [], null).similar);
+	/** Why nothing can be done with the row yet, or at all; none once it is read. */
+	const unread = $derived(
+		row !== null
+			? null
+			: missing
+				? 'This dataset has no such item.'
+				: read?.error
+					? 'The row could not be read.'
+					: 'The row is still being read.',
+	);
+	const similar = $derived(
+		unread === null ? plainPanes(row?.columns ?? [], null).similar : { why: unread },
+	);
 
 	/** The hit as the item it is sent as, where the row shown is one of the dataset's items and not a document's own. */
 	const item = $derived(
@@ -153,13 +165,7 @@
 				mediaKind: item.view.mediaKind,
 			}}
 			origin="rows"
-			busy={row !== null
-				? null
-				: missing
-					? 'This dataset has no such item.'
-					: read?.error
-						? 'The row could not be read.'
-						: 'The row is still being read.'}
+			busy={unread}
 		/>
 	{:else}
 		<SendAction

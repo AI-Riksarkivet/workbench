@@ -57,6 +57,8 @@ log = logging.getLogger(__name__)
 
 #: How long a caller waits on one catalog call, the bound the spec's generated client was given per request.
 CALL_TIMEOUT_S: Final = 30.0
+#: Who is asked where a table is opened: its catalog and the store that holds it, or the store alone for a bare table.
+DATA_SOURCE: Final = "the data's source"
 #: How long a caller waits on one write door's call: a write carries a batch of up to its byte budget
 #: (`ANNOTATOR_PUBLISH_BATCH_BYTES`, 16 MiB), which the catalog decodes, writes to the store and commits. Measured
 #: 2026-11-30 on the loopback (pylance 13.0.0's client to a server that decodes the stream and writes it with Lance):
@@ -206,16 +208,17 @@ def _translated(exc: LanceNamespaceError) -> DomainError:
 
 
 class CallTimeoutError(ServiceUnavailableError):
-    """A catalog call its caller stopped waiting for: the call may still be running, and may still apply."""
+    """A call its caller stopped waiting for: it may still be running, and may still apply."""
 
 
-def bounded[T](call: Callable[[], T], *, timeout: float | None = None) -> T:
-    """``call`` on :data:`_CALLS`, its caller waiting ``timeout`` (:data:`CALL_TIMEOUT_S`) at most.
+def bounded[T](call: Callable[[], T], *, timeout: float | None = None, who: str = "the catalog") -> T:
+    """``call`` on :data:`_CALLS`, its caller waiting ``timeout`` (:data:`CALL_TIMEOUT_S`) at most, and told that ``who`` did
+    not answer.
 
     The call runs in a copy of the caller's context, so what it reads of the caller's context variables (the current
     span, which :class:`CallContext` sends on) is the caller's, not the pool thread's.
     """
-    return answer_of(begun(call), timeout=timeout)
+    return answer_of(begun(call), timeout=timeout, who=who)
 
 
 def begun[T](call: Callable[[], T]) -> Future[T]:
@@ -224,13 +227,13 @@ def begun[T](call: Callable[[], T]) -> Future[T]:
     return _CALLS.submit(lambda: context.run(call))
 
 
-def answer_of[T](future: Future[T], *, timeout: float | None = None) -> T:
-    """What a call :func:`begun` answers, waited for ``timeout`` (:data:`CALL_TIMEOUT_S`) from now at most."""
+def answer_of[T](future: Future[T], *, timeout: float | None = None, who: str = "the catalog") -> T:
+    """What a call :func:`begun` answers, waited for ``timeout`` (:data:`CALL_TIMEOUT_S`) from now at most, of ``who``."""
     timeout = CALL_TIMEOUT_S if timeout is None else timeout
     try:
         return future.result(timeout=timeout)
     except TimeoutError as exc:
-        raise CallTimeoutError(f"the catalog did not answer within {timeout:.0f} s") from exc
+        raise CallTimeoutError(f"{who} did not answer within {timeout:.0f} s") from exc
 
 
 class CommitOutcomeUnknownError(DomainError):
