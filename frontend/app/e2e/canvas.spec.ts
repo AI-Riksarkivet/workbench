@@ -3418,6 +3418,56 @@ test('the inspector offers each class its own attributes and transcription, and 
 	expect(body.edits).toEqual([
 		{ id: 'fig-1', metadata: '{"damaged":"true","provenance":{"source":"ocr","page":3}}' },
 	]);
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
+
+	// Of another class now, the row lets go of the attribute that class does not have, and of nothing else (the annotator
+	// keeps a value that is no text as its JSON).
+	const relabelled = saved(page);
+	await detail
+		.getByTestId('class-chips')
+		.getByRole('button', { name: /caption/ })
+		.click();
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	const { edits } = (await relabelled).postDataJSON() as typeof body;
+	expect(edits).toEqual([
+		{
+			id: 'fig-1',
+			label: 'caption',
+			metadata: '{"provenance":"{\\"source\\":\\"ocr\\",\\"page\\":3}"}',
+		},
+	]);
+});
+
+test('a value the task’s classes refuse is named beside its shape before the submit, which waits until it is right', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await page.route(/\/api\/annotator\/tasks\/pages-t1$/, async (route) => {
+		if (route.request().method() !== 'GET') return route.fallback();
+		const json = (await (await route.fetch()).json()) as {
+			ontology: { classes: { name: string; attributes: unknown[] }[] };
+		};
+		const order = { name: 'order', type: 'int', choices: [], required: false };
+		for (const c of json.ontology.classes) if (c.name === 'figure') c.attributes = [order];
+		await route.fulfill({ json });
+	});
+	await openItem(page);
+	await page.getByTestId('keep-all-proposals').click();
+	await page
+		.getByTestId('annotation-list')
+		.getByRole('button', { name: /^figure/ })
+		.click();
+	const order = page.getByTestId('attr-order');
+	const submit = page.getByTestId('task-panel').getByRole('button', { name: /^Submit/ });
+	await order.fill('1e5');
+	await expect(page.getByTestId('submit-check')).toContainText(
+		/#\d+: “order” must be a whole number/,
+	);
+	await expect(submit).toBeDisabled();
+	await order.fill('5');
+	await expect(page.getByTestId('submit-check')).not.toContainText('order');
+	await expect(submit).toBeEnabled();
 });
 
 test('on a task whose classes are all polygons the brush commits a traced polygon, and offers no mask, which no class could take', async ({
@@ -4743,6 +4793,48 @@ test('a reviewer compares a consensus item with its other replica’s draft on t
 	await expect(holder.getByTestId('task-panel')).toBeVisible();
 	await expect(holder.getByTestId('compare-panel')).toHaveCount(0);
 	await other.close();
+});
+
+test('a shape taken in place of the item’s own keeps its relations, which an undo gives back as they were', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Reviewer');
+	await page.goto('/projects/pages/tasks/pagesg-r1');
+	await ready(page);
+	const saved = () =>
+		page.waitForRequest(
+			(req) => req.method() === 'POST' && req.url().includes('/api/annotations/letter-002/0?'),
+		);
+	await relateFigureToCaption(page);
+	const first = saved();
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	expect(((await first).postDataJSON() as { links: unknown[] }).links).toHaveLength(1);
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
+
+	await compareWith(page, /^r2 · /);
+	await page
+		.getByTestId('compare-differences')
+		.getByRole('listitem')
+		.filter({ hasText: 'differs: caption' })
+		.getByRole('button', { name: 'Take' })
+		.click();
+	const save = saved();
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	const body = (await save).postDataJSON() as SaveBody & {
+		links: { name: string; from_shape: string; to_shape: string }[];
+	};
+	expect(body.deletes).toEqual(['r1-cap']);
+	expect(body.links).toEqual([
+		{ name: 'caption_of', from_shape: 'r1-fig', to_shape: body.inserts[0]!.id },
+	]);
+	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
+
+	const undone = saved();
+	await page.keyboard.press('Control+z');
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	const back = (await undone).postDataJSON() as typeof body;
+	expect(back.links).toEqual([{ name: 'caption_of', from_shape: 'r1-fig', to_shape: 'r1-cap' }]);
 });
 
 test('another replica’s work that cannot be read is said in the compare panel, and nothing is compared', async ({

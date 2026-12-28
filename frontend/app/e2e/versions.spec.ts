@@ -95,6 +95,21 @@ test('a table’s history opens the dataset as of one of its versions, which eve
 	await expect(documents(page)).toHaveCount(3);
 });
 
+test('the newest version of a table’s history opens on a page that reads an older one', async ({
+	page,
+	context,
+}) => {
+	const who = person('Ada');
+	await signIn(context, who);
+	await page.goto(LETTERS);
+	await expect(documents(page)).toHaveCount(3);
+	await writeOnce(page, who.sub);
+	const { history } = await openHistory(page, 'documents');
+	await history.getByRole('link', { name: /latest, version 4/ }).click();
+	await expect(documents(page)).toHaveCount(4);
+	await expect(page).not.toHaveURL(/asof=/);
+});
+
 test('a search kept over a move between versions is asked again at each, and a page at an old version is told what the latest is, not to refresh', async ({
 	page,
 	context,

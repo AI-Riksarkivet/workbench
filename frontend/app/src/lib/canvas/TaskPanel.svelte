@@ -285,6 +285,27 @@
 					>
 				</li>
 			{/if}
+			{#each blockers.wrong.slice(0, 8) as { index, why } (`${index} ${why}`)}
+				<li class="flex gap-2">
+					{@render blocks()}
+					<span
+						><button
+							type="button"
+							class="underline underline-offset-2"
+							onclick={() => controller.pick(index)}>{rowNumber(index)}</button
+						>: {why}</span
+					>
+				</li>
+			{/each}
+			{#if blockers.wrong.length > 8}
+				<li class="flex gap-2">{@render blocks()} and {blockers.wrong.length - 8} more</li>
+			{/if}
+			{#if blockers.unrelated.length > 0}
+				<li class="flex gap-2">
+					{@render blocks()}
+					Required, not drawn yet: {blockers.unrelated.join(', ')}
+				</li>
+			{/if}
 			{#if blockers.missing.length > 0}
 				<li class="flex gap-2">
 					{@render blocks()}

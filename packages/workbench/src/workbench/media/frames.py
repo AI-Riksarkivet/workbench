@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict
 
 from workbench.exceptions import NotFoundError
 from workbench.lancekit.capability_tables import FRAME_INDEX
-from workbench.lancekit.keys import item_filter
+from workbench.lancekit.keys import doc_of_key, item_filter, key_is
 from workbench.lancekit.read_summary import scan
 from workbench.lancekit.registry import DatasetHandle, table_dataset
 
@@ -49,6 +49,23 @@ class FrameRow(BaseModel):
     mime: str
 
 
+def _document_picture(handle: DatasetHandle, key: Sequence[str], frame_idx: int) -> FrameRow:
+    """The item's document itself, where the dataset declares no frames and its documents are still pictures."""
+    declared = handle.declared
+    document = declared.still_document
+    if why := handle.descriptor.why_without("frames"):
+        raise NotFoundError(why)
+    if document is None or frame_idx != 0:
+        raise NotFoundError("frame not extracted yet")
+    ds = table_dataset(handle, document.table)
+    columns = [document.mime] if document.mime else []
+    found = scan(ds, columns=columns, filter=key_is(ds.schema, declared.identity.doc_key, doc_of_key(declared, key)), with_row_id=True, limit=1)
+    if found.num_rows == 0:
+        raise NotFoundError("the dataset holds no such document")
+    mime = found.column(document.mime)[0].as_py() if document.mime else None
+    return FrameRow(table=document.table, ds=ds, column=document.media_blob, row=int(found.column("_rowid")[0].as_py()), mime=mime or "image/jpeg")
+
+
 def frame_row(handle: DatasetHandle, key: Sequence[str], frame_idx: int, *, small: bool = False) -> FrameRow:
     """Resolve the ``frame_idx``-th frame (0 is the representative one) of the item ``key`` names
     (`workbench.lancekit.keys.item_filter`) in the frames table; 404 until extracted.
@@ -62,7 +79,7 @@ def frame_row(handle: DatasetHandle, key: Sequence[str], frame_idx: int, *, smal
         raise NotFoundError(handle.descriptor.why_without("frames.thumbnail") or "the dataset declares no frame thumbnails")
     binding = _frames_binding(handle)
     if binding is None:
-        raise NotFoundError("frame not extracted yet")
+        return _document_picture(handle, key, frame_idx)
     table, blob_column, mime_column = binding
     small_mime = declared.thumbnail_mime if thumbnail is not None and declared is not None else None
     ds = table_dataset(handle, table)

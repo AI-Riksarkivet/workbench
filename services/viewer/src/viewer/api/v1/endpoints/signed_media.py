@@ -151,7 +151,8 @@ def _document_cell(handle: DatasetHandle, item: DocumentItem) -> _Cell:
     binding = declared.document
     if binding is None:
         raise NotFoundError("the dataset declares no documents table")
-    if item.role == "media":
+    if item.role == "media" or (binding.thumbnail is None and declared.still_document is not None):
+        # A still picture with no smaller copy is its own thumbnail.
         column, mime_column, default_mime = binding.media_blob, binding.mime, "application/octet-stream"
     elif binding.thumbnail is None:
         raise NotFoundError(handle.descriptor.why_without("document.thumbnail") or "the dataset declares no thumbnails")

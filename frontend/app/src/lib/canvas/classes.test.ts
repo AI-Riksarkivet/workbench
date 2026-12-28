@@ -4,6 +4,7 @@ import {
 	classForKey,
 	regionClasses,
 	submitBlockers,
+	type AttrSpec,
 	submittable,
 	unsettledProposals,
 	type ClassDef,
@@ -66,6 +67,8 @@ describe('what blocks a submit', () => {
 			unlabelled: [0, 4],
 			missing: ['seal'],
 			empty: false,
+			wrong: [],
+			unrelated: [],
 			proposals: 0,
 		});
 		expect(submittable(blockers)).toBe(false);
@@ -76,11 +79,63 @@ describe('what blocks a submit', () => {
 		expect(submittable(submitBlockers([c('seal')], [], true))).toBe(true);
 	});
 
+	it('names each attribute and relation the ontology refuses, and each required one missing', () => {
+		const spec = (name: string, type: AttrSpec['type'], more: Partial<AttrSpec> = {}) => ({
+			name,
+			type,
+			choices: [],
+			required: false,
+			...more,
+		});
+		const row = (index: number, label: string, values: Record<string, string>) => ({
+			index,
+			id: `s${index}`,
+			shape: 'bbox',
+			label,
+			attributes: () => values,
+		});
+		const rules = {
+			attributes: {
+				seal: [
+					spec('order', 'int', { required: true }),
+					spec('whole', 'bool'),
+					spec('wax', 'enum', { choices: ['red', 'green'] }),
+				],
+			},
+			relations: [
+				{ name: 'on', from_classes: ['seal'], to_classes: ['line'] },
+				{ name: 'beside', required: true },
+			],
+			links: [{ name: 'on', from_shape: 's0', to_shape: 's2' }],
+		};
+		const blockers = submitBlockers(
+			ONTOLOGY,
+			[
+				row(0, 'seal', { order: '-3', whole: 'true', wax: 'red' }),
+				row(1, 'seal', { order: '1e5', whole: 'maybe', wax: 'blue' }),
+				row(2, 'seal', {}),
+			],
+			false,
+			rules,
+		);
+		expect(blockers.wrong).toEqual([
+			{ index: 1, why: '“order” must be a whole number' },
+			{ index: 1, why: '“whole” must be yes or no' },
+			{ index: 1, why: '“wax” must be one of red, green' },
+			{ index: 2, why: '“order” needs a value' },
+			{ index: 2, why: 'the relation “on” must end at line' },
+		]);
+		expect(blockers.unrelated).toEqual(['beside']);
+		expect(submittable(blockers)).toBe(false);
+	});
+
 	it('is nothing on a canvas whose ontology names no class', () => {
 		expect(submitBlockers([], [{ index: 0, shape: 'bbox', label: '' }], false)).toEqual({
 			unlabelled: [],
 			missing: [],
 			empty: false,
+			wrong: [],
+			unrelated: [],
 			proposals: 0,
 		});
 	});
@@ -109,6 +164,8 @@ describe('what blocks a submit', () => {
 			unlabelled: [],
 			missing: ['seal'],
 			empty: true,
+			wrong: [],
+			unrelated: [],
 			proposals: 1,
 		});
 		expect(submitBlockers(ONTOLOGY, rows, true).empty).toBe(false);

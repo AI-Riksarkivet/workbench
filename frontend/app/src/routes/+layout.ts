@@ -1,14 +1,19 @@
 import { error } from '@sveltejs/kit';
-import { fetchMe, type Me } from '#lib/api/me.api.ts';
+import { invalidate } from '$app/navigation';
+import type { Me } from '#lib/api/me.api.ts';
 import { installExplorerTransport } from '#lib/api/explorer.ts';
 import { setUserStateOwner } from '#lib/explore/browser-user-state.ts';
 import { auth, initAuth, login } from '#lib/auth.svelte.ts';
+import { whoIs } from '#lib/shell/who.ts';
 import { railKey } from '#lib/shell/sidebar-memory.ts';
 import type { LayoutLoad } from './$types';
 
 // A single-page app: every route renders in the browser, from the static `index.html` fallback.
 export const ssr = false;
 export const prerender = false;
+
+/** What the layout is read again by, once an answer of `GET /me` that came late is here. */
+const ME = 'workbench:me';
 
 /**
  * The layout contract every page reads: whether this stack signs people in, and who the reader is to
@@ -19,9 +24,11 @@ export const prerender = false;
  * the app cannot use is a 503 that says why, and no service is called.
  *
  * `me` is null when the annotator could not answer, and `meFailure` says why: the navbar then says the
- * identity is unavailable rather than inventing one.
+ * identity is unavailable rather than inventing one. The pages wait for that answer a moment and no longer
+ * (`#lib/shell/who.ts`): most of them need the viewer alone.
  */
-export const load: LayoutLoad = async ({ fetch, url, untrack }) => {
+export const load: LayoutLoad = async ({ depends, fetch, url, untrack }) => {
+	depends(ME);
 	await initAuth(fetch);
 	if (auth.configError) error(503, `Sign-in is not configured: ${auth.configError}`);
 	installExplorerTransport();
@@ -41,7 +48,7 @@ export const load: LayoutLoad = async ({ fetch, url, untrack }) => {
 	}
 	// The key the person's sidebar choices are kept under, made here so the shell reads them as it first renders.
 	const [me, rail] = await Promise.all([
-		fetchMe(),
+		whoIs(() => invalidate(ME)),
 		railKey(auth.enabled ? (auth.session?.sub ?? null) : null),
 	]);
 	return {

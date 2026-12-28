@@ -58,6 +58,7 @@ class Build(Protocol):
         vectors_apart: bool = False,
         named_by: pa.DataType | None = None,
         classes: Sequence[LabelClass] | None = None,
+        still: bool = False,
     ) -> TestClient: ...
 
 

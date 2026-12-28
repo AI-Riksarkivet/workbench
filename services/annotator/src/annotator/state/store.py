@@ -1613,7 +1613,7 @@ class AnnotatorStore:
                     shapes = [ShapeLike.model_validate(s.model_dump()) for s in kept]
                     links = [LinkLike.model_validate(link.model_dump()) for link in joined]
                     if (contract := validate_against_ontology(task.ontology, shapes, links)) is not None:
-                        raise IllegalTransition("task", task.state, f"submit ({contract})")
+                        raise IllegalTransition("task", task.state, event, message=f"this item cannot be submitted yet: {contract}")
 
             task.transitions.append(Transition(at=now, by=actor, event=event, from_state=task.state, to_state=target))
             leaving_accepted = task.state is TaskState.ACCEPTED

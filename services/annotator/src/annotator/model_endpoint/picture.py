@@ -35,10 +35,10 @@ def item_shown(state: AppState, dataset: str | None, caller: LakehouseCaller, ke
 
 def _picture_of(corpus: Corpus, unit: Unit) -> protocol.ImageContent:
     """The unit's picture, the one the canvas draws: its frame, or its document's thumbnail when the unit is a whole
-    document."""
+    document (the document itself, a still picture with none)."""
     handle, declared = corpus.handle, corpus.declared
     key = [str(value) for value in unit.values.values()]
-    if len(key) > 1:
+    if len(key) > 1 or (declared.still_document is not None and declared.still_document.thumbnail is None):
         frame = frame_row(handle, key, 0)
         ds, column, row, mime = frame.ds, frame.column, frame.row, frame.mime
     else:

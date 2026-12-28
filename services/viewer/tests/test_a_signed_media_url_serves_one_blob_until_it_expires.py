@@ -227,6 +227,32 @@ def test_an_items_frame_is_served_by_a_signed_url_however_many_fields_its_key_ha
     assert (served.status_code, served.content, served.headers["content-type"]) == (200, _JPEG, "image/jpeg")
 
 
+@pytest.mark.parametrize(
+    ("kind", "role", "refused"),
+    [
+        (None, "frame", None),
+        ("image", "frame", None),
+        ("image", "thumbnail", None),
+        ("video", "frame", "frame not extracted yet"),
+        ("video", "thumbnail", "the dataset declares no thumbnails"),
+    ],
+)
+def test_a_still_picture_whose_dataset_declares_no_frames_is_its_own_frame_and_thumbnail(
+    tmp_path: Path, secret_store: WorkbenchStore, kind: str | None, role: str, refused: str | None
+) -> None:
+    schema = pa.schema([("scan", pa.string()), blob_field("image"), ("mime", pa.string())])
+    scans = pa.table({"scan": ["s1", "s2"], "image": blob_array([b"other", _JPEG]), "mime": ["image/png", "image/webp"]}, schema=schema)
+    document = {"table": "scans", "media_blob": "image", "mime": "mime", "kind": kind}
+    write_table(tmp_path, ["wh", "corpus", "scans"], scans, descriptor={"identity": {"key_fields": ["scan"]}, "document": document})
+
+    with TestClient(_app(tmp_path, secret_store)) as client:
+        [signed] = _sign(client, [{"role": role, "doc_id": "s2"}])
+        served = client.get(str(signed["url"])) if signed["url"] else None
+
+    assert signed["detail"] == refused
+    assert (served and (served.content, served.headers["content-type"])) == (None if refused else (_JPEG, "image/webp"))
+
+
 @pytest.mark.parametrize("stored", [pytest.param(pa.field("thumb", pa.binary()), id="inline bytes"), pytest.param(blob_field("thumb"), id="a blob column")])
 def test_a_frames_thumbnail_is_served_where_its_row_holds_one_and_the_frame_where_it_does_not(
     tmp_path: Path, secret_store: WorkbenchStore, stored: pa.Field

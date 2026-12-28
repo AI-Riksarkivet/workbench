@@ -25,6 +25,32 @@ export interface ClassDef extends DeclaredClass {
 	example: NamedItem | null;
 }
 
+/** An attribute a class declares. Its values are texts, as the annotator reads them. */
+export interface AttrSpec {
+	name: string;
+	type: 'free' | 'int' | 'enum' | 'bool';
+	choices: string[];
+	required: boolean;
+}
+
+/** A relation the ontology declares, and the classes each of its ends may be; none named is any. */
+export interface DeclaredRelation {
+	name: string;
+	from_classes?: string[] | undefined;
+	to_classes?: string[] | undefined;
+	required?: boolean | undefined;
+}
+
+/** What is wrong with `value` for attribute `spec`, in words that follow its name; null where it may stand. */
+export function attributeFault(spec: AttrSpec, value: string): string | null {
+	if (value === '') return spec.required ? 'needs a value' : null;
+	if (spec.type === 'int' && !/^\s*[+-]?\d+\s*$/.test(value)) return 'must be a whole number';
+	if (spec.type === 'bool' && !/^(true|false|1|0)$/i.test(value)) return 'must be yes or no';
+	if (spec.type === 'enum' && !spec.choices.includes(value))
+		return `must be one of ${spec.choices.join(', ')}`;
+	return null;
+}
+
 /** The shapes that mark a region of the item. A `tag` is a whole-item choice and a `text` its own content (a span is a
  *  range into another row's text), so neither is a region that takes a class from the picker. */
 const REGION_SHAPES: ReadonlySet<string> = new Set([
@@ -58,6 +84,16 @@ export interface CheckedRow {
 	parentId?: string;
 	/** The row's status: `prediction` is a model's proposal nobody kept or removed yet. */
 	status?: string;
+	id?: string;
+	/** Its attributes' values, asked only of a row whose class declares any. */
+	attributes?: () => Record<string, string>;
+}
+
+/** What else the ontology holds a submission to. */
+export interface Rules {
+	attributes: Readonly<Record<string, readonly AttrSpec[]>>;
+	relations: readonly DeclaredRelation[];
+	links: readonly { name: string; from_shape: string; to_shape: string }[];
 }
 
 /** Whether a row marks the item and so takes a class: a region, or a text span (a `text` row naming a parent). A text
@@ -73,6 +109,10 @@ export interface SubmitBlockers {
 	missing: string[];
 	/** The ontology names classes and no row was drawn, which it refuses unless it allows an empty item. */
 	empty: boolean;
+	/** Rows whose attributes or relations the ontology refuses, each with why. */
+	wrong: { index: number; why: string }[];
+	/** Required relations of which none is drawn. */
+	unrelated: string[];
 	/** How many proposals nobody kept or removed: a submission is a person's, so each is settled first (ADR 0019),
 	 *  whatever the ontology names. */
 	proposals: number;
@@ -105,12 +145,48 @@ export function submitBlockers(
 	classes: readonly ClassDef[],
 	rows: readonly CheckedRow[],
 	allowEmpty: boolean,
+	rules: Rules = { attributes: {}, relations: [], links: [] },
 ): SubmitBlockers {
 	const proposals = rows.filter((r) => r.status === 'prediction').length;
-	if (classes.length === 0) return { unlabelled: [], missing: [], empty: false, proposals };
+	if (classes.length === 0)
+		return {
+			unlabelled: [],
+			missing: [],
+			empty: false,
+			wrong: [],
+			unrelated: [],
+			proposals,
+		};
 	const labels = rows.filter(isLabel);
 	const present = new Set(labels.map((r) => r.label).filter(Boolean));
+	const wrong = labels.flatMap((r) => {
+		const specs = rules.attributes[r.label] ?? [];
+		const values = specs.length > 0 ? (r.attributes?.() ?? {}) : {};
+		return specs.flatMap((spec) => {
+			const fault = attributeFault(spec, values[spec.name] ?? '');
+			return fault === null ? [] : [{ index: r.index, why: `“${spec.name}” ${fault}` }];
+		});
+	});
+	const byId = new Map(labels.map((r) => [r.id, r]));
+	const drawn = new Set<string>();
+	for (const link of rules.links) {
+		const [from, to] = [byId.get(link.from_shape), byId.get(link.to_shape)];
+		if (from === undefined || to === undefined) continue;
+		drawn.add(link.name);
+		const relation = rules.relations.find((r) => r.name === link.name);
+		for (const [end, row, ends] of [
+			['start', from, relation?.from_classes ?? []],
+			['end', to, relation?.to_classes ?? []],
+		] as const)
+			if (ends.length > 0 && !ends.some((name) => branchOf(classes, name).has(row.label)))
+				wrong.push({
+					index: row.index,
+					why: `the relation “${link.name}” must ${end} at ${ends.join(' or ')}`,
+				});
+	}
 	return {
+		wrong,
+		unrelated: rules.relations.filter((r) => r.required && !drawn.has(r.name)).map((r) => r.name),
 		unlabelled: labels.filter((r) => marks(r) && !r.label).map((r) => r.index),
 		missing: classes
 			.filter((c) => c.required && branchOf(classes, c.name).isDisjointFrom(present))
@@ -122,7 +198,12 @@ export function submitBlockers(
 
 /** Whether nothing blocks the submit. */
 export const submittable = (b: SubmitBlockers): boolean =>
-	b.unlabelled.length === 0 && b.missing.length === 0 && !b.empty && b.proposals === 0;
+	b.unlabelled.length === 0 &&
+	b.missing.length === 0 &&
+	b.wrong.length === 0 &&
+	b.unrelated.length === 0 &&
+	!b.empty &&
+	b.proposals === 0;
 
 /** The class a key picks: `1`..`9` the first nine, in order; null for any other key or one past the classes. */
 export function classForKey(classes: readonly ClassDef[], key: string): ClassDef | null {

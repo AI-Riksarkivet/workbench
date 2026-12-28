@@ -94,7 +94,10 @@ import {
 	classesFor,
 	classForKey,
 	regionClasses,
+	attributeFault,
 	submitBlockers,
+	type AttrSpec,
+	type DeclaredRelation,
 } from './classes.ts';
 import { ClassChoice } from './class-choice.svelte.ts';
 import { classColours } from '#lib/labels/class-colours.ts';
@@ -183,14 +186,6 @@ export interface ImageAdjust {
 }
 
 const NEUTRAL_ADJUST: ImageAdjust = { brightness: 1, contrast: 1, saturation: 1 };
-
-/** One typed per-class attribute, as the ontology declares it (`OutputAttr` server-side). */
-export interface AttrSpec {
-	name: string;
-	type: 'free' | 'int' | 'enum' | 'bool';
-	choices: string[];
-	required: boolean;
-}
 
 /** A version of the item beside the reader's own, for comparing: another replica's rows, or the model's proposals. */
 export interface CompareVersion {
@@ -787,7 +782,7 @@ export class AnnotatorController implements Zoomable {
 		this._picker = next === null || id === null ? null : { id, reason: next.reason };
 	}
 	/** What keeps the item from being submitted, read from the rows as they are now. */
-	readonly blockers = $derived(
+	readonly blockers = $derived.by(() =>
 		submitBlockers(
 			this.classDefs,
 			this.rows.map((r) => ({
@@ -796,8 +791,11 @@ export class AnnotatorController implements Zoomable {
 				label: r.label,
 				parentId: r.parentId,
 				status: r.status,
+				id: r.id,
+				attributes: () => this.rowAttributes(r.index),
 			})),
 			this.allowEmpty,
+			{ attributes: this.classAttributes, relations: this._relations, links: this.links },
 		),
 	);
 
@@ -1440,6 +1438,8 @@ export class AnnotatorController implements Zoomable {
 	pendingLinkFrom = $state<string | null>(null);
 	/** Relation names this task declares. Empty ⇒ the unit has no relations to draw. */
 	relationNames = $state<string[]>([]);
+	/** The relations as the task declares them, which its submit is held to. */
+	private _relations = $state.raw<readonly DeclaredRelation[]>([]);
 	/** Classes the TASK declares as drawable with `text` — the only legitimate labels for a span.
 	 *
 	 *  NOT `labelClasses`, which is derived from labels already present in the table: on a page whose
@@ -2051,9 +2051,31 @@ export class AnnotatorController implements Zoomable {
 			this._pushUndo({ kind: 'field', id, field, before, after: value });
 			this._setField(index, field, value);
 			if (field === 'text') this._remapChildSpans(id, before, value);
+			if (field === 'label') this._keepAttributesOf(index, value);
 		});
 		this._reveal([], [{ id, field, value }]);
 		return true;
+	}
+
+	/** Row `index` is of class `label` now: a value of an attribute another class of the task declares and this one does
+	 *  not, or that this one could not hold, goes, since nothing would show it and it would be published. What no class
+	 *  declares (where an import says the row came from) is left. */
+	private _keepAttributesOf(index: number, label: string): void {
+		const metadata = this._metadataOf(index);
+		if (metadata === null || !this.classDefs.some((c) => c.name === label)) return;
+		const declared = new Set(
+			Object.values(this.classAttributes).flatMap((specs) => specs.map((a) => a.name)),
+		);
+		const specs = new Map(this.attributesFor(label).map((a) => [a.name, a]));
+		const values = this.rowAttributes(index);
+		const kept = Object.entries(metadata).filter(([name]) => {
+			const spec = specs.get(name);
+			return spec === undefined
+				? !declared.has(name)
+				: attributeFault(spec, values[name]!) === null;
+		});
+		if (kept.length < Object.keys(metadata).length)
+			this.updateField(index, 'metadata', JSON.stringify(Object.fromEntries(kept)));
 	}
 
 	/** Re-anchor `parentIndex`'s child spans for an `oldText → newText` edit: shifted/stretched
@@ -3543,7 +3565,8 @@ export class AnnotatorController implements Zoomable {
 		const [output] = this.brushOutputs;
 		if (output !== undefined && !this.brushOutputs.includes(this.brushOptions.output))
 			this.setBrushOptions({ output });
-		this.relationNames = (ontology?.relations ?? []).map((r) => r.name);
+		this._relations = ontology?.relations ?? [];
+		this.relationNames = this._relations.map((r) => r.name);
 		this.textSpanClasses = offered.filter((c) => c.tools.includes('text')).map((c) => c.name);
 		this.tagClasses = offered.filter((c) => c.tools.includes('tag')).map((c) => c.name);
 		this.classAttributes = Object.fromEntries(
@@ -4417,11 +4440,12 @@ export class AnnotatorController implements Zoomable {
 		const table = this.table;
 		const theirs = entry.theirs;
 		if (version === null || table === null || theirs === null || !this.editing) return false;
+		let taken = theirs.index;
 		return this._group(() => {
 			if (version.table === null) {
 				this.updateField(theirs.index, 'status', 'accepted');
-			} else if (!this._copyIn(version.table, theirs)) return false;
-			if (entry.kind === 'changed' && entry.mine !== null) this.deleteRow(entry.mine.index);
+			} else if ((taken = this._copyIn(version.table, theirs)) < 0) return false;
+			if (entry.kind === 'changed' && entry.mine !== null) this._standIn(taken, entry.mine.index);
 			this.notice = {
 				tone: 'success',
 				text: `Took ${theirs.label || theirs.shape} from ${version.name}`,
@@ -4431,10 +4455,44 @@ export class AnnotatorController implements Zoomable {
 		});
 	}
 
-	/** Copy a row of another version's table into the item as an accepted row of the reader's. */
-	private _copyIn(from: Table, shape: CompareShape): boolean {
+	/** Row `taken` takes the place of row `old`, which is deleted: what names the old shape names the new one from here,
+	 *  its relations and the spans marked in its text, each on the same words where the text differs. */
+	private _standIn(taken: number, old: number): void {
+		const [now, before] = [this._idAt(taken), this._idAt(old)];
+		if (now === null || before === null || this._refusesEdit(old)) return;
+		const text = (id: string): string => this.rows.find((r) => r.id === id)?.text ?? '';
+		const spans = this.rows
+			.filter((r) => r.parentId === before)
+			.map((r) => ({ index: r.index, start: r.charStart ?? 0, end: r.charEnd ?? 0 }));
+		const names = new Map([[before, now]]);
+		const links = [before, ...spans.map((s) => this._idAt(s.index)!)].flatMap((id) =>
+			this.linksFor(id),
+		);
+		for (const { index, start, end } of remapSpans(text(before), text(now), spans)) {
+			const { id, ...span } = this._rowNow(index);
+			if (start === null || end === null) continue;
+			const moved = this._appendInsert(
+				makeInsertRow({ ...span, parent_id: now, char_start: start, char_end: end }),
+			);
+			const movedId = this._idAt(moved);
+			if (id !== undefined && movedId !== null) names.set(id, movedId);
+		}
+		for (const { index } of spans) this.deleteRow(index);
+		this.deleteRow(old);
+		for (const link of links) {
+			const [from_shape, to_shape] = [link.from_shape, link.to_shape].map(
+				(id) => names.get(id) ?? id,
+			) as [string, string];
+			// Two shapes of the item taken as one relate to nothing: a shape has no relation to itself.
+			if (from_shape !== to_shape && this._present(from_shape) && this._present(to_shape))
+				this.addLink({ ...link, from_shape, to_shape });
+		}
+	}
+
+	/** Copy a row of another version's table into the item as an accepted row of the reader's: its index, or -1. */
+	private _copyIn(from: Table, shape: CompareShape): number {
 		const row = from.get(shape.index) as Record<string, unknown> | null;
-		if (!row) return false;
+		if (!row) return -1;
 		const str = (field: string): string =>
 			typeof row[field] === 'string' ? (row[field] as string) : '';
 		const num = (field: string): number =>
@@ -4462,11 +4520,11 @@ export class AnnotatorController implements Zoomable {
 					tone: 'error',
 					text: 'Not taken: this item holds no text with the same words for the span to range into.',
 				};
-				return false;
+				return -1;
 			}
 			parent = line.id;
 		}
-		const index = this._appendInsert(
+		return this._appendInsert(
 			makeInsertRow({
 				shape_type: shape.shape,
 				x: num('x'),
@@ -4491,7 +4549,6 @@ export class AnnotatorController implements Zoomable {
 				metadata: str('metadata') || '{}',
 			}),
 		);
-		return index >= 0;
 	}
 
 	// ── zoom ──

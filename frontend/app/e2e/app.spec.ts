@@ -531,6 +531,23 @@ for (const { viewer, door } of [
 		await expect(page.getByRole('region', { name: 'Results' })).toBeVisible();
 	});
 
+test('the datasets are shown while the annotator has not said who the reader is, and the account is named once it has', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Barbara'));
+	const { promise: held, resolve: answer } = Promise.withResolvers<void>();
+	await page.route('**/api/annotator/me', async (route) => {
+		await held;
+		await route.fallback();
+	});
+	await page.goto('/datasets');
+	await expect(page.getByRole('main').getByRole('link', { name: 'Letters' }).first()).toBeVisible();
+	expect(await accountMenu(page)).toContain('Identity unavailable');
+	answer();
+	await expect.poll(() => accountMenu(page)).toMatch(/barbara@example\.com/);
+});
+
 test('a page whose reads take long says it is being opened, from another page and as the first one', async ({
 	page,
 	context,

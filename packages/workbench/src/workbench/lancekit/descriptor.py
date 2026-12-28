@@ -389,6 +389,14 @@ class Declared(BaseModel):
         table, _, column = self.capabilities.get("frames", "").partition(".")
         return (table, column) if column else None
 
+    @property
+    def still_document(self) -> DocumentBinding | None:
+        """The documents' binding where each is one still picture; None where they are recordings, films or no documents."""
+        document = self.document
+        if document is None or (document.kind or ("image" if self.time is None else "video")) != "image":
+            return None
+        return document
+
     @model_validator(mode="before")
     @classmethod
     def _accept_single_search(cls, data: Any) -> Any:

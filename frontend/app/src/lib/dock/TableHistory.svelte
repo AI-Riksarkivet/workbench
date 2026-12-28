@@ -14,7 +14,8 @@
 	import { formatMoment } from '#lib/dates.ts';
 	import ReadFailure from '#lib/dock/ReadFailure.svelte';
 	import Subject from '#lib/identity/Subject.svelte';
-	import { asOfQuery, asOfTag, asOfVersion, openAsOf } from './as-of.ts';
+	import { pageRefresh } from './page-refresh.svelte.ts';
+	import { AS_OF, asOfQuery, asOfTag, asOfVersion, openAsOf } from './as-of.ts';
 	import { doneText, rowsText, unreadableText } from './history-words.ts';
 
 	let {
@@ -64,7 +65,9 @@
 		if (event.metaKey || event.ctrlKey || event.shiftKey) return;
 		event.preventDefault();
 		onopen?.();
-		void openAsOf(page.url, dataset, asof);
+		// The page follows the latest already, so its address would not move: the newest is what its Refresh reads.
+		if (asof === null && !page.url.searchParams.has(AS_OF)) pageRefresh.run();
+		else void openAsOf(page.url, dataset, asof);
 	}
 </script>
 

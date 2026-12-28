@@ -167,6 +167,16 @@ def test_assist_answers_the_endpoints_proposals_with_their_model_version_and_sco
     }
 
 
+def test_a_model_is_shown_the_document_itself_where_a_still_pictures_dataset_declares_no_frames(
+    client_for: Build, endpoint: str, asks: list[dict[str, object]]
+) -> None:
+    answer = _ask(client_for(endpoint, still=True), stand_in.DETECTOR, prompt="a seal")
+
+    assert answer.status_code == 200, answer.text
+    (ask,) = [seen for seen in asks if seen["path"] == "/v1/proposals"]
+    assert cast("dict[str, Any]", ask["body"])["item"]["content"]["data"] == base64.b64encode(PICTURE).decode()
+
+
 def test_the_models_a_task_can_ask_are_the_endpoints_with_what_each_can_do(client_for: Build, endpoint: str) -> None:
     client = client_for(endpoint)
 
