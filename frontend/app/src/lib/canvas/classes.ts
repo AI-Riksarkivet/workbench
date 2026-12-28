@@ -44,7 +44,8 @@ export interface DeclaredRelation {
 /** What is wrong with `value` for attribute `spec`, in words that follow its name; null where it may stand. */
 export function attributeFault(spec: AttrSpec, value: string): string | null {
 	if (value === '') return spec.required ? 'needs a value' : null;
-	if (spec.type === 'int' && !/^\s*[+-]?\d+\s*$/.test(value)) return 'must be a whole number';
+	if (spec.type === 'int' && !/^[ \t\n\r\f\v]*[+-]?[0-9]+[ \t\n\r\f\v]*$/.test(value))
+		return 'must be a whole number';
 	if (spec.type === 'bool' && !/^(true|false|1|0)$/i.test(value)) return 'must be yes or no';
 	if (spec.type === 'enum' && !spec.choices.includes(value))
 		return `must be one of ${spec.choices.join(', ')}`;
@@ -148,7 +149,7 @@ export function submitBlockers(
 	rules: Rules = { attributes: {}, relations: [], links: [] },
 ): SubmitBlockers {
 	const proposals = rows.filter((r) => r.status === 'prediction').length;
-	if (classes.length === 0)
+	if (classes.length === 0 && rules.relations.length === 0)
 		return {
 			unlabelled: [],
 			missing: [],
@@ -161,11 +162,20 @@ export function submitBlockers(
 	const present = new Set(labels.map((r) => r.label).filter(Boolean));
 	const wrong = labels.flatMap((r) => {
 		const specs = rules.attributes[r.label] ?? [];
-		const values = specs.length > 0 ? (r.attributes?.() ?? {}) : {};
-		return specs.flatMap((spec) => {
-			const fault = attributeFault(spec, values[spec.name] ?? '');
-			return fault === null ? [] : [{ index: r.index, why: `“${spec.name}” ${fault}` }];
-		});
+		// A class that declares none takes any.
+		if (specs.length === 0) return [];
+		const values = r.attributes?.() ?? {};
+		const undeclared = Object.keys(values).filter((name) => !specs.some((s) => s.name === name));
+		return [
+			...specs.flatMap((spec) => {
+				const fault = attributeFault(spec, values[spec.name] ?? '');
+				return fault === null ? [] : [{ index: r.index, why: `“${spec.name}” ${fault}` }];
+			}),
+			...undeclared.map((name) => ({
+				index: r.index,
+				why: `“${name}” is no attribute of ${r.label}: remove it`,
+			})),
+		];
 	});
 	const byId = new Map(labels.map((r) => [r.id, r]));
 	const drawn = new Set<string>();
@@ -178,16 +188,19 @@ export function submitBlockers(
 			['start', from, relation?.from_classes ?? []],
 			['end', to, relation?.to_classes ?? []],
 		] as const)
-			if (ends.length > 0 && !ends.some((name) => branchOf(classes, name).has(row.label)))
-				wrong.push({
-					index: row.index,
-					why: `the relation “${link.name}” must ${end} at ${ends.join(' or ')}`,
-				});
+			if (ends.length > 0 && !ends.some((name) => branchOf(classes, name).has(row.label))) {
+				const why = `the relation “${link.name}” must ${end} at ${ends.join(' or ')}`;
+				// A shape at the end of several is told once.
+				if (!wrong.some((w) => w.index === row.index && w.why === why))
+					wrong.push({ index: row.index, why });
+			}
 	}
 	return {
 		wrong,
 		unrelated: rules.relations.filter((r) => r.required && !drawn.has(r.name)).map((r) => r.name),
-		unlabelled: labels.filter((r) => marks(r) && !r.label).map((r) => r.index),
+		unlabelled: labels
+			.filter((r) => classes.length > 0 && marks(r) && !r.label)
+			.map((r) => r.index),
 		missing: classes
 			.filter((c) => c.required && branchOf(classes, c.name).isDisjointFrom(present))
 			.map((c) => c.name),

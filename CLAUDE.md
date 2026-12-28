@@ -600,7 +600,7 @@ Two language-pure planes, as in Sjöbod; never blur them.
     where the item's own dataset declares it (`DatasetView.frameTileRole`): a hit's tile, an item's tile in the items
     table, its grid, its quick view, the Label grid and the filmstrip (`taskTileUrl`), and the Atlas's pictures. The canvas,
     the player and assist read the frame. A dataset of still pictures that declares no frames has each document for its
-    frame, and one with no thumbnail for its thumbnail (`Declared.still_document`).
+    frame, and one with no thumbnail for its thumbnail (`DatasetDescriptor.documents_kind`).
 - `frontend/`: the bun workspace root (`package.json`, `bun.lock`, `knip.json`, oxlint/oxfmt config, `patches/`).
   - `frontend/app`: THE app (#9): one browser-only SvelteKit 3 single-page app (adapter-static, `ssr = false`, no
     server code), served by its own `serve.ts` with the strict CSP as a header; `edge.ts` beside it stands in for the
@@ -854,7 +854,7 @@ Two language-pure planes, as in Sjöbod; never blur them.
     says so and offers Try again, and nothing loads the document again by itself but SvelteKit's own navigation to a page
     of a newer release. A page is shown once what it reads has answered: past a second the page before it says what is
     being opened (`#lib/shell/Opening.svelte`), and the first one's own document (`app.html`) or the sign-in's way back does. Who the reader is (`/me`) holds a page up for a second and a half at the most
-    (`#lib/shell/who.ts`), so an annotator that does not answer costs its own pages alone. The
+    (`#lib/shell/who.svelte.ts`), so an annotator that does not answer costs its own pages alone. The
     browser suite runs the app in Chromium with its software adapter (`chromium`, `webgpu`), and the page in Chromium
     without an adapter (`no-webgpu`) and in Firefox (`firefox`), `e2e/unsupported.spec.ts`.
   - `frontend/packages/*`: the app's libraries, `@workbench/*`: `config`, `explorer-api`, `labeling`, and seven for any app, over Lance or not, which name no service, call no `fetch` but for an address their app gave them and hold nothing of the app (`frontend/.oxlintrc.json` holds it): `arrow` (the page's store of Arrow answers, the one decoder, and the chunk reader), `gpu` (the WebGPU core and what several canvases share), `keys` (the keys a page is worked by, as tables), `atlas` (the map, its state one a map, `AtlasState`), `graph` (the graph and the reader's steps on it, its state one a graph, `GraphState`) and `image` (a picture or a film's frames with labels over it, those of one picture an `ImageLabels`; what draws and changes a shape is `@workbench/image/edit`, its parts put together for an app in `EditableImage`, which the rest imports nothing of, so an app that only shows builds none of it) and `timeline` (a recording's or a video's time line: the strip with its waveform, spectrogram and rows, the transport, and `Playback`, one media element's state and how its playhead moves; put together for an app in `Timeline`; what draws and changes a mark is `@workbench/timeline/edit`, and a film decoded frame by frame, its picture on `@workbench/image`, `@workbench/timeline/film`, neither of which the rest imports; tracks, saving and undo are the canvas's own); each canvas's README is its contract.

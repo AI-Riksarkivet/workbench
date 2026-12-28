@@ -250,6 +250,18 @@ function vettedRows(id: string): Row[] {
 const REPLICA_ROWS: Record<string, Row[]> = {
 	// The `pairs` item nobody has claimed yet: a figure its annotator has not drawn, as a send's pre-annotation leaves it.
 	'pairs-g2-r2': [box('g2-fig', 10, 10, 50, 40, 'figure')],
+	// Two readings of one line, the first with a word marked in it.
+	'pairs-g3-r1': [
+		{ ...box('g3-line', 10, 10, 90, 20, 'caption'), text: 'Anno 1632 Lund' },
+		{
+			...box('g3-word', 0, 0, 0, 0, 'figure'),
+			shape_type: 'text',
+			parent_id: 'g3-line',
+			char_start: 5,
+			char_end: 9,
+		},
+	],
+	'pairs-g3-r2': [{ ...box('g3-theirs', 10, 10, 90, 20, 'figure'), text: 'In Anno 1632 Lund' }],
 	'pagesg-r1': [
 		box('r1-fig', 10, 10, 50, 40, 'figure'),
 		box('r1-cap', 90, 100, 60, 40, 'caption'),
@@ -830,6 +842,18 @@ function seed(sub: string): World {
 			task('pairs', id, holder ? 'claimed' : 'unassigned', 'letter-001/0', {
 				replica_of: 'pairs-g2',
 				...(holder ? { assignee: holder, lease_expires_at: later() } : {}),
+				ontology: pagesOntology,
+			}),
+		);
+	for (const [id, state] of [
+		['pairs-g3-r1', 'in_review'],
+		['pairs-g3-r2', 'accepted'],
+	] as const)
+		tasks.set(
+			id,
+			task('pairs', id, state, 'letter-002/0', {
+				replica_of: 'pairs-g3',
+				submitted_by: `user:${id}`,
 				ontology: pagesOntology,
 			}),
 		);

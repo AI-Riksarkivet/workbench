@@ -21,6 +21,7 @@ lives in the classes and relations below.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator, Mapping, Sequence
 from functools import cached_property
 from typing import Annotated, Any, Final, Literal, Self
@@ -553,6 +554,11 @@ def _is_span(shape: ShapeLike) -> bool:
     return shape.shape_type == "text" and bool(shape.parent_id)
 
 
+#: A whole number as an attribute holds it: digits and a sign. The canvas holds a value to the same
+#: (`#lib/canvas/classes.ts`, `attributeFault`), which Python's own `int` would not (`1_000`, digits of other scripts).
+_WHOLE_NUMBER: Final = re.compile(r"\s*[+-]?[0-9]+\s*", re.ASCII)
+
+
 def _unlabelled(ontology: LabelOntology, shapes: list[ShapeLike]) -> str | None:
     """A completed item whose ontology names classes carries a class on every region and every text span it marks.
 
@@ -628,9 +634,7 @@ def membership_violation(ontology: LabelOntology, shapes: list[ShapeLike]) -> st
                     return f"class {klass.name!r} requires attribute {attr.name!r} — shape {shape.shape_id} lacks it"
                 continue
             if attr.type == "int":
-                try:
-                    int(value)
-                except ValueError:
+                if not _WHOLE_NUMBER.fullmatch(value):
                     return f"attribute {attr.name!r} must be an integer — shape {shape.shape_id} carries {value!r}"
             elif attr.type == "bool":
                 if value.lower() not in {"true", "false", "1", "0"}:

@@ -1,19 +1,15 @@
 import { error } from '@sveltejs/kit';
-import { invalidate } from '$app/navigation';
 import type { Me } from '#lib/api/me.api.ts';
 import { installExplorerTransport } from '#lib/api/explorer.ts';
 import { setUserStateOwner } from '#lib/explore/browser-user-state.ts';
 import { auth, initAuth, login } from '#lib/auth.svelte.ts';
-import { whoIs } from '#lib/shell/who.ts';
+import { ME, whoIs } from '#lib/shell/who.svelte.ts';
 import { railKey } from '#lib/shell/sidebar-memory.ts';
 import type { LayoutLoad } from './$types';
 
 // A single-page app: every route renders in the browser, from the static `index.html` fallback.
 export const ssr = false;
 export const prerender = false;
-
-/** What the layout is read again by, once an answer of `GET /me` that came late is here. */
-const ME = 'workbench:me';
 
 /**
  * The layout contract every page reads: whether this stack signs people in, and who the reader is to
@@ -25,7 +21,7 @@ const ME = 'workbench:me';
  *
  * `me` is null when the annotator could not answer, and `meFailure` says why: the navbar then says the
  * identity is unavailable rather than inventing one. The pages wait for that answer a moment and no longer
- * (`#lib/shell/who.ts`): most of them need the viewer alone.
+ * (`#lib/shell/who.svelte.ts`), since most of them need the viewer alone: `meAwaited` says it is still to come.
  */
 export const load: LayoutLoad = async ({ depends, fetch, url, untrack }) => {
 	depends(ME);
@@ -36,7 +32,13 @@ export const load: LayoutLoad = async ({ depends, fetch, url, untrack }) => {
 	setUserStateOwner(auth.enabled ? (auth.session?.sub ?? null) : 'local');
 	const path = untrack(() => url.pathname + url.search);
 	if (path.startsWith('/auth/'))
-		return { authEnabled: auth.enabled, me: null, meFailure: null, railKey: null };
+		return {
+			authEnabled: auth.enabled,
+			me: null,
+			meFailure: null,
+			meAwaited: false,
+			railKey: null,
+		};
 	if (auth.enabled && !auth.session) {
 		// A load never sees the fragment; the address the browser opened does, and the sign-in round trip
 		// returns to all of it.
@@ -48,13 +50,14 @@ export const load: LayoutLoad = async ({ depends, fetch, url, untrack }) => {
 	}
 	// The key the person's sidebar choices are kept under, made here so the shell reads them as it first renders.
 	const [me, rail] = await Promise.all([
-		whoIs(() => invalidate(ME)),
+		whoIs(),
 		railKey(auth.enabled ? (auth.session?.sub ?? null) : null),
 	]);
 	return {
 		railKey: rail,
 		authEnabled: auth.enabled,
-		me: me.ok ? me.data : (null satisfies Me | null),
-		meFailure: me.ok ? null : me,
+		me: me?.ok ? me.data : (null satisfies Me | null),
+		meFailure: me === null || me.ok ? null : me,
+		meAwaited: me === null,
 	};
 };

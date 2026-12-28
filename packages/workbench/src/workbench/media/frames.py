@@ -52,17 +52,22 @@ class FrameRow(BaseModel):
 def document_is_its_thumbnail(handle: DatasetHandle) -> bool:
     """Whether a document is shown small as itself: a still picture whose dataset names no smaller copy. One it names and
     its tables do not hold is said instead (`DatasetDescriptor.why_without`)."""
-    document = handle.declared.still_document
-    return document is not None and document.thumbnail is None and handle.descriptor.why_without("document.thumbnail") is None
+    document = handle.declared.document
+    return (
+        document is not None
+        and handle.descriptor.documents_kind == "image"
+        and document.thumbnail is None
+        and handle.descriptor.why_without("document.thumbnail") is None
+    )
 
 
 def _document_picture(handle: DatasetHandle, key: Sequence[str], frame_idx: int) -> FrameRow:
     """The item's document itself, where the dataset declares no frames and its documents are still pictures."""
     declared = handle.declared
-    document = declared.still_document
+    document = declared.document
     if why := handle.descriptor.why_without("frames"):
         raise NotFoundError(why)
-    if document is None or frame_idx != 0:
+    if document is None or handle.descriptor.documents_kind != "image" or frame_idx != 0:
         raise NotFoundError("frame not extracted yet")
     ds = table_dataset(handle, document.table)
     columns = [document.mime] if document.mime else []

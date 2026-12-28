@@ -389,14 +389,6 @@ class Declared(BaseModel):
         table, _, column = self.capabilities.get("frames", "").partition(".")
         return (table, column) if column else None
 
-    @property
-    def still_document(self) -> DocumentBinding | None:
-        """The documents' binding where each is one still picture; None where they are recordings, films or no documents."""
-        document = self.document
-        if document is None or (document.kind or ("image" if self.time is None else "video")) != "image":
-            return None
-        return document
-
     @model_validator(mode="before")
     @classmethod
     def _accept_single_search(cls, data: Any) -> Any:
@@ -568,6 +560,16 @@ class DatasetDescriptor(BaseModel):
         if self.declared is None:
             return []
         return [*self.declared.capabilities, *(["graph"] if self.declared.graph is not None else [])]
+
+    @property
+    def documents_kind(self) -> Literal["image", "audio", "video", "text"] | None:
+        """What each document is; None for a dataset that declares none. Undeclared, it is told as the player tells it
+        (`DocumentBinding`): a timed corpus is video, any other images. One described with times its tables hold no more is
+        timed still."""
+        if self.declared is None or self.declared.document is None:
+            return None
+        timed = self.declared.time is not None or "search.time" in self.left_out
+        return self.declared.document.kind or ("video" if timed else "image")
 
     def why_without(self, *roles: str) -> str | None:
         """Why nothing is answered by ``roles``, each what a role's path begins with, though the description names one of

@@ -62,6 +62,17 @@ async function openItem(page: Page): Promise<void> {
 	).toHaveCount(2);
 }
 
+/** Take off the figure what its class does not declare (what an import left), which its submit is refused for. */
+async function dropProvenance(page: Page): Promise<void> {
+	await page
+		.getByTestId('annotation-list')
+		.getByRole('button', { name: /^figure/ })
+		.first()
+		.click();
+	await page.getByRole('button', { name: 'Remove provenance' }).click();
+	await page.getByRole('button', { name: 'Back to list' }).click();
+}
+
 /** Plant a fault on one service path for one person (`mock-services.ts`'s `/__fault`). */
 async function fault(page: Page, who: MockIdentity, path: string, kind: string): Promise<void> {
 	const query = new URLSearchParams({ sub: who.sub, path, kind });
@@ -2635,6 +2646,7 @@ test('a submit whose save failed says so, and a later save that lands takes the 
 	await expect(page.getByTestId('annotation-list').getByRole('button')).toHaveCount(3);
 	// The item's one proposal is kept first, so the item is offered for submitting.
 	await page.getByTestId('keep-all-proposals').click();
+	await dropProvenance(page);
 
 	await fault(page, who, `/api/annotations/${UNIT}`, 'fail');
 	await page.getByTestId('task-submit').click();
@@ -3427,8 +3439,7 @@ test('the inspector offers each class its own attributes and transcription, and 
 	]);
 	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 
-	// Of another class now, the row lets go of the attribute that class does not have, and of nothing else (the annotator
-	// keeps a value that is no text as its JSON).
+	// Of another class now, the row lets go of what that class does not declare.
 	const relabelled = saved(page);
 	await detail
 		.getByTestId('class-chips')
@@ -3440,7 +3451,7 @@ test('the inspector offers each class its own attributes and transcription, and 
 		{
 			id: 'fig-1',
 			label: 'caption',
-			metadata: '{"provenance":"{\\"source\\":\\"ocr\\",\\"page\\":3}"}',
+			metadata: '{}',
 		},
 	]);
 });
@@ -3465,6 +3476,13 @@ test('a value the task’s classes refuse is named beside its shape before the s
 		.getByTestId('annotation-list')
 		.getByRole('button', { name: /^figure/ })
 		.click();
+	// What the class does not declare is refused too, and is the person's to remove.
+	await expect(page.getByTestId('submit-check')).toContainText(
+		/“provenance” is no attribute of figure/,
+	);
+	await page.getByRole('button', { name: 'Remove provenance' }).click();
+	await page.getByRole('button', { name: 'Remove damaged' }).click();
+	await expect(page.getByTestId('submit-check')).toHaveText('Every region has a class.');
 	const order = page.getByTestId('attr-order');
 	const submit = page.getByTestId('task-panel').getByRole('button', { name: /^Submit/ });
 	await order.fill('1e5');
@@ -3473,7 +3491,7 @@ test('a value the task’s classes refuse is named beside its shape before the s
 	);
 	await expect(submit).toBeDisabled();
 	await order.fill('5');
-	await expect(page.getByTestId('submit-check')).not.toContainText('order');
+	await expect(page.getByTestId('submit-check')).toHaveText('Every region has a class.');
 	await expect(submit).toBeEnabled();
 });
 
@@ -4266,6 +4284,7 @@ test('a drawn box opens the class picker at the shape: its keys class it, Escape
 	await expect(panel.getByTestId('task-submit')).toBeDisabled();
 	await panel.getByTestId('remove-all-proposals').click();
 	await expect(panel.getByTestId('submit-check-proposals')).toHaveCount(0);
+	await dropProvenance(page);
 	await panel.getByTestId('task-submit').click();
 	await expect(panel.getByTestId('task-panel-title')).toHaveText('In review');
 });
@@ -4842,6 +4861,35 @@ test('a shape taken in place of the item’s own keeps its relations, which an u
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
 	const back = (await undone).postDataJSON() as typeof body;
 	expect(back.links).toEqual([{ name: 'caption_of', from_shape: 'r1-fig', to_shape: 'r1-cap' }]);
+});
+
+test('a line taken in place of the item’s own keeps the words marked in it', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Reviewer');
+	await page.goto('/projects/pairs/tasks/pairs-g3-r1');
+	await ready(page);
+	await compareWith(page, /^r2 · /);
+	await page
+		.getByTestId('compare-differences')
+		.getByRole('listitem')
+		.filter({ hasText: 'differs: caption' })
+		.getByRole('button', { name: 'Take' })
+		.click();
+	const save = page.waitForRequest(
+		(req) => req.method() === 'POST' && req.url().includes('/api/annotations/letter-002/0?'),
+	);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	const body = (await save).postDataJSON() as {
+		inserts: Record<string, unknown>[];
+		deletes: string[];
+	};
+	expect(body.deletes.toSorted()).toEqual(['g3-line', 'g3-word']);
+	const line = body.inserts.find((row) => row['text'] === 'In Anno 1632 Lund');
+	expect(body.inserts.filter((row) => row !== line)).toMatchObject([
+		{ label: 'figure', parent_id: line?.['id'], char_start: 8, char_end: 12 },
+	]);
 });
 
 test('another replica’s work that cannot be read is said in the compare panel, and nothing is compared', async ({

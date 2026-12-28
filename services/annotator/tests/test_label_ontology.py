@@ -118,6 +118,7 @@ def test_a_blank_page_stays_expressible_when_declared() -> None:
     ("attr", "value", "needle"),
     [
         (OutputAttr(name="order", type="int"), "third", "must be an integer"),
+        (OutputAttr(name="order", type="int"), "1_000", "must be an integer"),
         (OutputAttr(name="q", type="enum", choices=["yes", "no"]), "maybe", "must be one of"),
         (OutputAttr(name="ok", type="bool"), "perhaps", "must be a boolean"),
     ],

@@ -228,22 +228,24 @@ def test_an_items_frame_is_served_by_a_signed_url_however_many_fields_its_key_ha
 
 
 @pytest.mark.parametrize(
-    ("kind", "role", "refused"),
+    ("described", "role", "refused"),
     [
-        (None, "frame", None),
-        ("image", "frame", None),
-        ("image", "thumbnail", None),
-        ("video", "frame", "frame not extracted yet"),
-        ("video", "thumbnail", "the dataset declares no thumbnails"),
+        pytest.param({}, "frame", None, id="undeclared-frame"),
+        pytest.param({"kind": "image"}, "frame", None, id="image-frame"),
+        pytest.param({"kind": "image"}, "thumbnail", None, id="image-thumbnail"),
+        pytest.param({"kind": "video"}, "frame", "frame not extracted yet", id="film-frame"),
+        pytest.param({"kind": "video"}, "thumbnail", "the dataset declares no thumbnails", id="film-thumbnail"),
+        pytest.param({"time": {"start": "began", "end": "ended"}}, "frame", "frame not extracted yet", id="film-whose-times-are-gone"),
     ],
 )
 def test_a_still_picture_whose_dataset_declares_no_frames_is_its_own_frame_and_thumbnail(
-    tmp_path: Path, secret_store: WorkbenchStore, kind: str | None, role: str, refused: str | None
+    tmp_path: Path, secret_store: WorkbenchStore, described: dict[str, object], role: str, refused: str | None
 ) -> None:
     schema = pa.schema([("scan", pa.string()), blob_field("image"), ("mime", pa.string())])
     scans = pa.table({"scan": ["s1", "s2"], "image": blob_array([b"other", _JPEG]), "mime": ["image/png", "image/webp"]}, schema=schema)
-    document = {"table": "scans", "media_blob": "image", "mime": "mime", "kind": kind}
-    write_table(tmp_path, ["wh", "corpus", "scans"], scans, descriptor={"identity": {"key_fields": ["scan"]}, "document": document})
+    document = {"table": "scans", "media_blob": "image", "mime": "mime", "kind": described.get("kind")}
+    timed = {"search": {"row_table": "scans"}, "time": described["time"]} if "time" in described else {}
+    write_table(tmp_path, ["wh", "corpus", "scans"], scans, descriptor={"identity": {"key_fields": ["scan"]}, "document": document, **timed})
 
     with TestClient(_app(tmp_path, secret_store)) as client:
         [signed] = _sign(client, [{"role": role, "doc_id": "s2"}])

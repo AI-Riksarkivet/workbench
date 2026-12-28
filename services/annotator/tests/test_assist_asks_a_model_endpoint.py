@@ -170,7 +170,8 @@ def test_assist_answers_the_endpoints_proposals_with_their_model_version_and_sco
 def test_a_model_is_shown_the_document_itself_where_a_still_pictures_dataset_declares_no_frames(
     client_for: Build, endpoint: str, asks: list[dict[str, object]]
 ) -> None:
-    answer = _ask(client_for(endpoint, still=True), stand_in.DETECTOR, prompt="a seal")
+    ask_of = {"model": stand_in.DETECTOR, "task_id": "t1", "prompt": "a seal"}
+    answer = client_for(endpoint, still=True).post(f"/api/assist/{DOC}", params=QUERY, json=ask_of)
 
     assert answer.status_code == 200, answer.text
     (ask,) = [seen for seen in asks if seen["path"] == "/v1/proposals"]

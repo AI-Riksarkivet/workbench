@@ -209,11 +209,9 @@ def _shown(descriptor: DatasetDescriptor) -> ListedShown | None:
     document = declared.document
     if document is None:
         return ListedShown(kind="text" if declared.search is not None else None, atlas=bool(declared.atlas))
-    # Undeclared, the kind is told as the player tells it (`DocumentBinding`): a timed corpus is video, any other images. One
-    # described with times its tables hold no more is timed still.
-    timed = declared.time is not None or "search.time" in descriptor.left_out
-    kind = document.kind or ("video" if timed else "image")
-    return ListedShown(kind=kind, pictures_by=declared.identity.doc_key if document.thumbnail is not None else None, atlas=bool(declared.atlas))
+    return ListedShown(
+        kind=descriptor.documents_kind, pictures_by=declared.identity.doc_key if document.thumbnail is not None else None, atlas=bool(declared.atlas)
+    )
 
 
 def _facts(descriptor: DatasetDescriptor) -> ListedFacts:

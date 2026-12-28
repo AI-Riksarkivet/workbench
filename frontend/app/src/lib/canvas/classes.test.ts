@@ -106,13 +106,17 @@ describe('what blocks a submit', () => {
 				{ name: 'on', from_classes: ['seal'], to_classes: ['line'] },
 				{ name: 'beside', required: true },
 			],
-			links: [{ name: 'on', from_shape: 's0', to_shape: 's2' }],
+			links: [
+				{ name: 'on', from_shape: 's0', to_shape: 's2' },
+				// Another to the same shape, told once.
+				{ name: 'on', from_shape: 's1', to_shape: 's2' },
+			],
 		};
 		const blockers = submitBlockers(
 			ONTOLOGY,
 			[
 				row(0, 'seal', { order: '-3', whole: 'true', wax: 'red' }),
-				row(1, 'seal', { order: '1e5', whole: 'maybe', wax: 'blue' }),
+				row(1, 'seal', { order: '1_000', whole: 'maybe', wax: 'blue', source: 'ocr' }),
 				row(2, 'seal', {}),
 			],
 			false,
@@ -122,11 +126,19 @@ describe('what blocks a submit', () => {
 			{ index: 1, why: '“order” must be a whole number' },
 			{ index: 1, why: '“whole” must be yes or no' },
 			{ index: 1, why: '“wax” must be one of red, green' },
+			{ index: 1, why: '“source” is no attribute of seal: remove it' },
 			{ index: 2, why: '“order” needs a value' },
 			{ index: 2, why: 'the relation “on” must end at line' },
 		]);
 		expect(blockers.unrelated).toEqual(['beside']);
 		expect(submittable(blockers)).toBe(false);
+		// A task that declares relations and no class is held to them too.
+		expect(submitBlockers([], [row(0, '', {})], false, { ...rules, attributes: {} })).toMatchObject(
+			{
+				unlabelled: [],
+				unrelated: ['beside'],
+			},
+		);
 	});
 
 	it('is nothing on a canvas whose ontology names no class', () => {

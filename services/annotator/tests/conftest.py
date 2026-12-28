@@ -228,7 +228,8 @@ def client_for(state_app: Callable[..., FastAPI], tmp_path: Path) -> Iterator[Bu
     none, as an item sent with no `where` does. With ``vectors_apart`` the identity's key fields leave out the doc key, the embeddings
     are a table of their own, `vectors`, naming each row by those key fields alone, and each document's unit is a chunk of
     its own. ``named_by`` is the type of the key's parts after its document, integers by default. ``classes`` are the
-    project's in place of those two. With ``still`` the dataset declares no frames, and the picture is its document's."""
+    project's in place of those two. With ``still`` the dataset declares no frames and its items are its
+    documents, each a still picture: t1's is DOC."""
     key_fields = ["doc_id", "speech_id", "chunk_id"]
     token = tmp_path / "model-endpoint-token"
     clients = ExitStack()
@@ -262,7 +263,7 @@ def client_for(state_app: Callable[..., FastAPI], tmp_path: Path) -> Iterator[Bu
         identity = {"key_fields": key_fields[1:], "doc_key": "doc_id"} if vectors_apart else {"key_fields": key_fields}
         descriptor: dict[str, object] = {"identity": identity, "capabilities": {"frames": "frames.frame"}}
         if still:
-            descriptor = {"identity": identity, "document": {"table": "frames", "media_blob": "frame", "mime": "frame_mime"}}
+            descriptor = {"identity": {"key_fields": ["doc_id"]}, "document": {"table": "frames", "media_blob": "frame", "mime": "frame_mime"}}
         columns: dict[str, object] = dict(keys)
         sampling: dict[str, object] = {}
         if vectors is not None:
@@ -328,7 +329,7 @@ def client_for(state_app: Callable[..., FastAPI], tmp_path: Path) -> Iterator[Bu
             project_id="p1",
             state=TaskState.CLAIMED,
             assignee="anon",
-            source=ItemSource(kind="chunks", keys=[UNIT], where=None if default_dataset else DATASET),
+            source=ItemSource(kind="chunks", keys=[DOC if still else UNIT], where=None if default_dataset else DATASET),
             media=MediaRef(kind="image"),
             ontology=ontology,
         )

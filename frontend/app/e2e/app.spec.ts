@@ -543,8 +543,35 @@ test('the datasets are shown while the annotator has not said who the reader is,
 	});
 	await page.goto('/datasets');
 	await expect(page.getByRole('main').getByRole('link', { name: 'Letters' }).first()).toBeVisible();
-	expect(await accountMenu(page)).toContain('Identity unavailable');
+	expect(await accountMenu(page)).toContain('Not known yet');
 	answer();
+	await expect.poll(() => accountMenu(page)).toMatch(/barbara@example\.com/);
+});
+
+test('an answer of who the reader is that comes while the page is still being opened is shown once it is', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Barbara'));
+	const me = Promise.withResolvers<void>();
+	const facts = Promise.withResolvers<void>();
+	await page.route('**/api/annotator/me', async (route) => {
+		await me.promise;
+		await route.fallback();
+	});
+	await page.route(/\/api\/datasets\/lake[^/]*letters(\?|$)/, async (route) => {
+		await facts.promise;
+		await route.fallback();
+	});
+	// The dataset's facts are asked for once the page has stopped waiting for the annotator.
+	const asked = page.waitForRequest(/\/api\/datasets\/lake[^/]*letters(\?|$)/);
+	await page.goto('/datasets/lake~acme$letters');
+	await asked;
+	const answered = page.waitForResponse('**/api/annotator/me');
+	me.resolve();
+	await (await answered).finished();
+	facts.resolve();
+	await expect(page.getByRole('region', { name: 'Status', exact: true })).toBeVisible();
 	await expect.poll(() => accountMenu(page)).toMatch(/barbara@example\.com/);
 });
 

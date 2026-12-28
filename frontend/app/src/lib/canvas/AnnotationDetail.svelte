@@ -51,6 +51,10 @@
 	const readOnly = $derived(!controller.editing);
 	const attrSpecs = $derived(row ? controller.attributesFor(row.label) : []);
 	const attrValues = $derived(row ? controller.rowAttributes(row.index) : {});
+	/** What the row holds that its class does not declare, which its submit refuses. */
+	const undeclared = $derived(
+		Object.entries(attrValues).filter(([name]) => !attrSpecs.some((s) => s.name === name)),
+	);
 	/** A model's row, kept or still proposed: it names the model, its version and its score. */
 	const fromModel = $derived(row !== null && row.source.startsWith('model:'));
 	/** The track the selection is a keyframe of, on a video: named, and its keyframes listed to go to. */
@@ -288,6 +292,21 @@
 							/>
 						{/if}
 					</label>
+				{/each}
+				{#each undeclared as [name, value] (name)}
+					<div class="flex items-center justify-between gap-2 text-xs">
+						<span class="min-w-0 truncate" title={value}
+							><span class="text-muted-foreground">{name}</span> {value}</span
+						>
+						<Button
+							variant="ghost"
+							size="xs"
+							disabled={readOnly}
+							title="No attribute of {row.label}: the item cannot be submitted with it"
+							aria-label={`Remove ${name}`}
+							onclick={() => controller.setAttribute(row.index, name, '')}>Remove</Button
+						>
+					</div>
 				{/each}
 			</div>
 		{/if}

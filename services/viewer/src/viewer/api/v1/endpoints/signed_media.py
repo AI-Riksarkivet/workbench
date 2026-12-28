@@ -151,8 +151,10 @@ def _document_cell(handle: DatasetHandle, item: DocumentItem) -> _Cell:
     binding = declared.document
     if binding is None:
         raise NotFoundError("the dataset declares no documents table")
-    if item.role == "media" or document_is_its_thumbnail(handle):
+    if item.role == "media":
         column, mime_column, default_mime = binding.media_blob, binding.mime, "application/octet-stream"
+    elif document_is_its_thumbnail(handle):
+        column, mime_column, default_mime = binding.media_blob, binding.mime, "image/jpeg"
     elif binding.thumbnail is None:
         raise NotFoundError(handle.descriptor.why_without("document.thumbnail") or "the dataset declares no thumbnails")
     else:

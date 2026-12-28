@@ -2058,8 +2058,9 @@ export class AnnotatorController implements Zoomable {
 	}
 
 	/** Row `index` is of class `label` now: a value of an attribute another class of the task declares and this one does
-	 *  not, or that this one could not hold, goes, since nothing would show it and it would be published. What no class
-	 *  declares (where an import says the row came from) is left. */
+	 *  not, or that this one could not hold, goes, since nothing would show it and it would be published. A class that
+	 *  declares any takes no other, as its submit is held to; under one that declares none, what no class declares
+	 *  (where an import says the row came from) is left. */
 	private _keepAttributesOf(index: number, label: string): void {
 		const metadata = this._metadataOf(index);
 		if (metadata === null || !this.classDefs.some((c) => c.name === label)) return;
@@ -2071,7 +2072,7 @@ export class AnnotatorController implements Zoomable {
 		const kept = Object.entries(metadata).filter(([name]) => {
 			const spec = specs.get(name);
 			return spec === undefined
-				? !declared.has(name)
+				? specs.size === 0 && !declared.has(name)
 				: attributeFault(spec, values[name]!) === null;
 		});
 		if (kept.length < Object.keys(metadata).length)

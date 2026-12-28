@@ -12,7 +12,12 @@
 
 <svelte:head><title>{titleOf('Projects')}</title></svelte:head>
 
-{#if data.meFailure !== null}
+{#if data.meAwaited}
+	<h1 class="sr-only">Projects</h1>
+	<p class="text-muted-foreground p-6 text-sm" role="status">
+		Waiting for the annotator, which has not answered yet…
+	</p>
+{:else if data.meFailure !== null}
 	<h1 class="sr-only">Projects</h1>
 	<LoadFailure
 		what="Which organisations you belong to could not be read."
