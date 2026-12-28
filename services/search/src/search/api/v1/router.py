@@ -96,7 +96,11 @@ class _Searching:
 
     async def hits(self, key: AnswerKey | None, run: Callable[[threading.Event | None], pa.Table]) -> pa.Table:
         """What ``run`` finds, kept under ``key`` or searched now, and ended once nobody waits."""
-        return await in_turn(lambda: self.state.answers.get_or_build_async(key, run, table_bytes, gone=self._gone), self._gone)
+
+        async def ask() -> pa.Table:
+            return await in_turn(lambda: self.state.answers.get_or_build_async(key, run, table_bytes, gone=self._gone), self._gone)
+
+        return await self.timed.shared(ask, apart=self.state.settings.models_deadline_seconds)
 
 
 _SearchingDep = Annotated[_Searching, Depends()]
@@ -169,7 +173,7 @@ async def search_get(
 
         def opened() -> tuple[DatasetHandle, AnswerKey | None]:
             handle = dataset_handle(state, spec.dataset, caller, known_revision=_known_revision(request), at=at)
-            return handle, _search_key(state, handle, spec, wanted, None)
+            return handle, _search_key(state, handle, spec, wanted, None) if spec.q or spec.q_vec else None
 
         handle, key = await searching.read(opened)
         if not spec.q and not spec.q_vec:
@@ -295,7 +299,7 @@ async def search_post(
 
     def opened() -> tuple[DatasetHandle, AnswerKey | None]:
         handle = dataset_handle(searching.state, dataset, caller, known_revision=_known_revision(request), at=at)
-        return handle, _search_key(searching.state, handle, spec, wanted, image_bytes)
+        return handle, _search_key(searching.state, handle, spec, wanted, image_bytes) if spec.q or spec.q_vec or image_bytes else None
 
     handle, key = await searching.read(opened)
     if not spec.q and not spec.q_vec and not image_bytes:

@@ -7,7 +7,7 @@ from typing import Annotated
 import pyarrow as pa
 from fastapi import APIRouter, Query, Request, Response
 
-from viewer.api.dependencies import ScanSlotsDep
+from viewer.api.dependencies import ScanSlotsDep, TimedReadDep
 from viewer.api.security import READS_DATASET, CallerDep
 from viewer.api.v1.endpoints.atlas import finalize_hits, hit_columns, hit_tables, read_hits
 from viewer.api.v1.endpoints.browse import LISTED_TEXT_CHARS, rowid_of
@@ -36,6 +36,7 @@ async def neighbours(
     caller: CallerDep,
     state: StateDep,
     slots: ScanSlotsDep,
+    timed: TimedReadDep,
     key: Annotated[
         list[str],
         Query(min_length=1, max_length=16, description="The item's key: its document's, then a value for each other key field, in the descriptor's order."),
@@ -58,7 +59,7 @@ async def neighbours(
     """
 
     asked(f"the {n} rows nearest {' / '.join(key)}")
-    timed = state.searches.of("finding an item's neighbours")
+    timed.doing = "finding an item's neighbours"
 
     def _open() -> tuple[AnswerKey, Callable[[threading.Event | None], bytes]]:
         handle = dataset_handle(state, dataset, caller, at=at)
@@ -105,4 +106,8 @@ async def neighbours(
     answer, build = await timed.run(_open, request.is_disconnected)
     if (unchanged := not_modified(answer, if_none_match)) is not None:
         return unchanged
-    return tagged(await in_turn(lambda: state.answers.get_or_build_async(answer, build, len, gone=request.is_disconnected), request.is_disconnected), answer)
+
+    async def shared() -> bytes:
+        return await in_turn(lambda: state.answers.get_or_build_async(answer, build, len, gone=request.is_disconnected), request.is_disconnected)
+
+    return tagged(await timed.shared(shared), answer)

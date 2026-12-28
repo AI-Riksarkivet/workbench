@@ -14,6 +14,7 @@ from fastapi import Depends, Query, Request
 
 from workbench.build_slots import BuildSlots
 from workbench.lancekit.scans import SCAN_SLOTS
+from workbench.lancekit.timed_reads import TimedRead
 from workbench.media.state import AppState
 from workbench.signals import Bound
 
@@ -35,6 +36,15 @@ async def scan_slots(state: StateDep) -> BuildSlots:
 
 
 ScanSlotsDep = Annotated[BuildSlots, Depends(scan_slots)]
+
+
+async def timed_read(state: StateDep) -> TimedRead:
+    """The request's one timed read (`workbench.lancekit.timed_reads`), begun once though its route is run once more
+    (`workbench.media.read_route`)."""
+    return state.searches.of("this search")
+
+
+TimedReadDep = Annotated[TimedRead, Depends(timed_read)]
 
 #: Optional ``?dataset=`` query param addressing a registry dataset (None = default).
 DatasetParam = Annotated[str | None, Query(description="Dataset id (default DB when omitted).")]

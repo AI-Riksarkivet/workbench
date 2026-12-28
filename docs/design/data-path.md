@@ -1003,9 +1003,9 @@ but a store that stopped answering holds them as long as it likes, and Lance end
 is answered or refused within the 20 s the app waits. What search waits for a model has a time of its own and is not of
 it. A step holds its thread until the store answers, so a pod never has more than 16 stuck, and no thread that answers
 requests is held past the 16 s. While some of the 16 may still answer, one more waits its 3 s in line and is refused with
-Retry-After; once all 16 were given up, it is refused at once in words that say the storage is silent, and with no time to
-ask again, since the app would ask by itself and keep the person waiting. A slow open that was given up still ends, and is
-held for whoever asks next. Measured 2026-12-28 on a table of 20,000 rows in the pinned RustFS behind a store made to
+Retry-After; once all 16 were given up, it is refused at once in words that say what they wait for, and with no time to
+ask again, since the app would ask by itself and keep the person waiting. Two who ask the same share one read, each
+waiting no longer than its own time. A slow open that was given up still ends, and is held for whoever asks next. Measured 2026-12-28 on a table of 20,000 rows in the pinned RustFS behind a store made to
 wait 24 s a request, 18 asked at once: 16 were refused at 16.0 s, 2 at 3.0 and one asked after them in 3 ms, the datasets
 list answered in 5 s, and the threads were free as soon as the store answered. On a sound store it costs nothing that
 shows: at 20 ms a request a search took 56.4 ms before and 55.2 after, similar rows 81.3 and 81.4.

@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from lance_atlas import Distribution
-from viewer.api.dependencies import ScanSlotsDep
+from viewer.api.dependencies import ScanSlotsDep, TimedReadDep
 from viewer.api.security import AUTHENTICATED, READS_DATASET, CallerDep
 from viewer.services.atlas_reads import values_of
 from viewer.services.derived_views import VECTOR_MAX_DIM
@@ -510,6 +510,7 @@ async def table_rows(
     caller: CallerDep,
     state: StateDep,
     sorts: ScanSlotsDep,
+    request_read: TimedReadDep,
     dataset_id: str,
     table: TableParam,
     offset: Annotated[int, Query(ge=0, le=MAX_OFFSET)] = 0,
@@ -545,7 +546,9 @@ async def table_rows(
     )
 
     asked(*query.words())
-    timed = state.searches.of("this search" if q is not None else "finding similar rows") if q is not None or near is not None else None
+    timed = request_read if q is not None or near is not None else None
+    if q is None:
+        request_read.doing = "finding similar rows"
 
     def _open() -> tuple[AnswerKey, Callable[[threading.Event | None], bytes]]:
         handle = dataset_handle(state, dataset_id, caller)
@@ -567,7 +570,11 @@ async def table_rows(
         return await run_in_threadpool(lambda: answer_bytes(state.answers, key, if_none_match, lambda: build(None)))
     if (unchanged := not_modified(key, if_none_match)) is not None:
         return unchanged
-    return tagged(await in_turn(lambda: state.answers.get_or_build_async(key, build, len, gone=request.is_disconnected), request.is_disconnected), key)
+
+    async def answer() -> bytes:
+        return await in_turn(lambda: state.answers.get_or_build_async(key, build, len, gone=request.is_disconnected), request.is_disconnected)
+
+    return tagged(await (timed.shared(answer) if timed else answer()), key)
 
 
 @router.get("/datasets/{dataset_id}/tables/{table}/matches", dependencies=[READS_DATASET])

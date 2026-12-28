@@ -11,7 +11,7 @@ from fastapi import Depends, Query
 from viewer.api.security import SettingsDep
 from viewer.core.config import DERIVE_READS
 from workbench.build_slots import BuildSlots
-from workbench.media.deps import DatasetParam, ScanSlotsDep, StateDep, scan_slots
+from workbench.media.deps import DatasetParam, ScanSlotsDep, StateDep, TimedReadDep, scan_slots
 from workbench.signals import Bound
 
 
@@ -39,4 +39,4 @@ DerivedSlotsDep = Annotated[BuildSlots, Depends(derived_slots)]
 DocKeyParam = Annotated[str, Query(alias="key", min_length=1, description="The document's key, as text.")]
 
 
-__all__ = ["DatasetParam", "DerivedSlotsDep", "DocKeyParam", "ScanSlotsDep", "StateDep", "derive_slots", "derived_slots", "scan_slots"]
+__all__ = ["DatasetParam", "DerivedSlotsDep", "DocKeyParam", "ScanSlotsDep", "StateDep", "TimedReadDep", "derive_slots", "derived_slots", "scan_slots"]
