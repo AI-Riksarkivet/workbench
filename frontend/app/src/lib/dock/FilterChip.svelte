@@ -22,7 +22,7 @@
 		title?: string;
 		/** The remove button's name: what it clears. */
 		clear: string;
-		onclear: () => void;
+		onclear: (from: HTMLElement) => void;
 		onedit?: (() => void) | undefined;
 		act?: { label: string; name: string; run: () => void } | undefined;
 		gone?: boolean;
@@ -61,7 +61,7 @@
 		class="hover:text-destructive size-4 shrink-0 rounded-full"
 		aria-label={clear}
 		title={clear}
-		onclick={onclear}
+		onclick={(event) => onclear(event.currentTarget)}
 	>
 		<X />
 	</Button>

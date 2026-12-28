@@ -3327,4 +3327,18 @@ test('a popped-out atlas opens its Help and More in its own window, and Escape t
 	await expect(shown(window, 'Atlas')).toContainText('selected');
 	await window.keyboard.press('Escape');
 	await expect(shown(window, 'Atlas')).toHaveText('60 points');
+
+	// A button that goes with the selection hands the focus to the map, by Escape and pressed.
+	const chip = tools(window, 'Atlas').getByRole('button', { name: 'Clear the selection' });
+	const map = window.locator('[data-map]').filter({ has: window.getByTestId('atlas-canvas') });
+	for (const key of ['Escape', 'Enter']) {
+		await legend
+			.getByRole('button', { name: /^Select / })
+			.first()
+			.click();
+		await chip.focus();
+		await window.keyboard.press(key);
+		await expect(chip).toHaveCount(0);
+		await expect(map).toBeFocused();
+	}
 });

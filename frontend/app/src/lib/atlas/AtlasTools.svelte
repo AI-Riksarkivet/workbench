@@ -58,7 +58,7 @@
 		fit: FitState;
 		onspace: (space: AtlasSpace) => void;
 		onseed: () => void;
-		onclear: () => void;
+		onclear: (from: HTMLElement) => void;
 		/** The filter that asks for the legend's group selected, where one does. */
 		group: RowFilter | null;
 		onfilter: (filter: RowFilter, from: HTMLElement) => void;

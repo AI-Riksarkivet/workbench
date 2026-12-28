@@ -18,7 +18,14 @@
 	import { Hand, Lasso, List as ListIcon, Settings2 } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { Spinner } from '@ui-kit/core/spinner';
-	import { ATLAS_KEYS, AtlasMap, clearsSelection, spreadHeld, Statistics } from '@workbench/atlas';
+	import {
+		ATLAS_KEYS,
+		AtlasMap,
+		clearSelection,
+		clearsSelection,
+		spreadHeld,
+		Statistics,
+	} from '@workbench/atlas';
 	import type { AtlasTool, MapFacts, PointSource } from '@workbench/atlas';
 	import { derivedPoints, tableProfile } from '#lib/api/derived.api.ts';
 	import { outsideNote } from '#lib/atlas/atlas-tools.ts';
@@ -339,7 +346,7 @@
 			label="{n(atlas.selectedCount)} selected"
 			title="{selectedLabels.join(', ')}{atlas.selectedCount > selectedLabels.length ? ', …' : ''}"
 			clear="Clear the selection"
-			onclear={() => atlas.clearSelection()}
+			onclear={(from) => void clearSelection(atlas, from)}
 		/>
 	</FitItem>
 	{#if !maximized && describes}

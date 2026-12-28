@@ -10,7 +10,7 @@ export {
 export { default as Gallery } from './Gallery.svelte';
 export { default as PointCard } from './PointCard.svelte';
 export { default as Statistics } from './Statistics.svelte';
-export { ATLAS_KEYS, clearsSelection } from './atlas-keys.ts';
+export { ATLAS_KEYS, clearSelection, clearsSelection } from './atlas-keys.ts';
 export { AtlasState, type ColorBy } from './atlas-state.svelte.ts';
 export { DIM_ALPHA } from './atlas-colors.ts';
 export { channelLabel } from './atlas-legend.ts';

@@ -29,7 +29,13 @@
 	import AtlasTools from '#lib/atlas/AtlasTools.svelte';
 	import type { AtlasMapState } from '#lib/atlas/atlas-tools.ts';
 	import DatasetMap from '#lib/atlas/DatasetMap.svelte';
-	import { ATLAS_KEYS, clearsSelection, DIM_ALPHA, type AtlasTool } from '@workbench/atlas';
+	import {
+		ATLAS_KEYS,
+		clearSelection,
+		clearsSelection,
+		DIM_ALPHA,
+		type AtlasTool,
+	} from '@workbench/atlas';
 	import { LitMap } from '#lib/atlas/lit.svelte.ts';
 	import { filterColumns } from '#lib/api/explore.api.ts';
 	import { groupFilter, itemsTable } from '#lib/explore/filters/item-columns.ts';
@@ -168,7 +174,7 @@
 			{fit}
 			onspace={(space) => atlas?.switchSpace(space)}
 			onseed={() => atlas?.seedSearch()}
-			onclear={() => atlas?.clearSelection()}
+			onclear={(from) => void clearSelection(crossFilter.map, from)}
 			{group}
 			onfilter={keep}
 		/>
