@@ -32,7 +32,7 @@
 #   STORE_PORT          the pinned OpenBao `make openbao` exports (default 8707), the secret store the viewer signs its
 #                       media links in (`scripts/local_secret_store.py`), in memory: a restart refuses earlier links.
 #                       It also binds STORE_PORT + 1, its cluster listener: a dev server takes the port after its API's
-#                       and no dev flag names another (measured on OpenBao 2.2.0, `bao server -h`)
+#                       and no dev flag names another (measured on OpenBao 2.7.4, `bao server -h`)
 #   STATE_DIR           its data directory (default: the catalog directory's sibling `<catalog>-state`), kept between
 #                       runs, so projects and tasks survive a restart of the stack
 #

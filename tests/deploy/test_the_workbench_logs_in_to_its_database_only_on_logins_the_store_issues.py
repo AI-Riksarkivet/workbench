@@ -300,7 +300,7 @@ def test_openfga_serves_on_a_password_the_store_rotates(
         with psycopg.connect(host="127.0.0.1", port=database.port, user=database.user, password=SUPERUSER_PASSWORD, dbname="postgres") as conn:
             conn.execute(f"ALTER ROLE \"{values['fga']}\" VALID UNTIL '2000-01-01'".encode())
         _provision(database, store, tmp_path)
-        # The store's shortest rotation (5 s, measured on OpenBao 2.2.0: "rotation_period must be 5 seconds or more").
+        # The store's shortest rotation (5 s, measured on OpenBao 2.7.4: "rotation_period must be 5 seconds or more").
         store.write_static_roles(rotation_period="5s")
         login = store.settings(tmp_path, "openfga")
         pgpass = tmp_path / "pgpass"
