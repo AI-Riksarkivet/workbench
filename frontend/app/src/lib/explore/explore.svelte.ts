@@ -286,7 +286,8 @@ class Explore {
 		const left = refused === null ? null : withoutRefused(this.filters, refused);
 		if (refused === null || left === null) return;
 		const view = activeView();
-		const name = columnName(view, itemsTable(view, activeTable()), refused.column);
+		const search = this.mapSelection === null ? activeTable() : null;
+		const name = columnName(view, itemsTable(view, search), refused.column);
 		this.leftOut = [...this.leftOut, refusedWords(name, failureText(failure))];
 		void this.filterBy(left);
 	}
@@ -532,7 +533,8 @@ class Explore {
 		}
 	}
 
-	/** Those of `rowids` that meet the filters, in their order: rows of the items', or of the map's table where they were
+	/** Those of `rowids` that meet the filters, in their order: rows of the default search's table, whose row ids a graph's
+	 *  and a query's doors answer whichever search the page is on, or of the map's table where they were
 	 *  selected on the map of `space`, among what the search finds. */
 	async #meeting(
 		rowids: readonly number[],
@@ -545,7 +547,7 @@ class Explore {
 			if (lit === null || rowids.length === 0) return rowids;
 			return rowids.filter((await atlasMatches(lit).until(signal)).tester());
 		}
-		const table = itemsTable(activeView(), activeTable());
+		const table = itemsTable(activeView(), null);
 		if (dataset === null || table === null || filters.length === 0 || rowids.length === 0)
 			return rowids;
 		const version = reading.versionOf(dataset, table);

@@ -54,6 +54,7 @@ from workbench.arrow_answers import (
     arrow_bytes_answer,
     binary_columns,
     compute,
+    constant,
     key_of,
     null_columns,
     take_matching,
@@ -66,7 +67,7 @@ from workbench.lancekit import read_summary
 from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, answer_bytes, dataset_of, keyed_reads, not_modified, request_digest, tagged
 from workbench.lancekit.capability_tables import FRAME_INDEX
 from workbench.lancekit.cells import ROW_ID, as_it_is, joined_chars, read_found, read_rows, read_slice, shortened, shorter
-from workbench.lancekit.descriptor import AtlasSpace, Declared, place_of
+from workbench.lancekit.descriptor import HIT_SEARCH, AtlasSpace, Declared, Search, place_of
 from workbench.lancekit.document_fields import attach_document_fields, document_only_fields
 from workbench.lancekit.introspect import TableAt, is_text_type
 from workbench.lancekit.keys import item_filter
@@ -502,9 +503,9 @@ def read_hits(
     return with_metadata(table, **metadata) if metadata else table
 
 
-def finalize_hits(handle: DatasetHandle, rows: pa.Table) -> pa.Table:
-    """The hit doors' one completion of corpus rows, as Arrow operations over the table read: the alignments column
-    answered as ``alignments`` (its own type; the browser parses a row's when it opens it), the titles and details only
+def finalize_hits(handle: DatasetHandle, rows: pa.Table, search: Search) -> pa.Table:
+    """The hit doors' one completion of the rows of ``search``'s table, as Arrow operations over the table read: the search
+    named on each as the search service names it (:data:`HIT_SEARCH`), the alignments column answered as ``alignments`` (its own type; the browser parses a row's when it opens it), the titles and details only
     the document table holds joined on, and the frame captions attached, each with its table's own type. What is joined
     on is listed as the row table's own cells are (:func:`_listed`)."""
     declared = handle.declared
@@ -513,7 +514,7 @@ def finalize_hits(handle: DatasetHandle, rows: pa.Table) -> pa.Table:
         # `rename_columns` drops the schema's metadata, which says what the read cut and left unread.
         renamed = rows.rename_columns(["alignments" if name == align[1] else name for name in rows.column_names])
         rows = renamed.replace_schema_metadata(rows.schema.metadata)
-    rows = _attach_document_fields(handle, rows)
+    rows = _attach_document_fields(handle, constant(rows, HIT_SEARCH, search.name), search)
     return _listed(_attach_frame_captions(handle, rows))
 
 
@@ -533,13 +534,13 @@ def _listed(rows: pa.Table) -> pa.Table:
     return with_metadata(rows, binary=[*binary, *joined]) if joined else rows
 
 
-def _attach_document_fields(handle: DatasetHandle, rows: pa.Table) -> pa.Table:
+def _attach_document_fields(handle: DatasetHandle, rows: pa.Table, search: Search) -> pa.Table:
     """Join onto each row the titles and details only its document's table holds (`workbench.lancekit.document_fields`),
     so an item is called by its document's title where only that table names it. A failed read leaves them out and is
     logged, as the captions are."""
     declared = handle.declared
-    binding, search = declared.document, declared.search
-    if binding is None or search is None or rows.num_rows == 0:
+    binding = declared.document
+    if binding is None or rows.num_rows == 0:
         return rows
     fields = document_only_fields(declared, handle.descriptor.tables, search.row_table)
     if not fields:
@@ -601,15 +602,15 @@ def _attach_frame_captions(handle: DatasetHandle, rows: pa.Table) -> pa.Table:
     return rows.set_column(index, field, captions) if index >= 0 else rows.append_column(field, captions)
 
 
-def _listed_table(handle: DatasetHandle, qualified: str) -> str:
-    """The table ``qualified`` names, where a search of the dataset lists its rows; else a 404 saying why none does."""
+def _listing(handle: DatasetHandle, qualified: str) -> Search:
+    """The search that lists the rows of the table ``qualified`` names, where one of the dataset's does; else a 404 saying why none does."""
 
-    def named(described: Declared | None) -> str | None:
+    def named(described: Declared | None) -> Search | None:
         searches = described.searches if described is not None else []
-        return next((s.row_table for s in searches if handle.qualified_table(s.row_table) == qualified), None)
+        return next((s for s in searches if handle.qualified_table(s.row_table) == qualified), None)
 
-    if (table := named(handle.declared)) is not None:
-        return table
+    if (search := named(handle.declared)) is not None:
+        return search
     lost = handle.descriptor.why_without("search.other") if named(handle.descriptor.whole) is not None else None
     raise NotFoundError(lost or f"dataset {handle.id!r} does not list its items by the table {qualified!r}")
 
@@ -646,19 +647,19 @@ def atlas_chunks_by_key(caller: CallerDep, state: StateDep, body: ChunkKeys, dat
     declared = handle.declared
     if declared.search is None:
         raise NotFoundError("no row table declared for dataset")
-    row_table = declared.search.row_table if body.table is None else _listed_table(handle, body.table)
+    search = declared.search if body.table is None else _listing(handle, body.table)
     wanted = body.keys[:1000]
     asked(f"{len(wanted):,} row{'' if len(wanted) == 1 else 's'} by key")
     if len(body.keys) > len(wanted):
         cut("rows one selection reads", "1,000")
-    ds = table_dataset(handle, row_table)
+    ds = table_dataset(handle, search.row_table)
     columns = hit_columns(declared, set(ds.schema.names))
     named: list[str] = []
     for item in wanted:
         with suppress(UnprocessableError, ValidationError):
             named.append(item_filter(declared, ds.schema, [item.doc_id, *item.keys]))
     rows = read_hits(handle, ds, columns, filter=or_(*named)) if named else read_hits(handle, ds, columns, limit=0)
-    return arrow_answer(with_metadata(finalize_hits(handle, rows), key_fields=declared.identity.item_fields), headers=UNKEPT)
+    return arrow_answer(with_metadata(finalize_hits(handle, rows, search), key_fields=declared.identity.item_fields), headers=UNKEPT)
 
 
 @router.post("/chunks", dependencies=[READS_DATASET])
@@ -686,5 +687,5 @@ def atlas_chunks(caller: CallerDep, state: StateDep, body: ChunkRowIds, dataset:
     ds = table_dataset(handle, declared.search.row_table)
     columns = hit_columns(declared, set(ds.schema.names))
     if not rowids:
-        return arrow_answer(finalize_hits(handle, read_hits(handle, ds, columns, limit=0)), headers=UNKEPT)
-    return arrow_answer(finalize_hits(handle, read_hits(handle, ds, columns, rowids=rowids)), headers=UNKEPT)
+        return arrow_answer(finalize_hits(handle, read_hits(handle, ds, columns, limit=0), declared.search), headers=UNKEPT)
+    return arrow_answer(finalize_hits(handle, read_hits(handle, ds, columns, rowids=rowids), declared.search), headers=UNKEPT)

@@ -117,10 +117,14 @@ def test_an_items_row_is_read_from_the_table_the_item_records_and_from_no_table_
             named = {} if table is None else {"table": f"{lake('wh$letters')}${table}"}
             return client.post("/api/atlas/chunks/by-key", params={"dataset": lake("wh$letters")}, json={"keys": keys, **named})
 
-        read = {table: sorted(read_table(by_key(table)).column("text").to_pylist()) for table in (None, "letters", "replies")}
+        read = {table: sorted(read_table(by_key(table)).select(["text", "_table"]).to_pylist(), key=str) for table in (None, "letters", "replies")}
         unlisted = by_key("drafts")
 
-    assert read == {None: ["Bo waits."], "letters": ["Bo waits."], "replies": ["Come home.", "Not yet."]}
+    assert read == {
+        None: [{"text": "Bo waits.", "_table": "letters"}],
+        "letters": [{"text": "Bo waits.", "_table": "letters"}],
+        "replies": [{"text": "Come home.", "_table": "replies"}, {"text": "Not yet.", "_table": "replies"}],
+    }
     assert (unlisted.status_code, "drafts" in unlisted.json()["detail"]) == (404, True), unlisted.text
 
 

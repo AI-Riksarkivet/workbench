@@ -2944,6 +2944,26 @@ test('the items a query’s answer names are shown on the map in a chip that rem
 	await chip.getByRole('button', { name: 'Run the query' }).click();
 	await expect(remove).toBeFocused();
 	await narrowed();
+
+	// On another search of the dataset, over a table of its own, the rows shown stay those of the items' table.
+	await page.route(/\/datasets\/lake~acme%24letters\/descriptor(\?|$)/, async (route) => {
+		const answer = await route.fetch();
+		const body = await answer.json();
+		const { search } = body.declared;
+		body.tables.captions = { ...body.tables.chunks, name: 'captions' };
+		body.declared.searches = [
+			{ ...search, name: 'default' },
+			{ ...search, name: 'captions', row_table: 'captions' },
+		];
+		await route.fulfill({ response: answer, json: body });
+	});
+	await page.goto('/datasets/lake~acme%24letters?panel=query&table=captions&where=chunk_id.gte.1');
+	await editor.fill(ITEMS);
+	await page.getByRole('button', { name: 'Run', exact: true }).click();
+	const narrows = page.waitForRequest((request) => /\/tables\/[^/]+\/matches/.test(request.url()));
+	await toMap.click();
+	expect(new URL((await narrows).url()).pathname).toMatch(/\/tables\/chunks\/matches$/);
+	await expect(shown(page, 'Results')).toHaveText('1 of 2 rows meets the filters');
 });
 
 test('a group of the map kept by a filter leaves the focus on the filter’s chip, in the map’s own window too', async ({

@@ -95,7 +95,7 @@ async def rows(
                 total, counted = ds.count_rows(), True
                 found = read_hits(handle, ds, columns, text_max=LISTED_TEXT_CHARS, limit=query.limit, offset=query.offset)
             page = {**page_of(total=total, params=pagination), "counted": counted}
-            return arrow_body(with_metadata(finalize_hits(handle, found), page=page))
+            return arrow_body(with_metadata(finalize_hits(handle, found, search), page=page))
 
         return key, build
 

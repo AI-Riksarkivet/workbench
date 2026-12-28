@@ -16,7 +16,7 @@
 	 * index. With no row open it has neither.
 	 */
 	import { Sparkles } from '@lucide/svelte';
-	import { activeTable } from '@workbench/explorer-api/descriptor';
+	import { searchOf } from '#lib/explore/filters/item-columns.ts';
 	import { Button } from '@ui-kit/core/button';
 	import { CopyButton } from '@ui-kit/core/copy-button';
 	import * as Empty from '@ui-kit/core/empty';
@@ -68,7 +68,7 @@
 		return rowByKey({
 			dataset,
 			key: view.keyFields.map((field) => String(shownHit[field] ?? '')),
-			search: typeof shownHit['_table'] === 'string' ? shownHit['_table'] : activeTable(),
+			search: searchOf(shownHit),
 			at: reading.at(dataset),
 		});
 	});

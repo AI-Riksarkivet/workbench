@@ -11,6 +11,7 @@ from search.services.constants import REPRESENTATIVE_FRAME_INDEX
 from workbench.arrow_answers import compute, constant, key_of, take_matching
 from workbench.lancekit.capability_tables import FRAME_INDEX
 from workbench.lancekit.cells import as_it_is, joined_chars, read_found, shortened
+from workbench.lancekit.descriptor import HIT_SEARCH
 from workbench.lancekit.document_fields import attach_document_fields
 from workbench.lancekit.predicate import and_, eq, one_of
 
@@ -24,9 +25,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: The columns that name a hit's dataset and the declared search that found it.
+#: The column that names a hit's dataset.
 DATASET = "_dataset"
-TABLE = "_table"
 
 
 def postprocess_hits(raw: pa.Table, target: SearchTarget) -> pa.Table:
@@ -39,7 +39,7 @@ def postprocess_hits(raw: pa.Table, target: SearchTarget) -> pa.Table:
         return raw
     if target.alignments_column and target.alignments_column in raw.column_names and target.alignments_column != "alignments":
         raw = raw.rename_columns(["alignments" if name == target.alignments_column else name for name in raw.column_names])
-    raw = constant(constant(raw, DATASET, target.dataset_id), TABLE, target.table_name)
+    raw = constant(constant(raw, DATASET, target.dataset_id), HIT_SEARCH, target.table_name)
     if target.documents is not None:
         try:
             raw = attach_document_fields(target.documents, target.doc_key, target.document_fields, raw)

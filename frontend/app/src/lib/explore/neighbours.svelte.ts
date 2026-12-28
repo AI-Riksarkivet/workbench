@@ -7,7 +7,8 @@
  * item it was asked of, until the reader asks of the new one (`ask`).
  */
 import type { Hit } from '@workbench/explorer-api';
-import { activeTable, activeView } from '@workbench/explorer-api/descriptor';
+import { activeView } from '@workbench/explorer-api/descriptor';
+import { itemsTable, searchOf } from './filters/item-columns.ts';
 import { neighboursOf } from '#lib/api/explore.api.ts';
 import { reading } from '#lib/api/reading.ts';
 import { hitKey } from './utils.ts';
@@ -56,9 +57,7 @@ class Neighbours {
 	refused(item: Hit): string | null {
 		const view = activeView();
 		const searched = view.defaultSearchTable?.row_table ?? null;
-		// A hit names the search that found it, not a table (`search.services.postprocess`).
-		const search = typeof item['_table'] === 'string' ? item['_table'] : activeTable();
-		const table = view.searchTable(search)?.row_table ?? null;
+		const table = itemsTable(view, searchOf(item));
 		return table === null || searched === null || table === searched
 			? null
 			: `Only the rows of ${searched} are compared, and this one is a row of ${table}.`;

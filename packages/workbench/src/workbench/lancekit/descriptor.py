@@ -197,6 +197,10 @@ class FtsBinding(BaseModel):
     column: str
 
 
+#: The column of a hit, whichever service answers it, that names the declared search whose rows it is of.
+HIT_SEARCH: Final = "_table"
+
+
 class Search(BaseModel):
     """One SEARCHABLE table, with the bindings that make it searchable.
 

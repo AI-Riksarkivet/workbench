@@ -3,7 +3,8 @@
  * calls each, and which column a group of its map stands in. Pure.
  */
 import { channelLabel } from '@workbench/atlas';
-import type { DatasetView } from '@workbench/explorer-api/descriptor';
+import { activeTable, type DatasetView } from '@workbench/explorer-api/descriptor';
+import type { Hit } from '@workbench/explorer-api';
 import { TOPIC, type RowFilter } from '@workbench/explorer-api/row-filters';
 
 type View = Pick<
@@ -14,6 +15,11 @@ type View = Pick<
 /** The table the dataset's items are the rows of, where it declares one. */
 export const itemsTable = (view: View, search: string | null): string | null =>
 	view.searchTable(search)?.row_table ?? null;
+
+/** The search whose rows `hit` is one of, as the service that answered it names it; one built from a link's key is of the
+ *  search the page is on. */
+export const searchOf = (hit: Hit): string | null =>
+	typeof hit['_table'] === 'string' ? hit['_table'] : activeTable();
 
 /** The names a filter of the items may stand on: their table's columns, and a topic by its name. */
 export const itemColumns = (view: View, table: string): string[] => [

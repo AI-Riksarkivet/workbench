@@ -63,7 +63,7 @@ async def neighbours(
         declared = handle.declared
         if declared.search is None:
             raise NotFoundError(f"dataset {handle.id!r} declares no row table to list neighbours from")
-        row_table = declared.search.row_table
+        search, row_table = declared.search, declared.search.row_table
         binding = similarity_binding(declared)
         opened, answer = keyed_reads(handle, dict.fromkeys([row_table, *hit_tables(handle), *([binding.table] if binding else [])]), "neighbours", n, *key)
         rows = opened[row_table]
@@ -73,7 +73,7 @@ async def neighbours(
             return arrow_body(with_metadata(hits, neighbours=compared.model_dump(mode="json")))
 
         def none(why: str, compared: Compared) -> bytes:
-            hits = finalize_hits(handle, read_hits(handle, rows, hit_columns(declared, set(rows.schema.names)), limit=0))
+            hits = finalize_hits(handle, read_hits(handle, rows, hit_columns(declared, set(rows.schema.names)), limit=0), search)
             return body(hits.append_column("_distance", pa.nulls(0, pa.float32())), compared.model_copy(update={"why": why}))
 
         def build(stop: threading.Event | None) -> bytes:
@@ -96,7 +96,7 @@ async def neighbours(
                 else or_(*(and_(*(eq(field, row[field]) for field in fields)) for row in found.rows.select(fields).to_pylist()))
             )
             hits = read_hits(handle, rows, hit_columns(declared, set(rows.schema.names)), filter=wanted, text_max=LISTED_TEXT_CHARS)
-            return body(in_order(finalize_hits(handle, hits), found.rows, fields), found.compared)
+            return body(in_order(finalize_hits(handle, hits, search), found.rows, fields), found.compared)
 
         return answer, build
 

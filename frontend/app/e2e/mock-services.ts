@@ -2036,9 +2036,9 @@ function searchStream(hits: Chunk[], found: { dataset: string } | null = null): 
 		chunkTable(
 			hits.map((hit, i) => {
 				const { caption: _caption, ...row } = chunkRow(hit, 1 / (i + 1));
-				// The search service names on each hit its dataset and its declared SEARCH, never a table
-				// (`search.services.postprocess`); the viewer's rows by their id name neither.
-				return found ? { ...row, _dataset: found.dataset, _table: 'default' } : row;
+				// Either service names on each hit the declared SEARCH its row is of, never a table; the search service its
+				// dataset too.
+				return { ...row, _table: 'default', ...(found ? { _dataset: found.dataset } : {}) };
 			}),
 		),
 	);
