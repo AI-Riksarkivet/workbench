@@ -139,7 +139,9 @@ def test_every_match_is_named_by_the_row_id_its_point_carries(viewer: TestClient
     assert len(answer.content) < 20_000
 
 
-def test_a_map_of_another_table_marks_each_point_an_item_of_whose_key_matches(viewer: TestClient) -> None:
+def test_a_map_of_another_table_marks_each_point_an_item_of_whose_key_matches(viewer: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The 2,100 letters found are in three boxes, each counted once against the most keys held."""
+    monkeypatch.setattr(viewer_matches, "MOST_KEYS", 3)
     boxes = _points(viewer, "boxes")
     answer = viewer.get(MATCHES, params={**DATASET, "space": "boxes", "filter": _filter("year", "lte", "1702")})
 

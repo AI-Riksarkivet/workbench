@@ -571,6 +571,25 @@ test('a project’s page and an item wait for who the reader is, rather than cal
 	}
 });
 
+test('an item says that who the reader is could not be read, and opens as theirs when asked again', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(500, /\/api\/annotator\/me$/, 'the test has the annotator fail to say');
+	await signIn(context, person('Annotator'));
+	await page.route('**/api/annotator/me', (route) =>
+		route.fulfill({ status: 500, json: { detail: 'the annotator failed' } }),
+	);
+	await page.goto('/projects/pages/tasks/pages-t1');
+	const main = page.getByRole('main');
+	await expect(main.getByText('Who you are to this project could not be read.')).toBeVisible();
+	await page.unroute('**/api/annotator/me');
+	await main.getByRole('button', { name: 'Try again' }).click();
+	await expect(main.getByText('Labeling', { exact: true }).first()).toBeVisible();
+	expect(await accountMenu(page)).toMatch(/annotator@example\.com/);
+});
+
 test('an answer of who the reader is that comes while the page is still being opened is shown once it is', async ({
 	page,
 	context,

@@ -1419,7 +1419,8 @@ chunk is kept under its id. A chunk id grants nothing: another caller holding it
 
 A chunk is sent `Cache-Control: private, max-age=31536000, immutable`: its id fixes its bytes, so the person's browser
 keeps it and a second view of it makes no request. The page names on it (`at=`) the version of the map's own table alone, so
-a write to another table of the dataset leaves its address, by which a browser keeps it, as it was. `private` keeps it out of every shared cache.
+a write to another table of the dataset leaves its address, by which a browser keeps it, as it was; where the viewer finds no such chunk by it, since what describes the map is on another table
+and has changed, it is asked for at every table's version. `private` keeps it out of every shared cache.
 
 A kept chunk outlives a sign-out and a revoked grant in the browser's HTTP cache: §7's sign-out drops the page's store,
 not the browser's cache, and §6's revocation is judged per request, which a cached chunk never makes. That is accepted,

@@ -527,6 +527,14 @@
 		hint={ANNOTATOR_HINT}
 		onretry={() => void taskRead.refresh()}
 	/>
+{:else if who.failure !== null && who.failure.status !== 401}
+	<LoadFailure
+		what="Who you are to this project could not be read."
+		detail={who.failure.detail}
+		status={who.failure.status}
+		hint={ANNOTATOR_HINT}
+		onretry={() => void who.ask()}
+	/>
 {:else if task && !elsewhere}
 	{#if kind !== 'image' && kind !== 'audio' && kind !== 'video' && kind !== 'text'}
 		<p class="p-6 text-sm" data-testid="canvas-unsupported">

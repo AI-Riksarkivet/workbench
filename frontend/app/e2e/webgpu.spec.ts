@@ -137,12 +137,21 @@ test('the atlas draws its points under the CSP, revalidates its manifest by ETag
 		version: '4',
 	});
 	await page.request.post(`${EDGE}/api/viewer/__write?${wrote}`);
+	const bar = page.getByRole('region', { name: 'Status', exact: true });
+	await bar
+		.getByRole('button', { name: /Tables and versions|tables/i })
+		.first()
+		.click();
+	await page.getByRole('button', { name: 'Check for newer versions' }).click();
+	await page.keyboard.press('Escape');
 	const reopened = page.waitForRequest(
 		(req) =>
 			new URL(req.url()).pathname.endsWith('/api/atlas/points') && /documents%404/.test(req.url()),
 	);
-	await page.reload();
+	await bar.getByRole('button', { name: 'Refresh' }).click();
 	await reopened;
+	await page.reload();
+	await expect(shown(page, 'Atlas')).toContainText('60 points');
 	await expect.poll(async () => (await atlasStats(page))?.pointsDrawn).toBe(60);
 	expect(await chunkCalls()).toHaveLength(4);
 	expect((await callsOf(page, who)).filter((call) => call.refused !== undefined)).toEqual([]);
@@ -969,8 +978,8 @@ test('the atlas fetches only the chunks in view, a few bytes at a time, gives up
 		const start = new URL(route.request().url()).searchParams.get('start') ?? '';
 		asked.push(start);
 		if (start === '0') await held;
-		// The far chunk is first answered as one its table no longer lists.
-		if (start === '16' && asked.filter((at) => at === '16').length === 1)
+		// The far chunk is first answered as one its table no longer lists, at its own table's version and at every one's.
+		if (start === '16' && asked.filter((at) => at === '16').length <= 2)
 			return route.fulfill({
 				status: 404,
 				contentType: 'application/problem+json',
@@ -1000,7 +1009,7 @@ test('the atlas fetches only the chunks in view, a few bytes at a time, gives up
 	}
 	// The far chunk was gone: the manifest is read again, and the far chunk fetched by what it lists.
 	await expect(shown(page, 'Atlas')).toContainText('16 of 32 points');
-	expect(asked).toEqual(['0', '16', '16']);
+	expect(asked).toEqual(['0', '16', '16', '16']);
 	// A whole space's chunk is the store's to evict once its points are copied out: the store keeps it, and no view holds it.
 	const kept = await storeReading(page);
 	expect([kept.kinds['atlas-chunk'], kept.heldKinds['atlas-chunk']]).toEqual([1, undefined]);
@@ -1925,6 +1934,27 @@ test('a point that cannot be opened, and a selection whose rows cannot be read, 
 		selection.getByRole('row', { name: /The harbour master counted twelve/ }),
 	).toBeVisible();
 	await expect(said).toHaveCount(0);
+});
+
+test('a map described by another table than its own is drawn at the versions the page reads, whatever that table says since', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		404,
+		/\/api\/atlas\/points\/[0-9a-f]{32}/,
+		'the viewer finds no chunk of a map described anew, asked at its own table’s version alone',
+	);
+	await signIn(context, person('Grace'));
+	await page.route('**/api/viewer/api/atlas/points/*', (route) =>
+		new URL(route.request().url()).searchParams.getAll('at').length > 1
+			? route.fallback()
+			: route.fulfill({ status: 404, json: { detail: 'find its chunks again' } }),
+	);
+	await page.goto('/datasets/lake~acme%24letters?max=atlas');
+	await expect.poll(async () => (await atlasStats(page))?.pointsDrawn).toBe(60);
+	await expect(page.getByRole('region', { name: 'Atlas' }).getByRole('alert')).toHaveCount(0);
 });
 
 test('an atlas on its way to the item a link opened goes on to it when its panel changes size meanwhile', async ({

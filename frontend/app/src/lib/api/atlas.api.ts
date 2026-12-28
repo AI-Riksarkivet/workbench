@@ -38,7 +38,7 @@ import { askFilters, type RowFilter } from '@workbench/explorer-api/row-filters'
 import { orFail } from './datasets.api.ts';
 import { heldView } from './explore.api.ts';
 import { answerEntry, readBytes, readJSON } from './client.ts';
-import { forgetOtherVersions, reading } from './reading.ts';
+import { forgetOtherVersions, reading, withVersions } from './reading.ts';
 import { RowIds } from './row-ids.ts';
 import { serviceUrl } from './services.ts';
 
@@ -80,7 +80,9 @@ export const atlasManifest = stored(
 
 /** How a chunk of `space`'s points in `dataset`, a map drawn from `table`, is fetched: by its id, its fragment and its row
  *  range, at the version the page reads that table at. No other table is named, since a browser keeps a chunk by its whole
- *  address: one naming them all would be fetched again after a write to any of them. */
+ *  address: one naming them all would be fetched again after a write to any of them. What describes the map may be
+ *  stamped on another table, though, and have changed since the page read it: the viewer then finds no such chunk, and it
+ *  is asked for at every table's version. Whichever finds it, its id fixes its bytes. */
 export function atlasChunk(dataset: string, space: string, table: string) {
 	return async (ref: ChunkRef, signal: AbortSignal): Promise<Uint8Array> => {
 		const where = new URLSearchParams({
@@ -90,10 +92,14 @@ export function atlasChunk(dataset: string, space: string, table: string) {
 			start: String(ref.start),
 			end: String(ref.end),
 		});
-		for (const at of reading.versions(dataset))
-			if (at.startsWith(`${table}@`)) where.append('at', at);
-		const url = serviceUrl('viewer', `/api/atlas/points/${ref.id}?${where}`);
-		return orFail(await readBytes(url, 'the viewer', { signal })).bytes;
+		const path = `/api/atlas/points/${ref.id}?${where}`;
+		const own = reading.versions(dataset).filter((at) => at.startsWith(`${table}@`));
+		// An address that names a version already is left as it is; any other is given every table's (`serviceUrl`).
+		const narrow = serviceUrl('viewer', withVersions(path, own));
+		const whole = serviceUrl('viewer', path);
+		const found = await readBytes(narrow, 'the viewer', { signal });
+		if (found.ok || found.status !== 404 || narrow === whole) return orFail(found).bytes;
+		return orFail(await readBytes(whole, 'the viewer', { signal })).bytes;
 	};
 }
 

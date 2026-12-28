@@ -256,6 +256,15 @@
 			hint={ANNOTATOR_HINT}
 			onretry={refresh}
 		/>
+	{:else if who.failure !== null && who.failure.status !== 401}
+		<h1 class="sr-only">{projectId}</h1>
+		<LoadFailure
+			what="Who you are to this project could not be read."
+			detail={who.failure.detail}
+			status={who.failure.status}
+			hint={ANNOTATOR_HINT}
+			onretry={() => void who.ask()}
+		/>
 	{:else if detail}
 		{@const project = detail.project}
 		<div class="relative flex w-full min-w-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">

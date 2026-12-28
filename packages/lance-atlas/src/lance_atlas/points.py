@@ -201,6 +201,7 @@ def points_plan(space: Space, schema: pa.Schema) -> PointsPlan:
             *(
                 f"{role}={column}"
                 for role, column in (("document", space.document), ("label", space.label), ("x", space.x), ("y", space.y), ("cluster", space.cluster))
+                if column is not None
             ),
             *(f"{CHANNEL}{channel.name}={channel.column}" for channel in space.channels),
             *(f"{KEY}{key}:{schema.field(key).type}" for key in space.keys),
