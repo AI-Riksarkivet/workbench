@@ -584,6 +584,16 @@ test('a narrow Player keeps every button of its header in it, and the whole scre
 	await expect(player(page).getByRole('button', { name: 'Exit fullscreen' })).toBeVisible();
 	await expect(line(page)).toHaveText(/5 labels on this page/);
 	await expect(line(page)).toHaveAttribute('aria-expanded', 'false');
+
+	// The whole screen holds what its controls open: the keys pressed there turn no page behind it.
+	await control(page).click();
+	await list(page).getByRole('checkbox').first().focus();
+	await page.keyboard.press('PageDown');
+	await page.keyboard.press('Escape');
+	await expect(list(page)).toHaveCount(0);
+	await expect(player(page).getByTestId('viewer-position')).toHaveText('Page 1 of 2');
+	await page.keyboard.press('PageDown');
+	await expect(player(page).getByTestId('viewer-position')).toHaveText('Page 2 of 2');
 });
 
 test('labels whose table was made again since are read from the one that is there now', async ({

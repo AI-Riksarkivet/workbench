@@ -590,9 +590,10 @@
 			toggleFullscreen();
 		} else if (mediaKind === 'image') {
 			const step = pressed(e, PAGE_KEYS.next) ? 1 : pressed(e, PAGE_KEYS.previous) ? -1 : null;
-			if (step !== null && pageCount > 1) goToPage(page + step);
-			else if (pressed(e, PAGE_KEYS.first) && pageCount > 1 && !taken) goToPage(0);
-			else if (pressed(e, PAGE_KEYS.last) && pageCount > 1 && !taken) goToPage(pageCount - 1);
+			if (pageCount <= 1 || taken) return;
+			if (step !== null) goToPage(page + step);
+			else if (pressed(e, PAGE_KEYS.first)) goToPage(0);
+			else if (pressed(e, PAGE_KEYS.last)) goToPage(pageCount - 1);
 			else return;
 		} else if (plays) {
 			if (pressed(e, PLAY_KEYS.play) && !taken) playback.paused = !paused;
