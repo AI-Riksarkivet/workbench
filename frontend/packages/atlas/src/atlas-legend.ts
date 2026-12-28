@@ -34,16 +34,25 @@ export class Ranks {
 	#of: object | null = null;
 	readonly #held = new Map<string, Map<number, number>>();
 
-	/** The order of the groups `codes` puts the points in, under `mode`, of the points held in `of`; a code `isNone` says
-	 *  names no group has no place; null until it is told. `settled` is whether these are all the points there will be to
-	 *  tell by. `sample` gives the codes of a sample of the whole, which tell the order alone: they are the same wherever the
-	 *  map is drawn, and the points read beside them are what its view happens to show. */
+	/** The order of the groups `codes` puts the points in, under `mode`, of the points held in `of`; null until it is told.
+	 *  `labels` name the groups by their code, one with no name being none, or are null where a group is its number, a
+	 *  negative one being none. `settled` is whether these are all the points there will be to tell by. `sample` gives the
+	 *  codes of a sample of the whole, which tell the order alone: they are the same wherever the map is drawn, and the
+	 *  points read beside them are what its view happens to show, so a group the sample holds none of is placed after its
+	 *  own by its name, never by how many of its points are shown. */
 	read(
 		of: object,
 		mode: string,
 		codes: ArrayLike<number>,
-		isNone: (code: number) => boolean,
-		{ sample, settled }: { sample?: (() => ArrayLike<number>) | undefined; settled: boolean },
+		{
+			labels,
+			sample,
+			settled,
+		}: {
+			labels: readonly string[] | null;
+			sample?: (() => ArrayLike<number>) | undefined;
+			settled: boolean;
+		},
 	): ReadonlyMap<number, number> | null {
 		if (this.#of !== of) {
 			this.#of = of;
@@ -52,13 +61,18 @@ export class Ranks {
 		const told = this.#held.get(mode);
 		if (told === undefined && !settled) return null;
 		const held = new Map(told);
-		const place = (counts: Map<number, number>): void =>
-			[...counts]
-				.filter(([code, n]) => n > 0 && !held.has(code) && !isNone(code))
-				.sort((a, b) => b[1] - a[1] || a[0] - b[0])
+		type Met = [code: number, count: number];
+		const bySize = (a: Met, b: Met): number => b[1] - a[1] || a[0] - b[0];
+		// By the name itself: a channel's codes stand in the order its labels arrived, which is the view's too.
+		const byName = ([a]: Met, [b]: Met): number =>
+			labels === null ? a - b : labels[a]! < labels[b]! ? -1 : 1;
+		const place = (met: ArrayLike<number>, order: (a: Met, b: Met) => number): void =>
+			[...tally(met)]
+				.filter(([code]) => !held.has(code) && code >= 0 && (labels === null || labels[code]))
+				.sort(order)
 				.forEach(([code]) => held.set(code, held.size));
-		if (told === undefined && sample) place(tally(sample()));
-		place(tally(codes));
+		if (told === undefined && sample) place(sample(), bySize);
+		place(codes, sample ? byName : bySize);
 		this.#held.set(mode, held);
 		return held;
 	}

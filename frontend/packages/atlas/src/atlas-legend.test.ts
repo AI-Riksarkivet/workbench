@@ -1,20 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { buildCategoryLegend, Ranks } from './atlas-legend.ts';
 
-const isNone = (code: number): boolean => code < 0;
-
 describe('which group takes which colour', () => {
 	it('is told by size, and kept once told from every point there is, whatever is read after', () => {
 		const ranks = new Ranks();
 		const points = {};
 
-		const first = ranks.read(points, 'topic', [1, 1, 1, 0, 0, 2, -1], isNone, { settled: true })!;
+		const first = ranks.read(points, 'topic', [1, 1, 1, 0, 0, 2, -1], {
+			labels: null,
+			settled: true,
+		})!;
 		expect([...first]).toEqual([
 			[1, 0],
 			[0, 1],
 			[2, 2],
 		]);
-		const later = ranks.read(points, 'topic', [2, 2, 2, 2, 3, 1], isNone, { settled: true })!;
+		const later = ranks.read(points, 'topic', [2, 2, 2, 2, 3, 1], { labels: null, settled: true })!;
 		expect([...later]).toEqual([...first, [3, 3]]);
 	});
 
@@ -22,30 +23,39 @@ describe('which group takes which colour', () => {
 		const ranks = new Ranks();
 		const points = {};
 
-		expect(ranks.read(points, 'topic', [0, 0, 1], isNone, { settled: false })).toBeNull();
-		const told = ranks.read(points, 'topic', [0, 1, 1], isNone, { settled: true })!;
+		expect(ranks.read(points, 'topic', [0, 0, 1], { labels: null, settled: false })).toBeNull();
+		const told = ranks.read(points, 'topic', [0, 1, 1], { labels: null, settled: true })!;
 		expect([...told.keys()]).toEqual([1, 0]);
 		// One met while more are on their way is appended there and then, and stays where it was put.
-		const met = ranks.read(points, 'topic', [0, 1, 1, 3], isNone, { settled: false });
+		const met = ranks.read(points, 'topic', [0, 1, 1, 3], { labels: null, settled: false });
 		expect(met).toEqual(new Map([...told, [3, 2]]));
-		expect(ranks.read(points, 'topic', [2, 2, 2, 3], isNone, { settled: true })).toEqual(
+		expect(ranks.read(points, 'topic', [2, 2, 2, 3], { labels: null, settled: true })).toEqual(
 			new Map([...met!, [2, 3]]),
 		);
-		expect([...ranks.read({}, 'topic', [0, 0, 1], isNone, { settled: true })!.keys()]).toEqual([
-			0, 1,
-		]);
+		expect([
+			...ranks.read({}, 'topic', [0, 0, 1], { labels: null, settled: true })!.keys(),
+		]).toEqual([0, 1]);
 	});
 
-	it('is told of a sampled map from its sample alone, whatever part of the rest its view shows', () => {
-		const toldBeside = (read: number[]): number[] => [
-			...new Ranks()
-				.read({}, 'topic', read, isNone, { sample: () => [0, 0, 1], settled: true })!
-				.keys(),
-		];
+	it('is told of a sampled map from its sample alone, and of a group the sample holds none of by its number or its name, whatever part of the rest its view shows', () => {
+		const toldBeside = (read: number[], labels: string[] | null): (string | number)[] =>
+			[
+				...new Ranks()
+					.read({}, 'topic', read, { labels, sample: () => [0, 0, 1], settled: true })!
+					.keys(),
+			].map((code) => labels?.[code] ?? code);
 
-		expect([toldBeside([1, 1, 1, 2]), toldBeside([0, 2])]).toEqual([
-			[0, 1, 2],
-			[0, 1, 2],
+		expect([
+			toldBeside([1, 1, 1, 2, 2, 3], null),
+			toldBeside([0, 2, 3, 3], null),
+			// A label's code is its place among those that arrived, which the view decides too.
+			toldBeside([1, 1, 1, 2, 2, 3], ['Trade', 'Law', 'War', 'Art']),
+			toldBeside([0, 2, 3, 3], ['Trade', 'Law', 'Art', 'War']),
+		]).toEqual([
+			[0, 1, 2, 3],
+			[0, 1, 2, 3],
+			['Trade', 'Law', 'Art', 'War'],
+			['Trade', 'Law', 'Art', 'War'],
 		]);
 	});
 });

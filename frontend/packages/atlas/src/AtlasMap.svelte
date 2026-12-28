@@ -663,16 +663,11 @@
 		const groups = groupsOf(p, colouredBy);
 		if (!p || !groups) return UNRANKED;
 		const { codes, labels } = groups;
-		const slotOf = ranks.read(
-			p.x.buffer,
-			colouredBy,
-			codes,
-			(code) => code < 0 || (labels !== null && !labels[code]),
-			{
-				sample: p.sample && (() => p.sample!.codesOf(colouredBy === 'cluster' ? null : colouredBy)),
-				settled,
-			},
-		);
+		const slotOf = ranks.read(p.x.buffer, colouredBy, codes, {
+			labels,
+			sample: p.sample && (() => p.sample!.codesOf(colouredBy === 'cluster' ? null : colouredBy)),
+			settled,
+		});
 		return slotOf && { slotOf, hues: MAX_DISTINCT };
 	});
 	const ranking = $derived(told ?? UNRANKED);
