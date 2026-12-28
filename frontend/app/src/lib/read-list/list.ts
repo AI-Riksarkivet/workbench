@@ -212,7 +212,9 @@ export function readsAsText(items: readonly Listed[], time: (at: number) => stri
 				item.ms === null ? 'running' : `${Math.round(item.ms)} ms`,
 				...(item.state === 'failed' ? [`failed: ${item.why ?? 'no answer'}`] : []),
 				...(item.state === 'stopped' ? [item.why?.toLowerCase() ?? 'given up by the page'] : []),
-				...(item.rows === null ? [] : [counted(item.rows, 'row')]),
+				...(item.rows === null
+					? []
+					: [`${item.rows.toLocaleString('en-GB')} ${item.rows === 1 ? 'row' : 'rows'}`]),
 				...(item.said
 					? [
 							item.from === 'read' && item.bytes !== null

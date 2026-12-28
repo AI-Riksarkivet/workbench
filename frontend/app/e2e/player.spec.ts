@@ -364,6 +364,18 @@ for (const { kind, noun } of [
 	});
 }
 
+test('a link to a part a recording does not have says so and plays nothing', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Ada'));
+	await asRecording(page, 'audio');
+	await page.goto('/datasets/lake~acme%24letters?row=letter-001&row=99&panel=player');
+	await expect(player(page).getByRole('alert')).toHaveText('No such part');
+	await expect(player(page).getByTestId('viewer-title')).toHaveText('A letter from the harbour');
+	await expect(player(page).locator('audio')).toHaveCount(0);
+});
+
 for (const { kind, noun } of [
 	{ kind: 'audio', noun: 'recording' },
 	{ kind: 'video', noun: 'film' },
@@ -395,6 +407,9 @@ for (const { kind, noun } of [
 		await hit(/Soundings along the harbour mouth/).click();
 		await expect(player(page).getByTestId('viewer-title')).toHaveText('A map of the harbour');
 		await expect.poll(state).toEqual({ at: 0, paused: true });
+		await expect(player(page).getByRole('button', { name: 'Play', exact: true })).toBeDisabled();
+		if (kind === 'video')
+			await expect(player(page).getByRole('status').getByText('Loading the video…')).toBeVisible();
 		sign();
 		await expect(element).toHaveAttribute('src', /signed-media/);
 		expect(await element.getAttribute('src')).not.toBe(first);

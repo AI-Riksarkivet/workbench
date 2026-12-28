@@ -57,7 +57,7 @@
 	import * as Collapsible from '@ui-kit/core/collapsible';
 	import { GatedAction } from '@ui-kit/core/gated-action';
 	import { Spinner } from '@ui-kit/core/spinner';
-	import { itemTitle, WHOLE_DOCUMENT } from '#lib/item-name.ts';
+	import { itemTitle } from '#lib/item-name.ts';
 	import { panesFor, shownTab } from '#lib/explore/pane-capabilities.ts';
 	import DiarizationTimeline from '#lib/explore/components/diarization-timeline.svelte';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
@@ -73,7 +73,7 @@
 	import LabelFacts from '#lib/explore/components/LabelFacts.svelte';
 	import LabelList from '#lib/explore/components/LabelList.svelte';
 	import LabelsMenu from '#lib/explore/components/LabelsMenu.svelte';
-	import { isMissing, itemRow, keyOf } from '#lib/explore/item-row.ts';
+	import { itemRow, missingItem } from '#lib/explore/item-row.ts';
 	import { labelAt } from '#lib/explore/drawn-labels.ts';
 	import { labelsShown } from '#lib/explore/labels.svelte.ts';
 	import { LabelsOnPicture, type PointedLabel } from '#lib/explore/labels-on-picture.svelte.ts';
@@ -182,15 +182,7 @@
 			? itemRow(view, hit)
 			: null,
 	);
-	const missing = $derived(isMissing(itemRead));
-	/** The document is there and its pages are listed, and the page an address names is none of them. */
-	const pageMissing = $derived(
-		mediaKind === 'image' &&
-			hit !== null &&
-			!hit[WHOLE_DOCUMENT] &&
-			hitPart < 0 &&
-			docChunks.length > 0,
-	);
+	const missing = $derived(hit ? missingItem(view, hit, itemRead) : null);
 	const described = $derived(hit ? { ...docChunks[0], ...docRead?.current, ...hit } : hit);
 	const shownRow = $derived(described && partShown(view, docChunks, described, page));
 
@@ -614,7 +606,7 @@
 			else if (pressed(e, PAGE_KEYS.last)) goToPage(pageCount - 1);
 			else return;
 		} else if (plays) {
-			if (pressed(e, PLAY_KEYS.play) && !taken) playback.paused = !paused;
+			if (pressed(e, PLAY_KEYS.play) && !taken && mediaSrc !== undefined) playback.paused = !paused;
 			else if (pressed(e, PLAY_KEYS.on) && !taken) playback.transport?.skip(5);
 			else if (pressed(e, PLAY_KEYS.back) && !taken) playback.transport?.skip(-5);
 			else if (pressed(e, PLAY_KEYS.mute) && !taken) bar?.toggleMute();
@@ -779,8 +771,8 @@
 			<Empty.Description>{idle}</Empty.Description>
 		</Empty.Header>
 	</Empty.Root>
-{:else if missing}
-	<NoSuchItem named={keyOf(view, hit)} />
+{:else if missing && !missing.part}
+	<NoSuchItem {...missing} />
 {:else}
 	<!-- One element holds the whole viewer, so it is the one that goes fullscreen and the one whose keys are the
 	     viewer's. Focusable by script and pointer only (tabindex -1): its controls are the tab stops. In a panel too
@@ -885,10 +877,8 @@
 				<div class="media min-h-40 flex-1">
 					<VersionGoneNote />
 				</div>
-			{:else if pageMissing && linkFailure !== null}
-				<div class="media min-h-40 flex-1">
-					<NoSuchItem named={keyOf(view, hit)} title="No such page" where="This document" />
-				</div>
+			{:else if missing}
+				<div class="media min-h-40 flex-1"><NoSuchItem {...missing} /></div>
 			{:else if linkFailure !== null && (chunksRead?.loading || itemRead?.loading)}
 				<!-- Whether there is such an item at all is still being read. -->
 				<div class="media relative min-h-40 flex-1">
@@ -962,7 +952,9 @@
 								/>
 							{/key}
 						{/if}
-						{#if undrawn && mediaError === null}{@render waiting('video')}{/if}
+						{#if (mediaSrc === undefined || undrawn) && mediaError === null}{@render waiting(
+								'video',
+							)}{/if}
 						{#if isFullscreen && shown === 'transcript'}
 							<div
 								class="bg-card/85 text-card-foreground absolute inset-x-0 bottom-4 mx-auto w-[min(92%,60rem)] rounded-xl px-6 py-3 shadow-lg backdrop-blur"
@@ -976,9 +968,10 @@
 					<audio {@attach playback.follow} preload="metadata" src={mediaSrc} class="hidden"></audio>
 					{#if shown === null && viewsFailure === null}
 						<div
-							class="media bg-muted/40 text-muted-foreground flex min-h-24 flex-1 items-center justify-center"
+							class="media bg-muted/40 text-muted-foreground relative flex min-h-24 flex-1 items-center justify-center"
 							data-testid="viewer-media"
 						>
+							{#if mediaSrc === undefined}{@render waiting(noun)}{/if}
 							<AudioLines class="size-10 opacity-50" aria-hidden="true" />
 						</div>
 					{/if}
@@ -1082,6 +1075,7 @@
 						bind:muted={playback.muted}
 						bind:playbackRate={playback.playbackRate}
 						{duration}
+						ready={mediaSrc !== undefined}
 						{noun}
 						onseek={seek}
 						onskip={(seconds) => playback.transport?.skip(seconds)}

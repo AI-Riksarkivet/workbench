@@ -243,6 +243,12 @@
 						onkeydown={(e) => {
 							e.stopPropagation();
 							if (e.key === 'Escape' && !e.isComposing) void close(line, n);
+							else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+								// Saving with a correction open saves it: the correction is applied first.
+								e.preventDefault();
+								correct(line, n, draft);
+								void controller.save();
+							}
 						}}
 					>
 						<Textarea
@@ -258,11 +264,6 @@
 								if (e.key === 'Enter' && !e.shiftKey) {
 									e.preventDefault();
 									correct(line, n, draft);
-								} else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-									// Saving with a correction open saves it: the correction is applied first.
-									e.preventDefault();
-									correct(line, n, draft);
-									void controller.save();
 								}
 							}}
 						/>

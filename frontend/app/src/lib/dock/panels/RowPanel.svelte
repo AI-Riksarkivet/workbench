@@ -31,7 +31,7 @@
 	import { writtenVersion } from '#lib/api/reading.ts';
 	import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
 	import { explore } from '#lib/explore/explore.svelte.ts';
-	import { isMissing, itemRow, keyOf } from '#lib/explore/item-row.ts';
+	import { itemRow, missingItem } from '#lib/explore/item-row.ts';
 	import { plainPanes } from '#lib/explore/pane-capabilities.ts';
 	import { namesByKey, selectionKeys } from '#lib/explore/send.ts';
 	import { shownItem } from '#lib/explore/shown-item.svelte.ts';
@@ -68,11 +68,12 @@
 		if (shownHit === null || view === null) return null;
 		return itemRow(view, shownHit);
 	});
-	const row = $derived(read?.current ?? null);
-	/** The key a link names, where the dataset has no item by it. */
-	const missing = $derived(
-		!opened && shownHit !== null && view !== null && isMissing(read) ? keyOf(view, shownHit) : null,
-	);
+	/** What a link names that the dataset does not have. */
+	const missing = $derived.by(() => {
+		if (dataset === null || opened || shownHit === null || view === null) return null;
+		return missingItem(view, shownHit, itemRow(view, shownHit));
+	});
+	const row = $derived(missing ? null : (read?.current ?? null));
 	const rowid = $derived(row ? row.rowids[0]! : null);
 	const fields = $derived(
 		(row?.columns ?? []).map((column) => ({
@@ -179,7 +180,7 @@
 		? {
 				shown: row
 					? [page, `${row.table}, row id ${rowid}`].filter((part) => part !== null).join(' · ')
-					: read.error
+					: read.error || missing
 						? null
 						: 'Reading the row…',
 				ms: row ? read.ms : null,
@@ -202,7 +203,7 @@
 	{:else if read.error && !row && isVersionGone(read.error)}
 		<VersionGoneNote />
 	{:else if missing}
-		<NoSuchItem named={missing} />
+		<NoSuchItem {...missing} />
 	{:else if read.error && !row}
 		<p class="text-destructive p-3 text-sm" role="alert">
 			The row could not be read: {failureText(read.error)}

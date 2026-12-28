@@ -5,14 +5,14 @@
 
 	let {
 		named,
-		title = 'No such item',
-		where = 'This dataset',
+		title,
+		where,
 	}: {
 		/** What the link names it by: its key's values. */
 		named: readonly string[];
-		title?: string;
+		title: string;
 		/** What does not have it. */
-		where?: string;
+		where: string;
 	} = $props();
 </script>
 

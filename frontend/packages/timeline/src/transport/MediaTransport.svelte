@@ -24,6 +24,7 @@
 		volume = $bindable(1),
 		muted = $bindable(false),
 		playbackRate = $bindable(1),
+		ready = true,
 		noun = 'recording',
 		fps = null,
 		clip = null,
@@ -36,6 +37,8 @@
 		currentTime?: number;
 		/** The recording's length in seconds; 0 (or NaN) while it is not yet known. */
 		duration: number;
+		/** Whether the element has a source to play. */
+		ready?: boolean;
 		paused?: boolean;
 		volume?: number;
 		muted?: boolean;
@@ -152,7 +155,7 @@
 			size="icon-sm"
 			aria-label={paused ? 'Play' : 'Pause'}
 			title={paused ? 'Play (Space)' : 'Pause (Space)'}
-			disabled={!known}
+			disabled={!known || !ready}
 			onclick={() => (paused = !paused)}
 		>
 			{#if paused}

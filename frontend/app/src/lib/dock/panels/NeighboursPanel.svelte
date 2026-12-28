@@ -62,7 +62,9 @@
 			mediaKind: view.mediaKind,
 		}}
 		origin="neighbours"
-		empty="Select an item that others are like, then send what is listed to a project."
+		empty={read?.error && !answer
+			? 'No similar items are listed.'
+			: 'Select an item that others are like, then send what is listed to a project.'}
 		busy={read && !answer && !read.error ? 'The nearest items are still being found.' : null}
 	/>
 {/snippet}

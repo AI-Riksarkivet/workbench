@@ -212,9 +212,16 @@ test('a link to an item the dataset does not have says so in the Player, in Row 
 
 	await page.goto('/datasets/lake~acme%24letters?row=letter-001&row=99&panel=player');
 	const player = page.getByRole('region', { name: 'Player' });
-	await expect(player.getByRole('alert')).toHaveText('No such page');
 	await expect(player.getByRole('heading', { name: 'A letter from the harbour' })).toBeVisible();
-	await expect(player.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+	for (const tab of ['Player', 'Row', 'Similar']) {
+		await page.getByRole('tab', { name: tab, exact: true }).click();
+		const panel = page.getByRole('region', { name: tab, exact: true });
+		await expect(panel.getByRole('alert')).toHaveText('No such page');
+		await expect(
+			panel.getByText('This document has nothing named “letter-001, 99”.'),
+		).toBeVisible();
+		await expect(panel.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+	}
 });
 
 test('a page turned in the Player is the row Row shows, its footer saying so', async ({

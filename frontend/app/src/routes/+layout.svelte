@@ -1,7 +1,7 @@
 <script lang="ts">
 	import '../app.css';
 	import { onNavigate } from '$app/navigation';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { APPEARANCE } from '#lib/appearance-options.ts';
 	import { untrack, type Snippet } from 'svelte';
@@ -10,6 +10,7 @@
 	import { palette } from '#lib/shell/popouts.svelte.ts';
 	import CommandPalette from '#lib/shell/command-palette.svelte';
 	import ShortcutSheet from '#lib/shell/shortcut-sheet.svelte';
+	import Opening from '#lib/shell/Opening.svelte';
 	import SessionPrompt from '#lib/shell/session-prompt.svelte';
 	import StoreReadout from '#lib/shell/StoreReadout.svelte';
 	import { perfEnabled } from '@workbench/gpu/perf';
@@ -109,6 +110,14 @@
 		),
 	);
 
+	/** What the page being opened is called, while it is. */
+	const opening = $derived.by((): string | null => {
+		if (!navigating.to) return null;
+		const { id, project } = navigating.to.params ?? {};
+		if (id) return datasetName(id);
+		return project ? 'the project' : 'the page';
+	});
+
 	/** Up-to-two-letter initials for the avatar. */
 	function initialsOf(name: string): string {
 		const words = name.trim().split(/\s+/).filter(Boolean);
@@ -206,6 +215,7 @@
 		onpalette={() => palette.show()}
 	>
 		<SessionPrompt />
+		{#if opening !== null}<Opening what={opening} />{/if}
 		{@render children()}
 		<CommandPalette
 			{link}

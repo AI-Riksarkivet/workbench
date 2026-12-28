@@ -92,7 +92,7 @@
 			hint="Try again. If it keeps failing, the viewer may be down or busy."
 			detail={data.failure}
 			status={0}
-			onretry={() => void tryAgain().catch(() => {})}
+			onretry={tryAgain}
 		/>
 	</div>
 {:else if data.failure !== null && data.asof !== null}

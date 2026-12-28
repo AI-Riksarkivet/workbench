@@ -94,7 +94,7 @@
 
 <Card class="flex flex-col gap-3 p-4">
 	<div>
-		<h3 class="text-lg">Publish to the lakehouse</h3>
+		<h3 class="text-lg">{nowhere ? 'Publish' : 'Publish to the lakehouse'}</h3>
 		<p class="text-muted-foreground text-xs">
 			The accepted labels are written as one new table in the lakehouse, once every item is accepted
 			or skipped.

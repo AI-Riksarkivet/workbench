@@ -704,7 +704,7 @@ Two language-pure planes, as in Sjöbod; never blur them.
     is opened or the reader closes it. The focus and the scroll stay where they were though the dock mounts a panel again
     or another stood maximized meanwhile, and the address names the open row only while something shows it, so a link that names
     one opens the inspector on it, where Player, Row and Similar each say so in the same words of an item the dataset does
-    not hold (`NoSuchItem.svelte`). Row (`RowPanel.svelte`, one component for both kinds of dataset) lists every column
+    not hold (`NoSuchItem.svelte`; the document or only the part of it, decided once, `missingItem`, `#lib/explore/item-row.ts`). Row (`RowPanel.svelte`, one component for both kinds of dataset) lists every column
     with its type (the Arrow type its tooltip), its value and, under the pointer or the focus, the design system's copy
     button, a cut value saying what was cut; a described
     hit's row is read whole by its key (`GET /api/row`, answered as a plain table's row door answers), and where the
@@ -851,7 +851,8 @@ Two language-pure planes, as in Sjöbod; never blur them.
     release is served), every `import()` through Vite's preload helper (`importsAgain`, `vite.config.ts`) and what the document
     names by `/browser-check.js` (`#lib/load-watch.ts`); past that the page of `app.html`, SvelteKit's error page or the panel
     says so and offers Try again, and nothing loads the document again by itself but SvelteKit's own navigation to a page
-    of a newer release. The
+    of a newer release. A page is shown once what it reads has answered: past a second the page before it says what is
+    being opened (`#lib/shell/Opening.svelte`), and the first one's own document (`app.html`) or the sign-in's way back does. The
     browser suite runs the app in Chromium with its software adapter (`chromium`, `webgpu`), and the page in Chromium
     without an adapter (`no-webgpu`) and in Firefox (`firefox`), `e2e/unsupported.spec.ts`.
   - `frontend/packages/*`: the app's libraries, `@workbench/*`: `config`, `explorer-api`, `labeling`, and seven for any app, over Lance or not, which name no service, call no `fetch` but for an address their app gave them and hold nothing of the app (`frontend/.oxlintrc.json` holds it): `arrow` (the page's store of Arrow answers, the one decoder, and the chunk reader), `gpu` (the WebGPU core and what several canvases share), `keys` (the keys a page is worked by, as tables), `atlas` (the map, its state one a map, `AtlasState`), `graph` (the graph and the reader's steps on it, its state one a graph, `GraphState`) and `image` (a picture or a film's frames with labels over it, those of one picture an `ImageLabels`; what draws and changes a shape is `@workbench/image/edit`, its parts put together for an app in `EditableImage`, which the rest imports nothing of, so an app that only shows builds none of it) and `timeline` (a recording's or a video's time line: the strip with its waveform, spectrogram and rows, the transport, and `Playback`, one media element's state and how its playhead moves; put together for an app in `Timeline`; what draws and changes a mark is `@workbench/timeline/edit`, and a film decoded frame by frame, its picture on `@workbench/image`, `@workbench/timeline/film`, neither of which the rest imports; tracks, saving and undo are the canvas's own); each canvas's README is its contract.

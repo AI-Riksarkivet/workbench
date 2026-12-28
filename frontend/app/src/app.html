@@ -15,6 +15,7 @@
 			#unloaded {
 				visibility: hidden;
 				position: fixed;
+				z-index: 1;
 				inset: 0;
 				display: flex;
 				align-items: center;
@@ -81,6 +82,26 @@
 			html:not([data-unloaded]) #app:has(> :not(script)) + #unloaded {
 				display: none;
 			}
+			/* The first page is drawn once what it reads has answered. */
+			#opening {
+				position: fixed;
+				inset: 0;
+				display: flex;
+				align-items: center;
+				justify-content: center;
+				color: var(--color-muted-foreground, GrayText);
+				font: 0.875rem/1.5 var(--font-sans, system-ui, 'Segoe UI', sans-serif);
+				animation: opening 1ms 1s backwards;
+			}
+			@keyframes opening {
+				from {
+					visibility: hidden;
+				}
+			}
+			[data-unloaded] #opening,
+			#app:has(> :not(script)) ~ #opening {
+				display: none;
+			}
 			html:has(link[data-missing]) #app {
 				visibility: hidden;
 			}
@@ -105,5 +126,6 @@
 				<a href="" data-sveltekit-reload>Try again</a>
 			</div>
 		</div>
+		<div id="opening" role="status">Opening the workbench…</div>
 	</body>
 </html>

@@ -513,9 +513,60 @@ for (const { viewer, door } of [
 		await expect(page.getByText('that you can see')).toHaveCount(0);
 
 		await page.unroute(door);
-		await page.getByRole('button', { name: 'Try again' }).click();
+		// While the viewer keeps it waiting, Try again says it tries, and more presses ask nothing more.
+		const { promise: held, resolve: answer } = Promise.withResolvers<void>();
+		let asked = 0;
+		await page.route(door, async (route) => {
+			asked += 1;
+			await held;
+			await route.fallback();
+		});
+		const again = page.getByRole('button', { name: 'Try again' });
+		await again.click();
+		await expect(again).toHaveAttribute('aria-busy', 'true');
+		await again.click({ force: true });
+		await again.press('Enter');
+		expect(asked).toBe(1);
+		answer();
 		await expect(page.getByRole('region', { name: 'Results' })).toBeVisible();
 	});
+
+test('a page whose reads take long says it is being opened, from another page and as the first one', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Barbara'));
+	await page.goto('/datasets');
+	const holding = async () => {
+		const { promise: held, resolve: answer } = Promise.withResolvers<void>();
+		await page.route('**/api/viewer/api/datasets/lake~acme%24letters', async (route) => {
+			await held;
+			await route.fallback();
+		});
+		return answer;
+	};
+	let answer = await holding();
+	await page.getByRole('main').getByRole('link', { name: 'Letters' }).first().click();
+	await expect(page.getByRole('status').getByText('Opening Letters…')).toBeVisible();
+	answer();
+	await expect(page.getByRole('region', { name: 'Results' })).toBeVisible();
+	await expect(page.getByText('Opening Letters…')).toHaveCount(0);
+
+	// The first page: its own document before the app has read its settings, then the way back from the sign-in.
+	const settings = Promise.withResolvers<void>();
+	await page.route('**/config.json', async (route) => {
+		await settings.promise;
+		await route.fallback();
+	});
+	answer = await holding();
+	await page.reload();
+	await expect(page.getByText('Opening the workbench…')).toBeVisible();
+	settings.resolve();
+	await expect(page.getByRole('heading', { name: 'Opening the workbench' })).toBeVisible();
+	await expect(page.getByText('Opening the workbench…')).toBeHidden();
+	answer();
+	await expect(page.getByRole('region', { name: 'Results' })).toBeVisible();
+});
 
 test('a /config.json the app cannot use is a 503 that says why, and calls no service', async ({
 	consoleGuard,

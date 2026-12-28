@@ -20,7 +20,7 @@
 	import NoSuchItem from '#lib/explore/components/NoSuchItem.svelte';
 	import RowPreview from '#lib/explore/components/row-preview.svelte';
 	import { explore } from '#lib/explore/explore.svelte.ts';
-	import { isMissing, itemRow, keyOf } from '#lib/explore/item-row.ts';
+	import { itemRow, missingItem } from '#lib/explore/item-row.ts';
 	import { NEAREST, NEAREST_MOST, neighbours } from '#lib/explore/neighbours.svelte.ts';
 	import { distanceText, nearness, scaleOf } from '#lib/explore/nearness.ts';
 	import { shownItem } from '#lib/explore/shown-item.svelte.ts';
@@ -133,8 +133,9 @@
 			{#if refused !== null}
 				{@render nothing('Not compared', refused)}
 			{:else if read?.error && !answer}
-				{#if isMissing(itemRead)}
-					<NoSuchItem named={keyOf(view, of)} />
+				{@const missing = missingItem(view, of, itemRead)}
+				{#if missing}
+					<NoSuchItem {...missing} />
 				{:else if statusOf(read.error) === 404}
 					{@render nothing(
 						'No item to compare',

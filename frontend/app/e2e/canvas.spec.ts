@@ -4601,11 +4601,11 @@ test('a text item is labelled by selecting its words: the picker classes a span,
 	await apply.click();
 	await expect(line).toHaveText(/^𝔄t dawn the ships/);
 	await expect(stretch('ships')).toHaveAttribute('title', 'person · place');
-	// Ctrl+S with a correction open applies it before it saves.
+	// Ctrl+S with a correction open, on its buttons too, applies it before it saves.
 	await correct.click();
 	await editor.fill('𝔄t dawn the ships came into the harbour. Then they left.');
 	save = saved();
-	await editor.press('Control+s');
+	await apply.press('Control+s');
 	const second = (await save).postDataJSON() as Save;
 	expect(second.edits.map((e) => e.text)).toEqual([
 		'𝔄t dawn the ships came into the harbour. Then they left.',
