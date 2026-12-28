@@ -70,7 +70,7 @@ def test_an_unlabelled_region_or_span_is_a_member_but_blocks_a_submission_naming
         ShapeLike(shape_id="d", shape_type="text", parent_id="doc", char_start=0, char_end=6),
     ]
     assert membership_violation(ontology, shapes) is None
-    assert validate_against_ontology(ontology, shapes) == "3 shape(s) carry no class: a, c, d; this task's classes are ['portrait']"
+    assert validate_against_ontology(ontology, shapes) == "3 shapes carry no class: a, c, d; this task's classes are ['portrait']"
 
 
 #: A 48 kHz recording's time base.

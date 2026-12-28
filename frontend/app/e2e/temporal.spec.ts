@@ -870,6 +870,13 @@ test('a text span of a locked track keeps its edges when they are moved from the
 		keyframeRow('k1', 'trk-1', 10),
 		keyframeRow('k2', 'trk-2', 80),
 		{ ...keyframeRow('l1', '', 0, 0), shape_type: 'segment', time_end: 25, label: '', text: line },
+		{
+			...keyframeRow('l2', '', 0, 25),
+			shape_type: 'segment',
+			time_end: 50,
+			label: '',
+			text: 'Rain.',
+		},
 		// "cart" in the line, a span of the second track's object.
 		{
 			...keyframeRow('s2', 'trk-2', 0, 0),
@@ -895,13 +902,19 @@ test('a text span of a locked track keeps its edges when they are moved from the
 	await expect(page.getByText('cart #2 is locked: unlock it to change it.')).toBeVisible();
 	await expect(lane.getByTestId('span-stretch')).toHaveText(['cart']);
 
-	// The line corrected so its word is gone: the span goes with it, as part of the correction.
+	// The line corrected so its word is gone: the span goes with it, as part of the correction. What is typed for another
+	// line meanwhile stays in that line's editor.
+	await page.getByRole('button', { name: 'Correct the text of line 2' }).click();
+	const other = page.getByRole('textbox', { name: 'Correct line 2' });
+	await other.fill('Rain, and wind.');
 	await page.getByRole('button', { name: 'Correct the text of line 1' }).click();
 	const editor = page.getByRole('textbox', { name: 'Correct line 1' });
 	await editor.fill('It rolls past the gate.');
 	await editor.press('Enter');
 	await expect(lane).toContainText('It rolls past the gate.');
 	await expect(lane.getByTestId('span-tag')).toHaveCount(0);
+	await expect(other).toHaveValue('Rain, and wind.');
+	await other.press('Escape');
 	const save = saved(page, 'f1a07c3e9d2b4e68/0/0');
 	await page.keyboard.press('Control+s');
 	const body = (await save).postDataJSON() as {

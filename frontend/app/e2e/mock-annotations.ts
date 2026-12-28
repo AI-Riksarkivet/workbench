@@ -889,7 +889,10 @@ function withinTheTask(
 		proposals: kept,
 		dropped: [...refused]
 			.sort()
-			.map(([shape, n]) => `${n} ${shape} proposal(s): this item's classes take ${takes}`),
+			.map(
+				([shape, n]) =>
+					`${n} ${shape} proposal${n === 1 ? '' : 's'}: this item's classes take ${takes}`,
+			),
 	};
 }
 

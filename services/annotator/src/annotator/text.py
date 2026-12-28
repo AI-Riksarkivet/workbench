@@ -171,3 +171,8 @@ def storable_text(kind: str, value: str) -> str:
         return storable(value)
     except ValueError as exc:
         raise UnstorableDocument(f"{kind} cannot be kept: {exc}") from None
+
+
+def counted(n: int, one: str) -> str:
+    """``n`` of ``one``, as a person reads it."""
+    return f"{n:,} {one}" + ("" if n == 1 else "s")

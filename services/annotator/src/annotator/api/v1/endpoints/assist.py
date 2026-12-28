@@ -28,7 +28,7 @@ from annotator.model_endpoint.picture import item_shown
 from annotator.projects.issued import IssuedProposal
 from annotator.projects.models import ShapeType, Task
 from annotator.projects.ontology import LabelOntology
-from annotator.text import Text
+from annotator.text import Text, counted
 from workbench.exceptions import NotFoundError
 from workbench.governed.audit import AuditOutcome, audit
 from workbench.media.deps import DatasetParam, StateDep
@@ -189,7 +189,7 @@ def _within_the_task(proposals: list[protocol.Proposal], ontology: LabelOntology
             continue
         label = proposal.label if ontology.class_takes(proposal.label, proposal.shape_type) else ""
         kept.append(AssistProposal(**proposal.model_dump(include=set(AssistProposal.model_fields) - {"label"}), label=label))
-    dropped = [f"{count} {shape} proposal(s): this item's classes take {', '.join(sorted(allowed))}" for shape, count in sorted(refused.items())]
+    dropped = [f"{counted(count, f'{shape} proposal')}: this item's classes take {', '.join(sorted(allowed))}" for shape, count in sorted(refused.items())]
     return kept, dropped
 
 

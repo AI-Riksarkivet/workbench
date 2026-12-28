@@ -2600,14 +2600,14 @@ export async function projectsDoor(
 					if (left.length > 0 && !p.sampling_model) said.push(NO_SAMPLING_MODEL);
 					else if (left.length > 0 && !endpoint)
 						said.push(
-							`${NO_SAMPLING_ENDPOINT}, so ${left.length} item(s) of ${dataset} with no score by ${p.sampling_model} in their dataset stay unscored`,
+							`${NO_SAMPLING_ENDPOINT}, so ${left.length} item${left.length === 1 ? '' : 's'} of ${dataset} with no score by ${p.sampling_model} in their dataset stay unscored`,
 						);
 					else if (left.length > 0) {
 						const pictured = left.filter((t) => t.media.kind === 'image');
 						out.ask.push(...pictured.map((t) => t.task_id));
 						if (pictured.length < left.length)
 							said.push(
-								`a sampling model is shown a picture, so ${left.length - pictured.length} item(s) of ${dataset} that are none stay unscored`,
+								`a sampling model is shown a picture, so ${left.length - pictured.length} items of ${dataset} that are none stay unscored`,
 							);
 					}
 					out.notes.push(...said.filter((note) => !out.notes.includes(note)));

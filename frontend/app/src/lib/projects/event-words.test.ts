@@ -56,11 +56,7 @@ describe('what an action is called', () => {
 		expect([
 			markerText('refused', 'not claimed'),
 			markerText('not-attempted', 'stopped'),
-			markerText('left-out', '1 polygon proposal(s)'),
-		]).toEqual([
-			'refused, not claimed',
-			'not attempted, stopped',
-			'left out 1 polygon proposal(s)',
-		]);
+			markerText('left-out', '1 polygon proposal'),
+		]).toEqual(['refused, not claimed', 'not attempted, stopped', 'left out 1 polygon proposal']);
 	});
 });

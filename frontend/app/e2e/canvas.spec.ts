@@ -4596,6 +4596,8 @@ test('a text item is labelled by selecting its words: the picker classes a span,
 	await editor.press('Enter');
 	await expect(editor).toHaveValue('𝔄t dawn the ships came into the harbour.');
 	await editMode.click();
+	// The Enter that ends a word written with an input method is that word's, and applies nothing.
+	await editor.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
 	await apply.click();
 	await expect(line).toHaveText(/^𝔄t dawn the ships/);
 	await expect(stretch('ships')).toHaveAttribute('title', 'person · place');

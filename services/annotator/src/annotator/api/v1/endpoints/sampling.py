@@ -57,7 +57,7 @@ from annotator.sampling import (
     score_answer,
 )
 from annotator.sampling_reads import DatasetAnswer, DatasetAsk, Item, confidences, embeddings, held_units, lost_scores, not_compared, read_dataset, units_of
-from annotator.text import MAX_UNIT_KEY, Id, Name
+from annotator.text import MAX_UNIT_KEY, Id, Name, counted
 from workbench.exceptions import ConflictError, NotFoundError
 from workbench.governed.audit import AuditOutcome, audit
 from workbench.governed.token_exchange import LakehouseCaller
@@ -182,10 +182,16 @@ def _left_unscored(dataset: str, tasks: list[Task], project: AnnotationProject, 
     if not project.sampling_model:
         return [], [NO_SAMPLING_MODEL]
     if not asks:
-        return [], [f"{NO_SAMPLING_ENDPOINT}, so {len(tasks)} item(s) of {dataset} with no score by {project.sampling_model} in their dataset stay unscored"]
+        return [], [
+            f"{NO_SAMPLING_ENDPOINT}, so {counted(len(tasks), 'item')} of {dataset} with no score by {project.sampling_model} in their dataset {'stays' if len(tasks) == 1 else 'stay'} unscored"
+        ]
     pictured = [task.task_id for task in tasks if task.media.kind == "image"]
     others = len(tasks) - len(pictured)
-    return pictured, ([f"a sampling model is shown a picture, so {others} item(s) of {dataset} that are none stay unscored"] if others else [])
+    return pictured, (
+        [f"a sampling model is shown a picture, so {counted(others, 'item')} of {dataset} that {'is none stays' if others == 1 else 'are none stay'} unscored"]
+        if others
+        else []
+    )
 
 
 @project_router.post("/{project_id}/sampling/reads")

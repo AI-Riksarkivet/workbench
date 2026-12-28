@@ -279,7 +279,7 @@ LOST_VECTORS = f"{DATASET}: items are compared by the column embedding, which is
             [
                 LOST_SCORES,
                 f"{LOST_VECTORS}, so diversity is unavailable for its items",
-                f"this deployment names no model endpoint, so 2 item(s) of {DATASET} with no score by {stand_in.SCORER} in their dataset stay unscored",
+                f"this deployment names no model endpoint, so 2 items of {DATASET} with no score by {stand_in.SCORER} in their dataset stay unscored",
             ],
             id="their-columns-gone",
         ),

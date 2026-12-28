@@ -11,6 +11,7 @@
 	import { Check, Pencil, X } from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
 	import { on } from 'svelte/events';
+	import { SvelteMap } from 'svelte/reactivity';
 	import { Button } from '@ui-kit/core/button';
 	import { Textarea } from '@ui-kit/core/textarea';
 	import { cn } from '@ui-kit/core/utils';
@@ -176,12 +177,12 @@
 		});
 	}
 
-	/** The line being corrected, and its text as typed so far. */
-	let fixing = $state<{ key: string; text: string } | null>(null);
+	/** The lines being corrected (`lineKey`), each with its text as typed so far: opening another keeps what was typed. */
+	const fixing = new SvelteMap<string, string>();
 
 	/** Close the editor of line `n`; the focus goes back to the button it was opened by. */
-	async function close(n: number): Promise<void> {
-		fixing = null;
+	async function close(line: TextLine, n: number): Promise<void> {
+		fixing.delete(lineKey(line));
 		await tick();
 		root?.querySelector<HTMLElement>(`[data-correct="${n}"]`)?.focus();
 	}
@@ -189,7 +190,7 @@
 	/** Apply the correction typed for `line`; one typed before the canvas stopped taking edits stays in its editor. */
 	function correct(line: TextLine, n: number, text: string): void {
 		if (!editing) return;
-		void close(n);
+		void close(line, n);
 		if (text === line.text) return;
 		if (line.index >= 0) controller.updateField(line.index, 'text', text);
 		else controller.ensureDocument(text);
@@ -220,6 +221,7 @@
 <div class="flex flex-col gap-1" data-testid={testid} bind:this={root}>
 	{#each lines as line, n (lineKey(line))}
 		{@const marks = marksOf(line)}
+		{@const draft = fixing.get(lineKey(line))}
 		<div
 			class={cn(
 				'group flex items-start gap-2 px-1',
@@ -232,8 +234,7 @@
 				title={line.label ? `Line ${n + 1}: ${line.label}` : `Line ${n + 1}`}>{n + 1}</span
 			>
 			<div class="min-w-0 flex-1">
-				{#if fixing?.key === lineKey(line)}
-					{@const draft = fixing}
+				{#if draft !== undefined}
 					<!-- Its keys are its own, its buttons' too: none reaches the canvas. -->
 					<!-- svelte-ignore a11y_no_static_element_interactions -->
 					<div
@@ -241,24 +242,26 @@
 						data-testid="text-line-editor"
 						onkeydown={(e) => {
 							e.stopPropagation();
-							if (e.key === 'Escape') void close(n);
+							if (e.key === 'Escape' && !e.isComposing) void close(line, n);
 						}}
 					>
 						<Textarea
 							class={large ? 'text-base' : 'text-sm'}
 							aria-label={`Correct line ${n + 1}`}
-							value={draft.text}
+							value={draft}
 							readonly={!editing}
 							{@attach (field: HTMLElement) => field.focus()}
-							oninput={(e) => (fixing = { key: draft.key, text: e.currentTarget.value })}
+							oninput={(e) => fixing.set(lineKey(line), e.currentTarget.value)}
 							onkeydown={(e) => {
+								// The Enter that ends a word written with an input method is that word's.
+								if (e.isComposing) return;
 								if (e.key === 'Enter' && !e.shiftKey) {
 									e.preventDefault();
-									correct(line, n, draft.text);
+									correct(line, n, draft);
 								} else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
 									// Saving with a correction open saves it: the correction is applied first.
 									e.preventDefault();
-									correct(line, n, draft.text);
+									correct(line, n, draft);
 									void controller.save();
 								}
 							}}
@@ -268,11 +271,11 @@
 								size="xs"
 								disabled={!editing}
 								title={controller.heldHint}
-								onclick={() => correct(line, n, draft.text)}
+								onclick={() => correct(line, n, draft)}
 							>
 								<Check class="size-3.5" /> Apply
 							</Button>
-							<Button size="xs" variant="ghost" onclick={() => void close(n)}>
+							<Button size="xs" variant="ghost" onclick={() => void close(line, n)}>
 								<X class="size-3.5" /> Cancel
 							</Button>
 							<span class="text-muted-foreground self-center text-xs"
@@ -305,7 +308,7 @@
 					/>
 				{/if}
 			</div>
-			{#if editing && fixing?.key !== lineKey(line)}
+			{#if editing && draft === undefined}
 				<Button
 					variant="ghost"
 					size="icon-xs"
@@ -313,7 +316,7 @@
 					aria-label={`Correct the text of line ${n + 1}`}
 					title="Correct this line's text"
 					data-correct={n}
-					onclick={() => (fixing = { key: lineKey(line), text: line.text })}
+					onclick={() => fixing.set(lineKey(line), line.text)}
 				>
 					<Pencil class="size-3.5" />
 				</Button>

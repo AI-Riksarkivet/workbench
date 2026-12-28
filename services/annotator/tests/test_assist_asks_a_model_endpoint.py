@@ -447,7 +447,7 @@ def test_someone_who_does_not_annotate_the_project_is_refused_at_every_assist_do
 @pytest.mark.parametrize(
     ("tools", "kept", "dropped"),
     [
-        pytest.param(["bbox"], [], ["1 polygon proposal(s): this item's classes take bbox"], id="classes-that-take-boxes-only"),
+        pytest.param(["bbox"], [], ["1 polygon proposal: this item's classes take bbox"], id="classes-that-take-boxes-only"),
         pytest.param([], ["polygon"], [], id="classes-that-hold-shapes-to-no-type"),
     ],
 )

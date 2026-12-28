@@ -27,7 +27,7 @@ from typing import Annotated, Any, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from annotator.text import MAX_NAME, MAX_UNIT_KEY, Shown, Text
+from annotator.text import MAX_NAME, MAX_UNIT_KEY, Shown, Text, counted
 from workbench.media_time import TimeBase
 from workbench.published_labels import MAX_LEVELS
 
@@ -567,7 +567,7 @@ def _unlabelled(ontology: LabelOntology, shapes: list[ShapeLike]) -> str | None:
         return None
     named = ", ".join(ids[:NAMED_IN_A_REFUSAL])
     more = f" and {len(ids) - NAMED_IN_A_REFUSAL} more" if len(ids) > NAMED_IN_A_REFUSAL else ""
-    return f"{len(ids)} shape(s) carry no class: {named}{more}; this task's classes are {sorted(ontology.offered)}"
+    return f"{counted(len(ids), 'shape')} {'carries' if len(ids) == 1 else 'carry'} no class: {named}{more}; this task's classes are {sorted(ontology.offered)}"
 
 
 def membership_violation(ontology: LabelOntology, shapes: list[ShapeLike]) -> str | None:

@@ -3662,13 +3662,13 @@ test('an endpoint unavailable for an item, and an answer its classes cannot hold
 		'stand-in-tagger stand-in.1 proposed letter 0.60',
 	);
 	await expect(cellOf(page, 'sorting-00').getByTestId('grid-cell-left-out')).toHaveText(
-		"left out 1 polygon proposal(s): this item's classes take bbox, tag",
+		"left out 1 polygon proposal: this item's classes take bbox, tag",
 	);
 	await expect(cellOf(page, 'sorting-00').getByTestId('grid-cell-proposals')).toHaveText(
 		'1 proposal to keep or remove',
 	);
 	await expect(cellOf(page, 'sorting-01').getByTestId('grid-cell-refused')).toHaveText(
-		"⚠ refused, nothing it proposed fits, and released again: 1 polygon proposal(s): this item's classes take bbox, tag",
+		"⚠ refused, nothing it proposed fits, and released again: 1 polygon proposal: this item's classes take bbox, tag",
 	);
 	await expect(cellOf(page, 'sorting-02').getByTestId('grid-cell-refused')).toHaveText(
 		'⚠ refused, not answered, and released again: assist is unavailable: this deployment names no model endpoint',
@@ -4408,7 +4408,7 @@ test('a project with no model endpoint and no embeddings has no sampling, and sa
 	);
 	await expect(page.getByTestId('grid-sampling-note')).toHaveText([
 		'lake~acme$maps declares no embeddings, so diversity is unavailable for its items',
-		'this deployment names no model endpoint, so 2 item(s) of lake~acme$maps with no score by stand-in-tagger in their dataset stay unscored',
+		'this deployment names no model endpoint, so 2 items of lake~acme$maps with no score by stand-in-tagger in their dataset stay unscored',
 	]);
 	await expect(page.getByTestId('grid-sampling-unasked')).toHaveText(
 		'No model can be asked about the 2 items their dataset does not score.',
