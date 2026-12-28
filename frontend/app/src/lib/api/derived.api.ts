@@ -181,6 +181,10 @@ export const tableProfile = query('unchecked', async (args: TableArgs) => {
 	return orFail(await readJSON(url, TableProfile, 'the viewer'));
 });
 
+/** What a node of a set-up graph stands for: what the column picked to weigh its rows adds up to, else the rows that name
+ *  it, which are the ones it lists. */
+const standsFor = (setup: GraphSetup): string => (setup.weight ? 'mentions' : 'rows');
+
 export const derivedGraph = stored('unchecked', async (args: TableArgs & { setup: GraphSetup }) => {
 	const url = serviceUrl(
 		'viewer',
@@ -197,7 +201,7 @@ export const derivedGraph = stored('unchecked', async (args: TableArgs & { setup
 		return {
 			built: nodes.meta('built') !== 'false',
 			nodes: {
-				...nodesOf(nodes, 'mentions'),
+				...nodesOf(nodes, standsFor(args.setup)),
 				rows: nodes.numbers('rows'),
 				first: nodes.numbers('first'),
 			},
@@ -223,6 +227,7 @@ export const derivedNeighbours = (
 		),
 		{ ...Object.fromEntries(setupQuery(args.setup)), key, shown, limit },
 		signal,
+		standsFor(args.setup),
 	);
 
 export function derivedPaths(
@@ -235,6 +240,7 @@ export function derivedPaths(
 	return pathsFrom(
 		serviceUrl('viewer', `${tablePath(args, 'graph/paths')}?${withVersion(params, args.version)}`),
 		signal,
+		standsFor(args.setup),
 	);
 }
 

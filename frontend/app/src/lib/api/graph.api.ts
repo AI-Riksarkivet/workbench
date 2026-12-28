@@ -57,15 +57,25 @@ const PathsMeta = v.object({
 	most_steps: v.number(),
 });
 
-/** The nodes and edges `door` answered: its first part as it came, for what is said on it, and the two read. */
-export function partsOf(entry: Entry, door: string): { nodes: Rows; part: GraphPart } {
+/** The nodes and edges `door` answered: its first part as it came, for what is said on it, and the two read, each node
+ *  with how much it `stands` for, by the column so named. */
+export function partsOf(
+	entry: Entry,
+	door: string,
+	stands = 'mentions',
+): { nodes: Rows; part: GraphPart } {
 	const [nodes, edges] = [entry.part('nodes'), entry.part('edges')];
 	if (!nodes || !edges) throw new Error(`${door} did not answer nodes and edges`);
-	return { nodes, part: { nodes: nodesOf(nodes, 'mentions'), edges: edgesOf(edges) } };
+	return { nodes, part: { nodes: nodesOf(nodes, stands), edges: edgesOf(edges) } };
 }
 
 /** A read that grows a graph: a POST, for it names every node drawn. */
-export async function grownFrom(url: string, body: unknown, signal: AbortSignal): Promise<Grown> {
+export async function grownFrom(
+	url: string,
+	body: unknown,
+	signal: AbortSignal,
+	stands?: string,
+): Promise<Grown> {
 	const json = JSON.stringify(body);
 	const read = await readBytes(url, 'the viewer', {
 		method: 'POST',
@@ -74,23 +84,27 @@ export async function grownFrom(url: string, body: unknown, signal: AbortSignal)
 		signal,
 	});
 	const entry = answerEntry('graph-neighbours', `${url} ${json}`, orFail(read));
-	const { nodes, part } = partsOf(entry, 'the graph’s neighbours');
+	const { nodes, part } = partsOf(entry, 'the graph’s neighbours', stands);
 	return { part, more: v.parse(GrownMeta, { more: nodes.metaJson('more') }).more };
 }
 
 /** A read of the paths between two nodes: given up by `signal`, as the reader moves on. */
-export async function pathsFrom(url: string, signal: AbortSignal): Promise<FoundPaths> {
+export async function pathsFrom(
+	url: string,
+	signal: AbortSignal,
+	stands?: string,
+): Promise<FoundPaths> {
 	const entry = answerEntry(
 		'graph-paths',
 		url,
 		orFail(await readBytes(url, 'the viewer', { signal })),
 	);
-	return entry.derive('graph-paths', () => pathsOf(entry));
+	return entry.derive('graph-paths', () => pathsOf(entry, stands));
 }
 
 /** The paths an answer holds, read from its `paths` part: a row per node of each, in order. */
-function pathsOf(entry: Entry): FoundPaths {
-	const { nodes, part } = partsOf(entry, 'the graph’s paths');
+function pathsOf(entry: Entry, stands?: string): FoundPaths {
+	const { nodes, part } = partsOf(entry, 'the graph’s paths', stands);
 	const said = v.parse(
 		PathsMeta,
 		Object.fromEntries(Object.keys(PathsMeta.entries).map((k) => [k, nodes.metaJson(k)])),

@@ -699,9 +699,10 @@ class GraphDiagnostics(BaseModel):
 
 
 #: A graph's nodes: its typed key, the name it is shown by, its group, its degree (or summed weight) among the edges
-#: drawn, how many rows name it at either end (the rows its key lists, :func:`graph_members`; every node drawn is named by
-#: at least one), the first of those rows, and a row naming it at its ``from`` (or ``id``) end, which its label and group
-#: describe (none for a node only ever pointed at, which keeps its own value as its name).
+#: drawn, one from it to itself counted once, how many rows name it at either end (the rows its key lists,
+#: :func:`graph_members`; every node drawn is named by at least one), the first of those rows, and a row naming it at its
+#: ``from`` (or ``id``) end, which its label and group describe (none for a node only ever pointed at, which keeps its own
+#: value as its name).
 NODES: Final = pa.schema(
     [
         pa.field("id", pa.string()),
@@ -860,7 +861,9 @@ def build_graph(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSp
     kept, edges_seen = ranked.take(pa.array(range(min(GRAPH_EDGES, ranked.num_rows)), pa.int64())), ranked.num_rows
     del ranked
     heft = (pc.fill_null(kept.column("w_sum"), 0.0) if picks.weight is not None else kept.column("s_count")).cast(pa.float64())
-    ends = [pa.table({"n": kept.column("s"), "h": heft}), pa.table({"n": kept.column("t"), "h": heft})]
+    # An edge from a node to itself is of one node, so it weighs on it once.
+    apart = _call("not_equal", kept.column("s"), kept.column("t"))
+    ends = [pa.table({"n": kept.column("s"), "h": heft}), pa.table({"n": kept.column("t"), "h": heft}).filter(apart)]
     if spec.shape is GraphShape.SELF:
         # Every row is a node, an unreferenced root as much as a node pointing elsewhere.
         roots = sources.take(pa.array(range(min(GRAPH_NODES, len(sources))), pa.int64()))
@@ -977,10 +980,11 @@ class GrownGraph(BaseModel):
 
 def _part_of(ds: lance.LanceDataset, columns: list[ColumnView], spec: GraphSpec, joined: _Joined, keys: pa.Array, edges: pa.Table) -> GrownGraph:
     """The nodes ``keys`` names, labelled as the graph's own are, with ``edges``."""
-    ends = pa.concat_arrays([edges.column("source").combine_chunks(), edges.column("target").combine_chunks()])
-    heft = np.zeros(len(keys))
-    at = _positions(ends, keys)
-    np.add.at(heft, at[at >= 0], np.tile(edges.column("weight").to_numpy(), 2)[at >= 0])
+    source, target = (_positions(edges.column(end).combine_chunks(), keys) for end in ("source", "target"))
+    heft, weight = np.zeros(len(keys)), edges.column("weight").to_numpy()
+    # An edge from a node to itself weighs on it once (:func:`build_graph`).
+    for at, kept in ((source, source >= 0), (target, (target >= 0) & (target != source))):
+        np.add.at(heft, at[kept], weight[kept])
     graph = DerivedGraph(nodes=_nodes_table(joined.rows, keys, pa.array(heft)), edges=edges, diagnostics=_NOTHING_SEEN)
     return GrownGraph(nodes=name_graph(ds, columns, spec, graph).nodes, edges=edges, extent=joined.rows.extent)
 

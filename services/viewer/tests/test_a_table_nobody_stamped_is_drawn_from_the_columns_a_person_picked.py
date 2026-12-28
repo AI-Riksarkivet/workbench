@@ -294,6 +294,15 @@ def test_an_edge_table_is_a_graph_of_its_heaviest_edges_with_what_was_left_out(c
     }
 
 
+def test_a_row_joining_a_node_to_itself_counts_once_toward_what_the_node_weighs(client: TestClient) -> None:
+    picks = {"shape": "edges", "source": "src", "target": "dst"}
+    drawn = {n["id"]: n for n in _graph(client.get(f"{BASE}/links/graph", params=picks))["nodes"]}
+    weighed = {n["id"]: n for n in _graph(client.get(f"{BASE}/links/graph", params={**picks, "weight": "w"}))["nodes"]}
+
+    assert {key: n["mentions"] for key, n in drawn.items()} == {key: n["rows"] for key, n in drawn.items()}
+    assert weighed["s:bo"]["mentions"] == 11
+
+
 def test_a_self_referencing_table_is_a_graph_of_its_rows_named_and_coloured_by_their_columns(client: TestClient) -> None:
     graph = _graph(client.get(f"{BASE}/org/graph", params={"shape": "self", "source": "id", "target": "parent", "label": "title", "group": "path"}))
     named = {n["id"]: (n["name"], n["type"]) for n in graph["nodes"]}
