@@ -31,6 +31,7 @@ from annotator.api.security import current_subject, get_authorizer, get_checker
 from annotator.api.v1.endpoints.projects import router
 from annotator.projects.models import AnnotationProject, ItemSource, MediaRef, ProjectState, Shape, Task, TaskState
 from annotator.projects.ontology import MAX_COLOUR
+from annotator.state import store as state_store
 from annotator.state.store import AnnotatorStore
 
 
@@ -137,6 +138,24 @@ def test_an_edit_reaches_every_item_nobody_has_started_and_no_item_someone_has(d
     assert held["fresh"].prediction[1] == Shape.model_validate({**stamp, "label": None})
     assert [s.label for s in held["released"].prediction] == ["region", "stamp"]
     assert r.json()["suggestions_unlabelled"] == 1
+
+
+def test_a_class_is_taken_off_the_suggestions_of_every_replica_however_many_statements_it_takes(door: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(state_store, "_UNLABELLED_AT_ONCE", 2)
+    d = door()
+    d.seed(ProjectState.LABELING, consensus_n=2)
+    items = [f"i{n}" for n in range(5)]
+    boxes = [{"shape_id": f"s{n}", "shape_type": "bbox", "label": label, "source": "bulk"} for n, label in enumerate(["stamp", "region", "stamp"])]
+    _items(d, *((item, {"prediction": boxes}) for item in items))
+
+    r = d.client.patch("/projects/p1/ontology", json={"ontology": BBOX})
+
+    assert r.status_code == 200, r.text
+    replicas = [f"{item}-r{k}" for item in items for k in (1, 2)]
+    held = {t.task_id: [s.label for s in t.prediction] for t in d.store(lambda s: s.get_tasks("p1", replicas))}
+    assert held == {replica: [None, "region", None] for replica in replicas}
+    # Two of each item's, its replicas' shared ones once.
+    assert r.json()["suggestions_unlabelled"] == 2 * len(items)
 
 
 def test_a_denied_caller_gets_403_and_writes_nothing(door: Any) -> None:
