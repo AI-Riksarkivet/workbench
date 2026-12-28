@@ -333,7 +333,19 @@ for (const { kind, noun } of [
 		await page.keyboard.press('Space');
 		await expect(transport.getByRole('button', { name: 'Pause' })).toBeVisible();
 		await page.keyboard.press('Space');
-		await expect(transport.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+		const play = transport.getByRole('button', { name: 'Play', exact: true });
+		await expect(play).toBeVisible();
+
+		// The viewer's keys are its own on one of its buttons too, but for Space, which presses the button.
+		await scrubber.focus();
+		await page.keyboard.press('Home');
+		await play.focus();
+		await page.keyboard.press('ArrowRight');
+		await expect(scrubber).toHaveAttribute('aria-valuetext', '0:05 of 0:30');
+		await page.keyboard.press('k');
+		await expect(transport.getByRole('button', { name: 'Pause' })).toBeVisible();
+		await page.keyboard.press('Space');
+		await expect(play).toBeVisible();
 
 		await transport.getByRole('button', { name: /^Playback speed 1×/ }).click();
 		expect(await element.evaluate((el: HTMLMediaElement) => el.playbackRate)).toBe(1.25);

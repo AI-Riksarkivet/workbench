@@ -17,6 +17,7 @@
 	 * a document's pages and segments, the signed links, the speakers, the failures and how to ask again.
 	 */
 	import { FULLSCREEN, PAGE_KEYS, PLAY_KEYS, playerShortcuts } from '../dataset-keys.ts';
+	import { controlTakes } from '@workbench/keys/owner';
 	import { pressed } from '@workbench/keys';
 	import { shortcuts } from '#lib/shell/shortcuts.svelte.ts';
 	import { onDestroy, untrack } from 'svelte';
@@ -575,6 +576,9 @@
 	function onkeydown(e: KeyboardEvent): void {
 		if (!hit || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
 		const target = e.target instanceof Element ? e.target : null;
+		const button = target?.closest('button, a') ?? null;
+		// The keys a control takes for itself: a field's or a slider's, and a button's Space.
+		const taken = controlTakes(e) || (e.key === ' ' && button !== null);
 		const control = target?.closest('button, a, input, textarea, select, [role="slider"]') ?? null;
 		// Escape on a control of the header is done with the control, not with the item, which the page closes on an Escape
 		// nothing took: it gives the focus back to the viewer. An open popup's own is the popup's.
@@ -587,15 +591,14 @@
 		} else if (mediaKind === 'image') {
 			const step = pressed(e, PAGE_KEYS.next) ? 1 : pressed(e, PAGE_KEYS.previous) ? -1 : null;
 			if (step !== null && pageCount > 1) goToPage(page + step);
-			else if (pressed(e, PAGE_KEYS.first) && pageCount > 1 && control === null) goToPage(0);
-			else if (pressed(e, PAGE_KEYS.last) && pageCount > 1 && control === null)
-				goToPage(pageCount - 1);
+			else if (pressed(e, PAGE_KEYS.first) && pageCount > 1 && !taken) goToPage(0);
+			else if (pressed(e, PAGE_KEYS.last) && pageCount > 1 && !taken) goToPage(pageCount - 1);
 			else return;
 		} else if (plays) {
-			if (pressed(e, PLAY_KEYS.play) && control === null) playback.paused = !paused;
-			else if (pressed(e, PLAY_KEYS.on) && control === null) playback.transport?.skip(5);
-			else if (pressed(e, PLAY_KEYS.back) && control === null) playback.transport?.skip(-5);
-			else if (pressed(e, PLAY_KEYS.mute)) bar?.toggleMute();
+			if (pressed(e, PLAY_KEYS.play) && !taken) playback.paused = !paused;
+			else if (pressed(e, PLAY_KEYS.on) && !taken) playback.transport?.skip(5);
+			else if (pressed(e, PLAY_KEYS.back) && !taken) playback.transport?.skip(-5);
+			else if (pressed(e, PLAY_KEYS.mute) && !taken) bar?.toggleMute();
 			else return;
 		} else return;
 		e.preventDefault();
