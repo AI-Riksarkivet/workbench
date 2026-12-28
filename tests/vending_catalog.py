@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 from collections.abc import Collection, Generator, MutableMapping
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, Literal
 
 import boto3
 import lance
@@ -129,10 +129,16 @@ def vend(store_url: str, access_key: str, **extra: str) -> dict[str, str]:
 
 @contextmanager
 def keyed_store(
-    admitted: Collection[str | None], table: pa.Table, *, external: bool = False, indexed: str | None = None, rows_per_file: int = 1024 * 1024
+    admitted: Collection[str | None],
+    table: pa.Table,
+    *,
+    external: bool = False,
+    indexed: str | None = None,
+    index: Literal["INVERTED", "BTREE"] = "INVERTED",
+    rows_per_file: int = 1024 * 1024,
 ) -> Generator[tuple[KeyedStore, str]]:
     """A :class:`KeyedStore` holding ``table`` at ``s3://media-bucket/<uuid>/chunks.lance``; yields the store and that location.
-    ``indexed`` names a text column of it to index, and each ``rows_per_file`` rows are a file of their own.
+    ``indexed`` names a column of it to index, in an ``index`` of that kind, and each ``rows_per_file`` rows are a file of their own.
     ``external`` lets a blob of ``table`` name an object by URI outside any registered base (`lance_docs/lance/guide/blob.md`)."""
     moto = ThreadedMotoServer(ip_address="127.0.0.1", port=0, verbose=False)
     moto.start()
@@ -156,7 +162,7 @@ def keyed_store(
         table, location, storage_options=seed, data_storage_version="2.2", allow_external_blob_outside_bases=external, max_rows_per_file=rows_per_file
     )
     if indexed is not None:
-        written.create_scalar_index(indexed, "INVERTED")
+        written.create_scalar_index(indexed, index)
     store = KeyedStore(moto_url, admitted)
     try:
         yield store, location

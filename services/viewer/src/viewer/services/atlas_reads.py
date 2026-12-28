@@ -45,6 +45,9 @@ class SummarisedReads(Reads):
     def zones(self, ds: lance.LanceDataset, index: str) -> list[dict[str, Any]]:
         return read_apart("zones", ds, functools.partial(super().zones, ds, index))
 
+    def bytes_on_disk(self, ds: lance.LanceDataset, column: str) -> int:
+        return bytes_on_disk(ds).get(column, 0)
+
 
 READS: Final = SummarisedReads()
 

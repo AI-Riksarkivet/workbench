@@ -153,11 +153,16 @@ class _Told(Reads):
 
     def __init__(self) -> None:
         self.scans: list[tuple[int, int, dict[str, Any]]] = []
+        self.weighed: list[str] = []
 
     def scan(self, source: lance.LanceDataset | lance.LanceFragment, **options: Any) -> pa.Table:
         table = super().scan(source, **options)
         self.scans.append((table.num_rows, table.nbytes, options))
         return table
+
+    def bytes_on_disk(self, ds: lance.LanceDataset, column: str) -> int:
+        self.weighed.append(column)
+        return super().bytes_on_disk(ds, column)
 
 
 def test_a_long_text_is_cut_as_it_is_read_and_never_answered_whole(tmp_path: Path) -> None:
@@ -174,6 +179,7 @@ def test_a_long_text_is_cut_as_it_is_read_and_never_answered_whole(tmp_path: Pat
     # 20 MB of texts, of which each scan answered its rows' first characters, and asked for some half a megabyte at their mean.
     assert max(size for _, size, _ in told.scans) < 100_000
     assert max(rows for rows, *_ in told.scans) < 200
+    assert told.weighed == ["text", "text"]
     assert {(asked["batch_size"], asked["batch_readahead"]) for *_, asked in told.scans} == {(distribution.TEXTS_AT_ONCE, 1)}
 
 

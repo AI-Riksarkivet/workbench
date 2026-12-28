@@ -22,13 +22,12 @@ import itertools
 import operator
 import time
 from collections.abc import Callable, Iterator, Sequence
-from typing import Annotated, Any, Final, Literal, Self, cast
+from typing import Annotated, Any, Final, Literal, Self
 
 import lance
 import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
-from lance import FieldStatistics
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StringConstraints, model_validator
 
 from lance_atlas.chunks import CHUNK_ROWS, Span, live_rows
@@ -145,7 +144,7 @@ def over_table(ds: lance.LanceDataset, column: str, reads: Reads, *, like: Distr
         return reads.scan(fragments[span.fragment], offset=span.start, limit=span.end - span.start, **options)
 
     check()
-    size, options = (_step_of_texts(ds, column, TEXT_ROWS), _short(column)) if of.text else (STEP_ROWS, _whole(column))
+    size, options = (_step_of_texts(ds, column, reads, TEXT_ROWS), _short(column)) if of.text else (STEP_ROWS, _whole(column))
     sampled = of.text and rows > NAMES_ROWS
     steps = _places(live, min(size, PLACE_ROWS)) if sampled else _spans(live, size)
     held, bound = _read(of, (scan(steps[at], options) for at in _spread(len(steps))), len(steps), check)
@@ -196,7 +195,7 @@ def over_rows(
         return reads.scan(ds, filter=f"_rowid IN ({', '.join(map(str, ids.tolist()))})", fragment_readahead=1, **options)
 
     check()
-    size, options = (_step_of_texts(ds, column, SELECTED_STEP_ROWS), _short(column)) if of.text else (SELECTED_STEP_ROWS, _whole(column))
+    size, options = (_step_of_texts(ds, column, reads, SELECTED_STEP_ROWS), _short(column)) if of.text else (SELECTED_STEP_ROWS, _whole(column))
     steps = [chosen[start : start + size] for start in range(0, len(chosen), size)]
     order = _spread(len(steps))
     held, bound = _read(of, (scan(steps[at], options) for at in order), len(steps), check)
@@ -242,12 +241,9 @@ def _short(column: str) -> dict[str, Any]:
     return {"columns": {column: f"left(CAST(`{column}` AS STRING), {NAME_CHARS})"}, "batch_size": TEXTS_AT_ONCE, "batch_readahead": 1}
 
 
-def _step_of_texts(ds: lance.LanceDataset, column: str, most: int) -> int:
+def _step_of_texts(ds: lance.LanceDataset, column: str, reads: Reads, most: int) -> int:
     """How many rows a step of the texts of ``column`` asks for, ``most`` at the most."""
-    # pylance 15.0.0 annotates `fields` as one FieldStatistics; it is a list of them, one per field id (measured).
-    held = {stat.id: stat.bytes_on_disk for stat in cast("list[FieldStatistics]", ds.stats.data_stats().fields)}
-    on_disk = next(held.get(field.id(), 0) for field in ds.lance_schema.fields() if field.name() == column)
-    return min(most, max(TEXTS_AT_ONCE, STEP_BYTES * ds.count_rows() // max(1, on_disk)))
+    return min(most, max(TEXTS_AT_ONCE, STEP_BYTES * ds.count_rows() // max(1, reads.bytes_on_disk(ds, column))))
 
 
 def _column(ds: lance.LanceDataset, column: str, grouped: bool, like: Distribution | None) -> _Column:

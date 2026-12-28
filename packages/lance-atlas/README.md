@@ -35,7 +35,8 @@ atlas.distribution("minutes", rowids=selected, like=whole)   # the selection, in
 - **The projection is yours.** `x` and `y` are columns the table holds. Write the table with `enable_stable_row_ids=True`, so a
   point's `rowid` stays its row's, and keep a zone map on `x` and on `y` where rows lie in spatial order
   (`create_scalar_index(column, "ZONEMAP")`): the manifest then says each chunk's box, and a page fetches only those in view.
-- **Counting reads.** Hand `Atlas(..., reads=…)` a subclass of `Reads` to trace, count or bound what is read.
+- **Counting reads.** Hand `Atlas(..., reads=…)` a subclass of `Reads` to trace, count or bound what is read. How much a column of texts takes
+  on disk is one of them (`bytes_on_disk`), a request for each of the table's data files: an app that keeps it answers from what it has.
 
 ## The wire
 

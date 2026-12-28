@@ -365,10 +365,11 @@ def test_a_rows_image_is_named_by_its_bytes_and_served_through_a_signed_url(clie
     ],
 )
 def test_a_page_asks_the_store_for_its_rows_own_files(files: int, first: int) -> None:
-    """A row a file, each longer than a page's rows are asked for together by, the first longer than any page fetches whole."""
+    """A row a file, each longer than a page's rows are asked for together by, the first longer than any page fetches whole. So does
+    a page of the rows an index finds."""
     pictures = [os.urandom(FETCHED_BYTES + 1), *(os.urandom(140_000) for _ in range(files - 1))]
     rows = pa.table({"n": pa.array(range(files), pa.int64()), "note": [f"note {n}" for n in range(files)], "picture": pictures})
-    with keyed_store({None}, rows, rows_per_file=1) as (store, location):
+    with keyed_store({None}, rows, rows_per_file=1, indexed="n", index="BTREE") as (store, location):
         storage = {"aws_endpoint": store.url, "aws_region": REGION, "allow_http": "true", "aws_skip_signature": "true"}
         source = {"kind": "tables", "name": "scans", "uri": location, "storage": storage}
         with TestClient(create_viewer_app(ViewerSettings.model_validate({"WORKBENCH_SOURCES": [source]}))) as client:
@@ -378,9 +379,13 @@ def test_a_page_asks_the_store_for_its_rows_own_files(files: int, first: int) ->
                 page = read_table(client.get("/api/datasets/scans~/tables/chunks/rows", params={"limit": 10, "offset": offset}))
                 notes += page.column("note").to_pylist()
                 asked.append(len({path for path in store.paths[before:] if "/data/" in path}))
+            store.paths.clear()
+            one = read_table(client.get("/api/datasets/scans~/tables/chunks/rows", params={"filter": json.dumps({"column": "n", "op": "eq", "value": "30"})}))
+            found = {path for path in store.paths if "/data/" in path}
 
     assert notes == [f"note {n}" for n in range(20)]
     assert asked == [first, 10]
+    assert (one.column("note").to_pylist(), len(found)) == (["note 30"], 1)
 
 
 def test_a_read_is_bounded_and_what_the_table_does_not_hold_is_not_found(client: TestClient) -> None:

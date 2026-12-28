@@ -1049,8 +1049,9 @@ holding **under 150 MiB**, 200 hits of a search with sixteen such cells among th
   without the footers (2.3 to 2.9 s); one of 1,455 files and 1.5 billion rows takes 23 requests for its first page (0.9 s). What
   the smaller steps cost a table just past the line: a page of 50 rows beside pictures of 1 MiB in 257 files takes 0.23 to 0.28
   s at 20 ms a request, and 0.07 to 0.12 s with the footers (2026-12-28, pylance 15.0.0). What a scan is judged by (a sort, a
-  filter, a ranking, a check) stays the footers' exact figure: of 300 files it is 300 requests at once, 0.2 s at 20 ms each,
-  beside the 900 of the scan itself, 19.5 s, and the manifest's would refuse what fits.
+  filter, a ranking, a check) stays the footers' exact figure, asked for only where an index leaves rows unread: of 300 files it
+  is 300 requests at once, 0.2 s at 20 ms each, beside the 900 of the scan itself, 19.5 s, and the manifest's would refuse what
+  fits.
 - **A search or a filter finds its rows by their ids first**, then reads them so: Lance answers a ranking's rows in one batch,
   and a filter read one row a batch looks at the whole table so (12 s of 1,000,000 rows, 45 ms by their ids). It costs no
   request more: a filter's scan answers its own key and the columns of fixed width as it finds the rows.

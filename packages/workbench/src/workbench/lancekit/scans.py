@@ -127,12 +127,15 @@ def _scanned(unread: Mapping[str, int]) -> str:
 def require_read_within(ds: lance.LanceDataset, unread: Mapping[str, int], *, doing: str, may: str, helps: str) -> int:
     """How many bytes on disk a scan of ``unread`` reads, each column's name with how many of its rows no index answers,
     judged from the table's own statistics before it runs: the one bound every read with no index to answer it is held
-    to, a filter's columns and a ranking's vectors alike (:data:`FILTER_READ_BYTES`).
+    to, a filter's columns and a ranking's vectors alike (:data:`FILTER_READ_BYTES`). Where an index answers every row
+    nothing is read, and nothing asked: the statistics are a request for each of the table's data files.
 
     Raises:
         ValidationError: It is more; the message names what was ``doing`` it, the bound (``may``), the figure and what
             ``helps``.
     """
+    if not any(unread.values()):
+        return 0
     rows, on_disk = ds.count_rows(), bytes_on_disk(ds)
     read = sum(on_disk.get(name, 0) * left // max(1, rows) for name, left in unread.items() if left)
     if read > FILTER_READ_BYTES:
