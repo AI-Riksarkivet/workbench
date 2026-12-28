@@ -4,6 +4,7 @@
  */
 import type { AnsweredFrom, LoggedRead, ReadState } from '#lib/api/read-log.svelte.ts';
 import { doorOf, type Door, type ShownIn } from './doors.ts';
+import { counted } from '#lib/words.ts';
 
 /** Reads of one family sent within this of the last one's end are one gesture's. */
 const TOGETHER_MS = 1000;
@@ -184,9 +185,7 @@ export function partsText(item: Listed): string | null {
 		const word = doorOf(read.path).each;
 		if (word !== undefined) each.set(word, (each.get(word) ?? 0) + 1);
 	}
-	return [...each]
-		.map(([word, n]) => `${n.toLocaleString()} ${n === 1 ? word : `${word}s`}`)
-		.join(', ');
+	return [...each].map(([word, n]) => counted(n, word)).join(', ');
 }
 
 /** Where an answer came from, in a word or two beside its bytes. */
@@ -213,7 +212,7 @@ export function readsAsText(items: readonly Listed[], time: (at: number) => stri
 				item.ms === null ? 'running' : `${Math.round(item.ms)} ms`,
 				...(item.state === 'failed' ? [`failed: ${item.why ?? 'no answer'}`] : []),
 				...(item.state === 'stopped' ? [item.why?.toLowerCase() ?? 'given up by the page'] : []),
-				...(item.rows === null ? [] : [`${item.rows.toLocaleString('en-GB')} rows`]),
+				...(item.rows === null ? [] : [counted(item.rows, 'row')]),
 				...(item.said
 					? [
 							item.from === 'read' && item.bytes !== null

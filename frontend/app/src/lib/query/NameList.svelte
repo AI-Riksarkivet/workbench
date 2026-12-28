@@ -9,6 +9,7 @@
 	import { MiddleTruncation } from '@ui-kit/core/middle-truncation';
 	import { schemaKind } from '#lib/explore/pane-capabilities.ts';
 	import { typeText } from '#lib/schema/words.ts';
+	import { counted } from '#lib/words.ts';
 	import { kindIcon } from '#lib/plain/column-icons.ts';
 	import type { Nameable } from './scope.ts';
 
@@ -73,7 +74,9 @@
 								{/if}
 							</span>
 							<span class="text-muted-foreground ml-auto shrink-0 pl-2 tabular-nums"
-								>{rows.toLocaleString()}<span class="sr-only"> rows</span></span
+								><span aria-hidden="true">{rows.toLocaleString()}</span><span class="sr-only"
+									>{counted(rows, 'row')}</span
+								></span
 							>
 						</button>
 					</div>

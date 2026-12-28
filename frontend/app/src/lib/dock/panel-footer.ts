@@ -98,15 +98,15 @@ export interface ReadExtent {
 export function extentCut(extent: ReadExtent): Cut | null {
 	if (!extent.sampled && extent.cut === null) return null;
 	const read = extent.read.toLocaleString();
-	const total = extent.total.toLocaleString();
+	const rows = counted(extent.total, 'row');
 	if (extent.cut === null)
 		return {
-			text: `Sample of ${read} of ${total} rows`,
-			detail: `Built from an evenly spaced sample of ${read} of the table’s ${total} rows.`,
+			text: `Sample of ${read} of ${rows}`,
+			detail: `Built from an evenly spaced sample of ${read} of the table’s ${rows}.`,
 		};
 	return {
-		text: `${read} of ${total} rows read: ${extent.cut}`,
-		detail: `Built from ${read} of the table’s ${total} rows: ${extent.cut}.`,
+		text: `${read} of ${rows} read: ${extent.cut}`,
+		detail: `Built from ${read} of the table’s ${rows}: ${extent.cut}.`,
 	};
 }
 

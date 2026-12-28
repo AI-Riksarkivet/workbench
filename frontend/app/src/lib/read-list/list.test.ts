@@ -95,7 +95,7 @@ it('copied as text, a line says what the list does, and one the service refused 
 			read('/api/datasets/x~/tables/survey/rows', 0, {
 				summary: said({
 					asked: 'year is at least 1890, rows 1 to 50',
-					rows: 50,
+					rows: 1,
 					bytes: 14_300,
 					cut: [{ bound: 'count of a filter’s rows', value: '128 MiB on disk' }],
 				}),
@@ -116,7 +116,7 @@ it('copied as text, a line says what the list does, and one the service refused 
 		'14:25:03  Query  10 ms  cancelled',
 		'14:25:03  Search  10 ms  failed: Busy',
 		'    sent again 3 times, the time the whole wait',
-		'14:25:03  Rows of survey  10 ms  50 rows  fetched 14 KB',
+		'14:25:03  Rows of survey  10 ms  1 row  fetched 14 KB',
 		'    Year is at least 1890, rows 1 to 50',
 		'    lake~acme$letters$chunks v7',
 		'    cut: count of a filter’s rows, 128 MiB on disk',

@@ -17,6 +17,7 @@
 	import { HitTableView, holdsValue } from '#lib/explore/hit-table.svelte.ts';
 	import type { TableColumns } from '#lib/explore/table-columns.svelte.ts';
 	import { fmtTime, hitKey, makeHighlighter, pastTitle, queryTerms } from '#lib/explore/utils.ts';
+	import { counted } from '#lib/words.ts';
 
 	/** A table drawn on its own keeps its own order, its filter fields shown. */
 	function ownTable(): HitTableView {
@@ -235,6 +236,8 @@
 </table>
 {#if listed.length === 0 && hits.length > 0}
 	<p class="text-muted-foreground px-3 py-6 text-center text-xs">
-		None of the {hits.length.toLocaleString()} rows listed holds what the columns’ fields ask.
+		{hits.length === 1
+			? 'The one row listed does not hold'
+			: `None of the ${counted(hits.length, 'row')} listed holds`} what the columns’ fields ask.
 	</p>
 {/if}

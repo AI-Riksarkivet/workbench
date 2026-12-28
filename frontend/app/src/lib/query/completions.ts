@@ -19,6 +19,7 @@ import {
 	type Named,
 } from './scope.ts';
 import { quoted } from './sql-text.ts';
+import { counted } from '#lib/words.ts';
 import { isKeyword, wordsOf, type Word } from './words.ts';
 
 export interface Suggestion {
@@ -148,7 +149,7 @@ function listed(held: readonly Nameable[]): Suggestion[] {
 	const found = new Map<string, { kind: Nameable['kind']; said: string[] }>();
 	for (const { written, kind, joins, rows } of held) {
 		const each = found.get(written) ?? { kind, said: [] };
-		each.said.push(joins ?? `${rows.toLocaleString()} rows`);
+		each.said.push(joins ?? counted(rows, 'row'));
 		found.set(written, each);
 	}
 	return [...found].map(([text, { kind, said }]) => ({ text, kind, detail: said.join(', ') }));

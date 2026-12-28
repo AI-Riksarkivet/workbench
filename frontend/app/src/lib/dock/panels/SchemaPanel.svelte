@@ -347,7 +347,7 @@
 				cut > 0
 					? {
 							text: `${counted(cut, 'table')} named alone`,
-							detail: `The schema of ${schema.tables.length.toLocaleString()} tables is read in full, those with a role or a connection first; the other ${cut.toLocaleString()} are named, and their rows are not counted.`,
+							detail: `The schema of ${schema.tables.length.toLocaleString()} tables is read in full, those with a role or a connection first; ${cut === 1 ? 'the other one is named, and its' : `the other ${cut.toLocaleString()} are named, and their`} rows are not counted.`,
 						}
 					: null,
 			ms: read.ms,

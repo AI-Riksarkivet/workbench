@@ -33,6 +33,15 @@ describe('what is said of an answer’s rows', () => {
 		]);
 	});
 
+	it('says of an answer cut to one row what it says of one cut to many', () => {
+		const one = page({ total: 1, cut: CUT });
+
+		expect(rowsFooter(one).cut?.detail).toMatch(
+			/^The query answers more: only its first row is kept/,
+		);
+		expect(rowsFooter(page({ cut: CUT })).cut?.detail).toMatch(/only its first 3 rows are kept/);
+	});
+
 	it('names the columns left out, and the order of rows a query gave none', () => {
 		expect(rowsFooter(page({ left_out: ['media'], ordered: false })).notes).toEqual([
 			'Left out, since they hold media: media.',

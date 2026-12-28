@@ -33,6 +33,7 @@
 	import type { AtlasSetup, GraphSetup, TreeSetup } from '#lib/api/setups.ts';
 	import type { SetupPanel } from './setup.ts';
 	import { writtenVersion } from '#lib/api/reading.ts';
+	import { counted } from '#lib/words.ts';
 
 	type AnySetup = AtlasSetup | GraphSetup | TreeSetup;
 
@@ -316,7 +317,7 @@
 				...(d.cut_edges > 0 || d.cut_nodes > 0
 					? [
 							{
-								text: `Too many to draw: the ${n(d.edges - d.cut_edges)} heaviest edges are kept; ${n(d.cut_edges)} edges and ${n(d.cut_nodes)} nodes are left out`,
+								text: `Too many to draw: only the heaviest edges are kept, ${n(d.edges - d.cut_edges)} of ${n(d.edges)}; left out: ${counted(d.cut_edges, 'edge')} and ${counted(d.cut_nodes, 'node')}`,
 								warn: true,
 							},
 						]
@@ -610,8 +611,10 @@
 					{#if extent}
 						<p class="text-muted-foreground">
 							{extent.sampled
-								? `In a sample of ${n(extent.read)} of the table’s ${n(extent.total)} rows; the drawn view reads more.`
-								: `In all ${n(extent.total)} rows.`}
+								? `In a sample of ${n(extent.read)} of the table’s ${counted(extent.total, 'row')}; the drawn view reads more.`
+								: extent.total === 1
+									? 'In its one row.'
+									: `In all ${n(extent.total)} rows.`}
 						</p>
 					{/if}
 				{/if}

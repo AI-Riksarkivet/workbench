@@ -16,7 +16,7 @@ export function rowsFooter({ total, offset, rows, cut, left_out, ordered }: Quer
 		shown: range(offset + 1, offset + rows.length, total, total === 1 ? 'row' : 'rows'),
 		cut: cut && {
 			text: `Cut: ${cut.bound}, ${cut.value}`,
-			detail: `The query answers more: only its first ${total.toLocaleString()} rows are kept (${cut.bound}: ${cut.value}). Narrow it, or group its rows.`,
+			detail: `The query answers more: only its first ${total === 1 ? 'row is' : `${total.toLocaleString()} rows are`} kept (${cut.bound}: ${cut.value}). Narrow it, or group its rows.`,
 		},
 		notes: [
 			...(left_out.length > 0 ? [`Left out, since they hold media: ${left_out.join(', ')}.`] : []),
@@ -32,7 +32,7 @@ export function drawnFooter(answer: DrawnAnswer, page: QueryPage, drawn: string)
 	const passages = answer.passages.length + answer.more;
 	const left = [
 		page.cut &&
-			`The query answers more than the ${page.total.toLocaleString()} rows drawn (${page.cut.bound}: ${page.cut.value})`,
+			`The query answers more than the ${counted(page.total, 'row')} drawn (${page.cut.bound}: ${page.cut.value})`,
 		held > nodes &&
 			`The first ${nodes.toLocaleString()} of the ${held.toLocaleString()} nodes it names are drawn`,
 		answer.missing > 0 &&

@@ -53,6 +53,22 @@ function offered(language: Language, text: string, asked = false): string[] | nu
 	return found?.options.map((option) => option.text) ?? null;
 }
 
+it('says beside a table how many rows it holds, one as one', () => {
+	const tables = [table('people', 1, { no: 'int64' }), table('places', 2_400, { no: 'int64' })];
+	const said = suggestedAt(
+		'SELECT * FROM p',
+		15,
+		'sql',
+		nameables('sql', { tables, graph: null }),
+		false,
+	);
+
+	expect(said?.options.map(({ text, detail }) => [text, detail])).toEqual([
+		['people', '1 row'],
+		['places', '2,400 rows'],
+	]);
+});
+
 const CYPHER = ['MATCH', 'UNWIND', 'WITH', 'RETURN'];
 it.each<[Language, string, string[]]>([
 	['sql', '^', ['SELECT', 'WITH']],
