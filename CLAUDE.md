@@ -25,7 +25,8 @@ datasets always; any other source's only when git marks it `annotatable: true` (
 one function the send door, `annotator.corpus.resolve`, the default-dataset check and the app's send gate read, through
 the descriptor's `read_only` reason "source '<name>' can be read here but not labeled: whoever runs the workbench may
 allow labeling it"). Its items record at send, like a lakehouse's, the table they were read from (one of those their
-dataset's searches list, by the sender's word, else the default search's) and the version of it, and a publish names only the
+dataset's searches list, by the sender's word, else the default search's) and the version of it; the canvas and a page
+of a project's items read an item's row in that table again (`POST /api/atlas/chunks/by-key`'s `table`); and a publish names only the
 lakehouse's tables as lineage inputs while every published row names its item's table and version (`item_table`,
 `item_table_version`). **Work in progress is the annotator's own** (owner, 2026-11-17: "Postgres
 until publish"): the labels people make live only in its Postgres, in each task's draft, until the project is published;
@@ -759,7 +760,7 @@ Two language-pure planes, as in Sjöbod; never blur them.
     rows of a selection, an entity or a topic, each in a pane that closes (`#lib/atlas/MapPanes.svelte`), the map the
     same one throughout and the reader's camera kept. The Atlas's selection has statistics (the package's `Statistics`: its
     clusters, channels and one number beside all the points, each point weighed by the rows it stands for), beside its items there and, docked, in a pane of their own that
-    its toolbar opens, each open or closed as the reader left it (`#lib/atlas/selection-pane.svelte.ts`); what is hidden in the legend is not selected; a plain table's are of the column it is coloured by, and it offers none where nothing colours it. The old `/datasets/[id]/atlas`, `graph` and `tree` links redirect to the dock with that
+    its toolbar opens, each open or closed as the reader left it (`#lib/atlas/selection-pane.svelte.ts`); the map keeps what a gesture picked, and what is selected is of it what the filters find and the legend does not hide, wherever a sampled map's view goes (`AtlasState`, which every count of it reads); a plain table's are of the column it is coloured by, and it offers none where nothing colours it. The old `/datasets/[id]/atlas`, `graph` and `tree` links redirect to the dock with that
     panel in front. The atlas and the graph draw with WebGPU only (`@workbench/gpu`, on TypeGPU), surfaces on the app's one device whose
     canvas and buffers a panel's unmount releases; a browser without it gets their plain refusal and fetches no points.
     Both write their names on the GPU (`frontend/packages/gpu/src/text`, `docs/design/renderer.md` §2.11: a name rasterised whole by the
