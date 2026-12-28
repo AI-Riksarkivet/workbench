@@ -1969,7 +1969,8 @@ const PARTED: readonly {
 		id: doc.doc_id,
 		rows: CHUNKS.filter((c) => c.doc === doc)
 			.map((c) => chunkRow(c))
-			.map((r) => ({ ...r, chunk_id: BigInt(r.chunk_id) })),
+			// The door answers the columns the parts are declared by, and a page's caption is none of them.
+			.map(({ caption: _caption, ...r }) => ({ ...r, chunk_id: BigInt(r.chunk_id) })),
 		types: CHUNK_TYPES,
 	})),
 	...[...Map.groupBy(MEMOS, (memo) => memo.memo_id)].map(([id, rows]) => ({
@@ -1982,12 +1983,13 @@ const PARTED: readonly {
 /** A chunk's row in full, as the viewer's row door answers it by its key: every column with its type, the ones no hit
  *  carries among them (a vector, and a transcriber nobody named), and its picture as its size. */
 function chunkInFull(dataset: string, chunk: Chunk, version: number): Uint8Array {
-	const { doc_id, chunk_id, title, text } = chunkRow(chunk);
+	const { doc_id, chunk_id, title, caption, text } = chunkRow(chunk);
 	const rowid = CHUNKS.indexOf(chunk);
 	const columns = [
 		column('doc_id', 'string', 'text'),
 		column('chunk_id', 'int64', 'integer'),
 		column('title', 'string', 'text'),
+		column('caption', 'string', 'text'),
 		column('text', 'string', 'text'),
 		column('transcriber', 'string', 'text'),
 		column('embedding', 'fixed_size_list<item: float>[8]', 'vector', { dim: 8 }),
@@ -1996,6 +1998,7 @@ function chunkInFull(dataset: string, chunk: Chunk, version: number): Uint8Array
 		doc_id,
 		chunk_id: BigInt(chunk_id),
 		title,
+		caption,
 		text,
 		transcriber: null,
 		embedding: [rowid, 0.5, 0.25, 0, 0, 0, 0, 0],

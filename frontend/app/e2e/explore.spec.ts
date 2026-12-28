@@ -165,6 +165,7 @@ test('the Row tab lists each value of a described hit’s row with its type and 
 		/doc_id\s*text/,
 		/chunk_id\s*whole number/,
 		/title\s*text/,
+		/caption\s*text/,
 		/text\s*text/,
 		/transcriber\s*text/,
 		/embedding\s*vector 8/,
@@ -184,8 +185,8 @@ test('the Row tab lists each value of a described hit’s row with its type and 
 		.click();
 	expect(await copied()).toBe(vector);
 	// Nothing to copy of a null.
-	await expect(row.getByRole('definition').nth(4)).toHaveText('null');
-	await expect(row.getByRole('button', { name: /^Cop(y|ied) / })).toHaveCount(5);
+	await expect(row.getByRole('definition').nth(5)).toHaveText('null');
+	await expect(row.getByRole('button', { name: /^Cop(y|ied) / })).toHaveCount(6);
 });
 
 test('a link to an item the dataset does not have says so in the Player, in Row and in Similar, with nothing to try again; one to a page its document does not have says that', async ({

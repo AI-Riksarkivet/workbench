@@ -313,7 +313,7 @@ KIE_SHAPES = [{"shape_id": "s1", "shape_type": "bbox", "label": "key"}, {"shape_
             {"kind": "reading-order", "classes": [{"name": "line", "tools": ["bbox"]}]},
             [],
             [],
-            "at least one annotation",
+            "nothing is labeled on it",
             id="a-constrained-ontology-and-no-draft",
         ),
         pytest.param(KIE, KIE_SHAPES, [{"name": "answers", "from_shape": "s1", "to_shape": "s2"}], None, id="kie-with-its-link"),

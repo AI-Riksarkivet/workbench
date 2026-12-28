@@ -4257,6 +4257,9 @@ test('a drawn box opens the class picker at the shape: its keys class it, Escape
 		'every region on this task needs a class',
 	);
 	await expect(page.getByTestId('annotation-list').getByRole('button')).toHaveCount(2);
+	// Read by the time the person goes on: it does not stand beside what they do next.
+	await page.keyboard.press('Control+s');
+	await expect(page.getByTestId('canvas-notice')).toHaveCount(0);
 
 	// Drawn again, typed for: the class shows in the list with its colour, and one key changes it.
 	await page.mouse.move(a.x, a.y);
@@ -4287,6 +4290,8 @@ test('a drawn box opens the class picker at the shape: its keys class it, Escape
 	await dropProvenance(page);
 	await panel.getByTestId('task-submit').click();
 	await expect(panel.getByTestId('task-panel-title')).toHaveText('In review');
+	// The button is gone with what it did: the focus is on what the item is now.
+	await expect(panel.getByTestId('task-panel-title')).toBeFocused();
 });
 
 test('a reviewer opens someone’s submission, reads it as theirs to review, and sends it back with a note @journey-review', async ({

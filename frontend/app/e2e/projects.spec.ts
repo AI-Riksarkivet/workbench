@@ -3851,6 +3851,57 @@ test('a long run says how far it is and stops when asked, the items in flight fi
 	await expect(cellOf(page, 'sorting-04').getByText('Unassigned', { exact: true })).toBeVisible();
 });
 
+test('the keys stay the grid’s when an item leaves it: labelled out of a filter, the last one too, submitted, and back from its canvas', async ({
+	consoleGuard,
+	page,
+	context,
+}) => {
+	consoleGuard.allowRefusal(
+		403,
+		/\/revert\?/,
+		'the test undoes its label on an item it submitted, which the annotator refuses',
+	);
+	await as(context, 'Annotator');
+	await page.goto('/projects/sorting?tab=label');
+	await cellOf(page, 'sorting-00').focus();
+	await page.keyboard.press('Shift+ArrowRight');
+	await page.keyboard.press('2');
+	await expect(labelsOf(page, 'sorting-01')).toHaveText('map');
+
+	await page.goto('/projects/sorting?tab=label&label=map');
+	// The two, and one a model proposed `map` for.
+	await expect(grid(page).getByRole('gridcell')).toHaveCount(3);
+	await cellOf(page, 'sorting-21').focus();
+	await page.keyboard.press('Alt+r');
+	await expect(cellOf(page, 'sorting-21')).toHaveCount(0);
+	await expect(cellOf(page, 'sorting-01')).toBeFocused();
+	await page.keyboard.press('1');
+	await expect(cellOf(page, 'sorting-01')).toHaveCount(0);
+	await expect(cellOf(page, 'sorting-00')).toBeFocused();
+	await page.keyboard.press('1');
+	await expect(page.getByTestId('grid-empty')).toHaveText(
+		'No item open to your labeling has the label map.',
+	);
+	await page.keyboard.press('Control+z');
+	await expect(cellOf(page, 'sorting-00')).toBeFocused();
+
+	await page.keyboard.press('Enter');
+	await expect(page.getByTestId('task-panel')).toBeVisible();
+	await page.goBack();
+	await expect(cellOf(page, 'sorting-00')).toBeFocused();
+
+	// One submitted is listed no more, and an undo refused on it names it still.
+	await page.keyboard.press('Alt+1');
+	await expect(labelsOf(page, 'sorting-00')).toHaveText(/letter/);
+	await cellOf(page, 'sorting-00').click();
+	await page.getByTestId('grid-bulk-submit').click();
+	await expect(cellOf(page, 'sorting-00')).toHaveCount(0);
+	await page.getByTestId('grid-undo').click();
+	await expect(page.getByTestId('grid-refusals')).toContainText(
+		'A letter from the harbour · page 1',
+	);
+});
+
 test('one key lists the items most like the one in focus, nearest first, of those open to the reader, and a dataset with no embeddings says so', async ({
 	page,
 	context,
@@ -3872,12 +3923,13 @@ test('one key lists the items most like the one in focus, nearest first, of thos
 	await expect(listed.first()).toHaveAttribute('data-task', 'sorting-01');
 	await expect(listed.nth(6)).toHaveAttribute('data-task', 'sorting-02');
 	await expect(listed.last()).toHaveAttribute('data-task', 'sorting-mine');
-	// A digit labels what it lists, as in every pass.
-	await listed.first().focus();
+	// The item asked about is not among them: the keys go on with the first that is. A digit labels it, as in every pass.
+	await expect(listed.first()).toBeFocused();
 	await page.keyboard.press('2');
 	await expect(labelsOf(page, 'sorting-01')).toHaveText('map');
 	await page.getByTestId('grid-similar-all').click();
 	await expect(grid(page).getByRole('gridcell')).toHaveCount(25);
+	await expect(grid(page).locator('[tabindex="0"]')).toBeFocused();
 
 	// The maps dataset declares no embeddings: the button finds nothing, says why and only that, and no request failed.
 	await page.goto('/projects/unscored?tab=label');

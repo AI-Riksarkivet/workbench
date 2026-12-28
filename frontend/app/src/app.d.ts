@@ -12,6 +12,10 @@ declare global {
 			/** The filter of those asked that the service refused, where it refused one. */
 			filter?: { column: string; op: string; value: string | null };
 		}
+		interface PageState {
+			/** A key opened an item from the Label grid of this history entry: Back gives the grid the focus again. */
+			gridLeftByKey?: boolean;
+		}
 	}
 }
 

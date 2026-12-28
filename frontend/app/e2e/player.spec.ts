@@ -109,6 +109,11 @@ test('a document’s pages are turned with the buttons and the keys, and each pa
 
 	await viewer.getByRole('button', { name: 'Next page' }).click();
 	await expect(viewer.getByTestId('viewer-position')).toHaveText('Page 2 of 2');
+	// What is said of the item is said of the page shown.
+	const details = viewer.getByRole('button', { name: 'Details' });
+	await details.click();
+	await expect(viewer.locator('dl')).toContainText('A letter from the harbour · page 2');
+	await details.click();
 	await expect(viewer.getByRole('button', { name: 'Next page' })).toBeDisabled();
 	await expect(
 		viewer.getByRole('img', { name: 'A letter from the harbour, page 2 of 2' }),
@@ -996,8 +1001,7 @@ test('the transcript follows the playhead, a line seeks, and the item’s detail
 	await asRecording(page, 'audio', {
 		1: 'The harbour master counted twelve ships and wrote every name into the harbour ledger before nightfall.',
 	});
-	await page.goto('/datasets/lake~acme%24letters');
-	await open(page, /A letter from the harbour/);
+	await page.goto('/datasets/lake~acme%24letters?row=letter-001&row=0');
 
 	const viewer = player(page);
 	const transcript = viewer.getByRole('region', { name: 'Transcript' });

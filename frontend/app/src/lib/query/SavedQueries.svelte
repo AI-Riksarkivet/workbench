@@ -75,12 +75,13 @@
 		const where = into === NEW ? viewName.trim() : nameOf(into);
 		if (query.name === '') return askName('query', nameField);
 		if (where === '') return askName('new view', viewField);
+		const done = replaces ? 'Replaced' : 'Saved';
 		const saved =
 			into === NEW ? await views.saveAs(where, [query]) : await views.keepQuery(into, query);
 		const shared = views.shared.some((view) => view.name === where);
 		said = saved
 			? {
-					text: `Saved in ${where}.${shared ? ' A link made before does not hold it: share the view again.' : ''}`,
+					text: `${done} in ${where}.${shared ? ' A link made before does not hold it: share the view again.' : ''}`,
 				}
 			: failed();
 		if (saved) {

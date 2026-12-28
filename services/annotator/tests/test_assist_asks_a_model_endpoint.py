@@ -373,7 +373,7 @@ def test_a_proposal_a_person_rejected_does_not_stand_for_the_items_work_at_submi
 
     # The item's classes ask for at least one label, and a shape a person turned down is none.
     assert refused.status_code == 409, refused.text
-    assert "a submission must carry at least one annotation" in refused.json()["detail"]
+    assert "nothing is labeled on it" in refused.json()["detail"]
 
 
 def test_an_item_whose_proposals_were_all_kept_is_submitted(client_for: Build, endpoint: str) -> None:

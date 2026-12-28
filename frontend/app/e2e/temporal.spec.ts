@@ -192,6 +192,12 @@ test('a recording’s spectrogram is bright in each voice’s own band while it 
 	expect((await at(3, b)) - (await at(1.75, b))).toBeGreaterThan(80);
 	// And A speaks again from 4 s.
 	expect((await at(4.25, a)) - (await at(3, a))).toBeGreaterThan(80);
+
+	// Space on the lane's own button opens what it holds, and plays nothing.
+	const menu = page.getByRole('button', { name: 'Spectrogram contrast and colours' });
+	await menu.press('Space');
+	await expect(menu).toHaveAttribute('aria-expanded', 'true');
+	expect(await page.locator('audio').evaluate((el: HTMLMediaElement) => el.paused)).toBe(true);
 });
 
 test('M mutes a recording and lets it sound, as its sound button says; a region is marked from the keys the help lists for it, a start marked by mistake let go with Escape or by choosing a region, its end nudged 10 ms and the nudge undone with Ctrl+Z, and saved as its times; read and not worked on, the item lists the keys that go to a region and play it, and none that moves one', async ({

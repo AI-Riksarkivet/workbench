@@ -710,7 +710,8 @@ Two language-pure planes, as in Sjöbod; never blur them.
     button, a cut value saying what was cut; a described
     hit's row is read whole by its key (`GET /api/row`, answered as a plain table's row door answers), and where the
     Player turns a still-image document's pages, each a row of the row table, Row shows the page shown (`pageShown`,
-    `#lib/explore/doc-parts.ts`), its footer saying which row it shows. Similar
+    `#lib/explore/doc-parts.ts`), its footer saying which row it shows, and the Player's Details
+    read that row too where what opened it carries no caption. Similar
     (`#lib/dock/NeighboursList.svelte`, in a maximized Atlas's pane too) lists the at most 100 items nearest the one
     selected (`GET /api/neighbours`, `viewer.services.neighbours`), by the item's own stored vector in the dataset's first
     search vector binding, else `sampling.embeddings` (`nearest.similarity_binding`, the grid's find-similar's too), in the
@@ -732,7 +733,7 @@ Two language-pure planes, as in Sjöbod; never blur them.
     in its owner's browser until they share it (ADR 0022): the annotator's `/views` doors keep a copy and give it a link,
     `/datasets/<id>?view=<view_id>`, which opens as a read of the dataset under the reader's own rights (the link grants
     nothing), applied through the same checks as a stored view, saying by name a table or column it names that is gone
-    (`#lib/dock/view-fit.ts`); the owner's shared views are listed to them alone, in any browser, until they stop sharing. A graph drawn, stamped or set up, is worked in place (`@workbench/graph`: its `GraphState`, `GraphCanvas.svelte`; the panels draw theirs through `#lib/graph/DrawnGraph.svelte`): a node
+    (`#lib/dock/view-fit.ts`); the owner's shared views are listed to them alone, in any browser, until they stop sharing, and one shared again unchanged keeps the link it has. A graph drawn, stamped or set up, is worked in place (`@workbench/graph`: its `GraphState`, `GraphCanvas.svelte`; the panels draw theirs through `#lib/graph/DrawnGraph.svelte`): a node
     expanded (a double click, E or its menu) adds its neighbours, at most 100, the heaviest first, moving only one that related to nothing till then, and
     collapsed takes them away; the graph is narrowed to a node and its neighbours; the shortest paths between two nodes
     are found (at most 6 steps and 25 paths, `viewer.services.graph_paths`) and one followed, brought into view whole with its names each time it is chosen, clear of the legend and the zoom controls, by the least move that does it (`route-camera.ts`); each, and each node selected, is gone back from and forward to
@@ -801,7 +802,7 @@ Two language-pure planes, as in Sjöbod; never blur them.
     `label-grid.ts`, `label-run.ts`: the items open to the reader's labeling, `open_to`, or for a reviewer the work
     waiting for them, each with its work, `include=work`, its draft's revision and whole-item tags, each saying whether it
     carries more than its class or is a model's proposal (and then which model, version and score made it, `proposed_by`), from a generated `drafts.work_tags` column; the classes drawn
-    as a tag are its labels, digits 1-9, every other class labelled on the canvas; a `role="grid"` keyboard grid, a label
+    as a tag are its labels, digits 1-9, every other class labelled on the canvas; a `role="grid"` keyboard grid, whose keys stay its own when the item in focus leaves it, empties it or is come back to from the canvas, a label
     written to each item through the canvas's own save door on the revision read, claimed first where its `legal_events`
     offer it (and released again when the label is then refused), a few in flight, told as "n of N" with a Stop, each
     refusal named on its item and grouped by reason; a label that would discard another label's text, attributes, links

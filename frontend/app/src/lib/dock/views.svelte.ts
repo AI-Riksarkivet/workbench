@@ -150,10 +150,10 @@ const fromShared = ({ view_id, name, dataset, snapshot, shared_at }: SharedView)
 /** What a shared view holds, checked part by part as a stored view is. */
 export const readSharedView = (view: SharedView): ViewRead => readView(fromShared(view));
 
-/** What a view holds besides the arrangement, as JSON with SORTED object keys, recursively: what is on screen and the
- *  same read back from storage can list their keys in different orders, and key order says nothing. */
-function besideLayout(view: ViewSnapshot): string {
-	return JSON.stringify({ ...view, layout: null }, (_key, v: unknown) => {
+/** `held` as JSON with SORTED object keys, recursively: what is on screen and the same read back from storage can list
+ *  their keys in different orders, and key order says nothing. */
+function inOrder(held: unknown): string {
+	return JSON.stringify(held, (_key, v: unknown) => {
 		if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
 			const rec = v as Record<string, unknown>;
 			return Object.fromEntries(
@@ -165,6 +165,9 @@ function besideLayout(view: ViewSnapshot): string {
 		return v;
 	});
 }
+
+/** What a view holds besides the arrangement. */
+const besideLayout = (view: ViewSnapshot): string => inOrder({ ...view, layout: null });
 
 /** What the UI needs from a view row, without exposing the layout payload to it. */
 export interface ViewSummary {
@@ -398,7 +401,8 @@ export class DockViews {
 		this.#sharedProblem = null;
 	}
 
-	/** Share the saved view `id`: what it holds, checked as when it is applied, and its name. */
+	/** Share the saved view `id`: what it holds, checked as when it is applied, and its name. One shared already, by that
+	 *  name and as it is now, has its link. */
 	async share(id: string): Promise<boolean> {
 		const door = this.#door;
 		const view = this.#views.find((v) => v.id === id);
@@ -407,6 +411,16 @@ export class DockViews {
 		if (read.status !== 'ok') {
 			this.#lastError = `This view could not be shared: ${read.status === 'unreadable' ? read.detail : 'it is not stored'}.`;
 			return false;
+		}
+		const held = inOrder([read.view, read.queries]);
+		const same = this.#shared.find((shared) => {
+			const kept = shared.name === view.name ? readSharedView(shared) : null;
+			return kept?.status === 'ok' && inOrder([kept.view, kept.queries]) === held;
+		});
+		if (same !== undefined) {
+			this.#linkShown = { id: same.view_id, name: same.name };
+			this.#lastError = null;
+			return true;
 		}
 		this.#busy = true;
 		try {

@@ -22,7 +22,7 @@
 	// with a cell's own link to the canvas inside it, which the grid pattern allows and a listbox's options do not.
 	import { afterNavigate, goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import type { Attachment } from 'svelte/attachments';
 	import * as Empty from '@ui-kit/core/empty';
@@ -310,6 +310,8 @@
 			]),
 		),
 	);
+	/** What each item listed so far is called: one no longer listed (submitted, then undone) is still named by it. */
+	const called = new Map<string, string>();
 	function described(task: TaskDetail): {
 		name: string;
 		/** The name's two parts, so the cell cuts the title and keeps where in the document the item is. */
@@ -321,12 +323,13 @@
 	} {
 		const row = rowFor(task, rowIndex);
 		const view = task.source.where ? viewReads.get(task.source.where)?.current : undefined;
-		const fallback = task.source.keys[0] ?? task.task_id;
+		const fallback = called.get(task.task_id) ?? task.source.keys[0] ?? task.task_id;
 		if (!row || !view)
 			return { name: fallback, title: fallback, sep: '', place: '', text: null, seconds: null };
 		// What the editor opens on: the item's own text where its work holds it (the listing's `work.text`), else its row's.
 		const body = task.media?.kind === 'text' ? (task.work?.text ?? view.body(row)) : '';
 		const { title, sep, place } = itemNameParts(view, row);
+		called.set(task.task_id, `${title}${sep}${place}`);
 		return {
 			name: `${title}${sep}${place}`,
 			title,
@@ -380,7 +383,7 @@
 	let moving = false;
 	/** True from a pointer's press on a cell to its click, which sets the anchor itself (a Shift-click extends from it). */
 	let pointing = false;
-	function focusCell(index: number): void {
+	function focusCell(index: number, state: App.PageState = page.state): void {
 		const task = tasks[index];
 		if (!task) return;
 		focusId = task.task_id;
@@ -391,7 +394,7 @@
 		// navigation, so no write of it can land after the person has gone to another tab.
 		const address = writeGridQuery({ ...query, at: task.task_id }, asked ?? page.url.searchParams);
 		// oxlint-disable-next-line svelte/no-navigation-without-resolve -- the same path, its query changed
-		replaceState(`?${address}`, page.state);
+		replaceState(`?${address}`, state);
 	}
 
 	// The address names an item the grid lists. One the focus or the address named that is gone (released, submitted, or
@@ -402,6 +405,41 @@
 		const index = tasks.findIndex((t) => t.task_id === addressed);
 		if (index >= 0) onward = tasks.slice(index).map((t) => t.task_id);
 	});
+	// The keys are the grid's while the focus is on a cell, and a cell is gone with its item (labelled out of the filter,
+	// submitted, let go) or made again in another row: the focus the browser then drops goes to the item in focus now, or
+	// to what stands in the grid's place where nothing is listed, whose keys undo and redo. A grid come back to from the
+	// canvas a key opened (the history entry says so) starts with it.
+	let held = untrack(() => page.state.gridLeftByKey === true);
+	let inPlace = $state<HTMLElement | null>(null);
+	const holds: Attachment<HTMLElement> = (node) => {
+		const into = (): void => {
+			held = true;
+		};
+		const out = ({ target }: FocusEvent): void =>
+			// Told once the page has settled: a cell taken away has not let the grid go.
+			queueMicrotask(() => {
+				if ((target as Node).isConnected && !node.contains(document.activeElement)) held = false;
+			});
+		node.addEventListener('focusin', into);
+		node.addEventListener('focusout', out);
+		return () => {
+			node.removeEventListener('focusin', into);
+			node.removeEventListener('focusout', out);
+		};
+	};
+	async function refocus(): Promise<void> {
+		await tick();
+		if (!held || document.activeElement !== document.body) return;
+		if (tasks.length === 0) return inPlace?.focus();
+		anchor = focusAt;
+		focusCell(focusAt);
+	}
+	$effect(() => {
+		void tasks;
+		void listing;
+		if (held) void refocus();
+	});
+
 	const goneAt = $derived(
 		listing && addressed !== null && !tasks.some((t) => t.task_id === addressed) ? addressed : null,
 	);
@@ -1040,6 +1078,8 @@
 			const task = tasks[focusAt];
 			if (!task) return;
 			e.preventDefault();
+			// Back from its canvas comes back to it: the address names it, however the focus came here.
+			focusCell(focusAt, { ...page.state, gridLeftByKey: true });
 			// oxlint-disable-next-line svelte/no-navigation-without-resolve -- `link` resolves the path with the project
 			void goto(link(taskCanvasHref(task, projectId)));
 		}
@@ -1495,7 +1535,11 @@
 				variant="ghost"
 				size="xs"
 				data-testid="grid-similar-all"
-				onclick={() => showList({ ...query, like: null, page: 1 })}
+				onclick={() => {
+					// The button goes with the list it closes.
+					held = true;
+					showList({ ...query, like: null, page: 1 });
+				}}
 			>
 				All items
 			</Button>
@@ -1804,18 +1848,31 @@
 	{:else if tasks.length === 0 && similar?.reason}
 		<!-- Said above, where the list it would head is. -->
 	{:else if tasks.length === 0}
-		<Empty.Root variant="card">
-			<Empty.Header>
-				<Empty.Media variant="icon"><CircleCheck /></Empty.Media>
-				<Empty.Title data-testid="grid-empty">
-					{query.like !== null
-						? 'No item of this project open to you is among the nearest to it.'
-						: query.pass === 'review'
-							? 'Nothing waits for your review.'
-							: 'Nothing is open to your labeling: every item is held by someone, or finished.'}
-				</Empty.Title>
-			</Empty.Header>
-		</Empty.Root>
+		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -- it takes the grid's keys while it stands in its place -->
+		<div
+			role="group"
+			tabindex="-1"
+			aria-label="Items to label"
+			class="outline-none"
+			bind:this={inPlace}
+			{@attach holds}
+			{onkeydown}
+		>
+			<Empty.Root variant="card">
+				<Empty.Header>
+					<Empty.Media variant="icon"><CircleCheck /></Empty.Media>
+					<Empty.Title data-testid="grid-empty">
+						{query.like !== null
+							? 'No item of this project open to you is among the nearest to it.'
+							: query.label !== null
+								? `No item ${query.pass === 'review' ? 'waiting for your review' : 'open to your labeling'} has the label ${query.label}.`
+								: query.pass === 'review'
+									? 'Nothing waits for your review.'
+									: 'Nothing is open to your labeling: every item is held by someone, or finished.'}
+					</Empty.Title>
+				</Empty.Header>
+			</Empty.Root>
+		</div>
 	{:else}
 		<div
 			role="grid"
@@ -1828,6 +1885,7 @@
 			class="flex flex-col gap-3"
 			data-testid="label-grid"
 			{@attach measure}
+			{@attach holds}
 			{onkeydown}
 		>
 			{#each rows as row, r (r)}

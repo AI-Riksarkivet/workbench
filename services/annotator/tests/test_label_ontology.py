@@ -70,7 +70,7 @@ def test_an_unlabelled_region_or_span_is_a_member_but_blocks_a_submission_naming
         ShapeLike(shape_id="d", shape_type="text", parent_id="doc", char_start=0, char_end=6),
     ]
     assert membership_violation(ontology, shapes) is None
-    assert validate_against_ontology(ontology, shapes) == "3 shapes carry no class: a, c, d; this task's classes are ['portrait']"
+    assert validate_against_ontology(ontology, shapes) == "3 shapes carry no class: a, c, d; this task's classes are portrait"
 
 
 #: A 48 kHz recording's time base.
@@ -235,11 +235,11 @@ def test_a_class_is_held_to_what_the_classes_above_it_say_but_for_what_it_says_i
             _shape(label="Seal", shape_type="polygon"),
         )
     ] == [
-        "class 'Private letter' allows tools ['bbox'] — shape s1 is polygon",
+        "class 'Private letter' is marked as Rectangle — shape s1 is Polygon",
         "class 'Private letter' requires attribute 'lang' — shape s1 lacks it",
         "attribute 'hand' must be an integer — shape s1 carries 'left'",
-        "class 'Official letter' allows tools ['mask'] — shape s1 is bbox",
-        "classes ['Letter'] are required — no submitted annotation carries them",
+        "class 'Official letter' is marked as Mask — shape s1 is Rectangle",
+        "nothing is labeled Letter, which this project requires",
     ]
 
 
@@ -258,7 +258,7 @@ def test_a_relation_that_names_a_class_takes_what_stands_under_it() -> None:
     shapes = [_shape("seal", "polygon", "Seal"), _shape("letter", label="Private letter", lang="sv")]
     assert validate_against_ontology(BRANCHES, shapes, [LinkLike(name="seals", from_shape="seal", to_shape="letter")]) is None
     wrong = validate_against_ontology(BRANCHES, shapes, [LinkLike(name="seals", from_shape="letter", to_shape="seal")])
-    assert wrong == "relation 'seals' allows ['Seal'] at its source — shape letter is 'Private letter'"
+    assert wrong == "relation 'seals' allows Seal at its source — shape letter is 'Private letter'"
 
 
 def test_duplicate_attribute_names_within_a_class_are_refused() -> None:

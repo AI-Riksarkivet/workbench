@@ -57,7 +57,7 @@
 	import * as Collapsible from '@ui-kit/core/collapsible';
 	import { GatedAction } from '@ui-kit/core/gated-action';
 	import { Spinner } from '@ui-kit/core/spinner';
-	import { itemTitle } from '#lib/item-name.ts';
+	import { itemTitle, WHOLE_DOCUMENT } from '#lib/item-name.ts';
 	import { panesFor, shownTab } from '#lib/explore/pane-capabilities.ts';
 	import DiarizationTimeline from '#lib/explore/components/diarization-timeline.svelte';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
@@ -620,9 +620,20 @@
 
 	// ── metadata: the declared fields of what is shown, collapsed so it does not take the synced views' height ──
 	let showMeta = $state(false);
+	/** The own row of what is shown, read while its details are open: a search's hit, a link and a document's list of its
+	 *  pages carry no caption. A document opened as a whole has none of its own. */
+	const turned = $derived(page >= 0 && page !== hitPart);
+	const ownRead = $derived.by(() => {
+		if (!showMeta || shownRow === null) return null;
+		if (turned) return itemRow(view, shownRow);
+		const captioned = view.captionField === null || view.caption(shownRow) !== null;
+		return captioned || shownRow[WHOLE_DOCUMENT] === true ? null : itemRow(view, shownRow);
+	});
 	/** Each keyed by its column, or by the player's word where the player says it: a writer may call a detail "Length". */
 	const metaRows = $derived.by((): { key: string; label: string; value: string }[] => {
-		const h = shownRow;
+		// Until it has come, a page turned to would be described by the one opened.
+		if (turned && ownRead !== null && !ownRead.current) return [];
+		const h = shownRow && { ...shownRow, ...ownRead?.current?.rows.objects()[0] };
 		if (!h) return [];
 		const rows: { key: string; label: string; value: string }[] = [];
 		const say = (label: string, value: string) => rows.push({ key: label, label, value });
@@ -1184,7 +1195,7 @@
 			onpoint={light}
 			onseek={seekLabel}
 		/>
-		{#if metaRows.length && !isFullscreen}
+		{#if (metaRows.length || ownRead) && !isFullscreen}
 			<Collapsible.Root bind:open={showMeta} class="meta shrink-0 text-xs">
 				<Collapsible.Trigger
 					class="text-muted-foreground hover:bg-muted/60 focus-visible:ring-ring/50 flex w-full items-center gap-1.5 px-3 py-1.5 transition-colors outline-none focus-visible:ring-3 focus-visible:ring-inset"
@@ -1196,6 +1207,11 @@
 					Details
 				</Collapsible.Trigger>
 				<Collapsible.Content>
+					{#if ownRead && !ownRead.current}
+						<p class="text-muted-foreground px-3 pt-1 pb-2">
+							{ownRead.error ? 'These details could not be read.' : 'Reading the details…'}
+						</p>
+					{/if}
 					<dl
 						class="grid max-h-40 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 overflow-y-auto px-3 pt-1 pb-2"
 					>

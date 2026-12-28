@@ -151,7 +151,7 @@ export interface CanvasNotice {
 	text: string;
 	/** What it is said of, which ends it: `save`, how unsaved work stands, over once a save lands; `edit`, what an edit
 	 *  did, over once that edit is undone. One of neither stands until something else is said, a refusal or a loss until
-	 *  the next edit too. */
+	 *  the person's next act too (`refusalRead`). */
 	of?: 'save' | 'edit';
 }
 
@@ -2439,6 +2439,12 @@ export class AnnotatorController implements Zoomable {
 	/** Ops pushed while a group is being made (`_group`), which go on the stack as one. */
 	private _collecting: UndoOp[] | null = null;
 
+	/** What was refused or lost before the person's next act (an edit, a save, a submit) has been read, and is over; how
+	 *  unsaved work stands is not (`of: 'save'`). */
+	refusalRead(): void {
+		if (this.notice?.tone === 'error' && this.notice.of !== 'save') this.notice = null;
+	}
+
 	/** An edit was made: it goes on the stack, and what was undone can no longer be redone. A refusal or a loss said before
 	 *  it has been read by then and is over; what an action over several rows left undone it says once it is done
 	 *  (`_bulkNotice`). */
@@ -2447,7 +2453,7 @@ export class AnnotatorController implements Zoomable {
 			this._collecting.push(op);
 			return;
 		}
-		if (this.notice?.tone === 'error' && this.notice.of !== 'save') this.notice = null;
+		this.refusalRead();
 		this._undo = [...this._undo, op];
 		this._redo = [];
 		this.edits += 1;
@@ -2973,6 +2979,7 @@ export class AnnotatorController implements Zoomable {
 	/** Save what is unsaved. While a save is in flight an autosave is not doubled, and any other save waits for it,
 	 *  then saves what is still unsaved. */
 	async save(opts: { auto?: boolean; keepalive?: boolean } = {}): Promise<void> {
+		if (!opts.auto) this.refusalRead();
 		while (this._inFlight !== null) {
 			if (opts.auto) return;
 			await this._inFlight;

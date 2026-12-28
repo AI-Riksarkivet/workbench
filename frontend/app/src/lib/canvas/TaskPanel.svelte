@@ -7,6 +7,7 @@
 	// item was sent with is offered here until the item has it, and holds nothing back. An item in review that the
 	// project's judge has read shows what it flagged, each flagged label a button that selects it, and sending a flagged
 	// item back asks whether the flag was right (ADR 0026).
+	import { tick } from 'svelte';
 	import {
 		Check,
 		CheckCheck,
@@ -95,6 +96,8 @@
 		refused = { text, savedAt: controller.lastSavedAt };
 	};
 	let noteOpen = $state(false);
+	let section = $state<HTMLElement | null>(null);
+	let heading = $state<HTMLElement | null>(null);
 
 	/** The judge's verdict, shown while the item is in review. */
 	const verdict = $derived(task.state === 'in_review' ? judgement : null);
@@ -110,6 +113,7 @@
 		if (busy) return false;
 		busy = event;
 		refused = null;
+		const pressed = section?.contains(document.activeElement) ?? false;
 		const not = event === 'submit' ? 'submitted' : event === 'fix_and_accept' ? 'accepted' : 'done';
 		if (controller.dirty && controller.unread && !(await controller.reread())) {
 			// A save landed and its rows could not be read again: the edits made after it cannot be saved until they are,
@@ -140,9 +144,16 @@
 		});
 		busy = null;
 		if (result.ok && event === 'submit') askJudgeAfterSubmit(result.data);
-		if (result.ok) onchanged(result.data);
-		else refuse(result.detail);
-		return result.ok;
+		if (!result.ok) {
+			refuse(result.detail);
+			return false;
+		}
+		controller.refusalRead();
+		onchanged(result.data);
+		await tick();
+		// The button pressed is gone with the state it was offered in: what the item is now has the focus.
+		if (pressed && document.activeElement === document.body) heading?.focus();
+		return true;
 	}
 
 	/** Whether the reviewer found the judge's flag right, asked when they send a flagged item back; yes until they say no. */
@@ -204,13 +215,20 @@
 <!-- It stands whole whatever the window's height, so what may be long (a note, a judge's words, what blocks a submit, a
      refusal) scrolls within itself past a few lines. -->
 <section
+	bind:this={section}
 	class="border-border flex flex-col gap-2.5 border-b px-3 py-3"
 	aria-labelledby="task-panel-title"
 	data-testid="task-panel"
 	data-mode={panel.mode}
 >
 	<div>
-		<h2 id="task-panel-title" class="text-base" data-testid="task-panel-title">
+		<h2
+			id="task-panel-title"
+			bind:this={heading}
+			tabindex="-1"
+			class="text-base outline-none"
+			data-testid="task-panel-title"
+		>
 			{panel.title}
 		</h2>
 		<p class="text-muted-foreground text-xs">{panel.detail}</p>

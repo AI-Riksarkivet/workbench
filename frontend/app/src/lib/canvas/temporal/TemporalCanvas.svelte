@@ -786,7 +786,9 @@
 			return true;
 		}
 		// An open class picker takes the keys (the page's handler hands them to it).
-		if (controller.picker || e.ctrlKey || e.metaKey || controlTakes(e)) return false;
+		// So has a button that opens something, which answers Space as it comes down.
+		if (controller.picker || e.defaultPrevented || e.ctrlKey || e.metaKey || controlTakes(e))
+			return false;
 		const t = media?.currentTime ?? 0;
 		const step = kind === 'video' ? 1 : unitsOf(0.01);
 		const handled = (): void => {

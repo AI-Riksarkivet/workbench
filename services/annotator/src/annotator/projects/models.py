@@ -415,7 +415,7 @@ def split_location(location: str) -> tuple[str, str]:
         or len(segments) > 16
         or any(not _SEGMENT.fullmatch(segment) or segment in {".", ".."} for segment in segments)
     ):
-        raise ValueError(f"{location!r} is not an S3 location: s3://<bucket>[/<prefix>], each segment letters, digits and ._- (never . or ..)")
+        raise ValueError("not an S3 location: s3://<bucket>[/<prefix>], each segment letters, digits and ._- (never . or ..)")
     return bucket, prefix
 
 

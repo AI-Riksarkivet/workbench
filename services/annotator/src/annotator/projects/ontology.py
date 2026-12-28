@@ -71,6 +71,10 @@ _SHAPE_NAMES: Final[dict[ShapeType, str]] = {
 }
 
 
+def _shape_name(shape_type: str) -> str:
+    return next((name for known, name in _SHAPE_NAMES.items() if known == shape_type), shape_type)
+
+
 class OutputAttr(BaseModel):
     """One typed field an annotation of its owning class must (or may) answer.
 
@@ -573,7 +577,9 @@ def _unlabelled(ontology: LabelOntology, shapes: list[ShapeLike]) -> str | None:
         return None
     named = ", ".join(ids[:NAMED_IN_A_REFUSAL])
     more = f" and {len(ids) - NAMED_IN_A_REFUSAL} more" if len(ids) > NAMED_IN_A_REFUSAL else ""
-    return f"{counted(len(ids), 'shape')} {'carries' if len(ids) == 1 else 'carry'} no class: {named}{more}; this task's classes are {sorted(ontology.offered)}"
+    return (
+        f"{counted(len(ids), 'shape')} {'carries' if len(ids) == 1 else 'carry'} no class: {named}{more}; this task's classes are {', '.join(ontology.offered)}"
+    )
 
 
 def membership_violation(ontology: LabelOntology, shapes: list[ShapeLike]) -> str | None:
@@ -605,14 +611,15 @@ def membership_violation(ontology: LabelOntology, shapes: list[ShapeLike]) -> st
         if (grouping := ontology.only_groups(shape.label)) is not None:
             return f"{grouping} — shape {shape.shape_id}"
         if shape.label is not None and shape.label != "" and shape.label not in offered:
-            return f"label {shape.label!r} is not in the taxonomy {sorted(offered)} — shape {shape.shape_id}"
+            return f"{shape.label!r} is not one of this project's classes ({', '.join(offered)}) — shape {shape.shape_id}"
 
         klass = offered.get(shape.label or "")
         if klass is None:
             continue
 
         if klass.tools and shape.shape_type not in klass.tools:
-            return f"class {klass.name!r} allows tools {sorted(klass.tools)} — shape {shape.shape_id} is {shape.shape_type}"
+            marked = _any_of([_SHAPE_NAMES[tool] for tool in _SHAPE_NAMES if tool in klass.tools])
+            return f"class {klass.name!r} is marked as {marked} — shape {shape.shape_id} is {_shape_name(shape.shape_type)}"
 
         # A class that DECLARES attributes closes the set — an undeclared name is a vocabulary
         # violation, same stance as `extra="forbid"` on the models: a typo'd `ordr` accepted
@@ -623,7 +630,7 @@ def membership_violation(ontology: LabelOntology, shapes: list[ShapeLike]) -> st
             declared_attrs = {a.name for a in klass.attributes}
             for name in shape.attributes:
                 if name not in declared_attrs:
-                    return f"attribute {name!r} is not declared on class {klass.name!r} (declares {sorted(declared_attrs)}) — shape {shape.shape_id}"
+                    return f"attribute {name!r} is not one of class {klass.name!r}'s ({', '.join(sorted(declared_attrs))}) — shape {shape.shape_id}"
 
         for attr in klass.attributes:
             value = shape.attributes.get(attr.name)
@@ -640,7 +647,7 @@ def membership_violation(ontology: LabelOntology, shapes: list[ShapeLike]) -> st
                 if value.lower() not in {"true", "false", "1", "0"}:
                     return f"attribute {attr.name!r} must be a boolean — shape {shape.shape_id} carries {value!r}"
             elif attr.type == "enum" and value not in attr.choices:
-                return f"attribute {attr.name!r} must be one of {attr.choices} — shape {shape.shape_id} carries {value!r}"
+                return f"attribute {attr.name!r} must be one of {', '.join(attr.choices)} — shape {shape.shape_id} carries {value!r}"
     return None
 
 
@@ -663,7 +670,7 @@ def validate_against_ontology(
     links = links or []
 
     if not shapes and not ontology.allow_empty:
-        return f"task {ontology.kind or 'ontology'} is constrained — a submission must carry at least one annotation (set allow_empty to accept blank items)"
+        return "nothing is labeled on it, and this project takes no item without a label"
 
     membership = membership_violation(ontology, shapes)
     if membership is not None:
@@ -685,25 +692,25 @@ def validate_against_ontology(
     present = {name for label in {s.label for s in shapes if s.label} for name in ontology.path(label)}
     missing = [c.name for c in ontology.classes if c.required and c.name not in present]
     if missing:
-        return f"classes {missing} are required — no submitted annotation carries them"
+        return f"nothing is labeled {' or '.join(missing)}, which this project requires"
 
     by_id = {s.shape_id: s for s in shapes}
     for link in links:
         rel = next((r for r in ontology.relations if r.name == link.name), None)
         if rel is None:
-            return f"relation {link.name!r} is not declared — known relations are {sorted(r.name for r in ontology.relations)}"
+            return f"relation {link.name!r} is not declared — this project's are {', '.join(r.name for r in ontology.relations)}"
         for end, shape_id in (("from", link.from_shape), ("to", link.to_shape)):
             if shape_id not in by_id:
                 return f"relation {rel.name!r} points at unknown shape {shape_id!r} ({end})"
         allowed_from, allowed_to = ([name for end in ends for name in ontology.branch(end)] for ends in (rel.from_classes, rel.to_classes))
         src, dst = by_id[link.from_shape], by_id[link.to_shape]
         if allowed_from and src.label not in allowed_from:
-            return f"relation {rel.name!r} allows {sorted(allowed_from)} at its source — shape {src.shape_id} is {src.label!r}"
+            return f"relation {rel.name!r} allows {', '.join(allowed_from)} at its source — shape {src.shape_id} is {src.label!r}"
         if allowed_to and dst.label not in allowed_to:
-            return f"relation {rel.name!r} allows {sorted(allowed_to)} at its target — shape {dst.shape_id} is {dst.label!r}"
+            return f"relation {rel.name!r} allows {', '.join(allowed_to)} at its target — shape {dst.shape_id} is {dst.label!r}"
 
     linked = {link.name for link in links}
     missing_rels = [r.name for r in ontology.relations if r.required and r.name not in linked]
     if missing_rels:
-        return f"relations {missing_rels} are required — the submission carries none"
+        return f"no relation {' or '.join(missing_rels)} is drawn, which this project requires"
     return None

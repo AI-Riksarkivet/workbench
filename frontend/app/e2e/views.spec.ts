@@ -737,6 +737,14 @@ test('a view shared from the picker shows its link in the picker, copies it and 
 	await expect(shared).toHaveCount(0);
 	await expect(picker).toBeFocused();
 	expect(await firstTab.boundingBox()).toEqual(before);
+	// Shared again as it is, it has the link it has.
+	await picker.click();
+	await page.getByRole('menu').getByLabel('Share a link to Harbour', { exact: true }).click();
+	await expect(field).toHaveValue(link);
+	await page.keyboard.press('Escape');
+	await picker.click();
+	await expect(page.getByRole('menuitemradio', { name: /^Harbour\s*shared$/ })).toHaveCount(1);
+	await page.keyboard.press('Escape');
 
 	// A clipboard that refuses (a stand-in for a denied permission: the browser's write answers NotAllowedError) leaves
 	// the link shown and selected, and says to copy it by hand.
