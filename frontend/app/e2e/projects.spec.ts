@@ -3896,10 +3896,32 @@ test('the keys stay the grid’s when an item leaves it: labelled out of a filte
 	await cellOf(page, 'sorting-00').click();
 	await page.getByTestId('grid-bulk-submit').click();
 	await expect(cellOf(page, 'sorting-00')).toHaveCount(0);
+	await expect(page.getByRole('group', { name: 'Items to label' })).toBeFocused();
 	await page.getByTestId('grid-undo').click();
 	await expect(page.getByTestId('grid-refusals')).toContainText(
 		'A letter from the harbour · page 1',
 	);
+
+	// Of several, Back comes to the one that was opened, whichever the page was loaded at; released, its bar goes and
+	// the keys are still the grid's; and gone to by the pointer, the grid come back to takes no focus.
+	await page.goto('/projects/sorting?tab=label&at=sorting-07');
+	await cellOf(page, 'sorting-07').focus();
+	await page.keyboard.press('ArrowLeft');
+	await expect(cellOf(page, 'sorting-06')).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(page.getByTestId('task-panel')).toBeVisible();
+	await page.goBack();
+	await expect(cellOf(page, 'sorting-06')).toBeFocused();
+	await expect(page).toHaveURL(/[?&]at=sorting-06/);
+	await page.keyboard.press('Space');
+	await page.getByTestId('grid-bulk-claim').press('Enter');
+	await expect(page.getByTestId('grid-notice')).toHaveText('Claimed: 1 item.');
+	await expect(cellOf(page, 'sorting-06')).toBeFocused();
+	await page.getByRole('link', { name: 'Settings', exact: true }).click();
+	await expect(page).toHaveURL(/tab=settings/);
+	await page.goBack();
+	await expect(cellOf(page, 'sorting-06')).toHaveAttribute('tabindex', '0');
+	await expect(cellOf(page, 'sorting-06')).not.toBeFocused();
 });
 
 test('one key lists the items most like the one in focus, nearest first, of those open to the reader, and a dataset with no embeddings says so', async ({

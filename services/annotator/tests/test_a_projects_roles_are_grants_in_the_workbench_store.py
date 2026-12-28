@@ -245,7 +245,7 @@ def test_a_project_member_cannot_write_or_delete_another_projects_annotations_of
             "rita",
             UNIT,
             403,
-            "a reviewer may not edit their own submission",
+            "whoever submitted an item may not change it while it is reviewed",
             id="a-reviewer-on-their-own-work",
         ),
         pytest.param({"state": "in_review", "submitted_by": "keycloak~fay"}, "rita", UNIT, 200, None, id="a-reviewer-fixing-work-in-review"),

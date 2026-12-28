@@ -631,7 +631,7 @@ def membership_violation(ontology: LabelOntology, shapes: list[ShapeLike]) -> st
             declared_attrs = {a.name for a in klass.attributes}
             for name in shape.attributes:
                 if name not in declared_attrs:
-                    return f"attribute {name!r} is not one of class {klass.name!r}'s ({', '.join(sorted(declared_attrs))}) — shape {shape.shape_id}"
+                    return f"attribute {name!r} is none of those class {klass.name!r} has ({', '.join(sorted(declared_attrs))}) — shape {shape.shape_id}"
 
         for attr in klass.attributes:
             value = shape.attributes.get(attr.name)
@@ -693,7 +693,7 @@ def validate_against_ontology(
     present = {name for label in {s.label for s in shapes if s.label} for name in ontology.path(label)}
     missing = [c.name for c in ontology.classes if c.required and c.name not in present]
     if missing:
-        return f"nothing is labeled {' or '.join(map(repr, missing))}, which this project requires"
+        return f"nothing is labeled {' and '.join(map(repr, missing))}, which this project requires"
 
     by_id = {s.shape_id: s for s in shapes}
     for link in links:
@@ -714,5 +714,5 @@ def validate_against_ontology(
     linked = {link.name for link in links}
     missing_rels = [r.name for r in ontology.relations if r.required and r.name not in linked]
     if missing_rels:
-        return f"no relation {' or '.join(map(repr, missing_rels))} is drawn, which this project requires"
+        return f"the relation {' and '.join(map(repr, missing_rels))} is not drawn, which this project requires"
     return None

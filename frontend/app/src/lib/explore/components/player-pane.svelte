@@ -621,13 +621,13 @@
 	// ── metadata: the declared fields of what is shown, collapsed so it does not take the synced views' height ──
 	let showMeta = $state(false);
 	/** The own row of what is shown, read while its details are open: a search's hit, a link and a document's list of its
-	 *  pages carry no caption. A document opened as a whole has none of its own. */
+	 *  pages carry no caption. A document opened as a whole has none of its own but for its pages. */
 	const turned = $derived(page >= 0 && page !== hitPart);
 	const asksOwn = $derived.by(() => {
 		if (shownRow === null) return false;
 		if (turned) return view.captionField !== null || view.metadataFields.length > 0;
 		const captioned = view.captionField === null || view.caption(shownRow) !== null;
-		return !captioned && shownRow[WHOLE_DOCUMENT] !== true;
+		return !captioned && (page >= 0 || shownRow[WHOLE_DOCUMENT] !== true);
 	});
 	const ownRead = $derived(showMeta && asksOwn && shownRow ? itemRow(view, shownRow) : null);
 	/** Each keyed by its column, or by the player's word where the player says it: a writer may call a detail "Length". */

@@ -71,6 +71,12 @@ test('a document’s pages are turned with the buttons and the keys, and each pa
 	context,
 }) => {
 	await signIn(context, person('Ada'));
+	// Opened from the list as a whole, its first page is described as every other is.
+	await page.goto('/datasets/lake~acme%24letters');
+	await open(page, /A letter from the harbour/);
+	await player(page).getByRole('button', { name: 'Details' }).click();
+	await expect(player(page).locator('dl')).toContainText('A letter from the harbour · page 1');
+
 	// While `hold` is set, the page's GPU work is reported done only once it is let go: a picture's texture is then
 	// made and filled, and waits there to be shown.
 	await page.addInitScript(() => {

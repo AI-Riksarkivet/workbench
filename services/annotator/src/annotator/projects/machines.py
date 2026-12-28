@@ -206,7 +206,7 @@ def edit_violation(*, state: TaskState, subject: str, assignee: str | None, subm
     if state is TaskState.CLAIMED and assignee != subject:
         return HELD_BY_ANOTHER
     if state is TaskState.IN_REVIEW and submitted_by == subject:
-        return "a reviewer may not edit their own submission"
+        return "whoever submitted an item may not change it while it is reviewed"
     return None
 
 

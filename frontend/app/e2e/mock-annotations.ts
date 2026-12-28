@@ -314,7 +314,10 @@ export async function annotationsDoor(
 		if (task.state === 'claimed' && task.assignee !== sub)
 			return answer({ detail: 'another person holds this item' }, 403);
 		if (task.state === 'in_review' && task.submitted_by === sub)
-			return answer({ detail: 'a reviewer may not edit their own submission' }, 403);
+			return answer(
+				{ detail: 'whoever submitted an item may not change it while it is reviewed' },
+				403,
+			);
 	}
 	const refused = keyRefusal(dataset, key);
 	if (refused) return answer({ detail: refused }, 422);

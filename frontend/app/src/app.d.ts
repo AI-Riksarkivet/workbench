@@ -13,7 +13,9 @@ declare global {
 			filter?: { column: string; op: string; value: string | null };
 		}
 		interface PageState {
-			/** A key opened an item from the Label grid of this history entry: Back gives the grid the focus again. */
+			/** The item the Label grid of this history entry was left at. */
+			gridAt?: string;
+			/** A key opened it: Back gives the grid the focus again. */
 			gridLeftByKey?: boolean;
 		}
 	}

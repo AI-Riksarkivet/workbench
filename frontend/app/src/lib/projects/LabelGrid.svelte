@@ -227,11 +227,11 @@
 		});
 	}
 	/** A new filter or page starts with nothing selected. */
-	function showList(next: GridQuery): void {
+	function showList(next: GridQuery, at: string | null = null): void {
 		clearSelection();
 		focusId = null;
 		onward = [];
-		show({ ...next, at: null });
+		show({ ...next, at });
 	}
 
 	export function reload(): void {
@@ -358,9 +358,10 @@
 	});
 	// An address the person navigated to (a link, Back or Forward) names the item to focus: the grid's own focus gives
 	// way to it, or an item focused before would hide the address's, and a gone one would stay in the address. The grid's
-	// own writes of the address replace its entry, which is no navigation.
+	// own writes of the address replace its entry, which is no navigation, so the entry says itself which item they named:
+	// SvelteKit gives an entry come back to the address it was last navigated to.
 	afterNavigate(() => {
-		focusId = null;
+		focusId = page.state.gridAt ?? null;
 	});
 	let anchor = $state(0);
 	const selection = new SvelteSet<string>();
@@ -383,10 +384,7 @@
 	let moving = false;
 	/** True from a pointer's press on a cell to its click, which sets the anchor itself (a Shift-click extends from it). */
 	let pointing = false;
-	function focusCell(
-		index: number,
-		state: App.PageState = { ...page.state, gridLeftByKey: false },
-	): void {
+	function focusCell(index: number, gridLeftByKey = false): void {
 		const task = tasks[index];
 		if (!task) return;
 		focusId = task.task_id;
@@ -397,7 +395,7 @@
 		// navigation, so no write of it can land after the person has gone to another tab.
 		const address = writeGridQuery({ ...query, at: task.task_id }, asked ?? page.url.searchParams);
 		// oxlint-disable-next-line svelte/no-navigation-without-resolve -- the same path, its query changed
-		replaceState(`?${address}`, state);
+		replaceState(`?${address}`, { ...page.state, gridAt: task.task_id, gridLeftByKey });
 	}
 
 	// The address names an item the grid lists. One the focus or the address named that is gone (released, submitted, or
@@ -408,20 +406,24 @@
 		const index = tasks.findIndex((t) => t.task_id === addressed);
 		if (index >= 0) onward = tasks.slice(index).map((t) => t.task_id);
 	});
-	// The keys are the grid's while the focus is on a cell, and a cell is gone with its item (labelled out of the filter,
-	// submitted, let go) or made again in another row: the focus the browser then drops goes to the item in focus now, or
-	// to what stands in the grid's place where nothing is listed, whose keys undo and redo. A grid come back to from the
-	// canvas a key opened (the history entry says so) starts with it.
+	// The keys are the grid's while the focus is on a cell or on what is done with those selected, and a cell is gone with
+	// its item (labelled out of the filter, submitted, let go) or made again in another row, as the bar is gone with the
+	// selection: the focus the browser then drops goes to the item in focus now, or to what stands in the grid's place
+	// where nothing is listed, whose keys undo and redo. A grid come back to from the canvas a key opened (the history
+	// entry says so) starts with it.
 	let held = untrack(() => page.state.gridLeftByKey === true);
 	let inPlace = $state<HTMLElement | null>(null);
+	const HOLDS = 'data-grid-keys';
 	const holds: Attachment<HTMLElement> = (node) => {
+		node.setAttribute(HOLDS, '');
 		const into = (): void => {
 			held = true;
 		};
 		const out = ({ target }: FocusEvent): void =>
 			// Told once the page has settled: a cell taken away has not let the grid go.
 			queueMicrotask(() => {
-				if ((target as Node).isConnected && !node.contains(document.activeElement)) held = false;
+				if ((target as Node).isConnected && !document.activeElement?.closest(`[${HOLDS}]`))
+					held = false;
 			});
 		node.addEventListener('focusin', into);
 		node.addEventListener('focusout', out);
@@ -440,6 +442,7 @@
 	$effect(() => {
 		void tasks;
 		void listing;
+		void selection.size;
 		if (held) void refocus();
 	});
 
@@ -454,7 +457,7 @@
 			focusId = at;
 			const address = writeGridQuery({ ...query, at }, asked ?? page.url.searchParams);
 			// oxlint-disable-next-line svelte/no-navigation-without-resolve -- the same path, its query changed
-			replaceState(`?${address}`, page.state);
+			replaceState(`?${address}`, { ...page.state, gridAt: at ?? undefined });
 		});
 	});
 
@@ -1082,7 +1085,7 @@
 			if (!task) return;
 			e.preventDefault();
 			// Back from its canvas comes back to it: the address names it, however the focus came here.
-			focusCell(focusAt, { ...page.state, gridLeftByKey: true });
+			focusCell(focusAt, true);
 			// oxlint-disable-next-line svelte/no-navigation-without-resolve -- `link` resolves the path with the project
 			void goto(link(taskCanvasHref(task, projectId)));
 		}
@@ -1541,7 +1544,7 @@
 				onclick={() => {
 					// The button goes with the list it closes.
 					held = true;
-					showList({ ...query, like: null, page: 1 });
+					showList({ ...query, like: null, page: 1 }, addressed);
 				}}
 			>
 				All items
@@ -2222,6 +2225,7 @@
 		<div
 			class="bg-popover shadow-float animate-in fade-in-0 slide-in-from-bottom-2 sticky bottom-4 z-10 mx-auto flex max-w-full flex-wrap items-center gap-2 rounded-lg px-3 py-2 text-sm duration-(--duration-base)"
 			data-testid="grid-bulk-bar"
+			{@attach holds}
 			role="group"
 			aria-label="The selected items"
 		>
@@ -2314,5 +2318,8 @@
 	description="The note travels with each item to its annotator: say what should change on all of them."
 	testid="grid-send-back"
 	question={flaggedReturns.length > 0 ? judgeQuestion : undefined}
-	onsend={(note) => fireAll('request_changes', note)}
+	onsend={(note) => {
+		held = true;
+		fireAll('request_changes', note);
+	}}
 />
