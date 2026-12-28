@@ -175,32 +175,55 @@ it('finds each item’s point by its key where the keys are texts', () => {
 	]);
 });
 
-it('drops a range let go unkeyed, keeps the keys outside it, and does not overwrite a key with a restored one', () => {
+it('finds no point of a range let go but the sample point drawn again for it, and every other as before', () => {
 	const { points } = assembled(['a', 'b']);
-	// Indices 1-3 are chunk a's points (a|0 to a|2) and 4-6 chunk b's (b|0 to b|2).
+	// Index 0 is the sample's b|2, 1-3 are chunk a's points (a|0 to a|2) and 4-6 chunk b's (b|0 to b|2).
+	const all = ['a|0', 'a|1', 'a|2', 'b|0', 'b|1', 'b|2'];
+	for (const read of [false, true]) {
+		const keys = new KeyIndex();
+		keys.add(points, 1, 7);
+		if (read) expect(all.map((key) => keys.get(key))).toEqual([1, 2, 3, 4, 5, 6]);
+		const some = keys.without(5, 6, points, [0]);
+		expect(all.map((key) => some.get(key))).toEqual([1, 2, 3, 4, undefined, 6]);
+		const none = some.without(4, 7, points, []);
+		expect(all.map((key) => none.get(key))).toEqual([1, 2, 3, undefined, undefined, 0]);
+	}
+});
+
+it('makes a key of no point outside the document looked up, and finds one that arrives later', () => {
+	const { points } = assembled(['a', 'b']);
+	const named: number[] = [];
+	const watched = {
+		...points,
+		identity: (i: number) => {
+			named.push(i);
+			return points.identity(i);
+		},
+	};
 	const keys = new KeyIndex();
-	keys.add(points, 1, 7);
-	// Pending [1, 7) is split around [3, 5): [1, 3) and [5, 7) are still keyed when read, and a|2 is the sample's.
-	const split = keys.without(3, 5, new Map([['a|2', 0]]));
-	expect(['a|0', 'a|1', 'a|2', 'b|0', 'b|1', 'b|2'].map((key) => split.get(key))).toEqual([
-		1,
-		2,
-		0,
-		undefined,
-		5,
-		6,
-	]);
-	// Once keyed, a key outside the range is kept, one inside is dropped, and a restored key already held is not moved.
-	const keyed = new KeyIndex();
-	keyed.add(points, 1, 7);
-	expect(keyed.get('a|0')).toBe(1);
-	const after = keyed.without(
-		1,
-		4,
-		new Map([
-			['a|0', 0],
-			['b|0', 9],
-		]),
-	);
-	expect(['a|0', 'a|1', 'b|0', 'b|1'].map((key) => after.get(key))).toEqual([0, undefined, 4, 5]);
+	keys.add(watched, 1, 6);
+	expect([keys.get('b|0'), keys.get('b|2'), keys.get('c|0')]).toEqual([4, undefined, undefined]);
+	keys.add(watched, 6, 7);
+	expect(keys.get('b|2')).toBe(6);
+	expect(named.toSorted()).toEqual([4, 5, 6]);
+});
+
+it('finds a point whose document or own id holds what joins a key', () => {
+	const chunk = ref('x', 0);
+	const manifest: AtlasManifest = {
+		count: 3,
+		chunks: [chunk],
+		box: null,
+		whole: 3,
+		detail: 0,
+		version: null,
+	};
+	const store = new ArrowStore();
+	const assembly = new AtlasAssembly(manifest, SHAPE);
+	const bytes = part('box|7', ['p', 'q|r', 's'], ['Maps', 'Maps', 'Maps'], [0, 1, 2]);
+	assembly.add(chunk, store.admit('atlas-chunk', 'x', 'x', bytes));
+	const points = assembly.points();
+	const keys = new KeyIndex();
+	keys.add(points, 0, 3);
+	expect(keys.keysOf(Int32Array.of(0, 1, 2)).map((key) => keys.get(key!))).toEqual([0, 1, 2]);
 });

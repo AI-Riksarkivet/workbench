@@ -45,6 +45,8 @@ selection and what is hidden; another starts afresh. The map loads each `source`
 it; hand it a new one to read the points again.
 
 **In memory**, `points`: `count`, `x` and `y` (`Float32Array`), and `identity(i)`, the values that name point `i`.
+`grouping`, where the points stand in groups their key names (a document's), spares a large map a key made of every
+point when the first is looked up.
 Optional: `rowid` (a stable row id each), `cluster` (`Int32Array`, below 0 for none), `channels` (categories: `codes` into `labels`),
 `topics` (those of the channels that say what a point is about, the broadest first: they name and colour the map's regions, each a hue by its size, told once the points are in and never told again, grey being for the points of none), `numbers`
 (`Float32Array` each), `version` (which data they are of, so that what was read of a column is read again when it changes).

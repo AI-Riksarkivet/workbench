@@ -94,13 +94,7 @@
 	import { Arrivals } from './arrivals.ts';
 	import { clusterNames, saidOf, type MapName } from './atlas-names.ts';
 	import { groupPlaces, type GroupPlace } from './atlas-regions.ts';
-	import {
-		AtlasState,
-		buildKeyIndex,
-		KeyIndex,
-		hiddenCodesOf,
-		hiddenLabelOf,
-	} from './atlas-state.svelte.ts';
+	import { AtlasState, KeyIndex, hiddenCodesOf, hiddenLabelOf } from './atlas-state.svelte.ts';
 	import { gpuUnsupportedReason } from '@workbench/gpu/gpu-support';
 	import { addToGrid, buildGrid, nearestIndex, type SpatialGrid } from './atlas-grid.ts';
 	import { ATLAS_PALETTE, DIM_ALPHA, hexToRgb, buildHuePalette, type Rgb } from './atlas-colors.ts';
@@ -404,10 +398,7 @@
 			const range = assembly.release(id);
 			next.release(id);
 			if (range) {
-				const p = assembly.points();
-				const restored = new Map<string, number>();
-				for (const i of assembly.samplePoints(id)) buildKeyIndex(p, i, i + 1, restored);
-				atlas.forgetRange(range[0], range[1], restored);
+				atlas.forgetRange(range[0], range[1], assembly.points(), assembly.samplePoints(id));
 				freed.push(range);
 			}
 		}

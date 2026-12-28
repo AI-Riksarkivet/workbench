@@ -1512,8 +1512,9 @@ scale reading's machine, past the page's 8 s read timeout), and the page's array
   that land together from the browser's cache keyed and written in one task (88 ms). So the device is asked for as the
   app starts (`hooks.client.ts`), the dot pipeline is compiled off the frame (`createRenderPipelineAsync`) when the atlas
   begins to read (`frontend/packages/gpu/src/core/pipelines.ts` `compileAhead`), the decoding and the first showing are tasks apart, a
-  sampled space's chunks are shown one a task, and a point's identity key is made only when one is first looked up
-  (`KeyIndex`: a search's hits, a selection, the ringed point). Measured after: no frame over 100 ms from the atlas's
+  sampled space's chunks are shown one a task, and a point's identity key is made only when one of its document's is
+  first looked up (`KeyIndex`: a search's hits, a selection, the ringed point; 8 ms for the first at 1,000,000 points,
+  where a key of every point took 340). Measured after: no frame over 100 ms from the atlas's
   request at 10,000,000 points, cold or warm, the longest 79 to 87 ms. Whether a space is built (`/api/atlas/status`,
   which the atlas waits on before it asks its manifest) is answered by one row found, not by counting every row.
 

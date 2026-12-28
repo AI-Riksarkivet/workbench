@@ -65,6 +65,14 @@ export interface Points {
 	clustered?: boolean;
 	/** What names point `i`; null where it has not arrived. */
 	identity(i: number): Identity | null;
+	/** The groups the points stand in (a document's), by which one is found from its key without a key being made of every
+	 *  other; left out, every point's is made when one is first looked up. */
+	grouping?: {
+		/** Each point's group, a whole number from 0; below 0 where it has not arrived. */
+		groups: Int32Array;
+		/** The groups a point with the key `key` ({@link keyOf}) may stand in. */
+		of(key: string): readonly number[];
+	};
 }
 
 /** A point's key as the selection, the filter and the point centred on name it: its identity's values as text. */
@@ -622,6 +630,9 @@ export class AtlasAssembly {
 			clustered: this.#shape.clustered,
 			topics: this.#shape.topics ?? [],
 			identity: (i) => this.#identity(i),
+			...(this.#shape.document !== undefined && {
+				grouping: { groups: p.doc.subarray(0), of: (key: string) => this.#groupsOf(key) },
+			}),
 		};
 		if (!this.#hasRowid) delete out.rowid;
 		if (this.#hasCluster) out.cluster = p.cluster!.subarray(0);
@@ -638,6 +649,18 @@ export class AtlasAssembly {
 		return this.#shape.identity.map((field) =>
 			field === this.#shape.document ? own! : (keys[field]?.[i] ?? ''),
 		);
+	}
+
+	/** The documents whose id is a run of `key`'s parts: an id may hold what joins a key. */
+	#groupsOf(key: string): number[] {
+		const parts = key.split('|');
+		const found: number[] = [];
+		for (let from = 0; from < parts.length; from++)
+			for (let to = from + 1; to <= parts.length; to++) {
+				const group = this.#docIndex.get(parts.slice(from, to).join('|'));
+				if (group !== undefined) found.push(group);
+			}
+		return found;
 	}
 
 	/** The sample's points at the arrays' start, each put under the chunk whose rows it is (by its fragment and live-row

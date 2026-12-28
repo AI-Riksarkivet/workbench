@@ -19,76 +19,109 @@ import { keyOf, standsOf, type DictColumn, type Identity, type Points } from './
  *  `none` are special; any other value names one of the points' channels or numbers. */
 export type ColorBy = 'cluster' | 'none' | (string & {});
 
-/** Each point's index by its key ({@link keyOf}), those of `[from, to)` added to `map`; one that has not arrived has
- *  none. */
-export function buildKeyIndex(
-	pts: Points,
-	from = 0,
-	to: number = pts.x.length,
-	map: Map<string, number> = new Map<string, number>(),
-): Map<string, number> {
-	for (let i = from; i < to; i++) {
-		const identity = pts.identity(i);
-		if (identity !== null) map.set(keyOf(identity), i);
-	}
-	return map;
-}
-
 /**
- * A space's `key → point index` map, keyed only when it is first read: a search's hits projected onto
- * the map, a selection restored, the active point ringed. The map adds each range of points as it arrives and reads
- * nothing until then, so a load with no search keys no point. Measured on the scale reading's 1M read whole: keying the
- * chunks of one showing took 200 of its 366 ms. The points of a range are keyed from the points last added, which an
- * arriving range only extends; a range let go is dropped unkeyed (`without`).
+ * A space's `key → point index` map: a search's hits projected onto the map, a selection restored, the active point
+ * ringed. A key is a text, and making one of every point held the page 0.4 s at a million, so only those of the groups
+ * asked about are made ({@link Points.grouping}: a document's points): the points of each group are a chain of indices
+ * (`#last`, `#before`), and a group's own keys are made when one of them is first looked up. Points in no groups are one.
+ * The points are chained when the index is first read, so a load nothing is looked up in chains none; an arriving range
+ * only extends the points last added; a range let go is dropped (`without`). Of two points with one key the one added
+ * last is found.
  */
 export class KeyIndex {
-	#keys = new Map<string, number>();
-	#pending: [number, number][] = [];
 	#points: Points | null = null;
+	/** The ranges held, in the order they were added, and how many of them are chained. */
+	#ranges: [number, number][] = [];
+	#chained = 0;
+	/** The point of each group chained last, and the one of its group chained before each point, both one past the index:
+	 *  0 is none. */
+	#last = new Uint32Array();
+	#before = new Uint32Array();
+	/** The keys made so far, and the groups they are of. */
+	#keys = new Map<string, number>();
+	#made = new Set<number>();
+	/** Points drawn again in place of ones let go, by key: found where no range holds the key. */
+	#restored = new Map<string, number>();
 
-	/** The points `[from, to)` of `pts`, keyed when the index is next read. */
+	/** The points `[from, to)` of `pts`, chained when the index is next read. */
 	add(pts: Points, from: number, to: number): void {
 		this.#points = pts;
-		this.#pending.push([from, to]);
+		this.#ranges.push([from, to]);
 	}
 
-	/** This index without the points `[from, to)` (a range let go), and with the
-	 *  points `restored` names drawn again in their place; what is still to be keyed stays so. */
-	without(from: number, to: number, restored: ReadonlyMap<string, number>): KeyIndex {
+	/** This index without the points `[from, to)` (a range let go), and with those `restored` of `pts` drawn again in
+	 *  their place. */
+	without(from: number, to: number, pts: Points, restored: Iterable<number>): KeyIndex {
 		const next = new KeyIndex();
 		next.#points = this.#points;
-		for (const [f, t] of this.#pending) {
-			if (f < Math.min(t, from)) next.#pending.push([f, Math.min(t, from)]);
-			if (Math.max(f, to) < t) next.#pending.push([Math.max(f, to), t]);
+		for (const [f, t] of this.#ranges) {
+			if (f < Math.min(t, from)) next.#ranges.push([f, Math.min(t, from)]);
+			if (Math.max(f, to) < t) next.#ranges.push([Math.max(f, to), t]);
 		}
-		for (const [key, i] of this.#keys) if (i < from || i >= to) next.#keys.set(key, i);
-		for (const [key, i] of restored) if (!next.#keys.has(key)) next.#keys.set(key, i);
+		for (const [key, i] of this.#restored) if (i < from || i >= to) next.#restored.set(key, i);
+		for (const i of restored) {
+			const identity = pts.identity(i);
+			if (identity !== null && !next.#restored.has(keyOf(identity)))
+				next.#restored.set(keyOf(identity), i);
+		}
 		return next;
 	}
 
 	get(key: string): number | undefined {
-		return this.#keyed().get(key);
-	}
-
-	/** The key of each of the points `places`, none for one that has none (keying what is still to be keyed). */
-	keysOf(places: Int32Array): (string | undefined)[] {
-		const wanted = new Set(places);
-		const named = new Map<number, string>();
-		for (const [key, i] of this.#keyed()) if (wanted.has(i)) named.set(i, key);
-		return Array.from(places, (i) => named.get(i));
-	}
-
-	/** Whether any point is (or is to be) keyed, without keying them. */
-	get empty(): boolean {
-		return this.#keys.size === 0 && this.#pending.length === 0;
-	}
-
-	#keyed(): Map<string, number> {
 		const points = this.#points;
-		if (points)
-			for (const [from, to] of this.#pending.splice(0)) buildKeyIndex(points, from, to, this.#keys);
-		return this.#keys;
+		if (points !== null) {
+			this.#chain(points);
+			for (const group of points.grouping?.of(key) ?? [0])
+				if (!this.#made.has(group)) this.#make(points, group);
+		}
+		return this.#keys.get(key) ?? this.#restored.get(key);
 	}
+
+	/** The key of each of the points `places`, none for one that has none. */
+	keysOf(places: Int32Array): (string | undefined)[] {
+		return Array.from(places, (i) => this.#keyAt(i));
+	}
+
+	#keyAt(i: number): string | undefined {
+		const identity = this.#points?.identity(i) ?? null;
+		return identity === null ? undefined : keyOf(identity);
+	}
+
+	/** Chain the ranges added since the index was last read; a point of a group whose keys are made gets its own. */
+	#chain(points: Points): void {
+		if (this.#chained === this.#ranges.length) return;
+		const groups = points.grouping?.groups;
+		if (this.#before.length < points.count) this.#before = grownTo(this.#before, points.count);
+		for (; this.#chained < this.#ranges.length; this.#chained++) {
+			const [from, to] = this.#ranges[this.#chained]!;
+			for (let i = from; i < to; i++) {
+				const group = groups === undefined ? 0 : groups[i]!;
+				if (group < 0) continue;
+				if (group >= this.#last.length) this.#last = grownTo(this.#last, (group + 1) * 2);
+				this.#before[i] = this.#last[group]!;
+				this.#last[group] = i + 1;
+				if (!this.#made.has(group)) continue;
+				const key = this.#keyAt(i);
+				if (key !== undefined) this.#keys.set(key, i);
+			}
+		}
+	}
+
+	#make(points: Points, group: number): void {
+		this.#made.add(group);
+		for (let at = this.#last[group] ?? 0; at > 0; at = this.#before[at - 1]!) {
+			const identity = points.identity(at - 1);
+			if (identity === null) continue;
+			const key = keyOf(identity);
+			if (!this.#keys.has(key)) this.#keys.set(key, at - 1);
+		}
+	}
+}
+
+function grownTo(values: Uint32Array<ArrayBuffer>, length: number): Uint32Array<ArrayBuffer> {
+	const grown = new Uint32Array(length);
+	grown.set(values);
+	return grown;
 }
 
 /** The codes, among a colour mode's `labels`, of the categories `hidden` names by label; `labels` is null for the
@@ -443,10 +476,10 @@ export class AtlasState {
 
 	/** Forget the points `[from, to)`, given up by the map (a sampled space's detail the view left): no key names them,
 	 *  so the indices may be given to other points once the rest are shown ({@link resetForSpace}); what was picked of them
-	 *  stays picked. A key one of them named is named again by `restored` (the sample's points drawn again in their
-	 *  place). */
-	forgetRange(from: number, to: number, restored: Map<string, number>): void {
-		this.keyToIndex = this.keyToIndex.without(from, to, restored);
+	 *  stays picked. A key one of them named is named again by those `restored` of `points` (the sample's, drawn again in
+	 *  their place). */
+	forgetRange(from: number, to: number, points: Points, restored: Iterable<number>): void {
+		this.keyToIndex = this.keyToIndex.without(from, to, points, restored);
 	}
 
 	/** Which points the selection indexes, so the same points loaded again keep it. */
