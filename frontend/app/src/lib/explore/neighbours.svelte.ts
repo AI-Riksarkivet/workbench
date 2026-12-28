@@ -57,7 +57,7 @@ class Neighbours {
 	refused(item: Hit): string | null {
 		const view = activeView();
 		const searched = view.defaultSearchTable?.row_table ?? null;
-		const table = itemsTable(view, searchOf(item));
+		const table = itemsTable(view, searchOf(view, item));
 		return table === null || searched === null || table === searched
 			? null
 			: `Only the rows of ${searched} are compared, and this one is a row of ${table}.`;

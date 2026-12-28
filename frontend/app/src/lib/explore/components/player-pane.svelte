@@ -405,7 +405,7 @@
 			: {
 					dataset: view.id,
 					key: view.keyFields.map((field) => String(shownRow[field] ?? '')),
-					search: searchOf(shownRow),
+					search: searchOf(view, shownRow),
 					document: plays,
 				},
 	);

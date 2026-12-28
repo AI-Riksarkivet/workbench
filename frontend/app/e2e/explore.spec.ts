@@ -679,7 +679,7 @@ test('a failed search, a refused one, a dataset with nothing and a missing datas
 	// searching this dataset, which has words and no vectors.
 	await searchFor(page, 'xylograph');
 	await expect(page.locator('[data-dock-panel="results"]')).toContainText(
-		/No results\s*Keyword reads the text, not the titles\. Try a fuzzy match style under More, Settings\./,
+		/No results\s*Keyword reads the text, not the titles\. Try a fuzzy match style, under More, Settings\./,
 	);
 
 	// Every filter with a mistake in it is let go of, all said in one notice, and the rest stands.

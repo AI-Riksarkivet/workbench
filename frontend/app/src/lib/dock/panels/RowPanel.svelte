@@ -68,7 +68,7 @@
 		return rowByKey({
 			dataset,
 			key: view.keyFields.map((field) => String(shownHit[field] ?? '')),
-			search: searchOf(shownHit),
+			search: searchOf(view, shownHit),
 			at: reading.at(dataset),
 		});
 	});
