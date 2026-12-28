@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from PIL import Image
 
-from search.api.dependencies import get_embedder
+from search.api.dependencies import get_embedder, get_reranker
 from search.core.rate_limit import limiter
 from search.services import frames, service
 from tests.loopback import refusing
@@ -31,6 +31,7 @@ from tests.stalled_storage import stalled
 from workbench import build_slots
 from workbench.build_slots import BuildSlots
 from workbench.lancekit import scans
+from workbench.lancekit.timed_reads import SLOW_FILTER, SLOW_STORE
 
 
 _DIM: Final = 8
@@ -68,6 +69,13 @@ class _Embedder:
         return np.ones((len(texts), _DIM), np.float32)
 
     embed_image = embed_text
+
+
+class _Reranker:
+    """The reranking server's client, which scores every text alike."""
+
+    def rerank(self, _query: str, texts: list[str], **_: object) -> list[float]:
+        return [0.0] * len(texts)
 
 
 def _vectors(dim: int = _DIM) -> pa.FixedSizeListArray:
@@ -443,15 +451,61 @@ def test_a_filtered_search_nobody_waits_for_ends_before_its_next_ranking(corpus:
     assert (answer.status_code, ranked) == (503, ["keyword"])
 
 
-@pytest.mark.parametrize("opens", [pytest.param(True, id="opening"), pytest.param(False, id="reading")])
-@pytest.mark.parametrize("mode", ["fts", "hybrid", "all"])
-def test_a_search_of_storage_that_stopped_answering_is_given_up_in_time(corpus: Path, monkeypatch: pytest.MonkeyPatch, mode: str, opens: bool) -> None:
-    asked = {"q": "ship", "mode": mode}
-    with _search(corpus, monkeypatch) as client:
-        cast("FastAPI", client.app).dependency_overrides[get_embedder] = lambda: _Embedder
-        with stalled(monkeypatch, opens=opens):
-            late = client.get("/api/search", params=asked)
-        after = client.get("/api/search", params=asked)
+_STALLED: Final = "this search took longer than 0.2 s and was given up; "
 
-    assert _told(late) == (503, "this search took longer than 0.2 s and was given up; its storage may be slow to answer: try again")
+
+@pytest.mark.parametrize("opens", [pytest.param(True, id="opening"), pytest.param(False, id="reading")])
+@pytest.mark.parametrize(
+    ("asked", "form"),
+    [
+        *(pytest.param({"q": "ship", "mode": mode}, None, id=mode) for mode in ("fts", "hybrid", "all")),
+        pytest.param({"q": "ship", "mode": "fts", "corpus": "src~wh$corpus"}, None, id="datasets-together"),
+        pytest.param({}, {"q": "ship", "mode": "fts"}, id="a-form"),
+    ],
+)
+def test_a_search_of_storage_that_stopped_answering_is_given_up_in_time(
+    corpus: Path, monkeypatch: pytest.MonkeyPatch, asked: dict[str, str], form: dict[str, str] | None, opens: bool
+) -> None:
+    with _search(corpus, monkeypatch) as client:
+
+        def ask() -> Response:
+            return client.get("/api/search", params=asked) if form is None else client.post("/api/search", params=asked, data=form)
+
+        with stalled(monkeypatch, opens=opens):
+            late = ask()
+        after = ask()
+
+    status, told = _told(late)
+    assert (status, told.removeprefix("src~wh$corpus: ")) == (503, _STALLED + SLOW_STORE)
     assert _hits(after) == 20
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        pytest.param({"mode": "fts"}, id="their-captions"),
+        pytest.param({"mode": "scene_fts", "rerank": "true"}, id="their-ranking-before-the-reranker"),
+        pytest.param({"mode": "fts", "rerank": "true"}, id="their-captions-after-the-reranker"),
+    ],
+)
+def test_a_search_whose_frames_stopped_answering_is_given_up_in_time(corpus: Path, monkeypatch: pytest.MonkeyPatch, asked: dict[str, str]) -> None:
+    """The rows are read of one table, and what a scene search ranks and what completes a hit of another."""
+    with _search(corpus, monkeypatch) as client, stalled(monkeypatch, table="frames"):
+        cast("FastAPI", client.app).dependency_overrides[get_reranker] = lambda: _Reranker
+        late = client.get("/api/search", params={"q": "ship", **asked})
+
+    assert _told(late) == (503, _STALLED + SLOW_STORE)
+
+
+@pytest.mark.parametrize("judged", [pytest.param(False, id="as-its-filter-is-judged"), pytest.param(True, id="as-it-ranks")])
+def test_a_filtered_search_given_up_is_told_that_an_index_on_its_column_would_help(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judged: bool) -> None:
+    """A column's width, which a filter is judged by, is read of its table once."""
+    _corpus(tmp_path)
+    asked = {"q": "ship", "mode": "fts", "filter": _filter("topic", "sea")}
+    with _search(tmp_path, monkeypatch) as client:
+        if judged:
+            assert client.get("/api/search", params=asked).status_code == 200
+        with stalled(monkeypatch):
+            late = client.get("/api/search", params=asked | {"n": "5"})
+
+    assert _told(late) == (503, _STALLED + SLOW_FILTER)

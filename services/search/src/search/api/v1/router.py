@@ -166,10 +166,15 @@ async def search_get(
         key, run = await searching.read(lambda: _fused_search(searching, corpus, spec, wanted, caller))
     else:
         state = searching.state
-        handle = await searching.read(lambda: dataset_handle(state, spec.dataset, caller, known_revision=_known_revision(request), at=at))
+
+        def opened() -> tuple[DatasetHandle, AnswerKey | None]:
+            handle = dataset_handle(state, spec.dataset, caller, known_revision=_known_revision(request), at=at)
+            return handle, _search_key(state, handle, spec, wanted, None)
+
+        handle, key = await searching.read(opened)
         if not spec.q and not spec.q_vec:
             return _answered(_Hits(rows=pa.table({})), if_none_match)
-        key, run = await searching.read(lambda: _search_key(state, handle, spec, wanted, None)), searching.one(handle, spec, wanted)
+        run = searching.one(handle, spec, wanted)
     asked(*search_in_words(spec, wanted))
     if (unchanged := not_modified(key, if_none_match)) is not None:
         return unchanged
@@ -284,13 +289,16 @@ async def search_post(
         image_bytes = await image.read(_MAX_IMAGE_BYTES + 1) or None
         if image_bytes is not None and len(image_bytes) > _MAX_IMAGE_BYTES:
             raise ValidationError(f"image upload exceeds {_MAX_IMAGE_BYTES // (1024 * 1024)} MB")
-    handle = await searching.read(lambda: dataset_handle(searching.state, dataset, caller, known_revision=_known_revision(request), at=at))
     wanted = RowFilter.parse(filters)
     # The table and the filters are named in the query string, and the rest of the search in the form.
     spec = spec.model_copy(update={"table": table})
+
+    def opened() -> tuple[DatasetHandle, AnswerKey | None]:
+        handle = dataset_handle(searching.state, dataset, caller, known_revision=_known_revision(request), at=at)
+        return handle, _search_key(searching.state, handle, spec, wanted, image_bytes)
+
+    handle, key = await searching.read(opened)
     if not spec.q and not spec.q_vec and not image_bytes:
         return arrow_answer(pa.table({}))
     asked(*search_in_words(spec, wanted), "with a picture" if image_bytes else None)
-
-    key = await searching.read(lambda: _search_key(searching.state, handle, spec, wanted, image_bytes))
     return arrow_answer(await searching.hits(key, searching.one(handle, spec, wanted, image_bytes)), headers=UNKEPT)

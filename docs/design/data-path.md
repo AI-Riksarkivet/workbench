@@ -998,14 +998,17 @@ from the page cache unless said, the host under a load of 10 to 20:
 
 **A text search and a list of the rows most like one** scan nothing where an index answers them, so they take no such slot;
 but a store that stopped answering holds them as long as it likes, and Lance ends none from outside. Each of their steps
-(the tables' opens, the ranking, the rows' cells) therefore runs on one of 16 threads kept for them
-(`workbench.lancekit.timed_reads`), and all of one read's steps have 16 s between them, within the 20 s the app waits; what
-search waits for a model is not of it. A step holds its thread until the store answers, so a pod never has more than 16
-stuck: one more is refused after its 3 s in line, with Retry-After, and no thread that answers requests is held past the
-16 s. A slow open that was given up still ends, and is held for whoever asks next. Measured 2026-12-28 on a table of 20,000
-rows in the pinned RustFS behind a store made to wait 20 s a request, 18 asked at once: 16 were refused at 16.0 s and 2 at
-3.0, the datasets list answered in 5 s, and the threads were free as soon as the store answered. On a sound store it costs
-nothing that shows: a search took 53.5 ms and 54.1, similar rows 77.8 and 77.3, at 20 ms a request.
+(the tables' opens, then the ranking and its rows' cells) therefore runs on one of 16 threads kept for them
+(`workbench.lancekit.timed_reads`), and one read has 16 s from its start, its waits in line for a thread among them, so it
+is answered or refused within the 20 s the app waits. What search waits for a model has a time of its own and is not of
+it. A step holds its thread until the store answers, so a pod never has more than 16 stuck, and no thread that answers
+requests is held past the 16 s. While some of the 16 may still answer, one more waits its 3 s in line and is refused with
+Retry-After; once all 16 were given up, it is refused at once in words that say the storage is silent, and with no time to
+ask again, since the app would ask by itself and keep the person waiting. A slow open that was given up still ends, and is
+held for whoever asks next. Measured 2026-12-28 on a table of 20,000 rows in the pinned RustFS behind a store made to
+wait 24 s a request, 18 asked at once: 16 were refused at 16.0 s, 2 at 3.0 and one asked after them in 3 ms, the datasets
+list answered in 5 s, and the threads were free as soon as the store answered. On a sound store it costs nothing that
+shows: at 20 ms a request a search took 56.4 ms before and 55.2 after, similar rows 81.3 and 81.4.
 
 A plain binary column takes no filter (Lance reads each value whole). A list takes one, whether it holds a whole item
 (`array_has`: 5 reads of 1.2 MB over 200,000 rows, where its nulls took 1,179), and a JSON value whether its text, as the

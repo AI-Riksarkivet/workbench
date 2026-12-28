@@ -1,24 +1,58 @@
-"""A timed read's steps (`workbench.lancekit.timed_reads`) have one time between them: what its tables' opens took is not
-given again to what it reads of them."""
+"""A timed read (`workbench.lancekit.timed_reads`) has one time from its start: its steps and its waits in line share it, and what
+a model takes is not of it."""
 
 from __future__ import annotations
 
+import asyncio
 import threading
 
 import pytest
 
 from workbench.exceptions import ServiceUnavailableError
-from workbench.lancekit import timed_reads
-from workbench.lancekit.timed_reads import TimedReads
+from workbench.lancekit.timed_reads import READ_SECONDS, TimedReads
 
 
-def test_a_step_after_one_that_took_the_reads_time_is_given_up_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    clock, answers = iter([0.0, timed_reads.READ_SECONDS, 100.0, 100.0]), threading.Event()
-    reads = TimedReads(1)
-    read = reads.of("this search")
-    monkeypatch.setattr(timed_reads.time, "monotonic", lambda: next(clock))
+class _Clock:
+    now = 0.0
 
-    assert read.within(lambda: "opened") == "opened"
+    def __call__(self) -> float:
+        return self.now
+
+    def on(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def test_a_step_after_ones_that_took_the_reads_time_is_given_up_at_once() -> None:
+    clock, answers = _Clock(), threading.Event()
+    read = TimedReads(1, clock).of("this search")
+
+    read.within(lambda: clock.on(READ_SECONDS))
     with pytest.raises(ServiceUnavailableError, match="this search took longer than 16 s and was given up"):
         read.within(lambda: answers.wait(2))  # Shorter than the time a step alone would have.
+    answers.set()
+
+
+def test_what_a_model_takes_is_not_of_the_reads_time() -> None:
+    clock = _Clock()
+    read = TimedReads(1, clock).of("this search")
+
+    with read.apart():
+        clock.on(READ_SECONDS)
+
+    assert read.within(lambda: threading.Event().wait(0.05)) is False
+
+
+def test_a_wait_in_line_is_of_the_reads_time() -> None:
+    clock, answers = _Clock(), threading.Event()
+    reads = TimedReads(1, clock)
+    read, taken = reads.of("this search"), reads.slots.acquire()
+
+    async def left() -> bool:
+        """Asked while the read waits in line: its time passes there, and the slot comes free."""
+        clock.on(READ_SECONDS)
+        taken.release()
+        return False
+
+    with pytest.raises(ServiceUnavailableError, match="this search took longer than 16 s and was given up"):
+        asyncio.run(read.run(lambda: answers.wait(2), left))
     answers.set()

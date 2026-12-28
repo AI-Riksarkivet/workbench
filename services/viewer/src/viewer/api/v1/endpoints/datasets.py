@@ -77,6 +77,7 @@ from workbench.lancekit.registry import (
 from workbench.lancekit.row_filters import FiltersParam, RowFilter
 from workbench.lancekit.scans import in_scan_slot
 from workbench.lancekit.suggestion import DescriptorSuggestion
+from workbench.lancekit.timed_reads import SLOW_FILTER, SLOW_STORE
 from workbench.media.deps import StateDep
 from workbench.media.read_route import ReadRoute
 from workbench.media.state import AppState, dataset_handle
@@ -559,7 +560,7 @@ async def table_rows(
         def page(stop: threading.Event | None) -> bytes:
             return arrow_body(read_page(ds, info, qualified, query, sorts, stop))
 
-        return key, lambda stop: timed.within(lambda: page(stop)) if timed else page(stop)
+        return key, lambda stop: timed.within(lambda: page(stop), helps=SLOW_FILTER if query.filters else SLOW_STORE) if timed else page(stop)
 
     key, build = await (timed.run(_open, request.is_disconnected) if timed else run_in_threadpool(_open))
     if not (query.filters or query.sort or timed):

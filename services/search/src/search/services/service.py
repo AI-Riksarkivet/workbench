@@ -33,7 +33,7 @@ from workbench.exceptions import ServiceUnavailableError, ValidationError
 from workbench.lancekit.nearest import vector_search
 from workbench.lancekit.row_filters import RowFilter, where_of
 from workbench.lancekit.scans import SCAN_OPTIONS, in_scan_slot, judged
-from workbench.lancekit.timed_reads import TimedRead
+from workbench.lancekit.timed_reads import SLOW_FILTER, SLOW_STORE, TimedRead
 from workbench.lancekit.words import words_query
 
 
@@ -84,14 +84,12 @@ class _Ranked(BaseModel):
     by_text: bool = True
 
 
-def _maybe_rerank(ctx: SearchContext, hits: pa.Table, get_reranker: Callable[[], VLLMReranker]) -> pa.Table:
-    """``hits``, their head reranked where the search asks for it.
+def _reranked(ctx: SearchContext, hits: pa.Table, get_reranker: Callable[[], VLLMReranker]) -> pa.Table:
+    """``hits``, their head reranked.
 
     Raises:
         ServiceUnavailableError: The reranker did not answer, or answered an error.
     """
-    if not ctx.spec.rerank:
-        return hits
     try:
         return rerank_by_text(
             get_reranker,
@@ -375,15 +373,22 @@ def plan_search(
         VersionGoneError: The read names a version that a table does not hold any more.
         BuildsBusy: Every slot of ``timed`` is taken.
     """
-    target = timed.within(lambda: resolve_target(handle, spec.table))
-    where = where_of(target.row_ds.schema, filters) or None
-    if not spec.q and not spec.q_vec and image_bytes is None:
+    ranks = bool(spec.q or spec.q_vec or image_bytes is not None)
+
+    def judged_target() -> tuple[SearchTarget, str | None]:
+        target = resolve_target(handle, spec.table)
+        where = where_of(target.row_ds.schema, filters) or None
+        if ranks and (why := target.lost_modes.get(spec.mode)) is not None:
+            raise ValidationError(f"this dataset cannot be searched this way: {why}")
+        if ranks and where:
+            _require_filters_within_bounds(handle, target, filters)
+        return target, where
+
+    target, where = timed.within(judged_target, helps=SLOW_FILTER if filters else SLOW_STORE)
+    if not ranks:
         return None
-    if (why := target.lost_modes.get(spec.mode)) is not None:
-        raise ValidationError(f"this dataset cannot be searched this way: {why}")
-    if where:
-        timed.within(lambda: _require_filters_within_bounds(handle, target, filters))
-    text_vec, image_vec = _embedded(target, spec, image_bytes, get_embedder, deadline)
+    with timed.apart():
+        text_vec, image_vec = _embedded(target, spec, image_bytes, get_embedder, deadline)
     return SearchContext(
         target=target,
         spec=spec,
@@ -401,7 +406,8 @@ def run_search(
 ) -> pa.Table:
     """The hits of the search ``ctx`` plans, as `postprocess_hits` completes them. A filtered one ranks in one of ``slots``,
     until its deadline or until ``stop`` is set (`workbench.lancekit.scans.in_scan_slot`), and gives it back before the
-    reranker is asked. Whatever it reads is of the one read ``timed``, whose time a model's is no part of.
+    reranker is asked. Whatever it reads is of the one read ``timed``, and one step of it
+    unless the reranker is asked between the ranking and what completes its hits.
 
     Raises:
         ValidationError: The dataset cannot answer the search.
@@ -411,11 +417,20 @@ def run_search(
     """
     if ctx is None:
         return pa.table({})
-    if ctx.where:
-        ranked = timed.within(lambda: in_scan_slot(slots, stop, lambda check: _dispatch(ctx.model_copy(update={"check": check})), doing="this filtered search"))
-    else:
-        ranked = timed.within(lambda: _dispatch(ctx))
-    hits = _maybe_rerank(ctx, ranked.hits, get_reranker) if ranked.by_text else ranked.hits
-    # A table with no columns has as many rows as it is sliced to (pyarrow 25.0.0), and no ranking may find a hit.
-    best = hits.slice(0, ctx.spec.n) if hits.num_rows else hits
-    return timed.within(lambda: postprocess_hits(best, ctx.target))
+
+    def ranked() -> _Ranked:
+        if not ctx.where:
+            return _dispatch(ctx)
+        return in_scan_slot(slots, stop, lambda check: _dispatch(ctx.model_copy(update={"check": check})), doing="this filtered search")
+
+    def completed(hits: pa.Table) -> pa.Table:
+        # A table with no columns has as many rows as it is sliced to (pyarrow 25.0.0), and no ranking may find a hit.
+        return postprocess_hits(hits.slice(0, ctx.spec.n) if hits.num_rows else hits, ctx.target)
+
+    helps = SLOW_FILTER if ctx.where else SLOW_STORE
+    if not ctx.spec.rerank:
+        return timed.within(lambda: completed(ranked().hits), helps=helps)
+    found = timed.within(ranked, helps=helps)
+    with timed.apart():
+        hits = _reranked(ctx, found.hits, get_reranker) if found.by_text else found.hits
+    return timed.within(lambda: completed(hits))

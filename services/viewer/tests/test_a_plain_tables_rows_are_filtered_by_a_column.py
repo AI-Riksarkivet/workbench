@@ -7,6 +7,7 @@ a sort, a text search and a ranking; and the bounds a filter is judged by, which
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import decimal
 import json
@@ -31,7 +32,7 @@ from workbench import build_slots
 from workbench.build_slots import BuildSlots, CallerGone
 from workbench.lancekit import scans
 from workbench.lancekit.introspect import dataset_info
-from workbench.lancekit.timed_reads import TimedReads
+from workbench.lancekit.timed_reads import SILENT_STORE, TimedReads
 
 
 ROWS = "/api/datasets/survey~/tables/survey/rows"
@@ -344,16 +345,27 @@ def test_a_search_of_storage_that_stopped_answering_is_given_up_and_holds_its_sl
     ds.create_scalar_index("note", "INVERTED")
     ds.create_index("place", "IVF_FLAT", num_partitions=1)
     monkeypatch.setattr(build_slots, "TURN_SECONDS", 0.1)
-    cast("FastAPI", client.app).state.resources.searches = TimedReads(1)
+    searches = cast("FastAPI", client.app).state.resources.searches = TimedReads(1)
+    with searches.slots.acquire():
+        busy = client.get(ROWS, params=asked)
+
+    async def freed() -> None:
+        searches.slots.acquire().release()
+
+    async def still_here() -> bool:
+        return False
 
     with stalled(monkeypatch, opens=opens):
-        late, busy = client.get(ROWS, params=asked), client.get(ROWS, params=asked)
+        late, next_one = client.get(ROWS, params=asked), client.get(ROWS, params=asked)
         other = client.get("/api/datasets")
-    # In line for the slot, which the first read gives back once the storage answers it.
+    # The first read gives its slot back once the storage answers it.
     monkeypatch.setattr(build_slots, "TURN_SECONDS", 30)
+    asyncio.run(build_slots.in_turn(freed, still_here))
     after = client.get(ROWS, params=asked)
 
     assert (late.status_code, late.json()["detail"]) == (503, f"{doing} took longer than 0.2 s and was given up; its storage may be slow to answer: try again")
+    # Told at once that nothing answers, and no time to ask again; only a slot held by a read that may still answer has a line.
+    assert (next_one.status_code, next_one.json()["detail"], next_one.headers.get("retry-after")) == (503, SILENT_STORE, None)
     assert (busy.status_code, busy.headers.get("retry-after"), other.status_code) == (503, "5", 200)
     assert after.status_code == 200, after.text
     assert read_table(after).num_rows == 2
