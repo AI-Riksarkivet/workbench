@@ -455,9 +455,10 @@ the page's in Chromium):
 6. **A dictionary pays where values repeat.** 1,000,000 texts of 400 values go from 13.1 to 3.8 MiB in 9 ms; as many that
    all differ grow from 34.3 to 38.2 MiB and take 158.
 7. **Hand a buffer to a worker, never a copy of it**: 16 MB there and back takes 0.2 ms transferred and 9 ms cloned.
-8. **Compress what crosses a network and is kept.** A map's chunk of 1.18 MB takes about 1 ms at gzip's or zstd's lowest level.
+8. **Compress what crosses a network and is kept.** A map's chunk of 921 kB is 164 kB at gzip's lowest level, for 3 ms.
    How far it shrinks is the data's: numbers in order and codes that repeat by far the most, coordinates hardly.
-   No answer is compressed today.
+   A map's chunks and its sample are kept and sent so (`viewer.services.atlas_reads.packed`), so a pod's budget holds about
+   five times as many: 1,000,000 points over 100 Mbit/s open in 1.5 s and 7.6 MB, where they took 4.0 s and 36.1. A client that takes no gzip is sent them unpacked. No other answer is compressed.
 
 ## 6. One module opens tables, and an answer is keyed by its tables' versions (WB-157)
 
@@ -1362,7 +1363,7 @@ One Arrow stream, one row per chunk, in the table's scan order:
 | `fragment`, `start`, `end` | `uint32` | where its rows lie: the fragment and the live-row range |
 | `rows` | `uint32` | the rows it reads; an atlas chunk's points are at most these (a row with no position is no point) |
 | `group` | dictionary | the column group it is read as |
-| `bytes` | `uint32` | its body's bytes on the wire, which the page budgets its in-flight fetches by: for an atlas chunk an estimate, `POINT_BYTES` (40) a row, from 36.1 bytes a point measured on the scale reading's datasets and 41 on the owner's corpus |
+| `bytes` | `uint32` | its body's bytes before it is compressed, which the page budgets its in-flight fetches by: for an atlas chunk an estimate, `POINT_BYTES` (40) a row, from 36.1 bytes a point measured on the scale reading's datasets and 41 on the owner's corpus |
 | `min_x`, `min_y`, `max_x`, `max_y` (atlas) | `float32`, nullable | the box its points lie in, from the table's zone maps (below); null where it keeps none |
 | `t_start`, `t_end` (recording) | `float64` | the time its rows span |
 

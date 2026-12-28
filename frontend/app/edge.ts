@@ -59,8 +59,8 @@ for (let tries = 0; ; tries++) {
 	await Bun.sleep(50);
 }
 
-/** Response headers that describe bytes `fetch` has already decoded, or the hop itself. */
-const DROPPED = ['content-encoding', 'content-length', 'transfer-encoding', 'connection'];
+/** Response headers that describe the hop itself. */
+const DROPPED = ['content-length', 'transfer-encoding', 'connection'];
 
 Bun.serve({
 	hostname: HOST,
@@ -80,6 +80,8 @@ Bun.serve({
 		headers.set('x-forwarded-host', url.host);
 		if (match) headers.set('x-forwarded-prefix', match.prefix);
 		headers.delete('host');
+		// What a service compresses reaches the browser so, as through the Gateway: `fetch` would ask for it by itself.
+		if (!headers.has('accept-encoding')) headers.set('accept-encoding', 'identity');
 		let upstream: Response;
 		try {
 			upstream = await fetch(`${base}${path}${url.search}`, {
@@ -87,6 +89,7 @@ Bun.serve({
 				headers,
 				body: req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.arrayBuffer(),
 				redirect: 'manual',
+				decompress: false,
 				// A browser that leaves a stream (the project's live changes) ends it upstream too.
 				signal: req.signal,
 			});

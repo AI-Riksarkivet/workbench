@@ -9,12 +9,14 @@ asks, what a dataset is described as, what is kept and what an answer says it re
 from __future__ import annotations
 
 import functools
+import gzip
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
-from typing import Any, Final
+from typing import Annotated, Any, Final
 
 import lance
 import pyarrow as pa
+from fastapi import Header, Response
 
 from lance_atlas import SELECTED_ROWS, Atlas, Channel, Distribution, GoneError, RangeError, Reads, Space, SpaceError, TableIdentity
 from lance_atlas.distribution import NAMES_BYTES, NAMES_ROWS, READ_BYTES, READ_SECONDS, over_table
@@ -30,6 +32,38 @@ from workbench.lancekit.registry import DatasetHandle
 
 #: How a chunk is sent: its id fixes its bytes, so the person's browser keeps it for a year and never asks again.
 LONG_LIVED: Final = {"Cache-Control": "private, max-age=31536000, immutable"}
+
+AcceptEncoding = Annotated[str | None, Header(include_in_schema=False)]
+
+
+def packed(body: bytes) -> bytes:
+    """A map's points as they are kept and sent: gzip at its lowest level. A chunk of 921 kB is 164 kB of it for 3 ms, once,
+    and a browser takes gzip from any address, where it takes zstd from a secure one alone."""
+    return gzip.compress(body, 1, mtime=0)
+
+
+def as_accepted(answer: Response, accept_encoding: str | None) -> Response:
+    """``answer``, whose body is :func:`packed`, as its client takes it: so, or unpacked for one that takes no gzip. Its tag
+    is a weak one, since it names the two alike."""
+    answer.headers["Vary"] = "Accept-Encoding"
+    if (tag := answer.headers.get("ETag")) is not None:
+        answer.headers["ETag"] = f"W/{tag}"
+    if answer.status_code == 304:
+        return answer
+    if _takes_gzip(accept_encoding or ""):
+        answer.headers["Content-Encoding"] = "gzip"
+        return answer
+    answer.body = gzip.decompress(answer.body)
+    answer.headers["Content-Length"] = str(len(answer.body))
+    return answer
+
+
+def _takes_gzip(accept_encoding: str) -> bool:
+    for offer in accept_encoding.split(","):
+        name, _, weight = offer.partition(";")
+        if name.strip().lower() in ("gzip", "*"):
+            return weight.replace(" ", "").lower() not in ("q=0", "q=0.0", "q=0.00", "q=0.000")
+    return False
 
 
 class SummarisedReads(Reads):

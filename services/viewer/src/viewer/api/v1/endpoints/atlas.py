@@ -38,14 +38,14 @@ import pyarrow as pa
 from fastapi import APIRouter, Path, Query, Request, Response
 from starlette.concurrency import run_in_threadpool
 
-from lance_atlas import POINT_BYTES, Answer, Atlas, ChunkRef, Distribution, chunks
+from lance_atlas import POINT_BYTES, Atlas, ChunkRef, Distribution, chunks
 from viewer.api.dependencies import ScanSlotsDep
 from viewer.api.security import READS_DATASET, CallerDep, SettingsDep
 from viewer.api.v1.endpoints.chunks import alignments_binding
 from viewer.api.v1.endpoints.system import DURATION_COLUMN
 from viewer.core.config import ViewerSettings
 from viewer.schemas.atlas import AtlasStatusResponse, ChunkKeys, ChunkRowIds, SelectedPoints
-from viewer.services.atlas_reads import LONG_LIVED, READS, as_problems, counted, described_space, table_identity
+from viewer.services.atlas_reads import LONG_LIVED, READS, AcceptEncoding, as_accepted, as_problems, counted, described_space, packed, table_identity
 from viewer.services.derived_views import ATLAS_POINTS
 from viewer.services.matches import every_match, match_body
 from viewer.services.plain_rows import at_version
@@ -151,7 +151,7 @@ def atlas_points_manifest(
     fetches by id from ``/points/{chunk}`` as its view needs them.
 
     Each row names a chunk's ``id``, its ``fragment``, its row range (``start``, ``end``) and ``rows``, its ``group``,
-    the ``bytes`` it is expected to take on the wire (:data:`lance_atlas.POINT_BYTES` a row) and, where the table keeps a zone map of
+    the ``bytes`` it is expected to take unpacked (:data:`lance_atlas.POINT_BYTES` a row) and, where the table keeps a zone map of
     the space's x and of its y, the box its points lie in as drawn (``min_x``, ``min_y``, ``max_x``, ``max_y``; null
     where it does not, and a chunk then says its box itself). The metadata carries the ``space``, the ``count`` of rows
     in all, and the most points a page reads ``whole`` and holds in ``detail`` past that (the viewer's settings).
@@ -181,6 +181,7 @@ def atlas_points_sample(
     dataset: DatasetParam = None,
     at: AtParam = None,
     if_none_match: IfNoneMatch = None,
+    accept_encoding: AcceptEncoding = None,
 ) -> Response:
     """A sample of a space's points, drawn by a page before any chunk where the space is past what it reads whole: the
     rows at :data:`SAMPLE_POINTS` evenly spaced live positions in the table's scan order (every row where it holds no
@@ -201,9 +202,9 @@ def atlas_points_sample(
                 cut("points of a sample", f"{SAMPLE_POINTS:,} of {atlas.rows:,}")
             sample = atlas.sample(SAMPLE_POINTS)
         answered(sample.rows)
-        return sample.body
+        return packed(sample.body)
 
-    answer = answer_bytes(state.answers, key, if_none_match, build)
+    answer = as_accepted(answer_bytes(state.answers, key, if_none_match, build), accept_encoding)
     # Read at the version the manifest was planned at, which the open above may have moved past.
     read_summary.opened(handle.qualified_table(requested.table), TableAt.parse(version).version)
     return answer
@@ -220,10 +221,12 @@ def atlas_points_chunk(
     space: SpaceParam = None,
     dataset: DatasetParam = None,
     at: AtParam = None,
+    accept_encoding: AcceptEncoding = None,
 ) -> Response:
     """Fetch one chunk of a space's points by its id: one Arrow IPC stream (``x``/``y``, the identity keys,
     ``rowid``, the ``doc`` dictionary, the ``cluster`` codes and the channels, each dictionary the chunk's own; the doc
-    labels in ``docFiles``). Sent ``private, max-age`` of a year and ``immutable``: the id fixes the bytes.
+    labels in ``docFiles``). Sent ``private, max-age`` of a year and ``immutable``: the id fixes the bytes. Kept, and
+    sent to a client that takes it, compressed (`viewer.services.atlas_reads.packed`).
 
     Read as the caller on every fetch, like any read: the dataset resolved and the table opened as them (a refusal
     is theirs, whatever id they name), and the id derived again from the fragment that open holds, so an id the table no
@@ -234,10 +237,10 @@ def atlas_points_chunk(
     ds = handle.dataset(requested.table)
     ref = ChunkRef(id=chunk, fragment=fragment, start=start, end=end)
 
-    def build() -> Answer:
+    def build() -> bytes:
         points = atlas.chunk(ref)
         answered(points.rows)
-        return points
+        return packed(points.body)
 
     with as_problems():
         atlas = _atlas(handle, requested, ds)
@@ -245,8 +248,8 @@ def atlas_points_chunk(
         atlas.require_current(ref)
         # Kept by its id, which fixes its bytes, so no version is in its key.
         key = AnswerKey(dataset=dataset_of(handle), reads=(), request=request_digest("atlas-points-chunk", chunk))
-        built = state.answers.get_or_build(key, build, lambda c: len(c.body) + 256)
-    return arrow_bytes_answer(built.body, headers=LONG_LIVED)
+        built = state.answers.get_or_build(key, build, lambda body: len(body) + 256)
+    return as_accepted(arrow_bytes_answer(built, headers=LONG_LIVED), accept_encoding)
 
 
 ColumnParam = Annotated[str, Query(min_length=1, max_length=1024, description="A column of the map's items the dataset's description shows.")]

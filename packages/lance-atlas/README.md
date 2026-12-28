@@ -50,7 +50,7 @@ Every answer but a distribution is one Arrow IPC stream (`application/vnd.apache
 | `fragment`, `start`, `end` | `uint32` | the Lance fragment, and the range of its live rows; an app takes them back with the id |
 | `rows` | `uint32` | the rows it reads; one with no x or no y is no point, so its points are at most these |
 | `group` | dictionary | `atlas:<space>` |
-| `bytes` | `uint32` | what it is expected to take on the wire, 40 bytes a row: for a bound on what is in flight |
+| `bytes` | `uint32` | what its body is expected to take before any compression, 40 bytes a row: for a bound on what is in flight |
 | `min_x`, `min_y`, `max_x`, `max_y` | `float32` | the box its points lie in as drawn, null where the table keeps no zone map of both |
 
 Metadata: `space`, `version` (what the sample and a distribution are asked at), `count` (the rows in all), and `whole` and

@@ -15,6 +15,8 @@ fragment's rows read as one column group. Driven over HTTP against real pylance 
   theirs over the physical rows it was read from (a deleted row's included), and a fragment appended after them has
   none; a chunk is sent for the browser to keep;
 - the ids change with what the code puts in a chunk, since a browser keeps one for a year;
+- a map's chunk and its sample cross the network compressed for a client that takes gzip, and as they are for one that
+  does not, the same rows either way, the sample still revalidated by its tag;
 - a chunk id grants nothing: a caller the catalog refuses is refused whatever id it names. Driven against a REST catalog
   on a real socket that answers per bearer (``tests.vending_catalog``).
 """
@@ -89,6 +91,30 @@ def _rows(docs: list[str], first: int = 0) -> pa.Table:
 
 def _app(root: Path) -> FastAPI:
     return create_viewer_app(ViewerSettings.model_validate({**lakehouse_dir(str(root))}))
+
+
+def test_a_maps_points_are_sent_compressed_to_a_client_that_takes_gzip(tmp_path: Path) -> None:
+    write_table(tmp_path, ["wh", "corpus", "chunks"], _rows([f"d{i // 50}" for i in range(2_000)]), descriptor=_DESCRIPTOR)
+
+    with TestClient(_app(tmp_path)) as client:
+        manifest = read_table(client.get("/api/atlas/points", params=_DATASET))
+        chunk = manifest.to_pylist()[0]
+        doors = {
+            f"/api/atlas/points/{chunk['id']}": {**_DATASET, **{name: chunk[name] for name in ("fragment", "start", "end")}},
+            "/api/atlas/sample": {**_DATASET, "version": meta(manifest, "version")},
+        }
+        for door, params in doors.items():
+            # Plain first, so the second is answered from what the first left kept.
+            plain = client.get(door, params=params, headers={"Accept-Encoding": "br, gzip;q=0"})
+            packed = client.get(door, params=params, headers={"Accept-Encoding": "gzip, br"})
+
+            assert "content-encoding" not in plain.headers
+            assert packed.headers["content-encoding"] == "gzip"
+            assert {plain.headers["vary"], packed.headers["vary"]} == {"Accept-Encoding"}
+            assert int(packed.headers["content-length"]) * 2 < int(plain.headers["content-length"])
+            assert packed.content == plain.content
+            assert read_table(packed).num_rows == 2_000
+        assert client.get(door, params=params, headers={"If-None-Match": packed.headers["etag"]}).status_code == 304
 
 
 def test_the_atlas_and_a_recording_are_read_by_manifest_then_chunks_and_a_small_one_is_one_chunk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
