@@ -914,6 +914,7 @@ async def test_a_write_the_lakehouse_still_settles_is_waited_for_and_the_project
     out = await _publish_over_http(store, project_id, lakehouse, sleep=sleep)
 
     assert (len(lakehouse.applied("table/insert")), lakehouse.table(out.table_id).count_rows()) == (3, 4)
+    assert lakehouse.clock_offset >= 900, "the insert was answered from what stands, not by the lakehouse once it had settled it"
     waiting = shown[1:]
     assert len(set(waiting)) == 1, "the step and its instant are when the wait began, through every wait of it"
     assert waiting[0][0] == (
@@ -954,6 +955,7 @@ async def test_a_write_that_landed_and_is_never_answered_is_read_in_the_lakehous
     ("door", "write"),
     [
         pytest.param("namespace/create", f"the namespace {TARGET}", id="the-namespace"),
+        pytest.param("table/create", "batch 1 of 4", id="the-table"),
         pytest.param("table/insert", "batch 2 of 4", id="a-batch"),
     ],
 )
@@ -973,7 +975,8 @@ async def test_a_write_that_did_not_land_and_is_never_answered_fails_saying_the_
     assert (failed.state, error.startswith(f"the lakehouse did not take {write}: ")) == (ProjectState.PUBLISH_FAILED, True), error
     assert "is held by an attempt that has not finished" in error
     assert "If it says the same then, abandon this publish on the Publish screen" in error
-    assert "publishing again writes the rest" not in error
+    assert "publishing again writes the rest" not in error and "partial table" not in error
+    assert "asked again" not in (failed.publish_progress or ""), "the failed step reads as one that still waits"
     assert 900 < lakehouse.clock_offset < 3600
 
 

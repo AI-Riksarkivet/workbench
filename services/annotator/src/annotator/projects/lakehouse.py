@@ -115,7 +115,7 @@ type Waiting = Callable[[], Awaitable[None]]
 #: The waits before each resend of a write the catalog answered 409 code 14, an earlier request under its key not
 #: finished. pylance's error carries no response headers, so no `Retry-After` can be read (and Sjöbod's problem mapping sets
 #: one on a 503 only: `lakehouse/problems/ns_errors.py` at `a4b14703c`); together, 1,275 s, these outlast the 15 minutes
-#: after which Sjöbod takes over what a cut-short request left (`catalog/services/request_lease.py` `LEASE` at `c9ccb8bc0`), when a
+#: after which Sjöbod takes over what a cut-short request left (`services/request_lease.py` `LEASE` at `c9ccb8bc0`), when a
 #: resend is answered from the commit the first attempt made, or runs. They end there because the same code also says that
 #: an outcome cannot be known, which no wait changes: what stands in the lakehouse is read then. None is longer than 160 s,
 #: so that each fits the run's lease (`publish_lease_seconds`, 240 s at the least), and one write has them once however its
@@ -193,8 +193,9 @@ class CatalogPublisher:
         try:
             await _sent_again(f"the namespace {namespace}'s create", lambda: _create_namespace(client, request), renew, waiting, self._sleep)
         except KeyInFlightError as exc:
-            if not await asyncio.to_thread(_exists, client, namespace.split(self._delimiter)):
+            if not await asyncio.to_thread(_exists, self._client(), namespace.split(self._delimiter)):
                 raise not_taken(f"the namespace {namespace}", exc) from exc
+            logger.info("the create of namespace %s was never answered, and it exists: the publish goes on", namespace)
 
     async def write_batch(
         self, table_id: str, body: bytes, *, create: bool, key: str, run: PublishRun, renew: Renew | None = None, waiting: Waiting | None = None

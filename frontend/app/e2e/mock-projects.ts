@@ -648,7 +648,7 @@ function seed(sub: string): World {
 		title: 'Ledgers',
 		state: 'publish_failed',
 		publish_error:
-			'batch 2 of 2 encodes to other bytes than were first sent under its key, which the catalog refuses: abandon this publish on the Publish screen (its partial table stays, named on the project) and publish again',
+			'batch 2 of 2 encodes to other bytes than were first sent under its key, which the catalog refuses: abandon this publish on the Publish screen (what it wrote stays, named on the project) and publish again',
 		publish_progress: 'writing batch 2 of 2 to annotations$acme$ledgers_9f8e7d6c5b4a',
 		pending_writes: {
 			table_id: 'annotations$acme$ledgers_9f8e7d6c5b4a',

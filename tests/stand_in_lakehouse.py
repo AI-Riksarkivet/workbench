@@ -224,8 +224,9 @@ class StandInLakehouse:
         #: status and code, applying nothing: as Sjöbod answers a create under a warehouse that does not stand yet (404 code
         #: 1, its names absent) or by a caller not yet granted there (403 code 15).
         self.refused_next: dict[str, list[tuple[int, int]]] = {}
-        #: How many of the next writes on each door are cut short, their key left claimed and the caller told nothing (500
-        #: code 18), and whether they applied first: a resend is answered 409 code 14 for as long as the lease holds.
+        #: How many of the next writes on each door are cut short, their key left claimed, and whether they applied first:
+        #: a resend is answered 409 code 14 for as long as the lease holds. The 500 code 18 each is answered with stands in
+        #: for the answer that never comes, which a caller judges the same, so that no test waits out a timeout.
         self.cut_short: dict[str, tuple[int, bool]] = {}
         #: Sjöbod's lease on an unanswered claim (60 s) and a key record's lifetime (`LANCE_IDEMPOTENCY_LIFETIME_SECONDS`,
         #: 86,400 s by default), each at `c9ccb8bc0`. What a request cut short left is settled after a lease of its own, 15

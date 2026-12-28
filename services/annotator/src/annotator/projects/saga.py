@@ -39,7 +39,8 @@ import hashlib
 import itertools
 import logging
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Protocol
 
@@ -267,14 +268,29 @@ async def run_publish(
         raise PublishRefusal("annotation project does not exist")
     fence = PublishFence(publish_id=project.pending_publish_id, owner=owner)
 
-    async def step(name: str) -> Callable[[], Awaitable[None]]:
-        """Begin a step, answering what a write of it calls when the lakehouse has it wait."""
+    async def step(name: str) -> None:
         if renew is not None:
             await renew()
         await _note(store, project_id, fence, name)
-        return lambda: _note(
-            store, project_id, fence, f"{name}: the lakehouse has not finished an earlier try of this yet, so it is asked again for up to about 20 minutes"
-        )
+
+    @asynccontextmanager
+    async def write_step(name: str) -> AsyncGenerator[Callable[[], Awaitable[None]]]:
+        """A step that writes, yielding what its write calls when the lakehouse has it wait: the project says so until the
+        write ends, however it does."""
+        waited = False
+
+        async def waiting() -> None:
+            nonlocal waited
+            waited = True
+            words = "the lakehouse has not finished an earlier try of this yet, so it is asked again for up to about 20 minutes"
+            await _note(store, project_id, fence, f"{name}: {words}")
+
+        await step(name)
+        try:
+            yield waiting
+        finally:
+            if waited:
+                await _note(store, project_id, fence, name)
 
     if project.published is not None:
         # A retry that got all the way through last time. A crash between recording the publish and
@@ -323,8 +339,8 @@ async def run_publish(
         _require_the_plan_it_started(writes, plan, table_id)
         run = await _judged_run(plan, publisher, namespace, publish_id)
 
-        waiting = await step(f"preparing namespace {namespace}")
-        await publisher.create_namespace(namespace, key=write_key(publish_id, f"namespace:{namespace}"), renew=renew, waiting=waiting)
+        async with write_step(f"preparing namespace {namespace}") as waiting:
+            await publisher.create_namespace(namespace, key=write_key(publish_id, f"namespace:{namespace}"), renew=renew, waiting=waiting)
 
         metadata = table_metadata(project, plan, batches=writes.batches)
         versions = {batch.index: batch.version for batch in writes.written}
@@ -332,20 +348,20 @@ async def run_publish(
         for batch in writes.planned:
             if batch.index in versions:
                 continue
-            waiting = await step(f"writing batch {batch.index + 1} of {writes.batches} to {table_id}")
-            versions[batch.index] = await _write(
-                store,
-                publisher,
-                plan,
-                writes,
-                batch,
-                fence=fence,
-                metadata=metadata,
-                run=run,
-                key_trusted_seconds=key_trusted_seconds,
-                renew=renew,
-                waiting=waiting,
-            )
+            async with write_step(f"writing batch {batch.index + 1} of {writes.batches} to {table_id}") as waiting:
+                versions[batch.index] = await _write(
+                    store,
+                    publisher,
+                    plan,
+                    writes,
+                    batch,
+                    fence=fence,
+                    metadata=metadata,
+                    run=run,
+                    key_trusted_seconds=key_trusted_seconds,
+                    renew=renew,
+                    waiting=waiting,
+                )
             written += 1
 
         await step("recording publish")
@@ -415,7 +431,7 @@ async def _judged_run(plan: PublishPlan, publisher: Publisher, namespace: str, p
 
 
 #: The way out of a publish that cannot be resumed, which a refusal names.
-ABANDON = "abandon this publish on the Publish screen (its partial table stays, named on the project) and publish again"
+ABANDON = "abandon this publish on the Publish screen (what it wrote stays, named on the project) and publish again"
 
 
 def _require_the_plan_it_started(writes: PublishWrites, plan: PublishPlan, table_id: str) -> None:
@@ -448,6 +464,13 @@ async def _landed(publisher: Publisher, writes: PublishWrites, batch: PublishBat
     stands = await publisher.table_rows(writes.table_id)
     held = stands[1] if stands is not None else 0
     if stands is not None and held == batch.end:
+        logger.info(
+            "batch %d of %d was never answered, and %s holds its rows at version %d: recorded as written",
+            batch.index + 1,
+            writes.batches,
+            writes.table_id,
+            stands[0],
+        )
         return stands[0]
     if held != batch.start:
         raise CannotGoOn(
