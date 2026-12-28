@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 from scripts.seed_demo_corpus import DOCUMENTS, pages_dataset, seed_dataset
 from tests.arrow_answer import meta, read_table
 from tests.media_catalog import lake, lakehouse_dir
+from tests.stalled_storage import stalled
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
 from workbench.lancekit import scans
@@ -144,3 +145,15 @@ def test_vectors_no_index_answers_are_judged_before_they_are_read(opened: Open, 
     assert "'embedding'" in refused.text
     assert "past the 1 byte" in refused.text
     assert answered.status_code == 200, answered.text
+
+
+@pytest.mark.parametrize("opens", [pytest.param(True, id="opening"), pytest.param(False, id="reading")])
+def test_neighbours_in_storage_that_stopped_answering_are_given_up_in_time(opened: Open, monkeypatch: pytest.MonkeyPatch, opens: bool) -> None:
+    with opened(metric="cosine") as client:
+        with stalled(monkeypatch, opens=opens):
+            late = _ask(client, *PAGES[0])
+        after = _ask(client, *PAGES[0])
+
+    told = "finding an item's neighbours took longer than 0.2 s and was given up; its storage may be slow to answer: try again"
+    assert (late.status_code, late.json()["detail"]) == (503, told)
+    assert [page for page, _ in _near(after)] == [2, 1, 3]

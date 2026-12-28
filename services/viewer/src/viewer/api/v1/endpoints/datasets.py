@@ -529,7 +529,7 @@ async def table_rows(
     422 for one the table cannot answer, 400 for one past its bounds). One Arrow IPC stream of the rows as Lance reads
     them (`viewer.services.plain_rows.read_page`), tagged by the table at the version read
     (`workbench.lancekit.answers`): the same page after no commit is answered 304. A filtered read stops once every
-    caller waiting for it has left."""
+    caller waiting for it has left, and a search or a ranking is answered in time (`workbench.lancekit.timed_reads`)."""
     query = RowsQuery(
         offset=offset,
         limit=limit,
@@ -544,6 +544,7 @@ async def table_rows(
     )
 
     asked(*query.words())
+    timed = state.searches.of("this search" if q is not None else "finding similar rows") if q is not None or near is not None else None
 
     def _open() -> tuple[AnswerKey, Callable[[threading.Event | None], bytes]]:
         handle = dataset_handle(state, dataset_id, caller)
@@ -554,10 +555,14 @@ async def table_rows(
             reads=(TableRead.of(qualified, ds),),
             request=request_digest(declared_digest(handle), "rows", query.model_dump(mode="json")),
         )
-        return key, lambda stop: arrow_body(read_page(ds, info, qualified, query, sorts, stop))
 
-    key, build = await run_in_threadpool(_open)
-    if not (query.filters or query.sort):
+        def page(stop: threading.Event | None) -> bytes:
+            return arrow_body(read_page(ds, info, qualified, query, sorts, stop))
+
+        return key, lambda stop: timed.within(lambda: page(stop)) if timed else page(stop)
+
+    key, build = await (timed.run(_open, request.is_disconnected) if timed else run_in_threadpool(_open))
+    if not (query.filters or query.sort or timed):
         return await run_in_threadpool(lambda: answer_bytes(state.answers, key, if_none_match, lambda: build(None)))
     if (unchanged := not_modified(key, if_none_match)) is not None:
         return unchanged

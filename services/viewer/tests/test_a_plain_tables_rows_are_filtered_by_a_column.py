@@ -14,20 +14,24 @@ import threading
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 import lance
 import pyarrow as pa
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from tests.arrow_answer import meta, read_table
+from tests.stalled_storage import stalled
 from viewer.core.config import ViewerSettings, get_viewer_settings
 from viewer.main import create_viewer_app
 from viewer.services import plain_rows
+from workbench import build_slots
 from workbench.build_slots import BuildSlots, CallerGone
 from workbench.lancekit import scans
 from workbench.lancekit.introspect import dataset_info
+from workbench.lancekit.timed_reads import TimedReads
 
 
 ROWS = "/api/datasets/survey~/tables/survey/rows"
@@ -323,3 +327,33 @@ def test_a_filtered_read_nobody_waits_for_stops_and_gives_its_slot_back(tmp_path
         plain_rows.read_page(ds, dataset_info(ds, "survey"), "survey~survey", asked, slots, stop)
 
     slots.acquire().release()
+
+
+@pytest.mark.parametrize("opens", [pytest.param(True, id="opening"), pytest.param(False, id="reading")])
+@pytest.mark.parametrize(
+    ("asked", "doing"),
+    [
+        pytest.param({"q": "salt"}, "this search", id="a text search"),
+        pytest.param({"near": 0}, "finding similar rows", id="similar rows"),
+    ],
+)
+def test_a_search_of_storage_that_stopped_answering_is_given_up_and_holds_its_slot_until_it_answers(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asked: dict[str, str | int], doing: str, opens: bool
+) -> None:
+    ds = lance.dataset(str(tmp_path / "survey.lance"))
+    ds.create_scalar_index("note", "INVERTED")
+    ds.create_index("place", "IVF_FLAT", num_partitions=1)
+    monkeypatch.setattr(build_slots, "TURN_SECONDS", 0.1)
+    cast("FastAPI", client.app).state.resources.searches = TimedReads(1)
+
+    with stalled(monkeypatch, opens=opens):
+        late, busy = client.get(ROWS, params=asked), client.get(ROWS, params=asked)
+        other = client.get("/api/datasets")
+    # In line for the slot, which the first read gives back once the storage answers it.
+    monkeypatch.setattr(build_slots, "TURN_SECONDS", 30)
+    after = client.get(ROWS, params=asked)
+
+    assert (late.status_code, late.json()["detail"]) == (503, f"{doing} took longer than 0.2 s and was given up; its storage may be slow to answer: try again")
+    assert (busy.status_code, busy.headers.get("retry-after"), other.status_code) == (503, "5", 200)
+    assert after.status_code == 200, after.text
+    assert read_table(after).num_rows == 2

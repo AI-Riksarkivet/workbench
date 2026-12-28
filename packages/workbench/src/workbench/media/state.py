@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from workbench.lancekit.answers import Answers
 from workbench.lancekit.registry import DatasetRegistry
+from workbench.lancekit.timed_reads import TimedReads
 from workbench.media.config import MediaSettings
 
 
@@ -67,6 +68,8 @@ class AppState(BaseModel):
     # The slots a sorted or filtered page takes (workbench.build_slots.BuildSlots, `workbench.lancekit.scans.SCAN_SLOTS`),
     # made on the first page of rows by the event loop, as the derived slots are.
     sort_slots: Any | None = None
+    #: The text searches and the lists of like rows under way, each bounded in time (`workbench.lancekit.timed_reads`).
+    searches: TimedReads = Field(default_factory=TimedReads)
     # The slots a read of `derive`'s answer takes (`viewer.core.config.DERIVE_READS`), made as the derived slots are.
     derive_slots: Any | None = None
     # The viewer's own opens of the tables its signed media URLs name (viewer.services.signed_media.ServiceReads), built

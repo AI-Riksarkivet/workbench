@@ -33,6 +33,7 @@ from workbench.exceptions import ServiceUnavailableError, ValidationError
 from workbench.lancekit.nearest import vector_search
 from workbench.lancekit.row_filters import RowFilter, where_of
 from workbench.lancekit.scans import SCAN_OPTIONS, in_scan_slot, judged
+from workbench.lancekit.timed_reads import TimedRead
 from workbench.lancekit.words import words_query
 
 
@@ -361,6 +362,7 @@ def plan_search(
     filters: tuple[RowFilter, ...] = (),
     image_bytes: bytes | None,
     deadline: Deadline,
+    timed: TimedRead,
 ) -> SearchContext | None:
     """One search of one dataset, its tables opened, its filters judged and its query embedded; ``None`` for a request with
     neither text nor a picture, which ranks nothing: the rows its filters admit are the viewer's to list (``GET /api/rows``).
@@ -369,17 +371,18 @@ def plan_search(
         ValidationError: The dataset cannot answer the search, the person's picture is wrong, or the filters are more to
             read than a filter may.
         UnprocessableError: A filter names no column of the searched table, or an operator or a value its column does not take.
-        ServiceUnavailableError: The embedding server did not answer within ``deadline``.
+        ServiceUnavailableError: The embedding server did not answer within ``deadline``, or the tables within the read's time.
         VersionGoneError: The read names a version that a table does not hold any more.
+        BuildsBusy: Every slot of ``timed`` is taken.
     """
-    target = resolve_target(handle, spec.table)
+    target = timed.within(lambda: resolve_target(handle, spec.table))
     where = where_of(target.row_ds.schema, filters) or None
     if not spec.q and not spec.q_vec and image_bytes is None:
         return None
     if (why := target.lost_modes.get(spec.mode)) is not None:
         raise ValidationError(f"this dataset cannot be searched this way: {why}")
     if where:
-        _require_filters_within_bounds(handle, target, filters)
+        timed.within(lambda: _require_filters_within_bounds(handle, target, filters))
     text_vec, image_vec = _embedded(target, spec, image_bytes, get_embedder, deadline)
     return SearchContext(
         target=target,
@@ -393,24 +396,26 @@ def plan_search(
     )
 
 
-def run_search(ctx: SearchContext | None, *, get_reranker: Callable[[], VLLMReranker], slots: BuildSlots, stop: threading.Event | None) -> pa.Table:
+def run_search(
+    ctx: SearchContext | None, *, get_reranker: Callable[[], VLLMReranker], slots: BuildSlots, timed: TimedRead, stop: threading.Event | None
+) -> pa.Table:
     """The hits of the search ``ctx`` plans, as `postprocess_hits` completes them. A filtered one ranks in one of ``slots``,
     until its deadline or until ``stop`` is set (`workbench.lancekit.scans.in_scan_slot`), and gives it back before the
-    reranker is asked.
+    reranker is asked. Whatever it reads is of the one read ``timed``, whose time a model's is no part of.
 
     Raises:
         ValidationError: The dataset cannot answer the search.
-        BuildsBusy: The search is filtered and every slot is taken.
+        BuildsBusy: Every slot it may rank in is taken.
         CallerGone: ``stop`` was set.
-        ServiceUnavailableError: The reranker did not answer by the search's deadline, or the filtered ranking ran past its
-            own.
+        ServiceUnavailableError: The reranker did not answer by the search's deadline, or what it reads ran past its own.
     """
     if ctx is None:
         return pa.table({})
     if ctx.where:
-        ranked = in_scan_slot(slots, stop, lambda check: _dispatch(ctx.model_copy(update={"check": check})), doing="this filtered search")
+        ranked = timed.within(lambda: in_scan_slot(slots, stop, lambda check: _dispatch(ctx.model_copy(update={"check": check})), doing="this filtered search"))
     else:
-        ranked = _dispatch(ctx)
+        ranked = timed.within(lambda: _dispatch(ctx))
     hits = _maybe_rerank(ctx, ranked.hits, get_reranker) if ranked.by_text else ranked.hits
     # A table with no columns has as many rows as it is sliced to (pyarrow 25.0.0), and no ranking may find a hit.
-    return postprocess_hits(hits.slice(0, ctx.spec.n) if hits.num_rows else hits, ctx.target)
+    best = hits.slice(0, ctx.spec.n) if hits.num_rows else hits
+    return timed.within(lambda: postprocess_hits(best, ctx.target))

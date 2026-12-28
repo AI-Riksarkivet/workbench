@@ -25,6 +25,7 @@ import { readLog } from './read-log.svelte.ts';
 import { versionGone } from './version-gone.svelte.ts';
 
 /** How long a read is waited for: past the 15 s a service gives one of its own (`workbench.lancekit.scans.FILTER_SECONDS`,
+ *  16 s with a search's opens, `workbench.lancekit.timed_reads.READ_SECONDS`,
  *  `viewer.services.derived_views.DEADLINE_SECONDS`), so its answer, or why it stopped, reaches the page and is not begun
  *  again; and no longer, so that a hung service does not stack reads. */
 const FETCH_TIMEOUT_MS = 20_000;

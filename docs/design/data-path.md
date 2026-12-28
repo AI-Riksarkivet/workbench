@@ -996,6 +996,17 @@ from the page cache unless said, the host under a load of 10 to 20:
   fragments of 90 texts of 2 MB held 275 MiB one file ahead, 476 to 576 MiB sixteen ahead, and 275 by this rule. That is
   still past the slot's 256 MiB, on a filter judged to hold 180: the judgement is short on texts that long.
 
+**A text search and a list of the rows most like one** scan nothing where an index answers them, so they take no such slot;
+but a store that stopped answering holds them as long as it likes, and Lance ends none from outside. Each of their steps
+(the tables' opens, the ranking, the rows' cells) therefore runs on one of 16 threads kept for them
+(`workbench.lancekit.timed_reads`), and all of one read's steps have 16 s between them, within the 20 s the app waits; what
+search waits for a model is not of it. A step holds its thread until the store answers, so a pod never has more than 16
+stuck: one more is refused after its 3 s in line, with Retry-After, and no thread that answers requests is held past the
+16 s. A slow open that was given up still ends, and is held for whoever asks next. Measured 2026-12-28 on a table of 20,000
+rows in the pinned RustFS behind a store made to wait 20 s a request, 18 asked at once: 16 were refused at 16.0 s and 2 at
+3.0, the datasets list answered in 5 s, and the threads were free as soon as the store answered. On a sound store it costs
+nothing that shows: a search took 53.5 ms and 54.1, similar rows 77.8 and 77.3, at 20 ms a request.
+
 A plain binary column takes no filter (Lance reads each value whole). A list takes one, whether it holds a whole item
 (`array_has`: 5 reads of 1.2 MB over 200,000 rows, where its nulls took 1,179), and a JSON value whether its text, as the
 page writes it, holds the words (`json_extract`: 8.1 MB). A blob column's nulls read its descriptors alone.

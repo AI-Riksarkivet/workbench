@@ -16,7 +16,6 @@ import pyarrow as pa
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 from pydantic import BaseModel, ConfigDict
 from pydantic import ValidationError as PydanticValidationError
-from starlette.concurrency import run_in_threadpool
 
 from search.api.dependencies import EmbedderFactoryDep, RerankerFactoryDep, ScanSlotsDep, StateDep
 from search.api.security import READS_DATASET, CallerDep, FanOut
@@ -70,6 +69,12 @@ class _Searching:
         self._gone = request.is_disconnected
         self._get_embedder, self._get_reranker, self._slots = get_embedder, get_reranker, slots
         self.state = state
+        #: What the search reads, its tables' opens among it, whichever datasets it searches.
+        self.timed = state.searches.of("this search")
+
+    async def read[T](self, step: Callable[[], T]) -> T:
+        """A step of what the search reads, run in a thread within its time."""
+        return await self.timed.run(step, self._gone)
 
     def one(
         self, handle: DatasetHandle, spec: SearchSpec, filters: tuple[RowFilter, ...], image_bytes: bytes | None = None
@@ -84,9 +89,10 @@ class _Searching:
                 filters=filters,
                 image_bytes=image_bytes,
                 deadline=Deadline(self.state.settings.models_deadline_seconds),
+                timed=self.timed,
             )
         )
-        return lambda stop: compacted(run_search(plan(), get_reranker=self._get_reranker, slots=self._slots, stop=stop))
+        return lambda stop: compacted(run_search(plan(), get_reranker=self._get_reranker, slots=self._slots, timed=self.timed, stop=stop))
 
     async def hits(self, key: AnswerKey | None, run: Callable[[threading.Event | None], pa.Table]) -> pa.Table:
         """What ``run`` finds, kept under ``key`` or searched now, and ended once nobody waits."""
@@ -157,13 +163,13 @@ async def search_get(
             raise UnprocessableError("at= names the versions of one dataset's tables, and a fan-out over corpora reads each at its latest")
         if not corpus or (not spec.q and not spec.q_vec):
             return _answered(_Hits(rows=pa.table({})), if_none_match)
-        key, run = await run_in_threadpool(_fused_search, searching, corpus, spec, wanted, caller)
+        key, run = await searching.read(lambda: _fused_search(searching, corpus, spec, wanted, caller))
     else:
         state = searching.state
-        handle = await run_in_threadpool(lambda: dataset_handle(state, spec.dataset, caller, known_revision=_known_revision(request), at=at))
+        handle = await searching.read(lambda: dataset_handle(state, spec.dataset, caller, known_revision=_known_revision(request), at=at))
         if not spec.q and not spec.q_vec:
             return _answered(_Hits(rows=pa.table({})), if_none_match)
-        key, run = await run_in_threadpool(_search_key, state, handle, spec, wanted, None), searching.one(handle, spec, wanted)
+        key, run = await searching.read(lambda: _search_key(state, handle, spec, wanted, None)), searching.one(handle, spec, wanted)
     asked(*search_in_words(spec, wanted))
     if (unchanged := not_modified(key, if_none_match)) is not None:
         return unchanged
@@ -278,7 +284,7 @@ async def search_post(
         image_bytes = await image.read(_MAX_IMAGE_BYTES + 1) or None
         if image_bytes is not None and len(image_bytes) > _MAX_IMAGE_BYTES:
             raise ValidationError(f"image upload exceeds {_MAX_IMAGE_BYTES // (1024 * 1024)} MB")
-    handle = await run_in_threadpool(lambda: dataset_handle(searching.state, dataset, caller, known_revision=_known_revision(request), at=at))
+    handle = await searching.read(lambda: dataset_handle(searching.state, dataset, caller, known_revision=_known_revision(request), at=at))
     wanted = RowFilter.parse(filters)
     # The table and the filters are named in the query string, and the rest of the search in the form.
     spec = spec.model_copy(update={"table": table})
@@ -286,5 +292,5 @@ async def search_post(
         return arrow_answer(pa.table({}))
     asked(*search_in_words(spec, wanted), "with a picture" if image_bytes else None)
 
-    key = await run_in_threadpool(_search_key, searching.state, handle, spec, wanted, image_bytes)
+    key = await searching.read(lambda: _search_key(searching.state, handle, spec, wanted, image_bytes))
     return arrow_answer(await searching.hits(key, searching.one(handle, spec, wanted, image_bytes)), headers=UNKEPT)

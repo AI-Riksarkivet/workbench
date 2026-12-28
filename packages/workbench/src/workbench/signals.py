@@ -133,6 +133,7 @@ class Bound(StrEnum):
     DERIVED_BUILDS = "derived_builds"
     DERIVE_READS = "derive_reads"
     SORT_OR_FILTER = "sort_or_filter"
+    SEARCHES = "searches"
     PICTURE_SEARCHES = "picture_searches"
     SEARCH_RATE = "search_rate"
     LIVE_STREAMS = "live_streams"

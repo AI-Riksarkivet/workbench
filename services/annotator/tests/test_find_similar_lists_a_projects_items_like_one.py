@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from annotator.projects.models import Shape
 from annotator.state.store import AnnotatorStore
 from tests.model_item import DATASET, DOC, EMBEDDER, Build
+from tests.stalled_storage import stalled
 
 
 #: The documents of tasks t2 to t5, beside t1's (`DOC`).
@@ -91,3 +92,13 @@ def test_where_nothing_can_be_compared_no_item_is_listed_and_the_answer_says_why
     body = similar.json()
     assert (body["details"], body["matched"]) == ([], 0)
     assert body["similar"] == {"task_id": "t1", "model": None, "compared": 0, **said}
+
+
+def test_items_like_one_in_storage_that_stopped_answering_are_given_up_in_time(client_for: Build, monkeypatch: pytest.MonkeyPatch) -> None:
+    client = client_for(None, more_docs=MORE_DOCS, vectors=VECTORS)
+
+    with stalled(monkeypatch):
+        late = client.get("/projects/p1/tasks/t1/similar", params=GRID)
+
+    told = "finding similar items took longer than 0.2 s and was given up; its storage may be slow to answer: try again"
+    assert (late.status_code, late.json()["detail"]) == (503, told)

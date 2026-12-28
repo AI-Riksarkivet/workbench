@@ -22,7 +22,7 @@ import logging
 from enum import StrEnum
 from typing import Annotated, Any, Final, Self
 
-from fastapi import APIRouter, Depends, Path, Query, status
+from fastapi import APIRouter, Depends, Path, Query, Request, status
 from pydantic import AwareDatetime, BaseModel, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
@@ -817,6 +817,7 @@ async def list_project_tasks(
 
 @router.get("/{project_id}/tasks/{task_id}/similar", response_model_exclude_unset=True, dependencies=[READS_DATASET])
 async def list_similar_tasks(
+    request: Request,
     project_id: ProjectId,
     task_id: TaskId,
     caller: CallerDep,
@@ -839,7 +840,8 @@ async def list_similar_tasks(
     items the filters keep (for a labeler, `open_to` them), so a project's item farther out than that is not listed.
     Asked in this order: 404 unless the caller may view the project and the item is its; 403 unless they may read the
     item's dataset. Where the dataset declares no vectors, or the item holds none, it lists no item and ``similar``
-    says why: a state of the dataset, not a refused request.
+    says why: a state of the dataset, not a refused request. 503 where the read outlasts its time
+    (`workbench.lancekit.timed_reads`).
     """
     await require_view(checker, subject, f"project:{project_id}", unseen_project(project_id))
     seed = await store.get_task(task_id)
@@ -852,7 +854,8 @@ async def list_similar_tasks(
     await require_read(state.settings.sources, checker, subject, [dataset])
     ask = PageAsk(limit=limit, offset=offset, around=around)
     try:
-        near = await run_in_threadpool(neighbours, state, caller, dataset, unit, seed.source.table)
+        timed = state.searches.of("finding similar items")
+        near = await timed.run(lambda: neighbours(state, caller, dataset, unit, seed.source.table), request.is_disconnected)
     except NothingToCompare as nothing:
         # A state of the dataset the read describes: the listing of no item, and why.
         narrowed = filters.model_copy(update={"near": Near(dataset=dataset, default=state.settings.default_dataset, units=[])})

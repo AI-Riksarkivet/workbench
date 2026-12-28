@@ -27,6 +27,7 @@ from search.services import frames, service
 from tests.loopback import refusing
 from tests.media_catalog import write_table
 from tests.media_services import running
+from tests.stalled_storage import stalled
 from workbench import build_slots
 from workbench.build_slots import BuildSlots
 from workbench.lancekit import scans
@@ -440,3 +441,17 @@ def test_a_filtered_search_nobody_waits_for_ends_before_its_next_ranking(corpus:
         assert ended.wait(30)
 
     assert (answer.status_code, ranked) == (503, ["keyword"])
+
+
+@pytest.mark.parametrize("opens", [pytest.param(True, id="opening"), pytest.param(False, id="reading")])
+@pytest.mark.parametrize("mode", ["fts", "hybrid", "all"])
+def test_a_search_of_storage_that_stopped_answering_is_given_up_in_time(corpus: Path, monkeypatch: pytest.MonkeyPatch, mode: str, opens: bool) -> None:
+    asked = {"q": "ship", "mode": mode}
+    with _search(corpus, monkeypatch) as client:
+        cast("FastAPI", client.app).dependency_overrides[get_embedder] = lambda: _Embedder
+        with stalled(monkeypatch, opens=opens):
+            late = client.get("/api/search", params=asked)
+        after = client.get("/api/search", params=asked)
+
+    assert _told(late) == (503, "this search took longer than 0.2 s and was given up; its storage may be slow to answer: try again")
+    assert _hits(after) == 20

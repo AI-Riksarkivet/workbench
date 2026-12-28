@@ -6,7 +6,6 @@ from typing import Annotated
 
 import pyarrow as pa
 from fastapi import APIRouter, Query, Request, Response
-from starlette.concurrency import run_in_threadpool
 
 from viewer.api.dependencies import ScanSlotsDep
 from viewer.api.security import READS_DATASET, CallerDep
@@ -54,10 +53,12 @@ async def neighbours(
 
     404 for a dataset that lists no rows and for an item it does not hold; 422 for a key of another shape than the
     descriptor's; 400 where the vectors no index covers are more than a scan may read; 503 with Retry-After where another
-    scan outlasts its turn (`workbench.build_slots.in_turn`).
+    scan outlasts its turn (`workbench.build_slots.in_turn`), and 503 where the read outlasts its time
+    (`workbench.lancekit.timed_reads`).
     """
 
     asked(f"the {n} rows nearest {' / '.join(key)}")
+    timed = state.searches.of("finding an item's neighbours")
 
     def _open() -> tuple[AnswerKey, Callable[[threading.Event | None], bytes]]:
         handle = dataset_handle(state, dataset, caller, at=at)
@@ -99,9 +100,9 @@ async def neighbours(
             hits = read_hits(handle, rows, hit_columns(declared, set(rows.schema.names)), filter=wanted, text_max=LISTED_TEXT_CHARS)
             return body(in_order(finalize_hits(handle, hits, search), found.rows, fields), found.compared)
 
-        return answer, build
+        return answer, lambda stop: timed.within(lambda: build(stop))
 
-    answer, build = await run_in_threadpool(_open)
+    answer, build = await timed.run(_open, request.is_disconnected)
     if (unchanged := not_modified(answer, if_none_match)) is not None:
         return unchanged
     return tagged(await in_turn(lambda: state.answers.get_or_build_async(answer, build, len, gone=request.is_disconnected), request.is_disconnected), answer)

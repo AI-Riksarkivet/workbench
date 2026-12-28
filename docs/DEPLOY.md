@@ -683,6 +683,7 @@ The bound a refusal met (`workbench_refusals_total`, by `bound`):
 | --- | --- | --- |
 | `derived_builds` | views built, graphs and people's queries at once in a viewer | `media.viewer.derivedBuilds` |
 | `sort_or_filter`, `derive_reads` | sorts, filters and checks of a table at once in a viewer; answers of `derive` read at once | none: more viewer replicas |
+| `searches` | text searches and lists of similar rows at once in a pod (16), those given up on storage that has not answered yet among them | none: whether the storage answers, then more replicas |
 | `picture_searches` | pictures searched by at once in a search pod | none: more search replicas |
 | `search_rate` | searches of one person | none; not alerted on |
 | `live_streams`, `live_streams_per_person` | live updates one annotator holds, in all and for one person (not alerted on) | `live.streams`, `live.streamsPerPerson` |

@@ -125,7 +125,7 @@ rows refuses the page (409); it takes a derived build slot; every refusal names 
 schema as a plain table (`viewer.services.plain_rows`, the dock's Rows and Row panels, `#lib/plain`): paging, sorting where
 Lance orders a column, narrowing by typed filters (a column, an operator its type offers and a value, never SQL:
 `workbench.lancekit.row_filters`, each column's `operators` in the answer; the chips and form of `#lib/explore/filters`,
-`where=<column>.<operator>.<value>` in the address and in a saved view), text search only where a full-text index is (of texts or lists of them; a phrase only where it keeps positions), similar rows only where a vector index is, neither in a table with its own column under the name Lance gives what it ranks by (`_score`, `_distance`), a blob
+`where=<column>.<operator>.<value>` in the address and in a saved view), text search only where a full-text index is (of texts or lists of them; a phrase only where it keeps positions), similar rows only where a vector index is (these, a dataset's search, its Similar and the grid's find-similar each answered or refused within 16 s, at most 16 steps of them at once in a pod: `workbench.lancekit.timed_reads`), neither in a table with its own column under the name Lance gives what it ranks by (`_score`, `_distance`), a blob
 cell's image or audio previewed through a signed media URL, every read bounded (a page's depth; a sort's keys, judged
 before it runs, a column past 1 GiB on disk (the table's own statistics) or a page whose kept rows, estimated from a
 256-row sample of the column's decoded width, pass 144 MiB refused with the bound named; a filter likewise, with a sort beside it, past 1 GiB of the columns it reads
