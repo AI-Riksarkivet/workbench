@@ -189,6 +189,9 @@ class GraphExplorer {
 	readAgain(dataset: string): void {
 		if (this.dataset !== dataset || this.#attempted !== dataset) return;
 		this.#attempted = null;
+		// One still being read is of the versions left.
+		this.#loadSeq++;
+		this.loading = false;
 		this.steps.open(NO_GRAPH);
 	}
 

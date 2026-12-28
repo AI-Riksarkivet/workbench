@@ -114,7 +114,10 @@ def test_a_maps_points_are_sent_compressed_to_a_client_that_takes_gzip(tmp_path:
             assert int(packed.headers["content-length"]) * 2 < int(plain.headers["content-length"])
             assert packed.content == plain.content
             assert read_table(packed).num_rows == 2_000
-        assert client.get(door, params=params, headers={"If-None-Match": packed.headers["etag"]}).status_code == 304
+        # One weak tag for the sample's two forms, and what a cache tells them apart by said on the answer of none too.
+        assert packed.headers["etag"].startswith("W/")
+        unchanged = client.get(door, params=params, headers={"If-None-Match": packed.headers["etag"]})
+        assert (unchanged.status_code, unchanged.headers["vary"]) == (304, "Accept-Encoding")
 
 
 def test_the_atlas_and_a_recording_are_read_by_manifest_then_chunks_and_a_small_one_is_one_chunk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

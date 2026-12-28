@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { LaidOut } from './force-layout.ts';
 import { graphKeys } from './graph-keys.ts';
 import type { FoundPaths, GraphPart, Grown, Place } from './graph-parts.ts';
 import { GraphState, NO_GRAPH, type GraphSource } from './graph-state.svelte.ts';
+import { layoutApart } from './layout-apart.ts';
+
+// Vitest runs no browser's worker: each test says what one answers, and when.
+vi.mock('./layout-apart.ts', () => ({ layoutApart: vi.fn() }));
 
 const partOf = (
 	ids: readonly string[],
@@ -516,5 +521,64 @@ describe('the steps on a graph drawn', () => {
 		beside.open(typed(partOf(['x', 'y'], []), ['Kaj', 'Bark']));
 
 		expect(steps.types.list).toEqual(['Skepp', 'Styrman', 'Ort', 'Bark', 'Lots', 'Ahl', 'Kaj']);
+	});
+});
+
+describe('A graph of more than 200 nodes', () => {
+	const ids = Array.from({ length: 201 }, (_, i) => `n${i}`);
+	const large = (): GraphPart =>
+		partOf(
+			ids,
+			ids.slice(1).map((id, i) => [ids[i]!, id] as const),
+		);
+	/** Every node where no layout of the page's own would put it. */
+	const line: LaidOut = {
+		idToIdx: new Map(ids.map((id, i) => [id, i])),
+		x: Float32Array.from(ids, (_, i) => i * 1000),
+		y: new Float32Array(ids.length),
+		size: new Float32Array(ids.length),
+		degree: new Uint32Array(ids.length).fill(1),
+		edges: new Uint32Array(0),
+		edgeRow: new Uint32Array(0),
+	};
+	const last = (steps: GraphState): Place | undefined => placesOf(steps)['n200'];
+
+	it('is drawn where the worker laid it out, and laid out as it is drawn where none runs', async () => {
+		vi.mocked(layoutApart).mockResolvedValueOnce(line);
+		const steps = new GraphState();
+		const part = large();
+		await steps.arrange(part);
+		steps.open(part);
+		expect(last(steps)).toEqual([200_000, 0]);
+
+		vi.mocked(layoutApart).mockRejectedValueOnce(new Error('no worker'));
+		const other = large();
+		await steps.arrange(other);
+		steps.open(other);
+		expect(steps.shown.nodes.length).toBe(201);
+		expect(last(steps)).not.toEqual([200_000, 0]);
+	});
+
+	it('is laid out once for a fit asked twice, and not drawn over what the reader did meanwhile', async () => {
+		const steps = new GraphState();
+		let width = 1200;
+		steps.measure = () => ({ width, height: 464 });
+		steps.open(large());
+		const wide = last(steps);
+		width = 160;
+
+		const first = Promise.withResolvers<LaidOut>();
+		vi.mocked(layoutApart).mockReset().mockReturnValueOnce(first.promise);
+		expect([steps.fitAsked(), steps.fitAsked()]).toEqual([true, true]);
+		expect(layoutApart).toHaveBeenCalledOnce();
+		expect(last(steps)).toEqual(wide);
+		steps.select('n3');
+		first.resolve(line);
+		vi.mocked(layoutApart).mockResolvedValueOnce(line);
+		expect(steps.fitAsked()).toBe(true);
+		await vi.waitFor(() => expect(last(steps)).toEqual([200_000, 0]));
+		// The fit is one step, after the selection: the first one's answer was no step.
+		steps.back();
+		expect([last(steps), steps.selected]).toEqual([wide, 'n3']);
 	});
 });

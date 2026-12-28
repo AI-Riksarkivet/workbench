@@ -436,20 +436,28 @@ export class GraphState {
 		giveBack();
 	}
 
+	/** The state whose graph is being laid out again for a fit. */
+	#fitting: GraphStand | null = null;
+
 	/** The reader asked for a fit: a graph no step has changed is laid out again where its canvas has taken another shape
-	 *  since, a step like any other; one grown, or with a node moved, keeps every node where it is. */
+	 *  since, a step like any other, which a large one takes once it is laid out apart; one grown, or with a node moved, keeps every node where it is. */
 	fitAsked(): boolean {
 		const { base, expansions, paths, moved, only } = this.#state;
 		const changed = expansions.length > 0 || paths !== null || moved.size > 0;
 		if (changed || !otherShape(this.#shapes.get(base), this.#shape())) return false;
+		// Asked for again while it is laid out: it is on its way.
+		if (this.#fitting === this.#state) return true;
 		const again = { ...base };
 		const step = () => this.#step({ ...untouched(again, 'the graph was laid out again'), only });
 		const arranging = this.arrange(again);
 		if (arranging === null) step();
 		else {
-			const was = this.#state;
+			const was = (this.#fitting = this.#state);
 			// What the reader did meanwhile stands.
-			void arranging.then(() => this.#state === was && step());
+			void arranging.then(() => {
+				if (this.#fitting === was) this.#fitting = null;
+				if (this.#state === was) step();
+			});
 		}
 		return true;
 	}

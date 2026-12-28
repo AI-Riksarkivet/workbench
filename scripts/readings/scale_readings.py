@@ -252,6 +252,7 @@ def _atlas(stack: Stack, dataset: str, client: httpx.Client) -> dict[str, Any]:
         out[label] = {
             "wall_s": round(time.perf_counter() - started, 2),
             "mb": round(sum(len(r.content) for r, _ in answers) / 1e6, 1),
+            "sent_mb": round(sum(r.num_bytes_downloaded for r, _ in answers) / 1e6, 1),
             "statuses": sorted({r.status_code for r, _ in answers}),
             "p50_ms": _pct(times, 0.5),
             "p95_ms": _pct(times, 0.95),

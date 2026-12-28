@@ -928,7 +928,7 @@ What it shows:
   10-minute test timeout, `FAILED-browser-atlas-scale_m1f-s3-20ms-cold.page.json`, the reading's one failed case), and
   with the server warm it gave up at its 8 s fetch timeout, as the 10M atlas does after a start on every store. A sort
   there takes 12 s a page.
-- At 10M the atlas's answers outgrow the answer budget (`WORKBENCH_ANSWER_BYTES`, 192 MiB, against 361 MB of chunks), so
+- At 10M the atlas's answers outgrow the answer budget (`WORKBENCH_ANSWER_BYTES`, 192 MiB, against 361 MB of chunks, kept uncompressed when this was read), so
   the warm chunk list is read from the store again (8,112 to 8,147 requests, 602 MB), as on the disk it is read from the
   files again (9.0 s).
 - The proxy delays each request, not each connection's bytes, so 20 ms stands for a store's time to its first byte with
