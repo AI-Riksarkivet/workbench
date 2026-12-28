@@ -195,7 +195,7 @@
 		>
 		{#if e.number}<span class="text-muted-foreground shrink-0 text-xs">{e.number}</span>{/if}
 	</span>
-	<!-- How many, over a bar of that share of the largest: the eye compares lengths down the column. -->
+	<!-- How many, over a thin line of that share of the largest: the eye compares lengths down the column. -->
 	<span
 		class={[
 			'relative shrink-0 py-0.5 pr-1 text-right font-mono group-focus-within:invisible group-hover:invisible',
@@ -204,8 +204,8 @@
 		style:width={countWidth}
 	>
 		<span
-			class="bg-foreground/10 absolute inset-y-0.5 right-0 rounded-2xs"
-			style:width="{(e.frac * 100).toFixed(1)}%"
+			class="bg-foreground/25 absolute right-1 bottom-0 h-0.5 rounded-full"
+			style:width="calc((100% - 0.25rem) * {e.frac.toFixed(3)})"
 		></span>
 		<span class="text-muted-foreground relative">{e.count.toLocaleString()}</span>
 	</span>
