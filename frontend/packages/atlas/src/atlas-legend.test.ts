@@ -78,3 +78,19 @@ describe('a legend of categories', () => {
 		expect(rows[0]!.color).not.toBe(rows[1]!.color);
 	});
 });
+
+it('gives groups of one size the same hues and rows whichever of them arrived first', () => {
+	const drawn = (labels: string[]) => {
+		const codes = Int32Array.of(0, 1, 2, 2);
+		const slotOf = new Ranks().read({}, 'topic', codes, { labels, settled: true })!;
+		return buildCategoryLegend({ codes, labels }, { slotOf, hues: 12 }, null, true).map(
+			({ label, color }) => [label, color],
+		);
+	};
+	expect(drawn(['Maps', 'Deeds', 'Letters'])).toEqual(drawn(['Deeds', 'Maps', 'Letters']));
+	expect(drawn(['Maps', 'Deeds', 'Letters']).map(([label]) => label)).toEqual([
+		'Letters',
+		'Deeds',
+		'Maps',
+	]);
+});

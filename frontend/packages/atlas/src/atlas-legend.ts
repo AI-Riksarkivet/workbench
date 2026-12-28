@@ -27,7 +27,7 @@ export type CategoryChannel = { codes: ArrayLike<number>; labels: readonly strin
 export type Ranking = { slotOf: ReadonlyMap<number, number>; hues: number };
 
 /**
- * Which group takes which hue: the largest the first, told once from the points there are to tell from and kept, so no
+ * Which group takes which hue: the largest the first, those of one size by their names, told once from the points there are to tell from and kept, so no
  * group changes a colour that was seen; one met later comes after those told.
  */
 export class Ranks {
@@ -62,10 +62,10 @@ export class Ranks {
 		if (told === undefined && !settled) return null;
 		const held = new Map(told);
 		type Met = [code: number, count: number];
-		const bySize = (a: Met, b: Met): number => b[1] - a[1] || a[0] - b[0];
 		// By the name itself: a channel's codes stand in the order its labels arrived, which is the view's too.
 		const byName = ([a]: Met, [b]: Met): number =>
 			labels === null ? a - b : labels[a]! < labels[b]! ? -1 : 1;
+		const bySize = (a: Met, b: Met): number => b[1] - a[1] || byName(a, b);
 		const place = (met: ArrayLike<number>, order: (a: Met, b: Met) => number): void =>
 			[...tally(met)]
 				.filter(([code]) => !held.has(code) && code >= 0 && (labels === null || labels[code]))
@@ -111,7 +111,7 @@ export function buildClusterLegend(
 			const color = rank < hues ? hueCss(rank, isDark) : other;
 			return { id, color, count, frac: count / max };
 		})
-		.sort((a, b) => b.count - a.count);
+		.sort((a, b) => b.count - a.count || a.id - b.id);
 }
 
 /** Distinct non-noise cluster count + noise (unclustered) point count — for
@@ -159,7 +159,10 @@ export function buildCategoryLegend(
 				color: empty ? noiseCss : rank < hues ? hueCss(rank, isDark) : grey,
 			};
 		})
-		.sort((a, b) => Number(a.empty) - Number(b.empty) || b.count - a.count);
+		.sort(
+			(a, b) =>
+				Number(a.empty) - Number(b.empty) || b.count - a.count || (a.label < b.label ? -1 : 1),
+		);
 }
 
 /** Humanize a channel's or a column's name for a menu, tab or legend label, in sentence case as every control

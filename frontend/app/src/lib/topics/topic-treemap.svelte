@@ -22,12 +22,12 @@
 	import { observeSize } from '@ui-kit/core/element-size';
 	import { Chart, Svg } from 'layerchart';
 	import { Treemap } from 'layerchart/hierarchy';
-	import { hierarchy as d3hierarchy, type HierarchyRectangularNode } from 'd3-hierarchy';
+	import type { HierarchyRectangularNode } from 'd3-hierarchy';
 	import { appearance } from '@ui-kit/core/appearance';
 	import type { TopicNode } from '@workbench/explorer-api';
 	import { topicColours } from './topic-colours.ts';
 	import TopicSankey from './topic-sankey.svelte';
-	import { pruneNoise, treePath } from './tree-view.ts';
+	import { pruneNoise, rankedTree, treePath } from './tree-view.ts';
 
 	// `noiseLabel` is the unclustered-bucket name, sourced from /api/topics
 	// (topic_tree.py:NOISE_LABEL) — never hardcoded here, so the two can't drift.
@@ -62,7 +62,6 @@
 	let chartH = $state(0);
 
 	const fmt = (n: number) => n.toLocaleString();
-	const sumLeaves = (d: TopicNode) => (d.children?.length ? 0 : (d.value ?? 0));
 
 	let hovered = $state<string | null>(null);
 
@@ -75,13 +74,7 @@
 
 	const displayData = $derived(showNoise ? current : pruneNoise(current, noiseLabel));
 
-	// d3 hierarchy for the shown node: branches contribute 0 (leaves carry the
-	// chunk count), so the treemap areas sum cleanly. Largest topics first.
-	const root = $derived(
-		d3hierarchy<TopicNode>(displayData)
-			.sum(sumLeaves)
-			.sort((a, b) => (b.value ?? 0) - (a.value ?? 0)),
-	);
+	const root = $derived(rankedTree(displayData));
 
 	// Nested view reserves a top strip per branch for its label; drill view doesn't.
 	const pad = $derived(

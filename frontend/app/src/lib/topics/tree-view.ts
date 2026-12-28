@@ -4,6 +4,7 @@
  * it, so both read one answer.
  */
 import type { TopicNode } from '@workbench/explorer-api';
+import { hierarchy, type HierarchyNode } from 'd3-hierarchy';
 
 /** The nodes from the root down the drill's names, as far as they resolve. */
 export function treePath(hierarchy: TopicNode, drill: readonly string[]): TopicNode[] {
@@ -31,6 +32,14 @@ export function pruneNoise(node: TopicNode, noiseLabel: string): TopicNode {
 function leafSum(node: TopicNode): number {
 	if (!node.children?.length) return node.value ?? 0;
 	return node.children.reduce((sum, child) => sum + leafSum(child), 0);
+}
+
+/** `node` as every drawing of it lays it out: each topic counting its leaves, the largest first and those of one size by
+ *  their names, the atlas's own order, so a topic has one rank, and so one hue, in each. */
+export function rankedTree(node: TopicNode): HierarchyNode<TopicNode> {
+	return hierarchy<TopicNode>(node)
+		.sum((d) => (d.children?.length ? 0 : (d.value ?? 0)))
+		.sort((a, b) => (b.value ?? 0) - (a.value ?? 0) || (a.data.name < b.data.name ? -1 : 1));
 }
 
 /** How much the level `node` shows counts, and how much of it the noise toggle hides (0 with noise shown). */

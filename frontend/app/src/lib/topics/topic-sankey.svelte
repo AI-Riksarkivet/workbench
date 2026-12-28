@@ -16,10 +16,10 @@
 	import { observeSize } from '@ui-kit/core/element-size';
 	import { Chart, Svg, Link } from 'layerchart';
 	import { Sankey } from 'layerchart/graph';
-	import { hierarchy as d3hierarchy } from 'd3-hierarchy';
 	import { appearance } from '@ui-kit/core/appearance';
 	import type { TopicNode } from '@workbench/explorer-api';
 	import { topicColours } from './topic-colours.ts';
+	import { rankedTree } from './tree-view.ts';
 
 	let {
 		data,
@@ -51,13 +51,9 @@
 	type FlowLink = { source: FlowNode; target: FlowNode; value: number; width?: number };
 
 	const fmt = (n: number) => n.toLocaleString();
-	const sumLeaves = (d: TopicNode) => (d.children?.length ? 0 : (d.value ?? 0));
 
-	// Same sum and largest-first sort as the treemap, so a topic has one rank, and so one hue, in both.
 	const graph = $derived.by(() => {
-		const root = d3hierarchy<TopicNode>(data)
-			.sum(sumLeaves)
-			.sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
+		const root = rankedTree(data);
 		const ordered = root.descendants();
 		const indexOf = new Map(ordered.map((n, i) => [n, i]));
 		const nodes: FlowDatum[] = ordered.map((n) => ({
