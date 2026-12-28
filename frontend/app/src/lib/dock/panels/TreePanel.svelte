@@ -36,7 +36,7 @@
 	import FilterChip from '#lib/dock/FilterChip.svelte';
 	import PanelHelp from '#lib/dock/PanelHelp.svelte';
 	import { counted } from '#lib/words.ts';
-	import { type FooterFields } from '#lib/dock/panel-footer.ts';
+	import type { FooterFields } from '#lib/dock/panel-footer.ts';
 
 	const isTopic = ({ column, op }: RowFilter): boolean => column === TOPIC && op === 'eq';
 	const dataset = $derived(explore.dataset ?? '');

@@ -227,10 +227,10 @@
 	{#if error}
 		<p class="text-destructive text-xs" role="alert" data-testid="export-error">{error}</p>
 	{/if}
-	{#if last && last.state === 'written'}
+	{#if last?.state === 'written' && last.rows != null}
 		<p class="text-xs" data-testid="export-result">
 			<Badge variant="success">Exported</Badge>
-			{counted(last.rows ?? 0, 'row')} written to <span class="font-mono">{last.uri}</span>
+			{counted(last.rows, 'row')} written to <span class="font-mono">{last.uri}</span>
 		</p>
 	{/if}
 

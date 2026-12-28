@@ -9,6 +9,7 @@
 
 	import { adjudicate, clearAdjudication, pageTasks } from '#lib/api/projects.api.ts';
 	import PersonName from '#lib/identity/PersonName.svelte';
+	import { counted } from '#lib/words.ts';
 	import { personName } from '#lib/identity/people.ts';
 	import StateWord from './StateWord.svelte';
 	import type { Adjudication, People, TaskDetail } from '#lib/api/projects.types.ts';
@@ -105,7 +106,10 @@
 		{/if}
 		{#if (listing?.matched ?? 0) > tasks.length}
 			<p class="text-warning-ink text-xs" role="status">
-				The first {tasks.length} of {listing?.matched} replicas, in item order, are shown here.
+				Shown here, in item order: the first {tasks.length.toLocaleString()} of {counted(
+					listing?.matched ?? 0,
+					'replica',
+				)}.
 			</p>
 		{/if}
 		{#each groups as { group, members } (group)}

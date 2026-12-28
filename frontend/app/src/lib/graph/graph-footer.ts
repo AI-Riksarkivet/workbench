@@ -1,6 +1,6 @@
 /** What a panel that draws a graph says of it in its footer. Pure. */
 import { counted } from '#lib/words.ts';
-import { type Cut } from '#lib/dock/panel-footer.ts';
+import type { Cut } from '#lib/dock/panel-footer.ts';
 
 /** How much of a graph is drawn, as a panel's footer says it. */
 export const drawnWords = (entities: number, relationships: number): string =>

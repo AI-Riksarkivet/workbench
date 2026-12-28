@@ -141,8 +141,11 @@
 				<p class="text-destructive text-xs">{project.publish_error}</p>
 				{#if project.pending_writes}
 					<p class="text-muted-foreground text-xs" data-testid="publish-written">
-						{written.length} of {counted(project.pending_writes.batches, 'batch', 'batches')} written
-						to
+						{written.length.toLocaleString()} of {counted(
+							project.pending_writes.batches,
+							'batch',
+							'batches',
+						)} written to
 						<span class="font-mono">{project.pending_writes.table_id}</span>{written.length > 0
 							? ` (version ${written[written.length - 1]?.version})`
 							: ''}. A retry never writes those again.
@@ -174,7 +177,8 @@
 			</div>
 		{:else}
 			<p class="text-muted-foreground text-xs">
-				{listing?.terminal ?? 0} of {counted(listing?.total ?? 0, 'item')} accepted or skipped.
+				{(listing?.terminal ?? 0).toLocaleString()} of {counted(listing?.total ?? 0, 'item')}
+				{listing?.terminal === 1 ? 'is' : 'are'} accepted or skipped.
 			</p>
 			<Button
 				size="sm"
@@ -200,7 +204,8 @@
 				<p class="text-xs">Abandoned publishes</p>
 				{#each project.abandoned_publishes as abandoned (abandoned.publish_id)}
 					<p class="text-muted-foreground text-xs">
-						<span class="font-mono">{abandoned.table_id}</span> — {abandoned.batches_written} of
+						<span class="font-mono">{abandoned.table_id}</span> — {abandoned.batches_written.toLocaleString()}
+						of
 						{counted(abandoned.batches, 'batch', 'batches')}{abandoned.version != null
 							? `, version ${abandoned.version}`
 							: ''}, never whole.

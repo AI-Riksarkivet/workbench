@@ -14,6 +14,7 @@
  * on every call): the task's draft, the one store of its work in progress, served as rows and changed by each save
  * (links included). The layout binds to the controller, never to the engine.
  */
+import { counted } from '#lib/words.ts';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import type { Table } from 'apache-arrow';
 import {
@@ -255,9 +256,6 @@ const byName = new Intl.Collator().compare;
 
 /** The links the rows of a unit's work carry: each row's `links` is a JSON array of the relations leaving it,
  *  `[{"name", "to_shape"}]`. A cell that is not that array names no link. */
-/** `n` of a noun, plural past one: "1 annotation", "3 annotations". */
-const countOf = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`;
-
 function linksOf(table: Table): AnnoLink[] {
 	const cells = table.getChild('links');
 	if (!cells) return [];
@@ -2277,7 +2275,7 @@ export class AnnotatorController implements Zoomable {
 		// The rows relabel in place; the live region says how many changed, and why the others did not.
 		const changed = new Set(outcome.deltas.map((d) => d.index)).size;
 		this._bulkNotice(
-			`Labeled ${countOf(changed, 'annotation')} “${label}”`,
+			`Labeled ${counted(changed, 'annotation')} “${label}”`,
 			(k) => `Labeled ${k} of ${asked.length} “${label}”`,
 			asked.length - changed,
 			asked.length,
@@ -4263,8 +4261,8 @@ export class AnnotatorController implements Zoomable {
 			for (const r of rows) if (!this.updateField(r.index, 'status', 'accepted')) untouched += 1;
 		});
 		this._bulkNotice(
-			`Kept ${countOf(rows.length, 'proposal')}`,
-			(k) => `Kept ${k} of ${rows.length} proposals`,
+			`Kept ${counted(rows.length, 'proposal')}`,
+			(k) => `Kept ${k} of ${counted(rows.length, 'proposal')}`,
 			untouched,
 			rows.length,
 			locked,
@@ -4281,8 +4279,8 @@ export class AnnotatorController implements Zoomable {
 			for (const r of rows) if (!this.deleteRow(r.index)) untouched += 1;
 		});
 		this._bulkNotice(
-			`Removed ${countOf(rows.length, 'proposal')}`,
-			(k) => `Removed ${k} of ${rows.length} proposals`,
+			`Removed ${counted(rows.length, 'proposal')}`,
+			(k) => `Removed ${k} of ${counted(rows.length, 'proposal')}`,
 			untouched,
 			rows.length,
 			locked,
