@@ -55,6 +55,10 @@ A `GraphPart` is a graph, or a part of one, as columns, an entry a node or a rel
 Several types, or several things said, are lines of one text. An edge to a node that is not there, or from a node to
 itself, is not drawn. Two edges with the same ends, type and description are one, whichever answer brought them.
 
+`graph.open(part)` lays the part out as it draws it, which holds the page for up to a second at 2,000 nodes. Await
+`graph.arrange(part)` first, and a part of more than 200 nodes is laid out in a worker meanwhile, which a content security
+policy lets start with `worker-src blob:`.
+
 From Arrow: `@workbench/graph/arrow` reads the same columns off the two tables of an answer, `nodesOf(rows)` and
 `edgesOf(rows)`, each a `Rows` of `@workbench/arrow` (its store decodes the bytes). `nodesOf(rows, 'mentions')` takes the
 weight from another column.

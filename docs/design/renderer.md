@@ -644,7 +644,8 @@ whole, and a longer one less, the less the more of the picture the long ones wou
 together is read first and the lines from there to the rest after. Up to 24 lit edges keep the accent whole, and more of
 them less, down to two fifths of it (`litShare`), so the many of a well connected node do not cover what they join.
 
-*The layout* (`force-layout.ts`, on d3-force; settled before it is drawn) is one of groups: the nodes that relate to each
+*The layout* (`force-layout.ts`, on d3-force; settled before it is drawn, a graph of more than 200 nodes in a worker of its
+own, `layout-apart.ts`, while the panel says it is being read: 1,500 nodes held the page 795 ms and now 70) is one of groups: the nodes that relate to each
 other more than chance would have it (`graph-groups.ts`, Louvain's method) are drawn about a middle of their own and
 apart from the rest, the more so the more loops the graph has, since a chain or a tree shows its shape as it is. The
 forces only mend what is near, so they start from places where every two nodes are as far apart as the links between

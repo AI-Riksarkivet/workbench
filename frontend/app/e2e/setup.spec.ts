@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { answerBytes, tablesOf } from './arrow-answer';
+import { answerBytes, likeTable, rowsOf, tablesOf } from './arrow-answer';
 import { lassoBetween } from './atlas-map';
 import { drawnPixels, drawnPixelsClearOf } from './canvas-pixels';
 import { expect, test, callsOf, person, signIn, watchCsp } from './session';
@@ -404,6 +404,49 @@ async function drawSuggested(
 	await expect(region.getByRole('alert')).toHaveCount(0);
 	return region;
 }
+
+test('a large set-up graph is laid out off the page’s own thread, and drawn once it is', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Grace'));
+	const many = Array.from({ length: 900 }, (_, i) => `s:n${i}`);
+	await page.route('**/tables/observations/graph?*', async (route) => {
+		const answer = await route.fetch();
+		const [nodes, edges] = tablesOf(new Uint8Array(await answer.body()));
+		const [node, edge] = [rowsOf(nodes!)[0]!, rowsOf(edges!)[0]!];
+		await route.fulfill({
+			response: answer,
+			body: Buffer.from(
+				answerBytes(
+					likeTable(
+						nodes!,
+						many.map((each) => ({ ...node, id: each, name: each })),
+					),
+					likeTable(
+						edges!,
+						many.slice(1).map((each, i) => ({
+							...edge,
+							source: each,
+							target: many[Math.floor(i / 3)],
+						})),
+					),
+				),
+			),
+			contentType: 'application/vnd.apache.arrow.stream',
+		});
+	});
+	const worked = page.waitForEvent('worker');
+	await page.goto(DATASET);
+	await openPanel(page, 'Graph');
+	await page
+		.getByRole('form', { name: 'Set up the graph' })
+		.getByRole('button', { name: 'Draw the graph' })
+		.click();
+	await worked;
+	await expect(shown(page, 'Graph')).toHaveText('900 nodes and 899 edges');
+	await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-ready', 'true');
+});
 
 test('a set-up graph joins two of its nodes by the shortest path between them, from a node’s menu, and lists the rows naming those on it', async ({
 	page,

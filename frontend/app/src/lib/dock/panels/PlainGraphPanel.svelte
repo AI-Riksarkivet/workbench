@@ -72,7 +72,7 @@
 	// Another answer is another graph; the one held is drawn as the reader left it, wherever the dock mounts the panel.
 	$effect.pre(() => {
 		const answered = graph;
-		if (answered) untrack(() => steps.of(answered, panelSize));
+		if (answered) untrack(() => void steps.of(answered, panelSize));
 	});
 	const drawn = $derived(steps.shown);
 	const laid = $derived(steps.laid);
@@ -128,7 +128,7 @@
 	/** What the graph draws; every edge, node or row its build left out, the read's own bound last; and how its ids
 	 *  were read, which is a note, not something left out. */
 	const footer = $derived.by((): FooterFields | undefined => {
-		if (!graph) return undefined;
+		if (!graph || steps.arranging) return undefined;
 		const d = graph.diagnostics;
 		const loops = drawn.edges.length - laid.edgeRow.length;
 		const left = [
@@ -229,7 +229,7 @@
 					onretry={() => void read.refresh()}
 				/>
 			</div>
-		{:else if !graph}
+		{:else if !graph || steps.arranging}
 			<Spinner showLabel label="Linking the rows…" class="m-auto" />
 		{:else}
 			<div class="@container flex min-h-0 flex-1">

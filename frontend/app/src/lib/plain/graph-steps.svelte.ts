@@ -17,14 +17,23 @@ function drawnFrom() {
 
 class PlainSteps extends GraphState {
 	#answered: DerivedGraph | null = null;
+	/** Whether the graph answered last is being laid out: it is not drawn yet. */
+	arranging = $state(false);
 
 	/** Draw `graph`, an answer of the set-up's, for a panel of `room`: afresh where it is another than the one drawn. */
-	of(graph: DerivedGraph, room: { width: number; height: number }): void {
+	async of(graph: DerivedGraph, room: { width: number; height: number }): Promise<void> {
 		if (this.#answered === graph) return;
 		this.#answered = graph;
 		// It is drawn before its view stands to be measured.
 		if (this.measure() === undefined) this.measure = () => room;
-		this.open({ nodes: graph.nodes, edges: graph.edges });
+		const part = { nodes: graph.nodes, edges: graph.edges };
+		const arranging = this.arrange(part);
+		this.arranging = arranging !== null;
+		// One drawn at once is drawn in place, with no moment without a graph.
+		if (arranging !== null) await arranging;
+		if (this.#answered !== graph) return;
+		this.open(part);
+		this.arranging = false;
 	}
 }
 

@@ -437,7 +437,10 @@ class GraphExplorer {
 	): Promise<void> {
 		await tick();
 		if (mine !== this.#loadSeq) return;
-		this.steps.lay({ nodes, edges }, did, giveBack);
+		const part = { nodes, edges };
+		await this.steps.arrange(part);
+		if (mine !== this.#loadSeq) return;
+		this.steps.lay(part, did, giveBack);
 	}
 }
 

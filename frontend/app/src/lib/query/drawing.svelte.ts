@@ -81,9 +81,11 @@ export class Drawing {
 		this.#asking = mine;
 		this.failure = null;
 		const result = await drawAnswer(asking, mine.signal);
+		const ms = performance.now() - since;
+		if (result.ok && this.#asking === mine) await this.steps.arrange(result.data.part);
 		if (this.#asking !== mine) return;
 		this.#asking = null;
-		this.ms = performance.now() - since;
+		this.ms = ms;
 		if (result.ok) {
 			this.answer = result.data;
 			this.steps.open(result.data.part);

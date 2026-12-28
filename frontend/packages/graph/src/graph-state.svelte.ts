@@ -34,6 +34,7 @@ import {
 	type NamedPaths,
 	type Place,
 } from './graph-parts.ts';
+import { layoutApart } from './layout-apart.ts';
 import { TypesMet } from './types-met.svelte.ts';
 
 export const NO_GRAPH: GraphPart = {
@@ -44,6 +45,8 @@ export const NO_GRAPH: GraphPart = {
 /** The most neighbours one expansion adds, and the most nodes a graph grows to. */
 const EXPANSION = 100;
 export const MOST_NODES = 2_000;
+/** The most nodes a graph is laid out with as it is drawn, within a few frames; a larger one is laid out apart. */
+const LAID_AT_ONCE = 200;
 /** How many steps can be gone back. */
 const KEPT_STEPS = 50;
 
@@ -109,6 +112,8 @@ export class GraphState {
 	readonly #places = new WeakMap<GraphPart, ReadonlyMap<string, Place>>();
 	readonly #packed = new WeakMap<GraphPart, ReadonlyMap<string, Place>>();
 	readonly #shapes = new WeakMap<GraphPart, number | undefined>();
+	/** The graphs laid out before they are drawn (`arrange`), and the shape each was laid out for. */
+	readonly #arranged = new WeakMap<GraphPart, { laid: LaidOut; shape: number | undefined }>();
 	/** How large the canvas is, CSS px, which a graph is laid out for: the view of it says so for as long as it stands. */
 	measure: () => { width: number; height: number } | undefined = () => undefined;
 	/** What stands beside the drawing now, held by the graph's holder: what this answers gives it back. */
@@ -226,6 +231,20 @@ export class GraphState {
 	/** The nodes shown while the graph is narrowed to one. */
 	narrowed(): string[] {
 		return this.only === null ? [] : [...neighbourhood(this.shown, this.only)];
+	}
+
+	/** Lay `base` out for the canvas as it stands, before `open` or `lay` draws it: a large graph takes up to a second or
+	 *  two, which pass off the thread that draws. Null for one there is nothing to wait for. One not arranged first, or
+	 *  whose canvas has taken another shape since, is laid out as it is drawn. */
+	arrange(base: GraphPart): Promise<void> | null {
+		if (base.nodes.length <= LAID_AT_ONCE || this.#places.has(base)) return null;
+		const shape = this.#shape();
+		return layoutApart(base.nodes, base.edges, shape).then(
+			(laid) => void this.#arranged.set(base, { laid, shape }),
+			() => {
+				// No worker runs here: it is laid out as it is drawn.
+			},
+		);
 	}
 
 	/** Start afresh on `base`: another graph, or the same one read again, the node selected kept. */
@@ -423,7 +442,15 @@ export class GraphState {
 		const { base, expansions, paths, moved, only } = this.#state;
 		const changed = expansions.length > 0 || paths !== null || moved.size > 0;
 		if (changed || !otherShape(this.#shapes.get(base), this.#shape())) return false;
-		this.#step({ ...untouched({ ...base }, 'the graph was laid out again'), only });
+		const again = { ...base };
+		const step = () => this.#step({ ...untouched(again, 'the graph was laid out again'), only });
+		const arranging = this.arrange(again);
+		if (arranging === null) step();
+		else {
+			const was = this.#state;
+			// What the reader did meanwhile stands.
+			void arranging.then(() => this.#state === was && step());
+		}
 		return true;
 	}
 
@@ -470,9 +497,13 @@ export class GraphState {
 		// Those a narrowing hid were there already, so they are no news.
 		const drawn = this.#whole.laid.idToIdx;
 		if (!this.#places.has(base)) {
-			const shape = this.#shape();
+			const now = this.#shape();
+			const arranged = this.#arranged.get(base);
+			const { laid, shape } =
+				arranged && !otherShape(arranged.shape, now)
+					? arranged
+					: { laid: layoutGraph(base.nodes, base.edges, now), shape: now };
 			this.#shapes.set(base, shape);
-			const laid = layoutGraph(base.nodes, base.edges, shape);
 			const { id } = base.nodes;
 			this.#places.set(
 				base,
