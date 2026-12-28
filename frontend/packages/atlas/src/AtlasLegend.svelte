@@ -251,7 +251,9 @@
 			>
 				{#each filtered as e (e.code)}
 					{@const isHidden = hidden.has(e.code)}
-					<li class="group hover:bg-muted/60 relative flex items-center rounded-md">
+					<li
+						class="group hover:bg-muted/60 relative flex items-center rounded-md [contain-intrinsic-block-size:auto_1.5rem] [content-visibility:auto]"
+					>
 						{#if regions?.has(e.code)}
 							<button
 								type="button"

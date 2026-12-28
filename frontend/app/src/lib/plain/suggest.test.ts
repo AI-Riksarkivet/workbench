@@ -85,6 +85,20 @@ describe('what the set-up forms offer and fill in', () => {
 			label: undefined,
 		});
 
+		// Each source once, so the targets read as references to it too: one suggestion, the edge.
+		const chain = suggest(
+			profile([
+				column('source', 'text'),
+				column('target', 'text', { distinct: 40, refers_to: { source: 0.95 } }),
+			]),
+		);
+		expect(chain.graph.links).toEqual([
+			{
+				value: { shape: 'edges', source: 'source', target: 'target' },
+				reason: 'named as the two ends of an edge',
+			},
+		]);
+
 		// The ends named by a prefix, before the name they share.
 		const prefixed = suggest(
 			profile([column('out_node', 'integer'), column('in_node', 'integer')]),

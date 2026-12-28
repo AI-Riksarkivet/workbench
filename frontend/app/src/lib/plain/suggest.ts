@@ -229,7 +229,10 @@ function links(profile: Profile): Candidate<GraphLinks>[] {
 			}
 		}
 	}
+	const ends = out.map(({ value }) => new Set([value.source, value.target]));
 	for (const { id, ref, reason } of references(profile)) {
+		// The two ends of an edge hold the same nodes, so one's values are the other's: that is no row pointing to a row.
+		if (ends.some((pair) => pair.has(id.name) && pair.has(ref.name))) continue;
 		out.push({
 			value: { shape: 'self', source: id.name, target: ref.name },
 			reason: `each row points to another: ${reason}`,

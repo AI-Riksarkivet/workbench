@@ -298,7 +298,7 @@ export class PictureStage {
 				? {
 						resizeWidth: drawn.width,
 						resizeHeight: drawn.height,
-						resizeQuality: 'high',
+						resizeQuality: 'medium',
 						premultiplyAlpha: 'none',
 					}
 				: { premultiplyAlpha: 'none' };

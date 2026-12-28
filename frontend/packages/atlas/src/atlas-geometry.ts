@@ -22,8 +22,18 @@ export function indicesInPolygon(
 	poly: readonly Pt[],
 ): number[] {
 	const out: number[] = [];
+	// The polygon's own box first: a point outside it is outside the polygon, and most points of a large map are.
+	let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+	for (const { x, y } of poly) {
+		left = Math.min(left, x);
+		right = Math.max(right, x);
+		top = Math.min(top, y);
+		bottom = Math.max(bottom, y);
+	}
 	for (let i = 0; i < xs.length; i++) {
-		if (pointInPolygon(xs[i]!, ys[i]!, poly)) out.push(i);
+		const [px, py] = [xs[i]!, ys[i]!];
+		if (px < left || px > right || py < top || py > bottom) continue;
+		if (pointInPolygon(px, py, poly)) out.push(i);
 	}
 	return out;
 }

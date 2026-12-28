@@ -760,7 +760,7 @@ Built by R4 (#65): `frontend/packages/image/src/stage/picture.ts` (the stage), `
   paths:
   1. *one texture*, when both sides fit the limit and the bytes fit the bound;
   2. *decoded smaller*, when a side passes the limit or the bytes pass the bound: `createImageBitmap` with
-     `resizeWidth`, `resizeHeight` and `resizeQuality: 'high'`, to the largest whole size, the picture's shape kept,
+     `resizeWidth`, `resizeHeight` and `resizeQuality: 'medium'`, to the largest whole size, the picture's shape kept,
      that fits both. The stage says both sizes ("Shown at W × H of W × H pixels") and carries them on `data-natural`
      and `data-drawn`.
   No path asks the device for a texture it would refuse. **Tiles are deferred** (owner, 2026-12-06) to a row of their

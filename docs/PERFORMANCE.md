@@ -444,6 +444,17 @@ turn on 26 December, three times each (the median of the three, their range in b
 shape (15.3) and for picks (13.6 and 11). In some openings the host's graphics driver refused the browser a device; the
 cases that timed out, of either build, were taken again.
 
+**The sheet opened with its picture made smaller at medium quality.** A picture past the device's texture limit is made
+smaller as it is decoded. On 28 December, at 3e2ec09b, three openings each, the same sheet and the same build but for that
+one word: at `high` it was drawn after 4.80 to 4.90 s and settled after 5.60 to 5.97, at `medium` after 2.74 to 2.82 and
+3.64 to 3.91 (at two device pixels a CSS pixel 4.66 to 4.68 then 2.72 to 2.77). The canvas differs by 0.013 of 255 on
+average zoomed in, by 8 at its most, in under 1% of its pixels.
+
+**Two acts on the atlas of a million points**, read the same day, three times each, by the longest event the browser
+reports. Coloured by a column of 1,000 values it answers after 264 to 280 ms, 400 before the rows of its legend out of
+sight were left unlaid; a lasso of 96 corners after 208 to 216, 304 to 328 before a point outside the lasso's own box was
+passed over. A frame of a held pan or zoom there is 0.4 ms of CPU and 0.8 of the GPU, at 60 a second.
+
 **The time line read before and after it became a package (#166).** The build before the move and the one after, read in turn
 on 26 December, three times each under a load of 4 to 6 (the median of the three, their range in brackets). A frame of the
 three-hour recording's strip while it plays is 0.2 ms of CPU at the median and 0.3 at the 95th percentile on both, at 60 a
