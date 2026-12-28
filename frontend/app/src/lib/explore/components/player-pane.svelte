@@ -170,7 +170,7 @@
 	/** The row the still shows: the page's own keys over the opened row's document and dataset. */
 	// The open row with its document's own fields under it. A row opened from an address is built from its keys alone
 	// (`explore.openLinked`) and would be named by its id, with no details: its document's fields are read then (the
-	// gallery's, `documentRow`, where the dataset declares a document; else its first row's), and anything the hit
+	// gallery's, `documentRow`, where the dataset declares a document; else its own row's), and anything the hit
 	// itself says wins.
 	const untitled = $derived(
 		hit !== null && view.titleFields.every((field) => hit[field] == null || hit[field] === ''),
@@ -178,15 +178,20 @@
 	const docRead = $derived(
 		untitled && docKey && view.descriptor.declared.document ? documentRow(docKey) : null,
 	);
-	/** The row of an item opened from an address that its document's parts do not list: read to say whether the dataset
-	 *  has such an item at all. One a list answered is there. */
+	/** The own row of an item opened from an address: of one its document's parts do not list, to say whether the dataset
+	 *  has such an item at all (one a list answered is there), and of one with no document declared, whose title it says. */
 	const itemRead = $derived(
-		hit !== null && untitled && hitPart < 0 && chunksRead !== null && !chunksRead.loading
+		hit !== null &&
+			untitled &&
+			chunksRead !== null &&
+			!chunksRead.loading &&
+			(hitPart < 0 || !view.descriptor.declared.document)
 			? itemRow(view, hit)
 			: null,
 	);
 	const missing = $derived(hit ? missingItem(view, hit, itemRead) : null);
-	const described = $derived(hit ? { ...docChunks[0], ...docRead?.current, ...hit } : hit);
+	const own = $derived(missing === null ? itemRead?.current?.rows.objects()[0] : undefined);
+	const described = $derived(hit ? { ...docChunks[0], ...docRead?.current, ...own, ...hit } : hit);
 	const shownRow = $derived(described && partShown(view, docChunks, described, page));
 
 	function goToPage(i: number): void {

@@ -524,6 +524,7 @@ for (const { viewer, door } of [
 		const again = page.getByRole('button', { name: 'Try again' });
 		await again.click();
 		await expect(again).toHaveAttribute('aria-busy', 'true');
+		await expect.poll(() => asked).toBe(1);
 		await again.click({ force: true });
 		await again.press('Enter');
 		expect(asked).toBe(1);
