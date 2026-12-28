@@ -643,9 +643,11 @@ start or by a poll, has none: by its time, its logger and its message):
   words), the route, the status and the trace. A library's own finished message is left out whole. Nothing else is
   exported (`workbench.otel`), so the monitoring system may be open to more people.
 
-The audit trail is apart from both: it names people on purpose, on the scope `workbench.audit`, which the platform's
-gateway routes to a store of its own. A platform that collects its pods' logs into the same monitoring system brings the
-errors' words there itself, and decides there who reads them.
+The audit trail is apart from both: it names people on purpose, on the scope `workbench.audit`. Where it is kept, for how
+long and who may read it are the platform's: its gateway may route that scope to a store of its own, and one that does not
+keeps it among the services' other logs, for as long as those are kept and open to whoever reads them. The development
+estate's does not, and keeps its logs 14 days. A platform that collects its pods' logs into the same monitoring system
+brings the errors' words there itself, and decides there who reads them.
 
 ### Alerts and the dashboard
 
