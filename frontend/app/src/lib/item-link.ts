@@ -1,11 +1,11 @@
 /**
- * The two links between a task and its item in Explore, and the link to the item that shows what a class means, the only way Annotate and Explore reach each other: a URL, never
- * an import (`frontend/.oxlintrc.json`).
+ * The two links between a task and its item in Explore, and the link to the item that shows what a class means, the only
+ * way Annotate and Explore reach each other: a URL, never an import (`frontend/.oxlintrc.json`).
  *
  * TO EXPLORE: the item's dataset page opened on the item's row, as any link to a row is (`#lib/dock/link.ts`: `row`
- * once per part of the item's key, `table`, the search whose table it is a row of where that is not the default, and `t`, the moment of a recording the row starts at), carrying the
- * project, the task and the canvas's pass it came from. The link is navigation only: the dataset page reads the dataset
- * as the person, as it does from any link.
+ * once per part of the item's key, `table`, the search whose table it is a row of where that is not the default, and `t`,
+ * the moment of a recording the row starts at), carrying the project, the task and the canvas's pass it came from. The
+ * link is navigation only: the dataset page reads the dataset as the person, as it does from any link.
  *
  * BACK TO THE TASK: built from the `project`, `task` and `pass` parameters, the ids held to the shape of an id the
  * annotator mints and placed as segments of the task page's route, the pass one of the canvas's own. Nothing in the
@@ -14,7 +14,7 @@
  */
 import type { DatasetView } from '@workbench/explorer-api/descriptor';
 import { resolve } from '$app/paths';
-import { qualifiedTable } from './plain/tables.ts';
+import { qualifiedTable } from './qualified-table.ts';
 
 /** A project's or a task's id, as one route segment carries it: the annotator's ids are hex, the suite's are words. */
 const ID = /^[A-Za-z0-9_-]{1,64}$/;

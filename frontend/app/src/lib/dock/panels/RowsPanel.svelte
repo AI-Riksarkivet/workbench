@@ -59,7 +59,7 @@
 	import { plain } from '#lib/plain/plain.svelte.ts';
 	import { download } from '#lib/csv.ts';
 	import { rowsCsv } from '#lib/plain/rows-csv.ts';
-	import { qualifiedTable } from '#lib/plain/tables.ts';
+	import { qualifiedTable } from '#lib/qualified-table.ts';
 	import ColumnResizer from '#lib/dock/ColumnResizer.svelte';
 	import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 	import DownloadCsv from '#lib/dock/DownloadCsv.svelte';

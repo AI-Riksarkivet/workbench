@@ -64,7 +64,7 @@
 	import { shortcuts } from '#lib/shell/shortcuts.svelte.ts';
 	import type { AtlasSetup } from '#lib/api/setups.ts';
 	import { missingColumns } from '#lib/plain/setup.ts';
-	import { qualifiedTable } from '#lib/plain/tables.ts';
+	import { qualifiedTable } from '#lib/qualified-table.ts';
 	import ReadFailure from '#lib/dock/ReadFailure.svelte';
 	import RowPanel from './RowPanel.svelte';
 	import { writtenVersion } from '#lib/api/reading.ts';
