@@ -883,8 +883,8 @@
 			// renders a frame. Observe an element in its own window (`@ui-kit/core/element-size`). This page's
 			// `devicePixelRatio` is not a popped-out canvas's either: its surface reads its own window's and follows it. An
 			// animation frame asked of this page's window comes only when this page renders too: ask the element's own
-			// (`frameIn`). Each is refused by name and as a property of this page's window (`window.`, `globalThis.`,
-			// `self.`); one read off an element's own window (`ownWindow(node).ResizeObserver`) is the way. Svelte's `bind:clientWidth`,
+			// (`frameIn`). Each is refused by name and as a property of this page's window (`checkGlobalObject`:
+			// `window.`, `globalThis.`, `self.`); one read off an element's own window (`ownWindow(node).ResizeObserver`) is the way. Svelte's `bind:clientWidth`,
 			// `bind:clientHeight`, `bind:offsetWidth` and `bind:offsetHeight` make the page's own observer as well; oxlint
 			// reads a component's script and not its markup, so those directives are left to review.
 			"files": [
@@ -907,83 +907,25 @@
 				"no-restricted-globals": [
 					"error",
 					{
-						"name": "ResizeObserver",
-						"message": "Observe the element in its own window: resizeObserverIn or observeSize from @ui-kit/core/element-size"
-					},
-					{
-						"name": "devicePixelRatio",
-						"message": "Read the ratio of the canvas's own window, which its surface follows: Surface.ratio (@workbench/gpu/surface)"
-					},
-					{
-						"name": "requestAnimationFrame",
-						"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
-					},
-					{
-						"name": "cancelAnimationFrame",
-						"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
-					}
-				],
-				"no-restricted-properties": [
-					"error",
-					{
-						"object": "window",
-						"property": "ResizeObserver",
-						"message": "Observe the element in its own window: resizeObserverIn or observeSize from @ui-kit/core/element-size"
-					},
-					{
-						"object": "window",
-						"property": "devicePixelRatio",
-						"message": "Read the ratio of the canvas's own window, which its surface follows: Surface.ratio (@workbench/gpu/surface)"
-					},
-					{
-						"object": "globalThis",
-						"property": "ResizeObserver",
-						"message": "Observe the element in its own window: resizeObserverIn or observeSize from @ui-kit/core/element-size"
-					},
-					{
-						"object": "globalThis",
-						"property": "devicePixelRatio",
-						"message": "Read the ratio of the canvas's own window, which its surface follows: Surface.ratio (@workbench/gpu/surface)"
-					},
-					{
-						"object": "self",
-						"property": "ResizeObserver",
-						"message": "Observe the element in its own window: resizeObserverIn or observeSize from @ui-kit/core/element-size"
-					},
-					{
-						"object": "self",
-						"property": "devicePixelRatio",
-						"message": "Read the ratio of the canvas's own window, which its surface follows: Surface.ratio (@workbench/gpu/surface)"
-					},
-					{
-						"object": "window",
-						"property": "requestAnimationFrame",
-						"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
-					},
-					{
-						"object": "window",
-						"property": "cancelAnimationFrame",
-						"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
-					},
-					{
-						"object": "globalThis",
-						"property": "requestAnimationFrame",
-						"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
-					},
-					{
-						"object": "globalThis",
-						"property": "cancelAnimationFrame",
-						"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
-					},
-					{
-						"object": "self",
-						"property": "requestAnimationFrame",
-						"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
-					},
-					{
-						"object": "self",
-						"property": "cancelAnimationFrame",
-						"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
+						"globals": [
+							{
+								"name": "ResizeObserver",
+								"message": "Observe the element in its own window: resizeObserverIn or observeSize from @ui-kit/core/element-size"
+							},
+							{
+								"name": "devicePixelRatio",
+								"message": "Read the ratio of the canvas's own window, which its surface follows: Surface.ratio (@workbench/gpu/surface)"
+							},
+							{
+								"name": "requestAnimationFrame",
+								"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
+							},
+							{
+								"name": "cancelAnimationFrame",
+								"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
+							}
+						],
+						"checkGlobalObject": true
 					}
 				]
 			}
@@ -992,7 +934,7 @@
 			// A package asks for nothing by itself: its app hands it what it draws, or the function that reads it, which signs the
 			// request where the app's services want that. The files left out load an address their app gave them, as an
 			// `<img>` or a `<video>` would, or name the platform's fetch as what stands in where the app gives no other.
-			// An override replaces a rule's options, so this one repeats those of the windows above.
+			// An override replaces a rule's options, so this one repeats the windows' names above.
 			"files": ["packages/**"],
 			"excludeFiles": [
 				"**/*.test.ts",
@@ -1006,23 +948,47 @@
 				"no-restricted-globals": [
 					"error",
 					{
-						"name": "ResizeObserver",
-						"message": "Observe the element in its own window: resizeObserverIn or observeSize from @ui-kit/core/element-size"
-					},
+						"globals": [
+							{
+								"name": "ResizeObserver",
+								"message": "Observe the element in its own window: resizeObserverIn or observeSize from @ui-kit/core/element-size"
+							},
+							{
+								"name": "devicePixelRatio",
+								"message": "Read the ratio of the canvas's own window, which its surface follows: Surface.ratio (@workbench/gpu/surface)"
+							},
+							{
+								"name": "requestAnimationFrame",
+								"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
+							},
+							{
+								"name": "cancelAnimationFrame",
+								"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
+							},
+							{
+								"name": "fetch",
+								"message": "Take what is drawn, or the function that reads it, from the app: a package makes no request of its own"
+							},
+							{
+								"name": "XMLHttpRequest",
+								"message": "Take what is drawn, or the function that reads it, from the app: a package makes no request of its own"
+							},
+							{
+								"name": "EventSource",
+								"message": "Take what is drawn, or the function that reads it, from the app: a package makes no request of its own"
+							},
+							{
+								"name": "WebSocket",
+								"message": "Take what is drawn, or the function that reads it, from the app: a package makes no request of its own"
+							}
+						],
+						"checkGlobalObject": true
+					}
+				],
+				"no-restricted-properties": [
+					"error",
 					{
-						"name": "devicePixelRatio",
-						"message": "Read the ratio of the canvas's own window, which its surface follows: Surface.ratio (@workbench/gpu/surface)"
-					},
-					{
-						"name": "requestAnimationFrame",
-						"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
-					},
-					{
-						"name": "cancelAnimationFrame",
-						"message": "Ask the frame of the element's own window: frameIn from @ui-kit/core/element-size"
-					},
-					{
-						"name": "fetch",
+						"property": "sendBeacon",
 						"message": "Take what is drawn, or the function that reads it, from the app: a package makes no request of its own"
 					}
 				]

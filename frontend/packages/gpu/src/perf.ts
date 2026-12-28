@@ -389,7 +389,7 @@ export function pageReadings(): PageReadings | null {
 		commit: null,
 		commitNote: 'the build does not carry its commit',
 		userAgent: navigator.userAgent,
-		// oxlint-disable-next-line no-restricted-properties -- the readings are the page's: its ratio, beside its window's size
+		// oxlint-disable-next-line no-restricted-globals -- the readings are the page's: its ratio, beside its window's size
 		devicePixelRatio: window.devicePixelRatio,
 		window: WINDOW,
 		canvases: canvases.map((canvas) => ({
