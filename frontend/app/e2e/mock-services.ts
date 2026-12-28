@@ -1969,13 +1969,13 @@ const PARTED: readonly {
 		id: doc.doc_id,
 		rows: CHUNKS.filter((c) => c.doc === doc)
 			.map((c) => chunkRow(c))
-			// The door answers the columns the parts are declared by, and a page's caption is none of them.
-			.map(({ caption: _caption, ...r }) => ({ ...r, chunk_id: BigInt(r.chunk_id) })),
+			// What the door answers of a part: its keys beside the document's, and its text.
+			.map(({ chunk_id, text }) => ({ chunk_id: BigInt(chunk_id), text })),
 		types: CHUNK_TYPES,
 	})),
 	...[...Map.groupBy(MEMOS, (memo) => memo.memo_id)].map(([id, rows]) => ({
 		id,
-		rows,
+		rows: rows.map(({ line, text }) => ({ line, text })),
 		types: { line: new Int32() },
 	})),
 ];

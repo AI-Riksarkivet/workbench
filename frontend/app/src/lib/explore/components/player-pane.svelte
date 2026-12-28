@@ -623,12 +623,13 @@
 	/** The own row of what is shown, read while its details are open: a search's hit, a link and a document's list of its
 	 *  pages carry no caption. A document opened as a whole has none of its own. */
 	const turned = $derived(page >= 0 && page !== hitPart);
-	const ownRead = $derived.by(() => {
-		if (!showMeta || shownRow === null) return null;
-		if (turned) return itemRow(view, shownRow);
+	const asksOwn = $derived.by(() => {
+		if (shownRow === null) return false;
+		if (turned) return view.captionField !== null || view.metadataFields.length > 0;
 		const captioned = view.captionField === null || view.caption(shownRow) !== null;
-		return captioned || shownRow[WHOLE_DOCUMENT] === true ? null : itemRow(view, shownRow);
+		return !captioned && shownRow[WHOLE_DOCUMENT] !== true;
 	});
+	const ownRead = $derived(showMeta && asksOwn && shownRow ? itemRow(view, shownRow) : null);
 	/** Each keyed by its column, or by the player's word where the player says it: a writer may call a detail "Length". */
 	const metaRows = $derived.by((): { key: string; label: string; value: string }[] => {
 		// Until it has come, a page turned to would be described by the one opened.
@@ -1195,7 +1196,7 @@
 			onpoint={light}
 			onseek={seekLabel}
 		/>
-		{#if (metaRows.length || ownRead) && !isFullscreen}
+		{#if (metaRows.length || asksOwn) && !isFullscreen}
 			<Collapsible.Root bind:open={showMeta} class="meta shrink-0 text-xs">
 				<Collapsible.Trigger
 					class="text-muted-foreground hover:bg-muted/60 focus-visible:ring-ring/50 flex w-full items-center gap-1.5 px-3 py-1.5 transition-colors outline-none focus-visible:ring-3 focus-visible:ring-inset"
@@ -1211,6 +1212,8 @@
 						<p class="text-muted-foreground px-3 pt-1 pb-2">
 							{ownRead.error ? 'These details could not be read.' : 'Reading the details…'}
 						</p>
+					{:else if metaRows.length === 0}
+						<p class="text-muted-foreground px-3 pt-1 pb-2">It has none.</p>
 					{/if}
 					<dl
 						class="grid max-h-40 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 overflow-y-auto px-3 pt-1 pb-2"

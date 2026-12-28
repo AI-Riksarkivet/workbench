@@ -72,7 +72,7 @@ _SHAPE_NAMES: Final[dict[ShapeType, str]] = {
 
 
 def _shape_name(shape_type: str) -> str:
-    return next((name for known, name in _SHAPE_NAMES.items() if known == shape_type), shape_type)
+    return {**_SHAPE_NAMES}.get(shape_type, shape_type)
 
 
 class OutputAttr(BaseModel):
@@ -611,7 +611,8 @@ def membership_violation(ontology: LabelOntology, shapes: list[ShapeLike]) -> st
         if (grouping := ontology.only_groups(shape.label)) is not None:
             return f"{grouping} — shape {shape.shape_id}"
         if shape.label is not None and shape.label != "" and shape.label not in offered:
-            return f"{shape.label!r} is not one of this project's classes ({', '.join(offered)}) — shape {shape.shape_id}"
+            known = f"is not one of this project's classes ({', '.join(offered)})" if offered else "is no class of this project, which has none to label with"
+            return f"{shape.label!r} {known} — shape {shape.shape_id}"
 
         klass = offered.get(shape.label or "")
         if klass is None:
@@ -692,13 +693,14 @@ def validate_against_ontology(
     present = {name for label in {s.label for s in shapes if s.label} for name in ontology.path(label)}
     missing = [c.name for c in ontology.classes if c.required and c.name not in present]
     if missing:
-        return f"nothing is labeled {' or '.join(missing)}, which this project requires"
+        return f"nothing is labeled {' or '.join(map(repr, missing))}, which this project requires"
 
     by_id = {s.shape_id: s for s in shapes}
     for link in links:
         rel = next((r for r in ontology.relations if r.name == link.name), None)
         if rel is None:
-            return f"relation {link.name!r} is not declared — this project's are {', '.join(r.name for r in ontology.relations)}"
+            known = f"this project's are {', '.join(r.name for r in ontology.relations)}" if ontology.relations else "this project has none"
+            return f"relation {link.name!r} is not declared — {known}"
         for end, shape_id in (("from", link.from_shape), ("to", link.to_shape)):
             if shape_id not in by_id:
                 return f"relation {rel.name!r} points at unknown shape {shape_id!r} ({end})"
@@ -712,5 +714,5 @@ def validate_against_ontology(
     linked = {link.name for link in links}
     missing_rels = [r.name for r in ontology.relations if r.required and r.name not in linked]
     if missing_rels:
-        return f"no relation {' or '.join(missing_rels)} is drawn, which this project requires"
+        return f"no relation {' or '.join(map(repr, missing_rels))} is drawn, which this project requires"
     return None

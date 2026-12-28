@@ -39,7 +39,11 @@ function leafSum(node: TopicNode): number {
 export function rankedTree(node: TopicNode): HierarchyNode<TopicNode> {
 	return hierarchy<TopicNode>(node)
 		.sum((d) => (d.children?.length ? 0 : (d.value ?? 0)))
-		.sort((a, b) => (b.value ?? 0) - (a.value ?? 0) || (a.data.name < b.data.name ? -1 : 1));
+		.sort(
+			(a, b) =>
+				(b.value ?? 0) - (a.value ?? 0) ||
+				Number(a.data.name > b.data.name) - Number(a.data.name < b.data.name),
+		);
 }
 
 /** How much the level `node` shows counts, and how much of it the noise toggle hides (0 with noise shown). */

@@ -21,12 +21,12 @@ export type ColorBy = 'cluster' | 'none' | (string & {});
 
 /**
  * A space's `key → point index` map: a search's hits projected onto the map, a selection restored, the active point
- * ringed. A key is a text, and making one of every point held the page 0.4 s at a million, so only those of the groups
+ * ringed. A key is a text, and making one of every point held the page a third of a second at a million, so only those of the groups
  * asked about are made ({@link Points.grouping}: a document's points): the points of each group are a chain of indices
  * (`#last`, `#before`), and a group's own keys are made when one of them is first looked up. Points in no groups are one.
  * The points are chained when the index is first read, so a load nothing is looked up in chains none; an arriving range
- * only extends the points last added; a range let go is dropped (`without`). Of two points with one key the one added
- * last is found.
+ * only extends the points last added; a range let go is dropped (`without`). Of two points of a
+ * group with one key the one added last is found.
  */
 export class KeyIndex {
 	#points: Points | null = null;

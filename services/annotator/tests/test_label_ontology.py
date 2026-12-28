@@ -239,7 +239,7 @@ def test_a_class_is_held_to_what_the_classes_above_it_say_but_for_what_it_says_i
         "class 'Private letter' requires attribute 'lang' — shape s1 lacks it",
         "attribute 'hand' must be an integer — shape s1 carries 'left'",
         "class 'Official letter' is marked as Mask — shape s1 is Rectangle",
-        "nothing is labeled Letter, which this project requires",
+        "nothing is labeled 'Letter', which this project requires",
     ]
 
 
@@ -390,3 +390,43 @@ def test_an_UNDECLARED_attribute_name_is_refused_when_the_class_declares_any() -
     # Declared names still pass; a class with NO declared attributes accepts anything.
     assert validate_against_ontology(ontology, [_shape(label="paragraph", order="2")]) is None
     assert validate_against_ontology(ontology, [_shape(label="stamp", anything="goes")]) is None
+
+
+@pytest.mark.parametrize(
+    ("ontology", "shapes", "links", "said"),
+    [
+        (
+            LabelOntology(relations=[RelationClass(name="next")]),
+            [_shape(label="asdf")],
+            [],
+            "'asdf' is no class of this project, which has none to label with — shape s1",
+        ),
+        (
+            LabelOntology(classes=[LabelClass(name="Seal"), LabelClass(name="Letter")]),
+            [_shape(label="asdf")],
+            [],
+            "'asdf' is not one of this project's classes (Seal, Letter) — shape s1",
+        ),
+        (
+            LabelOntology(classes=[LabelClass(name="Seal")]),
+            [_shape(label="Seal")],
+            [LinkLike(name="next", from_shape="s1", to_shape="s1")],
+            "relation 'next' is not declared — this project has none",
+        ),
+        (
+            LabelOntology(classes=[LabelClass(name=name, required=name != "Seal") for name in ("Seal", "Letter", "Map")]),
+            [_shape(label="Seal")],
+            [],
+            "nothing is labeled 'Letter' or 'Map', which this project requires",
+        ),
+        (
+            LabelOntology(classes=[LabelClass(name="Seal")], relations=[RelationClass(name="next", required=True)]),
+            [_shape(label="Seal")],
+            [],
+            "no relation 'next' is drawn, which this project requires",
+        ),
+    ],
+    ids=["no-class-at-all", "another-class", "no-relation-at-all", "required-classes", "required-relation"],
+)
+def test_a_refusal_says_what_the_project_has_and_what_is_missing(ontology: LabelOntology, shapes: list[ShapeLike], links: list[LinkLike], said: str) -> None:
+    assert validate_against_ontology(ontology, shapes, links) == said

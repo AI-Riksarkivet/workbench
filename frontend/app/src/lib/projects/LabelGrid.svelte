@@ -383,7 +383,10 @@
 	let moving = false;
 	/** True from a pointer's press on a cell to its click, which sets the anchor itself (a Shift-click extends from it). */
 	let pointing = false;
-	function focusCell(index: number, state: App.PageState = page.state): void {
+	function focusCell(
+		index: number,
+		state: App.PageState = { ...page.state, gridLeftByKey: false },
+	): void {
 		const task = tasks[index];
 		if (!task) return;
 		focusId = task.task_id;

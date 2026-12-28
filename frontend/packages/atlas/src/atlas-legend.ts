@@ -27,8 +27,8 @@ export type CategoryChannel = { codes: ArrayLike<number>; labels: readonly strin
 export type Ranking = { slotOf: ReadonlyMap<number, number>; hues: number };
 
 /**
- * Which group takes which hue: the largest the first, those of one size by their names, told once from the points there are to tell from and kept, so no
- * group changes a colour that was seen; one met later comes after those told.
+ * Which group takes which hue: the largest the first, those of one size by their names, told once from the points there
+ * are to tell from and kept, so no group changes a colour that was seen; one met later comes after those told.
  */
 export class Ranks {
 	#of: object | null = null;
@@ -161,7 +161,9 @@ export function buildCategoryLegend(
 		})
 		.sort(
 			(a, b) =>
-				Number(a.empty) - Number(b.empty) || b.count - a.count || (a.label < b.label ? -1 : 1),
+				Number(a.empty) - Number(b.empty) ||
+				b.count - a.count ||
+				Number(a.label > b.label) - Number(a.label < b.label),
 		);
 }
 

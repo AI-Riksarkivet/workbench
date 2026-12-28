@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCategoryLegend, Ranks } from './atlas-legend.ts';
+import { buildCategoryLegend, buildClusterLegend, Ranks } from './atlas-legend.ts';
 
 describe('which group takes which colour', () => {
 	it('is told by size, and kept once told from every point there is, whatever is read after', () => {
@@ -93,4 +93,8 @@ it('gives groups of one size the same hues and rows whichever of them arrived fi
 		'Deeds',
 		'Maps',
 	]);
+	// Numbers too far apart to be counted in place are met in the order they arrive.
+	const clusters = (ids: number[]) =>
+		buildClusterLegend(ids, { slotOf: new Map(), hues: 12 }, null, true).map(({ id }) => id);
+	expect(clusters([2_000_000_000, 3, 5, 5])).toEqual([5, 3, 2_000_000_000]);
 });

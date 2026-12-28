@@ -190,6 +190,18 @@ it('finds no point of a range let go but the sample point drawn again for it, an
 	}
 });
 
+it('finds a point’s own chunk’s copy rather than the sample’s it stands in for, looked up before the chunk came or not', () => {
+	const { points } = assembled(['a', 'b']);
+	// Index 0 is the sample's b|2, hidden once chunk b draws it at index 6.
+	for (const early of [false, true]) {
+		const keys = new KeyIndex();
+		keys.add(points, 0, 1);
+		if (early) expect(keys.get('b|2')).toBe(0);
+		keys.add(points, 1, 7);
+		expect(keys.get('b|2')).toBe(6);
+	}
+});
+
 it('makes a key of no point outside the document looked up, and finds one that arrives later', () => {
 	const { points } = assembled(['a', 'b']);
 	const named: number[] = [];
