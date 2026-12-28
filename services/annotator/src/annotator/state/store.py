@@ -2156,31 +2156,48 @@ async def _unstarted_of(conn: Connection, project_id: str, kinds: Sequence[Media
     return {kind: (count, names) for kind, count, names in rows}
 
 
+#: The items one statement takes a class off suggestions of: 100,000 items of 50 suggestions each took one statement past
+#: the 30 s it may run (`ANNOTATOR_STATE_STATEMENT_TIMEOUT_SECONDS`), on the pinned PostgreSQL, 2026-12-28.
+_UNLABELLED_AT_ONCE: Final = 2_000
+
+
 async def _unlabel_suggestions(conn: Connection, project_id: str, ontology: LabelOntology) -> int:
     """Take the class off every suggestion of the project's unstarted items that ``ontology`` lets it carry no longer
     (`LabelOntology.class_takes`, as a model's answer is judged): its shape, model and score stay. How many lost it, a
     suggestion of a consensus item's replicas once. Called under the project's write lock, as `_update_unstarted` is."""
     if not ontology.classes:
         return 0
-    carried = {shape: [label for label in ontology.offered if ontology.class_takes(label, shape)] for shape in get_args(ShapeType)}
-    row = await (
+    carried = Jsonb({shape: [label for label in ontology.offered if ontology.class_takes(label, shape)] for shape in get_args(ShapeType)})
+    # An item's replicas together, so a suggestion they share is counted once.
+    items = await (
         await conn.execute(
-            "WITH judged AS ("
-            "SELECT t.task_id, coalesce(t.replica_of, t.task_id) AS item, s.shape, s.place, "
-            "coalesce(s.shape ->> 'label', '') <> '' AND NOT coalesce(%s::jsonb -> (s.shape ->> 'shape_type') ? (s.shape ->> 'label'), false) AS lost "
-            "FROM tasks t, jsonb_array_elements(coalesce(t.document -> 'prediction', '[]'::jsonb)) WITH ORDINALITY AS s (shape, place) "
-            f"WHERE {_UNSTARTED}"
-            "), changed AS ("
-            "SELECT task_id, item, count(*) FILTER (WHERE lost) AS lost, "
-            "jsonb_agg(CASE WHEN lost THEN jsonb_set(shape, '{label}', 'null') ELSE shape END ORDER BY place) AS prediction "
-            "FROM judged GROUP BY task_id, item HAVING bool_or(lost)"
-            "), written AS ("
-            "UPDATE tasks t SET document = jsonb_set(t.document, '{prediction}', changed.prediction) FROM changed WHERE t.task_id = changed.task_id"
-            ") SELECT coalesce(sum(lost), 0) FROM (SELECT max(lost) AS lost FROM changed GROUP BY item) items",
-            (Jsonb(carried), project_id),
+            f"SELECT array_agg(t.task_id) FROM tasks t WHERE {_UNSTARTED} AND jsonb_array_length(coalesce(t.document -> 'prediction', '[]'::jsonb)) > 0 "
+            "GROUP BY coalesce(t.replica_of, t.task_id)",
+            (project_id,),
         )
-    ).fetchone()
-    return int(row[0]) if row else 0
+    ).fetchall()
+    lost = 0
+    for start in range(0, len(items), _UNLABELLED_AT_ONCE):
+        tasks = [task_id for (replicas,) in items[start : start + _UNLABELLED_AT_ONCE] for task_id in replicas]
+        row = await (
+            await conn.execute(
+                "WITH judged AS ("
+                "SELECT t.task_id, coalesce(t.replica_of, t.task_id) AS item, s.shape, s.place, "
+                "coalesce(s.shape ->> 'label', '') <> '' AND NOT coalesce(%s::jsonb -> (s.shape ->> 'shape_type') ? (s.shape ->> 'label'), false) AS lost "
+                "FROM tasks t, jsonb_array_elements(t.document -> 'prediction') WITH ORDINALITY AS s (shape, place) "
+                "WHERE t.task_id = ANY(%s)"
+                "), changed AS ("
+                "SELECT task_id, item, count(*) FILTER (WHERE lost) AS lost, "
+                "jsonb_agg(CASE WHEN lost THEN jsonb_set(shape, '{label}', 'null') ELSE shape END ORDER BY place) AS prediction "
+                "FROM judged GROUP BY task_id, item HAVING bool_or(lost)"
+                "), written AS ("
+                "UPDATE tasks t SET document = jsonb_set(t.document, '{prediction}', changed.prediction) FROM changed WHERE t.task_id = changed.task_id"
+                ") SELECT coalesce(sum(lost), 0) FROM (SELECT max(lost) AS lost FROM changed GROUP BY item) items",
+                (carried, tasks),
+            )
+        ).fetchone()
+        lost += int(row[0]) if row else 0
+    return lost
 
 
 async def _update_unstarted(conn: Connection, project_id: str, fields: dict[str, Any]) -> None:
