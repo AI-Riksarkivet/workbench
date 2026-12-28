@@ -4576,6 +4576,16 @@ test('a text item is labelled by selecting its words: the picker classes a span,
 	// character outside the BMP: one code point, two UTF-16 units, and a span's offsets are code points.
 	const correct = page.getByRole('button', { name: 'Correct the text of line 1' });
 	const editor = page.getByRole('textbox', { name: 'Correct line 1' });
+	// The editor opens with the focus in it, so what is typed next is its text and no key of the canvas's; Escape closes
+	// it, and the focus is back where it was opened from.
+	await correct.click();
+	await expect(editor).toBeFocused();
+	await page.keyboard.type('Hej 1 r ');
+	await expect(editor).toHaveValue(/Hej 1 r /);
+	await page.keyboard.press('Escape');
+	await expect(editor).toHaveCount(0);
+	await expect(correct).toBeFocused();
+	await expect(line).toHaveText(/^The ships/);
 	await correct.click();
 	await editor.fill('𝔄t dawn the ships came into the harbour.');
 	// One typed before edit mode went off waits in its editor, applied by no key or button until it is on again.

@@ -9,7 +9,7 @@
 	// Offsets are read from the DOM by each stretch's `data-offset`: the text nodes inside a line are only its stretches,
 	// so a selection's ends map to characters of the line whatever else (class tags, handles) is drawn between them.
 	import { Check, Pencil, X } from '@lucide/svelte';
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { on } from 'svelte/events';
 	import { Button } from '@ui-kit/core/button';
 	import { Textarea } from '@ui-kit/core/textarea';
@@ -179,10 +179,17 @@
 	/** The line being corrected, and its text as typed so far. */
 	let fixing = $state<{ key: string; text: string } | null>(null);
 
-	/** Apply the correction typed for `line`; one typed before the canvas stopped taking edits stays in its editor. */
-	function correct(line: TextLine, text: string): void {
-		if (!editing) return;
+	/** Close the editor of line `n`; the focus goes back to the button it was opened by. */
+	async function close(n: number): Promise<void> {
 		fixing = null;
+		await tick();
+		root?.querySelector<HTMLElement>(`[data-correct="${n}"]`)?.focus();
+	}
+
+	/** Apply the correction typed for `line`; one typed before the canvas stopped taking edits stays in its editor. */
+	function correct(line: TextLine, n: number, text: string): void {
+		if (!editing) return;
+		void close(n);
 		if (text === line.text) return;
 		if (line.index >= 0) controller.updateField(line.index, 'text', text);
 		else controller.ensureDocument(text);
@@ -227,23 +234,31 @@
 			<div class="min-w-0 flex-1">
 				{#if fixing?.key === lineKey(line)}
 					{@const draft = fixing}
-					<div class="flex flex-col gap-1 py-1" data-testid="text-line-editor">
+					<!-- Its keys are its own, its buttons' too: none reaches the canvas. -->
+					<!-- svelte-ignore a11y_no_static_element_interactions -->
+					<div
+						class="flex flex-col gap-1 py-1"
+						data-testid="text-line-editor"
+						onkeydown={(e) => {
+							e.stopPropagation();
+							if (e.key === 'Escape') void close(n);
+						}}
+					>
 						<Textarea
 							class={large ? 'text-base' : 'text-sm'}
 							aria-label={`Correct line ${n + 1}`}
 							value={draft.text}
 							readonly={!editing}
+							{@attach (field: HTMLElement) => field.focus()}
 							oninput={(e) => (fixing = { key: draft.key, text: e.currentTarget.value })}
 							onkeydown={(e) => {
-								e.stopPropagation();
-								if (e.key === 'Escape') fixing = null;
-								else if (e.key === 'Enter' && !e.shiftKey) {
+								if (e.key === 'Enter' && !e.shiftKey) {
 									e.preventDefault();
-									correct(line, draft.text);
+									correct(line, n, draft.text);
 								} else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
 									// Saving with a correction open saves it: the correction is applied first.
 									e.preventDefault();
-									correct(line, draft.text);
+									correct(line, n, draft.text);
 									void controller.save();
 								}
 							}}
@@ -253,11 +268,11 @@
 								size="xs"
 								disabled={!editing}
 								title={controller.heldHint}
-								onclick={() => correct(line, draft.text)}
+								onclick={() => correct(line, n, draft.text)}
 							>
 								<Check class="size-3.5" /> Apply
 							</Button>
-							<Button size="xs" variant="ghost" onclick={() => (fixing = null)}>
+							<Button size="xs" variant="ghost" onclick={() => void close(n)}>
 								<X class="size-3.5" /> Cancel
 							</Button>
 							<span class="text-muted-foreground self-center text-xs"
@@ -297,6 +312,7 @@
 					class="mt-1 opacity-60 group-hover:opacity-100"
 					aria-label={`Correct the text of line ${n + 1}`}
 					title="Correct this line's text"
+					data-correct={n}
 					onclick={() => (fixing = { key: lineKey(line), text: line.text })}
 				>
 					<Pencil class="size-3.5" />
