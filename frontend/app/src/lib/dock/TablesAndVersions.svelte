@@ -8,7 +8,7 @@
 	import { ChevronRight } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import type { DatasetFacts } from '#lib/api/datasets.api.ts';
-	import { formatDateTime, formatMoment, formatTime } from '#lib/dates.ts';
+	import { formatMoment, formatTime } from '#lib/dates.ts';
 	import type { Checked, LatestTables } from './newer-versions.svelte.ts';
 	import { isNewer, isRemade, UNMATCHED } from './status.ts';
 	import TableHistory from './TableHistory.svelte';
@@ -86,7 +86,7 @@
 								version {info.version}{#if now && isNewer(now, info)}, {isRemade(now, info)
 										? `made again, now version ${now.version}`
 										: `${asOf ? 'latest' : 'newer'} ${now.version}`}
-									{`written ${formatDateTime(now.committed_at)}`}{/if}
+									{`written ${formatMoment(now.committed_at)}`}{/if}
 								<ChevronRight class="size-3" aria-hidden="true" />
 							</span>
 						</span>

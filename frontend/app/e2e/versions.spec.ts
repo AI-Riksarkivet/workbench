@@ -130,12 +130,20 @@ test('a search kept over a move between versions is asked again at each, and a p
 	await signIn(context, who);
 	await writeOnce(page, who.sub);
 	await page.clock.install();
-	await page.goto(`${LETTERS}?q=harbour`);
+	await page.goto(LETTERS);
+	await page.getByRole('searchbox').first().fill('harbour');
+	await page.getByRole('searchbox').first().press('Enter');
 	await expect(shown(page, 'Results')).toContainText('results');
+	await expect(page).toHaveURL(/q=harbour/);
 	const searched = page.waitForRequest((req) =>
 		new URL(req.url()).pathname.endsWith('/api/search'),
 	);
 	const { history } = await openHistory(page, 'documents');
+	// A search made since the page was opened is part of a version's address too, opened in a tab of its own.
+	await expect(history.getByRole('link', { name: /version 3/ })).toHaveAttribute(
+		'href',
+		/[?&]q=harbour.*&asof=documents%403/,
+	);
 	await history.getByRole('link', { name: /version 3/ }).click();
 	expect(new URL((await searched).url()).searchParams.getAll('at')).toContain(
 		`documents@${versionAt(3)}`,
@@ -148,7 +156,7 @@ test('a search kept over a move between versions is asked again at each, and a p
 	await checked;
 	const { dialog } = await openHistory(page, 'documents');
 	await expect(dialog.getByTitle('History of documents')).toContainText(
-		/version 3, latest 4\s+written/,
+		/version 3, latest 4\s+written \d+ \w+ \d{4}, /,
 	);
 	await expect(bar(page).getByRole('button', { name: 'Refresh' })).toHaveCount(0);
 	await expect(bar(page)).not.toContainText('newer version');

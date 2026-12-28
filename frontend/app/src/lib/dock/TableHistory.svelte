@@ -5,8 +5,6 @@
 	 * version, or a tag, opens the dataset as it was then (`./as-of.ts`), the newest at the latest. Read-only: nothing here
 	 * makes, moves or restores anything.
 	 */
-	import { resolve } from '$app/paths';
-	import { page } from '$app/state';
 	import { Tag } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { tableHistory, type HistoryVersion } from '#lib/api/datasets.api.ts';
@@ -15,7 +13,7 @@
 	import ReadFailure from '#lib/dock/ReadFailure.svelte';
 	import Subject from '#lib/identity/Subject.svelte';
 	import { pageRefresh } from './page-refresh.svelte.ts';
-	import { asOfQuery, asOfTag, asOfVersion, openAsOf } from './as-of.ts';
+	import { asOfAddress, asOfTag, asOfVersion, openAsOf } from './as-of.ts';
 	import { doneText, rowsText, unreadableText } from './history-words.ts';
 
 	let {
@@ -32,9 +30,6 @@
 		onopen?: () => void;
 	} = $props();
 
-	/** The page's address read as of `asof`. */
-	const addressAt = (asof: string | null): string =>
-		`${resolve('/datasets/[id]', { id: encodeURIComponent(dataset) })}${asOfQuery(page.url, asof)}`;
 	/** What each page after the newest is asked for by, in order. */
 	let asked = $state.raw<string[]>([]);
 	const pages = $derived(
@@ -67,14 +62,14 @@
 		onopen?.();
 		// The newest is what the page's Refresh reads: following the latest, the page may still read an older one.
 		if (asof === null) pageRefresh.run();
-		else void openAsOf(page.url, dataset, asof);
+		else void openAsOf(dataset, asof);
 	}
 </script>
 
 {#snippet tagLink(name: string, version: number | null)}
-	<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved in `addressAt` -->
+	<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved in `asOfAddress` -->
 	<a
-		href={addressAt(asOfTag(table, name))}
+		href={asOfAddress(dataset, asOfTag(table, name))}
 		data-sveltekit-preload-data="off"
 		onclick={(event) => follow(event, asOfTag(table, name))}
 		title="Open the dataset as of the tag {name}"
@@ -117,9 +112,9 @@
 						]}
 						aria-hidden="true"
 					></span>
-					<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved in `addressAt` -->
+					<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved in `asOfAddress` -->
 					<a
-						href={addressAt(opens(entry))}
+						href={asOfAddress(dataset, opens(entry))}
 						data-sveltekit-preload-data="off"
 						aria-current={now ? 'true' : undefined}
 						onclick={(event) => follow(event, opens(entry))}

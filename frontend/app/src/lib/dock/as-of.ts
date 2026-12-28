@@ -15,20 +15,17 @@ export const AS_OF = 'asof';
 export const asOfVersion = (table: string, at: TableAt): string => `${table}@${writtenVersion(at)}`;
 export const asOfTag = (table: string, tag: string): string => `${table}@${tag}`;
 
-/** What follows the address of the page at `url` read as of `asof`, or at the latest with null: the rest it says is
- *  kept. */
-export function asOfQuery(url: Pick<URL, 'search'>, asof: string | null): string {
-	const params = new URLSearchParams(url.search);
+/** The address of `dataset`'s page, open now, read as of `asof`, or at the latest with null: the rest it says is kept.
+ *  Made from the browser's own address, which holds what the dock wrote into it since the page was opened, as the
+ *  router's `page.url` does not. */
+export function asOfAddress(dataset: string, asof: string | null): string {
+	const params = new URLSearchParams(location.search);
 	params.delete(AS_OF);
 	if (asof !== null) params.set(AS_OF, asof);
-	const query = params.toString();
-	return query === '' ? '' : `?${query}`;
+	const path = resolve('/datasets/[id]', { id: encodeURIComponent(dataset) });
+	return params.size === 0 ? path : `${path}?${params}`;
 }
 
-/** Move `dataset`'s page at `url` to `asof`, or to the latest with null, as a step Back undoes. */
-export const openAsOf = (
-	url: Pick<URL, 'search'>,
-	dataset: string,
-	asof: string | null,
-): Promise<void> =>
-	goto(`${resolve('/datasets/[id]', { id: encodeURIComponent(dataset) })}${asOfQuery(url, asof)}`);
+/** Move `dataset`'s page to `asof`, or to the latest with null, as a step Back undoes. */
+export const openAsOf = (dataset: string, asof: string | null): Promise<void> =>
+	goto(asOfAddress(dataset, asof));

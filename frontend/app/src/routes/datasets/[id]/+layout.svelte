@@ -59,7 +59,7 @@
 	async function refresh(): Promise<void> {
 		await refreshFactsAtLatest(id);
 		// Read as of an older version, the page's Refresh is the way back to the latest: its address names it no more.
-		if (data.asof !== null) return openAsOf(page.url, id, null);
+		if (data.asof !== null) return openAsOf(id, null);
 		// Read at the versions the load names, the facts just read: the load takes it.
 		if (datasetFacts(id).current?.stamped) await descriptorRead().refresh();
 		// The open this brings is the Refresh's: it keeps what the reader had (`#lib/api/reading.ts`).
@@ -103,7 +103,7 @@
 			The address names no version this dataset can be read at.
 		</p>
 		<p class="text-muted-foreground text-xs break-words">{data.failure}</p>
-		<Button variant="secondary" size="sm" onclick={() => void openAsOf(page.url, id, null)}
+		<Button variant="secondary" size="sm" onclick={() => void openAsOf(id, null)}
 			>Open the latest</Button
 		>
 	</div>
@@ -127,7 +127,7 @@
 	<h1 class="sr-only">{name}</h1>
 	<VersionGoneNote
 		gone={versionGone.of(data.id, data.asof)}
-		onlatest={() => void openAsOf(page.url, id, null)}
+		onlatest={() => void openAsOf(id, null)}
 	/>
 {:else if data.gone && data.facts}
 	<!-- The versions the facts name are gone: the page offers the bar's Refresh, which reads the latest. -->
