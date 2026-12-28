@@ -3321,15 +3321,17 @@ test('a popped-out atlas opens its Help and More in its own window, and Escape t
 	// The focus is back on what opened it, so the keys go on from there.
 	await expect(tools(window, 'Atlas').getByRole('button', { name: 'More' })).toBeFocused();
 
-	// What every page answers to is answered from the panel's own window too, in the page.
+	// What every page answers to is answered from the panel's own window too, and there: the page's may stay behind it.
 	await window.keyboard.press('Control+k');
-	await expect(page.getByRole('dialog', { name: 'Go to' })).toBeVisible();
-	await page.bringToFront();
-	await page.keyboard.press('Escape');
-	await expect(page.getByRole('dialog')).toHaveCount(0);
-	await window.bringToFront();
+	await expect(window.getByRole('dialog', { name: 'Go to' })).toBeVisible();
+	await window.keyboard.press('Escape');
+	await expect(window.getByRole('dialog')).toHaveCount(0);
 	await window.keyboard.press('?');
-	await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible();
+	await expect(window.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible();
+	await window.keyboard.press('Escape');
+	await expect(window.getByRole('dialog')).toHaveCount(0);
+	await page.getByRole('button', { name: 'Go to' }).click();
+	await expect(page.getByRole('dialog', { name: 'Go to' })).toBeVisible();
 	await window.bringToFront();
 	await window.setViewportSize({ width: 1200, height: 800 });
 	const legend = window.getByRole('region', { name: 'Legend' });

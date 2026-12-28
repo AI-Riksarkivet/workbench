@@ -6,9 +6,10 @@
 
 	let { onopen }: { onopen?: () => void } = $props();
 
-	function show(): void {
+	function show(event: MouseEvent & { currentTarget: HTMLElement }): void {
+		const where = event.currentTarget.ownerDocument;
 		onopen?.();
-		shortcuts.show();
+		shortcuts.show(where);
 	}
 </script>
 

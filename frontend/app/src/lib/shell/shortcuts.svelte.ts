@@ -5,6 +5,7 @@
  */
 import { untrack } from 'svelte';
 import type { Shortcut } from '@workbench/keys';
+import { PageLayer } from './popouts.svelte.ts';
 
 export interface ShortcutGroup {
 	readonly heading: string;
@@ -21,17 +22,9 @@ export const EVERYWHERE = {
 	sidebar: { press: ['Mod+B'], does: 'Open or collapse the sidebar' },
 } as const satisfies Record<string, Shortcut>;
 
-/** What the open page offers, handed over by its parts as they mount. */
-class Offered {
+/** The sheet, and what the open page offers in it, handed over by its parts as they mount. */
+class Offered extends PageLayer {
 	#offers = $state.raw<readonly { groups: () => readonly ShortcutGroup[] }[]>([]);
-	/** Whether the sheet is open. */
-	open = $state(false);
-
-	/** Open the sheet, which is the page's: asked for in a popped-out panel's window, the page's comes in front. */
-	show(): void {
-		window.focus();
-		this.open = true;
-	}
 
 	/** Offer `groups` until the returned function is called; read again as what they are made of changes. */
 	offer(groups: () => readonly ShortcutGroup[]): () => void {

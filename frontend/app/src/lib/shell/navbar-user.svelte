@@ -54,7 +54,7 @@
 	onOpenChangeComplete={(open) => {
 		if (open || !sheetAsked) return;
 		sheetAsked = false;
-		shortcuts.open = true;
+		shortcuts.show();
 	}}
 >
 	<DropdownMenu.Trigger>

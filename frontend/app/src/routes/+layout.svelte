@@ -7,6 +7,7 @@
 	import { untrack, type Snippet } from 'svelte';
 	import { AppShell, type NavUser } from '#lib/shell/index.ts';
 	import { Toaster } from '@ui-kit/core/toast';
+	import { palette } from '#lib/shell/popouts.svelte.ts';
 	import CommandPalette from '#lib/shell/command-palette.svelte';
 	import ShortcutSheet from '#lib/shell/shortcut-sheet.svelte';
 	import SessionPrompt from '#lib/shell/session-prompt.svelte';
@@ -157,9 +158,6 @@
 		if (session.expiresAt - RENEW_MARGIN_SECONDS <= Date.now() / 1000) void renewOrAsk();
 	}
 
-	// The command palette (Ctrl+K), which goes to any dataset, project or screen from any page.
-	let paletteOpen = $state(false);
-
 	// The person's theme, light or dark, and accent: kept in this browser and already on the page before it painted
 	// (`/appearance-boot.js`, which the design system's Vite plugin builds with the same options); from here the store
 	// owns it, and follows the system when the mode is `system`.
@@ -205,12 +203,11 @@
 		{pageNav}
 		pages={PAGE_NAMES}
 		{link}
-		onpalette={() => (paletteOpen = true)}
+		onpalette={() => palette.show()}
 	>
 		<SessionPrompt />
 		{@render children()}
 		<CommandPalette
-			bind:open={paletteOpen}
 			{link}
 			{pageNav}
 			orgs={(data.me?.orgs ?? []).map((o) => o.org)}

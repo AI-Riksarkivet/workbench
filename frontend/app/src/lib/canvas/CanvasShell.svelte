@@ -855,7 +855,7 @@
 {/snippet}
 
 <div class="flex min-h-0 w-full min-w-0 flex-1 flex-col">
-	<CanvasToolbar {controller} {exitHref} onhelp={() => (shortcuts.open = true)} kind={media.kind} />
+	<CanvasToolbar {controller} {exitHref} onhelp={() => shortcuts.show()} kind={media.kind} />
 
 	<div class="flex min-h-0 flex-1">
 		<Filmstrip
