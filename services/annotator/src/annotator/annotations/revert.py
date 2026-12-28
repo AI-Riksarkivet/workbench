@@ -17,7 +17,7 @@ from starlette.concurrency import run_in_threadpool
 
 from annotator.annotations.access import EditableUnit, UnitKey
 from annotator.annotations.schema import SaveResult
-from annotator.annotations.unit import parse_unit
+from annotator.annotations.unit import unit_of_item
 from annotator.api.dependencies import StoreDep
 from annotator.api.security import READS_DATASET, CallerDep, CurrentSubject
 from annotator.corpus import resolve
@@ -55,7 +55,7 @@ async def revert_save(
 ) -> SaveResult:
     """Undo the save that wrote ``body.revision`` of the task's work, as ONE new revision (see module docstring)."""
     corpus = await run_in_threadpool(resolve, state, dataset, caller)
-    parse_unit(corpus.declared, corpus.handle.descriptor.tables, key)
+    unit_of_item(corpus, key, task.source.table)
     # A task that moved between the door's read and the transaction is an IllegalTransition, a 409.
     draft, touched = await store.revert_save(task.task_id, author=author, revision=body.revision, reviewing=task.state is TaskState.IN_REVIEW)
     logger.info("reverted task %s's save v%d → v%d", task.task_id, body.revision, draft.revision)

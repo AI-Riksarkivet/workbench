@@ -164,7 +164,12 @@ export interface LabelsShown {
 /** The labels shown on the item `asked` names: each publish that is on, read for it. Called while a component is set up;
  *  what it answers is reactive. */
 export function labelsShown(
-	asked: () => { dataset: string; key: readonly string[]; document: boolean } | null,
+	asked: () => {
+		dataset: string;
+		key: readonly string[];
+		search: string | null;
+		document: boolean;
+	} | null,
 ): LabelsShown {
 	const item = $derived(asked());
 	const reads = $derived.by(() => {

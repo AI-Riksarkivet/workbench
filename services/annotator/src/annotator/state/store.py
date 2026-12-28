@@ -112,7 +112,7 @@ from annotator.projects.ontology import (
     unmarked_kinds,
     validate_against_ontology,
 )
-from annotator.sampling import KEPT_PROPOSALS, Measure, Novelty, Proposal, Sampling, Score
+from annotator.sampling import KEPT_PROPOSALS, ItemKey, Measure, Novelty, Proposal, Sampling, Score
 from annotator.state.migrate import require_schema
 from annotator.state.outcomes import ModelOutcomes, model_outcomes
 from annotator.state.task_query import (
@@ -1129,7 +1129,7 @@ class AnnotatorStore:
     # Sending and dropping tasks
     # ---------------------------------------------------------------------------------------------
 
-    async def send_tasks(self, project_id: str, tasks: Iterable[Task], *, cap: int | None = None) -> list[str]:
+    async def send_tasks(self, project_id: str, tasks: Iterable[Task], *, cap: int | None = None, default_tables: Collection[str] = ()) -> list[str]:
         """Add tasks to the project in one transaction, and answer the ids this call created.
 
         **What a task captures from its project is decided here, from the project row this transaction holds**, never
@@ -1141,9 +1141,11 @@ class AnnotatorStore:
         settings of the one it comes after. A task already a replica is written as it is (a caller that names its own
         groups). ``cap`` bounds the tasks one send makes, replicas included, counted against the consensus read here.
 
-        Idempotent on the task id and on the unit: a task already in this project, or one of a unit (and replica) the
+        Idempotent on the task id and on the row: a task already in this project, or one of a row (and replica) the
         project already holds, is left out and the one there left as it is (a re-send must not reset a claim somebody
-        holds, nor make a second item of one row; the unique index `tasks_one_item_per_row`). One that belongs to ANOTHER project, or a replica of a consensus group another project holds,
+        holds, nor make a second item of one row; the unique index `tasks_one_item_per_table_row`). A row is a unit of one
+        table of a dataset, and an item that records no table is a row of its dataset's default search's, which
+        ``default_tables`` names among the tables of the items sent. One that belongs to ANOTHER project, or a replica of a consensus group another project holds,
         refuses the whole send and nothing is written.
 
         Rows are written in key order, groups then tasks, each sorted by id: two sends naming overlapping ids in
@@ -1177,8 +1179,10 @@ class AnnotatorStore:
                 row = await (
                     await conn.execute(
                         "INSERT INTO tasks (task_id, project_id, state, assignee, lease_expires_at, replica_of, document) "
-                        "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING task_id",
-                        values,
+                        "SELECT %s, %s, %s, %s, %s, %s, %s WHERE NOT %s OR NOT EXISTS (SELECT 1 FROM tasks held WHERE held.project_id = %s "
+                        "AND held.dataset IS NOT DISTINCT FROM %s::text AND held.unit = %s::text AND held.replica = %s::text "
+                        "AND (held.item_table IS NULL OR %s::text IS NULL)) ON CONFLICT DO NOTHING RETURNING task_id",
+                        (*values, *_unnamed_table(task, default_tables)),
                     )
                 ).fetchone()
                 if row is not None:
@@ -1769,20 +1773,21 @@ class AnnotatorStore:
             order = {measure.task_id: index for index, measure in enumerate(measures)}
             return sorted(kept, key=lambda n: order[n.task_id])
 
-    async def labelled_units(self, project_id: str, dataset: str, *, default: str | None, limit: int) -> list[str]:
-        """The unit keys of the project's labelled items of ``dataset``, the latest submitted first, at most ``limit``:
+    async def labelled_units(self, project_id: str, dataset: str, *, default: str | None, limit: int) -> list[ItemKey]:
+        """The project's labelled items of ``dataset``, the latest submitted first, at most ``limit`` of each of its tables:
         the items whose work was submitted and is in review or accepted. An item sent naming no dataset is one of the
         deployment's ``default`` dataset, as a send reads it."""
         async with self._transaction() as conn:
             rows = await (
                 await conn.execute(
-                    "SELECT document #>> '{source,keys,0}' FROM tasks "
+                    "SELECT unit, item_table FROM (SELECT unit, item_table, submitted_at, task_id, "
+                    "row_number() OVER (PARTITION BY item_table ORDER BY submitted_at DESC, task_id) AS place FROM tasks "
                     "WHERE project_id = %s AND coalesce(dataset, %s::text) = %s AND state IN ('in_review', 'accepted') AND submitted_at IS NOT NULL "
-                    "AND document #>> '{source,keys,0}' IS NOT NULL ORDER BY submitted_at DESC, task_id LIMIT %s",
+                    "AND unit IS NOT NULL) of_table WHERE place <= %s ORDER BY submitted_at DESC, task_id",
                     (project_id, default, dataset, limit),
                 )
             ).fetchall()
-            return [str(row[0]) for row in rows]
+            return [ItemKey(str(unit), table) for unit, table in rows]
 
     async def published_from(self, dataset: str, *, default: str | None, among: Collection[str] | None, limit: int) -> list[tuple[str, str]]:
         """The projects holding items of ``dataset`` that published, each with its table, the latest published first, at most
@@ -2341,6 +2346,15 @@ async def _settle_verdict(conn: Connection, task: Task, *, event: str, said: boo
 async def _draft(conn: Connection, task_id: str) -> Draft | None:
     row = await (await conn.execute("SELECT document FROM drafts WHERE task_id = %s", (task_id,))).fetchone()
     return None if row is None else _read_draft(row[0])
+
+
+def _unnamed_table(task: Task, default_tables: Collection[str]) -> tuple[Any, ...]:
+    """What tells whether the project holds ``task``'s row under an item that records no table, or, where it is ``task``
+    that records none, under any: whether to look, and the row looked for. The unique index tells the rest."""
+    source = task.source
+    replica = task.task_id.removeprefix(f"{task.replica_of}-r") if task.replica_of else ""
+    unit = source.keys[0] if source.keys else None
+    return (source.table is None or source.table in default_tables, task.project_id, source.where, unit, replica, source.table)
 
 
 def _task_row(task: Task) -> tuple[Any, ...]:

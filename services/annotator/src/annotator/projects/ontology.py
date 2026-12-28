@@ -102,6 +102,9 @@ class ClassExample(BaseModel):
     dataset: Annotated[Text, Field(min_length=1)]
     #: The item's key path in it, as an item sent from there names its unit (`ItemSource.keys`).
     key: Annotated[Text, Field(min_length=1)]
+    #: The search whose table it is a row of, by its name, where that is not the dataset's default: one key in two tables is
+    #: two items.
+    table: Annotated[Text, Field(min_length=1)] | None = None
 
 
 class LabelClass(BaseModel):
@@ -382,6 +385,7 @@ class ClassExampleIn(ClassExample):
 
     dataset: Annotated[Text, Field(min_length=1, max_length=MAX_NAME)]
     key: Annotated[Text, Field(min_length=1, max_length=MAX_UNIT_KEY)]
+    table: Annotated[Text, Field(min_length=1, max_length=MAX_NAME)] | None = None
 
 
 class LabelClassIn(LabelClass):

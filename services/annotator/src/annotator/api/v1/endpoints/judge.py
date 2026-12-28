@@ -42,7 +42,7 @@ def _ask(state: AppState, caller: LakehouseCaller, dataset: str | None, key: str
     its work. Blocking (the dataset is resolved and a blob read)."""
     return protocol.AssessmentRequest(
         model=judge,
-        item=item_shown(state, dataset, caller, key),
+        item=item_shown(state, dataset, caller, key, task.source.table),
         labels=labels_asked(draft)[: protocol.MAX_LABELS],
         classes=list(task.ontology.offered)[: protocol.MAX_CLASSES],
     )

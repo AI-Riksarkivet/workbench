@@ -111,7 +111,7 @@
 									<!-- eslint-disable svelte/no-navigation-without-resolve -->
 									<a
 										class="text-primary ml-auto shrink-0 text-xs underline-offset-2 hover:underline"
-										href={itemHref(c.example.dataset, c.example.key)}
+										href={itemHref(c.example)}
 										target="_blank"
 										rel="noopener"
 										aria-label="An example of {c.name}, in a new tab">Example</a

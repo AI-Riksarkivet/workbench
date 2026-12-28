@@ -32,7 +32,14 @@
 	import { documentChunks, documentRow, speakerTurns } from '#lib/api/explore.api.ts';
 	import { fmtTime, hitKey, mediaNoun, queryTerms } from '#lib/explore/utils.ts';
 	import { fieldColumnKey } from '#lib/explore/columns.ts';
-	import { openedKey, pageShown, partIndexOf, turnedTo } from '#lib/explore/doc-parts.ts';
+	import { searchOf } from '#lib/explore/filters/item-columns.ts';
+	import {
+		openedKey,
+		pageShown,
+		partIndexOf,
+		partShown,
+		turnedTo,
+	} from '#lib/explore/doc-parts.ts';
 	import {
 		AudioLines,
 		ChevronLeft,
@@ -166,9 +173,7 @@
 		untitled && docKey && view.descriptor.declared.document ? documentRow(docKey) : null,
 	);
 	const described = $derived(hit ? { ...docChunks[0], ...docRead?.current, ...hit } : hit);
-	const shownRow = $derived(
-		described && page >= 0 && docChunks[page] ? { ...described, ...docChunks[page] } : described,
-	);
+	const shownRow = $derived(described && partShown(view, docChunks, described, page));
 
 	function goToPage(i: number): void {
 		if (pageCount === 0) return;
@@ -399,6 +404,7 @@
 			: {
 					dataset: view.id,
 					key: view.keyFields.map((field) => String(shownRow[field] ?? '')),
+					search: searchOf(shownRow),
 					document: plays,
 				},
 	);

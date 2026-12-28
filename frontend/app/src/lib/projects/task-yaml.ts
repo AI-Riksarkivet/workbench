@@ -440,7 +440,7 @@ const KNOWN_LABEL = new Set([
 	'required',
 	'fields',
 ]);
-const KNOWN_EXAMPLE = new Set(['dataset', 'key']);
+const KNOWN_EXAMPLE = new Set(['dataset', 'key', 'table']);
 const KNOWN_FIELD = new Set(['name', 'type', 'options', 'required']);
 const KNOWN_RELATION = new Set(['name', 'from', 'to', 'directed', 'required']);
 
@@ -539,12 +539,21 @@ function parseLabel(label: Record<string, unknown>, where: string, errors: strin
 
 function parseExample(raw: unknown, where: string, errors: string[]): NamedItem | null {
 	if (typeof raw === 'object' && raw !== null && !Array.isArray(raw)) {
-		const { dataset, key } = raw as Record<string, unknown>;
+		const { dataset, key, table } = raw as Record<string, unknown>;
 		checkKeys(raw as Record<string, unknown>, KNOWN_EXAMPLE, where, errors);
-		if (typeof dataset === 'string' && dataset && typeof key === 'string' && key)
-			return { dataset, key };
+		const named = typeof table === 'string' && table !== '';
+		if (
+			typeof dataset === 'string' &&
+			dataset &&
+			typeof key === 'string' &&
+			key &&
+			(named || table == null)
+		)
+			return { dataset, key, ...(named ? { table } : {}) };
 	}
-	errors.push(`${where} must name an item by its \`dataset\` and its \`key\``);
+	errors.push(
+		`${where} must name an item by its \`dataset\` and its \`key\`, and may name its \`table\``,
+	);
 	return null;
 }
 

@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 
 from annotator.annotations.access import EditableUnit, UnitKey
 from annotator.annotations.schema import SaveAnnotations, SaveResult
-from annotator.annotations.unit import parse_unit
+from annotator.annotations.unit import unit_of_item
 from annotator.annotations.work import apply_save
 from annotator.api.dependencies import StoreDep
 from annotator.api.security import READS_DATASET, CallerDep, CurrentSubject
@@ -47,7 +47,7 @@ async def save_annotations(
     """Apply a save to the task's work as ONE new revision of its draft (see module docstring)."""
     corpus = await run_in_threadpool(resolve, state, dataset, caller)
     # The key is read against the dataset's identity, so a unit the dataset cannot have is refused in its own words.
-    parse_unit(corpus.declared, corpus.handle.descriptor.tables, key)
+    unit_of_item(corpus, key, task.source.table)
     # The item's time base, which every time the save writes is in: the dataset's word, never the client's.
     time_base = await known_time_base(store, task, state, dataset, caller)
 

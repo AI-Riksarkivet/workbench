@@ -480,9 +480,12 @@ def _validated_predictions(project: AnnotationProject, payload: SendItemsRequest
     return out
 
 
-async def _chosen(store: AnnotatorStore, project_id: str, payload: SendItemsRequest, subject: str, *, default: str | None) -> list[Chosen]:
+async def _chosen(
+    store: AnnotatorStore, project_id: str, payload: SendItemsRequest, tables: list[InputTable | None], subject: str, *, default: str | None
+) -> list[Chosen]:
     """Who chose each item, positionally aligned with ``payload.items``: sampling, for an item the proposal the send
-    names chose (with its reason, read from the proposal the server kept), and the sender for every other.
+    names chose (with its reason, read from the proposal the server kept) among the rows of its table, and the sender for
+    every other. ``tables`` are the items' own, as the catalog showed them.
 
     Raises:
         NoSuchProposal: The send names a proposal that is not one the sender was given for this project.
@@ -495,8 +498,9 @@ async def _chosen(store: AnnotatorStore, project_id: str, payload: SendItemsRequ
         raise NoSuchProposal(project_id, payload.proposal)
     proposed = {item.key: item for item in proposal.chosen}
     chosen: list[Chosen] = []
-    for item in payload.items:
-        pick = proposed.get(item.source.keys[0]) if item.source.keys and (item.source.where or default) == proposal.dataset else None
+    for item, table in zip(payload.items, tables, strict=True):
+        among = ((item.source.where or default), table.name if table else None) == (proposal.dataset, proposal.table)
+        pick = proposed.get(item.source.keys[0]) if item.source.keys and among else None
         chosen.append(by_person if pick is None else Chosen(by="sampling", kind=pick.kind, score=pick.score, model=pick.model))
     return chosen
 
@@ -542,7 +546,8 @@ async def send_items(
     # bulk action is worse than a refused one. The store judges them again against the ontology it holds.
     bases = await run_in_threadpool(_item_time_bases, state, payload, caller)
     predictions = _validated_predictions(project, payload, bases)
-    chosen = await _chosen(store, project_id, payload, subject, default=state.settings.default_dataset)
+    input_of = [tables.get(_read_at(state, item)) for item in payload.items]
+    chosen = await _chosen(store, project_id, payload, input_of, subject, default=state.settings.default_dataset)
 
     # One task per item, built from the two client-supplied descriptive fields. Every provenance and state field takes its
     # model default, so a sender cannot pre-set `state=accepted` or name another annotator; what the task captures from
@@ -551,7 +556,7 @@ async def send_items(
     for index, item in enumerate(payload.items):
         # The input table is named as the catalog showed it, and a version is kept only as a version of that table, which
         # `_refuse_unheld_versions` checked the catalog holds.
-        table = tables.get(_read_at(state, item))
+        table = input_of[index]
         source = ItemSource.model_validate(
             item.source.model_dump()
             | {
@@ -574,7 +579,7 @@ async def send_items(
             )
         )
 
-    created = await store.send_tasks(project_id, tasks, cap=SEND_CAP)
+    created = await store.send_tasks(project_id, tasks, cap=SEND_CAP, default_tables={table.name for table in input_of if table and table.default})
 
     # BIND each corpus the items come from to this project (`corpus:<dataset>#project`), so the people who annotate
     # here may write that corpus's annotations through the workbench (`can_annotate` on the corpus). The send's own
@@ -833,7 +838,7 @@ async def list_similar_tasks(
     filters, with ``similar`` saying what they were found in.
 
     The query is the item's own stored vector, in the vectors its dataset declares for it (`annotator.similar`): the
-    `MAX_NEIGHBOURS` rows of the dataset nearest it are asked of Lance, read as the caller, and narrowed to the project's
+    `MAX_NEIGHBOURS` rows of its own table nearest it are asked of Lance, read as the caller, and narrowed to the project's
     items the filters keep (for a labeler, `open_to` them), so a project's item farther out than that is not listed.
     Asked in this order: 404 unless the caller may view the project and the item is its; 403 unless they may read the
     item's dataset. Where the dataset declares no vectors, or the item holds none, it lists no item and ``similar``
@@ -850,14 +855,16 @@ async def list_similar_tasks(
     await require_read(state.settings.sources, checker, subject, [dataset])
     ask = PageAsk(limit=limit, offset=offset, around=around)
     try:
-        near = await run_in_threadpool(neighbours, state, caller, dataset, unit)
+        near = await run_in_threadpool(neighbours, state, caller, dataset, unit, seed.source.table)
     except NothingToCompare as nothing:
         # A state of the dataset the read describes: the listing of no item, and why.
         narrowed = filters.model_copy(update={"near": Near(dataset=dataset, default=state.settings.default_dataset, units=[])})
         listing = await _listing(store, checker, subject, endpoint, project_id, narrowed, ask, set(include or []))
         listing["similar"] = SimilarTo(task_id=task_id, vectors=None, model=None, compared=0, reason=str(nothing)).model_dump(mode="json")
         return TaskListing.model_validate(listing)
-    narrowed = filters.model_copy(update={"near": Near(dataset=near.dataset, default=state.settings.default_dataset, units=near.units)})
+    narrowed = filters.model_copy(
+        update={"near": Near(dataset=near.dataset, default=state.settings.default_dataset, table=near.table, default_table=near.items_table, units=near.units)}
+    )
     listing = await _listing(store, checker, subject, endpoint, project_id, narrowed, ask, set(include or []))
     listing["similar"] = SimilarTo(task_id=task_id, vectors=near.vectors, model=near.model, compared=len(near.units)).model_dump(mode="json")
     return TaskListing.model_validate(listing)

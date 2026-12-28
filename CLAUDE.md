@@ -318,7 +318,7 @@ multi-key pairwise preference view (`CompareView` over `?keys=`; a task opens it
 panel and its jobs door (`PropagatePanel`, `propagate`: batch derivers are not part of the workbench), and the zone-wide `/assist`
 registry page (the canvas's panel lists the models). Its bulk grid is the Label tab; not ported from it, by decision: its
 model-filled recipe columns (a batch deriver, not part of the workbench). The grid's find-similar (F) lists the project's items nearest the
-one in focus, from that item's own stored vector in its dataset's search vector binding, else `sampling.embeddings`
+one in focus, from that item's own stored vector in its table's search vector binding, else `sampling.embeddings`
 (`annotator.similar`, `GET /projects/{id}/tasks/{task}/similar`: the 200 nearest rows asked of Lance through the one
 nearest-neighbour query search and the viewer's neighbours also ask, `workbench.lancekit.nearest`, narrowed in Postgres to the project's items the
 listing's filters keep); its in-cell text edit (F2, `#lib/projects/grid-text.ts`) is the canvas's own text through the
@@ -497,7 +497,8 @@ Two language-pure planes, as in Sjöbod; never blur them.
     function a column calls is named by its body (`annotator_declare_function`: `<base>_<12 hex of the SHA-256 of the body
     with its whitespace normalised>`, which a column's expression names as `{{<base>}}`). So a function's body is edited
     freely: a cosmetic edit keeps its name and changes nothing, a real one gives a new name whose columns converge (every
-    row computed once), and the functions no column calls any more are dropped in the same apply. A transition is one transaction that locks the
+    row computed once), and the functions no column calls any more are dropped in the same apply. An item is one row of
+    one table of a dataset (`tasks_one_item_per_table_row`; one that names no table is of its default search's). A transition is one transaction that locks the
     project row, then the task row, and applies the pure machine (`annotator.projects.machines`); counts, the task index and
     `may_publish` are queries; a lease is a holder and an expiry, read as released once past it against the database
     clock, with no timer. A publish runs in-process under a lease on its project's row
@@ -517,11 +518,11 @@ Two language-pure planes, as in Sjöbod; never blur them.
     a project's `sampling` (`off`, `least_sure`, `least_alike`, `mix`) and `sampling_model` order its queue
     (`GET /projects/{id}/tasks?sort=sampling&include=sampling`, the filters `scored=false` and `measured=false` for the
     items lacking a number) and are read when a list is ordered, never captured on an item. A score (the doubt, 1 less a model's
-    confidence) and a novelty (the cosine distance to the nearest labelled item of the same dataset, the latest 500)
+    confidence) and a novelty (the cosine distance to the nearest labelled item of the same table of a dataset, the latest 500)
     are rows of their own beside the task (`samplings`, `novelties`), written by doors that touch no task, claim or
     draft, in a person's own request: `POST /projects/{id}/sampling/reads` reads up to 50 items' scores from their
     dataset's score column (`Declared.sampling.scores`, a column and its model) and measures them in the embeddings
-    the dataset declares (`sampling.embeddings`, else the default search's first vector binding), asks no model, and
+    the dataset declares (`sampling.embeddings`, else the first vector binding of the search that lists them; a table with neither measures nothing), asks no model, and
     says in `notes` what a dataset lacks; `POST /api/sampling/<unit key>` asks the endpoint about one item no column
     scored. A score by another model than the project names now reads as none. `POST /projects/{id}/sampling/proposals`
     ranks the candidates a sender has in hand (at most 1000; doubt from the score column only, k-center greedy over
@@ -537,7 +538,8 @@ Two language-pure planes, as in Sjöbod; never blur them.
     opened, and is logged and kept nowhere; of it a trace holds each table, its version, the rows, the bytes and the bounds
     met, never the words or the columns asked.
   - The labels published from a dataset are read by the viewer as the person (`viewer.services.published_labels`): `GET
-    /api/datasets/{id}/labels` lists the publishes, `.../labels/item?key=&table=&version=` answers one item's labels as
+    /api/datasets/{id}/labels` lists the publishes, `.../labels/item?key=&search=&table=&version=` answers one item's labels (`search` the one
+    that lists it: one key in two tables of a dataset is two items) as
     Arrow in the columns the canvas draws from (at most 10,000 labels and 16 MiB, read a label a batch and, of files past 32 MiB, in the scan slot, so at most two
     labels' cells are held whole whatever the table's writer left, `docs/design/data-path.md` § An item's published labels;
     what a bound left out said), kept in the answer budget, and `.../labels/gone` counts, when asked, those whose item the dataset

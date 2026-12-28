@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { partIndexOf } from './doc-parts.ts';
+import { partIndexOf, partShown } from './doc-parts.ts';
 
 const view = { keyFields: ['doc_id', 'speech_id', 'chunk_id'], docKeyField: 'doc_id' };
 const parts = [
@@ -21,4 +21,14 @@ describe('partIndexOf', () => {
 			partIndexOf({ keyFields: ['doc_id'], docKeyField: 'doc_id' }, parts, { doc_id: 'd' }),
 		).toBe(-1);
 	});
+});
+
+it("shows another page as a row of the default search's table, and the item's own as the search that listed it", () => {
+	const searched = { ...view, searchTable: () => ({ name: 'pages' }) };
+	const opened = { doc_id: 'd', speech_id: 0, chunk_id: 1, _table: 'captions' };
+	expect([1, 2, -1].map((page) => partShown(searched, parts, opened, page))).toEqual([
+		opened,
+		{ ...opened, ...parts[2], _table: 'pages' },
+		opened,
+	]);
 });

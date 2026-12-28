@@ -19,7 +19,7 @@ look at a project spends no model and no read on it; a proposal takes the relati
 """
 
 import logging
-from typing import Annotated
+from typing import Annotated, NamedTuple
 
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
@@ -44,6 +44,7 @@ from annotator.sampling import (
     NO_SAMPLING_MODEL,
     SAMPLING_OFF,
     SCORED,
+    ItemKey,
     Measure,
     NoSampling,
     Novelty,
@@ -57,7 +58,7 @@ from annotator.sampling import (
 )
 from annotator.sampling_reads import DatasetAnswer, DatasetAsk, Item, confidences, embeddings, held_units, lost_scores, not_compared, read_dataset, units_of
 from annotator.text import MAX_UNIT_KEY, Id, Name
-from workbench.exceptions import NotFoundError
+from workbench.exceptions import ConflictError, NotFoundError
 from workbench.governed.audit import AuditOutcome, audit
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.media.deps import DatasetParam, StateDep
@@ -79,7 +80,7 @@ def _ask(state: AppState, caller: LakehouseCaller, dataset: str | None, *, key: 
     Blocking (the dataset is resolved and a blob read)."""
     return protocol.ProposalsRequest(
         model=model,
-        item=item_shown(state, dataset, caller, key),
+        item=item_shown(state, dataset, caller, key, task.source.table),
         prompts=protocol.Prompts(),
         classes=list(task.ontology.offered)[: protocol.MAX_CLASSES],
     )
@@ -220,8 +221,8 @@ async def read_samples(
         ask = DatasetAsk(
             dataset=dataset,
             model=project.sampling_model if scores else "",
-            score=[Item(task_id=t.task_id, key=str(work_unit(t))) for t in held if scores and t.task_id in unscored],
-            measure=[Item(task_id=t.task_id, key=str(work_unit(t))) for t in held] if diverse else [],
+            score=[Item(task_id=t.task_id, key=str(work_unit(t)), table=t.source.table) for t in held if scores and t.task_id in unscored],
+            measure=[Item(task_id=t.task_id, key=str(work_unit(t)), table=t.source.table) for t in held] if diverse else [],
             labelled=await store.labelled_units(project_id, dataset, default=state.settings.default_dataset, limit=MAX_LABELLED) if diverse else [],
             diverse=diverse,
         )
@@ -247,22 +248,37 @@ async def read_samples(
 
 
 class ProposalRequest(BaseModel):
-    """The candidates of one dataset a person has in hand, and how many of them to propose."""
+    """The candidates a person has in hand, rows of one table of one dataset, and how many of them to propose."""
 
     dataset: Name
+    #: The table they were read from, by its name in the dataset, as a send names it (`SentSource.table`).
+    table: Name | None = None
     keys: list[Annotated[str, Field(min_length=1, max_length=MAX_UNIT_KEY)]] = Field(min_length=1, max_length=MAX_CANDIDATES)
     count: int = Field(ge=1, le=MAX_CANDIDATES)
 
 
+class _Ranked(NamedTuple):
+    """What a proposal's candidates are ranked by, what the dataset lacks to rank them by, and the table they are of."""
+
+    ranking: Ranking
+    notes: list[str]
+    table: str | None
+
+
 @once_more
-def _rank(state: AppState, caller: LakehouseCaller, project: AnnotationProject, ask: ProposalRequest, labelled: list[str]) -> tuple[Ranking, list[str]]:
+def _rank(state: AppState, caller: LakehouseCaller, project: AnnotationProject, ask: ProposalRequest, labelled: list[ItemKey]) -> _Ranked:
     """What the dataset gives a proposal to rank ``ask``'s candidates by, read as ``caller``, and what it lacks, as a
     person reads it. Blocking (the dataset is resolved and scanned).
 
     Least sure is ranked from the dataset's score column only: no model is asked at send. A project that ranks by doubt
     on a dataset with no score by its model ranks by diversity instead, and says so.
     """
-    corpus = resolve(state, ask.dataset, caller)
+    whole = resolve(state, ask.dataset, caller)
+    default = whole.items_table
+    table = whole.handle.qualified_table(ask.table) if ask.table else default
+    corpus = whole.of_items_from(table)
+    if corpus is None:
+        raise ConflictError(f"{ask.table} is not a table {whole.id} lists its items by")
     units = units_of(corpus, list(dict.fromkeys(ask.keys)))
     ranking, notes = Ranking(keys=[unit.key for unit in units]), []
     scored = confidences(corpus, project.sampling_model, units) if project.sampling in SCORED else None
@@ -276,11 +292,12 @@ def _rank(state: AppState, caller: LakehouseCaller, project: AnnotationProject, 
     binding = corpus.declared.embeddings
     if binding is None:
         notes.append(not_compared(corpus))
-        return ranking, notes
+        return _Ranked(ranking, notes, table)
+    held = [ItemKey(key, of or default) for key, of in labelled]
     ranking.vectors = embeddings(corpus, binding, units)
-    ranking.labelled = list(embeddings(corpus, binding, held_units(corpus, labelled)).values())
+    ranking.labelled = list(embeddings(corpus, binding, held_units(corpus, held, table, limit=MAX_LABELLED)).values())
     ranking.embedded_by = binding.model
-    return ranking, notes
+    return _Ranked(ranking, notes, table)
 
 
 @project_router.post("/{project_id}/sampling/proposals")
@@ -296,7 +313,8 @@ async def propose_items(
     """Propose which of a dataset's candidate items to send to the project, by its strategy, and keep the proposal.
 
     Asked in this order: 404 unless the caller may view the project; 403 unless they may send items to it and read the
-    dataset's source; 409 when sampling is off (`NoSampling`); 422 for a key the dataset cannot name. What the dataset
+    dataset's source; 409 when sampling is off (`NoSampling`) or the dataset does not
+    list its items by the table named; 422 for a key the dataset cannot name. What the dataset
     lacks for the strategy is said in the proposal's ``notes``; a proposal may choose fewer items than asked, or none.
     """
     obj = f"project:{project_id}"
@@ -311,7 +329,7 @@ async def propose_items(
     if project.sampling is SamplingStrategy.OFF:
         raise NoSampling(project_id, SAMPLING_OFF)
     labelled = await store.labelled_units(project_id, payload.dataset, default=state.settings.default_dataset, limit=MAX_LABELLED)
-    ranking, notes = await run_in_threadpool(_rank, state, caller, project, payload, labelled)
+    ranking, notes, table = await run_in_threadpool(_rank, state, caller, project, payload, labelled)
     # Doubt first where the dataset gives one; diversity where the strategy asks it, or in doubt's place.
     lanes = [SampleReason.LEAST_SURE] if ranking.scored_by is not None else []
     if project.sampling in DIVERSE or ranking.scored_by is None:
@@ -320,6 +338,7 @@ async def propose_items(
         proposal_id=new_id(),
         project_id=project_id,
         dataset=payload.dataset,
+        table=table,
         proposed_by=subject,
         strategy=project.sampling,
         chosen=propose(ranking, lanes, payload.count),

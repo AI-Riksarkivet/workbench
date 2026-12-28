@@ -39,7 +39,7 @@
 	import { datasetView } from '#lib/api/explore.api.ts';
 	import { documentParts, documentTurns } from '#lib/api/timeline.api.ts';
 	import { itemName } from '#lib/item-name.ts';
-	import { exploreItemHref } from '#lib/item-link.ts';
+	import { exploreItemHref, searchOfTable } from '#lib/item-link.ts';
 	import { nameCrumb } from '#lib/shell/crumb-names.svelte.ts';
 	import type { CanvasMedia, Part } from '#lib/canvas/media.ts';
 	import type { TaskDetail } from '#lib/api/projects.types.ts';
@@ -289,6 +289,7 @@
 		const href = exploreItemHref(
 			dataset,
 			unitKey,
+			view && searchOfTable(view, task.source.table ?? null),
 			{ project: task.project_id, task: task.task_id, pass },
 			at?.start ?? null,
 		);

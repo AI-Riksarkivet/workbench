@@ -40,7 +40,7 @@ import re
 import threading
 from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 from urllib.parse import quote, unquote
 
 import httpx
@@ -64,6 +64,7 @@ from workbench.lancekit.absence import reads_as_absent
 from workbench.lancekit.answers import CallerGone
 from workbench.lancekit.catalog import CALL_TIMEOUT_S, bounded
 from workbench.lancekit.cells import ROW_ID, asked_together, bytes_on_disk, file_bytes, read_together, rows_named
+from workbench.lancekit.descriptor import Search
 from workbench.lancekit.introspect import TableAt, is_text_type
 from workbench.lancekit.keys import doc_of_key, unit_key
 from workbench.lancekit.one_read import at_once
@@ -471,11 +472,28 @@ def of_dataset(state: AppState, handle: DatasetHandle) -> str:
     return or_(named, eq("item_dataset", "")) if handle.id == state.settings.default_dataset else named
 
 
-def _of_item(handle: DatasetHandle, key: Sequence[str], *, document: bool) -> str:
-    """The predicate for the labels of the item ``key`` names, or of every item of its document."""
+def read_from(handle: DatasetHandle, search: Search | None) -> str | None:
+    """The predicate for the labels made on the rows of ``search``'s table, since one key in two tables is two items; ``None``
+    where the dataset lists its items by one table alone. The default search's are also those that name no table, or one the
+    dataset lists its items by no more."""
+    declared = handle.declared
+    own = search.row_table if search is not None else None
+    others = [handle.qualified_table(table) for table in _row_tables(handle) if table != own]
+    if search is None or not others:
+        return None
+    if declared.search is not None and own == declared.search.row_table:
+        return or_("item_table IS NULL", f"item_table NOT IN ({', '.join(quote_literal(table) for table in others)})")
+    return eq("item_table", handle.qualified_table(search.row_table))
+
+
+def _of_item(handle: DatasetHandle, key: Sequence[str], search: Search | None, *, document: bool) -> str:
+    """The predicate for the labels of the item ``key`` names among the rows of ``search``'s table, or of every item of its
+    document, whichever table lists it."""
     doc_of_key(handle.declared, key)
     if not document:
-        return f"array_has(item_keys, {quote_literal(unit_key(key))})"
+        named = f"array_has(item_keys, {quote_literal(unit_key(key))})"
+        where = read_from(handle, search)
+        return named if where is None else and_(named, f"({where})")
     doc = unit_key(key[:1])
     # A document that is an item itself, or whose items are its parts.
     return or_(f"array_has(item_keys, {quote_literal(doc)})", f"starts_with(item_keys[1], {quote_literal(f'{doc}/')})")
@@ -546,12 +564,12 @@ def _key_scan_options(ds: lance.LanceDataset, columns: Sequence[str]) -> dict[st
 _FOUND_BY: Final = ("item_keys", "item_dataset", "shape_type")
 
 
-def _require_found_within(ds: lance.LanceDataset, *, document: bool) -> None:
+def _require_found_within(ds: lance.LanceDataset, found_by: Sequence[str], *, document: bool) -> None:
     """Refuse to look for an item's labels where that reads more than a scan may: the columns the filter names, but the
     keys an index holds."""
     rows = bounded(ds.count_rows)
     covered = max((index.num_rows_indexed for index in ds.describe_indices() if index.field_names == ["item_keys"]), default=0)
-    unread = {"item_keys": rows if document else max(0, rows - covered), "item_dataset": rows, "shape_type": rows}
+    unread = dict.fromkeys(found_by, rows) | {"item_keys": rows if document else max(0, rows - covered)}
     try:
         require_read_within(ds, unread, doing="looking for an item's labels", may="one read may take", helps="so none are shown")
     except ValidationError as exc:
@@ -596,9 +614,18 @@ def _read(ds: lance.LanceDataset, groups: list[list[int]], check: Callable[[], N
 
 
 def item_labels(
-    handle: DatasetHandle, ds: lance.LanceDataset, said: AboutLabels, of: str, key: Sequence[str], *, document: bool, slots: BuildSlots, stop: threading.Event
+    handle: DatasetHandle,
+    ds: lance.LanceDataset,
+    said: AboutLabels,
+    of: str,
+    key: Sequence[str],
+    search: Search | None,
+    *,
+    document: bool,
+    slots: BuildSlots,
+    stop: threading.Event,
 ) -> pa.Table:
-    """The labels ``ds`` (:func:`labels_opened`) holds of the item ``key`` names, in the columns the canvas draws, or of its
+    """The labels ``ds`` (:func:`labels_opened`) holds of the item ``key`` names among the rows of ``search``'s table, in the columns the canvas draws, or of its
     whole ``document``, ``of`` the dataset (:func:`of_dataset`), in one of ``slots`` where they are in files too large to read
     beside others, until ``stop`` says nobody waits; the metadata's ``labels`` says what a bound cut and which other version of
     its rows they were made on.
@@ -608,9 +635,10 @@ def item_labels(
         CallerGone: ``stop`` was set.
         UnprocessableError: The key is of another shape than the dataset's, or finding its labels would read too much.
     """
-    where = and_(f"({of})", f"({_of_item(handle, key, document=document)})", f"shape_type != '{NO_SHAPE}'")
-    _require_found_within(ds, document=document)
-    found = scan(ds, columns=[], filter=where, with_row_id=True, with_row_address=True, limit=MOST_LABELS + 1, **_key_scan_options(ds, _FOUND_BY))
+    where = _drawn(of, _of_item(handle, key, search, document=document))
+    found_by = [*_FOUND_BY, *([] if document or read_from(handle, search) is None else ["item_table"])]
+    _require_found_within(ds, found_by, document=document)
+    found = scan(ds, columns=[], filter=where, with_row_id=True, with_row_address=True, limit=MOST_LABELS + 1, **_key_scan_options(ds, found_by))
     past = found.num_rows > MOST_LABELS
     groups, slotted = asked_together(ds, found.slice(0, MOST_LABELS), _cells(ds.schema), slot_bytes=SLOT_FETCHED_BYTES)
 
@@ -706,16 +734,37 @@ class GoneLabels(BaseModel):
         return self.said is None or not self.said.startswith("the check stopped")
 
 
-def item_table(handle: DatasetHandle) -> tuple[str, list[str]] | None:
-    """The table that holds a row for each item, and the columns an item is named by there."""
+class ItemRows(NamedTuple):
+    """The items a dataset lists by one of its tables: the table that holds a row for each, open, and the columns an item is
+    named by there, and the predicate for the labels made on them (:func:`read_from`)."""
+
+    table: str
+    items: lance.LanceDataset | None
+    columns: list[str]
+    where: str | None
+
+
+def item_tables(handle: DatasetHandle) -> list[ItemRows]:
+    """Where each item of the dataset has its row: one table's items after another's, the default search's first. Items it
+    lists by no search have theirs in their documents' table, as the default's do where its own lacks part of their key."""
     declared = handle.declared
     fields = declared.identity.item_fields
-    tables = [declared.search.row_table if declared.search is not None else None, declared.document.table if declared.document is not None else None]
-    for table in tables:
-        info = handle.descriptor.tables.get(table) if table is not None else None
-        if table is not None and info is not None and all(info.column(field) is not None for field in fields):
-            return table, fields
-    return None
+
+    def holds(table: str) -> bool:
+        info = handle.descriptor.tables.get(table)
+        return info is not None and all(info.column(field) is not None for field in fields)
+
+    documents = declared.document.table if declared.document is not None else None
+    listed: dict[str, ItemRows] = {}
+    for search in declared.searches or [None]:
+        own = search.row_table if search is not None else None
+        if own in listed:
+            continue
+        candidates = [own, documents] if search is declared.search else [own]
+        table = next((name for name in candidates if name is not None and holds(name)), None)
+        rows = handle.dataset(table) if table is not None else None
+        listed[own or ""] = ItemRows(table or own or "", rows, fields, read_from(handle, search))
+    return list(listed.values())
 
 
 def _typed(keys: list[str], schema: pa.Schema, columns: list[str]) -> tuple[list[pa.Array], npt.NDArray[np.bool_]]:
@@ -786,56 +835,69 @@ def _labelled(labels: lance.LanceDataset, where: str, items: pa.Schema, columns:
             yield keys, hashes, fits, part.field("counts").to_numpy(zero_copy_only=False)
 
 
-def gone_labels(labels: lance.LanceDataset, of: str, items: lance.LanceDataset | None, columns: list[str], check: Callable[[], None]) -> GoneLabels:
-    """How many of the ``labels`` of a dataset (``of``, :func:`of_dataset`) are of items that ``items``, the table that
-    holds a row for each by its key's ``columns`` (:func:`item_table`), holds no more, stopping where ``check``
-    (nobody waits) raises. Held of each labelled item is a 64-bit hash of its key, as a check of the dataset's keys holds
-    (`viewer.services.integrity`), and how many labels it has: 16 bytes, of at most :data:`MOST_ITEMS`. The columns read of
-    either table are at most the bytes on disk any scan may read, and it all stops after the check's own time. Where a bound
-    stops it, no count is given, since an item not found might be in what was not read."""
+def gone_labels(labels: lance.LanceDataset, of: str, tables: Sequence[ItemRows], check: Callable[[], None]) -> GoneLabels:
+    """How many of the ``labels`` of a dataset (``of``, :func:`of_dataset`) are of items it holds no more, each item looked for
+    in the table it was read from (``tables``, :func:`item_tables`), stopping where ``check`` (nobody waits) raises. Held of
+    each labelled item is a 64-bit hash of its key, as a check of the dataset's keys holds (`viewer.services.integrity`), and
+    how many labels it has: 16 bytes, of at most :data:`MOST_ITEMS`. The columns read of any table are at most the bytes on
+    disk any scan may read, and it all stops after the check's own time. Where a bound stops it, no count is given, since an
+    item not found might be in what was not read."""
     watch = Watch(check)
     report = GoneLabels(made_at=datetime.now(UTC))
-    if items is None:
+    if not tables or any(rows.items is None for rows in tables):
         report.said = "this dataset's description names no table that holds a row for each item"
         return report
-    where = and_(f"({of})", f"shape_type != '{NO_SHAPE}'")
-    named, unnamed = _Items(), _Items()
     try:
-        for ds, read, what in (
-            (labels, ["item_keys", "item_dataset", "shape_type"], "reading whose the labels are"),
-            (items, columns, "comparing with the dataset's items"),
-        ):
-            rows = bounded(ds.count_rows)
-            require_read_within(ds, dict.fromkeys(read, rows), doing=what, may="one table's keys may be read within", helps="so nothing is counted")
-        for _, hashes, fits, counts in _labelled(labels, where, items.schema, columns):
-            named.add(hashes[fits], counts[fits])
-            unnamed.add(hashes[~fits], counts[~fits])
-            if len(named.keys) + len(unnamed.keys) > MOST_ITEMS:
-                break
-            watch.look()
-        named.settle()
-        unnamed.settle()
-        report.items = len(named.keys) + len(unnamed.keys)
-        if report.items > MOST_ITEMS:
-            cut("labelled items counted", f"{MOST_ITEMS:,}")
-            report.items, report.said = 0, f"the publish labels more than {MOST_ITEMS:,} items, too many to compare here"
-            return report
-        reached = np.zeros(len(named.keys), dtype=bool)
-        if len(reached):
-            for batch in scan_batches(items, columns=columns, **_key_scan_options(items, columns)):
-                hashes = key_hashes(*batch.columns)
-                at = np.minimum(np.searchsorted(named.keys, hashes), len(reached) - 1)
-                reached[at[named.keys[at] == hashes]] = True
+        found_by = [*_FOUND_BY, *(["item_table"] if len(tables) > 1 else [])]
+        _require_keys_within(labels, found_by, "reading whose the labels are")
+        looked = [(rows, rows.items) for rows in tables if rows.items is not None]
+        lost: list[tuple[ItemRows, pa.Schema, npt.NDArray[np.uint64]]] = []
+        unheld = 0
+        for rows, items in looked:
+            _require_keys_within(items, rows.columns, "comparing with the dataset's items")
+            named, unnamed = _Items(), _Items()
+            for _, hashes, fits, counts in _labelled(labels, _drawn(of, rows.where), items.schema, rows.columns):
+                named.add(hashes[fits], counts[fits])
+                unnamed.add(hashes[~fits], counts[~fits])
+                if report.items + len(named.keys) + len(unnamed.keys) > MOST_ITEMS:
+                    break
                 watch.look()
-        lost = np.sort(np.concatenate([named.keys[~reached], unnamed.keys]))
-        report.gone, report.labels = len(lost), int(named.labels[~reached].sum() + unnamed.labels.sum())
-        report.examples = _examples(labels, where, items.schema, columns, lost, watch)
+            named.settle()
+            unnamed.settle()
+            report.items += len(named.keys) + len(unnamed.keys)
+            if report.items > MOST_ITEMS:
+                cut("labelled items counted", f"{MOST_ITEMS:,}")
+                report.items, report.said = 0, f"the publish labels more than {MOST_ITEMS:,} items, too many to compare here"
+                return report
+            reached = np.zeros(len(named.keys), dtype=bool)
+            if len(reached):
+                for batch in scan_batches(items, columns=rows.columns, **_key_scan_options(items, rows.columns)):
+                    hashes = key_hashes(*batch.columns)
+                    at = np.minimum(np.searchsorted(named.keys, hashes), len(reached) - 1)
+                    reached[at[named.keys[at] == hashes]] = True
+                    watch.look()
+            lost.append((rows, items.schema, np.sort(np.concatenate([named.keys[~reached], unnamed.keys]))))
+            unheld += int(named.labels[~reached].sum() + unnamed.labels.sum())
+        report.gone, report.labels = sum(len(hashes) for _, _, hashes in lost), unheld
+        for rows, schema, hashes in lost:
+            some = _examples(labels, _drawn(of, rows.where), schema, rows.columns, hashes, watch)
+            report.examples = [*report.examples, *some][:EXAMPLES]
     except OutOfTime:
         # What was counted by then stands; only the examples may be fewer.
         report.said = watch.said if report.gone is None else None
     except ValidationError as exc:
         report.said = str(exc)
     return report
+
+
+def _require_keys_within(ds: lance.LanceDataset, columns: Sequence[str], doing: str) -> None:
+    rows = bounded(ds.count_rows)
+    require_read_within(ds, dict.fromkeys(columns, rows), doing=doing, may="one table's keys may be read within", helps="so nothing is counted")
+
+
+def _drawn(of: str, where: str | None) -> str:
+    """The predicate for the labels of a dataset (``of``) that are drawn, of the items ``where`` narrows them to."""
+    return and_(f"({of})", *([f"({where})"] if where is not None else []), f"shape_type != '{NO_SHAPE}'")
 
 
 def _examples(labels: lance.LanceDataset, where: str, items: pa.Schema, columns: list[str], lost: npt.NDArray[np.uint64], watch: Watch) -> list[list[str]]:
@@ -857,13 +919,15 @@ __all__ = [
     "MOST_SOUGHT",
     "NO_LAKEHOUSE",
     "GoneLabels",
+    "ItemRows",
     "Publish",
     "PublishedLabels",
     "gone_labels",
     "item_labels",
-    "item_table",
+    "item_tables",
     "labels_opened",
     "made_on_now",
     "of_dataset",
     "published_labels",
+    "read_from",
 ]

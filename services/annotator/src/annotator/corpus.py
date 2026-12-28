@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, Self
 
 import lance
 import lance_namespace
@@ -27,7 +27,7 @@ from workbench.exceptions import ConflictError, ForbiddenError, NotFoundError, S
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.absence import reads_as_absent
 from workbench.lancekit.catalog import OpeningNamespace, bounded
-from workbench.lancekit.descriptor import Declared
+from workbench.lancekit.descriptor import Declared, SamplingBinding
 from workbench.lancekit.registry import TABLE_UUID_PROPERTY, DatasetHandle
 from workbench.media.read_route import once_more
 from workbench.media.state import dataset_handle
@@ -58,12 +58,41 @@ class Corpus(BaseModel):
     id: str
     declared: Declared
     handle: DatasetHandle
+    #: The table ``declared`` is told of the items of, by its name in the dataset, where that is not the default search's
+    #: (:meth:`of_items_from`).
+    items_from: str | None = None
+
+    @property
+    def items_table(self) -> str | None:
+        """The table an item that records none was read from, the default search's, by its qualified name."""
+        search = self.declared.search
+        return self.handle.qualified_table(search.row_table) if search is not None else None
+
+    def of_items_from(self, table: str | None) -> Self | None:
+        """The corpus as it is told of the items read from ``table`` (`ItemSource.table`, a qualified name; the default
+        search's where an item records none): the search that lists them first, and of what the dataset holds for sampling
+        only what stands in their own table, since one key in two tables is two items. ``None`` where no search lists its
+        items by that table any more."""
+        if table is None or table == self.items_table:
+            return self
+        searches = self.declared.searches
+        listing = next((search for search in searches if self.handle.qualified_table(search.row_table) == table), None)
+        if listing is None:
+            return None
+        sampling, own = self.declared.sampling, listing.row_table
+        if sampling is not None:
+            scores, embeddings = sampling.scores, sampling.embeddings
+            sampling = SamplingBinding(
+                scores=scores if scores and scores.table == own else None, embeddings=embeddings if embeddings and embeddings.table == own else None
+            )
+        first = [listing, *(search for search in searches if search is not listing)]
+        return self.model_copy(update={"declared": self.declared.model_copy(update={"searches": first, "sampling": sampling}), "items_from": own})
 
 
 def item_dataset(where: str | None, default: str | None) -> str | None:
     """The dataset an item is of: the one its source names, else the deployment's default (an item sent naming none). The
     one rule every door reads an item's dataset by, and the name a send writes into the item's source, so a project's
-    item of a row is keyed by one spelling of its dataset (`tasks_one_item_per_row`)."""
+    item of a row is keyed by one spelling of its dataset (`tasks_one_item_per_table_row`)."""
     return where or default
 
 
@@ -137,6 +166,8 @@ class InputTable(BaseModel):
     name: str
     #: A lakehouse's ``sjobod.uuid`` for it, as DescribeTable answered the sender; None where the source gives none.
     uuid: str | None = None
+    #: Whether it is the dataset's default search's, which an item recorded with no table was read from.
+    default: bool = False
 
 
 class ItemsOf(NamedTuple):
@@ -198,12 +229,13 @@ def input_tables(state: AppState, places: Collection[ItemsOf], caller: Lakehouse
                 continue
             listed = {search.row_table for search in corpus.declared.searches}
             for place in (place for place in places if place.dataset == name):
-                table = place.table or (corpus.declared.search.row_table if corpus.declared.search else None)
+                default = corpus.declared.search.row_table if corpus.declared.search else None
+                table = place.table or default
                 if table is None:
                     found[place] = None
                 elif table in listed:
                     uuid = _table_uuid(client, located.source, corpus.handle.table_id(table))
-                    found[place] = InputTable(name=corpus.handle.qualified_table(table), uuid=uuid)
+                    found[place] = InputTable(name=corpus.handle.qualified_table(table), uuid=uuid, default=table == default)
                 else:
                     refused[name] = f"{table} is not a table {name} lists its items by"
         except NoDescriptor as exc:

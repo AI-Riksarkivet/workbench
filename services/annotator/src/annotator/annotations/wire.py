@@ -20,7 +20,7 @@ from fastapi import APIRouter, Query, Response
 from starlette.concurrency import run_in_threadpool
 
 from annotator.annotations.access import ReadableUnit, UnitKey
-from annotator.annotations.unit import parse_unit
+from annotator.annotations.unit import unit_of_item
 from annotator.annotations.work import wire_table
 from annotator.api.dependencies import StoreDep
 from annotator.api.security import READS_DATASET, CallerDep
@@ -60,7 +60,7 @@ async def annotations(
     changed) with the ids that revision held and the draft no longer does in the metadata's ``deleted`` (a JSON list); a
     404 for a revision the history does not keep, or one the work has not reached."""
     corpus = await run_in_threadpool(resolve, state, dataset, caller)
-    unit = parse_unit(corpus.declared, corpus.handle.descriptor.tables, key)
+    unit = unit_of_item(corpus, key, task.source.table)
     time_base = await known_time_base(store, task, state, dataset, caller)
     if since is not None:
         if version is not None:

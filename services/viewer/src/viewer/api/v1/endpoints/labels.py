@@ -22,13 +22,14 @@ from viewer.services.published_labels import (
     PublishedLabels,
     gone_labels,
     item_labels,
-    item_table,
+    item_tables,
     labels_opened,
     made_on_now,
     of_dataset,
     published_labels,
 )
 from workbench.arrow_answers import arrow_body
+from workbench.exceptions import NotFoundError
 from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, TableRead, dataset_of, declared_digest, not_modified, request_digest, tagged
 from workbench.lancekit.introspect import TableAt
 from workbench.lancekit.read_at import AtParam, VersionAt
@@ -75,6 +76,7 @@ async def labels_of_item(
     key: Annotated[list[str], Query(min_length=1, max_length=16, description="The item's key: its document's, then a value for each other key field.")],
     table: TableName,
     version: LabelsAt,
+    search: Annotated[str | None, Query(max_length=256, description="The declared search whose table the item is a row of; the default one when none.")] = None,
     document: Annotated[bool, Query(description="Every item of the key's document: a recording or a film is one time line.")] = False,
     at: AtParam = None,
     if_none_match: IfNoneMatch = None,
@@ -88,16 +90,19 @@ async def labels_of_item(
 
     def opened() -> tuple[AnswerKey, Callable[[threading.Event], bytes]]:
         handle = dataset_handle(state, dataset_id, caller, at=at)
+        listing = handle.declared.search_named(search)
+        if listing is None and search is not None:
+            raise NotFoundError(f"dataset {handle.id!r} declares no search {search!r}")
         labels, said = labels_opened(state, handle, caller, table, TableAt.parse(version))
         of = of_dataset(state, handle)
         answer = AnswerKey(
             dataset=dataset_of(handle),
             reads=(TableRead.of(table, labels),),
-            request=request_digest(declared_digest(handle), "labels of an item", key, document, made_on_now(handle)),
+            request=request_digest(declared_digest(handle), "labels of an item", key, search, document, made_on_now(handle)),
         )
 
         def build(stop: threading.Event) -> bytes:
-            return arrow_body(item_labels(handle, labels, said, of, key, document=document, slots=slots, stop=stop))
+            return arrow_body(item_labels(handle, labels, said, of, key, listing, document=document, slots=slots, stop=stop))
 
         return answer, build
 
@@ -127,16 +132,15 @@ async def labels_of_gone_items(
     def opened() -> tuple[AnswerKey, Callable[[threading.Event], tuple[bytes, bool]]]:
         handle = dataset_handle(state, dataset_id, caller, at=at)
         labels, _ = labels_opened(state, handle, caller, table, TableAt.parse(version))
-        held_in = item_table(handle)
-        items, columns = (handle.dataset(held_in[0]), held_in[1]) if held_in is not None else (None, [])
-        reads = [TableRead.of(table, labels), *([TableRead.of(handle.qualified_table(held_in[0]), items)] if held_in is not None and items is not None else [])]
+        tables = item_tables(handle)
+        reads = [TableRead.of(table, labels), *(TableRead.of(handle.qualified_table(rows.table), rows.items) for rows in tables if rows.items is not None)]
         answer = AnswerKey(dataset=dataset_of(handle), reads=tuple(reads), request=request_digest(declared_digest(handle), "labels gone"))
 
         def build(stop: threading.Event) -> tuple[bytes, bool]:
             report = in_scan_slot(
                 slots,
                 stop,
-                lambda check: gone_labels(labels, of_dataset(state, handle), items, columns, check),
+                lambda check: gone_labels(labels, of_dataset(state, handle), tables, check),
                 doing="counting these labels",
                 helps="try again",
             )

@@ -157,7 +157,12 @@ def test_an_item_is_taken_where_one_class_can_mark_its_media(client: TestClient,
 
 
 def test_what_a_class_means_and_its_example_are_on_each_item_as_it_was_sent(client: TestClient) -> None:
-    seal = {"name": "seal", "tools": ["bbox"], "meaning": "Wax or paper, whole or broken.", "example": {"dataset": "scans~acme$pages", "key": "letter-001/0"}}
+    seal = {
+        "name": "seal",
+        "tools": ["bbox"],
+        "meaning": "Wax or paper, whole or broken.",
+        "example": {"dataset": "scans~acme$pages", "key": "letter-001/0", "table": "replies"},
+    }
     project = _project(client, seal)
     assert _send(client, project, page="image").status_code == 201
 

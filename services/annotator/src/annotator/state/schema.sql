@@ -148,6 +148,9 @@ $$fn$$;
 -- so it reads as no instant (NULL: it sorts last and falls outside every range) rather than as a guess.
 SELECT annotator_declare_function('annotator_instant', 'text', 'timestamptz', $$body$$SELECT CASE WHEN $$1 ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}(:?[0-9]{2})?)$$' THEN $$1::timestamptz END$$body$$);
 SELECT annotator_declare_generated('tasks', 'dataset', 'text', $$x$$document #>> '{source,where}'$$x$$);
+-- The table of the dataset the item was read from, by its qualified name; NULL for an item that records none, which is a row
+-- of the dataset's default search's (`annotator.corpus.Corpus.items_table`).
+SELECT annotator_declare_generated('tasks', 'item_table', 'text', $$x$$document #>> '{source,table}'$$x$$);
 -- The unit an item's work is held on (its source's first key), which a find-similar narrows a listing to.
 SELECT annotator_declare_generated('tasks', 'unit', 'text', $$x$$document #>> '{source,keys,0}'$$x$$);
 -- Which replica of its group a task is (`{group}-r{k}` gives `k`), empty for an item that is no replica: a project's
@@ -478,8 +481,10 @@ CREATE TABLE IF NOT EXISTS dpop_proofs (
 );
 CREATE INDEX IF NOT EXISTS dpop_proofs_by_expiry ON dpop_proofs (expires_at);
 
--- A project holds one item of a row: of a unit of a dataset (and on a consensus project one of each replica). A send of
--- a row the project already holds adds nothing (`AnnotatorStore.send_tasks`, `ON CONFLICT DO NOTHING`). The dataset is
+-- A project holds one item of a row: of a unit of one table of a dataset (and on a consensus project one of each replica),
+-- since one key in two of its tables is two rows. A send of a row the project already holds adds nothing
+-- (`AnnotatorStore.send_tasks`, `ON CONFLICT DO NOTHING`), an item that records no table being a row of the default
+-- search's, which only the send can name. The dataset is
 -- the item's own name for it, canonical: a send writes the dataset an item comes from into its source
 -- (`annotator.corpus.item_dataset`: its `where`, else the deployment's default), and an item an earlier release sent
 -- naming none is given the deployment's default here (`annotator.default_dataset`, which the migration sets for this
@@ -495,7 +500,7 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS unit_twin integer NOT NULL DEFAULT 0;
 DROP INDEX IF EXISTS tasks_by_unit;
 DO $$do$$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE tablename = 'tasks' AND indexname = 'tasks_one_item_per_row') THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE tablename = 'tasks' AND indexname IN ('tasks_one_item_per_row', 'tasks_one_item_per_table_row')) THEN
         WITH carried AS (
             SELECT t.task_id, t.project_id, t.dataset, t.unit, t.sent_at,
                 (t.state = 'unassigned' AND t.holders = '[]'::jsonb AND t.submitted_by IS NULL
@@ -514,11 +519,15 @@ BEGIN
             FROM tasks WHERE unit IS NOT NULL
         ) r
         WHERE t.task_id = r.task_id AND r.place > 1;
-        -- NULLS NOT DISTINCT: an item of no dataset (a deployment with no default) is one item of its unit too.
-        CREATE UNIQUE INDEX tasks_one_item_per_row ON tasks (project_id, dataset, unit, replica, unit_twin) NULLS NOT DISTINCT WHERE unit IS NOT NULL;
     END IF;
 END
 $$do$$;
+-- The rule told no table of a dataset from another before it counted the item's own.
+DROP INDEX IF EXISTS tasks_one_item_per_row;
+-- NULLS NOT DISTINCT: an item of no dataset (a deployment with no default) is one item of its unit too. The table by a
+-- digest of its name, 16 bytes: an entry holds the longest unit key and dataset beside it (`annotator.text.MAX_UNIT_KEY`).
+CREATE UNIQUE INDEX IF NOT EXISTS tasks_one_item_per_table_row ON tasks (project_id, dataset, unit, replica, (md5(item_table)::uuid), unit_twin)
+    NULLS NOT DISTINCT WHERE unit IS NOT NULL;
 
 -- The helpers above change tables, and only the role that owns them may: no other role calls them.
 REVOKE EXECUTE ON FUNCTION annotator_declare_function(text, text, text, text), annotator_drop_superseded(text),

@@ -219,7 +219,7 @@ async def assist(
         raise ModelRefusedAsk(f"assist shows a model a picture, and this item is {task.media.kind}")
     ask = protocol.ProposalsRequest(
         model=body.model,
-        item=await run_in_threadpool(item_shown, state, dataset, caller, key),
+        item=await run_in_threadpool(item_shown, state, dataset, caller, key, task.source.table),
         prompts=protocol.Prompts(
             text=(body.prompt or "").strip() or None,
             box=protocol.Box(**body.region.model_dump()) if body.region else None,

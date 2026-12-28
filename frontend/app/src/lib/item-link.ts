@@ -3,7 +3,7 @@
  * an import (`frontend/.oxlintrc.json`).
  *
  * TO EXPLORE: the item's dataset page opened on the item's row, as any link to a row is (`#lib/dock/link.ts`: `row`
- * once per part of the item's key, and `t`, the moment of a recording the row starts at), carrying the
+ * once per part of the item's key, `table`, the search whose table it is a row of where that is not the default, and `t`, the moment of a recording the row starts at), carrying the
  * project, the task and the canvas's pass it came from. The link is navigation only: the dataset page reads the dataset
  * as the person, as it does from any link.
  *
@@ -12,7 +12,9 @@
  * address is followed as a URL, so no value written there can send the person to another page than a task's, nor to
  * another origin.
  */
+import type { DatasetView } from '@workbench/explorer-api/descriptor';
 import { resolve } from '$app/paths';
+import { qualifiedTable } from './plain/tables.ts';
 
 /** A project's or a task's id, as one route segment carries it: the annotator's ids are hex, the suite's are words. */
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -53,11 +55,24 @@ export function unitKeyParts(unitKey: string | undefined): string[] {
 export interface NamedItem {
 	dataset: string;
 	key: string;
+	/** The search whose table the item is a row of, by its name, where it is not the dataset's default. */
+	table?: string | null | undefined;
 }
 
-/** The dataset page opened on the item `key` names. */
-export function itemHref(dataset: string, key: string): string {
+/** The search of a dataset whose rows `table`, by its qualified name, holds, as an address names it (`?table=`): null for
+ *  its default search's table and for one none of its searches lists. */
+export function searchOfTable(
+	view: Pick<DatasetView, 'id' | 'searchTables' | 'searchTable'>,
+	table: string | null,
+): string | null {
+	const own = view.searchTables.find((s) => qualifiedTable(view.id, s.row_table) === table);
+	return own === undefined || own.row_table === view.searchTable(null)?.row_table ? null : own.name;
+}
+
+/** The dataset page opened on `item`. */
+export function itemHref({ dataset, key, table }: NamedItem): string {
 	const params = new URLSearchParams(unitKeyParts(key).map((part) => ['row', part]));
+	if (table) params.set('table', table);
 	return `${resolve('/datasets/[id]', { id: encodeURIComponent(dataset) })}?${params}`;
 }
 
@@ -70,14 +85,16 @@ export function itemOfLink(text: string, origin: string): NamedItem | null {
 	const [dataset = '', ...rest] = unitKeyParts(url.pathname.slice(page.length));
 	const row = url.searchParams.getAll('row');
 	if (dataset === '' || rest.length > 0 || row.length === 0 || row.includes('')) return null;
-	return { dataset, key: row.map(encodeURIComponent).join('/') };
+	const table = url.searchParams.get('table');
+	return { dataset, key: row.map(encodeURIComponent).join('/'), ...(table ? { table } : {}) };
 }
 
-/** The dataset page opened on the item `unitKey` names, at `t` seconds into its recording where it has one, carrying
+/** The dataset page opened on the item `unitKey` names among the rows of the search `table` (null: the default's), at `t` seconds into its recording where it has one, carrying
  *  the task it is opened from; null for a key naming no row or a task whose ids a route segment cannot carry. */
 export function exploreItemHref(
 	dataset: string,
 	unitKey: string,
+	table: string | null,
 	from: TaskOrigin,
 	t: number | null,
 ): string | null {
@@ -86,6 +103,7 @@ export function exploreItemHref(
 		return null;
 	const params = new URLSearchParams();
 	for (const part of parts) params.append('row', part);
+	if (table !== null) params.set('table', table);
 	// As the dock's own links write it (`writeDockLink`).
 	if (t !== null && Number.isFinite(t) && t >= 0)
 		params.set('t', String(Math.round(t * 100) / 100));

@@ -34,7 +34,7 @@ const DRAFT: TaskDraft = {
 		{
 			name: 'paragraph',
 			meaning: 'A block of running text.',
-			example: { dataset: 'lake~acme$letters', key: 'letter-001/0' },
+			example: { dataset: 'lake~acme$letters', key: 'letter-001/0', table: 'replies' },
 			draw: ['polygon', 'bbox'],
 			span: false,
 			tag: false,
@@ -101,7 +101,7 @@ describe('draft → wire ontology', () => {
 		expect(ontology.classes[0]).toMatchObject({
 			name: 'paragraph',
 			meaning: 'A block of running text.',
-			example: { dataset: 'lake~acme$letters', key: 'letter-001/0' },
+			example: { dataset: 'lake~acme$letters', key: 'letter-001/0', table: 'replies' },
 			tools: ['polygon', 'bbox'],
 			transcribe: true,
 			required: true,

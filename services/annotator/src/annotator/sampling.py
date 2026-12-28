@@ -21,7 +21,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import datetime
 from enum import StrEnum
-from typing import Final
+from typing import Final, NamedTuple
 
 import numpy as np
 from pydantic import BaseModel, Field
@@ -98,6 +98,14 @@ class SampleKind(StrEnum):
     PROPOSED_NOTHING = "proposed_nothing"
 
 
+class ItemKey(NamedTuple):
+    """What names an item in its dataset: its unit's key and the table it was read from (`ItemSource.table`), since one key
+    in two tables is two items."""
+
+    key: str
+    table: str | None
+
+
 class Score(BaseModel):
     """A model's score on one item, as a door hands it to the store."""
 
@@ -164,6 +172,8 @@ class Proposal(BaseModel):
     proposal_id: str
     project_id: str
     dataset: str
+    #: The table the candidates were read from, by its qualified name (`ItemSource.table`).
+    table: str | None = None
     proposed_by: str
     strategy: SamplingStrategy
     chosen: list[Proposed] = Field(default_factory=list)
@@ -286,6 +296,7 @@ __all__ = [
     "NO_SAMPLING_MODEL",
     "SAMPLING_OFF",
     "SCORED",
+    "ItemKey",
     "ItemSampling",
     "Measure",
     "NoSampling",

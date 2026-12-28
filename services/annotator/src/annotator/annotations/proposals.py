@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from annotator.annotations.access import EditableUnit, UnitKey
-from annotator.annotations.unit import parse_unit
+from annotator.annotations.unit import unit_of_item
 from annotator.annotations.work import SettleAction, settle_proposals
 from annotator.api.dependencies import StoreDep
 from annotator.api.security import READS_DATASET, CallerDep, CurrentSubject
@@ -60,7 +60,7 @@ async def settle(
 ) -> Settled:
     """Keep or remove every proposal of the task's work, as one new revision of its draft."""
     corpus = await run_in_threadpool(resolve, state, dataset, caller)
-    parse_unit(corpus.declared, corpus.handle.descriptor.tables, key)
+    unit_of_item(corpus, key, task.source.table)
     counted: list[int] = []
 
     def change(current: Draft | None, now: datetime) -> tuple[list[Shape], list[Link]]:

@@ -2,7 +2,7 @@
 
 A unit is the row a task's item names (`ItemSource.keys`), written `<doc key>/<field>/…` with one percent-encoded
 segment per field an item is named by (`Identity.item_fields`). The arity is the identity's, and each segment's type is
-its column's in the dataset's row table (the default search's), so a key a dataset cannot have is refused in plain words
+its column's in the table the item was read from (`Corpus.of_items_from`), so a key a dataset cannot have is refused in plain words
 before any read or write, rather than answering a 404 for a path the route shape did not foresee or matching nothing.
 """
 
@@ -15,6 +15,7 @@ from urllib.parse import unquote
 
 from pydantic import BaseModel
 
+from annotator.corpus import Corpus
 from workbench.exceptions import DomainError, ValidationError
 from workbench.lancekit.descriptor import Declared
 from workbench.lancekit.introspect import ColumnInfo, TableInfo
@@ -48,7 +49,7 @@ class Unit(BaseModel):
 
 
 def _column(declared: Declared, tables: dict[str, TableInfo], field: str) -> ColumnInfo | None:
-    """The column of an identity field: the default search's row table's, else any of the dataset's tables that
+    """The column of an identity field: the first search's row table's, else any of the dataset's tables that
     carries the field. None when no table declares it."""
     search = declared.search
     candidates = [tables.get(search.row_table)] if search is not None else []
@@ -92,6 +93,13 @@ def parse_unit(declared: Declared, tables: dict[str, TableInfo], key: str) -> Un
         else:
             raise UnitKeyError(f"unit key {key!r}: {field} is {column.arrow_type}, which a unit key cannot name")
     return Unit(key=key, values=values)
+
+
+def unit_of_item(corpus: Corpus, key: str, table: str | None) -> Unit:
+    """The unit an item's ``key`` names, read as its own table types it (``table``, `ItemSource.table`); by the default
+    search's where the dataset lists its items by that table no more, so an item sent from it still opens."""
+    of_item = corpus.of_items_from(table) or corpus
+    return parse_unit(of_item.declared, corpus.handle.descriptor.tables, key)
 
 
 def unit_of_row(declared: Declared, tables: dict[str, TableInfo], values: Mapping[str, object]) -> Unit:

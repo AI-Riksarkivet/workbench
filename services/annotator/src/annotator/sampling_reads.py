@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from annotator.annotations.unit import Unit, UnitKeyError, parse_unit
 from annotator.corpus import Corpus, resolve
-from annotator.sampling import doubt_of, novelties
+from annotator.sampling import MAX_LABELLED, ItemKey, doubt_of, novelties
 from workbench.exceptions import ConflictError, ForbiddenError, NotFoundError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.descriptor import EmbeddingBinding
@@ -36,21 +36,22 @@ KEYS_PER_SCAN: Final = 100
 
 
 class Item(BaseModel):
-    """One of a project's items, as a read names it: its task and its unit's key in the dataset."""
+    """One of a project's items, as a read names it: its task, its unit's key and its table."""
 
     task_id: str
     key: str
+    table: str | None = None
 
 
 class DatasetAsk(BaseModel):
     """What one read asks of one dataset: the items to score from its score column by ``model``, the items to measure,
-    and the labelled items' unit keys to measure them against."""
+    and the labelled items to measure them against."""
 
     dataset: str
     model: str = ""
     score: list[Item] = Field(default_factory=list)
     measure: list[Item] = Field(default_factory=list)
-    labelled: list[str] = Field(default_factory=list)
+    labelled: list[ItemKey] = Field(default_factory=list)
     #: Whether the project's strategy ranks by diversity: a dataset that cannot be is then said.
     diverse: bool = False
 
@@ -112,7 +113,14 @@ def cells_of(corpus: Corpus, table: str, column: str, units: list[Unit]) -> tupl
 def not_compared(corpus: Corpus) -> str:
     """Why the items of a dataset with no vectors to compare them in (`Declared.embeddings`) cannot be ranked by diversity."""
     lost = corpus.handle.descriptor.why_without("embeddings") or corpus.handle.descriptor.why_without("vectors.")
+    if corpus.items_from is not None and lost is None:
+        return f"{corpus.id} declares no embeddings of {corpus.items_from}, so diversity is unavailable for the items read from it"
     return f"{f'{corpus.id}: {lost}' if lost else f'{corpus.id} declares no embeddings'}, so diversity is unavailable for its items"
+
+
+def not_listed(corpus: Corpus, table: str | None) -> str:
+    """Why the items read from ``table`` are neither scored nor compared: no search of the dataset lists that table."""
+    return f"{corpus.id} no longer lists its items by {table}, so those read from it are neither scored nor compared"
 
 
 def lost_scores(corpus: Corpus, model: str) -> str | None:
@@ -144,9 +152,11 @@ def embeddings(corpus: Corpus, binding: EmbeddingBinding, units: list[Unit]) -> 
     return {key: value for key, value in cells.items() if isinstance(value, list) and all(isinstance(x, float) and math.isfinite(x) for x in value)}
 
 
-def held_units(corpus: Corpus, keys: list[str]) -> list[Unit]:
-    """The units of keys the annotator itself holds (its items' own); one the dataset cannot name is left out, never
-    refused: the person asking did not send it."""
+def held_units(corpus: Corpus, items: list[ItemKey], table: str | None, *, limit: int) -> list[Unit]:
+    """The units of the first ``limit`` of ``items``, which the annotator itself holds, that were read from ``table``
+    (``corpus`` told of its items, :meth:`Corpus.of_items_from`); one the dataset cannot name is left out, never refused:
+    the person asking did not send it."""
+    keys = [item.key for item in items if item.table == table][:limit]
     return list(_parsed(corpus, [Item(task_id=key, key=key) for key in keys]).values())
 
 
@@ -161,15 +171,17 @@ def _parsed(corpus: Corpus, items: list[Item]) -> dict[str, Unit]:
     return units
 
 
-def _measure(corpus: Corpus, ask: DatasetAsk, answer: DatasetAnswer) -> None:
+def _measure(corpus: Corpus, measure: list[Item], labelled: list[Unit], answer: DatasetAnswer) -> None:
     binding = corpus.declared.embeddings
     if binding is None:
         answer.notes.append(not_compared(corpus))
         return
-    units = _parsed(corpus, ask.measure)
-    held = embeddings(corpus, binding, held_units(corpus, ask.labelled))
+    units = _parsed(corpus, measure)
+    held = embeddings(corpus, binding, labelled)
     if not held:
-        answer.notes.append(f"no item of {ask.dataset} is labelled yet, so there is nothing to measure its items against")
+        answer.notes.append(
+            f"no item of {corpus.id}{f' read from {corpus.items_from}' if corpus.items_from else ''} is labelled yet, so there is nothing to measure its items against"
+        )
         return
     found = embeddings(corpus, binding, list(units.values()))
     for task_id, unit in units.items():
@@ -196,15 +208,24 @@ def read_dataset(state: AppState, caller: LakehouseCaller, ask: DatasetAsk) -> D
     except (NotFoundError, ForbiddenError, ConflictError) as exc:
         answer.notes.append(f"{ask.dataset} could not be read: {exc}")
         return answer
-    to_score = _parsed(corpus, ask.score)
-    scored = confidences(corpus, ask.model, list(to_score.values()))
-    if scored is not None:
-        doubts, source = scored
-        answer.scores = [ColumnScore(task_id=task_id, doubt=doubts[unit.key], source=source) for task_id, unit in to_score.items() if unit.key in doubts]
-    elif to_score and (lost := lost_scores(corpus, ask.model)) is not None:
-        answer.notes.append(f"{ask.dataset}: {lost}")
-    if ask.diverse:
-        _measure(corpus, ask, answer)
+    default = corpus.items_table
+    labelled = [ItemKey(key, table or default) for key, table in ask.labelled]
+    # Each table's items on their own: one key in two of them is two items, scored and compared as rows of their own.
+    for table in dict.fromkeys(item.table or default for item in [*ask.score, *ask.measure]):
+        rows = corpus.of_items_from(table)
+        if rows is None:
+            answer.notes.append(not_listed(corpus, table))
+            continue
+        to_score = _parsed(rows, [item for item in ask.score if (item.table or default) == table])
+        scored = confidences(rows, ask.model, list(to_score.values()))
+        if scored is not None:
+            doubts, source = scored
+            answer.scores += [ColumnScore(task_id=task_id, doubt=doubts[unit.key], source=source) for task_id, unit in to_score.items() if unit.key in doubts]
+        elif to_score and (lost := lost_scores(rows, ask.model)) is not None:
+            answer.notes.append(f"{ask.dataset}: {lost}")
+        if ask.diverse:
+            to_measure = [item for item in ask.measure if (item.table or default) == table]
+            _measure(rows, to_measure, held_units(rows, labelled, table, limit=MAX_LABELLED), answer)
     return answer
 
 
@@ -219,6 +240,7 @@ __all__ = [
     "held_units",
     "lost_scores",
     "not_compared",
+    "not_listed",
     "read_dataset",
     "units_of",
 ]

@@ -390,8 +390,14 @@ def test_items_an_earlier_release_sent_twice_keep_every_one_with_work_lose_the_e
     async def send_it_again() -> list[str]:
         store = await AnnotatorStore.open(state_settings)
         try:
-            again = Task.model_validate({"task_id": "d-again", "project_id": "p1", "source": twice, "media": {"kind": "image"}})
-            return await store.send_tasks("p1", [again])
+            # Sent by a release that names each item's table: the default search's is the one those items were read from.
+            again = [
+                Task.model_validate(
+                    {"task_id": f"d-again-{table}", "project_id": "p1", "source": {**twice, "table": f"lake~acme$pages${table}"}, "media": {"kind": "image"}}
+                )
+                for table in ("pages", "replies")
+            ]
+            return await store.send_tasks("p1", again, default_tables=["lake~acme$pages$pages"])
         finally:
             await store.close()
 
@@ -400,7 +406,7 @@ def test_items_an_earlier_release_sent_twice_keep_every_one_with_work_lose_the_e
 
     with _connect(state_database) as conn:
         kept = conn.execute("SELECT task_id, unit_twin FROM tasks WHERE unit = 'dup/0' ORDER BY task_id").fetchall()
-    assert (kept, created) == ([("d-held", 0), ("d-other", 0), ("d-worked", 1)], [])
+    assert (kept, created) == ([("d-again-replies", 0), ("d-held", 0), ("d-other", 0), ("d-worked", 1)], ["d-again-replies"])
 
 
 def _apply_again(database: StateDatabase) -> None:

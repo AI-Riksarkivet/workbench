@@ -153,7 +153,9 @@ const LabelClassSchema = v.object({
 	/** What the class means and when to use it, read beside it wherever it is picked; empty says none. */
 	meaning: v.optional(v.string(), ''),
 	/** One item of a dataset that shows it. */
-	example: v.nullish(v.object({ dataset: v.string(), key: v.string() })),
+	example: v.nullish(
+		v.object({ dataset: v.string(), key: v.string(), table: v.nullish(v.string()) }),
+	),
 	/** Which primitives this class may be drawn with. Empty = its parent's, or any. */
 	tools: v.optional(v.array(v.string()), []),
 	/** This class's regions carry TRANSCRIBED TEXT (the row's `text` facet) — the inspector

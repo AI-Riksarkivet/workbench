@@ -162,7 +162,7 @@
 				<!-- eslint-disable svelte/no-navigation-without-resolve -->
 				<a
 					class="text-muted-foreground hover:text-foreground shrink-0"
-					href={itemHref(c.example.dataset, c.example.key)}
+					href={itemHref(c.example)}
 					target="_blank"
 					rel="noopener"
 					tabindex="-1"

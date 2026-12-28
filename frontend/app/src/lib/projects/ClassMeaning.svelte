@@ -21,7 +21,7 @@
 	const uid = $props.id();
 
 	/** The link as written, until it names an item: then as the workbench writes it. */
-	let link = $derived(example ? location.origin + itemHref(example.dataset, example.key) : '');
+	let link = $derived(example ? location.origin + itemHref(example) : '');
 	const wrong = $derived(link.trim() !== '' && itemOfLink(link, location.origin) === null);
 	let field = $state<HTMLInputElement | null>(null);
 	$effect(() =>

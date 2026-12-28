@@ -121,7 +121,7 @@ _ITEMS: Final = sql.SQL(
     "SELECT t.task_id, t.replica_of, "
     "CASE WHEN t.state = 'claimed' AND t.lease_expires_at <= now() THEN 'unassigned' ELSE t.state END AS state, "
     "CASE WHEN t.state = 'claimed' AND t.lease_expires_at <= now() THEN NULL ELSE t.assignee END AS assignee, "
-    "t.dataset, t.unit, t.submitted_by, t.reviewed_by, t.review_action, t.holders, t.predicted, "
+    "t.dataset, t.item_table, t.unit, t.submitted_by, t.reviewed_by, t.review_action, t.holders, t.predicted, "
     "t.sent_at, t.submitted_at, t.reviewed_at, t.updated_at, "
     # Whose save brought the proposals of an item a project's automatic acceptance took (ADR 0031): theirs to not check.
     "CASE WHEN coalesce(jsonb_typeof(t.document #> '{{auto_acceptance,closed_at}}'), 'null') = 'null' "
@@ -155,10 +155,13 @@ _MIX_PLACE: Final = sql.SQL(
 
 class Near(BaseModel):
     """The units of one dataset a listing is narrowed to, in the order it lists them: a find-similar's neighbours,
-    nearest first (`annotator.similar`). An item sent naming no dataset is one of the deployment's ``default``."""
+    nearest first (`annotator.similar`), rows of ``table``. An item sent naming no dataset is one of the deployment's
+    ``default``, and one that records no table is of the dataset's ``default_table``."""
 
     dataset: str
     default: str | None = None
+    table: str | None = None
+    default_table: str | None = None
     units: list[str] = Field(max_length=MAX_NEAR)
 
 
@@ -241,8 +244,12 @@ class TaskFilter(BaseModel):
             parts.append(sql.SQL("{} < {}").format(column, sql.Literal(self.until)))
         if self.near is not None:
             parts.append(
-                sql.SQL("unit = ANY({}::text[]) AND coalesce(dataset, {}::text) = {}").format(
-                    sql.Literal(self.near.units), sql.Literal(self.near.default), sql.Literal(self.near.dataset)
+                sql.SQL("unit = ANY({}::text[]) AND coalesce(dataset, {}::text) = {} AND coalesce(item_table, {}::text) IS NOT DISTINCT FROM {}::text").format(
+                    sql.Literal(self.near.units),
+                    sql.Literal(self.near.default),
+                    sql.Literal(self.near.dataset),
+                    sql.Literal(self.near.default_table),
+                    sql.Literal(self.near.table),
                 )
             )
         return sql.SQL(" AND ").join(parts)

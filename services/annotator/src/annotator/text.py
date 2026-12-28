@@ -39,7 +39,7 @@ MAX_NAME: Final = 512
 MAX_ID: Final = 4096
 #: The longest key of a unit, as it is written (percent-encoded, so a letter outside ASCII is six characters or more): one
 #: bound for every door that takes one, so that no item is sent which none can open. An item's key is indexed with its
-#: project and dataset (``tasks_one_item_per_row``), and an entry of a B-tree holds at most 2,704 bytes
+#: project, its dataset and a digest of its table (``tasks_one_item_per_table_row``), and an entry of a B-tree holds at most 2,704 bytes
 #: (https://www.postgresql.org/docs/current/btree.html § 65.1.4.1).
 MAX_UNIT_KEY: Final = 2048
 #: The longest text one annotation carries: a line's transcription, or the whole text of a text item's row.

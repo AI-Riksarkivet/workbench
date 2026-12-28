@@ -436,21 +436,27 @@ def test_labels_made_on_another_version_of_the_items_say_which_and_are_read_all_
 
 def test_labels_of_items_read_from_another_searchs_table_are_found_and_judged_by_that_table(estate: Estate) -> None:
     """The items are listed by a second search too, over a table of its own versions: the labels made on its first are on
-    it as it stands, though the default search's table stands at another."""
+    it as it stands, though the default search's table stands at another. The pages' row of the same key is another item."""
     chunks = estate.lakehouse.table(f"wh${PAGES}$chunks")
-    write_table(estate.root, ["wh", PAGES, "summaries"], chunks.to_table(columns=["doc_id", "speech_id", "chunk_id", "text"], limit=2))
+    write_table(estate.root, ["wh", PAGES, "summaries"], chunks.to_table(columns=["doc_id", "speech_id", "chunk_id", "text"], limit=1))
     stamp = json.loads(chunks.schema.metadata[DESCRIPTOR_METADATA_KEY])
     searches = [*Declared.model_validate(stamp).model_dump(mode="json")["searches"], {"name": "summaries", "row_table": "summaries"}]
     chunks.update_schema_metadata({DESCRIPTOR_METADATA_KEY.decode(): json.dumps({**stamp, "search": None, "searches": searches})})
     ports = project()
-    task, draft = estate.on_page(ports, 0, [_box()], version=1)
-    task.source.table = lake(f"wh${PAGES}$summaries")
-    publish(estate.lakehouse, ports, [(task, draft)], publish_id=FIRST)
+    items = [estate.on_page(ports, page, [_box()], version=1) for page in (0, 1)]
+    for task, _ in items:
+        task.source.table = lake(f"wh${PAGES}$summaries")
+    publish(estate.lakehouse, ports, items, publish_id=FIRST)
     (published,) = estate.listed()["publishes"]
 
-    drawn = read_table(estate.item(published, estate.pages[0]))
+    drawn = read_table(estate.item(published, estate.pages[0], search="summaries"))
+    on_the_page = read_table(estate.item(published, estate.pages[0]))
+    counted = estate.gone(published)
 
     assert (drawn.num_rows, meta(drawn, "labels")["other_versions"], meta(drawn, "labels")["made_again"]) == (1, [], False)
+    assert on_the_page.num_rows == 0
+    # The summaries hold the first row alone, and the pages both.
+    assert (counted["items"], counted["gone"], counted["labels"], counted["examples"]) == (2, 1, 1, [estate.pages[1]])
 
 
 def test_labels_made_on_a_table_since_made_again_say_so(estate: Estate) -> None:

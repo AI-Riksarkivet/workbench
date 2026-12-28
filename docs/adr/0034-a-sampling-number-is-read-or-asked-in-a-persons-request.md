@@ -28,8 +28,8 @@ dozen items, and loses its work when a pod restarts.
   classes take. A model that proposed nothing the item takes is recorded as such, and such items come after the scored
   ones.
 - **Diversity is measured, not asked.** An item's novelty is the cosine distance from its embedding to the nearest of
-  the project's labelled items of the same dataset (the latest 500 submitted), in the vectors the dataset declares:
-  `sampling.embeddings`, else its default search's first vector binding. Declaring embeddings for sampling adds no
+  the project's labelled items of the same table of its dataset (the latest 500 submitted), in the vectors the dataset declares:
+  `sampling.embeddings`, else the first vector binding of the search that lists them. Declaring embeddings for sampling adds no
   search mode, so a dataset needs no query encoder to be ranked. A dataset that declares neither says diversity is
   unavailable for its items; one with no labelled item yet says there is nothing to measure against.
 - **Both numbers are rows of their own beside the task** (`samplings`, `novelties`), written by doors of their own that

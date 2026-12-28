@@ -130,18 +130,20 @@ export interface ItemLabels {
 	madeAgain: boolean;
 }
 
-/** The labels publish `table` holds of the item `key` names, or with `document` of every item of its document. */
+/** The labels publish `table` holds of the item `key` names among the rows `search` lists, or with `document` of every item of its document. */
 export const itemLabels = stored(
 	'unchecked',
 	async ({
 		dataset,
 		key,
+		search,
 		table,
 		at,
 		document,
 	}: {
 		dataset: string;
 		key: readonly string[];
+		search: string | null;
 		table: string;
 		at: string;
 		document: boolean;
@@ -149,6 +151,7 @@ export const itemLabels = stored(
 		const params = new URLSearchParams(key.map((value) => ['key', value]));
 		params.set('table', table);
 		params.set('version', at);
+		if (search !== null) params.set('search', search);
 		if (document) params.set('document', 'true');
 		const url = labelsUrl(dataset, '/item', params);
 		const answer = await readBytes(url, 'the viewer');

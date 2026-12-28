@@ -31,6 +31,22 @@ export const openedKey = (
 	row: Row,
 ): string => `${view.id}\u0000${view.rowKey(row)}`;
 
+/**
+ * The row of `page` (`pageShown`) over the row `opened`: a document's parts are rows of the default search's table, so
+ * another page than the row's own is one of that search's, whichever listed the row opened.
+ */
+export function partShown<T extends Row>(
+	view: PartKeys & { searchTable(name: string | null): { readonly name: string } | null },
+	parts: readonly Row[],
+	opened: T,
+	page: number,
+): T {
+	const part = parts[page];
+	if (part === undefined) return opened;
+	if (page === partIndexOf(view, parts, opened)) return { ...opened, ...part };
+	return { ...opened, ...part, _table: view.searchTable(null)?.name };
+}
+
 /** What `pageShown` reads of a dataset's view. */
 export interface PagedView extends PartKeys {
 	readonly mediaKind: 'image' | 'audio' | 'video' | 'none';

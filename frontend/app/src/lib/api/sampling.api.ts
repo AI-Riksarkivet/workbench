@@ -96,14 +96,19 @@ export function requestSampling(
 /** The most keys one proposal ranks, and the most it may choose. */
 export const PROPOSAL_CAP = 1000;
 
-/** Ask sampling which ``count`` of ``keys`` (items of ``dataset``) the project's strategy would send. */
+/** Ask sampling which ``count`` of ``keys`` (rows of ``table`` of ``dataset``, its default search's where null) the project's strategy would send. */
 export function proposeItems(
 	projectId: string,
-	{ dataset, keys, count }: { dataset: string; keys: readonly string[]; count: number },
+	{
+		dataset,
+		table,
+		keys,
+		count,
+	}: { dataset: string; table: string | null; keys: readonly string[]; count: number },
 ): Promise<ApiResult<Proposal>> {
 	return writeJSON(
 		at(`/projects/${enc(projectId)}/sampling/proposals`),
-		{ dataset, keys: keys.slice(0, PROPOSAL_CAP), count },
+		{ dataset, table, keys: keys.slice(0, PROPOSAL_CAP), count },
 		ProposalSchema,
 		UPSTREAM,
 	);

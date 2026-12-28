@@ -171,7 +171,12 @@
 		}
 		proposing = true;
 		error = '';
-		const result = await proposeItems(chosen, { dataset: from.dataset, keys, count });
+		const result = await proposeItems(chosen, {
+			dataset: from.dataset,
+			table: from.table,
+			keys,
+			count,
+		});
 		proposing = false;
 		if (!result.ok) {
 			error = result.detail;

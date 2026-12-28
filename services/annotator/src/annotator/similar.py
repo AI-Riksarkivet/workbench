@@ -37,9 +37,13 @@ MAX_NEIGHBOURS: Final = 200
 
 
 class Neighbours(BaseModel):
-    """The units nearest one item, nearest first (the item's own left out), and the vectors they were found in."""
+    """The units nearest one item, nearest first (the item's own left out), rows of the item's own table, and the vectors
+    they were found in."""
 
     dataset: str
+    #: The table the units are of, and the one an item that records none was read from, by their qualified names.
+    table: str | None
+    items_table: str | None
     units: list[str]
     #: `<table>.<column>`.
     vectors: str
@@ -48,7 +52,7 @@ class Neighbours(BaseModel):
 
 def _doc_keys(corpus: Corpus, fields: list[str], hits: list[dict[str, object]]) -> dict[tuple[object, ...], object]:
     """The doc key of each of ``hits``, by its ``fields``' values, read from a table that names it beside them (the
-    default search's row table first): for vectors held in a table that names its rows by the key fields alone.
+    item's own table first): for vectors held in a table that names its rows by the key fields alone.
 
     Raises:
         NothingToCompare: No table of the dataset names the doc key beside those fields.
@@ -68,16 +72,22 @@ def _doc_keys(corpus: Corpus, fields: list[str], hits: list[dict[str, object]]) 
 
 
 @once_more
-def neighbours(state: AppState, caller: LakehouseCaller, dataset: str | None, key: str) -> Neighbours:
-    """The units of ``dataset`` nearest the unit ``key``, read as ``caller``, each spelled as an item of it is sent
+def neighbours(state: AppState, caller: LakehouseCaller, dataset: str | None, key: str, table: str | None) -> Neighbours:
+    """The units of ``dataset`` nearest the unit ``key`` of ``table`` (`ItemSource.table`), read as ``caller``, each spelled as an item of it is sent
     (`unit_of_row`); a row no unit key can name is passed over.
 
     Raises:
         NothingToCompare: The dataset declares no vectors, or the unit holds none others can be compared with.
         UnitKeyError: A key the dataset's identity cannot name.
     """
-    corpus = resolve(state, dataset, caller)
+    whole = resolve(state, dataset, caller)
+    table = table or whole.items_table
+    corpus = whole.of_items_from(table)
+    if corpus is None:
+        raise NothingToCompare(f"{whole.id} no longer lists its items by {table}, so no item read from it can be found like another")
     binding = similarity_binding(corpus.declared)
+    if binding is None and corpus.items_from is not None:
+        raise NothingToCompare(f"{corpus.id} declares no embeddings of {corpus.items_from}, so no item read from it can be found like another")
     if binding is None:
         raise NothingToCompare(no_vectors(corpus.handle.descriptor))
     (unit,) = units_of(corpus, [key])
@@ -100,7 +110,7 @@ def neighbours(state: AppState, caller: LakehouseCaller, dataset: str | None, ke
         except UnitKeyError:
             continue
     found.pop(unit.key, None)
-    return Neighbours(dataset=corpus.id, units=list(found)[:MAX_NEIGHBOURS], vectors=vectors, model=binding.model)
+    return Neighbours(dataset=corpus.id, table=table, items_table=whole.items_table, units=list(found)[:MAX_NEIGHBOURS], vectors=vectors, model=binding.model)
 
 
 __all__ = ["MAX_NEIGHBOURS", "Neighbours", "neighbours"]

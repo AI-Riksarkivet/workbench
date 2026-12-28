@@ -57,7 +57,7 @@ def test_input_tables_reads_each_name_as_the_catalog_holds_it(catalog: AppState)
 
     assert inputs is not None
     assert inputs.found == {
-        corpus.ItemsOf(media): corpus.InputTable(name=f"{media}$chunks", uuid="u-chunks"),
+        corpus.ItemsOf(media): corpus.InputTable(name=f"{media}$chunks", uuid="u-chunks", default=True),
         corpus.ItemsOf(media, "pages"): corpus.InputTable(name=f"{media}$pages", uuid="u-pages"),
     }
     assert inputs.refused == {f"{media}$chunks": f"{media}$chunks is a table, and items are sent by the dataset that holds it, {media}"}

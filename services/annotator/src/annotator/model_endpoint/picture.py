@@ -6,7 +6,7 @@ import base64
 import re
 from typing import Final
 
-from annotator.annotations.unit import Unit, parse_unit
+from annotator.annotations.unit import Unit, unit_of_item
 from annotator.corpus import Corpus, resolve
 from annotator.model_endpoint import protocol
 from annotator.model_endpoint.client import ModelRefusedAsk
@@ -25,11 +25,11 @@ IMAGE_TYPE: Final = re.compile(protocol.IMAGE_TYPE_PATTERN)
 
 
 @once_more
-def item_shown(state: AppState, dataset: str | None, caller: LakehouseCaller, key: str) -> protocol.Item:
-    """The unit ``key`` of ``dataset`` as a model is shown it: by its name, with its picture (:func:`_picture_of`), read as
+def item_shown(state: AppState, dataset: str | None, caller: LakehouseCaller, key: str, table: str | None) -> protocol.Item:
+    """The unit ``key`` of ``dataset``, read from ``table`` (`ItemSource.table`), as a model is shown it: by its name, with its picture (:func:`_picture_of`), read as
     ``caller``. Blocking (the dataset is resolved and a blob read)."""
     corpus = resolve(state, dataset, caller)
-    unit = parse_unit(corpus.declared, corpus.handle.descriptor.tables, key)
+    unit = unit_of_item(corpus, key, table)
     return protocol.Item(id=f"{corpus.id}/{unit.key}", content=_picture_of(corpus, unit))
 
 

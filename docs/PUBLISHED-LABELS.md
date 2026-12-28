@@ -306,7 +306,9 @@ In the workbench, a dataset's Player shows them on the items they were made on (
 the tables come from the lakehouse's lineage and from the annotator, which knows of those no lineage has (a dataset outside
 the lakehouse, an item sent with no version of its table). A table counts as labels by its schema metadata alone, so one
 renamed is still found; one of a later format, or without a column its format has, is named with why and not drawn. An
-item's rows are those whose `item_dataset` is the dataset and whose `item_keys` hold its key.
+item's rows are those whose `item_dataset` is the dataset, whose `item_keys` hold its key and whose `item_table` is the table
+it is a row of, since one key in two tables of a dataset is two items; a row that names no table is of the dataset's default
+search's.
 
 `scripts/read_published.py` reads a published table with stock pylance, signed in as a person:
 

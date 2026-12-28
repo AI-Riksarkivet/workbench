@@ -7,7 +7,7 @@
 import type { Hit } from '@workbench/explorer-api';
 import { viewForHit, type DatasetView } from '@workbench/explorer-api/descriptor';
 import { documentChunks } from '#lib/api/explore.api.ts';
-import { openedKey, pageShown } from './doc-parts.ts';
+import { openedKey, pageShown, partShown } from './doc-parts.ts';
 
 export interface ShownItem {
 	/** The page's own keys over the hit selected, or the hit; null while nothing is selected. */
@@ -28,9 +28,7 @@ export function shownItem(selected: () => Hit | null): ShownItem {
 	);
 	const parts = $derived<Hit[]>(partsRead?.current?.rows.objects() ?? []);
 	const page = $derived(hit && view ? pageShown(view, parts, hit, openedKey(view, hit)) : -1);
-	const shown = $derived<Hit | null>(
-		hit && page >= 0 && parts[page] ? { ...hit, ...parts[page] } : hit,
-	);
+	const shown = $derived<Hit | null>(hit && view ? partShown(view, parts, hit, page) : hit);
 	return {
 		get hit() {
 			return shown;
