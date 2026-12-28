@@ -1953,6 +1953,7 @@ test('a map described by another table than its own is drawn at the versions the
 			: route.fulfill({ status: 404, json: { detail: 'find its chunks again' } }),
 	);
 	await page.goto('/datasets/lake~acme%24letters?max=atlas');
+	await atlasAtRest(page);
 	await expect.poll(async () => (await atlasStats(page))?.pointsDrawn).toBe(60);
 	await expect(page.getByRole('region', { name: 'Atlas' }).getByRole('alert')).toHaveCount(0);
 });
