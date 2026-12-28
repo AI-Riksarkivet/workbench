@@ -31,10 +31,30 @@ export const unitMiddle = (unit: number, base: TimeBase): number =>
  *  while the item's own base is not declared, so a row is still drawn where it is. */
 export const MICROSECONDS: TimeBase = { num: 1, den: 1_000_000 };
 
+const inMicroseconds = (seconds: number): number => Math.floor(seconds * 1e6) / 1e6;
+/** What a media element's clock reads once it is sent to the moment `seconds`: the element counts whole microseconds and
+ *  drops what is left of one, on the way in and again on the way out (measured in Chromium 160 on 3,000 seeks: sent to
+ *  7.9379375 s it reads 7.937937, to 8.084079166666667 s 8.084078). So a clock is never compared with a moment as it
+ *  stands, only with what it reads there. */
+const clockReads = (seconds: number): number => inMicroseconds(inMicroseconds(seconds));
+
+/** Whether a media element whose clock reads `clock` has come to the moment `at`, in seconds. */
+export const hasReached = (clock: number, at: number): boolean => clock >= clockReads(at);
+
+/** The shortest unit a media element's clock tells from the next: its middle is further from the next one's start than
+ *  the clock can fall short, under 2 microseconds. */
+const CLOCK_TELLS = 4e-6;
+
 /** The unit the moment `seconds` falls in, counted from 0: the one whose span holds it. For the element's own clock
- *  (`currentTime`, a seek that landed inside a unit), which can be anywhere in a unit. */
-export const unitAt = (seconds: number, base: TimeBase): number =>
-	Math.max(0, Math.floor((Math.max(0, seconds) * base.den) / base.num));
+ *  (`currentTime`, a seek that landed inside a unit), which can be anywhere in a unit, and at a unit's start reads a
+ *  hair before it. */
+export const unitAt = (seconds: number, base: TimeBase): number => {
+	const t = Math.max(0, seconds);
+	const unit = Math.floor((t * base.den) / base.num);
+	return base.num / base.den >= CLOCK_TELLS && hasReached(t, secondsOf(unit + 1, base))
+		? unit + 1
+		: unit;
+};
 
 /** How much of a unit a media's stated length may be short of a whole number of them: containers round it, to the
  *  millisecond at the coarsest. */

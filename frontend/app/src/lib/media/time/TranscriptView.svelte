@@ -20,7 +20,7 @@
 	// The marks are derived from the time the holder passes (the element's own `currentTime`), so nothing here listens
 	// to the element. The current word is the design system's primary pair (`bg-primary` under
 	// `text-primary-foreground`), whose contrast the tokens hold in both themes.
-	import { formatClock, spanAt } from '@workbench/timeline/clock';
+	import { formatClock, holds, spanAt } from '@workbench/timeline/clock';
 	import { cn } from '@ui-kit/core/utils';
 
 	let {
@@ -46,7 +46,7 @@
 	const currentLine = $derived(current >= 0 ? lines[current] : undefined);
 	/** The word under the playhead, while the playhead is still within its line. */
 	const currentWord = $derived(
-		currentLine?.words && currentTime < currentLine.end
+		currentLine?.words && holds(currentLine, currentTime)
 			? spanAt(currentLine.words, currentTime)
 			: -1,
 	);

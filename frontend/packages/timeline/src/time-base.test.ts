@@ -33,7 +33,10 @@ const micro = { num: 1, den: 1_000_000 };
 describe('a time base', () => {
 	it('names the frame a presented start is, where a float or a rounded clock holds it a hair before that start', () => {
 		// Frame 29 of a 25 fps film starts at 1.16 s, which a double multiplies back to 28.999999999999996.
-		expect([unitAt(1.16, film), nearestUnit(1.16, film)]).toEqual([28, 29]);
+		expect([unitAt(1.16, film), nearestUnit(1.16, film)]).toEqual([29, 29]);
+		// Sent to sample 127,007 of 16 kHz (7.9379375 s), an element reads 7.937937 s; a microsecond less is the sample before.
+		const speech = { num: 1, den: 16_000 };
+		expect([unitAt(7.937937, speech), unitAt(7.937936, speech)]).toEqual([127_007, 127_006]);
 		// Frame 17,981 of an NTSC film starts at 599.966033… s; a WebM clock in milliseconds says 599.966 s.
 		expect([unitAt(599.966, ntsc), nearestUnit(599.966, ntsc)]).toEqual([17_980, 17_981]);
 		// Frame 17,982 starts at 599.9994 s, so 600 s is 0.018 of a frame into it: the element's clock there is that frame.

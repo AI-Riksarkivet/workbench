@@ -53,7 +53,9 @@ Every time you give or are told is a whole number of units, and the **base** say
 for samples at 16 kHz, `{ num: 1, den: 25 }` for the frames of a film, `{ num: 1001, den: 30_000 }` for one at 29.97 a
 second. So a mark is on the sample or the frame it was put on, whatever the zoom. Without a `base` it is the microsecond.
 `@workbench/timeline/time-base` turns units into seconds (`secondsOf`) and back (`unitAt`, the unit a moment is in;
-`nearestUnit`, the one that begins nearest it).
+`nearestUnit`, the one that begins nearest it). A media element's clock counts whole microseconds and cuts the rest, so sent
+to the start of a unit it can read just before it: `hasReached` compares it with what it reads at that moment, and `unitAt`
+and the span at a moment follow it.
 
 ## The time line
 

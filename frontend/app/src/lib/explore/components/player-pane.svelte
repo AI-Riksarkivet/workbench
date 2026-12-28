@@ -653,9 +653,12 @@
 		// Once, at whichever of `loadedmetadata` and `canplay` comes first: a `canplay` after it would take the playhead
 		// back from wherever the person has moved it since (measured in the browser suite under load, a press on the
 		// strip undone by the `canplay` its own seek brought).
+	 *
+	 * A new document's link is signed after its hit is open, and until then the element holds the last one's media, read
+	 * and ready: what it can do says nothing of the hit unless the source it holds is the hit's (`holdsItem`).
 		let started = false;
 		const toStart = () => {
-			if (cancelled || started) return;
+			if (cancelled || started || !holdsItem()) return;
 			started = true;
 			try {
 				seekThrough(el, start);
@@ -672,6 +675,10 @@
 			3: 'MEDIA_ERR_DECODE',
 			4: 'MEDIA_ERR_SRC_NOT_SUPPORTED',
 		};
+		const holdsItem = () => {
+			const src = untrack(() => mediaSrc);
+			return src !== undefined && el.getAttribute('src') === src;
+		};
 		const onError = () => {
 			const err = el.error;
 			void renewSource(el).then((renewed) => {
@@ -679,17 +686,20 @@
 			});
 		};
 
-		const offs: (() => void)[] = [];
-		if (el.readyState >= 1 /* HAVE_METADATA */) {
-			toStart();
-		} else {
-			offs.push(on(el, 'loadedmetadata', toStart, { once: true }));
-			offs.push(on(el, 'canplay', toStart, { once: true }));
+		// Taking an element's source away leaves its media in it, playing: another document's is let go of here.
+		if (!el.hasAttribute('src') && el.readyState > 0) {
+			untrack(() => playback.begin());
+			el.load();
 		}
-		offs.push(on(el, 'error', onError));
+		const offs = [
+			on(el, 'loadedmetadata', toStart),
+			on(el, 'canplay', toStart),
+			on(el, 'error', onError),
+		];
+		if (el.readyState >= 1 /* HAVE_METADATA */) toStart();
 
 		// No pause on the way out: another part of the same document plays on from its own start, another document's
-		// source stops the element itself (`emptied`), and a closed viewer takes the element with it.
+		// is let go of above, and a closed viewer takes the element with it.
 		return () => {
 			cancelled = true;
 			for (const off of offs) off();

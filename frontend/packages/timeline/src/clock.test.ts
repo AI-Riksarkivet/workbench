@@ -28,6 +28,17 @@ describe('spanAt', () => {
 		expect(spanAt(spans, 5)).toBe(1);
 		expect(spanAt(spans, 9)).toBe(2);
 	});
+	it('is the span an element was sent to the start of, by what its clock reads there', () => {
+		// Measured in Chromium 160: sent to 7.9379375 s an element reads 7.937937, and to 8.084079166666667 s, 8.084078.
+		const lines = [
+			{ start: 5, end: 7.9379375 },
+			{ start: 7.9379375, end: 8.084079166666667 },
+			{ start: 8.084079166666667, end: 9 },
+		];
+		expect([7.937936, 7.937937, 8.084077, 8.084078].map((t) => spanAt(lines, t))).toEqual([
+			0, 1, 1, 2,
+		]);
+	});
 	it('is -1 before the first span begins, and for no spans', () => {
 		expect(spanAt(spans, 0.5)).toBe(-1);
 		expect(spanAt([], 3)).toBe(-1);

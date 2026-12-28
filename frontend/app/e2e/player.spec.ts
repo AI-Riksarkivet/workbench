@@ -364,6 +364,49 @@ for (const { kind, noun } of [
 	});
 }
 
+for (const { kind, noun } of [
+	{ kind: 'audio', noun: 'recording' },
+	{ kind: 'video', noun: 'film' },
+] as const)
+	test(`a ${noun} opened after another goes to its hit and plays, and until its link is signed nothing of the other plays or is said`, async ({
+		page,
+		context,
+	}) => {
+		await signIn(context, person('Ada'));
+		await asRecording(page, kind);
+		if (kind === 'video') await serveFilm(page, 30);
+		await page.goto('/datasets/lake~acme%24letters?q=harbour');
+		const hit = (text: RegExp) =>
+			page.getByRole('list', { name: 'Search results' }).getByRole('button', { name: text });
+		const element = player(page).locator(kind);
+		const state = () =>
+			element.evaluate((el: HTMLMediaElement) => ({ at: el.currentTime, paused: el.paused }));
+		await hit(/The harbour master counted twelve/).click();
+		await expect.poll(async () => (await state()).at).toBeGreaterThan(3);
+		const first = await element.getAttribute('src');
+
+		// The next one's link is slow to be signed.
+		let sign = (): void => {};
+		const signed = new Promise<void>((done) => (sign = done));
+		await page.route(/\/api\/viewer\/api\/signed-media(\?.*)?$/, async (route) => {
+			await signed;
+			await route.fallback();
+		});
+		await hit(/Soundings along the harbour mouth/).click();
+		await expect(player(page).getByTestId('viewer-title')).toHaveText('A map of the harbour');
+		await expect.poll(state).toEqual({ at: 0, paused: true });
+		sign();
+		await expect(element).toHaveAttribute('src', /signed-media/);
+		expect(await element.getAttribute('src')).not.toBe(first);
+		await expect.poll(async () => (await state()).at).toBeGreaterThan(0);
+		expect((await state()).paused).toBe(false);
+
+		// And back to the first, whose link the page has: at its own moment, three seconds in.
+		await hit(/The harbour master counted twelve/).click();
+		await expect.poll(async () => (await state()).at).toBeGreaterThan(3);
+		expect((await state()).paused).toBe(false);
+	});
+
 test('an hour-long recording’s scrubber has the same thousand positions as a short one’s, and a press on its middle seeks to the middle; paused, the strip’s view goes to the playhead at the zoom it has, from the scrubber and from the keys, and shows it where it stopped playing', async ({
 	page,
 	context,

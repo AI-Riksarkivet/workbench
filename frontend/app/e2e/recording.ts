@@ -177,7 +177,8 @@ function timedWords(text: string, start: number, end: number) {
 
 /** The stand-in's letters as a timed recording (or video): each chunk a three-second segment, its
  *  text one aligned line (`lines` replaces a chunk's text), and the media a real WAV. A task's row, read by its key
- *  (`/api/atlas/chunks/by-key`), is timed by the same rule: its document's chunk `i` from `3i` to `3i + 3` seconds. */
+ *  (`/api/atlas/chunks/by-key`), and a search's hits are timed by the same rule: their document's chunk `i` from `3i` to
+ *  `3i + 3` seconds. */
 export async function asRecording(
 	page: Page,
 	kind: 'audio' | 'video',
@@ -225,7 +226,7 @@ export async function asRecording(
 			contentType: ARROW,
 		});
 	});
-	await page.route('**/api/viewer/api/atlas/chunks/by-key*', async (route) => {
+	const timedRows = async (route: Route): Promise<void> => {
 		const answer = await route.fetch();
 		const [rows] = tablesOf(new Uint8Array(await answer.body()));
 		if (!rows) return route.fulfill({ response: answer });
@@ -238,7 +239,9 @@ export async function asRecording(
 			body: Buffer.from(answerBytes(likeTable(rows, timed))),
 			contentType: ARROW,
 		});
-	});
+	};
+	await page.route('**/api/viewer/api/atlas/chunks/by-key*', timedRows);
+	await page.route('**/api/search/api/search?*', timedRows);
 	await serveRecording(page, seconds);
 	// A recording's spectrogram: of its length, every cell at the floor, so its lane is one colour.
 	if (kind === 'audio')

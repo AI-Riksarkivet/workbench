@@ -2,7 +2,7 @@
  * The time axis a recording's viewers share: its clock, its spans (segments, transcript lines, words) and
  * which span the playhead is in. Pure, and named in no dataset's terms.
  */
-import { lastUnit } from './time-base.ts';
+import { hasReached, lastUnit, unitAt } from './time-base.ts';
 
 /** A stretch of a recording, in seconds. */
 export interface Span {
@@ -77,7 +77,7 @@ export function formatClockRange(start: number, end: number, unit = 0, least = 0
 
 /**
  * Seconds to the frame, as a labeling transport reads them: the frame shown at `seconds`, its number counted from 0 at
- * `fps` (`frameAt`), and the clock at that frame's start with hundredths (`m:ss.cc`, `h:mm:ss.cc`), which tell apart
+ * `fps` (`unitAt`), and the clock at that frame's start with hundredths (`m:ss.cc`, `h:mm:ss.cc`), which tell apart
  * every frame up to 50 a second. A frame's start is what identifies it, wherever in the frame the element's clock is (a
  * step seeks to a frame's middle). At the end of a film of `length` seconds it is the last frame. Without a rate (`fps` 0) the number is 0 and the clock is `seconds`.
  */
@@ -87,19 +87,14 @@ export function formatFrameClock(
 	length = Infinity,
 ): { clock: string; frame: number } {
 	const t = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
-	const last = lastUnit(length, { num: 1, den: fps });
-	const frame = fps > 0 ? Math.min(frameAt(t, fps), last) : 0;
+	const base = { num: 1, den: fps };
+	const last = lastUnit(length, base);
+	const frame = fps > 0 ? Math.min(unitAt(t, base), last) : 0;
 	const hundredths = Math.round((fps > 0 ? frame / fps : t) * 100);
 	const whole = Math.floor(hundredths / 100);
 	const clock = `${formatClock(whole)}.${String(hundredths % 100).padStart(2, '0')}`;
 	return { clock, frame };
 }
-
-/** The frame shown at `seconds` at `fps`, counted from 0: a frame's time is its start, so the frame whose span holds the
- *  moment. A micro-second's slack keeps a moment computed as a frame's exact start (600 s at 30000/1001 is frame
- *  17 982.000) from reading as the frame before it. */
-const frameAt = (seconds: number, fps: number): number =>
-	Math.max(0, Math.floor(seconds * fps + 1e-6));
 
 /**
  * The scrubber's positions: a fixed number over any length, so a seek slider costs the same for six seconds as for
@@ -119,10 +114,14 @@ export const scrubPosition = (t: number, length: number): number =>
 export const scrubTime = (position: number, length: number): number =>
 	unit(position / SCRUB_STEPS) * Math.max(0, length);
 
+/** Whether the playhead, a media element's clock reading `t`, is in `[start, end)`. */
+export const holds = ({ start, end }: Span, t: number): boolean =>
+	hasReached(t, start) && !hasReached(t, end);
+
 /**
- * The span the playhead at `t` is in: the one whose `[start, end)` holds it, else, in a gap between spans (the
- * silence between two segments), the last one that began before it, so a view that follows the playhead stays
- * where it is. -1 before the first span begins. Spans are in order of their start.
+ * The span the playhead at `t`, a media element's clock, is in: the one whose `[start, end)` holds it, else, in a gap
+ * between spans (the silence between two segments), the last one that began before it, so a view that follows the
+ * playhead stays where it is. -1 before the first span begins. Spans are in order of their start.
  */
 export function spanAt(spans: readonly Span[], t: number): number {
 	let lo = 0;
@@ -132,10 +131,10 @@ export function spanAt(spans: readonly Span[], t: number): number {
 		const mid = (lo + hi) >> 1;
 		const span = spans[mid];
 		if (span === undefined) break;
-		if (t < span.start) hi = mid - 1;
+		if (!hasReached(t, span.start)) hi = mid - 1;
 		else {
 			before = mid;
-			if (t < span.end) return mid;
+			if (!hasReached(t, span.end)) return mid;
 			lo = mid + 1;
 		}
 	}

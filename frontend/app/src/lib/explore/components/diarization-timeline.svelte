@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { DiarTurns } from '@workbench/explorer-api';
 	import { fmtTime } from '#lib/explore/utils.ts';
+	import { holds } from '@workbench/timeline/clock';
 	import { speakerRanks, speakerToken } from '#lib/media/time/speakers.ts';
 
 	type Props = {
@@ -66,7 +67,7 @@
 
 	const activeSpeaker = $derived.by(() => {
 		for (let at = 0; at < turns.length; at++)
-			if (currentTime >= (turns.start[at] ?? 0) && currentTime < (turns.end[at] ?? 0))
+			if (holds({ start: turns.start[at] ?? 0, end: turns.end[at] ?? 0 }, currentTime))
 				return turns.speaker[at] ?? null;
 		return null;
 	});
@@ -136,7 +137,7 @@
 					{#each shown as t (t.at)}
 						{#if t.speaker === speaker}
 							{@const left = pct(t.start)}
-							{@const isCurrent = currentTime >= t.start && currentTime < t.end}
+							{@const isCurrent = holds(t, currentTime)}
 							<button
 								type="button"
 								title={`${speaker} · ${fmtTime(t.start)} → ${fmtTime(t.end)}`}
