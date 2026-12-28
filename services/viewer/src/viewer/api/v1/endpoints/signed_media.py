@@ -31,8 +31,8 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable, Iterator
-from typing import Annotated, Literal
+from collections.abc import Callable, Hashable, Iterator
+from typing import Annotated, Literal, cast
 
 import lance
 import pyarrow as pa
@@ -221,14 +221,15 @@ def _open_table(state: AppState, caller: LakehouseCaller, located: Located, at: 
         raise
 
 
-def _table_cell(state: AppState, caller: LakehouseCaller, item: CellItem) -> _Cell:
+def _table_cell(state: AppState, caller: LakehouseCaller, item: CellItem, asked: _AskedOnce) -> _Cell:
     """The cell, read as the person at the version named: its column must hold bytes and its row must be there
     (`_payload_size`)."""
     try:
         located = state.settings.sources.table_named(item.table)
     except ValueError as exc:
         raise NotFoundError(f"no table {item.table!r}: {exc}") from exc
-    ds = _open_table(state, caller, located, TableAt.parse(item.version))
+    at = TableAt.parse(item.version)
+    ds = asked.once(("table", item.table, at), lambda: _open_table(state, caller, located, at))
     if item.column not in ds.schema.names:
         raise NotFoundError(f"{item.table!r} has no column {item.column!r}")
     field = ds.schema.field(item.column)
@@ -238,14 +239,41 @@ def _table_cell(state: AppState, caller: LakehouseCaller, item: CellItem) -> _Ce
     return _Cell(source=located.source.name, table=located.identifier, column=item.column, row=item.row, version=TableAt.of(ds).written, mime=None, size=size)
 
 
-class _Served:
-    """Whether the viewer itself may read the tables one batch signs cells of, each asked once: a link is served by the
-    viewer's own read (:func:`_open_cell`)."""
+class _AskedOnce:
+    """What one batch asked of the catalog and the store, each asked once whatever came of it: one that does not answer
+    keeps the batch's thread for one wait, not for one an item."""
 
-    def __init__(self, state: AppState, service: LakehouseCaller) -> None:
+    def __init__(self) -> None:
+        self._answers: dict[Hashable, object] = {}
+        self._failures: dict[Hashable, Exception] = {}
+        self._logged: list[Exception] = []
+
+    def once[T](self, what: Hashable, ask: Callable[[], T]) -> T:
+        if (failed := self._failures.get(what)) is not None:
+            raise failed.with_traceback(None)
+        if what not in self._answers:
+            try:
+                self._answers[what] = ask()
+            except Exception as exc:
+                self._failures[what] = exc
+                raise
+        return cast("T", self._answers[what])
+
+    def log(self, failed: Exception) -> None:
+        """Log ``failed`` the first time the batch meets it."""
+        if not any(failed is logged for logged in self._logged):
+            self._logged.append(failed)
+            logger.warning("a media item could not be signed", exc_info=failed)
+
+
+class _Served:
+    """Whether the viewer itself may read the tables one batch signs cells of: a link is served by the viewer's own read
+    (:func:`_open_cell`)."""
+
+    def __init__(self, state: AppState, service: LakehouseCaller, asked: _AskedOnce) -> None:
         self._state = state
         self._service = service
-        self._asked: dict[tuple[str, tuple[str, ...]], ForbiddenError | None] = {}
+        self._asked = asked
 
     def require(self, cell: _Cell) -> None:
         """Refuse a cell whose link would serve nothing, since the lakehouse does not let the viewer read its table: a
@@ -254,23 +282,18 @@ class _Served:
         Raises:
             ForbiddenError: The viewer may not read the cell's table.
         """
-        key = (cell.source, tuple(cell.table))
-        if key not in self._asked:
-            self._asked[key] = self._ask(cell)
-        if (refused := self._asked[key]) is not None:
-            raise refused
+        self._asked.once(("served", cell.source, tuple(cell.table)), lambda: self._ask(cell))
 
-    def _ask(self, cell: _Cell) -> ForbiddenError | None:
+    def _ask(self, cell: _Cell) -> None:
         source = self._state.settings.sources.named(cell.source)
         try:
             _service_reads(self._state).require_readable(source, self._service, cell.table, cell.version)
         except (ForbiddenError, NotFoundError) as exc:
             logger.warning("the viewer may not read a table a person asked media of", extra={"error": type(exc).__name__})
-            return ForbiddenError(
+            raise ForbiddenError(
                 f"you may read {cell.table[-1]!r}, but the workbench may not, and it reads the media it shows you as itself: "
                 "ask whoever runs the lakehouse to let the workbench's viewer read it"
-            )
-        return None
+            ) from exc
 
 
 def _sign_all(
@@ -281,17 +304,17 @@ def _sign_all(
     dataset's item is read at the versions ``at`` names (`workbench.lancekit.read_at`), and its link names the version
     read; versions the read cannot use refuse the batch, as they refuse any read of the dataset, and a dataset found
     described anew has it read once more (`workbench.media.read_route`)."""
-    handle: DatasetHandle | None = None
-    served = _Served(state, service)
+    asked = _AskedOnce()
+    served = _Served(state, service, asked)
     expires_at = math.floor(signed_media.now()) + ttl
     urls: list[MediaUrl] = []
     blobs: list[tuple[int, SignedBlob]] = []
     for item in body.items:
         try:
             if isinstance(item, CellItem):
-                cell = _table_cell(state, caller, item)
+                cell = _table_cell(state, caller, item, asked)
             else:
-                handle = handle or dataset_handle(state, body.dataset, caller, at=at)
+                handle = asked.once("dataset", lambda: dataset_handle(state, body.dataset, caller, at=at))
                 cell = _document_cell(handle, item) if isinstance(item, DocumentItem) else _frame_cell(handle, item)
             served.require(cell)
         except (VersionGoneError, DescribedAnewError):
@@ -303,7 +326,7 @@ def _sign_all(
             urls.append(MediaUrl(detail=str(exc)))
             continue
         except Exception as exc:
-            logger.warning("a media item could not be signed", exc_info=True)
+            asked.log(exc)
             urls.append(MediaUrl(detail=f"this item could not be signed: {reason_for(exc)}"))
             continue
         blobs.append((len(urls), SignedBlob(exp=expires_at, reader=reader, **cell.model_dump(exclude={"size"}))))

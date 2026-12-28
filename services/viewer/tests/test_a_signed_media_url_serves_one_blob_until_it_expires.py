@@ -163,6 +163,7 @@ def test_a_range_the_store_refuses_is_refused_before_a_byte_is_promised_and_the_
 def test_a_replica_that_never_saw_the_person_serves_the_url_as_itself(tmp_path: Path, secret_store: WorkbenchStore, monkeypatch: pytest.MonkeyPatch) -> None:
     descriptor = {**_DOCUMENTS, "document": {**_DOCUMENTS["document"], "table": "chunks"}}
     location = write_table(tmp_path, ["wh", "corpus", "chunks"], _docs(), descriptor=descriptor).uri
+    written = TableAt.of(lance.dataset(location)).written
     catalog = VendingCatalog(location, {"person-token": {}, "service-token": {}})
     # The other replica's pod token, as its projection mounts it: the viewer's own identity, and no person's.
     own_token = tmp_path / "identity" / "token"
@@ -181,6 +182,18 @@ def test_a_replica_that_never_saw_the_person_serves_the_url_as_itself(tmp_path: 
             with monkeypatch.context() as later:
                 later.setattr(signed_media, "elapsed", lambda: lapsed)
                 [refused] = _sign(client, [{"role": "media", "doc_id": "d1"}])
+                # A lakehouse that does not answer is asked once a batch, whoever the open is made as.
+                items: list[dict[str, object]] = [{"role": "media", "doc_id": doc} for doc in ("d1", "d2")] * 2
+                cells: list[dict[str, object]] = [{"role": "cell", "table": "lake~wh$corpus$chunks", "column": "media", "row": 0, "version": written}] * 4
+                catalog.answers["service-token"] = "fail"
+                before = len(catalog.calls)
+                unanswered = _sign(client, items)
+                asked_as_itself = [bearer for _op, bearer, _trace in catalog.calls[before:]].count("Bearer service-token")
+                catalog.answers["person-token"] = "fail"
+                before = len(catalog.calls)
+                unopened = _sign(client, cells)
+                asked_as_the_person = len(catalog.calls) - before
+                catalog.answers["person-token"] = {}
             catalog.answers["service-token"] = {}
         signed_calls = len(catalog.calls)
         with TestClient(other_replica) as client:
@@ -190,6 +203,8 @@ def test_a_replica_that_never_saw_the_person_serves_the_url_as_itself(tmp_path: 
 
     assert (served.status_code, served.content) == (200, _PAYLOADS["d1"]), served.text
     assert (refused["url"], "you may read 'chunks', but the workbench may not" in str(refused["detail"])) == (None, True)
+    assert [url["url"] for url in (*unanswered, *unopened)] == [None] * 8
+    assert (asked_as_itself, asked_as_the_person) == (1, 1), unanswered
     assert {bearer for _op, bearer, _trace in catalog.calls[signed_calls:]} == {"Bearer service-token"}
 
 
