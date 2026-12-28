@@ -9,10 +9,10 @@ any lance-namespace implementation, or a bare Lance table. It runs with or witho
 
 ## What it looks like
 
-Shot with `playwright-cli` on `make local` (the demo sources, sign-in off), at `8a5739c`.
+Shot with `playwright-cli` on `make local` (the demo sources, sign-in off), at `c3b676b9`.
 
 **The sources a deployment declares.** Every dataset of a lakehouse, a lance-namespace catalog or a bare Lance table, with
-its tables and rows.
+its tables, its rows and what it can show.
 
 ![The dataset list](docs/images/datasets.png)
 
@@ -30,14 +30,14 @@ its page; the Graph panel draws the dataset's entities.
 
 ![The topic tree](docs/images/tree.png)
 
-**Audio and video.** A recording plays with its waveform, its segments and a transcript that follows playback; a film
+**Audio and video.** A recording plays with its waveform, its spectrogram, its segments and a transcript that follows playback; a film
 plays its frames over the same time strip.
 
 ![A recording with its waveform and transcript](docs/images/recording.png)
 
 ![A film in the player](docs/images/video.png)
 
-**A project.** Items sent from a search land in a project, listed by state, holder and reviewer.
+**A project.** Items sent from a dataset land in a project, each with the one act open to the reader.
 
 ![A project's items](docs/images/project-items.png)
 
