@@ -53,7 +53,7 @@ from fastapi import Header, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from workbench.arrow_ipc import ARROW_STREAM_MEDIA_TYPE
-from workbench.exceptions import ServiceUnavailableError
+from workbench.build_slots import CallerGone
 from workbench.lancekit.introspect import committed_at
 from workbench.lancekit.read_summary import Facts, answered, building, built, reused
 
@@ -241,10 +241,6 @@ def compacted(table: pa.Table) -> pa.Table:
     whole it is of, and a column of a Lance read the others read with it, which lie in one allocation a batch."""
     # Joined to an empty array, a column of no chunk is one too, and a dictionary all the chunks share is copied with them.
     return pa.table([pa.concat_arrays([pa.nulls(0, column.type), *column.chunks]) for column in table.columns], schema=table.schema)
-
-
-class CallerGone(ServiceUnavailableError):
-    """The caller's client went away while it waited: nobody reads this answer."""
 
 
 class _Flight(BaseModel):
@@ -458,7 +454,6 @@ __all__ = [
     "UNKEPT",
     "AnswerKey",
     "Answers",
-    "CallerGone",
     "IfNoneMatch",
     "TableRead",
     "answer_bytes",

@@ -104,4 +104,4 @@ async def neighbours(
     answer, build = await run_in_threadpool(_open)
     if (unchanged := not_modified(answer, if_none_match)) is not None:
         return unchanged
-    return tagged(await in_turn(lambda: state.answers.get_or_build_async(answer, build, len, gone=request.is_disconnected)), answer)
+    return tagged(await in_turn(lambda: state.answers.get_or_build_async(answer, build, len, gone=request.is_disconnected), request.is_disconnected), answer)

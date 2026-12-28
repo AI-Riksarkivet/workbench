@@ -16,6 +16,7 @@ import pyarrow as pa
 import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
+from lance.dataset import LanceStats
 
 from lance_atlas import SELECTED_ROWS, distribution
 from tests.arrow_answer import meta, read_by_chunks, read_table
@@ -186,6 +187,21 @@ def test_a_whole_its_time_bound_cut_says_so_and_is_not_kept(viewer: TestClient, 
     assert (cut.json()["cut"], cut.json()["read"], cut.headers.get("etag"), cut.headers["cache-control"]) == (["seconds"], 8, None, "no-store")
     assert _summary(cut)["cut"] == [{"bound": "seconds a distribution reads", "value": "5"}]
     assert (whole.json()["cut"], whole.json()["read"]) == ([], 64)
+
+
+def test_what_the_texts_of_a_table_take_on_disk_is_asked_of_its_files_once(viewer: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It is a request a file on an object store, so the viewer keeps it for the version, whichever column is counted."""
+    asked: list[str] = []
+    data_stats = LanceStats.data_stats
+
+    def told(stats: LanceStats) -> Any:
+        asked.append("files")
+        return data_stats(stats)
+
+    monkeypatch.setattr(LanceStats, "data_stats", told)
+
+    assert [_whole(viewer, column).status_code for column in ("text", "film", "genre")] == [200] * 3
+    assert asked == ["files"]
 
 
 def test_a_count_takes_the_pods_scan_slot_in_its_turn_or_is_refused_with_when_to_ask_again(

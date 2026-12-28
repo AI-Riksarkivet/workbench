@@ -989,8 +989,9 @@ nothing stops at a page. It is whole or refused. A full-text search answers the 
 before it (`prefilter`), whatever number a ranked search would list. A map of another table than the items' is marked by
 the items' key columns, hashed: at most 4,194,304 different ones. The answer is kept in the answer budget by its tables'
 versions. One page asks several reads of the one slot at once (Results' page and the Atlas's match of one filter, the items like the
-one open, a column's spread, an item's published labels), so every door that takes it asks for it again for up to 3 s before it
-is refused (`workbench.build_slots.in_turn`), on the event loop, holding no thread.
+one open, a column's spread, an item's published labels), so every door that takes it waits in line for it for up to 3 s before it
+is refused (`workbench.build_slots.in_turn`), on the event loop, holding no thread: what is read before the slot is read a
+second time once it is this one's turn, never while it waits.
 
 Measured 2026-12-27 on pylance 15.0.0 on the local NVMe disk, the first read of a process and the next, milliseconds:
 

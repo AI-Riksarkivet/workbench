@@ -35,7 +35,8 @@ from viewer.main import create_viewer_app
 from viewer.services import derived_views
 from viewer.services.derived_views import AtlasSpec, Budget
 from viewer.services.plain_rows import ColumnView
-from workbench.lancekit.answers import AnswerKey, Answers, CallerGone
+from workbench.build_slots import CallerGone
+from workbench.lancekit.answers import AnswerKey, Answers
 
 
 BASE = "/api/datasets/archive~field/tables"

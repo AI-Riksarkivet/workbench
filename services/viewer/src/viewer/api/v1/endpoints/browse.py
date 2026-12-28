@@ -104,7 +104,7 @@ async def rows(
         return await run_in_threadpool(lambda: answer_bytes(state.answers, key, if_none_match, lambda: build(None)))
     if (unchanged := not_modified(key, if_none_match)) is not None:
         return unchanged
-    return tagged(await in_turn(lambda: state.answers.get_or_build_async(key, build, len, gone=request.is_disconnected)), key)
+    return tagged(await in_turn(lambda: state.answers.get_or_build_async(key, build, len, gone=request.is_disconnected), request.is_disconnected), key)
 
 
 _FILTER_COLUMNS: Final = TypeAdapter(list[FilterColumn])

@@ -43,10 +43,10 @@ from viewer.services.queries import (
 )
 from viewer.services.query_text import Language, QueryRefused
 from workbench.arrow_answers import arrow_answer, part, with_metadata
-from workbench.build_slots import BuildsBusy, in_turn
+from workbench.build_slots import BuildsBusy, CallerGone, in_turn
 from workbench.exceptions import DomainError, NotFoundError, ServiceUnavailableError
 from workbench.governed.audit import AuditOutcome, audit
-from workbench.lancekit.answers import UNKEPT, CallerGone, table_bytes
+from workbench.lancekit.answers import UNKEPT, table_bytes
 from workbench.lancekit.read_at import AtParam
 from workbench.lancekit.read_summary import asked, cut
 from workbench.lancekit.registry import DatasetHandle
@@ -233,7 +233,8 @@ async def answered_items(asker: Annotated[_Asker, Depends()], scans: ScanSlotsDe
         rowids, named, missing = await in_turn(
             lambda: asker.state.answers.get_or_build_async(
                 None, lambda stop: rows_of_keys(items, naming, scans, stop), lambda _found: 0, gone=asker.request.is_disconnected
-            )
+            ),
+            asker.request.is_disconnected,
         )
         found = pa.table({"rowid": pa.array(rowids, pa.uint64())})
         return arrow_answer(with_metadata(found, named=named, missing=missing, cut=page.cut and page.cut.model_dump()), headers=UNKEPT)

@@ -110,7 +110,7 @@ async def labels_of_item(
     answer, build = await run_in_threadpool(opened)
     if (unchanged := not_modified(answer, if_none_match)) is not None:
         return unchanged
-    return tagged(await in_turn(lambda: state.answers.get_or_build_async(answer, build, len, gone=request.is_disconnected)), answer)
+    return tagged(await in_turn(lambda: state.answers.get_or_build_async(answer, build, len, gone=request.is_disconnected), request.is_disconnected), answer)
 
 
 @router.get("/datasets/{dataset_id}/labels/gone", dependencies=[READS_DATASET])
@@ -156,5 +156,5 @@ async def labels_of_gone_items(
     def size(built: tuple[bytes, bool]) -> int:
         return len(built[0]) if built[1] else sys.maxsize
 
-    body, whole = await in_turn(lambda: state.answers.get_or_build_async(answer, build, size, gone=request.is_disconnected))
+    body, whole = await in_turn(lambda: state.answers.get_or_build_async(answer, build, size, gone=request.is_disconnected), request.is_disconnected)
     return tagged(body, answer if whole else None, media_type="application/json")

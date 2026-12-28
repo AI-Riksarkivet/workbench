@@ -69,6 +69,7 @@ def test_a_slug_no_published_table_could_be_called_by_is_refused_before_anything
     [
         pytest.param({"title": "T" * 300}, "Title takes at most 200 characters", id="a-title-too-long"),
         pytest.param({"title": " \u00a0 "}, "Title: write something other than spaces", id="a-title-of-spaces"),
+        pytest.param({"title": "\u200b\u3164\ufeff"}, "Title: write something other than spaces", id="a-title-drawn-as-nothing"),
         pytest.param({"ontology": {"classes": [{"name": "seal"}, {"name": "s" * 300}]}}, "Name of class 2 takes at most 128 characters", id="a-class-too-long"),
         pytest.param({"ontology": {"classes": [{"name": "  "}]}}, "Name of class 1: write something other than spaces", id="a-class-of-spaces"),
     ],

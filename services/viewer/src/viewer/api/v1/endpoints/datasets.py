@@ -479,7 +479,7 @@ async def check_dataset(
         # One time cut is not kept: asked again, it may be reached.
         return len(built[0]) if built[1] else sys.maxsize
 
-    body, whole = await in_turn(lambda: state.answers.get_or_build_async(answer, build, size, gone=request.is_disconnected))
+    body, whole = await in_turn(lambda: state.answers.get_or_build_async(answer, build, size, gone=request.is_disconnected), request.is_disconnected)
     return tagged(body, answer if whole else None, media_type="application/json")
 
 
@@ -563,7 +563,7 @@ async def table_rows(
         return await run_in_threadpool(lambda: answer_bytes(state.answers, key, if_none_match, lambda: build(None)))
     if (unchanged := not_modified(key, if_none_match)) is not None:
         return unchanged
-    return tagged(await in_turn(lambda: state.answers.get_or_build_async(key, build, len, gone=request.is_disconnected)), key)
+    return tagged(await in_turn(lambda: state.answers.get_or_build_async(key, build, len, gone=request.is_disconnected), request.is_disconnected), key)
 
 
 @router.get("/datasets/{dataset_id}/tables/{table}/matches", dependencies=[READS_DATASET])
@@ -603,7 +603,7 @@ async def table_matches(
     key, build = await run_in_threadpool(_open)
     if (unchanged := not_modified(key, if_none_match)) is not None:
         return unchanged
-    return tagged(await in_turn(lambda: state.answers.get_or_build_async(key, build, len, gone=request.is_disconnected)), key)
+    return tagged(await in_turn(lambda: state.answers.get_or_build_async(key, build, len, gone=request.is_disconnected), request.is_disconnected), key)
 
 
 @router.get("/datasets/{dataset_id}/tables/{table}/values", dependencies=[READS_DATASET], response_model=Distribution)
@@ -642,7 +642,7 @@ async def column_values(
         # One time cut is not kept: asked again, it may be reached.
         return sys.maxsize if "seconds" in found.cut else len(found.model_dump_json())
 
-    found = await in_turn(lambda: state.answers.get_or_build_async(key, build, size, gone=request.is_disconnected))
+    found = await in_turn(lambda: state.answers.get_or_build_async(key, build, size, gone=request.is_disconnected), request.is_disconnected)
     return tagged(found.model_dump_json().encode(), None if "seconds" in found.cut else key, media_type="application/json")
 
 

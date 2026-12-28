@@ -35,6 +35,8 @@ class _Ask(BaseModel):
     title: Annotated[str, AfterValidator(_not_empty), Field(max_length=1200)]
     lease_seconds: int = Field(default=1, gt=0)
     labels: _Labels = Field(default_factory=_Labels)
+    slug: Annotated[str, Field(pattern=r"^[a-z]+$")] = "a"
+    categories: list[int | str] = Field(default_factory=list)
 
 
 @pytest.mark.parametrize(
@@ -47,6 +49,11 @@ class _Ask(BaseModel):
         pytest.param({"title": "a", "colour": "red"}, "Colour is not something this takes", id="unknown"),
         pytest.param({"title": "a", "labels": {"classes": [{"name": "a"}, {"name": ""}]}}, "Name of class 2 cannot be empty", id="nested"),
         pytest.param({"title": "a", "labels": {"classes": [{"name": "a"}] * 6}}, "Classes: at most 5 entries", id="a-list"),
+        pytest.param({"title": "a", "slug": "My Project"}, "Slug is not written in the form it takes", id="a-pattern"),
+        pytest.param(
+            {"title": "a", "categories": ["a", [1]]}, "Category 2 should be a valid integer or should be a valid string", id="a-unions-branches-are-one-field"
+        ),
+        pytest.param({"title": "a", "K" * 5000: 1}, f"{'K' * 100}… is not something this takes", id="an-unknown-one-of-any-length"),
         pytest.param([], "The request should be a valid dictionary or object to extract fields from", id="no-field"),
         pytest.param(
             {"title": "a", "labels": {"classes": [{"name": "x" * 9}] * 5}},

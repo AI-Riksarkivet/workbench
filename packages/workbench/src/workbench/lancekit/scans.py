@@ -16,9 +16,8 @@ from typing import Any, Final
 import lance
 import pyarrow as pa
 
-from workbench.build_slots import BuildSlots
+from workbench.build_slots import BuildSlots, CallerGone
 from workbench.exceptions import ServiceUnavailableError, ValidationError
-from workbench.lancekit.answers import CallerGone
 from workbench.lancekit.blobs import is_blob_field
 from workbench.lancekit.catalog import CallTimeoutError, bounded
 from workbench.lancekit.cell_kinds import value_type

@@ -56,12 +56,11 @@ from pydantic import ValidationError as MalformedError
 from viewer.services.integrity import EXAMPLES, OutOfTime, Watch, key_hashes
 from viewer.services.plain_rows import cut_text
 from workbench.arrow_answers import compute, with_metadata
-from workbench.build_slots import BuildSlots
+from workbench.build_slots import BuildSlots, CallerGone
 from workbench.deadline import request_within
 from workbench.exceptions import ForbiddenError, NotFoundError, UnprocessableError, ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.absence import reads_as_absent
-from workbench.lancekit.answers import CallerGone
 from workbench.lancekit.catalog import CALL_TIMEOUT_S, bounded
 from workbench.lancekit.cells import ROW_ID, asked_together, bytes_on_disk, file_bytes, read_together, rows_named
 from workbench.lancekit.descriptor import Search

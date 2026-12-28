@@ -25,9 +25,8 @@ from tests.arrow_answer import meta, read_table
 from viewer.core.config import ViewerSettings, get_viewer_settings
 from viewer.main import create_viewer_app
 from viewer.services import plain_rows
-from workbench.build_slots import BuildSlots
+from workbench.build_slots import BuildSlots, CallerGone
 from workbench.lancekit import scans
-from workbench.lancekit.answers import CallerGone
 from workbench.lancekit.introspect import dataset_info
 
 

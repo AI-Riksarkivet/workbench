@@ -28,10 +28,10 @@ from search.services.fuse import reciprocal_rank_fusion
 from search.services.service import plan_search, run_search
 from search.services.spec import MAX_QUERY_CHARS, PostSearchSpec, SearchMode, SearchSpec
 from workbench.arrow_answers import arrow_answer
-from workbench.build_slots import in_turn
+from workbench.build_slots import CallerGone, in_turn
 from workbench.exceptions import DomainError, UnprocessableError, ValidationError
 from workbench.governed.token_exchange import LakehouseCaller
-from workbench.lancekit.answers import UNKEPT, AnswerKey, CallerGone, IfNoneMatch, compacted, merged, not_modified, table_bytes
+from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, compacted, merged, not_modified, table_bytes
 from workbench.lancekit.read_at import AtParam
 from workbench.lancekit.read_summary import asked
 from workbench.lancekit.registry import DatasetHandle
@@ -90,7 +90,7 @@ class _Searching:
 
     async def hits(self, key: AnswerKey | None, run: Callable[[threading.Event | None], pa.Table]) -> pa.Table:
         """What ``run`` finds, kept under ``key`` or searched now, and ended once nobody waits."""
-        return await in_turn(lambda: self.state.answers.get_or_build_async(key, run, table_bytes, gone=self._gone))
+        return await in_turn(lambda: self.state.answers.get_or_build_async(key, run, table_bytes, gone=self._gone), self._gone)
 
 
 _SearchingDep = Annotated[_Searching, Depends()]

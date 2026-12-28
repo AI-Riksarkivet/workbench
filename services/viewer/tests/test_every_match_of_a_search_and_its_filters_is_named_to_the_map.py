@@ -27,9 +27,9 @@ from viewer.main import create_viewer_app
 from viewer.services import atlas_reads
 from viewer.services import matches as viewer_matches
 from viewer.services.matches import every_match
-from workbench.build_slots import BuildSlots
+from workbench.build_slots import BuildSlots, CallerGone
 from workbench.lancekit import scans
-from workbench.lancekit.answers import Answers, CallerGone
+from workbench.lancekit.answers import Answers
 from workbench.lancekit.introspect import TableAt, dataset_info
 from workbench.lancekit.read_summary import READ_SUMMARY_HEADER
 from workbench.lancekit.row_filters import RowFilter

@@ -282,7 +282,7 @@ async def atlas_distribution(
         # One time cut is not kept: asked again, it may be reached.
         return sys.maxsize if "seconds" in found.cut else len(found.model_dump_json())
 
-    whole = await in_turn(lambda: state.answers.get_or_build_async(key, build, size, gone=request.is_disconnected))
+    whole = await in_turn(lambda: state.answers.get_or_build_async(key, build, size, gone=request.is_disconnected), request.is_disconnected)
     return tagged(whole.model_dump_json().encode(), None if "seconds" in whole.cut else key, media_type="application/json")
 
 
@@ -319,7 +319,9 @@ async def atlas_selection_distribution(
 
     # Of this request alone, built through the answers for the stop they set once its caller has left.
     mine = key.model_copy(update={"request": uuid.uuid4().hex})
-    return await in_turn(lambda: state.answers.get_or_build_async(mine, build, lambda _found: sys.maxsize, gone=request.is_disconnected))
+    return await in_turn(
+        lambda: state.answers.get_or_build_async(mine, build, lambda _found: sys.maxsize, gone=request.is_disconnected), request.is_disconnected
+    )
 
 
 @router.get("/matches", dependencies=[READS_DATASET])
@@ -381,7 +383,7 @@ async def atlas_matches(
     key, build = await run_in_threadpool(_open)
     if (unchanged := not_modified(key, if_none_match)) is not None:
         return unchanged
-    return tagged(await in_turn(lambda: state.answers.get_or_build_async(key, build, len, gone=request.is_disconnected)), key)
+    return tagged(await in_turn(lambda: state.answers.get_or_build_async(key, build, len, gone=request.is_disconnected), request.is_disconnected), key)
 
 
 def _shown_column(

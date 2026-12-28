@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from http import HTTPStatus
 from itertools import accumulate
 from typing import Annotated, Any, Final
@@ -96,13 +97,17 @@ def storable(value: str) -> str:
 Text = Annotated[str, AfterValidator(storable)]
 
 
+#: The letters that are drawn as nothing: the fillers of Hangul and an empty pattern of Braille.
+_BLANK: Final = frozenset("\u115f\u1160\u3164\uffa0\u2800")
+
+
 def _seen(name: str) -> str:
-    if name and not name.strip():
+    if name and all(char in _BLANK or unicodedata.category(char) in {"Zs", "Zl", "Zp", "Cc", "Cf"} for char in name):
         raise ValueError("write something other than spaces")
     return name
 
 
-#: A text a page shows as the name of something: a name of spaces alone would show nothing. Whether it may be empty is
+#: A text a page shows as the name of something: a name of spaces and characters drawn as nothing would show nothing. Whether it may be empty is
 #: its field's to say.
 Shown = Annotated[Text, AfterValidator(_seen)]
 
