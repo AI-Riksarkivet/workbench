@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import threading
 import time
 from collections.abc import AsyncGenerator, Callable, Iterator, Mapping, Sequence
@@ -46,6 +47,7 @@ from tests.model_item import DATASET, DOC, EMBEDDER, PICTURE, SOURCE, UNIT, Buil
 from tests.postgres import StateDatabase
 from workbench.exceptions import register_handlers
 from workbench.media.state import AppState
+from workbench.ns_errors import install_problem_handlers
 
 
 #: The app the pod serves is built when `annotator.main` is imported. It is imported here, as each worker collects, so
@@ -120,6 +122,7 @@ def state_app(state_settings: AnnotatorSettings) -> Callable[..., FastAPI]:
         app = FastAPI(lifespan=lifespan)
         app.state.resources = AppState(settings=state_settings)
         register_handlers(app)
+        install_problem_handlers(app, logging.getLogger(__name__))
         for router in routers:
             app.include_router(router)
         return app

@@ -3,6 +3,7 @@
 	// to it in Explore as it is copied from the address bar. A link to anything else is said under the field and holds the
 	// form it stands in back (the field's own validity), and the example stays the one last named.
 	import { Input } from '@ui-kit/core/input';
+	import { LONGEST } from '#lib/field-limits.ts';
 	import { itemHref, itemOfLink, type NamedItem } from '#lib/item-link.ts';
 
 	let {
@@ -40,7 +41,7 @@
 		size="sm"
 		class="flex-[3]"
 		bind:value={meaning}
-		maxlength={1000}
+		maxlength={LONGEST.meaning}
 		aria-label="What {name || 'the class'} means"
 		placeholder={inherited || 'What it means, and when to use it'}
 		title={meaning === '' && inherited ? inherited : undefined}

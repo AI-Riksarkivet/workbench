@@ -170,7 +170,19 @@ test('a project is created from a template, its whole ontology in one document',
 	await create.click();
 	await expect(short).toBeFocused();
 	await expect(short).toHaveAccessibleDescription(/^Lowercase letters a to z and digits/);
-	await page.getByLabel('Title').fill('Portraits, 1712');
+	// A title stops at what the annotator takes, and one of spaces alone, which no page could show, is not sent.
+	const title = page.getByLabel('Title');
+	await title.fill('x'.repeat(300));
+	await expect(title).toHaveValue('x'.repeat(200));
+	await short.fill('portraits');
+	await title.fill('   ');
+	await create.click();
+	await expect(title).toBeFocused();
+	expect(await title.evaluate((field: HTMLInputElement) => field.validity.patternMismatch)).toBe(
+		true,
+	);
+	await short.fill('');
+	await title.fill('Portraits, 1712');
 
 	await create.click();
 
@@ -1706,6 +1718,10 @@ test('a manager changes the settings, switches on automatic acceptance, and read
 	const patched = page.waitForRequest(
 		(req) => req.method() === 'PATCH' && req.url().endsWith('/api/annotator/projects/letters'),
 	);
+	await page.getByTestId('settings-title').fill('   ');
+	await page.getByTestId('settings-save').click();
+	await expect(page.getByTestId('settings-title')).toBeFocused();
+	await page.getByTestId('settings-title').fill('Harbour letters');
 	await page.getByTestId('settings-save').click();
 
 	expect((await patched).postDataJSON()).toEqual({

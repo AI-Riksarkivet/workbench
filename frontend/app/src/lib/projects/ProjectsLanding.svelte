@@ -7,6 +7,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { shapeTypeLabel } from '@workbench/labeling/shape-types';
+	import { CLASS_LIST, LONGEST, SHOWN } from '#lib/field-limits.ts';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import { ANNOTATOR_HINT } from './presentation.ts';
 	import { Button } from '@ui-kit/core/button';
@@ -635,7 +636,12 @@
 			{/if}
 			<label class="flex flex-col gap-1 text-sm">
 				<span>Title</span>
-				<Input bind:value={naming.title} placeholder="e.g. Vasa portraits" />
+				<Input
+					bind:value={naming.title}
+					placeholder="e.g. Vasa portraits"
+					maxlength={LONGEST.title}
+					{...SHOWN}
+				/>
 			</label>
 			<div class="flex flex-col gap-1 text-sm">
 				<label for="{ids}-short"
@@ -649,6 +655,7 @@
 					onblur={() => naming.left()}
 					placeholder="e.g. vasa-portraits"
 					required
+					maxlength={LONGEST.shortName}
 					pattern={SHORT_NAME}
 					title={SHORT_NAME_RULE}
 					aria-describedby="{ids}-short-rule"
@@ -657,7 +664,12 @@
 			</div>
 			<label class="flex flex-col gap-1 text-sm">
 				<span>Description</span>
-				<Textarea bind:value={description} rows={3} placeholder="What is being labelled, and why" />
+				<Textarea
+					bind:value={description}
+					rows={3}
+					maxlength={LONGEST.description}
+					placeholder="What is being labelled, and why"
+				/>
 			</label>
 			<label class="flex flex-col gap-1 text-sm">
 				<span
@@ -668,6 +680,7 @@
 				<Textarea
 					bind:value={instructions}
 					rows={3}
+					maxlength={LONGEST.instructions}
 					placeholder="e.g. Label every visible portrait; skip seals and marginalia."
 				/>
 			</label>
@@ -774,6 +787,7 @@
 											bind:value={row.name}
 											aria-label="Class name"
 											placeholder="class name"
+											maxlength={LONGEST.className}
 											data-class-name
 											onkeydown={(e) => onNameTab(e, draft.classes, i, rearrange)}
 										/>
@@ -899,7 +913,11 @@
 							>(comma-separated — the labeling task)</span
 						></span
 					>
-					<Input bind:value={classesText} placeholder="e.g. person, ship, signature" />
+					<Input
+						bind:value={classesText}
+						placeholder="e.g. person, ship, signature"
+						{...CLASS_LIST}
+					/>
 				</label>
 			{/if}
 			{#if templateId === 'custom'}

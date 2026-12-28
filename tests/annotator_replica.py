@@ -10,6 +10,7 @@ The caller is the test's: in process, whoever the test's ``who`` names; in a pro
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import socket
 import subprocess
@@ -38,6 +39,7 @@ from workbench.governed.identity import Caller
 from workbench.governed.oidc import IDToken
 from workbench.governed.principal import Principal
 from workbench.media.state import AppState
+from workbench.ns_errors import install_problem_handlers
 
 
 #: Long past any test: a token that does not end within it.
@@ -101,6 +103,7 @@ def replica_app(
 
     app = FastAPI(lifespan=lifespan)
     register_handlers(app)
+    install_problem_handlers(app, logging.getLogger(__name__))
     for router in (projects.router, live.router, save.router, task_doors.router):
         app.include_router(router)
     app.dependency_overrides[current_subject] = subject

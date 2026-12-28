@@ -39,7 +39,7 @@ from annotator.projects.models import (
 from annotator.projects.ontology import RequestOntology
 from annotator.state.outcomes import ModelOutcomes
 from annotator.state.store import AnnotatorStore
-from annotator.text import Text
+from annotator.text import Shown, Text
 from workbench.exceptions import NotFoundError, ValidationError
 from workbench.governed.audit import AuditOutcome, audit
 from workbench.governed.fga import LIST_OBJECTS_MAX, Authorizer, Grant, user_object
@@ -71,7 +71,7 @@ class CreateProjectRequest(BaseModel):
     #: Part of the published table's name (`annotator.projects.saga.table_id_for`), so what a table's name may hold is
     #: refused here, not at the publish: a `$` there names another namespace, and a project keeps its slug for life.
     slug: Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")]
-    title: Annotated[Text, Field(max_length=TITLE_MAX)] = ""
+    title: Annotated[Shown, Field(max_length=TITLE_MAX)] = ""
     description: Annotated[Text, Field(max_length=DESCRIPTION_MAX)] = ""
     #: Annotator-facing labeling instructions (how to label) — distinct from `description` (what/why).
     instructions: Annotated[Text, Field(max_length=INSTRUCTIONS_MAX)] = ""

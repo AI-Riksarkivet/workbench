@@ -21,6 +21,7 @@
 	import { Button } from '@ui-kit/core/button';
 	import { Checkbox } from '@ui-kit/core/checkbox';
 	import * as ToggleGroup from '@ui-kit/core/toggle-group';
+	import { CLASS_LIST, LONGEST, SHOWN } from '#lib/field-limits.ts';
 	import { choosable, classOptions, standing } from '#lib/labels/class-tree.ts';
 	import { shapeTypeLabel, toolsTake } from '@workbench/labeling/shape-types';
 	import * as Collapsible from '@ui-kit/core/collapsible';
@@ -521,7 +522,13 @@
 					{/if}
 					<label class="flex flex-col gap-1">
 						<span>Title</span>
-						<Input bind:value={naming.title} placeholder="e.g. Letters 2026" required />
+						<Input
+							bind:value={naming.title}
+							placeholder="e.g. Letters 2026"
+							required
+							maxlength={LONGEST.title}
+							{...SHOWN}
+						/>
 					</label>
 					{#if shortShown || nameless}
 						<div class="flex flex-col gap-1">
@@ -538,6 +545,7 @@
 								}
 								onblur={() => naming.left()}
 								placeholder="e.g. letters-2026"
+								maxlength={LONGEST.shortName}
 								pattern={SHORT_NAME}
 								required
 								title={SHORT_NAME_RULE}
@@ -573,8 +581,7 @@
 								bind:value={newClasses}
 								placeholder="e.g. letter, map, photograph"
 								required
-								pattern=".*[^,\s].*"
-								title="At least one class"
+								{...CLASS_LIST}
 								data-testid="send-new-classes"
 							/>
 						</label>
@@ -592,7 +599,7 @@
 						<Textarea
 							bind:value={instructions}
 							rows={3}
-							maxlength={20000}
+							maxlength={LONGEST.instructions}
 							placeholder="e.g. Mark every seal, broken ones too; skip stamps."
 							aria-describedby="{ids}-readers"
 							data-testid="send-new-instructions"

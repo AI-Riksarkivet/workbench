@@ -11,6 +11,7 @@
 	import { Input } from '@ui-kit/core/input';
 	import * as Popover from '@ui-kit/core/popover';
 	import { Select } from '@ui-kit/core/select';
+	import { LONGEST } from '#lib/field-limits.ts';
 	import type { Asked } from '#lib/api/query.api.ts';
 	import FitTip from '#lib/dock/FitTip.svelte';
 	import type { DockViews } from '#lib/dock/views.svelte.ts';
@@ -146,7 +147,7 @@
 					size="sm"
 					placeholder="Save this query as…"
 					autocomplete="off"
-					maxlength={200}
+					maxlength={LONGEST.viewName}
 					aria-label="Name of the query"
 				/>
 				<Button type="submit" size="sm" disabled={unsavable}>{replaces ? 'Replace' : 'Save'}</Button
@@ -173,7 +174,7 @@
 							class="min-w-0 flex-1"
 							placeholder={views.views.length > 0 ? 'Its name…' : 'a new view, named…'}
 							autocomplete="off"
-							maxlength={200}
+							maxlength={LONGEST.viewName}
 							aria-label="Name of the new view"
 						/>
 					{/if}

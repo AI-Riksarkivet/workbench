@@ -15,6 +15,7 @@
 	import { Input } from '@ui-kit/core/input';
 	import * as Popover from '@ui-kit/core/popover';
 	import { Slider } from '@ui-kit/core/slider';
+	import { LONGEST } from '#lib/field-limits.ts';
 	import {
 		fetchModels,
 		proposes,
@@ -114,6 +115,7 @@
 						<Input
 							bind:value={controller.assistPrompt}
 							placeholder="e.g. stamp"
+							maxlength={LONGEST.prompt}
 							data-testid="assist-prompt"
 							onkeydown={(e) => e.stopPropagation()}
 						/>

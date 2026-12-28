@@ -22,7 +22,7 @@ from annotator.audit_actions import AnnotatorAuditAction
 from annotator.people import RECORDS_PERSON
 from annotator.projects.models import new_id
 from annotator.state.store import SharedView
-from annotator.text import Text
+from annotator.text import Shown
 from workbench.exceptions import NotFoundError
 from workbench.governed.audit import AuditOutcome, audit
 from workbench.governed.token_exchange import LakehouseCaller
@@ -43,7 +43,7 @@ ViewId = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9
 
 class ShareRequest(BaseModel):
     dataset: DatasetId
-    name: Annotated[Text, Field(min_length=1, max_length=200)]
+    name: Annotated[Shown, Field(min_length=1, max_length=200)]
     #: What the app keeps for the view, applied by the app as it checks a view from its own storage.
     snapshot: dict[str, Any]
 

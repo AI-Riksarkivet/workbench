@@ -20,6 +20,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from workbench.exceptions import StoreRefusedError, problem_response, route_template
 from workbench.outage import reads_as_store_outage, reads_as_store_refusal
 from workbench.problem import PROBLEM_CACHE_CONTROL, PROBLEM_JSON, problem_body
+from workbench.refused_fields import refused_in_words
 
 
 __all__ = ["install_problem_handlers", "problem_detail", "status_for"]
@@ -141,10 +142,11 @@ async def _handle_domain_error(log: logging.Logger, request: Request, exc: Lance
 
 async def _handle_validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
     status = 422
+    detail = refused_in_words(exc.errors())
     return JSONResponse(
         status_code=status,
-        # The shared envelope plus the field list.
-        content=problem_body(ErrorCode.INVALID_INPUT, status=status, title="Validation Error", detail="Validation Error", slug="validation")
+        # The shared envelope, saying which field and what it may hold, plus the field list.
+        content=problem_body(ErrorCode.INVALID_INPUT, status=status, title="Validation Error", detail=detail, slug="validation")
         | {"errors": [{"field": ".".join(str(p) for p in e["loc"]), "message": e["msg"], "type": e["type"]} for e in exc.errors()]},
         media_type=PROBLEM_JSON,
     )

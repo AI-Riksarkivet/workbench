@@ -11,6 +11,7 @@ acme: olga administers it, alice belongs to it; mallory belongs nowhere.
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -39,6 +40,7 @@ from workbench.governed.identity import Caller
 from workbench.governed.oidc import IDToken
 from workbench.governed.principal import Principal
 from workbench.media.state import AppState
+from workbench.ns_errors import install_problem_handlers
 
 
 class _Door:
@@ -93,6 +95,7 @@ def door(openfga_store: OpenFgaStore, state_settings: AnnotatorSettings, tmp_pat
     who = ["anon"]
     app = FastAPI(lifespan=lifespan)
     register_handlers(app)
+    install_problem_handlers(app, logging.getLogger(__name__))
     app.include_router(projects.router)
     app.include_router(members.router)
     app.include_router(tags.router)

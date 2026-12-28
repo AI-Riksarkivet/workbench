@@ -45,6 +45,7 @@
  * server model exists to refuse.
  */
 
+import { LONGEST } from '#lib/field-limits.ts';
 import { parse, stringify } from 'yaml';
 import type { NamedItem } from '#lib/item-link.ts';
 import { standing } from '#lib/labels/class-tree.ts';
@@ -301,6 +302,10 @@ export function draftFaults(classes: readonly DraftClass[]): string[] {
 		const name = names[i]!;
 		const held = under(classes, i);
 		if (name === '') return held > 0 ? ['A label with others under it needs a name.'] : [];
+		if (name.length > LONGEST.className)
+			return [
+				`“${name.slice(0, 30)}…” is too long: a name takes at most ${LONGEST.className} characters.`,
+			];
 		if (names.indexOf(name) < i) return [`Two labels are called “${name}”.`];
 		if (c.group) {
 			const some = names.slice(i + 1, i + 1 + held).some((one) => one !== '');

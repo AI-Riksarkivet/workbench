@@ -65,6 +65,7 @@ def test_a_shared_view_is_shared_and_opened_only_as_a_read_listed_to_its_owner_a
         opened = as_("ida", "GET", f"/views/{view_id}")
         refused = as_("hal", "GET", f"/views/{view_id}")
         planted = as_("hal", "POST", "/views", json={"dataset": DATASET, "name": "Planted", "snapshot": SNAPSHOT})
+        nameless = [as_("gina", "POST", "/views", json={"dataset": DATASET, "name": name, "snapshot": SNAPSHOT}) for name in ("n" * 201, "  ")]
         listed = as_("gina", "GET", "/views", params={"dataset": DATASET})
         listed_to_ida = as_("ida", "GET", "/views", params={"dataset": DATASET})
         not_hers = as_("ida", "DELETE", f"/views/{view_id}")
@@ -72,6 +73,10 @@ def test_a_shared_view_is_shared_and_opened_only_as_a_read_listed_to_its_owner_a
         after = as_("ida", "GET", f"/views/{view_id}")
 
     assert opened.status_code == 200, opened.text
+    assert [(r.status_code, r.json()["detail"]) for r in nameless] == [
+        (422, "Name takes at most 200 characters"),
+        (422, "Name: write something other than spaces"),
+    ]
     assert {k: opened.json()[k] for k in ("view_id", "dataset", "name", "owner", "snapshot")} == {
         "view_id": view_id,
         "dataset": DATASET,

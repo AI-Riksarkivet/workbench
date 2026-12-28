@@ -24,7 +24,7 @@ from pydantic import AfterValidator, BaseModel, Field, model_validator
 
 from annotator.model_endpoint.protocol import NAME_PATTERN
 from annotator.projects.ontology import LabelOntology
-from annotator.text import MAX_NAME, Text, UnitKeyText
+from annotator.text import MAX_NAME, Shown, Text, UnitKeyText
 from workbench.media_time import TimeBase, Unit
 from workbench.published_labels import LabelFormatVersion
 
@@ -741,7 +741,7 @@ class ProjectSettings(BaseModel):
 
     model_config = {"extra": "forbid"}
 
-    title: Annotated[Text, Field(max_length=TITLE_MAX)] | None = None
+    title: Annotated[Shown, Field(max_length=TITLE_MAX)] | None = None
     description: Annotated[Text, Field(max_length=DESCRIPTION_MAX)] | None = None
     instructions: Annotated[Text, Field(max_length=INSTRUCTIONS_MAX)] | None = None
     review_required: bool | None = None

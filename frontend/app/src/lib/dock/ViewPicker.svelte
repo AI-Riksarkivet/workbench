@@ -30,6 +30,7 @@
 	import { pickerState } from './view-picker.ts';
 	import { viewLink } from './view-link.ts';
 	import type { DockViews } from './views.svelte.ts';
+	import { LONGEST } from '#lib/field-limits.ts';
 
 	interface Props {
 		views: DockViews;
@@ -458,6 +459,7 @@
 					bind:value={draftName}
 					type="text"
 					placeholder="Name this view…"
+					maxlength={LONGEST.viewName}
 				/>
 				<div class="flex justify-end gap-2">
 					<Button variant="ghost" size="xs" onclick={() => (pane = null)}>Cancel</Button>

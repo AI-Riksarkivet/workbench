@@ -30,7 +30,6 @@ from http import HTTPStatus
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from workbench.signals import REFUSALS, Bound
@@ -181,7 +180,7 @@ def scope_route_template(scope: Mapping[str, Any]) -> str | None:
 
 
 def register_handlers(app: FastAPI) -> None:
-    """Map every :class:`DomainError` and ``RequestValidationError`` to problem+json.
+    """Map every :class:`DomainError` to problem+json.
 
     A `ServiceUnavailableError` raised from no other exception is a refusal the code chose (the issuer's key set not
     read again yet, no state store configured): its detail is the whole reason, so it is logged as one warning line
@@ -204,26 +203,6 @@ def register_handlers(app: FastAPI) -> None:
         elif exc.status_code >= HTTPStatus.INTERNAL_SERVER_ERROR:
             log.exception("domain error", exc_info=exc, extra={"method": request.method, "route": route_template(request)})
         return problem_response(exc)
-
-    @app.exception_handler(RequestValidationError)
-    async def _validation(_: Request, exc: RequestValidationError) -> JSONResponse:
-        return JSONResponse(
-            status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
-            media_type=PROBLEM_JSON,
-            content={
-                "type": "about:blank#validation",
-                "title": "Validation Error",
-                "status": HTTPStatus.UNPROCESSABLE_ENTITY,
-                "errors": [
-                    {
-                        "field": ".".join(str(p) for p in e["loc"]),
-                        "message": e["msg"],
-                        "type": e["type"],
-                    }
-                    for e in exc.errors()
-                ],
-            },
-        )
 
     @app.exception_handler(Exception)
     async def _unexpected(request: Request, exc: Exception) -> JSONResponse:

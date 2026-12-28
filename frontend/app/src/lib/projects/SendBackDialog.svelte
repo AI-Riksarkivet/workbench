@@ -7,6 +7,7 @@
 	import { Dialog } from '@ui-kit/core/dialog';
 	import { Textarea } from '@ui-kit/core/textarea';
 	import type { Snippet } from 'svelte';
+	import { LONGEST } from '#lib/field-limits.ts';
 
 	let {
 		open = $bindable(false),
@@ -85,6 +86,7 @@
 				bind:ref={field}
 				bind:value={note}
 				rows={4}
+				maxlength={LONGEST.note}
 				aria-label="What should change"
 				{placeholder}
 				readonly={confirming}

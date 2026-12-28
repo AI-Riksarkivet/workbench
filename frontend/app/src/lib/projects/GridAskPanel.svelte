@@ -9,6 +9,7 @@
 	import * as Popover from '@ui-kit/core/popover';
 	import { Sparkles } from '@lucide/svelte';
 
+	import { LONGEST } from '#lib/field-limits.ts';
 	import { listModels, proposes, type AssistModel } from '#lib/api/assist.api.ts';
 	import { fits, gridAsk } from './label-grid.ts';
 	import { sentence } from './presentation.ts';
@@ -116,6 +117,7 @@
 					<Input
 						bind:value={words}
 						placeholder="e.g. stamp"
+						maxlength={LONGEST.prompt}
 						data-testid="grid-assist-prompt"
 						onkeydown={onWordsKey}
 					/>

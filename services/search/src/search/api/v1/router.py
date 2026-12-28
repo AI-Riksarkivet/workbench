@@ -38,6 +38,7 @@ from workbench.lancekit.registry import DatasetHandle
 from workbench.lancekit.row_filters import FiltersParam, RowFilter
 from workbench.media.read_route import ReadRoute
 from workbench.media.state import AppState, dataset_handle
+from workbench.refused_fields import refused_in_words
 
 
 logger = logging.getLogger(__name__)
@@ -121,9 +122,7 @@ def _checked[Spec: SearchSpec](model: type[Spec], asked_for: Mapping[str, object
         return model.model_validate(asked_for)
     except PydanticValidationError as exc:
         wrong = [
-            f"the text to search for is longer than {MAX_QUERY_CHARS} characters"
-            if e["type"] == "string_too_long"
-            else f"{'.'.join(str(part) for part in e['loc'])}: {e['msg']}"
+            f"the text to search for is longer than {MAX_QUERY_CHARS} characters" if e["type"] == "string_too_long" else refused_in_words([e])
             for e in exc.errors()
         ]
         raise ValidationError("; ".join(wrong)) from exc

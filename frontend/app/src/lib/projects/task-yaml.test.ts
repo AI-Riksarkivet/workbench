@@ -284,6 +284,7 @@ describe('classes under others', () => {
 			[row('G', 0, { group: true, ...box }), row('', 1)],
 			[row('A', 0, box), row('A', 0, box)],
 			[row('G', 0, { group: true }), row('B', 1, box), row('', 0)],
+			[row(`Letters ${'x'.repeat(200)}`, 0, box)],
 		];
 		expect(cases.map(draftFaults)).toEqual([
 			['“A” cannot be marked yet: choose how it is drawn or tagged, or make it only a group.'],
@@ -292,6 +293,7 @@ describe('classes under others', () => {
 			['“G” is only a group, and no label under it has a name.'],
 			['Two labels are called “A”.'],
 			[],
+			['“Letters xxxxxxxxxxxxxxxxxxxxxx…” is too long: a name takes at most 128 characters.'],
 		]);
 		const sent = cases.map((classes) =>
 			draftToOntology({ ...DRAFT, classes, relations: [] }).classes.map((c) => [c.name, c.tools]),

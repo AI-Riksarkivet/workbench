@@ -308,6 +308,7 @@ def test_text_the_store_cannot_keep_is_refused_naming_the_field(door: Any) -> No
     d.seed()
 
     top = d.client.patch("/projects/p1", json={"description": "se\x00als"})
+    blank = d.client.patch("/projects/p1", json={"title": "   "})
     nul = d.client.patch("/projects/p1/ontology", json={"ontology": {"classes": [{"name": "se\x00al"}]}})
     surrogate = d.client.patch(
         "/projects/p1/ontology", content=b'{"ontology": {"classes": [{"name": "se\\ud800al"}]}}', headers={"content-type": "application/json"}
@@ -321,4 +322,5 @@ def test_text_the_store_cannot_keep_is_refused_naming_the_field(door: Any) -> No
         (422, ["body.ontology.classes.0.name"], "Value error, a lone surrogate (U+D800 to U+DFFF) is not text"),
         (422, ["body.ontology.classes.0.colour"], f"Value should have at most {MAX_COLOUR} items after validation, not {MAX_COLOUR + 1}"),
     ]
+    assert (blank.status_code, blank.json()["detail"]) == (422, "Title: write something other than spaces")
     assert d.classes() == []

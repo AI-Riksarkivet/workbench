@@ -27,10 +27,14 @@ from typing import Annotated, Any, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from annotator.text import MAX_NAME, MAX_UNIT_KEY, Text
+from annotator.text import MAX_NAME, MAX_UNIT_KEY, Shown, Text
 from workbench.media_time import TimeBase
 from workbench.published_labels import MAX_LEVELS
 
+
+#: The longest name of a class, and of a part of the definition beside it: an attribute, a relation.
+MAX_CLASS: Final = 128
+MAX_PART: Final = 64
 
 #: The drawable primitives. A class declares which of these it may be drawn with, so "allowed tools"
 #: is derived from the taxonomy rather than declared beside it where the two can disagree.
@@ -76,7 +80,7 @@ class OutputAttr(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    name: Annotated[Text, Field(min_length=1, max_length=64)]
+    name: Annotated[Text, Field(min_length=1, max_length=MAX_PART)]
     type: AttrType = "free"
     #: `enum` only — the closed set of legal values. Ignored (and rejected) for other types, because
     #: silently accepting `choices` on a `free` field advertises a constraint nothing applies.
@@ -124,7 +128,7 @@ class LabelClass(BaseModel):
 
     #: Unique over the whole ontology, whatever class it stands under: a label, a saved draft and a model's proposal name a
     #: class by this alone.
-    name: Annotated[Text, Field(min_length=1, max_length=128)]
+    name: Annotated[Text, Field(min_length=1, max_length=MAX_CLASS)]
     #: The class it stands under, by name; none at the top.
     parent: Text | None = None
     #: It only groups the classes under it: no label carries it.
@@ -189,7 +193,7 @@ class RelationClass(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    name: Annotated[Text, Field(min_length=1, max_length=64)]
+    name: Annotated[Text, Field(min_length=1, max_length=MAX_PART)]
     #: Class names permitted at each end, each with every class under it. Empty = any declared class.
     from_classes: list[Text] = Field(default_factory=list)
     to_classes: list[Text] = Field(default_factory=list)
@@ -377,6 +381,7 @@ MAX_MEANING: Final = 1000
 class OutputAttrIn(OutputAttr):
     """An attribute as a request declares it."""
 
+    name: Annotated[Shown, Field(min_length=1, max_length=MAX_PART)]
     choices: list[Annotated[Text, Field(max_length=MAX_CHOICE)]] = Field(default_factory=list, max_length=MAX_CHOICES)
 
 
@@ -391,6 +396,7 @@ class ClassExampleIn(ClassExample):
 class LabelClassIn(LabelClass):
     """A class as a request declares it."""
 
+    name: Annotated[Shown, Field(min_length=1, max_length=MAX_CLASS)]
     meaning: Annotated[Text, Field(max_length=MAX_MEANING)] = ""
     example: ClassExampleIn | None = None
 
@@ -401,6 +407,7 @@ class LabelClassIn(LabelClass):
 class RelationClassIn(RelationClass):
     """A relation as a request declares it."""
 
+    name: Annotated[Shown, Field(min_length=1, max_length=MAX_PART)]
     from_classes: list[Text] = Field(default_factory=list, max_length=MAX_RELATION_CLASSES)
     to_classes: list[Text] = Field(default_factory=list, max_length=MAX_RELATION_CLASSES)
 

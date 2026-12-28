@@ -64,6 +64,21 @@ def test_a_slug_no_published_table_could_be_called_by_is_refused_before_anything
     assert _stored(client) == []
 
 
+@pytest.mark.parametrize(
+    ("over", "said"),
+    [
+        pytest.param({"title": "T" * 300}, "Title takes at most 200 characters", id="a-title-too-long"),
+        pytest.param({"title": " \u00a0 "}, "Title: write something other than spaces", id="a-title-of-spaces"),
+        pytest.param({"ontology": {"classes": [{"name": "seal"}, {"name": "s" * 300}]}}, "Name of class 2 takes at most 128 characters", id="a-class-too-long"),
+        pytest.param({"ontology": {"classes": [{"name": "  "}]}}, "Name of class 1: write something other than spaces", id="a-class-of-spaces"),
+    ],
+)
+def test_a_name_no_page_could_show_is_refused_saying_which_and_why(client: TestClient, over: dict[str, Any], said: str) -> None:
+    r = client.post("/projects", json={**PAYLOAD, **over})
+    assert (r.status_code, r.json()["detail"]) == (422, said)
+    assert _stored(client) == []
+
+
 def test_a_non_member_is_denied_403(state_app: Callable[..., FastAPI]) -> None:
     with TestClient(_app(state_app, allow=False)) as client:
         r = client.post("/projects", json=PAYLOAD)

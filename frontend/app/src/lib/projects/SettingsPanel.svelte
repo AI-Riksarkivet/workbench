@@ -5,6 +5,7 @@
 	// labels (ADR 0026); the sampling strategy that orders the queue and the model whose doubt it reads (ADR 0034); the
 	// automatic acceptance of a model's confident proposals with a checked share (ADR 0031), with who last changed it and
 	// when. Saved together, only what changed is sent.
+	import { LONGEST, SHOWN } from '#lib/field-limits.ts';
 	import { formatDateTime } from '#lib/dates.ts';
 	import { Button } from '@ui-kit/core/button';
 	import { Input } from '@ui-kit/core/input';
@@ -186,7 +187,8 @@
 		Title
 		<Input
 			bind:value={() => form.title, (title) => edit({ title })}
-			maxlength={200}
+			maxlength={LONGEST.title}
+			{...SHOWN}
 			disabled={!editable}
 			data-testid="settings-title"
 		/>
@@ -196,7 +198,7 @@
 		<Textarea
 			bind:value={() => form.description, (description) => edit({ description })}
 			rows={2}
-			maxlength={4000}
+			maxlength={LONGEST.description}
 			disabled={!editable}
 		/>
 	</label>
@@ -207,7 +209,7 @@
 		<Textarea
 			bind:value={() => form.instructions, (instructions) => edit({ instructions })}
 			rows={4}
-			maxlength={20000}
+			maxlength={LONGEST.instructions}
 			disabled={!editable}
 			data-testid="settings-instructions"
 		/>

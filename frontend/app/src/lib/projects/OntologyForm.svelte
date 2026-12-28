@@ -11,6 +11,7 @@
 	import { Select } from '@ui-kit/core/select';
 
 	import { toast } from '@ui-kit/core/toast';
+	import { CLASS_LIST, LONGEST, SHOWN } from '#lib/field-limits.ts';
 	import { updateProjectOntology } from '#lib/api/projects.api.ts';
 	import type { Project } from '#lib/api/projects.types.ts';
 	import ClassMeaning from './ClassMeaning.svelte';
@@ -227,7 +228,8 @@
 									class="w-56"
 									value={row.name}
 									required
-									maxlength={128}
+									maxlength={LONGEST.className}
+									{...SHOWN}
 									aria-label="Name of class {i + 1}"
 									placeholder="Name"
 									data-class-name
@@ -304,6 +306,7 @@
 				<Input
 					bind:value={() => form.classes, (classes) => edit({ classes })}
 					placeholder="e.g. person, ship, signature"
+					{...CLASS_LIST}
 				/>
 			</label>
 		{/if}

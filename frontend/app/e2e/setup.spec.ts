@@ -343,6 +343,10 @@ test('a view shared by its link opens for another reader as it was saved and is 
 	await pickerOf(reader).click();
 	await reader.getByRole('menuitem', { name: 'New view…' }).click();
 	await expect(reader.getByLabel('View name')).toHaveValue('Salt atlas');
+	// A name stops at what a shared view's may hold, so one saved can always be shared.
+	await reader.getByLabel('View name').fill('x'.repeat(250));
+	await expect(reader.getByLabel('View name')).toHaveValue('x'.repeat(200));
+	await reader.getByLabel('View name').fill('Salt atlas');
 	await reader.getByLabel('View name').press('Enter');
 	await expect(pickerOf(reader)).toHaveAccessibleName('View: Salt atlas');
 

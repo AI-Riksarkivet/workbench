@@ -96,6 +96,17 @@ def storable(value: str) -> str:
 Text = Annotated[str, AfterValidator(storable)]
 
 
+def _seen(name: str) -> str:
+    if name and not name.strip():
+        raise ValueError("write something other than spaces")
+    return name
+
+
+#: A text a page shows as the name of something: a name of spaces alone would show nothing. Whether it may be empty is
+#: its field's to say.
+Shown = Annotated[Text, AfterValidator(_seen)]
+
+
 def _indexable(key: str) -> str:
     if len(key.encode()) > MAX_UNIT_KEY:
         raise ValueError(f"a unit's key takes at most {MAX_UNIT_KEY} bytes")
