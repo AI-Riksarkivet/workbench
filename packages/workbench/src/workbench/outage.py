@@ -82,6 +82,11 @@ _REFUSED_MARKERS = ("non-2xx status code: 403", "IO { source: PermissionDenied",
 
 
 def reads_as_store_refusal(exc: BaseException) -> bool:
-    """Is this the object store refusing the key it was asked with? It says nothing of the target, and will be said again."""
+    """Is this the object store refusing the key it was asked with? It says nothing of the target.
+
+    A key whose session has ended is answered otherwise and is not one of these: the pinned RustFS says `400 Bad Request`,
+    code `ExpiredToken`, to a table held open and to one opened with it. An open is made again before its key ends
+    (`workbench.lancekit.registry.reusable_until`), so only a read that outlasts that margin meets it.
+    """
     message = str(exc)
     return any(marker in message for marker in _REFUSED_MARKERS)

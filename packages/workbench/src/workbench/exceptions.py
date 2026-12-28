@@ -127,7 +127,8 @@ class ServiceUnavailableError(DomainError):
 
 class StoreRefusedError(DomainError):
     """The object store answered a read with a refusal of the key it was made with (`workbench.outage.reads_as_store_refusal`):
-    502, since the fault is between the store and whoever gave the key, never the person's, and asking again meets it again."""
+    502, since the fault is between the store and whoever gave the key, never the person's. It says so of that key alone: whether another would be let in is not
+    known here."""
 
     status_code = HTTPStatus.BAD_GATEWAY
     title = "Bad Gateway"
