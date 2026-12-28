@@ -34,8 +34,8 @@ from workbench.lancekit.cells import ROW_ID
 from workbench.lancekit.introspect import TableInfo
 from workbench.lancekit.predicate import one_of
 from workbench.lancekit.read_summary import answered, scan_batches
-from workbench.lancekit.row_filters import RowFilter, quote_column, where_of
-from workbench.lancekit.scans import SCAN_OPTIONS, fragment_steps, in_scan_slot, judged, require_read_within
+from workbench.lancekit.row_filters import RowFilter, asked_of, quote_column, where_of
+from workbench.lancekit.scans import fragment_steps, in_scan_slot, judged, require_read_within, scan_options
 
 
 #: The row ids of one block, and the bytes of its bitmap; that many bytes of 16-bit numbers or more are sent as the bitmap.
@@ -64,7 +64,7 @@ class Matching:
             self._place()
 
     def _place(self) -> None:
-        rows = np.unique(np.concatenate([np.empty(0, np.uint64), *self._gathered]))
+        rows = _distinct(np.concatenate([np.empty(0, np.uint64), *self._gathered]))
         self._gathered, self._waiting = [], 0
         blocks, starts = np.unique(rows >> np.uint64(BLOCK_BITS), return_index=True)
         for block, low in zip(blocks.tolist(), np.split(rows.astype(np.uint16), starts[1:]), strict=False):
@@ -78,6 +78,24 @@ class Matching:
         blocks = pa.array([block for block, _ in held], pa.int64())
         rows = pa.array([rows.astype(rows.dtype.newbyteorder("<")).tobytes() for _, rows in held], pa.binary())
         return with_metadata(pa.table([blocks, rows], schema=SCHEMA), matched=matched)
+
+
+def _distinct(values: np.ndarray) -> np.ndarray:
+    """``values`` in order, each once. A scan answers its row ids in order, which one pass tells; else they are sorted and
+    told apart from their neighbours. Measured 2026-12-28 on numpy 2.4.6: ``np.unique`` hashes whole numbers and takes
+    0.4 s a million of them, in order or not, a sort 17 ms and the pass 0.3 ms."""
+    if len(values) > 1 and not (values[1:] > values[:-1]).all():
+        values = np.sort(values)
+        values = values[np.r_[True, values[1:] != values[:-1]]]
+    return values
+
+
+def _held(wanted: np.ndarray, values: np.ndarray) -> np.ndarray:
+    """Whether each of ``values`` is among ``wanted``, which is in order: a search of it for each."""
+    if len(wanted) == 0:
+        return np.zeros(len(values), np.bool_)
+    at = np.minimum(np.searchsorted(wanted, values), len(wanted) - 1)
+    return wanted[at] == values
 
 
 def _bitmap(low: np.ndarray) -> np.ndarray:
@@ -116,8 +134,8 @@ def every_match(
         ServiceUnavailableError: The read ran past its deadline.
     """
     where = where_of(ds.schema, filters)
-    if where:
-        judged(ds, info, filters)
+    # The columns the filters read: none where an index answers every row of each.
+    filtered = [one.column for named in filters for one in asked_of(ds.schema, named)] if where and judged(ds, info, filters) else []
     if among is not None:
         helps = "draw the map from the items' own table"
         for table in (ds, among[0]):
@@ -126,15 +144,15 @@ def every_match(
     def read(check: Callable[[], None]) -> pa.Table:
         found = Matching()
         if among is None:
-            for batch in _matching(ds, where, words, [], check):
+            for batch in _matching(ds, where, words, [], filtered, check):
                 found.add(batch.column(ROW_ID).to_numpy())
         else:
             other, keys = among
             alike = _alike(ds.schema, other.schema, keys)
-            wanted = _hashed(_matching(ds, where, words, keys, check), alike)
-            for batch in _matching(other, "", None, keys, check):
+            wanted = _hashed(_matching(ds, where, words, keys, [*filtered, *keys], check), alike)
+            for batch in _matching(other, "", None, keys, keys, check):
                 rows = batch.column(ROW_ID).to_numpy()
-                found.add(rows[np.isin(key_hashes(*(read_as(batch.column(name)) for name, read_as in alike)), wanted)])
+                found.add(rows[_held(wanted, key_hashes(*(read_as(batch.column(name)) for name, read_as in alike)))])
         return found.table()
 
     return in_scan_slot(slots, stop, read, doing="finding every match", helps="filter by a column with an index")
@@ -170,7 +188,7 @@ def rows_of_keys(ds: lance.LanceDataset, named: pa.Table, slots: BuildSlots, sto
 
     def read(check: Callable[[], None]) -> tuple[np.ndarray, int]:
         rows, order = [np.empty(0, np.uint64)], [np.empty(0, np.int64)]
-        for batch in _matching(ds, where, None, keys, check):
+        for batch in _matching(ds, where, None, keys, keys, check):
             held = key_hashes(*(read_as(batch.column(name)) for name, read_as in alike))
             at = np.minimum(np.searchsorted(asked, held), len(asked) - 1)
             here = asked[at] == held
@@ -188,9 +206,11 @@ def _whole(named: pa.Table) -> pa.ChunkedArray:
     return functools.reduce(lambda one, other: compute("and", one, other), (column.is_valid() for column in named.columns))
 
 
-def _matching(ds: lance.LanceDataset, where: str, words: Any | None, columns: Sequence[str], check: Callable[[], None]) -> Iterator[pa.RecordBatch]:
-    """The matching rows' ``columns`` and row ids, a batch at a time."""
-    asked: dict[str, Any] = {"columns": {name: quote_column(name) for name in columns} or [], "with_row_id": True, **SCAN_OPTIONS}
+def _matching(
+    ds: lance.LanceDataset, where: str, words: Any | None, columns: Sequence[str], reads: Sequence[str], check: Callable[[], None]
+) -> Iterator[pa.RecordBatch]:
+    """The matching rows' ``columns`` and row ids, a batch at a time, of a scan that reads the columns ``reads``."""
+    asked: dict[str, Any] = {"columns": {name: quote_column(name) for name in columns} or [], "with_row_id": True, **scan_options(ds, reads)}
     if where:
         asked["filter"] = where
     if words is not None:
@@ -212,12 +232,21 @@ def _alike(one: pa.Schema, other: pa.Schema, keys: Sequence[str]) -> list[tuple[
 
 def _hashed(batches: Iterator[pa.RecordBatch], alike: list[tuple[str, Callable[[pa.Array], pa.Array]]]) -> np.ndarray:
     """The hash of each different key ``batches`` name."""
-    held = np.empty(0, np.uint64)
-    for batch in batches:
-        held = np.union1d(held, key_hashes(*(read_as(batch.column(name)) for name, read_as in alike)))
-        if len(held) > MOST_KEYS:
+    held, waiting, count = np.empty(0, np.uint64), [], 0
+
+    def fold() -> np.ndarray:
+        every = _distinct(np.concatenate([held, *waiting]))
+        if len(every) > MOST_KEYS:
             raise ValidationError(f"more than {MOST_KEYS:,} different items match, past what a map drawn from another table is marked by: narrow the filter")
-    return held
+        return every
+
+    for batch in batches:
+        waiting.append(key_hashes(*(read_as(batch.column(name)) for name, read_as in alike)))
+        count += len(waiting[-1])
+        # Folded each :data:`GATHERED` keys, so at most that many are held past the bound before it is met.
+        if count >= GATHERED:
+            held, waiting, count = fold(), [], 0
+    return fold()
 
 
 __all__ = ["BITMAP_BYTES", "BLOCK_BITS", "every_match", "match_body", "rows_of_keys"]

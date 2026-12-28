@@ -103,6 +103,17 @@ def test_an_item_is_named_by_its_document_first_and_by_the_texts_of_its_key(tmp_
         assert [{field: item[field] for field in key} for item in rows.to_pylist()] == [key]
 
 
+def test_two_searches_of_one_table_each_name_themselves_on_the_rows_they_list(tmp_path: Path) -> None:
+    searches = [{"name": name, "row_table": "letters"} for name in ("lines", "titles")]
+    described = {"identity": {"key_fields": ["n"]}, "searches": searches, "display": {"body": "text"}}
+    write_table(tmp_path, ["wh", "letters", "letters"], pa.table({"n": ["1"], "text": ["salt"]}), descriptor=described)
+    with TestClient(create_viewer_app(ViewerSettings.model_validate(lakehouse_dir(tmp_path)))) as client:
+        listed = [client.get("/api/rows", params={"dataset": lake("wh$letters"), "table": name}) for name in ("lines", "titles")]
+
+    assert [read_table(answer).column("_table").to_pylist() for answer in listed] == [["lines"], ["titles"]]
+    assert listed[0].headers["etag"] != listed[1].headers["etag"]
+
+
 def test_an_items_row_is_read_from_the_table_the_item_records_and_from_no_table_its_searches_do_not_list(tmp_path: Path) -> None:
     searches = [{"name": name, "row_table": name} for name in ("letters", "replies")]
     described = {"identity": {"key_fields": ["n"]}, "searches": searches, "display": {"body": "text"}}

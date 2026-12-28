@@ -21,7 +21,7 @@ from workbench.exceptions import ServiceUnavailableError, ValidationError
 from workbench.lancekit.blobs import is_blob_field
 from workbench.lancekit.catalog import CallTimeoutError, bounded
 from workbench.lancekit.cell_kinds import value_type
-from workbench.lancekit.cells import bytes_on_disk, decoded_widths, size_in_words
+from workbench.lancekit.cells import bytes_on_disk, decoded_widths, file_bytes, size_in_words
 from workbench.lancekit.introspect import TableAt, TableInfo
 from workbench.lancekit.row_filters import RowFilter, asked_of, served_by_index
 from workbench.media.memory import MiB, release_memory
@@ -57,6 +57,15 @@ SCAN_OPTIONS: Final[dict[str, Any]] = {
     "io_buffer_size": SORT_IO_BUFFER_BYTES,
     "batch_size_bytes": SORT_BATCH_BYTES,
 }
+#: How many fragments a scan reads ahead at the most, and the bytes on disk of the columns it reads that those may hold
+#: together (:func:`scan_options`). One read after another each costs its round trips to the store. Measured 2026-12-28 on
+#: pylance 15.0.0 behind a store that waits 20 ms a request, 1,000,000 rows in 500 fragments: a text's width sampled in
+#: 16.9 s one fragment ahead and 1.1 s with 16, a filter that finds nothing refused at 15 s and answered in 2.0 s, every
+#: match in 11.1 s and 0.7 s; an item's labels among 1,000,000 in 29 fragments in 690 ms and 71 ms. A bound in rows is
+#: none: five fragments of 90 texts of 2 MB, which a filter is admitted on, held 275 MiB one ahead and 476 to 576 MiB
+#: with 16.
+FILES_AHEAD: Final = 16
+AHEAD_BYTES: Final = 64 * MiB
 #: A filter on a column with no index that answers it reads that column whole where few rows match, so before it runs
 #: its cost is judged, as a sort's is, over the columns it reads (:func:`judged`), a sort's own among them:
 #:
@@ -117,6 +126,23 @@ def judged(ds: lance.LanceDataset, info: TableInfo, filters: Sequence[RowFilter]
             f"filtering holds about {size_in_words(held)} of {_scanned(unread)} at once, past the {size_in_words(FILTER_HELD_BYTES)} a filter may hold; {helps}"
         )
     return read
+
+
+def scan_options(ds: lance.LanceDataset, columns: Sequence[str]) -> dict[str, Any]:
+    """The options of a scan of ``columns``: :data:`SCAN_OPTIONS`, with as many fragments ahead as hold
+    :data:`AHEAD_BYTES` of those columns on disk, each fragment counted as the largest there is, so a table of many small
+    files is not read one round trip after another and one of heavy files is read as before. It asks the table's
+    statistics (a request a data file, :func:`workbench.lancekit.cells.bytes_on_disk`), which a scan judged before it
+    runs has asked already; one that reads no column, as where an index answers a filter, asks nothing."""
+    if not columns:
+        return SCAN_OPTIONS
+    on_disk = bytes_on_disk(ds)
+    read = sum(on_disk.get(name, 0) for name in columns)
+    ahead = FILES_AHEAD
+    if read > AHEAD_BYTES:
+        largest = min(read, max(file_bytes(fragment) or read for fragment in ds.get_fragments()))
+        ahead = max(1, min(FILES_AHEAD, AHEAD_BYTES // largest))
+    return SCAN_OPTIONS | {"fragment_readahead": ahead}
 
 
 def _scanned(unread: Mapping[str, int]) -> str:
@@ -245,4 +271,5 @@ __all__ = [
     "in_scan_slot",
     "judged",
     "require_read_within",
+    "scan_options",
 ]

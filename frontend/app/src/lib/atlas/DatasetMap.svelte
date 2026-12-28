@@ -103,7 +103,8 @@
 
 	/** The points of the space shown, once it is known to be built. */
 	const source = $derived.by((): PointSource | null => {
-		if (unbuilt !== false) return null;
+		const table = view.atlasSpace(space)?.table;
+		if (unbuilt !== false || table === undefined) return null;
 		const at = { dataset: view.id, space };
 		return {
 			name: `${at.dataset}\u0000${at.space}`,
@@ -113,7 +114,7 @@
 				if (again) await read.refresh().catch(() => {});
 				return await read;
 			},
-			chunk: atlasChunk(at.dataset, at.space),
+			chunk: atlasChunk(at.dataset, at.space, table),
 		};
 	});
 

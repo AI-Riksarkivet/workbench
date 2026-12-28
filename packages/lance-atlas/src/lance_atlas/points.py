@@ -195,7 +195,16 @@ def points_plan(space: Space, schema: pa.Schema) -> PointsPlan:
             raise SpaceError(f"{axis!r} holds {schema.field(axis).type}, which places no point: an axis is a column of numbers")
     group = ColumnGroup(
         name=f"atlas:{space.name}",
-        columns=(*read, *(f"{channel.name}={channel.column}" for channel in space.channels), *(f"{key}:{schema.field(key).type}" for key in space.keys)),
+        # Each column under the role it is read for: two spaces that read the same columns for other roles (a cluster
+        # that is also a channel, with and without the cluster role) encode other chunks, so they have other ids.
+        columns=(
+            *(
+                f"{role}={column}"
+                for role, column in (("document", space.document), ("label", space.label), ("x", space.x), ("y", space.y), ("cluster", space.cluster))
+            ),
+            *(f"{CHANNEL}{channel.name}={channel.column}" for channel in space.channels),
+            *(f"{KEY}{key}:{schema.field(key).type}" for key in space.keys),
+        ),
         reads=read,
     )
     return PointsPlan(space=space, group=group, read=read)

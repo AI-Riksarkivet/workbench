@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import threading
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from enum import StrEnum
 from typing import Any, Final
 
@@ -45,8 +45,8 @@ from workbench.lancekit.introspect import DISTANCE_COLUMN, SCORE_COLUMN, VECTOR_
 from workbench.lancekit.nearest import NothingToCompare, compared_by
 from workbench.lancekit.read_at import VersionAt, checkout
 from workbench.lancekit.read_summary import cut, scan, scan_batches
-from workbench.lancekit.row_filters import MAX_FILTERS, FilterOperator, RowFilter, operators_of, where_of
-from workbench.lancekit.scans import SCAN_OPTIONS, SORT_ROW_FACTOR, SORT_ROW_OVERHEAD, decoded_width, fragment_steps, in_scan_slot, judged
+from workbench.lancekit.row_filters import MAX_FILTERS, FilterOperator, RowFilter, asked_of, operators_of, where_of
+from workbench.lancekit.scans import SCAN_OPTIONS, SORT_ROW_FACTOR, SORT_ROW_OVERHEAD, decoded_width, fragment_steps, in_scan_slot, judged, scan_options
 from workbench.lancekit.words import finds_phrases
 from workbench.media.memory import release_memory
 from workbench.sources import NamespaceSource, SjobodSource, TablesSource
@@ -560,10 +560,12 @@ def admitted(ds: lance.LanceDataset, info: TableInfo, query: RowsQuery, slots: B
         ServiceUnavailableError: The read ran past :data:`FILTER_SECONDS`.
     """
     where, read = where_of(ds.schema, query.filters), judged(ds, info, query.filters, sort=query.sort, kept=query.offset + query.limit)
-    return in_scan_slot(slots, stop, lambda check: _admitted(ds, where, query, read <= FILTER_COUNT_BYTES, check))
+    # Where an index answers every row of each filter, their columns are not read.
+    reads = [one.column for named in query.filters for one in asked_of(ds.schema, named)] if read else []
+    return in_scan_slot(slots, stop, lambda check: _admitted(ds, where, query, read <= FILTER_COUNT_BYTES, check, reads))
 
 
-def _admitted(ds: lance.LanceDataset, where: str, query: RowsQuery, count: bool, check: Callable[[], None]) -> tuple[pa.Array, int, bool]:
+def _admitted(ds: lance.LanceDataset, where: str, query: RowsQuery, count: bool, check: Callable[[], None], reads: Sequence[str]) -> tuple[pa.Array, int, bool]:
     """The row ids of ``query``'s page of the rows ``where`` admits, how many it admits, and whether that is all of them.
 
     The filter's columns are scanned in table order, :data:`FILTER_STEP_ROWS` rows' fragments at a time, and unless the
@@ -573,8 +575,10 @@ def _admitted(ds: lance.LanceDataset, where: str, query: RowsQuery, count: bool,
     need = query.offset + query.limit
     window: list[pa.Array] = [pa.array([], pa.uint64())]
     seen = 0
+    # Judged a moment ago (`admitted`), so the statistics the options ask of the table are held.
+    options = scan_options(ds, reads)
     for fragments in fragment_steps(ds):
-        for batch in scan_batches(ds, columns=[], filter=where, with_row_id=True, fragments=fragments, **SCAN_OPTIONS):
+        for batch in scan_batches(ds, columns=[], filter=where, with_row_id=True, fragments=fragments, **options):
             check()
             first, last = max(0, query.offset - seen), min(batch.num_rows, need - seen)
             if first < last and query.sort is None:

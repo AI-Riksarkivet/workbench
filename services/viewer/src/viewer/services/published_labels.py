@@ -62,7 +62,7 @@ from workbench.exceptions import ForbiddenError, NotFoundError, UnprocessableErr
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit.absence import reads_as_absent
 from workbench.lancekit.catalog import CALL_TIMEOUT_S, bounded
-from workbench.lancekit.cells import ROW_ID, asked_together, bytes_on_disk, file_bytes, read_together, rows_named
+from workbench.lancekit.cells import ROW_ID, asked_together, read_together, rows_named
 from workbench.lancekit.descriptor import Search
 from workbench.lancekit.introspect import TableAt, is_text_type
 from workbench.lancekit.keys import doc_of_key, unit_key
@@ -71,7 +71,7 @@ from workbench.lancekit.predicate import and_, eq, or_, quote_literal
 from workbench.lancekit.read_summary import cut, opened, scan, scan_batches
 from workbench.lancekit.registry import DatasetHandle, open_once
 from workbench.lancekit.row_filters import quote_column
-from workbench.lancekit.scans import SCAN_OPTIONS, in_scan_slot, require_read_within
+from workbench.lancekit.scans import in_scan_slot, require_read_within, scan_options
 from workbench.media.state import AppState
 from workbench.published_labels import FORMAT_VERSION_KEY, MAX_LEVELS, NO_SHAPE, AboutLabels, PublishedClass, about
 from workbench.sources import Located, SjobodSource, SourceIdentity
@@ -96,12 +96,6 @@ MOST_LABELS: Final = 10_000
 MOST_LABEL_BYTES: Final = 16 * 1024 * 1024
 #: The most bytes the files an item's labels are in may hold to be read together in the pod's scan slot, which sets 256 MiB aside.
 SLOT_FETCHED_BYTES: Final = 144 * 1024 * 1024
-#: The scan of the few narrow columns an item is found or counted by, several fragments ahead: a publish has one for each of
-#: its writes, and one read after another each costs its round trips to the store. Of 1,000,000 labels in 29 fragments, on a
-#: store that waits 20 ms: 690 ms one fragment ahead, 71 ms with 16 (measured 2026-12-25, pylance 15.0.0). As many as
-#: :data:`KEYS_AHEAD_BYTES` of those columns are in (:func:`_key_scan_options`).
-FILES_AHEAD: Final = 16
-KEYS_AHEAD_BYTES: Final = 64 * 1024 * 1024
 #: The longest cells read, in characters (an outline's in numbers): what the annotator takes at most (`annotator.text`), so no
 #: label it published is cut. A longer text is cut and any other left out, and the answer says of how many labels.
 TEXT_CHARS: Final = 1024 * 1024
@@ -547,18 +541,6 @@ def _held_short(read: pa.Table) -> tuple[pa.Table, int]:
     return read, compute("sum", past).as_py() or 0
 
 
-def _key_scan_options(ds: lance.LanceDataset, columns: Sequence[str]) -> dict[str, Any]:
-    """The options of a scan of the narrow ``columns``: as many files ahead as hold :data:`KEYS_AHEAD_BYTES` of them, each
-    counted as the largest there is."""
-    on_disk = bytes_on_disk(ds)
-    read = sum(on_disk.get(name, 0) for name in columns)
-    ahead = FILES_AHEAD
-    if read > KEYS_AHEAD_BYTES:
-        largest = min(read, max(file_bytes(fragment) or read for fragment in ds.get_fragments()))
-        ahead = max(1, min(FILES_AHEAD, KEYS_AHEAD_BYTES // largest))
-    return SCAN_OPTIONS | {"fragment_readahead": ahead}
-
-
 #: The columns an item's labels are found by.
 _FOUND_BY: Final = ("item_keys", "item_dataset", "shape_type")
 
@@ -637,7 +619,7 @@ def item_labels(
     where = _drawn(of, _of_item(handle, key, search, document=document))
     found_by = [*_FOUND_BY, *([] if document or read_from(handle, search) is None else ["item_table"])]
     _require_found_within(ds, found_by, document=document)
-    found = scan(ds, columns=[], filter=where, with_row_id=True, with_row_address=True, limit=MOST_LABELS + 1, **_key_scan_options(ds, found_by))
+    found = scan(ds, columns=[], filter=where, with_row_id=True, with_row_address=True, limit=MOST_LABELS + 1, **scan_options(ds, found_by))
     past = found.num_rows > MOST_LABELS
     groups, slotted = asked_together(ds, found.slice(0, MOST_LABELS), _cells(ds.schema), slot_bytes=SLOT_FETCHED_BYTES)
 
@@ -821,7 +803,7 @@ _ITEM_KEY: Final = {"item": f"left(item_keys[1], {KEY_CHARS + 1})"}
 def _labelled(labels: lance.LanceDataset, where: str, items: pa.Schema, columns: list[str]) -> Iterator[tuple[list[str], Any, Any, Any]]:
     """The items the ``labels`` that ``where`` admits are of, a few thousand at a time: their keys, the hash of each, which can be
     a row's of ``items`` by its ``columns``, and how many labels each has there."""
-    for batch in scan_batches(labels, columns=_ITEM_KEY, filter=where, **_key_scan_options(labels, _FOUND_BY)):
+    for batch in scan_batches(labels, columns=_ITEM_KEY, filter=where, **scan_options(labels, _FOUND_BY)):
         counts = compute("value_counts", batch.column(0))
         for start in range(0, len(counts), _KEYS_AT_ONCE):
             part = counts.slice(start, _KEYS_AT_ONCE)
@@ -870,7 +852,7 @@ def gone_labels(labels: lance.LanceDataset, of: str, tables: Sequence[ItemRows],
                 return report
             reached = np.zeros(len(named.keys), dtype=bool)
             if len(reached):
-                for batch in scan_batches(items, columns=rows.columns, **_key_scan_options(items, rows.columns)):
+                for batch in scan_batches(items, columns=rows.columns, **scan_options(items, rows.columns)):
                     hashes = key_hashes(*batch.columns)
                     at = np.minimum(np.searchsorted(named.keys, hashes), len(reached) - 1)
                     reached[at[named.keys[at] == hashes]] = True

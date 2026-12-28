@@ -1516,7 +1516,7 @@ the store the runs lie within a sixth of it, on the disk within a half.
 - **Going back to an item costs one call of the catalog**, 60 ms of the 66: the labels table is held open for the person
   and their answer kept, and each request still asks once whether the table stands and is theirs to read. That call is in
   every other number of the store's too.
-- **An item's rows are found in the publish's 29 fragments together** (`published_labels.FILES_AHEAD`). One fragment after
+- **An item's rows are found in the publish's 29 fragments together** (`workbench.lancekit.scans.scan_options`). One fragment after
   another, the same 29 requests took 690 ms on the 20 ms store, not 71, and held as much (19 and 20 MiB), its keys being
   1 MiB. On long keys more files ahead hold more: 16 files of 293 MiB of keys in all held +66 MiB one ahead, +108 at the 3
   they are read at and +94 at 16; of 791 MiB, +129 to +135 at the 1 they are read at and +202 at 16. So past 64 MiB of keys the files ahead are as many

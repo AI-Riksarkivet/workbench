@@ -129,6 +129,22 @@ test('the atlas draws its points under the CSP, revalidates its manifest by ETag
 		)
 		.toEqual([200, 304]);
 	expect(await chunkCalls()).toHaveLength(4);
+	// Nor does a write to another table of the dataset: a chunk's address names the map's own alone.
+	const wrote = new URLSearchParams({
+		sub: who.sub,
+		dataset: 'lake~acme$letters',
+		table: 'documents',
+		version: '4',
+	});
+	await page.request.post(`${EDGE}/api/viewer/__write?${wrote}`);
+	const reopened = page.waitForRequest(
+		(req) =>
+			new URL(req.url()).pathname.endsWith('/api/atlas/points') && /documents%404/.test(req.url()),
+	);
+	await page.reload();
+	await reopened;
+	await expect.poll(async () => (await atlasStats(page))?.pointsDrawn).toBe(60);
+	expect(await chunkCalls()).toHaveLength(4);
 	expect((await callsOf(page, who)).filter((call) => call.refused !== undefined)).toEqual([]);
 	expect(await violations()).toEqual([]);
 });

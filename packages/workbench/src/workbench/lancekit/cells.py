@@ -544,7 +544,9 @@ def shortened(chars: int = CELL_CHARS, *, answer_bytes: int = ANSWER_BYTES, whol
 def decoded_widths(ds: lance.LanceDataset, name: str, positions: list[int]) -> list[int]:
     """The bytes Arrow holds of the column ``name`` for each row at one of ``positions``, each decoded by itself."""
     rows = read_apart("take", ds, lambda: ds.take(positions, columns=[ROW_ID])).column(ROW_ID).to_pylist()
-    return [batch.nbytes for batch in scan_batches(ds, columns=[name], filter=rows_named(rows), batch_size=1, **_SCAN)]
+    # A row a batch, of as many fragments at once as a scan reads ahead at the most (`workbench.lancekit.scans.FILES_AHEAD`):
+    # the sample is a few rows (`scans.decoded_width`), and one fragment after another costs each its round trips.
+    return [batch.nbytes for batch in scan_batches(ds, columns=[name], filter=rows_named(rows), batch_size=1, **_SCAN | {"fragment_readahead": 16})]
 
 
 __all__ = [

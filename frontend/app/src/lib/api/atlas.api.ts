@@ -78,8 +78,10 @@ export const atlasManifest = stored(
 	},
 );
 
-/** How a chunk of `space`'s points in `dataset` is fetched: by its id, its fragment and its row range. */
-export function atlasChunk(dataset: string, space: string) {
+/** How a chunk of `space`'s points in `dataset`, a map drawn from `table`, is fetched: by its id, its fragment and its row
+ *  range, at the version the page reads that table at. No other table is named, since a browser keeps a chunk by its whole
+ *  address: one naming them all would be fetched again after a write to any of them. */
+export function atlasChunk(dataset: string, space: string, table: string) {
 	return async (ref: ChunkRef, signal: AbortSignal): Promise<Uint8Array> => {
 		const where = new URLSearchParams({
 			dataset,
@@ -88,6 +90,8 @@ export function atlasChunk(dataset: string, space: string) {
 			start: String(ref.start),
 			end: String(ref.end),
 		});
+		for (const at of reading.versions(dataset))
+			if (at.startsWith(`${table}@`)) where.append('at', at);
 		const url = serviceUrl('viewer', `/api/atlas/points/${ref.id}?${where}`);
 		return orFail(await readBytes(url, 'the viewer', { signal })).bytes;
 	};

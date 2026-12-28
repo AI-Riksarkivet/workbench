@@ -338,6 +338,22 @@ def test_the_ids_change_with_what_the_code_puts_in_a_chunk(tmp_path: Path) -> No
     assert hashlib.sha256(json.dumps(held, default=str).encode()).hexdigest()[:12] == lance_atlas.chunks.CHUNK_REVISION
 
 
+def test_the_ids_change_with_the_role_a_column_is_read_for(tmp_path: Path) -> None:
+    """A column that colours the points and is their cluster too: described as the one alone, its chunks hold other columns."""
+    space = {"name": "text", "x": "x", "y": "y", "table": "chunks", "channels": [{"name": "Theme", "column": "cluster"}]}
+    table = write_table(tmp_path, ["wh", "corpus", "chunks"], _rows(["a", "b"]))
+    ids, columns = [], []
+    for described in ({**space, "cluster": "cluster"}, space):
+        table.update_schema_metadata({"lance_media.descriptor": json.dumps({**_DESCRIPTOR, "atlas": [described]})})
+        with TestClient(_app(tmp_path)) as client:
+            manifest, chunks = read_by_chunks(client, "/api/atlas/points", _DATASET)
+            ids.append(manifest.column("id").to_pylist())
+            columns.append(read_table(chunks[0]).column_names)
+
+    assert columns[0] != columns[1]
+    assert ids[0] != ids[1]
+
+
 def test_a_chunk_id_grants_nothing_to_a_caller_the_catalog_refuses(tmp_path: Path) -> None:
     location = write_table(tmp_path, ["wh", "corpus", "chunks"], _rows(["a", "b"]), descriptor=_DESCRIPTOR).uri
     catalog = VendingCatalog(location, {"caller-a": {}, "caller-b": "refuse"})

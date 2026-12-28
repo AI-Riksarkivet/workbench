@@ -82,7 +82,7 @@ async def rows(
         if search is None:
             raise NotFoundError(f"dataset {handle.id!r} declares no row table to list")
         row_table = search.row_table
-        opened, key = keyed_reads(handle, [row_table, *hit_tables(handle)], "browse", query.model_dump(mode="json"))
+        opened, key = keyed_reads(handle, [row_table, *hit_tables(handle)], "browse", search.name, query.model_dump(mode="json"))
 
         def build(stop: threading.Event | None) -> bytes:
             ds = opened[row_table]

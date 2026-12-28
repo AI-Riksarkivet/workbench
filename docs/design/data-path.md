@@ -437,6 +437,28 @@ JavaScript by its column's type (`cellValue`): a decimal as its digits with thei
 day as `hh:mm:ss[.ffffff]`, a timestamp as ISO 8601 text to the microsecond, a date as `YYYY-MM-DD`, as the JSON answers
 wrote them.
 
+### 5.1 When to share memory, when to copy it
+
+Zero copy is not always the better choice. Measured 2026-12-28 (aarch64, pyarrow 25.0.0, numpy 2.4.6, pylance 15.0.0;
+the page's in Chromium):
+
+1. **Share a buffer when all of it is kept; copy when a little of something large is.** A page of 50 rows cut from a batch
+   of 2 MB texts keeps 172 MiB alive; copied, 95 MiB, for 29 ms (`answers.compacted`).
+2. **Never turn a column into objects to compute on it.** 1,000,000 float32 seen as a numpy array take 0.001 ms, as Python
+   numbers 191 ms; in the page a loop over the typed array takes 4 to 9 ms, over an object a row 163 to 176 ms.
+3. **One forced copy is cheap, so nothing is bent to avoid it**: a 19 MiB answer copied whole takes 5 ms. A copy for every
+   batch of a stream is what costs.
+4. **Many small pieces cost where rows are picked, not where they are read through.** 1,000,000 rows in 500 pieces sum in
+   0.41 ms and in one in 0.34, but 10,000 rows picked take 5.1 ms and 0.57; joining them first takes 5.8.
+5. **Tell values apart by order, not by hash.** 1,000,000 uint64 through `np.unique` take 550 to 600 ms, a sort and a
+   look at each neighbour 18 (`viewer.services.matches`).
+6. **A dictionary pays where values repeat.** 1,000,000 texts of 400 values go from 13.1 to 3.8 MiB in 9 ms; as many that
+   all differ grow from 34.3 to 38.2 MiB and take 158.
+7. **Hand a buffer to a worker, never a copy of it**: 16 MB there and back takes 0.2 ms transferred and 9 ms cloned.
+8. **Compress what crosses a network and is kept.** A map's chunk of 1.18 MB takes about 1 ms at gzip's or zstd's lowest level.
+   How far it shrinks is the data's: numbers in order and codes that repeat by far the most, coordinates hardly.
+   No answer is compressed today.
+
 ## 6. One module opens tables, and an answer is keyed by its tables' versions (WB-157)
 
 **One module opens tables.** The viewer and search reach a table only through `pkg/lancekit/registry.py`
@@ -963,6 +985,13 @@ from the page cache unless said, the host under a load of 10 to 20:
   the scan itself holds until Lance answers. It is read a million rows' fragments at a time, and stops between two steps
   once every caller waiting for it has left: a scan that finds nothing answers no batch to stop at.
 
+- **How many files it reads ahead** is as many as hold 64 MiB of its columns on disk, at most 16
+  (`scans.scan_options`), so a table of many small files is not read one round trip after another. Measured 2026-12-28 behind a
+  store that waits 20 ms a request, 1,000,000 rows in 500 fragments: a filter that finds nothing was refused at 15 s one file
+  ahead and answers in 2.0 s; every match took 11.2 s and takes 0.75. The bound is in bytes since one in rows is none: five
+  fragments of 90 texts of 2 MB held 275 MiB one file ahead, 476 to 576 MiB sixteen ahead, and 275 by this rule. That is
+  still past the slot's 256 MiB, on a filter judged to hold 180: the judgement is short on texts that long.
+
 A plain binary column takes no filter (Lance reads each value whole). A list takes one, whether it holds a whole item
 (`array_has`: 5 reads of 1.2 MB over 200,000 rows, where its nulls took 1,179), and a JSON value whether its text, as the
 page writes it, holds the words (`json_extract`: 8.1 MB). A blob column's nulls read its descriptors alone.
@@ -1006,6 +1035,10 @@ Measured 2026-12-27 on pylance 15.0.0 on the local NVMe disk, the first read of 
 | 10M, one topic of twenty | 500,000 | 104 | 116 | 977 KiB |
 | 10M, a number, half of them | 5,197,711 | 1,156 | 534 | 1.2 MiB |
 | 10M, `contains` | 23,653 | 588 | 482 | 47 KiB |
+
+Row ids are told apart by their order (§5.1), and a map of another table looks each point's key up among the matching
+ones, sorted. Measured 2026-12-28 on numpy 2.4.6, under load: 4,800,000 matches in 0.3 to 0.7 s, where hashing them took 1.9 to
+2.1; a map of another table with 200,000 matching keys in 0.3 s, where it took 9 to 15 and 500,000 were refused.
 
 In the app, on the same machine under a load of 8 to 9, from the press on "Add filter" to the frame that shows the lit map
 and its count, Results and the Atlas both open, the first time and again:
@@ -1305,7 +1338,7 @@ test makes again, so the ids change with what the code puts in a chunk and only 
 dataset, qualified table name, location), the fragment id, the fragment's marker (each data file's path, `base_id` and
 the field ids it holds; its deletion file's `read_version`, `id`, `file_type`, `num_deleted_rows`, `base_id` and `path`,
 an inline vector by its bytes' sha256, or none), the Lance fields the group reads (each column's field id, its
-children's and its type), the row range `[start, end)`, and the column group (its name and its columns); the first 32
+children's and its type), the row range `[start, end)`, and the column group (its name and its columns, each with the role it is read for); the first 32
 hex characters (`lance_atlas.chunks.chunk_ids`). The fields are there because a rename or a reorder keeps a field's id
 (`lance_docs/lance/format/table/schema.md:398-399`) and is a schema-only change that writes no data file
 (`transaction.md:315-333`): two columns swapped by name read other values from the same files, and only the ids their
@@ -1385,7 +1418,8 @@ answers 404, and the page finds again. Only then is the chunk read, or taken fro
 chunk is kept under its id. A chunk id grants nothing: another caller holding it is refused by its own open (403).
 
 A chunk is sent `Cache-Control: private, max-age=31536000, immutable`: its id fixes its bytes, so the person's browser
-keeps it and a second view of it makes no request. `private` keeps it out of every shared cache.
+keeps it and a second view of it makes no request. The page names on it (`at=`) the version of the map's own table alone, so
+a write to another table of the dataset leaves its address, by which a browser keeps it, as it was. `private` keeps it out of every shared cache.
 
 A kept chunk outlives a sign-out and a revoked grant in the browser's HTTP cache: §7's sign-out drops the page's store,
 not the browser's cache, and §6's revocation is judged per request, which a cached chunk never makes. That is accepted,
