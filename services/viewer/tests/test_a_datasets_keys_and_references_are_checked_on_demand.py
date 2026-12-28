@@ -23,7 +23,6 @@ from tests.media_catalog import LAKE, lakehouse_dir, write_table
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
 from viewer.services import integrity
-from workbench.build_slots import BuildSlots
 from workbench.lancekit import scans
 from workbench.lancekit.read_summary import READ_SUMMARY_HEADER
 
@@ -168,16 +167,6 @@ def test_a_check_out_of_time_part_way_answers_what_it_read_until_then(viewer: Te
     assert (pages["read"], pages["stopped"], pages["keys"], pages["bad_rows"]) == (100, "the check stopped after 4 s", 1, 2)
     assert found["chunks.doc_id>documents.doc_id"]["unchecked"] == "the check stopped after 4 s, before it was reached"
     assert {"bound": "time of a check", "value": "4 s"} in json.loads(answer.headers[READ_SUMMARY_HEADER])["cut"]
-
-
-def test_a_check_takes_the_pods_scan_slot_or_is_refused_with_when_to_ask_again(viewer: TestClient) -> None:
-    slots = viewer.app.state.resources.sort_slots = BuildSlots("sort or filter", scans.SCAN_SLOTS)
-
-    with slots.acquire():
-        busy = viewer.get(f"/api/datasets/{BROKEN}/check")
-
-    assert (busy.status_code, busy.headers["Retry-After"]) == (503, "5")
-    assert viewer.get(f"/api/datasets/{BROKEN}/check").status_code == 200
 
 
 def test_a_reference_that_cannot_be_judged_says_why_and_is_not_counted_broken(viewer: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

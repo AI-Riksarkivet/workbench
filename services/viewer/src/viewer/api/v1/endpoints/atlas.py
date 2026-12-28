@@ -267,7 +267,7 @@ async def atlas_distribution(
     """How the values of ``column`` are spread over the space's whole table (`lance_atlas.Distribution`): a number's over
     equal steps of its range, any other's by its most frequent values, with what a bound left out said.
 
-    Read in the pod's scan slot, or answered 503 with Retry-After, and ended once nobody waits for it. Kept until the table
+    Read in the pod's scan slot in its turn, or answered 503 with Retry-After, and ended once nobody waits for it. Kept until the table
     changes, but for one its time bound cut. 400 for a column the description does not show of the map's items, whether or
     not the table holds it, and for one whose values are neither numbers nor names."""
     atlas, key = await run_in_threadpool(_shown_column, state, caller, space, dataset, at, column)
@@ -282,7 +282,7 @@ async def atlas_distribution(
         # One time cut is not kept: asked again, it may be reached.
         return sys.maxsize if "seconds" in found.cut else len(found.model_dump_json())
 
-    whole = await state.answers.get_or_build_async(key, build, size, gone=request.is_disconnected)
+    whole = await in_turn(lambda: state.answers.get_or_build_async(key, build, size, gone=request.is_disconnected))
     return tagged(whole.model_dump_json().encode(), None if "seconds" in whole.cut else key, media_type="application/json")
 
 
@@ -319,7 +319,7 @@ async def atlas_selection_distribution(
 
     # Of this request alone, built through the answers for the stop they set once its caller has left.
     mine = key.model_copy(update={"request": uuid.uuid4().hex})
-    return await state.answers.get_or_build_async(mine, build, lambda _found: sys.maxsize, gone=request.is_disconnected)
+    return await in_turn(lambda: state.answers.get_or_build_async(mine, build, lambda _found: sys.maxsize, gone=request.is_disconnected))
 
 
 @router.get("/matches", dependencies=[READS_DATASET])
@@ -343,7 +343,7 @@ async def atlas_matches(
     (``total``) in the metadata. Where the space is drawn from a table that is not the items' own, a point matches where an
     item of its key does.
 
-    Read in the pod's scan slot, or answered 503 with Retry-After, ended once nobody waits, tagged by the tables read and
+    Read in the pod's scan slot in its turn, or answered 503 with Retry-After, ended once nobody waits, tagged by the tables read and
     kept. 422 for a filter the items' table cannot answer, or where nothing is asked; 400 for one past its bounds."""
     wanted, words = RowFilter.parse(filters), q.strip()
     if not wanted and not words:

@@ -25,6 +25,7 @@ from viewer.api import security
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
 from viewer.services.atlas_reads import SummarisedReads
+from workbench import build_slots
 from workbench.build_slots import BuildSlots
 from workbench.governed.token_exchange import LakehouseCaller
 from workbench.lancekit import scans
@@ -32,7 +33,7 @@ from workbench.lancekit.read_summary import READ_SUMMARY_HEADER
 
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from httpx import Response
@@ -187,8 +188,12 @@ def test_a_whole_its_time_bound_cut_says_so_and_is_not_kept(viewer: TestClient, 
     assert (whole.json()["cut"], whole.json()["read"]) == ([], 64)
 
 
-def test_a_count_takes_the_pods_scan_slot_or_is_refused_with_when_to_ask_again(viewer: TestClient) -> None:
+def test_a_count_takes_the_pods_scan_slot_in_its_turn_or_is_refused_with_when_to_ask_again(
+    viewer: TestClient, monkeypatch: pytest.MonkeyPatch, after_a_scan: Callable[..., list[Any]]
+) -> None:
     kept = _whole(viewer, "minutes")
+    (waited,) = after_a_scan(viewer, lambda: _selected(viewer, kept, [0]))
+    monkeypatch.setattr(build_slots, "TURN_SECONDS", 0.0)
     slots = viewer.app.state.resources.sort_slots = BuildSlots("sort or filter", scans.SCAN_SLOTS)
 
     with slots.acquire():
@@ -197,7 +202,7 @@ def test_a_count_takes_the_pods_scan_slot_or_is_refused_with_when_to_ask_again(v
 
     assert [(one.status_code, one.headers["Retry-After"]) for one in busy] == [(503, "5")] * 2
     assert served.content == kept.content
-    assert _selected(viewer, kept, [0]).status_code == 200
+    assert waited.status_code == 200
 
 
 def test_a_count_nobody_waits_for_ends_at_its_next_step(viewer: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

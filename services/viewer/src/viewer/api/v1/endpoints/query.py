@@ -43,7 +43,7 @@ from viewer.services.queries import (
 )
 from viewer.services.query_text import Language, QueryRefused
 from workbench.arrow_answers import arrow_answer, part, with_metadata
-from workbench.build_slots import BuildsBusy
+from workbench.build_slots import BuildsBusy, in_turn
 from workbench.exceptions import DomainError, NotFoundError, ServiceUnavailableError
 from workbench.governed.audit import AuditOutcome, audit
 from workbench.lancekit.answers import UNKEPT, CallerGone, table_bytes
@@ -230,8 +230,10 @@ async def answered_items(asker: Annotated[_Asker, Depends()], scans: ScanSlotsDe
             await run_in_threadpool(require_continued, whole, naming, page)
             page, naming = told_of(whole, body.model_copy(update={"answer": None})), whole
         # Of this request alone, and built through the answers for the stop they set once its caller has left.
-        rowids, named, missing = await asker.state.answers.get_or_build_async(
-            None, lambda stop: rows_of_keys(items, naming, scans, stop), lambda _found: 0, gone=asker.request.is_disconnected
+        rowids, named, missing = await in_turn(
+            lambda: asker.state.answers.get_or_build_async(
+                None, lambda stop: rows_of_keys(items, naming, scans, stop), lambda _found: 0, gone=asker.request.is_disconnected
+            )
         )
         found = pa.table({"rowid": pa.array(rowids, pa.uint64())})
         return arrow_answer(with_metadata(found, named=named, missing=missing, cut=page.cut and page.cut.model_dump()), headers=UNKEPT)

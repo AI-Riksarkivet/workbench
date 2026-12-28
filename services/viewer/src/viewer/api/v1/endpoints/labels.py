@@ -29,6 +29,7 @@ from viewer.services.published_labels import (
     published_labels,
 )
 from workbench.arrow_answers import arrow_body
+from workbench.build_slots import in_turn
 from workbench.exceptions import NotFoundError
 from workbench.lancekit.answers import UNKEPT, AnswerKey, IfNoneMatch, TableRead, dataset_of, declared_digest, not_modified, request_digest, tagged
 from workbench.lancekit.introspect import TableAt
@@ -84,7 +85,7 @@ async def labels_of_item(
     """The labels one publish holds of one item: one Arrow IPC stream of them in the columns the canvas draws, what a bound
     cut and which other version of the items' table they were made on in the metadata's ``labels``. 404 where the table
     holds no labels the caller may read, 422 for labels this release cannot draw, 503 where their files are so large that they are
-    read in the pod's scan slot and it is taken. Kept: the same item at the same versions is
+    read in the pod's scan slot and it is not free in their turn. Kept: the same item at the same versions is
     read once, each request still asking whether the caller may."""
     asked(f"the labels of {' / '.join(key)}")
 
@@ -109,7 +110,7 @@ async def labels_of_item(
     answer, build = await run_in_threadpool(opened)
     if (unchanged := not_modified(answer, if_none_match)) is not None:
         return unchanged
-    return tagged(await state.answers.get_or_build_async(answer, build, len, gone=request.is_disconnected), answer)
+    return tagged(await in_turn(lambda: state.answers.get_or_build_async(answer, build, len, gone=request.is_disconnected)), answer)
 
 
 @router.get("/datasets/{dataset_id}/labels/gone", dependencies=[READS_DATASET])
@@ -125,7 +126,7 @@ async def labels_of_gone_items(
     if_none_match: IfNoneMatch = None,
 ) -> Response:
     """How many of a publish's labels are of items this dataset holds no more. Counted when a person asks: it takes the
-    pod's scan slot, or answers 503 with Retry-After, ends once nobody waits for it, and past its bounds says so. Kept
+    pod's scan slot in its turn, or answers 503 with Retry-After, ends once nobody waits for it, and past its bounds says so. Kept
     until either table changes, but for one time cut. Answers ``GoneLabels``."""
     asked("the labels of items that are gone")
 
@@ -151,5 +152,9 @@ async def labels_of_gone_items(
     answer, build = await run_in_threadpool(opened)
     if (unchanged := not_modified(answer, if_none_match)) is not None:
         return unchanged
-    body, whole = await state.answers.get_or_build_async(answer, build, lambda built: len(built[0]) if built[1] else sys.maxsize, gone=request.is_disconnected)
+
+    def size(built: tuple[bytes, bool]) -> int:
+        return len(built[0]) if built[1] else sys.maxsize
+
+    body, whole = await in_turn(lambda: state.answers.get_or_build_async(answer, build, size, gone=request.is_disconnected))
     return tagged(body, answer if whole else None, media_type="application/json")

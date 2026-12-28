@@ -8,8 +8,8 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
 from typing import Any, Final
 
@@ -27,7 +27,7 @@ from viewer.main import create_viewer_app
 from viewer.services import atlas_reads
 from viewer.services import matches as viewer_matches
 from viewer.services.matches import every_match
-from workbench.build_slots import BuildsBusy, BuildSlots
+from workbench.build_slots import BuildSlots
 from workbench.lancekit import scans
 from workbench.lancekit.answers import Answers, CallerGone
 from workbench.lancekit.introspect import TableAt, dataset_info
@@ -52,6 +52,7 @@ _DESCRIBED: Final[dict[str, Any]] = {
     "display": {"body": "text"},
     "search": {"row_table": "letters", "fts": {"table": "letters", "column": "text"}, "filterable": ["year"]},
     "atlas": _SPACES,
+    "sampling": {"embeddings": {"table": "letters", "column": "embedding", "model": "m"}},
 }
 
 
@@ -68,7 +69,7 @@ def _letters(rows: int = ROWS) -> pa.Table:
             "topic_l1": ["ships"] * rows,
             "x": pa.array(at, pa.float32()),
             "y": pa.array(at, pa.float32()),
-            "embedding": pa.FixedSizeListArray.from_arrays(pa.array(np.zeros(rows * 2), pa.float32()), 2),
+            "embedding": pa.FixedSizeListArray.from_arrays(pa.array(np.ones(rows * 2), pa.float32()), 2),
         }
     )
 
@@ -165,25 +166,29 @@ def test_a_filter_alone_lists_the_rows_the_map_marks_a_page_at_a_time(viewer: Te
     assert (page["total"], page["counted"], page["has_next"]) == (marked, True, True) == (len(met), True, True)
 
 
-def test_the_list_and_the_map_of_one_filter_take_turns_in_the_pods_one_scan_slot(viewer: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    viewer.get(MATCHES, params={**DATASET, "filter": _filter("year", "gte", "1712")})
-    slots, refused = viewer.app.state.resources.sort_slots, threading.Event()
-    acquire = slots.acquire
-
-    def told() -> Any:
-        try:
-            return acquire()
-        except BuildsBusy:
-            refused.set()
-            raise
-
-    monkeypatch.setattr(slots, "acquire", told)
+def test_the_list_and_the_map_of_one_filter_take_turns_in_the_pods_one_scan_slot(viewer: TestClient, after_a_scan: Callable[..., list[Any]]) -> None:
     wanted = {**DATASET, "filter": _filter("year", "gte", "1711")}
-    with ThreadPoolExecutor(2) as pool:
-        with acquire():
-            asked = [pool.submit(viewer.get, path, params=wanted) for path in (MATCHES, "/api/rows")]
-            assert refused.wait(30)
-        assert [answer.result().status_code for answer in asked] == [200, 200]
+
+    answers = after_a_scan(viewer, *(partial(viewer.get, path, params=wanted) for path in (MATCHES, "/api/rows")))
+
+    assert [answer.status_code for answer in answers] == [200, 200]
+
+
+@pytest.mark.parametrize(
+    ("path", "params"),
+    [
+        pytest.param("/api/neighbours", {**DATASET, "key": ["1", "2"]}, id="an-items-neighbours"),
+        pytest.param("/api/atlas/distribution", {**DATASET, "space": "letters", "column": "year"}, id="a-column-over-the-map"),
+        pytest.param(f"/api/datasets/{DATASET['dataset']}/tables/letters/rows", {"sort": "year"}, id="a-sorted-page"),
+        pytest.param(f"/api/datasets/{DATASET['dataset']}/check", {}, id="a-check-of-the-keys"),
+    ],
+)
+def test_a_read_that_scans_waits_its_turn_beside_another_of_the_same_page(
+    viewer: TestClient, path: str, params: dict[str, Any], after_a_scan: Callable[..., list[Any]]
+) -> None:
+    (answer,) = after_a_scan(viewer, partial(viewer.get, path, params=params))
+
+    assert answer.status_code == 200, answer.text
 
 
 def test_a_match_is_kept_by_the_tables_versions_and_says_what_it_read(viewer: TestClient) -> None:
@@ -297,12 +302,12 @@ def _listed(client: TestClient, text: str) -> tuple[pa.Table, dict[str, Any]]:
     return shown, meta(shown, "page")
 
 
-def test_the_items_named_are_those_of_the_very_rows_listed(viewer: TestClient) -> None:
+def test_the_items_named_are_those_of_the_very_rows_listed(viewer: TestClient, after_a_scan: Callable[..., list[Any]]) -> None:
     """Eight rows that every run draws anew."""
     points = _points(viewer, "letters")
     text = "SELECT box, no FROM letters ORDER BY random() LIMIT 8"
     rows, page = _listed(viewer, text)
-    named = read_table(_items(viewer, text, page["answer"]))
+    named = read_table(*after_a_scan(viewer, partial(_items, viewer, text, page["answer"])))
     kept_no_more = _items(viewer, text, "0" * 32 + page["answer"][32:])
 
     assert [points[rowid] for rowid in named.column("rowid").to_pylist()] == [int(row["box"]) * 1000 + row["no"] for row in rows.to_pylist()]

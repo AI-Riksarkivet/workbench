@@ -34,7 +34,6 @@ from tests.vending_catalog import keyed_store, vend
 from viewer.core.config import ViewerSettings
 from viewer.main import create_viewer_app
 from viewer.services import published_labels
-from workbench.build_slots import BuildSlots
 from workbench.lancekit import cells as cell_reader
 from workbench.lancekit import scans
 from workbench.lancekit.descriptor import DESCRIPTOR_METADATA_KEY, Declared
@@ -284,7 +283,9 @@ def test_labels_that_compress_to_nothing_are_never_held_decoded_together(estate:
     assert (read_table(answer).num_rows, sum(file.file_size_bytes or 0 for file in fragment.data_files()) < MIB) == (15, True)
 
 
-def test_labels_in_a_file_too_large_to_read_beside_others_are_read_one_by_one_in_the_scan_slot(estate: Estate, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_labels_in_a_file_too_large_to_read_beside_others_are_read_one_by_one_in_the_scan_slot(
+    estate: Estate, monkeypatch: pytest.MonkeyPatch, after_a_scan: Callable[..., list[Any]]
+) -> None:
     ports = project()
     publish(estate.lakehouse, ports, [estate.on_page(ports, 0, [_box(f"class {n}") for n in range(3)])], publish_id=FIRST)
     (published,) = estate.listed()["publishes"]
@@ -298,13 +299,10 @@ def test_labels_in_a_file_too_large_to_read_beside_others_are_read_one_by_one_in
     monkeypatch.setattr(cell_reader, "scan_batches", told)
     monkeypatch.setattr(cell_reader, "FETCHED_BYTES", 1)
     monkeypatch.setattr(published_labels, "SLOT_FETCHED_BYTES", 1)
-    slots = estate.viewer.app.state.resources.sort_slots = BuildSlots("sort or filter", scans.SCAN_SLOTS)
 
-    with slots.acquire():
-        busy = estate.item(published, estate.pages[0])
-    drawn = read_table(estate.item(published, estate.pages[0]))
+    (answer,) = after_a_scan(estate.viewer, lambda: estate.item(published, estate.pages[0]))
+    drawn = read_table(answer)
 
-    assert (busy.status_code, "retry-after" in busy.headers) == (503, True)
     assert drawn.column("label").to_pylist() == ["class 0", "class 1", "class 2"]
     assert [where.count(",") for where in asked] == [0, 0, 0]
 
@@ -434,7 +432,7 @@ def test_labels_made_on_another_version_of_the_items_say_which_and_are_read_all_
     assert (drawn.num_rows, meta(drawn, "labels")["other_versions"], meta(drawn, "labels")["made_again"]) == (1, [1], False)
 
 
-def test_labels_of_items_read_from_another_searchs_table_are_found_and_judged_by_that_table(estate: Estate) -> None:
+def test_labels_of_items_read_from_another_searchs_table_are_found_and_judged_by_that_table(estate: Estate, after_a_scan: Callable[..., list[Any]]) -> None:
     """The items are listed by a second search too, over a table of its own versions: the labels made on its first are on
     it as it stands, though the default search's table stands at another. The pages' row of the same key is another item."""
     chunks = estate.lakehouse.table(f"wh${PAGES}$chunks")
@@ -451,7 +449,7 @@ def test_labels_of_items_read_from_another_searchs_table_are_found_and_judged_by
 
     drawn = read_table(estate.item(published, estate.pages[0], search="summaries"))
     on_the_page = read_table(estate.item(published, estate.pages[0]))
-    counted = estate.gone(published)
+    (counted,) = after_a_scan(estate.viewer, lambda: estate.gone(published))
 
     assert (drawn.num_rows, meta(drawn, "labels")["other_versions"], meta(drawn, "labels")["made_again"]) == (1, [], False)
     assert on_the_page.num_rows == 0

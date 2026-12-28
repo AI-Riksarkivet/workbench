@@ -448,7 +448,7 @@ async def check_dataset(
     """Whether the dataset's keys and references hold (`viewer.services.integrity`): for each key and reference its
     description names, how many rows hold a null, a key another row holds, or a value that names no row, read as the caller
     at the versions ``at`` names, else at the ones their open holds. Made when a person asks, never by a page's open; it
-    takes the pod's scan slot, or answers 503 with Retry-After, ends once nobody waits for it, and past its time or its
+    takes the pod's scan slot in its turn, or answers 503 with Retry-After, ends once nobody waits for it, and past its time or its
     bounds says what it left out. Kept until a version changes, but for one time cut. Answers ``IntegrityReport``."""
 
     def _open() -> tuple[AnswerKey, Callable[[threading.Event], tuple[bytes, bool]]]:
@@ -479,7 +479,7 @@ async def check_dataset(
         # One time cut is not kept: asked again, it may be reached.
         return len(built[0]) if built[1] else sys.maxsize
 
-    body, whole = await state.answers.get_or_build_async(answer, build, size, gone=request.is_disconnected)
+    body, whole = await in_turn(lambda: state.answers.get_or_build_async(answer, build, size, gone=request.is_disconnected))
     return tagged(body, answer if whole else None, media_type="application/json")
 
 
@@ -559,7 +559,7 @@ async def table_rows(
         return key, lambda stop: arrow_body(read_page(ds, info, qualified, query, sorts, stop))
 
     key, build = await run_in_threadpool(_open)
-    if not query.filters:
+    if not (query.filters or query.sort):
         return await run_in_threadpool(lambda: answer_bytes(state.answers, key, if_none_match, lambda: build(None)))
     if (unchanged := not_modified(key, if_none_match)) is not None:
         return unchanged

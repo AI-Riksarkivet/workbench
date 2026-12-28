@@ -15,6 +15,7 @@ from viewer.api.v1.endpoints.browse import LISTED_TEXT_CHARS, rowid_of
 from viewer.api.v1.endpoints.datasets import table_at
 from viewer.services.neighbours import MAX_NEIGHBOURS, ROW_ID, Compared, in_order, nearest_to
 from workbench.arrow_answers import arrow_body, with_metadata
+from workbench.build_slots import in_turn
 from workbench.exceptions import NotFoundError
 from workbench.lancekit.answers import AnswerKey, IfNoneMatch, keyed_reads, not_modified, tagged
 from workbench.lancekit.keys import item_filter
@@ -52,8 +53,8 @@ async def neighbours(
     (`workbench.lancekit.answers`); a scan nobody waits for is not started.
 
     404 for a dataset that lists no rows and for an item it does not hold; 422 for a key of another shape than the
-    descriptor's; 400 where the vectors no index covers are more than a scan may read; 503 with Retry-After while another
-    scan runs.
+    descriptor's; 400 where the vectors no index covers are more than a scan may read; 503 with Retry-After where another
+    scan outlasts its turn (`workbench.build_slots.in_turn`).
     """
 
     asked(f"the {n} rows nearest {' / '.join(key)}")
@@ -103,4 +104,4 @@ async def neighbours(
     answer, build = await run_in_threadpool(_open)
     if (unchanged := not_modified(answer, if_none_match)) is not None:
         return unchanged
-    return tagged(await state.answers.get_or_build_async(answer, build, len, gone=request.is_disconnected), answer)
+    return tagged(await in_turn(lambda: state.answers.get_or_build_async(answer, build, len, gone=request.is_disconnected)), answer)

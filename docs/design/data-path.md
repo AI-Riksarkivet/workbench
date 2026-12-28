@@ -988,8 +988,9 @@ Judged and bounded as §6.1's filter is, in the same slot and with the same dead
 nothing stops at a page. It is whole or refused. A full-text search answers the row ids its index finds with the filter
 before it (`prefilter`), whatever number a ranked search would list. A map of another table than the items' is marked by
 the items' key columns, hashed: at most 4,194,304 different ones. The answer is kept in the answer budget by its tables'
-versions. Results' page and the Atlas's match of one filter are two reads of the one slot, so each asks for it again for up
-to 3 s before it is refused (`workbench.build_slots.in_turn`), on the event loop, holding no thread.
+versions. One page asks several reads of the one slot at once (Results' page and the Atlas's match of one filter, the items like the
+one open, a column's spread, an item's published labels), so every door that takes it asks for it again for up to 3 s before it
+is refused (`workbench.build_slots.in_turn`), on the event loop, holding no thread.
 
 Measured 2026-12-27 on pylance 15.0.0 on the local NVMe disk, the first read of a process and the next, milliseconds:
 
@@ -1130,8 +1131,8 @@ Measured 2026-12-25 on pylance 15.0.0:
   held 78 MiB so and 5,155 MiB in one batch.
 - **Lance fetches all it is asked for of a file before the first batch comes**, whatever `io_buffer_size` says, and holds up
   to 1.6 times that. A read fetches no more than its files hold, a size the manifest has, so labels are asked for together
-  only while their files take 32 MiB. Past that they are read in the pod's one scan slot (503 and Retry-After where it is
-  taken), together up to 144 MiB, and one label at a time from a file larger still. A file counts as the bytes of the
+  only while their files take 32 MiB. Past that they are read in the pod's one scan slot (503 and Retry-After where it is not
+  free in their turn), together up to 144 MiB, and one label at a time from a file larger still. A file counts as the bytes of the
   columns read that have no fixed width, where those are fewer.
 - **What one label can still hold is its own cells, twice over**: nothing says how long a cell is before it is read. 16 labels
   of a 40 MiB text each, among 2,000 small ones, took +1,484 MiB and now +304 MiB, 222 of which are the answer and what
@@ -1546,7 +1547,7 @@ selection, so no more are sent (past it 422): the page spreads them evenly over 
 rows it stands for. A column is one the description shows of the map's items (a hit's fields, the
 space's axes, cluster and channels); any other is a 400 in the same words whether or not the table holds it. Both open the table
 as the person, at the version `at` names, where a row id of another version matches nothing and is counted `gone`; both read in
-the pod's scan slot (503 with Retry-After while it is taken) and end once nobody waits. The whole is kept and tagged by its
+the pod's scan slot (503 with Retry-After where it is not free in their turn) and end once nobody waits. The whole is kept and tagged by its
 table's version, unless its time bound cut it; a selection is kept nowhere. Read by the viewer over 10,000,000 rows,
 the host's load at 7: 360 ms for a 32-bit number, 1.0 s for a topic, 1.4 s for a title and 0.3 s for the first of the bodies; 3 ms
 once kept.
