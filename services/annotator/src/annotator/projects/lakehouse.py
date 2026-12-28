@@ -572,7 +572,7 @@ class PublishRunner:
                 project_id,
                 event="publish_failed",
                 actor=subject,
-                error="no Sjöbod lakehouse source is read over its REST door, so a publish has no catalog to post to",
+                error=settings.nowhere_to_publish or "This publish was given nothing to write through.",
                 fence=PublishFence(publish_id=project.pending_publish_id, owner=owner),
             )
             return None

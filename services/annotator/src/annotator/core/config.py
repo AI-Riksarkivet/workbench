@@ -206,6 +206,18 @@ class AnnotatorSettings(GovernedMediaSettings):
         return f"{self.publish_warehouse}{CATALOG_DELIMITER}{organisation}"
 
     @property
+    def nowhere_to_publish(self) -> str | None:
+        """Why no project can be published here, in the words a page, the door and a run each say; None where one can. A
+        publish posts to the lakehouse's REST door, so a lakehouse read from a directory takes none either."""
+        lakehouse = self.sources.lakehouse
+        if lakehouse is not None and lakehouse.uri is not None:
+            return None
+        return (
+            "There is nowhere to publish to: this workbench is connected to no lakehouse that can take the labels. "
+            "They stay here until its operator connects one."
+        )
+
+    @property
     def key_trusted_seconds(self) -> float:
         """How long after a write was first sent its key is trusted to answer a resend: the lifetime less an hour."""
         return float(self.lakehouse_key_lifetime_seconds - 3_600)

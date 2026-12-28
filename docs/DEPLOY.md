@@ -869,8 +869,8 @@ commit names only its own lakehouse's tables), so under the run rule a project h
 reason, and without it the publish lands naming no input from that source. Every published row names the table and
 version its item was read from (`item_table`, `item_table_version`), whatever the source. Labeling needs no lakehouse:
 the work people do is kept in the annotator's own Postgres until a publish, so a release with no `kind: sjobod` source
-labels every source marked annotatable, and its publish is refused with "this deployment reads no Sjöbod lakehouse, so
-there is nowhere to publish to". A dataset with no workbench descriptor is shown as a plain table; one whose writer stamped a
+labels every source marked annotatable, and its Publish screen and door say there is nowhere to publish to, as they do
+where the `sjobod` source is a directory (`dir`), which has no REST door to post to. A dataset with no workbench descriptor is shown as a plain table; one whose writer stamped a
 `lance_media.descriptor` keeps every view it declares.
 
 `make chart-check` renders the chart in each of these shapes: the dev overlay (its demo source among them), a platform's,

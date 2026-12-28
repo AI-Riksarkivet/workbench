@@ -346,6 +346,8 @@ export const ProjectDetailSchema = v.object({
 	/** The kept names of everyone the project names: who set its automatic acceptance, published it, picked a replica. */
 	people: PeopleSchema,
 	exports: ExportReachSchema,
+	/** Why this deployment has nowhere to publish to, in the annotator's words; null where it has. */
+	nowhere_to_publish: v.nullish(v.string(), null),
 });
 export type ProjectDetail = v.InferOutput<typeof ProjectDetailSchema>;
 

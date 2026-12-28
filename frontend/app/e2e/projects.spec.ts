@@ -401,9 +401,25 @@ test('a manager freezes and publishes a project whose items are all finished @jo
 	context,
 }) => {
 	const who = await as(context, 'Manager');
+	// Where the deployment has nowhere to publish to, the screen says so and offers no publish.
+	const nowhere = 'There is nowhere to publish to: this workbench is connected to no lakehouse.';
+	const read = /\/api\/annotator\/projects\/charters$/;
+	await page.route(read, async (route) => {
+		const answer = await route.fetch();
+		await route.fulfill({
+			response: answer,
+			json: { ...(await answer.json()), nowhere_to_publish: nowhere },
+		});
+	});
 	await page.goto('/projects/charters');
 	await openScreen(page, 'Publish');
-	await page.getByRole('button', { name: 'Publish…' }).click();
+	const publish = page.getByRole('button', { name: 'Publish…' });
+	await expect(publish).toBeDisabled();
+	await expect(publish).toHaveAccessibleDescription(nowhere);
+
+	await page.unroute(read);
+	await page.reload();
+	await publish.click();
 	const sent = page.waitForRequest(
 		(r) => r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/projects/charters/events'),
 	);

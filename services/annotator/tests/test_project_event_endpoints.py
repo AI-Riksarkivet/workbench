@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 
 from annotator.api.security import current_subject, get_authorizer, get_checker
 from annotator.api.v1.endpoints import project_events as ev
+from annotator.api.v1.endpoints import projects
 from annotator.core.config import AnnotatorSettings, get_annotator_settings
 from annotator.projects.models import AnnotationProject, ProjectState, Shape, Task, TaskState
 from annotator.state.store import AnnotatorStore
@@ -73,6 +74,12 @@ class _Door:
         portal = self.client.portal
         assert portal is not None, "the client runs no app"
         portal.call(self._app.state.publish_runner.idle)
+
+    def publish_run(self, project_id: str) -> None:
+        """Run the project's publish as a replica that took it up would, to its end."""
+        portal = self.client.portal
+        assert portal is not None, "the client runs no app"
+        portal.call(self._app.state.publish_runner.run, project_id)
 
     def project(self, project_id: str = "p1") -> AnnotationProject | None:
         return self.store(lambda s: s.get_project(project_id))
@@ -133,9 +140,11 @@ def _seed(door: _Door, state: ProjectState, *, project_id: str = "p1", tasks: di
 
 
 @pytest.fixture
-def wired(state_app: Callable[..., FastAPI], tmp_path: Path) -> Iterator[Callable[..., _Door]]:
+def wired(state_app: Callable[..., FastAPI], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., _Door]]:
     """Build the project-events door granting the given relations; each build is its own app on the test's database, over
-    a lakehouse holding `FILMS`."""
+    a lakehouse holding `FILMS`, which a publish posts to at an address nothing answers on."""
+    monkeypatch.setenv("WORKBENCH_SOURCES", json.dumps([{"kind": "sjobod", "name": "lake", "uri": "http://127.0.0.1:9"}]))
+    get_annotator_settings.cache_clear()
     _films(tmp_path)
     with ExitStack() as stack:
 
@@ -147,7 +156,7 @@ def wired(state_app: Callable[..., FastAPI], tmp_path: Path) -> Iterator[Callabl
                 # Every role views the project (`model.fga`: each rung implies `viewer`).
                 return relation in grant or (relation == "can_view" and bool(grant))
 
-            app = state_app(ev.router)
+            app = state_app(ev.router, projects.router)
             app.dependency_overrides[get_checker] = lambda: checker
             app.dependency_overrides[get_authorizer] = lambda: None
             app.dependency_overrides[current_subject] = lambda: SUBJECT
@@ -179,42 +188,51 @@ def test_publish_asks_the_projects_own_role_and_nothing_of_the_lakehouse(wired: 
     assert [(c["relation"], c["obj"]) for c in door.seen] == [("can_view", "project:p1"), ("can_publish", "project:p1")]
 
 
-def test_with_no_lakehouse_declared_a_publish_says_there_is_nowhere_to_publish_and_the_project_stays(
-    wired: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+NOWHERE = (
+    "There is nowhere to publish to: this workbench is connected to no lakehouse that can take the labels. They stay here until its operator connects one."
+)
+
+
+@pytest.mark.parametrize("state", [ProjectState.FROZEN, ProjectState.PUBLISH_FAILED])
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param({"kind": "namespace", "name": "scans", "impl": "dir", "properties": {"root": "/scans"}}, id="no-lakehouse"),
+        pytest.param({"kind": "sjobod", "name": "lake", "dir": "/lake", "identity": "none"}, id="a-directory-standing-in-for-one"),
+    ],
+)
+def test_with_nowhere_to_publish_to_the_project_says_so_and_a_publish_is_refused_and_moves_nothing(
+    wired: Any, monkeypatch: pytest.MonkeyPatch, source: dict[str, Any], state: ProjectState
 ) -> None:
-    """Labeling needs no lakehouse and a publish does: a deployment that declares none refuses the publish in plain
-    words before the project moves, so its work stays as it is."""
+    """Labeling needs no lakehouse and a publish does: the read a page is drawn from says there is nowhere to publish to,
+    and the door refuses in the same words before the project moves, so its work stays as it is."""
     door = wired(ALL_PUBLISH_DOORS)
-    _seed(door, ProjectState.FROZEN)
-    monkeypatch.setenv("WORKBENCH_SOURCES", json.dumps([{"kind": "namespace", "name": "scans", "impl": "dir", "properties": {"root": str(tmp_path)}}]))
+    _seed(door, state)
+    before = door.client.get("/projects/p1").json()["nowhere_to_publish"]
+    monkeypatch.setenv("WORKBENCH_SOURCES", json.dumps([source]))
     get_annotator_settings.cache_clear()
 
+    said = door.client.get("/projects/p1").json()["nowhere_to_publish"]
     r = door.client.post("/projects/p1/events", json={"event": "publish"})
 
     project = door.project()
-    assert r.status_code == 409, r.text
-    assert r.json()["detail"] == (
-        "annotation project p1 cannot be published: this deployment reads no Sjöbod lakehouse, so there is nowhere to publish to. "
-        "Its work stays here until a lakehouse is declared among the sources."
-    )
-    assert project is not None and project.state is ProjectState.FROZEN
+    assert (before, said, r.status_code, r.json()["detail"]) == (None, NOWHERE, 409, NOWHERE)
+    assert project is not None and project.state is state
 
 
-def test_a_publish_beside_a_lakehouse_with_no_rest_door_fails_with_the_reason_on_the_project(wired: Any) -> None:
-    """A lakehouse read from a directory has no catalog to post to. The run the door started says so on the project and
-    leaves it `publish_failed`, which the door retries from, never `publishing` against a catalog nobody named."""
+def test_a_publish_left_running_where_the_lakehouse_is_gone_fails_with_the_reason_on_the_project(wired: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A run taken up after the deployment stopped naming a lakehouse has nothing to post to: it says so on the project and
+    leaves it `publish_failed`, never `publishing` against a catalog nobody named."""
     door = wired(ALL_PUBLISH_DOORS)
     _seed(door, ProjectState.FROZEN)
+    door.store(lambda s: s.fire_project("p1", event="publish", actor="meg", target_namespace=TARGET))
+    monkeypatch.setenv("WORKBENCH_SOURCES", json.dumps([{"kind": "sjobod", "name": "lake", "dir": "/lake", "identity": "none"}]))
+    get_annotator_settings.cache_clear()
 
-    r = door.client.post("/projects/p1/events", json={"event": "publish"})
-    door.settled()
+    door.publish_run("p1")
 
     project = door.project()
-    assert r.status_code == 200, r.text
-    assert project is not None and (project.state, project.publish_error) == (
-        ProjectState.PUBLISH_FAILED,
-        "no Sjöbod lakehouse source is read over its REST door, so a publish has no catalog to post to",
-    )
+    assert project is not None and (project.state, project.publish_error) == (ProjectState.PUBLISH_FAILED, NOWHERE)
 
 
 def test_a_publish_lands_in_the_deployments_publish_warehouse_whatever_the_request_names(wired: Any, monkeypatch: pytest.MonkeyPatch) -> None:

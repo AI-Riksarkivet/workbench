@@ -69,6 +69,8 @@ class ProjectDetail(BaseModel):
     #: answers them (`annotator.people`).
     people: dict[str, str] = Field(default_factory=dict)
     exports: ExportReach
+    #: Why this deployment has nowhere to publish to (`AnnotatorSettings.nowhere_to_publish`); None where it has.
+    nowhere_to_publish: str | None
 
 
 class TaskDetail(Task):

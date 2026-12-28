@@ -277,11 +277,8 @@ async def fire_project_event(
         await _check(checker, subject, "can_publish", obj, AnnotatorAuditAction.PROJECT_PUBLISH)
         # Labeling needs no lakehouse, and a publish is the one thing that does: refused here, before the project moves,
         # so its work stays as it is and the reason is the answer to the click.
-        if get_annotator_settings().sources.lakehouse is None:
-            raise ConflictError(
-                f"annotation project {project_id} cannot be published: this deployment reads no Sjöbod lakehouse, so there is nowhere to publish to. "
-                "Its work stays here until a lakehouse is declared among the sources."
-            )
+        if (nowhere := get_annotator_settings().nowhere_to_publish) is not None:
+            raise ConflictError(nowhere)
         await _known_time_bases(store, state, project_id, caller)
     elif permission is not None:
         await _check(checker, subject, permission, obj, AnnotatorAuditAction.PROJECT_TRANSITION, event=payload.event)

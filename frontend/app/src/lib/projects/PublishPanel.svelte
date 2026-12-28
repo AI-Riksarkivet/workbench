@@ -30,6 +30,7 @@
 		people = {},
 		canPublish,
 		mayPublish = true,
+		nowhere = null,
 		onchanged,
 	}: {
 		project: Project;
@@ -42,12 +43,21 @@
 		canPublish: boolean;
 		/** Whether the READER holds `can_publish` on the project (the manager's role). */
 		mayPublish?: boolean;
+		/** Why this deployment has nowhere to publish to, or null where it has. */
+		nowhere?: string | null;
 		onchanged: () => void;
 	} = $props();
 
 	let confirmOpen = $state(false);
 	let firing = $state(false);
 	let error = $state('');
+
+	/** Why the reader cannot publish now, or null when they can. */
+	const reason = $derived.by((): string | null => {
+		if (nowhere) return nowhere;
+		if (!mayPublish) return 'Only a manager of the project publishes it.';
+		return canPublish ? null : 'Freeze the project first, so that nothing more is sent to it.';
+	});
 
 	const accepted = $derived(listing?.counts['accepted'] ?? 0);
 	const skipped = $derived(listing?.counts['skipped'] ?? 0);
@@ -77,6 +87,10 @@
 		}
 	}
 </script>
+
+{#snippet why(reason: string)}
+	<p class="text-muted-foreground text-xs" id="publish-reason">{reason}</p>
+{/snippet}
 
 <Card class="flex flex-col gap-3 p-4">
 	<div>
@@ -154,11 +168,13 @@
 				<Button
 					size="sm"
 					class="w-fit"
-					disabled={firing || !mayPublish}
+					disabled={firing || reason !== null}
+					aria-describedby={reason === null ? undefined : 'publish-reason'}
 					onclick={() => void fire('publish')}
 				>
 					<RotateCcw class="size-3.5" /> Retry publish
 				</Button>
+				{#if reason !== null}{@render why(reason)}{/if}
 				<p class="text-muted-foreground text-xs">
 					A publish that cannot be resumed (the deployment publishes elsewhere now, or its batches
 					would be sent otherwise) is abandoned: its partial table stays in the lakehouse, named
@@ -183,21 +199,13 @@
 			<Button
 				size="sm"
 				class="w-fit"
-				disabled={!canPublish || !mayPublish}
-				aria-describedby={canPublish && mayPublish ? undefined : 'publish-reason'}
+				disabled={reason !== null}
+				aria-describedby={reason === null ? undefined : 'publish-reason'}
 				onclick={() => (confirmOpen = true)}
 			>
 				<Rocket class="size-3.5" /> Publish…
 			</Button>
-			{#if !mayPublish}
-				<p class="text-muted-foreground text-xs" id="publish-reason">
-					Only a manager of the project publishes it.
-				</p>
-			{:else if !canPublish}
-				<p class="text-muted-foreground text-xs" id="publish-reason">
-					Freeze the project first, so that nothing more is sent to it.
-				</p>
-			{/if}
+			{#if reason !== null}{@render why(reason)}{/if}
 		{/if}
 		{#if project.abandoned_publishes.length > 0}
 			<div class="flex flex-col gap-1" data-testid="publish-abandoned">
@@ -222,10 +230,11 @@
 		<Dialog.Description>This is what lands, and whose names travel with it.</Dialog.Description>
 		<div class="flex flex-col gap-2 text-sm">
 			<p>
-				{accepted} accepted item{accepted === 1 ? '' : 's'} contribute their shapes;
-				{skipped}
-				skipped item{skipped === 1 ? '' : 's'}
-				land as sentinel rows (the decisions stay on the record).
+				The labels of {counted(accepted, 'accepted item')} are written. {counted(
+					skipped,
+					'skipped item',
+				)}
+				{skipped === 1 ? 'is' : 'are'} written as skipped, with no labels.
 			</p>
 			<p class="text-muted-foreground text-xs">
 				Every row carries <span class="font-mono">annotated_by</span> and

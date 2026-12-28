@@ -31,8 +31,8 @@ lakehouse's tables as lineage inputs while every published row names its item's 
 `item_table_version`). **Work in progress is the annotator's own** (owner, 2026-11-17: "Postgres
 until publish"): the labels people make live only in its Postgres, in each task's draft, until the project is published;
 the lakehouse is written once, at publish, through the catalog's doors. So labeling needs no lakehouse at all (a
-deployment with no `sjobod` source labels any source marked annotatable, and its publish says plainly there is nowhere to
-publish to), and the workbench holds no write grant in a lakehouse while people label. **Who reads what:** a lakehouse read as the person decides every read itself; every other
+deployment with no `sjobod` source, or one read from a directory (`dir`), labels any source marked annotatable, and its
+Publish screen, disabled, and its door say there is nowhere to publish to: `AnnotatorSettings.nowhere_to_publish`), and the workbench holds no write grant in a lakehouse while people label. **Who reads what:** a lakehouse read as the person decides every read itself; every other
 source, and a lakehouse read as the workbench (`identity: service`), is decided by the workbench's own OpenFGA, `reader`
 on `source:<name>` from the source's `readers` in git (`workbench.media.source_gate`; none means nobody), which the
 viewer, search and the annotator each ask: the request's caller carries the answer (`source_gate.admit`) and every read

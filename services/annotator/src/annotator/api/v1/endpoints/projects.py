@@ -232,6 +232,7 @@ async def get_project(project_id: ProjectId, checker: CheckerDep, subject: Curre
         permissions=sorted(relation for relation, allowed in zip(READER_PERMISSIONS, held, strict=True) if allowed),
         people=await store.names_of(project.principals),
         exports=export_reach(get_annotator_settings()),
+        nowhere_to_publish=get_annotator_settings().nowhere_to_publish,
     )
 
 

@@ -446,6 +446,7 @@
 							contributors={contributors?.contributors ?? []}
 							people={{ ...detail.people, ...contributors?.people }}
 							{canPublish}
+							nowhere={detail.nowhere_to_publish}
 							mayPublish={held.has('can_publish')}
 							onchanged={refresh}
 						/>
