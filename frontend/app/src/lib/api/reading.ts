@@ -84,6 +84,8 @@ class Reading {
 	#refreshed = false;
 	/** The hold the last `set` gave. */
 	#hold = 0;
+	/** The dataset whose page is shown again from what was just read of it (`asRead`). */
+	#asRead: string | null = null;
 	readonly #moves: ((dataset: string, at: string) => void)[] = [];
 
 	/** The status bar's Refresh of `dataset` is about to read the page again: its next open keeps what the reader had. */
@@ -94,6 +96,22 @@ class Reading {
 	/** The Refresh of `dataset` is done, opened or not: a later open is no Refresh's. */
 	refreshDone(dataset: string): void {
 		if (this.#refreshing === dataset) this.#refreshing = null;
+	}
+
+	/** Run `load`, which shows `dataset`'s page again after its facts and descriptor were read again: the page's load
+	 *  takes both as they are held (`isAsRead`), however long reading them took, and asks for neither a second time. */
+	async asRead(dataset: string, load: () => Promise<void>): Promise<void> {
+		this.#asRead = dataset;
+		try {
+			await load();
+		} finally {
+			if (this.#asRead === dataset) this.#asRead = null;
+		}
+	}
+
+	/** Whether `dataset`'s page is being shown again from what was just read of it. */
+	isAsRead(dataset: string): boolean {
+		return this.#asRead === dataset;
 	}
 
 	/** Read `dataset` at `versions` (`versionsOf` its facts) from now on. Answers the page's hold on them, which its

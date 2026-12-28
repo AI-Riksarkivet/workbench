@@ -1436,8 +1436,12 @@ test('a described dataset written again changes no panel until Refresh, and ever
 		signed.push(...items.map((item) => JSON.stringify(item)));
 	});
 	// Past the second in which a settled read is reused, on the page's wall clock too: the Refresh's own reads are what
-	// is counted.
+	// is counted. Its descriptor takes longer than that second to come, as a busy viewer's does.
 	await page.clock.fastForward(2_000);
+	await page.route(/\/api\/datasets\/[^/]+\/descriptor(\?|$)/, async (route) => {
+		await page.clock.fastForward(2_000);
+		await route.fallback();
+	});
 	const before = (await callsOf(page, who)).length;
 	await bar.getByRole('button', { name: 'Refresh' }).click();
 	expect(new URL((await moved).url()).searchParams.getAll('at')).toEqual([

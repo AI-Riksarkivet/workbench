@@ -55,18 +55,17 @@
 	/** Read the dataset again at its tables' latest versions, asked for explicitly (`?latest=true`, so the replica that
 	 *  answers asks the catalog first, and so does every later read of the dataset in this page life,
 	 *  `refreshFactsAtLatest`): its facts and, where it has one, its descriptor here, so a failure is the status
-	 *  bar's to say and the page stays as it was, then the loads, which reuse what was just read (`#lib/reads.svelte.ts`
-	 *  reuses a read settled within a second): each is read once. */
+	 *  bar's to say and the page stays as it was, then the loads, which take what was just read: each is read once. */
 	async function refresh(): Promise<void> {
 		await refreshFactsAtLatest(id);
 		// Read as of an older version, the page's Refresh is the way back to the latest: its address names it no more.
 		if (data.asof !== null) return openAsOf(page.url, id, null);
-		// Read at the versions the load names, the facts just read: the load reuses it.
+		// Read at the versions the load names, the facts just read: the load takes it.
 		if (datasetFacts(id).current?.stamped) await descriptorRead().refresh();
 		// The open this brings is the Refresh's: it keeps what the reader had (`#lib/api/reading.ts`).
 		versionsRead.refreshing(id);
 		try {
-			await invalidateAll();
+			await versionsRead.asRead(id, invalidateAll);
 		} finally {
 			versionsRead.refreshDone(id);
 		}

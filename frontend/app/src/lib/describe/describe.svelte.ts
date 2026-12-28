@@ -17,7 +17,7 @@ import {
 	type Answers,
 } from '#lib/api/descriptors.api.ts';
 import { datasetView } from '#lib/api/explore.api.ts';
-import { versionsOf } from '#lib/api/reading.ts';
+import { reading, versionsOf } from '#lib/api/reading.ts';
 import { dockControl } from '#lib/dock/dock-control.svelte.ts';
 import { failureText } from '#lib/failure.ts';
 
@@ -108,8 +108,9 @@ class Describing {
 				dataset,
 				text: `The change landed, but the dataset could not be read again (${failureText(err)}): reload the page.`,
 			};
+			return invalidateAll();
 		}
-		await invalidateAll();
+		await reading.asRead(dataset, invalidateAll);
 	}
 }
 

@@ -1,7 +1,7 @@
 import { ApiError } from '@workbench/explorer-api';
 import { datasetFacts, factsAsOf } from '#lib/api/datasets.api.ts';
-import { datasetView } from '#lib/api/explore.api.ts';
-import { versionsOf } from '#lib/api/reading.ts';
+import { datasetView, heldView } from '#lib/api/explore.api.ts';
+import { reading, versionsOf } from '#lib/api/reading.ts';
 import { AS_OF } from '#lib/dock/as-of.ts';
 import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
 import { failureText } from '#lib/failure.ts';
@@ -42,10 +42,16 @@ export const load: LayoutLoad = async ({ params, url, parent }) => {
 	const shown = { id, table, asof, failure: null, unreachable: false, gone: false };
 	let facts: Awaited<ReturnType<typeof datasetFacts>> | null = null;
 	try {
-		facts = await (asof === null ? datasetFacts(id) : factsAsOf({ id, asof }));
+		// What the page's own act just read again (a Refresh, a description saved) is shown as it was answered.
+		const asRead = asof === null && reading.isAsRead(id);
+		facts = await (asof !== null
+			? factsAsOf({ id, asof })
+			: asRead
+				? datasetFacts.held(id)
+				: datasetFacts(id));
 		if (!facts.stamped) return { ...shown, view: null, facts };
 		// The versions the page will read at, named before the page that shows them is mounted (`#lib/api/reading.ts`).
-		const view = await datasetView(id, versionsOf(facts));
+		const view = await (asRead ? heldView : datasetView)(id, versionsOf(facts));
 		return { ...shown, view, facts };
 	} catch (err) {
 		if (isVersionGone(err) && (facts !== null || asof !== null))
