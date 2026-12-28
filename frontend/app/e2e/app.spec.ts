@@ -565,6 +565,7 @@ test('a project’s page and an item wait for who the reader is, rather than cal
 		await page.goto(path);
 		await expect.poll(() => accountMenu(page)).toContain('Not known yet');
 		await expect(page.getByText(waiting)).toBeVisible();
+		await expect(page.getByRole('heading', { name: /Browsing/ })).toHaveCount(0);
 		answer();
 		await expect(page.getByRole('main').getByText(then, { exact: true }).first()).toBeVisible();
 		await page.unroute('**/api/annotator/me');
@@ -585,7 +586,14 @@ test('an item says that who the reader is could not be read, and opens as theirs
 	const main = page.getByRole('main');
 	await expect(main.getByText('Who you are to this project could not be read.')).toBeVisible();
 	await page.unroute('**/api/annotator/me');
+	const held = Promise.withResolvers<void>();
+	await page.route('**/api/annotator/me', async (route) => {
+		await held.promise;
+		await route.fallback();
+	});
 	await main.getByRole('button', { name: 'Try again' }).click();
+	await expect(main.getByText('Reading the item…')).toBeVisible();
+	held.resolve();
 	await expect(main.getByText('Labeling', { exact: true }).first()).toBeVisible();
 	expect(await accountMenu(page)).toMatch(/annotator@example\.com/);
 });

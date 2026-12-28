@@ -21,14 +21,14 @@ class Who {
 		return this.#answer?.ok ? this.#answer.data : null;
 	}
 
-	/** Why the annotator could not say who the reader is. */
+	/** Why the annotator could not say who the reader is, until it is asked again. */
 	get failure(): Extract<ApiResult<Me>, { ok: false }> | null {
-		return this.#answer === null || this.#answer.ok ? null : this.#answer;
+		return this.#asking !== null || this.#answer === null || this.#answer.ok ? null : this.#answer;
 	}
 
-	/** Whether the first answer is still to come. */
+	/** Whether the annotator is asked and has not said yet who the reader is. */
 	get awaited(): boolean {
-		return this.#answer === null && this.#asking !== null;
+		return this.me === null && this.#asking !== null;
 	}
 
 	/** Ask the annotator, waiting for its answer a second and a half at the most. */

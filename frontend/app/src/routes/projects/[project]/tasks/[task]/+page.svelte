@@ -249,7 +249,7 @@
 	 *  in a browse pass or wherever the canvas is read-only, labeling otherwise. Read from the panel's own state, so the
 	 *  two never disagree. */
 	const doing = $derived.by(() => {
-		if (!task || !permissions) return null;
+		if (!task || !permissions || who.me === null) return null;
 		const mode = panelState(task, permissions, me, { browsing: pass === 'browse' }).mode;
 		if (mode === 'reviewing') return 'Reviewing';
 		return mode === 'browsing' || readOnlyWhy !== null ? 'Browsing' : 'Labeling';
