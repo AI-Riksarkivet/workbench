@@ -204,6 +204,23 @@ def test_a_sort_is_stable_and_puts_what_is_absent_last(worked: _Project, params:
     assert worked.ids(**params) == expected
 
 
+def test_items_stand_in_the_order_they_were_sent_a_page_at_a_time(project: _Project) -> None:
+    """An earlier send stands first whatever its ids are (one of a release that minted them at random), and a send's
+    items stand in its own order."""
+    project.call(project.store.send_tasks, "p1", [_task("fffe-first", dataset="lake~acme$scans")])
+    sent = [f"page-{n}" for n in (7, 3, 11, 1, 9, 5, 12, 2, 8, 4, 10, 6)]
+    answer = project.client.post(
+        "/projects/p1/items", json={"items": [{"source": {"kind": "chunks", "keys": [key]}, "media": {"kind": "image"}} for key in sent]}
+    )
+    assert answer.status_code == 201, answer.text
+
+    pages = [[d["source"]["keys"][0] for d in project.page(limit=5, offset=offset)["details"]] for offset in (0, 5, 10)]
+    turned = [d["source"]["keys"][0] for d in project.page(order="desc")["details"]]
+
+    stands = ["fffe-first", *sent]
+    assert (pages, turned) == ([stands[:5], stands[5:10], stands[10:]], stands[::-1])
+
+
 def test_a_page_around_an_item_holds_its_neighbours_and_says_where_it_sits(project: _Project) -> None:
     project.call(project.store.send_tasks, "p1", [_task(f"t{i:04d}") for i in range(50)])
 

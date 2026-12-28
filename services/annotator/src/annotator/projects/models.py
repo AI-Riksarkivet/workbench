@@ -8,8 +8,8 @@ drafts, reviews) is the annotator's own and never enters the governed plane unti
 import guard in `services/annotator/tests/test_annotation_projects_machine.py` makes that mechanical rather than a
 promise; the documents are stored by `annotator.state.store`.
 
-Ids are `uuid4().hex`, not UUID7: the deployed interpreter is CPython 3.13 (`uuid.uuid7` is absent)
-and ordering comes from `created_at` and the task id, so a ULID dependency would buy nothing.
+Ids are random (`uuid4().hex`): when a document was made is a stamp of its own. A sent item's id begins with its place
+in its send (`sent_id`), which with the send's instant is the order items stand in.
 """
 
 from __future__ import annotations
@@ -32,6 +32,12 @@ from workbench.published_labels import LabelFormatVersion
 def new_id() -> str:
     """A fresh document id (uuid4 hex, per §4)."""
     return uuid4().hex
+
+
+def sent_id(place: int) -> str:
+    """A fresh id for the item at ``place`` (from 0) in its send: eight hex digits of the place, then 96 random bits, so
+    a send's ids sort in the order it named its items."""
+    return f"{place:08x}{uuid4().hex[8:]}"
 
 
 class ProjectState(StrEnum):

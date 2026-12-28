@@ -57,7 +57,7 @@ from annotator.projects.machines import (
     project_transition,
 )
 from annotator.projects.masks import check_mask_fields
-from annotator.projects.models import AnnotationProject, Chosen, ItemSource, MediaRef, SamplingStrategy, SentSource, Shape, ShapeType, Task, TaskState, new_id
+from annotator.projects.models import AnnotationProject, Chosen, ItemSource, MediaRef, SamplingStrategy, SentSource, Shape, ShapeType, Task, TaskState, sent_id
 from annotator.projects.ontology import ShapeLike, membership_violation
 from annotator.sampling import SAMPLING_OFF, SCORED, NoSuchProposal, why_unavailable
 from annotator.similar import neighbours
@@ -570,7 +570,7 @@ async def send_items(
         # Every replica of a group gets the SAME suggestion: consensus asks several people the same question.
         tasks.append(
             Task(
-                task_id=item.task_id or new_id(),
+                task_id=item.task_id or sent_id(index),
                 project_id=project_id,
                 source=source,
                 media=item.media.model_copy(update={"time_base": bases[index]}),

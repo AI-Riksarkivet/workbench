@@ -2,7 +2,7 @@
 
 A project accumulates an item per sent row per replica for its whole life, so a page of it is read the way a table is,
 never by reading every item into the browser: the filters below are SQL over the narrow columns `schema.sql` generates
-from each task's document, the order is stable (the chosen key, then the task id), and a page is a bounded offset into
+from each task's document, the order is stable (the chosen key, then the order items were sent in), and a page is a bounded offset into
 it. Every number one answer carries (the page, how many match, the count per state, where one item sits) is read in
 ONE repeatable-read snapshot, so a page and its counts never disagree with one another.
 
@@ -51,7 +51,7 @@ MAX_NEAR: Final = 200
 
 
 class TaskSort(StrEnum):
-    """What a listing is ordered by. `item` is the task id, the order items were minted in within one send."""
+    """What a listing is ordered by. `item` is the order items were sent in (`_SENT_ORDER`)."""
 
     ITEM = "item"
     STATE = "state"
@@ -94,8 +94,13 @@ STATE_ORDER: Final = (
     TaskState.SKIPPED,
 )
 
+#: The order items were sent in: the instant of their send, then their ids, which a send mints in its own order
+#: (`models.sent_id`). An item stored before sends were stamped is older than any that names one. Within a send whose
+#: ids were minted at random (an earlier release's), or whose sender named them, the id alone decides.
+_SENT_ORDER: Final = sql.SQL("sent_at ASC NULLS FIRST, task_id ASC")
+_SENT_ORDER_TURNED: Final = sql.SQL("sent_at DESC NULLS LAST, task_id DESC")
+
 _SORT_KEY: Final = {
-    TaskSort.ITEM: sql.SQL("task_id"),
     TaskSort.STATE: sql.SQL("array_position({}::text[], state)").format(sql.Literal([str(s) for s in STATE_ORDER])),
     TaskSort.ASSIGNEE: sql.SQL("assignee"),
     TaskSort.SENT: sql.SQL("sent_at"),
@@ -148,9 +153,9 @@ _NOVELTY_RANK: Final = sql.SQL("CASE WHEN novelty IS NOT NULL THEN 0 ELSE 1 END"
 #: novelty order the even ones, and an item in both stands at the earlier. NULL for an item with neither number.
 _MIX_PLACE: Final = sql.SQL(
     "LEAST("
-    "CASE WHEN doubt IS NOT NULL THEN 2 * row_number() OVER (PARTITION BY doubt IS NOT NULL ORDER BY doubt DESC, task_id) - 1 END, "
-    "CASE WHEN novelty IS NOT NULL THEN 2 * row_number() OVER (PARTITION BY novelty IS NOT NULL ORDER BY novelty DESC, task_id) END)"
-)
+    "CASE WHEN doubt IS NOT NULL THEN 2 * row_number() OVER (PARTITION BY doubt IS NOT NULL ORDER BY doubt DESC, {0}) - 1 END, "
+    "CASE WHEN novelty IS NOT NULL THEN 2 * row_number() OVER (PARTITION BY novelty IS NOT NULL ORDER BY novelty DESC, {0}) END)"
+).format(_SENT_ORDER)
 
 
 class Near(BaseModel):
@@ -472,18 +477,18 @@ async def _strategy_of(conn: Connection, project_id: str) -> SamplingStrategy:
 
 def _order(sort: TaskSort, order: SortOrder, strategy: SamplingStrategy, near: Near | None) -> sql.Composed:
     if near is not None:
-        # The neighbours' own order, nearest first, whatever was asked; an item's replicas by task id.
-        return sql.SQL("array_position({}::text[], unit), task_id ASC").format(sql.Literal(near.units))
+        # The neighbours' own order, nearest first, whatever was asked; an item's replicas in item order.
+        return sql.SQL("array_position({}::text[], unit), {}").format(sql.Literal(near.units), _SENT_ORDER)
     direction = sql.SQL("DESC") if order is SortOrder.DESC else sql.SQL("ASC")
     if sort is TaskSort.SAMPLING and strategy in _SAMPLING_ORDER:
         rank, within = _SAMPLING_ORDER[strategy]
-        return sql.SQL("{} {}, {}, task_id ASC").format(rank, direction, within)
+        return sql.SQL("{} {}, {}, {}").format(rank, direction, within, _SENT_ORDER)
     if sort in (TaskSort.ITEM, TaskSort.SAMPLING):
-        return sql.SQL("task_id {}").format(direction)
+        return sql.Composed([_SENT_ORDER_TURNED if order is SortOrder.DESC else _SENT_ORDER])
     if sort is TaskSort.JUDGE:
-        return sql.SQL("{} {}, submitted_at ASC NULLS LAST, task_id ASC").format(_JUDGE_RANK, direction)
+        return sql.SQL("{} {}, submitted_at ASC NULLS LAST, {}").format(_JUDGE_RANK, direction, _SENT_ORDER)
     # NULLS LAST either way: an item with no such instant (or no assignee) is never what a person sorted to find.
-    return sql.SQL("{} {} NULLS LAST, task_id ASC").format(_SORT_KEY[sort], direction)
+    return sql.SQL("{} {} NULLS LAST, {}").format(_SORT_KEY[sort], direction, _SENT_ORDER)
 
 
 async def page_of(
