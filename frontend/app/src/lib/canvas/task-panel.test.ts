@@ -51,6 +51,16 @@ describe('the canvas’s side panel', () => {
 		]);
 	});
 
+	it('says a submission is accepted at once where the item asks for no review', () => {
+		const said = (review_required: boolean) =>
+			panelState(task('claimed', { assignee: 'dex~ada', review_required }), ANNOTATOR, 'dex~ada')
+				.detail;
+		expect([said(true), said(false)]).toEqual([
+			'Your claim: label the item, then submit it for review.',
+			'Your claim: label the item, then submit it. It is accepted at once: the project asks for no review.',
+		]);
+	});
+
 	it('is someone else’s claim, offering nothing', () => {
 		const panel = panelState(task('claimed', { assignee: 'dex~bo' }), REVIEWER, 'dex~ada');
 		expect([panel.mode, panel.title, panel.actions]).toEqual(['held', 'Held by bo', []]);

@@ -25,6 +25,7 @@
 	} from '#lib/api/assist.api.ts';
 	import { sentence } from '#lib/projects/presentation.ts';
 	import type { AnnotatorController } from './controller.svelte.ts';
+	import { counted } from '#lib/words.ts';
 
 	let {
 		controller,
@@ -202,7 +203,7 @@
 		>
 			<Sparkles class="size-3" />
 			{armed.title || armed.name}{controller.assistPoints.length > 0
-				? ` · ${controller.assistPoints.length} point${controller.assistPoints.length === 1 ? '' : 's'}`
+				? ` · ${counted(controller.assistPoints.length, 'point')}`
 				: ''}
 			{#if takes(armed, 'points')}
 				<Button

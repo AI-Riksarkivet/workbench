@@ -124,6 +124,7 @@
 	import { pressed as isKey } from '@workbench/keys';
 	import { nearestUnit, secondsOf, unitAt, unitsIn } from '@workbench/timeline/time-base';
 	import type { Part } from '../media.ts';
+	import { counted } from '#lib/words.ts';
 
 	let {
 		controller,
@@ -921,11 +922,10 @@
 
 	/** What a reader who takes no edit sees counted: the tracks on a video and the regions, each said once. */
 	const countLine = $derived.by(() => {
-		const said = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
 		const tracks = controller.tracks.length;
-		if (kind !== 'video') return said(regions.length, 'region');
-		if (regions.length === 0) return said(tracks, 'track');
-		return `${said(tracks, 'track')} · ${said(regions.length, 'region')}`;
+		if (kind !== 'video') return counted(regions.length, 'region');
+		if (regions.length === 0) return counted(tracks, 'track');
+		return `${counted(tracks, 'track')} · ${counted(regions.length, 'region')}`;
 	});
 
 	// ── what the selected region says ──

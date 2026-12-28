@@ -46,6 +46,7 @@
 		type SendSource,
 	} from '#lib/explore/send.ts';
 	import type { Proposal } from '#lib/api/projects.types.ts';
+	import { counted } from '#lib/words.ts';
 
 	let {
 		open = $bindable(false),
@@ -220,8 +221,8 @@
 	let done = $state<{ projectId: string; sent: number; already: number } | null>(null);
 
 	const refusal = $derived(sendRefusal({ fetched: keys.length, total }));
-	const count = $derived(`${total.toLocaleString()} item${total === 1 ? '' : 's'}`);
-	const items = (n: number): string => `${n.toLocaleString()} item${n === 1 ? '' : 's'}`;
+	const items = (n: number): string => counted(n, 'item');
+	const count = $derived(items(total));
 
 	async function sendTo(projectId: string): Promise<void> {
 		sending = true;
@@ -374,7 +375,7 @@
 									size={12}
 									class="transition-transform group-data-[state=open]:rotate-90 motion-reduce:transition-none"
 								/>
-								{unfit.length === 1 ? '1 project' : `${unfit.length} projects`}
+								{counted(unfit.length, 'project')}
 								{unfit.length === 1 ? 'has' : 'have'} no class for {unfit[0]?.cannot?.items}
 							</Collapsible.Trigger>
 							<Collapsible.Content>

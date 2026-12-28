@@ -27,6 +27,7 @@
 	} from './item-query.ts';
 	import { ANNOTATOR_HINT, STATE_LABELS } from './presentation.ts';
 	import type { TaskDetail } from '#lib/api/projects.types.ts';
+	import { counted } from '#lib/words.ts';
 
 	let {
 		projectId,
@@ -114,9 +115,7 @@
 				data-testid="browse-start"
 				title="Look through the items whose work holds a shape or a link one at a time on the canvas, claiming none and changing nothing"
 			>
-				<Play class="size-3.5" /> Browse {listing?.matched ?? 0} item{listing?.matched === 1
-					? ''
-					: 's'}
+				<Play class="size-3.5" /> Browse {counted(listing?.matched ?? 0, 'item')}
 			</Button>
 		{/if}
 	</div>

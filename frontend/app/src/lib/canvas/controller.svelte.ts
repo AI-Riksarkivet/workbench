@@ -4230,7 +4230,7 @@ export class AnnotatorController implements Zoomable {
 			if (refining) this._assistSessionRows = added;
 			const below = proposals.length - kept.length;
 			const said = [
-				`${kept.length} proposal${kept.length === 1 ? '' : 's'} from ${answer.data.model} ${answer.data.version}${kept.length > 0 ? ': A keeps, R rejects, Alt+A keeps all, Alt+R removes all' : ''}`,
+				`${counted(kept.length, 'proposal')} from ${answer.data.model} ${answer.data.version}${kept.length > 0 ? ': A keeps, R rejects, Alt+A keeps all, Alt+R removes all' : ''}`,
 				below > 0 ? `${below} below the ${this.assistMinConfidence.toFixed(2)} threshold` : '',
 				dropped.length > 0 ? `${dropped.length} outside this task's classes (${dropped[0]})` : '',
 			].filter(Boolean);

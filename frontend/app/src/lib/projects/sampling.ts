@@ -18,6 +18,7 @@ import type {
 	SamplingStrategy,
 	TaskDetail,
 } from '#lib/api/projects.types.ts';
+import { counted } from '#lib/words.ts';
 
 /** Each strategy as a person reads it. */
 export const STRATEGY_LABELS: Record<SamplingStrategy, string> = {
@@ -71,7 +72,7 @@ export function samplingDetail(
 	const novelty = item?.novelty;
 	if (novelty)
 		lines.push(
-			`Distance ${number(novelty.novelty)} from the nearest of ${novelty.against} labelled item${novelty.against === 1 ? '' : 's'}, by ${novelty.vectors}${novelty.model ? ` (${novelty.model})` : ''}, measured for ${novelty.asked_by}, ${when(novelty.measured_at)}`,
+			`Distance ${number(novelty.novelty)} from the nearest of ${counted(novelty.against, 'labelled item')}, by ${novelty.vectors}${novelty.model ? ` (${novelty.model})` : ''}, measured for ${novelty.asked_by}, ${when(novelty.measured_at)}`,
 		);
 	return lines;
 }
@@ -110,7 +111,7 @@ export function samplingLine(state: SamplingState): { warn: boolean; text: strin
 /** What is said of the items no model can be asked about (``asks`` false) and no score column scored. */
 export function unaskedLine(state: SamplingState): string | null {
 	if (!scores(state.strategy) || state.asks || state.unscored === 0) return null;
-	return `No model can be asked about the ${state.unscored} item${state.unscored === 1 ? '' : 's'} their dataset does not score.`;
+	return `No model can be asked about the ${counted(state.unscored, 'item')} their dataset does not score.`;
 }
 
 /** Whether a refused ask says the model itself cannot answer, rather than something about the one item asked. */

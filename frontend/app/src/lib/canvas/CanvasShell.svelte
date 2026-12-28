@@ -61,6 +61,7 @@
 	import type { StreamPosition } from './task-stream.ts';
 	import { TOOL_KEYS, gestureOf, isCvTool } from './tool-defs.ts';
 	import { TIME_LETTERS } from './temporal/time-keys.ts';
+	import { counted } from '#lib/words.ts';
 
 	let {
 		task,
@@ -380,7 +381,7 @@
 	const countText = $derived.by(() => {
 		if (controller.opening === 'loading') return 'Loading…';
 		const hidden = controller.hiddenShapes.size;
-		return `${count} annotation${count === 1 ? '' : 's'}${hidden > 0 ? ` · ${hidden} hidden` : ''}`;
+		return `${counted(count, 'annotation')}${hidden > 0 ? ` · ${hidden} hidden` : ''}`;
 	});
 
 	const claimOffered = $derived(

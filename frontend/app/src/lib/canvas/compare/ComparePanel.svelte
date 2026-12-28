@@ -19,6 +19,7 @@
 	import type { AnnotatorController } from '../controller.svelte.ts';
 	import type { DiffEntry, DiffKind } from './compare.ts';
 	import { pointSlice } from '#lib/labels/codepoints.ts';
+	import { counted } from '#lib/words.ts';
 
 	let {
 		controller,
@@ -179,7 +180,7 @@
 				</p>
 			{/if}
 			<p class="text-muted-foreground mt-1 text-xs" role="status" data-testid="compare-summary">
-				{differences.length} difference{differences.length === 1 ? '' : 's'} · {alike} alike
+				{counted(differences.length, 'difference')} · {alike} alike
 			</p>
 			<ul
 				class="mt-1 flex max-h-48 flex-col gap-0.5 overflow-y-auto"

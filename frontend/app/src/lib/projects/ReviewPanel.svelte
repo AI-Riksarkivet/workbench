@@ -38,6 +38,7 @@
 	import { ANNOTATOR_HINT } from './presentation.ts';
 	import { takeVerdict } from './pass-verdict.ts';
 	import type { TaskDetail } from '#lib/api/projects.types.ts';
+	import { counted } from '#lib/words.ts';
 
 	let {
 		projectId,
@@ -160,9 +161,8 @@
 		{:else}
 			<div class="flex flex-wrap items-center gap-4">
 				<p class="text-sm" data-testid="review-waiting">
-					{listing.matched} item{listing.matched === 1 ? '' : 's'} wait{listing.matched === 1
-						? 's'
-						: ''} for your review.
+					{counted(listing.matched, 'item')}
+					{listing.matched === 1 ? 'waits' : 'wait'} for your review.
 				</p>
 				<!-- The canvas's keys, said once where the pass starts. -->
 				<ul class="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">

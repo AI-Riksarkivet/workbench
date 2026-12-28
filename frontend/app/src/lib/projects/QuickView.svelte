@@ -18,7 +18,7 @@
 	import { ChevronLeft, ChevronRight, ExternalLink, X } from '@lucide/svelte';
 
 	import { datasetVersionText, predictedLabels } from './item-columns.ts';
-	import { eventLabel } from './presentation.ts';
+	import { eventLabel, landsIn } from './presentation.ts';
 	import StateWord from './StateWord.svelte';
 	import { neighbours } from './quick-view.ts';
 	import { taskTileUrl } from './task-media.ts';
@@ -132,7 +132,7 @@
 					data-testid="quick-{event}"
 					onclick={() => onfire?.(task, event)}
 				>
-					{eventLabel(event)}
+					{eventLabel(event, landsIn([task]))}
 				</Button>
 			{/each}
 			<Button size="sm" variant="ghost" href={canvasHref(task)}>

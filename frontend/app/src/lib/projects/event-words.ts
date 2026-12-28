@@ -5,7 +5,7 @@
  * naming the item it was done to, or how many items for an action over many.
  */
 import type { Intent } from './label-grid.ts';
-import { eventLabel } from './presentation.ts';
+import { eventLabel, type Lands } from './presentation.ts';
 
 /** An action's words: while it runs, and once it is done. */
 export interface Wording {
@@ -17,7 +17,6 @@ export interface Wording {
 const EVENTS: Record<string, Wording> = {
 	claim: { running: 'Claiming', done: 'Claimed' },
 	release: { running: 'Releasing', done: 'Released' },
-	submit: { running: 'Submitting for review', done: 'Submitted for review' },
 	skip: { running: 'Skipping', done: 'Skipped' },
 	requeue: { running: 'Requeuing', done: 'Requeued' },
 	reopen: { running: 'Reopening', done: 'Reopened' },
@@ -26,8 +25,17 @@ const EVENTS: Record<string, Wording> = {
 	request_changes: { running: 'Sending back', done: 'Sent back' },
 };
 
-/** The words of ``event``; an event the task machine grows that has no words here is called by its button's. */
-export function eventWording(event: string): Wording {
+/** A submission's words, by where it lands. */
+const SUBMIT: Record<Lands, Wording> = {
+	review: { running: 'Submitting for review', done: 'Submitted for review' },
+	accepted: { running: 'Submitting', done: 'Submitted and accepted' },
+	either: { running: 'Submitting', done: 'Submitted' },
+};
+
+/** The words of ``event``, a submission's by where it `lands`; an event the task machine grows that has no words here is
+ *  called by its button's. */
+export function eventWording(event: string, lands: Lands = 'review'): Wording {
+	if (event === 'submit') return SUBMIT[lands];
 	const known = EVENTS[event];
 	if (known) return known;
 	const label = eventLabel(event).replace('…', '');

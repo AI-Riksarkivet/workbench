@@ -63,6 +63,7 @@
 		rearranged,
 		parseTaskYaml,
 	} from './task-yaml.ts';
+	import { counted } from '#lib/words.ts';
 
 	/** The organisations the reader belongs to (`GET /me`): each one's projects are listed, and a new project is
 	 *  created in one of them. */
@@ -564,8 +565,10 @@
 							{#if progress.total === 0}
 								No items yet
 							{:else}
-								{progress.done.toLocaleString()} of {progress.total.toLocaleString()}
-								{(project.consensus_n ?? 1) > 1 ? 'replicas' : 'items'} finished
+								{progress.done.toLocaleString()} of {counted(
+									progress.total,
+									(project.consensus_n ?? 1) > 1 ? 'replica' : 'item',
+								)} finished
 							{/if}
 							{#if project.publish_error && project.state !== 'publish_failed'}
 								· <span class="text-destructive-ink">publish failed</span>

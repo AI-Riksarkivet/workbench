@@ -25,6 +25,7 @@
 	import type { AnnotatorController } from './controller.svelte.ts';
 	import { provenanceOf } from '#lib/labels/annotation-rows.ts';
 	import TrackControls from './temporal/TrackControls.svelte';
+	import { counted } from '#lib/words.ts';
 
 	let { controller }: { controller: AnnotatorController } = $props();
 
@@ -60,10 +61,11 @@
 	<div class="flex shrink-0 flex-col gap-3 p-3" data-testid="annotation-detail">
 		<div class="flex items-center gap-2">
 			<span class="min-w-0 truncate text-sm" data-testid="detail-name"
-				>{#if track}{controller.trackName(track.group)} · track · {track.keyframes.length} keyframe{track
-						.keyframes.length === 1
-						? ''
-						: 's'}{:else}{row.shape ? shapeTypeLabel(row.shape) : 'Annotation'}
+				>{#if track}{controller.trackName(track.group)} · track · {counted(track.keyframes.length, 'keyframe')}{:else}{row.shape
+						? shapeTypeLabel(
+								row.shape,
+							)
+						: 'Annotation'}
 					{controller.queuePos.at > 0 ? `#${controller.queuePos.at}` : ''}{/if}</span
 			>
 			<Badge variant={statusVariant(row.status)} title={STATUS_MEANING}

@@ -8,6 +8,7 @@
 	import type { AnnotatorController } from '../controller.svelte.ts';
 	import TextLines from './TextLines.svelte';
 	import type { TextLine } from '#lib/labels/spans.ts';
+	import { counted } from '#lib/words.ts';
 
 	let { controller, lines }: { controller: AnnotatorController; lines: readonly TextLine[] } =
 		$props();
@@ -45,7 +46,7 @@
 >
 	<div class="flex items-center justify-between px-3 py-1">
 		<span class="text-muted-foreground text-xs"
-			>Text · {lines.length} line{lines.length === 1 ? '' : 's'}{controller.editing
+			>Text · {counted(lines.length, 'line')}{controller.editing
 				? ' · select a stretch to mark it'
 				: ''}</span
 		>

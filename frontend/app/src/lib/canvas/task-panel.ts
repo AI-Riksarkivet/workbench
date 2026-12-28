@@ -68,7 +68,9 @@ export function panelState(
 					title: 'Labeling',
 					detail: sentBack
 						? `Sent back by ${personName(sentBack.by)}: fix and submit again.`
-						: 'Your claim: label the item, then submit it for review.',
+						: task.review_required
+							? 'Your claim: label the item, then submit it for review.'
+							: 'Your claim: label the item, then submit it. It is accepted at once: the project asks for no review.',
 					actions: offered(task, ['submit', 'release']),
 					note: sentBack,
 				};

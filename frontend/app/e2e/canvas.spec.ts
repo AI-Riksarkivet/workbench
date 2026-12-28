@@ -2148,7 +2148,7 @@ test('an undo that would put more shapes in one save than a save takes is refuse
 	await openHolding(page, () => proposals);
 	const shapes = page.getByTestId('annotate-count');
 	const saveState = page.getByTestId('canvas-save');
-	await expect(shapes).toContainText('5001 annotations');
+	await expect(shapes).toContainText('5,001 annotations');
 	// Their removal saved, as the proposals' own door would (the annotator takes it in one revision), and the rows read
 	// after it, as what changed since the revision held, or whole: none.
 	let removed = false;
@@ -2209,7 +2209,7 @@ test('removing or keeping every proposal, and undoing and redoing either, builds
 	);
 	await openHolding(page, () => proposals);
 	const shapes = page.getByTestId('annotate-count');
-	await expect(shapes).toContainText('3000 annotations');
+	await expect(shapes).toContainText('3,000 annotations');
 	const keepAll = page.getByTestId('keep-all-proposals');
 	// How many times the canvas built its panels' list of rows (`#lib/rows-listed.ts`).
 	const listed = () =>
@@ -2226,7 +2226,7 @@ test('removing or keeping every proposal, and undoing and redoing either, builds
 	// The panels that read the list each read it once per change: a few builds an action, however many shapes it is over.
 	const BUILDS = 3;
 	const removed = () => expect(shapes).toHaveText('0 annotations');
-	const back = () => expect(shapes).toHaveText('3000 annotations');
+	const back = () => expect(shapes).toHaveText('3,000 annotations');
 	const press = (key: string) => () => page.keyboard.press(key);
 
 	expect(
@@ -6043,7 +6043,9 @@ test('a translucent outline covers each pixel within half its stroke once and no
 			}),
 		];
 		await page.reload();
-		await expect(page.getByTestId('annotate-count')).toContainText(`${rows.length} annotations`);
+		await expect(page.getByTestId('annotate-count')).toContainText(
+			`${rows.length.toLocaleString('en')} annotations`,
+		);
 		await ready(page);
 		await fitted(page);
 		const at = await stageView(page, { zoom, panX: ORIGIN.x, panY: ORIGIN.y });
@@ -7717,7 +7719,9 @@ test('at 5,000 shapes the opening uploads the shapes in at most 6 writes and dra
 		}),
 	];
 	await openHolding(page, () => rows);
-	await expect(page.getByTestId('annotate-count')).toContainText(`${rows.length} annotations`);
+	await expect(page.getByTestId('annotate-count')).toContainText(
+		`${rows.length.toLocaleString('en')} annotations`,
+	);
 	await fitted(page);
 	// Records: a box one, a polygon one a point (its closing segment included), a mask none.
 	const records = rows.reduce(
@@ -7847,7 +7851,9 @@ test('at 5,000 shapes the opening uploads the shapes in at most 6 writes and dra
 	await page.keyboard.press('b');
 	await drag(point(110, 20), point(150, 60));
 	await page.getByTestId('class-picker').getByRole('option').first().click();
-	await expect(page.getByTestId('annotate-count')).toContainText(`${rows.length + 1} annotations`);
+	await expect(page.getByTestId('annotate-count')).toContainText(
+		`${(rows.length + 1).toLocaleString('en')} annotations`,
+	);
 	await expect.poll(async () => (await seen()).storageBytes).toBeGreaterThan(0);
 	const drawn = await seen();
 	expect(drawn.storageBytes).toBeLessThanOrEqual(4096);
@@ -7881,7 +7887,9 @@ test('at 5,000 shapes the opening uploads the shapes in at most 6 writes and dra
 		});
 	});
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
-	await expect(page.getByTestId('annotate-count')).toContainText(`${rows.length} annotations`);
+	await expect(page.getByTestId('annotate-count')).toContainText(
+		`${rows.length.toLocaleString('en')} annotations`,
+	);
 	await expect(page.getByTestId('canvas-save')).toHaveText('Saved');
 	// Counted from the table read again alone: the view moved, so a frame draws that table, every one of its masks in
 	// the one draw (none waits to be painted), and none was painted or uploaded again for it.
@@ -7917,7 +7925,9 @@ test('at 5,000 shapes the annotation list draws only the entries in its view: sc
 		}),
 	];
 	await openHolding(page, () => rows);
-	await expect(page.getByTestId('annotate-count')).toContainText(`${rows.length} annotations`);
+	await expect(page.getByTestId('annotate-count')).toContainText(
+		`${rows.length.toLocaleString('en')} annotations`,
+	);
 	await fitted(page);
 	const list = page.getByTestId('annotation-list').getByRole('list', { name: 'Annotations' });
 	const entries = list.getByRole('listitem');
@@ -7967,7 +7977,9 @@ test('at 5,000 shapes the annotation list draws only the entries in its view: sc
 	// A box drawn is the list's new last entry.
 	await page.keyboard.press('Escape');
 	await drawBox(page, { x: 110, y: 20 }, { x: 150, y: 60 });
-	await expect(page.getByTestId('annotate-count')).toContainText(`${rows.length + 1} annotations`);
+	await expect(page.getByTestId('annotate-count')).toContainText(
+		`${(rows.length + 1).toLocaleString('en')} annotations`,
+	);
 	const back = page.getByRole('button', { name: 'Back to list' });
 	if (await back.isVisible()) await back.click();
 	await list.evaluate((ul) => ul.parentElement!.scrollTo(0, ul.scrollHeight));

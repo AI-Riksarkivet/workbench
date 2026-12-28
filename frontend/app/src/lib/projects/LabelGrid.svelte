@@ -94,7 +94,7 @@
 	import ListSkeleton from './ListSkeleton.svelte';
 	import MediaThumb from './MediaThumb.svelte';
 	import StateWord from './StateWord.svelte';
-	import { ANNOTATOR_HINT, eventLabel } from './presentation.ts';
+	import { ANNOTATOR_HINT, eventLabel, landsIn } from './presentation.ts';
 	import {
 		askWording,
 		eventWording,
@@ -162,6 +162,7 @@
 		type Written,
 	} from './label-run.ts';
 	import type { SamplingStrategy, TaskDetail } from '#lib/api/projects.types.ts';
+	import { counted } from '#lib/words.ts';
 
 	let {
 		projectId,
@@ -631,7 +632,7 @@
 		unchanged: string;
 	}
 	const CHANGED: Words = { done: (n) => `${n} changed`, unchanged: 'already so' };
-	const MOVED: Words = { done: (n) => `${n} item${n === 1 ? '' : 's'}`, unchanged: 'already so' };
+	const MOVED: Words = { done: (n) => counted(n, 'item'), unchanged: 'already so' };
 	const ANSWERED: Words = { done: (n) => `${n} answered`, unchanged: 'found nothing' };
 
 	/** Report ``results`` of ``what`` over ``targets`` on each cell and in one summary: how many changed (a label), moved
@@ -916,8 +917,9 @@
 	const flaggedReturns = $derived(returnable.filter((t) => (t.judgement?.flags.length ?? 0) > 0));
 	let flagsRight = $state(true);
 	function fireAll(event: string, message?: string): void {
-		const ids = targetsFor(selected, [...selection], event).map((t) => t.task_id);
-		const what = eventWording(event);
+		const chosen = targetsFor(selected, [...selection], event);
+		const ids = chosen.map((t) => t.task_id);
+		const what = eventWording(event, landsIn(chosen));
 		enqueue(async () => {
 			const targets = current(ids);
 			const results = await pooled(
@@ -1312,8 +1314,7 @@
 			},
 		]),
 	);
-	const proposalCount = (n: number): string =>
-		`${n} proposal${n === 1 ? '' : 's'} to keep or remove`;
+	const proposalCount = (n: number): string => `${counted(n, 'proposal')} to keep or remove`;
 	/** The proposals the next keep or remove acts on: the selection's, or the focused item's. */
 	const acting = $derived(
 		proposalsIn(selection.size > 0 ? selected : tasks.slice(focusAt, focusAt + 1)),
@@ -1407,7 +1408,7 @@
 			<!-- A find-similar that found nothing to compare says only why (below), and counts no items. -->
 			{#if listing && !similar?.reason}
 				<span class="text-muted-foreground text-xs tabular-nums" data-testid="grid-count">
-					{matched.toLocaleString()} item{matched === 1 ? '' : 's'}
+					{counted(matched, 'item')}
 				</span>
 			{/if}
 			<Button
@@ -1630,10 +1631,10 @@
 				data-testid="grid-proposals"
 			>
 				<span class="text-muted-foreground text-xs" data-testid="grid-proposals-count"
-					>{selection.size > 0 ? 'The selection' : 'The item in focus'} holds {acting} proposal{acting ===
-					1
-						? ''
-						: 's'}</span
+					>{selection.size > 0 ? 'The selection' : 'The item in focus'} holds {counted(
+						acting,
+						'proposal',
+					)}</span
 				>
 				<Button
 					variant="secondary"
@@ -2177,7 +2178,10 @@
 						data-testid="grid-bulk-{action.event}"
 						onclick={() => fireAll(action.event)}
 					>
-						{eventLabel(action.event).replace('…', '')}
+						{eventLabel(
+							action.event,
+							landsIn(targetsFor(selected, [...selection], action.event)),
+						).replace('…', '')}
 						{action.count}
 					</Button>
 				{/each}
@@ -2245,7 +2249,7 @@
 
 <SendBackDialog
 	bind:open={sendBackOpen}
-	title="Send back {returnable.length} item{returnable.length === 1 ? '' : 's'}"
+	title="Send back {counted(returnable.length, 'item')}"
 	description="The note travels with each item to its annotator: say what should change on all of them."
 	testid="grid-send-back"
 	question={flaggedReturns.length > 0 ? judgeQuestion : undefined}

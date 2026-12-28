@@ -25,6 +25,7 @@
 	import { fireTaskEvent } from '#lib/api/projects.api.ts';
 	import type { Judgement, TaskDetail } from '#lib/api/projects.types.ts';
 	import JudgeQuestion from '#lib/projects/JudgeQuestion.svelte';
+	import { eventLabel, landsIn } from '#lib/projects/presentation.ts';
 	import JudgeVerdict from '#lib/projects/JudgeVerdict.svelte';
 	import PersonName from '#lib/identity/PersonName.svelte';
 	import SendBackDialog from '#lib/projects/SendBackDialog.svelte';
@@ -34,6 +35,7 @@
 	import { ANNOTATION_KEYS, REVIEW_KEYS } from './canvas-keys.ts';
 	import { ariaKeys, pressed } from '@workbench/keys';
 	import { keyIsTaken } from '@workbench/keys/owner';
+	import { counted } from '#lib/words.ts';
 
 	let {
 		controller,
@@ -162,14 +164,14 @@
 		fix_and_accept: 'Save the fixes you made here and accept the work with them (Shift+F)',
 		request_changes: 'Send it back to its annotator with a note (Shift+R)',
 	};
-	const LABELS: Record<string, string> = {
-		submit: 'Submit for review',
+	const LABELS: Record<string, string> = $derived({
+		submit: eventLabel('submit', landsIn([task])),
 		release: 'Put back',
 		accept: 'Accept',
 		fix_and_accept: 'Accept with my fixes',
 		request_changes: 'Send back…',
 		claim: 'Claim',
-	};
+	});
 	/** A reviewer's verdict by key, from anywhere on the page but a field: Shift+A accepts, Shift+F accepts with the
 	 *  fixes made here, Shift+R opens the note that sends it back. Only what the panel offers. */
 	function onKeydown(e: KeyboardEvent): void {
@@ -272,8 +274,7 @@
 				<li class="flex gap-2">
 					{@render blocks()}
 					<span
-						>{blockers.unlabelled.length}
-						{unlabelledNoun}{blockers.unlabelled.length === 1 ? '' : 's'} without a class:
+						>{counted(blockers.unlabelled.length, unlabelledNoun)} without a class:
 						{#each blockers.unlabelled.slice(0, 8) as index, i (index)}
 							{i > 0 ? ', ' : ''}<button
 								type="button"

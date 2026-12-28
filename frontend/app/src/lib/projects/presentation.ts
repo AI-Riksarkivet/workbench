@@ -120,11 +120,29 @@ export const EVENT_LABELS: Record<PersonEvent, string> = {
 	reopen: 'Reopen',
 };
 
+/** Where a submission lands: with a reviewer, accepted at once, or either, item by item. */
+export type Lands = 'review' | 'accepted' | 'either';
+
+/** Where a submission of `tasks` lands. Each keeps from its send whether the project asked for a review then. */
+export function landsIn(tasks: readonly { review_required: boolean }[]): Lands {
+	const asking = tasks.filter((task) => task.review_required).length;
+	if (asking === tasks.length) return 'review';
+	return asking === 0 ? 'accepted' : 'either';
+}
+
+const SUBMIT_LABELS: Record<Lands, string> = {
+	review: EVENT_LABELS.submit,
+	accepted: 'Submit and accept',
+	either: 'Submit',
+};
+
 const isPersonEvent = (event: string): event is PersonEvent => Object.hasOwn(EVENT_LABELS, event);
 
 /** An event's button words from a `legal_events` entry, an open string on the wire (the doors answer what the machines
- *  allow, and a machine may grow an event before the app does): the one place an unnamed event is shown as itself. */
-export function eventLabel(event: string): string {
+ *  allow, and a machine may grow an event before the app does): the one place an unnamed event is shown as itself. `lands` is where a
+ *  submission of the items it is offered on goes. */
+export function eventLabel(event: string, lands: Lands = 'review'): string {
+	if (event === 'submit') return SUBMIT_LABELS[lands];
 	return isPersonEvent(event) ? EVENT_LABELS[event] : event;
 }
 

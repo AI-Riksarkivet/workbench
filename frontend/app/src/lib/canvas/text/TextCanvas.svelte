@@ -14,7 +14,7 @@
 	import TextLines from './TextLines.svelte';
 	import { spansOf, textLines, type SpanMark, type TextLine } from '#lib/labels/spans.ts';
 	import { pointLength } from '#lib/labels/codepoints.ts';
-	import { noText } from '#lib/words.ts';
+	import { noText, counted } from '#lib/words.ts';
 
 	let {
 		controller,
@@ -127,7 +127,7 @@
 			l.index >= 0 ? spansOf(controller.rows, l.id, pointLength(l.text)) : [],
 		);
 		const hidden = spans.filter((span) => controller.hiddenShapes.has(span.index)).length;
-		return `${spans.length} span${spans.length === 1 ? '' : 's'}${hidden > 0 ? ` · ${hidden} hidden` : ''}`;
+		return `${counted(spans.length, 'span')}${hidden > 0 ? ` · ${hidden} hidden` : ''}`;
 	});
 </script>
 

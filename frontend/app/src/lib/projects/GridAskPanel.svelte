@@ -14,6 +14,7 @@
 	import { fits, gridAsk } from './label-grid.ts';
 	import { sentence } from './presentation.ts';
 	import type { TaskDetail } from '#lib/api/projects.types.ts';
+	import { counted } from '#lib/words.ts';
 
 	let {
 		projectId,
@@ -93,7 +94,7 @@
 		{onCloseAutoFocus}
 	>
 		<h3 class="text-base">
-			Ask a model about {targets.length} item{targets.length === 1 ? '' : 's'}
+			Ask a model about {counted(targets.length, 'item')}
 		</h3>
 		{#if failure}
 			<p class="text-destructive text-xs" role="alert" data-testid="grid-assist-failed">

@@ -22,6 +22,7 @@
 	import { edited } from './edits.ts';
 	import { onNameTab } from './name-tab.ts';
 	import type { NamedItem } from '#lib/item-link.ts';
+	import { counted } from '#lib/words.ts';
 
 	let {
 		projectId,
@@ -193,7 +194,7 @@
 		const lost = result.data.suggestions_unlabelled;
 		if (lost > 0)
 			toast.success(
-				`The labels are saved. ${lost} suggestion${lost === 1 ? '' : 's'} lost a label the project no longer has.`,
+				`The labels are saved. ${counted(lost, 'suggestion')} lost a label the project no longer has.`,
 			);
 		onsaved();
 	}

@@ -15,6 +15,7 @@ import { choosable, standing } from '#lib/labels/class-tree.ts';
 import type { ClassDef } from '#lib/canvas/classes.ts';
 import { ontologyTools, type TaskDetail } from '#lib/api/projects.types.ts';
 import { shapeTypeLabel, toolsTake } from '@workbench/labeling/shape-types';
+import { counted } from '#lib/words.ts';
 
 /** One of the project's classes as the grid offers it: a grid label, or one to label on the canvas and why. */
 export interface GridClass extends Omit<ClassDef, 'meaning' | 'example'> {
@@ -386,7 +387,7 @@ export function sentBackNote(task: TaskDetail): { by: string; message: string } 
 
 /** The question asked before a label replaces what other labels carry: "1 of 1 item carries", "2 of 3 items carry". */
 export function carryCount(count: number, total: number): string {
-	return `${count} of ${total} item${total === 1 ? '' : 's'} ${count === 1 ? 'carries' : 'carry'}`;
+	return `${count} of ${counted(total, 'item')} ${count === 1 ? 'carries' : 'carry'}`;
 }
 
 /** What skipping does, as that question says it: it keeps the ``count`` items that carry more, and labels the rest of

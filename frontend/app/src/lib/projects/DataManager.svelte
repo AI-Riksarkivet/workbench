@@ -98,6 +98,7 @@
 		STATE_LABELS,
 		STATE_TONES,
 		eventLabel,
+		landsIn,
 		VERDICTS,
 	} from './presentation.ts';
 	import { told } from '#lib/told.ts';
@@ -123,6 +124,7 @@
 	} from '#lib/api/projects.types.ts';
 	import { standsBehind } from './auto-accept.ts';
 	import AutoMark from './AutoMark.svelte';
+	import { counted } from '#lib/words.ts';
 
 	let {
 		projectId,
@@ -331,7 +333,7 @@
 			return;
 		}
 		if (event === 'submit') askJudgeAfterSubmit(result.data);
-		toast.success(told(eventWording(event).done, called(task)));
+		toast.success(told(eventWording(event, landsIn([task])).done, called(task)));
 		refresh();
 	}
 
@@ -412,7 +414,7 @@
 				if (result.ok && event === 'submit') askJudgeAfterSubmit(result.data);
 				return result;
 			},
-			eventWording(event).done,
+			eventWording(event, landsIn(targets)).done,
 		);
 	}
 
@@ -478,7 +480,7 @@
 			return;
 		}
 		const n = result.data.imported;
-		toast.success(told(`Imported ${n} annotation${n === 1 ? '' : 's'}`, called(task)));
+		toast.success(told(`Imported ${counted(n, 'annotation')}`, called(task)));
 		refresh();
 	}
 
@@ -942,7 +944,7 @@
 							} else void fire(task, event);
 						}}
 					>
-						{eventLabel(event)}
+						{eventLabel(event, landsIn([task]))}
 					</DropdownMenu.Item>
 				{/each}
 				{#if task.state === 'claimed'}
@@ -1222,7 +1224,7 @@
 							onclick={() =>
 								action.event === 'skip'
 									? confirmFirst({
-											title: `Skip ${action.count} item${action.count === 1 ? '' : 's'}?`,
+											title: `Skip ${counted(action.count, 'item')}?`,
 											description:
 												'They leave the queue unlabelled; a manager may put them back with Requeue.',
 											act: 'Skip',
@@ -1230,7 +1232,10 @@
 										})
 									: void bulkFire(action.event)}
 						>
-							{eventLabel(action.event).replace('…', '')}
+							{eventLabel(
+								action.event,
+								landsIn(targetsFor(selected, selectedIds, action.event)),
+							).replace('…', '')}
 							{action.count}
 						</Button>
 					{/each}
@@ -1257,7 +1262,7 @@
 							howTo="the selected items from the project: hold, or press twice"
 							armedName="Press again — remove {selected.length === 1
 								? 'the selected item'
-								: `${selected.length} items`} from the project"
+								: counted(selected.length, 'item')} from the project"
 							confirmedLabel="Removed"
 							data-testid="bulk-remove"
 							disabled={bulkBusy}
@@ -1312,7 +1317,7 @@
 		<Dialog.Title
 			>Assign {assignFor?.length === 1
 				? 'this item'
-				: `${assignFor?.length ?? 0} items`}</Dialog.Title
+				: counted(assignFor?.length ?? 0, 'item')}</Dialog.Title
 		>
 		<Dialog.Description>
 			The person holds each with a pinned lease (it never expires) until they submit or release it.

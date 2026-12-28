@@ -25,6 +25,7 @@
 	import { tick, untrack } from 'svelte';
 	import type { Attachment } from 'svelte/attachments';
 	import { offsetsOf, windowOf } from './list-window.ts';
+	import { counted } from '#lib/words.ts';
 
 	let { controller }: { controller: AnnotatorController } = $props();
 
@@ -199,7 +200,7 @@
 			const s = secondsOf(unit, controller.clockBase);
 			return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
 		};
-		return `track · ${keyframes} keyframe${keyframes === 1 ? '' : 's'} · ${at(from)}–${at(to)}`;
+		return `track · ${counted(keyframes, 'keyframe')} · ${at(from)}–${at(to)}`;
 	}
 </script>
 
