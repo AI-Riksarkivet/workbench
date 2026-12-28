@@ -10,12 +10,12 @@ Measured on pylance 15.0.0, 2026-12-25 and 2026-12-26, a read holds two things p
   of a reader that is slow, as one on a busy host is, whatever `batch_readahead` says: sixteen texts of 24 MiB held 143 MiB one
   a batch and 383 four a batch. So Lance itself cuts each text as it is decoded (:func:`_cut_by_lance`), and what waits is
   short: 23 and 94 MiB, however slow the reader.
-- What is FETCHED. Lance fetches all it is asked for of a file before the first batch comes, whatever `io_buffer_size` says,
-  and holds up to about twice that. A read fetches no more than its files hold, which the manifest says, so the rows are asked
-  for together while that is little (:func:`row_bytes`, :func:`asked_together`); else in steps, which grow while what came was
-  short (:func:`_read`). What the columns take of the files only the files' footers say, a request each, so a read of a few
-  rows of a table of more than :data:`FOOTERS_ASKED` files goes by the files' whole sizes. Those are never less, so the steps may be smaller for it and never
-  larger.
+- What is FETCHED. Lance fetches all it is asked for of a file before the first batch comes, whatever `io_buffer_size` says, and
+  holds up to about twice that. A read fetches no more than its files hold, which the manifest says, so the rows are asked for
+  together while that is little (:func:`row_bytes`, :func:`asked_together`); else in steps, which grow while what came was short
+  (:func:`_read`). What the columns take of the files only the files' footers say, a request each, so a read of rows the files'
+  whole sizes say are short, or of fewer than a table of more than :data:`FOOTERS_ASKED` files has, goes by those. They are
+  never less, so the steps may be smaller for it and never larger.
 
 The rows' cells are read on the caller's own thread and the columns of fixed width beside them on one of :data:`_BESIDE`'s; when
 all of those are taken that read waits for one, its page with it, and nothing else does.
@@ -71,9 +71,10 @@ FIRST_ROWS: Final = 2
 STEP_BYTES: Final = 16 * MiB
 MOST_ROWS: Final = 16
 STEPS_TOLD_BY: Final = 3
-#: The most data files whose footers a read of a few rows asks for, once a version: with them each page of inline media is asked
-#: for at once and without them in about six steps. Measured on a public table of 226 files, 3.8 TB, over the internet: 227
-#: requests once, then 7 a page (0.5 to 1.2 s), where it is 42 a page without (2.3 to 2.9 s).
+#: The most data files whose footers a read of a few long rows asks for, once a version. With them a page of rows beside inline
+#: media is asked for at once, and without them in about six steps. Measured on a public table of 226 files, 3.8 TB, over the
+#: internet: 227 requests once and then 7 a page (0.5 to 1.2 s), or 42 a page (2.3 to 2.9 s). A store near by answers more of
+#: them at once (528 in 0.1 to 0.3 s at 20 ms each); one that limits its callers does not, and never got to the end of 1,455.
 FOOTERS_ASKED: Final = 256
 #: A row so short that no page of them needs its columns' own bytes looked up.
 _SHORT_ROW: Final = 4 * 1024
@@ -547,6 +548,7 @@ def decoded_widths(ds: lance.LanceDataset, name: str, positions: list[int]) -> l
 
 
 __all__ = [
+    "FETCHED_BYTES",
     "FOOTERS_ASKED",
     "GROUP_ROWS",
     "LONG_ROW",

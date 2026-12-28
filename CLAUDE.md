@@ -43,7 +43,7 @@ a request asks once, of all its tables together, whether each is still the same 
 start beside such a source without that store, and beside a `sjobod` directory stand-in read as nobody
 (`workbench.media.config.GovernedMediaSettings`), so only sign-in off lets every check allow. **The datasets list**
 (`GET /api/datasets`, `workbench.lancekit.registry.DatasetRegistry.survey`) walks every source at once on the caller's own
-read and answers within 5 s (`DISCOVERY_DEADLINE_S`, inside the app's 8 s read timeout) with every source that answered,
+read and answers within 5 s (`DISCOVERY_DEADLINE_S`, inside the app's 20 s read timeout) with every source that answered,
 one that did not listed as far as it had answered and saying why (`unanswered`); a person has one walk of a source
 holding a slot, which their later lists read, a source at most 8 people's at once (`SURVEYS_PER_SOURCE`), and since
 pylance's REST client bounds no call, a walk gives its slot back 10 s past its deadline (`SLOT_GRACE_S`) and its thread
@@ -132,7 +132,7 @@ before it runs, a column past 1 GiB on disk (the table's own statistics) or a pa
 on disk or 192 MiB of the largest fragment's values decoded, a column an index answers costing neither, its rows counted
 only while that is under 128 MiB on disk and else said to be more, ended at 15 s and when nobody waits; one sort or filter at a time or 503 and
 Retry-After; a sort by cells past 64 KiB on average, by that sample, refused where the whole column decodes past 144 MiB; a cell's text and list cut at the read, a few rows' cells decoded at a time so that a
-page holds under 150 MiB beside cells of 40 MiB scattered in it (`workbench.lancekit.cells`, the one reader of a few rows' cells, which every list of rows, hits, documents and labels uses, a page of a table of more than 256 files asking the store for its rows' own files alone, a text answered whole
+page holds under 150 MiB beside cells of 40 MiB scattered in it (`workbench.lancekit.cells`, the one reader of a few rows' cells, which every list of rows, hits, documents and labels uses, a page of long rows of a table of more than 256 files asking the store for its rows' own files alone, a text answered whole
 at most 1,048,577 characters and 32 MiB an answer, said; what it does not bound is `docs/design/data-path.md` § A few rows' cells), the nested cells of an answer past 16 MiB left out and said, a plain binary cell never read); nothing is guessed and nothing is
 built. Its Atlas, Graph
 and Tree are the person's to set up (`viewer.services.derived_views`, `#lib/plain/SetupForm.svelte`): they pick the

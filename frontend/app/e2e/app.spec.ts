@@ -483,37 +483,39 @@ test('a search answering several rows of one document lists each row', async ({
 	).toHaveCount(3);
 });
 
-test('a viewer that cannot be reached is told apart from a dataset that does not exist, and is tried again', async ({
-	consoleGuard,
-	page,
-	context,
-}) => {
-	consoleGuard.allowRefusal(
-		502,
-		/\/api\/viewer\/api\/datasets\/[^/]+\/descriptor/,
-		'the test routes the descriptor to a 502: a viewer that cannot be reached',
-	);
-	await signIn(context, person('Barbara'));
-	// The edge's answer for a service it cannot reach.
-	await page.route(/\/api\/viewer\/api\/datasets\/[^/]+\/descriptor(\?|$)/, (route) =>
-		route.fulfill({
-			status: 502,
-			contentType: 'text/plain',
-			body: 'Bad Gateway: the viewer service could not be reached',
-		}),
-	);
-	await page.goto('/datasets/lake~acme%24letters');
-	// Asked four times over some 5 s before it is said (`#lib/api/client.ts`).
-	await expect(page.getByRole('alert')).toHaveText(
-		'The viewer could not be reached, so this dataset cannot be shown right now.',
-		{ timeout: 15_000 },
-	);
-	await expect(page.getByText('that you can see')).toHaveCount(0);
+for (const { viewer, door } of [
+	{ viewer: 'cannot be reached', door: /\/api\/viewer\/api\/datasets\/[^/]+\/descriptor(\?|$)/ },
+	{
+		viewer: 'does not say what the dataset is',
+		door: /\/api\/viewer\/api\/datasets\/[^/?]+(\?|$)/,
+	},
+])
+	test(`a viewer that ${viewer} is told apart from a dataset that does not exist, and is tried again`, async ({
+		consoleGuard,
+		page,
+		context,
+	}) => {
+		consoleGuard.allowRefusal(502, door, 'the test routes this door to a 502, as the edge does');
+		await signIn(context, person('Barbara'));
+		// The edge's answer for a service it cannot reach.
+		await page.route(door, (route) =>
+			route.fulfill({
+				status: 502,
+				contentType: 'text/plain',
+				body: 'Bad Gateway: the viewer service could not be reached',
+			}),
+		);
+		await page.goto('/datasets/lake~acme%24letters');
+		// Asked four times over some 5 s before it is said (`#lib/api/client.ts`).
+		await expect(page.getByRole('alert')).toHaveText('This dataset cannot be shown right now.', {
+			timeout: 15_000,
+		});
+		await expect(page.getByText('that you can see')).toHaveCount(0);
 
-	await page.unroute(/\/api\/viewer\/api\/datasets\/[^/]+\/descriptor(\?|$)/);
-	await page.getByRole('button', { name: 'Try again' }).click();
-	await expect(page.getByRole('region', { name: 'Results' })).toBeVisible();
-});
+		await page.unroute(door);
+		await page.getByRole('button', { name: 'Try again' }).click();
+		await expect(page.getByRole('region', { name: 'Results' })).toBeVisible();
+	});
 
 test('a /config.json the app cannot use is a 503 that says why, and calls no service', async ({
 	consoleGuard,

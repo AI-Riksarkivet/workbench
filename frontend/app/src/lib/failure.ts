@@ -6,11 +6,16 @@ export function statusOf(err: unknown): number | null {
 	return isHttpError(err) || err instanceof ApiError ? err.status : null;
 }
 
+/** Whether a read was given up because its time had passed: the service was reached, and is slow. */
+export const timedOut = (err: unknown): boolean =>
+	err instanceof Error && err.name === 'TimeoutError';
+
 /** What a failed read says, in the service's own words: a read through `reads.svelte.ts`
  *  (`orFail`) throws SvelteKit's HTTP error, a call through the explorer's client its `ApiError`. */
 export function failureText(err: unknown): string {
 	if (isHttpError(err)) return err.body.message;
 	if (err instanceof ApiError) return err.detail;
+	if (timedOut(err)) return 'No answer came in time.';
 	return err instanceof Error ? err.message : String(err);
 }
 

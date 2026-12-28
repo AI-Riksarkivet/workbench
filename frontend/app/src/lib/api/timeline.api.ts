@@ -25,7 +25,7 @@ const enc = encodeURIComponent;
 
 /** How long a waveform is waited for: longer than the viewer waits for `derive` (`viewer.services.waveform`
  *  `DERIVE_SECONDS`, 160 s: the decode's own deadline of 120 s and `derive`'s kill at 150 s, with room for the answer),
- *  so the viewer's own answer, a waveform or its reason, always reaches the page; past a plain read's 8 s. A five-hour
+ *  so the viewer's own answer, a waveform or its reason, always reaches the page; past a plain read's. A five-hour
  *  film's waveform took 18 s, measured 2026-11-29. */
 const PEAKS_WAIT_MS = 170_000;
 

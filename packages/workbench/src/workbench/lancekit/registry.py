@@ -116,7 +116,7 @@ LISTING_NAMES: Final = 2000
 LISTING_PAGES: Final = 100
 #: How long a list of the datasets waits for the sources' walks, every listing of each together, each source walked on
 #: its own thread at once: a source not done by then is listed as far as it answered and says why
-#: (:attr:`SourceDiscovery.unanswered`). Well inside the app's read timeout (8 s, `FETCH_TIMEOUT_MS` in
+#: (:attr:`SourceDiscovery.unanswered`). Well inside the app's read timeout (20 s, `FETCH_TIMEOUT_MS` in
 #: `frontend/app/src/lib/api/client.ts`), so a held source never costs a person the sources that answered.
 DISCOVERY_DEADLINE_S: Final = 5.0
 #: How many people's walks of one source may hold a slot at once in a process. A person has one walk of a source holding

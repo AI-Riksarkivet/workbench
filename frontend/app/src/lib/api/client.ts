@@ -20,15 +20,14 @@ import { GATEWAY_WAITS_MS, gatewayAnswered } from './gateway-waits.ts';
 import * as v from 'valibot';
 import { store, type Entry } from '@workbench/arrow/store';
 import type { WriteKey } from '../write-key.svelte.ts';
+import { timedOut } from '../failure.ts';
 import { readLog } from './read-log.svelte.ts';
 import { versionGone } from './version-gone.svelte.ts';
 
-/** Per-request timeout for a read: a hung service must not stack reads. */
-const FETCH_TIMEOUT_MS = 8000;
-
-/** How long a read that names filters is waited for: a service reads one for up to 15 s
- *  (`workbench.lancekit.scans.FILTER_SECONDS`). */
-export const FILTERED_TIMEOUT_MS = 20_000;
+/** How long a read is waited for: past the 15 s a service gives one of its own (`workbench.lancekit.scans.FILTER_SECONDS`,
+ *  `viewer.services.derived_views.DEADLINE_SECONDS`), so its answer, or why it stopped, reaches the page and is not begun
+ *  again; and no longer, so that a hung service does not stack reads. */
+const FETCH_TIMEOUT_MS = 20_000;
 
 /** A read that carries a file (an image to search by) uploads it and runs its encoder
  *  first, which the first call after a service restart loads: given longer than a plain read. */
@@ -259,12 +258,10 @@ async function readFetch(
 
 /** {@link authorizedFetch} given up after a read's timeout: the fetch the explorer's client calls
  *  through (`@workbench/explorer-api`'s transport), so none of its reads can hang a panel. A request
- *  with a body is a read that uploads, given {@link UPLOAD_TIMEOUT_MS}; one whose address names a filter is given
- *  {@link FILTERED_TIMEOUT_MS}. */
+ *  with a body is a read that uploads, given {@link UPLOAD_TIMEOUT_MS}. */
 export function timedFetch(input: string, init: RequestInit = {}): Promise<Response> {
 	const uploads = init.body !== undefined && init.body !== null;
-	const filtered = new URLSearchParams(input.split('?')[1]).has('filter');
-	const wait = uploads ? UPLOAD_TIMEOUT_MS : filtered ? FILTERED_TIMEOUT_MS : FETCH_TIMEOUT_MS;
+	const wait = uploads ? UPLOAD_TIMEOUT_MS : FETCH_TIMEOUT_MS;
 	return readFetch(input, init, () => sendSignal(wait, init.signal));
 }
 
@@ -333,9 +330,9 @@ export type ReadInit = RequestInit & { timeoutMs?: number; repeatable?: boolean 
 const sendSignal = (timeoutMs?: number, given?: AbortSignal | null): AbortSignal =>
 	given ? AbortSignal.any([timeoutSignal(timeoutMs), given]) : timeoutSignal(timeoutMs);
 
-/** Why a request got no answer. A service that is slow was reached, so its reader is told to wait and not that it is gone. */
+/** Why a request got no answer, or not the whole of one: a service that is slow was reached, and is not said to be gone. */
 export function noAnswer(upstream: string, err: unknown): string {
-	return err instanceof Error && err.name === 'TimeoutError'
+	return timedOut(err)
 		? `${upstream} did not answer in time`
 		: `${upstream} is unreachable (${String(err)})`;
 }
@@ -361,6 +358,8 @@ export async function readJSON<T>(
 	try {
 		body = await res.json();
 	} catch (err) {
+		if (!(err instanceof SyntaxError))
+			return { ok: false, status: 0, detail: noAnswer(upstream, err) };
 		return {
 			ok: false,
 			status: 502,
@@ -404,10 +403,16 @@ export async function readBytes(
 		return { ok: false, status: 0, detail: noAnswer(upstream, err) };
 	}
 	if (!res.ok) return failure(res, upstream);
+	let body: ArrayBuffer;
+	try {
+		body = await res.arrayBuffer();
+	} catch (err) {
+		return { ok: false, status: 0, detail: noAnswer(upstream, err) };
+	}
 	return {
 		ok: true,
 		data: {
-			bytes: new Uint8Array(await res.arrayBuffer()),
+			bytes: new Uint8Array(body),
 			etag: res.headers.get('etag'),
 			headers: res.headers,
 		},

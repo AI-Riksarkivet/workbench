@@ -4,6 +4,7 @@ import { MemoryDPoPStore, sessionSigner } from '../auth.svelte.ts';
 import {
 	authorizedFetch,
 	htuOf,
+	readBytes,
 	readJSON,
 	setSigner,
 	timedFetch,
@@ -186,17 +187,30 @@ describe('a read that got no answer', () => {
 			send: () => Promise.reject(new Error('Failed to fetch')),
 			detail: 'the viewer is unreachable (Error: Failed to fetch)',
 		},
+		{
+			name: 'in full before its time was up says the service was slow',
+			send: async (init: RequestInit) =>
+				new Response(
+					new ReadableStream({
+						start: (body) =>
+							init.signal?.addEventListener('abort', () => body.error(init.signal?.reason)),
+					}),
+				),
+			detail: 'the viewer did not answer in time',
+		},
 	])('$name', async ({ send, detail }) => {
 		vi.stubGlobal(
 			'fetch',
 			vi.fn((_url: string, init: RequestInit) => send(init)),
 		);
 
-		const read = await readJSON(`${ORIGIN}/api/viewer/rows`, v.unknown(), 'the viewer', {
-			timeoutMs: 1,
-		});
+		const url = `${ORIGIN}/api/viewer/rows`;
+		const read = await Promise.all([
+			readJSON(url, v.unknown(), 'the viewer', { timeoutMs: 1 }),
+			readBytes(url, 'the viewer', { timeoutMs: 1 }),
+		]);
 
-		expect(read).toEqual({ ok: false, status: 0, detail });
+		expect(read).toEqual(Array(2).fill({ ok: false, status: 0, detail }));
 	});
 });
 
@@ -227,10 +241,10 @@ describe('a read', () => {
 	afterEach(() => vi.useRealTimers());
 
 	it.each([
-		{ name: 'is given up after 8 s by default', timeoutMs: undefined, ok: false },
-		{ name: 'that names a longer wait is answered past 8 s', timeoutMs: 125_000, ok: true },
+		{ name: 'is given up after 20 s by default', timeoutMs: undefined, ok: false },
+		{ name: 'that names a longer wait is answered past 20 s', timeoutMs: 125_000, ok: true },
 	])('$name', async ({ timeoutMs, ok }) => {
-		answeringAfter(9_000);
+		answeringAfter(21_000);
 
 		const read = readJSON(
 			`${ORIGIN}/api/viewer/peaks`,
@@ -240,28 +254,28 @@ describe('a read', () => {
 				timeoutMs,
 			},
 		);
-		await vi.advanceTimersByTimeAsync(9_000);
+		await vi.advanceTimersByTimeAsync(21_000);
 
 		expect((await read).ok).toBe(ok);
 	});
 
 	it.each([
-		{ name: 'is given up after 8 s', path: '/api/rows?page=1', met: 'given up' },
+		{ name: 'is waited for as long as a service may take', ms: 16_000, met: 200 },
+		{ name: 'is given up after 20 s', ms: 21_000, met: 'given up' },
 		{
 			name: 'that its caller can end too is given up as soon',
-			path: '/api/rows?page=1',
+			ms: 21_000,
 			init: { signal: new AbortController().signal },
 			met: 'given up',
 		},
-		{ name: 'that names a filter is answered past 8 s', path: '/api/rows?filter=%7B%7D', met: 200 },
-	])("of the explorer's client $name", async ({ path, init, met }) => {
-		answeringAfter(16_000);
+	])("of the explorer's client $name", async ({ ms, init, met }) => {
+		answeringAfter(ms);
 
-		const read = timedFetch(ORIGIN + path, init).then(
+		const read = timedFetch(`${ORIGIN}/api/rows?page=1`, init).then(
 			(answer) => answer.status,
 			(err: Error) => err.message,
 		);
-		await vi.advanceTimersByTimeAsync(16_000);
+		await vi.advanceTimersByTimeAsync(ms);
 
 		expect(await read).toBe(met);
 	});

@@ -1,17 +1,16 @@
-import { ApiError } from '@workbench/explorer-api';
 import { datasetFacts, factsAsOf } from '#lib/api/datasets.api.ts';
 import { datasetView, heldView } from '#lib/api/explore.api.ts';
 import { reading, versionsOf } from '#lib/api/reading.ts';
 import { AS_OF } from '#lib/dock/as-of.ts';
 import { isVersionGone } from '#lib/api/version-gone.svelte.ts';
-import { failureText } from '#lib/failure.ts';
+import { failureText, statusOf, timedOut } from '#lib/failure.ts';
 import type { LayoutLoad } from './$types';
 
 /**
  * The dataset every page under `/datasets/[id]` reads: its facts, and its descriptor's view when it carries one. A
  * descriptor the reader cannot read is the layout's own "no such dataset" state, not an error page: the sidebar and
- * the way back stay. A viewer that could not be reached (no answer, or a gateway's 502, 503 or 504) is told apart from
- * that, since the dataset may well exist: `unreachable`, with a way to try again.
+ * the way back stay. A viewer that did not answer (none came, or a 502, 503 or 504, its own when it is busy) is told apart
+ * from that, since the dataset may well exist: `unanswered`, with a way to try again.
  *
  * The dataset's facts are read first: one that carries no workbench descriptor is shown as a plain table and its
  * descriptor is never asked for. A descriptor refused because the versions the facts name are gone (cleanup removed one
@@ -26,10 +25,12 @@ import type { LayoutLoad } from './$types';
  * renders this result (`DatasetScope.svelte`, `#lib/dock/open-dataset.ts`).
  */
 
-/** Whether a failed read means the viewer was not reached, rather than that it answered no. */
-function unreachable(err: unknown): boolean {
-	if (err instanceof ApiError) return [502, 503, 504].includes(err.status);
-	return err instanceof TypeError;
+/** Whether a failed read leaves open what was asked, rather than that the viewer answered no. */
+function unanswered(err: unknown): boolean {
+	const status = statusOf(err);
+	return status === null
+		? timedOut(err) || err instanceof TypeError
+		: [502, 503, 504].includes(status);
 }
 
 export const load: LayoutLoad = async ({ params, url, parent }) => {
@@ -39,7 +40,7 @@ export const load: LayoutLoad = async ({ params, url, parent }) => {
 	const id = params.id;
 	const table = url.searchParams.get('table');
 	const asof = url.searchParams.get(AS_OF);
-	const shown = { id, table, asof, failure: null, unreachable: false, gone: false };
+	const shown = { id, table, asof, failure: null, unanswered: false, gone: false };
 	let facts: Awaited<ReturnType<typeof datasetFacts>> | null = null;
 	try {
 		// What the page's own act just read again (a Refresh, a description saved) is shown as it was answered.
@@ -61,7 +62,7 @@ export const load: LayoutLoad = async ({ params, url, parent }) => {
 			table,
 			asof,
 			failure: failureText(err),
-			unreachable: unreachable(err),
+			unanswered: unanswered(err),
 			gone: false,
 			view: null,
 			facts: null,

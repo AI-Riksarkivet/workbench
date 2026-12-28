@@ -12,6 +12,7 @@
  * `X-Read-Unchanged`, and an answer the browser never asked about again (an atlas's chunk, whose id fixes its bytes)
  * carries the request id of the read that made it, not the one this read was sent with.
  */
+import { failureText, timedOut } from '../failure.ts';
 import { datasetOfRead } from './reading.ts';
 import { summaryOf, type ReadSummary } from './read-summary.ts';
 import { serviceOf } from './services.ts';
@@ -82,9 +83,7 @@ const gaveUp = (err: unknown): boolean => err instanceof Error && err.name === '
 function noAnswer(err: unknown): string | null {
 	if (err === CANCELLED) return 'Cancelled';
 	if (gaveUp(err)) return null;
-	return err instanceof Error && err.name === 'TimeoutError'
-		? 'No answer came in time.'
-		: 'No answer came.';
+	return timedOut(err) ? failureText(err) : 'No answer came.';
 }
 
 class ReadLog {

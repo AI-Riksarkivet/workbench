@@ -437,7 +437,7 @@ test('a set-up graph joins two of its nodes by the shortest path between them, f
 	await asked;
 	const ended = page.waitForEvent('requestfailed', {
 		predicate: (request) => request.url().includes('/graph/paths?'),
-		// Sooner than the app itself gives a read up (8 s).
+		// Sooner than the app itself gives a read up (20 s).
 		timeout: 5_000,
 	});
 	await page.getByRole('button', { name: 'Cancel' }).click();

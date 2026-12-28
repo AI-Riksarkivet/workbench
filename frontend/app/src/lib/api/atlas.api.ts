@@ -37,7 +37,7 @@ import { query, stored } from '#lib/reads.svelte.ts';
 import { askFilters, type RowFilter } from '@workbench/explorer-api/row-filters';
 import { orFail } from './datasets.api.ts';
 import { heldView } from './explore.api.ts';
-import { answerEntry, FILTERED_TIMEOUT_MS, readBytes, readJSON } from './client.ts';
+import { answerEntry, readBytes, readJSON } from './client.ts';
 import { forgetOtherVersions, reading } from './reading.ts';
 import { RowIds } from './row-ids.ts';
 import { serviceUrl } from './services.ts';
@@ -134,7 +134,7 @@ export const atlasMatches = stored(
 		}
 		askFilters(asked, filters);
 		const url = serviceUrl('viewer', `/api/atlas/matches?${asked}`);
-		const read = await readBytes(url, 'the viewer', { timeoutMs: FILTERED_TIMEOUT_MS, signal });
+		const read = await readBytes(url, 'the viewer', { signal });
 		return RowIds.of(answerEntry('atlas-matches', url, orFail(read)));
 	},
 );

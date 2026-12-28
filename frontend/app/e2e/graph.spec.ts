@@ -26,7 +26,7 @@ async function placeOf(page: Page, i: number): Promise<[number, number]> {
 	return [box.x + x, box.y + y];
 }
 
-/** Sooner than the app itself gives a read up (8 s), so that what is seen is the reader's doing. */
+/** Sooner than the app itself gives a read up (20 s), so that what is seen is the reader's doing. */
 const BEFORE_TIMEOUT = { timeout: 5_000 };
 
 type At = readonly [x: number, y: number];

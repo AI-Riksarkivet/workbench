@@ -19,7 +19,7 @@ import type { Rows } from '@workbench/arrow/rows';
 import type { Entry } from '@workbench/arrow/store';
 import { RefusedFilter } from '@workbench/explorer-api';
 import { FaultsSchema } from '@workbench/explorer-api/descriptor';
-import { answerEntry, FILTERED_TIMEOUT_MS, readBytes, readJSON, type ApiResult } from './client.ts';
+import { answerEntry, readBytes, readJSON, type ApiResult } from './client.ts';
 import { serviceUrl } from './services.ts';
 import {
 	askFilters,
@@ -471,12 +471,8 @@ export const tableRows = stored(
 			'viewer',
 			`${datasetPath(dataset)}/tables/${encodeURIComponent(table)}/rows?${params}`,
 		);
-		const init = {
-			signal,
-			...(rows.filters.length > 0 && { timeoutMs: FILTERED_TIMEOUT_MS }),
-		};
 		return plainPageOf(
-			answerEntry('table-rows', url, orFail(await readBytes(url, 'the viewer', init))),
+			answerEntry('table-rows', url, orFail(await readBytes(url, 'the viewer', { signal }))),
 		);
 	},
 );
@@ -730,5 +726,5 @@ export const checkDataset = async (
 		),
 		IntegrityReport,
 		'the viewer',
-		{ signal, timeoutMs: FILTERED_TIMEOUT_MS },
+		{ signal },
 	);

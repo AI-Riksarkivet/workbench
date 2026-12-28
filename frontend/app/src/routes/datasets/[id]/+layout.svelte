@@ -1,8 +1,8 @@
 <script lang="ts">
 	/**
 	 * One dataset: its dock (`/datasets/[id]`, named by the dataset's id), whose panels are every view of the
-	 * dataset (`#lib/dock`). What the layout adds is the dataset's failure states: a viewer that could not be
-	 * reached, told apart from a dataset the reader cannot see; the one place a dataset is opened for the explorer
+	 * dataset (`#lib/dock`). What the layout adds is the dataset's failure states: a viewer that did not
+	 * answer, told apart from a dataset the reader cannot see; the one place a dataset is opened for the explorer
 	 * and the plain table, `DatasetScope`, around the page it renders, so only a load's result that is shown opens one;
 	 * and what the status bar says of the dataset (`DatasetStatus`), whose Refresh reads it again at newer versions.
 	 */
@@ -15,7 +15,7 @@
 	import DatasetScope from '#lib/dock/DatasetScope.svelte';
 	import DatasetStatus from '#lib/dock/DatasetStatus.svelte';
 	import VersionGoneNote from '#lib/dock/VersionGoneNote.svelte';
-	import { datasetFacts, refreshFactsAtLatest } from '#lib/api/datasets.api.ts';
+	import { datasetFacts, factsAsOf, refreshFactsAtLatest } from '#lib/api/datasets.api.ts';
 	import { datasetName } from '#lib/dataset-label.ts';
 	import { nameCrumb } from '#lib/shell/crumb-names.svelte.ts';
 	import { reading as versionsRead, readingOf, versionsOf } from '#lib/api/reading.ts';
@@ -70,20 +70,29 @@
 			versionsRead.refreshDone(id);
 		}
 	}
+
+	/** Make the load's reads again, whichever of them failed, and load the page on what they answer. A failure of theirs
+	 *  is the load's to say, and not its caller's. */
+	async function tryAgain(): Promise<void> {
+		const facts = data.asof === null ? datasetFacts(id) : factsAsOf({ id, asof: data.asof });
+		try {
+			await facts.refresh();
+			if (facts.current?.stamped) await datasetView(id, versionsOf(facts.current)).refresh();
+		} finally {
+			await invalidateAll();
+		}
+	}
 </script>
 
-{#if data.failure !== null && data.unreachable}
+{#if data.failure !== null && data.unanswered}
 	<div class="flex flex-col items-start p-6">
 		<h1 class="sr-only">{name}</h1>
 		<LoadFailure
-			what="The viewer could not be reached, so this dataset cannot be shown right now."
-			hint="Try again. If it keeps failing, the viewer may be down."
+			what="This dataset cannot be shown right now."
+			hint="Try again. If it keeps failing, the viewer may be down or busy."
 			detail={data.failure}
 			status={0}
-			onretry={() =>
-				void descriptorRead()
-					.refresh()
-					.finally(() => invalidateAll())}
+			onretry={() => void tryAgain().catch(() => {})}
 		/>
 	</div>
 {:else if data.failure !== null && data.asof !== null}
