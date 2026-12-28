@@ -293,13 +293,11 @@
 
 	// NAMES AND WORDS: each item's row and its dataset's declaration, for its name, a text's excerpt and a recording's
 	// length. Decoration: an unreachable viewer costs them, never the grid.
-	const rowReads = $derived(
-		rowsAsked(tasks).map((asked) => ({ dataset: asked.dataset, read: corpusRows(asked) })),
-	);
+	const rowReads = $derived(rowsAsked(tasks).map((asked) => ({ asked, read: corpusRows(asked) })));
 	const rowIndex = $derived(
 		new Map(
-			rowReads.flatMap(({ dataset, read }) => [
-				...indexRows(dataset, read.current?.rows ?? [], read.current?.keyFields ?? []),
+			rowReads.flatMap(({ asked, read }) => [
+				...indexRows(asked, read.current?.rows ?? [], read.current?.keyFields ?? []),
 			]),
 		),
 	);

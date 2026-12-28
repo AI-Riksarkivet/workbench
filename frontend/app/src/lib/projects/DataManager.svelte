@@ -251,13 +251,11 @@
 
 	// The dataset row behind each item on this page, and its dataset's declaration, to call it by its document's title.
 	// Decoration on a table that works without them: an unreachable viewer costs the names, never the table.
-	const rowReads = $derived(
-		rowsAsked(tasks).map((asked) => ({ dataset: asked.dataset, read: corpusRows(asked) })),
-	);
+	const rowReads = $derived(rowsAsked(tasks).map((asked) => ({ asked, read: corpusRows(asked) })));
 	const rowIndex = $derived(
 		new Map(
-			rowReads.flatMap(({ dataset, read }) => [
-				...indexRows(dataset, read.current?.rows ?? [], read.current?.keyFields ?? []),
+			rowReads.flatMap(({ asked, read }) => [
+				...indexRows(asked, read.current?.rows ?? [], read.current?.keyFields ?? []),
 			]),
 		),
 	);

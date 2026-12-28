@@ -43,13 +43,11 @@
 		aside?: Snippet<[TaskDetail]>;
 	} = $props();
 
-	const rowReads = $derived(
-		rowsAsked(tasks).map((asked) => ({ dataset: asked.dataset, read: corpusRows(asked) })),
-	);
+	const rowReads = $derived(rowsAsked(tasks).map((asked) => ({ asked, read: corpusRows(asked) })));
 	const rowIndex = $derived(
 		new Map(
-			rowReads.flatMap(({ dataset, read }) => [
-				...indexRows(dataset, read.current?.rows ?? [], read.current?.keyFields ?? []),
+			rowReads.flatMap(({ asked, read }) => [
+				...indexRows(asked, read.current?.rows ?? [], read.current?.keyFields ?? []),
 			]),
 		),
 	);

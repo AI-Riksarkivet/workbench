@@ -13,6 +13,7 @@ import { indexRows, keyString, rowFor, rowKeyFor, rowsAsked } from './corpus-row
 const task = (keys: string[], where = 'lake~acme', table = 'pages') => ({
 	source: { keys, where, table },
 });
+const PAGES = { dataset: 'lake~acme', table: 'pages' };
 const KEY_FIELDS = ['doc_id', 'speech_id', 'chunk_id'];
 
 describe('turning a task key-path into the viewer address', () => {
@@ -79,18 +80,20 @@ describe('associating returned rows back to tasks', () => {
 			{ doc_id: 'b', speech_id: 2, chunk_id: 0, year: 1912 },
 			{ doc_id: 'a', speech_id: 1, chunk_id: 0, year: 1893 },
 		];
-		const index = indexRows('lake~acme', rows, KEY_FIELDS);
+		const index = indexRows(PAGES, rows, KEY_FIELDS);
 
 		expect(rowFor(task(['a/1/0']), index)?.year).toBe(1893);
 		expect(rowFor(task(['b/2/0']), index)?.year).toBe(1912);
 		// Another dataset's item of the same key is another item.
 		expect(rowFor(task(['a/1/0'], 'lake~other'), index)).toBeNull();
+		// So is another table's.
+		expect(rowFor(task(['a/1/0'], 'lake~acme', 'replies'), index)).toBeNull();
 	});
 
 	it('returns null for a task whose row did NOT come back', () => {
 		// A task can legitimately outlive the row it points at (#37 made that a first-class state),
 		// and a short response must read as "no corpus columns" rather than as an error.
-		const index = indexRows('lake~acme', [{ doc_id: 'a', speech_id: 1, chunk_id: 0 }], KEY_FIELDS);
+		const index = indexRows(PAGES, [{ doc_id: 'a', speech_id: 1, chunk_id: 0 }], KEY_FIELDS);
 
 		expect(rowFor(task(['gone/9/9']), index)).toBeNull();
 	});
@@ -98,11 +101,7 @@ describe('associating returned rows back to tasks', () => {
 	it('does not index a row missing part of its own key', () => {
 		// Half a key cannot address anything; indexing it under a partial string would let it match
 		// a DIFFERENT task whose key-path happens to render the same way.
-		const index = indexRows(
-			'lake~acme',
-			[{ doc_id: 'a', speech_id: null, chunk_id: 0 }],
-			KEY_FIELDS,
-		);
+		const index = indexRows(PAGES, [{ doc_id: 'a', speech_id: null, chunk_id: 0 }], KEY_FIELDS);
 
 		expect(index.size).toBe(0);
 	});
