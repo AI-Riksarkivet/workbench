@@ -1498,8 +1498,40 @@ visit with nobody following them:
 It is the labeling visit of `people-readings`, on the same two annotator copies of a pod's processor and memory: each
 person opens the project, claims an item of their own, opens it and the walk of their claims, saves it eight times and
 submits it. With live updates on, each also holds the project's stream and reads what the open canvas reads when it is told
-of a change. `LIVE_ITEMS` puts that many untouched items more in the project. Each case starts under a one-minute load of 6
+of a change. `LIVE_ITEMS` puts that many untouched items more in the project. `LIVE_PAGES` is how many
+more people only have the project's Items open meanwhile, each reading what that page does of the changes. Each case starts under a one-minute load of 6
 on new copies, and one JSON a case goes to `perf-readings/<commit>/live/`. A recording on one machine, never a gate.
+
+Measured 2027-01-01, two rounds of each, in seconds: the median of 800 saves, and the time 95 in 100 were within. "Before" is
+the code at `cffe0cda`, read by the same visits with its own open canvas's reads (each asked for its whole walk on every
+change): those are `frontend/app/perf/people.ts` as of `3adb6d6b`, and the command above, whose visit reads as the page
+does now, gives other numbers on that code. "After" is #174's. Each pair of numbers is the two rounds.
+
+| The project | Live updates | Save, median, before | after | Save, 95%, before | after |
+| --- | --- | --- | --- | --- | --- |
+| 100 items | off | 0.020, 0.021 | 0.021, 0.020 | 0.24, 0.25 | 0.24, 0.24 |
+| 100 items | on | 0.82, 0.98 | 0.021, 0.021 | 1.45, 1.58 | 0.25, 0.25 |
+| 100,100 items | off | 0.052, 0.056 | 0.041, 0.044 | 0.28, 0.31 | 0.26, 0.27 |
+| 100,100 items | on | 5.17, 9.92 | 0.055, 0.057 | 7.91, 14.19 | 0.28, 0.31 |
+
+At 100,000 items a save with live updates on takes 1.3 times what it takes with them off, where it took 100 to 180 times as
+long. The host was shared: the two slowest cases before ended under a one-minute load of 23 and 24, part of it their own.
+
+An open canvas reads nothing of other people's items now, so what still reads is a project's Items page. With a hundred
+more people who only have it open (`LIVE_PAGES=100`; no reading before, since the old page's reads were not in the visit):
+
+| The project | Save, median | Save, 95% | Claim, median |
+| --- | --- | --- | --- |
+| 100 items | 0.025 | 0.29 | 0.06 |
+| 100,100 items | 0.047, 0.081 | 0.35, 0.48 | 0.16, 1.02 |
+
+What was tried on that case, in order, each read once at 100,100 items by the median claim: 8.07 s as first written; 4.53 s
+once an answer about named items counted those alone and a project's counts read no page and no untouched item; 0.16 s and
+1.02 s once a page rests ten times as long as its last answer took. Both annotator copies were at their one processor in the
+first two. The stores' processor seconds a case records count every PostgreSQL of this user on the host, so they say
+nothing where another runs.
+
+Not measured: a hundred Label grids open at once, whose pages ask for an item's work at each save too; the browser's own work.
 
 ## An item's published labels (#163)
 

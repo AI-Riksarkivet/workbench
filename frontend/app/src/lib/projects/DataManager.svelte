@@ -61,6 +61,8 @@
 		importAnnotations,
 		pageTasks,
 	} from '#lib/api/projects.api.ts';
+	import type { LiveChange } from '#lib/api/live.svelte.ts';
+	import { LiveList } from './live-list.ts';
 	import { askJudgeAfterSubmit } from './judge.ts';
 	import { datasetView } from '#lib/api/explore.api.ts';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
@@ -170,16 +172,18 @@
 		if (openTo !== null) params.set('open_to', openTo);
 		return params.toString();
 	});
-	const read = $derived(
-		pageTasks({
-			projectId,
-			filter,
-			limit: query.size,
-			offset: (query.page - 1) * query.size,
-			judge: true,
-			sampling: sampling !== 'off',
-		}),
-	);
+	// Of its own, so the project read again with its strategy as it was does not ask for the page again.
+	const samples = $derived(sampling !== 'off');
+	const pageAsked = $derived({
+		projectId,
+		filter,
+		limit: query.size,
+		offset: (query.page - 1) * query.size,
+		judge: true,
+		sampling: samples,
+	});
+	const read = $derived(pageTasks(pageAsked));
+	const live = new LiveList(() => ({ read, asked: pageAsked, counts: true }));
 	const answer = $derived(read.current);
 	const listing = $derived(answer?.ok ? answer.data : null);
 	const people = $derived<People>(listing?.people ?? {});
@@ -214,6 +218,14 @@
 		void read.refresh();
 		if (members) void membersRead?.refresh();
 	}
+
+	/** Show what other people did to the items of this page (`live-list.ts`). A save of an item's work changes only which
+	 *  items a class finds. */
+	export function tell(changes: LiveChange[]): void {
+		live.tell(query.label === null ? changes.filter(({ kind }) => kind !== 'draft') : changes);
+	}
+	/** Read the page whole where the changes told left its counts out of date. */
+	export const catchUp = (): void => live.catchUp();
 
 	/** The item's labeling page, carrying the reader's project. */
 	const link = $derived(linkWith(projectId));
@@ -772,7 +784,7 @@
 {/snippet}
 
 {#snippet leaseCell(task: TaskDetail)}
-	<LeaseChip {task} {me} {people} />
+	<LeaseChip task={live.leased(task)} {me} {people} />
 {/snippet}
 
 {#snippet submittedCell(task: TaskDetail)}

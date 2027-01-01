@@ -16,11 +16,17 @@ of another project, or none, is dropped. An `items` announcement names no row: a
 view the project it names read that project's list again, at the list's own door.
 
 **Everything is bounded.** A replica holds at most `streams` streams, and `per_person` of one person's; a stream that has
-`backlog` changes waiting is dropped, since its browser is not taking them (changes that pile up while the stream's own
-receiver is being judged are not the browser's doing: they become one `resync`); and a draining replica ends every
+`backlog` changes waiting while a frame of its is on the way out is dropped, since its browser is not taking them (changes
+that pile up at any other time are not the browser's doing: they become one `resync`); and a draining replica ends every
 stream at once, so uvicorn's drain has no stream to wait for. Each project with a stream open here has its own queue of
 at most `ANNOUNCEMENTS_WAITING` announcements and its own reader of the tasks they name, so a slow read holds back that
 project's streams and no other's; a queue that fills is emptied into one `resync`.
+
+**A busy project is told in rounds.** A change in a quiet project is told at once. The next round starts no sooner than
+`GATHER_SECONDS` after it, and takes every change announced until then: the tasks they name are one read, and every
+stream is woken together, so its door asks the store about its receivers together, 50 in a request
+(`workbench.governed.fga.Authorizer.check_together`). What a change costs then grows neither with the changes of a burst
+nor, but for a line of those requests, with each person who has the project open.
 
 **A listening session that is lost says so.** Every stream is ended and new ones are refused (503) until a session hears
 the channel again, so a browser never shows itself as live while nothing can reach it; the app reads everything again
@@ -32,6 +38,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing, suppress
@@ -60,6 +67,9 @@ RETRY_SECONDS: Final = (1.0, 15.0)
 #: How many announcements may wait for one project's reader before they are replaced by one `resync`.
 ANNOUNCEMENTS_WAITING: Final = 1024
 
+#: How far apart the rounds of one project's changes are at least, in which its streams are handed what was announced.
+GATHER_SECONDS: Final = 0.5
+
 #: What a refused stream is told to wait before asking again.
 RETRY_AFTER: Final = {"Retry-After": "5"}
 
@@ -75,7 +85,7 @@ class Announcement(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
 
-    k: Literal["task", "draft", "items"]
+    k: Literal["task", "lease", "draft", "items"]
     p: Annotated[str, Field(pattern=_ID)]
     t: Annotated[str, Field(pattern=_ID)] | None = None
 
@@ -89,6 +99,8 @@ class Change(BaseModel):
     kind: Literal["task", "draft", "items", "resync"]
     task: Task | None = None
     revision: int | None = None
+    #: That a save renewed the claim's lease, and nothing else of the task changed.
+    renewed: bool = False
 
 
 class TooManyStreams(DomainError):
@@ -111,17 +123,17 @@ class Subscriber:
         self.ended: EndReason | None = None
         #: Set when the stream is dropped as slow: its writer may be held in a send that will not return.
         self.cut = asyncio.Event()
-        #: Set by the stream's writer while it asks whether its receiver may be told a batch: what piles up meanwhile
-        #: waited for that answer, not for the browser.
-        self.judging = False
+        #: Set by the stream's writer while a frame is on its way out: what piles up meanwhile waits for the browser, and
+        #: what piles up at any other time does not.
+        self.sending = False
 
     def offer(self, change: Change) -> None:
-        """Queue ``change`` for the stream. A stream with its backlog already waiting is dropped, its browser not
-        taking them; while its receiver is being judged the backlog becomes one ``resync`` instead."""
+        """Queue ``change`` for the stream. A stream with its backlog already waiting behind a frame its browser is not
+        taking is dropped; one that waits for no browser has its backlog replaced by one ``resync``."""
         if self.ended is not None:
             return
         if len(self._waiting) >= self._backlog:
-            if not self.judging:
+            if self.sending:
                 self.end("slow")
                 return
             self._waiting.clear()
@@ -314,26 +326,30 @@ class LiveHub:
             self._tell(said.p, Change(kind="resync"))
 
     async def _read(self, project_id: str, waiting: asyncio.Queue[Announcement]) -> None:
-        """Hand one project's announcements to its streams, in order, each with what it names as this replica reads it."""
+        """Hand one project's announcements to its streams, in order and a round at a time, each with what it names as
+        this replica reads it."""
+        round_ends = 0.0
         while True:
-            said = await waiting.get()
-            if said.k == "items":
-                self._tell(project_id, Change(kind="items"))
-                continue
-            if said.t is None:
-                continue
+            said = [await waiting.get()]
+            await asyncio.sleep(max(0.0, round_ends - time.monotonic()))
+            while not waiting.empty():
+                said.append(waiting.get_nowait())
+            round_ends = time.monotonic() + GATHER_SECONDS
+            named = {one.t for one in said if one.k != "items" and one.t is not None}
             try:
-                read = await self._store.live_task(said.t)
+                read = await self._store.live_tasks(project_id, named) if named else {}
             except (DomainError, psycopg.Error):
                 # What changed could not be read here, so nobody can be judged for it: every stream of the project reads
                 # again, each read judged at its own door.
-                logger.warning("live: a changed task could not be read; its project's streams read again", exc_info=True)
+                logger.warning("live: the changed tasks could not be read; their project's streams read again", exc_info=True)
                 self._tell(project_id, Change(kind="resync"))
                 continue
-            if read is None or read[0].project_id != project_id:
-                continue
-            task, revision = read
-            if said.k == "task":
-                self._tell(project_id, Change(kind="task", task=task))
-            elif revision > 0:
-                self._tell(project_id, Change(kind="draft", task=task, revision=revision))
+            for one in said:
+                if one.k == "items":
+                    self._tell(project_id, Change(kind="items"))
+                elif one.t in read:
+                    task, revision = read[one.t]
+                    if one.k in ("task", "lease"):
+                        self._tell(project_id, Change(kind="task", task=task, renewed=one.k == "lease"))
+                    elif revision > 0:
+                        self._tell(project_id, Change(kind="draft", task=task, revision=revision))

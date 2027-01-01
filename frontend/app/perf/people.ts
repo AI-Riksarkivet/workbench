@@ -4,7 +4,8 @@
 //   - `read`: a dataset opened with its documents and its map, three searches in words, one item opened, the tables looked
 //     at;
 //   - `label`: a project opened, an item of it claimed and opened, its draft saved eight times, and
-//     submitted; with `live`, the project's live updates open meanwhile, and what the canvas reads on them read.
+//     submitted; with `live`, the project's live updates open meanwhile, and what the canvas reads on them read. With
+//     `watching`, so many more people only have the project's Items open, and read what that page does as the others work.
 //
 // Each request goes to the copy of its service with the fewest under way, as the gateway in front of them chooses, and is
 // sent again as the app sends it when a copy answers 503 with a Retry-After (a read, at most 3 times). The plan is the
@@ -27,6 +28,14 @@ interface Plan {
 	items: { task: string; key: string }[];
 	/** `label`: whether each follows the project's live updates, as the open canvas does. */
 	live: boolean;
+	/** `label`: those who only have the project's Items open meanwhile. */
+	watching: string[];
+}
+
+interface Change {
+	kind: string;
+	task?: string;
+	renewed?: boolean;
 }
 
 interface Asked {
@@ -226,27 +235,37 @@ const live = { streams: 0, ended: 0, frames: 0, resyncs: 0 };
 const QUIET_MS = 250;
 const MOST_MS = 1_000;
 
-/** Follow the project's live updates as the app's feed does until the answer is called: ``read`` is asked for after each
- *  burst that is no draft's alone, told whether it named ``own``. */
-function follow(person: Person, own: string, read: (own: boolean) => void): () => void {
+/** Follow the project's live updates as the app's feed does until the answer is called: ``read`` is called after each
+ *  burst with the changes of it that ``concern`` the page, or with null where the whole page is to be read again. */
+function follow(
+	person: Person,
+	concerns: (change: Change) => boolean,
+	read: (changes: Change[] | null) => void,
+): () => void {
 	const left = new AbortController();
 	let quiet: ReturnType<typeof setTimeout> | undefined;
 	let most: ReturnType<typeof setTimeout> | undefined;
-	let mine = false;
+	let whole = false;
+	let changes: Change[] = [];
 	const now = () => {
 		clearTimeout(quiet);
 		clearTimeout(most);
 		quiet = most = undefined;
-		if (!left.signal.aborted) read(mine);
-		mine = false;
+		if (!left.signal.aborted) read(whole ? null : changes);
+		whole = false;
+		changes = [];
 	};
 	const told = (frame: string) => {
 		const resync = frame.startsWith('event: resync');
 		if (!resync && !frame.startsWith('event: change')) return;
 		live.frames += 1;
 		if (resync) live.resyncs += 1;
-		if (frame.includes('"draft"')) return;
-		if (resync || frame.includes(`"${own}"`)) mine = true;
+		if (!resync) {
+			const change = JSON.parse(frame.slice(frame.indexOf('data: ') + 6)) as Change;
+			if (change.kind === 'items') whole = true;
+			else if (change.renewed || !concerns(change)) return;
+			changes.push(change);
+		} else whole = true;
 		clearTimeout(quiet);
 		quiet = setTimeout(now, QUIET_MS);
 		most ??= setTimeout(now, MOST_MS);
@@ -309,13 +328,22 @@ async function labels(person: Person): Promise<void> {
 	const walk =
 		`/projects/${plan.project}/tasks?include=details&state=claimed&assignee=${mine}` +
 		`&sort=item&limit=200&offset=0&around=${item.task}`;
+	const named =
+		`/projects/${plan.project}/tasks?include=details&state=claimed&assignee=${mine}` +
+		`&sort=item&limit=200&offset=0&task=${item.task}`;
 	const step = () => person.step('read the walk', async () => [await annotator('walk', walk)]);
 	await step();
 	const leave = plan.live
-		? follow(person, item.task, (own) => {
-				if (own) void annotator('task again', `/tasks/${item.task}`);
-				void step();
-			})
+		? follow(
+				person,
+				// Of another person's item the open canvas reads nothing: its walk holds the reader's own claims, which are
+				// the one item here.
+				(change) => change.kind === 'task' && change.task === item.task,
+				(changes) => {
+					void annotator('task again', `/tasks/${item.task}`);
+					void (changes === null ? step() : annotator('walk, its items', named));
+				},
+			)
 		: () => {};
 	let version = Number(opened?.headers.get('x-annotations-version') ?? 0);
 	for (let save = 0; save < SAVES; save++) {
@@ -342,11 +370,107 @@ async function labels(person: Person): Promise<void> {
 	leave();
 }
 
-await Promise.all(
+/** The project's Items open while the others work: the page of items, the project and its counts, then what the page reads
+ *  of the changes (`routes/projects/[project]/+page.svelte`, `#lib/projects/live-list.ts`). */
+async function watches(person: Person, done: Promise<unknown>): Promise<void> {
+	const tasks = `/projects/${plan.project}/tasks`;
+	const ask = (door: string, path: string) => person.ask('annotator', door, path);
+	const page = `${tasks}?include=details&limit=50&offset=0`;
+	const first = await ask('page: items', page);
+	const { details, matched } = JSON.parse(new TextDecoder().decode(first.body)) as {
+		details: { task_id: string }[];
+		matched: number;
+	};
+	const shown = new Set(details.map(({ task_id }) => task_id));
+	let took = 0;
+	const counts = async () => {
+		const start = performance.now();
+		await Promise.all([
+			ask('page: project', `/projects/${plan.project}`),
+			ask('page: counts', `${tasks}?include=contributors&include=waiting&limit=25&offset=0`),
+		]);
+		took = performance.now() - start;
+	};
+	await counts();
+	const stops: (() => void)[] = [];
+	const seldom = (run: () => void, leastMs: () => number, waits: boolean) => {
+		const wait = () => leastMs() * (0.75 + 0.5 * person.rng());
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let ran = -Infinity;
+		stops.push(() => clearTimeout(timer));
+		return () => {
+			timer ??= setTimeout(
+				() => {
+					timer = undefined;
+					ran = performance.now();
+					run();
+				},
+				Math.max(0, ran + wait() - performance.now(), waits ? wait() : 0),
+			);
+		};
+	};
+	const beside = seldom(
+		() => void counts(),
+		() => Math.min(15_000, Math.max(2_000, 100 * took)),
+		false,
+	);
+	const rest = seldom(
+		() => void ask('page: items', page),
+		() => 15_000,
+		true,
+	);
+	// The items told of, one answer at a time, each followed by a rest ten times as long as it took (`LiveList`).
+	const waiting = new Set<string>();
+	let asking = false;
+	let over = false;
+	stops.push(() => (over = true));
+	const named = async () => {
+		if (asking) return;
+		asking = true;
+		while (waiting.size > 0 && !over) {
+			const items = [...waiting].map((task) => `&task=${task}`).join('');
+			waiting.clear();
+			const start = performance.now();
+			await ask('page: its items', page + items);
+			await Bun.sleep(Math.min(5_000, 10 * (performance.now() - start)));
+		}
+		asking = false;
+	};
+	stops.push(
+		follow(
+			person,
+			() => true,
+			(changes) => {
+				if (changes === null) {
+					void ask('page: items', page);
+					void counts();
+					return;
+				}
+				beside();
+				const moved = changes.filter(({ kind }) => kind === 'task');
+				for (const { task } of moved) if (task && shown.has(task)) waiting.add(task);
+				void named();
+				if (moved.some(({ task }) => !shown.has(task ?? '')) && matched > shown.size) rest();
+			},
+		),
+	);
+	await done;
+	for (const stop of stops) stop();
+}
+
+const visits = Promise.all(
 	plan.tokens.map(async (token, n) => {
 		const person = new Person(n, token);
 		await Bun.sleep(person.rng() * plan.arrive * 1000);
 		await (plan.visit === 'read' ? reads(person) : labels(person));
 	}),
 );
+await Promise.all([
+	visits,
+	...(plan.watching ?? []).map(async (token, n) => {
+		const person = new Person(plan.tokens.length + n, token);
+		await Bun.sleep(person.rng() * plan.arrive * 1000);
+		await watches(person, visits);
+	}),
+]);
 console.log(JSON.stringify({ seconds: (performance.now() - began) / 1000, steps, asked, live }));

@@ -18,14 +18,13 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import Any
 
-import psycopg
 import pytest
 import pytest_asyncio
-from psycopg.types.json import Jsonb
 
 from annotator.core.config import AnnotatorSettings
 from annotator.projects.models import AnnotationProject, ItemSource, MediaRef, ProjectState, Task
 from annotator.state.store import AnnotatorStore
+from tests.annotator_state import plant_classes
 from tests.postgres import StateDatabase
 from workbench.exceptions import DomainError
 
@@ -43,18 +42,13 @@ LEGACY_ONTOLOGY: dict[str, Any] = {
 
 @pytest_asyncio.fixture
 async def store(state_settings: AnnotatorSettings, state_database: StateDatabase) -> AsyncIterator[AnnotatorStore]:
-    """A project `p-charters` and its task `t-77`, both rewritten as an older build stored them."""
+    """A project `p-charters` and its task `t-77`, under classes an older build stored."""
     opened = await AnnotatorStore.open(state_settings)
     await opened.create_project(AnnotationProject(project_id="p-charters", tenant="acme", slug="charters", state=ProjectState.LABELING))
     await opened.send_tasks(
         "p-charters", [Task(task_id="t-77", project_id="p-charters", source=ItemSource(kind="chunks", keys=["t-77"]), media=MediaRef(kind="image"))]
     )
-    with psycopg.connect(host=state_database.host, port=state_database.port, user=state_database.user, dbname=state_database.database) as conn:
-        for table, key in (("projects", "project_id"), ("tasks", "task_id")):
-            conn.execute(
-                f"UPDATE {table} SET document = jsonb_set(document, '{{ontology}}', %s)".encode() + f" WHERE {key} IS NOT NULL".encode(),
-                (Jsonb(LEGACY_ONTOLOGY),),
-            )
+    plant_classes(state_database, "p-charters", LEGACY_ONTOLOGY)
     yield opened
     await opened.close()
 
@@ -73,7 +67,7 @@ async def test_the_project_seam_names_the_project_and_the_reason(store: Annotato
 
 @pytest.mark.asyncio
 async def test_the_task_seam_names_the_task_and_the_reason(store: AnnotatorStore) -> None:
-    """The task carries its OWN captured copy of the ontology, so it is a second, independent seam."""
+    """A task is read with the classes it is labeled by, so it is a second, independent seam."""
     with pytest.raises(DomainError) as caught:
         await store.get_task("t-77")
 

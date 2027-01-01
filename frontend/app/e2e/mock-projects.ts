@@ -63,6 +63,14 @@ const PROJECT_EDGES: Record<string, Record<string, [string, string]>> = {
 	},
 	published: { archive: ['archived', 'can_manage'] },
 };
+/** What a project in each state is, as the annotator's refusals say it (`machines.PROJECT_STATE_WORDS`). */
+const STATE_WORDS: Record<string, string> = {
+	frozen: 'takes no more items',
+	publishing: 'is being published',
+	published: 'is published',
+	publish_failed: 'failed to publish',
+	archived: 'is archived',
+};
 const TASK_EDGES: Record<string, Record<string, [string, string]>> = {
 	unassigned: { claim: ['claimed', 'can_claim'], assign: ['claimed', 'can_manage'] },
 	changes_requested: { claim: ['claimed', 'can_claim'], assign: ['claimed', 'can_manage'] },
@@ -1510,9 +1518,14 @@ const LIVE_HEARTBEAT_SECONDS = 5;
 const frame = (event: string, data: unknown): string =>
 	`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 
-/** What a world's items look like now: each task's record, and each draft's revision. */
-function pictureOf(world: World): { tasks: Map<string, string>; drafts: Map<string, number> } {
+/** What a world looks like now: each project's state, each task's record, and each draft's revision. */
+function pictureOf(world: World): {
+	projects: Map<string, string>;
+	tasks: Map<string, string>;
+	drafts: Map<string, number>;
+} {
 	return {
+		projects: new Map([...world.projects].map(([id, p]) => [id, p.state])),
 		tasks: new Map([...world.tasks].map(([id, t]) => [id, JSON.stringify(t)])),
 		drafts: new Map([...world.drafts].map(([id, d]) => [id, d.revision])),
 	};
@@ -1531,7 +1544,7 @@ export async function announcing<T>(sub: string, write: () => Promise<T>): Promi
 		const streams = [...(liveStreams.get(world) ?? [])];
 		const tell = (
 			projectId: string,
-			data: { kind: string; task?: string; revision?: number },
+			data: { kind: string; task?: string; revision?: number; [told: string]: unknown },
 		): void => {
 			for (const stream of streams) {
 				if (stream.projectId !== projectId) continue;
@@ -1542,7 +1555,11 @@ export async function announcing<T>(sub: string, write: () => Promise<T>): Promi
 				stream.send(frame('change', data));
 			}
 		};
-		const moved = new Set<string>();
+		const moved = new Set(
+			[...after.projects]
+				.filter(([id, state]) => before.projects.get(id) !== state)
+				.map(([id]) => id),
+		);
 		for (const id of new Set([...before.tasks.keys(), ...after.tasks.keys()])) {
 			const was = before.tasks.get(id);
 			const now = after.tasks.get(id);
@@ -1550,7 +1567,21 @@ export async function announcing<T>(sub: string, write: () => Promise<T>): Promi
 			const projectId =
 				(JSON.parse(now ?? was ?? '{}') as { project_id?: string }).project_id ?? '';
 			if (was === undefined || now === undefined) moved.add(projectId);
-			else tell(projectId, { kind: 'task', task: id });
+			else {
+				// A save into a claim renews its lease alone, and is told as that (`annotator.api.v1.endpoints.live.Told`).
+				const then = JSON.parse(was) as Task;
+				const next = JSON.parse(now) as Task;
+				const renewed =
+					JSON.stringify({ ...then, lease_expires_at: null }) ===
+					JSON.stringify({ ...next, lease_expires_at: null });
+				tell(projectId, {
+					kind: 'task',
+					task: id,
+					state: next.state,
+					...(next.assignee ? { assignee: next.assignee } : {}),
+					...(renewed ? { renewed, lease_expires_at: next.lease_expires_at } : {}),
+				});
+			}
 		}
 		for (const projectId of moved) tell(projectId, { kind: 'items' });
 		for (const [id, revision] of after.drafts) {
@@ -2012,6 +2043,7 @@ export async function projectsDoor(
 				);
 			};
 			const matches = (t: Task, withStates: boolean): boolean =>
+				(q.getAll('task').length === 0 || q.getAll('task').includes(t.task_id)) &&
 				(!withStates || q.getAll('state').length === 0 || q.getAll('state').includes(t.state)) &&
 				(q.get('assignee') === null || t.assignee === q.get('assignee')) &&
 				(q.get('reviewer') === null || t.reviewed_by === q.get('reviewer')) &&
@@ -2394,7 +2426,9 @@ export async function projectsDoor(
 			const b = await body();
 			if (['publishing', 'published', 'archived'].includes(p.state))
 				return answer(
-					{ detail: `project ${id} is ${p.state}: its settings are fixed once a publish starts` },
+					{
+						detail: `this project ${STATE_WORDS[p.state]}: its settings are fixed once a publish starts`,
+					},
 					409,
 				);
 			if (
@@ -2567,7 +2601,7 @@ export async function projectsDoor(
 			if (p.state !== 'draft' && p.state !== 'labeling')
 				return answer(
 					{
-						detail: `project ${id} is ${p.state} — the ontology is editable only in draft or labeling`,
+						detail: `this project ${STATE_WORDS[p.state]}: its labels change while it is a draft or open for labeling`,
 					},
 					409,
 				);
@@ -2802,7 +2836,7 @@ export async function projectsDoor(
 			if (p.state !== 'draft' && p.state !== 'labeling')
 				return answer(
 					{
-						detail: `project ${id} is ${p.state} — items may only be sent while it is draft or labeling`,
+						detail: `this project ${STATE_WORDS[p.state]}: items are sent to one that is a draft or open for labeling`,
 					},
 					409,
 				);

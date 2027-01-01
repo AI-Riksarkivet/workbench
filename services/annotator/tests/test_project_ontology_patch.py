@@ -138,6 +138,10 @@ def test_an_edit_reaches_every_item_nobody_has_started_and_no_item_someone_has(d
     assert held["fresh"].prediction[1] == Shape.model_validate({**stamp, "label": None})
     assert [s.label for s in held["released"].prediction] == ["region", "stamp"]
     assert r.json()["suggestions_unlabelled"] == 1
+    d.store(lambda s: s.fire_task("released", event="claim", actor="dave"))
+    again = d.store(lambda s: s.get_task("released"))
+    assert again is not None
+    assert [c.name for c in again.ontology.classes] == [], "what happens to a started item later leaves it the classes it was started with"
 
 
 def test_a_class_is_taken_off_the_suggestions_of_every_replica_however_many_statements_it_takes(door: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -168,15 +172,19 @@ def test_a_denied_caller_gets_403_and_writes_nothing(door: Any) -> None:
     assert d.classes() == []
 
 
-@pytest.mark.parametrize("state", [ProjectState.FROZEN, ProjectState.PUBLISHING])
-def test_refused_once_the_answer_set_is_closed(door: Any, state: ProjectState) -> None:
+@pytest.mark.parametrize(
+    ("state", "said"),
+    [(ProjectState.FROZEN, "this project takes no more items"), (ProjectState.PUBLISHING, "this project is being published")],
+    ids=["frozen", "publishing"],
+)
+def test_refused_once_the_answer_set_is_closed(door: Any, state: ProjectState, said: str) -> None:
     d = door()
     d.seed(state)
 
     r = d.client.patch("/projects/p1/ontology", json={"ontology": BBOX})
 
     assert r.status_code == 409, r.text
-    assert state.value in r.json()["detail"], "the refusal must name the state that caused it"
+    assert said in r.json()["detail"], "the refusal must name the state that caused it"
     assert d.classes() == []
 
 
@@ -263,22 +271,22 @@ def test_the_consensus_changes_until_the_project_holds_an_item(door: Any) -> Non
 
 
 @pytest.mark.parametrize(
-    ("state", "body", "status"),
+    ("state", "body", "refusal"),
     [
-        pytest.param(ProjectState.FROZEN, {"title": "renamed"}, 200, id="a-title-while-frozen"),
-        pytest.param(ProjectState.FROZEN, {"review_required": False}, 409, id="review-once-work-has-stopped"),
-        pytest.param(ProjectState.PUBLISHING, {"title": "renamed"}, 409, id="anything-once-a-publish-starts"),
+        pytest.param(ProjectState.FROZEN, {"title": "renamed"}, None, id="a-title-while-frozen"),
+        pytest.param(ProjectState.FROZEN, {"review_required": False}, "this project takes no more items", id="review-once-work-has-stopped"),
+        pytest.param(ProjectState.PUBLISHING, {"title": "renamed"}, "this project is being published", id="anything-once-a-publish-starts"),
     ],
 )
-def test_what_may_change_follows_the_projects_state(door: Any, state: ProjectState, body: dict[str, Any], status: int) -> None:
+def test_what_may_change_follows_the_projects_state(door: Any, state: ProjectState, body: dict[str, Any], refusal: str | None) -> None:
     d = door()
     d.seed(state)
 
     r = d.client.patch("/projects/p1", json=body)
 
-    assert r.status_code == status, r.text
-    if status == 409:
-        assert state.value in r.json()["detail"], "the refusal names the state that caused it"
+    assert r.status_code == (200 if refusal is None else 409), r.text
+    if refusal is not None:
+        assert refusal in r.json()["detail"], "the refusal names the state that caused it"
 
 
 @pytest.mark.parametrize(

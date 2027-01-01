@@ -628,8 +628,10 @@ class Task(BaseModel):
     #: Also captured from the project at send time (§4.1 `lease_seconds`). The claim path reads THIS
     #: when the request names no duration, so a claim runs on the project's setting, not the client's default.
     lease_seconds: int = 1800
-    #: Captured from the project at send (like `review_required`/`lease_seconds`): the ontology the
-    #: SUBMIT is validated against, in the store's transition, for any caller. Capturing it is what makes the
+    #: The version of the project's ontology the item is labeled by: the project's own until somebody starts the item, and
+    #: from then on the one it was started with, whatever the project's becomes. Stored once a version and named by the
+    #: task's row (`schema.sql`, `ontologies`), and shared by every task read with it, so nobody changes one in place. The
+    #: SUBMIT is validated against it, in the store's transition, for any caller. Holding it is what makes the
     #: closed-set label check possible at all — enforcement happens here, so the taxonomy has to be
     #: HERE, or a label outside it would submit and publish.
     ontology: LabelOntology = Field(default_factory=LabelOntology)

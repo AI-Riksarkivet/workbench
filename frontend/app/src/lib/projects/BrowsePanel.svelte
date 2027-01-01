@@ -13,6 +13,8 @@
 	import { Play } from '@lucide/svelte';
 
 	import { pageTasks } from '#lib/api/projects.api.ts';
+	import type { LiveChange } from '#lib/api/live.svelte.ts';
+	import { LiveList } from './live-list.ts';
 	import { passHref } from '#lib/canvas/task-stream.ts';
 	import { linkWith } from '#lib/project.ts';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
@@ -47,14 +49,14 @@
 	const asked = $derived(readItemQuery(page.url.searchParams));
 	// Someone who may not review another's work browses their own: the canvas's door would refuse the rest.
 	const query = $derived<ItemQuery>(mayReview ? asked : { ...asked, whose: 'mine' });
-	const read = $derived(
-		pageTasks({
-			projectId,
-			filter: passParams('browse', query, me).toString(),
-			limit: query.size,
-			offset: (query.page - 1) * query.size,
-		}),
-	);
+	const pageAsked = $derived({
+		projectId,
+		filter: passParams('browse', query, me).toString(),
+		limit: query.size,
+		offset: (query.page - 1) * query.size,
+	});
+	const read = $derived(pageTasks(pageAsked));
+	const live = new LiveList(() => ({ read, asked: pageAsked }));
 	const listing = $derived(read.current?.ok ? read.current.data : null);
 	const tasks = $derived(listing?.details ?? []);
 	const link = $derived(linkWith(projectId));
@@ -72,6 +74,13 @@
 	export function reload(): void {
 		void read.refresh();
 	}
+
+	/** Show what other people did to the items of this page (`live-list.ts`): a first save makes an item labeled work. */
+	export function tell(changes: LiveChange[]): void {
+		live.tell(changes);
+	}
+	/** Read the page whole where the changes told left its counts out of date. */
+	export const catchUp = (): void => live.catchUp();
 </script>
 
 <section class="flex flex-col gap-3" data-testid="browse-panel">

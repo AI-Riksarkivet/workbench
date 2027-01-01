@@ -269,8 +269,15 @@ def test_someone_elses_submission_can_be_reviewed(door: Callable[..., _Door]) ->
 # --------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("frozen", [ProjectState.PUBLISHING, ProjectState.PUBLISHED, ProjectState.ARCHIVED])
-def test_no_task_transition_survives_a_published_project(frozen: ProjectState, door: Callable[..., _Door]) -> None:
+@pytest.mark.parametrize(
+    ("frozen", "said"),
+    [
+        pytest.param(ProjectState.PUBLISHING, "this project is being published", id="publishing"),
+        pytest.param(ProjectState.PUBLISHED, "this project is published", id="published"),
+        pytest.param(ProjectState.ARCHIVED, "this project is archived", id="archived"),
+    ],
+)
+def test_no_task_transition_survives_a_published_project(frozen: ProjectState, said: str, door: Callable[..., _Door]) -> None:
     """Provenance is frozen with the artifact. A task that moved after the publish would describe a
     dataset that does not match it — and during `publishing` it could change the very rows the
     saga is reading."""
@@ -281,7 +288,7 @@ def test_no_task_transition_survives_a_published_project(frozen: ProjectState, d
     r = d.client.post("/tasks/t1/events", json={"event": "accept"})
 
     assert r.status_code == 409, r.text
-    assert "frozen with the published artifact" in r.text
+    assert said in r.json()["detail"]
     assert d.task().state is TaskState.IN_REVIEW
 
 

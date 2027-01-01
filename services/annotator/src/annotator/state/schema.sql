@@ -334,14 +334,60 @@ UPDATE tasks SET document = jsonb_set(document, '{ontology,classes}', annotator_
 -- An ontology names no kind of media: what an item can be marked with is its own media's to say, held against the classes
 -- when it is sent (`annotator.projects.ontology.unmarkable`). An earlier release stored one, `modality`, which nothing
 -- read, and an ontology with a field its model does not know is refused whole, so it goes from every project and from
--- every item's captured copy. The checks keep it gone while that release's pods still serve beside this schema: a write
--- of theirs that would bring it back is refused, and the row stays one the next release reads.
+-- every item's captured copy.
 UPDATE projects SET document = document #- '{ontology,modality}' WHERE document -> 'ontology' ? 'modality';
 UPDATE tasks SET document = document #- '{ontology,modality}' WHERE document -> 'ontology' ? 'modality';
 ALTER TABLE projects DROP CONSTRAINT IF EXISTS projects_ontology_names_no_media;
-ALTER TABLE projects ADD CONSTRAINT projects_ontology_names_no_media CHECK (NOT coalesce(document -> 'ontology' ? 'modality', false));
 ALTER TABLE tasks DROP CONSTRAINT IF EXISTS tasks_ontology_names_no_media;
-ALTER TABLE tasks ADD CONSTRAINT tasks_ontology_names_no_media CHECK (NOT coalesce(document -> 'ontology' ? 'modality', false));
+
+-- A PROJECT'S CLASSES ARE STORED ONCE A VERSION, and what is labeled by them names the version. Every change of a
+-- project's labels is a version, named by its content, so the same classes set again are the same version and a version
+-- is never changed. A project names the one it has now (`ontology_version`). A task names one from the moment somebody
+-- starts it, and keeps it; one nobody has started names none and is read with its project's, so a change of the labels
+-- reaches it without a write (`annotator.state.store`).
+CREATE OR REPLACE FUNCTION annotator_ontology_version(ontology jsonb) RETURNS text
+    LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$fn$$ SELECT left(encode(sha256(convert_to(ontology::text, 'UTF8')), 'hex'), 32) $$fn$$;
+CREATE TABLE IF NOT EXISTS ontologies (
+    project_id text  NOT NULL REFERENCES projects (project_id) ON DELETE CASCADE,
+    version    text  NOT NULL,
+    document   jsonb NOT NULL,
+    PRIMARY KEY (project_id, version),
+    CHECK (version = annotator_ontology_version(document))
+);
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS ontology_version text;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS ontology_version text;
+-- An earlier release held a copy of the classes in the document of every project and every task. Each becomes the version
+-- it is a copy of; a task nobody has started (`_UNSTARTED`, `annotator.state.store`) follows its project, whose classes
+-- its copy was kept equal to. A document from before projects had classes is read as one with none, as it was.
+INSERT INTO ontologies (project_id, version, document)
+    SELECT DISTINCT ON (project_id, version) project_id, annotator_ontology_version(copy) AS version, copy FROM (
+        SELECT project_id, coalesce(document -> 'ontology', '{}') AS copy FROM projects WHERE ontology_version IS NULL
+        UNION ALL
+        SELECT t.project_id, coalesce(t.document -> 'ontology', '{}') FROM tasks t WHERE t.ontology_version IS NULL
+            AND (t.state <> 'unassigned' OR jsonb_array_length(t.holders) > 0 OR EXISTS (SELECT 1 FROM drafts d WHERE d.task_id = t.task_id))
+    ) copies
+    ON CONFLICT DO NOTHING;
+UPDATE projects SET ontology_version = annotator_ontology_version(coalesce(document -> 'ontology', '{}')), document = document - 'ontology'
+    WHERE ontology_version IS NULL;
+UPDATE tasks t SET ontology_version = annotator_ontology_version(coalesce(t.document -> 'ontology', '{}')), document = t.document - 'ontology'
+    WHERE t.ontology_version IS NULL
+        AND (t.state <> 'unassigned' OR jsonb_array_length(t.holders) > 0 OR EXISTS (SELECT 1 FROM drafts d WHERE d.task_id = t.task_id));
+UPDATE tasks SET document = document - 'ontology' WHERE document ? 'ontology';
+ALTER TABLE projects ALTER COLUMN ontology_version SET NOT NULL;
+ALTER TABLE projects DROP CONSTRAINT IF EXISTS projects_ontology_version_kept;
+ALTER TABLE projects ADD CONSTRAINT projects_ontology_version_kept FOREIGN KEY (project_id, ontology_version) REFERENCES ontologies (project_id, version);
+ALTER TABLE tasks DROP CONSTRAINT IF EXISTS tasks_ontology_version_kept;
+ALTER TABLE tasks ADD CONSTRAINT tasks_ontology_version_kept FOREIGN KEY (project_id, ontology_version) REFERENCES ontologies (project_id, version);
+-- A started task that named no version would be judged by whatever classes its project has later.
+ALTER TABLE tasks DROP CONSTRAINT IF EXISTS tasks_started_with_a_version;
+ALTER TABLE tasks ADD CONSTRAINT tasks_started_with_a_version
+    CHECK (ontology_version IS NOT NULL OR (state = 'unassigned' AND jsonb_array_length(coalesce(document -> 'holders', '[]')) = 0));
+-- While an earlier release's pods still serve beside this schema they find no classes in a document: whatever they would
+-- write of a project or a task by that carries a copy of its own, and is refused.
+ALTER TABLE projects DROP CONSTRAINT IF EXISTS projects_hold_no_classes;
+ALTER TABLE projects ADD CONSTRAINT projects_hold_no_classes CHECK (NOT document ? 'ontology');
+ALTER TABLE tasks DROP CONSTRAINT IF EXISTS tasks_hold_no_classes;
+ALTER TABLE tasks ADD CONSTRAINT tasks_hold_no_classes CHECK (NOT document ? 'ontology');
 
 -- A judge's verdict on one submission (`annotator.judgement`, ADR 0026): what a model the project names disagreed with
 -- among the labels submitted, and what the reviewer then decided. A row of its own, written beside the task and never to

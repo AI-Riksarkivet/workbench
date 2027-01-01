@@ -132,6 +132,7 @@ def worked(project: _Project, state_database: StateDatabase) -> _Project:
         pytest.param({"state": "lost"}, id="a-state-off-the-list"),
         pytest.param({"since": "2026-11-18T10:00:00"}, id="an-instant-with-no-offset"),
         pytest.param({"label": "x" * 513}, id="an-overlong-filter"),
+        pytest.param({"task": [f"t{n}" for n in range(201)]}, id="more-named-items-than-a-page-holds"),
         pytest.param({"holder": "a\x00b"}, id="a-nul-in-a-filter"),
         pytest.param({"around": "\x00"}, id="a-nul-in-around"),
     ],
@@ -166,6 +167,7 @@ def test_a_page_starts_at_its_offset_and_the_precondition_reads_the_whole_projec
         pytest.param({"has_work": True}, ["b-held", "c-review", "d-done", "e-back"], id="work-drawn-not-a-claim-alone"),
         pytest.param({"has_work": False}, ["a-new", "f-lapsed"], id="no-work-no-draft-or-one-emptied"),
         pytest.param({"open_to": "bob"}, ["a-new", "b-held", "e-back", "f-lapsed"], id="open-to-a-person-their-claims-and-the-unheld"),
+        pytest.param({"task": ["d-done", "b-held", "of-another-project"], "submitter": "ann"}, ["d-done"], id="of-the-items-named-those-the-rest-keeps"),
         pytest.param({"open_to": "gina"}, ["a-new", "e-back", "f-lapsed"], id="open-to-a-person-not-anothers-claim"),
     ],
 )
@@ -174,6 +176,13 @@ def test_a_filter_answers_the_items_it_names(worked: _Project, params: dict[str,
 
     assert ([d["task_id"] for d in body["details"]], body["matched"]) == (expected, len(expected))
     assert body["datasets"] == ["lake~acme$pages", "lake~acme$scans"], "the filter by dataset offers every dataset of the project"
+
+
+def test_an_answer_about_named_items_counts_them_alone_and_says_nothing_of_the_project(worked: _Project) -> None:
+    """What an open page asks at each change costs what the items it names do, whatever the project holds."""
+    body = worked.page(task=["d-done"])
+
+    assert (body["total"], body["terminal"], body["may_publish"]) == (1, 1, False)
 
 
 def test_the_counts_per_state_are_read_under_every_other_filter(worked: _Project) -> None:

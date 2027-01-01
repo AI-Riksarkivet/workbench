@@ -26,7 +26,7 @@ the one-minute load is under ``--max-load``. The numbers depend on the machine: 
 and no gate reads them.
 
     uv run python -m scripts.readings.people_readings --catalog <root> [--visits read,label] [--people 1,10,50,100]
-        [--live off,on] [--items 0,100000] [--code <checkout>] [--out <dir>]
+        [--live off,on] [--items 0,100000] [--pages 0,100] [--code <checkout>] [--out <dir>]
 """
 
 from __future__ import annotations
@@ -232,8 +232,9 @@ class Rig(BaseModel):
                 pieces += table.select(["id", "fragment", "start", "end"]).to_pylist()
         return {"at": at, "pieces": pieces, "words": sorted(word for word in vocabulary() if len(word) >= 4)}
 
-    def project(self, people: int) -> dict[str, Any]:
-        """A project open for labeling, an item of the dataset in it for each of ``people``, who may each annotate it."""
+    def project(self, people: int, pages: int) -> dict[str, Any]:
+        """A project open for labeling, an item of the dataset in it for each of ``people``, who may each annotate it, and
+        ``pages`` more people who may look at it."""
         slug = f"people-{people}-{time.time_ns()}"
         self.grants.write(("user:dex~manager", "admin", f"org:{ORG}"))
         classes = [{"name": "heading", "tools": ["bbox"]}]
@@ -257,9 +258,14 @@ class Rig(BaseModel):
             post(f"/projects/{project}/items", {"items": items})
             post(f"/projects/{project}/events", {"event": "open"})
         annotators = [(f"user:dex~person-{n}", "annotator", f"project:{project}") for n in range(people)]
-        for first in range(0, people, MAX_TUPLES_PER_WRITE):
-            self.grants.write(*annotators[first : first + MAX_TUPLES_PER_WRITE])
-        return {"project": project, "items": [{"task": f"{project}-{n}", "key": key} for n, key in enumerate(keys)]}
+        viewers = [(f"user:dex~page-{n}", "viewer", f"project:{project}") for n in range(pages)]
+        for members in itertools.batched(annotators + viewers, MAX_TUPLES_PER_WRITE, strict=False):
+            self.grants.write(*members)
+        return {
+            "project": project,
+            "watching": [self.token(f"page-{n}") for n in range(pages)],
+            "items": [{"task": f"{project}-{n}", "key": key} for n, key in enumerate(keys)],
+        }
 
     def untouched(self, asks: dict[str, Any], items: int) -> None:
         """``items`` more items in the project ``asks`` names, each as its first was sent, which nobody has touched."""
@@ -377,7 +383,9 @@ def _rig(catalog: Path, code: Path, out: Path, *, store_ms: int, catalog_ms: int
         stack.callback(server.close)
         database = StateDatabase(server, migrated=False)
         recorders: dict[Service, str] = {service: database.recorder(service) for service in COPIES}
-        database.migrate(recorders=list(recorders.values()))
+        # By the release that is read, whose own pods refuse another's schema.
+        migration = database.migrate_env() | {"PATH": os.environ["PATH"], "ANNOTATOR_STATE_PROOF_RECORDERS": json.dumps(list(recorders.values()))}
+        subprocess.run([str(code / ".venv/bin/python"), "-m", "annotator.state.migrate"], env=migration, cwd=code, check=True)  # noqa: S603
         openfga = OpenFgaServer(openfga_binary(), work)
         stack.callback(openfga.close)
         issuer = Provider("dex")
@@ -404,6 +412,7 @@ def main() -> int:
     parser.add_argument("--people", default="1,10,50,100", help="how many at once, each a case")
     parser.add_argument("--live", default="off", help="whether the people who label follow the project's live updates, each a case: off, on")
     parser.add_argument("--items", default="0", help="how many more items the project labeled in holds, each a case")
+    parser.add_argument("--pages", default="0", help="how many more people have the project's Items open while it is labeled in, live, each a case")
     parser.add_argument("--code", type=Path, default=ROOT, help="the checkout whose services are read, installed there")
     parser.add_argument("--out", type=Path, default=None, help="where the JSON go (perf-readings/<commit>/people)")
     parser.add_argument("--store-ms", type=int, default=20, help="the delay each store request is given")
@@ -422,15 +431,22 @@ def main() -> int:
     with _rig(args.catalog.resolve(), code, out, **delays) as rig:
         corpus = rig.scout() if "read" in visits else {}
         for visit in visits:
-            # Who reads a dataset has no project open: the two choices are a labeling visit's.
-            kinds = [(0, "off")] if visit == "read" else [(int(items), live) for items in args.items.split(",") for live in args.live.split(",")]
-            for people, (items, live) in itertools.product(map(int, args.people.split(",")), kinds):
-                asks = corpus if visit == "read" else rig.project(people)
+            # Who reads a dataset has no project open: the three choices are a labeling visit's.
+            kinds = [(0, "off", 0)]
+            if visit == "label":
+                kinds = [
+                    (int(items), live, int(pages) if live == "on" else 0)
+                    for items in args.items.split(",")
+                    for live in args.live.split(",")
+                    for pages in (args.pages.split(",") if live == "on" else "0")
+                ]
+            for people, (items, live, pages) in itertools.product(map(int, args.people.split(",")), kinds):
+                asks = corpus if visit == "read" else rig.project(people, pages)
                 if items:
                     rig.untouched(asks, items)
-                how = (f", {items} more items" if items else "") + (", live" if live == "on" else "")
+                how = (f", {items} more items" if items else "") + (", live" if live == "on" else "") + (f", {pages} pages of it open" if pages else "")
                 case = {"how": how} | _case(rig, visit, people, asks | {"live": live == "on"}, args.max_load)
-                name = f"{visit}-{people:03d}" + (f"-{items}-items" if items else "") + ("-live" if live == "on" else "")
+                name = f"{visit}-{people:03d}" + (f"-{items}-items" if items else "") + ("-live" if live == "on" else "") + (f"-{pages}-pages" if pages else "")
                 (out / f"{name}.json").write_text(json.dumps({"commit": _commit(code), **delays, **case}, indent=1))
                 print(_told(case), flush=True)
     print(f"the readings are in {out}")

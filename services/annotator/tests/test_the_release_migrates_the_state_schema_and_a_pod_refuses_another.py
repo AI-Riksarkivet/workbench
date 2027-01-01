@@ -16,6 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 from string import Template
 
+import psycopg
 import pytest
 from psycopg import sql
 
@@ -42,6 +43,7 @@ DIGESTS = {
     7: "3b6677d339c3934c",
     8: "86c9dee4d8276e51",
     9: "89df244ff2feb344",
+    10: "3d06d0362ec85dce",
 }
 
 
@@ -201,3 +203,18 @@ def test_a_pods_start_and_restart_issue_no_ddl(state_database: StateDatabase, st
 async def _restart(settings: AnnotatorSettings) -> None:
     store = await AnnotatorStore.open(settings)
     await store.close()
+
+
+@pytest.mark.parametrize("change", ["UPDATE ontologies SET document = '{}'", "DELETE FROM ontologies"])
+def test_a_pod_may_write_a_version_of_a_projects_classes_and_never_change_one(
+    change: str, state_database: StateDatabase, state_settings: AnnotatorSettings
+) -> None:
+    asyncio.run(_serve(state_settings))
+
+    with state_database.connect() as conn:
+        conn.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(state_database.request_role)))
+        written = conn.execute("SELECT project_id FROM ontologies").fetchall()
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(change.encode())
+
+    assert written == [("p1",)]

@@ -46,6 +46,8 @@ MAX_OFFSET: Final = 100_000
 MAX_DATASETS: Final = 200
 #: The longest value a text filter takes (a principal, a class name, a dataset id, a group id).
 MAX_FILTER: Final = 512
+#: The most items a listing is narrowed to by their ids, as many as its largest page holds.
+MAX_NAMED_TASKS: Final = 200
 #: The most units a listing is narrowed to by `Near`, as many as a find-similar asks of its dataset.
 MAX_NEAR: Final = 200
 
@@ -174,6 +176,9 @@ class TaskFilter(BaseModel):
     """Which of a project's items a listing answers. Every field narrows; none set is the whole project."""
 
     states: list[TaskState] = Field(default_factory=list, max_length=len(TaskState))
+    #: Only these items, by id: what an open page reads of the items a live change named (ADR 0054), a read of their rows
+    #: alone whatever the project holds. None: every item.
+    tasks: list[str] | None = Field(default=None, max_length=MAX_NAMED_TASKS)
     assignee: str | None = Field(default=None, min_length=1, max_length=MAX_FILTER)
     reviewer: str | None = Field(default=None, min_length=1, max_length=MAX_FILTER)
     submitter: str | None = Field(default=None, min_length=1, max_length=MAX_FILTER)
@@ -216,6 +221,8 @@ class TaskFilter(BaseModel):
         parts: list[sql.Composable] = [sql.SQL("TRUE")]
         if with_states and self.states:
             parts.append(sql.SQL("state = ANY({})").format(sql.Literal([str(s) for s in self.states])))
+        if self.tasks is not None:
+            parts.append(sql.SQL("task_id = ANY({}::text[])").format(sql.Literal(self.tasks)))
         for column, value in (("assignee", self.assignee), ("reviewed_by", self.reviewer), ("submitted_by", self.submitter), ("dataset", self.dataset)):
             if value is not None:
                 parts.append(sql.SQL("{} = {}").format(sql.Identifier(column), sql.Literal(value)))
@@ -295,6 +302,8 @@ class PageExtras(BaseModel):
     """What a page carries beside its items: each listed item's work, each one's verdict and each one's sampling score
     with the filter's counts of them, each person's part in the project, and what waits for one of them."""
 
+    #: Whether the page itself is asked for; without it only what is counted of the whole project is read.
+    items: bool = True
     work: bool = False
     judge: bool = False
     sampling: bool = False
@@ -569,7 +578,11 @@ async def contributors_of(conn: Connection, project_id: str) -> list[Contributor
     items = _ITEMS.format(project=sql.Literal(project_id))
     rows = await (
         await conn.execute(
-            sql.SQL("WITH items AS ({}) SELECT state, assignee, submitted_by, submitted_at, reviewed_by, reviewed_at, review_action FROM items").format(items)
+            sql.SQL(
+                "WITH items AS ({}) SELECT state, assignee, submitted_by, submitted_at, reviewed_by, reviewed_at, review_action FROM items "
+                # Most items of a large project are nobody's yet.
+                "WHERE num_nonnulls(assignee, submitted_by, reviewed_by) > 0"
+            ).format(items)
         )
     ).fetchall()
     people: dict[str, Contributor] = {}
@@ -718,6 +731,7 @@ def principals_in(documents: Iterable[dict[str, Any]]) -> set[str]:
 
 __all__ = [
     "MAX_FILTER",
+    "MAX_NAMED_TASKS",
     "MAX_NEAR",
     "MAX_OFFSET",
     "MAX_WORK_TAGS",

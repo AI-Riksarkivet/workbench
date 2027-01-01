@@ -269,7 +269,7 @@ async def update_project_ontology(
     ontology is cross-checked as a unit, so the thing validated and the thing stored are the same object.
 
     An item nobody has started takes the new ontology too, its suggestions keeping their shapes and losing a class they can
-    no longer carry (the answer counts them); one someone has started keeps the copy it captured, so work in
+    no longer carry (the answer counts them); one someone has started keeps the version it was started with, so work in
     review is judged by the contract it was issued under.
     """
     obj = f"project:{project_id}"

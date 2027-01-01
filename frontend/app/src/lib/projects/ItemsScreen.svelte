@@ -7,6 +7,7 @@
 	import { page } from '$app/state';
 	import { ListChecks } from '@lucide/svelte';
 	import { standing } from '#lib/labels/class-tree.ts';
+	import type { LiveChange } from '#lib/api/live.svelte.ts';
 	import type { Project, TaskListing } from '#lib/api/projects.types.ts';
 	import BrowsePanel from './BrowsePanel.svelte';
 	import DataManager from './DataManager.svelte';
@@ -148,11 +149,22 @@
 		}
 	}
 
-	let shown = $state<{ reload: (members?: boolean) => void } | undefined>();
+	let shown = $state<
+		| {
+				reload: (members?: boolean) => void;
+				tell: (changes: LiveChange[]) => void;
+				catchUp: () => void;
+		  }
+		| undefined
+	>();
 	/** Read the view shown again; with `members` false, not the project's people. */
 	export function reload(members = true): void {
 		shown?.reload(members);
 	}
+	/** Show in the view open what other people did to its items (`live-list.ts`). */
+	export const tell = (changes: LiveChange[]): void => shown?.tell(changes);
+	/** Read the view whole, where what was told left its length or order out of date. */
+	export const catchUp = (): void => shown?.catchUp();
 </script>
 
 {#if asked === null || me === null}

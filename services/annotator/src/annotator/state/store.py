@@ -54,10 +54,13 @@ from annotator.projects.label_format import LABEL_FORMAT_VERSION
 from annotator.projects.machines import (
     EDIT_PERMISSION,
     FROZEN_PROJECT_STATES,
+    ONTOLOGY_FIELD,
     PROJECT_EXPORT_STATES,
     PROJECT_SEND_STATES,
+    PROJECT_STATE_WORDS,
     SETTLES_PROPOSALS,
     IllegalTransition,
+    closed_for_good,
     edit_violation,
     identity_violation,
     lapse_expired_claim,
@@ -381,6 +384,16 @@ def _shared_view(row: tuple[Any, ...]) -> SharedView:
     return SharedView(view_id=view_id, owner=owner, dataset=dataset, name=name, snapshot=snapshot, shared_at=shared_at)
 
 
+#: What a task is read by: its document, and the version of its project's classes it is labeled by, which is the project's
+#: of now while nobody has started it. And what a project is.
+_TASK: Final = "t.document, t.project_id, coalesce(t.ontology_version, p.ontology_version)"
+_TASKS: Final = "tasks t JOIN projects p ON p.project_id = t.project_id"
+_PROJECT: Final = "document, project_id, ontology_version"
+_CURRENT_VERSION: Final = "SELECT p.ontology_version FROM projects p WHERE p.project_id = %s"
+#: How many versions of projects' classes a replica holds read (`AnnotatorStore._ontologies_of`).
+_HELD_ONTOLOGIES: Final = 256
+
+
 def _project(document: dict[str, Any]) -> AnnotationProject:
     try:
         return AnnotationProject.model_validate(document)
@@ -402,7 +415,7 @@ def _refuse_if_frozen(project: AnnotationProject, task: Task, event: str) -> Non
             "task",
             task.state,
             event,
-            message=f"this project is {project.state} — {event} is rejected; provenance is frozen with the published artifact",
+            message=closed_for_good(project.state),
         )
 
 
@@ -413,6 +426,7 @@ class AnnotatorStore:
         self._pool = pool
         self._settings = settings
         self._logins = logins
+        self._ontologies: dict[tuple[str, str], LabelOntology] = {}
 
     @classmethod
     async def open(cls, settings: AnnotatorSettings) -> AnnotatorStore:
@@ -494,21 +508,69 @@ class AnnotatorStore:
         finally:
             await conn.close()
 
-    async def live_task(self, task_id: str) -> tuple[Task, int] | None:
-        """One task as every reader sees it and the revision its draft stands at (0 before its first save): what a
-        change announced of it is judged and told by."""
+    async def live_tasks(self, project_id: str, task_ids: Collection[str]) -> dict[str, tuple[Task, int]]:
+        """The project's tasks among ``task_ids`` as every reader sees them, each with the revision its draft stands at
+        (0 before its first save): what the changes announced of them are judged and told by."""
         async with self._transaction() as conn:
-            row = await (
+            rows = await (
                 await conn.execute(
-                    "SELECT t.document, clock_timestamp(), coalesce(d.revision, 0) FROM tasks t LEFT JOIN drafts d USING (task_id) WHERE t.task_id = %s",
-                    (task_id,),
+                    f"SELECT {_TASK}, clock_timestamp(), coalesce(d.revision, 0) FROM {_TASKS} LEFT JOIN drafts d ON d.task_id = t.task_id "
+                    "WHERE t.project_id = %s AND t.task_id = ANY(%s)",
+                    (project_id, list(task_ids)),
                 )
-            ).fetchone()
-        if row is None:
-            return None
-        task = _task(row[0])
-        lapse_expired_claim(task, row[1])
-        return task, int(row[2])
+            ).fetchall()
+            tasks = await self._tasks_of(conn, rows, lapse=True)
+        return {task.task_id: (task, int(row[4])) for task, row in zip(tasks, rows, strict=True)}
+
+    # ---------------------------------------------------------------------------------------------
+    # A project's classes, each version stored once
+    # ---------------------------------------------------------------------------------------------
+
+    async def _ontologies_of(self, conn: Connection, named: Iterable[tuple[str, str]]) -> dict[tuple[str, str], Any]:
+        """Each version of a project's classes ``named`` (project, version), read from the database the first time and then
+        held: a version is named by its content, so what is held is never out of date, and every task of it shares the one
+        object, which nobody changes. One this image cannot read is answered as it is stored, for the model that holds it
+        to refuse by name."""
+        asked = set(named)
+        found: dict[tuple[str, str], Any] = {}
+        for key in asked:
+            if (ontology := self._ontologies.pop(key, None)) is not None:
+                # Back at the end: the one unread the longest goes first.
+                found[key] = self._ontologies[key] = ontology
+        if missing := sorted(asked - found.keys()):
+            rows = await (
+                await conn.execute(
+                    "SELECT o.project_id, o.version, o.document FROM ontologies o "
+                    "JOIN unnest(%s::text[], %s::text[]) AS asked (project_id, version) USING (project_id, version)",
+                    ([project_id for project_id, _version in missing], [version for _project_id, version in missing]),
+                )
+            ).fetchall()
+            for project_id, version, document in rows:
+                key = (str(project_id), str(version))
+                try:
+                    found[key] = self._ontologies[key] = LabelOntology.model_validate(document)
+                except PydanticValidationError:
+                    found[key] = document
+            while len(self._ontologies) > _HELD_ONTOLOGIES:
+                del self._ontologies[next(iter(self._ontologies))]
+        return found
+
+    async def _tasks_of(self, conn: Connection, rows: Sequence[tuple[Any, ...]], *, lapse: bool) -> list[Task]:
+        """The task of each row that begins with `_TASK`, with its classes; with ``lapse``, a claim past its lease on the
+        clock that follows them is released."""
+        ontologies = await self._ontologies_of(conn, ((row[1], row[2]) for row in rows))
+        tasks = []
+        for row in rows:
+            task = _task(row[0] | {ONTOLOGY_FIELD: ontologies[row[1], row[2]]})
+            if lapse:
+                lapse_expired_claim(task, row[3])
+            tasks.append(task)
+        return tasks
+
+    async def _projects_of(self, conn: Connection, rows: Sequence[tuple[Any, ...]]) -> list[AnnotationProject]:
+        """The project of each row of `_PROJECT`, with its classes."""
+        ontologies = await self._ontologies_of(conn, ((row[1], row[2]) for row in rows))
+        return [_project(row[0] | {ONTOLOGY_FIELD: ontologies[row[1], row[2]]}) for row in rows]
 
     @asynccontextmanager
     async def _transaction(self) -> AsyncGenerator[Connection]:
@@ -543,32 +605,31 @@ class AnnotatorStore:
         """
         row = await (
             await conn.execute(
-                "SELECT document FROM projects WHERE project_id = %s AND state = 'publishing' AND document->>'pending_publish_id' IS NOT DISTINCT FROM %s "
+                f"SELECT {_PROJECT} FROM projects WHERE project_id = %s AND state = 'publishing' AND document->>'pending_publish_id' IS NOT DISTINCT FROM %s "
                 "AND (%s::text IS NULL OR (publish_owner = %s AND publish_lease_until > clock_timestamp())) FOR NO KEY UPDATE",
                 (project_id, fence.publish_id, fence.owner, fence.owner),
             )
         ).fetchone()
         if row is None:
             raise PublishFenced(f"project {project_id} is not publishing {fence.publish_id} under {fence.owner or 'any run'} any more")
-        return _project(row[0])
+        return (await self._projects_of(conn, [row]))[0]
 
     async def _lock_project(self, conn: Connection, project_id: str, *, write: bool) -> AnnotationProject:
         query = (
-            "SELECT document FROM projects WHERE project_id = %s FOR NO KEY UPDATE"
+            f"SELECT {_PROJECT} FROM projects WHERE project_id = %s FOR NO KEY UPDATE"
             if write
-            else "SELECT document FROM projects WHERE project_id = %s FOR SHARE"
+            else f"SELECT {_PROJECT} FROM projects WHERE project_id = %s FOR SHARE"
         )
         row = await (await conn.execute(query, (project_id,))).fetchone()
         if row is None:
             raise IllegalTransition("project", "absent", "any", message=f"annotation project {project_id} does not exist")
-        return _project(row[0])
+        return (await self._projects_of(conn, [row]))[0]
 
     @staticmethod
     async def _write_project(conn: Connection, project: AnnotationProject) -> None:
         now = await _clock(conn)
         project.updated_at = now
-        # Counts are read, never stored: a stored count and the rows it counts are two truths.
-        document = project.model_dump(mode="json", exclude={"counts"})
+        document = _project_document(project)
         # A publish lease means something only while the project is publishing: leaving that state ends it, so a retried
         # publish is claimable at once whatever the previous run is still doing on its way out.
         await conn.execute(
@@ -595,38 +656,48 @@ class AnnotatorStore:
         one value). Its id is minted per create, so a second create is a second project."""
         async with self._transaction() as conn:
             project.created_at = project.updated_at = await _clock(conn)
-            document = project.model_dump(mode="json", exclude={"counts"})
+            # One statement, since the project and the first version of its classes each name the other.
             await conn.execute(
-                "INSERT INTO projects (project_id, tenant, state, created_at, document) VALUES (%s, %s, %s, %s, %s)",
-                (project.project_id, project.tenant, str(project.state), project.created_at, _stored("the project", document)),
+                "WITH classes AS (SELECT %(ontology)s::jsonb AS document), made AS ("
+                "INSERT INTO projects (project_id, tenant, state, created_at, ontology_version, document) "
+                "SELECT %(project)s, %(tenant)s, %(state)s, %(at)s, annotator_ontology_version(classes.document), %(document)s FROM classes) "
+                "INSERT INTO ontologies (project_id, version, document) SELECT %(project)s, annotator_ontology_version(document), document FROM classes",
+                {
+                    "project": project.project_id,
+                    "tenant": project.tenant,
+                    "state": str(project.state),
+                    "at": project.created_at,
+                    "document": _stored("the project", _project_document(project)),
+                    "ontology": _stored("the project's classes", project.ontology.model_dump(mode="json")),
+                },
             )
             return (await self._with_counts(conn, [project]))[0]
 
     async def get_project(self, project_id: str) -> AnnotationProject | None:
         async with self._transaction() as conn:
-            row = await (await conn.execute("SELECT document FROM projects WHERE project_id = %s", (project_id,))).fetchone()
+            row = await (await conn.execute(f"SELECT {_PROJECT} FROM projects WHERE project_id = %s", (project_id,))).fetchone()
             if row is None:
                 return None
-            return (await self._with_counts(conn, [_project(row[0])]))[0]
+            return (await self._with_counts(conn, await self._projects_of(conn, [row])))[0]
 
     async def list_projects(self, tenant: str) -> list[AnnotationProject]:
         """An organisation's projects, oldest first."""
         async with self._transaction() as conn:
-            rows = await (await conn.execute("SELECT document FROM projects WHERE tenant = %s ORDER BY created_at, project_id", (tenant,))).fetchall()
-            return await self._with_counts(conn, [_project(row[0]) for row in rows])
+            rows = await (await conn.execute(f"SELECT {_PROJECT} FROM projects WHERE tenant = %s ORDER BY created_at, project_id", (tenant,))).fetchall()
+            return await self._with_counts(conn, await self._projects_of(conn, rows))
 
     async def projects_among(self, project_ids: Collection[str] | None) -> list[AnnotationProject]:
         """The projects named, oldest first, those the store does not hold left out; every project with ``None``. One
         read by primary key, their counts in one more."""
         async with self._transaction() as conn:
             if project_ids is None:
-                cursor = await conn.execute("SELECT document FROM projects ORDER BY created_at, project_id")
+                cursor = await conn.execute(f"SELECT {_PROJECT} FROM projects ORDER BY created_at, project_id")
             else:
                 cursor = await conn.execute(
-                    "SELECT document FROM projects WHERE project_id = ANY(%s) ORDER BY created_at, project_id", (sorted(set(project_ids)),)
+                    f"SELECT {_PROJECT} FROM projects WHERE project_id = ANY(%s) ORDER BY created_at, project_id", (sorted(set(project_ids)),)
                 )
             rows = await cursor.fetchall()
-            return await self._with_counts(conn, [_project(row[0]) for row in rows])
+            return await self._with_counts(conn, await self._projects_of(conn, rows))
 
     async def waiting_among(
         self, reader: str, *, labels: Collection[str] | None, reviews: Collection[str] | None, publishes: Collection[str] | None
@@ -765,14 +836,18 @@ class AnnotatorStore:
                 project.pending_publish_id = project.pending_publish_at = project.pending_target_namespace = None
                 project.pending_writes = None
                 project.publish_error = project.publish_progress = project.publish_progress_at = None
-            project.state = target
+            if project.state is not target:
+                project.state = target
+                # What may be done with every item changes with it, so an open page reads the project and its items again.
+                await _announce(conn, "items", project_id)
 
         return await self._update_project(project_id, change, fence=fence)
 
     async def set_ontology(self, project_id: str, ontology: LabelOntology) -> tuple[AnnotationProject, int]:
         """Replace the ontology while the project still takes work. An item sent and not started yet takes it too, and its
-        suggestions lose a class the ontology no longer lets them carry; one someone has started keeps the copy it
-        captured. The project, and how many suggestions lost their class.
+        suggestions lose a class the ontology no longer lets them carry; one someone has started keeps the version it was
+        started with. No item is written for it, since one nobody has started names no version of its own
+        (`tasks.ontology_version`). The project, and how many suggestions lost their class.
 
         Raises:
             IllegalTransition: The project no longer takes work.
@@ -790,7 +865,7 @@ class AnnotatorStore:
                     "project",
                     project.state,
                     "set_ontology",
-                    message=f"this project is {project.state.value} — the ontology is editable only in {sorted(s.value for s in PROJECT_SEND_STATES)}",
+                    message=f"this project {PROJECT_STATE_WORDS[project.state]}: its labels change while it is a draft or open for labeling",
                 )
             already = unmarked_kinds(project.ontology)
             left = [kind for kind in unmarked_kinds(ontology) if kind not in already]
@@ -798,7 +873,9 @@ class AnnotatorStore:
                 raise ConflictError(f"the labels were not changed, because of items nobody has started yet: {refused}")
             project.ontology = ontology
             unlabelled = await _unlabel_suggestions(conn, project_id, ontology)
-            await _update_unstarted(conn, project_id, {"ontology": ontology.model_dump(mode="json")})
+            version = await _keep_ontology(conn, project_id, ontology)
+            await conn.execute("UPDATE projects SET ontology_version = %s WHERE project_id = %s", (version, project_id))
+            await _announce(conn, "items", project_id)
 
         return await self._update_project(project_id, change), unlabelled
 
@@ -824,7 +901,7 @@ class AnnotatorStore:
                     "project",
                     project.state,
                     "update_settings",
-                    message=f"this project is {project.state.value}: its settings are fixed once a publish starts",
+                    message=f"this project {PROJECT_STATE_WORDS[project.state]}: its settings are fixed once a publish starts",
                 )
             captured = {key: named[key] for key in ("review_required", "lease_seconds") if key in named}
             if captured and project.state not in PROJECT_SEND_STATES:
@@ -832,7 +909,7 @@ class AnnotatorStore:
                     "project",
                     project.state,
                     "update_settings",
-                    message=f"this project is {project.state.value}: review and claim settings change only in {sorted(s.value for s in PROJECT_SEND_STATES)}",
+                    message=f"this project {PROJECT_STATE_WORDS[project.state]}: review and claim settings change while it is a draft or open for labeling",
                 )
             if named.get("consensus_n", project.consensus_n) != project.consensus_n:
                 # Items, not tasks: on a consensus project each sent item is its replicas, one group.
@@ -886,7 +963,7 @@ class AnnotatorStore:
 
         async def change(conn: Connection, project: AnnotationProject) -> None:
             if project.state in FROZEN_PROJECT_STATES:
-                raise IllegalTransition("project", project.state, "adjudicate (provenance is frozen with the published artifact)")
+                raise IllegalTransition("project", project.state, "adjudicate", message=closed_for_good(project.state))
             if not task_id:
                 project.adjudications.pop(group, None)
                 return
@@ -1145,9 +1222,10 @@ class AnnotatorStore:
         """Add tasks to the project in one transaction, and answer the ids this call created.
 
         **What a task captures from its project is decided here, from the project row this transaction holds**, never
-        from a copy the caller read earlier: its `review_required`, `lease_seconds` and ontology are stamped from that
-        row, an item none of its classes can mark refuses the send, its predictions are judged against that ontology, and on a project with consensus N an item sent as one task
-        (no `replica_of`) is made into its N replicas `{id}-r{k}` here. The row is held `FOR SHARE`, which conflicts with
+        from a copy the caller read earlier: its `review_required` and `lease_seconds` are
+        stamped from that row, and its classes are the project's until someone starts it. An item none of those classes
+        can mark refuses the send, its predictions are judged against them, and on a project with consensus N an item sent
+        as one task (no `replica_of`) is made into its N replicas `{id}-r{k}` here. The row is held `FOR SHARE`, which conflicts with
         the `FOR NO KEY UPDATE` every settings and ontology change takes (`_update_project`), so none of them can commit
         between this read and this write: a send and a settings change are ordered, and the send's tasks carry the
         settings of the one it comes after. A task already a replica is written as it is (a caller that names its own
@@ -1190,11 +1268,11 @@ class AnnotatorStore:
             for task, values in zip(ordered, rows, strict=True):
                 row = await (
                     await conn.execute(
-                        "INSERT INTO tasks (task_id, project_id, state, assignee, lease_expires_at, replica_of, document) "
-                        "SELECT %s, %s, %s, %s, %s, %s, %s WHERE NOT %s OR NOT EXISTS (SELECT 1 FROM tasks held WHERE held.project_id = %s "
+                        "INSERT INTO tasks (task_id, project_id, state, assignee, lease_expires_at, replica_of, document, ontology_version) "
+                        f"SELECT %s, %s, %s, %s, %s, %s, %s, CASE WHEN %s THEN ({_CURRENT_VERSION}) END WHERE NOT %s OR NOT EXISTS (SELECT 1 FROM tasks held WHERE held.project_id = %s "
                         "AND held.dataset IS NOT DISTINCT FROM %s::text AND held.unit = %s::text AND held.replica = %s::text "
                         "AND (held.item_table IS NULL OR %s::text IS NULL)) ON CONFLICT DO NOTHING RETURNING task_id",
-                        (*values, *_unnamed_table(task, default_tables)),
+                        (*values, _started(task), project_id, *_unnamed_table(task, default_tables)),
                     )
                 ).fetchone()
                 if row is not None:
@@ -1225,7 +1303,7 @@ class AnnotatorStore:
                     "project",
                     project.state,
                     "drop_task",
-                    message=f"this project is {project.state.value} — items can be dropped only in {sorted(s.value for s in DROPPABLE_STATES)}",
+                    message=f"this project {PROJECT_STATE_WORDS[project.state]}: items are removed while it is a draft or open for labeling",
                 )
             gone = await (await conn.execute("DELETE FROM tasks WHERE project_id = %s AND task_id = %s RETURNING task_id", (project_id, task_id))).fetchone()
             if gone is not None:
@@ -1242,12 +1320,8 @@ class AnnotatorStore:
     async def get_task(self, task_id: str) -> Task | None:
         """One task as every reader sees it: a lapsed claim reads as released."""
         async with self._transaction() as conn:
-            row = await (await conn.execute("SELECT document, clock_timestamp() FROM tasks WHERE task_id = %s", (task_id,))).fetchone()
-        if row is None:
-            return None
-        task = _task(row[0])
-        lapse_expired_claim(task, row[1])
-        return task
+            row = await (await conn.execute(f"SELECT {_TASK}, clock_timestamp() FROM {_TASKS} WHERE t.task_id = %s", (task_id,))).fetchone()
+            return None if row is None else (await self._tasks_of(conn, [row], lapse=True))[0]
 
     async def pin_time_base(self, task_id: str, base: TimeBase) -> None:
         """Keep ``base`` as the task's item's time base (`MediaRef.time_base`), once its dataset declares it: written only
@@ -1265,43 +1339,34 @@ class AnnotatorStore:
         async with self._transaction() as conn:
             rows = await (
                 await conn.execute(
-                    "SELECT t.document FROM tasks t JOIN drafts d ON d.task_id = t.task_id "
+                    f"SELECT {_TASK} FROM {_TASKS} JOIN drafts d ON d.task_id = t.task_id "
                     "WHERE t.project_id = %s AND t.state = 'accepted' AND t.document #>> '{media,kind}' IN ('audio', 'video') "
                     "AND coalesce(t.document #> '{media,time_base}', 'null'::jsonb) = 'null'::jsonb "
                     "AND EXISTS (SELECT 1 FROM jsonb_array_elements(d.document -> 'shapes') s WHERE s ? 'time_base' AND s -> 'time_base' <> 'null'::jsonb)",
                     (project_id,),
                 )
             ).fetchall()
-        return [_task(row[0]) for row in rows]
+            return await self._tasks_of(conn, rows, lapse=False)
 
     async def get_project_task(self, project_id: str, task_id: str) -> Task | None:
         """One task of the project, or `None` for a task id the project does not hold, whether it names a task of another
         project or none at all: a door scoped to a project answers both alike."""
         async with self._transaction() as conn:
             row = await (
-                await conn.execute("SELECT document, clock_timestamp() FROM tasks WHERE task_id = %s AND project_id = %s", (task_id, project_id))
+                await conn.execute(f"SELECT {_TASK}, clock_timestamp() FROM {_TASKS} WHERE t.task_id = %s AND t.project_id = %s", (task_id, project_id))
             ).fetchone()
-        if row is None:
-            return None
-        task = _task(row[0])
-        lapse_expired_claim(task, row[1])
-        return task
+            return None if row is None else (await self._tasks_of(conn, [row], lapse=True))[0]
 
     async def get_tasks(self, project_id: str, task_ids: list[str]) -> list[Task]:
         """The project's tasks among ``task_ids``, in task-id order, lapsed claims released."""
         async with self._transaction() as conn:
             rows = await (
                 await conn.execute(
-                    "SELECT document, clock_timestamp() FROM tasks WHERE project_id = %s AND task_id = ANY(%s) ORDER BY task_id",
+                    f"SELECT {_TASK}, clock_timestamp() FROM {_TASKS} WHERE t.project_id = %s AND t.task_id = ANY(%s) ORDER BY t.task_id",
                     (project_id, task_ids),
                 )
             ).fetchall()
-        tasks = []
-        for document, now in rows:
-            task = _task(document)
-            lapse_expired_claim(task, now)
-            tasks.append(task)
-        return tasks
+            return await self._tasks_of(conn, rows, lapse=True)
 
     async def get_draft(self, task_id: str) -> Draft | None:
         async with self._transaction() as conn:
@@ -1332,16 +1397,21 @@ class AnnotatorStore:
         extras = extras or PageExtras()
         async with self._connection() as conn:
             await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-            index = await _task_index(conn, project_id)
+            index = await _task_index(conn, project_id, named=filters.tasks)
             if filters.label is not None:
-                held = await (await conn.execute("SELECT document FROM projects WHERE project_id = %s", (project_id,))).fetchone()
-                filters = filters.model_copy(update={"labels": _project(held[0]).ontology.branch(filters.label) if held else [filters.label]})
-            page = await page_of(conn, project_id, filters, sort=sort, order=order, limit=limit, offset=offset, around=around)
+                held = await (await conn.execute(f"SELECT {_PROJECT} FROM projects WHERE project_id = %s", (project_id,))).fetchall()
+                labels = [name for project in await self._projects_of(conn, held) for name in project.ontology.branch(filters.label)]
+                filters = filters.model_copy(update={"labels": labels or [filters.label]})
+            if extras.items:
+                page = await page_of(conn, project_id, filters, sort=sort, order=order, limit=limit, offset=offset, around=around)
+            else:
+                page = TaskPage(task_ids=[], matched=0, state_counts={}, offset=offset)
             # The documents' lapsed claims are released on the snapshot's own clock (`now()`), the one the page's filters
             # and counts read a lapse by, so an item counted unassigned is answered unassigned.
             rows = await (
-                await conn.execute("SELECT document, now() FROM tasks WHERE project_id = %s AND task_id = ANY(%s)", (project_id, page.task_ids))
+                await conn.execute(f"SELECT {_TASK}, now() FROM {_TASKS} WHERE t.project_id = %s AND t.task_id = ANY(%s)", (project_id, page.task_ids))
             ).fetchall()
+            by_id = {task.task_id: task for task in await self._tasks_of(conn, rows, lapse=True)}
             if extras.work:
                 page.work = await work_of(conn, page.task_ids)
             if extras.judge:
@@ -1351,11 +1421,6 @@ class AnnotatorStore:
             if extras.waiting_for is not None:
                 page.waiting = await waiting_of(conn, project_id, extras.waiting_for)
             people = await contributors_of(conn, project_id) if extras.contributors else None
-        by_id: dict[str, Task] = {}
-        for document, now in rows:
-            task = _task(document)
-            lapse_expired_claim(task, now)
-            by_id[task.task_id] = task
         return index, page, [by_id[tid] for tid in page.task_ids if tid in by_id], people
 
     async def remember_person(self, principal: str, name: str) -> None:
@@ -1509,16 +1574,13 @@ class AnnotatorStore:
         async with self._transaction() as conn:
             rows = await (
                 await conn.execute(
-                    "SELECT t.document, d.document, clock_timestamp() FROM tasks t LEFT JOIN drafts d USING (task_id) WHERE t.project_id = %s ORDER BY t.task_id",
+                    f"SELECT {_TASK}, clock_timestamp(), d.document FROM {_TASKS} LEFT JOIN drafts d ON d.task_id = t.task_id "
+                    "WHERE t.project_id = %s ORDER BY t.task_id",
                     (project_id,),
                 )
             ).fetchall()
-        material: list[tuple[Task, Draft | None]] = []
-        for task_document, draft_document, now in rows:
-            task = _task(task_document)
-            lapse_expired_claim(task, now)
-            material.append((task, None if draft_document is None else _read_draft(draft_document)))
-        return material
+            tasks = await self._tasks_of(conn, rows, lapse=True)
+        return [(task, None if row[4] is None else _read_draft(row[4])) for task, row in zip(tasks, rows, strict=True)]
 
     # ---------------------------------------------------------------------------------------------
     # Task transitions
@@ -1536,21 +1598,18 @@ class AnnotatorStore:
         project_id, group = found
         project = await self._lock_project(conn, project_id, write=project_write)
         if group is None:
-            rows = await (await conn.execute("SELECT document, clock_timestamp() FROM tasks WHERE task_id = %s FOR UPDATE", (task_id,))).fetchall()
+            rows = await (await conn.execute(f"SELECT {_TASK}, clock_timestamp() FROM {_TASKS} WHERE t.task_id = %s FOR UPDATE OF t", (task_id,))).fetchall()
         else:
             rows = await (
                 await conn.execute(
-                    "SELECT document, clock_timestamp() FROM tasks WHERE project_id = %s AND replica_of = %s ORDER BY task_id FOR UPDATE",
+                    f"SELECT {_TASK}, clock_timestamp() FROM {_TASKS} WHERE t.project_id = %s AND t.replica_of = %s ORDER BY t.task_id FOR UPDATE OF t",
                     (project_id, group),
                 )
             ).fetchall()
         task: Task | None = None
         siblings: list[Task] = []
-        now: datetime | None = None
-        for document, clock in rows:
-            row_task = _task(document)
-            lapse_expired_claim(row_task, clock)
-            now = clock
+        now: datetime | None = rows[-1][3] if rows else None
+        for row_task in await self._tasks_of(conn, rows, lapse=True):
             if row_task.task_id == task_id:
                 task = row_task
             else:
@@ -1610,7 +1669,7 @@ class AnnotatorStore:
             if event == "submit":
                 # Read from the TASK, captured at send from the project, never from the request: a caller-supplied
                 # `review_required` would let an annotator self-accept. The draft is the submission, judged against
-                # the ontology the task captured.
+                # the ontology the task is labeled by.
                 target = submit_target(task.review_required)
 
             if event in SETTLES_PROPOSALS:
@@ -1622,7 +1681,7 @@ class AnnotatorStore:
                     raise IllegalTransition("task", task.state, event, message=unsettled_proposals(unsettled, event))
                 if event == "submit":
                     # The submission is the item's labels, the shapes a publish would write, judged against the
-                    # ontology the task captured: a shape a person turned down neither satisfies a rule nor breaks one.
+                    # ontology the task is labeled by: a shape a person turned down neither satisfies a rule nor breaks one.
                     kept, joined = labels_of(held)
                     shapes = [ShapeLike.model_validate(s.model_dump()) for s in kept]
                     links = [LinkLike.model_validate(link.model_dump()) for link in joined]
@@ -1978,7 +2037,7 @@ class AnnotatorStore:
         _refuse_grouping(task.ontology, current, shapes)
         shapes, answered, returning = await _admit_proposals(conn, task, current, shapes, now)
         acceptance = None
-        task.auto_refused = None
+        refused_before, task.auto_refused = task.auto_refused, None
         if arrivals and task.state is TaskState.CLAIMED and auto_accept.accepts(project.auto_accept, current, shapes, answered, returning):
             # Judged as a submit is: a proposal the item's ontology refuses keeps the item with its holder, who reads why.
             proposed = [ShapeLike.model_validate(s.model_dump()) for s in shapes]
@@ -1999,7 +2058,8 @@ class AnnotatorStore:
             task.auto_acceptance = acceptance
         elif task.state is TaskState.CLAIMED:
             task.lease_expires_at = now + _seconds(lease_seconds or task.lease_seconds)
-        await _write_task(conn, task)
+        renewed = task.state is TaskState.CLAIMED and task.auto_refused == refused_before
+        await _write_task(conn, task, change="lease" if renewed else "task")
         return draft
 
     async def draft_history(self, task_id: str, *, limit: int) -> list[DraftRevision]:
@@ -2220,7 +2280,8 @@ async def _unlabel_suggestions(conn: Connection, project_id: str, ontology: Labe
 
 
 async def _update_unstarted(conn: Connection, project_id: str, fields: dict[str, Any]) -> None:
-    """Write ``fields`` into every task of the project nobody has started (`_UNSTARTED`). A task someone claimed, drew on or submitted keeps what it captured
+    """Write ``fields`` into every task of the project nobody has started (`_UNSTARTED`). A task someone claimed,
+    drew on or submitted keeps what it captured
     at send, so a setting changed mid-flight never re-judges work already done. Called under the project's write lock,
     which every task transition and every send waits on, so no task starts between the read and the write."""
     await conn.execute(
@@ -2260,9 +2321,7 @@ def _captured(project: AnnotationProject, tasks: list[Task]) -> list[Task]:
         violation = membership_violation(project.ontology, [ShapeLike.model_validate(s.model_dump()) for s in task.prediction])
         if violation is not None:
             raise ConflictError(f"item {index + 1} of {len(tasks)}: {violation}")
-        captured = task.model_copy(
-            update={"review_required": project.review_required, "lease_seconds": project.lease_seconds, "ontology": project.ontology.model_copy(deep=True)}
-        )
+        captured = task.model_copy(update={"review_required": project.review_required, "lease_seconds": project.lease_seconds, "ontology": project.ontology})
         if project.consensus_n == 1 or task.replica_of is not None:
             out.append(captured)
             continue
@@ -2270,6 +2329,20 @@ def _captured(project: AnnotationProject, tasks: list[Task]) -> list[Task]:
             captured.model_copy(update={"task_id": f"{task.task_id}-r{k}", "replica_of": task.task_id}, deep=True) for k in range(1, project.consensus_n + 1)
         )
     return out
+
+
+async def _keep_ontology(conn: Connection, project_id: str, ontology: LabelOntology) -> str:
+    """Keep ``ontology`` as a version of the project's classes, once whatever number of times it is set, and answer the version."""
+    row = await (
+        await conn.execute(
+            "WITH said AS (SELECT %s::text AS project_id, %s::jsonb AS document), "
+            "kept AS (INSERT INTO ontologies (project_id, version, document) SELECT project_id, annotator_ontology_version(document), document FROM said "
+            "ON CONFLICT DO NOTHING) SELECT annotator_ontology_version(document) FROM said",
+            (project_id, _stored("the project's classes", ontology.model_dump(mode="json"))),
+        )
+    ).fetchone()
+    assert row is not None, "a SELECT of one row answers it"
+    return str(row[0])
 
 
 async def _trim_history(conn: Connection, task_id: str) -> None:
@@ -2371,33 +2444,57 @@ def _unnamed_table(task: Task, default_tables: Collection[str]) -> tuple[Any, ..
     return (source.table is None or source.table in default_tables, task.project_id, source.where, unit, replica, source.table)
 
 
+def _task_document(task: Task) -> dict[str, Any]:
+    """The task as its row's document holds it: its classes are a version its row names (`tasks.ontology_version`)."""
+    return task.model_dump(mode="json", exclude={ONTOLOGY_FIELD})
+
+
+def _project_document(project: AnnotationProject) -> dict[str, Any]:
+    """The project as its row's document holds it. Its classes are a version the row names, and its counts are read, never
+    stored: a stored count and the rows it counts are two truths."""
+    return project.model_dump(mode="json", exclude={"counts", ONTOLOGY_FIELD})
+
+
+def _started(task: Task) -> bool:
+    """Whether someone has started the task (`_UNSTARTED`, of a task in hand): it is held, or was."""
+    return task.state is not TaskState.UNASSIGNED or bool(task.holders)
+
+
 def _task_row(task: Task) -> tuple[Any, ...]:
     # The document is checked first: every text column below is a copy of one of its values.
-    document = _stored("the task", task.model_dump(mode="json"))
+    document = _stored("the task", _task_document(task))
     return (task.task_id, task.project_id, str(task.state), task.assignee, task.lease_expires_at, task.replica_of, document)
 
 
-async def _write_task(conn: Connection, task: Task) -> None:
+async def _write_task(conn: Connection, task: Task, *, change: Literal["task", "lease"] = "task") -> None:
     # The history is bounded here, at the one seam every task write goes through: the document is rewritten whole, so an
     # unbounded trail would make each event cost more than the last.
     task.trim_history()
-    document = _stored("the task", task.model_dump(mode="json"))
+    document = _stored("the task", _task_document(task))
     # Only a row this write changes is written, and only then is the task announced: a save that leaves the record as it
     # was (a reviewer's edit of work in review) tells nobody that the task changed, since nothing a reader of the task
-    # may read did. A save into a claim renews its lease, which the task's own read shows, so that one is announced.
+    # may read did. A save into a claim renews its lease, which the task's own read shows, so that one is announced as
+    # what it is (``change``): an open page shows the lease it names and reads nothing.
     written = await conn.execute(
-        "UPDATE tasks SET state = %s, assignee = %s, lease_expires_at = %s, document = %s WHERE task_id = %s "
+        "UPDATE tasks SET state = %s, assignee = %s, lease_expires_at = %s, document = %s, "
+        # The classes a task is started with are its own from then on: the project's of now, whose row this transaction holds.
+        f"ontology_version = CASE WHEN %s THEN coalesce(ontology_version, ({_CURRENT_VERSION})) END WHERE task_id = %s "
         "AND (state IS DISTINCT FROM %s OR assignee IS DISTINCT FROM %s OR lease_expires_at IS DISTINCT FROM %s OR document IS DISTINCT FROM %s)",
-        (str(task.state), task.assignee, task.lease_expires_at, document, task.task_id, str(task.state), task.assignee, task.lease_expires_at, document),
+        (
+            *(str(task.state), task.assignee, task.lease_expires_at, document),
+            *(_started(task), task.project_id, task.task_id),
+            *(str(task.state), task.assignee, task.lease_expires_at, document),
+        ),
     )
     if written.rowcount:
-        await _announce(conn, "task", task.project_id, task.task_id)
+        await _announce(conn, change, task.project_id, task.task_id)
 
 
-async def _announce(conn: Connection, kind: Literal["task", "draft", "items"], project_id: str, task_id: str | None = None) -> None:
+async def _announce(conn: Connection, kind: Literal["task", "lease", "draft", "items"], project_id: str, task_id: str | None = None) -> None:
     """Announce, on `LIVE_CHANNEL` and as part of this transaction, that something of the project changed: one task's
-    record (``task``), one task's draft (``draft``), or which items the project holds and what they captured from it
-    (``items``). Ids only (`LIVE_CHANNEL`); a listener reads what they name and judges each receiver before telling anyone."""
+    record (``task``), no more of it than its claim's lease (``lease``), one task's draft (``draft``), or which
+    items the project holds, what they take from it and the state it is in (``items``). Ids only (`LIVE_CHANNEL`); a
+    listener reads what they name and judges each receiver before telling anyone."""
     payload = {"k": kind, "p": project_id} | ({} if task_id is None else {"t": task_id})
     await conn.execute("SELECT pg_notify(%s, %s)", (LIVE_CHANNEL, json.dumps(payload, separators=(",", ":"))))
 
@@ -2407,7 +2504,7 @@ async def _refuse_unexportable(conn: Connection, project: AnnotationProject) -> 
     terminal (§5.1), read from the task rows while the transaction holds the project, so nothing is recorded first."""
     if project.state not in PROJECT_EXPORT_STATES:
         raise IllegalTransition(
-            "project", project.state, "export", message=f"a project is exported once its labeling is closed, and this one is {project.state}"
+            "project", project.state, "export", message=f"a project is exported once its labeling is closed, and this one {PROJECT_STATE_WORDS[project.state]}"
         )
     index = await _task_index(conn, project.project_id)
     if not index.total:
@@ -2421,13 +2518,21 @@ async def _refuse_unexportable(conn: Connection, project: AnnotationProject) -> 
         )
 
 
-async def _task_index(conn: Connection, project_id: str) -> TaskIndex:
+async def _task_index(conn: Connection, project_id: str, *, named: list[str] | None = None) -> TaskIndex:
     """How many of the project's tasks are in each state, as a reader sees them, and the publish precondition: one
-    aggregate over the project's rows, whatever their number, never a list of them."""
-    rows = await (await conn.execute("SELECT state, count(*) FROM task_states WHERE project_id = %s GROUP BY state", (project_id,))).fetchall()
+    aggregate over the project's rows, whatever their number, never a list of them. Of the ``named`` tasks alone where a
+    read names some, which costs their rows; whether the project may publish is then not known, and not said."""
+    rows = await (
+        await conn.execute(
+            "SELECT state, count(*) FROM task_states WHERE project_id = %(project)s "
+            + ("" if named is None else "AND task_id = ANY(%(named)s) ")
+            + "GROUP BY state",
+            {"project": project_id, "named": named},
+        )
+    ).fetchall()
     counts = dict.fromkeys(TaskState, 0)
     for state, count in rows:
         counts[TaskState(state)] = int(count)
     total = sum(counts.values())
     terminal = sum(counts[s] for s in TERMINAL_TASK_STATES)
-    return TaskIndex(counts=counts, total=total, terminal=terminal, may_publish=terminal == total)
+    return TaskIndex(counts=counts, total=total, terminal=terminal, may_publish=named is None and terminal == total)

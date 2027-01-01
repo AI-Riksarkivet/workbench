@@ -248,11 +248,12 @@ people-readings: sync rustfs postgres openfga
 LIVE_PEOPLE ?= 100
 LIVE_ITEMS ?= 0,100000
 LIVE ?= off,on
+LIVE_PAGES ?= 0
 LIVE_CODE ?=
 LIVE_OUT ?= perf-readings/$(shell git rev-parse --short=8 HEAD)/live
 live-readings: sync rustfs postgres openfga
 	uv run --no-sync python -m scripts.readings.people_readings --catalog $(PEOPLE_CATALOG) --visits label --people $(LIVE_PEOPLE) \
-		--live $(LIVE) --items $(LIVE_ITEMS) $(if $(LIVE_CODE),--code $(abspath $(LIVE_CODE))) --out $(abspath $(LIVE_OUT))
+		--live $(LIVE) --items $(LIVE_ITEMS) --pages $(LIVE_PAGES) $(if $(LIVE_CODE),--code $(abspath $(LIVE_CODE))) --out $(abspath $(LIVE_OUT))
 
 # What an item's published labels cost (docs/PERFORMANCE.md § An item's published labels, #163): a publish of 1,000,000
 # labels, written once under LABEL_CATALOG, read through the viewer's doors on the disk and in the pinned RustFS behind a

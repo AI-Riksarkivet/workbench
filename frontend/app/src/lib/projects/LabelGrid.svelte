@@ -79,6 +79,8 @@
 		pageTasks,
 		readItem,
 	} from '#lib/api/projects.api.ts';
+	import type { LiveChange } from '#lib/api/live.svelte.ts';
+	import { LiveList } from './live-list.ts';
 	import { askJudgeAfterSubmit } from './judge.ts';
 	import { itemsLacking, readSamples, requestSampling, READ_BATCH } from '#lib/api/sampling.api.ts';
 	import { datasetView } from '#lib/api/explore.api.ts';
@@ -201,18 +203,18 @@
 	const query = $derived(readGridQuery(asked ?? page.url.searchParams));
 	const samples = $derived(sampling !== 'off');
 	const filter = $derived(gridDoorParams(query, me, samples).toString());
-	const read = $derived(
-		pageTasks({
-			projectId,
-			filter,
-			limit: query.size,
-			offset: (query.page - 1) * query.size,
-			work: true,
-			judge: true,
-			sampling: samples,
-			similarTo: query.like,
-		}),
-	);
+	const pageAsked = $derived({
+		projectId,
+		filter,
+		limit: query.size,
+		offset: (query.page - 1) * query.size,
+		work: true,
+		judge: true,
+		sampling: samples,
+		similarTo: query.like,
+	});
+	const read = $derived(pageTasks(pageAsked));
+	const live = new LiveList(() => ({ read, asked: pageAsked }));
 	const answer = $derived(read.current);
 	const listing = $derived(answer?.ok ? answer.data : null);
 	const tasks = $derived(listing?.details ?? []);
@@ -237,6 +239,13 @@
 	export function reload(): void {
 		void read.refresh();
 	}
+
+	/** Show what other people did to the items of this page and their work (`live-list.ts`). */
+	export function tell(changes: LiveChange[]): void {
+		live.tell(changes);
+	}
+	/** Read the page whole where the changes told left its counts out of date. */
+	export const catchUp = (): void => live.catchUp();
 
 	// THE CLASSES: the grid's labels with their digits, and the ones the canvas labels.
 	const colours = $derived(

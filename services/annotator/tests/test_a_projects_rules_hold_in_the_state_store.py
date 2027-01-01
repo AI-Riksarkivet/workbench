@@ -402,7 +402,7 @@ async def test_a_pick_is_refused_once_provenance_is_frozen(store: AnnotatorStore
     await store.fire_project(project_id, event="freeze", actor="meg")
     await store.fire_project(project_id, event="publish", actor="henry", target_namespace=TARGET)
 
-    with pytest.raises(IllegalTransition, match="frozen"):
+    with pytest.raises(IllegalTransition, match="this project is being published"):
         await store.adjudicate(project_id, group="g1", task_id="g1-r1", actor="meg")
 
 

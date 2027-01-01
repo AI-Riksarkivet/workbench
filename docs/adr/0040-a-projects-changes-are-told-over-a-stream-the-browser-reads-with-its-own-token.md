@@ -1,7 +1,9 @@
 # 0040. A project's changes are told over a stream the browser reads with its own token (2026-12-04)
 
 **Status:** accepted; builds ADR 0012 in the scope ADR 0025 set, and carries out ADR 0021's last deletion. Source: #21
-(WB-109). The owner settled its two product points on 2026-12-04 (§ Settled with the owner).
+(WB-109). The owner settled its two product points on 2026-12-04 (§ Settled with the owner). Amended by ADR 0054: changes
+are told in rounds, a renewed lease is told as one, a task's frame says its state and holder, and a page reads the items a
+change names rather than its list.
 
 ## Context
 

@@ -52,6 +52,7 @@ from annotator.people import RECORDS_PERSON
 from annotator.projects.machines import (
     PROJECT_EDGES,
     PROJECT_SEND_STATES,
+    PROJECT_STATE_WORDS,
     CallerFacts,
     caller_events,
     project_transition,
@@ -64,6 +65,7 @@ from annotator.similar import neighbours
 from annotator.state.store import AnnotatorStore
 from annotator.state.task_query import (
     MAX_FILTER,
+    MAX_NAMED_TASKS,
     MAX_OFFSET,
     DateField,
     ItemWork,
@@ -526,7 +528,9 @@ async def send_items(
     project = await _project(store, project_id)
     if project.state not in PROJECT_SEND_STATES:
         # Checked here as well as in the store so the catalog is not asked about a send that cannot land.
-        raise ConflictError(f"this project is {project.state} — items may only be sent while it is draft or labeling", extensions={"project": project_id})
+        raise ConflictError(
+            f"this project {PROJECT_STATE_WORDS[project.state]}: items are sent to one that is a draft or open for labeling", extensions={"project": project_id}
+        )
 
     # REFUSE an item whose media dataset does not resolve. Deliberately after the role check: the refusal names
     # datasets, which an unauthorised caller must not be able to enumerate. Off the loop: the catalog is asked
@@ -670,6 +674,7 @@ PageOffset = Annotated[int, Query(ge=0, le=MAX_OFFSET)]
 
 
 async def task_filter(
+    task: Annotated[list[TaskId] | None, Query(max_length=MAX_NAMED_TASKS)] = None,
     state: Annotated[list[TaskState] | None, Query(max_length=len(TaskState))] = None,
     assignee: TextFilter = None,
     reviewer: TextFilter = None,
@@ -690,6 +695,7 @@ async def task_filter(
 ) -> TaskFilter:
     """Which of a project's items a listing answers, from its query (`task_query.TaskFilter`)."""
     return TaskFilter(
+        tasks=task,
         states=list(dict.fromkeys(state or [])),
         assignee=assignee,
         reviewer=reviewer,
@@ -745,6 +751,7 @@ async def _listing(
         offset=ask.offset,
         around=ask.around,
         extras=PageExtras(
+            items=details_asked,
             work=details_asked and TaskInclude.WORK in includes,
             judge=details_asked and TaskInclude.JUDGE in includes,
             sampling=details_asked and TaskInclude.SAMPLING in includes,
@@ -805,7 +812,8 @@ async def list_project_tasks(
     """The task index plus the publish precondition, and with ``include=details`` one filtered, sorted page of the items.
 
     The index and the precondition are read over every task whatever the filter (a page that changed `may_publish`
-    would be a far worse bug than an unpaged listing). ``include=details`` filters, orders and pages in Postgres
+    would be a far worse bug than an unpaged listing), but where ``task`` names items: every number is then of those
+    alone, which is all that is read, and ``may_publish`` is false, being unknown. ``include=details`` filters, orders and pages in Postgres
     (`annotator.state.task_query`): ``matched`` items match, ``state_counts`` is what each state would leave under the
     other filters, ``offset`` is where the page starts, and with ``around`` the page is the one holding that item near its
     middle, at ``position``. Each item comes with its ``legal_events``, what the caller may fire on it now

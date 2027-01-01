@@ -19,6 +19,8 @@
 
 	import { requestJudgement } from '#lib/api/judge.api.ts';
 	import { pageTasks } from '#lib/api/projects.api.ts';
+	import type { LiveChange } from '#lib/api/live.svelte.ts';
+	import { LiveList } from './live-list.ts';
 	import { passHref } from '#lib/canvas/task-stream.ts';
 	import { linkWith } from '#lib/project.ts';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
@@ -52,15 +54,15 @@
 	// The last verdict of a pass that came back here with nothing left, said once: taken as the tab opens.
 	const told = untrack(() => takeVerdict(projectId));
 	const query = $derived(readItemQuery(page.url.searchParams));
-	const read = $derived(
-		pageTasks({
-			projectId,
-			filter: passParams('review', query, me).toString(),
-			limit: query.size,
-			offset: (query.page - 1) * query.size,
-			judge: true,
-		}),
-	);
+	const pageAsked = $derived({
+		projectId,
+		filter: passParams('review', query, me).toString(),
+		limit: query.size,
+		offset: (query.page - 1) * query.size,
+		judge: true,
+	});
+	const read = $derived(pageTasks(pageAsked));
+	const live = new LiveList(() => ({ read, asked: pageAsked }));
 	const listing = $derived(read.current?.ok ? read.current.data : null);
 	const tasks = $derived(listing?.details ?? []);
 	const judge = $derived(listing?.judge ?? null);
@@ -116,6 +118,13 @@
 	export function reload(): void {
 		void read.refresh();
 	}
+
+	/** Show what other people did to the items of this page (`live-list.ts`); a save of an item's work is not the list's. */
+	export function tell(changes: LiveChange[]): void {
+		live.tell(changes.filter(({ kind }) => kind !== 'draft'));
+	}
+	/** Read the page whole where the changes told left its counts out of date. */
+	export const catchUp = (): void => live.catchUp();
 </script>
 
 {#snippet verdict(task: TaskDetail)}

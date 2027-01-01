@@ -79,3 +79,5 @@ in issues #1, #7, #9 and #10, their comments, and the commit messages named in e
 | [0051](0051-what-lance-read-of-a-source-is-shared-by-everyone-who-reads-it.md) | What Lance read of a source is shared by everyone who reads it, and nobody's authority is | 2026-12-25 | accepted, built |
 | [0052](0052-the-dock-is-shared-through-the-design-system.md) | The dock is shared through the design system | 2026-12-26 | accepted, built; amends 0008 |
 | [0053](0053-one-set-of-filters-for-a-dataset-and-every-match-on-its-map.md) | A dataset has one set of filters, and its map lights every match | 2026-12-27 | accepted, built |
+| [0054](0054-a-change-is-told-once-for-many-people-and-a-page-reads-only-the-items-it-names.md) | A change is told once for many people, and a page reads only the items it names | 2027-01-01 | accepted, built; amends 0040 |
+| [0055](0055-a-projects-classes-are-stored-once-a-version-and-a-started-task-names-its-own.md) | A project's classes are stored once a version, and a started task names its own | 2027-01-01 | accepted, built |

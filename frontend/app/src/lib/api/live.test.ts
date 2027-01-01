@@ -9,7 +9,7 @@ vi.mock('./client.ts', () => ({
 		(door.answer as (url: string, init: RequestInit) => Promise<Response>)(url, init),
 }));
 
-import { gathered, projectLive, type LiveEvent } from './live.svelte.ts';
+import { gathered, projectLive, seldom, type LiveEvent } from './live.svelte.ts';
 import { setServices } from './services.ts';
 
 setServices({ annotator: '/api/annotator', viewer: '/api/viewer' } as Parameters<
@@ -170,6 +170,26 @@ describe('a project’s live feed', () => {
 		expect(second.signal.aborted).toBe(true);
 		await leave();
 	});
+});
+
+it('runs what changes ask for at once, then once for all that ask in the next fifteen seconds', async () => {
+	let runs = 0;
+	const whole = seldom(() => (runs += 1));
+	whole.ask();
+	await pass(0);
+	expect(runs).toBe(1);
+
+	for (let i = 0; i < 14; i += 1) {
+		whole.ask();
+		await pass(1000);
+	}
+	expect(runs).toBe(1);
+	await pass(1000);
+	expect(runs).toBe(2);
+	// Nothing asked since: nothing runs.
+	await pass(60_000);
+	expect(runs).toBe(2);
+	whole.stop();
 });
 
 describe('a burst gathered into one read', () => {

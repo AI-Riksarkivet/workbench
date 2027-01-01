@@ -141,7 +141,7 @@ class LabelClass(BaseModel):
     #: Rendered by the canvas and the sidebar. None: one of the app's own, by its place in the list.
     colour: Text | None = None
     #: What the class means and when to use it, in the words of whoever set the task: read beside the class wherever it is
-    #: picked. Part of the item's captured copy, so a person labels by the meaning the item was sent under. Empty: its
+    #: picked. Part of the version an item is started with, so a person labels by the meaning it had then. Empty: its
     #: parent's, else none.
     meaning: Text = ""
     #: One item that shows it, or none.

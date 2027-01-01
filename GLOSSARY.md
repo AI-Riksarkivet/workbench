@@ -240,8 +240,8 @@ _Avoid_: permission (a permission is one right a role grants, such as `can_revie
 
 **Ontology**:
 A project's one definition of what is labelled: its classes, the tools each class is drawn with, their attributes, and
-the relations between shapes. A task keeps the ontology it was sent with; a class changed later reaches only items
-nobody has started.
+the relations between shapes. Each version of it is kept once. A task keeps the version it was started with; a
+class changed later reaches only items nobody has started.
 _Lives in_: `annotator.projects.ontology.LabelOntology`; ADR 0006.
 _Avoid_: label schema, template, taxonomy
 

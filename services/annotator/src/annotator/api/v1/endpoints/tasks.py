@@ -44,6 +44,7 @@ from annotator.projects.machines import (
     CallerFacts,
     Refusal,
     caller_events,
+    closed_for_good,
     edit_violation,
     event_refusal,
     identity_violation,
@@ -152,13 +153,13 @@ async def require_work_readable(task: Task, checker: Checker, subject: str) -> N
         )
 
 
-async def _refuse_if_frozen(store: AnnotatorStore, task: Task, event: str) -> None:
+async def _refuse_if_frozen(store: AnnotatorStore, task: Task) -> None:
     """§5.2 rule 5 — nothing escapes a published project — answered before the transition so the 409 names it; the
     store answers it again on the project row its transaction holds."""
     project = await store.get_project(task.project_id)
     if project is not None and project.state in FROZEN_PROJECT_STATES:
         raise ConflictError(
-            f"this project is {project.state} — {event} is rejected; provenance is frozen with the published artifact",
+            closed_for_good(project.state),
             extensions={"project": task.project_id},
         )
 
@@ -174,7 +175,7 @@ async def require_editable(store: AnnotatorStore, task: Task, checker: Checker, 
     permission = EDIT_PERMISSION.get(task.state)
     if permission is None:
         raise ConflictError(f"this item is {task.state} — its shapes take edits only while it is claimed or in review", extensions={"task": task.task_id})
-    await _refuse_if_frozen(store, task, "save_draft")
+    await _refuse_if_frozen(store, task)
     await _authorize(checker, subject, permission, task, what)
     violation = edit_violation(state=task.state, subject=subject, assignee=task.assignee, submitted_by=task.stands_behind)
     if violation is not None:
@@ -337,7 +338,7 @@ async def import_annotations(
     """
     current = await viewed_task(store, task_id, checker, subject)
     await _authorize(checker, subject, "can_annotate", current, AnnotatorAuditAction.TASK_IMPORT)
-    await _refuse_if_frozen(store, current, "import")
+    await _refuse_if_frozen(store, current)
     if current.state is not TaskState.CLAIMED:
         raise ConflictError(f"this item is {current.state} — annotations can only be imported into a claimed one", extensions={"task": task_id})
     # An import IS a draft write, so it is refused by the same rule under the same event name.

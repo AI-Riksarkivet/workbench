@@ -6,10 +6,13 @@ from __future__ import annotations
 
 from typing import Any, cast
 
+import psycopg
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from psycopg.types.json import Jsonb
 
 from annotator.state.store import AnnotatorStore
+from tests.postgres import StateDatabase
 
 
 def stored_draft(client: TestClient, task_id: str) -> dict[str, Any] | None:
@@ -26,3 +29,13 @@ def stored_work(client: TestClient, task_id: str) -> dict[str, Any]:
     draft = stored_draft(client, task_id)
     assert draft is not None, f"task {task_id} holds no draft"
     return draft
+
+
+def plant_classes(database: StateDatabase, project_id: str, classes: dict[str, Any]) -> None:
+    """Make ``classes`` the project's now, as another release may have stored them and whatever a request may store today."""
+    with psycopg.connect(host=database.host, port=database.port, user=database.user, dbname=database.database) as conn:
+        conn.execute(
+            "WITH kept AS (INSERT INTO ontologies (project_id, version, document) SELECT %(project)s, annotator_ontology_version(%(said)s), %(said)s "
+            "RETURNING version) UPDATE projects SET ontology_version = kept.version FROM kept WHERE project_id = %(project)s",
+            {"project": project_id, "said": Jsonb(classes)},
+        )

@@ -4,8 +4,9 @@
  *
  * The door answers server-sent events, read here with `fetch` rather than `EventSource`: the request then carries this
  * tab's token and its DPoP proof in its headers as every other call does (`authorizedFetch`), and nothing of the session
- * rides a URL or a cookie. An event names what changed (a kind, an item, a draft's revision) and never the change: a
- * page told of one reads it again at the door it always read it at, under that door's rule.
+ * rides a URL or a cookie. An event names what changed (a kind, an item, a draft's revision; of an item's record the
+ * state it is in and who holds it) and never a label or a text: a page told of a change that concerns what it shows reads
+ * that item again, under its door's rule (`#lib/projects/live-list.ts`).
  *
  * ONE STREAM PER PROJECT AND TAB, shared by whichever pages listen (`projectLive`): it opens with the first listener
  * and closes a moment after the last, so going from a project to one of its items keeps it.
@@ -24,7 +25,9 @@
  * is shown. It is asked again every `OFF_RETRY_MS`, quietly, so a role granted later, or a door that answered 404 for
  * another reason, brings the feed back without a reload.
  */
+import * as v from 'valibot';
 import { authorizedFetch } from './client.ts';
+import { TaskStateSchema, type TaskState } from './projects.types.ts';
 import { serviceUrl } from './services.ts';
 
 /** One change in the project: an item's record, an item's work (now at `revision`), or which items it holds. */
@@ -32,6 +35,12 @@ export interface LiveChange {
 	kind: 'task' | 'draft' | 'items';
 	task?: string;
 	revision?: number;
+	/** Of an item's record: the state it is in now, and who holds it (absent: nobody). */
+	state?: TaskState;
+	assignee?: string;
+	/** A save renewed the claim's lease, which now runs until `lease_expires_at`; the record is otherwise as it was. */
+	renewed?: boolean;
+	lease_expires_at?: string;
 }
 
 /** What a listener is told: a change, or that changes may have been missed and everything is to be read again. */
@@ -90,12 +99,16 @@ function parsed(data: string): Record<string, unknown> {
 }
 
 function changeOf(data: Record<string, unknown>): LiveChange | null {
-	const { kind, task, revision } = data;
+	const { kind, task, revision, state, assignee, renewed, lease_expires_at: lease } = data;
 	if (kind !== 'task' && kind !== 'draft' && kind !== 'items') return null;
 	return {
 		kind,
 		...(typeof task === 'string' ? { task } : {}),
 		...(typeof revision === 'number' ? { revision } : {}),
+		...(v.is(TaskStateSchema, state) ? { state } : {}),
+		...(typeof assignee === 'string' ? { assignee } : {}),
+		...(renewed === true ? { renewed } : {}),
+		...(typeof lease === 'string' ? { lease_expires_at: lease } : {}),
 	};
 }
 
@@ -158,6 +171,38 @@ export function gathered<T>(
 		stop() {
 			clear();
 			seen = [];
+		},
+	};
+}
+
+/**
+ * Run `run` when it is asked for, and then not again for about `leastMs` (read when it is next asked for), however often it is asked meanwhile: once at the
+ * end of that, if it was. What a page reads whole after other people's changes, so that what it costs does not grow with
+ * how busy they are. The wait differs by up to a quarter either way, so the pages one change reached do not read together
+ * ever after. With `waits`, the first time waits as long too: what was shown of a change already, and is read whole for the
+ * rest.
+ */
+export function seldom(
+	run: () => void,
+	{ leastMs = () => 15_000, waits = false }: { leastMs?: () => number; waits?: boolean } = {},
+): { ask: () => void; stop: () => void } {
+	const wait = () => leastMs() * (0.75 + 0.5 * Math.random());
+	let timer: ReturnType<typeof setTimeout> | null = null;
+	let ran = -Infinity;
+	return {
+		ask() {
+			timer ??= setTimeout(
+				() => {
+					timer = null;
+					ran = Date.now();
+					run();
+				},
+				Math.max(0, ran + wait() - Date.now(), waits ? wait() : 0),
+			);
+		},
+		stop() {
+			if (timer !== null) clearTimeout(timer);
+			timer = null;
 		},
 	};
 }

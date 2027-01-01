@@ -130,8 +130,12 @@ def test_dropping_an_absent_task_is_a_no_op_not_a_404(state_app: Callable[..., F
         assert r.json() == {"task_id": "never-existed", "removed": False, "total": 2}
 
 
-@pytest.mark.parametrize("state", [ProjectState.FROZEN, ProjectState.PUBLISHING])
-def test_refused_once_provenance_is_being_prepared(state_app: Callable[..., FastAPI], state: ProjectState) -> None:
+@pytest.mark.parametrize(
+    ("state", "said"),
+    [(ProjectState.FROZEN, "this project takes no more items"), (ProjectState.PUBLISHING, "this project is being published")],
+    ids=["frozen", "publishing"],
+)
+def test_refused_once_provenance_is_being_prepared(state_app: Callable[..., FastAPI], state: ProjectState, said: str) -> None:
     """Past `frozen` the answer set is closed and a publish is being prepared against it. Removing an
     item then would change what the publish holds after it was planned."""
     client, app = _client(state_app)
@@ -141,7 +145,7 @@ def test_refused_once_provenance_is_being_prepared(state_app: Callable[..., Fast
         r = client.delete("/projects/p1/tasks/t1")
 
         assert r.status_code == 409, r.text
-        assert state.value in r.json()["detail"], "the refusal must name the state that caused it"
+        assert said in r.json()["detail"], "the refusal must name the state that caused it"
         assert _held(client, app) == ["t1", "t2"]
 
 

@@ -5,9 +5,12 @@ carries the person's token and its DPoP proof in its headers as every other requ
 can set neither). The door verifies the person and their `can_view` on the project before it opens anything, exactly
 as the project's read does.
 
-**An event says what changed, never the change.** `change` names a kind and, for one item, its task id (and its
-draft's revision): the app then reads the item, the list or the work again at their own doors, under their own rules. No
-row, label or name travels here.
+**An event says what changed, and of the work never the change.** `change` names a kind and, for one item, its task id. A
+draft's change says its revision alone. A record's says the state the item is in and who holds it, as the project's
+listing shows them to everyone who may view it, so a page reads only what the change concerns of what it shows
+(`GET /projects/{id}/tasks?task=`), and a page it does not concern reads nothing. A save into a claim renews its lease and
+changes nothing else of the record: that is told as `renewed`, with the lease, and no page reads anything for it. No
+label, text or name travels here.
 
 **Every change is judged for its receiver, when it is sent**, by the rule the doors read by:
 
@@ -38,6 +41,7 @@ import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from typing import Annotated, Final, Literal
 
 from fastapi import APIRouter, Depends, Path, Request, status
@@ -46,14 +50,15 @@ from starlette.responses import Response
 from starlette.types import Receive, Scope, Send
 
 from annotator.api.dependencies import StoreDep
-from annotator.api.security import CheckerDep, CurrentSubject, CurrentToken, require_view, unseen_project
+from annotator.api.security import AuthorizerDep, CheckerDep, CurrentSubject, CurrentToken, require_view, unseen_project
 from annotator.api.v1.endpoints.tasks import may_read_work
 from annotator.audit_actions import AnnotatorAuditAction
 from annotator.live import Change, LiveHub, Subscriber
 from annotator.people import RECORDS_PERSON
+from annotator.projects.models import TaskState
 from workbench.exceptions import DomainError, NotFoundError, ServiceUnavailableError
 from workbench.governed.audit import AuditOutcome, audit
-from workbench.governed.deps import FgaChecker
+from workbench.governed.deps import ALLOW_ALL, FgaChecker
 
 
 logger = logging.getLogger(__name__)
@@ -62,8 +67,7 @@ router = APIRouter(prefix="/projects", tags=["annotation-projects"], dependencie
 
 ProjectId = Annotated[str, Path(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")]
 
-#: How long judging one batch for its receiver may take before the stream is ended: the store's answer is awaited by
-#: one stream alone, and what is announced meanwhile becomes one `resync` (`Subscriber.offer`).
+#: How long judging one batch for its receiver may take before the stream is ended.
 JUDGE_SECONDS: Final = 10.0
 
 #: How long before it ends for its age a stream tells the app to open the next one; half its life when that is less.
@@ -80,11 +84,18 @@ class Ready(BaseModel):
 
 
 class Told(BaseModel):
-    """What a `change` frame carries: the kind, and for one item its task and its draft's revision."""
+    """What a `change` frame carries: the kind, and for one item its task, with its draft's revision or the few facts of its
+    record a page tells by whether the change concerns what it shows."""
 
     kind: Literal["task", "draft", "items"]
     task: str | None = None
     revision: int | None = None
+    #: The item's state and who holds it now, as every listing of the project shows them to whoever may view it.
+    state: TaskState | None = None
+    assignee: str | None = None
+    #: That a save renewed the claim's lease and the record is otherwise as it was, and until when it now runs.
+    renewed: Literal[True] | None = None
+    lease_expires_at: datetime | None = None
 
 
 def _frame(event: str, data: BaseModel | dict[str, str]) -> bytes:
@@ -140,7 +151,9 @@ class LiveStream(Response):
 
     async def _write(self, send: Send) -> None:
         async def out(body: bytes, *, more: bool = True) -> None:
+            self._subscriber.sending = True
             await asyncio.wait_for(send({"type": "http.response.body", "body": body, "more_body": more}), self._hub.send_seconds)
+            self._subscriber.sending = False
 
         try:
             await asyncio.wait_for(send({"type": "http.response.start", "status": self.status_code, "headers": self.raw_headers}), self._hub.send_seconds)
@@ -182,14 +195,11 @@ class LiveStream(Response):
                     pass
             if not changes:
                 continue
-            subscriber.judging = True
             try:
                 admitted = await asyncio.wait_for(self._admit(changes), JUDGE_SECONDS)
             except TimeoutError:
                 logger.warning("live: a receiver was not judged within %g s; their stream is ended", JUDGE_SECONDS)
                 return "unavailable"
-            finally:
-                subscriber.judging = False
             if isinstance(admitted, str):
                 return admitted
             if any(change.kind == "resync" for change in changes):
@@ -229,7 +239,10 @@ def _admission(checker: FgaChecker, subject: str, project_id: str) -> Callable[[
                         reads[task.task_id] = await may_read_work(task, checker, subject)
                     if not reads[task.task_id]:
                         continue
-                told.append(Told(kind=change.kind, task=task.task_id, revision=change.revision))
+                    told.append(Told(kind="draft", task=task.task_id, revision=change.revision))
+                    continue
+                record = Told(kind="task", task=task.task_id, state=task.state, assignee=task.assignee)
+                told.append(record.model_copy(update={"renewed": True, "lease_expires_at": task.lease_expires_at}) if change.renewed else record)
         except DomainError:
             logger.warning("live: a receiver could not be judged; their stream is ended", exc_info=True)
             return "unavailable"
@@ -255,7 +268,9 @@ HubDep = Annotated[LiveHub, Depends(get_hub)]
     status_code=status.HTTP_200_OK,
     responses={200: {"content": {"text/event-stream": {}}, "description": "The project's changes, as server-sent events: ready, change, resync, renew, end."}},
 )
-async def live(project_id: ProjectId, store: StoreDep, hub: HubDep, checker: CheckerDep, subject: CurrentSubject, caller: CurrentToken) -> LiveStream:
+async def live(
+    project_id: ProjectId, store: StoreDep, hub: HubDep, checker: CheckerDep, authz: AuthorizerDep, subject: CurrentSubject, caller: CurrentToken
+) -> LiveStream:
     """Open the stream of a project's changes for the caller, who may view it."""
     await require_view(checker, subject, f"project:{project_id}", unseen_project(project_id))
     if await store.get_project(project_id) is None:
@@ -267,7 +282,8 @@ async def live(project_id: ProjectId, store: StoreDep, hub: HubDep, checker: Che
     return LiveStream(
         hub,
         subscriber,
-        _admission(checker, subject, project_id),
+        # Every receiver of a round is judged in the same turn: their questions are sent to the store together.
+        _admission(ALLOW_ALL if authz is None else authz.check_together, subject, project_id),
         heartbeat=hub.heartbeat_seconds,
         ends_at=min(oldest, expires),
         ends_as="token-expired" if expires <= oldest else "renew",

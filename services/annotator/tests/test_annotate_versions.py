@@ -289,7 +289,7 @@ def test_a_save_into_a_project_frozen_with_a_publish_is_refused_and_writes_nothi
     refused = work_client.post(UNIT, params=QUERY, json={"base_version": 1, "inserts": [{"id": "late", "shape_type": "bbox"}]})
 
     assert refused.status_code == 409, refused.text
-    assert "frozen with the published artifact" in refused.json()["detail"]
+    assert "this project is being published" in refused.json()["detail"]
     assert [s["shape_id"] for s in stored_work(work_client, "t1")["shapes"]] == ["kept"]
 
 

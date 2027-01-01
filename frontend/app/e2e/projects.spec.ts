@@ -1600,6 +1600,13 @@ test('what one person claims, labels and submits is on another’s Items, Label 
 	await expect(stateFilter(other, 'claimed')).toHaveAccessibleName('Claimed 2');
 	// A page loaded again would lose this mark: what follows reaches the page as it stands, on each of its screens.
 	await other.evaluate(() => ((window as unknown as { stayed: boolean }).stayed = true));
+	/** What the other page asked of the project's items to show them, each the items it named (none: its whole page). */
+	const listed: string[][] = [];
+	other.on('request', (req) => {
+		const url = new URL(req.url());
+		if (url.pathname.endsWith('/projects/sorting/tasks') && /include=details/.test(url.search))
+			listed.push(url.searchParams.getAll('task'));
+	});
 	await page.goto('/projects/sorting?tab=label');
 	await cellOf(page, 'sorting-00').focus();
 	const WITHIN = { timeout: 2000 };
@@ -1620,6 +1627,8 @@ test('what one person claims, labels and submits is on another’s Items, Label 
 	await page.keyboard.press('1');
 	await expect(stateFilter(other, 'claimed')).toHaveAccessibleName('Claimed 4', WITHIN);
 	await expect(stateFilter(other, 'unassigned')).toHaveAccessibleName('Unassigned 22');
+	// Each change was read for the item it named, never by asking for the page again.
+	expect(listed).toEqual([['sorting-00'], ['sorting-01']]);
 
 	// LABEL. The next item the annotator labels leaves the list of what the reviewer may label.
 	await openItems(other, 'To label');
@@ -1638,8 +1647,39 @@ test('what one person claims, labels and submits is on another’s Items, Label 
 		WITHIN,
 	);
 
+	// How many items each view holds follows when the project's counts are next read: a hundred times what the last reading
+	// of them took, at most 15 s and a quarter (`seldom`), which a busy host reaches.
+	await expect(
+		other
+			.getByRole('radiogroup', { name: 'Which items' })
+			.getByRole('radio', { name: /^To review/ }),
+	).toHaveAccessibleName('To review 6', { timeout: 20_000 });
+
 	expect(await other.evaluate(() => (window as unknown as { stayed?: boolean }).stayed)).toBe(true);
 	await expect(page.getByTestId('grid-notice')).toHaveText('Submitted for review: 4 items.');
+	await theirs.close();
+});
+
+test('labeling a manager closes is said closed on another person’s open project and open item, unasked', async ({
+	page,
+	context,
+	browser,
+}) => {
+	const manager = await as(context, 'Manager');
+	const theirs = await browser.newContext();
+	await join(page, await as(theirs, 'Annotator'), manager);
+	const [project, item] = [await theirs.newPage(), await theirs.newPage()];
+	await project.goto('/projects/pages?tab=items');
+	await expect(project.getByTestId('project-state')).toHaveText('Labeling');
+	await item.goto('/projects/pages/tasks/pages-t1');
+	const status = item.getByRole('region', { name: 'Status' });
+	await expect(status).toContainText('Project open for labeling');
+
+	await page.goto('/projects/pages?tab=settings');
+	await page.getByRole('button', { name: 'Close labeling' }).click();
+
+	await expect(project.getByTestId('project-state')).toHaveText('Labeling closed');
+	await expect(status).toContainText('Project closed for labeling');
 	await theirs.close();
 });
 

@@ -60,7 +60,8 @@
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import BehindNotice from '#lib/projects/BehindNotice.svelte';
 	import ProjectStatus from '#lib/projects/ProjectStatus.svelte';
-	import { gathered, projectLive } from '#lib/api/live.svelte.ts';
+	import { gathered, projectLive, seldom, type LiveChange } from '#lib/api/live.svelte.ts';
+	import { LiveList } from '#lib/projects/live-list.ts';
 	import CanvasShell from '#lib/canvas/CanvasShell.svelte';
 	import type { CanvasSaid } from '#lib/canvas/controller.svelte.ts';
 	import { readOnlyReason } from '#lib/canvas/editability.ts';
@@ -121,11 +122,12 @@
 	}
 	const elsewhere = $derived(task !== null && task.project_id !== projectId);
 
-	// LIVE (ADR 0040): what another person does to the open item appears. A change of its record (a claim, a submit, a
-	// review) reads the task and the walk again; a save of its work is handed to the canvas, which reads it again or,
-	// with unsaved edits of the reader's own, keeps them and says the item changed. Changes of other items move the
-	// walk. A burst (a bulk action tells one change per item) reads once (`gathered`). The feed is the task's own
-	// project's, whatever the address names.
+	// LIVE (ADR 0040, 0054): what another person does to the open item appears. A change of its record (a claim, a submit,
+	// a review) reads the task again; a save of its work is handed to the canvas, which reads it again or, with unsaved
+	// edits of the reader's own, keeps them and says the item changed. Of the other items the walk reads those it holds or
+	// may now hold (`live-list.ts`), and is read whole for its place in a longer walk at most once every 15 s or so (`seldom`).
+	// A burst (a bulk action tells one change per item) reads once (`gathered`). The feed is the task's own project's,
+	// whatever the address names.
 	//
 	// EVERY READ HERE IS MADE BEHIND THE PAGE'S BACK (`reread`): one that reaches no answer leaves the item as it was
 	// read, so the canvas and its unsaved edits stay, and the page says it could not be read again.
@@ -136,9 +138,17 @@
 	$effect(() => {
 		if (!feed) return;
 		const open = taskId;
-		const reads = gathered<'task' | 'walk'>((seen) => {
-			if (seen.includes('task')) void taskRead.reread();
-			void walkRead.reread();
+		const whole = seldom(() => walkList.catchUp(), { waits: true });
+		const reads = gathered<LiveChange | { kind: 'resync' }>((seen) => {
+			if (seen.some(({ kind }) => kind !== 'task')) {
+				void taskRead.reread();
+				void walkRead.reread();
+				return;
+			}
+			const changes = seen.filter((event): event is LiveChange => event.kind === 'task');
+			if (changes.some(({ task: changedTask }) => changedTask === open)) void taskRead.reread();
+			walkList.tell(changes);
+			whole.ask();
 		});
 		const stop = feed.listen((event) => {
 			if (event.kind === 'draft') {
@@ -146,9 +156,11 @@
 				return;
 			}
 			if (event.kind === 'resync') canvas?.remoteChange(null);
-			reads.add(event.kind !== 'task' || event.task === open ? 'task' : 'walk');
+			// A renewed lease changes nothing shown here.
+			if (event.kind === 'resync' || !event.renewed) reads.add(event);
 		});
 		return () => {
+			whole.stop();
 			reads.stop();
 			stop();
 		};
@@ -187,14 +199,14 @@
 	const pass = $derived(readPass(page.url.searchParams));
 	const passQuery = $derived(readItemQuery(page.url.searchParams));
 	const WALK_PAGE = 200;
-	const walkRead = $derived(
-		pageTasks({
-			projectId,
-			filter: passParams(pass, passQuery, me).toString(),
-			limit: WALK_PAGE,
-			around: taskId,
-		}),
-	);
+	const walkAsked = $derived({
+		projectId,
+		filter: passParams(pass, passQuery, me).toString(),
+		limit: WALK_PAGE,
+		around: taskId,
+	});
+	const walkRead = $derived(pageTasks(walkAsked));
+	const walkList = new LiveList(() => ({ read: walkRead, asked: walkAsked }));
 	const walkListing = $derived(walkRead.current?.ok ? walkRead.current.data : null);
 	/** Why a read made behind the page's back left the item or its walk as last read, or null. */
 	const behind = $derived(taskRead.behind ?? walkRead.behind);

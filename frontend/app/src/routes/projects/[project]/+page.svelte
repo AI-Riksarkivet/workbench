@@ -46,7 +46,13 @@
 	import LoadFailure from '#lib/shell/load-failure.svelte';
 	import BehindNotice from '#lib/projects/BehindNotice.svelte';
 	import ProjectStatus from '#lib/projects/ProjectStatus.svelte';
-	import { gathered, projectLive } from '#lib/api/live.svelte.ts';
+	import {
+		gathered,
+		projectLive,
+		seldom,
+		type LiveChange,
+		type LiveEvent,
+	} from '#lib/api/live.svelte.ts';
 	import { PROJECT_SCREENS, titleOf, type ProjectScreen } from '#lib/nav.ts';
 	import { nameCrumb } from '#lib/shell/crumb-names.svelte.ts';
 
@@ -87,24 +93,46 @@
 		items?.reload();
 	}
 
-	// LIVE (ADR 0040): what another person does in the project is told as it happens, and the page reads again what it
-	// shows, at the doors it always read at. A burst of changes (a bulk action is one per item) reads once, when it
-	// pauses, and at least once a second while it lasts (`gathered`). A save of an item's work changes neither the
-	// project nor anyone's part in it (a save into a claim also renews it, told as a change of the item), so it reads
-	// the open tab's items alone. These reads are made behind the page's back (`reread`): one that reaches no answer
+	// LIVE (ADR 0040, 0054): what another person does in the project is told as it happens, and the open tab reads the
+	// items it concerns (`live-list.ts`), never its whole page for it. A burst of changes (a bulk action is one per item)
+	// is acted on once, when it pauses, and at least once a second while it lasts (`gathered`). What a change of an item
+	// moves beside those items is read again seldom, however many people work (`seldom`): at once the project's own read, how
+	// many items each view holds (a save moves that too: an item's first label is work) and each person's part, and after
+	// that wait a list longer than its page, for its length and order. The project closed or published, items sent or removed, and changes that may have
+	// been missed, read everything. These reads are made behind the page's back (`reread`): one that reaches no answer
 	// leaves the page as it was and says so.
 	const feed = $derived(projectLive(projectId));
 	$effect(() => {
-		const reads = gathered<'work' | 'all'>((seen) => {
-			const all = seen.includes('all');
-			if (all) {
+		const beside = seldom(
+			() => {
 				void detailRead.reread();
 				void contributorsRead.reread();
+			},
+			// A hundred times what counting the project's items took, so the counts follow within about 2 s in a project that
+			// is quickly counted, and a large or a busy one is counted no oftener than every 15 s or so.
+			{
+				leastMs: () => Math.min(15_000, Math.max(2_000, 100 * (contributorsRead.ms ?? 0))),
+			},
+		);
+		const rest = seldom(() => items?.catchUp(), { waits: true });
+		const reads = gathered<LiveEvent>((seen) => {
+			if (seen.some(({ kind }) => kind === 'items' || kind === 'resync')) {
+				void detailRead.reread();
+				void contributorsRead.reread();
+				items?.reload();
+				return;
 			}
-			items?.reload(all);
+			const changes = seen.filter((event): event is LiveChange => event.kind !== 'resync');
+			items?.tell(changes);
+			if (changes.some((change) => !change.renewed)) {
+				beside.ask();
+				rest.ask();
+			}
 		});
-		const stop = feed.listen((event) => reads.add(event.kind === 'draft' ? 'work' : 'all'));
+		const stop = feed.listen(reads.add);
 		return () => {
+			beside.stop();
+			rest.stop();
 			reads.stop();
 			stop();
 		};

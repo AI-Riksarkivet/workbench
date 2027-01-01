@@ -19,6 +19,7 @@ import time
 from collections.abc import Awaitable, Callable, Iterator
 from concurrent.futures import Future
 from contextlib import ExitStack
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +55,8 @@ class Stream:
         self._portal = client.portal
         assert self._portal is not None, "the client is not running the app"
         self._frames: queue.Queue[str] = queue.Queue()
+        #: What each frame carried, in the order they came, as its browser reads it.
+        self.carried: list[dict[str, Any]] = []
         self._status: queue.Queue[int] = queue.Queue()
         self._left: asyncio.Event | None = None
         self._stalled = stalled
@@ -105,6 +108,7 @@ class Stream:
                 if not lines:
                     continue
                 data = json.loads(lines["data"])
+                self.carried.append(data)
                 self._frames.put(":".join([lines["event"], *(str(data[k]) for k in ("reason", "kind", "task", "revision") if k in data)]))
 
         await app(scope, receive, send)
@@ -161,6 +165,12 @@ class Replica:
         portal = self.client.portal
         assert portal is not None
         portal.call(self.client.app.state.store.send_tasks, task.project_id, [task])
+
+    def fires(self, project: str, event: str) -> None:
+        """Move ``project`` by ``event``, as its events door does once it has let the person."""
+        portal = self.client.portal
+        assert portal is not None
+        portal.call(partial(self.client.app.state.store.fire_project, project, event=event, actor=None))
 
     def streams(self, project: str) -> int:
         """How many streams of ``project`` this replica holds."""
@@ -411,3 +421,103 @@ def test_a_stream_ends_when_the_token_it_was_opened_with_does_and_one_that_ends_
     assert [fays.next(), fays.next()] == ["ready", "end:token-expired"]
     assert [rexs.next(), rexs.next(), rexs.next()] == ["ready", "renew", "end:renew"]
     assert rexs.ended()
+
+
+def _asks(sinks: MemorySinks) -> int:
+    """How many times this replica asked the authorization store anything."""
+    return sum(times for labels, times in sinks.points("workbench.polls") if labels["poll"] == "authorization_store")
+
+
+def _announced(database: StateDatabase, project: str, tasks: list[str]) -> None:
+    """One transaction that changed each of ``tasks``, as the listening sessions hear it: all at once, at its commit."""
+    with psycopg.connect(host=database.host, port=database.port, user=database.user, dbname=database.database) as conn:
+        for task in tasks:
+            conn.execute("SELECT pg_notify('annotator_live', %s)", (json.dumps({"k": "task", "p": project, "t": task}),))
+
+
+def _items(on: Replica, project: str, tasks: list[str]) -> None:
+    for task in tasks:
+        on.seed(
+            Task.model_validate(
+                {"task_id": task, "project_id": project, "source": {"kind": "chunks", "keys": [task], "where": DATASET}, "media": {"kind": "image"}}
+            )
+        )
+
+
+def test_a_change_told_to_many_people_is_asked_of_the_store_once(replica: Callable[..., Replica], openfga_store: OpenFgaStore) -> None:
+    """Five people have the project open when fay saves. Each is judged for what they are told, and the replica asks the
+    store about all of them in no more requests than it asked about one."""
+    sinks = MemorySinks()
+    annotator = replica(telemetry=sinks.sinks)
+    project = _project(annotator, openfga_store)
+    alone = annotator.opens("rex", project)
+    assert alone.next() == "ready"
+    before = _asks(sinks)
+    _saves(annotator, "fay", project, "g1-r1")
+    alone.until("change:task:g1-r1")
+    for_one = _asks(sinks) - before
+
+    others = [annotator.opens(person, project) for person in ("alice", "fay", "rita", "olga")]
+    assert [stream.next() for stream in others] == ["ready"] * 4
+    before = _asks(sinks)
+    _saves(annotator, "fay", project, "g1-r1", base=1, shape="seal")
+    told = [stream.until("change:task:g1-r1") for stream in (alone, *others)]
+
+    assert told == [["change:draft:g1-r1:2", "change:task:g1-r1"]] * 3 + [["change:task:g1-r1"], ["change:draft:g1-r1:2", "change:task:g1-r1"]]
+    assert _asks(sinks) - before == for_one
+
+
+def test_a_burst_larger_than_a_streams_backlog_is_one_resync_for_a_browser_that_is_reading(
+    replica: Callable[..., Replica], openfga_store: OpenFgaStore, state_database: StateDatabase
+) -> None:
+    """A stream may have three changes waiting, and one commit changes five items. rex's browser took everything it was
+    sent, so it is told to read again and stays open; only a browser that takes nothing is dropped."""
+    annotator = replica(backlog=3)
+    project = _project(annotator, openfga_store)
+    _items(annotator, project, [f"i{n}" for n in range(5)])
+    rexs = annotator.opens("rex", project)
+    assert rexs.next() == "ready"
+
+    _announced(state_database, project, [f"i{n}" for n in range(5)])
+
+    assert rexs.next() == "resync"
+    _saves(annotator, "fay", project, "g1-r1")
+    assert rexs.until("change:task:g1-r1")[0] != "end:slow"
+    assert annotator.streams(project) == 1
+
+
+def test_a_change_says_what_a_list_of_the_items_shows_of_it_and_a_renewed_lease_says_it_is_no_more(
+    replica: Callable[..., Replica], openfga_store: OpenFgaStore
+) -> None:
+    """rita has the project open. fay's save renews her lease and nothing else of her item: rita is told until when, as
+    the item's listing would show her, and that it is no other change, so her page reads nothing. fay's submit says the
+    state her item is in now and that nobody holds another: what rita's page decides by whether it concerns what it
+    shows. Neither says anything of fay's work."""
+    annotator = replica()
+    project = _project(annotator, openfga_store)
+    ritas = annotator.opens("rita", project)
+    assert ritas.next() == "ready"
+
+    _saves(annotator, "fay", project, "g1-r1")
+    ritas.until("change:task:g1-r1")
+    lease = annotator.as_("rita").get("/tasks/g1-r1").json()["lease_expires_at"]
+    assert lease is not None
+    assert ritas.carried[-1] == {"kind": "task", "task": "g1-r1", "state": "claimed", "assignee": "keycloak~fay", "lease_expires_at": lease, "renewed": True}
+
+    assert annotator.as_("fay").post("/tasks/g1-r1/events", json={"event": "submit"}).status_code == 200
+    ritas.until("change:task:g1-r1")
+    shown = annotator.as_("rita").get("/tasks/g1-r1").json()
+    assert ritas.carried[-1] == {"kind": "task", "task": "g1-r1", "state": "in_review"} | ({"assignee": shown["assignee"]} if shown["assignee"] else {})
+
+
+def test_a_project_someone_closes_is_told_to_everyone_who_has_it_open(replica: Callable[..., Replica], openfga_store: OpenFgaStore) -> None:
+    """What may be done with each item changes with the project's state, so rita's page reads the project and its items."""
+    annotator = replica()
+    project = _project(annotator, openfga_store)
+    annotator.fires(project, "open")
+    ritas = annotator.opens("rita", project)
+    assert ritas.next() == "ready"
+
+    annotator.fires(project, "freeze")
+
+    assert ritas.next() == "change:items"

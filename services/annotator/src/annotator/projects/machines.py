@@ -184,6 +184,23 @@ HOLDER_OR_MANAGER: Final[frozenset[str]] = frozenset({"release"})
 #: the publish would describe a dataset that no longer matches it.
 FROZEN_PROJECT_STATES: Final[frozenset[ProjectState]] = frozenset({ProjectState.PUBLISHING, ProjectState.PUBLISHED, ProjectState.ARCHIVED})
 
+#: What a project in each state is, for a sentence a person reads ("this project …"), never the machine's own words.
+#: One whose labeling was closed is still labeled and reviewed to its last item, so it is not said to be closed to that.
+PROJECT_STATE_WORDS: Final[dict[ProjectState, str]] = {
+    ProjectState.DRAFT: "is a draft",
+    ProjectState.LABELING: "is open for labeling",
+    ProjectState.FROZEN: "takes no more items",
+    ProjectState.PUBLISHING: "is being published",
+    ProjectState.PUBLISHED: "is published",
+    ProjectState.PUBLISH_FAILED: "failed to publish",
+    ProjectState.ARCHIVED: "is archived",
+}
+
+
+def closed_for_good(state: ProjectState) -> str:
+    """Why nothing of a project in one of `FROZEN_PROJECT_STATES` changes."""
+    return f"this project {PROJECT_STATE_WORDS[state]}, so its items stay as they are"
+
 
 #: The task states whose shapes take edits, and the relation each asks of the editor: the claim's holder annotates, and
 #: a reviewer may fix the work under review before accepting it (`fix_and_accept`). Every other state is finished or not
@@ -290,7 +307,7 @@ def event_refusal(event: str, task: Task, caller: CallerFacts) -> Refusal | None
     if permission not in caller.held:
         return Refusal(kind="permission", reason=f"you lack {permission} on this item", permission=permission)
     if caller.frozen is not None:
-        return Refusal(kind="frozen", reason=f"this project is {caller.frozen} — {event} is rejected; provenance is frozen with the published artifact")
+        return Refusal(kind="frozen", reason=closed_for_good(caller.frozen))
     violation = identity_violation(
         event=event, subject=caller.subject, assignee=task.assignee, submitted_by=task.stands_behind, subject_can_manage="can_manage" in caller.held
     )

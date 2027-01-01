@@ -15,11 +15,9 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-import psycopg
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from psycopg.types.json import Jsonb
 
 from annotator.api.security import current_subject, get_authorizer, get_checker
 from annotator.api.v1.endpoints import project_events, projects, tasks
@@ -27,6 +25,7 @@ from annotator.core.config import AnnotatorSettings
 from annotator.projects.ontology import MAX_MEANING
 from annotator.text import MAX_UNIT_KEY
 from services.annotator.tests.conftest import work_sources
+from tests.annotator_state import plant_classes
 from tests.postgres import StateDatabase
 from workbench.media.deps import get_state
 from workbench.media.state import AppState
@@ -103,8 +102,7 @@ def test_items_the_classes_could_not_mark_before_a_change_hold_none_back(client:
     project = _project(client, {"name": "person", "tools": ["text"]})
     assert _send(client, project, note="text").status_code == 201
     boxes = {"classes": [{"name": "figure", "tools": ["bbox"]}]}
-    with psycopg.connect(host=state_database.host, port=state_database.port, user=state_database.user, dbname=state_database.database) as conn:
-        conn.execute("UPDATE projects SET document = jsonb_set(document, '{ontology}', %s) WHERE project_id = %s", (Jsonb(boxes), project))
+    plant_classes(state_database, project, boxes)
 
     changed = _relabel(client, project, {"name": "figure", "tools": ["bbox"], "meaning": "Anyone drawn whole."})
 

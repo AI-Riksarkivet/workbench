@@ -55,7 +55,7 @@ logger = logging.getLogger(__name__)
 
 #: The revision of the annotator's schema this image applies and its pods require. Move it forward with every change
 #: to `schema.sql` or to what the script is rendered from (the state enums).
-REVISION: Final = 9
+REVISION: Final = 10
 
 #: The advisory lock a migration run takes first, so two runs at once apply the schema one after the other: any
 #: constant no other lock in this database uses.
@@ -312,6 +312,8 @@ def _grant(conn: psycopg.Connection[Any], request: str, reader: str | None) -> N
     conn.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {}").format(role))
     conn.execute(sql.SQL("REVOKE INSERT, UPDATE, DELETE ON schema_revision FROM {}").format(role))
     conn.execute(sql.SQL("REVOKE ALL ON dpop_proofs FROM {}").format(role))
+    # A version of a project's classes is written once: what is labeled by it is judged by what it said then.
+    conn.execute(sql.SQL("REVOKE UPDATE, DELETE ON ontologies FROM {}").format(role))
     conn.execute(sql.SQL("REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM {}").format(role))
     conn.execute(sql.SQL("GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {}").format(role))
     if reader is None:

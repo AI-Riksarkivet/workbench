@@ -28,6 +28,8 @@ from urllib.parse import unquote
 import aiohttp
 from openfga_sdk import ClientConfiguration, OpenFgaClient
 from openfga_sdk.client.models import (
+    ClientBatchCheckItem,
+    ClientBatchCheckRequest,
     ClientCheckRequest,
     ClientListObjectsRequest,
     ClientTuple,
@@ -340,6 +342,9 @@ class Authorizer:
 
     def __init__(self, client: OpenFgaClient) -> None:
         self._client = client
+        #: The questions of this turn of the loop, each with who waits for its answer, and the sends under way.
+        self._together: list[tuple[ClientBatchCheckItem, asyncio.Future[bool]]] = []
+        self._sending: set[asyncio.Task[None]] = set()
 
     async def check(self, *, user: str, relation: str, obj: str, contextual: Iterable[Grant] = ()) -> bool:
         """Whether the principal ``user`` holds ``relation`` on ``obj``, as if ``contextual`` were stored too.
@@ -353,6 +358,44 @@ class Authorizer:
             return bool((await self._client.check(request, options=_fresh())).allowed)
 
         return await _guarded(_check, event="openfga_check_unavailable")
+
+    async def check_together(self, *, user: str, relation: str, obj: str, contextual: Iterable[Grant] = ()) -> bool:
+        """As `check`, for a question many ask in the same turn of the loop (a change told to everyone who has a project
+        open): they are sent together, at most 50 in a request (the SDK's own bound). Each is its own question with its own
+        answer, read past the store's caches and kept by nobody; one the store could not answer is a 503 for who asked it, never an answer."""
+        waiting: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+        question = ClientBatchCheckItem(user=user_object(user), relation=relation, object=obj, contextual_tuples=[g.tuple() for g in contextual] or None)
+        self._together.append((question, waiting))
+        if len(self._together) == 1:
+            sending = asyncio.create_task(self._send_together())
+            self._sending.add(sending)
+            sending.add_done_callback(self._sending.discard)
+        return await waiting
+
+    async def _send_together(self) -> None:
+        asked, self._together = self._together, []
+        for n, (question, _waiting) in enumerate(asked):
+            question.correlation_id = str(n)
+
+        async def _check() -> dict[str, bool]:
+            answer = await self._client.batch_check(ClientBatchCheckRequest([question for question, _waiting in asked]), options=_fresh())
+            return {one.correlation_id: bool(one.allowed) for one in answer.result if one.error is None}
+
+        unavailable: BaseException = ServiceUnavailableError("authorization service unavailable")
+        allowed: dict[str, bool] = {}
+        try:
+            allowed = await _guarded(_check, event="openfga_batch_check_unavailable")
+        except ServiceUnavailableError as exc:
+            unavailable = exc
+        finally:
+            for n, (_question, waiting) in enumerate(asked):
+                # One whose asker has gone (its stream ended) is answered to nobody.
+                if waiting.done():
+                    continue
+                if str(n) in allowed:
+                    waiting.set_result(allowed[str(n)])
+                else:
+                    waiting.set_exception(unavailable)
 
     async def list_objects(self, *, user: str, relation: str, object_type: str) -> list[str]:
         """The objects of ``object_type`` the principal ``user`` holds ``relation`` on."""

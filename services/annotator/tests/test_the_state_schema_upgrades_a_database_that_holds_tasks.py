@@ -225,7 +225,7 @@ def test_a_database_the_previous_release_filled_is_upgraded_twice_and_listed_cou
     # A pod of the earlier release, still serving as the Job ends, writes the whole document it knows.
     for table in ("projects", "tasks"):
         with pytest.raises(psycopg.errors.CheckViolation), _connect(state_database) as conn:
-            conn.execute(sql.SQL("UPDATE {} SET document = jsonb_set(document, '{{ontology,modality}}', '\"image\"')").format(sql.Identifier(table)))
+            conn.execute(sql.SQL("UPDATE {} SET document = jsonb_set(document, '{{ontology}}', '{{}}')").format(sql.Identifier(table)))
 
     async def allow(**_kw: object) -> bool:
         return True
@@ -321,6 +321,72 @@ def test_a_database_the_previous_release_filled_is_upgraded_twice_and_listed_cou
     for held in (read.json()["project"], *whole["details"]):
         assert [(c["colour"], c["transcribe"]) for c in held["ontology"]["classes"]] == [("c" * 100, None), (None, True)]
     assert [(link["from_shape"], link["to_shape"], len(link["name"])) for link in draft["links"]] == [("s1", LONG_ID, 600)]
+
+
+@pytest.mark.parametrize("state_database", ["bare"], indirect=True)
+def test_the_copies_of_a_projects_classes_become_each_version_once_and_an_item_keeps_the_one_it_was_started_with(
+    state_database: StateDatabase, state_settings: AnnotatorSettings, state_app: Callable[..., FastAPI]
+) -> None:
+    """An earlier release held the classes in every project's and every task's document. After the migration each version
+    is one row; an item somebody started, released or drew on is read with the classes its copy held, and one nobody
+    started with its project's, which is then changed for it without its row being written."""
+    _fill_as_the_previous_release(state_database, FIXTURES / "schema_at_the_data_manager.sql")
+    now = {"kind": "", "classes": [{"name": "seal"}, {"name": "ring"}], "relations": [], "allow_empty": False}
+    before = {"kind": "", "classes": [{"name": "seal"}], "relations": [], "allow_empty": False}
+    rows = [
+        _task("i-untouched", "unassigned", project_id="p2", ontology=now),
+        _task("i-untouched-too", "unassigned", project_id="p2", ontology=now),
+        _task("j-claimed", "claimed", project_id="p2", ontology=before, holders=["dex~ann"], assignee="dex~ann"),
+        _task("k-released", "unassigned", project_id="p2", ontology=before, holders=["dex~ann"]),
+        _task("l-drawn-on", "unassigned", project_id="p2", ontology=before),
+    ]
+    project = {"project_id": "p2", "tenant": "acme", "warehouse": "", "slug": "kronan", "state": "labeling", "consensus_n": 1, "ontology": now}
+    with _connect(state_database) as conn:
+        conn.execute(
+            "INSERT INTO projects (project_id, tenant, state, created_at, document) VALUES ('p2', 'acme', 'labeling', now(), %s)", (json.dumps(project),)
+        )
+        for task in rows:
+            conn.execute(
+                "INSERT INTO tasks (task_id, project_id, state, assignee, lease_expires_at, replica_of, document) VALUES (%s, 'p2', %s, %s, NULL, NULL, %s)",
+                (task["task_id"], task["state"], task["assignee"], json.dumps(task)),
+            )
+        drawn = {"task_id": "l-drawn-on", "project_id": "p2", "author": "dex~ann", "revision": 1, "links": [], "origin": "human", "shapes": []}
+        conn.execute("INSERT INTO drafts (task_id, revision, document) VALUES ('l-drawn-on', 1, %s)", (json.dumps(drawn),))
+    state_database.migrate()
+
+    async def allow(**_kw: object) -> bool:
+        return True
+
+    app = state_app(router, projects.router, tasks.router)
+    app.dependency_overrides[get_checker] = lambda: allow
+    app.dependency_overrides[get_authorizer] = lambda: None
+    app.dependency_overrides[current_subject] = lambda: "gina"
+
+    def classes(client: TestClient) -> dict[str, list[str]]:
+        details = client.get("/projects/p2/tasks", params={"include": "details"}).json()["details"]
+        return {d["task_id"]: [c["name"] for c in d["ontology"]["classes"]] for d in details}
+
+    def untouched() -> tuple[Any, ...] | None:
+        with _connect(state_database) as conn:
+            return conn.execute("SELECT xmin::text, ctid::text FROM tasks WHERE task_id = 'i-untouched'").fetchone()
+
+    with TestClient(app) as client:
+        carried, written = classes(client), untouched()
+        with _connect(state_database) as conn:
+            versions = conn.execute("SELECT document FROM ontologies WHERE project_id = 'p2'").fetchall()
+            copies = conn.execute(
+                "SELECT count(*) FROM (SELECT document FROM projects UNION ALL SELECT document FROM tasks) d WHERE document ? 'ontology'"
+            ).fetchone()
+        changed = client.patch("/projects/p2/ontology", json={"ontology": {"classes": [{"name": "crown"}]}})
+        after = classes(client)
+
+    started = {"j-claimed": ["seal"], "k-released": ["seal"], "l-drawn-on": ["seal"]}
+    assert carried == {"i-untouched": ["seal", "ring"], "i-untouched-too": ["seal", "ring"], **started}
+    assert sorted(len(document["classes"]) for (document,) in versions) == [1, 2], "each version of the project's classes is stored once"
+    assert copies == (0,)
+    assert changed.status_code == 200, changed.text
+    assert after == {"i-untouched": ["crown"], "i-untouched-too": ["crown"], **started}
+    assert untouched() == written, "an item nobody started is not written when its project's classes change"
 
 
 @pytest.mark.parametrize("state_database", ["bare"], indirect=True)

@@ -2522,7 +2522,7 @@ test('a save whose answer was lost is found on the item when the next is refused
 	await expect(list).toHaveCount(4);
 });
 
-test('a burst of changes reads the open item’s walk once; an item that cannot be read again keeps its canvas and unsaved edits; and one that stops taking edits keeps them on screen and says they cannot be saved', async ({
+test('a burst of changes asks once for the items of the walk it names; an item that cannot be read again keeps its canvas and unsaved edits; and one that stops taking edits keeps them on screen and says they cannot be saved', async ({
 	consoleGuard,
 	page,
 	context,
@@ -2538,14 +2538,15 @@ test('a burst of changes reads the open item’s walk once; an item that cannot 
 		page.request.post(
 			`${EDGE}/api/viewer/${name}?${new URLSearchParams([['sub', who.sub], ...params])}`,
 		);
-	const isWalk = (url: string): boolean =>
-		url.includes('/api/annotator/projects/pages/tasks?') && url.includes('around=pages-t1');
-	const walks: string[] = [];
+	const isWalk = (url: string): boolean => url.includes('/api/annotator/projects/pages/tasks?');
+	/** The items each read of the walk named; none: the whole walk. */
+	const walks: string[][] = [];
 	page.on('request', (req) => {
-		if (req.method() === 'GET' && isWalk(req.url())) walks.push(req.url());
+		if (req.method() === 'GET' && isWalk(req.url()))
+			walks.push(new URL(req.url()).searchParams.getAll('task').toSorted());
 	});
 
-	// A bulk action elsewhere tells one change per item, at once: the walk is read once for both.
+	// A bulk action elsewhere tells one change per item, at once: both are asked for once, and the walk is not read again.
 	const walked = page.waitForResponse((res) => isWalk(res.url()));
 	expect(
 		(
@@ -2556,7 +2557,7 @@ test('a burst of changes reads the open item’s walk once; an item that cannot 
 		).ok(),
 	).toBe(true);
 	await walked;
-	expect(walks).toHaveLength(1);
+	expect(walks).toEqual([['pages-t1', 'pages-t2']]);
 
 	const list = page.getByTestId('annotation-list').getByRole('button');
 	await drawBox(page, { x: 100, y: 20 }, { x: 140, y: 60 });

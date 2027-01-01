@@ -131,9 +131,29 @@ const listingPath = (projectId: string, similarTo: string | null | undefined): s
 		? `/projects/${enc(projectId)}/tasks/${enc(similarTo)}/similar`
 		: `/projects/${enc(projectId)}/tasks`;
 
-export const pageTasks = query(
-	'unchecked',
-	({
+/** What one page of a project's items is asked by. */
+export interface ItemsAsked {
+	projectId: string;
+	filter?: string;
+	limit?: number;
+	offset?: number;
+	around?: string;
+	details?: boolean;
+	contributors?: boolean;
+	/** How many items wait for the reader's labeling and review, and how many hold work. */
+	waiting?: boolean;
+	/** With the details, each item's work as a bulk label reads it: its revision and whole-item tags. */
+	work?: boolean;
+	/** With the details, what the project's judge said of each item's submission, and the judge's state. */
+	judge?: boolean;
+	/** With the details, what sampling knows of each item, and the project's sampling state. */
+	sampling?: boolean;
+	/** The project's items most like this one's, nearest first, under the same filter (the annotator's find-similar). */
+	similarTo?: string | null;
+}
+
+const itemsPath = (
+	{
 		projectId,
 		filter = '',
 		limit = 25,
@@ -146,42 +166,43 @@ export const pageTasks = query(
 		judge = false,
 		sampling = false,
 		similarTo,
-	}: {
-		projectId: string;
-		filter?: string;
-		limit?: number;
-		offset?: number;
-		around?: string;
-		details?: boolean;
-		contributors?: boolean;
-		/** How many items wait for the reader's labeling and review, and how many hold work. */
-		waiting?: boolean;
-		/** With the details, each item's work as a bulk label reads it: its revision and whole-item tags. */
-		work?: boolean;
-		/** With the details, what the project's judge said of each item's submission, and the judge's state. */
-		judge?: boolean;
-		/** With the details, what sampling knows of each item, and the project's sampling state. */
-		sampling?: boolean;
-		/** The project's items most like this one's, nearest first, under the same filter (the annotator's find-similar). */
-		similarTo?: string | null;
-	}): Promise<ApiResult<TaskListing>> => {
-		const params = new URLSearchParams(filter);
-		if (details) params.append('include', 'details');
-		if (contributors) params.append('include', 'contributors');
-		if (waiting) params.append('include', 'waiting');
-		if (work) params.append('include', 'work');
-		if (judge) params.append('include', 'judge');
-		if (sampling) params.append('include', 'sampling');
-		params.set('limit', String(limit));
-		params.set('offset', String(offset));
-		if (around !== undefined) params.set('around', around);
-		return readJSON(
-			at(`${listingPath(projectId, similarTo)}?${params}`),
-			TaskListingSchema,
-			UPSTREAM,
-		);
-	},
+	}: ItemsAsked,
+	named: string[] = [],
+): string => {
+	const params = new URLSearchParams(filter);
+	for (const task of named) params.append('task', task);
+	if (details) params.append('include', 'details');
+	if (contributors) params.append('include', 'contributors');
+	if (waiting) params.append('include', 'waiting');
+	if (work) params.append('include', 'work');
+	if (judge) params.append('include', 'judge');
+	if (sampling) params.append('include', 'sampling');
+	params.set('limit', String(limit));
+	params.set('offset', String(offset));
+	if (around !== undefined) params.set('around', around);
+	return at(`${listingPath(projectId, similarTo)}?${params}`);
+};
+
+export const pageTasks = query('unchecked', (asked: ItemsAsked): Promise<ApiResult<TaskListing>> =>
+	readJSON(itemsPath(asked), TaskListingSchema, UPSTREAM),
 );
+
+/** The most items a listing names (`MAX_NAMED_TASKS`, `annotator.state.task_query`). */
+export const MAX_NAMED_TASKS = 200;
+
+/** Of the items `named`, those the page `asked` would hold by its filter, in its order, as they are now: what an open
+ *  page reads of a change instead of itself. Each is as the page's own read answers it; its numbers are of the
+ *  named items alone. */
+export function namedTasks(
+	{ around: _around, similarTo: _similarTo, ...asked }: ItemsAsked,
+	named: string[],
+): Promise<ApiResult<TaskListing>> {
+	return readJSON(
+		itemsPath({ ...asked, limit: MAX_NAMED_TASKS, offset: 0 }, named),
+		TaskListingSchema,
+		UPSTREAM,
+	);
+}
 
 /** One item of a project as the listing answers it now, with its work (its revision and whole-item tags), read fresh:
  *  the page of one item around it. Null when the annotator answers no such item. */

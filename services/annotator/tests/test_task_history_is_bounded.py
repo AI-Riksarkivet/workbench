@@ -85,7 +85,7 @@ async def test_an_oversized_document_is_trimmed_by_the_next_write_that_touches_i
         review_notes=[ReviewNote(by="rae", at=now, action="request_changes", message=f"note {i}", shape_ids=[]) for i in range(MAX_REVIEW_NOTES + 7)],
     )
     with psycopg.connect(host=state_database.host, port=state_database.port, user=state_database.user, dbname=state_database.database) as conn:
-        conn.execute("UPDATE tasks SET document = %s WHERE task_id = 't1'", (Jsonb(overfull.model_dump(mode="json")),))
+        conn.execute("UPDATE tasks SET document = %s WHERE task_id = 't1'", (Jsonb(overfull.model_dump(mode="json", exclude={"ontology"})),))
 
     await store.fire_task("t1", event="claim", actor="dana")
 

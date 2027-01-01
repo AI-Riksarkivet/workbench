@@ -448,9 +448,9 @@ async def test_a_frozen_project_refuses_a_transition_and_a_draft(store: Annotato
     await _claimed(store)
     _plant(state_database, "UPDATE projects SET state = 'publishing', document = jsonb_set(document, '{state}', '\"publishing\"') WHERE project_id = 'p1'")
 
-    with pytest.raises(IllegalTransition, match="frozen with the published artifact"):
+    with pytest.raises(IllegalTransition, match="this project is being published"):
         await store.fire_task("t1", event="submit", actor="gina")
-    with pytest.raises(IllegalTransition, match="frozen with the published artifact"):
+    with pytest.raises(IllegalTransition, match="this project is being published"):
         await _save(store, [])
 
     assert ((await _read(store)).state, await store.get_draft("t1")) == (TaskState.CLAIMED, None)
