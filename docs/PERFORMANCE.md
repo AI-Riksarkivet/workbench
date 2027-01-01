@@ -1413,9 +1413,9 @@ This is what that is worth, and how it is read again:
 (`chart/values.yaml`), over a stand-in lakehouse on the loopback: RustFS holding the 1M-row scale dataset, 20 ms before each
 request, and a catalog at 60 ms a call that vends each person a storage key of their own. The people are signed in one by
 one, arrive over ten seconds and do what the app does: list the datasets, open one, draw its map, search three times,
-open an item, look at the tables; or, labeling, open their project, claim an item, open it, save four times, submit. The
-copies are new for every case, so each begins cold. One JSON a case, under `perf-readings/<commit>/people/`. A
-recording on one machine, never a gate.
+open an item, look at the tables; or, labeling, open their project, claim an item, open it, save eight times (four, when
+the table below was taken), submit. The copies are new for every case, so each begins cold. One JSON a case, under
+`perf-readings/<commit>/people/`. A recording on one machine, never a gate.
 
 Read 2026-12-25, before at `39deb9b5` and after with this row, twice each, the runs pooled. Half of the people waited at
 most the first number, 19 of 20 at most the second, in seconds. No step failed or was refused in any case.
@@ -1486,6 +1486,20 @@ item's table; the others take 0.02 s. A copy peaked at 221 MiB of its 2,048.
 two for the whole page. The other half stands: each picture is still found by three reads of the store, one picture after
 another. Read on the suite's store at 20 ms and catalog at 60 ms with one question a picture (a lakehouse asks two): 24
 pictures took 3.86 s and take 1.86 s, 12 took 1.93 s and take 0.97 s.
+
+## Live updates with many people (#174)
+
+What a save waits for while a hundred people work in one project with its live updates open (ADR 0040), against the same
+visit with nobody following them:
+
+    make live-readings                                         # LIVE=off,on LIVE_ITEMS=0,100000 LIVE_PEOPLE=100
+    make live-readings LIVE_CODE=<another checkout>            # the services of another commit, installed there
+
+It is the labeling visit of `people-readings`, on the same two annotator copies of a pod's processor and memory: each
+person opens the project, claims an item of their own, opens it and the walk of their claims, saves it eight times and
+submits it. With live updates on, each also holds the project's stream and reads what the open canvas reads when it is told
+of a change. `LIVE_ITEMS` puts that many untouched items more in the project. Each case starts under a one-minute load of 6
+on new copies, and one JSON a case goes to `perf-readings/<commit>/live/`. A recording on one machine, never a gate.
 
 ## An item's published labels (#163)
 

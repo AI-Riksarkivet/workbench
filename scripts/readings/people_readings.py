@@ -14,7 +14,10 @@ What stands where, all on the loopback:
 - **two copies of each service** a visit asks, each in a control group with its pod's limits (:data:`LIMITS`,
   `chart/values.yaml`), new for every case, so each case starts cold;
 - **the people** (`frontend/app/perf/people.ts`), who arrive over ten seconds: ``read``, a dataset opened, its map drawn,
-  searched, an item opened; and ``label``, an item claimed, its draft saved four times, submitted.
+  searched, an item opened; and ``label``, an item claimed, its draft saved eight times, submitted. With ``--live on``
+  each labels with the project's live updates open, reading again what the app's canvas reads on each change it is told
+  of; with ``--items`` the project holds that many more items nobody has touched (`make live-readings`,
+  `docs/PERFORMANCE.md` § Live updates with many people).
 
 Each case is one JSON under ``<out>`` (``perf-readings/<commit>/people/``): how long every step took and what refused it,
 what the store and the catalog were asked, and each copy's memory and processor time. ``--code`` takes the reading of
@@ -23,7 +26,7 @@ the one-minute load is under ``--max-load``. The numbers depend on the machine: 
 and no gate reads them.
 
     uv run python -m scripts.readings.people_readings --catalog <root> [--visits read,label] [--people 1,10,50,100]
-        [--code <checkout>] [--out <dir>]
+        [--live off,on] [--items 0,100000] [--code <checkout>] [--out <dir>]
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import io
+import itertools
 import json
 import os
 import socket
@@ -55,6 +59,7 @@ from scripts.readings.seed_scale_corpus import DATASETS, seed, vocabulary
 from tests.identity import Provider
 from tests.openfga import OpenFgaServer, OpenFgaStore, openfga_binary
 from tests.postgres import PostgresServer, StateDatabase, postgres_tree
+from workbench.governed.fga import MAX_TUPLES_PER_WRITE
 
 
 Service = Literal["viewer", "search", "annotator"]
@@ -251,8 +256,37 @@ class Rig(BaseModel):
             ]
             post(f"/projects/{project}/items", {"items": items})
             post(f"/projects/{project}/events", {"event": "open"})
-        self.grants.write(*((f"user:dex~person-{n}", "annotator", f"project:{project}") for n in range(people)))
+        annotators = [(f"user:dex~person-{n}", "annotator", f"project:{project}") for n in range(people)]
+        for first in range(0, people, MAX_TUPLES_PER_WRITE):
+            self.grants.write(*annotators[first : first + MAX_TUPLES_PER_WRITE])
         return {"project": project, "items": [{"task": f"{project}-{n}", "key": key} for n, key in enumerate(keys)]}
+
+    def untouched(self, asks: dict[str, Any], items: int) -> None:
+        """``items`` more items in the project ``asks`` names, each as its first was sent, which nobody has touched."""
+        with self.database.connect() as conn:
+            conn.execute(
+                "INSERT INTO tasks (task_id, project_id, state, document) SELECT 'more-' || n || '-' || project_id, project_id, state, "
+                "jsonb_set(jsonb_set(document, '{task_id}', to_jsonb('more-' || n || '-' || project_id)), '{source,keys}', "
+                "jsonb_build_array('more-' || n)) FROM tasks, generate_series(1, %s) n WHERE task_id = %s",
+                (items, asks["items"][0]["task"]),
+            )
+            conn.execute("VACUUM ANALYZE tasks")
+
+
+def _stores_cpu() -> dict[str, float]:
+    """The processor seconds this user's PostgreSQL and OpenFGA processes have used, those that ended included: the
+    reading's own, on a machine that runs no other."""
+    used = {"postgres": 0.0, "openfga": 0.0}
+    for entry in Path("/proc").glob("[0-9]*"):
+        with contextlib.suppress(OSError, IndexError):
+            if entry.stat().st_uid != os.getuid():
+                continue
+            name, rest = (entry / "stat").read_text().split("(", 1)[1].rsplit(") ", 1)
+            if name in used:
+                fields = rest.split()
+                # utime, stime, and both again for the children waited for.
+                used[name] += sum(map(int, fields[11:15])) / os.sysconf("SC_CLK_TCK")
+    return used
 
 
 def _lakehouse_counts() -> dict[str, Any]:
@@ -268,7 +302,7 @@ def _case(rig: Rig, visit: Visit, people: int, asks: dict[str, Any], max_load: f
     _wait_for_quiet(max_load)
     with rig.copies({service: COPIES[service] for service in ASKED[visit]}) as running:
         httpx.post(_url(ADMIN_PORT)).raise_for_status()
-        before = _load()
+        before, stores = _load(), _stores_cpu()
         # Bun opens 256 connections at most unless told otherwise, which a hundred people's reads pass.
         env = os.environ | {"BUN_CONFIG_MAX_HTTP_REQUESTS": "8192"}
         ran = subprocess.run(["bun", str(ROOT / "frontend/app/perf/people.ts"), str(plan)], capture_output=True, text=True, env=env, check=False)  # noqa: S603, S607
@@ -279,6 +313,7 @@ def _case(rig: Rig, visit: Visit, people: int, asks: dict[str, Any], max_load: f
             "people": people,
             "load_before": before,
             "load_after": _load(),
+            "stores_cpu_seconds": {name: round(used - stores[name], 1) for name, used in _stores_cpu().items()},
             "met": json.loads(ran.stdout),
             "lakehouse": _lakehouse_counts(),
             "copies": [copy.usage() for copy in running],
@@ -297,7 +332,7 @@ def _told(case: dict[str, Any]) -> str:
     for step in case["met"]["steps"]:
         times[step["step"]].append(step["ms"])
         failed[step["step"]] += step["failed"] > 0
-    lines = [f"{case['visit']}, {case['people']} people, {case['met']['seconds']:.0f} s, load {case['load_before']} to {case['load_after']}"]
+    lines = [f"{case['visit']}, {case['people']} people{case['how']}, {case['met']['seconds']:.0f} s, load {case['load_before']} to {case['load_after']}"]
     for step, took in times.items():
         lines.append(
             f"  {step:22s} {len(took):4d}  half {_at(took, 0.5):6.2f} s  95% {_at(took, 0.95):6.2f} s  most {max(took) / 1000:6.2f} s  failed {failed[step]}"
@@ -311,6 +346,7 @@ def _told(case: dict[str, Any]) -> str:
         asked = case["lakehouse"][name]
         kinds = ", ".join(f"{kind} {tally['requests']}" for kind, tally in sorted(asked["by_kind"].items()))
         lines.append(f"  {name}: {asked['requests']} requests, {asked['bytes'] / MIB:.0f} MiB, {asked['most_at_once']} at once at most ({kinds})")
+    lines.append(f"  live: {case['met']['live']}, stores' processor seconds: {case['stores_cpu_seconds']}")
     lines += [f"  {copy}" for copy in case["copies"]]
     return "\n".join(lines)
 
@@ -366,6 +402,8 @@ def main() -> int:
     parser.add_argument("--catalog", type=Path, required=True, help="the root the dataset is written under and the reading keeps its logs in")
     parser.add_argument("--visits", default="read,label", help="what the people do: read, label")
     parser.add_argument("--people", default="1,10,50,100", help="how many at once, each a case")
+    parser.add_argument("--live", default="off", help="whether the people who label follow the project's live updates, each a case: off, on")
+    parser.add_argument("--items", default="0", help="how many more items the project labeled in holds, each a case")
     parser.add_argument("--code", type=Path, default=ROOT, help="the checkout whose services are read, installed there")
     parser.add_argument("--out", type=Path, default=None, help="where the JSON go (perf-readings/<commit>/people)")
     parser.add_argument("--store-ms", type=int, default=20, help="the delay each store request is given")
@@ -384,9 +422,16 @@ def main() -> int:
     with _rig(args.catalog.resolve(), code, out, **delays) as rig:
         corpus = rig.scout() if "read" in visits else {}
         for visit in visits:
-            for people in map(int, args.people.split(",")):
-                case = _case(rig, visit, people, corpus if visit == "read" else rig.project(people), args.max_load)
-                (out / f"{visit}-{people:03d}.json").write_text(json.dumps({"commit": _commit(code), **delays, **case}, indent=1))
+            # Who reads a dataset has no project open: the two choices are a labeling visit's.
+            kinds = [(0, "off")] if visit == "read" else [(int(items), live) for items in args.items.split(",") for live in args.live.split(",")]
+            for people, (items, live) in itertools.product(map(int, args.people.split(",")), kinds):
+                asks = corpus if visit == "read" else rig.project(people)
+                if items:
+                    rig.untouched(asks, items)
+                how = (f", {items} more items" if items else "") + (", live" if live == "on" else "")
+                case = {"how": how} | _case(rig, visit, people, asks | {"live": live == "on"}, args.max_load)
+                name = f"{visit}-{people:03d}" + (f"-{items}-items" if items else "") + ("-live" if live == "on" else "")
+                (out / f"{name}.json").write_text(json.dumps({"commit": _commit(code), **delays, **case}, indent=1))
                 print(_told(case), flush=True)
     print(f"the readings are in {out}")
     return 0

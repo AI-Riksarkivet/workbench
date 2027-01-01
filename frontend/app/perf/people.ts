@@ -3,7 +3,8 @@
 //
 //   - `read`: a dataset opened with its documents and its map, three searches in words, one item opened, the tables looked
 //     at;
-//   - `label`: a project opened, an item of it claimed and opened, its draft saved four times, and submitted.
+//   - `label`: a project opened, an item of it claimed and opened, its draft saved eight times, and
+//     submitted; with `live`, the project's live updates open meanwhile, and what the canvas reads on them read.
 //
 // Each request goes to the copy of its service with the fewest under way, as the gateway in front of them chooses, and is
 // sent again as the app sends it when a copy answers 503 with a Retry-After (a read, at most 3 times). The plan is the
@@ -24,6 +25,8 @@ interface Plan {
 	/** `label`: the project, and each person's own item of it. */
 	project: string;
 	items: { task: string; key: string }[];
+	/** `label`: whether each follows the project's live updates, as the open canvas does. */
+	live: boolean;
 }
 
 interface Asked {
@@ -216,7 +219,68 @@ async function reads(person: Person): Promise<void> {
 	]);
 }
 
-const SAVES = 4;
+const SAVES = 8;
+/** What the live streams came to: how many were opened and ended, and the frames they carried. */
+const live = { streams: 0, ended: 0, frames: 0, resyncs: 0 };
+/** The app gathers a burst of changes: this long after the last of them, and never longer than this after the first. */
+const QUIET_MS = 250;
+const MOST_MS = 1_000;
+
+/** Follow the project's live updates as the app's feed does until the answer is called: ``read`` is asked for after each
+ *  burst that is no draft's alone, told whether it named ``own``. */
+function follow(person: Person, own: string, read: (own: boolean) => void): () => void {
+	const left = new AbortController();
+	let quiet: ReturnType<typeof setTimeout> | undefined;
+	let most: ReturnType<typeof setTimeout> | undefined;
+	let mine = false;
+	const now = () => {
+		clearTimeout(quiet);
+		clearTimeout(most);
+		quiet = most = undefined;
+		if (!left.signal.aborted) read(mine);
+		mine = false;
+	};
+	const told = (frame: string) => {
+		const resync = frame.startsWith('event: resync');
+		if (!resync && !frame.startsWith('event: change')) return;
+		live.frames += 1;
+		if (resync) live.resyncs += 1;
+		if (frame.includes('"draft"')) return;
+		if (resync || frame.includes(`"${own}"`)) mine = true;
+		clearTimeout(quiet);
+		quiet = setTimeout(now, QUIET_MS);
+		most ??= setTimeout(now, MOST_MS);
+	};
+	const copies = plan.copies.annotator;
+	void (async () => {
+		while (!left.signal.aborted) {
+			try {
+				const answer = await fetch(
+					`${copies[person.n % copies.length]}/projects/${plan.project}/live`,
+					{
+						headers: { authorization: `Bearer ${person.token}`, accept: 'text/event-stream' },
+						signal: left.signal,
+					},
+				);
+				if (answer.ok && answer.body) {
+					live.streams += 1;
+					const text = new TextDecoder();
+					let rest = '';
+					for await (const chunk of answer.body) {
+						const frames = (rest + text.decode(chunk, { stream: true })).split('\n\n');
+						rest = frames.pop() ?? '';
+						frames.forEach(told);
+					}
+					live.ended += 1;
+				}
+			} catch {
+				if (!left.signal.aborted) live.ended += 1;
+			}
+			if (!left.signal.aborted) await Bun.sleep(1000);
+		}
+	})();
+	return () => left.abort();
+}
 
 async function labels(person: Person): Promise<void> {
 	const item = plan.items[person.n];
@@ -240,6 +304,19 @@ async function labels(person: Person): Promise<void> {
 	const [, opened] = await person.step('open the item', async () =>
 		Promise.all([annotator('task', `/tasks/${item.task}`), annotator('labels', work)]),
 	);
+	// The canvas steps through the reader's own claims, a page of them around the item.
+	const mine = encodeURIComponent(`dex~person-${person.n}`);
+	const walk =
+		`/projects/${plan.project}/tasks?include=details&state=claimed&assignee=${mine}` +
+		`&sort=item&limit=200&offset=0&around=${item.task}`;
+	const step = () => person.step('read the walk', async () => [await annotator('walk', walk)]);
+	await step();
+	const leave = plan.live
+		? follow(person, item.task, (own) => {
+				if (own) void annotator('task again', `/tasks/${item.task}`);
+				void step();
+			})
+		: () => {};
 	let version = Number(opened?.headers.get('x-annotations-version') ?? 0);
 	for (let save = 0; save < SAVES; save++) {
 		await person.think();
@@ -262,6 +339,7 @@ async function labels(person: Person): Promise<void> {
 	await person.step('submit', async () => [
 		await annotator('submit', `/tasks/${item.task}/events`, { event: 'submit' }),
 	]);
+	leave();
 }
 
 await Promise.all(
@@ -271,4 +349,4 @@ await Promise.all(
 		await (plan.visit === 'read' ? reads(person) : labels(person));
 	}),
 );
-console.log(JSON.stringify({ seconds: (performance.now() - began) / 1000, steps, asked }));
+console.log(JSON.stringify({ seconds: (performance.now() - began) / 1000, steps, asked, live }));

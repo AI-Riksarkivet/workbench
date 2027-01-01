@@ -1,4 +1,4 @@
-.PHONY: help install sync local local-stop test lint forbidden-names fmt typecheck check frontend-check frontend-fmt sjobod-contract sjobod-contract-refresh app-dev app-e2e dagger-e2e perf-readings scale-readings people-readings label-readings sql-readings image claude-bootstrap openfga openbao rustfs postgres fga-test fga-model model-protocol chart-check \
+.PHONY: help install sync local local-stop test lint forbidden-names fmt typecheck check frontend-check frontend-fmt sjobod-contract sjobod-contract-refresh app-dev app-e2e dagger-e2e perf-readings scale-readings people-readings live-readings label-readings sql-readings image claude-bootstrap openfga openbao rustfs postgres fga-test fga-model model-protocol chart-check \
 	deploy-dev undeploy-dev dev-clean-tree dev-images dev-postgres dev-openfga dev-model-stand-in dev-release dev-readback dev-live-suite \
 	dev-undeploy-release dev-undeploy-model-stand-in dev-undeploy-openfga dev-undeploy-postgres dev-undeploy-namespace
 
@@ -240,6 +240,19 @@ PEOPLE_OUT ?=
 people-readings: sync rustfs postgres openfga
 	uv run --no-sync python -m scripts.readings.people_readings --catalog $(PEOPLE_CATALOG) --people $(PEOPLE) --visits $(PEOPLE_VISITS) \
 		$(if $(PEOPLE_CODE),--code $(abspath $(PEOPLE_CODE))) $(if $(PEOPLE_OUT),--out $(abspath $(PEOPLE_OUT)))
+
+# Live updates with many people (docs/PERFORMANCE.md § Live updates with many people, #174): the same labeling visit by 100
+# people in one project, with its live updates off and on, in a small project and in one of 100,000 items more
+# (`scripts/readings/people_readings.py`), one JSON per case under LIVE_OUT (`perf-readings/<commit>/live/`), each about a
+# minute. It listens where `people-readings` does. A recording on this machine, never a gate.
+LIVE_PEOPLE ?= 100
+LIVE_ITEMS ?= 0,100000
+LIVE ?= off,on
+LIVE_CODE ?=
+LIVE_OUT ?= perf-readings/$(shell git rev-parse --short=8 HEAD)/live
+live-readings: sync rustfs postgres openfga
+	uv run --no-sync python -m scripts.readings.people_readings --catalog $(PEOPLE_CATALOG) --visits label --people $(LIVE_PEOPLE) \
+		--live $(LIVE) --items $(LIVE_ITEMS) $(if $(LIVE_CODE),--code $(abspath $(LIVE_CODE))) --out $(abspath $(LIVE_OUT))
 
 # What an item's published labels cost (docs/PERFORMANCE.md § An item's published labels, #163): a publish of 1,000,000
 # labels, written once under LABEL_CATALOG, read through the viewer's doors on the disk and in the pinned RustFS behind a
